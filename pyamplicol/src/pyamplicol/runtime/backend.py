@@ -19,6 +19,7 @@ from typing import TYPE_CHECKING, Any, Literal, TypeAlias, cast
 from pyamplicol._internal.versions import (
     COMPILED_RUNTIME_SELECTORS_CAPABILITY,
     EAGER_RUNTIME_LAYOUT_F64_CAPABILITY,
+    LINE_TRACE_SECTORS_CAPABILITY,
     LOOP_V2_RUNTIME_CAPABILITIES,
     ON_THE_FLY_CONTRACTED_COLOR_RUNTIME_CAPABILITY,
     ON_THE_FLY_LC_COLOR_RUNTIME_CAPABILITY,
@@ -1116,6 +1117,10 @@ class RusticolRuntimeBackend:
                 # the execution's normalization by the native loader.
                 if QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY in capability_values:
                     expected_capabilities.add(QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY)
+                # Lines-and-traces colour flows, authenticated against the
+                # selector policy's groupings by the native loader.
+                if LINE_TRACE_SECTORS_CAPABILITY in capability_values:
+                    expected_capabilities.add(LINE_TRACE_SECTORS_CAPABILITY)
             # The native loader has already authenticated the OTF color payload.
             # Keep this adapter check exact: only contracted color may add FFT.
             if (

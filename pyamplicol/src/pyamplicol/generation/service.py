@@ -1318,8 +1318,13 @@ _ON_THE_FLY_PROCESS_SEED_IDENTITY_FIELDS = frozenset(
 def _on_the_fly_selector_census_v1(
     projection: OnTheFlyProcessSeedProjectionV1,
     process: CanonicalProcessIR,
+    line_trace_partitions: Sequence[Sequence[Sequence[int]]] = (),
 ) -> dict[str, int]:
-    """Count complete compact selector axes without materializing either axis."""
+    """Count complete compact selector axes without materializing either axis.
+
+    Each closed-trace grouping adds, after the ordinary flows, every cyclic
+    order of its traces times the open-line flows of the remaining gluons.
+    """
 
     helicity_count = math.prod(
         len(source.source_states) for source in projection.external_sources
@@ -1350,6 +1355,14 @@ def _on_the_fly_selector_census_v1(
         color_flow_count = math.factorial(max(adjoint_count - 1, 0))
     else:
         color_flow_count = 1
+    for grouping in line_trace_partitions:
+        remaining = adjoint_count - sum(len(trace) for trace in grouping)
+        color_flow_count += (
+            math.prod(math.factorial(len(trace) - 1) for trace in grouping)
+            * math.factorial(fundamental_count)
+            * math.factorial(remaining)
+            * math.comb(remaining + fundamental_count - 1, fundamental_count - 1)
+        )
     census = {
         "physical_helicity_count": helicity_count,
         # Contracted NLC/full exposes one physical result; ``color_flow_count``
@@ -4149,11 +4162,23 @@ class GenerationBackend:
                 )
                 or explicit_limits
             )
+        # Closed gluon traces beside open lines: the on-the-fly lane carries
+        # them as lines-and-traces flows (design "line-trace sectors").
+        line_trace_groupings = (
+            closed_trace_groupings(
+                expanded.process_ir,
+                model=model,
+                max_coupling_orders=checked_limits or None,
+            )
+            if self._fft_color_basis(expanded.process_ir, model) == "trace"
+            else ()
+        )
         require_representable_singlet_exchange(
             expanded.process_ir,
             model=model,
             max_coupling_orders=checked_limits or None,
             execution_mode="on-the-fly",
+            line_trace_sectors=bool(line_trace_groupings),
         )
         projection = project_on_the_fly_process_seed_v1(
             expanded.process_ir,
@@ -4166,6 +4191,7 @@ class GenerationBackend:
             coupling_order_limits=explicit_limits,
             reference_color_order=self._process_selection.reference_color_order,
             color_basis=self._fft_color_basis(expanded.process_ir, model),
+            line_trace_partitions=line_trace_groupings,
         )
         return _ProjectedOnTheFlyProcess(
             index=index,
@@ -4263,6 +4289,7 @@ class GenerationBackend:
         selector_census = _on_the_fly_selector_census_v1(
             projection.seed,
             expanded.process_ir,
+            projection.line_trace_partitions,
         )
         runtime_path = (
             temporary_root
@@ -4375,6 +4402,17 @@ class GenerationBackend:
                     )
                 ),
                 "selector_census": selector_census,
+                # Written only when non-empty (every other artifact unchanged).
+                **(
+                    {
+                        "line_trace_partitions": [
+                            [list(trace) for trace in grouping]
+                            for grouping in projection.line_trace_partitions
+                        ]
+                    }
+                    if projection.line_trace_partitions
+                    else {}
+                ),
             },
             color_contraction_payload=(
                 None if contracted_color is None else contracted_color.payload
@@ -8511,6 +8549,7 @@ class GenerationBackend:
         census = _on_the_fly_selector_census_v1(
             projected.projection.seed,
             process,
+            projected.projection.line_trace_partitions,
         )
         color_plan = projected.projection.color_plan
         return {

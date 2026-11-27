@@ -2492,7 +2492,25 @@ def _on_the_fly_execution_summary(
 ) -> bytes:
     capabilities = list(_on_the_fly_process_runtime_capabilities(process))
     selector_policy = _mapping(process.selector_policy)
-    if set(selector_policy) - {"color_basis"} != {
+    partitions = selector_policy.get("line_trace_partitions")
+    if partitions is not None and (
+        not isinstance(partitions, list)
+        or not partitions
+        or any(
+            not isinstance(grouping, list)
+            or not grouping
+            or any(
+                not isinstance(trace, list)
+                or len(trace) < 2
+                or trace != sorted(trace)
+                or not all(type(label) is int and label > 0 for label in trace)
+                for trace in grouping
+            )
+            for grouping in partitions
+        )
+    ):
+        raise ValueError("on-the-fly line-trace partitions are invalid")
+    if set(selector_policy) - {"color_basis", "line_trace_partitions"} != {
         "color_coverage",
         "reference_color_word",
         "trace_reflections_folded",
@@ -5464,6 +5482,8 @@ def _on_the_fly_process_runtime_capabilities(
         capabilities.add(SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY)
     if _process_is_qed_order_weighted(process):
         capabilities.add(QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY)
+    if _mapping(process.selector_policy).get("line_trace_partitions"):
+        capabilities.add(LINE_TRACE_SECTORS_CAPABILITY)
     return tuple(sorted(capabilities))
 
 
