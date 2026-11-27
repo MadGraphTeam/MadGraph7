@@ -338,11 +338,6 @@ def test_a_capped_reference_keeps_the_reference_first(
         for flow in kept:
             expected = _real(complete.evaluate(points, color_flows=[flow]))
             total = [a + b for a, b in zip(total, expected, strict=True)]
-            if _reflected(flow) in kept and flow > _reflected(flow):
-                # The folded partner of a kept trace: a capped or selected
-                # compiled artifact does not select it alone, with or without
-                # a reference order (a separate limitation of the LC replay).
-                continue
             _assert_close(
                 _real(capped.evaluate(points, color_flows=[flow])),
                 expected,

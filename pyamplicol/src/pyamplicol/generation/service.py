@@ -69,7 +69,11 @@ from ..color.plan import (
     build_color_topology_replay_certificate,
     build_lc_topology_replay_plan,
 )
-from ..color.plan_build import _canonical_cycle, _reference_lc_color_sectors
+from ..color.plan_build import (
+    _canonical_cycle,
+    _reference_lc_color_sectors,
+    _sector_tensor_key,
+)
 from ..models.adjoint_color_certificate import adjoint_tree_color_basis_is_proven
 from ..models.base import CouplingOrders, Model
 from ..models.loading import CompiledModel as _CompiledModelPayload
@@ -2838,6 +2842,38 @@ def _refuse_long_closed_traces(
                 f"{reason}, which the compiled colour engine of this version "
                 "does not carry. Generate it in the recurrence or on-the-fly mode"
             )
+
+
+def _unfolded_subset(
+    process: CanonicalProcessIR,
+    folded: GenericColorPlan,
+    selected: Iterable[int] | None,
+    *,
+    reference_color_order: Sequence[int] | None,
+) -> tuple[GenericColorPlan, frozenset[int]]:
+    """The unfolded plan of ``folded`` and the ids of both orientations of
+    every kept sector (the ``selected`` ids of ``folded``, or all of its
+    capped sectors)."""
+
+    chosen = None if selected is None else {int(sector_id) for sector_id in selected}
+    keys = {
+        _sector_tensor_key(sector, folded=True)
+        for sector in folded.sectors
+        if chosen is None or int(sector.id) in chosen
+    }
+    unfolded = build_color_plan(
+        process,
+        basis="trace",
+        color_accuracy=folded.color_accuracy,
+        max_sectors=None,
+        reference_color_order=reference_color_order,
+        fold_trace_reflections=False,
+    )
+    return unfolded, frozenset(
+        int(sector.id)
+        for sector in unfolded.sectors
+        if _sector_tensor_key(sector, folded=True) in keys
+    )
 
 
 def _optional_list(values: Sequence[int] | None) -> list[int] | None:
@@ -8918,6 +8954,25 @@ class GenerationBackend:
             )
             dag_color_plan = prepared.uncapped_line_trace_plan
             dag_max_color_sectors = None
+        elif (
+            not self._eager_execution_enabled
+            and complete_color_plan.color_accuracy == "lc"
+            and complete_color_plan.basis == "trace"
+            and complete_color_plan.trace_reflections_folded
+            and (complete_color_plan.truncated or materialized_sector_ids is not None)
+        ):
+            # A subset of a plan with folded trace reflections has no topology
+            # replay to evaluate a kept trace's other orientation, which its
+            # public flows list: build the unfolded plan and keep both
+            # orientations of every kept sector, each its own sector.
+            dag_color_plan, materialized_sector_ids = _unfolded_subset(
+                process,
+                complete_color_plan,
+                materialized_sector_ids,
+                reference_color_order=selection.reference_color_order,
+            )
+            dag_max_color_sectors = None
+            replay_plan = None
         dag = compile_generic_dag(
             process,
             model=model,
