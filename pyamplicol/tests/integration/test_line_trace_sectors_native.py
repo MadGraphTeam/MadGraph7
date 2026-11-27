@@ -5,18 +5,27 @@ A colour singlet exchanged between a group of external gluons with no quark
 line and a part holding the open colour lines (built-in SM + HEFT:
 ``g g > t t~`` through ``g g -> H* -> t t~``, ``t g > t g``,
 ``u u~ > z g g``, ``t g > t g g``) has the colour of open lines times closed
-gluon traces, ``delta_ij tr(T^a T^b)``. Its "lines-and-traces" sectors are
-built natively: full colour equals MadGraph's ``heft`` with its split orders
-(QCD, QED, HIG), the leading-colour lanes agree, every single-helicity and
-single-flow selection sums to the total, and a run-time change of ``MH``,
-``ymt``, ``aS`` or ``aEWM1`` equals MadGraph at the changed value.
+gluon traces, ``delta_ij tr(T^a T^b)``; with no quark line at all
+(``g g > g g`` through Higgs exchanges) the colour is closed traces alone,
+``tr(T^a T^b) tr(T^c T^d)``. Its "lines-and-traces" sectors (zero or more
+open lines times one or more closed traces) are built natively: full colour
+equals MadGraph's ``heft`` with its split orders (QCD, QED, HIG), the
+leading-colour lanes agree, every single-helicity and single-flow selection
+sums to the total, and a run-time change of ``MH``, ``ymt``, ``aS`` or
+``aEWM1`` equals MadGraph at the changed value.
+
+The default tier holds one process per mechanism (open line with a trace,
+traces alone); the rest of the table is ``loop_nightly``.
 
 References: MadGraph5_aMC 3.7.0 standalone split orders with the ``heft``
 model of UFOmodeldb at the parameters of ``built-in-sm-heft``
 (``fixtures/tree/madgraph-split-orders-heft*.json``, written by
 ``tools/developer/madgraph_split_orders.py --orders QCD,QED,HIG
---set-param``); the two-trace reference raises the model's ``HIG``
-expansion order, which MadGraph otherwise enforces per amplitude.
+--set-param``). The two-trace and traces-only references raise the
+model's ``HIG`` expansion order from 1 (which MadGraph otherwise enforces per
+amplitude) to 99; at ``HIG`` 2 MadGraph's ``heft`` also exchanges the
+pseudoscalar ``h1``, which ``built-in-sm-heft`` does not have, so those
+references decouple it (``MASS:9000006=1e9``), as their fixtures record.
 """
 
 from __future__ import annotations
@@ -44,6 +53,7 @@ from pyamplicol.config import (
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures/tree"
 _MODES = ("recurrence", "on-the-fly")
 _CAPABILITY = "rusticol.color.line-trace-sectors.v1"
+_NIGHTLY = pytest.mark.loop_nightly
 
 
 def _references(tag: str) -> dict[str, dict[str, object]]:
@@ -136,11 +146,12 @@ def _assert_matches_madgraph(runtime: Runtime, reference, limits, mode: str) -> 
 
 
 # The reference table of the lines-and-traces design: (process, order limits).
+# The default tier keeps one entry: the Higgs exchange beside QCD.
 _TABLE = (
-    ("g g > t t~", {"QCD": 0, "QED": 1, "HIG": 1}),
-    ("g g > t t~", {"QCD": 2, "QED": 1, "HIG": 1}),
-    ("t g > t g", {"QCD": 2, "QED": 1, "HIG": 1}),
-    ("u u~ > z g g", {"QCD": 2, "QED": 2, "HIG": 1}),
+    pytest.param("g g > t t~", {"QCD": 0, "QED": 1, "HIG": 1}, marks=_NIGHTLY),
+    pytest.param("g g > t t~", {"QCD": 2, "QED": 1, "HIG": 1}),
+    pytest.param("t g > t g", {"QCD": 2, "QED": 1, "HIG": 1}, marks=_NIGHTLY),
+    pytest.param("u u~ > z g g", {"QCD": 2, "QED": 2, "HIG": 1}, marks=_NIGHTLY),
 )
 
 
@@ -156,6 +167,7 @@ def test_full_colour_matches_madgraph_heft_with_split_orders(
     _assert_matches_madgraph(runtime, _references("line-trace")[process], orders, mode)
 
 
+@_NIGHTLY
 def test_the_three_gluon_traces_of_t_g_to_t_g_g_match_madgraph(generate) -> None:
     """Closed traces of two and of three gluons (``H g g`` and ``H g g g``)."""
 
@@ -205,6 +217,7 @@ def test_leading_colour_lanes_agree_and_selections_sum_to_the_total(
                 assert value == pytest.approx(target, rel=1e-12, abs=0.0), axis
 
 
+@_NIGHTLY
 def test_leading_colour_of_the_higgs_term_is_nine_eighths_of_full_colour(
     generate,
 ) -> None:
@@ -234,10 +247,10 @@ def test_leading_colour_of_the_higgs_term_is_nine_eighths_of_full_colour(
 @pytest.mark.parametrize(
     ("tag", "parameters"),
     (
-        ("line-trace-mh200", {"MH": 200.0}),
-        ("line-trace-ymt200", {"ymt": 200.0}),
-        ("line-trace-as013", {"aS": 0.13}),
-        ("line-trace-aew128", {"aEWM1": 128.0}),
+        pytest.param("line-trace-mh200", {"MH": 200.0}),
+        pytest.param("line-trace-ymt200", {"ymt": 200.0}, marks=_NIGHTLY),
+        pytest.param("line-trace-as013", {"aS": 0.13}, marks=_NIGHTLY),
+        pytest.param("line-trace-aew128", {"aEWM1": 128.0}, marks=_NIGHTLY),
     ),
 )
 def test_rebinding_follows_madgraph_heft(generate, tag: str, parameters, mode: str):
@@ -258,6 +271,7 @@ def test_rebinding_follows_madgraph_heft(generate, tag: str, parameters, mode: s
     assert _real(bound.evaluate(reference["points"])) == values
 
 
+@_NIGHTLY
 def test_two_closed_traces_beside_the_top_line(generate) -> None:
     """``g g > t t~ g g`` through two Higgs bosons alone: two closed traces
     beside the open line; only the three pairings of the gluons are non-zero
@@ -291,3 +305,64 @@ def test_two_closed_traces_beside_the_top_line(generate) -> None:
         if any(runtime.evaluate(points, color_flows=[flow.id]))
     }
     assert nonzero == {"flow:3,4|1,2|5,6", "flow:3,4|1,5|2,6", "flow:3,4|1,6|2,5"}
+
+
+# Traces alone (no quark line): Higgs exchanges between gluon pairs, alone and
+# beside QCD, and with a third gluon on a three-gluon trace.
+_TRACES_ONLY = (
+    pytest.param("g g > g g", {"QCD": 0, "QED": 0, "HIG": 2}),
+    pytest.param("g g > g g", {"QCD": 2, "QED": 0, "HIG": 2}, marks=_NIGHTLY),
+    pytest.param("g g > g g g", {"QCD": 1, "QED": 0, "HIG": 2}, marks=_NIGHTLY),
+)
+
+
+def _traces_only_reference(process: str, orders) -> dict[str, object]:
+    limits = " ".join(f"{name}={power}" for name, power in orders.items())
+    return _references("line-trace-traces-only")[f"{process} {limits}"]
+
+
+@pytest.mark.parametrize("mode", _MODES)
+@pytest.mark.parametrize(("process", "orders"), _TRACES_ONLY)
+def test_closed_traces_without_open_lines_match_madgraph(
+    generate, process: str, orders, mode: str
+) -> None:
+    """Every gluon in a closed trace, no open line: the metric between two
+    pairings is the product of their trace contractions, ``(N^2 - 1)`` between
+    different pairings against ``(N^2 - 1)^2`` on the diagonal. The
+    reference raises MadGraph's ``HIG`` expansion order to 99 and decouples
+    the pseudoscalar ``h1`` (``MASS:9000006=1e9``)."""
+
+    path = generate(process, mode, "full", orders)
+    runtime = Runtime.load(path)
+    _assert_matches_madgraph(
+        runtime, _traces_only_reference(process, orders), orders, mode
+    )
+
+
+@_NIGHTLY
+def test_closed_traces_without_open_lines_at_leading_colour(generate) -> None:
+    """``g g > g g`` through Higgs exchanges alone: only the three pairings
+    ``flow:|1,2|3,4``, ``flow:|1,3|2,4`` and ``flow:|1,4|2,3`` are non-zero,
+    the lanes agree and the single-flow selections sum to the total."""
+
+    orders = {"QCD": 0, "QED": 0, "HIG": 2}
+    points = _traces_only_reference("g g > g g", orders)["points"]
+    runtimes = {
+        mode: Runtime.load(generate("g g > g g", mode, "lc", orders))
+        for mode in _MODES
+    }
+    expected = _real(runtimes["recurrence"].evaluate(points))
+    for mode, runtime in runtimes.items():
+        values = _real(runtime.evaluate(points))
+        for value, target in zip(values, expected, strict=True):
+            assert value == pytest.approx(target, rel=1e-12, abs=0.0), mode
+        total = [0.0] * len(points)
+        nonzero = set()
+        for flow in runtime.physics.color_flows:
+            selected = _real(runtime.evaluate(points, color_flows=[flow.id]))
+            if any(selected):
+                nonzero.add(flow.id)
+            total = [a + b for a, b in zip(total, selected, strict=True)]
+        assert nonzero == {"flow:|1,2|3,4", "flow:|1,3|2,4", "flow:|1,4|2,3"}
+        for value, target in zip(total, values, strict=True):
+            assert value == pytest.approx(target, rel=1e-12, abs=0.0), mode

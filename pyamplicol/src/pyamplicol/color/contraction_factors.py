@@ -600,12 +600,12 @@ def exact_color_contraction_factors(
             )
             for accuracy in ("lc", "nlc", "full")
         )
+    if _has_closed_traces(left, right):
+        return _line_trace_color_factors_exact(color_plan, left, right)
     open_line_count = color_plan.process.color_endpoints.pair_count
     n_ord = len(_coloured_word(left))
     if len(_coloured_word(right)) != n_ord:
         return (Fraction(0), Fraction(0), Fraction(0))
-    if _has_closed_traces(left, right):
-        return _line_trace_color_factors_exact(color_plan, left, right)
     if open_line_count == 0:
         return _pure_adjoint_color_factors_exact(
             left,
@@ -646,7 +646,10 @@ def exact_color_contraction_factor(
                 full_col_acc=full_col_acc,
             )
         )
-    if color_plan.process.color_endpoints.pair_count == 0:
+    if (
+        color_plan.process.color_endpoints.pair_count == 0
+        and not _has_closed_traces(left, right)
+    ):
         n_ord = len(_coloured_word(left))
         if len(_coloured_word(right)) != n_ord:
             return Fraction(0)
