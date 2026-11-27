@@ -430,3 +430,48 @@ def test_the_correlated_born_inherits_the_colour_accuracy(
         ]
         for value, target in zip(correlated, ordinary, strict=True):
             assert value == pytest.approx(target, rel=1e-12), mode
+
+
+@pytest.mark.parametrize(
+    ("process", "orders"),
+    [
+        pytest.param("g g > t t~", {"QCD": 2, "QED": 1, "HIG": 1}, id="line-trace"),
+        pytest.param("g g > g g", {"QCD": 0, "QED": 0, "HIG": 2}, id="traces-only"),
+    ],
+)
+def test_spin_correlations_keep_ward_identity_and_completeness(
+    tmp_path: Path, process: str, orders
+) -> None:
+    """The spin-correlated Born of the incoming gluon 1 (along the beam):
+    its own momentum as the vector gives zero (Ward identity), also with a
+    colour connection, and the two transverse vectors sum to the Born (top
+    width set to zero, which the Ward identity needs)."""
+
+    if importlib.util.find_spec("pyamplicol._rusticol") is None:
+        pytest.skip("the Rusticol extension has not been built")
+    path = tmp_path / "artifact"
+    Generator(_config(orders)).generate(
+        process,
+        path,
+        model=ModelSource.built_in_sm_heft(),
+        correlators=CorrelatorConfig(
+            color_correlations=(ColorCorrelator.dipole("T1_2", 1, 2),),
+            spin_correlations=((1,),),
+        ),
+    )
+    runtime = Runtime.load(path)
+    # A width in a t-channel top propagator breaks the Ward identity at
+    # O(width/mass) already in pure QCD; the gauge checks use WT = 0.
+    runtime.set_model_parameters({"WT": 0.0})
+    (point,) = _points(process)[:1]
+    assert point[0][1] == point[0][2] == 0.0
+    born = float(runtime.evaluate_correlated((point,))[0].real)
+    runtime.set_spin_correlation_vectors({1: point[0]})
+    for identifier in ("born", "T1_2"):
+        ward = runtime.evaluate_correlated((point,), color_correlation=identifier)[0]
+        assert abs(complex(ward)) <= 1e-12 * born * point[0][0] ** 2
+    total = 0.0
+    for vector in ((0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0)):
+        runtime.set_spin_correlation_vectors({1: vector})
+        total += float(runtime.evaluate_correlated((point,))[0].real)
+    assert total == pytest.approx(born, rel=1e-12)
