@@ -988,11 +988,11 @@ fn canonical_helicity_id(values: &[i32]) -> String {
 }
 
 /// The open-line word and the closed traces of a lines-and-traces flow ID.
-type LineTraceColorIdParts = (Vec<usize>, Vec<Vec<usize>>);
+pub(crate) type LineTraceColorIdParts = (Vec<usize>, Vec<Vec<usize>>);
 
 /// The open-line word and closed traces of a lines-and-traces flow ID
 /// (`flow:<open-line labels>|<trace labels>|...`); `None` for every other ID.
-fn split_line_trace_color_id(id: &str) -> RusticolResult<Option<LineTraceColorIdParts>> {
+pub(crate) fn split_line_trace_color_id(id: &str) -> RusticolResult<Option<LineTraceColorIdParts>> {
     let Some(payload) = id
         .strip_prefix("flow:")
         .filter(|payload| payload.contains('|'))
