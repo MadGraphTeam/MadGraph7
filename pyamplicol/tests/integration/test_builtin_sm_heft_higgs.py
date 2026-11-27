@@ -32,7 +32,6 @@ from pathlib import Path
 import pytest
 
 from pyamplicol import Generator, ModelSource, Runtime
-from pyamplicol.api.errors import GenerationError
 from pyamplicol.config import (
     ColorConfig,
     EvaluatorConfig,
@@ -44,6 +43,7 @@ from pyamplicol.config import (
     ProcessConfig,
     RunConfig,
 )
+from pyamplicol.generation.singlet_exchange import SingletExchangeColourError
 
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures/tree"
 _MODES = ("recurrence", "compiled", "eager", "on-the-fly")
@@ -202,7 +202,9 @@ def test_singlet_exchange_with_a_closed_gluon_trace_is_served(
 
     process, orders = "g g > t t~", {"QCD": 2, "QED": 1, "HIG": 1}
     if mode in ("compiled", "eager"):
-        with pytest.raises(GenerationError, match="closed gluon trace") as refused:
+        with pytest.raises(
+            SingletExchangeColourError, match="closed gluon trace"
+        ) as refused:
             generate(process, mode, accuracy, orders)
         assert "HIG = 0" in str(refused.value)
         return
@@ -255,7 +257,7 @@ def test_the_class_through_z_bosons_and_effective_vertices_matches_madgraph(
 
     tag, name = reference
     entry = _references(tag)[name]
-    with pytest.raises(GenerationError, match="closed gluon trace"):
+    with pytest.raises(SingletExchangeColourError, match="closed gluon trace"):
         generate(process, "compiled", "full", orders)
     for mode in ("recurrence", "on-the-fly"):
         values = _real(
@@ -319,7 +321,7 @@ def test_the_correlated_lane_refuses_the_same_born(tmp_path: Path) -> None:
         color_correlations=(ColorCorrelator.dipole("T1_2", 1, 2),)
     )
     config = _config("compiled", "full", {"QCD": 2, "QED": 1, "HIG": 1})
-    with pytest.raises(GenerationError, match="closed gluon trace"):
+    with pytest.raises(SingletExchangeColourError, match="closed gluon trace"):
         Generator(config).generate(
             "g g > t t~",
             tmp_path / "refused",
@@ -345,7 +347,9 @@ def test_a_singlet_between_two_quark_lines_through_the_effective_vertex(
 
     process, orders = "d~ d > t~ t g", {"QCD": 99, "QED": 99, "HIG": 1}
     if mode in ("compiled", "eager"):
-        with pytest.raises(GenerationError, match="recurrence or on-the-fly"):
+        with pytest.raises(
+            SingletExchangeColourError, match="recurrence or on-the-fly"
+        ):
             generate(process, mode, "full", orders)
         return
     payload = json.loads(
@@ -373,5 +377,69 @@ def test_a_singlet_between_two_gluon_groups_is_refused(generate, mode: str) -> N
     """``g g > g g`` through two effective vertices: the colour is a product of
     two closed traces, which no sector carries."""
 
-    with pytest.raises(GenerationError, match="closed gluon trace"):
+    with pytest.raises(SingletExchangeColourError, match="closed gluon trace"):
         generate("g g > g g", mode, "full", {"QCD": 2, "QED": 1, "HIG": 2})
+
+
+@pytest.mark.parametrize("mode", ("compiled", "eager"))
+def test_virtual_gluons_into_the_effective_vertex_refuse_in_the_dag_modes(
+    generate, mode: str
+) -> None:
+    """``u u~ > d d~ t t~`` with no external gluon: a gluon of the u line and
+    one of the d line fuse into the Higgs that the top line absorbs. The
+    compiled and eager modes gave half the value; they refuse."""
+
+    with pytest.raises(SingletExchangeColourError, match="recurrence or on-the-fly"):
+        generate("u u~ > d d~ t t~", mode, "full", {"QCD": 2, "QED": 1, "HIG": 1})
+
+
+@pytest.mark.loop_nightly
+@pytest.mark.parametrize("mode", ("recurrence", "on-the-fly"))
+def test_virtual_gluons_into_the_effective_vertex_match_madgraph(
+    generate, mode: str
+) -> None:
+    payload = json.loads(
+        (_FIXTURES / "madgraph-split-orders-heft-six-quark.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    reference = payload["processes"][0]
+    column = reference["squared_orders"].index({"QCD": 4, "HIG": 2, "QED": 2})
+    runtime = Runtime.load(
+        generate("u u~ > d d~ t t~", mode, "full", {"QCD": 2, "QED": 1, "HIG": 1})
+    )
+    for value, row in zip(
+        _real(runtime.evaluate(reference["points"])), reference["partials"], strict=True
+    ):
+        assert value == pytest.approx(row[column], rel=1e-12, abs=0.0)
+
+
+def test_an_external_higgs_with_a_photon_between_the_lines_is_served(
+    generate,
+) -> None:
+    """``u c > u c g h``: the effective vertex emits the external Higgs, a
+    photon or Z joins the quark lines; nothing to refuse, and the compiled
+    mode equals the recurrence mode."""
+
+    orders = {"QCD": 1, "QED": 2, "HIG": 1}
+    process = "u c > u c g h"
+    from pyamplicol.generation.phase_space import massive_rambo_final_state
+
+    points = [
+        [
+            [500.0, 0.0, 0.0, 500.0],
+            [500.0, 0.0, 0.0, -500.0],
+            *(
+                list(momentum)
+                for momentum in massive_rambo_final_state(
+                    4, sqrt_s=1000.0, masses=[0.0, 0.0, 0.0, 125.0], seed=seed
+                )
+            ),
+        ]
+        for seed in (31, 32)
+    ]
+    compiled = Runtime.load(generate(process, "compiled", "full", orders))
+    recurrence = Runtime.load(generate(process, "recurrence", "full", orders))
+    assert _real(compiled.evaluate(points)) == pytest.approx(
+        _real(recurrence.evaluate(points)), rel=1e-12, abs=0.0
+    )
