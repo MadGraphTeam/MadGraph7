@@ -67,11 +67,13 @@ def _points(process: str) -> list[list[list[float]]]:
     raise LookupError(process)
 
 
-def _config(orders: dict[str, int]) -> RunConfig:
+def _config(
+    orders: dict[str, int], accuracy: str = "full", mode: str = "compiled"
+) -> RunConfig:
     return RunConfig(
         action="generate",
         model=ModelConfig(cache=False),
-        color=ColorConfig(accuracy="full"),
+        color=ColorConfig(accuracy=accuracy),
         process=ProcessConfig(
             coupling_order_policy="explicit", max_coupling_orders=orders
         ),
@@ -83,7 +85,7 @@ def _config(orders: dict[str, int]) -> RunConfig:
             ),
         ),
         evaluator=EvaluatorConfig(
-            execution_mode="compiled",
+            execution_mode=mode,
             optimization=EvaluatorOptimizationConfig(cores=1, horner_iterations=1),
             jit=JITConfig(optimization_level=0),
         ),
@@ -383,3 +385,48 @@ def _exact(weight) -> complex:
     real = Fraction(int(weight["real"][0]), int(weight["real"][1]))
     imag = Fraction(int(weight["imag"][0]), int(weight["imag"][1]))
     return complex(float(real), float(imag))
+
+
+@pytest.mark.parametrize("accuracy", ["lc", "nlc"])
+@pytest.mark.parametrize(
+    ("process", "orders"),
+    [
+        pytest.param("g g > t t~", {"QCD": 2, "QED": 1, "HIG": 1}, id="line-trace"),
+        pytest.param("g g > g g", {"QCD": 0, "QED": 0, "HIG": 2}, id="traces-only"),
+    ],
+)
+def test_the_correlated_born_inherits_the_colour_accuracy(
+    tmp_path: Path, process: str, orders, accuracy: str
+) -> None:
+    """At LC and NLC the correlated Born equals ordinary artifacts generated
+    independently at that accuracy in the compiled and recurrence modes."""
+
+    if importlib.util.find_spec("pyamplicol._rusticol") is None:
+        pytest.skip("the Rusticol extension has not been built")
+    points = _points(process)
+    model = ModelSource.built_in_sm_heft()
+    config = _config(orders, accuracy)
+    correlated_path = tmp_path / "correlated"
+    Generator(config).generate(
+        process,
+        correlated_path,
+        model=model,
+        correlators=CorrelatorConfig(
+            color_correlations=(ColorCorrelator.dipole("T11", 1, 1),)
+        ),
+    )
+    correlated = [
+        float(value.real)
+        for value in Runtime.load(correlated_path).evaluate_correlated(points)
+    ]
+    for mode in ("compiled", "recurrence"):
+        ordinary_path = tmp_path / mode
+        Generator(_config(orders, accuracy, mode)).generate(
+            process, ordinary_path, model=model
+        )
+        ordinary = [
+            complex(value).real
+            for value in Runtime.load(ordinary_path).evaluate(points)
+        ]
+        for value, target in zip(correlated, ordinary, strict=True):
+            assert value == pytest.approx(target, rel=1e-12), mode
