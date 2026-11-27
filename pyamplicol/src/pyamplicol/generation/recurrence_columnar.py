@@ -247,7 +247,11 @@ class RecurrencePhysicalLCSectorV1:
         _validate_u32_sequence(self.singlet_source_slots, "singlet source slots")
         _validate_u32_sequence(self.word_source_slots, "colour-word source slots")
         _validate_nonnegative_mask(self.support_mask, "LC sector support mask")
-        if self.kind in _OPEN_STRING_SECTOR_KINDS and not self.open_strings:
+        if (
+            self.kind in _OPEN_STRING_SECTOR_KINDS
+            and not self.open_strings
+            and not (self.kind == "lines-and-traces" and len(self.closed_traces) >= 2)
+        ):
             raise RecurrenceColumnarInputError(
                 f"an LC sector of kind {self.kind!r} must contain at least one "
                 "open string"
@@ -1062,8 +1066,7 @@ class RecurrenceBuilderInputV1:
                     expected_keys.append((sector_id, 0))
             if keys != tuple(expected_keys) or tuple(sorted(keys)) != keys:
                 raise RecurrenceColumnarInputError(
-                    "LC closed-trace rows must be ordered by sector with dense "
-                    "ordinals"
+                    "LC closed-trace rows must be ordered by sector with dense ordinals"
                 )
 
         for table, columns in (
@@ -2017,6 +2020,17 @@ def _validate_logical_relations(
                 raise RecurrenceColumnarInputError(
                     "unsupported LC closure-anchor proof algorithm "
                     f"{sector.closure_proof_algorithm!r}"
+                )
+        elif sector.kind == "lines-and-traces":
+            # Two or more closed traces without an open line: v2 anchoring on
+            # the terminal endpoint of the first trace.
+            if (
+                sector.closure_proof_algorithm != "canonical-lc-closure-anchor-v2"
+                or sector.closure_source_slot != sector.closed_traces[0][-1]
+            ):
+                raise RecurrenceColumnarInputError(
+                    "a traces-only LC sector must anchor its v2 closure on the "
+                    "terminal endpoint of its first closed trace"
                 )
         elif sector.kind != "singlet":
             raise RecurrenceColumnarInputError(

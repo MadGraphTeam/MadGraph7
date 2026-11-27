@@ -532,6 +532,16 @@ def _multi_open_line_color_factors_exact(
     return (lc, nlc, full)
 
 
+def _closed_traces_of(sector: LCColorSector) -> tuple[tuple[int, ...], ...]:
+    """The closed traces of a sector in the product overlap: its own for
+    "lines-and-traces", its one trace for "single-trace" (beside a
+    traces-only sector, which has no open line either)."""
+
+    if sector.kind == "single-trace":
+        return (tuple(sector.trace_labels),)
+    return sector.closed_traces
+
+
 def _line_trace_terms(
     left: LCColorSector, right: LCColorSector
 ) -> Mapping[int, Fraction]:
@@ -540,8 +550,8 @@ def _line_trace_terms(
     return _open_line_nc_power_terms(
         left.open_color_lines,
         right.open_color_lines,
-        left.closed_traces,
-        right.closed_traces,
+        _closed_traces_of(left),
+        _closed_traces_of(right),
     )
 
 

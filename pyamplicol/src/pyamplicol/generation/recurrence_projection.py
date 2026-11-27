@@ -997,7 +997,7 @@ def _project_physical_sectors(
         word = sector.word_labels or words[0]
         public_id = (
             "flow:" + ",".join(str(int(label)) for label in word)
-            if word
+            if word or sector.closed_traces
             else "flow:singlet"
         ) + "".join(
             "|" + ",".join(str(int(label)) for label in trace)
@@ -1036,12 +1036,12 @@ def _project_physical_sectors(
         )
         physical_blocks = (
             _ordered_open_line_blocks(tuple(word), sector.open_color_lines)
-            if sector.kind in _OPEN_LINE_KINDS
+            if sector.kind in _OPEN_LINE_KINDS and sector.open_color_lines
             else ()
         )
         closure_blocks = (
             _ordered_open_line_blocks(closure_word, sector.open_color_lines)
-            if sector.kind in _OPEN_LINE_KINDS
+            if sector.kind in _OPEN_LINE_KINDS and sector.open_color_lines
             else ()
         )
         if physical_blocks is None or closure_blocks is None:
@@ -1052,22 +1052,30 @@ def _project_physical_sectors(
             closure_source_slot,
             closure_proof_algorithm,
             closure_proof_digest,
-        ) = _closure_anchor_contract(
-            sector_id=int(sector.id),
-            sector_kind=sector.kind,
-            open_string_count=len(open_strings),
-            word_source_slots=word_source_slots,
-            closure_word_source_slots=closure_word_source_slots,
-            physical_block_source_slots=tuple(
-                slots(block, "LC physical open-line block") for block in physical_blocks
-            ),
-            closure_block_source_slots=tuple(
-                slots(block, "LC closure open-line block") for block in closure_blocks
-            ),
-            process_source_label_order=tuple(int(leg.label) for leg in process.legs),
-            singlet_source_slots=singlet_source_slots,
-            external_legs=external_legs,
-            closed_trace_source_slots=closed_traces,
+        ) = (
+            _traces_only_closure_anchor(int(sector.id), closed_traces, external_legs)
+            if sector.kind == "lines-and-traces" and not sector.open_color_lines
+            else _closure_anchor_contract(
+                sector_id=int(sector.id),
+                sector_kind=sector.kind,
+                open_string_count=len(open_strings),
+                word_source_slots=word_source_slots,
+                closure_word_source_slots=closure_word_source_slots,
+                physical_block_source_slots=tuple(
+                    slots(block, "LC physical open-line block")
+                    for block in physical_blocks
+                ),
+                closure_block_source_slots=tuple(
+                    slots(block, "LC closure open-line block")
+                    for block in closure_blocks
+                ),
+                process_source_label_order=tuple(
+                    int(leg.label) for leg in process.legs
+                ),
+                singlet_source_slots=singlet_source_slots,
+                external_legs=external_legs,
+                closed_trace_source_slots=closed_traces,
+            )
         )
         result.append(
             RecurrencePhysicalLCSectorV1(
@@ -1120,6 +1128,32 @@ def _project_physical_sectors(
 
 # Sector kinds with open colour lines (their closure anchors are v3).
 _OPEN_LINE_KINDS = frozenset({"open-lines", "lines-and-traces"})
+
+
+def _traces_only_closure_anchor(
+    sector_id: int,
+    closed_traces: tuple[tuple[int, ...], ...],
+    external_legs: tuple[RecurrenceExternalLegV1, ...],
+) -> tuple[int, str, str]:
+    """A "lines-and-traces" sector without an open line: v2 anchoring on the
+    terminal endpoint of its first closed trace (traces from their minimum
+    slot, ordered by it)."""
+
+    if len(closed_traces) < 2:
+        raise RecurrenceProjectionError(
+            f"LC sector {sector_id} without an open line needs two closed traces"
+        )
+    closure_source_slot = closed_traces[0][-1]
+    payload: dict[str, object] = {
+        "algorithm": _CLOSURE_ANCHOR_PROOF_ALGORITHM_V2,
+        "closed_trace_source_slots": closed_traces,
+        "closure_source_slot": closure_source_slot,
+        "external_source_count": len(external_legs),
+        "policy": "terminal-endpoint-of-the-first-closed-trace",
+        "sector_id": sector_id,
+        "sector_kind": "lines-and-traces",
+    }
+    return closure_source_slot, _CLOSURE_ANCHOR_PROOF_ALGORITHM_V2, _digest(payload)
 
 
 def _rotated_to_minimum(slots: tuple[int, ...]) -> tuple[int, ...]:

@@ -1358,11 +1358,17 @@ def _on_the_fly_selector_census_v1(
         color_flow_count = 1
     for grouping in line_trace_partitions:
         remaining = adjoint_count - sum(len(trace) for trace in grouping)
-        color_flow_count += (
-            math.prod(math.factorial(len(trace) - 1) for trace in grouping)
-            * math.factorial(fundamental_count)
+        # Without an open line every gluon is traced: one flow per trace word.
+        open_line_flows = (
+            math.factorial(fundamental_count)
             * math.factorial(remaining)
             * math.comb(remaining + fundamental_count - 1, fundamental_count - 1)
+            if fundamental_count
+            else int(remaining == 0)
+        )
+        color_flow_count += (
+            math.prod(math.factorial(len(trace) - 1) for trace in grouping)
+            * open_line_flows
         )
     census = {
         "physical_helicity_count": helicity_count,
@@ -4176,14 +4182,11 @@ class GenerationBackend:
             )
         # Closed gluon traces beside open lines: the on-the-fly lane carries
         # them as lines-and-traces flows (design "line-trace sectors").
-        line_trace_groupings = (
-            closed_trace_groupings(
-                expanded.process_ir,
-                model=model,
-                max_coupling_orders=checked_limits or None,
-            )
-            if self._fft_color_basis(expanded.process_ir, model) == "trace"
-            else ()
+        # They need the trace basis, which such a request then takes.
+        line_trace_groupings = closed_trace_groupings(
+            expanded.process_ir,
+            model=model,
+            max_coupling_orders=checked_limits or None,
         )
         require_representable_singlet_exchange(
             expanded.process_ir,
@@ -4202,7 +4205,11 @@ class GenerationBackend:
             ),
             coupling_order_limits=explicit_limits,
             reference_color_order=self._process_selection.reference_color_order,
-            color_basis=self._fft_color_basis(expanded.process_ir, model),
+            color_basis=(
+                "trace"
+                if line_trace_groupings
+                else self._fft_color_basis(expanded.process_ir, model)
+            ),
             line_trace_partitions=line_trace_groupings,
         )
         return _ProjectedOnTheFlyProcess(
@@ -8807,13 +8814,13 @@ class GenerationBackend:
                 process, model=model, max_coupling_orders=limits or None
             )
             if execution_mode in _LINE_TRACE_EXECUTION_MODES
-            and complete_color_plan.basis == "trace"
             else ()
         )
         if line_trace_groupings:
+            # Closed traces need the trace basis.
             complete_color_plan = build_color_plan(
                 process,
-                basis=complete_color_plan.basis,
+                basis="trace",
                 color_accuracy=self._color_accuracy,
                 max_sectors=selection.max_color_sectors,
                 reference_color_order=selection.reference_color_order,

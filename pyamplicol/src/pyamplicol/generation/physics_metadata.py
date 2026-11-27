@@ -1063,8 +1063,13 @@ def _sector_color_id(sector: object, word: Sequence[int]) -> str:
     traces = getattr(sector, "closed_traces", ())
     if not traces:
         return _color_id(word)
-    return _color_id(word) + "".join(
-        "|" + ",".join(str(int(label)) for label in trace) for trace in traces
+    # Without an open line the open-line word is empty: ``flow:|1,2|3,4``.
+    return (
+        "flow:"
+        + ",".join(str(int(label)) for label in word)
+        + "".join(
+            "|" + ",".join(str(int(label)) for label in trace) for trace in traces
+        )
     )
 
 

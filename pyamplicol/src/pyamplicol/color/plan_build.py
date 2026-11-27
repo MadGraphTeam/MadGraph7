@@ -67,13 +67,33 @@ def build_color_plan(
             ),
         )
     if not fundamental_legs:
-        return _build_no_fundamental_color_plan(
+        plan = _build_no_fundamental_color_plan(
             process_ir,
             adjoint_labels=adjoint_labels,
             singlet_labels=singlet_labels,
             max_sectors=max_sector_count,
             reference_color_order=reference_color_order,
             fold_trace_reflections=fold_trace_reflections,
+        )
+        if not line_trace_partitions or plan.truncated or not plan.sectors:
+            return plan
+        # Two or more closed traces without an open line (a colour singlet
+        # exchanged between two gluon groups): "lines-and-traces" sectors
+        # with no open line, after the single-trace ones.
+        return replace(
+            plan,
+            sectors=(
+                *plan.sectors,
+                *_line_trace_sectors(
+                    (),
+                    (),
+                    adjoint_labels,
+                    singlet_labels,
+                    line_trace_partitions,
+                    first_id=len(plan.sectors),
+                    color_accuracy=color_accuracy,
+                ),
+            ),
         )
 
     sectors: list[LCColorSector] = list(
@@ -468,6 +488,11 @@ def _line_trace_sectors(
         ):
             raise ValueError(f"invalid closed-trace grouping {partition!r}")
         remaining = tuple(label for label in adjoint_labels if label not in traced)
+        if not fundamental_legs and (remaining or len(groups) < 2):
+            raise ValueError(
+                f"closed-trace grouping {partition!r} without an open line must "
+                "trace every gluon in two or more traces"
+            )
         trace_choices = [_cyclic_words(group) for group in sorted(groups)]
         for antifundamental_permutation in permutations(antifundamental_legs):
             for adjoint_allocation in _iter_ordered_adjoint_allocations(

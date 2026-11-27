@@ -272,15 +272,16 @@ def require_representable_singlet_exchange(
     the trees those modes drop: a singlet from a vertex with gluons alone
     exchanged between two quark lines (``d d~ > t t~ g``), which the
     recurrence and on-the-fly modes serve. ``line_trace_sectors``: the
-    lane carries closed gluon traces beside open lines
-    (``closed_trace_groupings``), so those trees are served.
+    lane carries closed gluon traces beside open lines, or two or more
+    traces without one (``closed_trace_groupings``), so those trees are
+    served.
     """
 
     analysis = _analyse(process, model=model, max_coupling_orders=max_coupling_orders)
     if analysis is None:
         return
     remedy = analysis.remedy
-    refused_traces = analysis.two_traces or (
+    refused_traces = (None if line_trace_sectors else analysis.two_traces) or (
         None
         if line_trace_sectors or not analysis.trace_groups
         else min(analysis.trace_groups)
@@ -319,9 +320,22 @@ def closed_trace_groupings(
     process's trees need beside its open lines: every non-empty set of
     pairwise disjoint quark-free gluon groups of a singlet exchange
     (``build_color_plan(line_trace_partitions=...)``); empty for every
-    process without such a tree."""
+    process without such a tree.
+
+    A request without quark lines whose trees exchange a singlet between two
+    gluon groups (``two_traces``) gets every set partition of its gluons into
+    two or more groups of two or more: the trees decide which of these
+    traces-only sectors are non-zero, so nested exchanges (three or more
+    traces) are covered as well."""
 
     analysis = _analyse(process, model=model, max_coupling_orders=max_coupling_orders)
+    if analysis is not None and analysis.two_traces and not analysis.trace_groups:
+        gluons = tuple(sorted(int(label) for label in process.adjoint_labels))
+        return tuple(
+            partition
+            for partition in _set_partitions(gluons)
+            if len(partition) >= 2 and all(len(group) >= 2 for group in partition)
+        )
     if analysis is None or not analysis.trace_groups:
         return ()
     groups = sorted(analysis.trace_groups)
@@ -332,3 +346,26 @@ def closed_trace_groupings(
             if len(labels) == len(set(labels)):
                 groupings.append(tuple(chosen))
     return tuple(groupings)
+
+
+def _set_partitions(
+    labels: tuple[int, ...],
+) -> list[tuple[tuple[int, ...], ...]]:
+    """Every set partition of ``labels``, each group sorted, groups ordered
+    by their first label (deterministic order)."""
+
+    if not labels:
+        return [()]
+    first, rest = labels[0], labels[1:]
+    result: list[tuple[tuple[int, ...], ...]] = []
+    for partition in _set_partitions(rest):
+        # ``first`` starts a group of its own or joins the group of its
+        # partner set: every group is built from its minimum label.
+        result.append(((first,), *partition))
+        for index, group in enumerate(partition):
+            joined = (first, *group)
+            result.append((*partition[:index], joined, *partition[index + 1 :]))
+    return sorted(
+        tuple(sorted(tuple(sorted(group)) for group in partition))
+        for partition in result
+    )

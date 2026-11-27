@@ -2472,6 +2472,9 @@ impl PreparedClosureCatalog {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct PreparedClosureSector {
     row: ProcessPhysicalLCSectorRow,
+    /// Whether an exhaustive closure enumeration that closes nothing proves
+    /// a zero colour flow (`closes_to_zero_flow`).
+    zero_flow_admitted: bool,
     expected_components: Box<[LCColorComponent]>,
     contracted_color_canonical_owner: bool,
     anchor_support: Box<[u32]>,
@@ -2498,6 +2501,14 @@ impl PreparedClosureSectorCatalog {
         let mut sectors = BTreeMap::new();
         let mut v4_trace_sector_by_anchored_word = BTreeMap::new();
         let mut contracted_open_forests = HashSet::<Box<[LCColorComponent]>>::new();
+        // Beside traces-only lines-and-traces sectors (a colour singlet
+        // exchanged between gluon groups), a single-trace flow may have no
+        // tree at the requested orders.
+        let mut traces_only_sectors_present = false;
+        for row in &process.physical_lc_sectors {
+            traces_only_sectors_present |= row.kind()? == ProcessLCSectorKind::LinesAndTraces
+                && row.open_string_range.count == 0;
+        }
         for row in process.physical_lc_sectors.iter().copied() {
             if !materialized_sector_ids.contains(&row.sector_id)
                 && strategy != RecurrenceStrategy::ContractedColorUnion
@@ -2526,6 +2537,9 @@ impl PreparedClosureSectorCatalog {
                 .into_boxed_slice();
             let prepared = PreparedClosureSector {
                 row,
+                zero_flow_admitted: row.kind()?.has_open_strings()
+                    || (row.kind()? == ProcessLCSectorKind::SingleTrace
+                        && traces_only_sectors_present),
                 expected_components: expected_components.into_boxed_slice(),
                 contracted_color_canonical_owner,
                 anchor_support: vec![row.closure_source_slot].into_boxed_slice(),
@@ -8894,9 +8908,11 @@ fn build_closures_per_sector(
 /// pairing of the lines a W joins has diagrams (c d > u s, u d~ > t b~). The
 /// Dirac-Weyl closures the enumeration cannot build are refused before, by the
 /// structural-demand pass (`DiracWeylClosureGuard`). A process none of whose
-/// sectors closes stays refused.
+/// sectors closes stays refused. Beside traces-only lines-and-traces sectors
+/// a single-trace sector may be a zero flow too (`g g > g g` through a Higgs
+/// alone has only double-trace colour).
 fn closes_to_zero_flow(sector: &PreparedClosureSector) -> RusticolResult<bool> {
-    Ok(sector.row.kind()?.has_open_strings())
+    Ok(sector.zero_flow_admitted)
 }
 
 /// The first materialized sector an all-flow union left uncovered that is not
