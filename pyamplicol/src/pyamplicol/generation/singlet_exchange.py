@@ -27,7 +27,7 @@ the external legs.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from dataclasses import dataclass
 from itertools import combinations
 
@@ -333,38 +333,68 @@ def closed_trace_groupings(
         gluons = tuple(sorted(int(label) for label in process.adjoint_labels))
         return tuple(
             partition
-            for partition in _set_partitions(gluons)
-            if len(partition) >= 2 and all(len(group) >= 2 for group in partition)
+            for partition in _set_partitions(gluons, minimum_group=2)
+            if len(partition) >= 2
         )
     if analysis is None or not analysis.trace_groups:
         return ()
-    groups = sorted(analysis.trace_groups)
-    groupings: list[tuple[tuple[int, ...], ...]] = []
-    for size in range(1, len(groups) + 1):
-        for chosen in combinations(groups, size):
-            labels = [label for group in chosen for label in group]
-            if len(labels) == len(set(labels)):
-                groupings.append(tuple(chosen))
-    return tuple(groupings)
+    return disjoint_groupings(analysis.trace_groups)
+
+
+def disjoint_groupings(
+    groups: Iterable[tuple[int, ...]],
+) -> tuple[tuple[tuple[int, ...], ...], ...]:
+    """Every non-empty set of pairwise disjoint ``groups``, by number of
+    groups and then in the lexicographic order of the sorted groups (the
+    order of ``itertools.combinations`` over them).
+
+    A grouping is extended only by a later group disjoint from the labels it
+    already holds, so the cost is the number of groupings times the number
+    of groups, not the number of subsets of the groups."""
+
+    ordered = sorted(set(groups))
+    masks = [sum(1 << label for label in group) for group in ordered]
+    found: list[tuple[tuple[int, ...], ...]] = []
+
+    def extend(start: int, chosen: tuple[int, ...], used: int) -> None:
+        for index in range(start, len(ordered)):
+            if masks[index] & used:
+                continue
+            grouping = (*chosen, index)
+            found.append(tuple(ordered[position] for position in grouping))
+            extend(index + 1, grouping, used | masks[index])
+
+    extend(0, (), 0)
+    # Depth-first order is lexicographic over all sizes; the stable sort by
+    # size keeps it within each size.
+    return tuple(sorted(found, key=len))
 
 
 def _set_partitions(
     labels: tuple[int, ...],
+    *,
+    minimum_group: int = 1,
 ) -> list[tuple[tuple[int, ...], ...]]:
-    """Every set partition of ``labels``, each group sorted, groups ordered
-    by their first label (deterministic order)."""
+    """Every set partition of ``labels`` into groups of at least
+    ``minimum_group`` labels, each group sorted, groups ordered by their
+    first label, partitions sorted (deterministic order). Each group is
+    built from the smallest remaining label, so only valid partitions are
+    generated."""
 
     if not labels:
         return [()]
     first, rest = labels[0], labels[1:]
     result: list[tuple[tuple[int, ...], ...]] = []
-    for partition in _set_partitions(rest):
-        # ``first`` starts a group of its own or joins the group of its
-        # partner set: every group is built from its minimum label.
-        result.append(((first,), *partition))
-        for index, group in enumerate(partition):
-            joined = (first, *group)
-            result.append((*partition[:index], joined, *partition[index + 1 :]))
+    for size in range(minimum_group - 1, len(rest) + 1):
+        for mates in combinations(rest, size):
+            remaining = tuple(label for label in rest if label not in mates)
+            if 0 < len(remaining) < minimum_group:
+                continue
+            group = (first, *mates)
+            result.extend(
+                (group, *partition)
+                for partition in _set_partitions(remaining, minimum_group=minimum_group)
+            )
     return sorted(
         tuple(sorted(tuple(sorted(group)) for group in partition))
         for partition in result

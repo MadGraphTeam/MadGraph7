@@ -228,7 +228,10 @@ def build_recurrence_physics(
                     "kind": "lc-flow",
                     "id": flow.public_id,
                     "index": index,
-                    "word": [labels_by_slot[slot] for slot in flow.word_source_slots],
+                    "word": _public_lc_word(
+                        flow.public_id,
+                        [labels_by_slot[slot] for slot in flow.word_source_slots],
+                    ),
                     "computed": True,
                     "representative_id": flow.public_id,
                     "coefficient": float(
@@ -780,6 +783,23 @@ def build_recurrence_color_contraction(
             f"could not build recurrence color contraction: {reason or 'unsupported'}"
         )
     return contraction_plan
+
+
+def _public_lc_word(public_id: str, word: list[int]) -> list[int]:
+    """The public word of an LC flow: its colour word, except for a
+    lines-and-traces flow (``flow:<open-line word>|<trace>|...``), whose
+    word is every label of its ID in ID order, the open-line word and then
+    each closed trace, so that it covers every coloured external label once;
+    the ID's ``|`` segments keep the partition into lines and traces."""
+
+    if "|" not in public_id:
+        return word
+    return [
+        int(label)
+        for segment in public_id.removeprefix("flow:").split("|")
+        for label in segment.split(",")
+        if label
+    ]
 
 
 def build_on_the_fly_color_contraction(

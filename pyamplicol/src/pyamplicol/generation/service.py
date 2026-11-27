@@ -8552,9 +8552,36 @@ class GenerationBackend:
             raise GenerationError(
                 "process.selected_color_sector_ids is available only for LC generation"
             )
+        run = self._run_config
+        execution_mode = (
+            str(run.evaluator.execution_mode) if run is not None else "compiled"
+        )
+        # The dry run plans the artifact's sector list: with the
+        # lines-and-traces sectors the generation adds for this lane.
+        line_trace_groupings = (
+            closed_trace_groupings(
+                process,
+                model=model,
+                max_coupling_orders=request_coupling_order_limits(
+                    self._coupling_order_limits,
+                    model,
+                    policy=self._coupling_order_policy,
+                    infer=lambda bounds: infer_minimal_coupling_order_limits(
+                        process, model=model, max_coupling_orders=bounds or None
+                    ),
+                )
+                or None,
+            )
+            if model is not None and execution_mode in _LINE_TRACE_EXECUTION_MODES
+            else ()
+        )
         color_plan = build_color_plan(
             process,
-            basis=self._fft_color_basis(process, model),
+            basis=(
+                "trace"
+                if line_trace_groupings
+                else self._fft_color_basis(process, model)
+            ),
             color_accuracy=self._color_accuracy,
             max_sectors=selection.max_color_sectors,
             reference_color_order=selection.reference_color_order,
@@ -8562,6 +8589,7 @@ class GenerationBackend:
                 model is not None
                 and model.lc_trace_reflection_equivalence_is_proven(process)
             ),
+            line_trace_partitions=line_trace_groupings,
         )
         color_plan, missing_sector_ids = _restrict_color_plan(
             color_plan,
@@ -8810,18 +8838,8 @@ class GenerationBackend:
                 model.lc_trace_reflection_equivalence_is_proven(process)
             ),
         )
-        color_plan, missing_sector_ids = _restrict_color_plan(
-            complete_color_plan,
-            selection.selected_color_sector_ids,
-        )
-        if missing_sector_ids:
-            raise GenerationError(
-                f"process {process.process!r} did not materialize requested LC "
-                "colour sector ids: "
-                + ", ".join(str(sector_id) for sector_id in missing_sector_ids)
-            )
-        if not color_plan.sectors:
-            detail = "; ".join(color_plan.diagnostics) or "no color sectors"
+        if not complete_color_plan.sectors:
+            detail = "; ".join(complete_color_plan.diagnostics) or "no color sectors"
             raise GenerationError(
                 f"process {process.process!r} has no usable color plan: {detail}"
             )
@@ -8882,11 +8900,24 @@ class GenerationBackend:
                 ),
                 line_trace_partitions=line_trace_groupings,
             )
-            color_plan, missing_sector_ids = _restrict_color_plan(
-                complete_color_plan,
-                selection.selected_color_sector_ids,
-            )
             closure_totals = None
+        # One ordered sector list (with the lines-and-traces sectors) for the
+        # cap, a fixed sector selection and the artifact.
+        color_plan, missing_sector_ids = _restrict_color_plan(
+            complete_color_plan,
+            selection.selected_color_sector_ids,
+        )
+        if missing_sector_ids:
+            raise GenerationError(
+                f"process {process.process!r} did not materialize requested LC "
+                "colour sector ids: "
+                + ", ".join(str(sector_id) for sector_id in missing_sector_ids)
+            )
+        if not color_plan.sectors:
+            detail = "; ".join(color_plan.diagnostics) or "no color sectors"
+            raise GenerationError(
+                f"process {process.process!r} has no usable color plan: {detail}"
+            )
         require_representable_singlet_exchange(
             process,
             model=model,
