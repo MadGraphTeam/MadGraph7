@@ -492,8 +492,8 @@ def test_the_sector_cap_counts_the_lines_and_traces_sectors(
     refuses a truncated colour plan (a cap below the count; a cap equal to
     it leaves no sector out and truncates nothing) and
     serves the complete plan above it; the compiled mode serves a truncated
-    plan as selected coverage (its DAG built on the complete plan); eager and
-    on-the-fly refuse any cap."""
+    plan as selected coverage (its DAG built on the complete plan); eager
+    refuses a truncating cap; on-the-fly refuses any cap."""
 
     process, orders = "g g > g g", {"QCD": 0, "QED": 0, "HIG": 2}
     points = _traces_only_reference(process, orders)["points"]
@@ -503,9 +503,9 @@ def test_the_sector_cap_counts_the_lines_and_traces_sectors(
     for cap in (7, 8, 9, 10):
         config = _config(mode, "lc", orders, max_color_sectors=cap)
         path = tmp_path / f"cap-{cap}"
-        if mode == "eager":
-            # The eager mode (being deprecated) refuses any cap of a plan with
-            # closed traces, typed.
+        if mode == "eager" and cap < 9:
+            # The eager mode (being deprecated) refuses a truncating cap of a
+            # plan with closed traces, typed.
             with pytest.raises(SingletExchangeColourError, match="eager mode"):
                 Generator(config).generate(
                     process, path, model=ModelSource.built_in_sm_heft()

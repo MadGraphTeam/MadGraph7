@@ -69,7 +69,7 @@ from ..color.plan import (
     build_color_topology_replay_certificate,
     build_lc_topology_replay_plan,
 )
-from ..color.plan_build import _canonical_cycle
+from ..color.plan_build import _canonical_cycle, _reference_lc_color_sectors
 from ..models.adjoint_color_certificate import adjoint_tree_color_basis_is_proven
 from ..models.base import CouplingOrders, Model
 from ..models.loading import CompiledModel as _CompiledModelPayload
@@ -2840,6 +2840,10 @@ def _refuse_long_closed_traces(
             )
 
 
+def _optional_list(values: Sequence[int] | None) -> list[int] | None:
+    return None if values is None else list(values)
+
+
 def _canonical_reference_word(
     process: CanonicalProcessIR,
     reference: Sequence[int] | None,
@@ -2851,7 +2855,8 @@ def _canonical_reference_word(
     label (the smaller orientation where reflections are folded). A cyclic
     respelling or a reflection names the same sector, never another."""
 
-    if reference is None:
+    if reference is None or not _reference_lc_color_sectors(process, reference):
+        # A reference that names no sector reorders nothing in any lane.
         return None
     coloured = {
         *process.fundamental_labels,
@@ -4570,11 +4575,11 @@ class GenerationBackend:
                 "reference_color_word": (
                     None
                     if selection.reference_color_order is None
-                    else list(
-                        projection.color_plan.sectors[0].trace_labels
-                        if projection.color_plan is not None
-                        and projection.color_plan.basis == "adjoint"
-                        else _canonical_reference_word(
+                    else list(projection.color_plan.sectors[0].trace_labels)
+                    if projection.color_plan is not None
+                    and projection.color_plan.basis == "adjoint"
+                    else _optional_list(
+                        _canonical_reference_word(
                             expanded.process_ir,
                             selection.reference_color_order,
                             folded=contracted_color is None

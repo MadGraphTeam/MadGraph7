@@ -152,7 +152,8 @@ def _sector_tensor_key(sector: LCColorSector, *, folded: bool) -> tuple[object, 
     else:
         traces = tuple(
             sorted(
-                _canonical_cycle(trace, folded=False) for trace in sector.closed_traces
+                _canonical_cycle(trace, folded=False)
+                for trace in getattr(sector, "closed_traces", ())
             )
         )
     return (sector.kind, lines, traces, tuple(sorted(sector.singlet_labels)))
