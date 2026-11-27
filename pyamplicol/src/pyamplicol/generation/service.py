@@ -239,7 +239,6 @@ from .recurrence_template_columnar import (
     RecurrenceTemplateInputV1,
     build_recurrence_template_input_v1,
 )
-from .runtime_amplitudes import sector_public_color_word
 from .runtime_schema import (
     RuntimeSchemaLayout,
     build_runtime_expression_schema,
@@ -1729,6 +1728,47 @@ def _invoke_rust_on_the_fly_seed_inspector_v1(
     return _validate_on_the_fly_process_seed_identity_v1(decoded)
 
 
+def _lower_selected_recurrence_sectors(
+    prepared: _PreparedProcessConstruction,
+    selected_color_sector_ids: frozenset[int] | None,
+    lower: Callable[[], _RustRecurrenceLoweringOutput],
+) -> _RustRecurrenceLoweringOutput:
+    """Lower a recurrence schedule; a generation-selected set of single-trace
+    sectors of a request whose colour is closed traces alone is refused with
+    its physics reason when it has no tree.
+
+    Beside closed traces alone (a colour singlet exchanged between gluon
+    groups) a single-trace flow may vanish identically at the requested
+    coupling orders; the complete plan serves it as zero beside its
+    traces-only sectors, but an artifact of vanishing sectors alone has no
+    amplitude to serve."""
+
+    try:
+        return lower()
+    except GenerationError as exc:
+        restricted = prepared.restricted_color_plan.sectors
+        if (
+            selected_color_sector_ids is None
+            or not restricted
+            or any(sector.kind != "single-trace" for sector in restricted)
+            or not any(
+                sector.kind == "lines-and-traces" and not sector.open_color_lines
+                for sector in prepared.complete_color_plan.sectors
+            )
+        ):
+            raise
+        raise GenerationError(
+            f"process {prepared.process.process!r}: the selected colour sectors "
+            + ", ".join(
+                str(sector_id) for sector_id in sorted(selected_color_sector_ids)
+            )
+            + " (single traces beside closed traces alone) have no tree at the "
+            "requested coupling orders; their flows vanish identically (zero "
+            "in the complete artifact), so an artifact of them alone has no "
+            f"amplitude to serve ({exc})"
+        ) from exc
+
+
 def _invoke_rust_recurrence_lowering_v2(
     builder_input: RecurrenceBuilderInputV1,
     template_input: RecurrenceTemplateInputV1,
@@ -2799,33 +2839,6 @@ def _refuse_long_closed_traces(
             )
 
 
-def _refuse_eager_lc_shared_color_words(
-    process: CanonicalProcessIR, dag: GenericDAG
-) -> None:
-    """The eager loader of this version keys an LC flow by its public word.
-    With closed traces two flows can share one (``flow:1,2,3,4`` and
-    ``flow:|1,2|3,4`` are both ``[1, 2, 3, 4]``); such a plan is refused,
-    typed, in the eager mode instead of selecting the wrong flow."""
-
-    if dag.color_plan.color_accuracy != "lc" or not _has_line_trace_sectors(
-        dag.color_plan
-    ):
-        return
-    seen: dict[tuple[int, ...], int] = {}
-    for sector in dag.color_plan.sectors:
-        word = sector_public_color_word(sector)
-        other = seen.setdefault(word, int(sector.id))
-        if other != int(sector.id):
-            raise SingletExchangeColourError(
-                f"process {process.process!r} is refused in the eager mode at "
-                "leading colour: two of its colour flows share the public word "
-                f"{list(word)} (a sector of closed gluon traces and another "
-                "sector over the same labels), and the eager loader of this "
-                "version keys a flow by its word. Generate it in the compiled, "
-                "recurrence or on-the-fly mode, or at NLC or full colour"
-            )
-
-
 class _NoModelSupportedAmplitudes(GenerationError):
     """A concrete tree-level subprocess has no amplitude in the active model."""
 
@@ -3596,12 +3609,27 @@ class GenerationBackend:
                 expansion_orders: ExpansionOrderSource | None = resolved_model.model
                 if expansion_orders is None and resolved_model.compiled is not None:
                     expansion_orders = _CompiledExpansionOrders(resolved_model.compiled)
+                # A deferred dry run builds no model; the lanes that serve
+                # lines-and-traces sectors detect their closed traces on the
+                # resolved compiled model, as generation does.
+                line_trace_model = resolved_model.model
+                if (
+                    line_trace_model is None
+                    and resolved_model.compiled is not None
+                    and self._run_config is not None
+                    and str(self._run_config.evaluator.execution_mode)
+                    in _LINE_TRACE_EXECUTION_MODES
+                ):
+                    from ..models.external import CompiledUFOModel
+
+                    line_trace_model = CompiledUFOModel(resolved_model.compiled)
                 for entry in expanded:
                     coverage.append(
                         self._plan_concrete_process(
                             entry.process_ir,
                             model=resolved_model.model,
                             expansion_orders=expansion_orders,
+                            line_trace_model=line_trace_model,
                         )
                     )
             result = GenerationPlan(
@@ -5988,41 +6016,50 @@ class GenerationBackend:
                     ) -> _RustRecurrenceLoweringOutput:
                         lowering_started = time.perf_counter()
                         try:
-                            return _invoke_rust_recurrence_lowering_v2(
-                                builder_input,
-                                model_inputs.template_input,
-                                model_inputs.direct_template_catalog,
-                                model_inputs.prepared_kernel_pack_digest,
-                                native_schedule_semantic_digest,
-                                destination,
-                                point_tile_size=(recurrence_evaluator.point_tile_size),
-                                workspace_mib=recurrence_evaluator.workspace_mib,
-                                relation_discovery_mode=mode,
-                                relation_discovery_precision_digits=(
-                                    relation_discovery.precision_digits
-                                ),
-                                relation_discovery_probe_count=(
-                                    relation_discovery.probe_count
-                                ),
-                                relation_discovery_verification_probe_count=(
-                                    relation_discovery.verification_probe_count
-                                ),
-                                relation_discovery_relative_tolerance=(
-                                    relation_discovery.relative_tolerance
-                                ),
-                                relation_discovery_absolute_tolerance=(
-                                    relation_discovery.absolute_tolerance
-                                ),
-                                relation_discovery_seed=relation_discovery.seed,
-                                color_accuracy=str(expanded.process_ir.color_accuracy),
-                                relation_discovery_evidence_json=evidence,
-                                progress_callback=(
-                                    report_native
-                                    if report_progress and native_task.sink is not None
-                                    else None
-                                ),
-                                direct_template_catalog_json=(
-                                    model_inputs.direct_template_catalog_json
+                            return _lower_selected_recurrence_sectors(
+                                prepared,
+                                selection.selected_color_sector_ids,
+                                lambda: _invoke_rust_recurrence_lowering_v2(
+                                    builder_input,
+                                    model_inputs.template_input,
+                                    model_inputs.direct_template_catalog,
+                                    model_inputs.prepared_kernel_pack_digest,
+                                    native_schedule_semantic_digest,
+                                    destination,
+                                    point_tile_size=(
+                                        recurrence_evaluator.point_tile_size
+                                    ),
+                                    workspace_mib=recurrence_evaluator.workspace_mib,
+                                    relation_discovery_mode=mode,
+                                    relation_discovery_precision_digits=(
+                                        relation_discovery.precision_digits
+                                    ),
+                                    relation_discovery_probe_count=(
+                                        relation_discovery.probe_count
+                                    ),
+                                    relation_discovery_verification_probe_count=(
+                                        relation_discovery.verification_probe_count
+                                    ),
+                                    relation_discovery_relative_tolerance=(
+                                        relation_discovery.relative_tolerance
+                                    ),
+                                    relation_discovery_absolute_tolerance=(
+                                        relation_discovery.absolute_tolerance
+                                    ),
+                                    relation_discovery_seed=relation_discovery.seed,
+                                    color_accuracy=str(
+                                        expanded.process_ir.color_accuracy
+                                    ),
+                                    relation_discovery_evidence_json=evidence,
+                                    progress_callback=(
+                                        report_native
+                                        if report_progress
+                                        and native_task.sink is not None
+                                        else None
+                                    ),
+                                    direct_template_catalog_json=(
+                                        model_inputs.direct_template_catalog_json
+                                    ),
                                 ),
                             )
                         finally:
@@ -8637,6 +8674,7 @@ class GenerationBackend:
         *,
         model: Model | None,
         expansion_orders: ExpansionOrderSource | None = None,
+        line_trace_model: Model | None = None,
     ) -> dict[str, object]:
         selection = self._process_selection
         self._validate_lc_flow_layout(selection)
@@ -8647,9 +8685,40 @@ class GenerationBackend:
             raise GenerationError(
                 "process.selected_color_sector_ids is available only for LC generation"
             )
+        run = self._run_config
+        execution_mode = (
+            str(run.evaluator.execution_mode) if run is not None else "compiled"
+        )
+        # The dry run plans the artifact's sector list: with the
+        # lines-and-traces sectors the generation adds for this lane.
+        trace_model = model if model is not None else line_trace_model
+        line_trace_groupings = (
+            closed_trace_groupings(
+                process,
+                model=trace_model,
+                max_coupling_orders=request_coupling_order_limits(
+                    self._coupling_order_limits,
+                    trace_model,
+                    policy=self._coupling_order_policy,
+                    infer=lambda bounds: infer_minimal_coupling_order_limits(
+                        process, model=trace_model, max_coupling_orders=bounds or None
+                    ),
+                )
+                or None,
+            )
+            if trace_model is not None and execution_mode in _LINE_TRACE_EXECUTION_MODES
+            else ()
+        )
+        if line_trace_groupings:
+            # The plan with closed traces is the one generation builds.
+            model = trace_model
         color_plan = build_color_plan(
             process,
-            basis=self._fft_color_basis(process, model),
+            basis=(
+                "trace"
+                if line_trace_groupings
+                else self._fft_color_basis(process, model)
+            ),
             color_accuracy=self._color_accuracy,
             max_sectors=selection.max_color_sectors,
             reference_color_order=selection.reference_color_order,
@@ -8657,6 +8726,7 @@ class GenerationBackend:
                 model is not None
                 and model.lc_trace_reflection_equivalence_is_proven(process)
             ),
+            line_trace_partitions=line_trace_groupings,
         )
         color_plan, missing_sector_ids = _restrict_color_plan(
             color_plan,
@@ -8823,8 +8893,6 @@ class GenerationBackend:
                 f"process {process.process!r} DAG was unexpectedly truncated"
             )
         _refuse_long_closed_traces(process, dag, self._eager_execution_enabled)
-        if self._eager_execution_enabled:
-            _refuse_eager_lc_shared_color_words(process, dag)
         if not dag.has_amplitudes:
             raise _NoModelSupportedAmplitudes(
                 f"process {process.process!r} has no model-supported tree-level "
@@ -8908,18 +8976,8 @@ class GenerationBackend:
                 model.lc_trace_reflection_equivalence_is_proven(process)
             ),
         )
-        color_plan, missing_sector_ids = _restrict_color_plan(
-            complete_color_plan,
-            selection.selected_color_sector_ids,
-        )
-        if missing_sector_ids:
-            raise GenerationError(
-                f"process {process.process!r} did not materialize requested LC "
-                "colour sector ids: "
-                + ", ".join(str(sector_id) for sector_id in missing_sector_ids)
-            )
-        if not color_plan.sectors:
-            detail = "; ".join(color_plan.diagnostics) or "no color sectors"
+        if not complete_color_plan.sectors:
+            detail = "; ".join(complete_color_plan.diagnostics) or "no color sectors"
             raise GenerationError(
                 f"process {process.process!r} has no usable color plan: {detail}"
             )
@@ -8981,11 +9039,24 @@ class GenerationBackend:
                 fold_trace_reflections=False,
                 line_trace_partitions=line_trace_groupings,
             )
-            color_plan, missing_sector_ids = _restrict_color_plan(
-                complete_color_plan,
-                selection.selected_color_sector_ids,
-            )
             closure_totals = None
+        # One ordered sector list (with the lines-and-traces sectors) for the
+        # cap, a fixed sector selection and the artifact.
+        color_plan, missing_sector_ids = _restrict_color_plan(
+            complete_color_plan,
+            selection.selected_color_sector_ids,
+        )
+        if missing_sector_ids:
+            raise GenerationError(
+                f"process {process.process!r} did not materialize requested LC "
+                "colour sector ids: "
+                + ", ".join(str(sector_id) for sector_id in missing_sector_ids)
+            )
+        if not color_plan.sectors:
+            detail = "; ".join(color_plan.diagnostics) or "no color sectors"
+            raise GenerationError(
+                f"process {process.process!r} has no usable color plan: {detail}"
+            )
         require_representable_singlet_exchange(
             process,
             model=model,

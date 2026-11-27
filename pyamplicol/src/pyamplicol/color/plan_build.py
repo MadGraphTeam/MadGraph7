@@ -79,20 +79,30 @@ def build_color_plan(
             return plan
         # Two or more closed traces without an open line (a colour singlet
         # exchanged between two gluon groups): "lines-and-traces" sectors
-        # with no open line, after the single-trace ones.
+        # with no open line, after the single-trace ones, under the same cap.
+        traced, truncated = _capped_line_trace_sectors(
+            _line_trace_sectors(
+                (),
+                (),
+                adjoint_labels,
+                singlet_labels,
+                line_trace_partitions,
+                first_id=len(plan.sectors),
+                color_accuracy=color_accuracy,
+            ),
+            existing=len(plan.sectors),
+            max_sectors=max_sector_count,
+        )
+        if not truncated:
+            return replace(plan, sectors=(*plan.sectors, *traced))
         return replace(
             plan,
-            sectors=(
-                *plan.sectors,
-                *_line_trace_sectors(
-                    (),
-                    (),
-                    adjoint_labels,
-                    singlet_labels,
-                    line_trace_partitions,
-                    first_id=len(plan.sectors),
-                    color_accuracy=color_accuracy,
-                ),
+            sectors=(*plan.sectors, *traced),
+            truncated=True,
+            diagnostics=(
+                *plan.diagnostics,
+                "leading-colour trace enumeration reached "
+                f"max_sectors={max_sector_count}",
             ),
         )
 
@@ -145,7 +155,9 @@ def build_color_plan(
             break
 
     if line_trace_partitions and not truncated:
-        sectors.extend(
+        # The lines-and-traces sectors follow the open-line sectors in the one
+        # ordered list that max_sectors caps.
+        traced, truncated = _capped_line_trace_sectors(
             _line_trace_sectors(
                 fundamental_legs,
                 antifundamental_legs,
@@ -154,8 +166,11 @@ def build_color_plan(
                 line_trace_partitions,
                 first_id=len(sectors),
                 color_accuracy=color_accuracy,
-            )
+            ),
+            existing=len(sectors),
+            max_sectors=max_sector_count,
         )
+        sectors.extend(traced)
     diagnostics: tuple[str, ...] = ()
     if truncated:
         diagnostics = (
@@ -168,6 +183,22 @@ def build_color_plan(
         diagnostics=diagnostics,
         truncated=truncated,
     )
+
+
+def _capped_line_trace_sectors(
+    sectors: Sequence[LCColorSector],
+    *,
+    existing: int,
+    max_sectors: int | None,
+) -> tuple[tuple[LCColorSector, ...], bool]:
+    """The lines-and-traces sectors that fit under ``max_sectors`` after
+    ``existing`` sectors, and whether the enumeration reached the cap (as for
+    every other sector: reaching it, the plan is marked truncated)."""
+
+    sectors = tuple(sectors)
+    if max_sectors is None or not sectors or existing + len(sectors) < max_sectors:
+        return sectors, False
+    return sectors[: max(max_sectors - existing, 0)], True
 
 
 def _normalize_sector_cap(value: int | None) -> int | None:

@@ -365,16 +365,24 @@ def test_a_singlet_between_two_quark_lines_through_the_effective_vertex(
 @pytest.mark.parametrize("mode", _MODES)
 def test_a_singlet_between_two_gluon_groups_is_served(generate, mode: str) -> None:
     """``g g > g g`` through two effective vertices: the colour is a product of
-    two closed traces, a lines-and-traces sector without an open line; every
-    mode serves it, equal to MadGraph (no QED tree: the QED <= 0 reference)."""
+    two closed traces with no open line, a lines-and-traces sector; every mode
+    serves it, equal to MadGraph's heft, split orders included (its ``HIG``
+    expansion order raised to 99, the pseudoscalar ``h1`` decoupled)."""
 
+    process, orders = "g g > g g", {"QCD": 2, "QED": 0, "HIG": 2}
     reference = _references("line-trace-traces-only")["g g > g g QCD=2 QED=0 HIG=2"]
-    runtime = Runtime.load(
-        generate("g g > g g", mode, "full", {"QCD": 2, "QED": 1, "HIG": 2})
-    )
+    runtime = Runtime.load(generate(process, mode, "full", orders))
     values = _real(runtime.evaluate(reference["points"]))
     for value, row in zip(values, reference["partials"], strict=True):
         assert abs(value - math.fsum(row)) <= 1e-12 * _scale(row)
+    if mode not in ("recurrence", "compiled"):
+        return
+    split = runtime.evaluate_orders(reference["points"])
+    for index, order in enumerate(reference["squared_orders"]):
+        label = tuple(sorted((name, power) for name, power in order.items() if power))
+        for point, row in enumerate(reference["partials"]):
+            actual = _real(split.for_order(label))[point]
+            assert abs(actual - row[index]) <= 1e-12 * _scale(row), (point, label)
 
 
 @pytest.mark.parametrize("mode", ("compiled", "eager"))

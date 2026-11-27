@@ -38,6 +38,7 @@ from pathlib import Path
 import pytest
 
 from pyamplicol import Generator, ModelSource, Runtime
+from pyamplicol.api.errors import GenerationError
 from pyamplicol.config import (
     ColorConfig,
     EvaluatorConfig,
@@ -64,13 +65,13 @@ def _references(tag: str) -> dict[str, dict[str, object]]:
     return {entry["process"]: entry for entry in payload["processes"]}
 
 
-def _config(mode: str, accuracy: str, orders: dict[str, int]) -> RunConfig:
+def _config(mode: str, accuracy: str, orders: dict[str, int], **selection) -> RunConfig:
     return RunConfig(
         action="generate",
         model=ModelConfig(cache=False),
         color=ColorConfig(accuracy=accuracy),
         process=ProcessConfig(
-            coupling_order_policy="explicit", max_coupling_orders=orders
+            coupling_order_policy="explicit", max_coupling_orders=orders, **selection
         ),
         generation=GenerationConfig(
             workers=1,
@@ -369,14 +370,8 @@ def test_closed_traces_without_open_lines_at_leading_colour(generate) -> None:
 
     orders = {"QCD": 0, "QED": 0, "HIG": 2}
     points = _traces_only_reference("g g > g g", orders)["points"]
-    # The eager loader of this version keys a flow by its public word, which
-    # flow:|1,2|3,4 shares with flow:1,2,3,4: refused, typed.
-    with pytest.raises(SingletExchangeColourError, match="share the public word"):
-        generate("g g > g g", "eager", "lc", orders)
     runtimes = {
-        mode: Runtime.load(generate("g g > g g", mode, "lc", orders))
-        for mode in _MODES
-        if mode != "eager"
+        mode: Runtime.load(generate("g g > g g", mode, "lc", orders)) for mode in _MODES
     }
     expected = _real(runtimes["recurrence"].evaluate(points))
     for mode, runtime in runtimes.items():
@@ -393,3 +388,217 @@ def test_closed_traces_without_open_lines_at_leading_colour(generate) -> None:
         assert nonzero == {"flow:|1,2|3,4", "flow:|1,3|2,4", "flow:|1,4|2,3"}
         for value, target in zip(total, values, strict=True):
             assert value == pytest.approx(target, rel=1e-12, abs=0.0), mode
+
+
+# One ordered sector list: the dry run, a fixed sector selection and the
+# sector cap see the lines-and-traces sectors after the existing ones.
+_SECTOR_AXIS = (
+    pytest.param("g g > t t~", {"QCD": 2, "QED": 1, "HIG": 1}, 3, id="line-trace"),
+    pytest.param("g g > g g", {"QCD": 0, "QED": 0, "HIG": 2}, 9, id="traces-only"),
+)
+
+
+@pytest.mark.parametrize("mode", _MODES)
+@pytest.mark.parametrize(("process", "orders", "count"), _SECTOR_AXIS)
+def test_the_dry_run_counts_the_sectors_of_the_artifact(
+    generate, process: str, orders, count: int, mode: str
+) -> None:
+    plan = Generator(_config(mode, "lc", orders)).plan(
+        process, model=ModelSource.built_in_sm_heft()
+    )
+    (record,) = plan.estimated_coverage["processes"]
+    runtime = Runtime.load(generate(process, mode, "lc", orders))
+    assert record["color_sector_count"] == len(runtime.physics.color_flows) == count
+    assert record["color_coverage"] == "complete"
+
+
+@pytest.mark.parametrize(
+    ("process", "orders", "count"),
+    [_SECTOR_AXIS[0], pytest.param(*_SECTOR_AXIS[1].values, marks=_NIGHTLY)],
+)
+def test_each_sector_generated_alone_equals_its_selection(
+    generate, tmp_path: Path, process: str, orders, count: int
+) -> None:
+    """Every sector of the public axis, the lines-and-traces ones included,
+    is a recurrence artifact of its own whose value is the selection of its
+    flow in the complete artifact; the sectors sum to the inclusive value.
+    Beside closed traces alone a single trace without a tree at these orders
+    (pure Higgs exchange) is zero in the complete artifact and refused alone
+    with that reason."""
+
+    points = (
+        _references("line-trace")[process]["points"]
+        if process == "g g > t t~"
+        else _traces_only_reference(process, orders)["points"]
+    )
+    complete = Runtime.load(generate(process, "recurrence", "lc", orders))
+    on_the_fly = Runtime.load(generate(process, "on-the-fly", "lc", orders))
+    ids = [flow.id for flow in complete.physics.color_flows]
+    assert ids == [flow.id for flow in on_the_fly.physics.color_flows]
+    assert len(ids) == count and any("|" in flow for flow in ids)
+    total = [0.0] * len(points)
+    for index, flow in enumerate(ids):
+        expected = _real(complete.evaluate(points, color_flows=[flow]))
+        path = tmp_path / f"sector-{index}"
+        generator = Generator(
+            _config("recurrence", "lc", orders, selected_color_sector_ids=[index])
+        )
+        if "|" not in flow and not any(value != 0.0 for value in expected):
+            # The same answer in every lane: zero at evaluation-time selection
+            # (on-the-fly refuses every generation-time selection by its rule).
+            assert not any(
+                value != 0.0
+                for value in _real(on_the_fly.evaluate(points, color_flows=[flow]))
+            )
+            with pytest.raises(GenerationError, match="have no tree"):
+                generator.generate(process, path, model=ModelSource.built_in_sm_heft())
+            continue
+        generator.generate(process, path, model=ModelSource.built_in_sm_heft())
+        alone = Runtime.load(path)
+        assert [entry.id for entry in alone.physics.color_flows] == [flow]
+        for point, (value, target) in enumerate(
+            zip(_real(alone.evaluate(points)), expected, strict=True)
+        ):
+            assert value == pytest.approx(target, rel=1e-12, abs=0.0), (flow, point)
+            total[point] += value
+    for value, target in zip(total, _real(complete.evaluate(points)), strict=True):
+        assert value == pytest.approx(target, rel=1e-12, abs=0.0)
+
+
+@_NIGHTLY
+@pytest.mark.parametrize("mode", _MODES)
+def test_the_sector_cap_counts_the_lines_and_traces_sectors(
+    generate, tmp_path: Path, mode: str
+) -> None:
+    """``g g > g g`` through Higgs exchanges has six single-trace and three
+    double-trace sectors. Each lane keeps its rule for a cap: recurrence
+    refuses a truncated colour plan (a cap below or at the count; the
+    enumeration reaching the cap is truncated, as for every sector) and
+    serves the complete plan above it; on-the-fly refuses any cap."""
+
+    process, orders = "g g > g g", {"QCD": 0, "QED": 0, "HIG": 2}
+    points = _traces_only_reference(process, orders)["points"]
+    inclusive = _real(
+        Runtime.load(generate(process, mode, "lc", orders)).evaluate(points)
+    )
+    for cap in (7, 9, 10):
+        config = _config(mode, "lc", orders, max_color_sectors=cap)
+        path = tmp_path / f"cap-{cap}"
+        if mode == "on-the-fly":
+            with pytest.raises(GenerationError, match="max_color_sectors"):
+                Generator(config).generate(
+                    process, path, model=ModelSource.built_in_sm_heft()
+                )
+            continue
+        (record,) = (
+            Generator(config)
+            .plan(process, model=ModelSource.built_in_sm_heft())
+            .estimated_coverage["processes"]
+        )
+        assert record["color_sector_count"] == min(cap, 9)
+        assert record["color_coverage"] == ("complete" if cap > 9 else "selected")
+        if cap <= 9:
+            with pytest.raises(GenerationError, match="truncated color plans"):
+                Generator(config).generate(
+                    process, path, model=ModelSource.built_in_sm_heft()
+                )
+            continue
+        Generator(config).generate(process, path, model=ModelSource.built_in_sm_heft())
+        capped = Runtime.load(path)
+        assert len(capped.physics.color_flows) == 9
+        for value, target in zip(
+            _real(capped.evaluate(points)), inclusive, strict=True
+        ):
+            assert value == pytest.approx(target, rel=1e-12, abs=0.0)
+
+
+def test_the_plan_of_six_gluons_beside_a_top_line_takes_seconds(monkeypatch) -> None:
+    """``g g > t t~ g g g g`` (QCD <= 6, QED <= 1, HIG <= 1) has 57 candidate
+    closed-trace groups and 202 disjoint groupings of them; both lanes plan
+    its 2,119 LC sectors (720 open-line words, then for each grouping the
+    open-line words of the remaining gluons times the cyclic words of each
+    trace) without enumerating the subsets of the candidates."""
+
+    import time
+
+    import pyamplicol.generation.service as service
+
+    seen: list[tuple[tuple[tuple[int, ...], ...], ...]] = []
+    original = service.closed_trace_groupings
+
+    def recorded(*args, **kwargs):
+        seen.append(original(*args, **kwargs))
+        return seen[-1]
+
+    monkeypatch.setattr(service, "closed_trace_groupings", recorded)
+    orders = {"QCD": 6, "QED": 1, "HIG": 1}
+    for mode in _MODES:
+        seen.clear()
+        started = time.perf_counter()
+        (record,) = (
+            Generator(_config(mode, "lc", orders))
+            .plan("g g > t t~ g g g g", model=ModelSource.built_in_sm_heft())
+            .estimated_coverage["processes"]
+        )
+        assert time.perf_counter() - started < 300.0, mode
+        (groupings,) = set(seen)
+        assert len(groupings) == 202, mode
+        expected = math.factorial(6) + sum(
+            math.factorial(6 - sum(len(trace) for trace in grouping))
+            * math.prod(math.factorial(len(trace) - 1) for trace in grouping)
+            for grouping in groupings
+        )
+        assert record["color_sector_count"] == expected == 2119, mode
+        assert record["color_coverage"] == "complete", mode
+
+
+@pytest.mark.parametrize("mode", _MODES)
+@pytest.mark.parametrize("accuracy", ["full", pytest.param("nlc", marks=_NIGHTLY)])
+def test_two_open_lines_beside_a_closed_trace_match_madgraph(
+    generate, accuracy: str, mode: str
+) -> None:
+    """``g g > t t~ u u~`` through ``g g -> H*`` beside two open lines: the
+    sectors that permute whole open strings around the same closed trace
+    alias one colour tensor (one owner in the contraction, the structural-zero
+    certificate and the helicity-selector companion). Full colour and NLC
+    (which keeps every power of N_c here) equal MadGraph heft."""
+
+    orders = {"QCD": 2, "QED": 1, "HIG": 1}
+    (reference,) = _references("line-trace-two-lines").values()
+    runtime = Runtime.load(generate("g g > t t~ u u~", mode, accuracy, orders))
+    _assert_matches_madgraph(runtime, reference, orders, mode)
+
+
+@pytest.mark.parametrize("mode", ["recurrence", "on-the-fly", "compiled", "eager"])
+def test_lines_and_traces_artifacts_declare_their_capability(generate, mode: str):
+    """An artifact with lines-and-traces flows declares the capability on
+    the runtime and on each process, so a reader without it refuses the
+    artifact by that declaration instead of misreading its flows (the eager
+    plan keys such a flow by its segmented ID). ``g g > g g`` through Higgs
+    exchanges holds traces-only flows whose flattened words equal those of
+    single traces (``flow:|1,2|3,4`` and ``flow:1,2,3,4``); each selection
+    resolves to its own flow and the selections sum to the total."""
+
+    import pyamplicol.generation.service as service
+
+    if mode in {"compiled", "eager"} and (
+        mode not in service._LINE_TRACE_EXECUTION_MODES
+    ):
+        pytest.skip(f"this head refuses lines-and-traces sectors in {mode}")
+    process, orders = "g g > g g", {"QCD": 0, "QED": 0, "HIG": 2}
+    path = generate(process, mode, "lc", orders)
+    manifest = json.loads((path / "artifact.json").read_text(encoding="utf-8"))
+    for owner in (manifest["runtime"], *manifest["processes"]):
+        assert _CAPABILITY in owner["required_runtime_capabilities"]
+    runtime = Runtime.load(path)
+    points = _traces_only_reference(process, orders)["points"]
+    flows = [flow.id for flow in runtime.physics.color_flows]
+    assert "flow:1,2,3,4" in flows and "flow:|1,2|3,4" in flows
+    total = [0.0] * len(points)
+    for flow in flows:
+        for index, value in enumerate(
+            _real(runtime.evaluate(points, color_flows=[flow]))
+        ):
+            total[index] += value
+    for value, target in zip(total, _real(runtime.evaluate(points)), strict=True):
+        assert value == pytest.approx(target, rel=1e-12, abs=0.0)

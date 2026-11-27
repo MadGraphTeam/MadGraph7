@@ -110,8 +110,7 @@ def test_truncated_colour_of_closed_traces_matches_madgraph(
 ) -> None:
     """Totals and every squared-order partial at LC and NLC. Refused, typed: a
     closed trace of three gluons (``g g > g g g``) and three closed traces
-    (``g g > g g g g``) in the compiled colour engine, and LC in the eager
-    mode, whose loader keys a flow by its public word."""
+    (``g g > g g g g``) in the compiled colour engine."""
 
     reference = _reference(process, orders)
     expected = reference[accuracy]
@@ -123,10 +122,6 @@ def test_truncated_colour_of_closed_traces_matches_madgraph(
     elif mode in _DAG_MODES and process == "g g > g g g g":
         # Three closed traces: the compiled colour engine refuses, typed.
         refusal = "three or more gluon traces"
-    elif mode == "eager" and accuracy == "lc":
-        # The eager loader of this version keys a flow by its public word:
-        # flow:|1,2|3,4 and flow:1,2,3,4 are both [1, 2, 3, 4].
-        refusal = "share the public word"
     if refusal is not None:
         with pytest.raises(SingletExchangeColourError, match=refusal):
             Generator(_config(mode, accuracy, orders)).generate(

@@ -1419,8 +1419,8 @@ fn native_color_selector_catalog(
                     )));
                 };
                 (
-                    u32_color_word(&flow.word, &flow.id)?,
-                    u32_color_word(&representative.word, &representative.id)?,
+                    color_selector_key(&flow.id, &flow.word)?,
+                    color_selector_key(&representative.id, &representative.word)?,
                     flow.computed,
                 )
             }
@@ -1439,6 +1439,53 @@ fn native_color_selector_catalog(
         }
     }
     Ok(result)
+}
+
+/// Separator between the segments of a lines-and-traces selector key. It is
+/// never a label: colour-word labels are external-leg labels (1-based leg
+/// positions, bounded by the number of external legs), and
+/// [`color_selector_key`] refuses a label equal to it.
+pub(crate) const LINE_TRACE_SEGMENT_SEPARATOR: u32 = u32::MAX;
+
+/// The key that matches a compact native colour selector with its public
+/// flow: the flow's word, or, for a lines-and-traces flow (an ID
+/// `flow:<open-line word>|<trace>|...`), the ID's segments joined by
+/// [`LINE_TRACE_SEGMENT_SEPARATOR`]. The flattened words of two flows can
+/// agree with different partitions (`flow:|1,2|3,4` and the single trace
+/// `flow:1,2,3,4` are both `[1, 2, 3, 4]`); the segmented key keeps them
+/// apart. The public word of such a flow must be its ID's labels in order.
+fn color_selector_key(color_id: &str, word: &[usize]) -> RusticolResult<Vec<u32>> {
+    let flat = u32_color_word(word, color_id)?;
+    let Some((open, traces)) = split_line_trace_color_id(color_id)? else {
+        return Ok(flat);
+    };
+    let mut key = Vec::with_capacity(flat.len() + traces.len());
+    let mut labels = Vec::with_capacity(flat.len());
+    for (position, segment) in std::iter::once(&open).chain(&traces).enumerate() {
+        if position > 0 {
+            key.push(LINE_TRACE_SEGMENT_SEPARATOR);
+        }
+        for label in segment {
+            let label = u32::try_from(*label)
+                .ok()
+                .filter(|label| *label != LINE_TRACE_SEGMENT_SEPARATOR)
+                .ok_or_else(|| {
+                    RusticolError::artifact(format!(
+                        "public color component {color_id:?} contains a label that is \
+                         not a leg label"
+                    ))
+                })?;
+            key.push(label);
+            labels.push(label);
+        }
+    }
+    if labels != flat {
+        return Err(RusticolError::integrity(format!(
+            "public lines-and-traces color flow {color_id:?} has a word {flat:?} that \
+             is not its ID's labels in order"
+        )));
+    }
+    Ok(key)
 }
 
 fn u32_color_word(word: &[usize], color_id: &str) -> RusticolResult<Vec<u32>> {
@@ -2081,6 +2128,46 @@ mod compact_reduction_tests {
             hydrated.physical_color_ids,
             ["flow:2,7,8,9,10,1", "flow:2,10,7,8,9,1"]
         );
+    }
+
+    #[test]
+    fn keys_lines_and_traces_selectors_by_their_segmented_id() {
+        let mut physics = compact_physics();
+        physics.color_accuracy = ColorAccuracy::Lc;
+        let flow = |id: &str, index: usize, word: Vec<usize>| {
+            ColorComponent::LcFlow(LcColorFlow {
+                id: id.to_string(),
+                index,
+                word,
+                computed: true,
+                representative_id: id.to_string(),
+                coefficient: 1.0,
+            })
+        };
+        physics.color_components = vec![
+            flow("flow:1,2,3,4", 0, vec![1, 2, 3, 4]),
+            flow("flow:|1,2|3,4", 1, vec![1, 2, 3, 4]),
+            flow("flow:3,4|1,2", 2, vec![3, 4, 1, 2]),
+        ];
+        let catalog = native_color_selector_catalog(&physics).unwrap();
+        let separator = LINE_TRACE_SEGMENT_SEPARATOR;
+        let resolve = |word: &[u32]| resolve_native_color_selector_id(&catalog, word, word, true);
+        assert_eq!(resolve(&[1, 2, 3, 4]).unwrap(), "flow:1,2,3,4");
+        assert_eq!(
+            resolve(&[separator, 1, 2, separator, 3, 4]).unwrap(),
+            "flow:|1,2|3,4"
+        );
+        assert_eq!(resolve(&[3, 4, separator, 1, 2]).unwrap(), "flow:3,4|1,2");
+        assert!(resolve(&[3, 4, 1, 2]).is_err());
+
+        physics.color_components = vec![flow("flow:3,4|1,2", 0, vec![3, 4])];
+        assert!(native_color_selector_catalog(&physics).is_err());
+        physics.color_components = vec![flow(
+            "flow:3,4294967295|1,2",
+            0,
+            vec![3, 4_294_967_295, 1, 2],
+        )];
+        assert!(native_color_selector_catalog(&physics).is_err());
     }
 
     #[test]
