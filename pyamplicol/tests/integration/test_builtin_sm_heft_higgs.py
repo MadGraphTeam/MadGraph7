@@ -373,12 +373,33 @@ def test_a_singlet_between_two_quark_lines_through_the_effective_vertex(
 
 
 @pytest.mark.parametrize("mode", _MODES)
-def test_a_singlet_between_two_gluon_groups_is_refused(generate, mode: str) -> None:
+def test_a_singlet_between_two_gluon_groups_is_served_in_the_tree_modes(
+    generate, mode: str
+) -> None:
     """``g g > g g`` through two effective vertices: the colour is a product of
-    two closed traces, which no sector carries."""
+    two closed traces with no open line. The recurrence and on-the-fly modes
+    carry it as lines-and-traces sectors and equal MadGraph's heft, split
+    orders included (its ``HIG`` expansion order raised to 99, the
+    pseudoscalar ``h1`` decoupled); the compiled and eager modes refuse it."""
 
-    with pytest.raises(SingletExchangeColourError, match="closed gluon trace"):
-        generate("g g > g g", mode, "full", {"QCD": 2, "QED": 1, "HIG": 2})
+    process, orders = "g g > g g", {"QCD": 2, "QED": 0, "HIG": 2}
+    if mode in ("compiled", "eager"):
+        with pytest.raises(SingletExchangeColourError, match="closed gluon trace"):
+            generate(process, mode, "full", orders)
+        return
+    reference = _references("line-trace-traces-only")["g g > g g QCD=2 QED=0 HIG=2"]
+    runtime = Runtime.load(generate(process, mode, "full", orders))
+    values = _real(runtime.evaluate(reference["points"]))
+    for value, row in zip(values, reference["partials"], strict=True):
+        assert abs(value - math.fsum(row)) <= 1e-12 * _scale(row)
+    if mode != "recurrence":
+        return
+    split = runtime.evaluate_orders(reference["points"])
+    for index, order in enumerate(reference["squared_orders"]):
+        label = tuple(sorted((name, power) for name, power in order.items() if power))
+        for point, row in enumerate(reference["partials"]):
+            actual = _real(split.for_order(label))[point]
+            assert abs(actual - row[index]) <= 1e-12 * _scale(row), (point, label)
 
 
 @pytest.mark.parametrize("mode", ("compiled", "eager"))
