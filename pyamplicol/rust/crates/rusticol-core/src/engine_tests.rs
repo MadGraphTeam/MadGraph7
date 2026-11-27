@@ -1163,6 +1163,18 @@ fn process_group_member_relabels_flavours_and_reverses_lc_words() {
     );
     assert_eq!(charge_conjugate_color_id("flow:singlet"), "flow:singlet");
     assert_eq!(charge_conjugate_color_id("flow:7"), "flow:7");
+    // A lines-and-traces flow reverses its open line and every closed trace,
+    // each trace re-anchored at its minimum label; conjugation is an
+    // involution.
+    assert_eq!(charge_conjugate_color_id("flow:3,4|1,2"), "flow:4,3|1,2");
+    assert_eq!(
+        charge_conjugate_color_id("flow:5,6,7|1,2,3|4,8"),
+        "flow:7,6,5|1,3,2|4,8"
+    );
+    assert_eq!(
+        charge_conjugate_color_id(&charge_conjugate_color_id("flow:5,6,7|1,2,3|4,8")),
+        "flow:5,6,7|1,2,3|4,8"
+    );
     assert_eq!(
         charge_conjugate_color_id("color:contracted"),
         "color:contracted"

@@ -589,21 +589,23 @@ impl OnTheFlyCompactSelectorAdapterV1 {
             }
         }
         let canonical = canonical_color_id(&labels);
-        if canonical != value {
+        if canonical != value || canonical_trace_segments(labels.clone()) != labels {
             return Err(invalid(format!("LC color ID {value:?} is not canonical")));
         }
-        let representative_labels = labels
-            .iter()
-            .map(|label| {
-                if *label == TRACE_SEPARATOR {
-                    return Ok(TRACE_SEPARATOR);
-                }
-                self.representative_label_by_public_label
-                    .get(label)
-                    .copied()
-                    .ok_or_else(|| invalid("LC color ID contains an unknown external label"))
-            })
-            .collect::<RusticolResult<Vec<_>>>()?;
+        let representative_labels = canonical_trace_segments(
+            labels
+                .iter()
+                .map(|label| {
+                    if *label == TRACE_SEPARATOR {
+                        return Ok(TRACE_SEPARATOR);
+                    }
+                    self.representative_label_by_public_label
+                        .get(label)
+                        .copied()
+                        .ok_or_else(|| invalid("LC color ID contains an unknown external label"))
+                })
+                .collect::<RusticolResult<Vec<_>>>()?,
+        );
         let selector = self.selector_from_labels(&representative_labels)?;
         Ok((representative_labels.into_boxed_slice(), selector))
     }
@@ -887,7 +889,7 @@ impl OnTheFlyCompactSelectorAdapterV1 {
                     .ok_or_else(|| integrity("representative LC label has no public alias"))
             })
             .collect::<RusticolResult<Vec<_>>>()
-            .map(Vec::into_boxed_slice)
+            .map(|labels| canonical_trace_segments(labels).into_boxed_slice())
     }
 
     fn helicity_ordinal(&self, values: &[i32]) -> RusticolResult<usize> {
@@ -1584,6 +1586,38 @@ fn canonical_color_id(word: &[u32]) -> String {
                 .join("|")
         )
     }
+}
+
+/// Re-anchor every closed trace of a lines-and-traces label word at its
+/// minimum label and order the traces by first label (the image of a trace
+/// under a relabelling); the open-line word and every other word are kept.
+fn canonical_trace_segments(labels: Vec<u32>) -> Vec<u32> {
+    if !labels.contains(&TRACE_SEPARATOR) {
+        return labels;
+    }
+    let mut words = labels.split(|label| *label == TRACE_SEPARATOR);
+    let open = words.next().unwrap_or_default().to_vec();
+    let mut traces = words
+        .map(|trace| {
+            let mut trace = trace.to_vec();
+            if let Some(anchor) = trace
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, label)| **label)
+                .map(|(position, _)| position)
+            {
+                trace.rotate_left(anchor);
+            }
+            trace
+        })
+        .collect::<Vec<_>>();
+    traces.sort_unstable();
+    let mut result = open;
+    for trace in traces {
+        result.push(TRACE_SEPARATOR);
+        result.extend(trace);
+    }
+    result
 }
 
 /// Public flattened word of an LC flow: a lines-and-traces flow lists its
@@ -2429,6 +2463,34 @@ mod tests {
             assert!(adapter.parse_color_id(id).is_err(), "{id}");
         }
         assert!(adapter.color_at(9).is_err());
+    }
+
+    /// An artifact alias relabels a lines-and-traces flow label by label and
+    /// re-anchors each trace at its minimum public label.
+    #[test]
+    fn lines_and_traces_ids_follow_alias_permutations_with_reanchored_traces() {
+        let representative = with_line_trace_partitions(
+            adapter(&[
+                (1, OnTheFlyExternalColorRoleV1::Adjoint, &[-1, 1]),
+                (2, OnTheFlyExternalColorRoleV1::Adjoint, &[-1, 1]),
+                (3, OnTheFlyExternalColorRoleV1::Adjoint, &[-1, 1]),
+                (4, OnTheFlyExternalColorRoleV1::Fundamental, &[-1, 1]),
+                (5, OnTheFlyExternalColorRoleV1::Antifundamental, &[-1, 1]),
+            ]),
+            &[&[&[1, 2, 3]]],
+        );
+        let (word, _) = representative.parse_color_id("flow:4,5|1,2,3").unwrap();
+        let ordinal = representative.color_ordinal(&word).unwrap();
+        // Public slots: representative 1 -> 3, 2 -> 1, 3 -> 2.
+        let aliased = representative
+            .with_public_permutation(&[2, 0, 1, 3, 4])
+            .unwrap();
+        let public = aliased.public_labels_from_representative(&word).unwrap();
+        assert_eq!(canonical_color_id(&public), "flow:4,5|1,2,3");
+        let (parsed, _) = aliased.parse_color_id("flow:4,5|1,2,3").unwrap();
+        assert_eq!(parsed, word);
+        assert_eq!(aliased.color_ordinal(&parsed).unwrap(), ordinal);
+        assert!(aliased.parse_color_id("flow:4,5|2,3,1").is_err());
     }
 
     #[test]
