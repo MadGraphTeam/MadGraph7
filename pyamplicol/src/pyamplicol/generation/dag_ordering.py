@@ -418,6 +418,12 @@ def _line_local_singlet_extras_allowed(
     extra_set = set(extras)
     if not extra_set:
         return True
+    if sector.kind == "lines-and-traces":
+        # A closed trace joins an open-line current only as a whole (through
+        # the colour singlet it closed into).
+        for trace in sector.closed_traces:
+            if set(trace) <= extra_set:
+                extra_set -= set(trace)
     if sector.kind != "open-lines":
         return extra_set.issubset(set(sector.singlet_labels))
     return extra_set.issubset(set(sector.singlet_labels))
