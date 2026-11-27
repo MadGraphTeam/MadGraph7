@@ -240,7 +240,10 @@ from .runtime_schema import (
     build_runtime_expression_schema,
     build_runtime_schema_layout,
 )
-from .singlet_exchange import require_representable_singlet_exchange
+from .singlet_exchange import (
+    closed_trace_groupings,
+    require_representable_singlet_exchange,
+)
 from .stage_compiler import (
     build_and_write_generic_stage_evaluator_artifacts,
     write_model_parameter_evaluator_artifact,
@@ -2704,6 +2707,10 @@ class _ExpandedProcess:
     source_request: ProcessRequest | None = None
     # Flavour-blind members represented by this process, never generated.
     group_members: tuple[GroupMember, ...] = ()
+
+
+# The execution modes that build "lines-and-traces" colour sectors.
+_LINE_TRACE_EXECUTION_MODES = frozenset({"compiled", "eager"})
 
 
 class _NoModelSupportedAmplitudes(GenerationError):
@@ -8719,17 +8726,49 @@ class GenerationBackend:
                     max_coupling_orders=capped,
                 )
             limits = inferred or capped or limits
+        execution_mode = (
+            str(run.evaluator.execution_mode) if run is not None else "compiled"
+        )
+        # Closed gluon traces beside open lines (a colour singlet exchanged
+        # between external gluons and the quark lines): the compiled and eager
+        # modes carry them as "lines-and-traces" sectors.
+        line_trace_groupings = (
+            closed_trace_groupings(
+                process, model=model, max_coupling_orders=limits or None
+            )
+            if execution_mode in _LINE_TRACE_EXECUTION_MODES
+            and complete_color_plan.basis == "trace"
+            else ()
+        )
+        if line_trace_groupings:
+            complete_color_plan = build_color_plan(
+                process,
+                basis=complete_color_plan.basis,
+                color_accuracy=self._color_accuracy,
+                max_sectors=selection.max_color_sectors,
+                reference_color_order=selection.reference_color_order,
+                fold_trace_reflections=(
+                    model.lc_trace_reflection_equivalence_is_proven(process)
+                ),
+                line_trace_partitions=line_trace_groupings,
+            )
+            color_plan, missing_sector_ids = _restrict_color_plan(
+                complete_color_plan,
+                selection.selected_color_sector_ids,
+            )
+            closure_totals = None
         require_representable_singlet_exchange(
             process,
             model=model,
             max_coupling_orders=limits or None,
-            execution_mode=(
-                str(run.evaluator.execution_mode) if run is not None else "compiled"
-            ),
+            execution_mode=execution_mode,
+            line_trace_sectors=bool(line_trace_groupings),
         )
         replay_plan = None
         materialized_sector_ids = selection.selected_color_sector_ids
-        if self._nc_expansion is not None:
+        if self._nc_expansion is not None or line_trace_groupings:
+            # The formal N_c expansion materializes every colour sector; the
+            # topology replay does not map closed gluon traces.
             # The formal N_c expansion materializes every colour sector.
             pass
         elif (
