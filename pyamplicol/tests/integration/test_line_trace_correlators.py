@@ -1,0 +1,385 @@
+# SPDX-License-Identifier: 0BSD
+"""Colour-correlated Borns of processes with lines-and-traces colour.
+
+A colour singlet exchanged between a gluon group and the rest (built-in
+SM + HEFT: ``g g -> H* -> t t~``, ``g g > g g`` through Higgs exchanges) has
+colour sectors made of open quark lines times closed gluon traces. Their
+colour-correlated matrix elements ``<M| T_i.T_j |M>`` are served like those
+of every other sector:
+
+* colour conservation, ``sum_j <T_i.T_j> = 0`` for every leg ``i`` (the
+  ``j = i`` term being the Casimir ``C_i <M|M>``), at full colour on two
+  points, and the correlated Born equals the ordinary evaluation;
+* ``g g -> H -> t t~`` alone: the gluon pair and the quark pair are each a
+  colour singlet, so ``<T_1.T_2> = -C_A``, ``<T_3.T_4> = -C_F`` and the mixed
+  correlators vanish, in units of the Born;
+* every stored matrix entry (the Born and each dipole, between any two
+  sectors) equals an independent numerical SU(3) contraction of the two
+  sector tensors built from explicit Gell-Mann matrices, with the physical
+  charges inserted on the legs.
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import itertools
+import json
+import math
+from fractions import Fraction
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from pyamplicol import (
+    ColorCorrelator,
+    CorrelatorConfig,
+    Generator,
+    ModelSource,
+    Runtime,
+)
+from pyamplicol.config import (
+    ColorConfig,
+    EvaluatorConfig,
+    EvaluatorOptimizationConfig,
+    GenerationConfig,
+    GenerationValidationConfig,
+    JITConfig,
+    ModelConfig,
+    ProcessConfig,
+    RunConfig,
+)
+
+_NIGHTLY = pytest.mark.loop_nightly
+_FIXTURES = Path(__file__).resolve().parents[1] / "fixtures/tree"
+_CASIMIR = {3: 4.0 / 3.0, -3: 4.0 / 3.0, 8: 3.0}
+
+
+def _points(process: str) -> list[list[list[float]]]:
+    name = {
+        "g g > t t~": "madgraph-split-orders-heft-line-trace.json",
+        "g g > g g": "madgraph-split-orders-heft-line-trace-traces-only.json",
+    }[process]
+    payload = json.loads((_FIXTURES / name).read_text(encoding="utf-8"))
+    for entry in payload["processes"]:
+        if entry["process"].split(" QCD=")[0] == process:
+            return entry["points"][:2]
+    raise LookupError(process)
+
+
+def _config(orders: dict[str, int]) -> RunConfig:
+    return RunConfig(
+        action="generate",
+        model=ModelConfig(cache=False),
+        color=ColorConfig(accuracy="full"),
+        process=ProcessConfig(
+            coupling_order_policy="explicit", max_coupling_orders=orders
+        ),
+        generation=GenerationConfig(
+            workers=1,
+            emit_api_bundle=False,
+            validation=GenerationValidationConfig(
+                enabled=False, post_build_validation=False
+            ),
+        ),
+        evaluator=EvaluatorConfig(
+            execution_mode="compiled",
+            optimization=EvaluatorOptimizationConfig(cores=1, horner_iterations=1),
+            jit=JITConfig(optimization_level=0),
+        ),
+    )
+
+
+_CASES = (
+    pytest.param("g g > t t~", {"QCD": 0, "QED": 1, "HIG": 1}, id="higgs-only"),
+    pytest.param("g g > t t~", {"QCD": 2, "QED": 1, "HIG": 1}, id="with-qcd"),
+    pytest.param("g g > g g", {"QCD": 0, "QED": 0, "HIG": 2}, id="traces-only"),
+    pytest.param(
+        "g g > g g", {"QCD": 2, "QED": 0, "HIG": 2}, id="traces-qcd", marks=_NIGHTLY
+    ),
+)
+
+
+@pytest.fixture(scope="module")
+def correlated(tmp_path_factory: pytest.TempPathFactory):
+    if importlib.util.find_spec("pyamplicol._rusticol") is None:
+        pytest.skip("the Rusticol extension has not been built")
+    root = tmp_path_factory.mktemp("line-trace-correlators")
+    cache: dict[str, Path] = {}
+
+    def artifact(process: str, orders: dict[str, int]) -> Path:
+        key = process + json.dumps(orders, sort_keys=True)
+        if key not in cache:
+            legs = len(process.replace(">", "").split())
+            declarations = CorrelatorConfig(
+                color_correlations=tuple(
+                    ColorCorrelator.dipole(f"T{i}_{j}", i, j)
+                    for i in range(1, legs + 1)
+                    for j in range(i, legs + 1)
+                )
+            )
+            path = root / f"a{len(cache)}"
+            Generator(_config(orders)).generate(
+                process,
+                path,
+                model=ModelSource.built_in_sm_heft(),
+                correlators=declarations,
+            )
+            cache[key] = path
+        return cache[key]
+
+    return artifact
+
+
+def _dipoles(runtime: Runtime, points, legs: int):
+    born = [float(value.real) for value in runtime.evaluate_correlated(points)]
+    values = {}
+    for i in range(1, legs + 1):
+        for j in range(i, legs + 1):
+            row = runtime.evaluate_correlated(points, color_correlation=f"T{i}_{j}")
+            values[(i, j)] = values[(j, i)] = [float(value.real) for value in row]
+    return born, values
+
+
+@pytest.mark.parametrize(("process", "orders"), _CASES)
+def test_colour_is_conserved_on_every_leg(correlated, process: str, orders) -> None:
+    path = correlated(process, orders)
+    runtime = Runtime.load(path)
+    points = _points(process)
+    legs = len(points[0])
+    born, values = _dipoles(runtime, points, legs)
+    ordinary = [complex(value).real for value in runtime.evaluate(points)]
+    representations = _representations(path)
+    for point, total in enumerate(born):
+        assert total == pytest.approx(ordinary[point], rel=1e-13)
+        for i in range(1, legs + 1):
+            assert values[(i, i)][point] == pytest.approx(
+                _CASIMIR[representations[i]] * total, rel=1e-13
+            )
+            assert abs(sum(values[(i, j)][point] for j in range(1, legs + 1))) <= (
+                1e-13 * total
+            ), (point, i)
+
+
+def test_the_higgs_exchange_alone_keeps_both_pairs_singlets(correlated) -> None:
+    process, orders = "g g > t t~", {"QCD": 0, "QED": 1, "HIG": 1}
+    runtime = Runtime.load(correlated(process, orders))
+    points = _points(process)
+    born, values = _dipoles(runtime, points, 4)
+    for point, total in enumerate(born):
+        assert values[(1, 2)][point] == pytest.approx(-3.0 * total, rel=1e-13)
+        assert values[(3, 4)][point] == pytest.approx(-4.0 / 3.0 * total, rel=1e-13)
+        for i, j in ((1, 3), (1, 4), (2, 3), (2, 4)):
+            assert abs(values[(i, j)][point]) <= 1e-13 * total
+
+
+@pytest.mark.parametrize(("process", "orders"), _CASES)
+def test_every_matrix_entry_equals_an_explicit_su3_contraction(
+    correlated, process: str, orders
+) -> None:
+    path = correlated(process, orders)
+    payload = json.loads((path / "correlators.json").read_text(encoding="utf-8"))
+    (record,) = payload["processes"].values()
+    plan = _sector_plan(process, orders)
+    representations = _representations(path)
+    tensors = {
+        sector_id: _sector_tensor(sector, representations)
+        for sector_id, sector in plan.items()
+    }
+    assert any(sector.kind == "lines-and-traces" for sector in plan.values())
+    # The rebuilt plan is the artifact's: each coherent group's colour word is
+    # its sector's flattened word.
+    for group in record["coherent_groups"]:
+        sector = plan[int(group["color_sector_id"])]
+        word = (
+            [
+                *sector.word_labels,
+                *(label for trace in sector.closed_traces for label in trace),
+            ]
+            if sector.kind == "lines-and-traces"
+            else list(sector.word_labels or sector.trace_labels)
+        )
+        assert [int(label) for label in group["color_word"]] == word
+    for matrix in record["matrices"]:
+        stored = {
+            (entry["left_sector_id"], entry["right_sector_id"]): _exact(entry["weight"])
+            for entry in matrix["entries"]
+        }
+        legs = _dipole_legs(matrix)
+        for left, right in itertools.product(matrix["sector_ids"], repeat=2):
+            ket = tensors[right]
+            if legs is not None:
+                ket = _insert(ket, legs[1], representations)
+                ket = _insert(ket, legs[0], representations, conjugate_order=True)
+                expected = complex(np.vdot(tensors[left], ket))
+            else:
+                expected = complex(np.vdot(tensors[left], ket))
+            actual = stored.get((left, right), 0.0)
+            assert abs(actual - expected) <= 1e-10 * (1 + abs(expected)), (
+                matrix["id"],
+                left,
+                right,
+            )
+
+
+# --- independent SU(3) numerics -------------------------------------------
+
+
+def _gell_mann() -> np.ndarray:
+    lam = np.zeros((8, 3, 3), dtype=complex)
+    lam[0][0, 1] = lam[0][1, 0] = 1
+    lam[1][0, 1], lam[1][1, 0] = -1j, 1j
+    lam[2][0, 0], lam[2][1, 1] = 1, -1
+    lam[3][0, 2] = lam[3][2, 0] = 1
+    lam[4][0, 2], lam[4][2, 0] = -1j, 1j
+    lam[5][1, 2] = lam[5][2, 1] = 1
+    lam[6][1, 2], lam[6][2, 1] = -1j, 1j
+    lam[7] = np.diag([1, 1, -2]) / math.sqrt(3)
+    return lam
+
+
+_T = _gell_mann() / 2.0  # physical charges, tr(t^a t^b) = delta/2
+_TAU = _T * math.sqrt(2.0)  # sector tensors, tr(tau^a tau^b) = delta
+_F = np.array(
+    [
+        [
+            [
+                (-2j * np.trace((_T[a] @ _T[b] - _T[b] @ _T[a]) @ _T[c])).real
+                for c in range(8)
+            ]
+            for b in range(8)
+        ]
+        for a in range(8)
+    ]
+)
+_ADJOINT = -1j * _F  # (F^a)_{bc} = -i f^{abc}
+
+
+def _representations(path: Path) -> dict[int, int]:
+    manifest = json.loads((path / "correlators.json").read_text(encoding="utf-8"))
+    (record,) = manifest["processes"].values()
+    legs = record["matrices"][0]["output_legs"]
+    return {
+        int(leg["label"]): int(leg["representation"])
+        for leg in legs
+        if int(leg["label"]) > 0
+    }
+
+
+def _sector_plan(process: str, orders: dict[str, int]):
+    """The full-colour plan the correlated lane builds (the closed-trace
+    groupings of the request, trace basis, no reflection folding)."""
+
+    from pyamplicol.api.models import _compiled_model_payload
+    from pyamplicol.color.plan import build_color_plan
+    from pyamplicol.generation.singlet_exchange import closed_trace_groupings
+    from pyamplicol.models import CompiledUFOModel
+    from pyamplicol.processes.model import build_model_process_ir
+
+    private = _compiled_model_payload(ModelSource.built_in_sm_heft().compile())
+    ir = build_model_process_ir(process, private.ir, color_accuracy="full")
+    groupings = closed_trace_groupings(
+        ir, model=CompiledUFOModel(private), max_coupling_orders=orders
+    )
+    plan = build_color_plan(
+        ir,
+        basis="trace",
+        color_accuracy="full",
+        fold_trace_reflections=False,
+        line_trace_partitions=groupings,
+    )
+    return {int(sector.id): sector for sector in plan.sectors}
+
+
+def _sector_tensor(sector, representations: dict[int, int]) -> np.ndarray:
+    """The literal tensor of a sector over the external colour indices (legs
+    in label order; 3 values for a quark or antiquark, 8 for a gluon) times
+    the endpoint-pairing phase of the generated basis."""
+
+    labels = sorted(representations)
+    position = {label: index for index, label in enumerate(labels)}
+    shape = tuple(8 if representations[label] == 8 else 3 for label in labels)
+    tensor = np.zeros(shape, dtype=complex)
+    lines = [
+        (line.fundamental_label, list(line.adjoint_labels), line.antifundamental_label)
+        for line in sector.open_color_lines
+    ]
+    traces = [list(trace) for trace in sector.closed_traces]
+    if sector.kind == "single-trace":
+        traces = [list(sector.trace_labels)]
+    for index in itertools.product(*(range(size) for size in shape)):
+        value = 1.0 + 0j
+        for quark, adjoints, antiquark in lines:
+            product = np.eye(3, dtype=complex)
+            for adjoint in adjoints:
+                product = product @ _TAU[index[position[adjoint]]]
+            value *= product[index[position[quark]], index[position[antiquark]]]
+        for trace in traces:
+            product = np.eye(3, dtype=complex)
+            for adjoint in trace:
+                product = product @ _TAU[index[position[adjoint]]]
+            value *= np.trace(product)
+        tensor[index] = value
+    pairing = [antiquark for _quark, _adjoints, antiquark in sorted(lines)]
+    inversions = sum(
+        first > second
+        for offset, first in enumerate(pairing)
+        for second in pairing[offset + 1 :]
+    )
+    return -tensor if inversions % 2 else tensor
+
+
+def _charge(label: int, representations: dict[int, int], a: int) -> np.ndarray:
+    representation = representations[label]
+    if representation == 3:
+        return _T[a]
+    if representation == -3:
+        return -_T[a].T
+    return _ADJOINT[a]
+
+
+def _insert(tensor, label, representations, *, conjugate_order=False):
+    """Apply the physical charge T_label^a on the tensor's leg; the first
+    insertion keeps a free adjoint index (last axis), the second contracts it."""
+
+    labels = sorted(representations)
+    axis = labels.index(label)
+    if not conjugate_order:
+        out = np.stack(
+            [
+                np.moveaxis(
+                    np.tensordot(
+                        _charge(label, representations, a), tensor, axes=([1], [axis])
+                    ),
+                    0,
+                    axis,
+                )
+                for a in range(8)
+            ],
+            axis=-1,
+        )
+        return out
+    total = np.zeros(tensor.shape[:-1], dtype=complex)
+    for a in range(8):
+        total += np.moveaxis(
+            np.tensordot(
+                _charge(label, representations, a), tensor[..., a], axes=([1], [axis])
+            ),
+            0,
+            axis,
+        )
+    return total
+
+
+def _dipole_legs(matrix) -> tuple[int, int] | None:
+    if not matrix["order"]:
+        return None
+    (bra,) = matrix["bra"]
+    (ket,) = matrix["ket"]
+    return int(bra["emitter"]), int(ket["emitter"])
+
+
+def _exact(weight) -> complex:
+    real = Fraction(int(weight["real"][0]), int(weight["real"][1]))
+    imag = Fraction(int(weight["imag"][0]), int(weight["imag"][1]))
+    return complex(float(real), float(imag))

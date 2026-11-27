@@ -64,7 +64,10 @@ from .service import (
     _PreparedProcessConstruction,
     _ProcessSelection,
 )
-from .singlet_exchange import require_representable_singlet_exchange
+from .singlet_exchange import (
+    closed_trace_groupings,
+    require_representable_singlet_exchange,
+)
 from .validation import build_validation_point
 
 CORRELATOR_PAYLOAD_PATH = "correlators.json"
@@ -280,8 +283,30 @@ class CorrelatedGenerationBackend(GenerationBackend):
                 max_coupling_orders=bounds or None,
             ),
         )
-        require_representable_singlet_exchange(
+        # A colour singlet exchanged between a gluon group and the rest: the
+        # plan carries its lines-and-traces sectors (open lines times closed
+        # gluon traces), as the compiled mode's ordinary plan does, and the
+        # correlators contract them like every other sector.
+        line_trace_groupings = closed_trace_groupings(
             process, model=model, max_coupling_orders=limits or None
+        )
+        if line_trace_groupings:
+            plan = build_color_plan(
+                process,
+                basis="trace",
+                color_accuracy="full",
+                fold_trace_reflections=False,
+                line_trace_partitions=line_trace_groupings,
+            )
+            if not plan.sectors or plan.truncated:
+                raise GenerationError(
+                    f"process {process.process!r} has no complete colour plan"
+                )
+        require_representable_singlet_exchange(
+            process,
+            model=model,
+            max_coupling_orders=limits or None,
+            line_trace_sectors=bool(line_trace_groupings),
         )
         return _PreparedProcessConstruction(
             process=process,
