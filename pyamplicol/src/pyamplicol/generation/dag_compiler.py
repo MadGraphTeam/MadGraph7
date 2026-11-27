@@ -2650,7 +2650,9 @@ def compile_generic_dag(
         )
         restricted, _missing = _restrict_color_plan(complete.color_plan, selected)
         return replace(
-            filter_dag_to_color_sectors(complete, selected), color_plan=restricted
+            filter_dag_to_color_sectors(complete, selected),
+            color_plan=restricted,
+            exhaustive_sector_roots=complete.color_coverage == "complete",
         )
     return GenericDAGCompiler(
         model=model,

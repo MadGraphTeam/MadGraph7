@@ -312,6 +312,7 @@ class CorrelatedGenerationBackend(GenerationBackend):
             max_coupling_orders=limits or None,
             execution_mode="compiled",
             line_trace_sectors=bool(line_trace_groupings),
+            consumer="correlated",
         )
         return _PreparedProcessConstruction(
             process=process,
@@ -601,6 +602,16 @@ def _correlated_refusal(
         reason = reason[: match.start()].rstrip(". ")
         if rest:
             remedy = " Or " + rest.rstrip(".") + "."
+    own = (
+        f"process {process.process!r} is refused by the colour-correlated "
+        "matrix builder: "
+    )
+    if reason.startswith(own):
+        # The builder's own reason (singlet_exchange, consumer="correlated").
+        return (
+            f"colour-correlated matrix elements of process {process.process!r} "
+            f"are not served yet: {reason[len(own) :]}{remedy}"
+        )
     return (
         f"colour-correlated matrix elements of process {process.process!r} are "
         "not served yet: they are built from the compiled mode's amplitudes, and "

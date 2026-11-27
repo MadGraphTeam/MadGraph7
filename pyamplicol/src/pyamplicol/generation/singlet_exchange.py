@@ -94,6 +94,10 @@ class _Analysis:
     two_traces: tuple[int, ...] | None
     # A singlet from a vertex with gluons alone between two quark lines.
     quark_line_exchange: bool
+    # A singlet closed from external gluons alone (a closed trace) between
+    # parts that both hold open lines (g g > H > Z Z > u u~ d d~): two or
+    # more open lines beside a closed trace.
+    lines_beside_trace: bool = False
 
 
 def _analyse(
@@ -150,12 +154,14 @@ def _analyse(
     count = len(legs)
     full = (1 << count) - 1
     # reach[mask]: {species: {(coupling orders, on the singlet line of a
-    # singlet-gluons vertex)}} of the currents that cover exactly the legs in
-    # mask (colour-blind, within the limits).
-    Entry = tuple[tuple[tuple[str, int], ...], bool]
+    # singlet-gluons vertex, that singlet closed from external gluons
+    # alone)}} of the currents that cover exactly the legs in mask
+    # (colour-blind, within the limits).
+    Entry = tuple[tuple[tuple[str, int], ...], bool, bool]
     reach: dict[int, dict[int, set[Entry]]] = {}
     for index, pdg in enumerate(pdgs):
-        reach[1 << index] = {pdg: {((), False)}}
+        reach[1 << index] = {pdg: {((), False, False)}}
+    open_mask = sum(1 << index for index in open_legs)
     for size in range(2, count):
         for chosen in combinations(range(count), size):
             mask = sum(1 << index for index in chosen)
@@ -167,6 +173,9 @@ def _analyse(
                 if sub & low:
                     left_currents = reach.get(sub, {})
                     right_currents = reach.get(mask ^ sub, {})
+                    # The vertex's inputs hold no open line: a singlet it
+                    # emits closes a trace of external gluons.
+                    quark_free_inputs = not mask & open_mask
                     for left, left_entries in left_currents.items():
                         for right, right_entries in right_currents.items():
                             for a, b, a_entries, b_entries in (
@@ -194,29 +203,35 @@ def _analyse(
                                     singlet_result = _colour(model, result) == 1
                                     a_singlet = _colour(model, a) == 1
                                     b_singlet = _colour(model, b) == 1
-                                    for x, x_through in a_entries:
-                                        for y, y_through in b_entries:
+                                    for x, x_through, x_closed in a_entries:
+                                        for y, y_through, y_closed in b_entries:
                                             total = _add(_add(dict(x), dict(y)), own)
                                             if _within(total, limits):
+                                                from_a = a_singlet and x_through
+                                                from_b = b_singlet and y_through
                                                 carried = singlet_result and (
-                                                    through
-                                                    or (a_singlet and x_through)
-                                                    or (b_singlet and y_through)
+                                                    through or from_a or from_b
+                                                )
+                                                closed = carried and (
+                                                    (through and quark_free_inputs)
+                                                    or (from_a and x_closed)
+                                                    or (from_b and y_closed)
                                                 )
                                                 currents.setdefault(result, set()).add(
                                                     (
                                                         tuple(sorted(total.items())),
                                                         carried,
+                                                        closed,
                                                     )
                                                 )
                 sub = (sub - 1) & mask
             if currents:
                 reach[mask] = currents
-    open_mask = sum(1 << index for index in open_legs)
     gluon_mask = sum(1 << index for index in gluon_legs)
     trace_groups: set[tuple[int, ...]] = set()
     two_traces: tuple[int, ...] | None = None
     quark_line_exchange = False
+    lines_beside_trace = False
     for mask, currents in reach.items():
         complement = full ^ mask
         if mask > complement:
@@ -226,8 +241,8 @@ def _analyse(
             if _colour(model, species) != 1:
                 continue
             for partner in (species, -species):
-                for x, x_through in entries:
-                    for y, y_through in other.get(partner, ()):
+                for x, x_through, x_closed in entries:
+                    for y, y_through, y_closed in other.get(partner, ()):
                         if not (x_through or y_through) or not _within(
                             _add(dict(x), dict(y)), limits
                         ):
@@ -248,12 +263,21 @@ def _analyse(
                         elif gluon_sides and len(quark_free) == 1:
                             trace_groups.add(labels[0])
                         elif not quark_free:
-                            quark_line_exchange = True
+                            # Both parts hold open lines. A singlet closed
+                            # from external gluons alone (read on either
+                            # side) is a closed trace beside those lines; one
+                            # from a vertex fed by a quark line joins the
+                            # lines through gluons alone.
+                            if (x_through and x_closed) or (y_through and y_closed):
+                                lines_beside_trace = True
+                            else:
+                                quark_line_exchange = True
     return _Analysis(
         remedy=remedy,
         trace_groups=frozenset(trace_groups),
         two_traces=two_traces,
         quark_line_exchange=quark_line_exchange,
+        lines_beside_trace=lines_beside_trace,
     )
 
 
@@ -264,17 +288,21 @@ def require_representable_singlet_exchange(
     max_coupling_orders: Mapping[str, int] | None,
     execution_mode: str | None = None,
     line_trace_sectors: bool = False,
+    consumer: str = "tree",
 ) -> None:
     """Raise ``SingletExchangeColourError`` for a request with such a tree.
 
     ``execution_mode`` (``"compiled"``, ``"eager"``, or ``None`` for the
     correlated lane and loop Borns, which build compiled trees) also refuses
     the trees those modes drop: a singlet from a vertex with gluons alone
-    exchanged between two quark lines (``d d~ > t t~ g``), which the
-    recurrence and on-the-fly modes serve. ``line_trace_sectors``: the
-    lane carries closed gluon traces beside open lines, or two or more
-    traces without one (``closed_trace_groupings``), so those trees are
-    served.
+    exchanged between two quark lines (``d d~ > t t~ g``), and a closed
+    gluon trace beside two or more open lines (``g g > u u~ d d~`` through
+    ``g g > H > Z Z``), which the recurrence and on-the-fly modes serve.
+    ``line_trace_sectors``: the lane carries closed gluon traces beside open
+    lines, or two or more traces without one (``closed_trace_groupings``), so
+    those trees are served. ``consumer``: ``"tree"`` for the tree lanes,
+    ``"correlated"`` for the colour-correlated matrix builder, whose refusal
+    names that builder and no lane switch (it serves every mode).
     """
 
     analysis = _analyse(process, model=model, max_coupling_orders=max_coupling_orders)
@@ -286,6 +314,17 @@ def require_representable_singlet_exchange(
         if line_trace_sectors or not analysis.trace_groups
         else min(analysis.trace_groups)
     )
+    if refused_traces is not None and consumer == "correlated":
+        raise SingletExchangeColourError(
+            f"process {process.process!r} is refused by the colour-correlated "
+            "matrix builder: in its trees a colour singlet joins the gluons "
+            f"{list(refused_traces)} to the rest through a vertex with gluons "
+            "alone, so their colour holds a closed gluon trace, whose "
+            "colour-correlated contractions this builder of this version does "
+            "not compute. The uncorrelated matrix element of this process is "
+            "served in the recurrence, on-the-fly and compiled modes; set "
+            f"{remedy} for colour correlators without these trees"
+        )
     if refused_traces is not None:
         raise SingletExchangeColourError(
             f"process {process.process!r} is refused; set "
@@ -294,8 +333,16 @@ def require_representable_singlet_exchange(
             f"{list(refused_traces)} to the rest through a vertex with "
             "gluons alone: their colour holds a closed "
             "gluon trace beside an open line or another "
-            "trace, which no colour-flow sector of this "
-            "version carries, so their value would be wrong"
+            "trace, which the colour sectors of this lane do not carry, so "
+            "their value would be wrong"
+        )
+    if analysis.quark_line_exchange and consumer == "correlated":
+        raise SingletExchangeColourError(
+            f"process {process.process!r} is refused by the colour-correlated "
+            "matrix builder: its trees in which a colour singlet joins two "
+            "quark lines through a vertex with gluons alone are not built by "
+            "this builder of this version, so its value would be wrong; set "
+            f"{remedy} for colour correlators without these trees"
         )
     if analysis.quark_line_exchange and execution_mode in _DAG_MODES:
         raise SingletExchangeColourError(
@@ -307,6 +354,19 @@ def require_representable_singlet_exchange(
             "so its value would be wrong. Generate it in the "
             "recurrence or on-the-fly mode, or set "
             f"{remedy}"
+        )
+    if (
+        analysis.lines_beside_trace
+        and line_trace_sectors
+        and execution_mode in _DAG_MODES
+    ):
+        raise SingletExchangeColourError(
+            f"process {process.process!r} is refused in the {execution_mode} "
+            "mode: its trees close external gluons into a colour singlet (a "
+            "closed gluon trace) beside two or more open colour lines, which "
+            "the compiled colour engine of this version does not carry, so "
+            "its value would be wrong. Generate it in the recurrence or "
+            f"on-the-fly mode, or set {remedy}"
         )
 
 

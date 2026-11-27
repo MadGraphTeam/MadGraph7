@@ -141,11 +141,20 @@ revision TIRust pins), and NinjaRS with it: NinjaRS-reduced values (the
 default for Born-interfered processes) are unchanged bit for bit except
 where that series acts (one `g g > t t~ g` point of the regression suite,
 its resolved entries by at most 9e-14 relative and its checked stability
-estimate by 1e-7 of itself).
+estimate by 1e-7 of itself). All three then move to oneloopmaster `a4b16f70`
+(#25: a scalar box with a massless line soft between two on-shell massive
+lines at a vanishing channel returned NaN or an unrelated value, one of which
+the 512-bit tier served as a success; #23: the small-momentum C0 series at
+extreme mass ratios); NinjaRS and TIRust change only their oneloop pin. No
+value, diagnostic or executor counter moves in the regression suite (at 1
+and 8 threads) or on 7,100 evaluations of recorded stability points, and the
+instructions a one-core TIRust call retires are unchanged (within 0.3 % per
+16-point call on `g g > g g g`, `g g > t t~ g` and `u u~ > e+ e- g g`): the
+fixed box needs kinematics none of these points reach.
 
-Dependencies: TIRust `c20d0be2` (main), NinjaRS `1f3d9d0e` (main:
-`e1d94412` with oneloopmaster `cdbc912`), oneloopmaster `cdbc912`; the
-other pins are unchanged.
+Dependencies: TIRust `c9c4d126` (main: `c20d0be2` with oneloopmaster
+`a4b16f70`), NinjaRS `41e21234` (main: `1f3d9d0e` with oneloopmaster
+`a4b16f70`), oneloopmaster `a4b16f70`; the other pins are unchanged.
 
 **Check verdicts: one rule, R < K P, for every check row.** Every verdict of
 `pyamplicol check` and of the generation-time loop-induced probes is one
@@ -492,9 +501,18 @@ load and evaluate it silently with the old values (see
     `g g > t t~` was 14/9 of MadGraph's);
   - the recurrence and on-the-fly modes dropped it.
 
-  Every mode now refuses it with a typed error; `HIG = 0` serves these
-  processes without the effective vertex. The same holds for a Higgs between
-  two groups of gluons (`g g > g g` at `HIG = 2`).
+  These trees are now served at LC, NLC and full colour, equal to MadGraph,
+  as "lines-and-traces" colour sectors (open lines times closed gluon
+  traces, or closed traces alone, `g g > g g` at `HIG = 2`): by the
+  recurrence and on-the-fly modes for every shape, by the compiled mode for
+  closed traces of two gluons (one beside open lines, up to two without one;
+  the other shapes are refused there with a typed error naming them). The
+  eager mode, which is being deprecated, refuses these requests where it
+  does not serve them; recurrence, on-the-fly and compiled serve them. The
+  colour-correlated builder refuses closed traces, typed, for now.
+- Compiled NLC of three gluons alone (`g g > h g`, `z z > g g g`): the entry
+  between the two orientations of the trace was `-N_c` instead of `-2 N_c`;
+  those NLC values were low (12.5 % for `z z > g g g`) and are corrected.
 - A Higgs that the effective vertex joins, through gluons of quark lines, to
   another quark line (`d d~ > t t~ g`; with no external gluon,
   `u u~ > d d~ t t~`, where the compiled value was half MadGraph's) was

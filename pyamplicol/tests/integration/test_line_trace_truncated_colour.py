@@ -160,3 +160,72 @@ def test_truncated_colour_of_closed_traces_matches_madgraph(
         ):
             scale = math.fsum(abs(entry) for entry in row)
             assert abs(actual - row[index]) <= 1e-12 * scale, (point, label)
+
+
+_COLOURLESS_FIXTURE = (
+    Path(__file__).resolve().parents[1]
+    / "fixtures/tree/madgraph-split-orders-heft-colourless-truncated-colour.json"
+)
+
+
+def _colourless_reference(process: str) -> dict[str, object]:
+    payload = json.loads(_COLOURLESS_FIXTURE.read_text(encoding="utf-8"))
+    return next(entry for entry in payload["processes"] if entry["process"] == process)
+
+
+_COLOURLESS = (
+    pytest.param("z z > g g g"),
+    pytest.param("h h > g g g"),
+    pytest.param("g z > g z h", marks=_NIGHTLY),
+    pytest.param("z z > h g g", marks=_NIGHTLY),
+    pytest.param("h h > g g g g", marks=_NIGHTLY),
+    pytest.param("h h > g g", marks=_NIGHTLY),
+)
+
+
+@pytest.mark.parametrize("accuracy", ["lc", "nlc", "full"])
+@pytest.mark.parametrize("mode", ["recurrence", "compiled", "on-the-fly"])
+@pytest.mark.parametrize("process", _COLOURLESS)
+def test_colourless_states_with_gluons_match_madgraph(
+    artifact_root: Path, process: str, mode: str, accuracy: str
+) -> None:
+    """Gluons alone carry the colour beside colourless states (a closure at a
+    gluon): totals and partials at LC, NLC and full colour equal MadGraph heft
+    (its colour matrix truncated at LC and NLC). Three gluons: the two
+    orientations of the trace overlap by ``-2 N_c`` at NLC."""
+
+    reference = _colourless_reference(process)
+    orders = reference["orders"]
+    expected = reference[accuracy]
+    name = process.replace(" ", "_").replace("~", "x")
+    path = artifact_root / f"colourless-{name}-{mode}-{accuracy}"
+    Generator(_config(mode, accuracy, orders)).generate(
+        process, path, model=ModelSource.built_in_sm_heft()
+    )
+    runtime = Runtime.load(path)
+    points = reference["points"]
+    for point, (value, total, row) in enumerate(
+        zip(
+            _real(runtime.evaluate(points)),
+            expected["total"],
+            expected["partials"],
+            strict=True,
+        )
+    ):
+        scale = math.fsum(abs(entry) for entry in row)
+        assert abs(value - total) <= 1e-12 * scale, (point, value, total)
+    if mode not in _SPLIT_MODES:
+        return
+    split = runtime.evaluate_orders(points)
+    for index, order in enumerate(reference["squared_orders"]):
+        label = _label(order)
+        got = (
+            _real(split.for_order(label))
+            if label in split.orders
+            else [0.0] * len(points)
+        )
+        for point, (actual, row) in enumerate(
+            zip(got, expected["partials"], strict=True)
+        ):
+            scale = math.fsum(abs(entry) for entry in row)
+            assert abs(actual - row[index]) <= 1e-12 * scale, (point, label)

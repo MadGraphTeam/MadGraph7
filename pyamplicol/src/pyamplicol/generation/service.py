@@ -2933,6 +2933,10 @@ class _PreparedProcessConstruction:
     # The minimal-order inference's closure totals over ``restricted_color_plan``
     # within the requested limits, when it ran over that plan.
     closure_totals: tuple[CouplingOrders, ...] | None = None
+    # A capped plan with closed traces: the same plan without the cap. The
+    # colour rules of closed traces read every sector, so the compiled DAG is
+    # built on this plan and keeps the capped sectors' trees afterwards.
+    uncapped_line_trace_plan: GenericColorPlan | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -3552,6 +3556,7 @@ class GenerationBackend:
         try:
             self._validate_recurrence_request()
             self._validate_on_the_fly_process_selection()
+            self._validate_eager_process_selection()
             license_state = self._detect_symbolica_license()
             self._apply_symbolica_resource_policy(license_state)
             resolved_model = self._resolve_model_for_plan(source)
@@ -3769,6 +3774,7 @@ class GenerationBackend:
         try:
             self._validate_recurrence_request()
             self._validate_on_the_fly_process_selection()
+            self._validate_eager_process_selection()
             license_state = self._detect_symbolica_license()
             self._apply_symbolica_resource_policy(license_state)
             source = model or self._configured_model_source()
@@ -4343,6 +4349,28 @@ class GenerationBackend:
             expanded=expanded,
             projection=projection,
             coupling_order_limits=explicit_limits,
+        )
+
+    def _validate_eager_process_selection(self) -> None:
+        """The eager mode lowers a fixed colour-sector selection only when it
+        is the leading run of the colour plan (sectors 0, 1, ..., k-1): its
+        colour tables are indexed by the plan's sector ids. Any other fixed
+        selection is a limitation of the mode, refused before generation."""
+
+        if not self._eager_execution_enabled or self._color_accuracy != "lc":
+            # A fixed colour selection needs leading colour in every mode: that
+            # check answers first, with its own reason.
+            return
+        selected = self._process_selection.selected_color_sector_ids
+        if selected is None or sorted(selected) == list(range(len(selected))):
+            return
+        raise GenerationError(
+            "the eager mode does not generate a fixed colour-sector selection "
+            "other than the leading sectors 0, ..., k-1 of the colour plan "
+            f"(process.selected_color_sector_ids={sorted(selected)}); generate the "
+            "selection in the compiled or recurrence mode, or select the sectors at "
+            "run time on a complete artifact (eager, compiled, recurrence or "
+            "on-the-fly)"
         )
 
     def _validate_on_the_fly_process_selection(self) -> None:
@@ -8826,11 +8854,42 @@ class GenerationBackend:
         limits = dict(prepared.coupling_order_limits)
         replay_plan = prepared.topology_replay
         selection = self._process_selection
+        line_trace_plan = (
+            prepared.uncapped_line_trace_plan
+            if prepared.uncapped_line_trace_plan is not None
+            else complete_color_plan
+        )
+        line_trace_subset = _has_line_trace_sectors(line_trace_plan) and (
+            prepared.uncapped_line_trace_plan is not None
+            or materialized_sector_ids is not None
+        )
+        if line_trace_subset and self._eager_execution_enabled:
+            raise SingletExchangeColourError(
+                f"process {process.process!r} is refused in the eager mode: a "
+                "subset of its colour sectors (process.max_color_sectors or "
+                "process.selected_color_sector_ids) of a plan with closed gluon "
+                "traces is not served by the eager mode, which is being "
+                "deprecated. Generate it in the compiled, recurrence or "
+                "on-the-fly mode, or without the subset"
+            )
+        dag_color_plan = complete_color_plan
+        dag_max_color_sectors = selection.max_color_sectors
+        if prepared.uncapped_line_trace_plan is not None:
+            # The colour rules of closed traces read every sector: build the
+            # DAG on the plan without the cap, keep the capped sectors' trees.
+            kept = frozenset(int(sector.id) for sector in complete_color_plan.sectors)
+            materialized_sector_ids = (
+                kept
+                if materialized_sector_ids is None
+                else frozenset(materialized_sector_ids) & kept
+            )
+            dag_color_plan = prepared.uncapped_line_trace_plan
+            dag_max_color_sectors = None
         dag = compile_generic_dag(
             process,
             model=model,
-            color_plan=complete_color_plan,
-            max_color_sectors=selection.max_color_sectors,
+            color_plan=dag_color_plan,
+            max_color_sectors=dag_max_color_sectors,
             reference_color_order=selection.reference_color_order,
             selected_color_sector_ids=materialized_sector_ids,
             max_coupling_orders=limits or None,
@@ -8888,11 +8947,28 @@ class GenerationBackend:
                     else None
                 ),
             )
+        if prepared.uncapped_line_trace_plan is not None:
+            # The artifact's plan is the capped one (its truncation recorded),
+            # restricted to the kept sectors.
+            dag = replace(
+                dag,
+                color_plan=_restrict_color_plan(
+                    complete_color_plan, materialized_sector_ids
+                )[0],
+                color_coverage="selected",
+            )
         if dag.truncated:
             raise GenerationError(
                 f"process {process.process!r} DAG was unexpectedly truncated"
             )
         _refuse_long_closed_traces(process, dag, self._eager_execution_enabled)
+        if not dag.has_amplitudes and line_trace_subset:
+            raise GenerationError(
+                f"process {process.process!r}: the selected colour sectors "
+                "(process.max_color_sectors or process.selected_color_sector_ids) "
+                "have no tree at these coupling orders; their flows are zero in "
+                "the complete artifact"
+            )
         if not dag.has_amplitudes:
             raise _NoModelSupportedAmplitudes(
                 f"process {process.process!r} has no model-supported tree-level "
@@ -8959,6 +9035,7 @@ class GenerationBackend:
 
         selection = self._process_selection
         self._validate_lc_flow_layout(selection)
+        uncapped_line_trace_plan: GenericColorPlan | None = None
         if (
             selection.selected_color_sector_ids is not None
             and self._color_accuracy != "lc"
@@ -9039,6 +9116,16 @@ class GenerationBackend:
                 fold_trace_reflections=False,
                 line_trace_partitions=line_trace_groupings,
             )
+            if selection.max_color_sectors is not None:
+                uncapped_line_trace_plan = build_color_plan(
+                    process,
+                    basis="trace",
+                    color_accuracy=self._color_accuracy,
+                    max_sectors=None,
+                    reference_color_order=selection.reference_color_order,
+                    fold_trace_reflections=False,
+                    line_trace_partitions=line_trace_groupings,
+                )
             closure_totals = None
         # One ordered sector list (with the lines-and-traces sectors) for the
         # cap, a fixed sector selection and the artifact.
@@ -9109,6 +9196,7 @@ class GenerationBackend:
             closure_totals=(
                 closure_totals if color_plan is complete_color_plan else None
             ),
+            uncapped_line_trace_plan=uncapped_line_trace_plan,
         )
 
     def _validate_lc_flow_layout(self, selection: _ProcessSelection) -> None:
