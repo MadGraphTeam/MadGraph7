@@ -33,12 +33,17 @@ from __future__ import annotations
 import importlib.util
 import json
 import math
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
 
 from pyamplicol import Generator, ModelSource, Runtime
 from pyamplicol.api.errors import GenerationError
+from pyamplicol.assets.prepared_models import (
+    BUILTIN_SM_HEFT_JIT_O2,
+    packaged_prepared_model_path,
+)
 from pyamplicol.config import (
     ColorConfig,
     EvaluatorConfig,
@@ -106,6 +111,19 @@ def generate(tmp_path_factory: pytest.TempPathFactory):
         return cache[key]
 
     return artifact
+
+
+@contextmanager
+def _plan_model(mode: str):
+    """The model of a dry run: the compiled modes read the packaged prepared
+    HEFT model (a dry run compiles no model source, and the tests keep no
+    model cache); the tree modes take the source."""
+
+    if mode in _DAG_MODES:
+        with packaged_prepared_model_path(BUILTIN_SM_HEFT_JIT_O2) as path:
+            yield ModelSource.from_path(path)
+    else:
+        yield ModelSource.built_in_sm_heft()
 
 
 def _real(values) -> list[float]:
@@ -403,9 +421,8 @@ _SECTOR_AXIS = (
 def test_the_dry_run_counts_the_sectors_of_the_artifact(
     generate, process: str, orders, count: int, mode: str
 ) -> None:
-    plan = Generator(_config(mode, "lc", orders)).plan(
-        process, model=ModelSource.built_in_sm_heft()
-    )
+    with _plan_model(mode) as model:
+        plan = Generator(_config(mode, "lc", orders)).plan(process, model=model)
     (record,) = plan.estimated_coverage["processes"]
     runtime = Runtime.load(generate(process, mode, "lc", orders))
     assert record["color_sector_count"] == len(runtime.physics.color_flows) == count
@@ -474,7 +491,8 @@ def test_the_sector_cap_counts_the_lines_and_traces_sectors(
     double-trace sectors. Each lane keeps its rule for a cap: recurrence
     refuses a truncated colour plan (a cap below or at the count; the
     enumeration reaching the cap is truncated, as for every sector) and
-    serves the complete plan above it; on-the-fly refuses any cap."""
+    serves the complete plan above it; the compiled modes serve a truncated
+    plan as selected coverage; on-the-fly refuses any cap."""
 
     process, orders = "g g > g g", {"QCD": 0, "QED": 0, "HIG": 2}
     points = _traces_only_reference(process, orders)["points"]
@@ -490,13 +508,35 @@ def test_the_sector_cap_counts_the_lines_and_traces_sectors(
                     process, path, model=ModelSource.built_in_sm_heft()
                 )
             continue
-        (record,) = (
-            Generator(config)
-            .plan(process, model=ModelSource.built_in_sm_heft())
-            .estimated_coverage["processes"]
-        )
+        with _plan_model(mode) as model:
+            (record,) = (
+                Generator(config)
+                .plan(process, model=model)
+                .estimated_coverage["processes"]
+            )
         assert record["color_sector_count"] == min(cap, 9)
         assert record["color_coverage"] == ("complete" if cap > 9 else "selected")
+        if cap <= 9 and mode in _DAG_MODES:
+            # The compiled modes serve a capped plan as selected coverage: its
+            # flows are the first sectors of the axis, its value their sum.
+            Generator(config).generate(
+                process, path, model=ModelSource.built_in_sm_heft()
+            )
+            capped = Runtime.load(path)
+            complete = Runtime.load(generate(process, mode, "lc", orders))
+            ids = [flow.id for flow in complete.physics.color_flows][: min(cap, 9)]
+            assert [flow.id for flow in capped.physics.color_flows] == ids
+            expected = [0.0] * len(points)
+            for flow in ids:
+                for index, value in enumerate(
+                    _real(complete.evaluate(points, color_flows=[flow]))
+                ):
+                    expected[index] += value
+            for value, target in zip(
+                _real(capped.evaluate(points)), expected, strict=True
+            ):
+                assert value == pytest.approx(target, rel=1e-12, abs=1e-300)
+            continue
         if cap <= 9:
             with pytest.raises(GenerationError, match="truncated color plans"):
                 Generator(config).generate(
@@ -535,11 +575,12 @@ def test_the_plan_of_six_gluons_beside_a_top_line_takes_seconds(monkeypatch) -> 
     for mode in _MODES:
         seen.clear()
         started = time.perf_counter()
-        (record,) = (
-            Generator(_config(mode, "lc", orders))
-            .plan("g g > t t~ g g g g", model=ModelSource.built_in_sm_heft())
-            .estimated_coverage["processes"]
-        )
+        with _plan_model(mode) as model:
+            (record,) = (
+                Generator(_config(mode, "lc", orders))
+                .plan("g g > t t~ g g g g", model=model)
+                .estimated_coverage["processes"]
+            )
         assert time.perf_counter() - started < 300.0, mode
         (groupings,) = set(seen)
         assert len(groupings) == 202, mode
