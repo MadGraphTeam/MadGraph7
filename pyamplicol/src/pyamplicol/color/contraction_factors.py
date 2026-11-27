@@ -580,7 +580,15 @@ def _line_trace_color_factors_exact(
     )
     lc = _eval_nc_terms_exact(terms, min_power=leading_power)
     full = _eval_nc_terms_exact(terms)
-    nlc = full if max(terms) >= leading_power - 2 else Fraction(0)
+    if color_plan.process.color_endpoints.pair_count == 0:
+        # No open line: the pure-adjoint NLC convention, the colour polynomial
+        # truncated after N_c^(n - 2) (``_pure_adjoint_color_factor``), for
+        # single-trace / closed-trace interference and closed traces alike.
+        nlc = _eval_nc_terms_exact(terms, min_power=leading_power - 2)
+    else:
+        # Open lines: an entry is kept whole when it reaches N_c^(lead - 2)
+        # (``_multi_open_line_color_factors_exact``).
+        nlc = full if max(terms) >= leading_power - 2 else Fraction(0)
     return (lc, nlc, full)
 
 

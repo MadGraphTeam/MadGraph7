@@ -2734,11 +2734,8 @@ class _ExpandedProcess:
 
 
 # The execution modes that build "lines-and-traces" colour sectors (the
-# on-the-fly mode takes them in ``_project_on_the_fly_process``). The compiled
-# and eager modes refuse the class until their colour engine serves every
-# member of it (``g g > h t t~`` and ``t g > t g g`` at HIG = 2 differ from
-# MadGraph there).
-_LINE_TRACE_EXECUTION_MODES = frozenset({"recurrence"})
+# on-the-fly mode takes them in ``_project_on_the_fly_process``).
+_LINE_TRACE_EXECUTION_MODES = frozenset({"compiled", "eager", "recurrence"})
 
 
 def _has_line_trace_sectors(color_plan: GenericColorPlan | None) -> bool:
@@ -4378,7 +4375,10 @@ class GenerationBackend:
             from ..artifacts.umami_otf import build_umami_on_the_fly_physics
 
             umami_physics, umami_sectors = build_umami_on_the_fly_physics(
-                public_metadata, expanded.process_ir, projection.seed
+                public_metadata,
+                expanded.process_ir,
+                projection.seed,
+                projection.line_trace_partitions,
             )
         validation = self._generation_config.validation
         sample_count = (
@@ -8892,6 +8892,18 @@ class GenerationBackend:
             if execution_mode in _LINE_TRACE_EXECUTION_MODES
             else ()
         )
+        if execution_mode in {"compiled", "eager"} and any(
+            len(trace) > 2 for grouping in line_trace_groupings for trace in grouping
+        ):
+            # The compiled colour engine carries closed traces of two gluons;
+            # three or more (H g g g) differ from the recurrence lane there.
+            raise SingletExchangeColourError(
+                f"process {process.process!r} is refused in the {execution_mode} "
+                "mode: its trees close a trace of three or more gluons into a "
+                "colour singlet beside the rest of the colour, which the "
+                "compiled colour engine of this version does not carry. "
+                "Generate it in the recurrence or on-the-fly mode"
+            )
         if line_trace_groupings:
             # Closed traces need the trace basis.
             complete_color_plan = build_color_plan(
@@ -8900,9 +8912,10 @@ class GenerationBackend:
                 color_accuracy=self._color_accuracy,
                 max_sectors=selection.max_color_sectors,
                 reference_color_order=selection.reference_color_order,
-                fold_trace_reflections=(
-                    model.lc_trace_reflection_equivalence_is_proven(process)
-                ),
+                # The reflection identity of pure-gluon traces does not hold
+                # for a closed trace beside the rest: tr(T^a T^b T^c) and its
+                # reversal are separate sectors.
+                fold_trace_reflections=False,
                 line_trace_partitions=line_trace_groupings,
             )
             color_plan, missing_sector_ids = _restrict_color_plan(

@@ -49,9 +49,11 @@ from pyamplicol.config import (
     ProcessConfig,
     RunConfig,
 )
+from pyamplicol.generation.singlet_exchange import SingletExchangeColourError
 
 _FIXTURES = Path(__file__).resolve().parents[1] / "fixtures/tree"
-_MODES = ("recurrence", "on-the-fly")
+_MODES = ("recurrence", "compiled", "eager", "on-the-fly")
+_DAG_MODES = ("compiled", "eager")
 _CAPABILITY = "rusticol.color.line-trace-sectors.v1"
 _NIGHTLY = pytest.mark.loop_nightly
 
@@ -133,7 +135,7 @@ def _assert_matches_madgraph(runtime: Runtime, reference, limits, mode: str) -> 
     ):
         expected = math.fsum(row[index] for index in columns)
         assert abs(value - expected) <= 1e-12 * _scale(row), point
-    if mode != "recurrence":
+    if mode not in ("recurrence", "compiled"):
         return
     split = runtime.evaluate_orders(reference["points"])
     labels = {_label(reference["squared_orders"][index]): index for index in columns}
@@ -161,8 +163,12 @@ def test_full_colour_matches_madgraph_heft_with_split_orders(
     generate, process: str, orders, mode: str
 ) -> None:
     path = generate(process, mode, "full", orders)
-    manifest = json.loads((path / "artifact.json").read_text(encoding="utf-8"))
-    assert _CAPABILITY in json.dumps(manifest)
+    if mode in ("recurrence", "on-the-fly"):
+        # A full-colour compiled or eager artifact sums the colour in its
+        # evaluator: an older reader evaluates it as it is, so it requires
+        # no capability (its LC flows do, ``flow:...|...``).
+        manifest = json.loads((path / "artifact.json").read_text(encoding="utf-8"))
+        assert _CAPABILITY in json.dumps(manifest)
     runtime = Runtime.load(path)
     _assert_matches_madgraph(runtime, _references("line-trace")[process], orders, mode)
 
@@ -177,6 +183,11 @@ def test_the_three_gluon_traces_of_t_g_to_t_g_g_match_madgraph(generate) -> None
     )
     entry = next(p for p in reference["processes"] if p["process"] == "t g > t g g")
     for mode in _MODES:
+        if mode in _DAG_MODES:
+            # The compiled colour engine refuses traces of three gluons.
+            with pytest.raises(SingletExchangeColourError, match="three or more"):
+                generate("t g > t g g", mode, "full", orders)
+            continue
         runtime = Runtime.load(generate("t g > t g g", mode, "full", orders))
         _assert_matches_madgraph(runtime, entry, orders, mode)
     flows = {
@@ -238,7 +249,7 @@ def test_leading_colour_of_the_higgs_term_is_nine_eighths_of_full_colour(
         for flow in runtime.physics.color_flows:
             values = _real(runtime.evaluate(points, color_flows=[flow.id]))
             if flow.id == "flow:3,4|1,2":
-                assert values == lc
+                assert values == pytest.approx(lc, rel=1e-14, abs=0.0)
             else:
                 assert values == [0.0] * len(points)
 
@@ -332,6 +343,11 @@ def test_closed_traces_without_open_lines_match_madgraph(
     reference raises MadGraph's ``HIG`` expansion order to 99 and decouples
     the pseudoscalar ``h1`` (``MASS:9000006=1e9``)."""
 
+    if mode in _DAG_MODES and process == "g g > g g g":
+        # A closed trace of three gluons: the compiled colour engine refuses.
+        with pytest.raises(SingletExchangeColourError, match="three or more"):
+            generate(process, mode, "full", orders)
+        return
     path = generate(process, mode, "full", orders)
     runtime = Runtime.load(path)
     _assert_matches_madgraph(

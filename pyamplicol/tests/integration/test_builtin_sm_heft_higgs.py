@@ -196,19 +196,11 @@ def test_singlet_exchange_with_a_closed_gluon_trace_is_served(
     generate, accuracy: str, mode: str
 ) -> None:
     """The open line times a closed gluon trace is a "lines-and-traces"
-    colour sector: the recurrence and on-the-fly modes serve it at every
-    accuracy (full colour against MadGraph:
-    ``test_line_trace_sectors_native.py``); the compiled and eager modes
-    still refuse it and name the order that removes these trees."""
+    colour sector: every mode serves it at every accuracy, equal to the
+    recurrence mode (full colour against MadGraph:
+    ``test_line_trace_sectors_native.py``)."""
 
     process, orders = "g g > t t~", {"QCD": 2, "QED": 1, "HIG": 1}
-    if mode in ("compiled", "eager"):
-        with pytest.raises(
-            SingletExchangeColourError, match="closed gluon trace"
-        ) as refused:
-            generate(process, mode, accuracy, orders)
-        assert "HIG = 0" in str(refused.value)
-        return
     payload = json.loads(
         (_FIXTURES / "madgraph-split-orders-heft-line-trace.json").read_text(
             encoding="utf-8"
@@ -252,15 +244,12 @@ def test_singlet_exchange_with_a_closed_gluon_trace_is_served(
 def test_the_class_through_z_bosons_and_effective_vertices_matches_madgraph(
     generate, process: str, orders, reference
 ) -> None:
-    """Served through Z bosons and two effective vertices too by the
-    recurrence and on-the-fly modes (MadGraph with the model's HIG expansion
-    order raised where HIG = 2); the compiled mode refuses the class."""
+    """Served through Z bosons and two effective vertices too, in every mode
+    (MadGraph with the model's HIG expansion order raised where HIG = 2)."""
 
     tag, name = reference
     entry = _references(tag)[name]
-    with pytest.raises(SingletExchangeColourError, match="closed gluon trace"):
-        generate(process, "compiled", "full", orders)
-    for mode in ("recurrence", "on-the-fly"):
+    for mode in _MODES:
         values = _real(
             Runtime.load(generate(process, mode, "full", orders)).evaluate(
                 entry["points"]
@@ -374,12 +363,18 @@ def test_a_singlet_between_two_quark_lines_through_the_effective_vertex(
 
 
 @pytest.mark.parametrize("mode", _MODES)
-def test_a_singlet_between_two_gluon_groups_is_refused(generate, mode: str) -> None:
+def test_a_singlet_between_two_gluon_groups_is_served(generate, mode: str) -> None:
     """``g g > g g`` through two effective vertices: the colour is a product of
-    two closed traces, which no sector carries."""
+    two closed traces, a lines-and-traces sector without an open line; every
+    mode serves it, equal to MadGraph (no QED tree: the QED <= 0 reference)."""
 
-    with pytest.raises(SingletExchangeColourError, match="closed gluon trace"):
+    reference = _references("line-trace-traces-only")["g g > g g QCD=2 QED=0 HIG=2"]
+    runtime = Runtime.load(
         generate("g g > g g", mode, "full", {"QCD": 2, "QED": 1, "HIG": 2})
+    )
+    values = _real(runtime.evaluate(reference["points"]))
+    for value, row in zip(values, reference["partials"], strict=True):
+        assert abs(value - math.fsum(row)) <= 1e-12 * _scale(row)
 
 
 @pytest.mark.parametrize("mode", ("compiled", "eager"))
