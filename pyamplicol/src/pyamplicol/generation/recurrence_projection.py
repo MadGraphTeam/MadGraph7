@@ -620,9 +620,12 @@ def _physical_color_owner_plan(color_plan: GenericColorPlan) -> GenericColorPlan
     owners = []
     for sector in sorted(color_plan.sectors, key=lambda item: int(item.id)):
         sector_id = int(sector.id)
-        if sector.kind == "open-lines":
+        if sector.kind in _OPEN_LINE_KINDS:
+            # Permutations of whole open strings alias one tensor; the closed
+            # traces of a lines-and-traces sector are canonical and keep their
+            # orientation (the owner maps of recurrence_physics agree).
             key: tuple[object, ...] = (
-                "open-lines",
+                sector.kind,
                 _canonical_open_string_product_key(
                     (
                         line.fundamental_label,
@@ -632,6 +635,7 @@ def _physical_color_owner_plan(color_plan: GenericColorPlan) -> GenericColorPlan
                     )
                     for line in sector.open_color_lines
                 ),
+                tuple(sector.closed_traces),
             )
         else:
             key = (sector.kind, sector_id)

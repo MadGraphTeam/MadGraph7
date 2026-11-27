@@ -528,3 +528,20 @@ def test_the_plan_of_six_gluons_beside_a_top_line_takes_seconds(monkeypatch) -> 
         )
         assert record["color_sector_count"] == expected == 2119, mode
         assert record["color_coverage"] == "complete", mode
+
+
+@pytest.mark.parametrize("mode", _MODES)
+@pytest.mark.parametrize("accuracy", ["full", pytest.param("nlc", marks=_NIGHTLY)])
+def test_two_open_lines_beside_a_closed_trace_match_madgraph(
+    generate, accuracy: str, mode: str
+) -> None:
+    """``g g > t t~ u u~`` through ``g g -> H*`` beside two open lines: the
+    sectors that permute whole open strings around the same closed trace
+    alias one colour tensor (one owner in the contraction, the structural-zero
+    certificate and the helicity-selector companion). Full colour and NLC
+    (which keeps every power of N_c here) equal MadGraph heft."""
+
+    orders = {"QCD": 2, "QED": 1, "HIG": 1}
+    (reference,) = _references("line-trace-two-lines").values()
+    runtime = Runtime.load(generate("g g > t t~ u u~", mode, accuracy, orders))
+    _assert_matches_madgraph(runtime, reference, orders, mode)

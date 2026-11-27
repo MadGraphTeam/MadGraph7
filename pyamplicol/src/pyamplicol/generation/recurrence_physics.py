@@ -524,9 +524,7 @@ def _build_recurrence_runtime_metadata(
         prepared_defaults[prepared_id] = value
 
     runtime_parameters = []
-    for projection in sorted(
-        parameter_projection, key=lambda item: item.runtime_slot
-    ):
+    for projection in sorted(parameter_projection, key=lambda item: item.runtime_slot):
         parameter = catalog.parameters[projection.parameter_template_id]
         if parameter.name != projection.runtime_name:
             raise ValueError(
@@ -819,9 +817,7 @@ def build_on_the_fly_color_contraction(
     if color_plan.color_accuracy not in {"nlc", "full"}:
         raise ValueError("on-the-fly color contraction requires NLC or full color")
     if color_plan.trace_reflections_folded:
-        raise ValueError(
-            "on-the-fly contracted color cannot fold trace reflections"
-        )
+        raise ValueError("on-the-fly contracted color cannot fold trace reflections")
     owner_by_sector = on_the_fly_color_sector_owner_map(color_plan)
     owner_sector_ids = tuple(
         sector_id
@@ -856,8 +852,7 @@ def build_on_the_fly_color_contraction(
     if contraction_plan is None or not contraction_plan.supported:
         reason = None if contraction_plan is None else contraction_plan.reason
         raise ValueError(
-            "could not build on-the-fly color contraction: "
-            f"{reason or 'unsupported'}"
+            f"could not build on-the-fly color contraction: {reason or 'unsupported'}"
         )
     if contraction_plan.repeated_block is not None:
         raise ValueError(
@@ -871,10 +866,11 @@ def on_the_fly_color_sector_owner_map(
 ) -> tuple[int, ...]:
     """Return each full/NLC sector's canonical structural-selector owner.
 
-    Only permutations of complete open strings are aliases.  Reversing a
-    string, trace orientation, and every other physical sector distinction are
-    retained.  Owner sectors appear in the same order as the lazy compact LC
-    selector axis, including an optional ordinary reference flow moved first.
+    Only permutations of complete open strings are aliases, beside the same
+    closed traces for a lines-and-traces sector.  Reversing a string, trace
+    orientation, and every other physical sector distinction are retained.
+    Owner sectors appear in the same order as the lazy compact LC selector
+    axis, including an optional ordinary reference flow moved first.
     """
 
     sectors = tuple(sorted(color_plan.sectors, key=lambda item: int(item.id)))
@@ -887,7 +883,7 @@ def on_the_fly_color_sector_owner_map(
     owners: list[int] = []
     for sector in sectors:
         sector_id = int(sector.id)
-        if sector.kind == "open-lines":
+        if sector.kind in {"open-lines", "lines-and-traces"}:
             open_strings = _canonical_open_string_product_key(
                 (
                     line.fundamental_label,
@@ -897,7 +893,14 @@ def on_the_fly_color_sector_owner_map(
                 )
                 for line in sector.open_color_lines
             )
-            key: tuple[object, ...] = ("open-lines", open_strings)
+            # The closed traces of a lines-and-traces sector are canonical
+            # (each from its minimum label, ordered by it) and keep their
+            # orientation: only the order of whole open strings is aliased.
+            key: tuple[object, ...] = (
+                sector.kind,
+                open_strings,
+                tuple(sector.closed_traces),
+            )
         else:
             key = (sector.kind, sector_id)
         owners.append(owner_by_key.setdefault(key, sector_id))
@@ -947,7 +950,10 @@ def recurrence_color_sector_owner_map(
     owner_by_key: dict[tuple[object, ...], int] = {}
     owners: list[int] = []
     for sector in sectors:
-        if sector.kind == "open-lines":
+        if sector.kind in {"open-lines", "lines-and-traces"}:
+            # Rust aliases the sectors whose open strings and closed traces
+            # form the same set of components (closure_domain_sector_owners):
+            # the closed traces are canonical and keep their orientation.
             open_strings = _canonical_open_string_product_key(
                 (
                     string.fundamental_source_slot,
@@ -957,7 +963,11 @@ def recurrence_color_sector_owner_map(
                 )
                 for string in sector.open_strings
             )
-            key: tuple[object, ...] = ("open-lines", open_strings)
+            key: tuple[object, ...] = (
+                sector.kind,
+                open_strings,
+                tuple(sector.closed_traces),
+            )
         else:
             # Trace orientation and singlet sectors are already canonicalized
             # by their construction-sector identity.  Rust does not alias them.
