@@ -239,6 +239,7 @@ from .recurrence_template_columnar import (
     RecurrenceTemplateInputV1,
     build_recurrence_template_input_v1,
 )
+from .runtime_amplitudes import sector_public_color_word
 from .runtime_schema import (
     RuntimeSchemaLayout,
     build_runtime_expression_schema,
@@ -2752,6 +2753,77 @@ def _lc_line_trace_flows(color_plan: GenericColorPlan | None) -> bool:
         and color_plan.color_accuracy == "lc"
         and _has_line_trace_sectors(color_plan)
     )
+
+
+def _refuse_long_closed_traces(
+    process: CanonicalProcessIR, dag: GenericDAG, eager: bool
+) -> None:
+    """The compiled colour engine of this version carries closed traces of two
+    gluons: one beside open lines, or two without an open line. A tree that
+    lands in a sector it does not carry is refused, typed, when one is built (a
+    grouping that no tree realises refuses nothing): a closed trace of three or
+    more gluons (``H g g g``), two or more closed traces beside open lines, or
+    three or more closed traces."""
+
+    uncarried: dict[int, str] = {}
+    for sector in dag.color_plan.sectors:
+        if any(len(trace) > 2 for trace in sector.closed_traces):
+            uncarried[int(sector.id)] = (
+                "its trees close a trace of three or more gluons into a colour "
+                "singlet beside the rest of the colour"
+            )
+        elif len(sector.closed_traces) > 1 and sector.word_labels:
+            uncarried[int(sector.id)] = (
+                "its trees close two or more gluon traces into colour singlets "
+                "beside an open colour line"
+            )
+        elif len(sector.closed_traces) > 2:
+            uncarried[int(sector.id)] = (
+                "its trees close three or more gluon traces into colour singlets"
+            )
+    if not uncarried:
+        return
+    for root in dag.amplitude_roots:
+        sector_id = (
+            int(root.color_sector_id)
+            if root.color_sector_id is not None
+            else int(dag.currents[root.left_id].index.color_state.sector_id)
+        )
+        reason = uncarried.get(sector_id)
+        if reason is not None:
+            mode = "eager" if eager else "compiled"
+            raise SingletExchangeColourError(
+                f"process {process.process!r} is refused in the {mode} mode: "
+                f"{reason}, which the compiled colour engine of this version "
+                "does not carry. Generate it in the recurrence or on-the-fly mode"
+            )
+
+
+def _refuse_eager_lc_shared_color_words(
+    process: CanonicalProcessIR, dag: GenericDAG
+) -> None:
+    """The eager loader of this version keys an LC flow by its public word.
+    With closed traces two flows can share one (``flow:1,2,3,4`` and
+    ``flow:|1,2|3,4`` are both ``[1, 2, 3, 4]``); such a plan is refused,
+    typed, in the eager mode instead of selecting the wrong flow."""
+
+    if dag.color_plan.color_accuracy != "lc" or not _has_line_trace_sectors(
+        dag.color_plan
+    ):
+        return
+    seen: dict[tuple[int, ...], int] = {}
+    for sector in dag.color_plan.sectors:
+        word = sector_public_color_word(sector)
+        other = seen.setdefault(word, int(sector.id))
+        if other != int(sector.id):
+            raise SingletExchangeColourError(
+                f"process {process.process!r} is refused in the eager mode at "
+                "leading colour: two of its colour flows share the public word "
+                f"{list(word)} (a sector of closed gluon traces and another "
+                "sector over the same labels), and the eager loader of this "
+                "version keys a flow by its word. Generate it in the compiled, "
+                "recurrence or on-the-fly mode, or at NLC or full colour"
+            )
 
 
 class _NoModelSupportedAmplitudes(GenerationError):
@@ -8750,6 +8822,9 @@ class GenerationBackend:
             raise GenerationError(
                 f"process {process.process!r} DAG was unexpectedly truncated"
             )
+        _refuse_long_closed_traces(process, dag, self._eager_execution_enabled)
+        if self._eager_execution_enabled:
+            _refuse_eager_lc_shared_color_words(process, dag)
         if not dag.has_amplitudes:
             raise _NoModelSupportedAmplitudes(
                 f"process {process.process!r} has no model-supported tree-level "
@@ -8892,18 +8967,6 @@ class GenerationBackend:
             if execution_mode in _LINE_TRACE_EXECUTION_MODES
             else ()
         )
-        if execution_mode in {"compiled", "eager"} and any(
-            len(trace) > 2 for grouping in line_trace_groupings for trace in grouping
-        ):
-            # The compiled colour engine carries closed traces of two gluons;
-            # three or more (H g g g) differ from the recurrence lane there.
-            raise SingletExchangeColourError(
-                f"process {process.process!r} is refused in the {execution_mode} "
-                "mode: its trees close a trace of three or more gluons into a "
-                "colour singlet beside the rest of the colour, which the "
-                "compiled colour engine of this version does not carry. "
-                "Generate it in the recurrence or on-the-fly mode"
-            )
         if line_trace_groupings:
             # Closed traces need the trace basis.
             complete_color_plan = build_color_plan(

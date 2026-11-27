@@ -292,6 +292,11 @@ def test_two_closed_traces_beside_the_top_line(generate) -> None:
     reference = _references("line-trace-two-traces")["g g > t t~ g g QCD=0 QED=2 HIG=2"]
     points = reference["points"]
     for accuracy in ("full", "lc"):
+        for mode in _DAG_MODES:
+            # Two closed traces beside an open line: the compiled colour
+            # engine of this version refuses, typed.
+            with pytest.raises(SingletExchangeColourError, match="two or more"):
+                generate("g g > t t~ g g", mode, accuracy, orders)
         values = {
             mode: _real(
                 Runtime.load(
@@ -299,6 +304,7 @@ def test_two_closed_traces_beside_the_top_line(generate) -> None:
                 ).evaluate(points)
             )
             for mode in _MODES
+            if mode not in _DAG_MODES
         }
         for value, target in zip(
             values["on-the-fly"], values["recurrence"], strict=True
@@ -363,8 +369,14 @@ def test_closed_traces_without_open_lines_at_leading_colour(generate) -> None:
 
     orders = {"QCD": 0, "QED": 0, "HIG": 2}
     points = _traces_only_reference("g g > g g", orders)["points"]
+    # The eager loader of this version keys a flow by its public word, which
+    # flow:|1,2|3,4 shares with flow:1,2,3,4: refused, typed.
+    with pytest.raises(SingletExchangeColourError, match="share the public word"):
+        generate("g g > g g", "eager", "lc", orders)
     runtimes = {
-        mode: Runtime.load(generate("g g > g g", mode, "lc", orders)) for mode in _MODES
+        mode: Runtime.load(generate("g g > g g", mode, "lc", orders))
+        for mode in _MODES
+        if mode != "eager"
     }
     expected = _real(runtimes["recurrence"].evaluate(points))
     for mode, runtime in runtimes.items():

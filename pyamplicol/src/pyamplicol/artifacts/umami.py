@@ -784,6 +784,11 @@ def _build_provider(provider_id, sources, masses, model, particles, parameters, 
             word = tuple(int(v) for v in color.get("word", ()))
             sector = sectors_by_id.get(color_id, sectors_by_word.get(word))
             traces = _closed_traces(sector)
+            if traces:
+                # The public word of a closed-trace flow lists its open-line
+                # word and then its traces (the ID's labels): take the open
+                # part from the sector.
+                word = _word(sector)
             # A closed-trace flow orders its legs open words first, then its
             # traces.
             full_word = (*word, *(label for trace in traces for label in trace))

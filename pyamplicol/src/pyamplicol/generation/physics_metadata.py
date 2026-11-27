@@ -21,7 +21,10 @@ from .helicity_replay import (
     HELICITY_RECURRENCE_PROOF_ALGORITHM,
     RUNTIME_SELECTOR_PROVENANCE,
 )
-from .runtime_amplitudes import build_runtime_amplitude_metadata
+from .runtime_amplitudes import (
+    build_runtime_amplitude_metadata,
+    sector_public_color_word,
+)
 
 _HELICITY_WEIGHT_TOLERANCE = 1.0e-12
 NATIVE_REDUCTION_GROUPS_EXTENSION_KEY = "native_reduction_groups"
@@ -786,7 +789,10 @@ def _color_metadata(
             if group.get("color_sector_id") is not None
             else None
         )
-        identifier = _sector_color_id(group_sector, word)
+        identifier = _sector_color_id(
+            group_sector,
+            sector_open_word(group_sector) if group_sector is not None else word,
+        )
         members = [identifier]
         records.setdefault(
             identifier,
@@ -841,17 +847,16 @@ def _add_replayed_lc_color_components(
         return
     materialized = set(replay.materialized_sector_ids)
     for sector in dag.color_plan.sectors:
-        word = tuple(sector.word_labels or sector.color_words[0])
-        identifier = _sector_color_id(sector, word)
+        word = sector_public_color_word(sector)
+        identifier = _sector_color_id(sector, sector_open_word(sector))
         representative = dag.color_plan.sector(replay.representative_for(sector.id))
         if representative is None:
             raise ValueError(
                 f"LC replay representative for sector {sector.id} is missing"
             )
-        representative_word = tuple(
-            representative.word_labels or representative.color_words[0]
+        representative_id = _sector_color_id(
+            representative, sector_open_word(representative)
         )
-        representative_id = _sector_color_id(representative, representative_word)
         records.setdefault(
             identifier,
             {
@@ -899,8 +904,8 @@ def _add_rootless_lc_color_components(
     """
 
     for sector in dag.color_plan.sectors:
-        word = tuple(sector.word_labels or sector.color_words[0])
-        identifier = _sector_color_id(sector, word)
+        word = sector_public_color_word(sector)
+        identifier = _sector_color_id(sector, sector_open_word(sector))
         records.setdefault(
             identifier,
             {
@@ -1054,6 +1059,15 @@ def _color_id(word: Sequence[int]) -> str:
     if word:
         return "flow:" + ",".join(str(int(label)) for label in word)
     return "flow:singlet"
+
+
+def sector_open_word(sector: object) -> tuple[int, ...]:
+    """The open-line word of an LC sector (empty for closed traces alone)."""
+
+    words = getattr(sector, "color_words", ())
+    return tuple(int(label) for label in getattr(sector, "word_labels", ())) or (
+        tuple(int(label) for label in words[0]) if words else ()
+    )
 
 
 def _sector_color_id(sector: object, word: Sequence[int]) -> str:

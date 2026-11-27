@@ -1,0 +1,167 @@
+# SPDX-License-Identifier: 0BSD
+"""Leading and next-to-leading colour of closed gluon traces without open lines.
+
+``g g > g g`` and ``g g > g g g`` through Higgs exchanges (built-in SM + HEFT)
+and the six-gluon three-trace ``g g > g g g g``: totals and squared-order
+partials at LC and NLC equal MadGraph's ``heft`` with its colour matrix
+truncated by MadGraph's own ``ColorMatrix`` at the same accuracy (the
+pure-adjoint convention: NLC keeps the powers ``N^n`` and ``N^(n - 2)``), in
+every mode that serves the process.
+
+References:
+``fixtures/tree/madgraph-split-orders-heft-traces-only-truncated-colour.json``
+(MadGraph5_aMC 3.7.0 standalone, ``heft`` of UFOmodeldb with the ``HIG``
+expansion order raised to 99 and the pseudoscalar ``h1`` decoupled, at the
+parameters of ``built-in-sm-heft``).
+"""
+
+from __future__ import annotations
+
+import importlib.util
+import json
+import math
+from pathlib import Path
+
+import pytest
+
+from pyamplicol import Generator, ModelSource, Runtime
+from pyamplicol.config import (
+    ColorConfig,
+    EvaluatorConfig,
+    EvaluatorOptimizationConfig,
+    GenerationConfig,
+    GenerationRelationDiscoveryConfig,
+    GenerationValidationConfig,
+    ModelConfig,
+    ProcessConfig,
+    RunConfig,
+)
+from pyamplicol.generation.singlet_exchange import SingletExchangeColourError
+
+_FIXTURE = (
+    Path(__file__).resolve().parents[1]
+    / "fixtures/tree/madgraph-split-orders-heft-traces-only-truncated-colour.json"
+)
+_MODES = ("recurrence", "compiled", "eager", "on-the-fly")
+_DAG_MODES = ("compiled", "eager")
+_SPLIT_MODES = ("recurrence", "compiled", "on-the-fly")
+_NIGHTLY = pytest.mark.loop_nightly
+
+
+def _reference(process: str, orders: dict[str, int]) -> dict[str, object]:
+    payload = json.loads(_FIXTURE.read_text(encoding="utf-8"))
+    for entry in payload["processes"]:
+        if entry["process"] == process and entry["orders"] == orders:
+            return entry
+    raise KeyError((process, orders))
+
+
+def _config(mode: str, accuracy: str, orders: dict[str, int]) -> RunConfig:
+    return RunConfig(
+        action="generate",
+        model=ModelConfig(cache=False),
+        color=ColorConfig(accuracy=accuracy),
+        process=ProcessConfig(
+            coupling_order_policy="explicit", max_coupling_orders=orders
+        ),
+        generation=GenerationConfig(
+            workers=1,
+            emit_api_bundle=False,
+            relation_discovery=GenerationRelationDiscoveryConfig(mode="off"),
+            validation=GenerationValidationConfig(
+                enabled=False, post_build_validation=False
+            ),
+        ),
+        evaluator=EvaluatorConfig(
+            execution_mode=mode,
+            optimization=EvaluatorOptimizationConfig(cores=1),
+        ),
+    )
+
+
+@pytest.fixture(scope="module")
+def artifact_root(tmp_path_factory: pytest.TempPathFactory) -> Path:
+    if importlib.util.find_spec("pyamplicol._rusticol") is None:
+        pytest.skip("the Rusticol extension has not been built")
+    return tmp_path_factory.mktemp("truncated-colour")
+
+
+def _label(order: dict[str, int]) -> tuple[tuple[str, int], ...]:
+    return tuple(sorted((name, power) for name, power in order.items() if power))
+
+
+def _real(values) -> list[float]:
+    return [complex(value).real for value in values]
+
+
+_CASES = (
+    pytest.param("g g > g g", {"QCD": 0, "QED": 0, "HIG": 2}),
+    pytest.param("g g > g g", {"QCD": 2, "QED": 0, "HIG": 2}, marks=_NIGHTLY),
+    pytest.param("g g > g g g", {"QCD": 1, "QED": 0, "HIG": 2}, marks=_NIGHTLY),
+    pytest.param("g g > g g g g", {"QCD": 0, "QED": 1, "HIG": 3}, marks=_NIGHTLY),
+)
+
+
+@pytest.mark.parametrize("accuracy", ["lc", "nlc"])
+@pytest.mark.parametrize("mode", _MODES)
+@pytest.mark.parametrize(("process", "orders"), _CASES)
+def test_truncated_colour_of_closed_traces_matches_madgraph(
+    artifact_root: Path, process: str, orders, mode: str, accuracy: str
+) -> None:
+    """Totals and every squared-order partial at LC and NLC. Refused, typed: a
+    closed trace of three gluons (``g g > g g g``) and three closed traces
+    (``g g > g g g g``) in the compiled colour engine, and LC in the eager
+    mode, whose loader keys a flow by its public word."""
+
+    reference = _reference(process, orders)
+    expected = reference[accuracy]
+    name = process.replace(" ", "_")
+    path = artifact_root / f"{name}-{mode}-{accuracy}-{orders['QCD']}"
+    refusal = None
+    if mode in _DAG_MODES and process == "g g > g g g":
+        refusal = "trace of three or more gluons"
+    elif mode in _DAG_MODES and process == "g g > g g g g":
+        # Three closed traces: the compiled colour engine refuses, typed.
+        refusal = "three or more gluon traces"
+    elif mode == "eager" and accuracy == "lc":
+        # The eager loader of this version keys a flow by its public word:
+        # flow:|1,2|3,4 and flow:1,2,3,4 are both [1, 2, 3, 4].
+        refusal = "share the public word"
+    if refusal is not None:
+        with pytest.raises(SingletExchangeColourError, match=refusal):
+            Generator(_config(mode, accuracy, orders)).generate(
+                process, path, model=ModelSource.built_in_sm_heft()
+            )
+        return
+    Generator(_config(mode, accuracy, orders)).generate(
+        process, path, model=ModelSource.built_in_sm_heft()
+    )
+    runtime = Runtime.load(path)
+    points = reference["points"]
+    for point, (value, total, row) in enumerate(
+        zip(
+            _real(runtime.evaluate(points)),
+            expected["total"],
+            expected["partials"],
+            strict=True,
+        )
+    ):
+        scale = math.fsum(abs(entry) for entry in row)
+        assert abs(value - total) <= 1e-12 * scale, (point, value, total)
+    if mode not in _SPLIT_MODES:
+        return
+    split = runtime.evaluate_orders(points)
+    labels = {
+        _label(order): index for index, order in enumerate(reference["squared_orders"])
+    }
+    for label, index in labels.items():
+        got = (
+            _real(split.for_order(label))
+            if label in split.orders
+            else [0.0] * len(points)
+        )
+        for point, (actual, row) in enumerate(
+            zip(got, expected["partials"], strict=True)
+        ):
+            scale = math.fsum(abs(entry) for entry in row)
+            assert abs(actual - row[index]) <= 1e-12 * scale, (point, label)
