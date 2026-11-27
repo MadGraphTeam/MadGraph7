@@ -27,6 +27,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import math
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -443,3 +444,38 @@ def test_an_external_higgs_with_a_photon_between_the_lines_is_served(
     assert _real(compiled.evaluate(points)) == pytest.approx(
         _real(recurrence.evaluate(points)), rel=1e-12, abs=0.0
     )
+
+
+@pytest.mark.parametrize(
+    ("mode", "contraction"),
+    (
+        ("compiled", None),
+        ("eager", None),
+        ("recurrence", None),
+        ("recurrence", "direct"),
+        ("on-the-fly", None),
+    ),
+)
+def test_a_dry_run_records_the_default_cap(mode: str, contraction: str | None) -> None:
+    """The deferred dry run records the limits generation applies: at the
+    default policy, HIG <= 1 (its expansion order), also when the plan builds
+    no model; an explicit limit is recorded as requested."""
+
+    if importlib.util.find_spec("pyamplicol._rusticol") is None:
+        pytest.skip("the Rusticol extension has not been built")
+    # A compiled-mode dry run compiles no model: it takes the compiled one;
+    # the other modes read the packaged prepared model.
+    model = (
+        ModelSource.built_in_sm_heft().compile()
+        if mode == "compiled"
+        else ModelSource.built_in_sm_heft()
+    )
+    for orders, recorded in ((None, {"HIG": 1}), ({"HIG": 2}, {"HIG": 2})):
+        config = _config(mode, "full", orders)
+        if contraction is not None:
+            config = replace(
+                config, color=ColorConfig(accuracy="full", contraction=contraction)
+            )
+        plan = Generator(config).plan("g g > h g", model=model)
+        ((record),) = plan.estimated_coverage["processes"]
+        assert dict(record["coupling_order_limits"]) == recorded

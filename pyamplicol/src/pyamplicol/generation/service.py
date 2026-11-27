@@ -120,6 +120,7 @@ from .contracts import (
     runtime_coupling_component_guards,
 )
 from .dag_algorithms import (
+    ExpansionOrderSource,
     _closure_totals_from_color_plan,
     _minimal_coupling_order_limits_from_totals,
     contributing_color_sector_ids,
@@ -2896,6 +2897,21 @@ class _ProjectedOnTheFlyProcess:
     coupling_order_limits: Mapping[str, int]
 
 
+class _CompiledExpansionOrders:
+    """The expansion orders of a compiled model, read from its IR without
+    building the model (a deferred dry run)."""
+
+    def __init__(self, compiled: _CompiledModelPayload) -> None:
+        from ..models.external_catalog import (
+            compiled_coupling_order_expansion_orders,
+        )
+
+        self._orders = compiled_coupling_order_expansion_orders(compiled)
+
+    def coupling_order_expansion_orders(self) -> dict[str, int]:
+        return dict(self._orders)
+
+
 @dataclass(frozen=True, slots=True)
 class _OnTheFlyContractedColorPayloadV1:
     payload: bytes
@@ -3506,11 +3522,17 @@ class GenerationBackend:
                         )
                     )
             else:
+                # A deferred dry run has no model: the request's bounds read
+                # the expansion orders of the resolved compiled model.
+                expansion_orders: ExpansionOrderSource | None = resolved_model.model
+                if expansion_orders is None and resolved_model.compiled is not None:
+                    expansion_orders = _CompiledExpansionOrders(resolved_model.compiled)
                 for entry in expanded:
                     coverage.append(
                         self._plan_concrete_process(
                             entry.process_ir,
                             model=resolved_model.model,
+                            expansion_orders=expansion_orders,
                         )
                     )
             result = GenerationPlan(
@@ -8542,6 +8564,7 @@ class GenerationBackend:
         process: CanonicalProcessIR,
         *,
         model: Model | None,
+        expansion_orders: ExpansionOrderSource | None = None,
     ) -> dict[str, object]:
         selection = self._process_selection
         self._validate_lc_flow_layout(selection)
@@ -8598,10 +8621,10 @@ class GenerationBackend:
             **self._fft_basis_metadata(color_plan),
             "coupling_order_limits": (
                 self._coupling_order_limits
-                if model is None
+                if expansion_orders is None
                 else request_coupling_order_limits(
                     self._coupling_order_limits,
-                    model,
+                    expansion_orders,
                     policy=self._coupling_order_policy,
                 )
             ),
