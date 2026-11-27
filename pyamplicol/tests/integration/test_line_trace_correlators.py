@@ -56,14 +56,15 @@ _CASIMIR = {3: 4.0 / 3.0, -3: 4.0 / 3.0, 8: 3.0}
 
 
 def _points(process: str) -> list[list[list[float]]]:
-    name = {
-        "g g > t t~": "madgraph-split-orders-heft-line-trace.json",
-        "g g > g g": "madgraph-split-orders-heft-line-trace-traces-only.json",
-    }[process]
-    payload = json.loads((_FIXTURES / name).read_text(encoding="utf-8"))
-    for entry in payload["processes"]:
-        if entry["process"].split(" QCD=")[0] == process:
-            return entry["points"][:2]
+    for name in (
+        "madgraph-split-orders-heft-line-trace.json",
+        "madgraph-split-orders-heft-line-trace-traces-only.json",
+        "madgraph-split-orders-heft.json",
+    ):
+        payload = json.loads((_FIXTURES / name).read_text(encoding="utf-8"))
+        for entry in payload["processes"]:
+            if entry["process"].split(" QCD=")[0] == process:
+                return entry["points"][:2]
     raise LookupError(process)
 
 
@@ -98,6 +99,20 @@ _CASES = (
     pytest.param("g g > g g", {"QCD": 0, "QED": 0, "HIG": 2}, id="traces-only"),
     pytest.param(
         "g g > g g", {"QCD": 2, "QED": 0, "HIG": 2}, id="traces-qcd", marks=_NIGHTLY
+    ),
+    # Three-gluon traces: tr(T^a T^b T^c) beside a two-gluon trace, and beside
+    # a top line.
+    pytest.param(
+        "g g > g g g",
+        {"QCD": 1, "QED": 0, "HIG": 2},
+        id="three-gluon-traces",
+        marks=_NIGHTLY,
+    ),
+    pytest.param(
+        "t g > t g g",
+        {"QCD": 3, "QED": 1, "HIG": 1},
+        id="line-three-gluon-trace",
+        marks=_NIGHTLY,
     ),
 )
 
