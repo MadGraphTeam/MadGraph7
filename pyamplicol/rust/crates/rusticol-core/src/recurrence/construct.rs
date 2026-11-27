@@ -14,6 +14,7 @@ use super::contact_orbit_owner::{
     PreparedContactOrbitTransition, prepare_contact_orbit_transition,
     selected_contact_orbit_owner_tokens,
 };
+use super::direct_plan::DirectLineTraceSectorDescriptor;
 use super::fermion_ordering::{
     FermionOrderingContext, U1_SUBTRACTION_AUXILIARY_KIND,
     authenticated_source_requires_exterior_sign, fermion_ordering_factor, open_line_closure_factor,
@@ -2506,7 +2507,7 @@ impl PreparedClosureSectorCatalog {
             let expected_components = expected_sector_components(row, process, catalog)?;
             let contracted_color_canonical_owner = if strategy
                 == RecurrenceStrategy::ContractedColorUnion
-                && row.kind()? == ProcessLCSectorKind::OpenLines
+                && row.kind()?.has_open_strings()
             {
                 let mut canonical = expected_components.clone();
                 canonical.sort_unstable();
@@ -2591,7 +2592,7 @@ fn closure_domain_sector_owners(
     for sector_id in physical_sector_ids.iter().copied() {
         let sector = prepared_sectors.get(sector_id)?;
         let owner_id = if strategy == RecurrenceStrategy::ContractedColorUnion
-            && sector.row.kind()? == ProcessLCSectorKind::OpenLines
+            && sector.row.kind()?.has_open_strings()
         {
             let mut canonical = sector.expected_components.to_vec();
             canonical.sort_unstable();
@@ -7573,9 +7574,22 @@ fn three_line_traversal_certificate(
     catalog: &ProcessCatalog<'_>,
     pairing_rule_id: Option<u32>,
 ) -> RusticolResult<Option<PendingThreeLineTraversalCertificate>> {
-    if sector.kind()? != ProcessLCSectorKind::OpenLines || sector.open_string_range.count != 3 {
+    if !sector.kind()?.has_open_strings() || sector.open_string_range.count != 3 {
         return Ok(None);
     }
+    // The traversal obligation concerns the open lines only; the closed
+    // traces of a lines-and-traces sector are complete cyclic components and
+    // take no part in the line-block order.
+    let open_strings = |components: &[LCColorComponent]| {
+        components
+            .iter()
+            .filter(|component| component.kind() == LCColorComponentKind::OpenString)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let closed = open_strings(closed);
+    let expected = open_strings(expected);
+    let (closed, expected) = (closed.as_slice(), expected.as_slice());
     let pairing_rule_id = pairing_rule_id
         .ok_or_else(|| invalid("three-line traversal lacks a physical fermion pairing rule"))?;
     if expected.len() != 3 || closed.len() != 3 {
@@ -8140,7 +8154,7 @@ impl ContractedClosureSupportBucket {
                     .or_default()
                     .push(sector.row.sector_id);
             }
-            ProcessLCSectorKind::OpenLines
+            ProcessLCSectorKind::OpenLines | ProcessLCSectorKind::LinesAndTraces
                 if strategy == RecurrenceStrategy::AllFlowUnion
                     || sector.contracted_color_canonical_owner =>
             {
@@ -8151,7 +8165,7 @@ impl ContractedClosureSupportBucket {
                     .or_default()
                     .push(sector.row.sector_id);
             }
-            ProcessLCSectorKind::OpenLines => {}
+            ProcessLCSectorKind::OpenLines | ProcessLCSectorKind::LinesAndTraces => {}
         }
         Ok(())
     }
@@ -8882,7 +8896,7 @@ fn build_closures_per_sector(
 /// structural-demand pass (`DiracWeylClosureGuard`). A process none of whose
 /// sectors closes stays refused.
 fn closes_to_zero_flow(sector: &PreparedClosureSector) -> RusticolResult<bool> {
-    Ok(sector.row.kind()? == ProcessLCSectorKind::OpenLines)
+    Ok(sector.row.kind()?.has_open_strings())
 }
 
 /// The first materialized sector an all-flow union left uncovered that is not
@@ -8999,7 +9013,7 @@ fn validate_pending_closure_obligations(
                 )));
             }
         }
-        if sector.kind()? == ProcessLCSectorKind::OpenLines && sector.open_string_range.count == 3 {
+        if sector.kind()?.has_open_strings() && sector.open_string_range.count == 3 {
             for pairing_id in realized_pairings.iter().copied() {
                 let matching_rows = rows
                     .iter()
@@ -9047,8 +9061,13 @@ fn validate_pending_closure_obligations(
                 }
             }
         }
-        if prepared_sector.expected_components.len() != sector.open_string_range.count as usize
-            && sector.kind()? == ProcessLCSectorKind::OpenLines
+        if prepared_sector
+            .expected_components
+            .iter()
+            .filter(|component| component.kind() == LCColorComponentKind::OpenString)
+            .count()
+            != sector.open_string_range.count as usize
+            && sector.kind()?.has_open_strings()
         {
             return Err(invalid(
                 "closure obligation open-line component count is inconsistent",
@@ -11147,6 +11166,7 @@ fn finish_program(
     if let Some(certificate) = closure_target_domain_certificate {
         program = program.with_closure_target_domain_certificate(certificate)?;
     }
+    program = program.with_line_trace_sectors(line_trace_sector_descriptors(process_catalog)?)?;
     if let Some(projection) = color_projection.as_ref() {
         let body = encode_color_projection_certificate_body(
             &pending,
@@ -11629,7 +11649,7 @@ fn expected_sector_components(
                 .u32_sequence(sector.trace_sequence_id, "physical LC trace")?
                 .to_vec(),
         )?),
-        ProcessLCSectorKind::OpenLines => {
+        ProcessLCSectorKind::OpenLines | ProcessLCSectorKind::LinesAndTraces => {
             let range = sector
                 .open_string_range
                 .as_usize_range(process.lc_open_strings.len(), "physical LC open strings")?;
@@ -11647,7 +11667,60 @@ fn expected_sector_components(
                     word,
                 )?);
             }
+            // A lines-and-traces closure completes every closed trace of
+            // its sector exactly once: the traces are part of the expected
+            // forest, so a closure matches the sector only when its closed
+            // components hold each of them (and nothing else) once.
+            for row in process
+                .lc_closed_traces
+                .iter()
+                .filter(|row| row.sector_id == sector.sector_id)
+            {
+                result.push(LCColorComponent::new(
+                    LCColorComponentKind::Trace,
+                    catalog
+                        .u32_sequence(row.adjoint_sequence_id, "physical LC closed trace")?
+                        .to_vec(),
+                )?);
+            }
         }
+    }
+    Ok(result)
+}
+
+/// Colour descriptors of the process's lines-and-traces sectors, persisted
+/// in the plan (empty, and absent from the plan, for every other process).
+fn line_trace_sector_descriptors(
+    catalog: &ProcessCatalog<'_>,
+) -> RusticolResult<Vec<DirectLineTraceSectorDescriptor>> {
+    let process = catalog.input;
+    let mut result = Vec::new();
+    for sector in &process.physical_lc_sectors {
+        if sector.kind()? != ProcessLCSectorKind::LinesAndTraces {
+            continue;
+        }
+        let mut open_words = Vec::new();
+        let mut trace_words = Vec::new();
+        for component in expected_sector_components(*sector, process, catalog)? {
+            match component.kind() {
+                LCColorComponentKind::OpenString => {
+                    open_words.push(component.source_slots().to_vec());
+                }
+                LCColorComponentKind::Trace => {
+                    trace_words.push(component.source_slots().to_vec());
+                }
+                LCColorComponentKind::AdjointSegment => {
+                    return Err(invalid(
+                        "a lines-and-traces sector holds an open adjoint segment",
+                    ));
+                }
+            }
+        }
+        result.push(DirectLineTraceSectorDescriptor {
+            physical_sector_id: sector.sector_id,
+            open_words,
+            trace_words,
+        });
     }
     Ok(result)
 }
@@ -11657,7 +11730,7 @@ fn closed_components_match_prepared_sector(
     closed: &[LCColorComponent],
     sector: &PreparedClosureSector,
 ) -> RusticolResult<bool> {
-    if sector.row.kind()? != ProcessLCSectorKind::OpenLines {
+    if !sector.row.kind()?.has_open_strings() {
         return Ok(closed == sector.expected_components.as_ref());
     }
     if !unordered_color_components_match(closed, &sector.expected_components) {
@@ -12271,7 +12344,7 @@ mod tests {
         prepared_contact_orbit_transition_for_test,
     };
     use super::super::process::{
-        ProcessExternalLegRow, ProcessHeaderRow, ProcessLCOpenStringRow,
+        ProcessExternalLegRow, ProcessHeaderRow, ProcessLCClosedTraceRow, ProcessLCOpenStringRow,
         ProcessPhysicalLCSectorRow, ProcessPublicLCFlowRow, ProcessSourceStateRow,
     };
     use super::super::template::{
@@ -14299,6 +14372,7 @@ mod tests {
                 .collect(),
             header: vec![],
             header_digests: vec![],
+            lc_closed_traces: vec![],
             lc_open_strings: vec![],
             normalization: vec![],
             parameter_projection: vec![],
@@ -14873,6 +14947,118 @@ mod tests {
             all_flow_bucket.matching_sector_ids(&first.expected_components),
             [0, 1]
         );
+    }
+
+    /// Closure certificate of a lines-and-traces sector: a closure matches
+    /// the sector iff its closed forest holds the open line and every closed
+    /// trace of the sector exactly once, in any component order.
+    #[test]
+    fn lines_and_traces_closure_requires_every_trace_completed_once() {
+        // g(0) g(1) g(2) g(3) > t(4) t~(5): open line [4, 5], traces [0, 1]
+        // and [2, 3].
+        let mut process = scalar_reference_process(6);
+        process.lc_open_strings = vec![ProcessLCOpenStringRow {
+            sector_id: 0,
+            ordinal: 0,
+            fundamental_source_slot: 4,
+            antifundamental_source_slot: 5,
+            adjoint_sequence_id: 0,
+            singlet_sequence_id: 0,
+        }];
+        process.u32_sequence_ranges = vec![
+            CheckedTableRange::new(0, 0),
+            CheckedTableRange::new(0, 2),
+            CheckedTableRange::new(2, 2),
+            CheckedTableRange::new(4, 2),
+        ];
+        process.u32_sequence_values = vec![4, 5, 0, 1, 2, 3];
+        process.lc_closed_traces = vec![
+            ProcessLCClosedTraceRow {
+                sector_id: 0,
+                ordinal: 0,
+                adjoint_sequence_id: 2,
+            },
+            ProcessLCClosedTraceRow {
+                sector_id: 0,
+                ordinal: 1,
+                adjoint_sequence_id: 3,
+            },
+        ];
+        process.physical_lc_sectors[0] = ProcessPhysicalLCSectorRow {
+            kind: ProcessLCSectorKind::LinesAndTraces as u8,
+            closure_source_slot: 5,
+            open_string_range: CheckedTableRange::new(0, 1),
+            word_sequence_id: 1,
+            ..process.physical_lc_sectors[0]
+        };
+        let catalog = ProcessCatalog::new(&process).unwrap();
+        let line = LCColorComponent::new(LCColorComponentKind::OpenString, vec![4, 5]).unwrap();
+        let trace =
+            |slots: Vec<u32>| LCColorComponent::new(LCColorComponentKind::Trace, slots).unwrap();
+        assert_eq!(
+            expected_sector_components(process.physical_lc_sectors[0], &process, &catalog).unwrap(),
+            vec![line.clone(), trace(vec![0, 1]), trace(vec![2, 3])]
+        );
+        for strategy in [
+            RecurrenceStrategy::TopologyReplay,
+            RecurrenceStrategy::AllFlowUnion,
+            RecurrenceStrategy::ContractedColorUnion,
+        ] {
+            let prepared = PreparedClosureSectorCatalog::new(
+                strategy,
+                &process,
+                &catalog,
+                &BTreeSet::from([0]),
+            )
+            .unwrap();
+            let sector = prepared.get(0).unwrap();
+            assert!(sector.contracted_color_canonical_owner);
+            let matches = |closed: Vec<LCColorComponent>| {
+                closed_components_match_prepared_sector(strategy, &closed, sector).unwrap()
+            };
+            // Every trace completed once, in any component order; a trace
+            // closed from any rotation is the same canonical trace.
+            assert!(matches(vec![
+                line.clone(),
+                trace(vec![0, 1]),
+                trace(vec![2, 3])
+            ]));
+            assert!(matches(vec![
+                trace(vec![3, 2]),
+                line.clone(),
+                trace(vec![1, 0])
+            ]));
+            // A trace left open, missing, merged with another, or foreign.
+            assert!(!matches(vec![line.clone(), trace(vec![0, 1])]));
+            assert!(!matches(vec![line.clone(), trace(vec![0, 1, 2, 3])]));
+            assert!(!matches(vec![
+                line.clone(),
+                trace(vec![0, 2]),
+                trace(vec![1, 3])
+            ]));
+            assert!(!matches(vec![
+                line.clone(),
+                trace(vec![0, 1]),
+                LCColorComponent::new(LCColorComponentKind::AdjointSegment, vec![2, 3]).unwrap(),
+            ]));
+            assert!(!matches(vec![
+                LCColorComponent::new(LCColorComponentKind::OpenString, vec![4, 0, 1, 5]).unwrap(),
+                trace(vec![2, 3]),
+            ]));
+            assert!(closes_to_zero_flow(sector).unwrap());
+        }
+        // The partial-current target index admits every fragment of the
+        // product: line segments, trace segments and complete traces.
+        let targets =
+            MaterializedColorTargets::new(&BTreeSet::from([0]), &process, &catalog).unwrap();
+        let state = |components: Vec<LCColorComponent>| {
+            DynamicLCColorState::new(0, None, components).unwrap()
+        };
+        assert!(targets.accepts(&state(vec![trace(vec![0, 1])])));
+        assert!(targets.accepts(&state(vec![trace(vec![0, 1]), trace(vec![2, 3])])));
+        assert!(targets.accepts(&state(vec![line.clone(), trace(vec![2, 3])])));
+        assert!(!targets.accepts(&state(vec![trace(vec![0, 2])])));
+        assert!(!targets.accepts(&state(vec![trace(vec![0, 1, 2])])));
     }
 
     #[test]

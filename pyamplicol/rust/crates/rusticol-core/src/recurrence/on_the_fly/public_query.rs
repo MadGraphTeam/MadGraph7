@@ -17,14 +17,40 @@ pub(crate) struct OnTheFlySelectedSourceV1 {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum OnTheFlyLcSelectorV1 {
     Singlet,
-    SingleTrace { public_word: Box<[u32]> },
-    OpenLines { public_blocks: Box<[Box<[u32]>]> },
+    SingleTrace {
+        public_word: Box<[u32]>,
+    },
+    OpenLines {
+        public_blocks: Box<[Box<[u32]>]>,
+    },
+    /// Open lines times closed adjoint traces (a lines-and-traces sector).
+    LinesAndTraces {
+        public_blocks: Box<[Box<[u32]>]>,
+        public_traces: Box<[Box<[u32]>]>,
+    },
 }
 
 impl OnTheFlyLcSelectorV1 {
     pub(crate) fn single_trace(public_word: Vec<u32>) -> Self {
         Self::SingleTrace {
             public_word: public_word.into_boxed_slice(),
+        }
+    }
+
+    pub(crate) fn lines_and_traces(
+        public_blocks: Vec<Vec<u32>>,
+        public_traces: Vec<Vec<u32>>,
+    ) -> Self {
+        let boxed = |words: Vec<Vec<u32>>| {
+            words
+                .into_iter()
+                .map(Vec::into_boxed_slice)
+                .collect::<Vec<_>>()
+                .into_boxed_slice()
+        };
+        Self::LinesAndTraces {
+            public_blocks: boxed(public_blocks),
+            public_traces: boxed(public_traces),
         }
     }
 
@@ -436,7 +462,18 @@ fn decode_selector(
             decode_single_trace(seed, inverse, &public_word)
         }
         OnTheFlyLcSelectorV1::OpenLines { public_blocks } => {
-            decode_open_lines(seed, inverse, &public_blocks)
+            decode_open_lines(seed, inverse, &public_blocks, &[])
+        }
+        OnTheFlyLcSelectorV1::LinesAndTraces {
+            public_blocks,
+            public_traces,
+        } => {
+            if public_traces.is_empty() {
+                return Err(invalid(
+                    "lines-and-traces selector requires at least one closed trace",
+                ));
+            }
+            decode_open_lines(seed, inverse, &public_blocks, &public_traces)
         }
     }
 }
@@ -512,10 +549,15 @@ fn decode_single_trace(
     })
 }
 
+/// Decode open lines, optionally times closed adjoint traces.  The traces
+/// take no part in the closure anchor, which is chosen on the open-line
+/// blocks exactly as for a pure open-line selector (the recurrence v3 anchor
+/// of a lines-and-traces sector).
 fn decode_open_lines(
     seed: &OnTheFlyProcessSeedV1,
     inverse: &[u32],
     public_blocks: &[Box<[u32]>],
+    public_traces: &[Box<[u32]>],
 ) -> RusticolResult<DecodedSelector> {
     if seed.pairing_classes.is_empty() || public_blocks.is_empty() {
         return Err(invalid(
@@ -526,7 +568,26 @@ fn decode_open_lines(
         .iter()
         .map(|word| map_public_word(word, inverse, "open-line block"))
         .collect::<RusticolResult<Vec<_>>>()?;
-    require_exact_colored_coverage(seed, &blocks)?;
+    let traces = public_traces
+        .iter()
+        .map(|word| map_public_word(word, inverse, "closed trace"))
+        .collect::<RusticolResult<Vec<_>>>()?;
+    require_exact_colored_coverage(
+        seed,
+        &blocks.iter().chain(&traces).cloned().collect::<Vec<_>>(),
+    )?;
+    for trace in &traces {
+        if trace.len() < 2
+            || trace.iter().any(|slot| {
+                seed.source_anchors[*slot as usize].color_role
+                    != OnTheFlyExternalColorRoleV1::Adjoint
+            })
+        {
+            return Err(invalid(
+                "closed trace must hold at least two adjoint external sources",
+            ));
+        }
+    }
     for block in &blocks {
         if block.len() < 2
             || seed.source_anchors[block[0] as usize].color_role
@@ -551,9 +612,11 @@ fn decode_open_lines(
     // invalid above) selector; only whole-block enumeration order is erased.
     blocks.sort_unstable_by(|left, right| left[0].cmp(&right[0]).then_with(|| left.cmp(right)));
 
-    let minimum_colored_slot = colored_source_slots(seed)
-        .into_iter()
-        .next()
+    let minimum_colored_slot = blocks
+        .iter()
+        .flatten()
+        .copied()
+        .min()
         .ok_or_else(|| invalid("open-line selector has no colored source"))?;
     let first_block = blocks
         .iter()
@@ -567,6 +630,11 @@ fn decode_open_lines(
     let mut components = blocks
         .into_iter()
         .map(|block| LCColorComponent::new(LCColorComponentKind::OpenString, block))
+        .chain(
+            traces
+                .into_iter()
+                .map(|trace| LCColorComponent::new(LCColorComponentKind::Trace, trace)),
+        )
         .collect::<RusticolResult<Vec<_>>>()?;
     components.sort_unstable();
     if !components_match_physical_lc_selector(seed, &components) {

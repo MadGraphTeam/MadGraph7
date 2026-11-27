@@ -10,6 +10,7 @@ use std::collections::BTreeSet;
 
 use sha2::{Digest, Sha256};
 
+use super::direct_plan::DirectLineTraceSectorDescriptor;
 use super::{
     CheckedTableRange, ContributionKey, CurrentCoreKey, DynamicLCColorState, ExactComplexRational,
     ExactRational, RecurrenceNodeKind, RecurrenceStrategy, SemanticDigest, SourceStateAssignment,
@@ -2179,6 +2180,7 @@ pub struct RecurrenceProgram {
     closure_proofs: ClosureProofMetadataV2,
     closure_target_domain_certificate: Option<ClosureTargetDomainCertificateV1>,
     color_projection_certificate_body: Option<Box<[u8]>>,
+    line_trace_sectors: Box<[DirectLineTraceSectorDescriptor]>,
 }
 
 impl RecurrenceProgram {
@@ -2289,6 +2291,7 @@ impl RecurrenceProgram {
             closure_proofs,
             closure_target_domain_certificate: zero_flow_certificate,
             color_projection_certificate_body: None,
+            line_trace_sectors: Box::default(),
         };
         program.validate()?;
         Ok(program)
@@ -2378,6 +2381,31 @@ impl RecurrenceProgram {
         }
         self.closure_target_domain_certificate = Some(certificate);
         Ok(self)
+    }
+
+    /// Attach the colour descriptors of the lines-and-traces sectors.
+    pub(crate) fn with_line_trace_sectors(
+        mut self,
+        descriptors: Vec<DirectLineTraceSectorDescriptor>,
+    ) -> RusticolResult<Self> {
+        for descriptor in &descriptors {
+            descriptor.validate(self.physical_sector_count, u32::MAX)?;
+        }
+        if descriptors
+            .windows(2)
+            .any(|pair| pair[0].physical_sector_id >= pair[1].physical_sector_id)
+        {
+            return Err(invalid(
+                "line-trace sector descriptors are not in strict sector order",
+            ));
+        }
+        self.line_trace_sectors = descriptors.into_boxed_slice();
+        Ok(self)
+    }
+
+    /// Colour descriptors of the program's lines-and-traces sectors.
+    pub fn line_trace_sectors(&self) -> &[DirectLineTraceSectorDescriptor] {
+        &self.line_trace_sectors
     }
 
     pub(crate) fn with_color_projection_certificate_body(
