@@ -404,7 +404,7 @@ impl ProcessPhysics {
 
         let mut color_ids = BTreeMap::new();
         for (index, color) in self.color_components.iter().enumerate() {
-            validate_public_id(color.id(), "color id")?;
+            validate_color_id(color.id())?;
             if color.index() != index
                 || !color.coefficient().is_finite()
                 || color.coefficient() < 0.0
@@ -638,6 +638,27 @@ fn validate_public_id(value: &str, description: &str) -> RusticolResult<()> {
         )));
     }
     Ok(())
+}
+
+/// A colour id: a public id whose `flow:` word may also separate the closed
+/// traces of a lines-and-traces flow with `|` (`flow:3,4|1,2`).
+fn validate_color_id(value: &str) -> RusticolResult<()> {
+    match value.strip_prefix("flow:") {
+        Some(word) if word.contains('|') => {
+            if word.split('|').any(|part| {
+                part.is_empty()
+                    || !part
+                        .bytes()
+                        .all(|byte| byte.is_ascii_digit() || byte == b',')
+            }) {
+                return Err(RusticolError::artifact(format!(
+                    "invalid color id {value:?}"
+                )));
+            }
+            Ok(())
+        }
+        _ => validate_public_id(value, "color id"),
+    }
 }
 
 #[cfg(test)]
