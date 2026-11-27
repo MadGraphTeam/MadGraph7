@@ -9,6 +9,7 @@ arbitrary external vector sources must not inherit physical-helicity zeros.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from os import PathLike
@@ -66,6 +67,7 @@ from .service import (
     _refuse_long_closed_traces,
 )
 from .singlet_exchange import (
+    SingletExchangeColourError,
     closed_trace_groupings,
     require_representable_singlet_exchange,
 )
@@ -327,6 +329,20 @@ class CorrelatedGenerationBackend(GenerationBackend):
         *,
         progress_callback: Callable[[Mapping[str, str | int]], None] | None = None,
     ) -> tuple[GenericDAG, dict[str, object]]:
+        try:
+            return self._compile_correlated_process(
+                process, model, progress_callback=progress_callback
+            )
+        except SingletExchangeColourError as exc:
+            raise SingletExchangeColourError(_correlated_refusal(process, exc)) from exc
+
+    def _compile_correlated_process(
+        self,
+        process: CanonicalProcessIR,
+        model: Model,
+        *,
+        progress_callback: Callable[[Mapping[str, str | int]], None] | None = None,
+    ) -> tuple[GenericDAG, dict[str, object]]:
         prepared = self._prepare_process_construction(process, model)
         limits = dict(prepared.coupling_order_limits)
         dag = compile_generic_dag(
@@ -560,6 +576,36 @@ class CorrelatedGenerationBackend(GenerationBackend):
             return out
 
         return super()._write_artifact(*args, **kwargs, payload_hook=payload)
+
+
+# The compiled mode's advice to use the recurrence or on-the-fly mode does not
+# apply here: a correlated request is built from compiled amplitudes in every
+# mode.
+_OTHER_MODES_REMEDY = re.compile(
+    r"\s*Generate it in the recurrence or on-the-fly mode(?:, or (?P<rest>.*))?\.?$",
+    re.DOTALL,
+)
+
+
+def _correlated_refusal(
+    process: CanonicalProcessIR, exc: SingletExchangeColourError
+) -> str:
+    """The correlated lane's reason for a colour structure that the compiled
+    mode's amplitudes do not serve yet, without the other-mode remedy."""
+
+    reason = str(exc)
+    match = _OTHER_MODES_REMEDY.search(reason)
+    remedy = ""
+    if match is not None:
+        rest = match.group("rest")
+        reason = reason[: match.start()].rstrip(". ")
+        if rest:
+            remedy = " Or " + rest.rstrip(".") + "."
+    return (
+        f"colour-correlated matrix elements of process {process.process!r} are "
+        "not served yet: they are built from the compiled mode's amplitudes, and "
+        f"{reason}.{remedy}"
+    )
 
 
 def _certified_zero_groups(

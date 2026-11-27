@@ -520,7 +520,7 @@ def test_the_classes_the_compiled_mode_refuses_are_refused(
     if importlib.util.find_spec("pyamplicol._rusticol") is None:
         pytest.skip("the Rusticol extension has not been built")
     path = tmp_path / "artifact"
-    with pytest.raises(SingletExchangeColourError, match=reason):
+    with pytest.raises(SingletExchangeColourError, match=reason) as refusal:
         Generator(_config(orders)).generate(
             process,
             path,
@@ -529,6 +529,13 @@ def test_the_classes_the_compiled_mode_refuses_are_refused(
                 color_correlations=(ColorCorrelator.dipole("T1_1", 1, 1),)
             ),
         )
+    # The true reason, without a remedy that cannot work: a correlated request
+    # is built from compiled amplitudes in every mode.
+    message = str(refusal.value)
+    assert "colour-correlated matrix elements" in message
+    assert "not served yet" in message
+    assert "recurrence" not in message and "on-the-fly" not in message
+    assert not path.exists()
 
 
 _SERVED = (

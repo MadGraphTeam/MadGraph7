@@ -307,7 +307,15 @@ def test_requests_without_that_exchange_still_build(
     generate(process, mode, "full", orders)
 
 
-def test_the_correlated_lane_refuses_the_same_born(tmp_path: Path) -> None:
+def test_the_correlated_lane_serves_what_the_compiled_mode_serves(
+    tmp_path: Path,
+) -> None:
+    """The correlated lane builds the compiled mode's amplitudes: it serves
+    the Higgs exchange between the gluons and the top line (one open line
+    beside a two-gluon trace) with the compiled mode's Born, and refuses,
+    with its own reason, a colour structure the compiled mode does not serve
+    yet (two traces beside the line)."""
+
     if importlib.util.find_spec("pyamplicol._rusticol") is None:
         pytest.skip("the Rusticol extension has not been built")
     from pyamplicol import ColorCorrelator, CorrelatorConfig
@@ -315,20 +323,35 @@ def test_the_correlated_lane_refuses_the_same_born(tmp_path: Path) -> None:
     correlators = CorrelatorConfig(
         color_correlations=(ColorCorrelator.dipole("T1_2", 1, 2),)
     )
-    config = _config("compiled", "full", {"QCD": 2, "QED": 1, "HIG": 1})
-    with pytest.raises(SingletExchangeColourError, match="closed gluon trace"):
-        Generator(config).generate(
-            "g g > t t~",
+    orders = {"QCD": 2, "QED": 1, "HIG": 1}
+    served = tmp_path / "served"
+    Generator(_config("compiled", "full", orders)).generate(
+        "g g > t t~",
+        served,
+        model=ModelSource.built_in_sm_heft(),
+        correlators=correlators,
+    )
+    ordinary = tmp_path / "ordinary"
+    Generator(_config("compiled", "full", orders)).generate(
+        "g g > t t~", ordinary, model=ModelSource.built_in_sm_heft()
+    )
+    point = (
+        (500.0, 0.0, 0.0, 500.0),
+        (500.0, 0.0, 0.0, -500.0),
+        (500.0, 300.0, 0.0, 367.4234614174767),
+        (500.0, -300.0, 0.0, -367.4234614174767),
+    )
+    born = float(Runtime.load(served).evaluate_correlated((point,))[0].real)
+    assert born == pytest.approx(
+        complex(Runtime.load(ordinary).evaluate((point,))[0]).real, rel=1e-12
+    )
+    with pytest.raises(SingletExchangeColourError, match="not served yet"):
+        Generator(_config("compiled", "full", {"QCD": 0, "QED": 2, "HIG": 2})).generate(
+            "g g > t t~ g g",
             tmp_path / "refused",
             model=ModelSource.built_in_sm_heft(),
             correlators=correlators,
         )
-    Generator(_config("compiled", "full", {"QCD": 0, "QED": 1, "HIG": 1})).generate(
-        "g g > z z",
-        tmp_path / "served",
-        model=ModelSource.built_in_sm_heft(),
-        correlators=correlators,
-    )
 
 
 @pytest.mark.parametrize("mode", _MODES)
