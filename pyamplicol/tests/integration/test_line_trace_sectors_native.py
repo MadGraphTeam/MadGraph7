@@ -545,3 +545,38 @@ def test_two_open_lines_beside_a_closed_trace_match_madgraph(
     (reference,) = _references("line-trace-two-lines").values()
     runtime = Runtime.load(generate("g g > t t~ u u~", mode, accuracy, orders))
     _assert_matches_madgraph(runtime, reference, orders, mode)
+
+
+@pytest.mark.parametrize("mode", ["recurrence", "on-the-fly", "compiled", "eager"])
+def test_lines_and_traces_artifacts_declare_their_capability(generate, mode: str):
+    """An artifact with lines-and-traces flows declares the capability on
+    the runtime and on each process, so a reader without it refuses the
+    artifact by that declaration instead of misreading its flows (the eager
+    plan keys such a flow by its segmented ID). ``g g > g g`` through Higgs
+    exchanges holds traces-only flows whose flattened words equal those of
+    single traces (``flow:|1,2|3,4`` and ``flow:1,2,3,4``); each selection
+    resolves to its own flow and the selections sum to the total."""
+
+    import pyamplicol.generation.service as service
+
+    if mode in {"compiled", "eager"} and (
+        mode not in service._LINE_TRACE_EXECUTION_MODES
+    ):
+        pytest.skip(f"this head refuses lines-and-traces sectors in {mode}")
+    process, orders = "g g > g g", {"QCD": 0, "QED": 0, "HIG": 2}
+    path = generate(process, mode, "lc", orders)
+    manifest = json.loads((path / "artifact.json").read_text(encoding="utf-8"))
+    for owner in (manifest["runtime"], *manifest["processes"]):
+        assert _CAPABILITY in owner["required_runtime_capabilities"]
+    runtime = Runtime.load(path)
+    points = _traces_only_reference(process, orders)["points"]
+    flows = [flow.id for flow in runtime.physics.color_flows]
+    assert "flow:1,2,3,4" in flows and "flow:|1,2|3,4" in flows
+    total = [0.0] * len(points)
+    for flow in flows:
+        for index, value in enumerate(
+            _real(runtime.evaluate(points, color_flows=[flow]))
+        ):
+            total[index] += value
+    for value, target in zip(total, _real(runtime.evaluate(points)), strict=True):
+        assert value == pytest.approx(target, rel=1e-12, abs=0.0)
