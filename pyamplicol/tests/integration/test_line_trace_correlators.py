@@ -3,20 +3,28 @@
 
 A colour singlet exchanged between a gluon group and the rest (built-in
 SM + HEFT: ``g g -> H* -> t t~``, ``g g > g g`` through Higgs exchanges) has
-colour sectors made of open quark lines times closed gluon traces. Their
-colour-correlated matrix elements ``<M| T_i.T_j |M>`` are served like those
-of every other sector:
+colour sectors made of open quark lines times closed gluon traces. The
+correlated lane builds the compiled mode's amplitudes, so it serves exactly
+the classes the compiled mode serves: one open line beside one two-gluon
+trace, and two two-gluon traces without an open line; every other class is
+refused with the compiled mode's reason. For the served classes:
 
+* VALUES: the correlated Born equals the recurrence mode's value of the
+  same request and MadGraph heft (fixtures), on two points, and every colour
+  dipole ``<T_i.T_j>/<M|M>`` equals MadGraph's colour-flow amplitudes
+  contracted with explicit SU(3) matrices in MadGraph's colour basis
+  (``madgraph-heft-line-trace-dipoles.json``: no amplitude or colour algebra
+  of pyAmpliCol involved);
 * colour conservation, ``sum_j <T_i.T_j> = 0`` for every leg ``i`` (the
-  ``j = i`` term being the Casimir ``C_i <M|M>``), at full colour on two
-  points, and the correlated Born equals the ordinary evaluation;
+  ``j = i`` term being the Casimir ``C_i <M|M>``), at full colour;
 * ``g g -> H -> t t~`` alone: the gluon pair and the quark pair are each a
   colour singlet, so ``<T_1.T_2> = -C_A``, ``<T_3.T_4> = -C_F`` and the mixed
   correlators vanish, in units of the Born;
 * every stored matrix entry (the Born and each dipole, between any two
   sectors) equals an independent numerical SU(3) contraction of the two
-  sector tensors built from explicit Gell-Mann matrices, with the physical
-  charges inserted on the legs.
+  sector tensors built from explicit Gell-Mann matrices;
+* at LC and NLC the correlated Born equals ordinary compiled and recurrence
+  artifacts; spin correlations keep the Ward identity and completeness.
 """
 
 from __future__ import annotations
@@ -99,20 +107,6 @@ _CASES = (
     pytest.param("g g > g g", {"QCD": 0, "QED": 0, "HIG": 2}, id="traces-only"),
     pytest.param(
         "g g > g g", {"QCD": 2, "QED": 0, "HIG": 2}, id="traces-qcd", marks=_NIGHTLY
-    ),
-    # Three-gluon traces: tr(T^a T^b T^c) beside a two-gluon trace, and beside
-    # a top line.
-    pytest.param(
-        "g g > g g g",
-        {"QCD": 1, "QED": 0, "HIG": 2},
-        id="three-gluon-traces",
-        marks=_NIGHTLY,
-    ),
-    pytest.param(
-        "t g > t g g",
-        {"QCD": 3, "QED": 1, "HIG": 1},
-        id="line-three-gluon-trace",
-        marks=_NIGHTLY,
     ),
 )
 
@@ -490,3 +484,140 @@ def test_spin_correlations_keep_ward_identity_and_completeness(
         runtime.set_spin_correlation_vectors({1: vector})
         total += float(runtime.evaluate_correlated((point,))[0].real)
     assert total == pytest.approx(born, rel=1e-12)
+
+
+# The classes the compiled colour engine does not carry yet: refused, typed,
+# with the compiled mode's reason (they follow when the compiled mode serves
+# them).
+@pytest.mark.parametrize(
+    ("process", "orders", "reason"),
+    [
+        pytest.param(
+            "g g > t t~ g g",
+            {"QCD": 0, "QED": 2, "HIG": 2},
+            "two or more gluon traces",
+            id="two-traces-beside-a-line",
+        ),
+        pytest.param(
+            "t g > t g g",
+            {"QCD": 1, "QED": 1, "HIG": 1},
+            "a trace of three or more gluons",
+            id="three-gluon-trace",
+        ),
+        pytest.param(
+            "g g > t t~ u u~",
+            {"QCD": 2, "QED": 1, "HIG": 1},
+            "joins two quark lines",
+            id="singlet-between-two-lines",
+        ),
+    ],
+)
+def test_the_classes_the_compiled_mode_refuses_are_refused(
+    tmp_path: Path, process: str, orders, reason: str
+) -> None:
+    from pyamplicol.generation.singlet_exchange import SingletExchangeColourError
+
+    if importlib.util.find_spec("pyamplicol._rusticol") is None:
+        pytest.skip("the Rusticol extension has not been built")
+    path = tmp_path / "artifact"
+    with pytest.raises(SingletExchangeColourError, match=reason):
+        Generator(_config(orders)).generate(
+            process,
+            path,
+            model=ModelSource.built_in_sm_heft(),
+            correlators=CorrelatorConfig(
+                color_correlations=(ColorCorrelator.dipole("T1_1", 1, 1),)
+            ),
+        )
+
+
+_SERVED = (
+    pytest.param("g g > t t~", {"QCD": 0, "QED": 1, "HIG": 1}, "line-trace"),
+    pytest.param("g g > t t~", {"QCD": 2, "QED": 1, "HIG": 1}, "line-trace"),
+    pytest.param("t g > t g", {"QCD": 2, "QED": 1, "HIG": 1}, "line-trace"),
+    pytest.param("u u~ > z g g", {"QCD": 2, "QED": 2, "HIG": 1}, "line-trace"),
+    pytest.param("g g > g g", {"QCD": 0, "QED": 0, "HIG": 2}, "line-trace-traces-only"),
+    pytest.param("g g > g g", {"QCD": 2, "QED": 0, "HIG": 2}, "line-trace-traces-only"),
+)
+
+
+@pytest.mark.parametrize(("process", "orders", "fixture"), _SERVED)
+def test_the_correlated_born_equals_recurrence_and_madgraph(
+    tmp_path: Path, process: str, orders, fixture: str
+) -> None:
+    if importlib.util.find_spec("pyamplicol._rusticol") is None:
+        pytest.skip("the Rusticol extension has not been built")
+    payload = json.loads(
+        (_FIXTURES / f"madgraph-split-orders-heft-{fixture}.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    limits = " ".join(f"{name}={power}" for name, power in orders.items())
+    (reference,) = [
+        entry
+        for entry in payload["processes"]
+        if entry["process"] in (process, f"{process} {limits}")
+    ]
+    points = reference["points"][:2]
+    columns = [
+        index
+        for index, order in enumerate(reference["squared_orders"])
+        if all(order.get(name, 0) <= 2 * limit for name, limit in orders.items())
+    ]
+    madgraph = [
+        math.fsum(row[index] for index in columns) for row in reference["partials"][:2]
+    ]
+    correlated_path = tmp_path / "correlated"
+    Generator(_config(orders)).generate(
+        process,
+        correlated_path,
+        model=ModelSource.built_in_sm_heft(),
+        correlators=CorrelatorConfig(
+            color_correlations=(ColorCorrelator.dipole("T1_1", 1, 1),)
+        ),
+    )
+    recurrence_path = tmp_path / "recurrence"
+    Generator(_config(orders, "full", "recurrence")).generate(
+        process, recurrence_path, model=ModelSource.built_in_sm_heft()
+    )
+    correlated = [
+        float(value.real)
+        for value in Runtime.load(correlated_path).evaluate_correlated(points)
+    ]
+    recurrence = [
+        complex(value).real for value in Runtime.load(recurrence_path).evaluate(points)
+    ]
+    for point in range(2):
+        assert correlated[point] == pytest.approx(recurrence[point], rel=1e-12)
+        assert correlated[point] == pytest.approx(madgraph[point], rel=1e-11)
+
+
+@pytest.mark.parametrize(
+    ("process", "orders"),
+    [
+        pytest.param("g g > t t~", {"QCD": 2, "QED": 1, "HIG": 1}, id="line-trace"),
+        pytest.param("g g > g g", {"QCD": 0, "QED": 0, "HIG": 2}, id="traces-only"),
+    ],
+)
+def test_the_dipoles_equal_madgraph_colour_flow_amplitudes(
+    correlated, process: str, orders
+) -> None:
+    payload = json.loads(
+        (_FIXTURES / "madgraph-heft-line-trace-dipoles.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    (reference,) = [
+        entry
+        for entry in payload["processes"]
+        if entry["process"] == process and entry["orders"] == orders
+    ]
+    runtime = Runtime.load(correlated(process, orders))
+    points = reference["points"]
+    born, values = _dipoles(runtime, points, len(points[0]))
+    for point, ratios in enumerate(reference["ratios"]):
+        assert born[point] == pytest.approx(reference["born"][point], rel=1e-11)
+        for key, expected in ratios.items():
+            i, j = (int(label) for label in key.split(","))
+            actual = values[(i, j)][point] / born[point]
+            assert actual == pytest.approx(expected, rel=1e-11, abs=1e-12), key

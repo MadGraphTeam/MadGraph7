@@ -63,6 +63,7 @@ from .service import (
     _NoModelSupportedAmplitudes,
     _PreparedProcessConstruction,
     _ProcessSelection,
+    _refuse_long_closed_traces,
 )
 from .singlet_exchange import (
     closed_trace_groupings,
@@ -302,10 +303,12 @@ class CorrelatedGenerationBackend(GenerationBackend):
                 raise GenerationError(
                     f"process {process.process!r} has no complete colour plan"
                 )
+        # The amplitudes are the compiled mode's: the same eligibility.
         require_representable_singlet_exchange(
             process,
             model=model,
             max_coupling_orders=limits or None,
+            execution_mode="compiled",
             line_trace_sectors=bool(line_trace_groupings),
         )
         return _PreparedProcessConstruction(
@@ -347,6 +350,9 @@ class CorrelatedGenerationBackend(GenerationBackend):
             raise GenerationError(
                 f"process {process.process!r} DAG was unexpectedly truncated"
             )
+        # The colour sectors the compiled colour engine does not carry are
+        # refused here exactly as in the compiled mode.
+        _refuse_long_closed_traces(process, dag, False)
         if not dag.has_amplitudes:
             raise _NoModelSupportedAmplitudes(
                 f"process {process.process!r} has no model-supported "
