@@ -8,11 +8,11 @@
   are now served in every mode and equal MadGraph's ``heft``.
 * A colour singlet exchanged between a pure-gluon part and a quark line
   (``g g > t t~`` through ``g g -> H* -> t t~``, ``t g > t g g``,
-  ``u u~ > z g g``): its colour, an open line times a closed gluon trace, has
-  no colour-flow sector in this version; the compiled and eager modes gave a
-  wrong value, the recurrence and on-the-fly modes dropped it. Generation now
-  refuses it in every mode (``SingletExchangeColourError``); ``HIG = 0``
-  serves the rest.
+  ``u u~ > z g g``): its colour, an open line times a closed gluon trace, is
+  a "lines-and-traces" colour sector, which the recurrence and on-the-fly
+  modes build (``test_line_trace_sectors_native.py``); the compiled and eager
+  modes still refuse it (``SingletExchangeColourError``); ``HIG = 0`` serves
+  the rest there.
 
 References: MadGraph5_aMC 3.7.0 standalone split orders (QCD, QED, HIG) with
 the ``heft`` model of UFOmodeldb at the parameters of ``built-in-sm-heft``
@@ -191,30 +191,80 @@ def test_rebinding_mh_and_the_top_yukawa_follows_madgraph_heft(
 
 @pytest.mark.parametrize("mode", _MODES)
 @pytest.mark.parametrize("accuracy", ("lc", "nlc", "full"))
-def test_singlet_exchange_with_a_closed_gluon_trace_is_refused(
+def test_singlet_exchange_with_a_closed_gluon_trace_is_served(
     generate, accuracy: str, mode: str
 ) -> None:
-    """Every mode and accuracy refuses the request before lowering and names
-    the order that removes these trees."""
+    """The open line times a closed gluon trace is a "lines-and-traces"
+    colour sector: the recurrence and on-the-fly modes serve it at every
+    accuracy (full colour against MadGraph:
+    ``test_line_trace_sectors_native.py``); the compiled and eager modes
+    still refuse it and name the order that removes these trees."""
 
-    with pytest.raises(GenerationError, match="closed gluon trace") as refused:
-        generate("g g > t t~", mode, accuracy, {"QCD": 2, "QED": 1, "HIG": 1})
-    assert "HIG = 0" in str(refused.value)
+    process, orders = "g g > t t~", {"QCD": 2, "QED": 1, "HIG": 1}
+    if mode in ("compiled", "eager"):
+        with pytest.raises(GenerationError, match="closed gluon trace") as refused:
+            generate(process, mode, accuracy, orders)
+        assert "HIG = 0" in str(refused.value)
+        return
+    payload = json.loads(
+        (_FIXTURES / "madgraph-split-orders-heft-line-trace.json").read_text(
+            encoding="utf-8"
+        )
+    )
+    reference = next(p for p in payload["processes"] if p["process"] == process)
+    points = reference["points"]
+    expected = _real(
+        Runtime.load(generate(process, "recurrence", accuracy, orders)).evaluate(points)
+    )
+    values = _real(
+        Runtime.load(generate(process, mode, accuracy, orders)).evaluate(points)
+    )
+    for value, target in zip(values, expected, strict=True):
+        assert value == pytest.approx(target, rel=1e-12, abs=0.0)
+    if accuracy == "full":
+        for value, row in zip(values, reference["partials"], strict=True):
+            assert abs(value - math.fsum(row)) <= 1e-12 * _scale(row)
 
 
 @pytest.mark.parametrize(
-    ("process", "orders"),
+    ("process", "orders", "reference"),
     (
-        ("u u~ > z g g", {"QCD": 2, "QED": 2, "HIG": 1}),
-        ("t g > t g g", {"QCD": 3, "QED": 0, "HIG": 2}),
-        ("g g > h t t~", {"QCD": 2, "QED": 2, "HIG": 1}),
+        (
+            "u u~ > z g g",
+            {"QCD": 2, "QED": 2, "HIG": 1},
+            ("line-trace", "u u~ > z g g"),
+        ),
+        (
+            "t g > t g g",
+            {"QCD": 3, "QED": 0, "HIG": 2},
+            ("line-trace-hig2", "t g > t g g QCD=3 QED=0 HIG=2"),
+        ),
+        (
+            "g g > h t t~",
+            {"QCD": 2, "QED": 2, "HIG": 1},
+            ("line-trace-hig2", "g g > h t t~ QCD=2 QED=2 HIG=1"),
+        ),
     ),
 )
-def test_the_refused_class_reaches_through_z_bosons_and_effective_vertices(
-    generate, process: str, orders
+def test_the_class_through_z_bosons_and_effective_vertices_matches_madgraph(
+    generate, process: str, orders, reference
 ) -> None:
+    """Served through Z bosons and two effective vertices too by the
+    recurrence and on-the-fly modes (MadGraph with the model's HIG expansion
+    order raised where HIG = 2); the compiled mode refuses the class."""
+
+    tag, name = reference
+    entry = _references(tag)[name]
     with pytest.raises(GenerationError, match="closed gluon trace"):
         generate(process, "compiled", "full", orders)
+    for mode in ("recurrence", "on-the-fly"):
+        values = _real(
+            Runtime.load(generate(process, mode, "full", orders)).evaluate(
+                entry["points"]
+            )
+        )
+        for value, row in zip(values, entry["partials"], strict=True):
+            assert abs(value - math.fsum(row)) <= 1e-12 * _scale(row), mode
 
 
 @pytest.mark.parametrize("mode", _MODES)

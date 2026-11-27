@@ -2722,8 +2722,12 @@ class _ExpandedProcess:
     group_members: tuple[GroupMember, ...] = ()
 
 
-# The execution modes that build "lines-and-traces" colour sectors.
-_LINE_TRACE_EXECUTION_MODES = frozenset({"compiled", "eager", "recurrence"})
+# The execution modes that build "lines-and-traces" colour sectors (the
+# on-the-fly mode takes them in ``_project_on_the_fly_process``). The compiled
+# and eager modes refuse the class until their colour engine serves every
+# member of it (``g g > h t t~`` and ``t g > t g g`` at HIG = 2 differ from
+# MadGraph there).
+_LINE_TRACE_EXECUTION_MODES = frozenset({"recurrence"})
 
 
 def _has_line_trace_sectors(color_plan: GenericColorPlan | None) -> bool:
