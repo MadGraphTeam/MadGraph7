@@ -488,3 +488,43 @@ def test_the_sector_cap_counts_the_lines_and_traces_sectors(
             _real(capped.evaluate(points)), inclusive, strict=True
         ):
             assert value == pytest.approx(target, rel=1e-12, abs=0.0)
+
+
+def test_the_plan_of_six_gluons_beside_a_top_line_takes_seconds(monkeypatch) -> None:
+    """``g g > t t~ g g g g`` (QCD <= 6, QED <= 1, HIG <= 1) has 57 candidate
+    closed-trace groups and 202 disjoint groupings of them; both lanes plan
+    its 2,119 LC sectors (720 open-line words, then for each grouping the
+    open-line words of the remaining gluons times the cyclic words of each
+    trace) without enumerating the subsets of the candidates."""
+
+    import time
+
+    import pyamplicol.generation.service as service
+
+    seen: list[tuple[tuple[tuple[int, ...], ...], ...]] = []
+    original = service.closed_trace_groupings
+
+    def recorded(*args, **kwargs):
+        seen.append(original(*args, **kwargs))
+        return seen[-1]
+
+    monkeypatch.setattr(service, "closed_trace_groupings", recorded)
+    orders = {"QCD": 6, "QED": 1, "HIG": 1}
+    for mode in _MODES:
+        seen.clear()
+        started = time.perf_counter()
+        (record,) = (
+            Generator(_config(mode, "lc", orders))
+            .plan("g g > t t~ g g g g", model=ModelSource.built_in_sm_heft())
+            .estimated_coverage["processes"]
+        )
+        assert time.perf_counter() - started < 300.0, mode
+        (groupings,) = set(seen)
+        assert len(groupings) == 202, mode
+        expected = math.factorial(6) + sum(
+            math.factorial(6 - sum(len(trace) for trace in grouping))
+            * math.prod(math.factorial(len(trace) - 1) for trace in grouping)
+            for grouping in groupings
+        )
+        assert record["color_sector_count"] == expected == 2119, mode
+        assert record["color_coverage"] == "complete", mode
