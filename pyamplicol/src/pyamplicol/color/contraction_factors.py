@@ -646,9 +646,8 @@ def exact_color_contraction_factor(
                 full_col_acc=full_col_acc,
             )
         )
-    if (
-        color_plan.process.color_endpoints.pair_count == 0
-        and not _has_closed_traces(left, right)
+    if color_plan.process.color_endpoints.pair_count == 0 and not _has_closed_traces(
+        left, right
     ):
         n_ord = len(_coloured_word(left))
         if len(_coloured_word(right)) != n_ord:

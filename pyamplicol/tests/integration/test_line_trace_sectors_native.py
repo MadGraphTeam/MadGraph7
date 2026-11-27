@@ -348,8 +348,7 @@ def test_closed_traces_without_open_lines_at_leading_colour(generate) -> None:
     orders = {"QCD": 0, "QED": 0, "HIG": 2}
     points = _traces_only_reference("g g > g g", orders)["points"]
     runtimes = {
-        mode: Runtime.load(generate("g g > g g", mode, "lc", orders))
-        for mode in _MODES
+        mode: Runtime.load(generate("g g > g g", mode, "lc", orders)) for mode in _MODES
     }
     expected = _real(runtimes["recurrence"].evaluate(points))
     for mode, runtime in runtimes.items():

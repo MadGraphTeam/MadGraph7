@@ -600,9 +600,7 @@ def color_contraction_factor(
         )
     open_line_count = color_plan.process.color_endpoints.pair_count
     n_ord = len(_coloured_word(left))
-    closed_traces = (
-        left.kind == "lines-and-traces" or right.kind == "lines-and-traces"
-    )
+    closed_traces = left.kind == "lines-and-traces" or right.kind == "lines-and-traces"
     if not closed_traces and len(_coloured_word(right)) != n_ord:
         return 0.0
     if open_line_count == 0 and not closed_traces:

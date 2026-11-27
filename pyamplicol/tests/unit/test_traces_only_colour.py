@@ -47,9 +47,7 @@ def test_traces_only_sectors_and_their_colour_matrix() -> None:
             exact = exact_color_contraction_factors(plan, left, right)
             for index, accuracy in enumerate(("lc", "nlc", "full")):
                 assert (
-                    exact_color_contraction_factor(
-                        plan, left, right, accuracy=accuracy
-                    )
+                    exact_color_contraction_factor(plan, left, right, accuracy=accuracy)
                     == exact[index]
                 )
                 assert color_contraction_factor(
