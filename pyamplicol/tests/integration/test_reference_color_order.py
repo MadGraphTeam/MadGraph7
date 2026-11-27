@@ -190,6 +190,36 @@ _CASES = (
         id="line-five",
         marks=_NIGHTLY,
     ),
+    # One quark line from either end (the incoming u is the outgoing
+    # antiquark 1), and two quark lines: line blocks in either order, a line
+    # spelled from its antiquark, the other pairing.
+    pytest.param(
+        "sm",
+        "u u~ > g g g",
+        None,
+        ((2, 3, 4, 5, 1), (1, 5, 4, 3, 2), (2, 4, 3, 5, 1)),
+        id="quark-gluons",
+    ),
+    pytest.param(
+        "sm",
+        "d d~ > u u~ g",
+        None,
+        ((3, 4, 1, 5, 2), (1, 5, 2, 3, 4), (2, 5, 1, 3, 4), (2, 4, 3, 5, 1)),
+        id="two-lines",
+    ),
+    pytest.param(
+        "sm",
+        "g g > g g g g",
+        None,
+        (
+            (1, 2, 3, 4, 5, 6),
+            (4, 5, 6, 1, 2, 3),
+            (1, 6, 5, 4, 3, 2),
+            (1, 4, 2, 6, 3, 5),
+        ),
+        id="qcd-six",
+        marks=_NIGHTLY,
+    ),
 )
 
 
@@ -357,3 +387,67 @@ def test_a_helicity_confined_zero_names_the_fixed_helicities(tmp_path: Path) -> 
         )
     assert "zero in the complete artifact" not in str(refused.value)
     assert "1: +1" in str(refused.value) and "2: +1" in str(refused.value)
+
+
+def _sector_count(model: str, process: str, mode: str, accuracy: str, orders) -> int:
+    """The lane's colour-sector count, from its dry run (which reads the
+    model cache)."""
+
+    from dataclasses import replace
+
+    config = replace(_config(mode, accuracy, orders), model=ModelConfig())
+    plan = Generator(config).plan(process, model=_model(model))
+    (record,) = plan.estimated_coverage["processes"]
+    return int(record["color_sector_count"])
+
+
+@pytest.mark.parametrize("reference", [None, "cyclic"])
+@pytest.mark.parametrize("mode", _MODES)
+@pytest.mark.parametrize(
+    ("model", "process", "orders", "cyclic"),
+    [
+        pytest.param("sm", "g g > g g", None, (2, 3, 4, 1), id="qcd"),
+        pytest.param("sm", "u u~ > g g g", None, (2, 3, 4, 5, 1), id="quark-gluons"),
+        pytest.param("sm", "d d~ > u u~ g", None, (3, 4, 1, 5, 2), id="two-lines"),
+    ],
+)
+def test_the_cap_boundary_of_an_ordinary_plan(
+    generate, tmp_path: Path, model, process, orders, cyclic, mode, reference
+) -> None:
+    """A cap truncates the plan only when it leaves a sector out, with or
+    without a reference order: a cap of n or n + 1 for an n-sector plan
+    serves the complete plan in every lane that takes caps; n - 1 truncates
+    (recurrence refuses a truncated plan, compiled serves the subset, whose
+    flows keep their complete values); on-the-fly refuses any cap."""
+
+    selection = {} if reference is None else {"reference_color_order": list(cyclic)}
+    complete = generate(model, process, mode, "lc", orders)
+    points = _points(complete)
+    inclusive = _real(complete.evaluate(points))
+    n = _sector_count(
+        model, process, "compiled" if mode == "on-the-fly" else mode, "lc", orders
+    )
+    for cap in (n - 1, n, n + 1):
+        config = _config(mode, "lc", orders, max_color_sectors=cap, **selection)
+        path = tmp_path / f"{mode}-{cap}"
+        if mode == "on-the-fly" or (mode == "recurrence" and cap < n):
+            with pytest.raises(GenerationError, match=r"max_color_sectors|truncated"):
+                Generator(config).generate(process, path, model=_model(model))
+            continue
+        Generator(config).generate(process, path, model=_model(model))
+        capped = Runtime.load(path)
+        flows = [flow.id for flow in capped.physics.color_flows]
+        assert len(flows) == len(set(flows))
+        values = _real(capped.evaluate(points))
+        if cap >= n:
+            assert set(flows) == {flow.id for flow in complete.physics.color_flows}
+            _assert_close(values, inclusive, (cap, "complete"))
+            continue
+        total = [0.0] * len(points)
+        for flow in flows:
+            expected = _real(complete.evaluate(points, color_flows=[flow]))
+            _assert_close(
+                _real(capped.evaluate(points, color_flows=[flow])), expected, flow
+            )
+            total = [a + b for a, b in zip(total, expected, strict=True)]
+        _assert_close(values, total, (cap, "subset"))
