@@ -23,6 +23,7 @@ time, of the complementary leg set, which holds gluons and no such leg.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from dataclasses import dataclass
 from itertools import combinations
 
 from ..api.errors import GenerationError
@@ -78,22 +79,24 @@ def _add(left: Mapping[str, int], right: Mapping[str, int]) -> dict[str, int]:
     return total
 
 
-def require_representable_singlet_exchange(
+@dataclass(frozen=True)
+class _Analysis:
+    remedy: str
+    # Gluon label groups on the quark-free side of a singlet exchange with a
+    # quark line: each needs a closed trace beside the open lines.
+    trace_groups: frozenset[tuple[int, ...]]
+    # Gluon labels of a singlet exchanged between two quark-free gluon groups.
+    two_traces: tuple[int, ...] | None
+    # A singlet from a vertex with gluons alone between two quark lines.
+    quark_line_exchange: bool
+
+
+def _analyse(
     process: CanonicalProcessIR,
     *,
     model: Model,
     max_coupling_orders: Mapping[str, int] | None,
-    execution_mode: str | None = None,
-) -> None:
-    """Raise ``SingletExchangeColourError`` for a request with such a tree.
-
-    ``execution_mode`` (``"compiled"``, ``"eager"``, or ``None`` for the
-    correlated lane and loop Borns, which build compiled trees) also refuses
-    the trees those modes drop: a singlet from a vertex with gluons alone
-    exchanged between two quark lines (``d d~ > t t~ g``), which the
-    recurrence and on-the-fly modes serve.
-    """
-
+) -> _Analysis | None:
     singlet_vertices = _gluon_singlet_vertices(model)
     if not singlet_vertices:
         return
@@ -190,6 +193,9 @@ def require_representable_singlet_exchange(
                 reach[mask] = currents
     open_mask = sum(1 << index for index in open_legs)
     gluon_mask = sum(1 << index for index in gluon_legs)
+    trace_groups: set[tuple[int, ...]] = set()
+    two_traces: tuple[int, ...] | None = None
+    quark_line_exchange = False
     for mask, currents in reach.items():
         complement = full ^ mask
         if mask > complement:
@@ -208,34 +214,100 @@ def require_representable_singlet_exchange(
                         sides = (mask, complement)
                         quark_free = [side for side in sides if not side & open_mask]
                         gluon_sides = [side for side in quark_free if side & gluon_mask]
-                        if gluon_sides and (
-                            len(quark_free) == 1 or len(gluon_sides) == 2
-                        ):
-                            # A closed gluon trace beside an open line, or two
-                            # closed traces: no colour-flow sector carries it.
-                            gluons = [
-                                process.legs[index].label
+                        labels = [
+                            tuple(
+                                int(process.legs[index].label)
                                 for index in gluon_legs
-                                if gluon_sides[0] & (1 << index)
-                            ]
-                            raise SingletExchangeColourError(
-                                f"process {process.process!r} is refused; set "
-                                f"{remedy} to generate it without the trees "
-                                "in which a colour singlet joins the gluons "
-                                f"{gluons} to the rest through a vertex with "
-                                "gluons alone: their colour holds a closed "
-                                "gluon trace beside an open line or another "
-                                "trace, which no colour-flow sector of this "
-                                "version carries, so their value would be wrong"
+                                if side & (1 << index)
                             )
-                        if not quark_free and execution_mode in _DAG_MODES:
-                            raise SingletExchangeColourError(
-                                f"process {process.process!r} is refused in the "
-                                f"{execution_mode or 'compiled'} mode: its "
-                                "trees in which a colour singlet joins two "
-                                "quark lines through a "
-                                "vertex with gluons alone are not built there, "
-                                "so its value would be wrong. Generate it in the "
-                                "recurrence or on-the-fly mode, or set "
-                                f"{remedy}"
-                            )
+                            for side in gluon_sides
+                        ]
+                        if len(gluon_sides) == 2:
+                            two_traces = labels[0] + labels[1]
+                        elif gluon_sides and len(quark_free) == 1:
+                            trace_groups.add(labels[0])
+                        elif not quark_free:
+                            quark_line_exchange = True
+    return _Analysis(
+        remedy=remedy,
+        trace_groups=frozenset(trace_groups),
+        two_traces=two_traces,
+        quark_line_exchange=quark_line_exchange,
+    )
+
+
+def require_representable_singlet_exchange(
+    process: CanonicalProcessIR,
+    *,
+    model: Model,
+    max_coupling_orders: Mapping[str, int] | None,
+    execution_mode: str | None = None,
+    line_trace_sectors: bool = False,
+) -> None:
+    """Raise ``SingletExchangeColourError`` for a request with such a tree.
+
+    ``execution_mode`` (``"compiled"``, ``"eager"``, or ``None`` for the
+    correlated lane and loop Borns, which build compiled trees) also refuses
+    the trees those modes drop: a singlet from a vertex with gluons alone
+    exchanged between two quark lines (``d d~ > t t~ g``), which the
+    recurrence and on-the-fly modes serve. ``line_trace_sectors``: the
+    lane carries closed gluon traces beside open lines
+    (``closed_trace_groupings``), so those trees are served.
+    """
+
+    analysis = _analyse(process, model=model, max_coupling_orders=max_coupling_orders)
+    if analysis is None:
+        return
+    remedy = analysis.remedy
+    refused_traces = analysis.two_traces or (
+        None
+        if line_trace_sectors or not analysis.trace_groups
+        else min(analysis.trace_groups)
+    )
+    if refused_traces is not None:
+        raise SingletExchangeColourError(
+            f"process {process.process!r} is refused; set "
+            f"{remedy} to generate it without the trees "
+            "in which a colour singlet joins the gluons "
+            f"{list(refused_traces)} to the rest through a vertex with "
+            "gluons alone: their colour holds a closed "
+            "gluon trace beside an open line or another "
+            "trace, which no colour-flow sector of this "
+            "version carries, so their value would be wrong"
+        )
+    if analysis.quark_line_exchange and execution_mode in _DAG_MODES:
+        raise SingletExchangeColourError(
+            f"process {process.process!r} is refused in the "
+            f"{execution_mode or 'compiled'} mode: its "
+            "trees in which a colour singlet joins two "
+            "quark lines through a "
+            "vertex with gluons alone are not built there, "
+            "so its value would be wrong. Generate it in the "
+            "recurrence or on-the-fly mode, or set "
+            f"{remedy}"
+        )
+
+
+def closed_trace_groupings(
+    process: CanonicalProcessIR,
+    *,
+    model: Model,
+    max_coupling_orders: Mapping[str, int] | None,
+) -> tuple[tuple[tuple[int, ...], ...], ...]:
+    """The groupings of external gluons into closed traces that the
+    process's trees need beside its open lines: every non-empty set of
+    pairwise disjoint quark-free gluon groups of a singlet exchange
+    (``build_color_plan(line_trace_partitions=...)``); empty for every
+    process without such a tree."""
+
+    analysis = _analyse(process, model=model, max_coupling_orders=max_coupling_orders)
+    if analysis is None or not analysis.trace_groups:
+        return ()
+    groups = sorted(analysis.trace_groups)
+    groupings: list[tuple[tuple[int, ...], ...]] = []
+    for size in range(1, len(groups) + 1):
+        for chosen in combinations(groups, size):
+            labels = [label for group in chosen for label in group]
+            if len(labels) == len(set(labels)):
+                groupings.append(tuple(chosen))
+    return tuple(groupings)

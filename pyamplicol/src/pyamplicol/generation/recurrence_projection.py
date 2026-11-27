@@ -999,6 +999,15 @@ def _project_physical_sectors(
             "flow:" + ",".join(str(int(label)) for label in word)
             if word
             else "flow:singlet"
+        ) + "".join(
+            "|" + ",".join(str(int(label)) for label in trace)
+            for trace in sector.closed_traces
+        )
+        closed_traces = tuple(
+            sorted(
+                _rotated_to_minimum(slots(trace, "LC closed trace"))
+                for trace in sector.closed_traces
+            )
         )
         open_strings = tuple(
             RecurrenceLCOpenStringV1(
@@ -1027,12 +1036,12 @@ def _project_physical_sectors(
         )
         physical_blocks = (
             _ordered_open_line_blocks(tuple(word), sector.open_color_lines)
-            if sector.kind == "open-lines"
+            if sector.kind in _OPEN_LINE_KINDS
             else ()
         )
         closure_blocks = (
             _ordered_open_line_blocks(closure_word, sector.open_color_lines)
-            if sector.kind == "open-lines"
+            if sector.kind in _OPEN_LINE_KINDS
             else ()
         )
         if physical_blocks is None or closure_blocks is None:
@@ -1058,6 +1067,7 @@ def _project_physical_sectors(
             process_source_label_order=tuple(int(leg.label) for leg in process.legs),
             singlet_source_slots=singlet_source_slots,
             external_legs=external_legs,
+            closed_trace_source_slots=closed_traces,
         )
         result.append(
             RecurrencePhysicalLCSectorV1(
@@ -1072,6 +1082,7 @@ def _project_physical_sectors(
                 singlet_source_slots=singlet_source_slots,
                 word_source_slots=word_source_slots,
                 support_mask=support_mask,
+                closed_traces=closed_traces,
             )
         )
         public_flows.append(
@@ -1107,6 +1118,17 @@ def _project_physical_sectors(
     return tuple(result), tuple(public_flows)
 
 
+# Sector kinds with open colour lines (their closure anchors are v3).
+_OPEN_LINE_KINDS = frozenset({"open-lines", "lines-and-traces"})
+
+
+def _rotated_to_minimum(slots: tuple[int, ...]) -> tuple[int, ...]:
+    """A cyclic trace word rotated to start at its minimum source slot."""
+
+    start = slots.index(min(slots))
+    return (*slots[start:], *slots[:start])
+
+
 def _closure_anchor_contract(
     *,
     sector_id: int,
@@ -1119,6 +1141,7 @@ def _closure_anchor_contract(
     process_source_label_order: tuple[int, ...],
     singlet_source_slots: tuple[int, ...],
     external_legs: tuple[RecurrenceExternalLegV1, ...],
+    closed_trace_source_slots: tuple[tuple[int, ...], ...] = (),
 ) -> tuple[int, str, str]:
     external_source_count = len(external_legs)
     if external_source_count <= 0:
@@ -1140,7 +1163,7 @@ def _closure_anchor_contract(
         # already encoded terminal-word contracts.
         proof_algorithm = (
             _CLOSURE_ANCHOR_PROOF_ALGORITHM_V3
-            if sector_kind == "open-lines"
+            if sector_kind in _OPEN_LINE_KINDS
             else _CLOSURE_ANCHOR_PROOF_ALGORITHM_V2
         )
         policy = (
@@ -1170,7 +1193,7 @@ def _closure_anchor_contract(
         "closure_source_slot": closure_source_slot,
         "component_order_policy": (
             "independent-open-string-block-permutation"
-            if sector_kind == "open-lines" and open_string_count > 1
+            if sector_kind in _OPEN_LINE_KINDS and open_string_count > 1
             else "exact-ordered-components"
         ),
         "external_source_count": external_source_count,
@@ -1206,6 +1229,10 @@ def _closure_anchor_contract(
                 "selected_closure_block": closure_block_source_slots[-1],
             }
         )
+        if sector_kind == "lines-and-traces":
+            # Only this kind binds its closed traces (the builder input's
+            # validator recomputes the same payload).
+            proof_payload["closed_trace_source_slots"] = closed_trace_source_slots
     proof_digest = _digest(proof_payload)
     return closure_source_slot, proof_algorithm, proof_digest
 

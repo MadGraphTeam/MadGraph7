@@ -6,7 +6,7 @@ from __future__ import annotations
 from collections.abc import Iterable
 from itertools import pairwise
 
-from ..color.plan import GenericColorPlan
+from ..color.plan import GenericColorPlan, LCColorSector
 from ..models.base import Model, Vertex
 from ..models.contracts import U1_IDENTITY_SUFFIX, U1_SUBTRACTION_AUXILIARY_KIND
 from ..processes.ir import ProcessLegIR
@@ -159,6 +159,9 @@ class ColorEngine:
         self.model = model
         self._loop_blocks = bool(loop_blocks)
         self._sector_by_id = {sector.id: sector for sector in color_plan.sectors}
+        self._line_trace_plan = any(
+            sector.kind == "lines-and-traces" for sector in color_plan.sectors
+        )
         self._leg_by_label = {leg.label: leg for leg in color_plan.process.legs}
         self._color_rep_by_label: dict[int, int | None] = {}
         for label, leg in self._leg_by_label.items():
@@ -252,6 +255,10 @@ class ColorEngine:
             and bool(color_plan.sectors)
             and bool(self._shared_lc_coloured_labels)
             and color_plan_matches_model
+            # Closed gluon traces beside open lines are built per sector.
+            and not any(
+                sector.kind == "lines-and-traces" for sector in color_plan.sectors
+            )
         )
         if self._loop_blocks:
             self._init_loop_blocks(shared_lc_all_ordering_symmetry)
@@ -781,6 +788,10 @@ class ColorEngine:
                 for basis_key, weight in projections
             )
         if left.sector_id != right.sector_id:
+            return ()
+        if self._line_trace_plan and not self._line_trace_singlet_allowed(
+            left, right, vertex, ordered_external_labels
+        ):
             return ()
         self._require_four_point_singlet_contact(left, right, vertex)
         partial_key = self._singlet_contact_partial(left, right, vertex)
@@ -1327,6 +1338,28 @@ class ColorEngine:
                 return None
         return tuple(sorted(groups))
 
+    def _line_trace_singlet_allowed(
+        self,
+        left: ColorState,
+        right: ColorState,
+        vertex: Vertex,
+        ordered_external_labels: tuple[int, ...],
+    ) -> bool:
+        """In a plan with closed gluon traces beside open lines, two coloured
+        currents merge into a colour singlet only if the singlet carries
+        complete lines or traces of the sector: a gluon pair of an open line
+        closed into a singlet is the trace sector's, not the line's."""
+
+        if self._particle_has_colour(vertex.particles[2]) or not (
+            self._particle_has_colour(vertex.particles[0])
+            and self._particle_has_colour(vertex.particles[1])
+        ):
+            return True
+        groups = set(left.line_groups) | set(right.line_groups)
+        return groups.issubset(
+            self._closed_line_groups(left.sector_id, ordered_external_labels)
+        )
+
     def _particle_has_colour(self, pdg: int) -> bool:
         representation = _known_color_representation(self.model, pdg)
         return (
@@ -1547,6 +1580,17 @@ class ColorEngine:
             )
             if not _line_local_singlet_extras_allowed(segment, extras, sector):
                 continue
+            if sector.kind == "lines-and-traces" and not _closed_traces_from_one_input(
+                sector,
+                extras,
+                ()
+                if self._particle_has_colour(left_index.particle_id)
+                else left_index.ordered_external_labels,
+                ()
+                if self._particle_has_colour(right_index.particle_id)
+                else right_index.ordered_external_labels,
+            ):
+                continue
             labels = (*segment, *extras)
             self._ordered_combination_labels_cache[cache_key] = labels
             return labels
@@ -1652,15 +1696,40 @@ class ColorEngine:
     ) -> bool:
         left_singlet = self._all_external_labels_color_singlet(
             left_index.external_labels
-        )
+        ) or self._closed_trace_singlet(left_index)
         right_singlet = self._all_external_labels_color_singlet(
             right_index.external_labels
-        )
+        ) or self._closed_trace_singlet(right_index)
         if left_singlet and not right_singlet:
             return False
         if left_singlet and right_singlet:
             return max(left_index.external_labels) < max(right_index.external_labels)
         return True
+
+    def _closed_trace_singlet(self, index: CurrentIndex) -> bool:
+        """A colour-singlet current of a plan with closed gluon traces whose
+        coloured labels are complete closed traces of its sector: it joins
+        the open lines as a singlet does (one orientation)."""
+
+        if not self._line_trace_plan or self._particle_has_colour(index.particle_id):
+            return False
+        sector = self._sector_by_id.get(index.color_state.sector_id)
+        if sector is None or sector.kind != "lines-and-traces":
+            return False
+        coloured = {
+            label
+            for label in index.external_labels
+            if not self._label_is_color_singlet.get(label, False)
+        }
+        traced = {label for trace in sector.closed_traces for label in trace}
+        return (
+            bool(coloured)
+            and coloured <= traced
+            and all(
+                set(trace) <= coloured or not (set(trace) & coloured)
+                for trace in sector.closed_traces
+            )
+        )
 
     def _all_external_labels_color_singlet(self, labels: Iterable[int]) -> bool:
         for label in labels:
@@ -1692,7 +1761,7 @@ class ColorEngine:
             not word for word in sector.admissible_traversal_words
         ):
             return True
-        if sector.kind == "open-lines":
+        if sector.kind in {"open-lines", "lines-and-traces"}:
             word = sector.canonical_closure_traversal_word(self.color_plan.process)
             return _closure_combination_matches_word(
                 _labels_projected_to_word(
@@ -1901,3 +1970,24 @@ class ColorEngine:
         if not compatible_sector_ids:
             return None
         return word, compatible_sector_ids
+
+
+def _closed_traces_from_one_input(
+    sector: LCColorSector,
+    extras: tuple[int, ...],
+    left_labels: tuple[int, ...],
+    right_labels: tuple[int, ...],
+) -> bool:
+    """A closed trace outside the merged word comes whole from one
+    colour-singlet input, the singlet it closed into (``left_labels`` and
+    ``right_labels`` are empty for a coloured input: a gluon current never
+    carries a closed trace; a gluon pair split over both inputs closes on the
+    trace's own word)."""
+
+    extra_set = set(extras)
+    left, right = set(left_labels), set(right_labels)
+    return all(
+        set(trace) <= left or set(trace) <= right
+        for trace in sector.closed_traces
+        if set(trace) & extra_set
+    )
