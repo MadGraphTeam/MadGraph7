@@ -886,14 +886,20 @@ impl ExecutionRuntime {
             ));
         }
         let zero_color_indices = self.zero_color_indices.clone();
+        // Nested selector executions share the primary's physics and inherit
+        // its line-trace declaration, as they inherit its zero colour flows.
+        let line_trace_sectors_declared = self.line_trace_sectors_declared;
         if let Some(sum_runtime) = self.helicity_sum_runtime.as_mut() {
             sum_runtime.zero_color_indices = zero_color_indices.clone();
+            sum_runtime.line_trace_sectors_declared = line_trace_sectors_declared;
         }
         for selector_runtime in &mut self.helicity_selector_runtimes {
             selector_runtime.zero_color_indices = zero_color_indices.clone();
+            selector_runtime.line_trace_sectors_declared = line_trace_sectors_declared;
         }
         for selector_runtime in self.color_selector_runtimes.values_mut() {
             selector_runtime.zero_color_indices = zero_color_indices.clone();
+            selector_runtime.line_trace_sectors_declared = line_trace_sectors_declared;
         }
         self.physics = Some(Arc::clone(&physics));
         if let Some(sum_runtime) = self.helicity_sum_runtime.as_mut() {
