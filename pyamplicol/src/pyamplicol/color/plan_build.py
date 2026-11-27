@@ -281,11 +281,12 @@ def _build_color_plan(
                 key = _sector_dedup_key(candidate)
                 if key in seen_sector_keys:
                     continue
-                seen_sector_keys.add(key)
-                sectors.append(candidate)
+                # A cap truncates the plan only when it leaves a sector out.
                 if max_sector_count is not None and len(sectors) >= max_sector_count:
                     truncated = True
                     break
+                seen_sector_keys.add(key)
+                sectors.append(candidate)
             if truncated:
                 break
         if truncated:
@@ -472,11 +473,12 @@ def _build_no_fundamental_color_plan(
         key = _sector_dedup_key(candidate)
         if key in seen_sector_keys:
             continue
-        seen_sector_keys.add(key)
-        sectors.append(candidate)
+        # A cap truncates the plan only when it leaves a sector out.
         if max_sectors is not None and len(sectors) >= max_sectors:
             truncated = True
             break
+        seen_sector_keys.add(key)
+        sectors.append(candidate)
     diagnostics: tuple[str, ...] = ()
     if truncated:
         diagnostics = (

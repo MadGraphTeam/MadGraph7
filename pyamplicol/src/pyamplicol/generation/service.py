@@ -2865,7 +2865,23 @@ def _canonical_reference_word(
     }
     word = tuple(int(label) for label in reference if int(label) in coloured)
     if process.fundamental_labels or process.antifundamental_labels:
-        return word
+        # Open lines in the selector's canonical spelling: each from its
+        # fundamental end (a reference may start a line at its antiquark), in
+        # the process's fundamental-label order (another order of whole lines
+        # is the same colour tensor).
+        named = _reference_lc_color_sectors(process, reference)
+        if not named:
+            return word
+        position = {
+            int(label): index for index, label in enumerate(process.fundamental_labels)
+        }
+        lines = tuple(
+            sorted(
+                named[0].open_color_lines,
+                key=lambda line: position[int(line.fundamental_label)],
+            )
+        )
+        return tuple(int(label) for line in lines for label in line.coloured_labels)
     return _canonical_cycle(word, folded=folded)
 
 
