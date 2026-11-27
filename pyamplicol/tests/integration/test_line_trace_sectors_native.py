@@ -38,6 +38,7 @@ from pathlib import Path
 import pytest
 
 from pyamplicol import Generator, ModelSource, Runtime
+from pyamplicol.api.errors import GenerationError
 from pyamplicol.config import (
     ColorConfig,
     EvaluatorConfig,
@@ -62,13 +63,13 @@ def _references(tag: str) -> dict[str, dict[str, object]]:
     return {entry["process"]: entry for entry in payload["processes"]}
 
 
-def _config(mode: str, accuracy: str, orders: dict[str, int]) -> RunConfig:
+def _config(mode: str, accuracy: str, orders: dict[str, int], **selection) -> RunConfig:
     return RunConfig(
         action="generate",
         model=ModelConfig(cache=False),
         color=ColorConfig(accuracy=accuracy),
         process=ProcessConfig(
-            coupling_order_policy="explicit", max_coupling_orders=orders
+            coupling_order_policy="explicit", max_coupling_orders=orders, **selection
         ),
         generation=GenerationConfig(
             workers=1,
@@ -365,3 +366,125 @@ def test_closed_traces_without_open_lines_at_leading_colour(generate) -> None:
         assert nonzero == {"flow:|1,2|3,4", "flow:|1,3|2,4", "flow:|1,4|2,3"}
         for value, target in zip(total, values, strict=True):
             assert value == pytest.approx(target, rel=1e-12, abs=0.0), mode
+
+
+# One ordered sector list: the dry run, a fixed sector selection and the
+# sector cap see the lines-and-traces sectors after the existing ones.
+_SECTOR_AXIS = (
+    pytest.param("g g > t t~", {"QCD": 2, "QED": 1, "HIG": 1}, 3, id="line-trace"),
+    pytest.param("g g > g g", {"QCD": 0, "QED": 0, "HIG": 2}, 9, id="traces-only"),
+)
+
+
+@pytest.mark.parametrize("mode", _MODES)
+@pytest.mark.parametrize(("process", "orders", "count"), _SECTOR_AXIS)
+def test_the_dry_run_counts_the_sectors_of_the_artifact(
+    generate, process: str, orders, count: int, mode: str
+) -> None:
+    plan = Generator(_config(mode, "lc", orders)).plan(
+        process, model=ModelSource.built_in_sm_heft()
+    )
+    (record,) = plan.estimated_coverage["processes"]
+    runtime = Runtime.load(generate(process, mode, "lc", orders))
+    assert record["color_sector_count"] == len(runtime.physics.color_flows) == count
+    assert record["color_coverage"] == "complete"
+
+
+@pytest.mark.parametrize(
+    ("process", "orders", "count"),
+    [_SECTOR_AXIS[0], pytest.param(*_SECTOR_AXIS[1].values, marks=_NIGHTLY)],
+)
+def test_each_sector_generated_alone_equals_its_selection(
+    generate, tmp_path: Path, process: str, orders, count: int
+) -> None:
+    """Every sector of the public axis, the lines-and-traces ones included,
+    is a recurrence artifact of its own whose value is the selection of its
+    flow in the complete artifact; the sectors sum to the inclusive value.
+    Beside closed traces alone a single trace without a tree at these orders
+    (pure Higgs exchange) is zero in the complete artifact and refused alone
+    with that reason."""
+
+    points = (
+        _references("line-trace")[process]["points"]
+        if process == "g g > t t~"
+        else _traces_only_reference(process, orders)["points"]
+    )
+    complete = Runtime.load(generate(process, "recurrence", "lc", orders))
+    on_the_fly = Runtime.load(generate(process, "on-the-fly", "lc", orders))
+    ids = [flow.id for flow in complete.physics.color_flows]
+    assert ids == [flow.id for flow in on_the_fly.physics.color_flows]
+    assert len(ids) == count and any("|" in flow for flow in ids)
+    total = [0.0] * len(points)
+    for index, flow in enumerate(ids):
+        expected = _real(complete.evaluate(points, color_flows=[flow]))
+        path = tmp_path / f"sector-{index}"
+        generator = Generator(
+            _config("recurrence", "lc", orders, selected_color_sector_ids=[index])
+        )
+        if "|" not in flow and not any(value != 0.0 for value in expected):
+            # The same answer in every lane: zero at evaluation-time selection
+            # (on-the-fly refuses every generation-time selection by its rule).
+            assert not any(
+                value != 0.0
+                for value in _real(on_the_fly.evaluate(points, color_flows=[flow]))
+            )
+            with pytest.raises(GenerationError, match="have no tree"):
+                generator.generate(process, path, model=ModelSource.built_in_sm_heft())
+            continue
+        generator.generate(process, path, model=ModelSource.built_in_sm_heft())
+        alone = Runtime.load(path)
+        assert [entry.id for entry in alone.physics.color_flows] == [flow]
+        for point, (value, target) in enumerate(
+            zip(_real(alone.evaluate(points)), expected, strict=True)
+        ):
+            assert value == pytest.approx(target, rel=1e-12, abs=0.0), (flow, point)
+            total[point] += value
+    for value, target in zip(total, _real(complete.evaluate(points)), strict=True):
+        assert value == pytest.approx(target, rel=1e-12, abs=0.0)
+
+
+@_NIGHTLY
+@pytest.mark.parametrize("mode", _MODES)
+def test_the_sector_cap_counts_the_lines_and_traces_sectors(
+    generate, tmp_path: Path, mode: str
+) -> None:
+    """``g g > g g`` through Higgs exchanges has six single-trace and three
+    double-trace sectors. Each lane keeps its rule for a cap: recurrence
+    refuses a truncated colour plan (a cap below or at the count; the
+    enumeration reaching the cap is truncated, as for every sector) and
+    serves the complete plan above it; on-the-fly refuses any cap."""
+
+    process, orders = "g g > g g", {"QCD": 0, "QED": 0, "HIG": 2}
+    points = _traces_only_reference(process, orders)["points"]
+    inclusive = _real(
+        Runtime.load(generate(process, mode, "lc", orders)).evaluate(points)
+    )
+    for cap in (7, 9, 10):
+        config = _config(mode, "lc", orders, max_color_sectors=cap)
+        path = tmp_path / f"cap-{cap}"
+        if mode == "on-the-fly":
+            with pytest.raises(GenerationError, match="max_color_sectors"):
+                Generator(config).generate(
+                    process, path, model=ModelSource.built_in_sm_heft()
+                )
+            continue
+        (record,) = (
+            Generator(config)
+            .plan(process, model=ModelSource.built_in_sm_heft())
+            .estimated_coverage["processes"]
+        )
+        assert record["color_sector_count"] == min(cap, 9)
+        assert record["color_coverage"] == ("complete" if cap > 9 else "selected")
+        if cap <= 9:
+            with pytest.raises(GenerationError, match="truncated color plans"):
+                Generator(config).generate(
+                    process, path, model=ModelSource.built_in_sm_heft()
+                )
+            continue
+        Generator(config).generate(process, path, model=ModelSource.built_in_sm_heft())
+        capped = Runtime.load(path)
+        assert len(capped.physics.color_flows) == 9
+        for value, target in zip(
+            _real(capped.evaluate(points)), inclusive, strict=True
+        ):
+            assert value == pytest.approx(target, rel=1e-12, abs=0.0)
