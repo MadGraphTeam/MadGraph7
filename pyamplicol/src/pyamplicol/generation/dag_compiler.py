@@ -2595,6 +2595,45 @@ def compile_generic_dag(
     loop_born: bool = False,
     nc_expansion: NcExpansion | None = None,
 ) -> GenericDAG:
+    if (
+        selected_color_sector_ids is not None
+        and color_plan is not None
+        and any(sector.kind == "lines-and-traces" for sector in color_plan.sectors)
+    ):
+        # The colour rules of closed traces read every sector of the plan
+        # (which trees close a trace, which leave it to a single trace):
+        # build the complete DAG and keep the selected sectors' trees.
+        from .dag_algorithms import filter_dag_to_color_sectors
+
+        selected = frozenset(int(sector_id) for sector_id in selected_color_sector_ids)
+        complete = compile_generic_dag(
+            process,
+            model=model,
+            color_plan=color_plan,
+            max_currents=max_currents,
+            max_color_sectors=max_color_sectors,
+            reference_color_order=reference_color_order,
+            selected_color_sector_ids=None,
+            max_coupling_orders=max_coupling_orders,
+            max_lc_current_line_groups=max_lc_current_line_groups,
+            max_quark_pairs=max_quark_pairs,
+            closure_side_mask_pruning=closure_side_mask_pruning,
+            color_order_mask_pruning=color_order_mask_pruning,
+            species_reachability_pruning=species_reachability_pruning,
+            ignored_particle_ids=ignored_particle_ids,
+            ignored_vertex_kinds=ignored_vertex_kinds,
+            selected_source_helicities=selected_source_helicities,
+            lc_all_ordering_symmetry=lc_all_ordering_symmetry,
+            online_evaluation_reuse=online_evaluation_reuse,
+            backward_live_planning=backward_live_planning,
+            progress_callback=progress_callback,
+            loop_born=loop_born,
+            nc_expansion=nc_expansion,
+        )
+        restricted, _missing = _restrict_color_plan(complete.color_plan, selected)
+        return replace(
+            filter_dag_to_color_sectors(complete, selected), color_plan=restricted
+        )
     return GenericDAGCompiler(
         model=model,
         color_plan=color_plan,
