@@ -316,13 +316,18 @@ def test_the_correlated_lane_refuses_the_same_born(tmp_path: Path) -> None:
         color_correlations=(ColorCorrelator.dipole("T1_2", 1, 2),)
     )
     config = _config("compiled", "full", {"QCD": 2, "QED": 1, "HIG": 1})
-    with pytest.raises(SingletExchangeColourError, match="closed gluon trace"):
+    # The refusal names the colour-correlated builder and no lane switch:
+    # the uncorrelated amplitude is served in every tree mode.
+    with pytest.raises(
+        SingletExchangeColourError, match="colour-correlated matrix builder"
+    ) as refused:
         Generator(config).generate(
             "g g > t t~",
             tmp_path / "refused",
             model=ModelSource.built_in_sm_heft(),
             correlators=correlators,
         )
+    assert "Generate it in" not in str(refused.value)
     Generator(_config("compiled", "full", {"QCD": 0, "QED": 1, "HIG": 1})).generate(
         "g g > z z",
         tmp_path / "served",
@@ -388,6 +393,33 @@ def test_a_singlet_between_two_gluon_groups_is_served(generate, mode: str) -> No
         for point, row in enumerate(reference["partials"]):
             actual = _real(split.for_order(label))[point]
             assert abs(actual - row[index]) <= 1e-12 * _scale(row), (point, label)
+
+
+@pytest.mark.parametrize("mode", _MODES)
+def test_a_closed_trace_beside_two_quark_lines_without_gluon_couplings(
+    generate, mode: str
+) -> None:
+    """``g g > u u~ d d~`` at QCD 0: the gluons fuse into a Higgs that decays
+    through Z or W pairs into both quark lines; neither line couples to a
+    gluon. Its colour is two open lines beside a closed trace (not a singlet
+    joining the lines through gluons): the recurrence and on-the-fly modes
+    equal MadGraph heft (its pseudoscalar ``h1`` decoupled and ``HIW = 0``,
+    as the fixture records); the compiled colour engine refuses with that
+    reason."""
+
+    process, orders = "g g > u u~ d d~", {"QCD": 0, "QED": 3, "HIG": 1}
+    if mode in ("compiled", "eager"):
+        with pytest.raises(
+            SingletExchangeColourError, match="beside two or more open colour lines"
+        ):
+            generate(process, mode, "full", orders)
+        return
+    (reference,) = _references("lines-beside-trace").values()
+    runtime = Runtime.load(generate(process, mode, "full", orders))
+    for value, total in zip(
+        _real(runtime.evaluate(reference["points"])), reference["total"], strict=True
+    ):
+        assert value == pytest.approx(total, rel=1e-12, abs=0.0)
 
 
 @pytest.mark.parametrize("mode", ("compiled", "eager"))

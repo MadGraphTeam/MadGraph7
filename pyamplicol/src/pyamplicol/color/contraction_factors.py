@@ -106,6 +106,8 @@ def _pure_adjoint_color_factor(
             return float(NC**2 - 1)
         if iper == jper:
             return float(NC**n_ord - n_ord * NC ** (n_ord - 2))
+        if n_ord == 3:
+            return float(_three_gluon_nlc_entry(left, right))
         return float(_check_nlc(tuple(jper), tuple(iper)) * NC ** (n_ord - 2))
     if accuracy != "full":
         return 0.0
@@ -122,6 +124,18 @@ def _pure_adjoint_color_factor(
         n_ord,
         full_col_acc,
     )
+
+
+def _three_gluon_nlc_entry(left: LCColorSector, right: LCColorSector) -> Fraction:
+    """The NLC entry between the two orientations of a three-gluon trace, by
+    the definition of NLC: the exact colour polynomial truncated after
+    ``N_c^(n - 2)``. The shortcut ``_check_nlc`` gives ``-N_c`` there, while
+    the polynomial of the two orientations is ``-2 N_c + 2 / N_c``, so the
+    entry is ``-2 N_c``. For two gluons and from four gluons on, the scan of
+    every pair of cyclic words against the polynomial
+    (``tests/unit/test_pure_adjoint_nlc_scan.py``) finds the shortcut exact."""
+
+    return _eval_nc_terms_exact(_line_trace_terms(left, right), min_power=1)
 
 
 def _pure_adjoint_color_factor_exact(
@@ -144,6 +158,8 @@ def _pure_adjoint_color_factor_exact(
             return nc**2 - 1
         if iper == jper:
             return nc**n_ord - n_ord * nc ** (n_ord - 2)
+        if n_ord == 3:
+            return _three_gluon_nlc_entry(left, right)
         return Fraction(_check_nlc(tuple(jper), tuple(iper))) * nc ** (n_ord - 2)
     if accuracy != "full":
         return Fraction(0)

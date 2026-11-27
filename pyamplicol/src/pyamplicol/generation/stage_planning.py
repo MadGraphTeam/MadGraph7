@@ -576,7 +576,7 @@ def lc_zero_color_sector_ids(dag: GenericDAG) -> tuple[int, ...]:
     stays refused (``_lc_materialized_sector_memberships``).
     """
 
-    if dag.process.color_accuracy != "lc" or dag.color_coverage != "complete":
+    if dag.process.color_accuracy != "lc" or not _lc_roots_exhaustive(dag):
         return ()
     roots_by_sector = _lc_materialized_roots_by_sector(dag)
     if not any(roots_by_sector.values()):
@@ -587,7 +587,7 @@ def lc_zero_color_sector_ids(dag: GenericDAG) -> tuple[int, ...]:
     # (g g > g g with HIG alone has no single-trace tree).
     zero_kinds = (
         {"open-lines", "single-trace", "lines-and-traces"}
-        if "lines-and-traces" in sector_kinds.values()
+        if "lines-and-traces" in sector_kinds.values() or dag.exhaustive_sector_roots
         else {"open-lines"}
     )
     return tuple(
@@ -599,10 +599,18 @@ def lc_zero_color_sector_ids(dag: GenericDAG) -> tuple[int, ...]:
     )
 
 
+def _lc_roots_exhaustive(dag: GenericDAG) -> bool:
+    """Whether the DAG enumerated every root of its plan's sectors: a
+    complete plan, or a subset of a plan with closed gluon traces kept after
+    the roots of the complete plan were built."""
+
+    return dag.color_coverage == "complete" or dag.exhaustive_sector_roots
+
+
 def _lc_materialized_sector_memberships(
     dag: GenericDAG,
 ) -> tuple[dict[int, tuple[int, ...]], dict[int, tuple[int, ...]]]:
-    if dag.process.color_accuracy != "lc" or dag.color_coverage != "complete":
+    if dag.process.color_accuracy != "lc" or not _lc_roots_exhaustive(dag):
         return {}, {}
     roots_by_sector = _lc_materialized_roots_by_sector(dag)
     zero_sector_ids = set(lc_zero_color_sector_ids(dag))
