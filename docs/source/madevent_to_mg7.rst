@@ -31,7 +31,7 @@ translated, because it needs a group of your own.
 ``fixed_fac_scale``, ``fixed_fac_scale1``, ``fixed_fac_scale2`` and ``maxjetflavor`` are
 translated as in the tables below, and so are the numbers of ``dynamical_scale_choice``
 (``set dynamical_scale_choice 3``) and ``sde_strategy``. MG7 has one
-``beam.fixed_fact_scale`` for both beams, so different ``fixed_fac_scale1`` and
+``scale.fixed_fact_scale`` for both beams, so different ``fixed_fac_scale1`` and
 ``fixed_fac_scale2`` are reported once the launch question closes.
 
 All other settings must use their new names.
@@ -52,8 +52,9 @@ Beams and PDFs
         :math:`\eta` cuts applied, in the lab frame.
     * - ``lpp1``, ``lpp2``
       - ``beam.leptonic``
-      - ``false`` for proton beams and ``true`` for lepton beams without PDFs. Other beam
-        types, such as elastic photons or antiprotons, are not supported.
+      - ``false`` for proton beams and ``true`` for lepton beams without PDFs. Antiprotons are
+        not supported. Elastic photons (``lpp = 2``) only come from a gamma-UPC ``pdlabel``, set
+        as ``beam.upc_flux``.
     * - ``pdlabel``, ``lhaid``
       - ``beam.pdf1``, ``beam.pdf2``
       - The name of the LHAPDF set instead of its id. For example, ``lhaid = 331900`` becomes
@@ -74,24 +75,24 @@ Scales
       - ``run_card.toml``
       - Notes
     * - ``fixed_ren_scale``
-      - ``beam.fixed_ren_scale``
+      - ``scale.fixed_ren_scale``
       -
     * - ``fixed_fac_scale``
-      - ``beam.fixed_fact_scale``
+      - ``scale.fixed_fact_scale``
       - A single switch for both beams.
     * - ``scale``
-      - ``beam.ren_scale``
+      - ``scale.ren_scale``
       -
     * - ``dsqrt_q2fact1``, ``dsqrt_q2fact2``
-      - ``beam.fact_scale1``, ``beam.fact_scale2``
+      - ``scale.fact_scale1``, ``scale.fact_scale2``
       -
     * - ``dynamical_scale_choice``
-      - ``beam.dynamical_scale_choice``
+      - ``scale.dynamical_scale_choice``
       - A name instead of a number. ``1`` is ``"transverse_energy"``, ``2`` is
         ``"transverse_mass"``, ``3`` is ``"half_transverse_mass"`` and ``4`` is
         ``"partonic_energy"``.
     * - ``scalefact``
-      - ``beam.scale_factor``
+      - ``scale.scale_factor``
       - Applies to the dynamical scale only.
 
 The MadEvent default ``dynamical_scale_choice = -1`` follows the clustering of the diagram,
@@ -116,16 +117,16 @@ Generation and phase space
       - ``run.seed``
       - ``-1`` instead of ``0`` for a random seed.
     * - ``run_tag``
-      - ``run.run_name``
+      - ``output.run_name``
       - Similar, but the run directory is ``Events/<run_name>_NN``.
     * - ``gridpack``
       - ``gridpack.save_gridpack``
       - See ``[gridpack]`` for further options.
     * - ``bwcutoff``
-      - ``phasespace.bw_cutoff``
+      - ``cuts.bw_cutoff``
       -
     * - ``cut_decays``
-      - ``phasespace.cut_decays``
+      - ``cuts.cut_decays``
       - ``false`` by default in both.
     * - ``SDE_strategy``
       - ``phasespace.sde_strategy``
@@ -139,7 +140,7 @@ Generation and phase space
       - The scale and PDF variations are computed natively. Choose them with
         ``systematics.mur``, ``muf`` and ``pdf``.
     * - ``time_of_flight``
-      - ``postprocessing.time_of_flight``
+      - ``output.time_of_flight``
       -
 
 Technical settings for the MadEvent run engine, such as ``vector_size``, ``nb_warp``,
@@ -153,8 +154,20 @@ MLM merging
 As MadEvent, MG7 sets up MLM merging by itself when the process has several jet
 multiplicities (for example ``p p > w+`` with ``add process p p > w+ j``): the scale choice
 ``"mlm"``, a merging cut ``xqcut = 30`` GeV and no jet ``delta_r`` cuts. The shower then does
-the jet matching (``ickkw = 1``, ``JetMatching:qCut = 1.5 xqcut``). It is not set up for an
-output with ``[amplicol]`` subprocesses.
+the jet matching (``ickkw = 1``, ``JetMatching:qCut = 1.5 xqcut``, and
+``JetMatching:coneRadius`` equal to ``merging.jet_radius``). It is not set up for an output
+with ``[amplicol]`` subprocesses.
+
+By default MG7 reads the scales off the clustering in its own way. To cluster the events as
+MadEvent does, type ``set mlm madevent`` in the launch question. It turns MLM merging on and
+sets every hidden clustering option to MadEvent's choice: ``scale_scheme``,
+``clustering_measure`` and ``clustering_history`` become ``"madevent"``, ``min_scale`` becomes
+MadEvent's 2 GeV floor, and ``jet_scale_scheme``, ``parton_line_scheme``,
+``alphas_reweighting`` and ``pdf_reweighting`` are set to the values the two codes share. A
+merging cut of 30 GeV is added if ``xqcut`` is 0. ``jet_radius``, ``max_jet_flavor`` and
+``mlm_shower_start`` are left as they are, since MadEvent has them as run card parameters too
+(``d``, ``maxjetflavor`` and ``mlm_shower_start``). A MadEvent run card with ``ickkw = 1`` is
+converted the same way. ``set mlm mg7`` puts MG7's defaults back.
 
 .. list-table::
     :header-rows: 1
@@ -164,21 +177,25 @@ output with ``[amplicol]`` subprocesses.
       - ``run_card.toml``
       - Notes
     * - ``ickkw = 1``
-      - ``beam.dynamical_scale_choice = "mlm"``
+      - ``scale.dynamical_scale_choice = "mlm"``
       - The events are clustered back and their scales set as in MadEvent. Merging is
         on when ``xqcut`` is positive as well.
     * - ``xqcut``
-      - ``phasespace.xqcut``
+      - ``merging.xqcut``
       - ``0`` disables the merging cut.
     * - ``auto_ptj_mjj``
-      - ``phasespace.auto_ptj_mjj``
+      - ``merging.auto_ptj_mjj``
       - ``true`` by default in both.
     * - ``maxjetflavor``
-      - ``beam.max_jet_flavor``
+      - ``cuts.max_jet_flavor``
       - The heaviest quark that the clustering treats as a jet.
     * - ``pdfwgt``
       - ``beam.pdf_reweighting``
       - Hidden in both.
+    * - ``d``
+      - ``merging.jet_radius``
+      - The jet radius :math:`D` of the clustering measure, 1 by default. Hidden in both.
+        The shower matches the jets with the same value.
     * - ``sys_alpsfact``
       - ``systematics.alps``
       -
@@ -436,13 +453,13 @@ Not supported yet
 The following MadEvent features have no MG7 equivalent. Settings for them are ignored.
 
 * Matching and merging settings other than MLM (``ickkw = 1``, ``xqcut``,
-  ``auto_ptj_mjj``) and CKKW-L (``ktdurham``, ``ptlund``, ``dparameter``,
+  ``auto_ptj_mjj``, ``pdfwgt``) and CKKW-L (``ktdurham``, ``ptlund``, ``dparameter``,
   ``pdgs_for_merging_cut``): ``highestmult``, ``ktscheme``, ``alpsfact``, ``chcluster``,
-  ``pdfwgt``, ``asrwgtflavor``, ``clusinfo``.
+  ``asrwgtflavor``, ``clusinfo``.
 * Biasing: ``bias_module`` and ``bias_parameters``.
-* Beam polarization and heavy-ion or equivalent-photon beams: ``polbeam1``, ``polbeam2``,
-  ``nb_proton1``, ``nb_proton2``, ``nb_neutron1``, ``nb_neutron2``, ``mass_ion1``,
-  ``mass_ion2``, ``ievo_eva``, ``evaorder``, ``eva_xcut``.
+* Beam polarization and equivalent-photon (EVA) beams: ``polbeam1``, ``polbeam2``,
+  ``mass_ion1``, ``mass_ion2``, ``ievo_eva``, ``evaorder``, ``eva_xcut``. The ions of a
+  gamma-UPC run are set with ``beam.nb_proton1`` and the like.
 * Fixed factorization scales for the two beams, and the scale parameters
   ``mue_over_ref``, ``mue_ref_fixed`` and ``fixed_extra_scale``.
 * Cuts that are not a bound on a single observable: ``cutuse = 1``, which accepts an event if
@@ -451,5 +468,5 @@ The following MadEvent features have no MG7 equivalent. Settings for them are ig
 * Photon isolation: ``ptgmin``, ``r0gamma``, ``xn``, ``epsgamma``, ``isoem``.
 * Helicity sampling: ``nhel``, ``limhel``, ``hel_recycling``, ``hel_filtering``,
   ``hel_splitamp``, ``hel_zeroamp``.
-* Event output options: ``event_norm``, ``lhe_version``, ``boost_event``, ``me_frame``,
-  ``frame_id``, ``systematics_program`` and ``systematics_arguments``.
+* Event output options: ``event_norm``, ``lhe_version``, ``boost_event``,
+  ``systematics_program`` and ``systematics_arguments``.

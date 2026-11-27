@@ -74,7 +74,8 @@ _INVOCATION_DIR = os.getcwd()
 
 def main() -> None:
     run_card = load_run_card()
-    run_args = run_card["run"]
+    # the output settings (run_name, output_format, gzip) are in [output]
+    run_args = {**run_card["run"], **run_card.get("output", {})}
     gen_args = run_card["generation"]
     grid_args = run_card.get("gridpack", {})
     amplicol_args = run_card.get("amplicol", {})
@@ -142,7 +143,7 @@ def main() -> None:
     parser.add_argument("--freeze_max_weight_after", type=int, default=gen_args["freeze_max_weight_after"])
     parser.add_argument(
         "--first_pass_max_overweight_truncation", type=float,
-        default=amplicol_args.get("first_pass_max_overweight_truncation", 0.01),
+        default=amplicol_args.get("first_pass_max_overweight_truncation", 0.001),
         help="max_overweight_truncation of the leading-colour unweighting of "
              "[amplicol] processes unweighted to full colour"
     )

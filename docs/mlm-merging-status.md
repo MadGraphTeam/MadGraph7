@@ -31,7 +31,7 @@ The branch was 699 commits behind. Most of the conflict surface was not real:
   were re-applied to `launch.py`. The matrix element is now built in a loop over
   backends, so `me_inputs` is computed once before that loop.
 * `run_card.toml` is now a template filled from `banner.py`, so `"mlm"`,
-  `beam.jet_radius` and `beam.max_jet_flavor` are declared there. The MLM
+  `merging.jet_radius` and `cuts.max_jet_flavor` are declared there. The MLM
   clustering options other than `max_jet_flavor` (`jet_radius`, `scale_scheme`,
   `alphas_reweighting`, `pdf_reweighting`, `clustering_history`, ...) are
   hidden: the template has no line for them, and `RunCardMG7.write` adds one at
@@ -145,7 +145,7 @@ comparison against the validated madevent MLM disagree.
 
 * **No Sudakov reweighting**, which is the other half of what the NLO code does.
 
-## The generation-level merging cut: `phasespace.xqcut`
+## The generation-level merging cut: `merging.xqcut`
 
 MLM merging needs the matrix element to stop describing radiation the shower is
 meant to produce, which madevent enforces with `xqcut`. madspace had no
@@ -155,9 +155,16 @@ Pythia's matching veto had to throw the difference away.
 The rule is madevent's, from the "Check xqcut for vertices with jet daughters
 only" block of `Template/LO/SubProcesses/reweight.f`: walking the clustering
 history that was just selected, any step whose daughter is still a bare
-final-state jet has to be at or above `xqcut`, or the event is dropped. The
-test does not ask whether the vertex was a QCD one, and it reuses the same
-"still a bare external leg" bookkeeping the emission scheme already needs.
+final-state merging jet has to be at or above `xqcut`, or the event is dropped.
+It reuses the same "still a bare external leg" bookkeeping the emission scheme
+already needs. Only merging jets are tested, as in madevent: under
+`scale_scheme = "madevent"` they are the legs madevent's `iqjets` keeps (jets
+emitted at a jet vertex along a parton line, and gluons); under
+`"clustering_mean"` they are the jet daughters of a QCD vertex. Either way a
+light parton produced at an electroweak vertex, such as a VBF tagging jet or a
+quark from a W decay, is exempt. `p p > h j j QCD=0` with `ptj = 10`,
+`xqcut = 30` (`auto_ptj_mjj = false`) keeps the full cross section in madevent
+and in both mg7 schemes, although 37% of its events have a parton below 30 GeV.
 
 The clustering only runs for events that already passed the phase-space cuts,
 so the veto comes back as a weight (1 or 0) that multiplies the event weight,

@@ -21,10 +21,12 @@ from madgraph.models.model_reader import Alphas_Runner
 from madgraph.mg7 import helicity_choice as helicity_choice_module
 from madgraph.mg7 import hwu_output
 from madgraph.mg7 import lepton_density as lepton_density_module
+from madgraph.mg7 import upc_luminosity as upc_luminosity_module
 import madgraph.various.py8_bstrahl as py8_bstrahl
 from madgraph.mg7 import npy_to_lhe
 from madgraph.mg7 import options
 from madgraph.mg7 import plots
+from madgraph.mg7 import precision_check
 from madgraph.mg7 import systematics_summary
 from madgraph.mg7.bootstrap import INSTALL_DIR as _INSTALL_DIR
 from madgraph.mg7.bootstrap import MG_ROOT as _MG_ROOT
@@ -38,7 +40,8 @@ from madgraph.mg7.options import lhapdf_paths
 from madgraph.mg7.postprocess import _find_event_file
 from madgraph.mg7.model_widths import _proc_characteristic
 from madgraph.mg7.subprocess_amplicol import (
-    AmplicolSubprocess, amplicol_parameters, amplicol_subproc_args, is_amplicol,
+    AmplicolSubprocess, amplicol_parameters, amplicol_subproc_args, event_flavors,
+    is_amplicol, lc_flavor_mode, quark_lines,
 )
 from madgraph.mg7.subprocess_madmatrix import MadgraphSubprocess, PhaseSpace, build_multi_channel_data
 
@@ -73,8 +76,10 @@ class GenerationControl:
 
     MENU_TIMEOUT = 60
 
-    def __init__(self, event_generator, run_path):
+    def __init__(self, event_generator, run_path, pretty=False):
         self.event_generator = event_generator
+        # the menu shows the changes, a log line would break it
+        self.pretty = pretty
         self.control_path = os.path.join(run_path, "control")
         self.armed = False
         self.installed = False
@@ -125,6 +130,8 @@ class GenerationControl:
         try:
             if os.path.exists(self.control_path):
                 self.run_control_file()
+                # below its log lines
+                self.event_generator.redraw_progress()
                 return
             tty = self.open_tty()
             if tty is None:
@@ -151,12 +158,15 @@ class GenerationControl:
     def set_events(self, count):
         self.event_generator.set_target_count(count)
         self.pending_events = count
-        logger.info("requested events set to %d (from the end of the running batches)", count)
+        if not (self.pretty and self.in_menu):
+            logger.info("requested events set to %d (from the end of the running batches)",
+                        count)
 
     def set_threads(self, count):
         self.event_generator.set_thread_count(count)
         self.pending_threads = count
-        logger.info("CPU threads set to %d (from the end of the running batches)", count)
+        if not (self.pretty and self.in_menu):
+            logger.info("CPU threads set to %d (from the end of the running batches)", count)
 
     def run_control_file(self):
         with open(self.control_path) as f:
@@ -341,7 +351,7 @@ class MadgraphProcess:
                 "(ktdurham/ptlund); the subprocesses are kept separate"
             )
             merge_subprocesses = False
-        if merge_subprocesses and self.run_card["beam"]["dynamical_scale_choice"] in (
+        if merge_subprocesses and self.run_card["scale"]["dynamical_scale_choice"] in (
                 "mlm", "ckkwl"):
             # A merged subprocess bundles matrix elements whose legs differ -
             # q q~ > l l g next to q g > l l q - while the MLM clustering is
@@ -352,7 +362,7 @@ class MadgraphProcess:
             logger.warning(
                 "merge_subprocesses is not supported with dynamical_scale_choice "
                 "= %s; the subprocesses are kept separate",
-                self.run_card["beam"]["dynamical_scale_choice"]
+                self.run_card["scale"]["dynamical_scale_choice"]
             )
             merge_subprocesses = False
         if merge_subprocesses:
@@ -360,6 +370,7 @@ class MadgraphProcess:
                 self.merged_subprocess_data = json.load(f)
         else:
             self.merged_subprocess_data = None
+            self.drop_amplicol_without_lc_flavors()
 
         self.init_decay_mode()
         self.init_me_frame()
@@ -393,7 +404,7 @@ class MadgraphProcess:
         process does not have and so changes the frame from one multiplicity
         to the next without a word.
         """
-        me_frame = list(self.run_card["run"]["me_frame"])
+        me_frame = list(self.run_card["beam"]["me_frame"])
         pdgs = [clean_pids(meta["incoming"]) + clean_pids(meta["outgoing"])
                 for meta in self.subprocess_data]
         counts = sorted({len(pdg_list) for pdg_list in pdgs})
@@ -455,7 +466,9 @@ class MadgraphProcess:
             self.decaying_mass = None
             single = [meta["outgoing"] for meta in self.subprocess_data
                       if len(clean_pids(meta["outgoing"])) == 1]
-            if single and self.run_card["beam"]["leptonic"]:
+            # a gamma-UPC luminosity samples s_hat whatever beam.leptonic says
+            if single and self.run_card["beam"]["leptonic"] \
+                    and not self.run_card["beam"]["upc_flux"]:
                 raise ValueError(
                     f"2 -> 1 processes ({single[0]} ...) need beams with a PDF "
                     "(leptonic = false in [beam]): with fixed beam energies the "
@@ -498,6 +511,27 @@ class MadgraphProcess:
             for meta in self.subprocess_data
             for single in _single_flavor_metas(meta)
         ]
+
+    def drop_amplicol_without_lc_flavors(self) -> None:
+        """Remove the [amplicol] subprocesses whose flavours all have more than
+        two quark lines under lc_flavors = two_lines(_resample): they are
+        neglected, or reached by the flavour switch of the other subprocesses."""
+        mode = lc_flavor_mode(self.run_card)
+        if mode == "all":
+            return
+        kept = [
+            meta for meta in self.subprocess_data
+            if not is_amplicol(meta)
+            or any(quark_lines(f["options"][0]) <= 2 for f in meta["flavors"])
+        ]
+        if len(kept) < len(self.subprocess_data):
+            logger.info(
+                "lc_flavors = %s: %d [amplicol] subprocesses without a flavour of "
+                "at most two quark lines are skipped",
+                mode,
+                len(self.subprocess_data) - len(kept),
+            )
+        self.subprocess_data = kept
 
     def drop_closed_channels(self) -> None:
         """Remove subprocesses the decaying particle is too light to produce.
@@ -551,7 +585,7 @@ class MadgraphProcess:
             self.run_path = os.path.abspath(os.path.expanduser(output_dir))
             os.makedirs(self.run_path, exist_ok=True)
         else:
-            self.run_path = new_run_path(self.run_card["run"]["run_name"])
+            self.run_path = new_run_path(self.run_card["output"]["run_name"])
         # temporary npy files of the channel generators
         self.auto_temp_path = temp_dir == "auto"
         if self.auto_temp_path:
@@ -650,7 +684,8 @@ class MadgraphProcess:
         if path_format not in self.helicity_choices:
             backend, fptype = self.helicity_choice_build
             spread = not self.is_decay and (
-                not self.leptonic or bool(self._lepton_density_name))
+                not self.leptonic or bool(self._lepton_density_name)
+                or bool(self.upc_flux))
             choice = helicity_choice_module.choose(
                 path_format.format(device=backend, fptype=fptype), param_card,
                 parameters, self.e_cm, self.beam_rapidity, spread)
@@ -852,15 +887,15 @@ class MadgraphProcess:
         With the option off, madevent still drops the dR cuts, and only zeroes
         a pt or pair-mass cut that sits above xqcut - it never tightens.
         """
-        if self.is_decay or self.run_card["beam"]["dynamical_scale_choice"] != "mlm":
+        if self.is_decay or self.run_card["scale"]["dynamical_scale_choice"] != "mlm":
             return
-        xqcut = self.run_card["phasespace"]["xqcut"]
+        xqcut = self.run_card["merging"]["xqcut"]
         if xqcut <= 0:
             return
         for key in ("jet-delta_r", "jet-lepton-delta_r"):
             if cuts.get(key, {}).get("min", 0.0) > 0.0:
                 cuts[key]["min"] = 0.0
-        auto = self.run_card["phasespace"]["auto_ptj_mjj"]
+        auto = self.run_card["merging"]["auto_ptj_mjj"]
         # Both halves of madevent's rule matter, and for different reasons.
         #
         # ptj reaches the phase space only for jets that are leaf children of
@@ -884,7 +919,7 @@ class MadgraphProcess:
         """The CKKW-L merging cut (ktdurham or ptlund) of the run card, as
         (measure, minimum, merging pdg ids), or None."""
         self.merging_cut = None
-        ps = self.run_card["phasespace"]
+        ps = self.run_card["merging"]
         if self.is_decay or not self.run_card.is_ckkwl_merged():
             return
         if float(ps["ktdurham"]) > 0:
@@ -1008,6 +1043,7 @@ class MadgraphProcess:
 
     def init_beam(self) -> None:
         beam_args = self.run_card["beam"]
+        scale_args = self.run_card["scale"]
 
         # built lazily by build_systematics (needs the subprocess data)
         self.systematics = None
@@ -1034,6 +1070,25 @@ class MadgraphProcess:
             self.beam_rapidity = 0.5 * math.log(ebeam1 / ebeam2)
             self.leptonic = beam_args["leptonic"]
 
+        # gamma-UPC (beam.upc_flux): one tabulated two-photon luminosity
+        # replaces the PDFs, as a dressed-lepton density does, so the run is
+        # 'leptonic' in the sense of "no PDF" (alpha_s from the param card).
+        # ebeam1/ebeam2 are the energies of the whole ions, as in madevent;
+        # the phase space is generated per nucleon (see upc_luminosity.py).
+        # Built lazily, from the subprocesses' lowest partonic energy.
+        self.upc_flux = "" if self.is_decay else str(beam_args.get("upc_flux", ""))
+        self.upc_ions = self.run_card.upc_ions()
+        self._upc_luminosity = None
+        if self.upc_flux:
+            e1, e2 = upc_luminosity_module.nucleon_energies(
+                self.beam_energies, self.upc_ions)
+            self.e_cm = 2.0 * math.sqrt(e1 * e2)
+            self.beam_rapidity = 0.5 * math.log(e1 / e2)
+            self.leptonic = True
+            logger.info(
+                "gamma-UPC %s photon-photon luminosity: sqrt(s_NN) = %g GeV "
+                "(Z,N = %s, %s)", self.upc_flux, self.e_cm, *self.upc_ions)
+
         # A dressed-lepton density is not the same thing as beam.leptonic:
         # 'leptonic' means no parton luminosity at all (monochromatic beams),
         # while a density brings ISR and, for the collider-specific sets,
@@ -1056,13 +1111,13 @@ class MadgraphProcess:
         # topologies of each subprocess, so the EnergyScale is built later, in
         # MadgraphSubprocess.init_madspace, from an MLMClustering instance.
         # "ckkwl" is the same clustering without the alpha_s and pdf ladders.
-        self.ckkwl_scale = beam_args["dynamical_scale_choice"] == "ckkwl"
+        self.ckkwl_scale = scale_args["dynamical_scale_choice"] == "ckkwl"
         if not self.is_decay:
             # the jets of the clustering and of a merging cut have to be the
             # massless quarks of the model: no free max_jet_flavor when merging
             self.run_card.check_mlm_max_jet_flavor(
                 _proc_characteristic().get("max_jet_flavor", 0))
-        if beam_args["dynamical_scale_choice"] in ("mlm", "ckkwl"):
+        if scale_args["dynamical_scale_choice"] in ("mlm", "ckkwl"):
             self.mlm_clustering = True
             self.scale_kwargs = {}
             if not self.is_decay:
@@ -1077,19 +1132,19 @@ class MadgraphProcess:
                     beam_args["mlm_shower_start"] == "hardest_scale"
                 )
                 cfg.mlm_collider_energy = self.e_cm
-                cfg.mlm_max_jet_flavor = int(beam_args["max_jet_flavor"])
-        elif beam_args["dynamical_scale_choice"] in dynamical_scales:
+                cfg.mlm_max_jet_flavor = int(self.run_card["cuts.max_jet_flavor"])
+        elif scale_args["dynamical_scale_choice"] in dynamical_scales:
             self.mlm_clustering = False
             self.scale_kwargs = dict(
                 dynamical_scale_type=dynamical_scales[
-                    beam_args["dynamical_scale_choice"]
+                    scale_args["dynamical_scale_choice"]
                 ],
-                ren_scale_fixed=beam_args["fixed_ren_scale"],
-                fact_scale_fixed=beam_args["fixed_fact_scale"],
-                ren_scale=beam_args["ren_scale"],
-                fact_scale1=beam_args["fact_scale1"],
-                fact_scale2=beam_args["fact_scale2"],
-                scale_factor=float(beam_args.get("scale_factor", 1.)),
+                ren_scale_fixed=scale_args["fixed_ren_scale"],
+                fact_scale_fixed=scale_args["fixed_fact_scale"],
+                ren_scale=scale_args["ren_scale"],
+                fact_scale1=scale_args["fact_scale1"],
+                fact_scale2=scale_args["fact_scale2"],
+                scale_factor=float(scale_args["scale_factor"]),
             )
         else:
             raise ValueError("Unknown dynamical scale choice")
@@ -1101,16 +1156,16 @@ class MadgraphProcess:
             # The merging needs the scales of its own clustering history: a
             # custom scale or a factor on it would move the merging scale away
             # from the one the shower is matched to.
-            choice = beam_args["dynamical_scale_choice"]
+            choice = scale_args["dynamical_scale_choice"]
             if self.custom_functions.pop("scale", None) is not None:
                 logger.warning(
                     "custom scale ignored under dynamical_scale_choice = %s", choice)
-            if float(beam_args.get("scale_factor", 1.)) != 1.:
+            if float(scale_args["scale_factor"]) != 1.:
                 logger.warning(
                     "scale_factor ignored under dynamical_scale_choice = %s", choice)
             # lepton beams have no factorisation scale, fixed by default
-            if beam_args["fixed_ren_scale"] or (
-                    beam_args["fixed_fact_scale"] and not self.leptonic):
+            if scale_args["fixed_ren_scale"] or (
+                    scale_args["fixed_fact_scale"] and not self.leptonic):
                 logger.warning(
                     "fixed_ren_scale/fixed_fact_scale ignored under "
                     "dynamical_scale_choice = %s: the scales come from the "
@@ -1123,7 +1178,7 @@ class MadgraphProcess:
                 logger.warning(
                     "dynamical_scale_choice = %s has no meaning for a decay; "
                     "using the decaying mass as a fixed scale instead",
-                    beam_args["dynamical_scale_choice"]
+                    scale_args["dynamical_scale_choice"]
                 )
                 self.mlm_clustering = False
                 self.ckkwl_scale = False
@@ -1155,8 +1210,8 @@ class MadgraphProcess:
             if self.is_decay:
                 self.fixed_alphas_info = self.write_fixed_alphas_info()
             else:
-                fixed = ([float(beam_args["ren_scale"])]
-                         if beam_args["fixed_ren_scale"] else [])
+                fixed = ([float(scale_args["ren_scale"])]
+                         if scale_args["fixed_ren_scale"] else [])
                 self.fixed_alphas_info = self.write_fixed_alphas_info(
                     scales=fixed, nodes_per_decade=50, split_thresholds=True)
             self.alphas_grid = ms.AlphaSGrid(self.fixed_alphas_info)
@@ -1359,7 +1414,7 @@ class MadgraphProcess:
         for meta in self.subprocess_data:
             beam_pdgs = [
                 [int(flavor["options"][0][0]), int(flavor["options"][0][1])]
-                for flavor in meta["flavors"]
+                for flavor in event_flavors(meta, self)
             ]
             args.append(ms.SubprocessSystArgs(
                 qcd_power=int(meta.get("qcd_power", -1)), beam_pdgs=beam_pdgs))
@@ -1378,7 +1433,7 @@ class MadgraphProcess:
         # the emission scale of the MLM alpha_s vertices, which only an MLM
         # sample with per-vertex alpha_s has
         if (self.mlm_clustering and not self.is_decay
-                and self.run_card["beam"]["dynamical_scale_choice"] != "ckkwl"
+                and self.run_card["scale"]["dynamical_scale_choice"] != "ckkwl"
                 and self.run_card["beam"]["alphas_reweighting"] != "none"):
             config.alps = [float(v) for v in syst["alps"]]
         else:
@@ -1394,7 +1449,7 @@ class MadgraphProcess:
         config.together = bool(syst["together"])
         config.dyn_scales = self.resolve_dynamical_scales()
         # alternative dynamical scales get the same factor as the nominal one
-        config.scale_factor = float(self.run_card["beam"].get("scale_factor", 1.))
+        config.scale_factor = float(self.run_card["scale.scale_factor"])
         config.write_inputs = bool(syst["write_inputs"])
         config.has_pdf = not self.leptonic
         # Without parton luminosity -- a decay, or leptonic beams -- there is no
@@ -1473,12 +1528,11 @@ class MadgraphProcess:
             return []
         if isinstance(entries, str):
             entries = [entries]
-        beam = self.run_card["beam"]
         generated = None
         # a custom scale replaces dynamical_scale_choice, so no variation is redundant
         custom_scale = "scale" in getattr(self, "custom_functions", {})
-        if not (beam["fixed_ren_scale"] and beam["fixed_fact_scale"] or custom_scale):
-            generated = self._DYN_SCALE_CODES.get(beam["dynamical_scale_choice"])
+        if not (self.run_card["scale.fixed_ren_scale"] and self.run_card["scale.fixed_fact_scale"] or custom_scale):
+            generated = self._DYN_SCALE_CODES.get(self.run_card["scale.dynamical_scale_choice"])
         codes = []
         for raw in entries:
             entry = str(raw).strip().lower()
@@ -1519,7 +1573,7 @@ class MadgraphProcess:
         matrix_elements = []
         flavor_remap = []
         for i, meta in enumerate(self.subprocess_data):
-            flavor_remap.append([int(f["index"]) for f in meta["flavors"]])
+            flavor_remap.append([int(f["index"]) for f in event_flavors(meta, self)])
             if i not in need:
                 matrix_elements.append(None)
                 continue
@@ -1546,7 +1600,7 @@ class MadgraphProcess:
         written events and all their variation weights (info.json
         "event_histograms"); None without histograms."""
         if not self.hist_data \
-                or not self.run_card["run"]["postprocessing_histograms"]:
+                or not self.run_card['histograms.postprocessing_histograms']:
             self.event_histograms = None
             return None
         context = ms.Context(device=ms.cpu_device(), thread_count=1)
@@ -1785,6 +1839,7 @@ class MadgraphProcess:
         cfg = ms.GeneratorConfig()
         cfg.target_count = gen_args["events"]
         cfg.vegas_damping = vegas_args["damping"]
+        cfg.adaptive_discrete = vegas_args["adaptive_discrete"]
         cfg.max_overweight_truncation = gen_args["max_overweight_truncation"]
         cfg.freeze_max_weight_after = gen_args["freeze_max_weight_after"]
         cfg.start_batch_size = vegas_args["start_batch_size"]
@@ -1912,6 +1967,7 @@ class MadgraphProcess:
             meta for meta in self.subprocess_data if not is_amplicol(meta)
         ]
         self.helicity_choice_build = None
+        self.precision_check_builds = None
         if not madmatrix_data:
             return backends
 
@@ -1975,26 +2031,31 @@ class MadgraphProcess:
         builds = [(backend, fptype) for backend in resolved]
         if not cpu_backends and not self.run_card["run"]["dummy_matrix_element"]:
             builds.append(self.helicity_choice_build)
-        for backend, fptype in builds:
+        # (not 'backend, fptype': a GPU-only run's last build is the scalar
+        # all64 one of the helicity choice, and the precision check below
+        # needs the run's fptype)
+        for build_backend, build_fptype in builds:
             # by library: the flavours of a split subprocess share one; a library
             # built with other recycling settings is rebuilt too: its SigmaKin.o
-            # records them in build.<backend>/.hrflags (madmatrix.mk)
+            # records them in build.<backend>_<fptype>/.hrflags (madmatrix.mk)
             missing = list({
                 meta["me_path"]: meta for meta in madmatrix_data
                 if not os.path.isfile(
-                    meta["me_path"].format(device=backend, fptype=fptype)
+                    meta["me_path"].format(device=build_backend, fptype=build_fptype)
                 )
-                or self.hel_recycling_flags_changed(meta["path"], backend, hr_flags)
+                or self.hel_recycling_flags_changed(
+                    meta["path"], build_backend, build_fptype, hr_flags)
             }.values())
             if not missing:
                 continue
             logger.info(
-                f"Start compilation of SubProcesses for device '{backend}' "
+                f"Start compilation of SubProcesses for device '{build_backend}' "
                 f"({len(missing)} subprocess(es), {nb_core} parallel job(s)), "
                 f"see log detail in {log_path}"
             )
             start_time = time.time()
-            make_args = [f"BACKEND={backend}", f"FPTYPE={fptype}", "USEBUILDDIR=1"]
+            make_args = [f"BACKEND={build_backend}", f"FPTYPE={build_fptype}",
+                         "USEBUILDDIR=1"]
             make_args += self.extra_make_args + hr_args
             if (len(missing) >= PCH_MIN_SUBPROCESSES
                     and not any(arg.startswith("PCH=") for arg in make_args)):
@@ -2003,7 +2064,69 @@ class MadgraphProcess:
             logger.info(
                 f"Compilation of SubProcesses done in {time.time() - start_time:.1f} s"
             )
+        self.compile_precision_check(
+            madmatrix_data, subproc_path, cpu_backends, fptype, builds,
+            hr_args, hr_flags, nb_core, log_path)
         return resolved
+
+    def precision_check_enabled(self, fptype: str) -> bool:
+        """Whether this run checks the precision of its matrix elements on a
+        fraction of its events (see precision_check.py). A card without the
+        entry checks nothing."""
+        return (
+            fptype != "d"
+            and float(self.run_card["run"].get("precision_check", 0)) > 0
+            and not self.run_card["run"]["dummy_matrix_element"]
+            and self.gridpack_run_mode == "regular"
+            and not self.gridpack_data_only
+        )
+
+    def compile_precision_check(
+        self, madmatrix_data, subproc_path, cpu_backends, fptype, builds,
+        hr_args, hr_flags, nb_core, log_path
+    ) -> None:
+        """Build the two CPU libraries the precision check compares: one in
+        the precision of the run and one in all64 (FPTYPE=d), on the CPU
+        backend of the run, else on the scalar one. A failure only disables
+        the check."""
+        if not self.precision_check_enabled(fptype):
+            return
+        backend = cpu_backends[0] if cpu_backends else "scalar"
+        checks = [(backend, fptype), (backend, "d")]
+        try:
+            for build_backend, build_fptype in checks:
+                if (build_backend, build_fptype) in builds:
+                    continue
+                # by library, as above
+                missing = list({
+                    meta["me_path"]: meta for meta in madmatrix_data
+                    if not os.path.isfile(meta["me_path"].format(
+                        device=build_backend, fptype=build_fptype))
+                    or self.hel_recycling_flags_changed(
+                        meta["path"], build_backend, build_fptype, hr_flags)
+                }.values())
+                if not missing:
+                    continue
+                logger.info(
+                    "precision check (%s of the events): compilation of SubProcesses "
+                    "for '%s' with FPTYPE=%s, see log detail in %s",
+                    self.run_card["run"]["precision_check"], build_backend,
+                    build_fptype, log_path)
+                start_time = time.time()
+                make_args = [f"BACKEND={build_backend}", f"FPTYPE={build_fptype}",
+                             "USEBUILDDIR=1"] + self.extra_make_args + hr_args
+                if (len(missing) >= PCH_MIN_SUBPROCESSES
+                        and not any(arg.startswith("PCH=") for arg in make_args)):
+                    make_args.append("PCH=1")
+                self.make_subprocesses(subproc_path, make_args, nb_core, log_path)
+                logger.info(
+                    f"Compilation for the precision check done in "
+                    f"{time.time() - start_time:.1f} s"
+                )
+        except RuntimeError as error:
+            logger.warning("no precision check for this run: %s", error)
+            return
+        self.precision_check_builds = tuple(checks)
 
     def compile_amplicol(self) -> None:
         """Build the libraries of the [amplicol] processes that are missing."""
@@ -2071,14 +2194,17 @@ class MadgraphProcess:
         return [f"HRMAXMB={max_mb}", f"HRNOBLAS={no_blas}"]
 
     @staticmethod
-    def hel_recycling_flags_changed(proc_path: str, backend: str, hr_flags: str) -> bool:
-        """Whether a --hel_recycling subprocess was built for this backend with
-        other recycling settings than hr_flags (see .hrflags in madmatrix.mk)."""
+    def hel_recycling_flags_changed(
+        proc_path: str, backend: str, fptype: str, hr_flags: str
+    ) -> bool:
+        """Whether a --hel_recycling subprocess was built for this backend and
+        FPTYPE with other recycling settings than hr_flags (see .hrflags in
+        madmatrix.mk)."""
         if backend.startswith(("cuda", "hip")):
             return False
         if not os.path.isfile(os.path.join(proc_path, "HelRecycling.inc")):
             return False
-        marker = os.path.join(proc_path, f"build.{backend}", ".hrflags")
+        marker = os.path.join(proc_path, f"build.{backend}_{fptype}", ".hrflags")
         try:
             with open(marker) as fsock:
                 return fsock.read().strip() != hr_flags
@@ -2305,7 +2431,7 @@ class MadgraphProcess:
             config.grad_clip_threshold = madnis_args["grad_clip_threshold"]
             config.buffer_capacity = madnis_args["buffer_capacity"]
             config.minimum_buffer_size = madnis_args["minimum_buffer_size"]
-            config.buffered_steps_fraction = madnis_args["buffered_steps_fraction"]
+            config.buffered_steps_fraction = subproc.madnis_settings["buffered_steps_fraction"]
             config.buffer_skip_batches = madnis_args["buffer_skip_batches"]
             config.buffer_unweighting_quantile = madnis_args["buffer_unweighting_quantile"]
             config.fixed_cwnet_fraction = subproc.madnis_settings["fixed_cwnet_fraction"]
@@ -2397,11 +2523,13 @@ class MadgraphProcess:
         if self.gridpack_run_mode != "regular":
             self.finish_without_events()
             return
-        with GenerationControl(self.event_generator, self.run_path) as control:
+        pretty = self.event_generator_config.verbosity == ms.Verbosity.pretty
+        with GenerationControl(self.event_generator, self.run_path, pretty) as control:
             control.armed = True
             self.event_generator.generate()
             control.armed = False
             self.write_events(output_format)
+        precision_check.run(self)
 
     def write_events(self, output_format) -> None:
         """Combine the generated events into the output_format file, then write
@@ -2409,7 +2537,7 @@ class MadgraphProcess:
         density = self.lepton_density
         has_beamstrahlung = density is not None and density.has_beamstrahlung
         if output_format is None:
-            output_format = self.run_card["run"]["output_format"]
+            output_format = self.run_card["output"]["output_format"]
             if has_beamstrahlung and output_format != "lhe":
                 # The beamstrahlung split is sampled onto the written LHE
                 # events (see below); the npy formats and their later
@@ -2460,7 +2588,7 @@ class MadgraphProcess:
             self.event_generator.combine_to_lhe(
                 lhe_path, self.lhe_completer,
                 self.build_lhe_meta(), systematics, histograms, gzip_device,
-                self.run_card["run"]["lhe_gzip_algorithm"]
+                self.run_card["output"]["lhe_gzip_algorithm"]
             )
             # A dressed-lepton density folds beamstrahlung into the PDF, so
             # the initial-state momenta carry x = x_BS * x_ISR and a shower
@@ -2489,7 +2617,7 @@ class MadgraphProcess:
 
     def lhe_gzip_device(self):
         """The device that gzips the LHE output, None to gzip it on the CPU."""
-        if self.run_card["run"]["lhe_compression"] != "auto":
+        if self.run_card["output"]["lhe_compression"] != "auto":
             return None
         return next((device for device in self.devices if device.supports_gzip()), None)
 
@@ -2515,7 +2643,7 @@ class MadgraphProcess:
         per bin by madspace, so drawing them directly is both fewer steps and
         more than histograms.py can do without the LHAPDF python module.
         """
-        if histograms is None or not self.run_card["run"]["make_plots"]:
+        if histograms is None or not self.run_card['histograms.make_plots']:
             return
         out_dir = os.path.join(self.run_path, self.plot_dir_name)
         try:
@@ -2541,7 +2669,7 @@ class MadgraphProcess:
         numbers are the ones info.json carries, bands included, so this is off
         by default -- it is a second copy in another format, for the runs that
         are going to be plotted."""
-        if histograms is None or not self.run_card["run"]["write_hwu"]:
+        if histograms is None or not self.run_card['histograms.write_hwu']:
             return
         try:
             data = json.loads(histograms.to_json(self.systematics))
@@ -2662,10 +2790,42 @@ class MadgraphProcess:
                 error = py8_bstrahl.beamstrahlung_setup_error(
                     self._lepton_density_name,
                     self.beam_energies[0], self.beam_energies[1],
-                    self.run_card["beam"]["dynamical_scale_choice"] == "mlm")
+                    self.run_card["scale"]["dynamical_scale_choice"] == "mlm")
                 if error:
                     raise ValueError(error)
         return self._lepton_density
+
+    def upc_luminosity(self):
+        """The gamma-UPC luminosity (upc_luminosity.UPCLuminosity) of the run,
+        or None without beam.upc_flux: one table, down to the lowest
+        s_hat / s_NN any subprocess reaches, since each costs minutes for ions.
+
+        gamma-UPC beams only give photons (madevent gives any other parton no
+        flux), so a subprocess with another incoming parton is refused."""
+        if not self.upc_flux:
+            return None
+        if self._upc_luminosity is None:
+            for subproc in self.subprocesses:
+                others = subproc.non_photon_incoming()
+                if others:
+                    raise ValueError(
+                        "beam.upc_flux = %s: subprocess %s > %s has incoming %s, "
+                        "but gamma-UPC beams only give photons; generate the "
+                        "photon-photon processes alone (e.g. a a > ...)"
+                        % (self.upc_flux, subproc.meta["incoming"],
+                           subproc.meta["outgoing"], others))
+            tau_min = min(subproc.upc_tau_min() for subproc in self.subprocesses)
+            gamma_dir = os.path.abspath(os.path.join("Source", "PDF", "gammaUPC"))
+            if not os.path.isdir(gamma_dir):
+                raise RuntimeError(
+                    "beam.upc_flux needs the gamma-UPC sources in %s, which an "
+                    "output ships for photon-photon processes only" % gamma_dir)
+            mg5_options = options.load_mg5_options(with_cluster=True)
+            self._upc_luminosity = upc_luminosity_module.UPCLuminosity(
+                ms, self.contexts, gamma_dir, self.upc_flux, self.upc_ions,
+                self.beam_energies, upc_luminosity_module.table_xmin(tau_min),
+                mg5_options.get("fortran_compiler"))
+        return self._upc_luminosity
 
     @property
     def fixed_fact_scale(self):
@@ -2676,10 +2836,9 @@ class MadgraphProcess:
         hands to the luminosity. With a dynamical scale annotate_lhe reads it
         back per event from SCALUP, which mg7 writes as mu_F.
         """
-        beam = self.run_card["beam"]
-        if not beam["fixed_fact_scale"]:
+        if not self.run_card["scale.fixed_fact_scale"]:
             return None
-        return float(beam["fact_scale1"])
+        return float(self.run_card["scale.fact_scale1"])
 
     def _beam_info(self):
         """Return (beam_pdg_ids, beam_energies) for the LHE <init> block.
@@ -2693,12 +2852,16 @@ class MadgraphProcess:
             data = self.subprocess_data[0]
             pdg = clean_pids(data["incoming"])[0]
             return [pdg, 0], [float(self.e_cm), 0.0]
+        if self.upc_flux:
+            # the protons or ions emitting the photons, at their full energy
+            return ([upc_luminosity_module.lhe_beam_id(ion) for ion in self.upc_ions],
+                    list(self.beam_energies))
         if not self.leptonic:
             # hadronic collider: proton beams (p-pbar is not distinguished)
             return [2212, 2212], list(self.beam_energies)
         data = self.subprocess_data[0]
         incoming = data["incoming"]
-        flavor0 = data["flavors"][0]["options"][0]
+        flavor0 = event_flavors(data, self)[0]["options"][0]
         init_pdgs = flavor0[:len(incoming)]
         beam_pdgs = [pdg if abs(code) in (81, 82) else code
                      for code, pdg in zip(incoming, init_pdgs)]
@@ -2803,7 +2966,7 @@ class MadgraphProcess:
         ]
         return ms.LHECompleter(
             subproc_args=subproc_args,
-            bw_cutoff=self.run_card["phasespace"]["bw_cutoff"]
+            bw_cutoff=self.run_card['cuts.bw_cutoff']
         )
 
     @staticmethod
@@ -3005,6 +3168,11 @@ class MadgraphProcess:
                     os.path.join(gridpack_path, artifact_dir, name),
                 )
             os.makedirs(os.path.join(gridpack_path, artifact_dir, "reweight"))
+            # the tables of the flavour switch, read at launch
+            for switch in glob.glob(
+                os.path.join(artifact_dir, "reweight", "flavor_switch_*.json")
+            ):
+                shutil.copy(switch, os.path.join(gridpack_path, artifact_dir, "reweight"))
 
         cards_path = os.path.join(gridpack_path, "Cards")
         os.mkdir(cards_path)
@@ -3040,8 +3208,8 @@ class MadgraphProcess:
         # A gridpack is run to feed a shower or detector chain, which reads
         # LHE, so it writes LHE by default whatever format this run used
         # (bin/generate_events --output_format still selects an npy output).
-        previous_output_format = run_card["run"]["output_format"]
-        run_card["run"]["output_format"] = "lhe"
+        previous_output_format = run_card["output"]["output_format"]
+        run_card["output"]["output_format"] = "lhe"
         # the directories of this run mean nothing on the machine running the gridpack
         previous_dirs = (run_card["gridpack"]["temp_output_dir"],
                          run_card["gridpack"]["output_dir"])
@@ -3052,7 +3220,7 @@ class MadgraphProcess:
                 os.path.join(cards_path, "grid_run_card.toml"))
         finally:
             run_card["run"]["cpu_mode"] = previous_cpu_mode
-            run_card["run"]["output_format"] = previous_output_format
+            run_card["output"]["output_format"] = previous_output_format
             (run_card["gridpack"]["temp_output_dir"],
              run_card["gridpack"]["output_dir"]) = previous_dirs
 
@@ -3086,7 +3254,7 @@ class MadgraphProcess:
         parent, name = os.path.split(gridpack_path)
         if run_card["gridpack"]["compress"]:
             archive_path = gridpack_path + ".tar.gz"
-            use_pigz = run_card["run"]["use_pigz"]
+            use_pigz = run_card["output"]["use_pigz"]
             pigz = (shutil.which("pigz") if use_pigz is not False else None)
             if pigz:
                 # multi-threaded gzip

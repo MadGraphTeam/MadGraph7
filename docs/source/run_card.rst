@@ -29,12 +29,29 @@ number you set explicitly always wins.
 The sections ``[multiparticles]``, ``[cuts]`` and ``[histograms]`` are lists rather than
 fixed parameters. Their entries are described below.
 
+Hidden option groups
+--------------------
+
+To keep the card short, some option groups are left out of it by default: ``[gridpack]``,
+``[cluster]`` (with ``[cluster_train]`` and ``[cluster_deploy]``),
+``[vegas]``, ``[custom_functions]``, ``[surrogate]``, ``[amplicol]`` (shown for an output with
+``[amplicol]`` processes), ``[merging]`` (shown for a merged sample) and every ``[madnis]`` option but ``enable`` and ``train_batches``
+(the group ``madnis``). The second line of the card lists the hidden groups. They keep their
+default values, and
+
+- ``update <group>`` at the launch prompt, e.g. ``update vegas`` or ``update madnis``, adds a
+  group to the card, where it stays from then on (the card lists it as a revealed option group);
+  ``update to_full`` adds all of them, together with the hidden parameters of the other sections;
+- ``set`` works on a hidden parameter as on any other: the card then shows its line alone, in
+  its section, and so do the entries of a hidden group added to the card by hand;
+- a card without the group lines at its top, e.g. one written by hand, shows the groups it has
+  entries of.
+
+The ``[cluster]`` sections are shown whole once cluster mode is enabled or one of their
+settings differs from its default, and ``[custom_functions]`` once a function has parameters.
+
 [run]
 -----
-
-``run_name`` (``"run"``)
-    Name of the run. Events are written to ``Events/<run_name>_NN``, where ``NN`` counts up
-    from 01.
 
 ``seed`` (``-1``)
     Random seed. The same seed reproduces a run exactly. ``-1`` draws a new seed for each
@@ -55,41 +72,37 @@ fixed parameters. Their entries are described below.
     ``auto`` picks ``simd_512``, then ``simd_256`` on x86. On ARM it picks ``scalar``,
     because the vectorized mode is currently slower there.
 
-``precision`` (``"color32"``)
+``precision`` (``"denom64"``)
     Floating-point precision of the matrix elements. ``all64`` and ``all32`` use double and
     single precision throughout. ``color32`` evaluates the color algebra in single precision
-    and everything else in double precision. ``denom64`` keeps the momenta and propagator
-    denominators in double precision and uses single precision elsewhere.
+    and everything else in double precision. ``denom64``, the default, keeps the momenta and
+    propagator denominators in double precision and uses single precision elsewhere.
 
+``precision_check`` (``0``)
+    Fraction of the events evaluated again with the matrix elements in ``all64``, to check
+    the precision of a run in any other precision. Off by default, because the run then
+    also builds an ``all64`` CPU library of each subprocess (``[run] validation``
+    reweights the whole sample through MadtRex instead). Once the events are written, the
+    two are compared at the momenta of events drawn at random from the output (at most
+    1000 of them, hidden entry ``precision_check_max_events``). With
+    ``r = |M|^2 / |M|^2_all64 - 1`` per event, the mean of ``r`` (the relative change of the
+    cross section, since unweighted events already follow ``|M|^2``), the mean and the
+    maximum of ``|r|`` are logged and written to ``Events/<run>/precision_check.json``; the
+    run warns when an event deviates by more than ``1e-3`` (hidden entry
+    ``precision_check_threshold``) or is not finite, in which case ``all64`` or ``color32``
+    is the safer choice for that process.
+
+``validation`` (``""``)
+    FPTYPE to check the generated weights against, after the run: the events are
+    reweighted to the matrix elements compiled at that precision, and the number of
+    significant digits they share with the weights is reported. ``d`` (all64) checks
+    every event; ``d:1000`` checks 1000 of them, evenly spaced through the sample.
+    ``""`` is off. It needs MadtRex, and is not run for a cluster run or a gridpack.
 
 ``cpu_thread_pool_size`` (``-1``), ``gpu_thread_pool_size`` (``1``), ``combine_thread_pool_size`` (``-1``)
     Number of threads for each ``cpu`` device, each GPU device and for combining the
     channel results. ``-1`` chooses based on the number of CPUs.
 
-``output_format`` (``"lhe_npy"``)
-    Format of the event file. ``compact_npy`` and ``lhe_npy`` write ``events.npy`` together
-    with a ``header.lhe`` that carries the run and param card and the cross-section
-    information. ``lhe`` writes a compressed LHE file directly. Tools that read LHE files,
-    such as the shower programs, need ``lhe``. The launch question switches to it when you
-    select one of them.
-
-``weighted_histograms`` (``false``)
-    Fill the :ref:`histograms <run-card-histograms>` with weighted events during the
-    integration. This costs one observable evaluation per phase-space point.
-
-``postprocessing_histograms`` (``true``)
-    Fill the histograms with the final events, including their scale and PDF weights.
-    Plots and the HwU file are made from these.
-
-``make_plots`` (``true``)
-    Plot the histograms into ``Events/<run>/plots``. This needs ``matplotlib``. Without it
-    the numbers are still written to ``info.json``.
-
-``write_hwu`` (``false``)
-    Also write the histograms as ``MADatLO.HwU``. This is the format MG5_aMC writes as
-    ``MADatNLO.HwU`` for NLO runs, with the same conventions: the cross section per bin
-    (not divided by the bin width, unlike the plots), and the same scale-variation
-    columns. ``madgraph/various/histograms.py`` reads both files together.
 
 ``verbosity`` (``"auto"``)
     Amount of console output: ``silent``, ``pretty`` or ``log``. ``auto`` is ``pretty`` in
@@ -97,6 +110,7 @@ fixed parameters. Their entries are described below.
 
 ``dummy_matrix_element`` (``false``)
     Skip the matrix element evaluation. This is meant for testing the phase-space sampling.
+    Hidden: written to the card only once changed.
 
 [gridpack]
 ----------
@@ -150,8 +164,9 @@ See :doc:`gridpacks` for details.
 
 Cluster mode trains the subprocesses and generates the events in parallel batch jobs.
 It is off by default, and then this section, ``[cluster_train]`` and ``[cluster_deploy]``
-are left out of the card until ``set cluster.enable true`` (or one of their settings differs
-from the site default in ``input/default_run_card_mg7.toml``, where their defaults come from). See :doc:`cluster` for how it works.
+are a hidden option group, left out of the card until ``set cluster.enable true``,
+``update cluster``, or one of their settings differs from the site default in
+``input/default_run_card_mg7.toml``, where their defaults come from. See :doc:`cluster` for how it works.
 
 ``enable`` (``false``)
     Run on a batch system. Independent of the ``run_mode`` of the MadGraph configuration.
@@ -211,6 +226,38 @@ in the ``[cluster_train]`` and ``[cluster_deploy]`` sections, for example
 ``[cluster_deploy]`` to train on GPUs and generate on CPUs. See :doc:`cluster`.
 
 
+[output]
+--------
+
+The files of a run: the event file format, its compression, and the name of the run folder.
+
+``run_name`` (``"run"``)
+    Name of the run. Events are written to ``Events/<run_name>_NN``, where ``NN`` counts up
+    from 01.
+
+``output_format`` (``"lhe_npy"``)
+    Format of the event file. ``compact_npy`` and ``lhe_npy`` write ``events.npy`` together
+    with a ``header.lhe`` that carries the run and param card and the cross-section
+    information. ``lhe`` writes a compressed LHE file directly. Tools that read LHE files,
+    such as the shower programs, need ``lhe``. The launch question switches to it when you
+    select one of them.
+
+``use_pigz`` (``"auto"``)
+    gzip the LHE output with pigz when it is installed. ``auto`` detects it; ``false`` uses gzip.
+
+``lhe_compression`` (``"auto"``)
+    Where the LHE output is gzipped. ``auto`` uses a GPU when madspace was built with nvCOMP,
+    otherwise the CPU. ``cpu`` always uses pigz or gzip.
+
+``lhe_gzip_algorithm`` (``5``)
+    nvCOMP gzip algorithm for the GPU compression: ``0`` is the fastest and ``5`` gives the
+    smallest output.
+
+``time_of_flight`` (``-1.0``)
+    Threshold in mm below which the invariant livetime is not written. ``-1`` disables the
+    step. The step is a post-processing of the LHE file of MadEvent, so enabling it switches
+    ``output_format`` to ``"lhe"``.
+
 [beam]
 ------
 
@@ -233,34 +280,12 @@ in the ``[cluster_train]`` and ``[cluster_deploy]`` sections, for example
     which has 100 error members for the PDF variations. With different sets on the two
     beams the PDF member variations of ``[systematics]`` are dropped.
 
-``fixed_ren_scale`` (``false``), ``fixed_fact_scale`` (``false``)
-    Use the fixed values below instead of the dynamical scale choice. The two switches act
-    on the renormalization and the factorization scale separately.
-
-``ren_scale`` (``91.188``), ``fact_scale1`` (``91.188``), ``fact_scale2`` (``91.188``)
-    Fixed scales in GeV. They are only used when the matching switch is on.
-    ``fact_scale1`` and ``fact_scale2`` are the factorization scales of the two beams.
-
-``dynamical_scale_choice`` (``"half_transverse_mass"``)
-    Scale used when it is not fixed. ``transverse_energy`` is the sum of the transverse
-    energies of the final-state particles. ``transverse_mass`` is the sum of their
-    transverse masses, :math:`H_T`. ``half_transverse_mass`` is :math:`H_T/2`.
-    ``partonic_energy`` is the partonic center-of-mass energy. ``set dynamical_scale_choice
-    HT/4`` is a shortcut that sets this parameter and ``scale_factor`` to give
-    :math:`H_T/4`. ``ckkwl`` is the clustering scale of the diagram, without the
-    :math:`\alpha_s` and PDF reweighting of MLM merging: MadEvent's default ``-1`` for a
-    CKKW-L merged sample, where Pythia8 does that reweighting. An ``[amplicol]`` event is
-    clustered along the planar diagrams of its leading-colour flow, which differ from the
-    diagrams a madmatrix event is clustered along. Under ``mlm`` and ``ckkwl`` the scales
-    are those of the clustering: the fixed scales and ``scale_factor`` are ignored.
-    For madmatrix, ``ckkwl`` scores clusterings with the hidden ``clustering_measure``, so
-    the scales of jet events differ slightly from MadEvent's ``-1``: higher with the default
-    ``"fxfx"``, lower with ``"madevent"``. The merged cross section barely changes, since Pythia8
-    redoes the :math:`\alpha_s` reweighting.
-
-``scale_factor`` (``1.0``)
-    Factor applied to the dynamical scale. Fixed scales are not affected. With the default
-    choice, ``scale_factor = 0.5`` gives :math:`H_T/4`.
+``me_frame`` (``[]``)
+    External particles whose momenta define the rest frame the matrix element is
+    evaluated in, for a matrix element that is not Lorentz invariant (a polarised one).
+    ``[]`` applies no boost, ``[1, 2]`` is the partonic centre of mass. A polarised
+    process gets the default of MadEvent and aMC@NLO, set in the process definition.
+    Hidden: written to the card only once it differs from ``[]``.
 
 [generation]
 ------------
@@ -328,26 +353,8 @@ as ``<rwgt>`` blocks in LHE files and as ``rwgt_<id>`` columns in the npy files.
     Also store :math:`x_1`, :math:`x_2` and the scales of each event, so the weights can be
     recomputed later. In LHE files they go into an ``<mgrwt>`` block.
 
-[postprocessing]
-----------------
-
-This section drives the older post-processing steps of MadEvent. They work on the LHE
-file, so enabling one switches ``output_format`` to ``"lhe"``.
-
-``time_of_flight`` (``-1.0``)
-    Threshold in mm below which the invariant livetime is not written. ``-1`` disables the
-    step.
-
-``systematics`` (``false``)
-    Recompute the uncertainties with ``systematics.py`` after the run. This only runs if
-    ``enable`` in ``[systematics]`` is false, since the native computation replaces it.
-
-``systematics_mur`` (``[0.5, 1.0, 2.0]``), ``systematics_muf`` (``[0.5, 1.0, 2.0]``), ``systematics_pdf`` (``["errorset"]``)
-    Scale factors and PDF variations for ``systematics.py``.
-
-``systematics_str_options`` (``""``)
-    Extra command-line options passed to ``systematics.py``, for example
-    ``"--together=mur,muf"``.
+The scale and PDF variations of ``systematics.py`` are computed by ``[systematics]``
+instead.
 
 [vegas]
 -------
@@ -363,6 +370,10 @@ VEGAS grids adapt the phase-space sampling during the survey.
 ``damping`` (``0.4``)
     Damping of the grid updates. Raise it if the grid oscillates instead of settling.
 
+``adaptive_discrete`` (``false``)
+    Adapt the probabilities of the flavour and permutation choices during the survey,
+    together with the grids. Off until it is shown to pay off.
+
 ``optimization_patience`` (``5``), ``optimization_threshold`` (``0.9``)
     The grid optimization stops when this many iterations in a row fail to improve the
     result by the given relative margin.
@@ -373,6 +384,9 @@ VEGAS grids adapt the phase-space sampling during the survey.
 
 [phasespace]
 ------------
+Only ``merge_subprocesses`` and ``sde_strategy`` are written to the card by default. The other
+entries are hidden: they keep their defaults, and are written to the card only once
+changed (``set`` takes them as any other).
 
 ``mode`` (``"multichannel"``)
     Strategy for the phase space. ``multichannel`` uses one channel per diagram. ``flat``
@@ -432,17 +446,30 @@ VEGAS grids adapt the phase-space sampling during the survey.
 ``invariant_power`` (``0.7``)
     Exponent :math:`p` of the :math:`1/s^p` sampling of time-like invariants.
 
-``bw_cutoff`` (``15``)
-    Breit-Wigner propagators are sampled within this many widths of the mass. The same
-    window applies to propagators excluded with ``$``.
-
-``cut_decays`` (``false``)
-    Apply the cuts to the decay products of on-shell particles. As in MadEvent, they are
-    left uncut by default.
-
 ``adaptive_symmetry_sampling`` (``true``)
     Learn the probabilities of the permutations of identical particles instead of using
     equal ones.
+
+[merging]
+---------
+
+MLM and CKKW-L merging. The section is shown in the card once the sample is merged: an MLM
+sample (``dynamical_scale_choice = "mlm"`` with ``xqcut > 0``) or a CKKW-L one (``ktdurham``
+or ``ptlund`` set). Otherwise it is hidden.
+
+``jet_radius`` (``1.0``)
+    Jet radius of the MLM clustering measure, used with ``dynamical_scale_choice = "mlm"``.
+    Hidden: written to the card only once changed.
+
+``xqcut`` (``0.0``)
+    MLM merging cut on the :math:`k_T` of the matrix-element jets, in GeV, with
+    ``dynamical_scale_choice = "mlm"``: an emission below it is left to the parton
+    shower, so the event is dropped. ``0`` disables it.
+
+``auto_ptj_mjj`` (``true``)
+    With a merging cut in place, raise the jet :math:`p_T` and pair-mass cuts to ``xqcut``,
+    which the jets are bounded by anyway, and drop the jet :math:`\Delta R` cuts that
+    ``xqcut`` supersedes. As in MadEvent's ``auto_ptj_mjj``.
 
 ``ktdurham`` (``0.0``)
     CKKW-L merging with Pythia8: the smallest Durham :math:`k_T` an event may have, taken
@@ -556,12 +583,12 @@ for an output that has them.
     ``"full"`` corrects the events to full colour in the second pass. ``"lc"`` keeps the
     leading-colour events and skips the second pass.
 
-``mode`` (``"reweight"``)
+``mode`` (``"unweight"``)
     ``"reweight"`` keeps the full- to leading-colour ratio in the event weights.
     ``"unweight"`` unweights the events a second time with respect to that ratio. The
     events then have unit weights apart from overweights.
 
-``first_pass_max_overweight_truncation`` (``0.01``), ``first_pass_freeze_max_weight_after`` (``10000``)
+``first_pass_max_overweight_truncation`` (``0.001``), ``first_pass_freeze_max_weight_after`` (``10000``)
     ``max_overweight_truncation`` and ``freeze_max_weight_after`` of the first,
     leading-colour unweighting, in unweight mode. The ones of ``[generation]`` set the
     second unweighting, to full colour, which gives the final events. In reweight mode, the
@@ -661,8 +688,39 @@ without cuts.
 
 .. _run-card-histograms:
 
+``max_jet_flavor`` (``4``)
+    Heaviest quark flavour the jet cuts and the MLM back-clustering treat as a jet: the
+    ``jet`` multiparticle follows it (``5`` in a 5-flavour model, where the b is a jet).
+
+``bw_cutoff`` (``15``)
+    Breit-Wigner propagators are sampled within this many widths of the mass. The same
+    window applies to propagators excluded with ``$``.
+
+``cut_decays`` (``false``)
+    Apply the cuts to the decay products of on-shell particles. As in MadEvent, they are
+    left uncut by default.
+
 [histograms]
 ------------
+Output settings of the plots first, then the observables:
+
+``weighted_histograms`` (``false``)
+    Fill the :ref:`histograms <run-card-histograms>` with weighted events during the
+    integration. This costs one observable evaluation per phase-space point.
+
+``postprocessing_histograms`` (``true``)
+    Fill the histograms with the final events, including their scale and PDF weights.
+    Plots and the HwU file are made from these.
+
+``make_plots`` (``true``)
+    Plot the histograms into ``Events/<run>/plots``. This needs ``matplotlib``. Without it
+    the numbers are still written to ``info.json``.
+
+``write_hwu`` (``false``)
+    Also write the histograms as ``MADatLO.HwU``. This is the format MG5_aMC writes as
+    ``MADatNLO.HwU`` for NLO runs, with the same conventions: the cross section per bin
+    (not divided by the bin width, unlike the plots), and the same scale-variation
+    columns. ``madgraph/various/histograms.py`` reads both files together.
 
 Histograms of observables, filled during the run and written to ``Events/<run>/info.json``.
 They use the same observable names as the cuts. Each entry needs a range and a number of
@@ -682,8 +740,8 @@ negative weights (from an interference) a spike at -1.
 
 ``output`` writes a default set of histograms for the final state of your process. ``set
 histograms OFF`` at the launch question removes them and ``set histograms default``
-restores them. The parameters ``weighted_histograms``, ``postprocessing_histograms``,
-``make_plots`` and ``write_hwu`` in ``[run]`` control what is done with them.
+restores them. The settings above, ``weighted_histograms``, ``postprocessing_histograms``,
+``make_plots`` and ``write_hwu``, control what is done with them.
 
 [madnis]
 --------
@@ -751,7 +809,7 @@ Optimizer
 ``adam_beta1`` (``0.9``), ``adam_beta2`` (``0.999``), ``adam_eps`` (``1e-8``), ``adam_weight_decay`` (``1e-4``)
     Adam parameters.
 
-``grad_clip_threshold`` (``0.003``)
+``grad_clip_threshold`` (``0.03``)
     Maximum gradient norm. ``0`` disables clipping.
 
 Replay buffer
@@ -765,8 +823,9 @@ Training can reuse earlier samples. This saves matrix element evaluations.
 ``minimum_buffer_size`` (``10000``)
     Number of buffered samples needed before training on the buffer starts.
 
-``buffered_steps_fraction`` (``0.8``)
-    Fraction of the training steps done on buffered samples.
+``buffered_steps_fraction`` (``"auto"``)
+    Fraction of the training steps done on buffered samples. ``auto`` is 0 for
+    ``[amplicol]`` subprocesses and 0.8 otherwise.
 
 ``buffer_skip_batches`` (``1000``)
     Number of initial batches that are not stored.

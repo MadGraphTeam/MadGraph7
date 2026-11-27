@@ -3657,7 +3657,7 @@ class TestStandaloneMg7CrossSymmetry(unittest.TestCase):
 
         # assertTrue rather than assertIn/assertRegex: those print the whole file
         self.assertTrue(re.search(
-            r'#ifdef MGONGPUCPP_GPUIMPL\n[^#]*int xperm\[npar\], xic\[npar\];\s*'
+            r'#ifdef MADMATRIX_GPUIMPL\n[^#]*int xperm\[npar\], xic\[npar\];\s*'
             r'cross_gather\( \(int\)\( iflavor_ext / \(unsigned int\)nmaxflavor \), xperm, xic \);',
             diagrams), 'EvaluateDiagrams.inc reads no crossing row on the GPU')
         # every crossed external block: cpu blend first, then the GPU call
@@ -3681,7 +3681,7 @@ class TestStandaloneMg7CrossSymmetry(unittest.TestCase):
                         'the flavor tables are not indexed by the base flavor')
         self.assertTrue('/ ( (fptype)spincol_cross( dcr ) * (fptype)ident_cross( dcr, dfl ) )'
                         in sigmakin, 'normalise_output keeps the base denominator')
-        self.assertTrue('allselhel[ievt] = selected_hel_code( dcGoodHel[ighel], iflavorVec[ievt] );'
+        self.assertTrue('allselhel[ievt] = selected_hel_code( dcGoodHel[ighelSel], iflavorVec[ievt] );'
                         in sigmakin, 'the reported helicity is not the crossed code')
         self.assertTrue('if( !use_crossing && !validFlavor )' in sigmakin,
                         'a crossing build gives a crossed id a NaN')
