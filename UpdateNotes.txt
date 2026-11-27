@@ -12,6 +12,11 @@ ANNOUNCEMENT:
        All now use the latter (fix pointed out by J. Kanzaki). Cross sections are unchanged;
        the amplitude of a single diagram, and so the multichannel weights, now agree between
        backends.
+   OM: `set gauge axial` (parton-shower gauge) now uses for the massless photon/gluon propagator
+       the light-like reference vector n = (sgn(q0), -vec q/|vec q|) of Hagiwara et al. and of
+       the FD gauge, instead of n = (q0, -vec q), which is light-like only on shell. Matrix
+       elements are unchanged (both are exact); individual diagrams (e.g. the multi-channel
+       weights) change by terms in q_mu, and the off-shell currents are now those of the FD gauge.
    OM: output warns when zerowidth_external (on by default) drops the width of an internal
        propagator that can go on shell inside phase space, e.g. the final-state W- > d u~ of
        p p > w+ w+ j j QCD=0 (the W+ being external, every internal W loses its width): the
