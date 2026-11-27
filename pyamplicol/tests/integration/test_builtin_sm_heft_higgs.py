@@ -9,10 +9,15 @@
 * A colour singlet exchanged between a pure-gluon part and a quark line
   (``g g > t t~`` through ``g g -> H* -> t t~``, ``t g > t g g``,
   ``u u~ > z g g``): its colour, an open line times a closed gluon trace, is
-  a "lines-and-traces" colour sector, which the recurrence and on-the-fly
-  modes build (``test_line_trace_sectors_native.py``); the compiled and eager
-  modes still refuse it (``SingletExchangeColourError``); ``HIG = 0`` serves
-  the rest there.
+  a "lines-and-traces" colour sector, built in every mode
+  (``test_line_trace_sectors_native.py``); the compiled and eager modes
+  refuse, typed (``SingletExchangeColourError``), the shapes their colour
+  engine does not carry yet (closed traces of three or more gluons, two or
+  more traces beside open lines, three or more traces, a singlet joining two
+  quark lines).
+* A colourless pair turned into gluons (``z z > g g``, ``h h > g g``,
+  ``ta+ ta- > g g``): the gluons close into a colour singlet, so the process
+  closes at a gluon; served in every mode.
 
 References: MadGraph5_aMC 3.7.0 standalone split orders (QCD, QED, HIG) with
 the ``heft`` model of UFOmodeldb at the parameters of ``built-in-sm-heft``
@@ -395,6 +400,34 @@ def test_virtual_gluons_into_the_effective_vertex_refuse_in_the_dag_modes(
 
     with pytest.raises(SingletExchangeColourError, match="recurrence or on-the-fly"):
         generate("u u~ > d d~ t t~", mode, "full", {"QCD": 2, "QED": 1, "HIG": 1})
+
+
+@pytest.mark.parametrize("mode", _MODES)
+@pytest.mark.parametrize("accuracy", ("full", "lc"))
+@pytest.mark.parametrize("process", ("z z > g g", "h h > g g", "ta+ ta- > g g"))
+def test_colourless_pairs_into_gluons_are_served(
+    generate, process: str, accuracy: str, mode: str
+) -> None:
+    """A colourless pair turned into two gluons through the singlet-gluons
+    vertex: every tree joins the gluons into a colour singlet, so the process
+    closes at a gluon (a colourless leg closes no colour). Full colour equals
+    MadGraph heft at the default orders in every mode; LC equals the
+    recurrence lane."""
+
+    reference = _references("colourless-pairs")[process]
+    runtime = Runtime.load(generate(process, mode, accuracy, None))
+    values = _real(runtime.evaluate(reference["points"]))
+    if accuracy == "lc":
+        expected = _real(
+            Runtime.load(generate(process, "recurrence", "lc", None)).evaluate(
+                reference["points"]
+            )
+        )
+        for value, target in zip(values, expected, strict=True):
+            assert value == pytest.approx(target, rel=1e-12, abs=0.0)
+        return
+    for value, row in zip(values, reference["partials"], strict=True):
+        assert abs(value - math.fsum(row)) <= 1e-12 * _scale(row)
 
 
 @pytest.mark.loop_nightly
