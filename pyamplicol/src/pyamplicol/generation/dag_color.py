@@ -1580,15 +1580,22 @@ class ColorEngine:
             )
             if not _line_local_singlet_extras_allowed(segment, extras, sector):
                 continue
+            if (
+                sector.kind == "lines-and-traces"
+                and self._particle_has_colour(vertex.particles[2])
+                and any(set(segment) == set(trace) for trace in sector.closed_traces)
+            ):
+                # A complete closed trace closes into a colour singlet; a
+                # coloured current over its whole word is an open adjoint
+                # string of its gluons (f^{abc} T^c), not the trace.
+                continue
             if sector.kind == "lines-and-traces" and not _closed_traces_from_one_input(
                 sector,
                 extras,
-                ()
-                if self._particle_has_colour(left_index.particle_id)
-                else left_index.ordered_external_labels,
-                ()
-                if self._particle_has_colour(right_index.particle_id)
-                else right_index.ordered_external_labels,
+                left_index.ordered_external_labels,
+                right_index.ordered_external_labels,
+                left_coloured=self._particle_has_colour(left_index.particle_id),
+                right_coloured=self._particle_has_colour(right_index.particle_id),
             ):
                 continue
             labels = (*segment, *extras)
@@ -1763,6 +1770,12 @@ class ColorEngine:
             return True
         if sector.kind in {"open-lines", "lines-and-traces"}:
             word = sector.canonical_closure_traversal_word(self.color_plan.process)
+            if not word and sector.closed_traces:
+                return _traces_only_closure_allowed(
+                    sector,
+                    left_index.ordered_external_labels,
+                    right_index.ordered_external_labels,
+                )
             return _closure_combination_matches_word(
                 _labels_projected_to_word(
                     left_index.ordered_external_labels,
@@ -1972,22 +1985,60 @@ class ColorEngine:
         return word, compatible_sector_ids
 
 
+def _traces_only_closure_allowed(
+    sector: LCColorSector,
+    left_labels: tuple[int, ...],
+    right_labels: tuple[int, ...],
+) -> bool:
+    """The closure of a sector of closed traces without an open line: the
+    root closes exactly one trace, split over the two inputs on its own word
+    (the trace of the closing leg, whose canonical word starts there); every
+    other trace comes whole from one input, the colour singlet it closed into
+    (``_closed_traces_from_one_input``)."""
+
+    left, right = set(left_labels), set(right_labels)
+    split = [
+        trace
+        for trace in sector.closed_traces
+        if set(trace) & left and set(trace) & right
+    ]
+    if len(split) != 1:
+        return False
+    (trace,) = split
+    return _closure_combination_matches_word(
+        _labels_projected_to_word(left_labels, trace),
+        _labels_projected_to_word(right_labels, trace),
+        trace,
+    )
+
+
 def _closed_traces_from_one_input(
     sector: LCColorSector,
     extras: tuple[int, ...],
     left_labels: tuple[int, ...],
     right_labels: tuple[int, ...],
+    *,
+    left_coloured: bool,
+    right_coloured: bool,
 ) -> bool:
-    """A closed trace outside the merged word comes whole from one
-    colour-singlet input, the singlet it closed into (``left_labels`` and
-    ``right_labels`` are empty for a coloured input: a gluon current never
-    carries a closed trace; a gluon pair split over both inputs closes on the
-    trace's own word)."""
+    """A closed trace outside the merged word comes whole from one input:
+    the colour singlet it closed into, or a coloured current that took that
+    singlet in (a second singlet-gluons vertex, ``H* g -> g``), whose labels
+    then hold the trace and more. A coloured current over exactly a trace's
+    labels is an open adjoint string of those gluons, not a closed trace (a
+    coloured current holds a closed trace only through this check at its
+    own creation). A gluon pair split over both inputs closes on the trace's
+    own word instead (``_line_trace_singlet_allowed``)."""
 
     extra_set = set(extras)
-    left, right = set(left_labels), set(right_labels)
+
+    def carries(labels: tuple[int, ...], coloured: bool, trace: set[int]) -> bool:
+        held = set(labels)
+        return trace <= held and (not coloured or len(held) > len(trace))
+
     return all(
-        set(trace) <= left or set(trace) <= right
+        carries(left_labels, left_coloured, set(trace))
+        or carries(right_labels, right_coloured, set(trace))
         for trace in sector.closed_traces
         if set(trace) & extra_set
     )
