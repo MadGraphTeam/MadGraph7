@@ -4,7 +4,8 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from itertools import permutations
+from dataclasses import replace
+from itertools import permutations, product
 
 from ..processes.ir import CanonicalProcessIR, ProcessLegIR
 from .plan_types import (
@@ -22,7 +23,15 @@ def build_color_plan(
     reference_color_order: Sequence[int] | None = None,
     fold_trace_reflections: bool = False,
     basis: str = "trace",
+    line_trace_partitions: Sequence[Sequence[Sequence[int]]] = (),
 ) -> GenericColorPlan:
+    """``line_trace_partitions``: groupings of external gluons into closed
+    traces that the process's trees need beside its open lines (a colour
+    singlet exchanged between those gluons and the quark lines,
+    ``generation.singlet_exchange``); each adds ``"lines-and-traces"``
+    sectors after the open-line ones. Empty for every other process, whose
+    plan is unchanged."""
+
     if not isinstance(process, CanonicalProcessIR):
         raise TypeError("color planning requires a model-resolved CanonicalProcessIR")
     process_ir = process
@@ -115,6 +124,18 @@ def build_color_plan(
         if truncated:
             break
 
+    if line_trace_partitions and not truncated:
+        sectors.extend(
+            _line_trace_sectors(
+                fundamental_legs,
+                antifundamental_legs,
+                adjoint_labels,
+                singlet_labels,
+                line_trace_partitions,
+                first_id=len(sectors),
+                color_accuracy=color_accuracy,
+            )
+        )
     diagnostics: tuple[str, ...] = ()
     if truncated:
         diagnostics = (
@@ -404,7 +425,89 @@ def _sector_dedup_key(sector: LCColorSector) -> tuple[object, ...]:
         sector.trace_labels,
         sector.singlet_labels,
         sector.word_labels,
+        sector.closed_traces,
     )
+
+
+def _cyclic_words(labels: Sequence[int]) -> tuple[tuple[int, ...], ...]:
+    """Every cyclic order of ``labels``, written from the minimum label (an
+    unfolded orientation is its own word)."""
+
+    ordered = sorted(int(label) for label in labels)
+    first, rest = ordered[0], ordered[1:]
+    return tuple((first, *order) for order in permutations(rest))
+
+
+def _line_trace_sectors(
+    fundamental_legs,
+    antifundamental_legs,
+    adjoint_labels: Sequence[int],
+    singlet_labels: tuple[int, ...],
+    partitions: Sequence[Sequence[Sequence[int]]],
+    *,
+    first_id: int,
+    color_accuracy: str,
+) -> list[LCColorSector]:
+    """The ``"lines-and-traces"`` sectors of the given gluon groupings: the
+    open lines over the gluons outside the traces (as for open lines) times
+    every cyclic word of each trace; ordered by (number of traces, trace
+    words, open-line word)."""
+
+    candidates: list[tuple[tuple[object, ...], LCColorSector]] = []
+    seen: set[tuple[object, ...]] = set()
+    for partition in partitions:
+        groups = tuple(
+            tuple(sorted(int(label) for label in group)) for group in partition
+        )
+        traced = {label for group in groups for label in group}
+        if (
+            not groups
+            or any(len(group) < 2 for group in groups)
+            or len(traced) != sum(len(group) for group in groups)
+            or not traced <= set(adjoint_labels)
+        ):
+            raise ValueError(f"invalid closed-trace grouping {partition!r}")
+        remaining = tuple(label for label in adjoint_labels if label not in traced)
+        trace_choices = [_cyclic_words(group) for group in sorted(groups)]
+        for antifundamental_permutation in permutations(antifundamental_legs):
+            for adjoint_allocation in _iter_ordered_adjoint_allocations(
+                remaining,
+                len(fundamental_legs),
+            ):
+                lines = tuple(
+                    LCOpenColorLine(
+                        fundamental_label=fundamental.label,
+                        antifundamental_label=antifundamental.label,
+                        adjoint_labels=tuple(adjoint_allocation[index]),
+                    )
+                    for index, (fundamental, antifundamental) in enumerate(
+                        zip(fundamental_legs, antifundamental_permutation, strict=True)
+                    )
+                )
+                for word_labels in _iter_open_line_color_words(
+                    lines,
+                    include_block_permutations=color_accuracy != "lc",
+                ):
+                    for traces in product(*trace_choices):
+                        closed = tuple(sorted(traces))
+                        sector = LCColorSector(
+                            id=0,
+                            kind="lines-and-traces",
+                            open_color_lines=lines,
+                            singlet_labels=singlet_labels,
+                            word_labels=word_labels,
+                            closed_traces=closed,
+                        )
+                        key = _sector_dedup_key(sector)
+                        if key in seen:
+                            continue
+                        seen.add(key)
+                        candidates.append(((len(closed), closed, word_labels), sector))
+    candidates.sort(key=lambda item: item[0])
+    return [
+        replace(sector, id=first_id + index)
+        for index, (_key, sector) in enumerate(candidates)
+    ]
 
 
 def _iter_open_line_color_words(

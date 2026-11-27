@@ -41,6 +41,7 @@ from typing import Literal
 
 from .contraction_factors import (
     _coloured_word,
+    _line_trace_terms,
     _open_line_nc_power_terms,
     _rotate_to_reference_start,
     _two_line_gi_ui,
@@ -165,6 +166,8 @@ def _metric_laurent(
     left: LCColorSector,
     right: LCColorSector,
 ) -> Laurent:
+    if left.kind == "lines-and-traces" or right.kind == "lines-and-traces":
+        return _nonzero(_line_trace_terms(left, right))
     open_line_count = color_plan.process.color_endpoints.pair_count
     iper = _coloured_word(left)
     jper = _coloured_word(right)
