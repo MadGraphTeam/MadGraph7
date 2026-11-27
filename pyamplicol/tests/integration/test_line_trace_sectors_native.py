@@ -489,8 +489,8 @@ def test_the_sector_cap_counts_the_lines_and_traces_sectors(
 ) -> None:
     """``g g > g g`` through Higgs exchanges has six single-trace and three
     double-trace sectors. Each lane keeps its rule for a cap: recurrence
-    refuses a truncated colour plan (a cap below or at the count; the
-    enumeration reaching the cap is truncated, as for every sector) and
+    refuses a truncated colour plan (a cap below the count; a cap equal to
+    it leaves no sector out and truncates nothing) and
     serves the complete plan above it; the compiled mode serves a truncated
     plan as selected coverage (its DAG built on the complete plan); eager and
     on-the-fly refuse any cap."""
@@ -500,7 +500,7 @@ def test_the_sector_cap_counts_the_lines_and_traces_sectors(
     inclusive = _real(
         Runtime.load(generate(process, mode, "lc", orders)).evaluate(points)
     )
-    for cap in (7, 9, 10):
+    for cap in (7, 8, 9, 10):
         config = _config(mode, "lc", orders, max_color_sectors=cap)
         path = tmp_path / f"cap-{cap}"
         if mode == "eager":
@@ -524,8 +524,8 @@ def test_the_sector_cap_counts_the_lines_and_traces_sectors(
                 .estimated_coverage["processes"]
             )
         assert record["color_sector_count"] == min(cap, 9)
-        assert record["color_coverage"] == ("complete" if cap > 9 else "selected")
-        if cap <= 9 and mode in _DAG_MODES:
+        assert record["color_coverage"] == ("complete" if cap >= 9 else "selected")
+        if cap < 9 and mode in _DAG_MODES:
             # The compiled modes serve a capped plan as selected coverage: its
             # flows are the first sectors of the axis, its value their sum.
             Generator(config).generate(
@@ -546,7 +546,7 @@ def test_the_sector_cap_counts_the_lines_and_traces_sectors(
             ):
                 assert value == pytest.approx(target, rel=1e-12, abs=1e-300)
             continue
-        if cap <= 9:
+        if cap < 9:
             with pytest.raises(GenerationError, match="truncated color plans"):
                 Generator(config).generate(
                     process, path, model=ModelSource.built_in_sm_heft()
