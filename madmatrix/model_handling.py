@@ -510,6 +510,8 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
                 out.write( '    %s%s.pvec[%s] = %s;\n' % ( type, self.outgoing, i, ''.join(p) % dict_energy ) )
             if self.declaration.is_used( 'P%s' % self.outgoing ):
                 self.get_one_momenta_def( self.outgoing, out )
+            if self.declaration.is_used( 'PSN%s' % self.outgoing ):
+                out.write( self.get_ps_gauge_txt( self.outgoing ) )
         if self.offshell and fd_gauge:
             type = self.particles[self.outgoing-1]
             if type in ['S','V']:
@@ -521,6 +523,33 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
         # Returning result
         ###print('."' + out.getvalue() + '"') # AV - FOR DEBUGGING
         return out.getvalue()
+
+    # OM - parton-shower gauge (`set gauge axial`): the reference vector of the
+    # massless vector propagator (1PS) is built from the momentum.
+    def get_ps_gauge_txt(self, i):
+        """Parton-shower gauge: PSN<i> = n/(n.P<i>), n the light-like reference
+        vector (sgn(P0), -vec P/|vec P|), or (sgn(P0), 0, 0, sgn(P0)) when
+        vec P = 0, so that n.P = |P0| + |vec P| (see
+        aloha_writers.ALOHAWriterForFortran.get_ps_gauge_txt). Lane by lane
+        with fpternary; the divisions use a non-zero |vec P| in every lane. The
+        helpers live in their own block, so that they shadow nothing."""
+
+        return ('    fptype_amp_sv PSN{0}[4];\n'
+                '    {{\n'
+                '      const fptype_amp_sv psnOne = 1. + fptype_amp_sv{{ 0 }};\n'
+                '      const fptype_amp_sv psnZero = fptype_amp_sv{{ 0 }};\n'
+                '      const fptype_amp_sv psnQ = fpsqrt( P{0}[1] * P{0}[1] + P{0}[2] * P{0}[2] + P{0}[3] * P{0}[3] );\n'
+                '      const fptype_amp_sv psnQsafe = fpternary( psnQ > 0.f, psnQ, psnOne );\n'
+                '      PSN{0}[0] = fpternary( P{0}[0] >= 0.f, psnOne, -psnOne );\n'
+                '      PSN{0}[1] = fpternary( psnQ > 0.f, -P{0}[1] / psnQsafe, psnZero );\n'
+                '      PSN{0}[2] = fpternary( psnQ > 0.f, -P{0}[2] / psnQsafe, psnZero );\n'
+                '      PSN{0}[3] = fpternary( psnQ > 0.f, -P{0}[3] / psnQsafe, PSN{0}[0] );\n'
+                '      const fptype_amp_sv psnNQ = PSN{0}[0] * P{0}[0] + psnQ;\n'
+                '      PSN{0}[0] = PSN{0}[0] / psnNQ;\n'
+                '      PSN{0}[1] = PSN{0}[1] / psnNQ;\n'
+                '      PSN{0}[2] = PSN{0}[2] / psnNQ;\n'
+                '      PSN{0}[3] = PSN{0}[3] / psnNQ;\n'
+                '    }}\n').format(i)
 
     # OM - FD gauge: the propagator factor is written in the routine (it used to
     # be a call to multiply_propagator_factor), split in a part that only
@@ -885,7 +914,7 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
 
     def denominator_momentum_tmps(self):
         """The TMPs of this routine's custom propagator denominator (e.g.
-        (P.PBar) P^2 in axial gauge) when that denominator is made only of
+        the q^2 of the axial gauge) when that denominator is made only of
         momenta-only TMPs: those, and only those, are computed in denominator
         precision. An empty set when there is no such denominator."""
         denominator = getattr(self.routine, 'denominator', None)
@@ -916,7 +945,7 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
         return legs
 
     def denominator_in_denom_precision(self, denominator):
-        """A custom propagator denominator (e.g. (P.PBar) P^2 in axial gauge)
+        """A custom propagator denominator (e.g. the q^2 of the axial gauge)
         made only of momenta-only TMPs is evaluated in denominator precision,
         from their dTMP versions. Anything else is returned unchanged."""
         tmps = self._tmp_ref.findall(denominator)

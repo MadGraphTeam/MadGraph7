@@ -98,13 +98,53 @@ class L_PBar(aloha_lib.LorentzObject):
 
 class PBar(aloha_lib.FactoryLorentz):
     """ Helas Object for an Impulsion """
-    
+
     object_class = L_PBar
-    
+
     #def __init__(self, lorentz1, particle):
     @classmethod
     def get_unique_name(self, lorentz1, particle):
         return '_PB^%s_%s' % (particle, lorentz1)
+
+#===============================================================================
+# PSN (light-like reference vector of the parton-shower gauge, n/(n.P))
+#===============================================================================
+class L_PSN(aloha_lib.LorentzObject):
+    """The reference vector n of the parton-shower gauge for the momentum P of
+    the particle, normalised to n.P = 1 (Hagiwara:2020tbx):
+        n = (sgn(P0), -vec P/|vec P|),  n = (sgn(P0), 0, 0, sgn(P0)) if vec P = 0,
+    light-like for any P, and the gauge direction of the FD gauge
+    (define_gauge_dir). The writers compute its components from the momentum
+    of the particle (get_ps_gauge_txt): the direction depends on |vec P|."""
+
+    contract_first = 1
+
+    def __init__(self, name, lorentz1, particle):
+        self.particle = particle
+        aloha_lib.LorentzObject.__init__(self, name, [lorentz1], [],
+                                         ['PSN%s' % particle])
+        aloha_lib.KERNEL.add_tag((name,))
+
+    def create_representation(self):
+        self.sub0 = aloha_lib.DVariable('PSN%s_0' % self.particle)
+        self.sub1 = aloha_lib.DVariable('PSN%s_1' % self.particle)
+        self.sub2 = aloha_lib.DVariable('PSN%s_2' % self.particle)
+        self.sub3 = aloha_lib.DVariable('PSN%s_3' % self.particle)
+
+        self.representation = aloha_lib.LorentzObjectRepresentation(
+                                    {(0,): self.sub0, (1,): self.sub1,
+                                     (2,): self.sub2, (3,): self.sub3},
+                                    self.lorentz_ind, [])
+
+
+class PSN(aloha_lib.FactoryLorentz):
+    """n/(n.P), n the light-like reference vector of the parton-shower gauge"""
+
+    object_class = L_PSN
+
+    @classmethod
+    def get_unique_name(self, lorentz1, particle):
+        return '_PSN^%s_%s' % (particle, lorentz1)
 
 #===============================================================================
 # P (Momenta)
