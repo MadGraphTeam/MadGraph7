@@ -2710,7 +2710,23 @@ class _ExpandedProcess:
 
 
 # The execution modes that build "lines-and-traces" colour sectors.
-_LINE_TRACE_EXECUTION_MODES = frozenset({"compiled", "eager"})
+_LINE_TRACE_EXECUTION_MODES = frozenset({"compiled", "eager", "recurrence"})
+
+
+def _has_line_trace_sectors(color_plan: GenericColorPlan | None) -> bool:
+    return color_plan is not None and any(
+        sector.kind == "lines-and-traces" for sector in color_plan.sectors
+    )
+
+
+def _lc_line_trace_flows(color_plan: GenericColorPlan | None) -> bool:
+    """LC flow IDs that name closed traces (``flow:...|...``)."""
+
+    return (
+        color_plan is not None
+        and color_plan.color_accuracy == "lc"
+        and _has_line_trace_sectors(color_plan)
+    )
 
 
 class _NoModelSupportedAmplitudes(GenerationError):
@@ -6618,6 +6634,7 @@ class GenerationBackend:
                     "lc_topology_replay": replay.to_json_dict(),
                 }
         artifact = RecurrenceProcessArtifact(
+            line_trace_sectors=_has_line_trace_sectors(prepared.restricted_color_plan),
             process_id=process_name,
             expression=expanded.process_ir.process,
             color_accuracy=expanded.process_ir.color_accuracy,
@@ -6968,6 +6985,7 @@ class GenerationBackend:
             runtime_model_parameters=parameter_records,
         )
         return EagerPlanV3ProcessArtifact(
+            line_trace_flows=_lc_line_trace_flows(dag.color_plan),
             specialization_guards=runtime_coupling_component_guards(
                 model, parameter_records
             ),
@@ -7317,6 +7335,7 @@ class GenerationBackend:
         ir = process.compiled.expanded.process_ir
         dag = process.compiled.dag
         return CompiledProcessArtifact(
+            line_trace_flows=_lc_line_trace_flows(dag.color_plan),
             specialization_guards=runtime_coupling_component_guards(
                 model, process.runtime_schema.to_mapping().get("model_parameters", ())
             ),
