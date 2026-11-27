@@ -930,7 +930,76 @@ fn canonical_trace_rotation(mut source_slots: Vec<u32>) -> Vec<u32> {
 
 #[cfg(test)]
 mod tests {
-    use super::canonical_trace_rotation;
+    use super::*;
+
+    fn gluon(slot: u32) -> DynamicLCColorState {
+        DynamicLCColorState::new_port_wired(
+            1,
+            vec![
+                LCColorPortBinding::new(0, LCColorEndpoint::Front),
+                LCColorPortBinding::new(0, LCColorEndpoint::Back),
+            ],
+            vec![LCColorComponent::new(LCColorComponentKind::AdjointSegment, vec![slot]).unwrap()],
+        )
+        .unwrap()
+    }
+
+    fn port(parent: u8, port: u8) -> LCColorParentPort {
+        LCColorParentPort::new(parent, port).unwrap()
+    }
+
+    /// The `close-trace` colour transition of an identity singlet-gluon
+    /// stage (`G G -> S`): both gluon strands are joined end to end, so the
+    /// singlet current carries the closed trace as a passive component, which
+    /// a later stage keeps beside an open line.
+    #[test]
+    fn closing_two_gluons_into_a_singlet_keeps_their_trace() {
+        let close_trace = LCColorTransitionWitness::new(
+            [0, 1],
+            0,
+            LCColorComponentOperation::Empty,
+            None,
+            LCColorComponentRole::None,
+            Some(7),
+            LCColorPortWiring::new(
+                [0, 1],
+                vec![[port(0, 1), port(1, 0)], [port(1, 1), port(0, 0)]],
+                Vec::new(),
+            )
+            .unwrap(),
+            ExactComplexRational::ONE,
+            SemanticDigest::new([9; 32]).unwrap(),
+        )
+        .unwrap();
+        let singlet = close_trace
+            .apply(&gluon(2), &gluon(1))
+            .unwrap()
+            .expect("a non-closure witness has a result");
+        assert!(singlet.result_port_bindings().is_empty());
+        assert_eq!(singlet.output_color_shape_id(), 7);
+        assert_eq!(
+            singlet.components(),
+            [LCColorComponent::new(LCColorComponentKind::Trace, vec![1, 2]).unwrap()]
+        );
+
+        // A quark absorbing the singlet keeps the trace beside its line.
+        let quark = DynamicLCColorState::new(
+            3,
+            Some(0),
+            vec![LCColorComponent::new(LCColorComponentKind::OpenString, vec![4]).unwrap()],
+        )
+        .unwrap();
+        let inherit = LCColorPortWiring::new([0, 1], Vec::new(), vec![port(1, 0)]).unwrap();
+        let absorbed = inherit.apply(&singlet, &quark, 3).unwrap();
+        assert_eq!(absorbed.result_port_lineage_source_slots().unwrap(), [4]);
+        assert_eq!(
+            absorbed.components(),
+            [
+                LCColorComponent::new(LCColorComponentKind::Trace, vec![1, 2]).unwrap(),
+                LCColorComponent::new(LCColorComponentKind::OpenString, vec![4]).unwrap(),
+            ]
+        );
+    }
 
     fn reference_trace_rotation(source_slots: &[u32]) -> Vec<u32> {
         (0..source_slots.len())

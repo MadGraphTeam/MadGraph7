@@ -417,6 +417,69 @@ impl DirectAmplitudeOrders {
     }
 }
 
+/// Colour descriptor of one lines-and-traces physical sector: its open
+/// strings (fundamental source, adjoint sources, antifundamental source) and
+/// its closed adjoint traces (each written from its minimum source slot, the
+/// traces ordered by that first slot).  A plan carries descriptors only when
+/// it has such sectors; every other plan, its digest and its encoding are
+/// unchanged.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct DirectLineTraceSectorDescriptor {
+    pub physical_sector_id: u32,
+    pub open_words: Vec<Vec<u32>>,
+    pub trace_words: Vec<Vec<u32>>,
+}
+
+impl DirectLineTraceSectorDescriptor {
+    /// Validate one descriptor against the plan's sector and source domains.
+    pub fn validate(
+        &self,
+        physical_sector_count: u32,
+        external_source_count: u32,
+    ) -> RusticolResult<()> {
+        if self.physical_sector_id >= physical_sector_count {
+            return Err(invalid(
+                "line-trace sector descriptor names an absent physical sector",
+            ));
+        }
+        if self.open_words.is_empty() || self.trace_words.is_empty() {
+            return Err(invalid(
+                "a line-trace sector needs at least one open string and one closed trace",
+            ));
+        }
+        let mut seen = BTreeSet::new();
+        for word in &self.open_words {
+            if word.len() < 2 {
+                return Err(invalid("a line-trace open string needs both endpoints"));
+            }
+        }
+        for trace in &self.trace_words {
+            if trace.len() < 2 || trace.iter().min() != trace.first() {
+                return Err(invalid(
+                    "a line-trace closed trace needs two sources and starts at its minimum",
+                ));
+            }
+        }
+        if self
+            .trace_words
+            .windows(2)
+            .any(|pair| pair[0].first() >= pair[1].first())
+        {
+            return Err(invalid(
+                "line-trace closed traces are not ordered by first source",
+            ));
+        }
+        for slot in self.open_words.iter().chain(&self.trace_words).flatten() {
+            if *slot >= external_source_count || !seen.insert(*slot) {
+                return Err(invalid(
+                    "line-trace sector repeats a source or names an absent one",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DirectRecurrencePlanParts {
     pub strategy: RecurrenceStrategy,
@@ -462,6 +525,9 @@ pub struct DirectRecurrencePlanParts {
     pub exact_factors: Vec<ExactComplexRational>,
     pub closure_proofs: ClosureProofMetadataV2,
     pub amplitude_orders: DirectAmplitudeOrders,
+    /// Descriptors of the lines-and-traces physical sectors, in strict
+    /// sector order; empty for every plan without such a sector.
+    pub line_trace_sectors: Vec<DirectLineTraceSectorDescriptor>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -775,6 +841,12 @@ impl DirectRecurrencePlan {
 
     pub const fn closure_proofs(&self) -> &ClosureProofMetadataV2 {
         &self.parts.closure_proofs
+    }
+
+    /// Descriptors of the plan's lines-and-traces sectors (empty for every
+    /// plan without one).
+    pub fn line_trace_sectors(&self) -> &[DirectLineTraceSectorDescriptor] {
+        &self.parts.line_trace_sectors
     }
 
     pub const fn amplitude_orders(&self) -> &DirectAmplitudeOrders {
@@ -1839,6 +1911,18 @@ fn validate_parts(parts: &DirectRecurrencePlanParts) -> RusticolResult<()> {
     validate_contribution_initialization(parts)?;
     validate_closure_proofs(parts)?;
     parts.amplitude_orders.validate(parts.closures.len())?;
+    for descriptor in &parts.line_trace_sectors {
+        descriptor.validate(parts.physical_sector_count, parts.external_source_count)?;
+    }
+    if parts
+        .line_trace_sectors
+        .windows(2)
+        .any(|pair| pair[0].physical_sector_id >= pair[1].physical_sector_id)
+    {
+        return Err(invalid(
+            "line-trace sector descriptors are not in strict sector order",
+        ));
+    }
     Ok(())
 }
 
@@ -2557,6 +2641,24 @@ fn digest_parts(parts: &DirectRecurrencePlanParts) -> RusticolResult<SemanticDig
     count!(orders.closure_components);
     for value in &orders.closure_components {
         hash.update(value.to_le_bytes());
+    }
+    // Bound only when present, so the digest of every plan without a
+    // lines-and-traces sector is unchanged.
+    if !parts.line_trace_sectors.is_empty() {
+        hash.update(b"pyamplicol-recurrence-line-trace-sectors-v1\0");
+        count!(parts.line_trace_sectors);
+        for descriptor in &parts.line_trace_sectors {
+            hash.update(descriptor.physical_sector_id.to_le_bytes());
+            for words in [&descriptor.open_words, &descriptor.trace_words] {
+                count!(words);
+                for word in words {
+                    count!(word);
+                    for slot in word {
+                        hash.update(slot.to_le_bytes());
+                    }
+                }
+            }
+        }
     }
     SemanticDigest::new(hash.finalize().into())
 }

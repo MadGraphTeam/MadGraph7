@@ -1163,6 +1163,18 @@ fn process_group_member_relabels_flavours_and_reverses_lc_words() {
     );
     assert_eq!(charge_conjugate_color_id("flow:singlet"), "flow:singlet");
     assert_eq!(charge_conjugate_color_id("flow:7"), "flow:7");
+    // A lines-and-traces flow reverses its open line and every closed trace,
+    // each trace re-anchored at its minimum label; conjugation is an
+    // involution.
+    assert_eq!(charge_conjugate_color_id("flow:3,4|1,2"), "flow:4,3|1,2");
+    assert_eq!(
+        charge_conjugate_color_id("flow:5,6,7|1,2,3|4,8"),
+        "flow:7,6,5|1,3,2|4,8"
+    );
+    assert_eq!(
+        charge_conjugate_color_id(&charge_conjugate_color_id("flow:5,6,7|1,2,3|4,8")),
+        "flow:5,6,7|1,2,3|4,8"
+    );
     assert_eq!(
         charge_conjugate_color_id("color:contracted"),
         "color:contracted"
@@ -4418,6 +4430,7 @@ pub(super) fn empty_generic_runtime() -> ExecutionRuntime {
         amplitude_output_count: 0,
         lc_topology_replay_enabled: false,
         zero_color_flows_declared: false,
+        line_trace_sectors_declared: false,
         zero_color_indices: BTreeSet::new(),
         lc_topology_replay_mappings: Arc::new(Vec::new()),
         lc_topology_replay_public_mappings: Vec::new(),
@@ -4737,6 +4750,7 @@ fn scalar_on_the_fly_native_runtime_with_color_contraction(
             color_basis: Default::default(),
             reference_color_word: None,
             trace_reflections_folded: false,
+            line_trace_partitions: Box::default(),
         },
     )
     .unwrap();

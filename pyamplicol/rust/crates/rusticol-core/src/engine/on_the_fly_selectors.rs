@@ -101,6 +101,33 @@ pub(super) struct OnTheFlyLcSelectorPolicyV1 {
     pub(super) color_basis: OnTheFlyColorBasis,
     pub(super) reference_color_word: Option<Box<[u32]>>,
     pub(super) trace_reflections_folded: bool,
+    /// Allowed closed-trace groupings (public labels) of the lines-and-traces
+    /// flows appended after the ordinary LC axis; empty for every other
+    /// process.
+    pub(super) line_trace_partitions: Box<[ClosedTraceGroupingV1]>,
+}
+
+/// One allowed closed-trace grouping in public labels.
+pub(super) type ClosedTraceGroupingV1 = Box<[Box<[u32]>]>;
+
+/// A lines-and-traces label word split into its block, its open-line word
+/// and its closed traces.
+type SplitLineTraceWordV1<'w> = (usize, &'w [u32], Vec<&'w [u32]>);
+
+/// Separator of an internal LC label word between its open-line word and
+/// each closed trace of a lines-and-traces flow (public ID `flow:a,b|c,d`).
+/// External labels are positive and below it.
+const TRACE_SEPARATOR: u32 = u32::MAX;
+
+/// One block of lines-and-traces flows: fixed closed-trace words (cyclic,
+/// anchored at their minimum label) times every open-line flow of the
+/// remaining adjoint externals in the ordinary open-line order.
+#[derive(Clone, Debug, Eq, PartialEq)]
+struct LineTraceBlockV1 {
+    traces: Box<[Box<[u32]>]>,
+    remaining_adjoint_labels: Box<[u32]>,
+    offset: usize,
+    count: usize,
 }
 
 impl OnTheFlyLcSelectorPolicyV1 {
@@ -114,6 +141,7 @@ impl OnTheFlyLcSelectorPolicyV1 {
             color_basis: OnTheFlyColorBasis::Trace,
             reference_color_word: reference_color_word.map(Vec::into_boxed_slice),
             trace_reflections_folded,
+            line_trace_partitions: Box::default(),
         }
     }
 }
@@ -138,6 +166,9 @@ pub(super) struct OnTheFlyCompactSelectorAdapterV1 {
     reference_unfolded_color_ordinal: Option<usize>,
     trace_reflections_folded: bool,
     helicity_count: usize,
+    /// Flows of the ordinary LC axis; lines-and-traces flows follow them.
+    ordinary_color_count: usize,
+    line_trace_blocks: Box<[LineTraceBlockV1]>,
     color_count: usize,
 }
 
@@ -285,30 +316,36 @@ impl OnTheFlyCompactSelectorAdapterV1 {
                 .map(|external| external.public_helicities.len()),
             "public helicity count",
         )?;
-        let color_count = match color_domain {
+        let ordinary_color_count = match color_domain {
             CompactColorDomainV1::Singlet => 1,
             CompactColorDomainV1::SingleTrace => {
                 single_trace_color_count(adjoint_labels.len(), policy.color_basis)?
             }
             CompactColorDomainV1::OpenLines => {
-                let line_count = fundamental_labels.len();
-                let pairing_count = checked_factorial(line_count, "open-line pairing count")?;
-                let adjoint_order_count =
-                    checked_factorial(adjoint_labels.len(), "adjoint order count")?;
-                let split_count = checked_binomial(
-                    adjoint_labels
-                        .len()
-                        .checked_add(line_count.saturating_sub(1))
-                        .ok_or_else(|| invalid("open-line split domain exceeds usize"))?,
-                    line_count.saturating_sub(1),
-                    "open-line split count",
-                )?;
-                pairing_count
-                    .checked_mul(adjoint_order_count)
-                    .and_then(|value| value.checked_mul(split_count))
-                    .ok_or_else(|| invalid("LC open-line flow count exceeds usize"))?
+                open_line_flow_count(fundamental_labels.len(), adjoint_labels.len())?
             }
         };
+        if !policy.line_trace_partitions.is_empty()
+            && (color_domain != CompactColorDomainV1::OpenLines
+                || policy.color_basis != OnTheFlyColorBasis::Trace
+                || policy.trace_reflections_folded)
+        {
+            return Err(integrity(
+                "lines-and-traces flows require open colour lines in the trace basis without reflection folding",
+            ));
+        }
+        let line_trace_blocks = line_trace_blocks(
+            &policy.line_trace_partitions,
+            &adjoint_labels,
+            fundamental_labels.len(),
+        )?;
+        let color_count = ordinary_color_count
+            .checked_add(
+                line_trace_blocks
+                    .last()
+                    .map_or(0, |block| block.offset + block.count),
+            )
+            .ok_or_else(|| invalid("LC flow count exceeds usize"))?;
         if policy.trace_reflections_folded && color_domain != CompactColorDomainV1::SingleTrace {
             return Err(integrity(
                 "trace-reflection folding is valid only for a pure single-trace LC domain",
@@ -339,6 +376,8 @@ impl OnTheFlyCompactSelectorAdapterV1 {
             reference_unfolded_color_ordinal: None,
             trace_reflections_folded: policy.trace_reflections_folded,
             helicity_count,
+            ordinary_color_count,
+            line_trace_blocks,
             color_count,
         };
         if let Some(reference) = policy.reference_color_word {
@@ -348,6 +387,8 @@ impl OnTheFlyCompactSelectorAdapterV1 {
                         "empty reference color word is valid only for a singlet process",
                     ));
                 }
+            } else if reference.contains(&TRACE_SEPARATOR) {
+                return Err(invalid("reference color word must be an ordinary LC flow"));
             } else {
                 // Requiring a member of the ordinary complete axis excludes
                 // anti-endpoint-first and whole-block traversal aliases. Such
@@ -532,36 +573,47 @@ impl OnTheFlyCompactSelectorAdapterV1 {
         if payload.is_empty() {
             return Err(invalid("LC color ID has no external labels"));
         }
-        let labels = payload
-            .split(',')
-            .map(|part| {
+        let mut labels = Vec::new();
+        for (word_index, word) in payload.split('|').enumerate() {
+            if word_index > 0 {
+                labels.push(TRACE_SEPARATOR);
+            }
+            for part in word.split(',') {
                 let label = part
                     .parse::<u32>()
                     .map_err(|_| invalid(format!("LC color ID {value:?} has an invalid label")))?;
-                if label.to_string() != part {
+                if label.to_string() != part || label == TRACE_SEPARATOR {
                     return Err(invalid(format!("LC color ID {value:?} is not canonical",)));
                 }
-                Ok(label)
-            })
-            .collect::<RusticolResult<Vec<_>>>()?;
+                labels.push(label);
+            }
+        }
         let canonical = canonical_color_id(&labels);
-        if canonical != value {
+        if canonical != value || canonical_trace_segments(labels.clone()) != labels {
             return Err(invalid(format!("LC color ID {value:?} is not canonical")));
         }
-        let representative_labels = labels
-            .iter()
-            .map(|label| {
-                self.representative_label_by_public_label
-                    .get(label)
-                    .copied()
-                    .ok_or_else(|| invalid("LC color ID contains an unknown external label"))
-            })
-            .collect::<RusticolResult<Vec<_>>>()?;
+        let representative_labels = canonical_trace_segments(
+            labels
+                .iter()
+                .map(|label| {
+                    if *label == TRACE_SEPARATOR {
+                        return Ok(TRACE_SEPARATOR);
+                    }
+                    self.representative_label_by_public_label
+                        .get(label)
+                        .copied()
+                        .ok_or_else(|| invalid("LC color ID contains an unknown external label"))
+                })
+                .collect::<RusticolResult<Vec<_>>>()?,
+        );
         let selector = self.selector_from_labels(&representative_labels)?;
         Ok((representative_labels.into_boxed_slice(), selector))
     }
 
     fn selector_from_labels(&self, labels: &[u32]) -> RusticolResult<OnTheFlyLcSelectorV1> {
+        if labels.contains(&TRACE_SEPARATOR) {
+            return self.line_trace_selector_from_labels(labels);
+        }
         let required = self
             .externals_by_public_slot
             .iter()
@@ -612,7 +664,129 @@ impl OnTheFlyCompactSelectorAdapterV1 {
                 }
                 Ok(OnTheFlyLcSelectorV1::single_trace(public_slots))
             }
-            CompactColorDomainV1::OpenLines => {
+            CompactColorDomainV1::OpenLines => self
+                .open_line_blocks(labels, &public_slots)
+                .map(OnTheFlyLcSelectorV1::open_lines),
+        }
+    }
+
+    /// Selector of a lines-and-traces flow: the open-line word, then each
+    /// closed trace, separated by [`TRACE_SEPARATOR`].
+    fn line_trace_selector_from_labels(
+        &self,
+        labels: &[u32],
+    ) -> RusticolResult<OnTheFlyLcSelectorV1> {
+        let (_, open, traces) = self.line_trace_block(labels)?;
+        let slot_of = |label: &u32| {
+            self.public_slot_by_label
+                .get(label)
+                .copied()
+                .ok_or_else(|| invalid("LC color ID contains an unknown external label"))
+                .and_then(|slot| {
+                    u32::try_from(slot).map_err(|_| invalid("public external slot exceeds u32"))
+                })
+        };
+        let open_slots = open
+            .iter()
+            .map(slot_of)
+            .collect::<RusticolResult<Vec<_>>>()?;
+        let blocks = self.open_line_blocks(open, &open_slots)?;
+        let trace_slots = traces
+            .iter()
+            .map(|trace| {
+                trace
+                    .iter()
+                    .map(slot_of)
+                    .collect::<RusticolResult<Vec<_>>>()
+            })
+            .collect::<RusticolResult<Vec<_>>>()?;
+        Ok(OnTheFlyLcSelectorV1::lines_and_traces(blocks, trace_slots))
+    }
+
+    /// Split a lines-and-traces label word and find its block: the traces
+    /// must be one allowed grouping's cyclic words (anchored at their
+    /// minimum label) and the open-line word must hold exactly the other
+    /// coloured labels.
+    fn line_trace_block<'w>(&self, labels: &'w [u32]) -> RusticolResult<SplitLineTraceWordV1<'w>> {
+        let mut words = labels.split(|label| *label == TRACE_SEPARATOR);
+        let open = words
+            .next()
+            .ok_or_else(|| invalid("lines-and-traces flow has no open-line word"))?;
+        let traces = words.collect::<Vec<_>>();
+        if traces.is_empty() || traces.iter().any(|trace| trace.is_empty()) {
+            return Err(invalid("lines-and-traces flow has an empty trace"));
+        }
+        let block = self
+            .line_trace_blocks
+            .binary_search_by(|block| {
+                block.traces.len().cmp(&traces.len()).then_with(|| {
+                    block
+                        .traces
+                        .iter()
+                        .map(AsRef::as_ref)
+                        .cmp(traces.iter().copied())
+                })
+            })
+            .map_err(|_| invalid("LC flow is not an allowed lines-and-traces flow"))?;
+        let mut open_adjoints = open
+            .iter()
+            .copied()
+            .filter(|label| {
+                self.public_slot_by_label.get(label).is_some_and(|slot| {
+                    self.externals_by_public_slot[*slot].color_role
+                        == OnTheFlyExternalColorRoleV1::Adjoint
+                })
+            })
+            .collect::<Vec<_>>();
+        open_adjoints.sort_unstable();
+        if open_adjoints.as_slice()
+            != self.line_trace_blocks[block]
+                .remaining_adjoint_labels
+                .as_ref()
+            || open.len() != open_adjoints.len() + 2 * self.fundamental_labels.len()
+        {
+            return Err(invalid(
+                "lines-and-traces open-line word does not hold exactly the remaining coloured labels",
+            ));
+        }
+        Ok((block, open, traces))
+    }
+
+    fn line_trace_color_at(&self, local_index: usize) -> RusticolResult<Vec<u32>> {
+        let position = self
+            .line_trace_blocks
+            .partition_point(|block| block.offset + block.count <= local_index);
+        let block = self
+            .line_trace_blocks
+            .get(position)
+            .ok_or_else(|| invalid("lines-and-traces color ordinal is out of bounds"))?;
+        let mut labels = self
+            .open_line_color_at_over(&block.remaining_adjoint_labels, local_index - block.offset)?;
+        for trace in &block.traces {
+            labels.push(TRACE_SEPARATOR);
+            labels.extend_from_slice(trace);
+        }
+        Ok(labels)
+    }
+
+    fn line_trace_color_ordinal(&self, labels: &[u32]) -> RusticolResult<usize> {
+        let (block, open, _) = self.line_trace_block(labels)?;
+        let block = &self.line_trace_blocks[block];
+        let local = self.open_line_ordinal_over(&block.remaining_adjoint_labels, open)?;
+        self.ordinary_color_count
+            .checked_add(block.offset)
+            .and_then(|value| value.checked_add(local))
+            .ok_or_else(|| invalid("LC color ordinal exceeds usize"))
+    }
+
+    /// Open-line blocks of an open-line label word, in public slots.
+    fn open_line_blocks(
+        &self,
+        labels: &[u32],
+        public_slots: &[u32],
+    ) -> RusticolResult<Vec<Vec<u32>>> {
+        {
+            {
                 let mut blocks = Vec::<Vec<u32>>::new();
                 let mut offset = 0;
                 while offset < labels.len() {
@@ -664,7 +838,7 @@ impl OnTheFlyCompactSelectorAdapterV1 {
                         "open-line LC flow blocks are not in canonical fundamental-label order",
                     ));
                 }
-                Ok(OnTheFlyLcSelectorV1::open_lines(blocks))
+                Ok(blocks)
             }
         }
     }
@@ -706,13 +880,16 @@ impl OnTheFlyCompactSelectorAdapterV1 {
         representative
             .iter()
             .map(|label| {
+                if *label == TRACE_SEPARATOR {
+                    return Ok(TRACE_SEPARATOR);
+                }
                 self.public_label_by_representative_label
                     .get(label)
                     .copied()
                     .ok_or_else(|| integrity("representative LC label has no public alias"))
             })
             .collect::<RusticolResult<Vec<_>>>()
-            .map(Vec::into_boxed_slice)
+            .map(|labels| canonical_trace_segments(labels).into_boxed_slice())
     }
 
     fn helicity_ordinal(&self, values: &[i32]) -> RusticolResult<usize> {
@@ -746,6 +923,11 @@ impl OnTheFlyCompactSelectorAdapterV1 {
         if index >= self.color_count {
             return Err(invalid("unfolded LC color ordinal is out of bounds"));
         }
+        if index >= self.ordinary_color_count {
+            let labels = self.line_trace_color_at(index - self.ordinary_color_count)?;
+            let selector = self.selector_from_labels(&labels)?;
+            return Ok((labels.into_boxed_slice(), selector));
+        }
         let labels = match self.color_domain {
             CompactColorDomainV1::Singlet => Vec::new(),
             CompactColorDomainV1::SingleTrace => {
@@ -776,6 +958,9 @@ impl OnTheFlyCompactSelectorAdapterV1 {
     fn unfolded_color_ordinal_at(&self, public_index: usize) -> RusticolResult<usize> {
         if public_index >= self.color_count {
             return Err(invalid("public LC color ordinal is out of bounds"));
+        }
+        if public_index >= self.ordinary_color_count {
+            return Ok(public_index);
         }
         if self.trace_reflections_folded {
             return self.folded_unfolded_color_ordinal_at(public_index);
@@ -834,17 +1019,26 @@ impl OnTheFlyCompactSelectorAdapterV1 {
     }
 
     fn open_line_color_at(&self, index: usize) -> RusticolResult<Vec<u32>> {
+        self.open_line_color_at_over(&self.adjoint_labels, index)
+    }
+
+    /// Ordinary open-line flow `index` over the given sorted adjoint labels:
+    /// antifundamental pairing, then adjoint order, then line split.
+    fn open_line_color_at_over(
+        &self,
+        adjoint_labels: &[u32],
+        index: usize,
+    ) -> RusticolResult<Vec<u32>> {
         let line_count = self.fundamental_labels.len();
         let split_count = checked_binomial(
-            self.adjoint_labels
+            adjoint_labels
                 .len()
                 .checked_add(line_count.saturating_sub(1))
                 .ok_or_else(|| invalid("open-line split domain exceeds usize"))?,
             line_count.saturating_sub(1),
             "open-line split count",
         )?;
-        let adjoint_order_count =
-            checked_factorial(self.adjoint_labels.len(), "adjoint order count")?;
+        let adjoint_order_count = checked_factorial(adjoint_labels.len(), "adjoint order count")?;
         let allocation_count = adjoint_order_count
             .checked_mul(split_count)
             .ok_or_else(|| invalid("ordered adjoint allocation count exceeds usize"))?;
@@ -853,7 +1047,7 @@ impl OnTheFlyCompactSelectorAdapterV1 {
         let adjoint_order_index = allocation_index / split_count;
         let split_index = allocation_index % split_count;
         let antifundamentals = nth_permutation(&self.antifundamental_labels, pairing_index)?;
-        let adjoints = nth_permutation(&self.adjoint_labels, adjoint_order_index)?;
+        let adjoints = nth_permutation(adjoint_labels, adjoint_order_index)?;
         let lengths = nth_weak_composition(adjoint_labels_len(&adjoints), line_count, split_index)?;
 
         let mut labels = Vec::new();
@@ -882,6 +1076,9 @@ impl OnTheFlyCompactSelectorAdapterV1 {
     }
 
     fn unfolded_color_ordinal(&self, labels: &[u32]) -> RusticolResult<usize> {
+        if labels.contains(&TRACE_SEPARATOR) {
+            return self.line_trace_color_ordinal(labels);
+        }
         match self.color_domain {
             CompactColorDomainV1::Singlet => {
                 if labels.is_empty() {
@@ -907,6 +1104,19 @@ impl OnTheFlyCompactSelectorAdapterV1 {
                 }
             }
             CompactColorDomainV1::OpenLines => {
+                self.open_line_ordinal_over(&self.adjoint_labels, labels)
+            }
+        }
+    }
+
+    /// Inverse of [`Self::open_line_color_at_over`].
+    fn open_line_ordinal_over(
+        &self,
+        adjoint_labels: &[u32],
+        labels: &[u32],
+    ) -> RusticolResult<usize> {
+        {
+            {
                 let mut antifundamentals = Vec::new();
                 let mut adjoints = Vec::new();
                 let mut lengths = Vec::new();
@@ -939,10 +1149,10 @@ impl OnTheFlyCompactSelectorAdapterV1 {
                 }
                 let pairing_index =
                     permutation_rank(&self.antifundamental_labels, &antifundamentals)?;
-                let adjoint_order_index = permutation_rank(&self.adjoint_labels, &adjoints)?;
+                let adjoint_order_index = permutation_rank(adjoint_labels, &adjoints)?;
                 let split_index = weak_composition_rank(&lengths)?;
                 let split_count = checked_binomial(
-                    self.adjoint_labels
+                    adjoint_labels
                         .len()
                         .checked_add(self.fundamental_labels.len().saturating_sub(1))
                         .ok_or_else(|| invalid("open-line split domain exceeds usize"))?,
@@ -950,7 +1160,7 @@ impl OnTheFlyCompactSelectorAdapterV1 {
                     "open-line split count",
                 )?;
                 let allocation_count =
-                    checked_factorial(self.adjoint_labels.len(), "adjoint order count")?
+                    checked_factorial(adjoint_labels.len(), "adjoint order count")?
                         .checked_mul(split_count)
                         .ok_or_else(|| invalid("ordered adjoint allocation count exceeds usize"))?;
                 pairing_index
@@ -968,6 +1178,9 @@ impl OnTheFlyCompactSelectorAdapterV1 {
     }
 
     fn color_ordinal(&self, labels: &[u32]) -> RusticolResult<usize> {
+        if labels.contains(&TRACE_SEPARATOR) {
+            return self.line_trace_color_ordinal(labels);
+        }
         let unfolded = self.unfolded_color_ordinal(labels)?;
         if self.trace_reflections_folded {
             for public in 0..self.color_count {
@@ -1362,12 +1575,150 @@ fn canonical_color_id(word: &[u32]) -> String {
     } else {
         format!(
             "flow:{}",
-            word.iter()
-                .map(u32::to_string)
+            word.split(|label| *label == TRACE_SEPARATOR)
+                .map(|part| {
+                    part.iter()
+                        .map(u32::to_string)
+                        .collect::<Vec<_>>()
+                        .join(",")
+                })
                 .collect::<Vec<_>>()
-                .join(",")
+                .join("|")
         )
     }
+}
+
+/// Re-anchor every closed trace of a lines-and-traces label word at its
+/// minimum label and order the traces by first label (the image of a trace
+/// under a relabelling); the open-line word and every other word are kept.
+fn canonical_trace_segments(labels: Vec<u32>) -> Vec<u32> {
+    if !labels.contains(&TRACE_SEPARATOR) {
+        return labels;
+    }
+    let mut words = labels.split(|label| *label == TRACE_SEPARATOR);
+    let open = words.next().unwrap_or_default().to_vec();
+    let mut traces = words
+        .map(|trace| {
+            let mut trace = trace.to_vec();
+            if let Some(anchor) = trace
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, label)| **label)
+                .map(|(position, _)| position)
+            {
+                trace.rotate_left(anchor);
+            }
+            trace
+        })
+        .collect::<Vec<_>>();
+    traces.sort_unstable();
+    let mut result = open;
+    for trace in traces {
+        result.push(TRACE_SEPARATOR);
+        result.extend(trace);
+    }
+    result
+}
+
+/// Public flattened word of an LC flow: a lines-and-traces flow lists its
+/// open-line word and then each closed trace.
+pub(super) fn flattened_color_word(word: &[u32]) -> impl Iterator<Item = u32> + '_ {
+    word.iter()
+        .copied()
+        .filter(|label| *label != TRACE_SEPARATOR)
+}
+
+fn open_line_flow_count(line_count: usize, adjoint_count: usize) -> RusticolResult<usize> {
+    let pairing_count = checked_factorial(line_count, "open-line pairing count")?;
+    let adjoint_order_count = checked_factorial(adjoint_count, "adjoint order count")?;
+    let split_count = checked_binomial(
+        adjoint_count
+            .checked_add(line_count.saturating_sub(1))
+            .ok_or_else(|| invalid("open-line split domain exceeds usize"))?,
+        line_count.saturating_sub(1),
+        "open-line split count",
+    )?;
+    pairing_count
+        .checked_mul(adjoint_order_count)
+        .and_then(|value| value.checked_mul(split_count))
+        .ok_or_else(|| invalid("LC open-line flow count exceeds usize"))
+}
+
+/// The lines-and-traces flow blocks of the allowed groupings: every cyclic
+/// order of every trace (anchored at its minimum label), ordered by (number
+/// of traces, trace words); each block holds the ordinary open-line flows of
+/// the remaining adjoint labels.
+fn line_trace_blocks(
+    partitions: &[ClosedTraceGroupingV1],
+    adjoint_labels: &[u32],
+    line_count: usize,
+) -> RusticolResult<Box<[LineTraceBlockV1]>> {
+    type BlockKey = (Box<[Box<[u32]>]>, Box<[u32]>);
+    let mut keys = Vec::<BlockKey>::new();
+    for grouping in partitions {
+        if grouping.is_empty() {
+            return Err(integrity("closed-trace grouping has no trace"));
+        }
+        let mut in_traces = BTreeSet::new();
+        for trace in grouping.iter() {
+            if trace.len() < 2 || trace.windows(2).any(|pair| pair[0] >= pair[1]) {
+                return Err(integrity("closed-trace grouping is not canonical"));
+            }
+            for label in trace.iter() {
+                if adjoint_labels.binary_search(label).is_err() || !in_traces.insert(*label) {
+                    return Err(integrity(
+                        "closed-trace grouping names a non-adjoint or repeated label",
+                    ));
+                }
+            }
+        }
+        let remaining = adjoint_labels
+            .iter()
+            .copied()
+            .filter(|label| !in_traces.contains(label))
+            .collect::<Box<[u32]>>();
+        let orders = grouping
+            .iter()
+            .map(|trace| checked_factorial(trace.len() - 1, "closed-trace cyclic orders"))
+            .collect::<RusticolResult<Vec<_>>>()?;
+        let total = checked_product(orders.iter().copied(), "closed-trace order count")?;
+        for mut rank in 0..total {
+            let mut words = Vec::with_capacity(grouping.len());
+            for (trace, count) in grouping.iter().zip(&orders).rev() {
+                let mut word = vec![trace[0]];
+                word.extend(nth_permutation(&trace[1..], rank % count)?);
+                rank /= count;
+                words.push(word.into_boxed_slice());
+            }
+            words.reverse();
+            keys.push((words.into_boxed_slice(), remaining.clone()));
+        }
+    }
+    keys.sort_unstable_by(|left, right| {
+        left.0
+            .len()
+            .cmp(&right.0.len())
+            .then_with(|| left.0.cmp(&right.0))
+    });
+    if keys.windows(2).any(|pair| pair[0].0 == pair[1].0) {
+        return Err(integrity("closed-trace groupings repeat a trace word"));
+    }
+    let mut offset = 0usize;
+    keys.into_iter()
+        .map(|(traces, remaining_adjoint_labels)| {
+            let count = open_line_flow_count(line_count, remaining_adjoint_labels.len())?;
+            let block = LineTraceBlockV1 {
+                traces,
+                remaining_adjoint_labels,
+                offset,
+                count,
+            };
+            offset = offset
+                .checked_add(count)
+                .ok_or_else(|| invalid("lines-and-traces flow count exceeds usize"))?;
+            Ok(block)
+        })
+        .collect()
 }
 
 fn reflected_trace_word(word: &[u32]) -> RusticolResult<Vec<u32>> {
@@ -1648,6 +1999,8 @@ mod tests {
             reference_unfolded_color_ordinal: None,
             trace_reflections_folded: false,
             helicity_count,
+            ordinary_color_count: color_count,
+            line_trace_blocks: Box::default(),
             color_count,
         }
     }
@@ -2027,5 +2380,135 @@ mod tests {
         }
         assert!(adapter.parse_color_id("flow:3,5,6,4,2,1").is_err());
         assert!(adapter.parse_color_id("flow:2,5,1,4,6,3").is_err());
+    }
+
+    fn with_line_trace_partitions(
+        mut adapter: OnTheFlyCompactSelectorAdapterV1,
+        partitions: &[&[&[u32]]],
+    ) -> OnTheFlyCompactSelectorAdapterV1 {
+        let partitions = partitions
+            .iter()
+            .map(|grouping| {
+                grouping
+                    .iter()
+                    .map(|trace| trace.to_vec().into_boxed_slice())
+                    .collect()
+            })
+            .collect::<Vec<_>>();
+        adapter.line_trace_blocks = line_trace_blocks(
+            &partitions,
+            &adapter.adjoint_labels,
+            adapter.fundamental_labels.len(),
+        )
+        .unwrap();
+        adapter.color_count = adapter.ordinary_color_count
+            + adapter
+                .line_trace_blocks
+                .last()
+                .map_or(0, |block| block.offset + block.count);
+        adapter
+    }
+
+    /// `g(1) g(2) g(3) > t(4) t~(5)` with closed traces {1, 2} (gluon 3 on
+    /// the line) and {1, 2, 3}: the lines-and-traces flows follow the
+    /// ordinary axis in (number of traces, trace words) order, each with the
+    /// ordinary open-line flows of the remaining gluons.
+    #[test]
+    fn lines_and_traces_flows_follow_the_ordinary_axis_in_planner_order() {
+        let adapter = with_line_trace_partitions(
+            adapter(&[
+                (1, OnTheFlyExternalColorRoleV1::Adjoint, &[-1, 1]),
+                (2, OnTheFlyExternalColorRoleV1::Adjoint, &[-1, 1]),
+                (3, OnTheFlyExternalColorRoleV1::Adjoint, &[-1, 1]),
+                (4, OnTheFlyExternalColorRoleV1::Fundamental, &[-1, 1]),
+                (5, OnTheFlyExternalColorRoleV1::Antifundamental, &[-1, 1]),
+            ]),
+            &[&[&[1, 2]], &[&[1, 2, 3]]],
+        );
+        assert_eq!(adapter.ordinary_color_count, 6);
+        assert_eq!(adapter.color_count(), 9);
+        let expected = ["flow:4,3,5|1,2", "flow:4,5|1,2,3", "flow:4,5|1,3,2"];
+        for (offset, id) in expected.iter().enumerate() {
+            let index = 6 + offset;
+            let (word, selector) = adapter.color_at(index).unwrap();
+            assert_eq!(canonical_color_id(&word), *id);
+            assert_eq!(adapter.color_ordinal(&word).unwrap(), index);
+            let (parsed, parsed_selector) = adapter.parse_color_id(id).unwrap();
+            assert_eq!(parsed, word);
+            assert_eq!(parsed_selector, selector);
+            assert!(matches!(
+                selector,
+                OnTheFlyLcSelectorV1::LinesAndTraces { .. }
+            ));
+        }
+        let (word, _) = adapter.color_at(6).unwrap();
+        assert_eq!(
+            flattened_color_word(&word).collect::<Vec<_>>(),
+            [4, 3, 5, 1, 2]
+        );
+        // The ordinary axis is unchanged.
+        for index in 0..6 {
+            let (word, _) = adapter.color_at(index).unwrap();
+            assert!(!word.contains(&TRACE_SEPARATOR));
+            assert_eq!(adapter.color_ordinal(&word).unwrap(), index);
+        }
+        // Not allowed: a grouping not in the policy, an unanchored trace, a
+        // trace gluon also on the line, a gluon missing.
+        for id in [
+            "flow:4,1,5|2,3",
+            "flow:4,3,5|2,1",
+            "flow:4,1,5|1,2",
+            "flow:4,5|1,2",
+        ] {
+            assert!(adapter.parse_color_id(id).is_err(), "{id}");
+        }
+        assert!(adapter.color_at(9).is_err());
+    }
+
+    /// An artifact alias relabels a lines-and-traces flow label by label and
+    /// re-anchors each trace at its minimum public label.
+    #[test]
+    fn lines_and_traces_ids_follow_alias_permutations_with_reanchored_traces() {
+        let representative = with_line_trace_partitions(
+            adapter(&[
+                (1, OnTheFlyExternalColorRoleV1::Adjoint, &[-1, 1]),
+                (2, OnTheFlyExternalColorRoleV1::Adjoint, &[-1, 1]),
+                (3, OnTheFlyExternalColorRoleV1::Adjoint, &[-1, 1]),
+                (4, OnTheFlyExternalColorRoleV1::Fundamental, &[-1, 1]),
+                (5, OnTheFlyExternalColorRoleV1::Antifundamental, &[-1, 1]),
+            ]),
+            &[&[&[1, 2, 3]]],
+        );
+        let (word, _) = representative.parse_color_id("flow:4,5|1,2,3").unwrap();
+        let ordinal = representative.color_ordinal(&word).unwrap();
+        // Public slots: representative 1 -> 3, 2 -> 1, 3 -> 2.
+        let aliased = representative
+            .with_public_permutation(&[2, 0, 1, 3, 4])
+            .unwrap();
+        let public = aliased.public_labels_from_representative(&word).unwrap();
+        assert_eq!(canonical_color_id(&public), "flow:4,5|1,2,3");
+        let (parsed, _) = aliased.parse_color_id("flow:4,5|1,2,3").unwrap();
+        assert_eq!(parsed, word);
+        assert_eq!(aliased.color_ordinal(&parsed).unwrap(), ordinal);
+        assert!(aliased.parse_color_id("flow:4,5|2,3,1").is_err());
+    }
+
+    #[test]
+    fn line_trace_blocks_reject_non_canonical_groupings() {
+        let adjoints = [1, 2, 3];
+        let grouping = |traces: &[&[u32]]| {
+            vec![
+                traces
+                    .iter()
+                    .map(|trace| trace.to_vec().into_boxed_slice())
+                    .collect::<Box<[_]>>(),
+            ]
+        };
+        assert!(line_trace_blocks(&grouping(&[&[2, 1]]), &adjoints, 1).is_err());
+        assert!(line_trace_blocks(&grouping(&[&[1]]), &adjoints, 1).is_err());
+        assert!(line_trace_blocks(&grouping(&[&[1, 4]]), &adjoints, 1).is_err());
+        assert!(line_trace_blocks(&grouping(&[&[1, 2], &[2, 3]]), &adjoints, 1).is_err());
+        assert!(line_trace_blocks(&grouping(&[]), &adjoints, 1).is_err());
+        assert!(line_trace_blocks(&[], &adjoints, 1).unwrap().is_empty());
     }
 }

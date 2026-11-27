@@ -381,6 +381,9 @@ pub(crate) enum OnTheFlyCouplingOrderPolicyV1 {
     Explicit = 1,
 }
 
+/// One allowed closed-trace grouping: its traces, each a list of sources.
+pub(crate) type ClosedTraceGroupingV1 = Box<[Box<[u32]>]>;
+
 /// Compact immutable process input for one on-the-fly lane.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) struct OnTheFlyProcessSeedV1 {
@@ -402,6 +405,14 @@ pub(crate) struct OnTheFlyProcessSeedV1 {
     /// already been resolved.
     pub(super) coupling_limits: Box<[Option<u32>]>,
     pub(super) pairing_classes: Box<[OnTheFlyPairingClassV1]>,
+    /// Allowed closed-trace groupings of the lines-and-traces colour sectors,
+    /// in construction source slots: each grouping a list of traces ordered
+    /// by first slot, each trace its strictly increasing adjoint slots.
+    /// Empty for every process without such sectors; it is not part of the
+    /// persisted seed but bound from the authenticated selector policy at load
+    /// (`with_closed_trace_partitions`), and enters the semantic digest only
+    /// when nonempty.
+    pub(super) closed_trace_partitions: Box<[ClosedTraceGroupingV1]>,
     pub(super) semantic_digest: SemanticDigest,
 }
 
@@ -520,6 +531,7 @@ impl OnTheFlyProcessSeedV1 {
             coupling_hierarchies: coupling_hierarchies.into_boxed_slice(),
             coupling_limits: coupling_limits.into_boxed_slice(),
             pairing_classes: pairing_classes.into_boxed_slice(),
+            closed_trace_partitions: Box::default(),
             semantic_digest: SemanticDigest::new([1; 32])?,
         };
         result.semantic_digest = result.compute_digest()?;
@@ -542,6 +554,7 @@ impl OnTheFlyProcessSeedV1 {
             coupling_hierarchies,
             coupling_limits,
             pairing_classes,
+            closed_trace_partitions: _,
             semantic_digest: _,
         } = self;
         let source_anchors = source_anchors
@@ -688,7 +701,116 @@ impl OnTheFlyProcessSeedV1 {
         for pairing_class in &self.pairing_classes {
             hash_digest(&mut hash, pairing_class.semantic_digest);
         }
+        // Bound only when present: every seed without lines-and-traces
+        // sectors keeps its digest, families and caches.
+        if !self.closed_trace_partitions.is_empty() {
+            hash.update(b"pyamplicol-on-the-fly-closed-trace-partitions-v1\0");
+            hash_len(
+                &mut hash,
+                self.closed_trace_partitions.len(),
+                "closed-trace partitions",
+            )?;
+            for grouping in &self.closed_trace_partitions {
+                hash_len(&mut hash, grouping.len(), "closed-trace grouping")?;
+                for trace in grouping {
+                    hash_len(&mut hash, trace.len(), "closed trace")?;
+                    for slot in trace {
+                        hash.update(slot.to_le_bytes());
+                    }
+                }
+            }
+        }
         final_digest(hash)
+    }
+
+    /// Bind the allowed closed-trace groupings of the lines-and-traces colour
+    /// sectors, given in the seed's public external labels (the selector
+    /// policy's `line_trace_partitions`).  Every trace needs at least two
+    /// adjoint externals and the process needs open-line endpoints.  An empty
+    /// list leaves the seed unchanged.
+    pub(crate) fn with_closed_trace_partitions(
+        mut self,
+        partitions: &[Vec<Vec<u32>>],
+    ) -> RusticolResult<Self> {
+        if partitions.is_empty() {
+            return Ok(self);
+        }
+        if self.pairing_classes.is_empty() {
+            return Err(invalid(
+                "closed-trace partitions require a process with open colour lines",
+            ));
+        }
+        let slot_by_label = self
+            .source_anchors
+            .iter()
+            .map(|anchor| (anchor.external_label, anchor))
+            .collect::<BTreeMap<_, _>>();
+        let mut result = Vec::with_capacity(partitions.len());
+        for grouping in partitions {
+            let mut traces = Vec::with_capacity(grouping.len());
+            let mut seen = BTreeSet::new();
+            for trace in grouping {
+                let mut slots = trace
+                    .iter()
+                    .map(|label| {
+                        let anchor = slot_by_label.get(label).ok_or_else(|| {
+                            invalid("closed-trace partition names an unknown external label")
+                        })?;
+                        if anchor.color_role != OnTheFlyExternalColorRoleV1::Adjoint
+                            || !seen.insert(anchor.source_slot)
+                        {
+                            return Err(invalid(
+                                "closed-trace partition must name distinct adjoint externals",
+                            ));
+                        }
+                        Ok(anchor.source_slot)
+                    })
+                    .collect::<RusticolResult<Vec<_>>>()?;
+                if slots.len() < 2 {
+                    return Err(invalid(
+                        "a closed trace needs at least two adjoint externals",
+                    ));
+                }
+                slots.sort_unstable();
+                traces.push(slots.into_boxed_slice());
+            }
+            if traces.is_empty() {
+                return Err(invalid("a closed-trace grouping has no trace"));
+            }
+            traces.sort_unstable();
+            result.push(traces.into_boxed_slice());
+        }
+        result.sort_unstable();
+        if result.windows(2).any(|pair| pair[0] == pair[1]) {
+            return Err(invalid("closed-trace partitions repeat a grouping"));
+        }
+        self.closed_trace_partitions = result.into_boxed_slice();
+        self.semantic_digest = self.compute_digest()?;
+        Ok(self)
+    }
+
+    /// Whether the closed traces of a candidate colour forest (their source
+    /// slots, as sets) form one allowed grouping.
+    pub(crate) fn admits_closed_trace_grouping(&self, traces: &[&[u32]]) -> bool {
+        if traces.is_empty() || self.closed_trace_partitions.is_empty() {
+            return false;
+        }
+        let mut sets = traces
+            .iter()
+            .map(|trace| {
+                let mut slots = trace.to_vec();
+                slots.sort_unstable();
+                slots.into_boxed_slice()
+            })
+            .collect::<Vec<_>>();
+        sets.sort_unstable();
+        self.closed_trace_partitions
+            .binary_search_by(|grouping| grouping.as_ref().cmp(sets.as_slice()))
+            .is_ok()
+    }
+
+    pub(crate) fn has_closed_trace_partitions(&self) -> bool {
+        !self.closed_trace_partitions.is_empty()
     }
 
     pub(crate) const fn semantic_digest(&self) -> SemanticDigest {
@@ -897,6 +1019,7 @@ mod tests {
             coupling_hierarchies: _,
             coupling_limits: _,
             pairing_classes,
+            closed_trace_partitions: _,
             semantic_digest: _,
         } = seed;
         OnTheFlyProcessSeedV1::new(

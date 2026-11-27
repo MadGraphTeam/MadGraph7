@@ -106,6 +106,12 @@ pub(super) fn load_on_the_fly_native_runtime(
             "on-the-fly execution metadata does not identify its decoded process seed",
         ));
     }
+    // The allowed closed-trace groupings of lines-and-traces colour sectors
+    // come from the authenticated selector policy; binding them changes the
+    // seed's semantic identity (and so its families and caches) only for such
+    // processes.
+    let seed =
+        seed.with_closed_trace_partitions(&manifest.selector_policy.line_trace_partitions)?;
     let (mut pack, payload_root) = load_prepared_pack(artifact, manifest)?;
     let raw_templates = pack.recurrence_template.take().ok_or_else(|| {
         RusticolError::compatibility(
@@ -468,6 +474,16 @@ fn selector_policy(
             .clone()
             .map(Vec::into_boxed_slice),
         trace_reflections_folded: policy.trace_reflections_folded,
+        line_trace_partitions: policy
+            .line_trace_partitions
+            .iter()
+            .map(|grouping| {
+                grouping
+                    .iter()
+                    .map(|trace| trace.clone().into_boxed_slice())
+                    .collect()
+            })
+            .collect(),
     }
 }
 
@@ -879,6 +895,10 @@ fn build_common_runtime(
         amplitude_output_count: 0,
         lc_topology_replay_enabled: false,
         zero_color_flows_declared: false,
+        line_trace_sectors_declared: manifest
+            .required_runtime_capabilities
+            .iter()
+            .any(|capability| capability == LINE_TRACE_COLOR_SECTORS_CAPABILITY),
         zero_color_indices: BTreeSet::new(),
         lc_topology_replay_mappings: Arc::new(Vec::new()),
         lc_topology_replay_public_mappings: Vec::new(),

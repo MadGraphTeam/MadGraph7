@@ -11,9 +11,10 @@ use super::recurrence_manifest::{
     RecurrenceParameterProjection, RecurrenceParticleMass, RecurrenceRuntimeParameter,
 };
 use super::{
-    ON_THE_FLY_CONTRACTED_COLOR_RUNTIME_CAPABILITY, ON_THE_FLY_LC_COLOR_RUNTIME_CAPABILITY,
-    ON_THE_FLY_RUNTIME_CAPABILITY, QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY,
-    SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY, confined_internal_path,
+    LINE_TRACE_COLOR_SECTORS_CAPABILITY, ON_THE_FLY_CONTRACTED_COLOR_RUNTIME_CAPABILITY,
+    ON_THE_FLY_LC_COLOR_RUNTIME_CAPABILITY, ON_THE_FLY_RUNTIME_CAPABILITY,
+    QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY, SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY,
+    confined_internal_path,
 };
 use crate::recurrence::RECURRENCE_COLOR_CONTRACTION_CODEC_ABI;
 use crate::recurrence::on_the_fly::{
@@ -117,6 +118,11 @@ pub(super) struct OnTheFlySelectorPolicy {
     pub(super) reference_color_word: Option<Vec<u32>>,
     pub(super) trace_reflections_folded: bool,
     pub(super) selector_census: OnTheFlySelectorCensus,
+    /// Allowed closed-trace groupings of the lines-and-traces colour flows:
+    /// each grouping a list of traces, each trace the sorted public labels of
+    /// its adjoint externals; written by generation only when non-empty.
+    #[serde(default)]
+    pub(super) line_trace_partitions: Vec<Vec<Vec<u32>>>,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq)]
@@ -253,6 +259,9 @@ impl OnTheFlyExecutionManifest {
         )) {
             expected.insert(QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY);
         }
+        if !self.selector_policy.line_trace_partitions.is_empty() {
+            expected.insert(LINE_TRACE_COLOR_SECTORS_CAPABILITY);
+        }
         if actual.len() != self.required_runtime_capabilities.len() || actual != expected {
             return Err(RusticolError::integrity(format!(
                 "on-the-fly execution must require exactly {expected:?}"
@@ -298,6 +307,7 @@ impl OnTheFlySelectorPolicy {
             ));
         }
         self.selector_census.validate()?;
+        validate_line_trace_partitions(&self.line_trace_partitions)?;
         let coverage_matches = matches!(
             (color_accuracy, self.color_coverage),
             ("lc", OnTheFlyColorCoverage::Complete)
@@ -316,6 +326,36 @@ impl OnTheFlySelectorPolicy {
         }
         Ok(())
     }
+}
+
+/// Canonical form of `line_trace_partitions`: groupings strictly sorted, each
+/// a nonempty list of traces strictly ordered by first label, each trace >= 2
+/// strictly increasing positive labels, no label in two traces of a grouping.
+fn validate_line_trace_partitions(partitions: &[Vec<Vec<u32>>]) -> RusticolResult<()> {
+    let malformed = || {
+        RusticolError::artifact(
+            "on-the-fly line-trace partitions are not canonical sorted label groupings",
+        )
+    };
+    if partitions.windows(2).any(|pair| pair[0] >= pair[1]) {
+        return Err(malformed());
+    }
+    for grouping in partitions {
+        if grouping.is_empty() || grouping.windows(2).any(|pair| pair[0][0] >= pair[1][0]) {
+            return Err(malformed());
+        }
+        let mut seen = BTreeSet::new();
+        for trace in grouping {
+            if trace.len() < 2
+                || trace.contains(&0)
+                || trace.windows(2).any(|pair| pair[0] >= pair[1])
+                || trace.iter().any(|label| !seen.insert(*label))
+            {
+                return Err(malformed());
+            }
+        }
+    }
+    Ok(())
 }
 
 impl OnTheFlySelectorCensus {
@@ -1124,5 +1164,43 @@ mod tests {
         let mut unknown_field = manifest();
         unknown_field["runtime_metadata"]["process_seed_identity"]["opaque"] = json!(true);
         assert!(parse(&unknown_field).is_err());
+    }
+
+    #[test]
+    fn line_trace_partitions_require_exactly_the_line_trace_capability() {
+        parse(&manifest()).unwrap();
+        let mut value = manifest();
+        value["selector_policy"]["line_trace_partitions"] = json!([[[1, 2]]]);
+        assert!(parse(&value).is_err(), "partitions without the capability");
+        value["required_runtime_capabilities"] = json!([
+            LINE_TRACE_COLOR_SECTORS_CAPABILITY,
+            ON_THE_FLY_LC_COLOR_RUNTIME_CAPABILITY,
+            ON_THE_FLY_RUNTIME_CAPABILITY,
+        ]);
+        let parsed = parse(&value).unwrap();
+        assert_eq!(
+            parsed.selector_policy.line_trace_partitions,
+            [vec![vec![1, 2]]]
+        );
+        let mut capability_only = manifest();
+        capability_only["required_runtime_capabilities"] =
+            value["required_runtime_capabilities"].clone();
+        assert!(
+            parse(&capability_only).is_err(),
+            "capability without partitions"
+        );
+        for malformed in [
+            json!([[[2, 1]]]),
+            json!([[[1]]]),
+            json!([[[0, 1]]]),
+            json!([[]]),
+            json!([[[1, 2], [2, 3]]]),
+            json!([[[3, 4]], [[1, 2]]]),
+            json!([[[1, 2]], [[1, 2]]]),
+        ] {
+            let mut bad = value.clone();
+            bad["selector_policy"]["line_trace_partitions"] = malformed.clone();
+            assert!(parse(&bad).is_err(), "{malformed}");
+        }
     }
 }
