@@ -1047,6 +1047,7 @@ fn reconstruct_seed_in_projection_domain(
         coupling_hierarchies: _,
         coupling_limits: _,
         pairing_classes,
+        closed_trace_partitions: _,
         semantic_digest: _,
     } = retained_seed;
     let reconstructed = OnTheFlyProcessSeedV1::new(
@@ -1341,6 +1342,7 @@ mod source_domain_tests {
             coupling_hierarchies: _,
             coupling_limits: _,
             pairing_classes,
+            closed_trace_partitions: _,
             semantic_digest: _,
         } = seed;
         let mut source_anchors = source_anchors.into_vec();

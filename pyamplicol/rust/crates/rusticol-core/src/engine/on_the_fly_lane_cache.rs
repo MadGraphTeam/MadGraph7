@@ -99,6 +99,11 @@ impl OnTheFlyNativeRuntime {
         self.qed_order_weights.is_some()
     }
 
+    /// Whether the lane's seed has lines-and-traces colour sectors.
+    pub(in super::super) fn has_line_trace_sectors(&self) -> bool {
+        self.seed().has_closed_trace_partitions()
+    }
+
     pub(in super::super) fn restore_snapshot(
         &mut self,
         snapshot: OnTheFlyLaneSnapshotV1,

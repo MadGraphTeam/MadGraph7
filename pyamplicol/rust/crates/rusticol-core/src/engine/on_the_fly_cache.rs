@@ -15,6 +15,10 @@ const VERSION: u32 = 1;
 /// followed by the family's weighted closure factors (released readers,
 /// which know version 1 only, refuse it).
 const QED_ORDER_WEIGHTED_VERSION: u32 = 2;
+/// Added to the version of a cache of a lane with lines-and-traces colour
+/// sectors (versions 3 and 4: the contents of versions 1 and 2), so that a
+/// reader predating such sectors refuses it.
+const LINE_TRACE_VERSION_OFFSET: u32 = 2;
 static TEMP_ID: AtomicU64 = AtomicU64::new(0);
 
 #[derive(bincode::Encode, bincode::Decode, Debug, PartialEq)]
@@ -32,12 +36,21 @@ impl Header {
             &runtime.execution_lane,
             NativeExecutionLane::OnTheFly(lane) if lane.lane.is_qed_order_weighted()
         );
+        let line_trace = matches!(
+            &runtime.execution_lane,
+            NativeExecutionLane::OnTheFly(lane) if lane.lane.has_line_trace_sectors()
+        );
+        let version = if weighted {
+            QED_ORDER_WEIGHTED_VERSION
+        } else {
+            VERSION
+        };
         Self {
             magic: MAGIC,
-            version: if weighted {
-                QED_ORDER_WEIGHTED_VERSION
+            version: if line_trace {
+                version + LINE_TRACE_VERSION_OFFSET
             } else {
-                VERSION
+                version
             },
             artifact_id: runtime.artifact_id.clone(),
             process_key: runtime.process_key.clone(),
@@ -193,7 +206,8 @@ pub(super) fn load(owner: &mut NativeRuntime, path: &Path) -> RusticolResult<()>
     let mut reader = open_snapshot(path)?;
     let header: Header = decode(&mut reader)?;
     if header.magic != MAGIC
-        || (header.version != VERSION && header.version != QED_ORDER_WEIGHTED_VERSION)
+        || !(VERSION..=QED_ORDER_WEIGHTED_VERSION + LINE_TRACE_VERSION_OFFSET)
+            .contains(&header.version)
     {
         return Err(RusticolError::compatibility(
             "unsupported OTF cache format; save it with this version",
@@ -206,7 +220,9 @@ pub(super) fn load(owner: &mut NativeRuntime, path: &Path) -> RusticolResult<()>
     }
     let identity: Option<OnTheFlySelectionIdentityV1> = decode(&mut reader)?;
     let lane: OnTheFlyLaneSnapshotV1 = decode(&mut reader)?;
-    let qed_closure_factors: Vec<(u32, i32)> = if header.version == QED_ORDER_WEIGHTED_VERSION {
+    // The header equals this runtime's, so its version also carries this
+    // lane's line-trace offset; the weighted bit is the version's parity.
+    let qed_closure_factors: Vec<(u32, i32)> = if header.version.is_multiple_of(2) {
         decode(&mut reader)?
     } else {
         Vec::new()

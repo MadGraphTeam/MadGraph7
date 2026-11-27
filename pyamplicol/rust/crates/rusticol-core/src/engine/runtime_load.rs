@@ -3354,6 +3354,10 @@ impl ExecutionRuntime {
                 .required_runtime_capabilities
                 .iter()
                 .any(|capability| capability == COMPILED_ZERO_COLOR_FLOWS_CAPABILITY),
+            line_trace_sectors_declared: manifest
+                .required_runtime_capabilities
+                .iter()
+                .any(|capability| capability == LINE_TRACE_COLOR_SECTORS_CAPABILITY),
             zero_color_indices: BTreeSet::new(),
             lc_topology_replay_mappings: Arc::new(topology_replay_mappings),
             lc_topology_replay_public_mappings: topology_replay_public_mappings,
@@ -4265,6 +4269,15 @@ fn ensure_execution_capabilities_supported(manifest: &ExecutionManifest) -> Rust
             ));
         }
         execution_capabilities.insert(COMPILED_ZERO_COLOR_FLOWS_CAPABILITY.to_string());
+    }
+    // A lines-and-traces colour basis is physics, checked when it is attached
+    // (`ExecutionRuntime::attach_physics`).
+    if manifest
+        .required_runtime_capabilities
+        .iter()
+        .any(|capability| capability == LINE_TRACE_COLOR_SECTORS_CAPABILITY)
+    {
+        execution_capabilities.insert(LINE_TRACE_COLOR_SECTORS_CAPABILITY.to_string());
     }
     // A QED-order-weighted primary execution declares the capability; its
     // nested selector executions inherit it from the primary.

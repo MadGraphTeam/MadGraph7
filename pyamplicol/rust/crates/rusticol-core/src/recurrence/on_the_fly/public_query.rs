@@ -399,9 +399,25 @@ pub(super) fn components_match_physical_lc_selector(
                     == OnTheFlyExternalColorRoleV1::Adjoint
             });
     }
-    !components.is_empty()
+    // Closed adjoint traces beside the open lines are a physical selector
+    // only as one of the seed's allowed lines-and-traces groupings.
+    let traces = components
+        .iter()
+        .filter(|component| component.kind() == LCColorComponentKind::Trace)
+        .map(LCColorComponent::source_slots)
+        .collect::<Vec<_>>();
+    if !traces.is_empty() && !seed.admits_closed_trace_grouping(&traces) {
+        return false;
+    }
+    components.len() > traces.len()
         && components.iter().all(|component| {
             let slots = component.source_slots();
+            if component.kind() == LCColorComponentKind::Trace {
+                return slots.iter().all(|slot| {
+                    seed.source_anchors[*slot as usize].color_role
+                        == OnTheFlyExternalColorRoleV1::Adjoint
+                });
+            }
             component.kind() == LCColorComponentKind::OpenString
                 && slots.len() >= 2
                 && seed.source_anchors[slots[0] as usize].color_role
@@ -438,11 +454,12 @@ pub(super) fn physical_lc_selector_closure_anchor(
         return components[0].source_slots().last().copied();
     }
 
-    let minimum_colored_slot = colored_source_slots(seed).into_iter().next()?;
     let mut blocks = components
         .iter()
+        .filter(|component| component.kind() == LCColorComponentKind::OpenString)
         .map(LCColorComponent::source_slots)
         .collect::<Vec<_>>();
+    let minimum_colored_slot = blocks.iter().copied().flatten().copied().min()?;
     blocks.sort_unstable_by(|left, right| left[0].cmp(&right[0]).then_with(|| left.cmp(right)));
     let first = blocks
         .iter()

@@ -3651,6 +3651,7 @@ fn validate_runtime_capabilities(
         RuntimeCapability::CompiledColorTopologyLanesV1,
         RuntimeCapability::CompiledZeroColorFlowsV1,
         RuntimeCapability::QedOrderWeightedCouplingsV1,
+        RuntimeCapability::LineTraceColorSectorsV1,
         RuntimeCapability::CompiledHelicityDualLaneV1,
         RuntimeCapability::CompiledHelicityPrimaryRecurrenceV1,
         RuntimeCapability::CompiledHelicitySelectorUnionV1,

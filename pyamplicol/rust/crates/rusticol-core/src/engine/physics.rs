@@ -236,6 +236,14 @@ impl PhysicsRuntime {
             .collect()
     }
 
+    /// Whether the LC colour axis holds a lines-and-traces flow (public ID
+    /// `flow:<open-line labels>|<trace labels>|...`).
+    pub(super) fn has_line_trace_lc_flows(&self) -> bool {
+        self.manifest.color_components.iter().any(|component| {
+            matches!(component, PhysicsColorComponentV1::LcFlow(flow) if flow.id.contains('|'))
+        })
+    }
+
     pub(super) fn color_is_computed(&self, index: usize) -> bool {
         match &self.manifest.color_components[index] {
             PhysicsColorComponentV1::LcFlow(flow) => flow.computed,
@@ -866,6 +874,16 @@ impl ExecutionRuntime {
                 ));
             }
             self.zero_color_indices = zero;
+        }
+        // A contracted colour axis has no public flow to show the sector; its
+        // declaration is then bound by the plan (recurrence) or the selector
+        // policy (on-the-fly), and taken as declared by compiled and eager.
+        if physics.manifest.color_accuracy.as_str() == "lc"
+            && physics.has_line_trace_lc_flows() != self.line_trace_sectors_declared
+        {
+            return Err(RusticolError::integrity(
+                "the execution's line-trace colour-sector capability disagrees with its LC colour flows",
+            ));
         }
         let zero_color_indices = self.zero_color_indices.clone();
         if let Some(sum_runtime) = self.helicity_sum_runtime.as_mut() {

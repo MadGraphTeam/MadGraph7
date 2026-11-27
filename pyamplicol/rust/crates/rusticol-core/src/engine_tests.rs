@@ -4418,6 +4418,7 @@ pub(super) fn empty_generic_runtime() -> ExecutionRuntime {
         amplitude_output_count: 0,
         lc_topology_replay_enabled: false,
         zero_color_flows_declared: false,
+        line_trace_sectors_declared: false,
         zero_color_indices: BTreeSet::new(),
         lc_topology_replay_mappings: Arc::new(Vec::new()),
         lc_topology_replay_public_mappings: Vec::new(),
@@ -4737,6 +4738,7 @@ fn scalar_on_the_fly_native_runtime_with_color_contraction(
             color_basis: Default::default(),
             reference_color_word: None,
             trace_reflections_folded: false,
+            line_trace_partitions: Box::default(),
         },
     )
     .unwrap();
