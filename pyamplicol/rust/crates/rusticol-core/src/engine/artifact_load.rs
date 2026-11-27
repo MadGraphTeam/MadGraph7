@@ -998,6 +998,7 @@ fn split_line_trace_color_id(id: &str) -> RusticolResult<Option<(Vec<usize>, Vec
     };
     let mut words = payload.split('|').map(|word| {
         word.split(',')
+            .filter(|label| !word.is_empty() || !label.is_empty())
             .map(|label| {
                 label.parse::<usize>().map_err(|_| {
                     RusticolError::artifact(format!("LC color-flow ID {id:?} has an invalid label"))

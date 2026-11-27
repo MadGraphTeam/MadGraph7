@@ -442,9 +442,9 @@ impl DirectLineTraceSectorDescriptor {
                 "line-trace sector descriptor names an absent physical sector",
             ));
         }
-        if self.open_words.is_empty() || self.trace_words.is_empty() {
+        if self.trace_words.is_empty() || self.open_words.len() + self.trace_words.len() < 2 {
             return Err(invalid(
-                "a line-trace sector needs at least one open string and one closed trace",
+                "a line-trace sector needs a closed trace beside an open string or a second trace",
             ));
         }
         let mut seen = BTreeSet::new();

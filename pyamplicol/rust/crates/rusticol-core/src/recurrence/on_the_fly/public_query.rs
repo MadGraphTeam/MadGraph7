@@ -392,12 +392,23 @@ pub(super) fn components_match_physical_lc_selector(
         return components.is_empty() && seed.pairing_classes.is_empty();
     }
     if seed.pairing_classes.is_empty() {
-        return components.len() == 1
-            && components[0].kind() == LCColorComponentKind::Trace
-            && components[0].source_slots().iter().all(|slot| {
-                seed.source_anchors[*slot as usize].color_role
-                    == OnTheFlyExternalColorRoleV1::Adjoint
-            });
+        let all_adjoint_traces = components.iter().all(|component| {
+            component.kind() == LCColorComponentKind::Trace
+                && component.source_slots().iter().all(|slot| {
+                    seed.source_anchors[*slot as usize].color_role
+                        == OnTheFlyExternalColorRoleV1::Adjoint
+                })
+        });
+        // One trace, or (traces only, no open line) an allowed grouping of
+        // two or more closed traces.
+        return all_adjoint_traces
+            && (components.len() == 1
+                || seed.admits_closed_trace_grouping(
+                    &components
+                        .iter()
+                        .map(LCColorComponent::source_slots)
+                        .collect::<Vec<_>>(),
+                ));
     }
     // Closed adjoint traces beside the open lines are a physical selector
     // only as one of the seed's allowed lines-and-traces groupings.
@@ -451,7 +462,14 @@ pub(super) fn physical_lc_selector_closure_anchor(
         );
     }
     if seed.pairing_classes.is_empty() {
-        return components[0].source_slots().last().copied();
+        // The terminal endpoint of the trace holding the minimum source (the
+        // first trace word of a traces-only selector).
+        return components
+            .iter()
+            .min_by_key(|component| component.source_slots().first().copied())?
+            .source_slots()
+            .last()
+            .copied();
     }
 
     let mut blocks = components
@@ -489,6 +507,9 @@ fn decode_selector(
                 return Err(invalid(
                     "lines-and-traces selector requires at least one closed trace",
                 ));
+            }
+            if public_blocks.is_empty() {
+                return decode_closed_traces(seed, inverse, &public_traces);
             }
             decode_open_lines(seed, inverse, &public_blocks, &public_traces)
         }
@@ -659,6 +680,39 @@ fn decode_open_lines(
             "open-line selector failed its physical-shape proof",
         ));
     }
+    let selector_digest = selector_digest(&components)?;
+    Ok(DecodedSelector {
+        target_components: components,
+        closure_anchor_slot,
+        selector_digest,
+    })
+}
+
+/// Two or more closed adjoint traces without an open line (a traces-only
+/// lines-and-traces selector).  The closure anchor is the terminal endpoint
+/// of the trace holding the minimum source.
+fn decode_closed_traces(
+    seed: &OnTheFlyProcessSeedV1,
+    inverse: &[u32],
+    public_traces: &[Box<[u32]>],
+) -> RusticolResult<DecodedSelector> {
+    if !seed.pairing_classes.is_empty() || public_traces.len() < 2 {
+        return Err(invalid(
+            "a traces-only selector needs two or more traces and no open line",
+        ));
+    }
+    let traces = public_traces
+        .iter()
+        .map(|word| map_public_word(word, inverse, "closed trace"))
+        .collect::<RusticolResult<Vec<_>>>()?;
+    require_exact_colored_coverage(seed, &traces)?;
+    let mut components = traces
+        .into_iter()
+        .map(|trace| LCColorComponent::new(LCColorComponentKind::Trace, trace))
+        .collect::<RusticolResult<Vec<_>>>()?;
+    components.sort_unstable();
+    let closure_anchor_slot = physical_lc_selector_closure_anchor(seed, &components)
+        .ok_or_else(|| integrity("traces-only selector failed its physical-shape proof"))?;
     let selector_digest = selector_digest(&components)?;
     Ok(DecodedSelector {
         target_components: components,

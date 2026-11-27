@@ -130,12 +130,18 @@ fn leg_dependent_public_ids_have_no_length_cap() {
 
 #[test]
 fn lines_and_traces_colour_ids_may_separate_their_traces() {
-    for valid in ["flow:3,4|1,2", "flow:1,5,2|3,4|6,7", "flow:1,3,4,2"] {
+    for valid in [
+        "flow:3,4|1,2",
+        "flow:1,5,2|3,4|6,7",
+        "flow:1,3,4,2",
+        "flow:|1,2|3,4",
+    ] {
         validate_color_id(valid).unwrap();
     }
     for invalid in [
         "flow:3,4|",
         "flow:|1,2",
+        "flow:||1,2",
         "flow:3,4||1,2",
         "flow:3,a|1,2",
         "h:+1|-1",

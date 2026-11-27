@@ -263,6 +263,13 @@ fn direct_codec_writes_the_line_trace_section_only_when_present() {
 fn line_trace_descriptors_are_validated() {
     let valid = line_trace_descriptor();
     valid.validate(1, 4).unwrap();
+    DirectLineTraceSectorDescriptor {
+        physical_sector_id: 0,
+        open_words: Vec::new(),
+        trace_words: vec![vec![0, 1], vec![2, 3]],
+    }
+    .validate(1, 4)
+    .expect("two closed traces without an open line");
     for (label, descriptor, sectors, sources) in [
         ("absent sector", valid.clone(), 0, 4),
         ("absent source", valid.clone(), 1, 3),
@@ -279,6 +286,15 @@ fn line_trace_descriptors_are_validated() {
             "one-source trace",
             DirectLineTraceSectorDescriptor {
                 trace_words: vec![vec![0], vec![1]],
+                ..valid.clone()
+            },
+            1,
+            4,
+        ),
+        (
+            "one trace without an open line",
+            DirectLineTraceSectorDescriptor {
+                open_words: Vec::new(),
                 ..valid.clone()
             },
             1,

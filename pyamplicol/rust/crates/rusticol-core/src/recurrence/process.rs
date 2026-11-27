@@ -2424,6 +2424,21 @@ impl<'a> RecurrenceProcessInputView<'a> {
                         sector.closure_source_slot
                     )));
                 }
+            } else if kind == ProcessLCSectorKind::LinesAndTraces {
+                // A traces-only sector (no open line): v2 anchoring on the
+                // terminal endpoint of its first closed trace.
+                let expected_anchor = closed_traces_by_sector
+                    .get(&sector.sector_id)
+                    .and_then(|traces| traces.first())
+                    .and_then(|trace| trace.last())
+                    .copied();
+                if closure_algorithm != "canonical-lc-closure-anchor-v2"
+                    || Some(sector.closure_source_slot) != expected_anchor
+                {
+                    return Err(invalid(format!(
+                        "traces-only LC sector {sector_index} must anchor its v2 closure on the terminal endpoint of its first closed trace"
+                    )));
+                }
             } else if kind != ProcessLCSectorKind::Singlet {
                 return Err(invalid(format!(
                     "non-singlet LC sector {sector_index} has no color word for its closure anchor"
@@ -2459,10 +2474,14 @@ impl<'a> RecurrenceProcessInputView<'a> {
                     )));
                 }
                 ProcessLCSectorKind::LinesAndTraces
-                    if sector.open_string_range.count == 0 || !trace.is_empty() =>
+                    if !trace.is_empty()
+                        || (sector.open_string_range.count == 0
+                            && closed_traces_by_sector
+                                .get(&sector.sector_id)
+                                .is_none_or(|traces| traces.len() < 2)) =>
                 {
                     return Err(invalid(format!(
-                        "lines-and-traces LC sector {sector_index} needs open strings and carries its traces only as closed-trace rows"
+                        "lines-and-traces LC sector {sector_index} needs an open string or two closed traces and carries its traces only as closed-trace rows"
                     )));
                 }
                 _ => {}
@@ -4171,6 +4190,117 @@ mod tests {
             assert!(
                 validate_lines_and_traces_fixture(kind, &rows, case_digest).is_err(),
                 "{label} must be refused"
+            );
+        }
+    }
+
+    /// `g(0) g(1) > g(2) g(3)` through a Higgs between two gluon pairs: no
+    /// open line, closed traces `[0, 1]` and `[2, 3]` (sequences 1 and 2),
+    /// v2 anchored on the terminal endpoint of the first trace.
+    fn validate_traces_only_fixture(
+        closure_source_slot: u32,
+        closed_traces: &[ProcessLCClosedTraceRow],
+        algorithm: &'static str,
+    ) -> RusticolResult<()> {
+        let external_legs = (0..4_u32)
+            .map(|source_slot| ProcessExternalLegRow {
+                source_slot,
+                public_label: source_slot + 1,
+                physical_pdg: 21,
+                outgoing_pdg: 21,
+                is_initial: u8::from(source_slot < 2),
+                is_fermionic: 0,
+                source_state_range: test_range(0, 0),
+                momentum_mask_id: 0,
+                support_mask_id: 0,
+            })
+            .collect::<Vec<_>>();
+        let physical_sectors = [ProcessPhysicalLCSectorRow {
+            sector_id: 0,
+            public_id_string_id: 0,
+            kind: ProcessLCSectorKind::LinesAndTraces as u8,
+            closure_source_slot,
+            closure_proof_algorithm_string_id: 1,
+            closure_proof_digest_id: 0,
+            open_string_range: test_range(0, 0),
+            trace_sequence_id: 0,
+            singlet_sequence_id: 0,
+            word_sequence_id: 0,
+            support_mask_id: 0,
+        }];
+        let sequence_values = [0, 1, 2, 3];
+        let sequence_ranges = [test_range(0, 0), test_range(0, 2), test_range(2, 2)];
+        let catalogs = ProcessCatalogs {
+            strings: vec!["flow:|1,2|3,4", algorithm],
+            digests: vec![SemanticDigest::new(test_digest(35)).unwrap()],
+            factors: Vec::new(),
+        };
+        let input = RecurrenceProcessInputView {
+            input_abi: RECURRENCE_BUILDER_INPUT_ABI,
+            declared_input_digest: SemanticDigest::new(test_digest(36)).unwrap(),
+            fermion_pairing: None,
+            bitset_ranges: &[],
+            bitset_words: &[],
+            coupling_limits: &[],
+            digest_catalog: &[],
+            exact_factors: &[],
+            external_legs: &external_legs,
+            header: &[],
+            header_digests: &[],
+            lc_closed_traces: closed_traces,
+            lc_open_strings: &[],
+            normalization: &[],
+            parameter_projection: &[],
+            physical_lc_sectors: &physical_sectors,
+            public_lc_flows: &[],
+            replay_partitions: &[],
+            replay_targets: &[],
+            selected_public_flow_coverage: &[],
+            selected_source_coverage: &[],
+            semantic_template_references: &[],
+            source_states: &[],
+            string_ranges: &[],
+            string_bytes: &[],
+            u32_sequence_ranges: &sequence_ranges,
+            u32_sequence_values: &sequence_values,
+        };
+        input.validate_color_sectors(&catalogs)
+    }
+
+    #[test]
+    fn traces_only_sector_needs_two_traces_and_the_first_trace_anchor() {
+        let two = [closed_trace_row(0, 1), closed_trace_row(1, 2)];
+        validate_traces_only_fixture(1, &two, "canonical-lc-closure-anchor-v2")
+            .expect("two closed traces without an open line");
+        for (label, slot, rows, algorithm) in [
+            (
+                "anchor not on the first trace",
+                3,
+                &two[..],
+                "canonical-lc-closure-anchor-v2",
+            ),
+            (
+                "anchor at the trace's start",
+                0,
+                &two[..],
+                "canonical-lc-closure-anchor-v2",
+            ),
+            (
+                "one trace only",
+                1,
+                &two[..1],
+                "canonical-lc-closure-anchor-v2",
+            ),
+            (
+                "v3 without an open line",
+                1,
+                &two[..],
+                "canonical-lc-closure-anchor-v3",
+            ),
+        ] {
+            assert!(
+                validate_traces_only_fixture(slot, rows, algorithm).is_err(),
+                "{label}"
             );
         }
     }

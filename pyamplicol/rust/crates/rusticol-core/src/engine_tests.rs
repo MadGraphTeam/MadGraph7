@@ -1172,6 +1172,10 @@ fn process_group_member_relabels_flavours_and_reverses_lc_words() {
         "flow:7,6,5|1,3,2|4,8"
     );
     assert_eq!(
+        charge_conjugate_color_id("flow:|1,2,3|4,5"),
+        "flow:|1,3,2|4,5"
+    );
+    assert_eq!(
         charge_conjugate_color_id(&charge_conjugate_color_id("flow:5,6,7|1,2,3|4,8")),
         "flow:5,6,7|1,2,3|4,8"
     );

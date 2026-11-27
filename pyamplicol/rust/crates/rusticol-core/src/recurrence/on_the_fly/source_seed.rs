@@ -735,11 +735,11 @@ impl OnTheFlyProcessSeedV1 {
         if partitions.is_empty() {
             return Ok(self);
         }
-        if self.pairing_classes.is_empty() {
-            return Err(invalid(
-                "closed-trace partitions require a process with open colour lines",
-            ));
-        }
+        let adjoint_count = self
+            .source_anchors
+            .iter()
+            .filter(|anchor| anchor.color_role == OnTheFlyExternalColorRoleV1::Adjoint)
+            .count();
         let slot_by_label = self
             .source_anchors
             .iter()
@@ -776,6 +776,12 @@ impl OnTheFlyProcessSeedV1 {
             }
             if traces.is_empty() {
                 return Err(invalid("a closed-trace grouping has no trace"));
+            }
+            if self.pairing_classes.is_empty() && (traces.len() < 2 || seen.len() != adjoint_count)
+            {
+                return Err(invalid(
+                    "a closed-trace grouping without an open line must trace every gluon in two or more traces",
+                ));
             }
             traces.sort_unstable();
             result.push(traces.into_boxed_slice());

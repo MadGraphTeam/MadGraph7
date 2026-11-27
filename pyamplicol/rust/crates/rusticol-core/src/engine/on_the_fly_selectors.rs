@@ -326,12 +326,13 @@ impl OnTheFlyCompactSelectorAdapterV1 {
             }
         };
         if !policy.line_trace_partitions.is_empty()
-            && (color_domain != CompactColorDomainV1::OpenLines
+            && (color_domain == CompactColorDomainV1::Singlet
                 || policy.color_basis != OnTheFlyColorBasis::Trace
-                || policy.trace_reflections_folded)
+                || (color_domain == CompactColorDomainV1::OpenLines
+                    && policy.trace_reflections_folded))
         {
             return Err(integrity(
-                "lines-and-traces flows require open colour lines in the trace basis without reflection folding",
+                "lines-and-traces flows require coloured externals in the trace basis; reflection folding applies only to a pure single-trace axis",
             ));
         }
         let line_trace_blocks = line_trace_blocks(
@@ -577,6 +578,9 @@ impl OnTheFlyCompactSelectorAdapterV1 {
         for (word_index, word) in payload.split('|').enumerate() {
             if word_index > 0 {
                 labels.push(TRACE_SEPARATOR);
+            } else if word.is_empty() && payload.len() > 1 {
+                // Traces without an open line: `flow:|1,2|3,4`.
+                continue;
             }
             for part in word.split(',') {
                 let label = part
@@ -772,7 +776,12 @@ impl OnTheFlyCompactSelectorAdapterV1 {
     fn line_trace_color_ordinal(&self, labels: &[u32]) -> RusticolResult<usize> {
         let (block, open, _) = self.line_trace_block(labels)?;
         let block = &self.line_trace_blocks[block];
-        let local = self.open_line_ordinal_over(&block.remaining_adjoint_labels, open)?;
+        // Traces without an open line: one flow per trace word set.
+        let local = if self.fundamental_labels.is_empty() {
+            0
+        } else {
+            self.open_line_ordinal_over(&block.remaining_adjoint_labels, open)?
+        };
         self.ordinary_color_count
             .checked_add(block.offset)
             .and_then(|value| value.checked_add(local))
@@ -996,7 +1005,7 @@ impl OnTheFlyCompactSelectorAdapterV1 {
                 }
             }
         }
-        for ordinal in 0..self.color_count {
+        for ordinal in 0..self.ordinary_color_count {
             let (word, _) = self.unfolded_color_at(ordinal)?;
             let reflected = reflected_trace_word(&word)?;
             let reflected_ordinal = self.unfolded_color_ordinal(&reflected)?;
@@ -1183,7 +1192,7 @@ impl OnTheFlyCompactSelectorAdapterV1 {
         }
         let unfolded = self.unfolded_color_ordinal(labels)?;
         if self.trace_reflections_folded {
-            for public in 0..self.color_count {
+            for public in 0..self.ordinary_color_count {
                 if self.folded_unfolded_color_ordinal_at(public)? == unfolded {
                     return Ok(public);
                 }
@@ -1677,6 +1686,11 @@ fn line_trace_blocks(
             .copied()
             .filter(|label| !in_traces.contains(label))
             .collect::<Box<[u32]>>();
+        if line_count == 0 && (!remaining.is_empty() || grouping.len() < 2) {
+            return Err(integrity(
+                "a closed-trace grouping without an open line must trace every gluon in two or more traces",
+            ));
+        }
         let orders = grouping
             .iter()
             .map(|trace| checked_factorial(trace.len() - 1, "closed-trace cyclic orders"))
@@ -2491,6 +2505,70 @@ mod tests {
         assert_eq!(parsed, word);
         assert_eq!(aliased.color_ordinal(&parsed).unwrap(), ordinal);
         assert!(aliased.parse_color_id("flow:4,5|2,3,1").is_err());
+    }
+
+    /// `g(1) g(2) > g(3) g(4)` through a Higgs between two gluon pairs: the
+    /// three traces-only flows (`flow:|..|..`) follow the ordinary
+    /// single-trace axis, whose reflection folding they do not take.
+    #[test]
+    fn traces_only_flows_follow_the_single_trace_axis() {
+        for folded in [false, true] {
+            let mut base = adapter(&[
+                (1, OnTheFlyExternalColorRoleV1::Adjoint, &[-1, 1]),
+                (2, OnTheFlyExternalColorRoleV1::Adjoint, &[-1, 1]),
+                (3, OnTheFlyExternalColorRoleV1::Adjoint, &[-1, 1]),
+                (4, OnTheFlyExternalColorRoleV1::Adjoint, &[-1, 1]),
+            ]);
+            base.trace_reflections_folded = folded;
+            let adapter = with_line_trace_partitions(
+                base,
+                &[
+                    &[&[1, 2], &[3, 4]],
+                    &[&[1, 3], &[2, 4]],
+                    &[&[1, 4], &[2, 3]],
+                ],
+            );
+            assert_eq!(adapter.ordinary_color_count, 6);
+            assert_eq!(adapter.color_count(), 9);
+            for (offset, id) in ["flow:|1,2|3,4", "flow:|1,3|2,4", "flow:|1,4|2,3"]
+                .iter()
+                .enumerate()
+            {
+                let (word, selector) = adapter.color_at(6 + offset).unwrap();
+                assert_eq!(canonical_color_id(&word), *id);
+                assert_eq!(adapter.color_ordinal(&word).unwrap(), 6 + offset);
+                let (parsed, _) = adapter.parse_color_id(id).unwrap();
+                assert_eq!(parsed, word);
+                assert!(matches!(
+                    selector,
+                    OnTheFlyLcSelectorV1::LinesAndTraces { ref public_blocks, .. }
+                        if public_blocks.is_empty()
+                ));
+            }
+            for index in 0..6 {
+                let (word, _) = adapter.color_at(index).unwrap();
+                assert!(!word.contains(&TRACE_SEPARATOR));
+                assert_eq!(adapter.color_ordinal(&word).unwrap(), index);
+            }
+        }
+        // Without an open line every gluon is traced, in two or more traces.
+        let adjoints = [1, 2, 3, 4];
+        let grouping = |traces: &[&[u32]]| {
+            vec![
+                traces
+                    .iter()
+                    .map(|trace| trace.to_vec().into_boxed_slice())
+                    .collect::<Box<[_]>>(),
+            ]
+        };
+        assert!(line_trace_blocks(&grouping(&[&[1, 2]]), &adjoints, 0).is_err());
+        assert!(line_trace_blocks(&grouping(&[&[1, 2, 3, 4]]), &adjoints, 0).is_err());
+        assert_eq!(
+            line_trace_blocks(&grouping(&[&[1, 2], &[3, 4]]), &adjoints, 0)
+                .unwrap()
+                .len(),
+            1
+        );
     }
 
     #[test]
