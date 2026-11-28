@@ -381,75 +381,6 @@ c MadLoop initialization PS points.
                      write(*,*) i,p(0,i),p(1,i),p(2,i),p(3,i),pmass(i)
                   enddo
                endif
-               if (mc_hel.ne.0) then
- 198              continue
-c Set-up the MC over helicities. This assumes that the 'HelFilter.dat'
-c exists, which should be the case when firsttime is false.
-                  if (NHelForMCoverHels.lt.0) then
-                     mc_hel=0
-                     goto 203
-                  endif
-                  open (unit=67,
-     $                 file='../MadLoop5_resources/HelFilter.dat',
-     $                 status='old',action='read',iostat=IOErr, err=201)
-                  hel(0)=0
-                  j=0
-c optimized loop output
-                  do i=1,max_bhel
-                     read(67,*,err=202) goodhel(i)
-                     if (goodhel(i).gt.-10000 .and. goodhel(i).ne.0)
-     $                    then
-                        j=j+1
-                        goodhel(j)=goodhel(i)
-                        hel(0)=hel(0)+1
-                        hel(j)=i
-                     endif
-                  enddo
-                  goto 203
- 201              continue
-                  if (IOErr.eq.2.and.IOErrCounter.lt.10) then
-                     IOErrCounter = IOErrCounter+1
-                     write(*,*) "File HelFilter.dat busy, retrying for"
-     $                    //" the ",IOErrCounter," time."
-                     call date_and_time(values=dt)
-                     call sleep(1+(dt(8)/200))
-                     goto 198
-                  endif
-                  write (*,*) 'Cannot do MC over hel:'/
-     &                 /' "HelFilter.dat" does not exist'/
-     &                 /' or does not have the correct format.'/
-     $                 /' Change NHelForMCoverHels in FKS_params.dat '/
-     &                 /'to explicitly summ over them instead.'
-                  stop
-c                  mc_hel=0
-c                  goto 203
- 202              continue
-c non optimized loop output
-                  rewind(67)
-                  read(67,*,err=201) (include_hel(i),i=1,max_bhel)
-                  do i=1,max_bhel
-                     if (include_hel(i).eq.'T') then
-                        j=j+1
-                        goodhel(j)=1
-                        hel(0)=hel(0)+1
-                        hel(j)=i
-                     endif
-                  enddo
- 203              continue
-c Only do MC over helicities if there are NHelForMCoverHels
-c or more non-zero (independent) helicities
-                  if (NHelForMCoverHels.eq.-1) then
-                     write (*,*) 'Not doing MC over helicities: '/
-     $                    /'HelForMCoverHels=-1'
-                     mc_hel=0
-                  elseif (hel(0).lt.NHelForMCoverHels) then
-                     write (*,'(a,i3,a)') 'Only ',hel(0)
-     $                    ,' independent helicities:'/
-     $                    /' switching to explicitly summing over them'
-                     mc_hel=0
-                  endif
-                  close(67)
-               endif
             elseif(cpol .and. firsttime) then
                polecheck_passed = .false.
                write(*,*) "POLES MISCANCELLATION, DIFFERENCE > ",
@@ -480,6 +411,81 @@ c or more non-zero (independent) helicities
                endif
             endif
          enddo
+c Set up the MC over helicities once, after the pole check of the first
+c PS point, also when no split order has IR poles (an IR-finite
+c virtual, e.g. e+ e- > J/psi chi_c0 with bound states), for which the
+c loop above enters no pole branch
+         if (.not.cpol .and. firsttime) then
+            if (mc_hel.ne.0) then
+ 198           continue
+c Set-up the MC over helicities. This assumes that the 'HelFilter.dat'
+c exists, which should be the case when firsttime is false.
+               if (NHelForMCoverHels.lt.0) then
+                  mc_hel=0
+                  goto 203
+               endif
+               open (unit=67,
+     $                 file='../MadLoop5_resources/HelFilter.dat',
+     $                 status='old',action='read',iostat=IOErr, err=201)
+               hel(0)=0
+               j=0
+c optimized loop output
+               do i=1,max_bhel
+                  read(67,*,err=202) goodhel(i)
+                  if (goodhel(i).gt.-10000 .and. goodhel(i).ne.0)
+     $                    then
+                     j=j+1
+                     goodhel(j)=goodhel(i)
+                     hel(0)=hel(0)+1
+                     hel(j)=i
+                  endif
+               enddo
+               goto 203
+ 201           continue
+               if (IOErr.eq.2.and.IOErrCounter.lt.10) then
+                  IOErrCounter = IOErrCounter+1
+                  write(*,*) "File HelFilter.dat busy, retrying for"
+     $                    //" the ",IOErrCounter," time."
+                  call date_and_time(values=dt)
+                  call sleep(1+(dt(8)/200))
+                  goto 198
+               endif
+               write (*,*) 'Cannot do MC over hel:'/
+     &                 /' "HelFilter.dat" does not exist'/
+     &                 /' or does not have the correct format.'/
+     $                 /' Change NHelForMCoverHels in FKS_params.dat '/
+     &                 /'to explicitly summ over them instead.'
+               stop
+c                  mc_hel=0
+c                  goto 203
+ 202           continue
+c non optimized loop output
+               rewind(67)
+               read(67,*,err=201) (include_hel(i),i=1,max_bhel)
+               do i=1,max_bhel
+                  if (include_hel(i).eq.'T') then
+                     j=j+1
+                     goodhel(j)=1
+                     hel(0)=hel(0)+1
+                     hel(j)=i
+                  endif
+               enddo
+ 203           continue
+c Only do MC over helicities if there are NHelForMCoverHels
+c or more non-zero (independent) helicities
+               if (NHelForMCoverHels.eq.-1) then
+                  write (*,*) 'Not doing MC over helicities: '/
+     $                    /'HelForMCoverHels=-1'
+                  mc_hel=0
+               elseif (hel(0).lt.NHelForMCoverHels) then
+                  write (*,'(a,i3,a)') 'Only ',hel(0)
+     $                    ,' independent helicities:'/
+     $                    /' switching to explicitly summing over them'
+                  mc_hel=0
+               endif
+               close(67)
+            endif
+         endif
          !This is to prevent the code from hanging if one does MC over
          ! helicities and the pole-check fails at the first PS point
          firsttime = .false..or.cpol
