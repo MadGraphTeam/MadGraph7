@@ -173,7 +173,9 @@ electroweak vertex breaks charge conjugation.
 
 `--no-consider-charge-conjugation` (`process.consider_charge_conjugation =
 false`) disables conjugated relations. The setting only matters together with
-`--flavor-blind` or the numerical analysis.
+`--flavor-blind` or the numerical analysis, and only at tree level: one-loop
+flavour grouping does not relate charge-conjugate subprocesses yet (see
+[One-loop artifacts](#one-loop-virtual-artifacts)).
 
 ## Flavour-blind generation
 
@@ -213,8 +215,19 @@ and Rust wrappers) resolves a member ID or expression, in any side order,
 through `process-groups.json` to its representative. The representative is
 evaluated at the permuted momenta and every output is multiplied by the
 recorded factor. Helicity and colour-flow IDs are reported in the member's leg
-order; for a conjugated member each LC flow word is reversed, and colour-flow
-selectors given in member IDs are translated back. See
+order: an LC flow's ID is its canonical spelling on the member's legs (open
+lines ordered by their fundamental label, a trace from its smallest label),
+the ID a single-process artifact of that expression gives it, also for a
+stored expression in another side order or an alias, and every selector
+takes it, as well as the spelling earlier releases listed (the stored flow
+word relabelled in the stored block order) for the same flow. IDs are stable across spellings; positions are those of the stored
+process on tree artifacts: the listing order, the per-point selector
+indices, the resolved output's order and a reference colour order are read
+in the stored process's listing (the one-loop runtime lists a mapped process
+as a single-process artifact does). For a conjugated member each LC flow
+word is reversed, and colour-flow selectors given in member IDs are
+translated back. A selector no process matches raises
+`ProcessSelectionError` with a `key`. See
 [Process-group members](process-selection-and-permutations.md#process-group-members).
 
 ```python
@@ -378,6 +391,19 @@ The numerical analysis is refused for one-loop requests
 (`process-group-analysis`), and a loaded one-loop artifact refuses a
 process-group member of any other basis.
 
+The one-loop dry run decides the same grouping without generating: each
+process record of `estimated_coverage.processes` that a generation serves
+through an earlier one names it under `served_by`, and
+`stored_process_count` / `served_process_count` count both kinds
+(`pyamplicol model processes` lists them as `entries` and `served`).
+
+Charge conjugation is not among the one-loop relations yet: a
+charge-conjugate subprocess (`u~ g > u~ g` of `u g > u g`) is generated on its
+own, whatever `process.consider_charge_conjugation` says, and its value is its
+own generation's. With `--flavor-blind` and the setting on (its default) the
+dry run reports this in `estimated_coverage.charge_conjugate_grouping` and the
+generation logs it once.
+
 ## Conserved charges in UFO expansion
 
 When generating with a UFO or other compiled model, a multiparticle request is
@@ -408,9 +434,15 @@ charge, one quark number per generation (the CKM matrix is diagonal), one
 lepton number per generation and two ghost numbers. With a non-diagonal CKM
 matrix, the three quark numbers reduce to baryon number.
 
-The built-in SM keeps its own catalogue prefilters (`flavor_scheme`,
-`max_quark_lines`). `pyamplicol model processes` applies the same charge
-filter, but not the colour and amplitude checks. See
+`process.max_quark_lines` applies to every model, at tree level and at one
+loop, and in `pyamplicol model processes`: a concrete process with more
+external quark lines than the limit (colour triplet-antitriplet pairs, every
+leg counted as outgoing) is dropped, the other processes keep their names, and
+a request it empties is refused with an error that names the setting. The
+built-in SM also keeps its own catalogue prefilter `flavor_scheme`.
+`pyamplicol model processes` lists exactly what generation stores, with
+these filters and the amplitude checks (see
+[Models and Processes](models-and-processes.md#multiparticles)). See
 [Models and Processes](models-and-processes.md#multiparticles)
 for the expansion syntax.
 
@@ -573,9 +605,11 @@ Every generation lane (compiled, eager, recurrence, on-the-fly) writes
 payload role `process-groups` and media type `application/json`. Without
 `--flavor-blind` and without numerical analysis, each generated subprocess is
 its own group with factor 1. An append keeps the stored groups and adds the
-new subprocesses. A newly generated subprocess whose process ID matches an
-ungenerated flavour-blind member replaces that member and becomes its own
-group.
+new subprocesses. An append never reuses a public process ID: a process, an
+alias, or a member served through a representative keeps what it serves, so
+an appended subprocess named like a served member, even the same
+subprocess, is refused before anything is written (`ProcessIdCollisionError`);
+generate it under another name, or into a new artifact.
 
 The example below comes from
 
