@@ -22,6 +22,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from pyamplicol._internal.physics.reservation import reserving
 from pyamplicol.api.errors import GenerationError, PyAmpliColError, RequestFilterError
 from pyamplicol.api.requests import ProcessSet
 from pyamplicol.api.results import GenerationPlan, GenerationResult
@@ -610,6 +611,7 @@ def _plan_result(backend, processes, blockers, *, context=None, coverage=()):
     )
 
 
+@reserving
 def plan_loop_generation(backend, processes, *, model=None):
     """The v2 dry run (``_plan_v2``): request and model-preparation checks
     without loop generation or numerator JIT."""
@@ -668,6 +670,7 @@ def _flavor_grouping_outcome(backend, correlators, *, reused=False):
     }
 
 
+@reserving
 def generate_loop_artifact(
     backend,
     processes,

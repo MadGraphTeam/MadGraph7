@@ -1986,8 +1986,7 @@ def _parameter_stage(stage: Any) -> tuple[list[Any], list[Any], list[Any]]:
     import os
     import tempfile
 
-    from symbolica import Expression
-
+    from pyamplicol._internal.physics.reservation import load_expression
     from pyamplicol._internal.physics.symbols import symbols
 
     from .assemble import _canonical_stage, _canonical_symbols, _loop_native
@@ -2022,7 +2021,7 @@ def _parameter_stage(stage: Any) -> tuple[list[Any], list[Any], list[Any]]:
             [(key.get_name(), value.get_name()) for key, value in renamed.items()],
             _TRANSFER_QUALITY,
         )
-        items = list(Expression.load(after))
+        items = list(load_expression(after))
     if len(items) != len(outputs) + len(definitions):
         raise RuntimeError("the renamed parameter stage lost expressions")
     return (

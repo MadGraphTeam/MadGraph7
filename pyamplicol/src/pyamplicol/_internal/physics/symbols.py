@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: 0BSD
 from __future__ import annotations
 
+import os
 import re
 from dataclasses import dataclass
 from functools import cache, cached_property
@@ -8,13 +9,31 @@ from hashlib import sha256
 from threading import Lock
 from typing import Any
 
+from . import reservation
+
 # A process-global ``UFO::`` head: the namespace ``UFO`` itself, not a name
 # ending in ``UFO`` (a model namespace such as ``model_HC_NLO_X0_UFO::``, from
 # a UFO directory named ``*_UFO``) nor a nested ``...::UFO::`` namespace.
 UFO_HEAD = re.compile(r"(?<![\w:])UFO::(?:\{\}::)?")
 # Symbolica's process-wide symbol table cannot handle concurrent S(...) calls.
-_SYMBOL_CONSTRUCTION_LOCK = Lock()
+# One lock per process id (``_construction_lock``): a forked child never
+# waits on the lock a thread of its parent held when it forked.
+_SYMBOL_CONSTRUCTION_LOCKS: dict[int, Any] = {}
 _SYMBOL_CACHE: dict[tuple[str, bool], Any] = {}
+
+
+def _construction_lock() -> Any:
+    return _SYMBOL_CONSTRUCTION_LOCKS.setdefault(os.getpid(), Lock())
+
+
+def _before_creation() -> None:
+    # Every creation of the registry follows the reservation of the aligned
+    # blocks (``reservation``): no reserved name is first registered by
+    # anything but their allocator, and no product thread creates a symbol
+    # among a block's. Outside the construction lock (the reservation
+    # creates its blocks through this registry).
+    if not reservation.published():
+        reservation.reserve()
 
 
 def _construct_symbol(qualified_name: str, *, is_real: bool) -> Any:
@@ -24,8 +43,12 @@ def _construct_symbol(qualified_name: str, *, is_real: bool) -> Any:
 
 
 def _symbol(qualified_name: str, *, is_real: bool = False) -> Any:
-    with _SYMBOL_CONSTRUCTION_LOCK:
-        key = (qualified_name, is_real)
+    key = (qualified_name, is_real)
+    cached = _SYMBOL_CACHE.get(key)
+    if cached is not None:
+        return cached
+    _before_creation()
+    with _construction_lock():
         cached = _SYMBOL_CACHE.get(key)
         if cached is not None:
             return cached
@@ -93,6 +116,7 @@ class ModelSymbolRegistry:
         from symbolica import E
 
         namespaced = UFO_HEAD.sub(f"{self.namespace}::", str(source))
+        _before_creation()
         return E(namespaced)
 
     def expression_string(self, source: str) -> str:
@@ -149,7 +173,8 @@ class SymbolRegistry:
         else:
             from symbolica import S
 
-            with _SYMBOL_CONSTRUCTION_LOCK:
+            _before_creation()
+            with _construction_lock():
                 heads = tuple(S(name, **attributes) for name in names)
         return heads[0] if len(heads) == 1 else heads
 

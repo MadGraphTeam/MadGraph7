@@ -31,6 +31,7 @@ print(pyamplicol.__version__)
 | `group_processes` | Group the subprocesses of an artifact with equal matrix elements. |
 | `pyamplicol.api.check` | Pole and Ward checks of a one-loop request, regenerated in memory (`pyamplicol check`). |
 | `generate`, `load`, `benchmark` | One-shot convenience functions. |
+| `reserve_symbols` | Reserve pyAmpliCol's aligned Symbolica symbols now (optional; see [Symbolica symbols in one process](#symbolica-symbols-in-one-process)). |
 
 The shipped scripts under
 [`examples/python/`](https://github.com/MadGraphTeam/pyamplicol/tree/main/examples/python)
@@ -2116,6 +2117,29 @@ library needs; see
 `ResourceExhaustedError` means that this process can no longer map native
 code (its memory maps are exhausted): start a new process (see
 [Troubleshooting](troubleshooting.md#resourceexhaustederror-memory-maps-exhausted-in-this-process)).
+`SymbolTableError` means that this process's Symbolica symbol table cannot
+hold pyAmpliCol's aligned symbols; the message names the cause, and a new
+process is needed (see
+[Symbolica symbols in one process](#symbolica-symbols-in-one-process)).
+
+## Symbolica symbols in one process
+
+pyAmpliCol keeps some Symbolica symbols at fixed relative ids (the scalar
+predicates and its canonical symbols), so that generated records do not
+depend on what the process computed before. It reserves them once per
+process, at its first generation of a one-loop request, check, model
+compile or load of a stored Symbolica state: about 2.4 s and 340 MB, which
+those calls spend anyway. A binary64 runtime, a tree generation and a plan
+never reserve; the first evaluation above 16 digits does. Generations from
+several threads run in parallel. Code that also loads stored Symbolica
+states or expressions with Symbolica directly should call
+`pyamplicol.reserve_symbols()` first: a state that names pyAmpliCol's
+symbols, loaded before the reservation, holds them at other ids, and the
+reservation then raises `SymbolTableError` (so does a symbol created by
+another thread's own Symbolica calls during the reservation). Nothing is
+computed on misplaced symbols. A process forked while another thread is
+reserving raises `SymbolTableForkError` at its first reservation; fork
+before or after, or use the spawn start method.
 
 ## API design notes
 

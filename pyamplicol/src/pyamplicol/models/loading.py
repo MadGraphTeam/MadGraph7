@@ -23,6 +23,8 @@ if TYPE_CHECKING:
     from .loop_import import RawLoopModel
     from .prepared import PreparedModelBundle
 
+from pyamplicol._internal.physics.reservation import reserving
+
 from .._internal.versions import (
     COMPILED_MODEL_SCHEMA_VERSION,
     SYMBOLICA_SERIALIZATION_ABI,
@@ -511,6 +513,7 @@ def _detect_model_source_payload(
     return "json", path, payload if isinstance(payload, dict) else None
 
 
+@reserving
 def compile_model_source(
     source: str | Path = "BUILTIN_SM",
     *,

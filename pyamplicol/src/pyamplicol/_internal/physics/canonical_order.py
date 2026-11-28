@@ -33,7 +33,6 @@ from __future__ import annotations
 
 import re
 from collections.abc import Callable, Iterable
-from threading import RLock
 from typing import Any
 
 CANONICAL_NAMESPACE = "pyamplicol_canonical"
@@ -43,7 +42,6 @@ CANONICAL_TENSOR_NAMESPACE = "pyamplicol_canonical_tensor"
 _BLOCK = 1 << 16
 _POOL: list[Any] = []
 _TENSOR_POOL: list[Any] = []
-_POOL_LOCK = RLock()
 # Block offsets whose relative order changes under every misalignment of the
 # block by 1 to 2^16 - 1 ids (both byte boundaries and the block's end).
 _ALIGNMENT_PROBE = (0, 1, 255, 256, 257, 511, 65280, 65535)
@@ -68,12 +66,21 @@ def canonical_symbols(count: int) -> list[Any]:
     (module docstring). Each new block is checked (``_check_block``), so a
     misaligned block or a Symbolica whose order no longer follows the id
     bytes raises instead of silently making records depend on the process
-    history again."""
+    history again. Block 0 is reserved with the other aligned blocks before
+    any load (``reservation``); later blocks are grown here under the
+    reservation's lock."""
 
-    with _POOL_LOCK:
-        while len(_POOL) < count:
-            _new_blocks()
+    if len(_POOL) >= count:
         return _POOL[:count]
+    from .reservation import CANONICAL_NAMESPACE as POOL
+    from .reservation import growing, reserve
+
+    reserve()
+    if len(_POOL) < count:
+        with growing(POOL):
+            while len(_POOL) < count:
+                _new_blocks()
+    return _POOL[:count]
 
 
 def canonical_tensor_names(count: int) -> list[Any]:
@@ -92,20 +99,23 @@ def canonical_tensor_names(count: int) -> list[Any]:
             f"a canonical renaming with tensor heads has {count} symbols; its "
             f"tensor heads share one aligned block of {_BLOCK} canonical symbols"
         )
-    with _POOL_LOCK:
-        if not _TENSOR_POOL:
-            _new_blocks()
-        return _TENSOR_POOL[:count]
+    from .reservation import reserve
+
+    reserve()
+    return _TENSOR_POOL[:count]
 
 
 def _new_blocks() -> None:
     """The next block of canonical symbols; the first time, the block of
-    canonical tensor heads right after it (one padding for both; about 0.4 s
-    once per process). Built through the central registry's lock, outside
-    its cache."""
+    canonical tensor heads right after it (one padding for both; about 0.7 s
+    once per process). Under the reservation's lock: ``reserve`` for the
+    first, ``canonical_symbols`` past it. Built through the central
+    registry's lock, outside its cache."""
 
     from symbolica import Expression
 
+    from .reservation import CANONICAL_NAMESPACE as POOL
+    from .reservation import publish_size
     from .symbols import symbols
 
     def block(namespace: str, start: int, tags: list[str]) -> list[Any]:
@@ -130,6 +140,7 @@ def _new_blocks() -> None:
         return created
 
     _POOL.extend(block(CANONICAL_NAMESPACE, len(_POOL), []))
+    publish_size(POOL, len(_POOL))
     if not _TENSOR_POOL:
         _TENSOR_POOL.extend(block(CANONICAL_TENSOR_NAMESPACE, 0, ["spenso::tensor"]))
 
@@ -144,11 +155,15 @@ def _token(k: int, *, tensor: bool) -> str:
 
 
 def _check_block(block: list[Any]) -> None:
-    """Raise unless a sum of the probe symbols of a fresh block normalises in
-    the order of their offsets' bytes (low byte first)."""
+    """Raise unless a fresh block holds consecutive ids from a multiple of
+    2^16 (``reservation.check_aligned_ids``) and a sum of its probe symbols
+    normalises in the order of their offsets' bytes (low byte first)."""
 
     from symbolica import Expression
 
+    from .reservation import check_aligned_ids
+
+    check_aligned_ids(block)
     probe = sum((block[k] for k in _ALIGNMENT_PROBE), Expression.num(0))
     expected = sorted(_ALIGNMENT_PROBE, key=lambda k: (k % 256, k // 256))
     if [str(term) for term in probe] != [str(block[k]) for k in expected]:

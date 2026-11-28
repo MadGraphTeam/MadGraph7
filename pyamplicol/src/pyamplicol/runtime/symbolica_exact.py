@@ -351,7 +351,10 @@ class _ExactEvaluator:
             normalized_state_path = normalize_relative_path(state_path)
             path = root / normalized_state_path
         try:
-            from symbolica import Evaluator
+            # The package's availability (its evaluator is loaded below).
+            from symbolica import Evaluator  # noqa: F401
+
+            from pyamplicol._internal.physics.reservation import load_state
         except ImportError as exc:
             raise DependencyError(
                 "precision above 16 requires the Symbolica Python package; "
@@ -374,7 +377,7 @@ class _ExactEvaluator:
                 raise ArtifactError("evaluator state has no valid input length")
             return cls(
                 input_len=raw_leaf_input_len,
-                evaluator=Evaluator.load(state),
+                evaluator=load_state(state),
             )
         except Exception as exc:
             if isinstance(exc, ArtifactError):
@@ -443,6 +446,10 @@ class _ExactExpressionEvaluator:
     def __init__(self, expressions: Sequence[str], parameters: Sequence[str]) -> None:
         from symbolica import E
 
+        from pyamplicol._internal.physics.reservation import reserve
+
+        # Parsing creates Symbolica symbols: after the aligned blocks.
+        reserve()
         self.input_len = len(parameters)
         self._expressions = tuple(E(value) for value in expressions)
         self._parameters = tuple(E(value) for value in parameters)

@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal, TypeAlias
 
 import pyamplicol as _pyamplicol
+from pyamplicol._internal.physics.reservation import reserving
 from pyamplicol.config import EvaluatorConfig
 
 from .errors import ModelError
@@ -227,6 +228,7 @@ class ModelSource:
             simplify=simplify,
         )
 
+    @reserving
     def compile(
         self,
         *,

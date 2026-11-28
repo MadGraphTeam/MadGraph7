@@ -120,7 +120,7 @@ class _JITSymbolicaEvaluatorAdapter:
         manifest: dict[str, Any],
         artifact_dir: Path,
     ) -> _JITSymbolicaEvaluatorAdapter:
-        from symbolica import Evaluator
+        from .._internal.physics.reservation import load_state
 
         instance = cls.__new__(cls)
         instance.input_len = int(manifest["input_len"])
@@ -138,7 +138,7 @@ class _JITSymbolicaEvaluatorAdapter:
             str(manifest["evaluator_state_path"]),
             artifact_dir,
         )
-        instance._source_evaluator = Evaluator.load(
+        instance._source_evaluator = load_state(
             instance.evaluator_state_path.read_bytes()
         )
         instance._progress_callback = None

@@ -61,6 +61,8 @@ from pathlib import Path
 
 import pytest
 
+from pyamplicol._internal.physics.reservation import load_state
+
 from .loop_nc_scan import run_bounded
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -699,14 +701,14 @@ plan = plan.encode() if isinstance(plan, str) else plan
 digest = lambda data: hashlib.sha256(data).hexdigest()
 members = generated.native.members()
 # The parameter planes' values at one real row of their inputs (hex).
-from symbolica import Evaluator
 from pyamplicol import _rusticol
+from pyamplicol._internal.physics.reservation import load_state
 values = {}
 for prefix in ("", "scaleless-"):
     if prefix + "parameters.symjit" not in members:
         continue
     state = bytes(members[prefix + "parameters.bin"])
-    shape = Evaluator.load(state).get_instructions()
+    shape = load_state(state).get_instructions()
     row = [0.75 + 0.125 * k for k in range(shape.input_count)]
     flat = _rusticol._evaluate_symjit_plane_application_v2(
         bytes(members[prefix + "parameters.symjit"]), shape.input_count,
@@ -868,24 +870,23 @@ def test_loop_plane_applications_equal_their_exact_states(loop_artifact):
     instruction export writes as 0."""
 
     import numpy as np
-    import symbolica
 
     from pyamplicol import _rusticol
-    from pyamplicol._internal.physics.symbols import symbols
-    from pyamplicol.loops.scalar_frontend import _producer_predicate
     from pyamplicol.loops.v2.artifact import read_native_process, read_plan
 
-    for name in ("truth", "equal", "less", "less_equal", "real_part", "imaginary_part"):
-        symbols.qualified(
-            f"pyamplicol_scalar_v1::{name}", eval={"complex": _producer_predicate(name)}
-        )
     artifact, _, _ = loop_artifact("gg")
     (pacbin,) = artifact.glob("processes/*/loop-runtime.pacbin")
     trees = read_native_process(pacbin, read_plan(pacbin)).trees
     assert len(trees.planes) == len(trees.kernels) + 1
 
+    def load(state: bytes):
+        # Through the product's load (``reservation.load_state``): the
+        # state's predicates and canonical symbols exist, aligned, before
+        # the load reads them by name.
+        return load_state(state)
+
     def check(state: bytes, plane: bytes, rows) -> None:
-        evaluator = symbolica.Evaluator.load(state)
+        evaluator = load(state)
         exported = evaluator.get_instructions()
         inputs, outputs = exported.input_count, exported.output_count
         rows = np.ascontiguousarray(rows, dtype=np.complex128)
@@ -904,7 +905,7 @@ def test_loop_plane_applications_equal_their_exact_states(loop_artifact):
 
     rng = np.random.default_rng(20261024)
     parameters = trees.program["parameters"]
-    exported = symbolica.Evaluator.load(trees.parameters).get_instructions()
+    exported = load(trees.parameters).get_instructions()
     assert exported.sub_evaluators
     assert any(repr(value) == "0" for value in exported.constants)
     defaults = [float(Fraction(value)) for value in parameters["defaults"]]
@@ -913,7 +914,7 @@ def test_loop_plane_applications_equal_their_exact_states(loop_artifact):
     check(trees.parameters, trees.planes[-1], [defaults])
     check(trees.parameters, trees.planes[-1], rng.uniform(0.5, 1.5, (3, len(defaults))))
     for state, plane in zip(trees.kernels, trees.planes, strict=False):
-        width = symbolica.Evaluator.load(state).get_instructions().input_count
+        width = load(state).get_instructions().input_count
         rows = rng.uniform(0.5, 1.5, (3, width)) + 1j * rng.uniform(-1, 1, (3, width))
         check(state, plane, rows)
 
@@ -1255,18 +1256,11 @@ def test_ew_parameter_plane_equals_its_state_off_the_generation_values():
     behaviour: binary64 runs the stored plane unchecked."""
 
     import numpy as np
-    import symbolica
 
     from pyamplicol import _rusticol
     from pyamplicol._internal import selftest_virtual_ew as selftest
-    from pyamplicol._internal.physics.symbols import symbols
-    from pyamplicol.loops.scalar_frontend import _producer_predicate
     from pyamplicol.loops.v2.artifact import read_native_process, read_plan
 
-    for name in ("truth", "equal", "less", "less_equal", "real_part", "imaginary_part"):
-        symbols.qualified(
-            f"pyamplicol_scalar_v1::{name}", eval={"complex": _producer_predicate(name)}
-        )
     (pacbin,) = (selftest.fixture_root() / "artifact").glob(
         "processes/*/loop-runtime.pacbin"
     )
@@ -1294,7 +1288,11 @@ def test_ew_parameter_plane_equals_its_state_off_the_generation_values():
     ):
         assert set(change) <= set(names), change
         rows.append([{**base, **change}[name] for name in names])
-    evaluator = symbolica.Evaluator.load(trees.parameters)
+    # Through the product's load (``reservation.load_state``): the stored
+    # state's predicates (with their evaluations) and canonical symbols
+    # exist, aligned, before the load reads them by name. Loaded directly
+    # first, they would misalign this process's canonical blocks.
+    evaluator = load_state(trees.parameters)
     outputs = evaluator.get_instructions().output_count
     rows = np.ascontiguousarray(rows, dtype=np.complex128)
     expected = np.asarray(evaluator.evaluate_complex(rows), dtype=np.complex128)

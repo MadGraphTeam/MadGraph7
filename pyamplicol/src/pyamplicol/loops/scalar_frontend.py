@@ -73,9 +73,9 @@ _PREDICATE_BLOCK = 1 << 16
 
 def scalar_predicates() -> dict[str, Any]:
     """The native predicate heads ``pyamplicol_scalar_v1::<name>`` (their
-    producer evaluations attached), created once per interpreter as the first
-    ids of a block of 2^16 symbol ids, before any canonical evaluator symbol
-    (``loops.v2.assemble._canonical_symbols`` creates them first).
+    producer evaluations attached): the first ids of an aligned block of 2^16
+    symbol ids, reserved with the other aligned blocks before any load
+    (``_internal.physics.reservation``).
 
     They are the only non-built-in symbols the parameter program keeps after
     its canonical renaming (the native runtime binds them by name), and
@@ -84,37 +84,37 @@ def scalar_predicates() -> dict[str, Any]:
     from its UFO source, or early when it was read from the model cache),
     they made the stored parameter evaluator depend on how the model was
     obtained. Aligned like the canonical blocks, they order the same way in
-    every process history. Predicates that already exist (defined by an
-    earlier load) are taken as they are."""
+    every process history."""
 
-    if not _PREDICATES:
-        from symbolica import Expression
+    from .._internal.physics.reservation import reserve
 
-        names = [f"pyamplicol_scalar_v1::{name}" for name in _PREDICATE_NAMES]
-        defined = Expression.get_all_symbol_names()
-        if not set(names) & set(defined):
-            padding = -len(defined) % _PREDICATE_BLOCK
-            if padding:
-                symbols.qualified(
-                    *(f"pyamplicol_scalar_v1::pad{k}" for k in range(padding)),
-                    tags=[],
-                )
-            if len(Expression.get_all_symbol_names()) % _PREDICATE_BLOCK:
-                raise RuntimeError(
-                    "the scalar predicates could not be aligned to a block of "
-                    "symbol ids: the parameter program would depend on the "
-                    "process history"
-                )
-        _PREDICATES.update(
-            (
-                name,
-                symbols.qualified(
-                    qualified, eval={"complex": _producer_predicate(name)}
-                ),
-            )
-            for name, qualified in zip(_PREDICATE_NAMES, names, strict=True)
-        )
+    reserve()
     return dict(_PREDICATES)
+
+
+def _create_predicates() -> None:
+    """Create and verify the predicate block (``reservation.reserve`` only,
+    under its lock): padding to the next multiple of 2^16 ids, then the six
+    predicates, which must hold consecutive ids from there (predicates a
+    direct load created earlier fail this)."""
+
+    from symbolica import Expression
+
+    from .._internal.physics.reservation import check_aligned_ids
+
+    padding = -len(Expression.get_all_symbol_names()) % _PREDICATE_BLOCK
+    if padding:
+        symbols.qualified(
+            *(f"pyamplicol_scalar_v1::pad{k}" for k in range(padding)), tags=[]
+        )
+    created = {
+        name: symbols.qualified(
+            f"pyamplicol_scalar_v1::{name}", eval={"complex": _producer_predicate(name)}
+        )
+        for name in _PREDICATE_NAMES
+    }
+    check_aligned_ids(list(created.values()), _PREDICATE_BLOCK)
+    _PREDICATES.update(created)
 
 
 class ScalarFunctionLibrary:

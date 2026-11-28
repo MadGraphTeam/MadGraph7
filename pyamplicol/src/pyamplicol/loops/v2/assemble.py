@@ -77,6 +77,7 @@ from fractions import Fraction
 from itertools import permutations, product
 from typing import Any, Literal, NamedTuple, cast
 
+from pyamplicol._internal.physics.reservation import reserving
 from pyamplicol.color.connections import (
     ColorConnection,
     ConnectedColorTensor,
@@ -715,33 +716,59 @@ def _canonical_symbols(count: int) -> list[Any]:
     then packed in four bytes as (k mod 256, k div 256 mod 256, block), so
     symbol k sorts by k's own bytes in every process history. (Two blocks
     order by their block numbers' low byte, which wraps only beyond 2^24
-    symbols.) Creating a block costs about 0.2 s. Each new block is checked
+    symbols.) Block 0 is reserved with the other aligned blocks before any
+    load (``_internal.physics.reservation``); later blocks are grown here
+    under the reservation's lock. Each new block is checked
     (``_check_canonical_block``): a misaligned block, or a Symbolica whose
     term order no longer follows those bytes, raises instead of silently
     making generation depend on the process history again."""
 
+    if len(_CANONICAL_SYMBOLS) >= count:
+        return _CANONICAL_SYMBOLS[:count]
+    from pyamplicol._internal.physics.reservation import (
+        LOOP_CANONICAL_NAMESPACE,
+        growing,
+        reserve,
+    )
+
+    reserve()
+    if len(_CANONICAL_SYMBOLS) < count:
+        with growing(LOOP_CANONICAL_NAMESPACE):
+            _grow_canonical_symbols(count)
+    return _CANONICAL_SYMBOLS[:count]
+
+
+def _grow_canonical_symbols(count: int) -> None:
+    """Create, check and publish (append whole) blocks of the pool until it
+    holds ``count`` symbols, under the reservation's lock (``reserve`` for
+    block 0, ``growing`` past it)."""
+
     from symbolica import Expression
 
+    from pyamplicol._internal.physics.reservation import (
+        LOOP_CANONICAL_NAMESPACE,
+        publish_size,
+    )
     from pyamplicol._internal.physics.symbols import symbols
 
-    from ..scalar_frontend import scalar_predicates
-
-    if len(_CANONICAL_SYMBOLS) < count:
-        # The scalar predicates precede every canonical block, in their own
-        # aligned block (``scalar_predicates``).
-        scalar_predicates()
     while len(_CANONICAL_SYMBOLS) < count:
         start = len(_CANONICAL_SYMBOLS)
         padding = -len(Expression.get_all_symbol_names()) % _CANONICAL_BLOCK
-        for k in range(padding):
-            symbols.qualified(f"pyamplicol_v2_canonical::pad{start}_{k}")
-        block = [
-            symbols.qualified(f"pyamplicol_v2_canonical::c{start + k}")
-            for k in range(_CANONICAL_BLOCK)
-        ]
+        if padding:
+            symbols.qualified(
+                *(f"pyamplicol_v2_canonical::pad{start}_{k}" for k in range(padding))
+            )
+        block = list(
+            symbols.qualified(
+                *(
+                    f"pyamplicol_v2_canonical::c{start + k}"
+                    for k in range(_CANONICAL_BLOCK)
+                )
+            )
+        )
         _check_canonical_block(block)
         _CANONICAL_SYMBOLS.extend(block)
-    return _CANONICAL_SYMBOLS[:count]
+        publish_size(LOOP_CANONICAL_NAMESPACE, len(_CANONICAL_SYMBOLS))
 
 
 # Block offsets whose relative order changes under every misalignment of the
@@ -750,12 +777,16 @@ _ALIGNMENT_PROBE = (0, 1, 255, 256, 257, 511, 65280, 65535)
 
 
 def _check_canonical_block(block: list[Any]) -> None:
-    """Raise unless a sum of the probe symbols of a fresh canonical block
-    normalises in the order of their offsets' bytes (low byte first): the
-    order of an aligned block in every process history."""
+    """Raise unless a fresh canonical block holds consecutive ids from a
+    multiple of 2^16 (``reservation.check_aligned_ids``) and a sum of its
+    probe symbols normalises in the order of their offsets' bytes (low byte
+    first): the order of an aligned block in every process history."""
 
     from symbolica import Expression
 
+    from pyamplicol._internal.physics.reservation import check_aligned_ids
+
+    check_aligned_ids(block, _CANONICAL_BLOCK)
     probe = sum((block[k] for k in _ALIGNMENT_PROBE), Expression.num(0))
     expected = sorted(_ALIGNMENT_PROBE, key=lambda k: (k % 256, k // 256))
     if [str(term) for term in probe] != [str(block[k]) for k in expected]:
@@ -2405,6 +2436,7 @@ class LoopSlice:
     # -- generation ------------------------------------------------------------
 
     @classmethod
+    @reserving
     def generate(
         cls,
         compiled: Any,

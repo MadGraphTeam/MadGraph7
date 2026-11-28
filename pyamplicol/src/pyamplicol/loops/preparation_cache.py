@@ -574,8 +574,7 @@ def _program_from_entry(data: bytes, key: str, derived: Any) -> Any:
     scalar declarations (records and names) and the payload's shape.
     Raises on any mismatch."""
 
-    from symbolica import Expression
-
+    from .._internal.physics.reservation import load_expression
     from .model_expressions import LaurentExpression
     from .scalar_frontend import (
         ScalarExpression,
@@ -616,7 +615,7 @@ def _program_from_entry(data: bytes, key: str, derived: Any) -> Any:
     with tempfile.TemporaryDirectory(prefix="pyamplicol-loop-preparation-") as work:
         target = Path(work) / "payload"
         target.write_bytes(payload)
-        whole = Expression.load(str(target))
+        whole = load_expression(target)
     parts = list(whole)
     if whole.get_name() != head.get_name() or len(parts) != 2 * (
         len(rows) + len(sources)
