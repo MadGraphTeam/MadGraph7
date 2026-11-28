@@ -5,6 +5,12 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: madevent (LO): when the param_card and run_card had both changed (e.g. every decay
+       generation of MadSpin), 'make -j' in a P directory built the Source libraries in up to
+       four concurrent sub-makes. Two 'treatcards param' then raced on Source/param_card.inc.tmp
+       (FileNotFoundError), and two builds of lib/libmodel.a broke it ("ranlib: ... file
+       truncated"). The SubProcesses makefile now builds them one sub-make at a time, all
+       through Source/makefile.
    OM: flavor grouping puts the flavor pairs of a vertex with flavor mixing into as few merged
        vertices as the mixing allows (as many as partners of one flavor). With d, u, s, c
        merged and a full CKM (sm-ckm), the W vertex now has two flavor tables, {V_ud, V_cs}
