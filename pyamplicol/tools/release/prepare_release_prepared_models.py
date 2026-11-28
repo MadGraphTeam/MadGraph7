@@ -210,11 +210,24 @@ def model_compiler_digest(root: Path = ROOT) -> str:
     return digest.hexdigest()
 
 
+def _embedded_model_compiler_digest(bundle: Path) -> object:
+    """The ``model_compiler_sha256`` recorded by the compiled model inside a
+    packaged prepared-model bundle (its producer record)."""
+
+    with zipfile.ZipFile(bundle) as archive:
+        compiled = json.loads(archive.read("model/model.pyAmplicol-model.json"))
+    producer = compiled.get("producer") if isinstance(compiled, dict) else None
+    return producer.get("model_compiler_sha256") if isinstance(producer, dict) else None
+
+
 def stale_packaged_prepared_models(root: Path = ROOT) -> list[str]:
-    """The packaged prepared-model packs, in both stores, whose recorded
-    producer ``model_compiler_sha256`` is not the digest of the current
-    model-compiler sources (regenerate them: see RELEASING), each as
-    ``store/metadata: recorded``; empty when every pack is current."""
+    """The packaged prepared-model packs, in both stores, not built from the
+    current model-compiler sources, each with the reason: the digest embedded
+    in the bundle's compiled model is another one, or the sidecar metadata
+    disagrees with its bundle (size, SHA-256 or compiler digest). Empty when
+    every pack is current."""
+
+    import hashlib
 
     current = model_compiler_digest(root)
     stale: list[str] = []
@@ -224,14 +237,34 @@ def stale_packaged_prepared_models(root: Path = ROOT) -> list[str]:
         if not metadata_paths:
             stale.append(f"{store}: no packaged prepared-model metadata")
         for path in metadata_paths:
-            producer = json.loads(path.read_text(encoding="utf-8")).get("producer")
+            name = store / path.name
+            metadata = json.loads(path.read_text(encoding="utf-8"))
+            bundle = directory / str(metadata.get("bundle"))
+            if not bundle.is_file():
+                stale.append(f"{name}: its bundle {bundle.name} is missing")
+                continue
+            payload = bundle.read_bytes()
+            embedded = _embedded_model_compiler_digest(bundle)
+            producer = metadata.get("producer")
             recorded = (
                 producer.get("model_compiler_sha256")
                 if isinstance(producer, dict)
                 else None
             )
-            if recorded != current:
-                stale.append(f"{store / path.name}: {recorded}")
+            if embedded != current:
+                stale.append(
+                    f"{store / bundle.name}: built by model compiler {embedded}, "
+                    f"the sources are {current}"
+                )
+            if recorded != embedded:
+                stale.append(
+                    f"{name}: records model compiler {recorded}, its bundle {embedded}"
+                )
+            if (
+                metadata.get("bundle_size") != len(payload)
+                or metadata.get("bundle_sha256") != hashlib.sha256(payload).hexdigest()
+            ):
+                stale.append(f"{name}: size or SHA-256 is not its bundle's")
     return stale
 
 

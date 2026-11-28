@@ -557,8 +557,12 @@ def test_the_default_policy_keeps_the_yukawa_route_as_madgraph(
     default (minimal) policy of ``t t~ > h g`` keeps the Yukawa tree
     (QCD = QED = 1) beside the effective vertex (QCD = HIG = 1), as
     MadGraph's default output of heft does; with hierarchy 1 it kept the
-    effective vertex alone, 2.3e-4 of the value. The reference is
-    MadGraph's default (WEIGHTED) generation."""
+    effective vertex alone, 2.3e-4 of the value. The reference
+    (``madgraph-split-orders-heft.json``, written by
+    ``tools/developer/madgraph_split_orders.py``) generates with the
+    squared-order bounds ``QCD^2<=99 QED^2<=99 HIG^2<=99``, not MadGraph's
+    unqualified ``generate``; for ``t t~ > h g`` both admit the same two
+    amplitude orders, which MadGraph's unqualified default keeps."""
 
     reference = _references()["t t~ > h g"]
     runtime = Runtime.load(generate("t t~ > h g", mode, "full", None))
