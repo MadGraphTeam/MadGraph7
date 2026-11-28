@@ -17,8 +17,10 @@ from madgraph.mg7.observables import _flavor_options, build_observable, clean_pi
 # time it saves (see madnis_cost_estimate). The constants were calibrated on an
 # Apple M-series CPU with p p > t t~ j j: 353 s of training (estimate 368 s),
 # and VEGAS needs 138 samples per event at 1M events, 13.7 after training.
-# It breaks even around 4M events, as estimated. A GPU trains faster, so auto
-# trains less there than would pay off: enable = true forces it.
+# On that CPU it breaks even around 4M events, as estimated. The training
+# estimate is then divided by MADNIS_AUTO_TRAINING_DISCOUNT, so that auto
+# trains earlier (from ~1M events for p p > t t~ j j): a GPU trains much
+# faster than this CPU.
 # VEGAS samples per unweighted event, over the weight spread of the survey
 # (sum of mean |w| * (1 + rsd^2) over the channels, divided by sum of mean
 # |w|; 73 for p p > t t~ j j). Measured at 1M events, where training can pay
@@ -31,6 +33,9 @@ MADNIS_AUTO_SAMPLE_GAIN = 10.
 # forward and backward passes (p p > t t~ j j trains in 353 s, estimate 368 s;
 # p p > t t~ t t~ in ~50 s, estimate 46 s).
 MADNIS_AUTO_TRAIN_SECONDS_PER_SAMPLE = 18e-6
+# Divides the training time estimated with the CPU constant above, to make
+# up for faster training on a GPU.
+MADNIS_AUTO_TRAINING_DISCOUNT = 3.
 
 
 @dataclass
@@ -1236,7 +1241,8 @@ class MadgraphSubprocess:
         training cuts that by MADNIS_AUTO_SAMPLE_GAIN. Training runs
         train_batches batches of batch_size_offset + batch_size_per_channel *
         channels samples, each costing the networks' passes plus, for the
-        unbuffered steps, a matrix element."""
+        unbuffered steps, a matrix element; the total is divided by
+        MADNIS_AUTO_TRAINING_DISCOUNT to favour training."""
         if survey.weight_spread <= 0 or survey.events <= 0:
             return 0., 0.
         vegas_seconds = (
@@ -1252,7 +1258,10 @@ class MadgraphSubprocess:
             MADNIS_AUTO_TRAIN_SECONDS_PER_SAMPLE
             + (1. - settings["buffered_steps_fraction"]) * survey.sample_seconds
         )
-        training = settings["train_batches"] * batch_size * sample_seconds
+        training = (
+            settings["train_batches"] * batch_size * sample_seconds
+            / MADNIS_AUTO_TRAINING_DISCOUNT
+        )
         return training, saved
 
     def set_madnis_auto_settings(

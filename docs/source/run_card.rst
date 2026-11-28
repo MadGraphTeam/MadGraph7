@@ -754,12 +754,12 @@ estimates. The first is the training time, from the number of channels and the n
 settings. The second is the event-generation time training would save, from the spread
 of the survey weights, the time per survey point and the subprocess's share of the
 events. A subprocess trains only if the time saved is larger. Training takes tens of
-seconds to a few minutes per subprocess on a CPU, so it rarely pays off below a few
-million events. ``p p > t t~ j j`` at 10k events, for example, takes about 10 s with
-VEGAS alone against about 6 min with MadNIS. The log reports the two estimates. Set
-``enable = true`` to train anyway, which can be worth it on a GPU, where training is
-faster than these estimates assume. Auto mode also sizes the networks and picks the
-learning rate.
+seconds to a few minutes per subprocess on a CPU, so it rarely pays off below a million
+events. ``p p > t t~ j j`` at 10k events, for example, takes about 10 s with VEGAS
+alone against about 6 min with MadNIS. The training estimate is a third of what was
+measured on a CPU, so that MadNIS starts earlier on a GPU, where it trains faster.
+The log reports the two estimates. Set ``enable = true`` to train anyway. Auto mode
+also sizes the networks and picks the learning rate.
 The parameters marked ``"auto"`` below are chosen this way, and setting one yourself
 overrides this.
 
