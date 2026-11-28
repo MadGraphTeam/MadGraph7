@@ -202,7 +202,10 @@ A Higgs between the effective gluon vertex and the rest of a tree:
   - `max_coupling_orders = { HIG = 0 }` serves these processes without the
     effective vertex. The default (minimal) coupling-order policy works
     within each order's UFO `expansion_order` (HIG at most 1 per amplitude),
-    as MadGraph does, so a default `t g > t g g` is its QCD tree.
+    as MadGraph does, so a default `t g > t g g` is its QCD tree. `HIG` has
+    hierarchy 2, as in MadGraph's `heft`: the effective vertex weighs as a
+    QED coupling, so a default `t t~ > h g`, `b b~ > h g`, `t g > t h` or
+    `g g > h t t~` keeps its Yukawa route beside the effective vertex.
   - The colour-correlated matrix builder does not compute the correlators of
     closed traces yet and refuses them, typed; the uncorrelated matrix
     element is served as above.

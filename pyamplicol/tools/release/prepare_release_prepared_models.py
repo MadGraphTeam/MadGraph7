@@ -178,6 +178,63 @@ def build_bootstrap_wheel(output_directory: Path) -> dict[str, object]:
     return audit_bootstrap_wheel(destination / filename)
 
 
+#: The two stores of the packaged prepared-model packs.
+PREPARED_MODEL_STORES = (
+    Path("src/pyamplicol/assets/prepared_models"),
+    Path("release_assets/prepared_models"),
+)
+
+
+def model_compiler_digest(root: Path = ROOT) -> str:
+    """The digest of the first-party sources that can change compiled model IR,
+    as ``pyamplicol.models.loading._model_compiler_digest`` computes it (that
+    rule, read here without importing the package): every module of
+    ``models``, of ``_internal/physics`` and ``processes/core_syntax.py``."""
+
+    import hashlib
+
+    package_root = root / "src" / "pyamplicol"
+    paths = sorted(
+        (
+            *(package_root / "models").glob("*.py"),
+            *(package_root / "_internal" / "physics").glob("*.py"),
+            package_root / "processes" / "core_syntax.py",
+        )
+    )
+    digest = hashlib.sha256()
+    for path in paths:
+        relative = path.relative_to(package_root).as_posix()
+        digest.update(relative.encode("utf-8") + b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
+def stale_packaged_prepared_models(root: Path = ROOT) -> list[str]:
+    """The packaged prepared-model packs, in both stores, whose recorded
+    producer ``model_compiler_sha256`` is not the digest of the current
+    model-compiler sources (regenerate them: see RELEASING), each as
+    ``store/metadata: recorded``; empty when every pack is current."""
+
+    current = model_compiler_digest(root)
+    stale: list[str] = []
+    for store in PREPARED_MODEL_STORES:
+        directory = root / store
+        metadata_paths = sorted(directory.glob("*.metadata.json"))
+        if not metadata_paths:
+            stale.append(f"{store}: no packaged prepared-model metadata")
+        for path in metadata_paths:
+            producer = json.loads(path.read_text(encoding="utf-8")).get("producer")
+            recorded = (
+                producer.get("model_compiler_sha256")
+                if isinstance(producer, dict)
+                else None
+            )
+            if recorded != current:
+                stale.append(f"{store / path.name}: {recorded}")
+    return stale
+
+
 def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         description=(
