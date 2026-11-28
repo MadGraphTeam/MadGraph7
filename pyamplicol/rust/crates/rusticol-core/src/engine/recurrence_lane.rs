@@ -343,6 +343,8 @@ pub(super) struct RecurrencePersistedHelicitySelectorRuntime {
     patterns: Option<PatternSelection>,
     /// Pairing-catalogue digest from the manifest, checked against the member tables.
     pairing_catalog_sha256: Option<String>,
+    /// Per external slot, whether this plan's sources may cross (set at load).
+    pub(super) slot_crossings: Option<Box<[super::NativeSlotCrossing]>>,
     /// Resolved helicities of runnable physics helicities (lazy, from physics).
     live_resolved: Option<Box<[bool]>>,
     /// Point cap of whole-plan tiles: the companion's own cache tile.
@@ -442,6 +444,7 @@ impl RecurrencePersistedHelicitySelectorRuntime {
             primary_color_view: None,
             patterns,
             pairing_catalog_sha256: None,
+            slot_crossings: None,
             live_resolved: None,
             whole_plan_tile_cap,
             lanes: CompanionLaneScratch::default(),

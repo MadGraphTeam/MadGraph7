@@ -5,7 +5,7 @@
 //! S7 3j/4j selector-only and default outputs. Every process with a companion
 //! must run whole-plan; values must equal the per-helicity families bitwise.
 
-use super::union_crossing_prototype_tests::massless_point;
+use super::union_crossing_prototype_tests::{massless_point, push_test_assignment};
 use super::*;
 
 const POINTS: usize = 48;
@@ -275,6 +275,137 @@ fn whole_plan_companion_equals_per_helicity_families_when_artifacts_are_supplied
          {mixed_differ}/{mixed_total}, uniform bitwise; singleton vs batched differ bitwise at \
          {singleton_differ}/{singleton_total} (all within 1e-12); pre-S3 singleton vs uniform \
          batch differ bitwise at {reference_differ}/{}",
+        checked * POINTS
+    );
+}
+
+/// J2: a crossed member on a pattern-resolved companion runs at its signed
+/// momenta. On a default lane it equals the main contracted route's matching
+/// helicity column (another plan) within 1e-12; crossed and uncrossed entries
+/// mixed in one whole-plan tile equal their singletons.
+#[test]
+fn crossed_companion_entries_match_the_main_route_when_artifacts_are_supplied() {
+    let Some(roots) = std::env::var_os("RUSTICOL_S3_ARTIFACTS") else {
+        return;
+    };
+    let (mut checked, mut differ) = (0, 0);
+    for root in std::env::split_paths(&roots) {
+        let manifest: Value =
+            serde_json::from_slice(&std::fs::read(root.join("artifact.json")).unwrap()).unwrap();
+        for process in manifest["processes"].as_array().unwrap() {
+            let id = process["id"].as_str().unwrap();
+            let mut runtime = NativeRuntime::load(root.to_str().unwrap(), Some(id), None).unwrap();
+            if !runtime.flavour_union_pattern_resolved() || !set_batching(&mut runtime, true) {
+                continue;
+            }
+            let selector_only = matches!(
+                runtime.execution_lane,
+                NativeExecutionLane::RecurrenceSelector(_)
+            );
+            let slots = runtime
+                .flavour_union_relabelling
+                .as_ref()
+                .unwrap()
+                .slot_crossings
+                .clone();
+            let n = slots.len();
+            let crossable = |slot: usize| slots[slot] != NativeSlotCrossing::Refused;
+            if slots
+                .iter()
+                .all(|slot| *slot == NativeSlotCrossing::MasslessVector)
+            {
+                continue;
+            }
+            let Some((initial, final_slot)) = (0..2)
+                .flat_map(|initial| (2..n).map(move |final_slot| (initial, final_slot)))
+                .find(|(initial, final_slot)| crossable(*initial) && crossable(*final_slot))
+            else {
+                continue;
+            };
+            let mut permutation = (0..n).collect::<Vec<_>>();
+            permutation.swap(initial, final_slot);
+            let template = runtime.flavour_union_assignments().unwrap()[0].clone();
+            let crossed = push_test_assignment(
+                &mut runtime,
+                template.pdgs.clone(),
+                permutation,
+                template.patterns.clone(),
+                template.pattern_signs.clone(),
+            );
+            // Even points crossed: q[initial] = -k[final], q[final] = -k[initial]
+            // (conserved, crossed energies negative); odd points the template.
+            let ids = (0..POINTS)
+                .map(|point| if point % 2 == 0 { crossed } else { 0 })
+                .collect::<Vec<_>>();
+            let momenta = (0..POINTS)
+                .flat_map(|point| {
+                    let mut legs = massless_point(n, 101 + point as u64);
+                    if point % 2 == 0 {
+                        let (a, b) = (legs[initial], legs[final_slot]);
+                        legs[initial] = b.map(|value| -value);
+                        legs[final_slot] = a.map(|value| -value);
+                    }
+                    legs.into_iter().flatten()
+                })
+                .collect::<Vec<_>>();
+            let helicities = mixed_helicities(&runtime, POINTS, 1);
+            let companion = evaluate_entries(&mut runtime, &momenta, &ids, &helicities)
+                .unwrap_or_else(|error| panic!("{id}: crossed companion entries: {error}"));
+            assert!(companion.iter().all(|value| value.is_finite()), "{id}");
+            for point in 0..POINTS {
+                let single = evaluate_entries(
+                    &mut runtime,
+                    &momenta[point * 4 * n..(point + 1) * 4 * n],
+                    &ids[point..=point],
+                    &helicities[point..=point],
+                )
+                .unwrap();
+                assert!(
+                    close(single[0], companion[point], scale(&companion)),
+                    "{id} entry {point}"
+                );
+            }
+            set_batching(&mut runtime, false);
+            let per_helicity = evaluate_entries(&mut runtime, &momenta, &ids, &helicities).unwrap();
+            for (point, (left, right)) in companion.iter().zip(&per_helicity).enumerate() {
+                assert!(
+                    close(*left, *right, scale(&companion)),
+                    "{id}: companion {point}"
+                );
+            }
+            differ += differing(&companion, &per_helicity);
+            set_batching(&mut runtime, true);
+            if !selector_only {
+                let width = runtime.helicity_ids().unwrap().len();
+                let offsets = (0..=POINTS).collect::<Vec<_>>();
+                let mut resolved = vec![f64::NAN; POINTS * width];
+                runtime
+                    .evaluate_assignments_f64_into(
+                        &momenta,
+                        POINTS,
+                        &offsets,
+                        &ids,
+                        None,
+                        None,
+                        AssignmentOutputMode::PerHelicity,
+                        &mut resolved,
+                    )
+                    .unwrap_or_else(|error| panic!("{id}: crossed main route: {error}"));
+                for point in 0..POINTS {
+                    let main = resolved[point * width + helicities[point] as usize];
+                    assert!(
+                        close(companion[point], main, scale(&companion)),
+                        "{id} point {point}: companion {} main {main}",
+                        companion[point]
+                    );
+                }
+            }
+            checked += 1;
+        }
+    }
+    eprintln!(
+        "J2 crossed companion templates checked {checked}; whole-plan vs per-helicity differ \
+         bitwise at {differ}/{} entries (all within 1e-12)",
         checked * POINTS
     );
 }

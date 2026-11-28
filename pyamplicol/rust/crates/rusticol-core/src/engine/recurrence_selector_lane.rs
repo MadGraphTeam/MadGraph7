@@ -646,7 +646,9 @@ mod tests {
                         ),
                         "resolved helicity/colour output",
                     );
-                    // Crossed members stay unsupported on selector-only artifacts.
+                    // Crossed members evaluate on the companion (J2); the planar
+                    // point's energies are positive, so a crossed request is refused
+                    // by the energy-sign check, never by the lane.
                     let count = runtime.flavour_union_assignments().unwrap().len() as u32;
                     if let Some(crossed) =
                         (0..count).find(|id| runtime.flavour_union_assignments_crossed(&[*id]))
@@ -663,14 +665,7 @@ mod tests {
                                 &mut value,
                             )
                             .unwrap_err();
-                        assert!(
-                            matches!(
-                                error.kind(),
-                                RusticolErrorKind::Compatibility
-                                    | RusticolErrorKind::InvalidArgument
-                            ),
-                            "{error}"
-                        );
+                        assert_eq!(error.kind(), RusticolErrorKind::InvalidArgument, "{error}");
                     }
                     // The template's own assignment equals its singleton evaluation bitwise.
                     let mut assigned = [0.0];

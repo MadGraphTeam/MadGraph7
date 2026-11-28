@@ -295,6 +295,10 @@ pub(super) fn load_recurrence_helicity_selector_companion_from_plan(
         &manifest.runtime_metadata,
         &common.model_parameter_runtime_slots,
     )?;
+    let slot_crossings =
+        super::recurrence_load::external_slot_crossings(&plan, &source_domains, |slot| {
+            super::recurrence_load::unit_crossing_phase(&manifest.runtime_metadata, slot)
+        });
     let direct_helicity_to_physics = direct_helicity_to_physics(&plan, physics)?;
     let mut loaded = finish_recurrence_helicity_selector_companion(
         process_executors,
@@ -311,6 +315,7 @@ pub(super) fn load_recurrence_helicity_selector_companion_from_plan(
         direct_helicity_to_physics,
         physics.helicities.len(),
     )?;
+    loaded.runtime.slot_crossings = Some(slot_crossings);
     loaded
         .runtime
         .attach_pattern_resolution(companion.pattern_resolution.as_ref().map(|resolution| {

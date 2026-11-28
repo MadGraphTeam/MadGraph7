@@ -429,6 +429,10 @@ int rusticol_runtime_evaluate_selected_f64(
  * member's legs (rho applied). A single-assignment request equals the template
  * evaluated at sigma * p and, for an uncrossed member, loading that member
  * bitwise. The binary64 kinematics improvement refuses crossed assignments.
+ * With mode 0 and helicity_by_point, a template with a pattern-resolved
+ * full-colour companion runs every requested row, crossed or not, in one tile
+ * pass: helicity does not partition the call (crossed rows need
+ * "rusticol.recurrence-companion-crossing.v1" in the artifact).
  */
 int rusticol_runtime_evaluate_assignments_f64(
     RusticolRuntimeHandle *handle,

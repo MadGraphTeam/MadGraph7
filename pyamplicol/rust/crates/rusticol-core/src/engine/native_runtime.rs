@@ -2383,8 +2383,9 @@ impl NativeRuntime {
     ) -> RusticolResult<()> {
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
         {
-            // Only the leading-colour lane evaluates crossed assignments.
-            let (pattern_count, slot_crossings, pairing_digest, crossed_lane) =
+            // Only the leading-colour lane may relabel across sides; crossed members
+            // evaluate on every assignment lane.
+            let (pattern_count, slot_crossings, pairing_digest, cross_side_relabelling, companion) =
                 match &self.execution_lane {
                     NativeExecutionLane::Recurrence(lane) => {
                         let Some(pattern_count) = lane.pattern_count() else {
@@ -2395,6 +2396,7 @@ impl NativeRuntime {
                             lane.external_slot_crossings().to_vec(),
                             lane.companion_pairing_catalog_sha256().map(str::to_owned),
                             !lane.is_contracted(),
+                            lane.has_pattern_resolved_companion(),
                         )
                     }
                     NativeExecutionLane::RecurrenceSelector(lane) => {
@@ -2406,6 +2408,7 @@ impl NativeRuntime {
                             lane.external_slot_crossings().to_vec(),
                             lane.pairing_catalog_sha256().map(str::to_owned),
                             false,
+                            true,
                         )
                     }
                     _ => return Ok(()),
@@ -2450,8 +2453,8 @@ impl NativeRuntime {
                 pattern_count,
                 slot_crossings.into(),
             )?;
-            if !crossed_lane {
-                relabelling = relabelling.without_crossed_lane();
+            if !cross_side_relabelling {
+                relabelling = relabelling.without_cross_side_relabelling();
             }
             let all = (0..pattern_count)
                 .map(|pattern| {
@@ -2501,7 +2504,27 @@ impl NativeRuntime {
                 assignment.crossing = crossing;
                 assignments.push(assignment);
             }
-            self.flavour_union_assignments = Some(assignments.into());
+            // Crossed members on a companion need the core that evaluates them there.
+            if companion
+                && assignments
+                    .iter()
+                    .any(|assignment| assignment.crossing != 0)
+                && !template
+                    .required_runtime_capabilities
+                    .iter()
+                    .any(|capability| {
+                        capability
+                            == crate::engine::RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY
+                    })
+            {
+                return Err(RusticolError::integrity(format!(
+                    "flavour-union template {:?} has crossed members on its pattern-resolved \
+                     companion but does not require {}",
+                    template.id,
+                    crate::engine::RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY
+                )));
+            }
+            self.flavour_union_assignments = Some(Arc::new(assignments));
             self.flavour_union_relabelling = Some(Box::new(relabelling));
         }
         #[cfg(not(any(feature = "f64-compiled", feature = "f64-symjit")))]
@@ -2743,7 +2766,10 @@ impl NativeRuntime {
     /// value is independent of neighbours sharing that key; a neighbour that changes
     /// key can shift its tile position and change it at roundoff. A
     /// single-assignment request equals the template evaluated at `sigma * p` and,
-    /// for an uncrossed member, loading that member bitwise.
+    /// for an uncrossed member, loading that member bitwise. On a pattern-resolved
+    /// companion (Total, `helicity_by_point`, crossed or not) helicity does not
+    /// partition the call: all entries run in order in one tile pass, each with its
+    /// own helicity and pattern signs.
     #[allow(clippy::too_many_arguments)]
     pub fn evaluate_assignments_f64_into(
         &mut self,
@@ -2846,10 +2872,8 @@ impl NativeRuntime {
         validate_energy_signs(momenta, self.runtime.external_count, |point| masks[point])?;
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
         {
-            // Pattern-resolved companion route, after the shared sign check.
-            let crossed = assignment_ids
-                .iter()
-                .any(|id| assignments[*id as usize].crossing != 0);
+            // Pattern-resolved companion route, after the shared sign check;
+            // crossed entries arrive at sigma * p and run like any other.
             let companion_route = match &self.execution_lane {
                 NativeExecutionLane::RecurrenceSelector(_) => {
                     if helicity_by_point.is_none() {
@@ -2863,14 +2887,6 @@ impl NativeRuntime {
                     if color_by_point.is_some() {
                         return Err(selector_only_unsupported("colour-selected evaluation"));
                     }
-                    if crossed {
-                        return Err(RusticolError::compatibility(
-                            "crossed flavour-union members are not supported on selector-only \
-                             full-colour artifacts (full-colour crossing is unsupported); \
-                             evaluate the member's own process or regenerate without \
-                             generation.selector_only_full_colour",
-                        ));
-                    }
                     true
                 }
                 NativeExecutionLane::Recurrence(lane) => {
@@ -2878,7 +2894,6 @@ impl NativeRuntime {
                         && helicity_by_point.is_some()
                         && mode == AssignmentOutputMode::Total
                         && color_by_point.is_none()
-                        && !crossed
                 }
                 _ => false,
             };

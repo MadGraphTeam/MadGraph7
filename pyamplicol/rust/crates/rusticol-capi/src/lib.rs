@@ -1541,7 +1541,9 @@ pub unsafe extern "C" fn rusticol_runtime_evaluate_selected_f64(
 /// ([`rusticol_runtime_assignment_helicity_vector`]). A single-assignment request equals
 /// the template evaluated at `sigma * p` and, for an uncrossed member, loading that member
 /// bitwise. The binary64 kinematics improvement refuses crossed assignments. Requires the
-/// `rusticol.flavour-union-assignments.v1` runtime capability (crossing: `.v2`).
+/// `rusticol.flavour-union-assignments.v1` runtime capability (crossing: `.v2`). With mode 0
+/// and `helicity_by_point` a pattern-resolved full-colour companion runs every row, crossed or
+/// not, in one tile pass (crossed rows: `rusticol.recurrence-companion-crossing.v1`).
 ///
 /// # Safety
 ///
@@ -2627,6 +2629,7 @@ mod tests {
                 "rusticol.on-the-fly.lc-color.v1".to_string(),
                 "rusticol.recurrence-color.contracted.v1".to_string(),
                 "rusticol.recurrence-color.lc.v1".to_string(),
+                "rusticol.recurrence-companion-crossing.v1".to_string(),
                 "rusticol.recurrence-direct-arena.complex-f64.v1".to_string(),
                 "rusticol.recurrence-helicity-selector-companion.v2".to_string(),
                 "rusticol.recurrence-pattern-resolved-companion.v1".to_string(),

@@ -194,6 +194,10 @@ pub const RECURRENCE_SELECTOR_ONLY_FC_RUNTIME_CAPABILITY: &str =
 /// pairing rule: union members evaluate on it with their pattern signs.
 pub const RECURRENCE_PATTERN_RESOLVED_COMPANION_RUNTIME_CAPABILITY: &str =
     "rusticol.recurrence-pattern-resolved-companion.v1";
+/// Crossed flavour-union members evaluate on the pattern-resolved companion
+/// (full-colour crossing); optional beside that companion only.
+pub const RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY: &str =
+    "rusticol.recurrence-companion-crossing.v1";
 pub const ON_THE_FLY_RUNTIME_CAPABILITY: &str = "rusticol.on-the-fly.complex-f64.v1";
 pub const ON_THE_FLY_CONTRACTED_COLOR_RUNTIME_CAPABILITY: &str =
     "rusticol.on-the-fly.contracted-color.v1";
@@ -292,6 +296,7 @@ pub enum RuntimeCapability {
     RecurrenceHelicitySelectorCompanionV2,
     RecurrenceSelectorOnlyFcV1,
     RecurrencePatternResolvedCompanionV1,
+    RecurrenceCompanionCrossingV1,
     SymmetricGroupFftColorContractionV1,
     OnTheFlyRuntimeComplexF64V1,
     OnTheFlyContractedColorV1,
@@ -334,6 +339,7 @@ impl RuntimeCapability {
             Self::RecurrencePatternResolvedCompanionV1 => {
                 RECURRENCE_PATTERN_RESOLVED_COMPANION_RUNTIME_CAPABILITY
             }
+            Self::RecurrenceCompanionCrossingV1 => RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY,
             Self::SymmetricGroupFftColorContractionV1 => {
                 SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY
             }
@@ -398,6 +404,8 @@ pub fn supported_runtime_capabilities() -> Vec<&'static str> {
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
         RECURRENCE_PATTERN_RESOLVED_COMPANION_RUNTIME_CAPABILITY,
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+        RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY,
+        #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
         SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY,
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
         ON_THE_FLY_RUNTIME_CAPABILITY,
@@ -460,6 +468,7 @@ fn runtime_capability_is_supported(capability: &str) -> bool {
         | RECURRENCE_HELICITY_SELECTOR_COMPANION_RUNTIME_CAPABILITY
         | RECURRENCE_SELECTOR_ONLY_FC_RUNTIME_CAPABILITY
         | RECURRENCE_PATTERN_RESOLVED_COMPANION_RUNTIME_CAPABILITY
+        | RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY
         | SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY
         | ON_THE_FLY_RUNTIME_CAPABILITY
         | ON_THE_FLY_CONTRACTED_COLOR_RUNTIME_CAPABILITY
@@ -4642,8 +4651,9 @@ pub(crate) struct NativeUnionRelabelling {
     derived: BTreeMap<(u32, u32, Vec<(u32, i32)>), u32>,
     /// Per template slot, whether it may cross (from the lane's external sources).
     slot_crossings: Box<[NativeSlotCrossing]>,
-    /// Whether the lane evaluates crossed assignments (false on full-colour lanes).
-    crossed_lane: bool,
+    /// Whether relabellings may cross sides (false on full-colour lanes; crossed
+    /// members from the artifact evaluate on every assignment lane).
+    cross_side_relabelling: bool,
     /// Interned crossings of the assignments; id 0 is the identity.
     crossings: Vec<NativeUnionCrossing>,
 }
@@ -4835,14 +4845,14 @@ impl NativeUnionRelabelling {
             pattern_by_pairs,
             derived: BTreeMap::new(),
             slot_crossings,
-            crossed_lane: true,
+            cross_side_relabelling: true,
             crossings,
         })
     }
 
-    /// Refuse cross-side symmetries: the lane does not evaluate crossed assignments.
-    pub(crate) fn without_crossed_lane(mut self) -> Self {
-        self.crossed_lane = false;
+    /// Refuse cross-side symmetries (full-colour lanes).
+    pub(crate) fn without_cross_side_relabelling(mut self) -> Self {
+        self.cross_side_relabelling = false;
         self
     }
 
@@ -5040,7 +5050,7 @@ impl NativeUnionRelabelling {
             .enumerate()
             .any(|(slot, image)| crosses(slot, *image))
         {
-            if !self.crossed_lane {
+            if !self.cross_side_relabelling {
                 return Err(RusticolError::compatibility(
                     "relabelling crosses sides on a full-colour lane (full-colour crossing is unsupported)",
                 ));

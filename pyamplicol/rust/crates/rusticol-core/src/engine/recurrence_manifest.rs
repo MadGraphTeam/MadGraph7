@@ -3,6 +3,7 @@
 //! Bounded parsing and semantic validation for recurrence execution manifests.
 
 use crate::engine::{
+    RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY,
     RECURRENCE_HELICITY_SELECTOR_COMPANION_RUNTIME_CAPABILITY,
     RECURRENCE_PATTERN_RESOLVED_COMPANION_RUNTIME_CAPABILITY,
     RECURRENCE_SELECTOR_ONLY_FC_RUNTIME_CAPABILITY, SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY,
@@ -851,6 +852,18 @@ impl RecurrenceExecutionManifest {
             pattern_resolved_companion,
             "outer recurrence process",
         )?;
+        let crossing = |capabilities: &[String]| {
+            capabilities
+                .iter()
+                .any(|capability| capability == RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY)
+        };
+        if crossing(&self.required_runtime_capabilities)
+            != crossing(&outer.required_runtime_capabilities)
+        {
+            return Err(RusticolError::integrity(
+                "recurrence execution manifest and outer process disagree on companion crossing",
+            ));
+        }
         validate_direct_contract(
             &self.builder_input_abi,
             &self.recurrence_plan_abi,
@@ -3420,6 +3433,13 @@ fn validate_capabilities(
     }
     if pattern_resolved_companion {
         expected.push(RECURRENCE_PATTERN_RESOLVED_COMPANION_RUNTIME_CAPABILITY);
+        // Optional: crossed members on the companion (full-colour crossing).
+        if capabilities
+            .iter()
+            .any(|capability| capability == RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY)
+        {
+            expected.push(RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY);
+        }
     }
     expected.sort_unstable();
     if capabilities.iter().map(String::as_str).collect::<Vec<_>>() != expected {
@@ -4211,6 +4231,57 @@ pub(super) mod tests {
         assert!(bytes.len() <= size);
         bytes.resize(size, b' ');
         bytes
+    }
+
+    #[test]
+    fn companion_crossing_is_optional_beside_a_pattern_resolved_companion_only() {
+        let required = |extra: &[&str], selector_only: bool| {
+            let mut capabilities = vec![
+                RECURRENCE_CONTRACTED_COLOR_CAPABILITY.to_string(),
+                RECURRENCE_RUNTIME_CAPABILITY.to_string(),
+                RECURRENCE_HELICITY_SELECTOR_COMPANION_RUNTIME_CAPABILITY.to_string(),
+            ];
+            if selector_only {
+                capabilities.push(RECURRENCE_SELECTOR_ONLY_FC_RUNTIME_CAPABILITY.to_string());
+            }
+            capabilities.extend(extra.iter().map(|value| value.to_string()));
+            capabilities.sort_unstable();
+            capabilities
+        };
+        let check = |capabilities: &[String], selector_only: bool, pattern_resolved: bool| {
+            validate_capabilities(
+                capabilities,
+                "full",
+                false,
+                true,
+                selector_only,
+                pattern_resolved,
+                "test",
+            )
+        };
+        let pattern = RECURRENCE_PATTERN_RESOLVED_COMPANION_RUNTIME_CAPABILITY;
+        let crossing = RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY;
+        for selector_only in [false, true] {
+            check(&required(&[pattern], selector_only), selector_only, true).unwrap();
+            check(
+                &required(&[pattern, crossing], selector_only),
+                selector_only,
+                true,
+            )
+            .unwrap();
+            // Without a pattern-resolved companion the exact set refuses it.
+            let error =
+                check(&required(&[crossing], selector_only), selector_only, false).unwrap_err();
+            assert!(
+                error.to_string().contains("must require exactly"),
+                "{error}"
+            );
+        }
+        assert!(crate::engine::supported_runtime_capabilities().contains(&crossing));
+        assert_eq!(
+            crate::engine::RuntimeCapability::RecurrenceCompanionCrossingV1.as_str(),
+            crossing
+        );
     }
 
     #[test]

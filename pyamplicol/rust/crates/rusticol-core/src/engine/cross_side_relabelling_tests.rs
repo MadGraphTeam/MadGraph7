@@ -108,7 +108,7 @@ fn cross_side_symmetries_need_equal_outgoing_flavour_on_crossable_slots() {
         .unwrap_err();
     assert_eq!(error.kind(), crate::RusticolErrorKind::InvalidArgument);
     // A full-colour lane refuses cross-side images but keeps same-side ones.
-    let full_colour = dg_relabelling(vec![W, V, W, W, W, V]).without_crossed_lane();
+    let full_colour = dg_relabelling(vec![W, V, W, W, W, V]).without_cross_side_relabelling();
     full_colour.validate_symmetry(&[0, 1, 3, 2, 4, 5]).unwrap();
     let error = full_colour
         .validate_symmetry(&[4, 1, 2, 3, 0, 5])

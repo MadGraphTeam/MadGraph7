@@ -139,6 +139,14 @@ pub(super) fn load_recurrence_native_runtime(
     let slot_crossings = external_slot_crossings(&plan, &source_domains, |slot| {
         unit_crossing_phase(metadata, slot)
     });
+    // Crossed entries run on the companion's sources: both plans must admit a slot.
+    let slot_crossings = match helicity_selector_companion
+        .as_ref()
+        .and_then(|companion| companion.slot_crossings.as_deref())
+    {
+        Some(companion) => combine_slot_crossings(&slot_crossings, companion),
+        None => slot_crossings,
+    };
     let loaded_backend = NativeRecurrenceDirectExecutorBackend::load_from_process_pack(
         &loaded_plan.process_executors,
         &kernel_payloads,
@@ -414,7 +422,7 @@ pub(super) fn load_recurrence_ready_runtime(
 /// (stage 1): every source variant is a Weyl fermion, or a vector without a mass
 /// parameter, and every source row of the slot has the exact factor 1 (the
 /// template's crossing phase) with `unit_phase(slot)` (the particle's CrossingIR).
-fn external_slot_crossings(
+pub(super) fn external_slot_crossings(
     plan: &DirectRecurrencePlan,
     domains: &[DirectSourceDispatchDomainSpec],
     unit_phase: impl Fn(usize) -> bool,
@@ -471,8 +479,21 @@ fn external_slot_crossings(
         .collect()
 }
 
+/// Slot verdicts admitted by both plans (a disagreement refuses the slot).
+pub(super) fn combine_slot_crossings(
+    main: &[NativeSlotCrossing],
+    companion: &[NativeSlotCrossing],
+) -> Box<[NativeSlotCrossing]> {
+    (0..main.len())
+        .map(|slot| match companion.get(slot) {
+            Some(verdict) if *verdict == main[slot] => main[slot],
+            _ => NativeSlotCrossing::Refused,
+        })
+        .collect()
+}
+
 /// Whether every SourceIR template of the particle at `slot` has a unit crossing phase.
-fn unit_crossing_phase(metadata: &RecurrenceRuntimeMetadata, slot: usize) -> bool {
+pub(super) fn unit_crossing_phase(metadata: &RecurrenceRuntimeMetadata, slot: usize) -> bool {
     let Some(leg) = metadata
         .external_legs
         .iter()
