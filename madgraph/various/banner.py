@@ -7832,22 +7832,44 @@ class RunCardMG7(RunCard):
         #   "all_diagrams": the smallest-measure history over every diagram at
         #                   once, each line's flavour taken from the first
         #                   diagram that has it.
-        #   "diagram":      pick one diagram per event with probability
-        #                   proportional to its |A_i|^2 and cluster along it
-        #                   alone, with its own line flavours. Tells a VBF
-        #                   diagram's W/Z lines from gluon fusion's gluons.
+        #   "diagram":      pick one diagram per event (clustering_diagram_weight)
+        #                   and cluster along it alone, with its own line
+        #                   flavours. Tells a VBF diagram's W/Z lines from
+        #                   gluon fusion's gluons.
         #   "madevent":     keep the all_diagrams history unless it calls a
         #                   different number of legs merging jets than the
         #                   picked diagram does, as setclscales reclusters
         #                   along the integration channel.
-        # Anything but "all_diagrams" evaluates the matrix element twice per
-        # event: once for the diagram weights, once at the scales of the chosen
-        # history. Only read when dynamical_scale_choice = "mlm", which also
-        # turns phasespace.merge_subprocesses off: the clustering is built
-        # from one flavour assignment per subprocess.
+        # Only read when dynamical_scale_choice = "mlm", which also turns
+        # phasespace.merge_subprocesses off: the clustering is built from one
+        # flavour assignment per subprocess.
         self.add_toml_param('beam', 'clustering_history', "madevent",
             allowed=['all_diagrams', 'diagram', 'madevent'],
             comment="which diagrams the MLM clustering history may follow",
+            hidden=True)
+        # How "diagram" and "madevent" pick the diagram of an event, as
+        # madevent's integration channel is drawn by its single-diagram
+        # enhancement:
+        #   "amplitude":  with probability proportional to |A_i|^2 (madevent's
+        #                 sde_strategy 1). Only the matrix element knows it:
+        #                 the history is chosen after a first evaluation, whose
+        #                 result is then rescaled to the scales of that history
+        #                 (or evaluated again for mixed powers of alpha_s).
+        #                 Needs Feynman diagrams (madmatrix).
+        #   "propagator": with probability proportional to a product over the
+        #                 diagram's propagators at the event of
+        #                 (|p^2| + m^2) / ((p^2 - m^2)^2 + m^2 Gamma^2): the
+        #                 Breit-Wigner of sde_strategy = "denominators" near a
+        #                 pole, 1/|p^2| for a massless line, as such a line
+        #                 contributes to |A_i|^2. The clustering draws it from
+        #                 the momenta, before the matrix element, which then
+        #                 needs no diagram weights: it works for [amplicol]
+        #                 (the planar diagrams of the event's colour flow) and
+        #                 costs no extra evaluation.
+        #   "auto":       "amplitude" for madmatrix, "propagator" for [amplicol].
+        self.add_toml_param('beam', 'clustering_diagram_weight', "auto",
+            allowed=['auto', 'amplitude', 'propagator'],
+            comment="how clustering_history diagram / madevent picks an event's diagram",
             hidden=True)
         # Floor on mu_R and mu_F. Below the lowest Q of a PDF grid the
         # densities are undefined, so the scales are raised to it, which is

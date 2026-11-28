@@ -2623,6 +2623,23 @@ class MG7CkkwlMergingCutTest(unittest.TestCase):
         card.set('scale.dynamical_scale_choice', 'ckkwl')
         self.assertEqual(self.launch.mlm_clustering_history(card), 'all_diagrams')
 
+    def test_the_history_diagram_weight(self):
+        """auto: |A_i|^2 where the matrix element has single-diagram weights
+        (madmatrix), the propagators otherwise ([amplicol]), which cannot be
+        asked for |A_i|^2."""
+        card = bannermod.RunCardMG7()
+        weight = self.launch.mlm_diagram_weight
+        self.assertEqual(card['beam']['clustering_diagram_weight'], 'auto')
+        self.assertEqual(weight(card), 'amplitude')
+        self.assertEqual(weight(card, amplitudes=False), 'propagator')
+        card.set('beam.clustering_diagram_weight', 'propagator')
+        self.assertEqual(weight(card), 'propagator')
+        self.assertEqual(weight(card, amplitudes=False), 'propagator')
+        card.set('beam.clustering_diagram_weight', 'amplitude')
+        self.assertEqual(weight(card), 'amplitude')
+        with self.assertRaises(RuntimeError):
+            weight(card, amplitudes=False)
+
 
 @unittest.skipUnless(mg7_bootstrap.madspace_is_installed(),
                      'madspace is not installed')
