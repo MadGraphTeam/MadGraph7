@@ -335,7 +335,7 @@ class TestOrdering(_TutorialTestCase):
         """
 
         session = TutorialSession(self._tutorial('sequence'))
-        self.assertEqual(session.step_for('generate p p > t t~')[1].text, 'FIRST')
+        self.assertEqual(session.step_for('generate p p > e+ ve')[1].text, 'FIRST')
         session.advance(0)
         self.assertEqual(session.step_for('output PROC')[1].text, 'SECOND')
         session.advance(1)
@@ -3220,7 +3220,8 @@ class TutorialRunFilesTest(unittest.TestCase):
         self.run = os.path.join(self.dir, 'Events', 'run_01')
         os.makedirs(self.run)
         self.interface = type('Interface', (), {
-            '_done_export': (self.dir, 'madevent')})()
+            '_done_export': (self.dir, 'madevent'),
+            'options': {'pythia8_path': '/opt/pythia8'}})()
 
     def test_compressed_gridpack_commands_use_the_unpacked_directory(self):
         """With `compress` on, the run leaves gridpack.tar.gz: the lesson
@@ -3264,3 +3265,39 @@ class TutorialRunFilesTest(unittest.TestCase):
         text = mlm._plots_found(self.interface)
         self.assertIn('differential jet rates', text)
         self.assertIn(mlm.DJR_PLOT, step.text(self.interface))
+
+    def test_mlm_launch_waits_for_pythia8(self):
+        """Without Pythia8 the MLM lesson offers the install, keeps the card
+        question open (the run could not shower), and after a parton-level
+        run says why there is no plot."""
+
+        import madgraph.interface.tutorials.mlm as mlm
+
+        steps = tutorials.get('mlm').steps
+        install = [s for s in steps if s.title == 'install Pythia8'][0]
+        self.assertEqual(install.entry, 'install pythia8')
+        # from the welcome, `install pythia8` takes the detour and
+        # `generate` goes straight on
+        session = TutorialSession(tutorials.get('mlm'))
+        session.advance(0)
+        self.assertIs(session.step_for('install pythia8')[1], install)
+        self.assertEqual(session.step_for('generate p p > e+ ve')[1].title,
+                         'the sample without a jet')
+        # `skip N` in the version-mismatch advice lands on the launch step
+        self.assertEqual(steps[mlm._launch_step_number() - 1].title,
+                         'the MLM settings')
+        settings = [s for s in steps if s.title == 'the MLM settings'][0]
+
+        self.assertIsNone(settings.question_gate(self.interface, ''))
+        self.assertIn('already selected',
+                      settings.question_hint(self.interface))
+        self.assertNotIn('install pythia8', settings.text(self.interface))
+
+        self.interface.options = {'pythia8_path': None}
+        self.assertIn('Ctrl-C', settings.question_gate(self.interface, ''))
+        self.assertIn('not installed', settings.question_hint(self.interface))
+        self.assertNotIn('already selected',
+                         settings.question_hint(self.interface))
+        self.assertIn('MG7> install pythia8', settings.text(self.interface))
+        self.assertIn('stopped at parton level',
+                      mlm._plots_found(self.interface))
