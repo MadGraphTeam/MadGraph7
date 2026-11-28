@@ -74,12 +74,55 @@ def _declaration_data(value: object) -> object:
     return value
 
 
+def _with_real_mass_logarithm_reading(raw: RawLoopModel) -> RawLoopModel:
+    """``raw`` with its real-mass logarithm reading recorded in the metadata
+    when it has the "principal" one by its source digest
+    (``loops.shipped_profiles.real_mass_logarithm_reading``), so that models
+    derived from it keep the reading; a declared reading and a source without
+    sheet-shifted helpers are returned unchanged."""
+
+    from pyamplicol.loops.scalar_frontend import real_mass_logarithm
+    from pyamplicol.loops.shipped_profiles import (
+        REAL_MASS_LOGARITHMS_KEY,
+        real_mass_logarithm_reading,
+    )
+
+    if REAL_MASS_LOGARITHMS_KEY in raw.metadata:
+        real_mass_logarithm_reading(raw)  # validates the declaration
+        return raw
+    records = raw.collections.get("functions", ())
+    shifted = False
+    for index in raw.metadata.get("function_bindings", {}).values():
+        if not isinstance(index, int) or not 0 <= index < len(records):
+            continue
+        fields = records[index]["fields"]
+        arguments = fields.get("arguments")
+        if isinstance(arguments, str):
+            arguments = (arguments,)
+        elif hasattr(arguments, "get") and arguments.get("kind") == "tuple":
+            arguments = tuple(arguments["items"])
+        body = fields.get("expr")
+        if (
+            isinstance(body, str)
+            and isinstance(arguments, tuple)
+            and real_mass_logarithm(arguments, body) is not None
+        ):
+            shifted = True
+            break
+    if not shifted or real_mass_logarithm_reading(raw) != "principal":
+        return raw
+    return replace(
+        raw, metadata={**raw.metadata, REAL_MASS_LOGARITHMS_KEY: "principal"}
+    )
+
+
 def adapt_raw_ufo_model(raw: RawLoopModel) -> RawLoopModel:
     """Validate the provider claim locally; source records remain unchanged."""
     from .loop_declaration import LOOP_DECLARATION_KEY, LoopModelDeclaration
 
     if not isinstance(raw, RawLoopModel):
         raise TypeError("expected lossless UFO source records from ufo_model_loader")
+    raw = _with_real_mass_logarithm_reading(raw)
     if LOOP_DECLARATION_KEY not in raw.metadata:
         return raw
     declaration = LoopModelDeclaration.from_dict(

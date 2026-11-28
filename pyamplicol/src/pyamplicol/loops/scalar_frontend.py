@@ -77,11 +77,17 @@ def _producer_predicate(mode: str):
 # jump where a = p^2 - m1^2 - m2^2 changes sign and are wrong for
 # m1^2 + m2^2 < p^2 < (m1 + m2)^2 (e.g. the (W, b) parts of the top mass and
 # field counterterms for sqrt(MW^2 + MB^2) < MT < MW + MB). Outside the
-# complex-mass scheme the library therefore reads every such helper as the
-# principal logarithm of its (first) logarithm argument, MadLoop's REGLOG
-# (``REAL_MASS_LOGARITHM``): bit-identical wherever no shift fires, which is
-# every real-mass point outside those windows. MadLoop keeps the shifted
-# sheet inside them. The complex-mass scheme keeps the model's bodies.
+# complex-mass scheme the library therefore reads every such helper of
+# these models as the principal logarithm of its (first) logarithm argument,
+# MadLoop's REGLOG (``REAL_MASS_LOGARITHM``): bit-identical wherever no shift
+# fires, which is every real-mass point outside those windows. MadLoop keeps
+# the shifted sheet inside them. This is a property of those closed forms,
+# not of the helpers: a closed form written differently can need the shift
+# at real masses (the equal-mass B0 below threshold written as
+# 2 + (i beta / 2) reglogp(z^2)). So the reading applies only to a model that
+# has it (``real_mass_logarithms``: declared in its metadata, or the
+# recorded digests of the checked sources, ``loops.shipped_profiles``); every
+# other model, and the complex-mass scheme, keeps the model's bodies.
 #
 # The recognised bodies: (arguments, source text), compared token by token
 # with the arguments renamed by position (``_canonical_tokens``) and
@@ -156,6 +162,20 @@ def complex_mass_model(raw: Any) -> bool:
 
     metadata = getattr(raw, "metadata", None) or {}
     return any(key in metadata for key in _COMPLEX_MASS_KEYS)
+
+
+def real_mass_logarithms(raw: Any) -> str:
+    """How the library reads ``raw``'s sheet-shifted logarithm helpers:
+    "source" (as written) in the complex-mass scheme and for every source
+    without the reading, "principal" for a real-mass model with the
+    "principal" reading (``loops.shipped_profiles.real_mass_logarithm_reading``:
+    its declaration, else the recorded source digests)."""
+
+    if complex_mass_model(raw):
+        return "source"
+    from .shipped_profiles import real_mass_logarithm_reading
+
+    return real_mass_logarithm_reading(raw)
 
 
 _PREDICATE_NAMES = (
@@ -238,7 +258,6 @@ class ScalarFunctionLibrary:
         if records and raw.metadata.get("function_binding_scope") != "function_library":
             raise ValueError("source helper namespace bindings were not captured")
         selected = {}
-        complex_mass = complex_mass_model(raw)
         for name, record_id in bindings.items():
             if (
                 not isinstance(name, str)
@@ -278,11 +297,19 @@ class ScalarFunctionLibrary:
             body = fields["expr"]
             if not isinstance(body, str):
                 raise ValueError("source helper body must be a string")
-            if not complex_mass:
-                # Real masses: a sheet-shifted logarithm is the principal one
-                # (``real_mass_logarithm``).
-                body = real_mass_logarithm(arguments, body) or body
             selected[name] = (record_id, arguments, body)
+        # Real masses: a sheet-shifted logarithm is the principal one where
+        # the model's reading says so (``real_mass_logarithms``).
+        principal = {
+            name: found
+            for name, (_record_id, arguments, body) in selected.items()
+            if (found := real_mass_logarithm(arguments, body)) is not None
+        }
+        if principal and real_mass_logarithms(raw) == "principal":
+            selected.update(
+                (name, (selected[name][0], selected[name][1], body))
+                for name, body in principal.items()
+            )
         identity = hashlib.sha256(
             json.dumps(
                 {"model": raw.name, "helpers": selected}, sort_keys=True

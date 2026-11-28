@@ -158,12 +158,70 @@ def shipped_loop_profile(raw: RawLoopModel) -> ShippedLoopProfile | None:
     return None
 
 
+# ------------------------------------------- real-mass logarithm reading
+#
+# A separate record of the source, not part of the [loop.model] declaration
+# (an explicit [loop.model] replaces that declaration and never drops this
+# reading): how the scalar library reads MG5_aMC's sheet-shifted logarithm
+# helpers (reglogm, reglogp, grreglog, the complex-mass override of reglog;
+# ``scalar_frontend.real_mass_logarithm``) at real masses.
+#
+# * "source": as the model writes them, shifts included (the default: a
+#   closed form can need the shift at real masses, e.g. the equal-mass B0
+#   below threshold written as 2 + (i beta / 2) reglogp(z^2));
+# * "principal": the principal logarithm outside the complex-mass scheme.
+#   This asserts that the model's real-mass closed forms take their
+#   continuous branch with the principal logarithm.
+#
+# A model declares the reading in its raw-source metadata
+# (``REAL_MASS_LOGARITHMS_KEY``, "principal" or "source"). Without a
+# declaration a source has the "principal" reading exactly when the digest of
+# its declarations (``source_declarations_digest``) is one of
+# ``REAL_MASS_PRINCIPAL_SOURCE_DIGESTS``: H.-S. Shao's loop_qcd_qed_sm and
+# loop_qcd_qed_sm_Gmu in the copies of their shipped profiles, whose
+# counterterm closed forms were checked to need the principal logarithm at
+# every real-mass point (UFOmodeldb issue 2). A repaired upstream text has
+# other declarations and no reading. ``adapt_raw_ufo_model`` records the
+# reading in the metadata when it loads a source, so that models derived from
+# it keep it.
+REAL_MASS_LOGARITHMS_KEY = "pyamplicol_real_mass_logarithms"
+REAL_MASS_LOGARITHM_READINGS = ("principal", "source")
+REAL_MASS_PRINCIPAL_SOURCE_DIGESTS = frozenset(
+    digest
+    for profile in SHIPPED_LOOP_PROFILES
+    if profile.source.startswith("UFOmodeldb loop_qcd_qed_sm")
+    for digest in profile.source_digests
+)
+
+
+def real_mass_logarithm_reading(raw: RawLoopModel) -> str:
+    """``raw``'s reading of the sheet-shifted logarithm helpers at real
+    masses (the record above): its declared one, else "principal" for the
+    recorded source digests, else "source"."""
+
+    declared = raw.metadata.get(REAL_MASS_LOGARITHMS_KEY)
+    if declared is not None:
+        if declared not in REAL_MASS_LOGARITHM_READINGS:
+            raise ValueError(
+                f"{REAL_MASS_LOGARITHMS_KEY} must be one of "
+                f"{', '.join(REAL_MASS_LOGARITHM_READINGS)}, not {declared!r}"
+            )
+        return str(declared)
+    if source_declarations_digest(raw) in REAL_MASS_PRINCIPAL_SOURCE_DIGESTS:
+        return "principal"
+    return "source"
+
+
 __all__ = [
     "LOOP_QCD_QED_SM_GMU_SCHEME",
     "LOOP_QCD_QED_SM_SCHEME",
     "LOOP_SM_SCHEME",
+    "REAL_MASS_LOGARITHMS_KEY",
+    "REAL_MASS_LOGARITHM_READINGS",
+    "REAL_MASS_PRINCIPAL_SOURCE_DIGESTS",
     "SHIPPED_LOOP_PROFILES",
     "ShippedLoopProfile",
+    "real_mass_logarithm_reading",
     "shipped_loop_profile",
     "source_declarations_digest",
 ]

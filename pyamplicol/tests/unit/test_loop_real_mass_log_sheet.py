@@ -292,3 +292,140 @@ def test_counterterms_continuous_across_window(loop_native, models, window):
     for parameter in moved:
         a, b = left_source[(parameter, 0)], right_source[(parameter, 0)]
         assert abs(a - b) > 1e-4 * max(abs(a), abs(b)), parameter
+
+
+# ------------------------------------------------------- the reading's scope
+
+
+def test_reading_recorded_for_the_checked_sources_only(models, loop_sm_ufo):
+    """The "principal" reading belongs to the recorded sources (the shipped
+    copies and UFOmodeldb's, the fixtures' sources here) and travels in their
+    metadata; loop_sm, which has no sheet-shifted helper, has none; an
+    explicit loop declaration keeps it."""
+
+    from pyamplicol.loops.scalar_frontend import real_mass_logarithms
+    from pyamplicol.loops.shipped_profiles import (
+        REAL_MASS_LOGARITHMS_KEY,
+        REAL_MASS_PRINCIPAL_SOURCE_DIGESTS,
+        source_declarations_digest,
+    )
+    from pyamplicol.models.loop_declaration import with_loop_model_declaration
+
+    for raw in models.values():
+        assert source_declarations_digest(raw) in REAL_MASS_PRINCIPAL_SOURCE_DIGESTS
+        assert raw.metadata[REAL_MASS_LOGARITHMS_KEY] == "principal"
+        assert real_mass_logarithms(raw) == "principal"
+    loop_sm = _raw(loop_sm_ufo, "default")
+    assert REAL_MASS_LOGARITHMS_KEY not in loop_sm.metadata
+    assert real_mass_logarithms(loop_sm) == "source"
+    from pyamplicol.loops.shipped_profiles import shipped_loop_profile
+
+    raw = models[("gmu", "default")]
+    declared = with_loop_model_declaration(raw, shipped_loop_profile(raw).declaration)
+    assert real_mass_logarithms(declared) == "principal"
+    with pytest.raises(ValueError, match=REAL_MASS_LOGARITHMS_KEY):
+        real_mass_logarithms(
+            _replace(raw, metadata={**raw.metadata, REAL_MASS_LOGARITHMS_KEY: "?"})
+        )
+
+
+def _replace(raw, **changes):
+    from dataclasses import replace
+
+    return replace(raw, **changes)
+
+
+# A user UFO whose closed form needs the shift at real masses: the
+# subtracted equal-mass bubble B0(s) - B0(0) below threshold, s = MH^2 and
+# m = MZ, written with MG5's reglogp of z^2 (``continued``) or with the
+# principal logarithm of z (``direct``), beta = sqrt(4 m^2 / s - 1),
+# z = (beta + i) / (beta - i); both equal the Feynman-parameter integral
+# 2 - 2 beta atan(1 / beta) (in the continued form's range).
+_BUBBLE_PARAMETERS = (
+    ("ReviewBeta", "cmath.sqrt(4*MZ**2/MH**2-1)"),
+    ("ReviewZ", "(ReviewBeta+complex(0,1))/(ReviewBeta-complex(0,1))"),
+)
+_BUBBLE = {
+    "continued": "2+complex(0,1)*ReviewBeta*reglogp(ReviewZ**2)/2",
+    "direct": "2+complex(0,1)*ReviewBeta*cmath.log(ReviewZ)",
+}
+
+
+def _bubble_model(root, style):
+    """loop_sm with MG5's reglogp helper and the bubble as a CT parameter."""
+
+    import ast
+    import shutil
+    from pathlib import Path
+
+    import pyamplicol
+
+    base = Path(pyamplicol.__file__).parent / "assets" / "models" / "ufo"
+    library = (base / "loop_qcd_qed_sm" / "function_library.py").read_text()
+    record = next(
+        node
+        for node in ast.parse(library).body
+        if isinstance(node, ast.Assign) and node.targets[0].id == "reglogp"
+    )
+    target = root / style
+    shutil.copytree(base / "loop_sm", target)
+    with (target / "function_library.py").open("a") as handle:
+        handle.write("\n" + ast.get_source_segment(library, record) + "\n")
+    with (target / "parameters.py").open("a") as handle:
+        for name, expression in _BUBBLE_PARAMETERS:
+            handle.write(
+                f"\n{name} = Parameter(name={name!r}, nature='internal', "
+                f"type='complex', value={expression!r}, texname={name!r})\n"
+            )
+    with (target / "CT_parameters.py").open("a") as handle:
+        handle.write(
+            "\nReviewBubble = CTParameter(name='ReviewBubble', type='real', "
+            f"value={{0: {_BUBBLE[style]!r}}}, texname='B')\n"
+        )
+    return _raw(target, "no_widths")
+
+
+def test_user_closed_form_keeps_the_shift_unless_it_declares(loop_native, tmp_path):
+    """A model without the reading is evaluated as written, shift included:
+    the continued and the direct bubble equal the Feynman-parameter integral
+    at MZ = 90, MH = 147 (s = 2.67 m^2, z^2 in the lower-left quadrant). Only a
+    declared "principal" reading changes the continued form, to the principal
+    logarithm's value."""
+
+    from pyamplicol.loops.scalar_bindings import (
+        NativeScalarBindings,
+        prepare_scalar_bindings,
+    )
+    from pyamplicol.loops.shipped_profiles import REAL_MASS_LOGARITHMS_KEY
+
+    card = {"MZ": "90", "MH": "147"}
+    beta = math.sqrt(4 * 90.0**2 / 147.0**2 - 1)
+    exact = 2 - 2 * beta * math.atan(1 / beta)
+    principal = 2 - beta * (4 * math.atan(1 / beta) - 2 * math.pi) / 2
+
+    def bubble(raw):
+        plan = prepare_scalar_bindings(raw, [("ReviewBubble", 0)])
+        state = NativeScalarBindings(
+            plan,
+            parameters={k: v for k, v in card.items() if k in plan.external_names},
+            arithmetic="arbitrary",
+            precision=40,
+        )
+        (row,) = state.values.to_decimal()
+        return float(row[0])
+
+    models = {style: _bubble_model(tmp_path, style) for style in _BUBBLE}
+    for raw in models.values():
+        assert REAL_MASS_LOGARITHMS_KEY not in raw.metadata
+    continued, direct = bubble(models["continued"]), bubble(models["direct"])
+    assert abs(continued - exact) <= 1e-14
+    assert abs(direct - exact) <= 1e-14
+    declared = {
+        style: _replace(
+            raw, metadata={**raw.metadata, REAL_MASS_LOGARITHMS_KEY: "principal"}
+        )
+        for style, raw in models.items()
+    }
+    assert abs(bubble(declared["continued"]) - principal) <= 1e-14
+    assert abs(principal - exact) > 1
+    assert abs(bubble(declared["direct"]) - exact) <= 1e-14
