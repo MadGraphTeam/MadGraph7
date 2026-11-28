@@ -23,7 +23,8 @@ ANNOUNCEMENT:
        outgoing g and q swapped, so the t-channel quark between the incoming gluon and the
        outgoing quark was taken for a gluon (wrong pdf reweighting flavour and jet-vertex
        bookkeeping). Each diagram now has its own propagators; for p p > e+ ve + 0,1,2 jets
-       this moves the g q > e+ ve g q contributions by RESULT_GQ and the total by RESULT_TOT.
+       this moves the g q > e+ ve g q and g q~ > e+ ve g q~ contributions by +0.6% and -0.4%
+       (same seed) and the total by 0.01%; every other subprocess is clustered as before.
    OM: MLM showers with Pythia8 now radiate with the alpha_s(MZ) of the matrix element (the
        AlphaS_MZ of the LHAPDF set, or of madevent's built-in set) instead of the 0.1365 of
        Pythia8's default tune: TimeShower:alphaSvalue and SpaceShower:alphaSvalue are set
