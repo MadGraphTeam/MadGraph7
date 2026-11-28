@@ -3,7 +3,9 @@
 
 Eligible full-colour classes are generated with their helicity-selector
 companion only: no main contracted-colour schedule. Per helicity they must
-equal the default artifact's companion values at the same batch, bitwise;
+equal the default artifact's companion values at the same batch: bitwise for
+uniform-helicity batches, within 1e-12 relative or 1e-12 of the process scale
+absolute for mixed batches (near-zero values may differ by more relatively);
 helicity sums, resolved output and the other APIs that need the main schedule
 are refused. Flavour-union templates get a pattern-resolved companion: their
 members (assignments or member loads, one helicity per point) must equal the
@@ -235,7 +237,7 @@ def test_selector_only_processes_omit_the_main_schedule(
             )
 
 
-def test_per_helicity_values_equal_the_default_companion_bitwise(
+def test_per_helicity_values_equal_the_default_companion(
     artifacts: dict[str, Path],
 ) -> None:
     generator = random.Random(20261121)
@@ -274,7 +276,8 @@ def test_per_helicity_values_equal_the_default_companion_bitwise(
                     _real(selector.evaluate(points, helicities=[helicity])) == expected
                 )
             # Mixed helicities share one tile pass; the selector lane also runs the
-            # default's structural zeros, so tile packing (and roundoff) may differ.
+            # default's structural zeros, so packing differs: near-zero values can
+            # differ by O(10%) relatively, hence the absolute 1e-12 * scale floor.
             mixed = [generator.choice(helicities) for _ in points]
             actual = _real(selector.evaluate(points, helicity_by_point=mixed))
             expected = _real(default.evaluate(points, helicity_by_point=mixed))
