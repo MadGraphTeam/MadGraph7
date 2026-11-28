@@ -4515,8 +4515,10 @@ class GenerationBackend:
                 "the eager mode does not generate a subset of the colour sectors "
                 f"of {process.process!r}, whose leading-colour traces are folded "
                 f"with their reflections ({settings}); generate the subset in the "
-                "compiled or recurrence mode, or select the flows at run time on "
-                "a complete artifact (eager, compiled, recurrence or on-the-fly)"
+                "compiled mode, or in the recurrence mode as fixed sector ids "
+                "(process.selected_color_sector_ids; it takes no truncating "
+                "process.max_color_sectors), or select the flows at run time on a "
+                "complete artifact (eager, compiled, recurrence or on-the-fly)"
             )
 
     def _validate_on_the_fly_process_selection(self) -> None:
@@ -5940,6 +5942,74 @@ class GenerationBackend:
         return kept
 
     def _construct_recurrence_artifact(
+        self,
+        expanded: _ExpandedProcess,
+        model: Model,
+        model_inputs: _RecurrenceModelInputs,
+        temporary_root: Path,
+        *,
+        index: int,
+        phase: PhaseHandle,
+        lowering_cache: RecurrenceScheduleLoweringCache[_RustRecurrenceLoweringOutput],
+        generation_timings: dict[str, float] | None = None,
+    ) -> _GeneratedRecurrenceProcess:
+        try:
+            return self._construct_recurrence_artifact_body(
+                expanded,
+                model,
+                model_inputs,
+                temporary_root,
+                index=index,
+                phase=phase,
+                lowering_cache=lowering_cache,
+                generation_timings=generation_timings,
+            )
+        except GenerationError as exc:
+            if str(exc).startswith(
+                "Rust recurrence lowering failed"
+            ) and not self._fixed_selection_has_a_tree(expanded.process_ir, model):
+                # The compiled mode's refusal of the same request, typed alike.
+                raise _NoModelSupportedAmplitudes(
+                    f"process {expanded.process_ir.process!r} has no "
+                    "model-supported tree-level amplitudes"
+                ) from exc
+            raise
+
+    def _fixed_selection_has_a_tree(
+        self, process: CanonicalProcessIR, model: Model
+    ) -> bool:
+        """Whether a generation-time selection (fixed colour sectors or source
+        helicities) keeps a tree amplitude: the compiled mode's own DAG of the
+        selection, built only after the recurrence lowering has failed. True
+        without a fixed selection."""
+
+        selection = self._process_selection
+        if (
+            selection.selected_color_sector_ids is None
+            and selection.selected_source_helicities is None
+        ):
+            return True
+        prepared = self._prepare_process_construction(process, model)
+        dag = compile_generic_dag(
+            prepared.process,
+            model=model,
+            color_plan=prepared.uncapped_line_trace_plan
+            or prepared.complete_color_plan,
+            max_color_sectors=(
+                None
+                if prepared.uncapped_line_trace_plan is not None
+                else selection.max_color_sectors
+            ),
+            reference_color_order=None,
+            selected_color_sector_ids=prepared.materialized_sector_ids,
+            max_coupling_orders=dict(prepared.coupling_order_limits) or None,
+            max_quark_pairs=self._max_quark_pairs,
+            selected_source_helicities=selection.selected_source_helicities,
+            nc_expansion=self._nc_expansion,
+        )
+        return bool(dag.has_amplitudes)
+
+    def _construct_recurrence_artifact_body(
         self,
         expanded: _ExpandedProcess,
         model: Model,

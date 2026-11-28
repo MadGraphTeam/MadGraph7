@@ -703,7 +703,8 @@ def test_eager_refuses_a_subset_of_a_folded_plan(
     config = _config("eager", "lc", None, **selection, **extra)
     message = (
         r"the eager mode does not generate a subset of the colour sectors of "
-        r"'g g > g g'.*compiled or recurrence mode"
+        r"'g g > g g'.*compiled mode, or in the recurrence mode as fixed sector "
+        r"ids \(process\.selected_color_sector_ids"
     )
     with pytest.raises(GenerationError, match=message):
         Generator(replace(config, model=ModelConfig())).plan(
@@ -775,3 +776,38 @@ def test_every_single_helicity_has_its_squared_order_split(
         (order,) = split.orders
         for a, b in zip(_real(split.for_order(order)), value, strict=True):
             assert a == pytest.approx(b, rel=1e-12, abs=1e-14 * scale), helicity
+
+
+@pytest.mark.parametrize("mode", ("compiled", "recurrence"))
+@pytest.mark.parametrize(
+    ("process", "orders", "selection"),
+    [
+        pytest.param(
+            "c d > u s",
+            {"QCD": 0, "QED": 2},
+            {"selected_color_sector_ids": [0]},
+            id="sector-without-a-tree",
+        ),
+        pytest.param(
+            "e+ e- > mu+ mu-",
+            None,
+            {"selected_source_helicities": {"1": 1, "2": 1, "3": 1, "4": 1}},
+            id="helicities-without-a-tree",
+        ),
+    ],
+)
+def test_a_fixed_selection_without_a_tree_is_refused_alike(
+    tmp_path: Path, mode: str, process: str, orders, selection
+) -> None:
+    """A generation-time selection that keeps no tree amplitude is refused
+    with the same error in the compiled and recurrence modes."""
+
+    with pytest.raises(
+        GenerationError,
+        match=rf"process '{re.escape(process)}' has no model-supported "
+        "tree-level amplitudes",
+    ):
+        Generator(_config(mode, "lc", orders, **selection)).generate(
+            process, tmp_path / "a", model=_model("sm")
+        )
+    assert not (tmp_path / "a").exists()
