@@ -215,44 +215,91 @@ def test_external_import_paths_do_not_load_builtin_model(module_name: str) -> No
     )
 
 
+def _type_checking_only(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> bool:
+    """Whether ``node`` lies in the body of an ``if TYPE_CHECKING:`` block:
+    an import there is never executed (annotations only)."""
+
+    child, parent = node, parents.get(node)
+    while parent is not None:
+        if isinstance(parent, ast.If) and child in parent.body:
+            test = parent.test
+            if (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
+                isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
+            ):
+                return True
+        child, parent = parent, parents.get(parent)
+    return False
+
+
+def _builtin_import_violations(path: Path, source: str) -> list[str]:
+    """The executed imports of the built-in model package in ``path`` (a
+    runtime module, with text ``source``) that its allowlist entry does not
+    name."""
+
+    tree = ast.parse(source, filename=str(path))
+    parents = {
+        child: parent
+        for parent in ast.walk(tree)
+        for child in ast.iter_child_nodes(parent)
+    }
+    relative = _relative(path)
+    allowed = BUILTIN_IMPORT_ALLOWLIST.get(relative, set())
+    violations: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom):
+            modules = [_resolved_import_from(path, node)]
+        elif isinstance(node, ast.Import):
+            modules = [alias.name for alias in node.names]
+        else:
+            continue
+        for module in modules:
+            if not (
+                module == "pyamplicol.models.builtin"
+                or module.startswith("pyamplicol.models.builtin.")
+            ):
+                continue
+            if _type_checking_only(node, parents):
+                continue
+            import_scope = _scope(node, parents)
+            if (module, import_scope) not in allowed:
+                violations.append(
+                    f"{relative}:{node.lineno}: {module} ({import_scope})"
+                )
+    return violations
+
+
 def test_builtin_imports_are_limited_to_compatibility_and_dispatch_facades() -> None:
     violations: list[str] = []
     for path in _runtime_python_files():
-        tree = _parse(path)
-        parents = {
-            child: parent
-            for parent in ast.walk(tree)
-            for child in ast.iter_child_nodes(parent)
-        }
-        relative = _relative(path)
-        allowed = BUILTIN_IMPORT_ALLOWLIST.get(relative, set())
-        for node in ast.walk(tree):
-            if isinstance(node, ast.ImportFrom):
-                module = _resolved_import_from(path, node)
-                if not (
-                    module == "pyamplicol.models.builtin"
-                    or module.startswith("pyamplicol.models.builtin.")
-                ):
-                    continue
-                import_scope = _scope(node, parents)
-                if (module, import_scope) not in allowed:
-                    violations.append(
-                        f"{relative}:{node.lineno}: {module} ({import_scope})"
-                    )
-            elif isinstance(node, ast.Import):
-                for alias in node.names:
-                    if not (
-                        alias.name == "pyamplicol.models.builtin"
-                        or alias.name.startswith("pyamplicol.models.builtin.")
-                    ):
-                        continue
-                    import_scope = _scope(node, parents)
-                    if (alias.name, import_scope) not in allowed:
-                        violations.append(
-                            f"{relative}:{node.lineno}: {alias.name} ({import_scope})"
-                        )
+        violations += _builtin_import_violations(path, path.read_text(encoding="utf-8"))
 
     assert violations == [], "unexpected built-in imports:\n" + "\n".join(violations)
+
+
+def test_the_import_audit_ignores_only_type_checking_imports() -> None:
+    service = PACKAGE_ROOT / "generation" / "service.py"
+    annotation_only = (
+        "from typing import TYPE_CHECKING\n"
+        "if TYPE_CHECKING:\n"
+        "    from ..models.builtin.process_types import BuiltinProcessOptions\n"
+    )
+    assert _builtin_import_violations(service, annotation_only) == []
+    lazy = (
+        "def f():\n"
+        "    from ..models.builtin.process_types import BuiltinProcessOptions\n"
+    )
+    assert _builtin_import_violations(service, lazy) == []
+    executed = {
+        "from ..models.builtin.process_types import BuiltinProcessOptions\n": 1,
+        "import pyamplicol.models.builtin.lowering_tensor\n": 1,
+        "import typing\nif typing.TYPE_CHECKING:\n    pass\nelse:\n"
+        "    from ..models.builtin.process_types import BuiltinProcessOptions\n": 5,
+        "def f():\n    from ..models.builtin.lowering import x\n": 2,
+    }
+    for source, line in executed.items():
+        violations = _builtin_import_violations(service, source)
+        assert len(violations) == 1, (source, violations)
+        assert violations[0].startswith(f"generation/service.py:{line}: "), violations
 
 
 def test_sm_catalog_and_pdg_classifiers_are_quarantined() -> None:

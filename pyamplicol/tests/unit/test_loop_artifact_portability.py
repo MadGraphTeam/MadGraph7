@@ -189,13 +189,18 @@ def test_sentinel_entries_name_existing_generation_code():
     entry point cannot silently drop out of the sentinel."""
 
     import importlib
+    import inspect
 
     for suffix, qualname in sorted(portability.GENERATION_CODE):
         module = importlib.import_module(suffix.removesuffix(".py").replace("/", "."))
         target = module
         for part in qualname.split("."):
             target = getattr(target, part)
-        assert target.__code__.co_filename.replace(os.sep, "/").endswith(suffix)
+        # A decorated entry point (functools.wraps) is watched by the code of
+        # the function it wraps: the sentinel matches call frames by their
+        # code's file and qualified name.
+        code = inspect.unwrap(target).__code__
+        assert code.co_filename.replace(os.sep, "/").endswith(suffix)
     for suffix in portability.GENERATION_FILES:
         assert (ROOT / "src" / suffix).is_file(), suffix
 

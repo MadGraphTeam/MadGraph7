@@ -385,7 +385,12 @@ def test_flat_points_scattering_with_masses(tmp_path):
         ],
     )
     flat = draw_flat_points(artifact, process=None, points=3, seed=7, sqrt_s=None)
-    assert flat.sqrt_s == pytest.approx(2 * beam)
+    # Without sqrt_s the energy is the generation's default on the masses
+    # drawn on, never the stored point's (2 * beam here):
+    # pyamplicol.generation.validation.default_sqrt_s, for massless beams
+    # max(1000, final threshold + 100) = max(1000, 2 * 173 + 100) = 1000.
+    default = 1000.0
+    assert flat.sqrt_s == pytest.approx(default)
     assert flat.masses[:2] == (0.0, 0.0) and flat.masses[4] == 0.0
     assert flat.masses[2] == pytest.approx(top, rel=1e-12)
     assert len(flat.points) == 3 and len({p for p in flat.points}) == 3
@@ -393,7 +398,7 @@ def test_flat_points_scattering_with_masses(tmp_path):
         incoming = [sum(leg[i] for leg in point[:2]) for i in range(4)]
         outgoing = [sum(leg[i] for leg in point[2:]) for i in range(4)]
         assert incoming == pytest.approx(outgoing, abs=1e-9)
-        assert incoming[0] == pytest.approx(2 * beam)
+        assert incoming[0] == pytest.approx(default)
         for leg, mass in zip(point, flat.masses, strict=True):
             assert _mass2(leg) == pytest.approx(mass * mass, abs=1e-7)
     # Point i depends on seed + i only.
