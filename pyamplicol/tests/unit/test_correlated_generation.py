@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import json
 from dataclasses import replace
-from itertools import product
+from itertools import permutations, product
 from types import SimpleNamespace
 
 import pytest
@@ -191,7 +191,6 @@ def test_automatic_catalogues_expand_for_each_generated_process() -> None:
     "selection",
     [
         ProcessConfig(max_color_sectors=1),
-        ProcessConfig(reference_color_order=(1, 2, 3, 4)),
         ProcessConfig(selected_color_sector_ids=(0,)),
         ProcessConfig(selected_source_helicities={"1": -1}),
     ],
@@ -498,3 +497,75 @@ def test_default_writer_wrapper_passes_through_without_a_payload_hook(
     backend = service.create_generator_backend(None, None)
     assert backend._write_artifact("output", mode="error") is sentinel
     assert calls == [(("output",), {"mode": "error"})]
+
+
+def _public_sector(sector) -> tuple[object, ...]:
+    """What an LC artifact publishes of a sector: its kind and colour word."""
+
+    return (
+        sector.kind,
+        tuple(sector.word_labels or sector.trace_labels),
+        tuple(sector.closed_traces),
+    )
+
+
+@pytest.mark.parametrize(
+    ("process", "partitions"),
+    [
+        pytest.param("c d > u s", (), id="two-lines"),
+        pytest.param("d d~ > u u~ g", (), id="two-lines-gluon"),
+        pytest.param("u u~ > c c~ s s~", (), id="three-lines"),
+        pytest.param("u u~ > g g g", (), id="one-line"),
+        pytest.param("g g > g g", (), id="trace"),
+        pytest.param("t t~ > t t~ g g", (((5, 6),),), id="two-lines-and-a-trace"),
+        pytest.param(
+            "t t~ > g g g", (((3, 4),), ((3, 5),), ((4, 5),)), id="line-and-trace"
+        ),
+    ],
+)
+def test_the_lc_consumer_publishes_the_lc_plan_under_every_reference(
+    process: str, partitions
+) -> None:
+    """The correlated LC consumer keeps one sector per colour tensor of the
+    complete plan, spelled as the LC plan spells it, so it publishes the
+    ordinary LC plan's flows in its order, for every reference order (a
+    block permutation of open lines included) and without one; the
+    referenced tensor's LC sector heads the complete plan (it owns the
+    amplitude)."""
+
+    full = build_process_ir(process, color_accuracy="full")
+    lc = build_process_ir(process, color_accuracy="lc")
+    coloured = sorted(
+        {*full.fundamental_labels, *full.antifundamental_labels, *full.adjoint_labels}
+    )
+    for reference in (None, *permutations(coloured)):
+        complete = correlated._canonically_referenced_color_plan(
+            full,
+            reference,
+            color_accuracy="full",
+            fold_trace_reflections=False,
+            line_trace_partitions=partitions,
+        )
+        ordinary = build_color_plan(
+            lc,
+            color_accuracy="lc",
+            reference_color_order=reference,
+            fold_trace_reflections=False,
+            line_trace_partitions=partitions,
+        )
+        kept = correlated._lc_consumer_sectors(complete.sectors)
+        assert [_public_sector(s) for s in kept] == [
+            _public_sector(s) for s in ordinary.sectors
+        ], reference
+        assert correlated._is_lc_spelling(complete.sectors[0]), reference
+        if reference is not None:
+            plain = build_color_plan(
+                full,
+                color_accuracy="full",
+                fold_trace_reflections=False,
+                line_trace_partitions=partitions,
+            )
+            # Only a relabelling: the same sectors.
+            assert sorted(_public_sector(s) for s in complete.sectors) == sorted(
+                _public_sector(s) for s in plain.sectors
+            ), reference
