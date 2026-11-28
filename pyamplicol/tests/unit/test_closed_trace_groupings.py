@@ -126,4 +126,14 @@ def test_a_colour_structure_ends_as_many_traces_as_it_has_leg_groups() -> None:
     assert _closed_trace_capacity("UFO::{}::Identity(1,2)*Identity(3,4)") == 2
     assert _closed_trace_capacity("2*Identity(1,2)*Identity(3,4)") == 2
     assert _closed_trace_capacity("f(1,2,3)+d(1,2,3)") is None
+    assert _closed_trace_capacity(f"({compiled_pairs}+{compiled_pairs})") is None
+    assert _closed_trace_capacity(f"({compiled_pairs}-{compiled_pairs})") is None
+    assert (
+        _closed_trace_capacity(
+            "(Identity(1,2)*Identity(3,4)+Identity(1,3)*Identity(2,4))"
+        )
+        is None
+    )
+    assert _closed_trace_capacity("f(-1,1,2)*f(-1,3,4)") == 1
+    assert _closed_trace_capacity("Identity(1,-1)*T(-1,2,3)") == 1
     assert _closed_trace_capacity("unknown") is None

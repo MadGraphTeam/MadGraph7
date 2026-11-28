@@ -338,6 +338,10 @@ def _closed_trace_capacity(colour_expression: str) -> int | None:
     None for anything else (a sum of structures, a factor without indices)."""
 
     compact = re.sub(r"\s+", "", colour_expression)
+    if "+" in compact or ")-" in compact:
+        # A sum or difference of terms at any depth: its factors' labels are
+        # not one product's, so no bound (the grouping is kept).
+        return None
     factors = _top_level_factors(compact) if compact else None
     if not factors:
         return None
