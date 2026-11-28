@@ -5,6 +5,13 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: FD gauge: for a propagator at rest (q_vec = 0, e.g. the s-channel line of a 2 > n
+       process in the partonic CM frame) the Fortran, Python and C++ HELAS libraries took
+       n = +-(1,0,0,+1) (Fortran SIGN(-1.d0,q0) is +sign(q0)), while MadMatrix, every external
+       vxxxxx and the original FD-gauge HELAS code of arXiv:2203.10440 take n = +-(1,0,0,-1).
+       All now use the latter (fix pointed out by J. Kanzaki). Cross sections are unchanged;
+       the amplitude of a single diagram, and so the multichannel weights, now agree between
+       backends.
    OM: output warns when zerowidth_external (on by default) drops the width of an internal
        propagator that can go on shell inside phase space, e.g. the final-state W- > d u~ of
        p p > w+ w+ j j QCD=0 (the W+ being external, every internal W loses its width): the
