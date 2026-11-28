@@ -2806,12 +2806,13 @@ def _refuse_long_closed_traces(
     process: CanonicalProcessIR, dag: GenericDAG, eager: bool
 ) -> None:
     """The compiled colour engine of this version carries closed traces of two
-    gluons: any number beside one open line (the eager mode: one), or two
-    without an open line. A tree that lands in a sector it does not carry is
-    refused, typed, when one is built (a grouping that no tree realises
-    refuses nothing): a closed trace of three or more gluons (``H g g g``),
-    two or more closed traces beside two or more open lines (eager: beside
-    any open line), or three or more closed traces."""
+    gluons, any number of them beside one open line or without an open line
+    (the eager mode: one beside open lines, or two without). A tree that lands
+    in a sector it does not carry is refused, typed, when one is built (a
+    grouping that no tree realises refuses nothing): a closed trace of three
+    or more gluons (``H g g g``), two or more closed traces beside two or more
+    open lines (eager: beside any open line), and in the eager mode three or
+    more closed traces."""
 
     uncarried: dict[int, str] = {}
     for sector in dag.color_plan.sectors:
@@ -2832,7 +2833,7 @@ def _refuse_long_closed_traces(
                 else "its trees close two or more gluon traces into colour "
                 "singlets beside two or more open colour lines"
             )
-        elif len(sector.closed_traces) > 2:
+        elif eager and len(sector.closed_traces) > 2:
             uncarried[int(sector.id)] = (
                 "its trees close three or more gluon traces into colour singlets"
             )

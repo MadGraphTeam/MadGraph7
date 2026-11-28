@@ -56,13 +56,15 @@ def _reference(process: str, orders: dict[str, int]) -> dict[str, object]:
     raise KeyError((process, orders))
 
 
-def _config(mode: str, accuracy: str, orders: dict[str, int]) -> RunConfig:
+def _config(
+    mode: str, accuracy: str, orders: dict[str, int], **selection: object
+) -> RunConfig:
     return RunConfig(
         action="generate",
         model=ModelConfig(cache=False),
         color=ColorConfig(accuracy=accuracy),
         process=ProcessConfig(
-            coupling_order_policy="explicit", max_coupling_orders=orders
+            coupling_order_policy="explicit", max_coupling_orders=orders, **selection
         ),
         generation=GenerationConfig(
             workers=1,
@@ -109,8 +111,8 @@ def test_truncated_colour_of_closed_traces_matches_madgraph(
     artifact_root: Path, process: str, orders, mode: str, accuracy: str
 ) -> None:
     """Totals and every squared-order partial at LC and NLC. Refused, typed: a
-    closed trace of three gluons (``g g > g g g``) and three closed traces
-    (``g g > g g g g``) in the compiled colour engine."""
+    closed trace of three gluons (``g g > g g g``) in the compiled colour
+    engine, and three closed traces (``g g > g g g g``) in the eager mode."""
 
     reference = _reference(process, orders)
     expected = reference[accuracy]
@@ -119,8 +121,8 @@ def test_truncated_colour_of_closed_traces_matches_madgraph(
     refusal = None
     if mode in _DAG_MODES and process == "g g > g g g":
         refusal = "trace of three or more gluons"
-    elif mode in _DAG_MODES and process == "g g > g g g g":
-        # Three closed traces: the compiled colour engine refuses, typed.
+    elif mode == "eager" and process == "g g > g g g g":
+        # Three closed traces: the eager mode refuses, typed.
         refusal = "three or more gluon traces"
     if refusal is not None:
         with pytest.raises(SingletExchangeColourError, match=refusal):
@@ -160,6 +162,69 @@ def test_truncated_colour_of_closed_traces_matches_madgraph(
         ):
             scale = math.fsum(abs(entry) for entry in row)
             assert abs(actual - row[index]) <= 1e-12 * scale, (point, label)
+
+
+@_NIGHTLY
+def test_three_closed_traces_in_the_compiled_mode(tmp_path: Path) -> None:
+    """``g g > g g g g`` through three Higgs bosons: the compiled mode equals
+    MadGraph at full colour and the recurrence lane flow by flow at leading
+    colour; a single three-trace sector, two of them and a cap keep their
+    complete values."""
+
+    process, orders = "g g > g g g g", {"QCD": 0, "QED": 1, "HIG": 3}
+    reference = _reference(process, orders)
+    points = reference["points"]
+    model = ModelSource.built_in_sm_heft()
+
+    def runtime(name: str, mode: str, accuracy: str, **selection: object) -> Runtime:
+        path = tmp_path / name
+        Generator(_config(mode, accuracy, orders, **selection)).generate(
+            process, path, model=model
+        )
+        return Runtime.load(path)
+
+    full = runtime("full", "compiled", "full")
+    for point, (value, total, row) in enumerate(
+        zip(
+            _real(full.evaluate(points)),
+            reference["full"]["total"],
+            reference["full"]["partials"],
+            strict=True,
+        )
+    ):
+        scale = math.fsum(abs(entry) for entry in row)
+        assert abs(value - total) <= 1e-12 * scale, (point, value, total)
+    compiled = runtime("lc", "compiled", "lc")
+    recurrence = runtime("lc-recurrence", "recurrence", "lc")
+    flows = [flow.id for flow in recurrence.physics.color_flows]
+    assert {flow.id for flow in compiled.physics.color_flows} == set(flows)
+    values = {
+        flow: _real(compiled.evaluate(points, color_flows=[flow])) for flow in flows
+    }
+    for flow in flows:
+        for value, target in zip(
+            values[flow],
+            _real(recurrence.evaluate(points, color_flows=[flow])),
+            strict=True,
+        ):
+            assert value == pytest.approx(target, rel=1e-10, abs=1e-300), flow
+    # Sectors 250-264 of the 265 are the fifteen three-trace pairings.
+    for index, (selection, count) in enumerate(
+        (
+            ({"selected_color_sector_ids": [250]}, 1),
+            ({"selected_color_sector_ids": [257, 264]}, 2),
+            ({"max_color_sectors": 251}, 251),
+        )
+    ):
+        subset = runtime(f"subset-{index}", "compiled", "lc", **selection)
+        kept = [flow.id for flow in subset.physics.color_flows]
+        assert len(kept) == count, selection
+        expected = [
+            math.fsum(values[flow][point] for flow in kept)
+            for point in range(len(points))
+        ]
+        for value, target in zip(_real(subset.evaluate(points)), expected, strict=True):
+            assert value == pytest.approx(target, rel=1e-10, abs=1e-300), selection
 
 
 _COLOURLESS_FIXTURE = (
