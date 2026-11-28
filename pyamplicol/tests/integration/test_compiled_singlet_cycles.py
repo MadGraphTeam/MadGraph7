@@ -502,3 +502,87 @@ def test_the_dry_run_agrees_with_generation(tmp_path, process, orders, mode) -> 
         return
     Generator(config).generate(process, output, model=ModelSource.built_in_sm_heft())
     assert len(Runtime.load(output).physics.color_flows) == record["color_sector_count"]
+
+
+# Widening the bounds admits singlet cycles; the partials that existed before
+# keep their trees: two gluons closing at the effective vertex beside two
+# lines joined by neutral currents (QCD^0 QED^6 HIG^2).
+_WIDENING = (
+    pytest.param(
+        "t u > u g g t",
+        {"QCD": 0, "QED": 3, "HIG": 1},
+        {"QCD": 2, "QED": 3, "HIG": 1},
+        id="lines-beside-a-trace",
+    ),
+    pytest.param(
+        "g t > g t t t~",
+        {"QCD": 0, "QED": 3, "HIG": 1},
+        {"QCD": 2, "QED": 3, "HIG": 1},
+        id="crossed-lines-beside-a-trace",
+    ),
+    pytest.param(
+        "d~ d > t~ t g",
+        {"QCD": 99, "QED": 99, "HIG": 0},
+        {"QCD": 99, "QED": 99, "HIG": 1},
+        id="effective-vertex-switched-on",
+    ),
+)
+
+
+@pytest.mark.parametrize(("process", "narrow", "wide"), _WIDENING)
+def test_widening_the_bounds_keeps_every_partial(
+    generate, process, narrow, wide
+) -> None:
+    """Every squared-order partial within the narrow bounds is the same at
+    the wide bounds, which admit trees with a colour singlet joining quark
+    lines: per leading-colour flow and at NLC and full colour."""
+
+    limits = {name: 2 * value for name, value in narrow.items()}
+    for accuracy in ("lc", "nlc", "full"):
+        before = Runtime.load(generate(process, "compiled", accuracy, narrow))
+        after = Runtime.load(generate(process, "compiled", accuracy, wide))
+        points = _points(before)
+        selections = [None]
+        if accuracy == "lc":
+            selections += [flow.id for flow in before.physics.color_flows]
+        for flow in selections:
+            options = {} if flow is None else {"color_flows": [flow]}
+            reference = before.evaluate_orders(points, **options)
+            widened = after.evaluate_orders(points, **options)
+            for label in reference.orders:
+                if not all(
+                    dict(label).get(name, 0) <= limit for name, limit in limits.items()
+                ):
+                    continue
+                assert label in widened.orders, (accuracy, flow, label)
+                _close(
+                    _real(widened.for_order(label)),
+                    _real(reference.for_order(label)),
+                    (accuracy, flow, label),
+                )
+
+
+def test_crossed_lines_beside_a_trace_equal_madgraph(generate) -> None:
+    """``g t > g t t t~`` at QED 3, HIG 1 with QCD raised to 2: its QCD^0
+    QED^6 HIG^2 full-colour partial equals MadGraph5_aMC's split order (heft,
+    the parameters of built-in-sm-heft) at a fixed point."""
+
+    point = [
+        [643.5767175572519, 0.0, 0.0, 643.5767175572519],
+        [666.423282442748, 0.0, 0.0, -643.5767175572519],
+        [455.6656442773678, 268.4033093716269, -217.1249708522077, -297.40139529850126],
+        [451.099693190498, -270.812878918501, 213.17069577400326, 234.05249896478804],
+        [190.52252766820217, -64.97591356119206, 26.58121957842911, -37.96581319677866],
+        [
+            212.71213486393205,
+            67.38548310806608,
+            -22.626944500224724,
+            101.31470953049174,
+        ],
+    ]
+    runtime = Runtime.load(
+        generate("g t > g t t t~", "compiled", "full", {"QCD": 2, "QED": 3, "HIG": 1})
+    )
+    split = runtime.evaluate_orders([point])
+    (value,) = _real(split.for_order((("HIG", 2), ("QED", 6))))
+    assert value == pytest.approx(2.581954958777163e-13, rel=1e-10, abs=0.0)
