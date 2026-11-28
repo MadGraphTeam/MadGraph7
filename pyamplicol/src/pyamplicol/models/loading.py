@@ -1125,6 +1125,29 @@ def _sanitized_model_environment() -> Iterator[None]:
             os.environ.update(removed)
 
 
+@contextmanager
+def _module_declarations() -> Iterator[None]:
+    """Within the loader's model import, capture the raw source with the
+    declared real-mass logarithm reading read from the UFO package object
+    (``loop_import.with_module_declaration``: the loader's metadata keeps only
+    plain values)."""
+
+    import ufo_model_loader.model as loader_model
+
+    from .loop_import import with_module_declaration
+
+    original = loader_model.capture_raw_ufo_model
+
+    def capture(module: Any, *args: Any, **kwargs: Any) -> Any:
+        return with_module_declaration(module, original(module, *args, **kwargs))
+
+    loader_model.capture_raw_ufo_model = capture
+    try:
+        yield
+    finally:
+        loader_model.capture_raw_ufo_model = original
+
+
 def _load_external_model(
     source: Path,
     *,
@@ -1144,7 +1167,7 @@ def _load_external_model(
         try:
             # The model's own compile-time warnings (an invalid escape in a
             # TeX name) are returned as data, never printed.
-            with ufo_source_warnings(source):
+            with ufo_source_warnings(source), _module_declarations():
                 model, parameter_card, specialization_guards, removed_couplings = (
                     load_ufo_model_with_guards(
                         load_model,
@@ -1164,15 +1187,13 @@ def _load_external_model(
             refuse_python2_ufo(source, error)
             raise
         _canonical_loader_values(model)
-        from .loop_import import adapt_raw_ufo_model, require_declared_reading_value
+        from .loop_import import adapt_raw_ufo_model
 
         raw_loop_model = None
         raw_loop_import_error = model.raw_ufo_error
         raw_loop_import_refusal = None
         if model.raw_ufo is not None:
             try:
-                if source.is_dir():
-                    require_declared_reading_value(source, model.raw_ufo)
                 raw_loop_model = adapt_raw_ufo_model(model.raw_ufo)
             except (TypeError, ValueError) as error:
                 # Invalid loop declarations do not reject a usable tree view,

@@ -1358,32 +1358,40 @@ with the "principal" reading (`loops.shipped_profiles`), and only outside the
 complex-mass scheme. Every lane lowers its helpers through this library, so
 the reading reaches all of them. The reading is a separate record of the
 source, not part of `[loop.model]`, so an explicit `[loop.model]` keeps it.
-Without a declaration the model's own contents decide it every time: the
+Without a declaration the model's own contents decide it every time. The
 sheet certificate (`real_mass_sheet_certificate`) must be one of
-`REAL_MASS_PRINCIPAL_CERTIFICATES`. No stored digest or metadata entry can
-authorise the reading. The certificate hashes everything that decides how a
-sheet-shifted helper is evaluated: the function records, the helper binding
-map, every counterterm parameter's expressions, and every other record field
-that calls a bound helper. A restriction card only rewrites the values of
-external parameter records, fields that call no helper. A restricted model of
-a recorded source therefore keeps the certificate; all 18 shipped cards of
-the two models are checked. An edited counterterm expression, a re-pointed or
-aliased helper, or another helper body changes it. The recorded
-certificates are those of the shipped copies of the two models, UFOmodeldb
-60ee58bb and 6ca4b120, and MG5_aMC's downloads: three in all. When upstream
-repairs the model text, the certificate changes and the reading no longer
-applies, as the repaired text should not need it.
+`REAL_MASS_PRINCIPAL_CERTIFICATES`, and no stored digest or metadata entry can
+authorise the reading. The certificate hashes the complete declarations as
+the scalar front end executes them: every record of every collection, each
+expression as its parsed AST, and the helper binding map, taken on the
+structurally repaired form (`repair_source_declarations`, idempotent). It
+excludes exactly what a restriction card rewrites: the `value` and
+`value_source` of an external parameter whose value is a plain number.
 
-A user model declares the reading with a top-level variable of its UFO
-package, which becomes raw-source metadata like `pyamplicol_loop`:
+Every derivation of a raw model is listed in `loops/shipped_profiles.py`.
+Metadata-only derivations keep the certificate: declarations, preparation,
+the restriction card text, and the fixed-zero and simplification records.
+Restriction values and numeric `value_overrides` of external parameters are
+excluded, so they keep it too. The repairs are certified on the repaired
+form. The complex-mass derivation is always read as written. Anything else
+is another model and is read as written, for example a `value_overrides` of
+an internal expression, in any spelling. All 18 shipped cards keep the
+certificate, loaded, restricted with simplification off and on, and
+repaired. The recorded certificates, one per copy, are those of the shipped
+copies of the two models, UFOmodeldb 60ee58bb and 6ca4b120, and MG5_aMC's
+downloads. When upstream repairs the model text, the certificate changes and
+the reading no longer applies.
+
+A user model declares the reading with a top-level attribute of its UFO
+package, read from the loaded package object at capture (`getattr`, in the
+directory loader, `capture_raw_loop_model` and model compilation alike):
 `pyamplicol_real_mass_logarithms = "principal"` asserts that the model's
 real-mass closed forms take their continuous branch with the principal
 logarithm, and `"source"` evaluates the helpers as written, which is also the
-default without the key. When the key exists its value must be exactly one of
-these two strings. Anything else is the typed refusal
-`real-mass-logarithms-declaration`: `None`, any non-string, or a callable or
-a module (which the loader drops from the metadata, so the binding is read
-from the package itself). The refusal is raised at import, and it is the
+default without the attribute. When the attribute exists its value must be
+exactly one of these two strings. Anything else (`None`, any non-string, a
+callable or a module, however it was assigned) is the typed refusal
+`real-mass-logarithms-declaration`. It is raised at import, and it is the
 reason a loop request on the model reports. A lowered program is handed over
 (`ScalarFunctionLibrary.rebind`) only to a model with the same reading. For these models every
 counterterm is bit-identical to the source reading wherever no shift fires,

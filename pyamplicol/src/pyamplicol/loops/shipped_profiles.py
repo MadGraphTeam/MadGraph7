@@ -34,7 +34,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 from pyamplicol.models.loop_declaration import (
     LoopModelDeclaration,
@@ -183,15 +183,30 @@ def shipped_loop_profile(raw: RawLoopModel) -> ShippedLoopProfile | None:
 # from its records every time, is one of ``REAL_MASS_PRINCIPAL_CERTIFICATES``.
 # No stored digest or metadata entry authorises the reading.
 #
-# The certificate's invariant (what it covers and why a restriction keeps it):
-#   it hashes everything that decides how a sheet-shifted helper is evaluated:
-#   the function records, the helper binding map, every counterterm parameter's
-#   expressions and every other record field that calls a bound helper; a
-#   restriction card (``model_restrictions``) only rewrites the values of
-#   external parameter records, fields that call no helper, so a restricted
-#   model of a recorded source keeps its certificate, while an edited
-#   counterterm expression, a re-pointed or aliased helper or another helper
-#   body changes it.
+# The certificate's invariant (``real_mass_sheet_certificate``):
+#   it hashes the complete repaired declarations as the scalar front end
+#   executes them (every record of every collection, each expression as its
+#   parsed AST, and the helper binding map), except exactly what a restriction
+#   card rewrites: the ``value`` and ``value_source`` of an external parameter
+#   whose value is a plain number; any other difference from a recorded
+#   source, in any spelling, is another model, read as written.
+#
+# The derivations of a raw model and what they do to it:
+#   * metadata only (certificate unchanged): the loader's restriction (its card
+#     text), ``models.loop_declaration.with_loop_model_declaration``,
+#     ``models.loop_color_declaration.with_loop_color_declaration``,
+#     ``models.loop_preparation.with_loop_preparation``,
+#     ``models.loop_import.adapt_raw_ufo_model`` / ``with_module_declaration``,
+#     and the restriction, simplification and fixed-zero records of
+#     ``loops.model_restrictions.prepare_loop_restrictions``;
+#   * external numeric values (excluded above): ``prepare_loop_restrictions``'s
+#     card values, and ``load_raw_loop_model(value_overrides=...)`` of an
+#     external parameter with a number;
+#   * structural repairs (certified on the repaired form):
+#     ``loops.covariant_model.repair_source_declarations``;
+#   * the complex-mass derivation (``loops.model_cms``): always "source";
+#   * anything else, e.g. ``value_overrides`` of an internal expression: another
+#     model, read as written.
 #
 # The recorded certificates are those of H.-S. Shao's loop_qcd_qed_sm and
 # loop_qcd_qed_sm_Gmu in the copies of their shipped profiles (the shipped
@@ -203,14 +218,17 @@ REAL_MASS_LOGARITHMS_KEY = "pyamplicol_real_mass_logarithms"
 REAL_MASS_LOGARITHM_READINGS = ("principal", "source")
 REAL_MASS_PRINCIPAL_CERTIFICATES = frozenset(
     {
-        # loop_qcd_qed_sm: the shipped copy, UFOmodeldb 60ee58bb and 6ca4b120,
-        # MG5_aMC's download (one counterterm text).
-        "e3a6257c1e9b085c2d03aa700ac4df4a114b0ed24f0b03ffb2fd241fe696beb1",
-        # loop_qcd_qed_sm_Gmu: the shipped copy (its b-mass charge term).
-        "0abd6e5b1ad848eb9a54054eabdf7856f7bc251950c46cc287342021b15b7c5d",
-        # loop_qcd_qed_sm_Gmu: UFOmodeldb 60ee58bb and 6ca4b120, MG5_aMC's
-        # download (Python-3 conversion).
-        "2546bb359e0c282b26d02612db320aeaef686b121fa4646480bf2d3b7d04fb91",
+        # loop_qcd_qed_sm: the shipped copy, UFOmodeldb 60ee58bb, UFOmodeldb
+        # 6ca4b120, MG5_aMC's download.
+        "240f15a538046818aa05aafbb884d38749ca3bfe0ed9b57d4f2e204dceafd762",
+        "9fa4dd48299bb372d18dd92e5eed33248966cd952e0f316699072bc39784cf9b",
+        "529f52f150ed0ceeb4be645d1aaef1e5b7c5e9fdceca30f274b7b4a534f991cf",
+        "6a4d73bc57edc4332879e294049ca4755f4e2cc8cd3bfe0dc1603eb95148b502",
+        # loop_qcd_qed_sm_Gmu: the same four.
+        "fb0d7aa48c40528d0b0a3f4f47d2e5b0a4dc8741c7e6878a8c2dad655684a784",
+        "c9f567780a1ef0cbe0dd383715dd69f4e5aba21145a2c1b6dcf9693fec413094",
+        "42197deccaffa9cb4e681aa9de7fa8aa98aa814c6fd1292061ffbfa8f12dac33",
+        "291e32696840e28aedb2be3411486f72c32259eb39d735b0fa0c3089270f0d8f",
     }
 )
 
@@ -238,44 +256,45 @@ def _sheet_shifted_names(raw: RawLoopModel) -> frozenset[str]:
 
 
 def real_mass_sheet_certificate(raw: RawLoopModel) -> str | None:
-    """The sha256 of what decides how ``raw``'s sheet-shifted helpers are
-    evaluated (the invariant above), or None for a model without such a
-    helper."""
+    """The sha256 of ``raw``'s complete declarations as the scalar front end
+    executes them (the invariant above), or None for a model without a
+    sheet-shifted helper."""
 
-    import re
-
-    shifted = _sheet_shifted_names(raw)
-    if not shifted:
+    if not _sheet_shifted_names(raw):
         return None
-    calls = re.compile(r"(?<![\w.])(?:" + "|".join(sorted(shifted)) + r")\s*\(")
-
-    def canonical(value: object) -> str:
-        return json.dumps(
-            _plain(value), sort_keys=True, separators=(",", ":"), ensure_ascii=True
-        )
-
-    # Of the other records only the fields that call a bound helper (e.g. a
-    # mass's ``counterterm``): a restriction rewrites their other fields.
-    calling = []
-    for collection, records in sorted(raw.collections.items()):
-        if collection in ("functions", "counterterm_parameters"):
-            continue
-        for record in records:
-            for key, value in sorted(record["fields"].items()):
-                text = canonical(value)
-                if calls.search(text):
-                    calling.append([collection, str(record["name"]), key, text])
-    payload = {
-        "functions": canonical(raw.collections.get("functions", ())),
-        "bindings": canonical(raw.metadata.get("function_bindings", {})),
-        "counterterm_parameters": [
-            [str(record["name"]), canonical(record["fields"].get("value"))]
-            for record in raw.collections.get("counterterm_parameters", ())
-        ],
-        "calling": calling,
+    contents = {
+        "collections": _plain(raw.collections),
+        "bindings": _plain(raw.metadata.get("function_bindings", {})),
+        "binding_scope": _plain(raw.metadata.get("function_binding_scope")),
     }
-    text = json.dumps(payload, sort_keys=True, separators=(",", ":"))
-    return hashlib.sha256(text.encode("ascii")).hexdigest()
+    key = hashlib.sha256(_canonical_json(contents).encode("ascii")).hexdigest()
+    found = _CERTIFICATES.get(key)
+    if found is None:
+        from .covariant_model import repair_source_declarations
+
+        # The certified form is the repaired one (structural and idempotent:
+        # a loaded and a repaired copy of a source share one certificate).
+        repaired = repair_source_declarations(raw)
+        payload = {
+            "collections": {
+                str(name): [_record_form(str(name), record) for record in records]
+                for name, records in repaired.collections.items()
+            },
+            "bindings": contents["bindings"],
+            "binding_scope": contents["binding_scope"],
+        }
+        found = hashlib.sha256(_canonical_json(payload).encode("ascii")).hexdigest()
+        _CERTIFICATES[key] = found
+    return found
+
+
+# contents digest -> certificate (the certificate is a pure function of the
+# contents; computing it parses every expression).
+_CERTIFICATES: dict[str, str] = {}
+
+
+def _canonical_json(value: object) -> str:
+    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
 
 
 def _plain(value: object) -> object:
@@ -287,6 +306,83 @@ def _plain(value: object) -> object:
     if isinstance(value, (list, tuple)):
         return [_plain(v) for v in value]
     return value
+
+
+# A restriction card's value: a plain number or complex(number, number).
+_RESTRICTION_FIELDS = ("value", "value_source")
+
+
+def _record_form(collection: str, record: Any) -> object:
+    """A record's canonical form: every string as the AST the front end
+    parses it to (``_expression_form``), without the fields a restriction
+    rewrites on an external parameter with a plain-number value."""
+
+    fields = dict(record["fields"])
+    if (
+        collection == "parameters"
+        and fields.get("nature") == "external"
+        and _plain_number_value(fields.get("value"))
+    ):
+        for key in _RESTRICTION_FIELDS:
+            fields.pop(key, None)
+    return {
+        "name": str(record["name"]),
+        "id": record.get("id"),
+        "ufo_type": record.get("ufo_type"),
+        "fields": _expression_form(fields),
+    }
+
+
+def _expression_form(value: object) -> object:
+    """``value`` with every string replaced by the dump of its parsed Python
+    AST (the structure the scalar front end lowers; a string that is not an
+    expression stays as written), mappings and sequences as JSON's."""
+
+    import ast
+
+    if isinstance(value, str):
+        try:
+            return ["ast", ast.dump(ast.parse(value, mode="eval"))]
+        except (SyntaxError, ValueError):
+            return ["text", value]
+    if isinstance(value, dict) or hasattr(value, "items"):
+        return {str(k): _expression_form(v) for k, v in value.items()}  # type: ignore[union-attr]
+    if isinstance(value, (list, tuple)):
+        return [_expression_form(v) for v in value]
+    return value
+
+
+def _plain_number_value(value: object) -> bool:
+    """Whether an external parameter's ``value`` record is a plain number or
+    complex(number, number), the only values a restriction card writes."""
+
+    import ast
+
+    if not (hasattr(value, "get") and value.get("kind") == "expression"):  # type: ignore[union-attr]
+        return False
+    text = value.get("expression")  # type: ignore[union-attr]
+    if not isinstance(text, str):
+        return False
+    try:
+        node = ast.parse(text, mode="eval").body
+    except SyntaxError:
+        return False
+
+    def number(node: ast.AST) -> bool:
+        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
+            node = node.operand
+        return isinstance(node, ast.Constant) and type(node.value) in (int, float)
+
+    if number(node):
+        return True
+    return (
+        isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "complex"
+        and not node.keywords
+        and len(node.args) == 2
+        and all(number(arg) for arg in node.args)
+    )
 
 
 def declared_real_mass_logarithm_reading(raw: RawLoopModel) -> str | None:

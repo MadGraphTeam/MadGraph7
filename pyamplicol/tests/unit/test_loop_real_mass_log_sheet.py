@@ -552,14 +552,18 @@ def test_inferred_reading_is_decided_by_the_contents(models, tmp_path):
 
 
 def test_every_shipped_restriction_keeps_the_reading():
-    """The certificate is invariant under a restriction card: every card of
-    both shipped electroweak models (7 + 11) reads "principal", loaded at the
-    card and after ``prepare_loop_restrictions`` (G_mu's parallel_test card
-    defines SMINPUTS 1 twice and is refused there, before any reading)."""
+    """The certificate is invariant under exactly what a restriction card
+    rewrites: every card of both shipped electroweak models (7 + 11) reads
+    "principal" loaded at the card, after ``prepare_loop_restrictions`` with
+    simplification off and on, and after the structural source repairs; the
+    restriction moves nothing but the value and value_source of external
+    parameters (G_mu's parallel_test card defines SMINPUTS 1 twice and is
+    refused at the restriction, before any reading)."""
 
     from pathlib import Path
 
     import pyamplicol
+    from pyamplicol.loops.covariant_model import repair_source_declarations
     from pyamplicol.loops.model_restrictions import prepare_loop_restrictions
     from pyamplicol.loops.scalar_frontend import real_mass_logarithms
 
@@ -571,13 +575,61 @@ def test_every_shipped_restriction_keeps_the_reading():
             cards.append((model, name))
             raw = _raw(base / model, name)
             assert real_mass_logarithms(raw) == "principal", (model, name)
+            assert real_mass_logarithms(repair_source_declarations(raw)) == "principal"
             if (model, name) == ("loop_qcd_qed_sm_Gmu", "parallel_test"):
                 with pytest.raises(Exception, match="already define"):
                     prepare_loop_restrictions(raw, simplify=False)
                 continue
-            derived = prepare_loop_restrictions(raw, simplify=False).derived
-            assert real_mass_logarithms(derived) == "principal", (model, name)
+            for simplify in (False, True):
+                derived = prepare_loop_restrictions(raw, simplify=simplify).derived
+                assert real_mass_logarithms(derived) == "principal", (model, name)
+                assert (
+                    real_mass_logarithms(repair_source_declarations(derived))
+                    == "principal"
+                )
+                moved = {
+                    (collection, before["fields"].get("nature"), key)
+                    for collection in raw.collections
+                    for before, after in zip(
+                        raw.collections[collection],
+                        derived.collections[collection],
+                        strict=True,
+                    )
+                    for key in set(before["fields"]) | set(after["fields"])
+                    if before["fields"].get(key) != after["fields"].get(key)
+                }
+                assert moved <= {
+                    ("parameters", "external", "value"),
+                    ("parameters", "external", "value_source"),
+                }, (model, name, moved)
     assert len(cards) == 18
+
+
+def test_value_overrides_of_an_internal_expression_read_as_written():
+    """The supported ``value_overrides`` route: the internal ``ee`` replaced by
+    the continued bubble, spelled ``reglogp(...)`` or ``(reglogp)(...)``
+    (one executed expression), is another model in both spellings: read as
+    written, the Feynman-parameter value 0.6494061333100679 at MZ = 90,
+    MH = 147."""
+
+    from pathlib import Path
+
+    import pyamplicol
+    from pyamplicol.loops.scalar_frontend import real_mass_logarithms
+
+    base = Path(pyamplicol.__file__).parent / "assets" / "models" / "ufo"
+    shipped = _raw(base / "loop_qcd_qed_sm", "with_b_mass")
+    (ee,) = [r["id"] for r in shipped.collections["parameters"] if r["name"] == "ee"]
+    for spelling in ("reglogp", "(reglogp)"):
+        expression = _CONTINUED_B0.replace("reglogp", spelling)
+        raw = load_raw_loop_model(
+            str(base / "loop_qcd_qed_sm"),
+            restriction="with_b_mass",
+            value_overrides={("parameters", ee): expression},
+        )
+        assert real_mass_logarithms(raw) == "source", spelling
+        value = _bubble_value(raw, "ee", {"MZ": "90", "MH": "147"})
+        assert abs(value - 0.6494061333100679) <= 1e-14, spelling
 
 
 def test_rebind_keeps_the_real_mass_sheet(loop_native, tmp_path):
@@ -727,8 +779,12 @@ def test_declared_reading_is_read_through_import(tmp_path):
 
 @pytest.mark.parametrize(
     "value",
-    ["function_library.reglogp", "function_library"],
-    ids=["callable", "module"],
+    [
+        "\nimport function_library\n{key} = function_library.reglogp\n",
+        "\nimport function_library\n{key} = function_library\n",
+        "\nimport function_library\nif True:\n    {key} = function_library.reglogp\n",
+    ],
+    ids=["callable", "module", "conditional-callable"],
 )
 def test_declared_callable_or_module_is_refused(tmp_path, value):
     """The loader keeps only plain metadata values, so a reading bound to a
@@ -751,9 +807,7 @@ def test_declared_callable_or_module_is_refused(tmp_path, value):
     key = "real-mass-logarithms-declaration"
     model = _recorded_copy(tmp_path)
     with (model / "__init__.py").open("a") as handle:
-        handle.write(
-            f"\nimport function_library\n{REAL_MASS_LOGARITHMS_KEY} = {value}\n"
-        )
+        handle.write(value.format(key=REAL_MASS_LOGARITHMS_KEY))
     with pytest.raises(LoopRequestUnsupportedValue) as refused:
         _raw(model, "default")
     assert refused.value.key == key
@@ -794,3 +848,35 @@ post_build_validation = false
     assert isinstance(failed.value, LoopRequestUnsupported)
     assert failed.value.key == key
     assert not output.exists()
+
+
+def test_declaration_is_the_package_attribute(tmp_path):
+    """The declared reading is the package object's attribute at capture: a
+    name assigned and then deleted is no declaration (the shipped reading
+    stays), and a callable set on the module object is refused through
+    ``capture_raw_loop_model`` like through the directory loader."""
+
+    from ufo_model_loader.raw import imported_ufo_module
+
+    from pyamplicol.loops.scalar_frontend import real_mass_logarithms
+    from pyamplicol.loops.shipped_profiles import REAL_MASS_LOGARITHMS_KEY
+    from pyamplicol.loops.v2.refusals import LoopRequestUnsupportedValue
+    from pyamplicol.models.loop_import import capture_raw_loop_model
+
+    deleted = _recorded_copy(tmp_path / "deleted")
+    with (deleted / "__init__.py").open("a") as handle:
+        handle.write(
+            f"\nimport function_library\n{REAL_MASS_LOGARITHMS_KEY} = "
+            f"function_library.reglogp\ndel {REAL_MASS_LOGARITHMS_KEY}\n"
+        )
+    raw = _raw(deleted, "with_b_mass")
+    assert REAL_MASS_LOGARITHMS_KEY not in raw.metadata
+    assert real_mass_logarithms(raw) == "principal"
+
+    direct = _recorded_copy(tmp_path / "direct")
+    with imported_ufo_module(direct) as module:
+        assert real_mass_logarithms(capture_raw_loop_model(module)) == "principal"
+        setattr(module, REAL_MASS_LOGARITHMS_KEY, module.function_library.reglogp)
+        with pytest.raises(LoopRequestUnsupportedValue) as refused:
+            capture_raw_loop_model(module)
+    assert refused.value.key == "real-mass-logarithms-declaration"

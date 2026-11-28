@@ -90,41 +90,30 @@ def _with_real_mass_logarithm_reading(raw: RawLoopModel) -> RawLoopModel:
     return raw
 
 
-def require_declared_reading_value(source: str | Path, raw: RawLoopModel) -> None:
-    """The typed refusal ``real-mass-logarithms-declaration`` when the UFO
-    package ``source`` binds ``pyamplicol_real_mass_logarithms`` at its top
-    level but the raw metadata lacks it: the loader keeps only plain values,
-    so the name was bound to a callable or a module (e.g.
-    ``function_library.reglogp``), which is no reading."""
+def with_module_declaration(module: ModuleType, raw: RawLoopModel) -> RawLoopModel:
+    """``raw`` captured from the UFO package ``module``, with its declared
+    real-mass logarithm reading taken from the package object itself: the
+    actual value of ``module.pyamplicol_real_mass_logarithms`` (the loader
+    keeps only plain values, so a callable or a module would vanish), absent
+    when the package does not have the attribute. A non-string value is
+    recorded as such, so that ``adapt_raw_ufo_model`` refuses it typed
+    (``real-mass-logarithms-declaration``). Every capture route uses it: the
+    directory loader, ``capture_raw_loop_model`` and model compilation."""
 
-    import ast
+    from pyamplicol.loops.shipped_profiles import REAL_MASS_LOGARITHMS_KEY
 
-    from pyamplicol.loops.shipped_profiles import (
-        REAL_MASS_LOGARITHMS_KEY,
-        raise_real_mass_declaration,
-    )
-
-    if REAL_MASS_LOGARITHMS_KEY in raw.metadata:
-        return
-    init = Path(source) / "__init__.py"
-    try:
-        tree = ast.parse(init.read_text(encoding="utf-8"))
-    except (OSError, SyntaxError, UnicodeDecodeError):
-        return
-    for node in tree.body:
-        targets: list[str] = []
-        if isinstance(node, ast.Assign):
-            targets = [t.id for t in node.targets if isinstance(t, ast.Name)]
-        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
-            targets = [node.target.id]
-        elif isinstance(node, (ast.Import, ast.ImportFrom)):
-            targets = [
-                (alias.asname or alias.name).split(".")[0] for alias in node.names
-            ]
-        if REAL_MASS_LOGARITHMS_KEY in targets:
-            raise_real_mass_declaration(
-                "a value the model metadata cannot hold (a callable or a module)"
-            )
+    missing = object()
+    value = getattr(module, REAL_MASS_LOGARITHMS_KEY, missing)
+    metadata = dict(raw.metadata)
+    if value is missing:
+        metadata.pop(REAL_MASS_LOGARITHMS_KEY, None)
+    elif isinstance(value, str):
+        metadata[REAL_MASS_LOGARITHMS_KEY] = value
+    else:
+        metadata[REAL_MASS_LOGARITHMS_KEY] = {"non-string": type(value).__name__}
+    if metadata == dict(raw.metadata):
+        return raw
+    return replace(raw, metadata=metadata)
 
 
 def adapt_raw_ufo_model(raw: RawLoopModel) -> RawLoopModel:
@@ -164,11 +153,14 @@ def capture_raw_loop_model(
     value_overrides: Mapping[tuple[str, int], object] | None = None,
 ) -> RawLoopModel:
     return adapt_raw_ufo_model(
-        capture_raw_ufo_model(
+        with_module_declaration(
             module,
-            name=name,
-            restriction=restriction,
-            value_overrides=value_overrides,
+            capture_raw_ufo_model(
+                module,
+                name=name,
+                restriction=restriction,
+                value_overrides=value_overrides,
+            ),
         )
     )
 
@@ -179,6 +171,8 @@ def load_raw_loop_model(
     restriction: str = "default",
     value_overrides: Mapping[tuple[str, int], object] | None = None,
 ) -> RawLoopModel:
+    from ufo_model_loader.raw import imported_ufo_module, raw_restriction
+
     from .._internal.symbolica_log import ufo_source_warnings
     from .loading import _loader_restriction_name, _sanitized_model_environment
 
@@ -187,14 +181,26 @@ def load_raw_loop_model(
     with _sanitized_model_environment():
         try:
             with ufo_source_warnings(path):
-                raw = load_raw_ufo_model(
-                    path, restriction=selected, value_overrides=value_overrides
-                )
+                if path.is_file():
+                    raw = load_raw_ufo_model(
+                        path, restriction=selected, value_overrides=value_overrides
+                    )
+                else:
+                    # The loader's own import (``load_raw_ufo_model``), kept
+                    # open to read the declared reading from the package.
+                    with imported_ufo_module(path) as module:
+                        raw = with_module_declaration(
+                            module,
+                            capture_raw_ufo_model(
+                                module,
+                                name=path.name,
+                                restriction=raw_restriction(path, selected),
+                                value_overrides=value_overrides,
+                            ),
+                        )
         except Exception as error:
             from .source_refusals import refuse_python2_ufo
 
             refuse_python2_ufo(path, error)
             raise
-        if path.is_dir():
-            require_declared_reading_value(path, raw)
         return adapt_raw_ufo_model(raw)
