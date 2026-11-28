@@ -1357,16 +1357,22 @@ The scalar library therefore reads these helpers as the principal logarithm
 with the "principal" reading (`loops.shipped_profiles`), and only outside the
 complex-mass scheme. Every lane lowers its helpers through this library, so
 the reading reaches all of them. The reading is a separate record of the
-source, not part of `[loop.model]`, so an explicit `[loop.model]` keeps it. It
-applies to exactly the sources whose declarations digest is one of
-`REAL_MASS_PRINCIPAL_SOURCE_DIGESTS` (the shipped copies of the two models,
-UFOmodeldb 60ee58bb and 6ca4b120, and MG5_aMC's downloads) and whose
-effective helper bindings are the ones those records determine
-(`canonical_function_bindings`: every function record's name bound to its
-last record, nothing else bound). The digest covers the records, not the
-binding map, so a re-pointed or aliased helper keeps the digest but loses
-the reading. When upstream repairs the model text, the digests change and
-the record no longer applies, as the repaired text should not need it.
+source, not part of `[loop.model]`, so an explicit `[loop.model]` keeps it.
+Without a declaration the model's own contents decide it every time: the
+sheet certificate (`real_mass_sheet_certificate`) must be one of
+`REAL_MASS_PRINCIPAL_CERTIFICATES`. No stored digest or metadata entry can
+authorise the reading. The certificate hashes everything that decides how a
+sheet-shifted helper is evaluated: the function records, the helper binding
+map, every counterterm parameter's expressions, and every other record field
+that calls a bound helper. A restriction card only rewrites the values of
+external parameter records, fields that call no helper. A restricted model of
+a recorded source therefore keeps the certificate; all 18 shipped cards of
+the two models are checked. An edited counterterm expression, a re-pointed or
+aliased helper, or another helper body changes it. The recorded
+certificates are those of the shipped copies of the two models, UFOmodeldb
+60ee58bb and 6ca4b120, and MG5_aMC's downloads: three in all. When upstream
+repairs the model text, the certificate changes and the reading no longer
+applies, as the repaired text should not need it.
 
 A user model declares the reading with a top-level variable of its UFO
 package, which becomes raw-source metadata like `pyamplicol_loop`:
@@ -1374,14 +1380,12 @@ package, which becomes raw-source metadata like `pyamplicol_loop`:
 real-mass closed forms take their continuous branch with the principal
 logarithm, and `"source"` evaluates the helpers as written, which is also the
 default without the key. When the key exists its value must be exactly one of
-these two strings. Anything else, `None` included, is the typed refusal
-`real-mass-logarithms-declaration`: at import, and as the reason a loop
-request on the model reports. On load, `adapt_raw_ufo_model` records an
-inferred reading under its own key (`pyamplicol_real_mass_logarithms_source`,
-the matched source digest; never a declaration), so models derived from the
-source keep it, and the bindings are checked again at every use. A lowered
-program is handed over (`ScalarFunctionLibrary.rebind`) only to a model with
-the same reading. For these models every
+these two strings. Anything else is the typed refusal
+`real-mass-logarithms-declaration`: `None`, any non-string, or a callable or
+a module (which the loader drops from the metadata, so the binding is read
+from the package itself). The refusal is raised at import, and it is the
+reason a loop request on the model reports. A lowered program is handed over
+(`ScalarFunctionLibrary.rebind`) only to a model with the same reading. For these models every
 counterterm is bit-identical to the source reading wherever no shift fires,
 which is every point outside the windows and every physical card. At
 g g > t t~ with QED corrections, MT = 82 and MB = 4.7 (G_mu), the virtual

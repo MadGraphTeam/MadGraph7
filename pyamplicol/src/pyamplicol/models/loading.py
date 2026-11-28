@@ -1164,13 +1164,15 @@ def _load_external_model(
             refuse_python2_ufo(source, error)
             raise
         _canonical_loader_values(model)
-        from .loop_import import adapt_raw_ufo_model
+        from .loop_import import adapt_raw_ufo_model, require_declared_reading_value
 
         raw_loop_model = None
         raw_loop_import_error = model.raw_ufo_error
         raw_loop_import_refusal = None
         if model.raw_ufo is not None:
             try:
+                if source.is_dir():
+                    require_declared_reading_value(source, model.raw_ufo)
                 raw_loop_model = adapt_raw_ufo_model(model.raw_ufo)
             except (TypeError, ValueError) as error:
                 # Invalid loop declarations do not reject a usable tree view,

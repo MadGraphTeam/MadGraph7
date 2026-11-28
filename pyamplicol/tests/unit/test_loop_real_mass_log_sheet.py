@@ -299,36 +299,34 @@ def test_counterterms_continuous_across_window(loop_native, models, window):
 
 def test_reading_recorded_for_the_checked_sources_only(models, loop_sm_ufo):
     """The "principal" reading belongs to the recorded sources (the shipped
-    copies and UFOmodeldb's, the fixtures' sources here) and travels in their
-    metadata; loop_sm, which has no sheet-shifted helper, has none; an
-    explicit loop declaration keeps it."""
+    copies and UFOmodeldb's, the fixtures' sources here) by their sheet
+    certificate, decided from their contents and stored nowhere; loop_sm,
+    which has no sheet-shifted helper, has none; an explicit loop declaration
+    keeps it; an invalid declared value is the typed refusal."""
 
     from pyamplicol.loops.scalar_frontend import real_mass_logarithms
     from pyamplicol.loops.shipped_profiles import (
         REAL_MASS_LOGARITHMS_KEY,
-        REAL_MASS_LOGARITHMS_SOURCE_KEY,
-        REAL_MASS_PRINCIPAL_SOURCE_DIGESTS,
-        source_declarations_digest,
+        REAL_MASS_PRINCIPAL_CERTIFICATES,
+        real_mass_sheet_certificate,
+        shipped_loop_profile,
     )
+    from pyamplicol.loops.v2.refusals import LoopRequestUnsupportedValue
     from pyamplicol.models.loop_declaration import with_loop_model_declaration
 
     for raw in models.values():
-        digest = source_declarations_digest(raw)
-        assert digest in REAL_MASS_PRINCIPAL_SOURCE_DIGESTS
-        # Recorded as the matched source, never as a declaration.
-        assert raw.metadata[REAL_MASS_LOGARITHMS_SOURCE_KEY] == digest
-        assert REAL_MASS_LOGARITHMS_KEY not in raw.metadata
+        assert real_mass_sheet_certificate(raw) in REAL_MASS_PRINCIPAL_CERTIFICATES
+        assert not [
+            key for key in raw.metadata if key.startswith(REAL_MASS_LOGARITHMS_KEY)
+        ]
         assert real_mass_logarithms(raw) == "principal"
     loop_sm = _raw(loop_sm_ufo, "default")
-    assert REAL_MASS_LOGARITHMS_KEY not in loop_sm.metadata
-    assert REAL_MASS_LOGARITHMS_SOURCE_KEY not in loop_sm.metadata
+    assert real_mass_sheet_certificate(loop_sm) is None
     assert real_mass_logarithms(loop_sm) == "source"
-    from pyamplicol.loops.shipped_profiles import shipped_loop_profile
-
     raw = models[("gmu", "default")]
     declared = with_loop_model_declaration(raw, shipped_loop_profile(raw).declaration)
     assert real_mass_logarithms(declared) == "principal"
-    with pytest.raises(ValueError, match=REAL_MASS_LOGARITHMS_KEY):
+    with pytest.raises(LoopRequestUnsupportedValue, match=REAL_MASS_LOGARITHMS_KEY):
         real_mass_logarithms(
             _replace(raw, metadata={**raw.metadata, REAL_MASS_LOGARITHMS_KEY: "?"})
         )
@@ -451,39 +449,59 @@ def _recorded_copy(root, name="loop_qcd_qed_sm"):
     return target
 
 
-def test_inferred_reading_needs_the_sources_own_bindings(models, tmp_path):
-    """The declarations digest covers the function records, not the binding
-    map: a sidecar whose reglogm is pointed at reglogp's record, recorded or
-    not, and a live UFO with a new alias of a shifted helper keep the digest
-    but lose the inferred "principal" reading."""
+def _bubble_value(raw, name, card):
+    from pyamplicol.loops.scalar_bindings import (
+        NativeScalarBindings,
+        prepare_scalar_bindings,
+    )
+
+    plan = prepare_scalar_bindings(raw, [(name, 0)])
+    state = NativeScalarBindings(
+        plan,
+        parameters={k: v for k, v in card.items() if k in plan.external_names},
+        arithmetic="arbitrary",
+        precision=40,
+    )
+    (row,) = state.values.to_decimal()
+    return float(row[0])
+
+
+# The reviewer's continued bubble in the electroweak model's own symbols.
+_CONTINUED_B0 = (
+    "2+complex(0,1)*cmath.sqrt(4*MZ**2/MH**2-1)*reglogp(((cmath.sqrt(4*MZ**2/"
+    "MH**2-1)+complex(0,1))/(cmath.sqrt(4*MZ**2/MH**2-1)-complex(0,1)))**2)/2"
+)
+
+
+def test_inferred_reading_is_decided_by_the_contents(models, tmp_path):
+    """Nothing stored authorises the inferred reading; the model's own
+    contents decide it at every read. A sidecar whose reglogm is pointed at
+    reglogp's record, a live UFO with a new alias of a shifted helper, a
+    sidecar whose RGR2 counterterm is replaced by the continued B0 (every
+    other record and all metadata kept) and an unrelated UFO carrying a
+    private-looking reading entry are all read as written: the tampered RGR2
+    gives the Feynman-parameter bubble 0.649406133310068 at MZ = 90,
+    MH = 147, not the principal 2.869459345945523."""
 
     from pyamplicol.loops.scalar_frontend import real_mass_logarithms
     from pyamplicol.loops.shipped_profiles import (
-        REAL_MASS_LOGARITHMS_SOURCE_KEY,
-        REAL_MASS_PRINCIPAL_SOURCE_DIGESTS,
-        canonical_function_bindings,
+        REAL_MASS_LOGARITHMS_KEY,
+        real_mass_sheet_certificate,
         source_declarations_digest,
     )
     from pyamplicol.models.loop_import import raw_loop_model_from_dict
 
     raw = models[("alpha", "with_b_mass")]
-    assert canonical_function_bindings(raw)
-    assert raw.metadata[REAL_MASS_LOGARITHMS_SOURCE_KEY] in (
-        REAL_MASS_PRINCIPAL_SOURCE_DIGESTS
-    )
+    stale = {f"{REAL_MASS_LOGARITHMS_KEY}_source": source_declarations_digest(raw)}
     bindings = dict(raw.metadata["function_bindings"])
     bindings["reglogm"] = bindings["reglogp"]
-    for recorded in (False, True):
-        metadata = {**raw.metadata, "function_bindings": bindings}
-        if not recorded:
-            metadata.pop(REAL_MASS_LOGARITHMS_SOURCE_KEY)
-        payload = _replace(raw, metadata=metadata).to_dict()
-        repointed = raw_loop_model_from_dict(payload)
+    for extra in ({}, stale):
+        metadata = {**raw.metadata, **extra, "function_bindings": bindings}
+        repointed = raw_loop_model_from_dict(_replace(raw, metadata=metadata).to_dict())
         assert source_declarations_digest(repointed) == source_declarations_digest(raw)
         assert real_mass_logarithms(repointed) == "source"
         library = ScalarFunctionLibrary(repointed)
-        value = library.helpers["reglogm"][0]
-        parameters, body = library._bodies[value]
+        parameters, body = library._bodies[library.helpers["reglogm"][0]]
         principal = library.lower(
             "(0.0 if z==0.0 else cmath.log(z))",
             locals={"z": parameters[0]},
@@ -499,8 +517,67 @@ def test_inferred_reading_needs_the_sources_own_bindings(models, tmp_path):
         == (alias.metadata["function_bindings"]["reglogm"])
     )
     assert source_declarations_digest(alias) == source_declarations_digest(raw)
-    assert REAL_MASS_LOGARITHMS_SOURCE_KEY not in alias.metadata
     assert real_mass_logarithms(alias) == "source"
+
+    # The tampered counterterm, with every stored entry kept.
+    payload = _replace(raw, metadata={**raw.metadata, **stale}).to_dict()
+    for record in payload["collections"]["counterterm_parameters"]:
+        if record["name"] == "RGR2":
+            record["fields"]["value"] = {
+                "kind": "laurent",
+                "terms": [[0, _CONTINUED_B0]],
+            }
+    tampered = raw_loop_model_from_dict(payload)
+    assert real_mass_sheet_certificate(tampered) != real_mass_sheet_certificate(raw)
+    assert real_mass_logarithms(tampered) == "source"
+    value = _bubble_value(tampered, "RGR2", {"MZ": "90", "MH": "147"})
+    assert abs(value - 0.649406133310068) <= 1e-14
+
+    # An unrelated UFO carrying the private-looking entry of a recorded digest.
+    fake = _bubble_model(tmp_path / "fake", "continued")
+    fake_dir = tmp_path / "fake" / "continued"
+    with (fake_dir / "__init__.py").open("a") as handle:
+        handle.write(
+            f"\n{REAL_MASS_LOGARITHMS_KEY}_source = {stale[next(iter(stale))]!r}\n"
+        )
+    fake = _raw(fake_dir, "no_widths")
+    assert real_mass_logarithms(fake) == "source"
+    assert (
+        abs(
+            _bubble_value(fake, "ReviewBubble", {"MZ": "90", "MH": "147"})
+            - 0.649406133310068
+        )
+        <= 1e-14
+    )
+
+
+def test_every_shipped_restriction_keeps_the_reading():
+    """The certificate is invariant under a restriction card: every card of
+    both shipped electroweak models (7 + 11) reads "principal", loaded at the
+    card and after ``prepare_loop_restrictions`` (G_mu's parallel_test card
+    defines SMINPUTS 1 twice and is refused there, before any reading)."""
+
+    from pathlib import Path
+
+    import pyamplicol
+    from pyamplicol.loops.model_restrictions import prepare_loop_restrictions
+    from pyamplicol.loops.scalar_frontend import real_mass_logarithms
+
+    base = Path(pyamplicol.__file__).parent / "assets" / "models" / "ufo"
+    cards = []
+    for model in ("loop_qcd_qed_sm", "loop_qcd_qed_sm_Gmu"):
+        for card in sorted((base / model).glob("restrict_*.dat")):
+            name = card.stem[len("restrict_") :]
+            cards.append((model, name))
+            raw = _raw(base / model, name)
+            assert real_mass_logarithms(raw) == "principal", (model, name)
+            if (model, name) == ("loop_qcd_qed_sm_Gmu", "parallel_test"):
+                with pytest.raises(Exception, match="already define"):
+                    prepare_loop_restrictions(raw, simplify=False)
+                continue
+            derived = prepare_loop_restrictions(raw, simplify=False).derived
+            assert real_mass_logarithms(derived) == "principal", (model, name)
+    assert len(cards) == 18
 
 
 def test_rebind_keeps_the_real_mass_sheet(loop_native, tmp_path):
@@ -646,3 +723,74 @@ def test_declared_reading_is_read_through_import(tmp_path):
     raw = _raw(model, "with_b_mass")
     assert raw.metadata[REAL_MASS_LOGARITHMS_KEY] == "source"
     assert real_mass_logarithms(raw) == "source"
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["function_library.reglogp", "function_library"],
+    ids=["callable", "module"],
+)
+def test_declared_callable_or_module_is_refused(tmp_path, value):
+    """The loader keeps only plain metadata values, so a reading bound to a
+    callable or a module would vanish before validation; the public key is
+    read from the UFO package itself and refused typed
+    (real-mass-logarithms-declaration) through import, the compiled model's
+    record, the dry run and generation, on the shipped UFO."""
+
+    from pyamplicol.api import Generator, ProcessRequest, ProcessSet
+    from pyamplicol.api.errors import GenerationError
+    from pyamplicol.api.models import _compiled_model_from_payload
+    from pyamplicol.config import resolve_config
+    from pyamplicol.loops.shipped_profiles import REAL_MASS_LOGARITHMS_KEY
+    from pyamplicol.loops.v2.refusals import (
+        LoopRequestUnsupported,
+        LoopRequestUnsupportedValue,
+    )
+    from pyamplicol.models.loading import compile_model_source
+
+    key = "real-mass-logarithms-declaration"
+    model = _recorded_copy(tmp_path)
+    with (model / "__init__.py").open("a") as handle:
+        handle.write(
+            f"\nimport function_library\n{REAL_MASS_LOGARITHMS_KEY} = {value}\n"
+        )
+    with pytest.raises(LoopRequestUnsupportedValue) as refused:
+        _raw(model, "default")
+    assert refused.value.key == key
+    compiled = compile_model_source(
+        str(model), restriction="default", cache_dir=tmp_path / "model-cache"
+    )
+    assert compiled.raw_loop_model is None
+    assert compiled.capabilities["loop_model_import"]["refusal"]["key"] == key
+    output = tmp_path / "out"
+    card = tmp_path / "card.toml"
+    card.write_text(
+        f"""
+action = "generate"
+[model]
+source = "{model}"
+[process]
+entries = [{{expression = "u u~ > e+ e-", name = "p"}}]
+loop_coupling_orders = ["QED"]
+coupling_order_policy = "minimal"
+[loop]
+r2_strategy = "model"
+[loop.preparation]
+fixed_parameters = {{WT = "0", WZ = "0", WW = "0", WH = "0"}}
+[generation]
+output = "{output}"
+emit_api_bundle = false
+[generation.validation]
+post_build_validation = false
+"""
+    )
+    handle = _compiled_model_from_payload(compiled)
+    processes = ProcessSet((ProcessRequest.parse("u u~ > e+ e-", name="p"),))
+    generator = Generator(resolve_config(card))
+    (blocker,) = generator.plan(processes, model=handle).unsupported_features
+    assert blocker.startswith(f"{key}: "), blocker
+    with pytest.raises(GenerationError) as failed:
+        generator.generate(processes, output, model=handle)
+    assert isinstance(failed.value, LoopRequestUnsupported)
+    assert failed.value.key == key
+    assert not output.exists()

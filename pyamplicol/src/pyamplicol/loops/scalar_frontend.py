@@ -147,6 +147,20 @@ def _canonical_tokens(
     return tuple(out)
 
 
+def helper_arguments(fields: Any) -> tuple[str, ...] | None:
+    """The argument names of a raw function record's ``fields`` (a tuple
+    record, a historical one-name string or a sequence), or None."""
+
+    arguments = fields.get("arguments")
+    if isinstance(arguments, str):
+        return (arguments,)
+    if hasattr(arguments, "get") and arguments.get("kind") == "tuple":
+        return tuple(str(item) for item in arguments["items"])
+    if isinstance(arguments, (list, tuple)):
+        return tuple(str(item) for item in arguments)
+    return None
+
+
 def real_mass_logarithm(arguments: tuple[str, ...], body: str) -> str | None:
     """The real-mass body of a sheet-shifted logarithm helper (module
     comment above ``_SHEET_SHIFTED_LOGARITHMS``): the principal logarithm of

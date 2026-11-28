@@ -75,52 +75,56 @@ def _declaration_data(value: object) -> object:
 
 
 def _with_real_mass_logarithm_reading(raw: RawLoopModel) -> RawLoopModel:
-    """``raw`` with an inferred real-mass logarithm reading recorded in the
-    metadata (the matched source digest under
-    ``REAL_MASS_LOGARITHMS_SOURCE_KEY``,
-    ``loops.shipped_profiles.inferred_real_mass_logarithm_source``), so
-    that models derived from it keep it; a declared reading is validated (a
-    present key must be "principal" or "source": the typed refusal
-    ``real-mass-logarithms-declaration`` otherwise), and a source without
-    sheet-shifted helpers, a recorded one or one that infers nothing is
-    returned unchanged."""
+    """``raw`` with its declared real-mass logarithm reading validated (a
+    present ``pyamplicol_real_mass_logarithms`` must be "principal" or
+    "source": the typed refusal ``real-mass-logarithms-declaration``
+    otherwise). Nothing is recorded: an undeclared reading is decided from
+    the model's own contents at every use
+    (``loops.shipped_profiles.real_mass_sheet_certificate``)."""
 
-    from pyamplicol.loops.scalar_frontend import real_mass_logarithm
     from pyamplicol.loops.shipped_profiles import (
-        REAL_MASS_LOGARITHMS_SOURCE_KEY,
         declared_real_mass_logarithm_reading,
-        inferred_real_mass_logarithm_source,
     )
 
-    if declared_real_mass_logarithm_reading(raw) is not None:
-        return raw
-    if REAL_MASS_LOGARITHMS_SOURCE_KEY in raw.metadata:
-        return raw
-    records = raw.collections.get("functions", ())
-    shifted = False
-    for index in raw.metadata.get("function_bindings", {}).values():
-        if not isinstance(index, int) or not 0 <= index < len(records):
-            continue
-        fields = records[index]["fields"]
-        arguments = fields.get("arguments")
-        if isinstance(arguments, str):
-            arguments = (arguments,)
-        elif hasattr(arguments, "get") and arguments.get("kind") == "tuple":
-            arguments = tuple(arguments["items"])
-        body = fields.get("expr")
-        if (
-            isinstance(body, str)
-            and isinstance(arguments, tuple)
-            and real_mass_logarithm(arguments, body) is not None
-        ):
-            shifted = True
-            break
-    source = inferred_real_mass_logarithm_source(raw) if shifted else None
-    if source is None:
-        return raw
-    return replace(
-        raw, metadata={**raw.metadata, REAL_MASS_LOGARITHMS_SOURCE_KEY: source}
+    declared_real_mass_logarithm_reading(raw)
+    return raw
+
+
+def require_declared_reading_value(source: str | Path, raw: RawLoopModel) -> None:
+    """The typed refusal ``real-mass-logarithms-declaration`` when the UFO
+    package ``source`` binds ``pyamplicol_real_mass_logarithms`` at its top
+    level but the raw metadata lacks it: the loader keeps only plain values,
+    so the name was bound to a callable or a module (e.g.
+    ``function_library.reglogp``), which is no reading."""
+
+    import ast
+
+    from pyamplicol.loops.shipped_profiles import (
+        REAL_MASS_LOGARITHMS_KEY,
+        raise_real_mass_declaration,
     )
+
+    if REAL_MASS_LOGARITHMS_KEY in raw.metadata:
+        return
+    init = Path(source) / "__init__.py"
+    try:
+        tree = ast.parse(init.read_text(encoding="utf-8"))
+    except (OSError, SyntaxError, UnicodeDecodeError):
+        return
+    for node in tree.body:
+        targets: list[str] = []
+        if isinstance(node, ast.Assign):
+            targets = [t.id for t in node.targets if isinstance(t, ast.Name)]
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            targets = [node.target.id]
+        elif isinstance(node, (ast.Import, ast.ImportFrom)):
+            targets = [
+                (alias.asname or alias.name).split(".")[0] for alias in node.names
+            ]
+        if REAL_MASS_LOGARITHMS_KEY in targets:
+            raise_real_mass_declaration(
+                "a value the model metadata cannot hold (a callable or a module)"
+            )
 
 
 def adapt_raw_ufo_model(raw: RawLoopModel) -> RawLoopModel:
@@ -191,4 +195,6 @@ def load_raw_loop_model(
 
             refuse_python2_ufo(path, error)
             raise
+        if path.is_dir():
+            require_declared_reading_value(path, raw)
         return adapt_raw_ufo_model(raw)
