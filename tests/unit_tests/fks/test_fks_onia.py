@@ -772,6 +772,14 @@ class TestFKSOniaGeneration(unittest.TestCase):
             born = self.generate(line + ' [real=QCD]')[0]
             self.assertEqual(fks_onia.vanishing_2to1(born.born_amp['process']['legs'], model),
                              zero, line)
+        # the P-wave soft current of a vanishing Born vanishes when all its
+        # auxiliary S-wave Borns vanish too (chi_c1 > g g: 3S1[8] > g g, Yang)
+        for line, zero in (('chic1(1|3P11) > g g', True), ('g g > chic1(1|3P11)', True),
+                           ('chic1(1|3P11) > u u~', False), ('chic0(1|3P01) > u u~', False),
+                           ('g g > hc(1|1P11)', False)):
+            born = self.generate(line + ' [real=QCD]')[0]
+            self.assertEqual(fks_onia.soft_current_vanishes(born.born_amp['process']['legs'], model),
+                             zero, line)
 
     def test_decay_born_onia(self):
         """born_onia.f of a decaying P wave: ISV = -1 (incoming orbital

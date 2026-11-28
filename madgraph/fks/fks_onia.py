@@ -977,6 +977,23 @@ def madloop_virtual(process):
     return True, ''
 
 
+def soft_current_vanishes(legs, model):
+    """True when every P-wave quarkonium of a 2 -> 1 or 1 -> 2 Born (legs:
+    its constituent legs) has auxiliary S-wave Borns that all vanish
+    identically (vanishing_2to1 with the daughters of aux_states), e.g.
+    chi_c1 > g g, whose daughter 3S1[8] > g g vanishes too (Yang): its
+    P-wave soft current is zero."""
+    for leg in physical_legs(legs):
+        onium = onium_of(leg)
+        if not onium or not is_pwave(onium) or not is_quarkonium(leg, model):
+            continue
+        for colour, _ in aux_states(onium):
+            state = dict(L=0, S=onium['S'], J=onium['S'], C=colour)
+            if not vanishing_2to1(legs, model, state):
+                return False
+    return True
+
+
 def born_vanishes(born_me):
     """True when the Born matrix element (a HelasMatrixElement with bound
     states) vanishes identically: every colour amplitude is empty once the

@@ -111,12 +111,22 @@ c endpoint; changing cxiyfix alone does not fix that variable in all maps.
       common /c_nerr/nerr
       integer              nFKSprocess
       common/c_nFKSprocess/nFKSprocess
+      logical onia_born_vanishes
+      external onia_born_vanishes
       if (softtest) then
          print_string='     Soft'
       elseif (colltest) then
          print_string='Collinear'
       endif
       write(*,*)print_string//' tests done for (Born) config',iconfig
+c Bound states: a Born that vanishes identically, with its P-wave soft
+c current, has no counterterm; its finite real is integrated in the hard
+c real-emission channels alone (onia_legs.f): there is no limit to test
+      if (onia_born_vanishes()) then
+         write(*,*) 'The Born vanishes identically (bound states):'//
+     $        ' no counterterm, nothing to test'
+         nerr(:)=0
+      endif
       write(*,*)'Failures:',nerr
       do iamp = 0, amp_split_size
          if (iamp.gt.0.and.iamp.le.amp_split_size_born) cycle

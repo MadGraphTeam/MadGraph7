@@ -450,9 +450,22 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
         one (the Born and real matrix elements, the S-wave virtuals), never the
         dual one of MadLoop's P-wave layer (loop_exporters), which goes in
         Source/DHELAS_LD<n> with its names prefixed (fks_onia_loopdual), one
-        per number n of P-wave states of the virtuals."""
-        export_v4.ProcessExporterFortran.write_aloha_library(
-            self, model, wanted_lorentz, npwave=npwave, gauge=gauge)
+        per number n of P-wave states of the virtuals.
+
+        Without any loop routine (no MadLoop directory left, e.g. every Born
+        of a decay vanishes identically, chi_c1 > j j: fks_onia.born_vanishes
+        drops their virtuals after has_loops set opt['mp']), no
+        quadruple-precision routines: their MP_ALOHA type is only in
+        aloha_functions_loop.f, which is installed with loop routines."""
+        has_loop_routines = any(any(tag.startswith('L') for tag in d[1]) for d in wanted_lorentz)
+        saved_mp = self.opt.get('mp')
+        if saved_mp and not has_loop_routines:
+            self.opt['mp'] = False
+        try:
+            export_v4.ProcessExporterFortran.write_aloha_library(
+                self, model, wanted_lorentz, npwave=npwave, gauge=gauge)
+        finally:
+            self.opt['mp'] = saved_mp
         if npwave or gauge:
             return
         counts = set(fks_onia_loopdual.marked_vdirs(
@@ -3154,12 +3167,15 @@ As a result, the default card will not be tailored to the process generated.""")
                   '      END', '', '']
         lines += ONIA_SET_LDME_COMMON.splitlines()
         # a Born that vanishes identically (colour, C parity, Landau-Yang)
-        # without a P-wave soft current: no Born, virtual or counterterm, a
-        # finite real, integrated in the hard real-emission channels alone
+        # without a P-wave soft current (no P wave, or P waves whose
+        # auxiliary S-wave Borns vanish as well, chi_c1 > g g): no Born,
+        # virtual or counterterm, a finite real, integrated in the hard
+        # real-emission channels alone
         born = matrix_element.born_me
         legs = born.get('processes')[0].get('legs')
         vanishes = fks_onia.born_vanishes(born) and \
-            not any(fks_onia.onium_of(l).get('L', 0) > 0 for l in legs)
+            (not any(fks_onia.onium_of(l).get('L', 0) > 0 for l in legs) or
+             fks_onia.soft_current_vanishes(legs, born.get('processes')[0].get('model')))
         lines += ['', '',
                   '      LOGICAL FUNCTION ONIA_BORN_VANISHES()',
                   'C     True if the Born vanishes identically and has no P-wave soft',
