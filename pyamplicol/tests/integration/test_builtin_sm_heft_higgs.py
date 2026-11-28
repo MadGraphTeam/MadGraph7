@@ -312,9 +312,9 @@ def test_the_correlated_lane_serves_what_the_compiled_mode_serves(
 ) -> None:
     """The correlated lane builds the compiled mode's amplitudes: it serves
     the Higgs exchange between the gluons and the top line (one open line
-    beside a two-gluon trace) with the compiled mode's Born, and refuses,
-    with its own reason, a colour structure the compiled mode does not serve
-    yet (two traces beside the line)."""
+    beside a two-gluon trace, and two traces beside the line) with the
+    compiled mode's Born, and refuses, with its own reason, a singlet joining
+    two quark lines through a vertex with gluons alone."""
 
     if importlib.util.find_spec("pyamplicol._rusticol") is None:
         pytest.skip("the Rusticol extension has not been built")
@@ -345,10 +345,25 @@ def test_the_correlated_lane_serves_what_the_compiled_mode_serves(
     assert born == pytest.approx(
         complex(Runtime.load(ordinary).evaluate((point,))[0]).real, rel=1e-12
     )
+    two_traces = {"QCD": 0, "QED": 2, "HIG": 2}
+    (two_traces_point,) = _references("line-trace-two-traces").values()
+    points = two_traces_point["points"][:1]
+    for name, extra in (("two-traces", {"correlators": correlators}), ("plain", {})):
+        Generator(_config("compiled", "full", two_traces)).generate(
+            "g g > t t~ g g",
+            tmp_path / name,
+            model=ModelSource.built_in_sm_heft(),
+            **extra,
+        )
+    assert float(
+        Runtime.load(tmp_path / "two-traces").evaluate_correlated(points)[0].real
+    ) == pytest.approx(
+        complex(Runtime.load(tmp_path / "plain").evaluate(points)[0]).real, rel=1e-12
+    )
     # The refusal names the colour-correlated builder and no lane switch.
     with pytest.raises(SingletExchangeColourError, match="not served yet") as refused:
-        Generator(_config("compiled", "full", {"QCD": 0, "QED": 2, "HIG": 2})).generate(
-            "g g > t t~ g g",
+        Generator(_config("compiled", "full", {"QCD": 2, "QED": 1, "HIG": 1})).generate(
+            "g g > t t~ u u~",
             tmp_path / "refused",
             model=ModelSource.built_in_sm_heft(),
             correlators=correlators,

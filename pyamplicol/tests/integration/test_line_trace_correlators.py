@@ -4,10 +4,12 @@
 A colour singlet exchanged between a gluon group and the rest (built-in
 SM + HEFT: ``g g -> H* -> t t~``, ``g g > g g`` through Higgs exchanges) has
 colour sectors made of open quark lines times closed gluon traces. The
-correlated lane builds the compiled mode's amplitudes, so it serves exactly
-the classes the compiled mode serves: one open line beside one two-gluon
-trace, and two two-gluon traces without an open line; every other class is
-refused with the compiled mode's reason. For the served classes:
+correlated lane builds the compiled mode's amplitudes, so it serves the
+classes the compiled mode serves: a closed trace beside one or more open
+lines (``g g > u u~ d d~`` through ``g g > H > Z Z``), two or more traces
+beside a line or without one (``g g > t t~ g g``), a trace of three gluons
+(``t g > t g g``); a singlet that joins two quark lines through a vertex
+with gluons alone is refused, typed. For the served classes:
 
 * VALUES: the correlated Born equals the recurrence mode's value of the
   same request and MadGraph heft (fixtures), on two points, and every colour
@@ -68,6 +70,8 @@ def _points(process: str) -> list[list[list[float]]]:
         "madgraph-split-orders-heft-line-trace.json",
         "madgraph-split-orders-heft-line-trace-traces-only.json",
         "madgraph-split-orders-heft.json",
+        "madgraph-split-orders-heft-lines-beside-trace.json",
+        "madgraph-split-orders-heft-line-trace-two-traces.json",
     ):
         payload = json.loads((_FIXTURES / name).read_text(encoding="utf-8"))
         for entry in payload["processes"]:
@@ -101,6 +105,11 @@ def _config(
     )
 
 
+# A trace beside two open lines, two traces beside a line, a three-gluon trace.
+_TWO_LINES = ("g g > u u~ d d~", {"QCD": 0, "QED": 3, "HIG": 1})
+_TWO_TRACES = ("g g > t t~ g g", {"QCD": 0, "QED": 2, "HIG": 2})
+_THREE_GLUON_TRACE = ("t g > t g g", {"QCD": 1, "QED": 1, "HIG": 1})
+
 _CASES = (
     pytest.param("g g > t t~", {"QCD": 0, "QED": 1, "HIG": 1}, id="higgs-only"),
     pytest.param("g g > t t~", {"QCD": 2, "QED": 1, "HIG": 1}, id="with-qcd"),
@@ -108,6 +117,9 @@ _CASES = (
     pytest.param(
         "g g > g g", {"QCD": 2, "QED": 0, "HIG": 2}, id="traces-qcd", marks=_NIGHTLY
     ),
+    pytest.param(*_TWO_LINES, id="trace-beside-two-lines"),
+    pytest.param(*_THREE_GLUON_TRACE, id="three-gluon-trace"),
+    pytest.param(*_TWO_TRACES, id="two-traces-beside-a-line", marks=_NIGHTLY),
 )
 
 
@@ -402,13 +414,17 @@ def _exact(weight) -> complex:
     [
         pytest.param("g g > t t~", {"QCD": 2, "QED": 1, "HIG": 1}, id="line-trace"),
         pytest.param("g g > g g", {"QCD": 0, "QED": 0, "HIG": 2}, id="traces-only"),
+        pytest.param(*_TWO_LINES, id="trace-beside-two-lines"),
+        pytest.param(*_THREE_GLUON_TRACE, id="three-gluon-trace"),
+        pytest.param(*_TWO_TRACES, id="two-traces-beside-a-line", marks=_NIGHTLY),
     ],
 )
 def test_the_correlated_born_inherits_the_colour_accuracy(
     tmp_path: Path, process: str, orders, accuracy: str
 ) -> None:
-    """At LC and NLC the correlated Born equals ordinary artifacts generated
-    independently at that accuracy in the compiled and recurrence modes."""
+    """At LC and NLC the correlated Born, and the correlated artifact's
+    ordinary value, equal ordinary artifacts generated independently at that
+    accuracy in the compiled and recurrence modes."""
 
     if importlib.util.find_spec("pyamplicol._rusticol") is None:
         pytest.skip("the Rusticol extension has not been built")
@@ -424,10 +440,11 @@ def test_the_correlated_born_inherits_the_colour_accuracy(
             color_correlations=(ColorCorrelator.dipole("T11", 1, 1),)
         ),
     )
+    correlated_runtime = Runtime.load(correlated_path)
     correlated = [
-        float(value.real)
-        for value in Runtime.load(correlated_path).evaluate_correlated(points)
+        float(value.real) for value in correlated_runtime.evaluate_correlated(points)
     ]
+    own = [complex(value).real for value in correlated_runtime.evaluate(points)]
     for mode in ("compiled", "recurrence"):
         ordinary_path = tmp_path / mode
         Generator(_config(orders, accuracy, mode)).generate(
@@ -437,8 +454,9 @@ def test_the_correlated_born_inherits_the_colour_accuracy(
             complex(value).real
             for value in Runtime.load(ordinary_path).evaluate(points)
         ]
-        for value, target in zip(correlated, ordinary, strict=True):
+        for value, value_own, target in zip(correlated, own, ordinary, strict=True):
             assert value == pytest.approx(target, rel=1e-12), mode
+            assert value_own == pytest.approx(target, rel=1e-12), mode
 
 
 @pytest.mark.parametrize(
@@ -486,24 +504,11 @@ def test_spin_correlations_keep_ward_identity_and_completeness(
     assert total == pytest.approx(born, rel=1e-12)
 
 
-# The classes the compiled colour engine does not carry yet: refused, typed,
-# with the compiled mode's reason (they follow when the compiled mode serves
-# them).
+# A colour singlet joining two quark lines through a vertex with gluons
+# alone: refused, typed, by the correlated builder.
 @pytest.mark.parametrize(
     ("process", "orders", "reason"),
     [
-        pytest.param(
-            "g g > t t~ g g",
-            {"QCD": 0, "QED": 2, "HIG": 2},
-            "two or more gluon traces",
-            id="two-traces-beside-a-line",
-        ),
-        pytest.param(
-            "t g > t g g",
-            {"QCD": 1, "QED": 1, "HIG": 1},
-            "a trace of three or more gluons",
-            id="three-gluon-trace",
-        ),
         pytest.param(
             "g g > t t~ u u~",
             {"QCD": 2, "QED": 1, "HIG": 1},
@@ -545,6 +550,8 @@ _SERVED = (
     pytest.param("u u~ > z g g", {"QCD": 2, "QED": 2, "HIG": 1}, "line-trace"),
     pytest.param("g g > g g", {"QCD": 0, "QED": 0, "HIG": 2}, "line-trace-traces-only"),
     pytest.param("g g > g g", {"QCD": 2, "QED": 0, "HIG": 2}, "line-trace-traces-only"),
+    pytest.param(*_TWO_LINES, "lines-beside-trace"),
+    pytest.param(*_TWO_TRACES, "line-trace-two-traces"),
 )
 
 
@@ -563,7 +570,8 @@ def test_the_correlated_born_equals_recurrence_and_madgraph(
     (reference,) = [
         entry
         for entry in payload["processes"]
-        if entry["process"] in (process, f"{process} {limits}")
+        if entry["process"]
+        in (process, f"{process} {limits}", f"{process} {limits} HIW=0")
     ]
     points = reference["points"][:2]
     columns = [
@@ -604,6 +612,9 @@ def test_the_correlated_born_equals_recurrence_and_madgraph(
     [
         pytest.param("g g > t t~", {"QCD": 2, "QED": 1, "HIG": 1}, id="line-trace"),
         pytest.param("g g > g g", {"QCD": 0, "QED": 0, "HIG": 2}, id="traces-only"),
+        pytest.param(*_TWO_LINES, id="trace-beside-two-lines"),
+        pytest.param(*_TWO_TRACES, id="two-traces-beside-a-line"),
+        pytest.param(*_THREE_GLUON_TRACE, id="three-gluon-trace"),
     ],
 )
 def test_the_dipoles_equal_madgraph_colour_flow_amplitudes(
