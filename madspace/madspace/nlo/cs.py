@@ -364,9 +364,10 @@ def read_cs_subtraction(output, masses=None):
     """The cs block of an aMC@NLO output (output DIR of a process with
     [QCD]) from the fks_configurations.json of its P* directories: each
     subprocess a Born, each real matrix element of a configuration a real,
-    each flavor line once over the subprocesses (the final state in any
-    order), with the dipoles of the splitting types of the configurations
-    (QCD, QED)."""
+    each flavor line once over the subprocesses and within a real (the final
+    state in any order: MadFKS lists e+ e- > d d~ s s~ also as s s~ d d~ for
+    its other FKS sector, one process for CS), with the dipoles of the
+    splitting types of the configurations (QCD, QED)."""
     root = os.path.join(output, "SubProcesses")
     names = sorted(d for d in os.listdir(root) if d.startswith("P"))
     borns, reals, seen, nincoming = [], [], set(), None
@@ -390,13 +391,17 @@ def read_cs_subtraction(output, masses=None):
             flavors = data.get("real_flavors", [])
             flavors = flavors[me - 1] if me <= len(flavors) else []
             flavors = flavors or [configuration["real_pdgs"]]
-            # the flavor lines that no other real has yet
-            flavors = [
-                line for line in flavors if _final_key(line, nincoming) not in seen
-            ]
+            # the flavor lines of processes that no real has yet, also not
+            # an earlier line of this one
+            kept = []
+            for line in flavors:
+                key = _final_key(line, nincoming)
+                if key not in seen:
+                    seen.add(key)
+                    kept.append(line)
+            flavors = kept
             if not flavors:
                 continue
-            seen.update(_final_key(line, nincoming) for line in flavors)
             reals.append(
                 dict(
                     pdgs=flavors[0],

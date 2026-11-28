@@ -3,7 +3,7 @@ flavors, and the cs block of an aMC@NLO output.
 
 The dipoles of every real process of the provider outputs
 (MADSPACE_FKS_OUTPUTS, as for test_fks_fortran_provider.py) also come from
-here, each flavor line of a real once over the subprocesses.
+here, each process of a real once over the subprocesses.
 """
 
 import collections
@@ -310,13 +310,44 @@ def test_read_groups(tmp_path):
     assert groups == {"QED": 12, "QCD": 2}
 
 
+def test_read_permuted_lines(tmp_path):
+    """A real whose flavor lines differ only in the order of the final state
+    (MadFKS lists e+ e- > d d~ s s~ also as s s~ d d~, for the FKS sector of
+    the other pair) is one process: read_cs_subtraction keeps its first
+    line, with the dipoles onto both Borns."""
+    directory = tmp_path / "SubProcesses" / "P0_epem_ddxg"
+    directory.mkdir(parents=True)
+    data = dict(
+        nincoming=2,
+        born_pdgs=[-11, 11, 1, -1, 21],
+        born_flavors=[[-11, 11, 1, -1, 21], [-11, 11, 3, -3, 21]],
+        real_flavors=[[[-11, 11, 1, -1, 3, -3], [-11, 11, 3, -3, 1, -1]]],
+        configurations=[dict(real_me=1, real_pdgs=[-11, 11, 1, -1, 3, -3])],
+    )
+    (directory / "fks_configurations.json").write_text(json.dumps(data))
+    block = read_cs_subtraction(str(tmp_path))
+    assert [real["flavors"] for real in block["reals"]] == [[[-11, 11, 1, -1, 3, -3]]]
+    # the pairs d d~ and s s~ go to the Borns s s~ g and d d~ g
+    assert sorted((d["i"], d["j"]) for d in block["cs"] if d["kernel"] == "gq") == [
+        (3, 2),
+        (3, 2),
+        (5, 4),
+        (5, 4),
+    ]
+
+
 @pytest.mark.skipif(not OUTPUTS, reason="MADSPACE_FKS_OUTPUTS names no aMC@NLO outputs")
-@pytest.mark.parametrize("output", ["epem_jj", "pp_epem", "pp_ttx"])
+@pytest.mark.parametrize("output", ["epem_jj", "pp_epem", "pp_ttx", "epem_jjj"])
 def test_outputs(output):
-    """The reals of the subprocesses of an output, each flavor line once, and
-    their dipoles onto the Borns of the output."""
+    """The reals of the subprocesses of an output, each process once (the
+    final state in any order), and their dipoles onto the Borns of the
+    output."""
     block = read_cs_subtraction(fks_output(output), TOP)
-    lines = [tuple(f) for real in block["reals"] for f in real["flavors"]]
+    lines = [
+        (tuple(f[:2]), tuple(sorted(f[2:])))
+        for real in block["reals"]
+        for f in real["flavors"]
+    ]
     assert len(lines) == len(set(lines))
     assert {d["real"] for d in block["cs"]} == set(range(len(block["reals"])))
     for d in block["cs"]:
