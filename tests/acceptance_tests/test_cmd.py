@@ -2805,6 +2805,100 @@ class TestCmdShell2(unittest.TestCase,
         mg_cmd.exec_cmd('generate tata(1|1S0) > Jpsi(1|3S11) a / z h')
         self.assertTrue(mg_cmd._curr_amps[0].get('diagrams'))
 
+    def test_onia_refused_without_mass_or_phase_space(self):
+        """'generate' refuses two kinds of onia whose matrix element would be
+        NaN or identically zero, instead of writing them out:
+        - a bound state with a massless constituent (the charm and the
+          electron of the default sm_onia restriction): the projectors divide
+          by the constituent masses;
+        - the decay of a bound state into the masses of its own constituents
+          (another bound state of the same constituents, or the constituents
+          themselves): the matrix element puts every bound state at m1 + m2,
+          so the reshuffling fails at every point (e.g. chi_b(2P) > chi_b(1P)
+          g g gave exactly 0).
+        The decays with phase space stay accepted, P wave > P wave included."""
+
+        import madgraph
+        import madgraph.interface.master_interface as MGCmd
+
+        mg_cmd = MGCmd.MasterCmd()
+        mg_cmd.no_notification()
+        mg_cmd.exec_cmd('set automatic_html_opening False --no_save')
+
+        def refused(line, text):
+            with self.assertRaises(madgraph.InvalidCmd) as error:
+                mg_cmd.exec_cmd(line)
+            self.assertIn(text, str(error.exception))
+
+        def accepted(line):
+            mg_cmd.exec_cmd(line)
+            self.assertTrue(mg_cmd._curr_amps[0].get('diagrams'), line)
+
+        mg_cmd.exec_cmd('import model sm_onia')
+        refused('generate g g > Jpsi(1|3S11) g', 'massless constituent (c)')
+        refused('generate Ps(1|3S1) > a a a', 'massless constituent (e-)')
+        accepted('generate g g > Upsilon(1|3S11) g')
+        refused('generate Upsilon(2|3S11) > Upsilon(1|3S11) g g', 'no phase space')
+        refused('generate chib2(2|3P21) > chib0(1|3P01) g g', 'no phase space')
+
+        mg_cmd.exec_cmd('import model sm_onia-c_mass')
+        refused('generate Jpsi(1|3S11) > c c~ g', 'masses of c and c~')
+        refused('generate chic1(1|3P11) > Jpsi(1|3S11) a', "MadSpin decays")
+        accepted('generate etab(1|1S01) > c c~ g')
+        accepted('generate chib1(1|3P11) > chic1(1|3P11) g g')
+        # a multiparticle of mixed masses is not counted (s s~ g has phase
+        # space), and an onium with a second incoming particle is no decay
+        mg_cmd.exec_cmd('define cs = c s')
+        mg_cmd.exec_cmd('define csx = c~ s~')
+        accepted('generate Jpsi(1|3S11) > cs csx g')
+        accepted('generate Jpsi(1|3S11) g > g g')
+
+    def test_onia_colour_forbidden_warning(self):
+        """'output' warns about the matrix elements with bound states that
+        vanish by colour (no colour structure left by the projection: CF = 0).
+        With the default coupling orders 'hb(1|1P11) > chic1(1|3P11) a' keeps
+        the one-gluon diagrams, whose colour factor vanishes between two
+        colour-singlet pairs, while with QCD=0 a photon or a Z joins the pairs
+        at tree level; in 'p p > Jpsi(1|3S11) a' the quark channels vanish and
+        g g does not."""
+
+        import madgraph.interface.master_interface as MGCmd
+
+        mg_cmd = MGCmd.MasterCmd()
+        mg_cmd.no_notification()
+        mg_cmd.exec_cmd('set automatic_html_opening False --no_save')
+        mg_cmd.exec_cmd('import model sm_onia-c_mass')
+        out = tempfile.mkdtemp(prefix='mg7_onia_colour_')
+        try:
+            def output(process):
+                mg_cmd.exec_cmd('generate %s' % process)
+                with self.assertLogs('cmdprint', level='INFO') as logs:
+                    mg_cmd.exec_cmd('output standalone_fortran %s -f' % out)
+                warnings = [r.getMessage() for r in logs.records
+                            if r.levelno == logging.WARNING and 'vanish' in r.getMessage()]
+                matrix = open(os.path.join(out, 'SubProcesses',
+                    [d for d in os.listdir(os.path.join(out, 'SubProcesses'))
+                     if d.startswith('P')][0], 'matrix.f')).read()
+                return warnings, matrix
+
+            warnings, matrix = output('hb(1|1P11) > chic1(1|3P11) a')
+            self.assertEqual(len(warnings), 1, warnings)
+            self.assertIn('The matrix element with bound states vanishes by colour', warnings[0])
+            self.assertIn("'generate hb(1|1P11) > chic1(1|3P11) a QCD=0'", warnings[0])
+            self.assertIn('DATA CF/0/', matrix)
+
+            warnings, matrix = output('hb(1|1P11) > chic1(1|3P11) a QCD=0')
+            self.assertEqual(warnings, [])
+            self.assertNotIn('DATA CF/0/', matrix)
+
+            warnings, matrix = output('p p > Jpsi(1|3S11) a')
+            self.assertEqual(len(warnings), 1, warnings)
+            self.assertIn('2 of the 3 matrix elements with bound states vanish', warnings[0])
+            self.assertIn('u u~ > Jpsi(1|3S11) a', warnings[0])
+            self.assertNotIn('g g > Jpsi(1|3S11) a', warnings[0])
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+
     def test_onia_fock_states_not_combined(self):
         """Fock states with the same diagrams but a different J (or L, S,
         colour, hadron) have different projectors and LDMEs, so they never
