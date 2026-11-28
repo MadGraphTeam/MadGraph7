@@ -345,7 +345,9 @@ def test_the_correlated_lane_serves_what_the_compiled_mode_serves(
     )
     born = float(Runtime.load(served).evaluate_correlated((point,))[0].real)
     assert born == pytest.approx(
-        complex(Runtime.load(ordinary).evaluate((point,))[0]).real, rel=1e-12
+        complex(Runtime.load(ordinary).evaluate((point,))[0]).real,
+        rel=1e-12,
+        abs=0.0,
     )
     two_traces = {"QCD": 0, "QED": 2, "HIG": 2}
     (two_traces_point,) = _references("line-trace-two-traces").values()
@@ -360,7 +362,9 @@ def test_the_correlated_lane_serves_what_the_compiled_mode_serves(
     assert float(
         Runtime.load(tmp_path / "two-traces").evaluate_correlated(points)[0].real
     ) == pytest.approx(
-        complex(Runtime.load(tmp_path / "plain").evaluate(points)[0]).real, rel=1e-12
+        complex(Runtime.load(tmp_path / "plain").evaluate(points)[0]).real,
+        rel=1e-12,
+        abs=0.0,
     )
     singlet_cycle = {"QCD": 1, "QED": 1, "HIG": 1}
     (cycle_reference,) = _references("quark-lines").values()
@@ -377,19 +381,42 @@ def test_the_correlated_lane_serves_what_the_compiled_mode_serves(
     ) == pytest.approx(
         complex(Runtime.load(tmp_path / "cycle-plain").evaluate(cycle_points)[0]).real,
         rel=1e-12,
+        abs=0.0,
     )
-    from pyamplicol.api.errors import GenerationError
+    from pyamplicol.api.errors import GenerationError, RequestFilterError
 
-    partial = _config("compiled", "full", two_traces)
-    partial = replace(partial, process=replace(partial.process, max_color_sectors=1))
-    with pytest.raises(GenerationError, match="complete colour and helicity coverage"):
-        Generator(partial).generate(
-            "g g > t t~ g g",
-            tmp_path / "partial",
-            model=ModelSource.built_in_sm_heft(),
-            correlators=correlators,
+    # A partial coverage raises a plain GenerationError, also for a cap that
+    # covers every sector of the plan.
+    for cap in (1, 10**6):
+        partial = _config("compiled", "full", two_traces)
+        partial = replace(
+            partial, process=replace(partial.process, max_color_sectors=cap)
         )
-    assert not (tmp_path / "partial").exists()
+        with pytest.raises(
+            GenerationError, match="complete colour and helicity coverage"
+        ) as refused_partial:
+            Generator(partial).generate(
+                "g g > t t~ g g",
+                tmp_path / f"partial-{cap}",
+                model=ModelSource.built_in_sm_heft(),
+                correlators=correlators,
+            )
+        assert not isinstance(refused_partial.value, SingletExchangeColourError)
+        assert not (tmp_path / f"partial-{cap}").exists()
+    # HIG = 0 removes the effective trees: with no other Born diagram within
+    # the other bounds there is nothing to correlate.
+    for process, orders in (
+        ("d~ d > t~ t g", {"QCD": 1, "QED": 1, "HIG": 0}),
+        ("g g > t t~ u u~", {"QCD": 2, "QED": 1, "HIG": 0}),
+    ):
+        with pytest.raises(RequestFilterError):
+            Generator(_config("compiled", "full", orders)).generate(
+                process,
+                tmp_path / "no-effective-trees",
+                model=ModelSource.built_in_sm_heft(),
+                correlators=correlators,
+            )
+        assert not (tmp_path / "no-effective-trees").exists()
     Generator(_config("compiled", "full", {"QCD": 0, "QED": 1, "HIG": 1})).generate(
         "g g > z z",
         tmp_path / "served-colourless",

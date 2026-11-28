@@ -505,29 +505,54 @@ vectors affects only `evaluate_correlated(...)` and inherited requests in
 
 ## Served processes
 
-Correlated generation builds the compiled mode's amplitudes, so it serves the
-processes the compiled mode serves. On the built-in SM + HEFT that includes the
-colour sectors of a colour singlet that the effective vertex exchanges between
-gluons and the rest of a tree:
+Correlated generation builds the compiled mode's amplitudes over the complete
+colour plan and every helicity (inclusive generation). On the built-in SM +
+HEFT the following shapes of a colour singlet that the effective vertex
+exchanges between gluons and the rest of a tree are validated:
 
-- a closed gluon trace beside one or more open lines (`g g > t t~`,
-  `u u~ > z g g`, `g g > u u~ d d~` through `g g > H > Z Z`);
-- two or more traces beside a line or without one (`g g > t t~ g g`,
-  `g g > g g` at `HIG = 2`);
-- a trace of three gluons (`t g > t g g`);
+- a closed gluon trace beside open lines: `g g > t t~` (`QCD <= 2`,
+  `QED <= 1`, `HIG <= 1`), `g g > u u~ d d~` through `g g > H > Z Z`
+  (`QCD = 0`, `QED <= 3`, `HIG <= 1`);
+- two or more traces, beside a line or without one: `g g > t t~ g g`
+  (`QCD = 0`, `QED <= 2`, `HIG <= 2`), `g g > g g` (`QCD = 0`, `QED = 0`,
+  `HIG <= 2`);
+- a trace of three gluons: `t g > t g g` (`QCD <= 1`, `QED <= 1`, `HIG <= 1`);
 - a colour singlet that the effective vertex joins, through gluons, to two
-  quark lines, closing a cycle of complete lines (`d~ d > t~ t g`,
-  `g g > t t~ u u~` at `HIG >= 1`).
+  quark lines, closing a cycle of complete lines: `d~ d > t~ t g` (`HIG <= 1`,
+  with `QCD <= 1`, `QED <= 1` or every other tree), `g g > t t~ u u~`
+  (`QCD <= 2`, `QED <= 1`, `HIG <= 1`).
 
-Each of their colour dipoles equals MadGraph's colour-flow amplitudes
-contracted with explicit SU(3) matrices, at full colour, and their LC and NLC
+For each of them every colour dipole equals MadGraph's colour-flow amplitudes
+contracted with explicit SU(3) matrices at full colour, and the LC and NLC
 Borns equal the ordinary compiled and recurrence artifacts of that accuracy.
 
-By design, a partial colour or helicity coverage (`process.max_color_sectors`,
-`process.selected_color_sector_ids`, `process.selected_source_helicities`) is
-refused at generation: a colour correlator interferes every colour sector and
-sums every helicity, so a partial plan has no correct correlator. Generate the
-correlations in an inclusive artifact.
+Partial coverage is refused by design: a colour correlator interferes every
+colour sector and sums every helicity, so a partial plan has no correct
+correlator. With colour or spin correlations, `process.max_color_sectors`,
+`process.selected_color_sector_ids` or `process.selected_source_helicities`
+raises a plain `GenerationError` at generation, not a
+`SingletExchangeColourError`. An explicitly set cap is refused even when it
+covers every sector. Generate the correlations in an inclusive artifact:
+
+```python
+from pyamplicol.api.errors import GenerationError
+
+try:
+    Generator(config).generate(
+        "g g > t t~ g g", output, model=ModelSource.built_in_sm_heft(),
+        correlators=correlators,
+    )
+except GenerationError as error:
+    # "correlated generation requires complete colour and helicity coverage;
+    #  remove process.max_color_sectors"
+    print(error)
+```
+
+`max_coupling_orders` with `HIG = 0` removes the effective vertex's trees, so
+the request yields correlators only if other Born diagrams survive its other
+bounds. `d~ d > t~ t g` at `QCD <= 1`, `QED <= 1` and `g g > t t~ u u~` at
+`QCD <= 2`, `QED <= 1` have none and raise `RequestFilterError` (a
+`GenerationError`).
 
 ## References
 

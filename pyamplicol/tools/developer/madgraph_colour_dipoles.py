@@ -30,7 +30,10 @@ https://github.com/mg5amcnlo/UFOmodeldb, ``heft.tgz`` unpacked; a copy in
 with ``F=tests/fixtures/tree``.
 
 ``--output`` is updated in place: the entry of the same process and orders is
-replaced, the others are kept.
+replaced, the others are kept. Each call works in a fresh directory of its own
+under ``--work`` (the model copy, MadGraph's output) and removes nothing; a
+``--model`` inside ``--work``, or containing it, is refused before anything is
+written.
 """
 
 from __future__ import annotations
@@ -42,6 +45,7 @@ import math
 import re
 import shutil
 import sys
+import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -302,11 +306,21 @@ def main(argv: list[str] | None = None) -> int:
         if getattr(options, required) is None:
             parser.error(f"--{required.replace('_', '-')} is required")
     work = options.work.resolve()
+    source = Path(options.model) if options.model is not None else None
+    if source is not None and source.is_dir():
+        source = source.resolve()
+        if mg.overlapping(source, work):
+            raise SystemExit(
+                f"--model {source} lies inside --work {work} (or contains it); "
+                "give a model directory outside the work directory"
+            )
+    # Everything this tool writes goes into a fresh directory of its own: it
+    # removes nothing, and no input can lie inside what it writes.
     work.mkdir(parents=True, exist_ok=True)
-    if options.model is not None and Path(options.model).is_dir():
-        model = work / Path(options.model).name
-        shutil.rmtree(model, ignore_errors=True)
-        shutil.copytree(options.model, model)
+    private = Path(tempfile.mkdtemp(prefix="colour-dipoles-", dir=work)).resolve()
+    if source is not None and source.is_dir():
+        model = private / source.name
+        shutil.copytree(source, model)
     else:
         model = None
     if options.raise_expansion_order:
@@ -314,8 +328,7 @@ def main(argv: list[str] | None = None) -> int:
             raise SystemExit("--raise-expansion-order needs a model directory")
         _raise_expansion_orders(Path(model), options.raise_expansion_order)
     names = tuple(name.strip() for name in options.orders.split(",") if name.strip())
-    output = work / "process"
-    shutil.rmtree(output, ignore_errors=True)
+    output = private / "process"
     subprocess_dir = mg._generate(
         options.madgraph.resolve(),
         str(model or options.model or "sm"),

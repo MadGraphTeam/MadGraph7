@@ -249,6 +249,14 @@ def _evaluate(
     return rows
 
 
+def overlapping(first: Path, second: Path) -> bool:
+    """Whether two paths are the same directory or one lies inside the
+    other, by their resolved real paths."""
+
+    first, second = first.resolve(), second.resolve()
+    return first == second or first in second.parents or second in first.parents
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--madgraph", type=Path, required=True)
@@ -268,6 +276,18 @@ def main(argv: list[str] | None = None) -> int:
     options = parser.parse_args(argv)
     names = tuple(name.strip() for name in options.orders.split(",") if name.strip())
     points = json.loads(options.points.read_text())
+    # MadGraph's ``output ... -f`` replaces each process directory: refuse a
+    # model directory that one of them is, contains, or lies inside.
+    model = Path(options.model)
+    if model.is_dir():
+        for index in range(len(options.process)):
+            target = options.work / f"process-{index}"
+            if overlapping(model, target):
+                raise SystemExit(
+                    f"--model {model.resolve()} overlaps the process directory "
+                    f"{target.resolve()} that MadGraph replaces; give a model "
+                    "directory outside it"
+                )
     options.work.mkdir(parents=True, exist_ok=True)
     references = []
     for index, process in enumerate(options.process):

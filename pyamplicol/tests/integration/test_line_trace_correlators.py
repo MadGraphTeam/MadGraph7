@@ -187,10 +187,10 @@ def test_colour_is_conserved_on_every_leg(correlated, process: str, orders) -> N
     ordinary = [complex(value).real for value in runtime.evaluate(points)]
     representations = _representations(path)
     for point, total in enumerate(born):
-        assert total == pytest.approx(ordinary[point], rel=1e-13)
+        assert total == pytest.approx(ordinary[point], rel=1e-13, abs=0.0)
         for i in range(1, legs + 1):
             assert values[(i, i)][point] == pytest.approx(
-                _CASIMIR[representations[i]] * total, rel=1e-13
+                _CASIMIR[representations[i]] * total, rel=1e-13, abs=0.0
             )
             assert abs(sum(values[(i, j)][point] for j in range(1, legs + 1))) <= (
                 1e-13 * total
@@ -203,8 +203,10 @@ def test_the_higgs_exchange_alone_keeps_both_pairs_singlets(correlated) -> None:
     points = _points(process)
     born, values = _dipoles(runtime, points, 4)
     for point, total in enumerate(born):
-        assert values[(1, 2)][point] == pytest.approx(-3.0 * total, rel=1e-13)
-        assert values[(3, 4)][point] == pytest.approx(-4.0 / 3.0 * total, rel=1e-13)
+        assert values[(1, 2)][point] == pytest.approx(-3.0 * total, rel=1e-13, abs=0.0)
+        assert values[(3, 4)][point] == pytest.approx(
+            -4.0 / 3.0 * total, rel=1e-13, abs=0.0
+        )
         for i, j in ((1, 3), (1, 4), (2, 3), (2, 4)):
             assert abs(values[(i, j)][point]) <= 1e-13 * total
 
@@ -479,8 +481,8 @@ def test_the_correlated_born_inherits_the_colour_accuracy(
             for value in Runtime.load(ordinary_path).evaluate(points)
         ]
         for value, value_own, target in zip(correlated, own, ordinary, strict=True):
-            assert value == pytest.approx(target, rel=1e-12), mode
-            assert value_own == pytest.approx(target, rel=1e-12), mode
+            assert value == pytest.approx(target, rel=1e-12, abs=0.0), mode
+            assert value_own == pytest.approx(target, rel=1e-12, abs=0.0), mode
 
 
 @pytest.mark.parametrize(
@@ -525,7 +527,7 @@ def test_spin_correlations_keep_ward_identity_and_completeness(
     for vector in ((0.0, 1.0, 0.0, 0.0), (0.0, 0.0, 1.0, 0.0)):
         runtime.set_spin_correlation_vectors({1: vector})
         total += float(runtime.evaluate_correlated((point,))[0].real)
-    assert total == pytest.approx(born, rel=1e-12)
+    assert total == pytest.approx(born, rel=1e-12, abs=0.0)
 
 
 _SERVED = (
@@ -590,8 +592,8 @@ def test_the_correlated_born_equals_recurrence_and_madgraph(
         complex(value).real for value in Runtime.load(recurrence_path).evaluate(points)
     ]
     for point in range(2):
-        assert correlated[point] == pytest.approx(recurrence[point], rel=1e-12)
-        assert correlated[point] == pytest.approx(madgraph[point], rel=1e-11)
+        assert correlated[point] == pytest.approx(recurrence[point], rel=1e-12, abs=0.0)
+        assert correlated[point] == pytest.approx(madgraph[point], rel=1e-11, abs=0.0)
 
 
 @pytest.mark.parametrize(
@@ -624,8 +626,19 @@ def test_the_dipoles_equal_madgraph_colour_flow_amplitudes(
     points = reference["points"]
     born, values = _dipoles(runtime, points, len(points[0]))
     for point, ratios in enumerate(reference["ratios"]):
-        assert born[point] == pytest.approx(reference["born"][point], rel=1e-11)
+        assert born[point] == pytest.approx(
+            reference["born"][point], rel=1e-11, abs=0.0
+        )
         for key, expected in ratios.items():
             i, j = (int(label) for label in key.split(","))
             actual = values[(i, j)][point] / born[point]
-            assert actual == pytest.approx(expected, rel=1e-11, abs=1e-12), key
+            # A ratio MadGraph gives below 1e-12 is a colour zero (its noise),
+            # held to that absolute tolerance in units of the Born; every other
+            # ratio, and its unnormalised dipole, relative only.
+            if abs(expected) < 1e-12:
+                assert abs(actual) <= 1e-12, key
+                continue
+            assert actual == pytest.approx(expected, rel=1e-11, abs=0.0), key
+            assert values[(i, j)][point] == pytest.approx(
+                expected * reference["born"][point], rel=1e-11, abs=0.0
+            ), key
