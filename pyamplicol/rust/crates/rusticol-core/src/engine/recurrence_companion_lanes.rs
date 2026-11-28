@@ -215,15 +215,15 @@ extern "C" fn write_batch_stats_at_exit() {
     }
 }
 
-/// Runtime-local counters, merged into the registry every few calls and on drop.
+/// Runtime-local counters, merged into the registry after every call (diagnostic
+/// only: runtimes alive at exit or under the C ABI are then still counted).
 pub(super) struct CompanionBatchStats {
     plan_digest: String,
     local: CompanionBatchCounters,
+    /// Everything merged so far by this runtime (census).
+    merged: CompanionBatchCounters,
     last_binds: crate::recurrence::on_the_fly::PersistedBindCountersV1,
-    calls_since_merge: u32,
 }
-
-const BATCH_STATS_MERGE_CALLS: u32 = 32;
 
 impl CompanionBatchStats {
     /// `RUSTICOL_BATCH_STATS`, read per runtime load.
@@ -238,13 +238,15 @@ impl CompanionBatchStats {
         Some(Box::new(Self {
             plan_digest,
             local: CompanionBatchCounters::default(),
+            merged: CompanionBatchCounters::default(),
             last_binds: Default::default(),
-            calls_since_merge: 0,
         }))
     }
 
     pub(super) fn json(&self) -> serde_json::Value {
-        self.local.json()
+        let mut counters = self.merged;
+        counters.merge(&self.local);
+        counters.json()
     }
 
     fn merge(&mut self, force_write: bool) {
@@ -262,8 +264,8 @@ impl CompanionBatchStats {
                 registry.write();
             }
         }
+        self.merged.merge(&self.local);
         self.local = CompanionBatchCounters::default();
-        self.calls_since_merge = 0;
     }
 
     fn finish_call(
@@ -279,10 +281,7 @@ impl CompanionBatchStats {
         self.local.parameter_refreshes += binds.parameter_refreshes - last.parameter_refreshes;
         self.local.workspace_bytes_max = self.local.workspace_bytes_max.max(workspace_bytes);
         self.last_binds = binds;
-        self.calls_since_merge += 1;
-        if self.calls_since_merge >= BATCH_STATS_MERGE_CALLS {
-            self.merge(false);
-        }
+        self.merge(false);
     }
 
     fn record_call(&mut self, route: CompanionRoute, entries: usize, lanes: usize, zero: usize) {
