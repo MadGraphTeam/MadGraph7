@@ -222,7 +222,11 @@ def _tree(
 
     from .dag_algorithms import request_coupling_order_limits
     from .loop_service import _quark_line_cut
-    from .singlet_exchange import require_representable_singlet_exchange
+    from .service import _LINE_TRACE_EXECUTION_MODES
+    from .singlet_exchange import (
+        closed_trace_groupings,
+        require_representable_singlet_exchange,
+    )
 
     # The mode's own dry run (selections, colour accuracy, kernel packs): a
     # request it refuses is refused.
@@ -253,20 +257,36 @@ def _tree(
         for name, value in backend._coupling_order_limits.items()
     }
     entries = tuple(entry for entry in expanded if entry.request.name in planned)
+    execution_mode = str(backend._run_config.evaluator.execution_mode)
     for entry in entries:
-        # The lanes' admission of a colour-singlet exchange (a closed gluon
-        # trace times an open colour line), within the limits they build in.
-        require_representable_singlet_exchange(
-            entry.process_ir,
-            model=model,
-            max_coupling_orders=request_coupling_order_limits(
+        # The admission generation of this mode makes of a colour-singlet
+        # exchange, with its inputs: the same limits, and the closed-trace
+        # groupings this mode carries as lines-and-traces sectors (every tree
+        # mode: the compiled, eager and recurrence modes and the on-the-fly
+        # mode compute them), so the listing refuses exactly what generation
+        # refuses.
+        limits = (
+            request_coupling_order_limits(
                 explicit,
                 model,
                 policy=backend._coupling_order_policy,
                 infer=partial(_minimal_limits, entry.process_ir, model),
             )
-            or None,
-            execution_mode=str(backend._run_config.evaluator.execution_mode),
+            or None
+        )
+        groupings = (
+            closed_trace_groupings(
+                entry.process_ir, model=model, max_coupling_orders=limits
+            )
+            if execution_mode in _LINE_TRACE_EXECUTION_MODES | {"on-the-fly"}
+            else ()
+        )
+        require_representable_singlet_exchange(
+            entry.process_ir,
+            model=model,
+            max_coupling_orders=limits,
+            execution_mode=execution_mode,
+            line_trace_sectors=bool(groupings),
         )
     kept = _mode_admission(backend, resolved, entries)
     rows: list[dict[str, Any]] = []
