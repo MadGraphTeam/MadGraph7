@@ -315,8 +315,9 @@ def test_two_closed_traces_beside_the_top_line(generate) -> None:
     points = reference["points"]
     served = ("recurrence", "on-the-fly", "compiled")
     for accuracy in ("full", "nlc", "lc"):
-        # Two closed traces beside an open line: the eager mode refuses.
-        with pytest.raises(SingletExchangeColourError, match="two or more"):
+        # Two closed traces beside an open line (and, in other groupings,
+        # traces of four gluons): the eager mode refuses.
+        with pytest.raises(SingletExchangeColourError, match="refused in the eager"):
             generate("g g > t t~ g g", "eager", accuracy, orders)
         runtimes = {
             mode: Runtime.load(generate("g g > t t~ g g", mode, accuracy, orders))
@@ -625,7 +626,8 @@ def test_the_plan_of_six_gluons_beside_a_top_line_takes_seconds(monkeypatch) -> 
     closed-trace groups and 202 disjoint groupings of them; both lanes plan
     its 2,119 LC sectors (720 open-line words, then for each grouping the
     open-line words of the remaining gluons times the cyclic words of each
-    trace) without enumerating the subsets of the candidates."""
+    trace) without enumerating the subsets of the candidates. The eager dry
+    run refuses it as its generation does (traces of three or more gluons)."""
 
     import time
 
@@ -644,6 +646,13 @@ def test_the_plan_of_six_gluons_beside_a_top_line_takes_seconds(monkeypatch) -> 
         seen.clear()
         started = time.perf_counter()
         with _plan_model(mode) as model:
+            if mode == "eager":
+                with pytest.raises(SingletExchangeColourError, match="three or more"):
+                    Generator(_config(mode, "lc", orders)).plan(
+                        "g g > t t~ g g g g", model=model
+                    )
+                assert time.perf_counter() - started < 300.0, mode
+                continue
             (record,) = (
                 Generator(_config(mode, "lc", orders))
                 .plan("g g > t t~ g g g g", model=model)
