@@ -194,7 +194,8 @@ def test_full_colour_matches_madgraph_heft_with_split_orders(
 
 @_NIGHTLY
 def test_the_three_gluon_traces_of_t_g_to_t_g_g_match_madgraph(generate) -> None:
-    """Closed traces of two and of three gluons (``H g g`` and ``H g g g``)."""
+    """Closed traces of two and of three gluons (``H g g`` and ``H g g g``):
+    every mode but the eager one equals MadGraph; the eager mode refuses."""
 
     orders = {"QCD": 3, "QED": 1, "HIG": 1}
     reference = json.loads(
@@ -202,8 +203,8 @@ def test_the_three_gluon_traces_of_t_g_to_t_g_g_match_madgraph(generate) -> None
     )
     entry = next(p for p in reference["processes"] if p["process"] == "t g > t g g")
     for mode in _MODES:
-        if mode in _DAG_MODES:
-            # The compiled colour engine refuses traces of three gluons.
+        if mode == "eager":
+            # The eager mode refuses traces of three gluons.
             with pytest.raises(SingletExchangeColourError, match="three or more"):
                 generate("t g > t g g", mode, "full", orders)
             continue
@@ -426,8 +427,8 @@ def test_closed_traces_without_open_lines_match_madgraph(
     reference raises MadGraph's ``HIG`` expansion order to 99 and decouples
     the pseudoscalar ``h1`` (``MASS:9000006=1e9``)."""
 
-    if mode in _DAG_MODES and process == "g g > g g g":
-        # A closed trace of three gluons: the compiled colour engine refuses.
+    if mode == "eager" and process == "g g > g g g":
+        # A closed trace of three gluons: the eager mode refuses.
         with pytest.raises(SingletExchangeColourError, match="three or more"):
             generate(process, mode, "full", orders)
         return
