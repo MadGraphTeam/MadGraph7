@@ -2625,9 +2625,14 @@ class LoInstallFailureTest(unittest.TestCase):
     """`install madspace` which fails must not take `lo` on to "madspace is
     in place" (issue #198: pip missing, and the tutorial carried on)."""
 
-    def _run(self, installed, failed):
-        """The lo intro, then `install madspace`; (index, last message)."""
+    def _run(self, installed, failed, bootstrap_works=True):
+        """The lo intro, then `install madspace`; (index, last message).
 
+        `installed` is what bootstrap reports once the command has run;
+        bootstrap_works=False makes it unimportable from then on.
+        """
+
+        import types
         import madgraph.interface.tutorials.lo as lo_module
 
         captured = []
@@ -2636,25 +2641,31 @@ class LoInstallFailureTest(unittest.TestCase):
             def emit(self, record):
                 captured.append(record.getMessage())
 
+        state = {'installed': False, 'works': True}
+        fake = types.SimpleNamespace(
+            madspace_is_installed=lambda: state['installed'])
+
         logger = logging.getLogger('tutorial')
         saved = (logger.handlers, logger.propagate, logger.level)
-        original = lo_module.madspace_is_installed
+        original = lo_module._mg7_bootstrap
         logger.handlers = [_Handler()]
         logger.propagate = False
         logger.setLevel(logging.INFO)
         interface = _Recording()
         try:
-            lo_module.madspace_is_installed = lambda: False
+            lo_module._mg7_bootstrap = (
+                lambda: fake if state['works'] else None)
             tutorial_mixin.attach(interface, tutorials.start('lo'))
             interface.postcmd(None, 'tutorial lo')
-            lo_module.madspace_is_installed = lambda: installed
+            state['installed'] = installed
+            state['works'] = bootstrap_works
             if failed:
                 # what onecmd does when do_install raises
                 interface.notify_failed_command('install madspace')
             interface.postcmd(None, 'install madspace')
             return interface._tutorial_session.index, captured[-1]
         finally:
-            lo_module.madspace_is_installed = original
+            lo_module._mg7_bootstrap = original
             (logger.handlers, logger.propagate, logger.level) = saved
             tutorial_mixin.detach(interface)
 
@@ -2664,7 +2675,6 @@ class LoInstallFailureTest(unittest.TestCase):
         index, text = self._run(installed=False, failed=True)
         self.assertEqual(index, 0)
         self.assertIn('did not run', text)
-        self.assertIn('pip', text)
         self.assertNotIn('madspace is in place', text)
         self.assertIn(lo_module.INSTALL_FAILED.strip().splitlines()[0], text)
 
@@ -2679,6 +2689,15 @@ class LoInstallFailureTest(unittest.TestCase):
         index, text = self._run(installed=True, failed=False)
         self.assertEqual(index, 1)
         self.assertIn('madspace is in place', text)
+
+    def test_a_check_which_cannot_run_does_not_hold_the_lesson(self):
+        """No bootstrap to ask: the gate lets the step through rather than
+        claim madspace is missing after an install that worked."""
+
+        index, text = self._run(installed=False, failed=False,
+                                bootstrap_works=False)
+        self.assertEqual(index, 1)
+        self.assertNotIn('not in place yet', text)
 
 
 class BsmInterferenceDetourTest(_TutorialTestCase):

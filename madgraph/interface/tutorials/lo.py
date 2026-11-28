@@ -306,9 +306,8 @@ physics, which is easier to read if anything goes wrong.)
 
 INSTALL_FAILED = """
 The madspace installer stopped before it finished; its own message, above,
-says why. A missing `pip` usually means a virtual environment that was not
-activated before MG7 was started. Fix that and type `install madspace` again --
-or go on with `generate`, and the first `launch` will run the same installer.
+says why. Fix that and type `install madspace` again -- or go on with
+`generate`, and the first `launch` will run the same installer.
 """
 
 
@@ -318,9 +317,14 @@ def _madspace_missing(interface=None, line=None):
     A failed installer raises, and that already stops the lesson; this catches
     what exits cleanly without installing anything -- `--help`, or
     `--system`, which puts it where this MG7 does not look.
+
+    Asks bootstrap directly rather than through madspace_is_installed, which
+    answers False when it cannot tell: a check that cannot run must not keep
+    the lesson back (Step.refusal lets a step through when its gate raises).
     """
 
-    if madspace_is_installed():
+    bootstrap = _mg7_bootstrap()
+    if bootstrap is None or bootstrap.madspace_is_installed():
         return None
     return ("That did not leave a madspace build in this MG7, so it is not in "
             "place yet.\nType `install madspace` to build it here -- or go on "
