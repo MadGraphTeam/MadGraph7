@@ -188,13 +188,15 @@ class ColorEngine:
         self._loop_blocks = bool(loop_blocks)
         self._singlet_cycles = bool(singlet_cycles) and not self._loop_blocks
         self._singlet_cycle_vertex_cache: dict[Vertex, bool] = {}
-        self._alias_sinks_cache: dict[int, frozenset[int]] = {}
-        # A leading-colour sector built on its own (no traversal aliases)
-        # takes the compatible traversals of the shared orderings: with three
-        # or more open lines one traversal does not hold every tree.
-        self._sector_compatible_traversals = (
-            self._singlet_cycles and color_plan.color_accuracy == "lc"
-        )
+        self._alias_owner_cache: dict[int, bool] = {}
+        # Every sector takes the compatible traversals of the shared
+        # orderings: with three or more open lines one traversal does not
+        # hold every tree. Of the sectors that permute the same open lines
+        # (the traversal aliases of NLC and full colour) only the first one
+        # closes amplitudes (``ordered_closure_allowed``): closed lines take
+        # no place in the word, so each alias would build such a tree again
+        # from its own sink.
+        self._sector_compatible_traversals = self._singlet_cycles
         self._sector_by_id = {sector.id: sector for sector in color_plan.sectors}
         self._line_trace_plan = any(
             sector.kind == "lines-and-traces" for sector in color_plan.sectors
@@ -948,36 +950,15 @@ class ColorEngine:
         ) - _closed_line_labels(singlet.color_state.basis_key)
         if not carried:
             return frozenset()
-        if slot == 0 or not self._singlet_cycle_sink_kept(
-            sector, frozenset(singlet.external_labels)
-        ):
+        if slot == 0:
             return None
         return carried
 
-    def _singlet_cycle_sink_kept(
-        self, sector: LCColorSector, singlet_side: frozenset[int]
-    ) -> bool:
-        """Whether this sector's closure sink builds a tree whose colour
-        singlet closes a cycle of lines (``_singlet_cycle_labels``) or brings
-        lines into a gluon (``_passed_singlet_lines``).
+    def _alias_owner(self, sector: LCColorSector) -> bool:
+        """Whether the sector is the first of those that permute the same open
+        lines beside the same closed traces (one colour tensor)."""
 
-        The closed lines take no place in the word, so every sector that
-        permutes the same open lines (the traversal aliases of NLC and full
-        colour) would build the tree from its own sink, each time through
-        other currents: it is built from one sink of them, the smallest one
-        on the singlet's side of its vertex if there is one (where the
-        singlet closes the cycle), else the smallest one. Leading-colour
-        sectors have no aliases."""
-
-        own = sector.canonical_closure_sink_label(self.color_plan.process)
-        if own is None:
-            return True
-        sinks = self._alias_sinks(sector)
-        beside = [sink for sink in sinks if sink in singlet_side]
-        return own == (min(beside) if beside else min(sinks))
-
-    def _alias_sinks(self, sector: LCColorSector) -> frozenset[int]:
-        cached = self._alias_sinks_cache.get(int(sector.id))
+        cached = self._alias_owner_cache.get(int(sector.id))
         if cached is not None:
             return cached
 
@@ -988,18 +969,14 @@ class ColorEngine:
                 tuple(sorted(candidate.closed_traces)),
             )
 
-        own_key = key(sector)
-        sinks = frozenset(
-            int(sink)
+        own = key(sector)
+        owner = int(sector.id) == min(
+            int(candidate.id)
             for candidate in self.color_plan.sectors
-            if key(candidate) == own_key
-            and (
-                sink := candidate.canonical_closure_sink_label(self.color_plan.process)
-            )
-            is not None
+            if key(candidate) == own
         )
-        self._alias_sinks_cache[int(sector.id)] = sinks
-        return sinks
+        self._alias_owner_cache[int(sector.id)] = owner
+        return owner
 
     def _singlet_cycle_closed_lines(
         self,
@@ -2110,13 +2087,6 @@ class ColorEngine:
         )
         if not self._cycle_extras_allowed(sector, others, left_index, right_index):
             return ()
-        singlet_side = (
-            frozenset(self._leg_by_label)
-            - set(left_index.external_labels)
-            - set(right_index.external_labels)
-        )
-        if not self._singlet_cycle_sink_kept(sector, singlet_side):
-            return ()
         return tuple(sorted({*cycle, *others, *closed}))
 
     def _loop_block_trace_orientation_allowed(
@@ -2316,6 +2286,8 @@ class ColorEngine:
             not word for word in sector.admissible_traversal_words
         ):
             return True
+        if self._singlet_cycles and not self._alias_owner(sector):
+            return False
         if sector.kind in {"open-lines", "lines-and-traces"}:
             word = sector.canonical_closure_traversal_word(self.color_plan.process)
             if not word and sector.closed_traces:
