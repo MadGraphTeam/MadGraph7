@@ -197,7 +197,7 @@ A Higgs between the effective gluon vertex and the rest of a tree:
     open lines, three or more traces, and a trace beside two or more open
     lines;
   - the eager mode, which is being deprecated, refuses the same shapes, and
-    any cap or fixed selection of such a plan
+    a cap that leaves sectors out and any fixed selection of such a plan
     (`process.max_color_sectors`, `process.selected_color_sector_ids`).
   - `max_coupling_orders = { HIG = 0 }` serves these processes without the
     effective vertex. The default (minimal) coupling-order policy works
