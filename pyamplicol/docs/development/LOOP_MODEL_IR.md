@@ -1361,24 +1361,26 @@ source, not part of `[loop.model]`, so an explicit `[loop.model]` keeps it.
 Without a declaration the model's own contents decide it every time. The
 sheet certificate (`real_mass_sheet_certificate`) must be one of
 `REAL_MASS_PRINCIPAL_CERTIFICATES`, and no stored digest or metadata entry can
-authorise the reading. The certificate hashes the complete declarations as
-the scalar front end executes them: every record of every collection, each
-string as the expression it parses to, and the helper binding map, taken on
-the structurally repaired form (`repair_source_declarations`, idempotent).
-The encoding is pyAmpliCol's own (`_internal/declaration_encoding.py`), not
-`ast.dump`, whose output changed between CPython versions. It walks the
-parsed tree with a fixed schema: node kinds and their fields in a fixed
-order, empty lists kept, constants by type and exact value (floats by
-`float.hex`). An unknown node kind makes the model read as written. The
-certificates are the same on CPython 3.11, 3.12, 3.13 and 3.14, and CI's
-compatibility matrix checks it (`tests/unit/test_declaration_encoding.py`,
+authorise the reading. The certificate is the fingerprint of the exact
+strings the scalar front end executes and the helper rewriter decides on:
+every record of every collection exactly as written, the helper binding map
+and its scope, taken on the structurally repaired form
+(`repair_source_declarations`, idempotent), as canonical JSON
+(`_internal/declaration_fingerprint.py`). Nothing is parsed or normalised, so
+the invariant is direct: an equal certificate means identical executed
+strings, hence identical lowering and an identical helper rewrite set. An
+equivalent spelling, such as `2.0000000000000000000000001` for `2.0` (the same
+binary64, another exact number) or a helper body in redundant parentheses, is
+another model and is read as written. The fingerprint is canonical JSON, so it
+is the same on every interpreter; CI's compatibility matrix checks it on
+CPython 3.11, 3.12, 3.13 and 3.14 (`tests/unit/test_declaration_fingerprint.py`,
 on the shipped models' repaired declarations in
 `tests/fixtures/loop/real_mass_sheet`). The certificate excludes exactly what
 a restriction card or a numeric value override rewrites: the `value` and
 `value_source` of an external parameter whose value is one of the loader's
-numeric representations. Those are an int, float or Decimal literal, the
-exact integer ratio `(p/q)` with `q != 0`, and `complex(a, b)` of two such
-literals, with signs; nothing else.
+numeric representations. A strict grammar recognises them, with no parser: a
+signed int or float literal (a Decimal by `str`), the exact integer ratio
+`(p/q)` with `q != 0`, and `complex(a, b)` of two such numbers; nothing else.
 
 Every derivation of a raw model is listed in `loops/shipped_profiles.py`.
 Metadata-only derivations keep the certificate: declarations, preparation,

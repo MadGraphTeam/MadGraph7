@@ -184,14 +184,17 @@ def shipped_loop_profile(raw: RawLoopModel) -> ShippedLoopProfile | None:
 # No stored digest or metadata entry authorises the reading.
 #
 # The certificate's invariant (``real_mass_sheet_certificate``):
-#   it hashes the complete repaired declarations as the scalar front end
-#   executes them (every record of every collection, each string as its parsed
-#   expression in a fixed, interpreter-independent encoding, and the helper
-#   binding map), except exactly what a restriction card or a numeric value
-#   override rewrites: the ``value`` and ``value_source`` of an external
-#   parameter whose value is one of the loader's numeric representations
-#   (``_internal.declaration_encoding``); any other difference from a recorded
-#   source, in any spelling, is another model, read as written.
+#   equal certificate => identical executed strings (every record of every
+#   collection as written, the helper bindings and their scope) => identical
+#   lowering and identical helper rewrite set.
+# It is the fingerprint of the exact strings the scalar front end and the
+# helper rewriter consume, after the structural repairs, character for
+# character (``_internal.declaration_fingerprint``: no parse, no
+# normalisation, no equivalence between spellings), except exactly what a
+# restriction card or a numeric value override rewrites: the ``value`` and
+# ``value_source`` of an external parameter whose value is one of the
+# loader's numeric representations. Any other difference from a recorded
+# source, however equivalent it looks, is another model, read as written.
 #
 # The derivations of a raw model and what they do to it:
 #   * metadata only (certificate unchanged): the loader's restriction (its card
@@ -222,15 +225,15 @@ REAL_MASS_PRINCIPAL_CERTIFICATES = frozenset(
     {
         # loop_qcd_qed_sm: the shipped copy, UFOmodeldb 60ee58bb, UFOmodeldb
         # 6ca4b120, MG5_aMC's download.
-        "25c04c8b26034ed605b6aa89645ef6b460b3e36cdca190029c123fffd06599f5",
-        "6f48decd8e24c2736cb09d04a2baa1d8ffb35bb23e33c2508b921a1f95501cd0",
-        "557cd819b410109047b925cdd02902f5488b4812271840949c00b91b56c42090",
-        "d9ebb1e8b0519d268e3d52999013e4321b469bcdfe09cdc138d0b8b3f371ae90",
+        "862461f6e87d6c66136f992a8badfe8e8404cca729bae149df99284a4caee04f",
+        "7ad4ad88f5d344ed34de47ddb61f3aee51beadf4c6ee189e013367f5a3318bf9",
+        "b745b9fb71260bbb1b86870a553463c8ba21ae2a259065a9bc9a4a5b9088524c",
+        "8eda14be4aeeaeb7aa50b5bf723be0564f5346d05b9cb1db0cbd64d0570af265",
         # loop_qcd_qed_sm_Gmu: the same four.
-        "71767e853906756649f7bf4290ad203b0a4c98a530acd5a2fb1549721980057a",
-        "2f1fd1b9a364c1fdd8a0e30996973fa85020dbb8cb72f0795eddfd3e0c48aeb8",
-        "4a43a9a304956513bbb72c7bde6f8cd9a804531490043ce73e1d7fa2a8c9f175",
-        "1c0fe583583b061e21ca4a8a41580523cabb86c8f04427c5b1f4b908d1bb3b08",
+        "c426649a38b370874c9ecf5be253ea59c92dcfcbca9dd12a15b98b5d49b77c4c",
+        "0e69054507ee63732f9c0c9a5eccb3f310d3279dec934d89b530cf04c0237091",
+        "f71a4334b2b6302c863c21d6d4e0548e595413bdeee253c7eadd10863e922e14",
+        "36138b6ef4af3ab0f2327b71b8dcd17c1f433fe8be61462043d54f5c0715ad56",
     }
 )
 
@@ -259,9 +262,10 @@ def _sheet_shifted_names(raw: RawLoopModel) -> frozenset[str]:
 
 def real_mass_sheet_certificate(raw: RawLoopModel) -> str | None:
     """The certificate of ``raw``'s complete repaired declarations
-    (``_internal.declaration_encoding.sheet_certificate``, the invariant
-    above), or None for a model without a sheet-shifted helper or with a
-    declaration the encoding does not know."""
+    (``_internal.declaration_fingerprint.sheet_certificate``, the invariant
+    above), or None for a model without a sheet-shifted helper."""
+
+    from pyamplicol._internal.declaration_fingerprint import digest
 
     if not _sheet_shifted_names(raw):
         return None
@@ -270,9 +274,9 @@ def real_mass_sheet_certificate(raw: RawLoopModel) -> str | None:
         "bindings": _plain(raw.metadata.get("function_bindings", {})),
         "binding_scope": _plain(raw.metadata.get("function_binding_scope")),
     }
-    key = hashlib.sha256(_canonical_json(contents).encode("ascii")).hexdigest()
+    key = digest(contents)
     if key not in _CERTIFICATES:
-        from pyamplicol._internal.declaration_encoding import sheet_certificate
+        from pyamplicol._internal.declaration_fingerprint import sheet_certificate
 
         from .covariant_model import repair_source_declarations
 
@@ -288,14 +292,8 @@ def real_mass_sheet_certificate(raw: RawLoopModel) -> str | None:
 
 
 # contents digest -> certificate (a pure function of the contents; computing
-# it parses every expression).
+# it repairs the model).
 _CERTIFICATES: dict[str, str | None] = {}
-
-
-def _canonical_json(value: object) -> str:
-    return json.dumps(
-        value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str
-    )
 
 
 def _plain(value: object) -> object:
