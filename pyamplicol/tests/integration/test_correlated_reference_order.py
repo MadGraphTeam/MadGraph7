@@ -18,6 +18,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import math
+from itertools import permutations
 from pathlib import Path
 
 import pytest
@@ -103,7 +104,15 @@ def generate(tmp_path_factory: pytest.TempPathFactory):
     root = tmp_path_factory.mktemp("correlated-reference-order")
     count = [0]
 
-    def artifact(model: str, process: str, accuracy: str, orders, reference) -> Path:
+    def artifact(
+        model: str,
+        process: str,
+        accuracy: str,
+        orders,
+        reference,
+        *,
+        correlated: bool = True,
+    ) -> Path:
         count[0] += 1
         path = root / f"a{count[0]}"
         legs = len(process.replace(">", "").split())
@@ -122,7 +131,7 @@ def generate(tmp_path_factory: pytest.TempPathFactory):
                 if model == "sm"
                 else ModelSource.built_in_sm_heft()
             ),
-            correlators=declarations,
+            **({"correlators": declarations} if correlated else {}),
         )
         return path
 
@@ -254,6 +263,136 @@ def test_a_reference_order_relabels_and_changes_no_correlator(
                 assert a == pytest.approx(b, rel=1e-12, abs=1e-14 * scale), (
                     name,
                     reference,
+                )
+
+
+def _flow_values(runtime: Runtime, points, flow: str) -> list[float]:
+    """One LC flow through evaluate, evaluate_orders and evaluate_resolved
+    (each must accept the id and give the same value)."""
+
+    values = [complex(v).real for v in runtime.evaluate(points, color_flows=[flow])]
+    ordered = runtime.evaluate_orders(points, color_flows=[flow])
+    summed = [
+        sum(complex(row[i]).real for row in map(ordered.for_order, ordered.orders))
+        for i in range(len(points))
+    ]
+    resolved = runtime.evaluate_resolved(points, color_flows=[flow])
+    assert resolved.color_ids == (flow,)
+    totals = [complex(v).real for v in resolved.total()]
+    for a, b, c in zip(values, summed, totals, strict=True):
+        assert b == pytest.approx(a, rel=1e-12, abs=1e-300), flow
+        assert c == pytest.approx(a, rel=1e-12, abs=1e-300), flow
+    return values
+
+
+def test_a_reference_spelling_lines_in_another_order_keeps_the_lc_flow(
+    generate,
+) -> None:
+    """``c d > u s`` with the two lines spelled in the other order: the
+    referenced correlated artifact publishes the ordinary LC artifact's flow
+    ``flow:3,2,4,1`` (not ``flow:4,1,3,2``), every evaluation accepts it, and
+    its coherent groups are the default order's."""
+
+    orders = {"QCD": 0, "QED": 2}
+    reference = (4, 1, 3, 2)
+    default_path = generate("sm", "c d > u s", "lc", orders, None)
+    referenced_path = generate("sm", "c d > u s", "lc", orders, reference)
+    default = Runtime.load(default_path)
+    referenced = Runtime.load(referenced_path)
+    ordinary = Runtime.load(
+        generate("sm", "c d > u s", "lc", orders, reference, correlated=False)
+    )
+    ids = referenced.physics.color_ids
+    assert ids == ordinary.physics.color_ids == default.physics.color_ids
+    assert "flow:3,2,4,1" in ids and "flow:4,1,3,2" not in ids
+    assert _words(referenced_path) == _words(default_path) == [(3, 2, 4, 1)]
+    points = _points(referenced)
+    value = _flow_values(referenced, points, "flow:3,2,4,1")
+    assert value[0] == pytest.approx(0.04810789484885762, rel=1e-12)
+    for runtime in (ordinary, default):
+        expected = _flow_values(runtime, points, "flow:3,2,4,1")
+        assert value == pytest.approx(expected, rel=1e-12)
+
+
+def _block_permuted_spellings(process: str, every: int) -> tuple[tuple[int, ...], ...]:
+    """Every ``every``-th word of the complete plan that writes two or more
+    open lines in another order than the LC plan (the references that name
+    a tensor by another spelling of it)."""
+
+    from pyamplicol.color.plan import build_color_plan
+    from pyamplicol.generation.correlated import _is_lc_spelling
+    from pyamplicol.models.builtin.process_ir import build_process_ir
+
+    plan = build_color_plan(
+        build_process_ir(process, color_accuracy="full"), color_accuracy="full"
+    )
+    words = tuple(
+        tuple(sector.word_labels)
+        for sector in plan.sectors
+        if not _is_lc_spelling(sector)
+    )
+    assert words, process
+    return words[::every]
+
+
+# (model, process, orders, references): the correlated LC artifact publishes
+# the ordinary LC artifact's flows, each with its value, under each reference
+# and without one.
+_FLOW_CASES = (
+    pytest.param(
+        "sm",
+        "c d > u s",
+        {"QCD": 0, "QED": 2},
+        tuple(permutations((1, 2, 3, 4))),
+        id="two-lines-every-order",
+    ),
+    pytest.param(
+        "sm",
+        "d d~ > u u~ g",
+        None,
+        (
+            (1, 5, 2, 3, 4),
+            (1, 2, 3, 5, 4),
+            *_block_permuted_spellings("d d~ > u u~ g", 1),
+        ),
+        id="two-lines-gluon",
+    ),
+    pytest.param(
+        "sm",
+        "u u~ > c c~ s s~",
+        None,
+        _block_permuted_spellings("u u~ > c c~ s s~", 3),
+        id="three-lines",
+    ),
+    pytest.param(
+        "sm",
+        "u u~ > g g g",
+        None,
+        ((2, 3, 4, 5, 1), (1, 5, 4, 3, 2), (2, 4, 3, 5, 1)),
+        id="one-line",
+    ),
+)
+
+
+@pytest.mark.parametrize(("model", "process", "orders", "references"), _FLOW_CASES)
+def test_the_correlated_lc_artifact_publishes_the_ordinary_flows(
+    generate, model, process, orders, references
+) -> None:
+    for reference in (None, *references):
+        correlated = Runtime.load(generate(model, process, "lc", orders, reference))
+        ordinary = Runtime.load(
+            generate(model, process, "lc", orders, reference, correlated=False)
+        )
+        assert correlated.physics.color_ids == ordinary.physics.color_ids, reference
+        points = _points(ordinary)
+        scale = max(abs(complex(v)) for v in ordinary.evaluate(points))
+        for flow in ordinary.physics.color_ids:
+            actual = _flow_values(correlated, points, flow)
+            expected = _flow_values(ordinary, points, flow)
+            for a, b in zip(actual, expected, strict=True):
+                assert a == pytest.approx(b, rel=1e-12, abs=1e-14 * scale), (
+                    reference,
+                    flow,
                 )
 
 
