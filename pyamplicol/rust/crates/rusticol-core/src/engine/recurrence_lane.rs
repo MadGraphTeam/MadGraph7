@@ -4310,7 +4310,7 @@ pub(super) fn run_companion_entries_into(
     }
     let external_values = scratch.external_source_count * 4;
     if external_values == 0
-        || momenta.len() % external_values != 0
+        || !momenta.len().is_multiple_of(external_values)
         || points.len() != helicities.len()
         || points.len() != signs.len()
         || points.len() != output.len()

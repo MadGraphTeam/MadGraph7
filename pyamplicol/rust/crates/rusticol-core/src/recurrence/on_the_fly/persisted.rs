@@ -2493,8 +2493,8 @@ mod tests {
                 std::slice::from_raw_parts_mut(arena.current_im, arena.current_scalar_len as usize)
             };
             for component in 0..2usize {
-                for point in 0..point_count as usize {
-                    let value = self.values[lane_helicity[point] as usize]
+                for (point, helicity) in lane_helicity[..point_count as usize].iter().enumerate() {
+                    let value = self.values[*helicity as usize]
                         .ok_or_else(|| integrity("probe lane helicity is unbound"))?;
                     let index = component * arena.point_stride as usize + point;
                     current_re[index] = value;

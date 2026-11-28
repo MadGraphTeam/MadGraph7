@@ -628,8 +628,9 @@ def test_relabel_cap_is_the_linked_cores():
     except ImportError:
         _rusticol = None
     # no extension, or one without the export (an older core): the old cap 4096
-    expected = getattr(_rusticol, "MAX_RELABELLED_ASSIGNMENTS", 4096)
-    assert module.MAX_RELABELLED_ASSIGNMENTS == expected
+    assert getattr(_rusticol, "MAX_RELABELLED_ASSIGNMENTS", 4096) == (
+        module.MAX_RELABELLED_ASSIGNMENTS
+    )
 
 
 def test_switch_calls_keep_the_side_key_past_the_relabel_cap(monkeypatch):
