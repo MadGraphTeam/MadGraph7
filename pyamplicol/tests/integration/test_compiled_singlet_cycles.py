@@ -12,7 +12,9 @@ string crosses the line's ends, and the closed lines leave the open-line
 word. The compiled mode equals the recurrence lane flow by flow at leading
 colour and inclusively at NLC and full colour, for crossings of the lines,
 identical flavours on both lines, an extra gluon, two quark-pair gluons into
-the vertex and a closed gluon trace beside the lines; the reference requests
+the vertex, an external Higgs or a closed gluon trace beside the exchange,
+with order splits, selections and reference colour orders; the reference
+requests
 equal MadGraph's ``heft`` (``fixtures/tree/madgraph-split-orders-heft*.json``).
 The eager mode, being deprecated, refuses them, typed; its dry run too.
 """
@@ -23,6 +25,7 @@ import importlib.util
 import json
 import math
 import re
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -88,6 +91,21 @@ _CASES = (
         "g g > t t~ u u~",
         {"QCD": 2, "QED": 1, "HIG": 1},
         id="trace-beside-two-lines",
+        marks=_NIGHTLY,
+    ),
+    pytest.param(
+        "d~ d > t~ t g h", {"QCD": 1, "QED": 2, "HIG": 1}, id="external-higgs-beside"
+    ),
+    pytest.param(
+        "d~ d > t~ t g g",
+        {"QCD": 2, "QED": 1, "HIG": 2},
+        id="closed-trace-beside",
+        marks=_NIGHTLY,
+    ),
+    pytest.param(
+        "u u~ > d d~ t t~ h",
+        {"QCD": 2, "QED": 2, "HIG": 1},
+        id="three-lines-external-higgs",
         marks=_NIGHTLY,
     ),
 )
@@ -340,16 +358,123 @@ def test_selections_sum_to_the_total(generate) -> None:
     _close(total, values, "orders")
 
 
-@pytest.mark.parametrize("mode", ["compiled", "eager"])
-@pytest.mark.parametrize(
-    ("process", "orders"),
-    [
-        pytest.param("d~ d > t~ t g", _ONE_EACH, id="singlet-between-lines"),
-        pytest.param(
-            "u u~ > d d~ t t~", {"QCD": 2, "QED": 1, "HIG": 1}, id="two-pair-gluons"
-        ),
-    ],
+# The requests the compiled mode serves now, for the order split, the
+# selections, the reference orders and the dry run.
+_LIFTED = (
+    pytest.param(
+        "d~ d > t~ t g", {"QCD": 99, "QED": 99, "HIG": 1}, id="singlet-between-lines"
+    ),
+    pytest.param("t g > t d d~", _ONE_EACH, id="sink-on-the-joined-line"),
+    pytest.param("u u~ > d d~ t t~", {"QCD": 2, "QED": 1, "HIG": 1}, id="three-lines"),
+    pytest.param(
+        "d~ d > t~ t g h", {"QCD": 1, "QED": 2, "HIG": 1}, id="external-higgs-beside"
+    ),
+    pytest.param(
+        "d~ d > t~ t g g",
+        {"QCD": 2, "QED": 1, "HIG": 2},
+        id="closed-trace-beside",
+        marks=_NIGHTLY,
+    ),
 )
+
+
+@pytest.mark.parametrize(("process", "orders"), _LIFTED)
+def test_order_split_and_selections_per_flow(generate, process, orders) -> None:
+    """For every leading-colour flow the squared-order partials of the
+    compiled mode equal the recurrence lane's and sum to the flow's value;
+    single-helicity selections sum to the inclusive value; at full colour the
+    partials equal the recurrence lane's and sum to the total."""
+
+    compiled = Runtime.load(generate(process, "compiled", "lc", orders))
+    recurrence = Runtime.load(generate(process, "recurrence", "lc", orders))
+    points = _points(recurrence)
+    for flow in (flow.id for flow in recurrence.physics.color_flows):
+        split = compiled.evaluate_orders(points, color_flows=[flow])
+        reference = recurrence.evaluate_orders(points, color_flows=[flow])
+        for label in set(split.orders) - set(reference.orders):
+            _close(_real(split.for_order(label)), [0.0] * len(points), (flow, label))
+        total = [0.0] * len(points)
+        for label in reference.orders:
+            partial = (
+                _real(split.for_order(label))
+                if label in split.orders
+                else [0.0] * len(points)
+            )
+            _close(partial, _real(reference.for_order(label)), (flow, label))
+            total = [a + b for a, b in zip(total, partial, strict=True)]
+        _close(total, _real(compiled.evaluate(points, color_flows=[flow])), flow)
+    values = _real(compiled.evaluate(points))
+    total = [0.0] * len(points)
+    for helicity in compiled.physics.helicities:
+        total = [
+            a + b
+            for a, b in zip(
+                total,
+                _real(compiled.evaluate(points, helicities=[helicity.id])),
+                strict=True,
+            )
+        ]
+    _close(total, values, "helicities")
+    full = Runtime.load(generate(process, "compiled", "full", orders))
+    target = Runtime.load(generate(process, "recurrence", "full", orders))
+    split = full.evaluate_orders(points)
+    reference = target.evaluate_orders(points)
+    total = [0.0] * len(points)
+    for label in reference.orders:
+        partial = (
+            _real(split.for_order(label))
+            if label in split.orders
+            else [0.0] * len(points)
+        )
+        _close(partial, _real(reference.for_order(label)), label)
+        total = [a + b for a, b in zip(total, partial, strict=True)]
+    _close(total, _real(full.evaluate(points)), "full")
+
+
+@pytest.mark.parametrize(("process", "orders"), _LIFTED[:3])
+def test_reference_colour_orders_relabel_nothing(
+    tmp_path, generate, process, orders
+) -> None:
+    """With each of several reference colour orders (the words of the plan's
+    flows) the compiled artifact lists the same flows with the same values as
+    with the default order, at leading colour, and the same full-colour
+    value."""
+
+    default = Runtime.load(generate(process, "compiled", "lc", orders))
+    points = _points(default)
+    flows = {flow.id for flow in default.physics.color_flows}
+    words = sorted(
+        tuple(int(label) for label in re.findall(r"\d+", flow)) for flow in flows
+    )
+    full = _real(
+        Runtime.load(generate(process, "compiled", "full", orders)).evaluate(points)
+    )
+    for index, word in enumerate(words[:3]):
+        for accuracy in ("lc", "full"):
+            config = _config("compiled", accuracy, orders)
+            config = replace(
+                config,
+                process=replace(config.process, reference_color_order=word),
+            )
+            path = tmp_path / f"{index}-{accuracy}"
+            Generator(config).generate(
+                process, path, model=ModelSource.built_in_sm_heft()
+            )
+            runtime = Runtime.load(path)
+            if accuracy == "full":
+                _close(_real(runtime.evaluate(points)), full, (word, accuracy))
+                continue
+            assert {flow.id for flow in runtime.physics.color_flows} == flows
+            for flow in flows:
+                _close(
+                    _real(runtime.evaluate(points, color_flows=[flow])),
+                    _real(default.evaluate(points, color_flows=[flow])),
+                    (word, flow),
+                )
+
+
+@pytest.mark.parametrize("mode", ["compiled", "eager"])
+@pytest.mark.parametrize(("process", "orders"), _LIFTED)
 def test_the_dry_run_agrees_with_generation(tmp_path, process, orders, mode) -> None:
     """The compiled dry run lists these requests and generation serves them;
     the eager mode refuses both with one typed error and reason."""
