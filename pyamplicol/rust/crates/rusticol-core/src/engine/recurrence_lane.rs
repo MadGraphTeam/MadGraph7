@@ -30,8 +30,14 @@ use crate::recurrence::{
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
+#[path = "recurrence_companion_lanes.rs"]
+mod companion_lanes;
 #[path = "recurrence_selector_lane.rs"]
 mod selector_only;
+use companion_lanes::{
+    CompanionBatchStats, CompanionLaneScratch, CompanionRoute, UniformProfile,
+    run_companion_points_into, run_companion_uniform_whole_plan,
+};
 pub(super) use selector_only::{RecurrenceSelectorOnlyRuntime, selector_only_unsupported};
 
 #[derive(Clone, Copy, Debug)]
@@ -337,6 +343,12 @@ pub(super) struct RecurrencePersistedHelicitySelectorRuntime {
     patterns: Option<PatternSelection>,
     /// Pairing-catalogue digest from the manifest, checked against the member tables.
     pairing_catalog_sha256: Option<String>,
+    /// Resolved helicities of runnable physics helicities (lazy, from physics).
+    live_resolved: Option<Box<[bool]>>,
+    /// Point cap of whole-plan tiles: the companion's own cache tile.
+    whole_plan_tile_cap: usize,
+    lanes: CompanionLaneScratch,
+    stats: Option<Box<CompanionBatchStats>>,
 }
 
 /// Pattern signs of a companion run: the companion's selected member (template:
@@ -415,14 +427,25 @@ impl RecurrencePersistedHelicitySelectorRuntime {
                 }
             }
         }
+        let mut executor = PersistedHelicityFamilyExecutorV1::new(resolver);
+        // Read per runtime load so one process can A/B both modes.
+        executor.set_whole_plan_enabled(
+            std::env::var_os("RUSTICOL_COMPANION_HELICITY_BATCH").is_none_or(|value| value != "0"),
+        );
+        let whole_plan_tile_cap = selector_only::companion_point_tile_size(&plan)?;
+        let stats = CompanionBatchStats::from_env(plan.runtime_layout_digest().to_string());
         Ok(Self {
             plan,
             dispatch,
-            executor: PersistedHelicityFamilyExecutorV1::new(resolver),
+            executor,
             resolved_helicity_by_physics: resolved_helicity_by_physics.into_boxed_slice(),
             primary_color_view: None,
             patterns,
             pairing_catalog_sha256: None,
+            live_resolved: None,
+            whole_plan_tile_cap,
+            lanes: CompanionLaneScratch::default(),
+            stats,
         })
     }
 
@@ -1914,6 +1937,18 @@ impl RecurrenceNativeRuntime {
         self.effective_point_tile_size
     }
 
+    /// Test hook: helicity batching of the companion; false without one.
+    #[cfg(test)]
+    pub(super) fn set_companion_helicity_batching(
+        &mut self,
+        enabled: bool,
+    ) -> RusticolResult<bool> {
+        match &mut self.helicity_selector_companion {
+            Some(companion) => companion.set_helicity_batching(enabled).map(|()| true),
+            None => Ok(false),
+        }
+    }
+
     pub(super) fn clear_helicity_selector_companion(&mut self) -> RusticolResult<()> {
         if let Some(companion) = &mut self.helicity_selector_companion {
             companion.clear()?;
@@ -1928,11 +1963,13 @@ impl RecurrenceNativeRuntime {
         let Some(companion) = &self.helicity_selector_companion else {
             return Ok(None);
         };
-        Ok(Some(Self::persisted_helicity_selector_state_census(
+        let mut census = Self::persisted_helicity_selector_state_census(
             process_id,
             companion.cache_census(),
             companion.active_family_inspection_census(),
-        )))
+        );
+        census["helicity_batching"] = companion.batching_census();
+        Ok(Some(census))
     }
 
     fn persisted_helicity_selector_state_census(
@@ -2191,6 +2228,62 @@ impl RecurrenceNativeRuntime {
             points,
             helicities,
             signs,
+            output,
+        )
+    }
+
+    /// Whether per-point helicities may run on the companion: the guard of
+    /// [`Self::companion_singleton_selection`] without its selector.
+    pub(super) fn companion_points_eligible(&self) -> bool {
+        self.helicity_selector_companion.is_some()
+            && (self.pattern_selection.is_none() || self.has_pattern_resolved_companion())
+            && matches!(
+                &self.selectors,
+                RecurrenceNativeSelectors::ContractedColorUnion { .. }
+            )
+    }
+
+    /// Totals of one physics helicity per point on the companion, one tile
+    /// pass in point order (the per-point partitions' values and errors).
+    pub(super) fn run_companion_points_view_into(
+        &mut self,
+        common: &mut ExecutionRuntime,
+        batch: F64MomentumBatchView<'_>,
+        helicity_by_point: &[u32],
+        output: &mut [f64],
+    ) -> RusticolResult<()> {
+        if output.len() != batch.point_count() || helicity_by_point.len() != batch.point_count() {
+            return Err(RusticolError::invalid_argument(format!(
+                "recurrence output has length {}, expected {}",
+                output.len(),
+                batch.point_count()
+            )));
+        }
+        if batch.external_count() != self.external_source_count {
+            return Err(RusticolError::invalid_argument(format!(
+                "recurrence input has {} external momenta, expected {}",
+                batch.external_count(),
+                self.external_source_count
+            )));
+        }
+        let physics = common.physics.clone().ok_or_else(|| {
+            RusticolError::artifact("recurrence execution requires physics metadata")
+        })?;
+        self.validate_global_selectors(&physics, None, None)?;
+        self.prepare_persisted_companion_parameters(common)?;
+        let normalization_factor = common.normalization_factor;
+        let (companion, contraction, scratch) = self.companion_tile_parts()?;
+        run_companion_points_into(
+            companion,
+            contraction,
+            scratch,
+            &physics,
+            normalization_factor,
+            batch,
+            None,
+            helicity_by_point,
+            CompanionSigns::Selected,
+            CompanionRoute::Points,
             output,
         )
     }
@@ -4012,9 +4105,7 @@ fn contract_companion_tile(
     tile_points: std::ops::Range<usize>,
     contraction: &RecurrenceColorContraction,
     color_view: &PrimaryLocalColorViewV1,
-    physics: &PhysicsRuntime,
-    physics_helicity_id: usize,
-    normalization_factor: f64,
+    scale: LaneScale<'_>,
     color_transform_re: &mut [f64],
     color_transform_im: &mut [f64],
     symmetric_group_workspace: Option<&mut RuntimeSymmetricGroupColorWorkspace>,
@@ -4030,9 +4121,7 @@ fn contract_companion_tile(
             &tile,
             contraction,
             color_view,
-            physics,
-            physics_helicity_id,
-            normalization_factor,
+            scale,
             color_transform_re,
             color_transform_im,
             symmetric_group_workspace,
@@ -4067,9 +4156,7 @@ fn contract_companion_tile(
         &combined,
         contraction,
         color_view,
-        physics,
-        physics_helicity_id,
-        normalization_factor,
+        scale,
         color_transform_re,
         color_transform_im,
         symmetric_group_workspace,
@@ -4105,6 +4192,31 @@ pub(super) fn run_companion_tiles_unprofiled(
     signs: CompanionSigns<'_>,
     output: &mut [f64],
 ) -> RusticolResult<()> {
+    let mut scratch = scratch;
+    let scale = companion_helicity_scale(physics, physics_helicity_id, normalization_factor)?;
+    if run_companion_uniform_whole_plan(
+        companion,
+        contraction,
+        scratch.reborrow(),
+        physics,
+        scale,
+        batch.point_count(),
+        resolved_helicity_id,
+        signs,
+        CompanionRoute::Uniform,
+        |external, source_count, tile_capacity, start, stop| {
+            flatten_external_tile_view_into::<false>(
+                external,
+                source_count,
+                tile_capacity,
+                batch.subview(start, stop)?,
+            )
+        },
+        |point, value| output[point] += value,
+        None,
+    )? {
+        return Ok(());
+    }
     let CompanionTileScratch {
         external_source_count,
         point_tile_size,
@@ -4159,9 +4271,7 @@ pub(super) fn run_companion_tiles_unprofiled(
             tile_start..tile_stop,
             contraction,
             color_view,
-            physics,
-            physics_helicity_id,
-            normalization_factor,
+            LaneScale::Uniform(scale),
             color_transform_re,
             color_transform_im,
             symmetric_group_color_workspace.as_mut(),
@@ -4174,13 +4284,14 @@ pub(super) fn run_companion_tiles_unprofiled(
 
 /// Union assignment entries on a pattern-resolved companion: entry `e` is point
 /// `points[e]` of the point-major `momenta` at physics helicity `helicities[e]`
-/// with pattern signs `signs[e]`. Entries run grouped by helicity, in order;
-/// structural-zero helicities give 0. Member factors are the caller's.
+/// with pattern signs `signs[e]`. Entries run in input order, one tile pass
+/// (helicity as data, see [`run_companion_points_into`]); structural-zero
+/// helicities give 0. Member factors are the caller's.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn run_companion_entries_into(
     companion: &mut RecurrencePersistedHelicitySelectorRuntime,
     contraction: &RecurrenceColorContraction,
-    mut scratch: CompanionTileScratch<'_>,
+    scratch: CompanionTileScratch<'_>,
     physics: &PhysicsRuntime,
     normalization_factor: f64,
     momenta: &[f64],
@@ -4195,7 +4306,9 @@ pub(super) fn run_companion_entries_into(
         ));
     }
     let external_values = scratch.external_source_count * 4;
-    if points.len() != helicities.len()
+    if external_values == 0
+        || momenta.len() % external_values != 0
+        || points.len() != helicities.len()
         || points.len() != signs.len()
         || points.len() != output.len()
         || points
@@ -4206,60 +4319,25 @@ pub(super) fn run_companion_entries_into(
             "companion assignment entries have inconsistent lengths",
         ));
     }
-    output.fill(0.0);
-    let mut by_helicity = BTreeMap::<u32, Vec<usize>>::new();
-    for (entry, helicity) in helicities.iter().enumerate() {
-        by_helicity.entry(*helicity).or_default().push(entry);
-    }
-    let mut gathered = Vec::new();
-    let mut values = Vec::new();
-    for (helicity, entries) in by_helicity {
-        let physics_helicity_id = helicity as usize;
-        let record = physics
-            .manifest
-            .helicities
-            .get(physics_helicity_id)
-            .ok_or_else(|| {
-                RusticolError::selector("helicity selector is outside the physical axis")
-            })?;
-        if record.structural_zero || record.coefficient == 0.0 {
-            continue;
-        }
-        let resolved_helicity_id = companion.resolved_helicity_id(physics_helicity_id)?;
-        gathered.clear();
-        let mut rows = Vec::with_capacity(entries.len());
-        for entry in &entries {
-            let point = points[*entry];
-            gathered.extend_from_slice(
-                &momenta[point * external_values..(point + 1) * external_values],
-            );
-            rows.push(signs[*entry]);
-        }
-        let batch = F64MomentumBatchView::from_contiguous_prevalidated(
-            &gathered,
-            entries.len(),
-            scratch.external_source_count,
-            None,
-        )?;
-        values.clear();
-        values.resize(entries.len(), 0.0);
-        run_companion_tiles_unprofiled(
-            companion,
-            contraction,
-            scratch.reborrow(),
-            physics,
-            normalization_factor,
-            batch,
-            physics_helicity_id,
-            resolved_helicity_id,
-            CompanionSigns::PerPoint(&rows),
-            &mut values,
-        )?;
-        for (entry, value) in entries.iter().zip(&values) {
-            output[*entry] = *value;
-        }
-    }
-    Ok(())
+    let batch = F64MomentumBatchView::from_contiguous_prevalidated(
+        momenta,
+        momenta.len() / external_values,
+        scratch.external_source_count,
+        None,
+    )?;
+    run_companion_points_into(
+        companion,
+        contraction,
+        scratch,
+        physics,
+        normalization_factor,
+        batch,
+        Some(points),
+        helicities,
+        CompanionSigns::PerPoint(signs),
+        CompanionRoute::Entries,
+        output,
+    )
 }
 
 /// Profiled twin of [`run_companion_tiles_unprofiled`]; parameter setup is
@@ -4279,6 +4357,46 @@ pub(super) fn run_companion_tiles_profiled(
     parameter_setup: Duration,
     mut accumulate: impl FnMut(usize, f64),
 ) -> RusticolResult<RuntimeProfile> {
+    let mut scratch = scratch;
+    let scale = companion_helicity_scale(physics, physics_helicity_id, normalization_factor)?;
+    let mut uniform = UniformProfile {
+        input_setup: Duration::ZERO,
+        execution: Duration::ZERO,
+        reduction: Duration::ZERO,
+        report: persisted_execution_report_aggregate(),
+        momentum_scalar_values: 0,
+    };
+    if run_companion_uniform_whole_plan(
+        companion,
+        contraction,
+        scratch.reborrow(),
+        physics,
+        scale,
+        batch.len(),
+        resolved_helicity_id,
+        signs,
+        CompanionRoute::UniformProfiled,
+        |external, source_count, tile_capacity, start, stop| {
+            flatten_external_tile_into::<false>(
+                external,
+                source_count,
+                tile_capacity,
+                &batch[start..stop],
+            )
+        },
+        &mut accumulate,
+        Some(&mut uniform),
+    )? {
+        return Ok(persisted_companion_profile(
+            total_started.elapsed(),
+            parameter_setup,
+            uniform.input_setup,
+            uniform.execution,
+            uniform.reduction,
+            uniform.momentum_scalar_values,
+            uniform.report,
+        ));
+    }
     let CompanionTileScratch {
         external_source_count,
         point_tile_size,
@@ -4342,9 +4460,7 @@ pub(super) fn run_companion_tiles_profiled(
             tile_start..tile_stop,
             contraction,
             color_view,
-            physics,
-            physics_helicity_id,
-            normalization_factor,
+            LaneScale::Uniform(scale),
             color_transform_re,
             color_transform_im,
             symmetric_group_color_workspace.as_mut(),
@@ -4802,20 +4918,21 @@ fn contracted_replay_routes(
     Ok(routes)
 }
 
-#[allow(clippy::too_many_arguments)]
-#[allow(clippy::too_many_arguments)]
-fn contract_primary_local_color_tile<T: ContractedAmplitudeTile>(
-    output: &T,
-    contraction: &RecurrenceColorContraction,
-    view: &PrimaryLocalColorViewV1,
+/// Helicity scale `coefficient * normalization` of a companion tile: one for
+/// every point, or one per lane (helicity as data).
+#[derive(Clone, Copy)]
+pub(super) enum LaneScale<'a> {
+    Uniform(f64),
+    PerLane(&'a [f64]),
+}
+
+/// The contraction scale of a runnable physics helicity; structural zeros
+/// never reach the contraction.
+fn companion_helicity_scale(
     physics: &PhysicsRuntime,
     physics_helicity_id: usize,
     normalization_factor: f64,
-    color_transform_re: &mut [f64],
-    color_transform_im: &mut [f64],
-    symmetric_group_workspace: Option<&mut RuntimeSymmetricGroupColorWorkspace>,
-    mut accumulate: impl FnMut(usize, f64),
-) -> RusticolResult<()> {
+) -> RusticolResult<f64> {
     let helicity = physics
         .manifest
         .helicities
@@ -4828,14 +4945,70 @@ fn contract_primary_local_color_tile<T: ContractedAmplitudeTile>(
             "structural-zero helicity reached persisted color contraction",
         ));
     }
-    let scale = helicity.coefficient * normalization_factor;
+    Ok(helicity.coefficient * normalization_factor)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn contract_primary_local_color_tile<T: ContractedAmplitudeTile>(
+    output: &T,
+    contraction: &RecurrenceColorContraction,
+    view: &PrimaryLocalColorViewV1,
+    scale: LaneScale<'_>,
+    color_transform_re: &mut [f64],
+    color_transform_im: &mut [f64],
+    symmetric_group_workspace: Option<&mut RuntimeSymmetricGroupColorWorkspace>,
+    accumulate: impl FnMut(usize, f64),
+) -> RusticolResult<()> {
+    // Monomorphize the reducers per scale kind; the uniform product is today's.
+    match scale {
+        LaneScale::Uniform(scale) => contract_primary_local_color_tile_scaled(
+            output,
+            contraction,
+            view,
+            |_| scale,
+            color_transform_re,
+            color_transform_im,
+            symmetric_group_workspace,
+            accumulate,
+        ),
+        LaneScale::PerLane(scales) => {
+            if scales.len() != output.point_count() {
+                return Err(RusticolError::internal(
+                    "per-lane companion scales do not cover the tile",
+                ));
+            }
+            contract_primary_local_color_tile_scaled(
+                output,
+                contraction,
+                view,
+                |point| scales[point],
+                color_transform_re,
+                color_transform_im,
+                symmetric_group_workspace,
+                accumulate,
+            )
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn contract_primary_local_color_tile_scaled<T: ContractedAmplitudeTile>(
+    output: &T,
+    contraction: &RecurrenceColorContraction,
+    view: &PrimaryLocalColorViewV1,
+    scale: impl Fn(usize) -> f64,
+    color_transform_re: &mut [f64],
+    color_transform_im: &mut [f64],
+    symmetric_group_workspace: Option<&mut RuntimeSymmetricGroupColorWorkspace>,
+    mut accumulate: impl FnMut(usize, f64),
+) -> RusticolResult<()> {
     match contraction.runtime_reducer() {
         Some(RuntimeColorContractionReducer::Walsh(factorization)) => {
             contract_primary_local_walsh_tile(
                 output,
                 factorization,
                 &view.auxiliary_destination_by_local_group,
-                scale,
+                &scale,
                 color_transform_re,
                 color_transform_im,
                 &mut accumulate,
@@ -4850,12 +5023,12 @@ fn contract_primary_local_color_tile<T: ContractedAmplitudeTile>(
                 reducer,
                 workspace,
                 &view.auxiliary_destination_by_local_group,
-                scale,
+                &scale,
                 &mut accumulate,
             )
         }
         None => {
-            contract_primary_local_direct_tile(output, contraction, view, scale, &mut accumulate)
+            contract_primary_local_direct_tile(output, contraction, view, &scale, &mut accumulate)
         }
     }
 }
@@ -4870,7 +5043,7 @@ fn contract_primary_local_direct_tile<T: ContractedAmplitudeTile>(
     output: &T,
     contraction: &RecurrenceColorContraction,
     view: &PrimaryLocalColorViewV1,
-    scale: f64,
+    scale: &impl Fn(usize) -> f64,
     accumulate: &mut impl FnMut(usize, f64),
 ) -> RusticolResult<()> {
     for raw in contraction.entries() {
@@ -4931,7 +5104,7 @@ fn contract_primary_local_direct_tile<T: ContractedAmplitudeTile>(
         for point in 0..output.point_count() {
             accumulate(
                 point,
-                scale
+                scale(point)
                     * entry.contract_real_bilinear(
                         left_re[point],
                         left_im[point],
@@ -4949,7 +5122,7 @@ fn contract_primary_local_symmetric_group_tile<T: ContractedAmplitudeTile>(
     reducer: &crate::recurrence::RuntimeSymmetricGroupColorContraction,
     workspace: &mut RuntimeSymmetricGroupColorWorkspace,
     auxiliary_destination_by_local_group: &[u32],
-    scale: f64,
+    scale: &impl Fn(usize) -> f64,
     accumulate: &mut impl FnMut(usize, f64),
 ) -> RusticolResult<()> {
     if reducer.local_group_count() != auxiliary_destination_by_local_group.len() {
@@ -4965,7 +5138,7 @@ fn contract_primary_local_symmetric_group_tile<T: ContractedAmplitudeTile>(
         Ok((real[point], imaginary[point]))
     })?;
     for (point, contracted) in workspace.reduced(point_count)?.iter().copied().enumerate() {
-        accumulate(point, scale * contracted);
+        accumulate(point, scale(point) * contracted);
     }
     Ok(())
 }
@@ -4975,7 +5148,7 @@ fn contract_primary_local_walsh_tile<T: ContractedAmplitudeTile>(
     output: &T,
     factorization: &crate::recurrence::RuntimeFactorizedColorContraction,
     auxiliary_destination_by_local_group: &[u32],
-    scale: f64,
+    scale: &impl Fn(usize) -> f64,
     color_transform_re: &mut [f64],
     color_transform_im: &mut [f64],
     accumulate: &mut impl FnMut(usize, f64),
@@ -5082,7 +5255,7 @@ fn contract_primary_local_walsh_tile<T: ContractedAmplitudeTile>(
             let contracted = entry
                 .coefficient_re
                 .mul_add(product_re, -entry.coefficient_im * product_im);
-            accumulate(point, scale * contracted);
+            accumulate(point, scale(point) * contracted);
         }
     }
     Ok(())
@@ -6573,6 +6746,80 @@ mod replay_destination_helicity_tests {
             combine_companion_patterns(&tile, &[0, 1, 1], &[0, 0, 1], 2, &wrong, &mut re, &mut im)
                 .is_err()
         );
+    }
+
+    /// Per-lane scales equal uniform scales bitwise in every reducer: the same
+    /// product per point, only read from a slice.
+    #[test]
+    fn per_lane_scale_equals_uniform_scale_bitwise() {
+        let contractions = [
+            RecurrenceColorContraction::expanded_identity_for_runtime_test(),
+            crate::recurrence::klein_four_walsh_color_contraction_fixture(),
+            RecurrenceColorContraction::symmetric_group_s3_for_runtime_test((0..13).collect(), 13),
+        ];
+        let points = 5;
+        let scales = [0.75, -1.25, 3.0e-3, 2.5, -0.5];
+        for contraction in contractions {
+            let groups = contraction.local_group_count() as usize;
+            let destinations = (contraction.destination_count() as usize).max(groups);
+            let view = PrimaryLocalColorViewV1 {
+                auxiliary_destination_by_local_group: (0..groups as u32).collect(),
+                local_group_by_primary_destination: (0..destinations as u32)
+                    .map(|destination| {
+                        if (destination as usize) < groups {
+                            destination
+                        } else {
+                            DIRECT_NONE_U32
+                        }
+                    })
+                    .collect(),
+            };
+            let tile = PlaneTile {
+                planes: (0..destinations)
+                    .map(|destination| {
+                        (
+                            (0..points)
+                                .map(|point| {
+                                    ((destination * 7 + point * 3) % 11) as f64 / 3.0 - 1.5
+                                })
+                                .collect(),
+                            (0..points)
+                                .map(|point| ((destination * 5 + point) % 13) as f64 / 7.0 - 0.5)
+                                .collect(),
+                        )
+                    })
+                    .collect(),
+                points,
+            };
+            let run = |scale: LaneScale<'_>| {
+                let mut transform_re = vec![0.0; groups * points];
+                let mut transform_im = vec![0.0; groups * points];
+                let mut workspace = match contraction.runtime_reducer() {
+                    Some(RuntimeColorContractionReducer::SymmetricGroupFourier(reducer)) => {
+                        Some(reducer.workspace(points).unwrap())
+                    }
+                    _ => None,
+                };
+                let mut values = vec![0.0; points];
+                contract_primary_local_color_tile(
+                    &tile,
+                    &contraction,
+                    &view,
+                    scale,
+                    &mut transform_re,
+                    &mut transform_im,
+                    workspace.as_mut(),
+                    |point, value| values[point] += value,
+                )
+                .unwrap();
+                values
+            };
+            let per_lane = run(LaneScale::PerLane(&scales));
+            for (point, scale) in scales.iter().enumerate() {
+                let uniform = run(LaneScale::Uniform(*scale));
+                assert_eq!(per_lane[point].to_bits(), uniform[point].to_bits());
+            }
+        }
     }
 
     #[test]

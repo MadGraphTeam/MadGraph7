@@ -4150,6 +4150,35 @@ impl NativeRuntime {
                 return Ok(());
             }
 
+            // Companion lanes take per-point helicities in one tile pass (S3).
+            #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+            if let (Some(helicity_by_point), None, None, None) = (
+                helicity_by_point,
+                color_by_point,
+                selected_helicities,
+                selected_colors,
+            ) {
+                match &mut self.execution_lane {
+                    NativeExecutionLane::Recurrence(lane) if lane.companion_points_eligible() => {
+                        return lane.run_companion_points_view_into(
+                            &mut self.runtime,
+                            batch,
+                            helicity_by_point,
+                            output,
+                        );
+                    }
+                    NativeExecutionLane::RecurrenceSelector(lane) => {
+                        return lane.run_companion_points_view_into(
+                            &self.runtime,
+                            batch,
+                            helicity_by_point,
+                            output,
+                        );
+                    }
+                    _ => {}
+                }
+            }
+
             output_totals.resize(point_count, 0.0);
             output_totals.fill(0.0);
             let partition_count = planner.partitions().len();

@@ -13,7 +13,7 @@ use super::native_runtime::crossing_negative_mask;
 use super::*;
 
 /// Append a union assignment with an explicit permutation and signed pattern subset.
-fn push_test_assignment(
+pub(super) fn push_test_assignment(
     runtime: &mut NativeRuntime,
     pdgs: Vec<i32>,
     permutation: Vec<usize>,
@@ -230,7 +230,7 @@ fn crossing_prototype_evaluates_signed_template_momenta_when_cases_are_supplied(
 }
 
 /// Massless 2 -> n-2 point in member leg order: beams along z, RAMBO final state.
-fn massless_point(n: usize, seed: u64) -> Vec<[f64; 4]> {
+pub(super) fn massless_point(n: usize, seed: u64) -> Vec<[f64; 4]> {
     let mut state = seed;
     let mut uniform = || {
         state = state

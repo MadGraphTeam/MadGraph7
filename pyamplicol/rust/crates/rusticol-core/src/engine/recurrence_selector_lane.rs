@@ -186,6 +186,53 @@ impl RecurrenceSelectorOnlyRuntime {
         )
     }
 
+    /// Totals of one physics helicity per point, one tile pass in point order.
+    pub(in crate::engine) fn run_companion_points_view_into(
+        &mut self,
+        common: &ExecutionRuntime,
+        batch: F64MomentumBatchView<'_>,
+        helicity_by_point: &[u32],
+        output: &mut [f64],
+    ) -> RusticolResult<()> {
+        if output.len() != batch.point_count() || helicity_by_point.len() != batch.point_count() {
+            return Err(RusticolError::invalid_argument(format!(
+                "recurrence output has length {}, expected {}",
+                output.len(),
+                batch.point_count()
+            )));
+        }
+        if batch.external_count() != self.external_source_count {
+            return Err(RusticolError::invalid_argument(format!(
+                "recurrence input has {} external momenta, expected {}",
+                batch.external_count(),
+                self.external_source_count
+            )));
+        }
+        let physics = common.physics.clone().ok_or_else(|| {
+            RusticolError::artifact("recurrence execution requires physics metadata")
+        })?;
+        if physics.manifest.color_components.len() != 1 {
+            return Err(RusticolError::integrity(
+                "selector-only full colour must expose one contracted colour component",
+            ));
+        }
+        self.prepare_parameters(common)?;
+        let (companion, contraction, scratch) = self.tile_parts();
+        run_companion_points_into(
+            companion,
+            contraction,
+            scratch,
+            &physics,
+            common.normalization_factor,
+            batch,
+            None,
+            helicity_by_point,
+            CompanionSigns::Selected,
+            CompanionRoute::Points,
+            output,
+        )
+    }
+
     pub(in crate::engine) fn backend_name(&self) -> &str {
         &self.backend_name
     }
@@ -198,6 +245,15 @@ impl RecurrenceSelectorOnlyRuntime {
         &self.order_catalog
     }
 
+    /// Test hook: helicity batching of the companion.
+    #[cfg(test)]
+    pub(in crate::engine) fn set_companion_helicity_batching(
+        &mut self,
+        enabled: bool,
+    ) -> RusticolResult<bool> {
+        self.companion.set_helicity_batching(enabled).map(|()| true)
+    }
+
     pub(in crate::engine) fn clear(&mut self) -> RusticolResult<()> {
         self.companion.clear()
     }
@@ -206,13 +262,13 @@ impl RecurrenceSelectorOnlyRuntime {
         &self,
         process_id: &str,
     ) -> RusticolResult<Option<serde_json::Value>> {
-        Ok(Some(
-            RecurrenceNativeRuntime::persisted_helicity_selector_state_census(
-                process_id,
-                self.companion.cache_census(),
-                self.companion.active_family_inspection_census(),
-            ),
-        ))
+        let mut census = RecurrenceNativeRuntime::persisted_helicity_selector_state_census(
+            process_id,
+            self.companion.cache_census(),
+            self.companion.active_family_inspection_census(),
+        );
+        census["helicity_batching"] = self.companion.batching_census();
+        Ok(Some(census))
     }
 
     fn prepare_parameters(&mut self, common: &ExecutionRuntime) -> RusticolResult<()> {
@@ -426,7 +482,7 @@ impl RecurrenceSelectorOnlyRuntime {
 
 /// Point tile of the companion from its own footprint: the requested tile,
 /// capped by the workspace target and a 4 MiB current+amplitude cache target.
-fn companion_point_tile_size(plan: &DirectRecurrencePlan) -> RusticolResult<usize> {
+pub(super) fn companion_point_tile_size(plan: &DirectRecurrencePlan) -> RusticolResult<usize> {
     const CACHE_TARGET_BYTES: usize = 4 * 1024 * 1024;
     const MINIMUM_TILED_POINTS: usize = 8;
     let components = usize::try_from(plan.current_arena_components())

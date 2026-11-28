@@ -5613,6 +5613,10 @@ mod union_crossing_prototype_tests;
 mod cross_side_relabelling_tests;
 
 #[cfg(all(test, any(feature = "f64-compiled", feature = "f64-symjit")))]
+#[path = "engine/companion_lanes_tests.rs"]
+mod companion_lanes_tests;
+
+#[cfg(all(test, any(feature = "f64-compiled", feature = "f64-symjit")))]
 #[path = "engine/eager_v3_manifest_tests.rs"]
 mod eager_v3_manifest_tests;
 
