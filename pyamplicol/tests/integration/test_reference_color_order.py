@@ -779,3 +779,57 @@ def test_every_single_helicity_has_its_squared_order_split(
         (order,) = split.orders
         for a, b in zip(_real(split.for_order(order)), value, strict=True):
             assert a == pytest.approx(b, rel=1e-12, abs=1e-14 * scale), helicity
+
+
+@pytest.mark.parametrize("mode", _MODES)
+def test_every_selection_of_a_physical_zero_has_its_order_split(
+    generate, mode: str
+) -> None:
+    """``g g > g g`` through two Higgs bosons and gluons (QCD 2, QED 0,
+    HIG 2) at LC: every helicity, every flow and every (helicity, flow)
+    selection has its squared-order split under the default order and two
+    references, physically vanishing selections included (their totals and
+    partials are rounding-size): the partials sum to the selection's value
+    within 1e-9 of the inclusive value, and success never depends on the
+    reference order."""
+
+    orders = {"QCD": 2, "QED": 0, "HIG": 2}
+    default = generate("heft", "g g > g g", mode, "lc", orders)
+    points = _points(default)
+    scale = max(abs(value) for value in _real(default.evaluate(points)))
+    for reference in (None, [2, 3, 4, 1], [1, 3, 4, 2]):
+        runtime = (
+            default
+            if reference is None
+            else generate(
+                "heft",
+                "g g > g g",
+                mode,
+                "lc",
+                orders,
+                reference_color_order=reference,
+            )
+        )
+        helicities = [helicity.id for helicity in runtime.physics.helicities]
+        flows = [flow.id for flow in runtime.physics.color_flows]
+        selections = [
+            *({"helicities": [helicity]} for helicity in helicities),
+            *({"color_flows": [flow]} for flow in flows),
+            *(
+                {"helicities": [helicity], "color_flows": [flow]}
+                for helicity in helicities
+                for flow in flows
+            ),
+        ]
+        for selection in selections:
+            value = _real(runtime.evaluate(points, **selection))
+            split = runtime.evaluate_orders(points, **selection)
+            sums = [
+                math.fsum(column)
+                for column in zip(
+                    *(_real(split.for_order(order)) for order in split.orders),
+                    strict=True,
+                )
+            ]
+            for total, target in zip(sums, value, strict=True):
+                assert abs(total - target) <= 1e-9 * scale, (reference, selection)
