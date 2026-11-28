@@ -968,7 +968,25 @@ pub(super) fn apply_process_group_metadata(
                 conjugate(&mut flow.id);
                 conjugate(&mut flow.representative_id);
                 match split_line_trace_color_id(&flow.id)? {
-                    Some((open, traces)) => flow.word = line_trace_color_word(&open, &traces),
+                    // The open-line labels keep the order of the word they
+                    // reverse (a permuted selection's stored block order,
+                    // whose reversal is the formerly published spelling of
+                    // the member's flow), as an open-line word does; the
+                    // closed traces are the new ID's.
+                    Some((open, traces)) => {
+                        let mut word = flow
+                            .word
+                            .get(..open.len())
+                            .ok_or_else(|| {
+                                RusticolError::integrity(format!(
+                                    "LC color flow {:?} has a shorter word than its open lines",
+                                    flow.id
+                                ))
+                            })?
+                            .to_vec();
+                        word.reverse();
+                        flow.word = line_trace_color_word(&word, &traces);
+                    }
                     None => flow.word.reverse(),
                 }
             }
