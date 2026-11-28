@@ -146,8 +146,9 @@ def generate(tmp_path_factory: pytest.TempPathFactory):
     return artifact
 
 
-# (model, process, orders, references): ordinary QCD with folded reflections,
-# traces only beside QCD (HEFT), an open line beside a trace (HEFT).
+# (model, process, orders, references): ordinary QCD processes (folded
+# reflections), traces only beside QCD (HEFT), an open line beside a trace
+# (HEFT).
 _ALL_FOUR = tuple(permutations((1, 2, 3, 4)))
 _CASES = (
     pytest.param(
@@ -294,6 +295,9 @@ def _reference_flow(flows: list[str], reference: tuple[int, ...]) -> str:
 @pytest.mark.parametrize(
     ("model", "process", "orders", "reference"),
     [
+        pytest.param("sm", "g g > g g", None, (2, 3, 4, 1), id="qcd-cyclic"),
+        pytest.param("sm", "g g > g g", None, (1, 3, 4, 2), id="qcd"),
+        pytest.param("sm", "g g > t t~ g", None, (3, 2, 1, 5, 4), id="line"),
         pytest.param(
             "heft",
             "g g > t t~",
