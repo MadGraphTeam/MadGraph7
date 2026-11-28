@@ -40,12 +40,16 @@ ANNOUNCEMENT:
        H > l+ l- a widths of He and Huang (arXiv:2608.23439). A P-wave state can
        decay into another P-wave state ('generate chib0(1|3P01) > chic0(1|3P01) g g
        [virt=QCD]'); its poles include the dipole-dipole exchange between the two.
-   HS: MadLoop: loop-induced processes with S-wave bound states ('generate Upsilon(1|3S11) >
-       etac(1|1S01) a QED=1 [sqrvirt=QCD]', 'g g > Jpsi(1|3S11) Upsilon(1|3S11) QED=0
-       [sqrvirt=QCD]'): the loop amplitudes of all constituent helicities are projected
-       on the bound states before they are squared. g g > Jpsi Upsilon agrees with
-       HELAC-Onia's loop-induced pp_psiY_SPS from threshold to 500 GeV. A [virt=QCD]
-       process whose Born vanishes by colour is refused at output (use [sqrvirt=QCD]).
+   HS: MadLoop: loop-induced processes with S-wave bound states and at most one P-wave
+       bound state ('generate Upsilon(1|3S11) > etac(1|1S01) a QED=1 [sqrvirt=QCD]',
+       'g g > Jpsi(1|3S11) Upsilon(1|3S11) QED=0 [sqrvirt=QCD]', 'chib0(1|3P01) >
+       Jpsi(1|3S11) a QED=1 / t t~ [sqrvirt=QCD]'): the loop amplitudes of all
+       constituent helicities are projected on the bound states before they are
+       squared; a P wave adds the derivative of every loop amplitude (with the
+       integrals of a doubled line, from TIRust). g g > Jpsi Upsilon agrees with
+       HELAC-Onia's loop-induced pp_psiY_SPS from threshold to 500 GeV, the P waves with
+       finite differences of S-wave amplitudes. A [virt=QCD] process whose Born
+       vanishes by colour is refused at output (use [sqrvirt=QCD]).
    HS: MadLoop: ONIA_SELECT_JZ(K,NJZ,JZS) restricts a bound state to chosen J_z (its
        helicity in the frame of the momenta): polarised one-loop virtuals, e.g. the
        transverse and longitudinal J/psi of g g > Jpsi g.

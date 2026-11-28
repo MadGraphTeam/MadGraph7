@@ -1,16 +1,18 @@
-# Loop-induced processes with S-wave bound states
+# Loop-induced processes with bound states
 
 MadLoop's one-loop amplitude squared |M|^2 of processes whose lowest order is
-one loop (`[sqrvirt=QCD]`), with S-wave bound states: the loop amplitudes of
-every constituent helicity configuration are projected on the bound states
-and then squared (`docs/onia_loop.md`, "Loop-induced processes"). TIRust pin
-6ba4b53.
+one loop (`[sqrvirt=QCD]`), with S-wave bound states and at most one P-wave
+bound state: the loop amplitudes of every constituent helicity configuration
+are projected on the bound states and then squared (`docs/onia_loop.md`,
+"Loop-induced processes"). TIRust pin 6ba4b53.
 
 - `li_check.py`: per case, |M|^2 at two points at rest and boosted, in the
   stability test, both loop directions and quadruple precision; the poles;
   the physical helicity configurations; and a relative momentum q of the
   constituents (ordinary integrals, also for COLLIER). Results in
   `data/li_results.json`.
+- `pw_fd.py`: a P wave against finite differences of the S-wave
+  amplitudes of the same constituents. Results in `data/pw_fd_results.txt`.
 - `helac_psiY.py`: g g > Jpsi Upsilon against HELAC-Onia (at
   `/shared/external/madfks_onia/HELAC-Onia-2.8.9`). Results in
   `data/helac_psiY.json`.
@@ -31,6 +33,51 @@ vanish by colour.
   |M|^2(q) is analytic in q^2. A cubic fit in q^2 from q = 0.03 to 0.3 GeV
   gives the threshold value to 4e-10 (TIRust) and 1.3e-9 (COLLIER); from 0.2
   to 0.6 GeV its truncation leaves 2e-6.
+
+## A P wave: chib_J > Jpsi a and Upsilon > chic_J a
+
+`chib0(1|3P01) > Jpsi(1|3S11) a QED=1 / t t~ [sqrvirt=QCD]` (62 loop
+diagrams; the acceptance test), and chib1, chib2 > Jpsi a, Upsilon > chic0 a,
+Upsilon > chic2 a (the P wave produced, and moving in the rest frame of the
+Upsilon). The b b~ singlet couples to the c c~ singlet through two gluons;
+QED=1 leaves out the photon exchange.
+
+- chib0 > Jpsi a: |M|^2 = 4.0997333659986e-08 at rest and boosted (to
+  2e-14), in both loop directions and QP (to 3e-15) (`li_check.py`); no
+  poles (2e-15); the helicity configurations add up (9e-16). The other four
+  cases: rest and boosted to 5e-14, poles below 2e-14 of |M|^2, all stable
+  in double precision.
+- The derivatives of the propagators (the integrals of a doubled line) are
+  44% of |M|^2 of chib0 > Jpsi a. The photon's Ward identity (its
+  polarisation replaced by its momentum: |M|^2 / |M|^2 = 3e-14 in DP, 3e-16
+  in QP) holds with and without them, so it does not test them; nor do the
+  frames.
+- **Finite differences** (`pw_fd.py`): the projected 3PJ amplitudes against
+  the derivative of the 3S1 amplitudes of `Upsilon(1|3S11) > Jpsi(1|3S11) a`
+  (the same constituents, the loop amplitudes in the same order), the pair
+  of the P wave with a relative momentum +-h along the three axes of its
+  rest frame, combined with the Clebsch-Gordan coefficients and the
+  directions eps(L_z). The comparison is colour-weighted: single
+  colour-stripped loop amplitudes of the S wave grow like 1/h (Coulomb-like
+  terms, a gluon between b and b~ in a colour state that the singlet
+  projection removes), and many have a vanishing row of the projected
+  colour matrix. Colour-weighted amplitudes, FD vs dual, at h = 1e-3 / 3e-4 /
+  1e-4 GeV (|M|^2 at 1e-4 GeV):
+
+| Decay | P wave | 1e-3 | 3e-4 | 1e-4 | |M|^2 |
+|---|---|---|---|---|---|
+| chib0 > Jpsi a | decaying, J = 0 | 4.7e-7 | 5.1e-8 | 3.4e-8 | 4.8e-8 |
+| chib1 > Jpsi a | decaying, J = 1 | 3.4e-7 | 3.7e-8 | 6.9e-8 | 7.7e-8 |
+| chib2 > Jpsi a | decaying, J = 2 | 5.6e-7 | 5.6e-8 | 7.1e-8 | 7e-10 |
+| Upsilon > chic0 a | produced, J = 0 | 4.6e-7 | 3.2e-8 | 8.3e-9 | -1.6e-9 |
+| Upsilon > chic2 a | produced, J = 2 | 5.8e-7 | 4.4e-8 | 1.1e-8 | 7e-9 |
+
+  The h^2 truncation dominates at 1e-3 GeV, the rounding below 1e-4 GeV.
+- Relative momentum (`li_check.py`, TIRust only: COLLIER has no doubled
+  lines; q = 0.03..0.3 GeV): |M|^2(q)/|M|^2(0) - 1 is linear in q near 0,
+  -0.155 q/GeV, so the q^2 fit that `li_check.py` prints (-4.5e-3) does not
+  apply; polynomials in q (degree 2 to 4) give the threshold value to
+  1e-5..1e-4.
 
 ## g g > Jpsi Upsilon
 

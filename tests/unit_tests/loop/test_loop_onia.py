@@ -135,11 +135,11 @@ class TestLoopOniaGeneration(unittest.TestCase):
 
     def test_refused_processes(self):
         """Only [virt=QCD] with S-wave bound states and at most two P-wave
-        bound states, and [sqrvirt=QCD] (loop-induced) with S-wave bound
-        states, are accepted."""
+        bound states, and [sqrvirt=QCD] (loop-induced) with at most one
+        P-wave bound state, are accepted."""
         refused = ['g g > etac(1|1S01) [QCD]',
                    'g g > etac(1|1S01) [real=QCD]',
-                   'g g > chic0(1|3P01) g [sqrvirt=QCD]',
+                   'g g > chic0(1|3P01) chic0(1|3P01) [sqrvirt=QCD]',
                    'g g > etac(1|1S01) [virt=QED]',
                    'e+ e- > chic0(1|3P01) chic2(1|3P21) hc(1|1P11) [virt=QCD]']
         for process in refused:

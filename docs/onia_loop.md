@@ -65,7 +65,8 @@ This is what the MC over helicities of MadFKS uses.
 
 Supported: `[virt=QCD]` with S-wave bound states in the final state, and at
 most two P-wave bound states, the decays of bound states (below), and
-loop-induced processes with S-wave bound states (`[sqrvirt=QCD]`, below). A P-wave output needs a TIRust installation with
+loop-induced processes with S-wave bound states and at most one P-wave bound
+state (`[sqrvirt=QCD]`, below). A P-wave output needs a TIRust installation with
 raised propagator powers (`raised_powers` in its metadata; `install tirust
 --update`), and must be output alone or with other P-wave processes: its
 HELAS library is in dual numbers.
@@ -141,7 +142,7 @@ Refused with an explanatory error:
 - a bound state in the initial state other than a decaying one alone in
   the initial state (2 > N);
 - the FKS modes `[QCD]` and `[real=QCD]` (developed on the `onia_fks` branch);
-- loop-induced processes (`[sqrvirt=QCD]`) with P-wave bound states;
+- loop-induced processes (`[sqrvirt=QCD]`) with two P-wave bound states;
 - a `[virt=QCD]` process whose tree-level amplitude the colour projection
   removes (its virtual would vanish): it is loop-induced, `[sqrvirt=QCD]`;
 - `[virt=QED]`;
@@ -152,8 +153,8 @@ Refused with an explanatory error:
 ## Loop-induced processes
 
 A process whose lowest order is the one-loop amplitude, with S-wave bound
-states, produced or decaying (checked on colour singlets; the projection is
-that of the virtual for octets too):
+states and at most one P-wave bound state, produced or decaying (checked on
+colour singlets; the projection is that of the virtual for octets too):
 
 ```text
 import model loop_sm_onia-c_mass
@@ -176,10 +177,21 @@ no Born, ANS(0) = 0), averaged and summed as at tree level.
   direct computation (`DIRECT_ME_COMPUTATION`; not the colour flows of
   MadEvent's loop-induced mode), in double and quadruple precision. The loop
   filter is off: it would evaluate the helicities one at a time.
-- **Threshold.** At one loop a loop-induced amplitude has no Coulomb
-  singularity (a gluon between the two constituents of a pair would be a
-  second loop). The constituents at P/2 still make degenerate kinematics,
-  which TIRust reduces.
+- **P wave.** For each constituent helicity configuration and direction
+  eps(L_z) of the relative momentum, the loop amplitudes are reduced twice
+  (ONIA_LI_PW_PASS): their derivative (the dual loop numerators DWL, and the
+  derivatives of the propagators, the integrals of a doubled line of
+  ONIA_PW_DOUBLED with the polynomials WL eps, PW_LI_CREATE_LOOP_COEFS) and,
+  on the first direction, their value (WL). The projected amplitudes are the
+  mixed component of the dual product of the spin projector and the
+  amplitudes, sum [PR0 L1 + PR1 L0] (ONIA_LI_ADD_PW), squared as for S
+  waves. The doubled lines need TIRust with raised propagator powers.
+- **Threshold.** After the colour projection a loop-induced amplitude has no
+  Coulomb singularity at one loop (a gluon between the two constituents of
+  a pair would be a second loop): single colour-stripped loop amplitudes do
+  grow like 1/q at a relative momentum q, but their colour vanishes. The
+  constituents at P/2 still make degenerate kinematics, which TIRust
+  reduces.
 - **Which processes.** At the default coupling orders MadGraph may keep
   tree-level diagrams that the colour projection removes: Upsilon > etac a
   with one gluon between the b and c lines (QCD=2), and a photon or Z
@@ -211,6 +223,18 @@ no Born, ANS(0) = 0), averaged and summed as at tree level.
     comparison uses a massless gluon. Here |M|^2(q) of the relative momentum
     is continuous at q = 0 but not analytic (0.12 q ln(q/0.8 GeV) below
     5 MeV), so a fit in q^2 cannot check the threshold value.
+  - chib0 > Jpsi a (QED=1, 62 loop diagrams; the acceptance test), chib1,2 >
+    Jpsi a and Upsilon > chic0,2 a: at rest and boosted to 5e-14, both loop
+    directions and QP to 3e-15 (chib0), no poles (below 2e-14 of |M|^2),
+    the helicity configurations add up (9e-16). The projected 3PJ amplitudes agree with
+    finite differences of the 3S1 amplitudes of Upsilon > Jpsi a (the same
+    constituents with a relative momentum +-h, combined with the
+    Clebsch-Gordan coefficients), colour-weighted, to 8e-9..7e-8 at
+    h = 1e-4 GeV, and |M|^2 to 7e-10..8e-8 (`pw_fd.py`). The doubled lines
+    are 44% of |M|^2 of chib0 > Jpsi a; the photon's Ward identity (3e-14
+    DP, 3e-16 QP) and the frames hold without them too, so only the finite
+    differences test them. |M|^2 goes to the threshold value linearly in the
+    relative momentum (-0.155 q/GeV).
 
 ## Decays
 

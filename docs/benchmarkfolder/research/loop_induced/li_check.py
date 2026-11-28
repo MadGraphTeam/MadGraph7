@@ -1,4 +1,4 @@
-"""Loop-induced processes with S-wave bound states ([sqrvirt=QCD]): checks of
+"""Loop-induced processes with bound states ([sqrvirt=QCD]): checks of
 MadLoop's one-loop amplitude squared |M|^2 (it has no Born).
 
 For each case, at two points at rest and the same boosted (decays) or two
@@ -17,8 +17,9 @@ points at sqrt(s) = ENERGY (productions):
   TIRust (Upsilon > etac a). At one loop a loop-induced amplitude has no
   Coulomb singularity (a gluon between the two constituents of a pair would
   be a second loop), but it can be non-analytic in q: for g g > Jpsi
-  Upsilon it goes to the threshold value like q ln q (README.md), and the
-  fit printed here does not apply.
+  Upsilon it goes to the threshold value like q ln q, for the P wave of
+  chib0 > Jpsi a like q (README.md), and the fit printed here does not
+  apply.
 
 Usage: LI_WORK=DIR python3 -I li_check.py <case> ... | all
 (outputs and li_results.json in LI_WORK, default the current directory)
@@ -39,7 +40,12 @@ CASES = {
     # photon exchange between the two quark lines (a tree-level amplitude)
     'gg_jpsi_ups': ('g g > Jpsi(1|3S11) Upsilon(1|3S11) QED=0 / t t~', 'loop_sm_onia-c_mass',
                     False, [2, 3], 20.),
+    # a P wave: the derivative of every loop amplitude, with the integrals of
+    # a doubled line, which only TIRust provides (no COLLIER in the scan)
+    'chib0_jpsi_a': ('chib0(1|3P01) > Jpsi(1|3S11) a QED=1 / t t~', 'loop_sm_onia-c_mass',
+                     True, [0, 1], None),
 }
+PWAVE = ('chib0_jpsi_a',)
 # the relative momenta (GeV): the q -> 0 fit (cubic in q^2) is good to 1e-9
 # from 0.03 to 0.3 GeV; from 0.2 to 0.6 GeV its truncation leaves 2e-6
 QS = [0.3, 0.2, 0.15, 0.1, 0.07, 0.05, 0.03]
@@ -93,7 +99,7 @@ def run_case(name):
     # the relative momentum: TIRust and COLLIER at q != 0, fitted in q^2
     direction = [0.48, 0.36, 0.8]
     scan = {}
-    for lib in (9, 7):
+    for lib in ((9,) if name in PWAVE else (9, 7)):
         olc.set_reduction(d, [lib], {'CTModeRun': 1})
         vals = []
         for q in QS:

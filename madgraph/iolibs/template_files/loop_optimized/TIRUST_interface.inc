@@ -586,7 +586,12 @@ C     may reverse them in place), for the integrals with a doubled line
 ## if(OniaPwave){
 C     A P-wave bound state: the derivatives of the propagators in the
 C     relative momentum, the integrals with one doubled line (onia_loop.f)
+## if(AmplitudeReduction){
+C     (one squared split order: SQSOINDEX is not set in amplitude reduction)
+      CALL %(proc_prefix)sMP_ONIA_PW_DOUBLED(1,ID,CTMODE,NLOOPLINE,RANK,PW_PL,PW_M2L,RESULT,STABLE)
+## } else {
       CALL %(proc_prefix)sMP_ONIA_PW_DOUBLED(SQSOINDEX,ID,CTMODE,NLOOPLINE,RANK,PW_PL,PW_M2L,RESULT,STABLE)
+## }
       IF(.NOT.STABLE) THEN
         RES=0
         FPE_IN_QP_REDUCTION=.TRUE.

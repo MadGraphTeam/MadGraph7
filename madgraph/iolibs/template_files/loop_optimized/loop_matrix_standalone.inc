@@ -343,6 +343,9 @@ C     the other helicities and a J_z combination of the bound states, and
 C     the stability of each loop group over all constituent helicities
       INTEGER %(proc_prefix)sONIA_LI_NPROJ, ONIA_IP
       LOGICAL ONIA_LI_S(NLOOPGROUPS)
+## if(OniaPwave) {
+      LOGICAL %(proc_prefix)sONIA_LI_PW_PASS
+## }
 ## }
       INTEGER SET_RET_CODE_U
 ## if(LoopInduced){
@@ -1398,6 +1401,10 @@ C The coefficient were already computed previously with another CTMode, so we ca
       AMPL(K,I)=(0.0d0,0.0d0)
     ENDDO
   ENDDO
+## if(Onia and OniaPwave and LoopInduced) {
+C The value coefficients and the propagator derivatives of this direction
+  CALL %(proc_prefix)sONIA_LI_PW_CLEAR()
+## }
 ## }
 
 C Helas calls for the born amplitudes and counterterms associated to given loops
@@ -1414,7 +1421,7 @@ c FeynRules, there are none of these type of counterterms.
   %(uvct_helas_calls)s
 3000 CONTINUE
   UVCT_REQ_SO_DONE=.TRUE.
-## if(OniaPwave) {
+## if(OniaPwave and not LoopInduced) {
 C The P-wave bound state: the counterterm amplitudes (pass 1: derivative,
 C pass 2: value) with their effective Born; with two P-wave states the
 C four components of each pair of directions
@@ -1476,18 +1483,25 @@ C goes to ANS(K,1) and ANS(K,0): they are accumulated in registers instead.
   ENDDO
   ENDIF
 ## }
-## if(OniaPwave) {
+## if(OniaPwave and not LoopInduced) {
   ENDDO
 ## }
   
   %(coef_construction)s
 4000 CONTINUE
   LOOP_REQ_SO_DONE=.TRUE.
-## if(OniaPwave) {
+## if(OniaPwave and not LoopInduced) {
   ENDDO
 ## }
 
 ## if(AmplitudeReduction) {
+## if(Onia and OniaPwave and LoopInduced) {
+C A loop-induced process with a P-wave bound state: for this direction the
+C reduction of the derivative of the loop amplitudes (pass 1) and, on the
+C first direction, of their value (pass 2)
+  DO ONIA_PASS=1,2
+  IF (.NOT.%(proc_prefix)sONIA_LI_PW_PASS(H,ONIA_ILZ,ONIA_PASS,AMPL)) CYCLE
+## }
   IF(SKIPLOOPEVAL.OR.(.NOT.LOOP_REQ_SO_DONE.AND..NOT.MP_LOOP_REQ_SO_DONE)) THEN
     GOTO 5000
   ENDIF
@@ -1509,7 +1523,11 @@ C We need the dummy argument I_SO for the squared order index to conform to the 
 C The bound states: the loop amplitudes of this constituent helicity
 C configuration projected on the bound states (squared after the sum over
 C the configurations)
+## if(OniaPwave) {
+  CALL %(proc_prefix)sONIA_LI_ADD_PW(H,ONIA_ILZ,ONIA_PASS,AMPL)
+## } else {
   CALL %(proc_prefix)sONIA_LI_ADD(H,AMPL)
+## }
   DO J=1,NLOOPGROUPS
     ONIA_LI_S(J)=ONIA_LI_S(J).AND.S(1,J)
   ENDDO
@@ -1557,8 +1575,12 @@ C During the evaluation of the AMPL, we had stored the stability in S(1,*) so we
 ## if(ComputeColorFlows) {
 ENDIF
 ## }
+## if(Onia and OniaPwave and LoopInduced) {
+  ENDDO
+  ENDDO
+## }
 
-## if(ComputeColorFlows){
+## if(ComputeColorFlows and not (Onia and LoopInduced)){
 C We should compute the color flow either if it contributes to the final result (i.e. not used just for the filtering), or if the computation is only done from the color flows
 IF (((.NOT.DIRECT_ME_COMPUTATION).AND.ME_COMPUTATION_FROM_JAMP).OR.((H.EQ.USERHEL.OR.USERHEL.EQ.-1).and.(POLARIZATIONS(0,0).eq.-1.or.%(proc_prefix)sIS_HEL_SELECTED(H)))) THEN
 C The cumulative quantities must only be computed if that helicity contributes according to user request (second argument of the subroutine below).

@@ -995,7 +995,7 @@ _PW_CREATE = re.compile(r'^CALL (?P<pre>\w*?)CREATE_LOOP_COEFS'
                         r'\(WL\((?P<a>[^()]*)\),(?P<rest>[^()]*)\)$')
 
 
-def pwave_coef_construction_calls(calls, npwave=1):
+def pwave_coef_construction_calls(calls, npwave=1, loop_induced=False):
     """The double-precision coefficient construction of a P-wave output: the
     loop wavefunctions WL carry their derivative DWL in the relative
     momentum. The (dual) loop vertex routines are unchanged: their dual
@@ -1013,15 +1013,20 @@ def pwave_coef_construction_calls(calls, npwave=1):
        WL' = U(WL,C0),  DWL' = U(DWL,C0) + U(WL,C1),
        DWL2' = U(DWL2,C0) + U(WL,C2),
        D2WL' = U(D2WL,C0) + U(DWL,C2) + U(DWL2,C1) + U(WL,C3);
-    the closed loops are merged by PW_CREATE_LOOP_COEFS2."""
+    the closed loops are merged by PW_CREATE_LOOP_COEFS2.
+
+    A loop-induced process (loop_induced, one P-wave state) reduces every
+    loop amplitude: PW_LI_CREATE_LOOP_COEFS keeps the derivative and the
+    value of each closed loop apart (onia_loop.f, ONIA_LI_PW_PASS)."""
 
     result = []
     for entry in calls:
-        result.append('\n'.join(_pwave_coef_statements(entry.split('\n'), npwave)))
+        result.append('\n'.join(_pwave_coef_statements(entry.split('\n'), npwave,
+                                                       loop_induced)))
     return result
 
 
-def _pwave_coef_statements(statements, npwave=1):
+def _pwave_coef_statements(statements, npwave=1, loop_induced=False):
     """pwave_coef_construction_calls for the statements of one entry"""
     result = []
     for call in statements:
@@ -1060,7 +1065,8 @@ def _pwave_coef_statements(statements, npwave=1):
                 'CALL {pre}UPDATE_WL_{r}_{v}(WL({a}),{n},COEFS1,{m},{k},TWL)',
                 'CALL {pre}PW_ADD_WL(TWL,{rout},{n},{k},DWL({b}))']).format(**d))
         elif create:
-            result.append('CALL {pre}PW_CREATE_LOOP_COEFS(WL({a}),DWL({a}),{rest})'
+            name = 'PW_LI_CREATE_LOOP_COEFS' if loop_induced else 'PW_CREATE_LOOP_COEFS'
+            result.append(('CALL {pre}' + name + '(WL({a}),DWL({a}),{rest})')
                           .format(**create.groupdict()))
         elif 'UPDATE_WL' in text.upper() or 'LOOP_COEFS' in text.upper() or \
                 'TERMINAL_WL' in text.upper():

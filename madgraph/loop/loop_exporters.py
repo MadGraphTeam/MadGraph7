@@ -2071,11 +2071,11 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         """Refuse the loop outputs of processes with bound states that the
         onia layer (onia_loop.f) does not handle."""
         if not matrix_element.get('processes')[0].get('has_born') and \
-           loop_onia.has_pwave(matrix_element):
-            # the projection of the loop amplitudes (ONIA_LI_ADD) is that of S
-            # waves: a P wave would need the derivative of every loop
-            # amplitude, reduced with raised propagator powers
-            raise loop_onia.OniaLoopError('Loop-induced processes with P-wave bound '
+           loop_onia.npwave(matrix_element) > 1:
+            # one P-wave state: the value and the derivative of every loop
+            # amplitude are reduced (ONIA_LI_PW_PASS); two would need the
+            # four dual components of each
+            raise loop_onia.OniaLoopError('Loop-induced processes with two P-wave bound '
                                           'states are not supported yet.')
         process = matrix_element.get('processes')[0]
         if process.get('has_born') and not len(matrix_element.get('born_color_basis')):
@@ -3871,7 +3871,9 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
             momenta = 'MPPWPD'
             coef_construction = loop_onia.pwave_dual_names(
                 loop_onia.pwave_coef_construction_calls(
-                    coef_construction, loop_onia.npwave(matrix_element)), mp=True)
+                    coef_construction, loop_onia.npwave(matrix_element),
+                    loop_induced=not matrix_element.get('processes')[0].get('has_born')),
+                mp=True)
             born_ct_helas_calls = loop_onia.pwave_dual_names(born_ct_helas_calls, mp=True)
             uvct_helas_calls = loop_onia.pwave_dual_names(uvct_helas_calls, mp=True)
         else:
@@ -4398,7 +4400,8 @@ PARAMETER (NSQUAREDSO=%d)"""%matrix_element.rep_dict['nSquaredSO'])
             momenta = 'PWPD'
             coef_construction = loop_onia.pwave_dual_names(
                 loop_onia.pwave_coef_construction_calls(
-                    coef_construction, loop_onia.npwave(matrix_element)))
+                    coef_construction, loop_onia.npwave(matrix_element),
+                    loop_induced=not matrix_element.get('processes')[0].get('has_born')))
             born_ct_helas_calls = loop_onia.pwave_dual_names(born_ct_helas_calls)
             uvct_helas_calls = loop_onia.pwave_dual_names(uvct_helas_calls)
         file=self.split_HELASCALLS(writer,replace_dict,\

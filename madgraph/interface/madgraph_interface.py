@@ -7751,12 +7751,12 @@ This implies that with decay chains:
                     "supported: MadLoop handles S- and P-wave bound states."
                     % onium.get('name'))
             if onium.get('L', 0) == 1:
-                if loop_option == 'sqrvirt':
-                    raise self.InvalidCmd(
-                        "Loop-induced processes with P-wave bound states (%s) are not "
-                        "supported yet: MadLoop handles S-wave bound states in "
-                        "loop-induced processes." % onium.get('name'))
                 pwave.add(onium.get('index'))
+                if loop_option == 'sqrvirt' and len(pwave) > 1:
+                    raise self.InvalidCmd(
+                        "Loop-induced processes with two P-wave bound states (%s) are "
+                        "not supported yet: MadLoop handles one P-wave bound state in "
+                        "loop-induced processes." % onium.get('name'))
                 if len(pwave) > 2:
                     raise self.InvalidCmd(
                         "The one-loop virtual of processes with more than two P-wave "

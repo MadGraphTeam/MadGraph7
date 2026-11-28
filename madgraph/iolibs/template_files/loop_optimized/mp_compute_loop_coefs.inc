@@ -106,6 +106,10 @@ C
 C     A loop-induced process with bound states (loop_matrix.f)
       INTEGER %(proc_prefix)sONIA_LI_NPROJ, ONIA_IP
       LOGICAL ONIA_LI_S(NLOOPGROUPS)
+## if(OniaPwave) {
+      LOGICAL %(proc_prefix)sMP_ONIA_LI_PW_PASS
+      INTEGER ONIA_PASS
+## }
 ## }
 ## if(OniaPwave) {
       LOGICAL %(proc_prefix)sMP_ONIA_PW_DIRECTION
@@ -460,6 +464,10 @@ C The coefficient were already computed previously with another CTMode, so we ca
 	ENDIF
   ENDDO
 ENDDO
+## if(Onia and OniaPwave and LoopInduced) {
+C The value coefficients and the propagator derivatives of this direction
+  CALL %(proc_prefix)sONIA_LI_PW_CLEAR()
+## }
 ## }
 
   IF (COMPUTE_INTEGRAND_IN_QP) THEN
@@ -507,9 +515,11 @@ C   Copy back to the quantities computed in DP in the QP containers (but only th
 3000 CONTINUE
   MP_UVCT_REQ_SO_DONE=.TRUE.
 ## if(OniaPwave) {
+## if(not LoopInduced) {
 C The P-wave bound state: the counterterm amplitudes with their effective
 C Born (onia_loop.f)
   CALL %(proc_prefix)sMP_ONIA_PW_CT(H,HEL_MULT,ANS)
+## }
 ## } else {
 ## if(Onia and not LoopInduced) {
 C The bound states: the Born amplitudes are replaced by the effective Born
@@ -590,8 +600,15 @@ C   Copy back to the coefficients computed in DP in the QP containers
 
   4000 CONTINUE
   MP_LOOP_REQ_SO_DONE=.TRUE.
-## if(OniaPwave) {
+## if(OniaPwave and not LoopInduced) {
   ENDDO
+## }
+## if(Onia and OniaPwave and LoopInduced) {
+C A loop-induced process with a P-wave bound state: for this direction the
+C reduction of the derivative of the loop amplitudes (pass 1) and, on the
+C first direction, of their value (pass 2), in quadruple precision
+  DO ONIA_PASS=1,2
+  IF (.NOT.%(proc_prefix)sMP_ONIA_LI_PW_PASS(H,ONIA_ILZ,ONIA_PASS,AMPL)) CYCLE
 ## }
 
 ## if(AmplitudeReduction) {
@@ -656,11 +673,16 @@ C precision variable) to the AMPL multiple precision array.
 ## if(Onia and LoopInduced) {
 C The bound states: the loop amplitudes of this constituent helicity
 C configuration projected on the bound states (loop_matrix.f)
+## if(OniaPwave) {
+C (the integrand of a P wave is always computed in quadruple precision)
+  CALL %(proc_prefix)sMP_ONIA_LI_ADD_PW(H,ONIA_ILZ,ONIA_PASS,AMPL)
+## } else {
   IF (COMPUTE_INTEGRAND_IN_QP) THEN
     CALL %(proc_prefix)sMP_ONIA_LI_ADD(H,AMPL)
   ELSE
     CALL %(proc_prefix)sONIA_LI_ADD(H,DP_AMPL)
   ENDIF
+## }
   DO J=1,NLOOPGROUPS
     ONIA_LI_S(J)=ONIA_LI_S(J).AND.S(1,J)
   ENDDO
@@ -742,12 +764,16 @@ C During the evaluation of the AMPL, we had stored the stability in S(1,*) so we
 ## if(ComputeColorFlows) {
   ENDIF
 ## }
+## if(Onia and OniaPwave and LoopInduced) {
+  ENDDO
+  ENDDO
+## }
   
 ## }
 
 
 
-## if(ComputeColorFlows){
+## if(ComputeColorFlows and not (Onia and LoopInduced)){
 C We should compute the color flow either if it contributes to the final result (i.e. not used just for the filtering), or if the computation is only done from the color flows
 IF (((.NOT.DIRECT_ME_COMPUTATION).AND.ME_COMPUTATION_FROM_JAMP).OR.((H.EQ.USERHEL.OR.USERHEL.EQ.-1).and.(POLARIZATIONS(0,0).eq.-1.or.%(proc_prefix)sIS_HEL_SELECTED(H)))) THEN
 C The cumulative quantities must only be computed if that helicity contributes according to user request (second argument of the subroutine below).

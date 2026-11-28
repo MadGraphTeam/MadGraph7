@@ -1490,6 +1490,7 @@ C     NHEL for the dual momenta P, without the counterterms
 %(onia_born_calls)s
       END
 
+## if(not LoopInduced){
       SUBROUTINE %(proc_prefix)sONIA_PWS_FLOWS(B,V,J)
 C     The colour flows J(1:PWS_SF_NF(B)) of the Born amplitudes V
 C     in colour basis B of the soft currents (onia_loop_pwsoft.inc)
@@ -1501,8 +1502,10 @@ C     in colour basis B of the soft currents (onia_loop_pwsoft.inc)
       CALL %(proc_prefix)sONIA_COLOUR_FLOWS(PWS_SF_MPTR(B),PWS_SF_MPTR(B+1)-1,
      & PWS_SF_MA,PWS_SF_MF,PWS_SF_MC_RE,PWS_SF_MC_IM,PWS_SF_NF(B),V,J)
       END
+## }
 
 ## if(not OniaPwave2){
+## if(not LoopInduced){
       SUBROUTINE %(proc_prefix)sONIA_PREPARE(P)
 C     The spin projectors and their derivatives, the projected Born
 C     amplitudes, the weights W1 (WEFF), W2 and V of each constituent
@@ -1842,6 +1845,7 @@ C     the cross vectors k.VEC(k)
       ENDDO
       END
 
+## }
       LOGICAL FUNCTION %(proc_prefix)sONIA_PW_DIRECTION(P,H,ILZ,PD)
 C     .TRUE. if the direction ILZ is computed for the constituent helicity
 C     configuration H at the last ONIA_PREPARE point; PD are then its dual
@@ -1966,6 +1970,7 @@ C     OUT = OUT + A for the loop wavefunctions of rank RANK
       ENDDO
       END
 
+## if(not LoopInduced){
       SUBROUTINE %(proc_prefix)sPW_MERGE_LOOP(LOOP_WF,RANK,LCUT_SIZE,LOOP_GROUP_NUMBER,
      & SYMFACT,MULTIPLIER,COLOR_ID,HELCONFIG,WEIGHT,TARGET)
 C     CREATE_LOOP_COEFS with the effective Born WEIGHT and the polynomials
@@ -2074,6 +2079,7 @@ C     (allocated in module %(proc_prefix)sPW_DUAL, polynomial.f)
       ENDDO
       END
 
+## }
 ## if(not OniaPwave2){
       SUBROUTINE %(proc_prefix)sONIA_PW_DOUBLED(I_SQSO,I_LOOPGROUP,CTMODE,NLOOPLINE,RANK,PL,M2L,RES,STABLE)
 C     RES = RES + the derivatives of the propagators of the loop group: for
@@ -3446,6 +3452,7 @@ C     The (dual) Born amplitudes for the dual momenta P, quadruple precision
       END
 
 ## if(not OniaPwave2){
+## if(not LoopInduced){
       SUBROUTINE %(proc_prefix)sMP_ONIA_PREPARE(P)
 C     The weights of the P-wave bound state in quadruple precision (as
 C     ONIA_PREPARE, without the Born matrix element)
@@ -3627,6 +3634,7 @@ C     their signature ONIA_OTHERS (all by default)
       ENDDO
       END
 
+## }
       LOGICAL FUNCTION %(proc_prefix)sMP_ONIA_PW_DIRECTION(P,H,ILZ,PD)
 C     As ONIA_PW_DIRECTION, in quadruple precision
       USE ALOHA_OBJECT
@@ -3691,6 +3699,7 @@ C     As ONIA_PW_CT_INPUT, in quadruple precision
       END
 ## }
 
+## if(not LoopInduced){
       SUBROUTINE %(proc_prefix)sMP_ONIA_PW_CT(H,HEL_MULT,ANS)
 C     ANS = ANS + the interference of the counterterm amplitudes of the
 C     current direction with their effective Born (MP_ONIA_PW_CT_INPUT: the
@@ -3745,6 +3754,7 @@ C     (two P-wave bound states: the four components of each direction pair)
       ENDDO
       END
 
+## }
       SUBROUTINE MP_%(proc_prefix)sPW_SPLIT_COEFS(COEFS,C0,C1)
 C     The value and the derivative of the dual coefficients of a loop vertex
       USE %(proc_prefix)sPOLYNOMIAL_CONSTANTS
@@ -3780,6 +3790,7 @@ C     OUT = OUT + A for the loop wavefunctions of rank RANK
       ENDDO
       END
 
+## if(not LoopInduced){
       SUBROUTINE MP_%(proc_prefix)sPW_MERGE_LOOP(LOOP_WF,RANK,LCUT_SIZE,LOOP_GROUP_NUMBER,
      & SYMFACT,MULTIPLIER,COLOR_ID,HELCONFIG,WEIGHT,TARGET)
 C     MP_CREATE_LOOP_COEFS with the effective Born WEIGHT and the polynomials
@@ -3885,6 +3896,7 @@ C     (allocated in module %(proc_prefix)sPW_DUAL, polynomial.f)
       ENDDO
       END
 
+## }
 ## if(not OniaPwave2){
       SUBROUTINE %(proc_prefix)sMP_ONIA_PW_DOUBLED(I_SQSO,I_LOOPGROUP,CTMODE,NLOOPLINE,RANK,PL,M2L,RES,STABLE)
 C     As ONIA_PW_DOUBLED, in quadruple precision
@@ -4661,6 +4673,561 @@ C               (S_J-l)^mu (S_JJ-l)^nu
         ENDDO
       ENDDO
       END
+## }
+## if(LoopInduced and not OniaPwave2){
+C ======================================================================
+C  A loop-induced process with a P-wave bound state
+C ======================================================================
+C
+C  MadLoop reduces each loop amplitude (amplitude reduction). For each
+C  constituent helicity configuration H and direction eps(L_z) of the
+C  relative momentum (ILZ = L_z+2), the reduction gives the derivative
+C  L1(H,ILZ) of the loop amplitudes (the loop numerators DWL, and the
+C  derivatives of the propagators, ONIA_PW_DOUBLED with PCOEFS = WL eps)
+C  and, on the first direction, their value L0(H) (WL), in two passes
+C  (ONIA_LI_PW_PASS). The projected amplitudes are the mixed component of
+C  the dual product of the spin projector and the amplitudes,
+C     sum_(H,ILZ) [PR0(T,H,ILZ) L1(H,ILZ) + PR1(T,H,ILZ) L0(H)]
+C  (ONIA_LI_ADD_PW), squared after the sum over H (loop_matrix.f).
+
+      SUBROUTINE %(proc_prefix)sONIA_PREPARE(P)
+C     A loop-induced process with a P-wave bound state: the dual spin
+C     projectors PR0 + d PR1 (with the Clebsch-Gordan coefficients) of each
+C     J_z combination T, constituent helicity configuration H and direction
+C     ILZ (zero for a T not selected with ONIA_SELECT_JZ, or for other
+C     helicities of the other legs than those SLOOPMATRIXHEL selects), the
+C     normalisation FACT, and the directions to reduce (LZLIVE): those of a
+C     non-zero PR0, for the derivative of the loop amplitudes; the first one
+C     (FIRSTLZ) also gives their value, when some PR1 of H is non-zero
+C     (PWVAL)
+      USE ALOHA_OBJECT
+      USE %(proc_prefix)sPW_DUAL, ONLY: %(proc_prefix)sPW_DUAL_INIT
+      IMPLICIT NONE
+      INTEGER NEXTERNAL, NCOMB, NBORNAMPS
+      PARAMETER (NEXTERNAL=%(nexternal)d, NCOMB=%(ncomb)d, NBORNAMPS=%(nbornamps)d)
+      %(real_dp_format)s P(0:3,NEXTERNAL)
+      INCLUDE 'onia_loop_data.inc'
+      LOGICAL TSEL(ONIA_NJZT), ALLJZ
+      INTEGER IOSEL
+      %(complex_dp_format)s W2(NBORNAMPS,NCOMB,3), VW(NBORNAMPS,0:3,NCOMB)
+      INTEGER FIRSTLZ(NCOMB)
+      LOGICAL LZLIVE(NCOMB,3)
+      COMMON/%(proc_prefix)sPW_WEIGHTS/W2,VW,FIRSTLZ,LZLIVE
+      LOGICAL LIVE(NCOMB)
+      COMMON/%(proc_prefix)sONIA_LIVE/LIVE
+      %(complex_dp_format)s PR0(ONIA_NJZT,NCOMB,3), PR1(ONIA_NJZT,NCOMB,3)
+      LOGICAL PWVAL(NCOMB)
+      COMMON/%(proc_prefix)sPW_LI_PROJ/PR0,PR1,PWVAL
+      %(real_dp_format)s FACT
+      COMMON/%(proc_prefix)sONIA_LI_FACT/FACT
+      TYPE(DUAL) PD(0:3,NEXTERNAL), KD(0:3), PR, PRK
+      %(real_dp_format)s CMASS(NEXTERNAL), CG
+      INTEGER H, T, K, I, Q1, Q2, ILZ, LZ, SZ
+      INCLUDE 'coupl.inc'
+      INCLUDE 'ldme.inc'
+      CALL %(proc_prefix)sPW_DUAL_INIT()
+      CALL %(proc_prefix)sONIA_MASSES(CMASS)
+C     The normalisation of the colour projectors and the LDMEs
+      FACT=%(onia_dp_norm)s
+      DO K=1,ONIA_NONIA
+        Q1=ONIA_Q1(K)
+        Q2=ONIA_Q2(K)
+        FACT=FACT*(CMASS(Q1)+CMASS(Q2))/(2D0*CMASS(Q1)*CMASS(Q2))
+        IF (ONIA_C(K).EQ.1) THEN
+          FACT=FACT/6D0/(2D0*ONIA_J(K)+1D0)
+        ELSE
+          FACT=FACT/8D0/(2D0*ONIA_J(K)+1D0)
+        ENDIF
+## if(OniaInitial){
+C       a decaying bound state: its decay LDME <O_H> (Block ldme_decay),
+C       the average over its 2J+1 states in ONIA_IDEN (as at tree level)
+        IF (ONIA_IN(K).EQ.1) FACT=FACT*(2D0*ONIA_J(K)+1D0)
+## }
+      ENDDO
+%(onia_ldme_perturbative)s
+      FACT=FACT*%(onia_ldme_product)s
+C     The directions of the relative momentum, and the J_z and the other
+C     helicities selected (all by default)
+      CALL %(proc_prefix)sONIA_PW_EPSILONS(P)
+      CALL %(proc_prefix)sONIA_JZ_TSEL(TSEL,ALLJZ)
+      CALL %(proc_prefix)sONIA_OTHERS_SEL(.FALSE.,IOSEL)
+      DO H=1,NCOMB
+        DO ILZ=1,3
+          LZ=ILZ-2
+          CALL %(proc_prefix)sONIA_PW_SET_DUAL(P,ILZ,PD)
+          DO T=1,ONIA_NJZT
+            PR0(T,H,ILZ)=(0D0,0D0)
+            PR1(T,H,ILZ)=(0D0,0D0)
+            IF (.NOT.(ALLJZ.OR.TSEL(T))) CYCLE
+            IF (IOSEL.NE.0.AND.ONIA_OTHERS(H).NE.IOSEL) CYCLE
+            PR=(1D0,0D0)
+            DO K=1,ONIA_NONIA
+              Q1=ONIA_Q1(K)
+              Q2=ONIA_Q2(K)
+              DO I=0,3
+                KD(I)=PD(I,Q1)+PD(I,Q2)
+              ENDDO
+              IF (K.EQ.ONIA_IPW) THEN
+                SZ=ONIA_JZ(K,T)-LZ
+                IF (ABS(SZ).GT.ONIA_S(K)) THEN
+                  PR=(0D0,0D0)
+                  EXIT
+                ENDIF
+                CALL CLEBSCH_GORDAN(1,LZ,ONIA_S(K),SZ,ONIA_J(K),ONIA_JZ(K,T),CG)
+              ELSE
+                SZ=ONIA_JZ(K,T)
+                CG=1D0
+              ENDIF
+## if(OniaInitial){
+              IF (ONIA_IN(K).EQ.1) THEN
+              CALL %(proc_prefix)sONIA_PW_PROJ_IN(PD(0,Q1),CMASS(Q1),ONIA_HELC(Q1,H),
+     &         PD(0,Q2),CMASS(Q2),ONIA_HELC(Q2,H),KD,CMASS(Q1)+CMASS(Q2),
+     &         SZ,ONIA_S(K),PRK)
+              ELSE
+## }
+              CALL %(proc_prefix)sONIA_PW_PROJ(PD(0,Q1),CMASS(Q1),ONIA_HELC(Q1,H),
+     &         PD(0,Q2),CMASS(Q2),ONIA_HELC(Q2,H),KD,CMASS(Q1)+CMASS(Q2),
+     &         SZ,ONIA_S(K),PRK)
+## if(OniaInitial){
+              ENDIF
+## }
+              PR=PR*PRK*CG
+            ENDDO
+            PR0(T,H,ILZ)=PR%%COMP(0)
+            PR1(T,H,ILZ)=PR%%COMP(1)
+          ENDDO
+        ENDDO
+        PWVAL(H)=ANY(PR1(1:ONIA_NJZT,H,1:3).NE.(0D0,0D0))
+        FIRSTLZ(H)=0
+        DO ILZ=1,3
+          LZLIVE(H,ILZ)=ANY(PR0(1:ONIA_NJZT,H,ILZ).NE.(0D0,0D0))
+          IF (LZLIVE(H,ILZ).AND.FIRSTLZ(H).EQ.0) FIRSTLZ(H)=ILZ
+        ENDDO
+        IF (FIRSTLZ(H).EQ.0.AND.PWVAL(H)) THEN
+          FIRSTLZ(H)=1
+          LZLIVE(H,1)=.TRUE.
+        ENDIF
+        LIVE(H)=FIRSTLZ(H).NE.0
+      ENDDO
+      END
+
+      SUBROUTINE %(proc_prefix)sMP_ONIA_PREPARE(P)
+C     As ONIA_PREPARE of a loop-induced process with a P-wave bound state,
+C     in quadruple precision
+      USE ALOHA_OBJECT
+      USE %(proc_prefix)sPW_DUAL, ONLY: %(proc_prefix)sPW_DUAL_INIT
+      IMPLICIT NONE
+      INTEGER NEXTERNAL, NCOMB, NBORNAMPS
+      PARAMETER (NEXTERNAL=%(nexternal)d, NCOMB=%(ncomb)d, NBORNAMPS=%(nbornamps)d)
+      %(real_mp_format)s P(0:3,NEXTERNAL)
+      INCLUDE 'onia_loop_data.inc'
+      LOGICAL TSEL(ONIA_NJZT), ALLJZ
+      INTEGER IOSEL
+      %(complex_mp_format)s W2(NBORNAMPS,NCOMB,3), VW(NBORNAMPS,0:3,NCOMB)
+      INTEGER FIRSTLZ(NCOMB)
+      LOGICAL LZLIVE(NCOMB,3)
+      COMMON/%(proc_prefix)sMP_PW_WEIGHTS/W2,VW,FIRSTLZ,LZLIVE
+      LOGICAL LIVE(NCOMB)
+      COMMON/%(proc_prefix)sONIA_LIVE/LIVE
+      %(complex_mp_format)s PR0(ONIA_NJZT,NCOMB,3), PR1(ONIA_NJZT,NCOMB,3)
+      LOGICAL PWVAL(NCOMB)
+      COMMON/%(proc_prefix)sMP_PW_LI_PROJ/PR0,PR1,PWVAL
+      %(real_mp_format)s FACT
+      COMMON/%(proc_prefix)sMP_ONIA_LI_FACT/FACT
+      TYPE(MP_DUAL) PD(0:3,NEXTERNAL), KD(0:3), PR, PRK
+      %(real_mp_format)s CMASS(NEXTERNAL), CG
+      INTEGER H, T, K, I, Q1, Q2, ILZ, LZ, SZ
+      INCLUDE 'coupl.inc'
+      INCLUDE 'ldme.inc'
+      CALL %(proc_prefix)sPW_DUAL_INIT()
+      CALL %(proc_prefix)sMP_ONIA_MASSES(CMASS)
+C     The normalisation of the colour projectors and the LDMEs
+      FACT=%(onia_mp_norm)s
+      DO K=1,ONIA_NONIA
+        Q1=ONIA_Q1(K)
+        Q2=ONIA_Q2(K)
+        FACT=FACT*(CMASS(Q1)+CMASS(Q2))/(2.0E0_16*CMASS(Q1)*CMASS(Q2))
+        IF (ONIA_C(K).EQ.1) THEN
+          FACT=FACT/6.0E0_16/(2.0E0_16*ONIA_J(K)+1.0E0_16)
+        ELSE
+          FACT=FACT/8.0E0_16/(2.0E0_16*ONIA_J(K)+1.0E0_16)
+        ENDIF
+## if(OniaInitial){
+C       a decaying bound state: its decay LDME <O_H> (Block ldme_decay),
+C       the average over its 2J+1 states in ONIA_IDEN (as at tree level)
+        IF (ONIA_IN(K).EQ.1) FACT=FACT*(2.0E0_16*ONIA_J(K)+1.0E0_16)
+## }
+      ENDDO
+%(onia_ldme_perturbative)s
+      FACT=FACT*%(onia_ldme_product)s
+C     The directions of the relative momentum, and the J_z and the other
+C     helicities selected (all by default)
+      CALL %(proc_prefix)sMP_ONIA_PW_EPSILONS(P)
+      CALL %(proc_prefix)sONIA_JZ_TSEL(TSEL,ALLJZ)
+      CALL %(proc_prefix)sONIA_OTHERS_SEL(.FALSE.,IOSEL)
+      DO H=1,NCOMB
+        DO ILZ=1,3
+          LZ=ILZ-2
+          CALL %(proc_prefix)sMP_ONIA_PW_SET_DUAL(P,ILZ,PD)
+          DO T=1,ONIA_NJZT
+            PR0(T,H,ILZ)=(0.0E0_16,0.0E0_16)
+            PR1(T,H,ILZ)=(0.0E0_16,0.0E0_16)
+            IF (.NOT.(ALLJZ.OR.TSEL(T))) CYCLE
+            IF (IOSEL.NE.0.AND.ONIA_OTHERS(H).NE.IOSEL) CYCLE
+            PR=(1.0E0_16,0.0E0_16)
+            DO K=1,ONIA_NONIA
+              Q1=ONIA_Q1(K)
+              Q2=ONIA_Q2(K)
+              DO I=0,3
+                KD(I)=PD(I,Q1)+PD(I,Q2)
+              ENDDO
+              IF (K.EQ.ONIA_IPW) THEN
+                SZ=ONIA_JZ(K,T)-LZ
+                IF (ABS(SZ).GT.ONIA_S(K)) THEN
+                  PR=(0.0E0_16,0.0E0_16)
+                  EXIT
+                ENDIF
+                CALL %(proc_prefix)sMP_ONIA_CG(1,LZ,ONIA_S(K),SZ,ONIA_J(K),ONIA_JZ(K,T),CG)
+              ELSE
+                SZ=ONIA_JZ(K,T)
+                CG=1.0E0_16
+              ENDIF
+## if(OniaInitial){
+              IF (ONIA_IN(K).EQ.1) THEN
+              CALL %(proc_prefix)sMP_ONIA_PW_PROJ_IN(PD(0,Q1),CMASS(Q1),ONIA_HELC(Q1,H),
+     &         PD(0,Q2),CMASS(Q2),ONIA_HELC(Q2,H),KD,CMASS(Q1)+CMASS(Q2),
+     &         SZ,ONIA_S(K),PRK)
+              ELSE
+## }
+              CALL %(proc_prefix)sMP_ONIA_PW_PROJ(PD(0,Q1),CMASS(Q1),ONIA_HELC(Q1,H),
+     &         PD(0,Q2),CMASS(Q2),ONIA_HELC(Q2,H),KD,CMASS(Q1)+CMASS(Q2),
+     &         SZ,ONIA_S(K),PRK)
+## if(OniaInitial){
+              ENDIF
+## }
+              PR=PR*PRK*CG
+            ENDDO
+            PR0(T,H,ILZ)=PR%%COMP(0)
+            PR1(T,H,ILZ)=PR%%COMP(1)
+          ENDDO
+        ENDDO
+        PWVAL(H)=ANY(PR1(1:ONIA_NJZT,H,1:3).NE.(0.0E0_16,0.0E0_16))
+        FIRSTLZ(H)=0
+        DO ILZ=1,3
+          LZLIVE(H,ILZ)=ANY(PR0(1:ONIA_NJZT,H,ILZ).NE.(0.0E0_16,0.0E0_16))
+          IF (LZLIVE(H,ILZ).AND.FIRSTLZ(H).EQ.0) FIRSTLZ(H)=ILZ
+        ENDDO
+        IF (FIRSTLZ(H).EQ.0.AND.PWVAL(H)) THEN
+          FIRSTLZ(H)=1
+          LZLIVE(H,1)=.TRUE.
+        ENDIF
+        LIVE(H)=FIRSTLZ(H).NE.0
+      ENDDO
+      END
+
+      SUBROUTINE %(proc_prefix)sPW_LI_CREATE_LOOP_COEFS(WL,DWL,RANK,LCUT_SIZE,
+     & LOOP_GROUP_NUMBER,SYMFACT,MULTIPLIER)
+C     A loop-induced process with a P-wave bound state: the closed loop of
+C     the current direction eps (PW_EPS): its derivative DWL into the loop
+C     coefficients, its value WL times eps into the polynomials of the
+C     propagator derivatives (PCOEFS, ONIA_PW_DOUBLED), and on the first
+C     direction its value WL apart (VCOEFS, the value pass of
+C     ONIA_LI_PW_PASS); the weight of CREATE_LOOP_COEFS, MULTIPLIER/SYMFACT
+      USE %(proc_prefix)sPOLYNOMIAL_CONSTANTS
+      USE %(proc_prefix)sPW_DUAL, ONLY: PCOEFS => PWPCOEFS
+      IMPLICIT NONE
+      INTEGER NLOOPGROUPS
+      PARAMETER (NLOOPGROUPS=%(nloop_groups)d)
+      %(complex_dp_format)s WL(MAXLWFSIZE,0:LOOPMAXCOEFS-1,MAXLWFSIZE)
+      %(complex_dp_format)s DWL(MAXLWFSIZE,0:LOOPMAXCOEFS-1,MAXLWFSIZE)
+      INTEGER RANK, LCUT_SIZE, LOOP_GROUP_NUMBER, SYMFACT, MULTIPLIER
+      %(complex_dp_format)s LOOPCOEFS(0:LOOPMAXCOEFS-1,NLOOPGROUPS)
+      COMMON/%(proc_prefix)sLCOEFS/LOOPCOEFS
+      %(complex_dp_format)s VCOEFS(0:LOOPMAXCOEFS-1,NLOOPGROUPS)
+      COMMON/%(proc_prefix)sPW_LI_VCOEFS/VCOEFS
+      INTEGER PW_ILZ
+      LOGICAL PW_FIRST
+      %(complex_dp_format)s PW_EPS(0:3)
+      COMMON/%(proc_prefix)sPW_DIR/PW_EPS,PW_ILZ,PW_FIRST
+      %(complex_dp_format)s CONST
+      INTEGER MU
+      CONST=DCMPLX(DBLE(MULTIPLIER)/DBLE(SYMFACT),0D0)
+      CALL %(proc_prefix)sMERGE_WL(DWL,RANK,LCUT_SIZE,CONST,
+     & LOOPCOEFS(0,LOOP_GROUP_NUMBER))
+      DO MU=0,3
+        IF (PW_EPS(MU).EQ.(0D0,0D0)) CYCLE
+        CALL %(proc_prefix)sMERGE_WL(WL,RANK,LCUT_SIZE,CONST*PW_EPS(MU),
+     &   PCOEFS(0,1,LOOP_GROUP_NUMBER,MU))
+      ENDDO
+      IF (PW_FIRST) CALL %(proc_prefix)sMERGE_WL(WL,RANK,LCUT_SIZE,CONST,
+     & VCOEFS(0,LOOP_GROUP_NUMBER))
+      END
+
+      SUBROUTINE MP_%(proc_prefix)sPW_LI_CREATE_LOOP_COEFS(WL,DWL,RANK,LCUT_SIZE,
+     & LOOP_GROUP_NUMBER,SYMFACT,MULTIPLIER)
+C     As PW_LI_CREATE_LOOP_COEFS, in quadruple precision
+      USE %(proc_prefix)sPOLYNOMIAL_CONSTANTS
+      USE %(proc_prefix)sPW_DUAL, ONLY: PCOEFS => MPPWPCOEFS
+      IMPLICIT NONE
+      INTEGER NLOOPGROUPS
+      PARAMETER (NLOOPGROUPS=%(nloop_groups)d)
+      %(complex_mp_format)s WL(MAXLWFSIZE,0:LOOPMAXCOEFS-1,MAXLWFSIZE)
+      %(complex_mp_format)s DWL(MAXLWFSIZE,0:LOOPMAXCOEFS-1,MAXLWFSIZE)
+      INTEGER RANK, LCUT_SIZE, LOOP_GROUP_NUMBER, SYMFACT, MULTIPLIER
+      %(complex_mp_format)s LOOPCOEFS(0:LOOPMAXCOEFS-1,NLOOPGROUPS)
+      COMMON/%(proc_prefix)sMP_LCOEFS/LOOPCOEFS
+      %(complex_mp_format)s VCOEFS(0:LOOPMAXCOEFS-1,NLOOPGROUPS)
+      COMMON/%(proc_prefix)sMP_PW_LI_VCOEFS/VCOEFS
+      INTEGER PW_ILZ
+      LOGICAL PW_FIRST
+      %(complex_mp_format)s PW_EPS(0:3)
+      COMMON/%(proc_prefix)sMP_PW_DIR/PW_EPS,PW_ILZ,PW_FIRST
+      %(complex_mp_format)s CONST
+      INTEGER MU
+      CONST=CMPLX(REAL(MULTIPLIER,KIND=16)/REAL(SYMFACT,KIND=16),0.0E0_16,KIND=16)
+      CALL MP_%(proc_prefix)sMERGE_WL(DWL,RANK,LCUT_SIZE,CONST,
+     & LOOPCOEFS(0,LOOP_GROUP_NUMBER))
+      DO MU=0,3
+        IF (PW_EPS(MU).EQ.(0.0E0_16,0.0E0_16)) CYCLE
+        CALL MP_%(proc_prefix)sMERGE_WL(WL,RANK,LCUT_SIZE,CONST*PW_EPS(MU),
+     &   PCOEFS(0,1,LOOP_GROUP_NUMBER,MU))
+      ENDDO
+      IF (PW_FIRST) CALL MP_%(proc_prefix)sMERGE_WL(WL,RANK,LCUT_SIZE,CONST,
+     & VCOEFS(0,LOOP_GROUP_NUMBER))
+      END
+
+      LOGICAL FUNCTION %(proc_prefix)sONIA_LI_PW_PASS(H,ILZ,PASS,AMPL)
+C     A loop-induced process with a P-wave bound state: prepares the
+C     reduction pass PASS of the constituent helicity configuration H and
+C     direction ILZ, for the loop calls that follow: the derivative of the
+C     loop amplitudes (PASS=1: that of the counterterm amplitudes in AMPL,
+C     the loop coefficients and PCOEFS as built), and on the first direction
+C     their value (PASS=2: the value of the counterterm amplitudes, the loop
+C     coefficients VCOEFS, no propagator derivative). .FALSE. if the pass
+C     has no projector weight.
+      USE ALOHA_OBJECT
+      USE %(proc_prefix)sPOLYNOMIAL_CONSTANTS
+      USE %(proc_prefix)sPW_DUAL, ONLY: PWAMPL, PCOEFS => PWPCOEFS
+      IMPLICIT NONE
+      INTEGER NCOMB, NCTAMPS, NLOOPAMPS, NLOOPGROUPS, NBORNAMPS
+      PARAMETER (NCOMB=%(ncomb)d, NCTAMPS=%(nctamps)d, NLOOPAMPS=%(nloopamps)d)
+      PARAMETER (NLOOPGROUPS=%(nloop_groups)d, NBORNAMPS=%(nbornamps)d)
+      INCLUDE 'onia_loop_data.inc'
+      INTEGER H, ILZ, PASS
+      %(complex_dp_format)s AMPL(3,NLOOPAMPS)
+      %(complex_dp_format)s PR0(ONIA_NJZT,NCOMB,3), PR1(ONIA_NJZT,NCOMB,3)
+      LOGICAL PWVAL(NCOMB)
+      COMMON/%(proc_prefix)sPW_LI_PROJ/PR0,PR1,PWVAL
+      %(complex_dp_format)s W2(NBORNAMPS,NCOMB,3), VW(NBORNAMPS,0:3,NCOMB)
+      INTEGER FIRSTLZ(NCOMB)
+      LOGICAL LZLIVE(NCOMB,3)
+      COMMON/%(proc_prefix)sPW_WEIGHTS/W2,VW,FIRSTLZ,LZLIVE
+      %(complex_dp_format)s LOOPCOEFS(0:LOOPMAXCOEFS-1,NLOOPGROUPS)
+      COMMON/%(proc_prefix)sLCOEFS/LOOPCOEFS
+      %(complex_dp_format)s VCOEFS(0:LOOPMAXCOEFS-1,NLOOPGROUPS)
+      COMMON/%(proc_prefix)sPW_LI_VCOEFS/VCOEFS
+      INTEGER I, K, COMP
+      IF (PASS.EQ.1) THEN
+        %(proc_prefix)sONIA_LI_PW_PASS=ANY(PR0(1:ONIA_NJZT,H,ILZ).NE.(0D0,0D0))
+        COMP=1
+      ELSE
+        %(proc_prefix)sONIA_LI_PW_PASS=ILZ.EQ.FIRSTLZ(H).AND.PWVAL(H)
+        COMP=0
+      ENDIF
+      IF (.NOT.%(proc_prefix)sONIA_LI_PW_PASS) RETURN
+      DO I=1,NCTAMPS
+        DO K=1,3
+          AMPL(K,I)=PWAMPL(K,I)%%COMP(COMP)
+        ENDDO
+      ENDDO
+      IF (PASS.EQ.2) THEN
+        LOOPCOEFS(0:LOOPMAXCOEFS-1,1:NLOOPGROUPS)=VCOEFS(0:LOOPMAXCOEFS-1,1:NLOOPGROUPS)
+        PCOEFS=(0D0,0D0)
+      ENDIF
+      END
+
+      LOGICAL FUNCTION %(proc_prefix)sMP_ONIA_LI_PW_PASS(H,ILZ,PASS,AMPL)
+C     As ONIA_LI_PW_PASS, in quadruple precision
+      USE ALOHA_OBJECT
+      USE %(proc_prefix)sPOLYNOMIAL_CONSTANTS
+      USE %(proc_prefix)sPW_DUAL, ONLY: MPPWAMPL, PCOEFS => MPPWPCOEFS
+      IMPLICIT NONE
+      INTEGER NCOMB, NCTAMPS, NLOOPAMPS, NLOOPGROUPS, NBORNAMPS
+      PARAMETER (NCOMB=%(ncomb)d, NCTAMPS=%(nctamps)d, NLOOPAMPS=%(nloopamps)d)
+      PARAMETER (NLOOPGROUPS=%(nloop_groups)d, NBORNAMPS=%(nbornamps)d)
+      INCLUDE 'onia_loop_data.inc'
+      INTEGER H, ILZ, PASS
+      %(complex_mp_format)s AMPL(3,NLOOPAMPS)
+      %(complex_mp_format)s PR0(ONIA_NJZT,NCOMB,3), PR1(ONIA_NJZT,NCOMB,3)
+      LOGICAL PWVAL(NCOMB)
+      COMMON/%(proc_prefix)sMP_PW_LI_PROJ/PR0,PR1,PWVAL
+      %(complex_mp_format)s W2(NBORNAMPS,NCOMB,3), VW(NBORNAMPS,0:3,NCOMB)
+      INTEGER FIRSTLZ(NCOMB)
+      LOGICAL LZLIVE(NCOMB,3)
+      COMMON/%(proc_prefix)sMP_PW_WEIGHTS/W2,VW,FIRSTLZ,LZLIVE
+      %(complex_mp_format)s LOOPCOEFS(0:LOOPMAXCOEFS-1,NLOOPGROUPS)
+      COMMON/%(proc_prefix)sMP_LCOEFS/LOOPCOEFS
+      %(complex_mp_format)s VCOEFS(0:LOOPMAXCOEFS-1,NLOOPGROUPS)
+      COMMON/%(proc_prefix)sMP_PW_LI_VCOEFS/VCOEFS
+      INTEGER I, K, COMP
+      IF (PASS.EQ.1) THEN
+        %(proc_prefix)sMP_ONIA_LI_PW_PASS=ANY(PR0(1:ONIA_NJZT,H,ILZ).NE.(0.0E0_16,0.0E0_16))
+        COMP=1
+      ELSE
+        %(proc_prefix)sMP_ONIA_LI_PW_PASS=ILZ.EQ.FIRSTLZ(H).AND.PWVAL(H)
+        COMP=0
+      ENDIF
+      IF (.NOT.%(proc_prefix)sMP_ONIA_LI_PW_PASS) RETURN
+      DO I=1,NCTAMPS
+        DO K=1,3
+          AMPL(K,I)=MPPWAMPL(K,I)%%COMP(COMP)
+        ENDDO
+      ENDDO
+      IF (PASS.EQ.2) THEN
+        LOOPCOEFS(0:LOOPMAXCOEFS-1,1:NLOOPGROUPS)=VCOEFS(0:LOOPMAXCOEFS-1,1:NLOOPGROUPS)
+        PCOEFS=(0.0E0_16,0.0E0_16)
+      ENDIF
+      END
+
+      SUBROUTINE %(proc_prefix)sONIA_LI_ADD_PW(H,ILZ,PASS,AMPL)
+C     Adds the reduced pass PASS (ONIA_LI_PW_PASS) of the constituent
+C     helicity configuration H and direction ILZ to the projected loop
+C     amplitudes BL(K,I,O,T) of the signature O of the other helicities: the
+C     mixed component of the dual product of projector and amplitudes, the
+C     derivative with PR0(T,H,ILZ), the value with sum_ILZ PR1(T,H,ILZ)
+      IMPLICIT NONE
+      INTEGER NCOMB, NLOOPAMPS
+      PARAMETER (NCOMB=%(ncomb)d, NLOOPAMPS=%(nloopamps)d)
+      INCLUDE 'onia_loop_data.inc'
+      INTEGER H, ILZ, PASS
+      %(complex_dp_format)s AMPL(3,NLOOPAMPS)
+      %(complex_dp_format)s PR0(ONIA_NJZT,NCOMB,3), PR1(ONIA_NJZT,NCOMB,3)
+      LOGICAL PWVAL(NCOMB)
+      COMMON/%(proc_prefix)sPW_LI_PROJ/PR0,PR1,PWVAL
+      %(complex_dp_format)s BL(3,NLOOPAMPS,ONIA_NOTHERS,ONIA_NJZT)
+      COMMON/%(proc_prefix)sONIA_LI_AMPS/BL
+      %(complex_dp_format)s WT
+      INTEGER T, O
+      O=ONIA_OTHERS(H)
+      DO T=1,ONIA_NJZT
+        IF (PASS.EQ.1) THEN
+          WT=PR0(T,H,ILZ)
+        ELSE
+          WT=PR1(T,H,1)+PR1(T,H,2)+PR1(T,H,3)
+        ENDIF
+        IF (WT.EQ.(0D0,0D0)) CYCLE
+        BL(1:3,1:NLOOPAMPS,O,T)=BL(1:3,1:NLOOPAMPS,O,T)
+     &   +WT*AMPL(1:3,1:NLOOPAMPS)
+      ENDDO
+      END
+
+      SUBROUTINE %(proc_prefix)sMP_ONIA_LI_ADD_PW(H,ILZ,PASS,AMPL)
+C     As ONIA_LI_ADD_PW, in quadruple precision
+      IMPLICIT NONE
+      INTEGER NCOMB, NLOOPAMPS
+      PARAMETER (NCOMB=%(ncomb)d, NLOOPAMPS=%(nloopamps)d)
+      INCLUDE 'onia_loop_data.inc'
+      INTEGER H, ILZ, PASS
+      %(complex_mp_format)s AMPL(3,NLOOPAMPS)
+      %(complex_mp_format)s PR0(ONIA_NJZT,NCOMB,3), PR1(ONIA_NJZT,NCOMB,3)
+      LOGICAL PWVAL(NCOMB)
+      COMMON/%(proc_prefix)sMP_PW_LI_PROJ/PR0,PR1,PWVAL
+      %(complex_mp_format)s BL(3,NLOOPAMPS,ONIA_NOTHERS,ONIA_NJZT)
+      COMMON/%(proc_prefix)sMP_ONIA_LI_AMPS/BL
+      %(complex_mp_format)s WT
+      INTEGER T, O
+      O=ONIA_OTHERS(H)
+      DO T=1,ONIA_NJZT
+        IF (PASS.EQ.1) THEN
+          WT=PR0(T,H,ILZ)
+        ELSE
+          WT=PR1(T,H,1)+PR1(T,H,2)+PR1(T,H,3)
+        ENDIF
+        IF (WT.EQ.(0.0E0_16,0.0E0_16)) CYCLE
+        BL(1:3,1:NLOOPAMPS,O,T)=BL(1:3,1:NLOOPAMPS,O,T)
+     &   +WT*AMPL(1:3,1:NLOOPAMPS)
+      ENDDO
+      END
+
+      SUBROUTINE %(proc_prefix)sONIA_LI_COPY(IP,AMPL)
+C     AMPL = sqrt(FACT) times the projected loop amplitudes of the IP-th pair
+C     (O,T) (ONIA_LI_COPY of S waves)
+      IMPLICIT NONE
+      INTEGER NLOOPAMPS
+      PARAMETER (NLOOPAMPS=%(nloopamps)d)
+      INCLUDE 'onia_loop_data.inc'
+      INTEGER IP
+      %(complex_dp_format)s AMPL(3,NLOOPAMPS)
+      %(real_dp_format)s FACT
+      COMMON/%(proc_prefix)sONIA_LI_FACT/FACT
+      %(complex_dp_format)s BL(3,NLOOPAMPS,ONIA_NOTHERS,ONIA_NJZT)
+      COMMON/%(proc_prefix)sONIA_LI_AMPS/BL
+      INTEGER T, O
+      O=MOD(IP-1,ONIA_NOTHERS)+1
+      T=(IP-1)/ONIA_NOTHERS+1
+      AMPL(1:3,1:NLOOPAMPS)=SQRT(FACT)*BL(1:3,1:NLOOPAMPS,O,T)
+      END
+
+      SUBROUTINE %(proc_prefix)sMP_ONIA_LI_COPY(IP,AMPL)
+C     AMPL = sqrt(FACT) times the projected loop amplitudes of the IP-th pair
+C     (O,T) (ONIA_LI_COPY of S waves) in quadruple precision
+      IMPLICIT NONE
+      INTEGER NLOOPAMPS
+      PARAMETER (NLOOPAMPS=%(nloopamps)d)
+      INCLUDE 'onia_loop_data.inc'
+      INTEGER IP
+      %(complex_mp_format)s AMPL(3,NLOOPAMPS)
+      %(real_mp_format)s FACT
+      COMMON/%(proc_prefix)sMP_ONIA_LI_FACT/FACT
+      %(complex_mp_format)s BL(3,NLOOPAMPS,ONIA_NOTHERS,ONIA_NJZT)
+      COMMON/%(proc_prefix)sMP_ONIA_LI_AMPS/BL
+      INTEGER T, O
+      O=MOD(IP-1,ONIA_NOTHERS)+1
+      T=(IP-1)/ONIA_NOTHERS+1
+      AMPL(1:3,1:NLOOPAMPS)=SQRT(FACT)*BL(1:3,1:NLOOPAMPS,O,T)
+      END
+
+      SUBROUTINE %(proc_prefix)sONIA_LI_RESET()
+C     Clears the projected loop amplitudes (in both precisions) before the
+C     sum over the constituent helicity configurations
+      IMPLICIT NONE
+      INTEGER NLOOPAMPS
+      PARAMETER (NLOOPAMPS=%(nloopamps)d)
+      INCLUDE 'onia_loop_data.inc'
+      %(complex_dp_format)s BL(3,NLOOPAMPS,ONIA_NOTHERS,ONIA_NJZT)
+      COMMON/%(proc_prefix)sONIA_LI_AMPS/BL
+      %(complex_mp_format)s MPBL(3,NLOOPAMPS,ONIA_NOTHERS,ONIA_NJZT)
+      COMMON/%(proc_prefix)sMP_ONIA_LI_AMPS/MPBL
+      BL=(0D0,0D0)
+      MPBL=(0.0E0_16,0.0E0_16)
+      END
+
+      INTEGER FUNCTION %(proc_prefix)sONIA_LI_NPROJ()
+C     The number of pairs (O,T) of ONIA_LI_COPY
+      IMPLICIT NONE
+      INCLUDE 'onia_loop_data.inc'
+      %(proc_prefix)sONIA_LI_NPROJ=ONIA_NOTHERS*ONIA_NJZT
+      END
+
+      SUBROUTINE %(proc_prefix)sONIA_LI_PW_CLEAR()
+C     Clears the value coefficients and the polynomials of the propagator
+C     derivatives (in both precisions) before the coefficient construction
+C     of a direction
+      USE %(proc_prefix)sPOLYNOMIAL_CONSTANTS
+      USE %(proc_prefix)sPW_DUAL, ONLY: PWPCOEFS, MPPWPCOEFS
+      IMPLICIT NONE
+      INTEGER NLOOPGROUPS
+      PARAMETER (NLOOPGROUPS=%(nloop_groups)d)
+      %(complex_dp_format)s VCOEFS(0:LOOPMAXCOEFS-1,NLOOPGROUPS)
+      COMMON/%(proc_prefix)sPW_LI_VCOEFS/VCOEFS
+      %(complex_mp_format)s MPVCOEFS(0:LOOPMAXCOEFS-1,NLOOPGROUPS)
+      COMMON/%(proc_prefix)sMP_PW_LI_VCOEFS/MPVCOEFS
+      VCOEFS=(0D0,0D0)
+      MPVCOEFS=(0.0E0_16,0.0E0_16)
+      PWPCOEFS=(0D0,0D0)
+      MPPWPCOEFS=(0.0E0_16,0.0E0_16)
+      END
+
 ## }
 ## }
 
