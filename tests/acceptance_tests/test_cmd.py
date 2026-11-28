@@ -1517,7 +1517,9 @@ class TestCmdShell2(unittest.TestCase,
         the run and gives the choice to every instance
         (madmatrix_get/set_helicity_choice), so the lists of the flavors are
         in the choice: flag 4 of choice[0], then ncomb * (1 + iflavor) + ihel
-        for every row ihel of flavor iflavor.
+        for every row ihel of flavor iflavor. Where every flavor has the rows
+        of the union the choice is the union alone, as before
+        (test_standalone_umami_first_call, q q~ > e+ e-).
 
         u u~ > j j QCD=0 (as test_madmatrix_goodhel_filter): u u~ > d d~ is
         s-channel only and has fewer good helicities than u u~ > u u~. The

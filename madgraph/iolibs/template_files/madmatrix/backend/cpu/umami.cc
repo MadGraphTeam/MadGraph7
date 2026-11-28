@@ -890,8 +890,9 @@ extern "C"
   // flags -- 1 if --hel_recycling has to use the plain code (hr_check_stale,
   // SigmaKin.cc), 2 if the C-parity dedup holds (params.csymOk: every good row is
   // paired with its mirror, of the same |M|^2 at every scan point), 4 if the rows
-  // of each flavor follow -- then the rows of the helicity table that are kept,
-  // then (flag 4, a flavor-merged process) ncomb * ( 1 + iflavor ) + ihel for every
+  // of each flavor follow (a flavor-merged process where a flavor has fewer
+  // rows than the others) -- then the rows of the helicity table that are kept,
+  // then (flag 4) ncomb * ( 1 + iflavor ) + ihel for every
   // row ihel of flavor iflavor (ProcessParameters::goodHelFlavor). Returns the size
   // of the choice, written if it is at most `capacity`, or -1 while the instance is
   // still choosing.
@@ -899,7 +900,12 @@ extern "C"
   {
     UmamiInstance* instance = static_cast<UmamiInstance*>( handle );
     if( instance->learned < nlearn ) return -1;
-    const bool by_flavor = instance->good_hel_by_flavor && ProcessData::nmaxflavor > 1;
+    // the rows of each flavor only where one of them has fewer than the union:
+    // otherwise they carry nothing, and the choice is that of a single list
+    bool by_flavor = false;
+    if( instance->good_hel_by_flavor && ProcessData::nmaxflavor > 1 )
+      for( int i = 0; i < ProcessData::nmaxflavor * ProcessData::ncomb; i++ )
+        if( instance->good_hel[i % ProcessData::ncomb] && !instance->good_hel_flavor[i] ) by_flavor = true;
     int size = 1;
     for( bool good : instance->good_hel ) size += good ? 1 : 0;
     if( by_flavor )
