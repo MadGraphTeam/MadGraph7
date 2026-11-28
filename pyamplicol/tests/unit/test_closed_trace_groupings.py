@@ -102,3 +102,28 @@ def test_six_gluons_beside_a_quark_line_give_202_groupings_at_once() -> None:
     assert len(groupings) == 202
     assert groupings[:2] == (((1, 2),), ((1, 2, 5),))
     assert all(len(grouping) <= 3 for grouping in groupings)
+
+
+def test_a_colour_structure_ends_as_many_traces_as_it_has_leg_groups() -> None:
+    """The closed traces one interaction can end: the connected groups of its
+    legs, read in the compiled (``ufo_c_N``, ``ufo_c_dummy_...``) and UFO
+    (``N``, ``-N``) spellings; a sum of structures or an unreadable factor
+    gives no bound (``None``), so no grouping is dropped for it."""
+
+    from pyamplicol.generation.singlet_exchange import _closed_trace_capacity
+
+    def coad(index: str) -> str:
+        return f"spenso::coad(8,spynso3::ufo_c_{index})"
+
+    compiled_f = f"spenso::f({coad(1)},{coad(2)},{coad('dummy_1_adjoint')})*" + (
+        f"spenso::f({coad(3)},{coad(4)},{coad('dummy_1_adjoint')})"
+    )
+    compiled_pairs = f"spenso::g({coad(1)},{coad(2)})*spenso::g({coad(3)},{coad(4)})"
+    assert _closed_trace_capacity(f"spenso::f({coad(1)},{coad(2)},{coad(3)})") == 1
+    assert _closed_trace_capacity(compiled_f) == 1
+    assert _closed_trace_capacity(compiled_pairs) == 2
+    assert _closed_trace_capacity("f(1,2,-1)*f(3,4,-1)") == 1
+    assert _closed_trace_capacity("UFO::{}::Identity(1,2)*Identity(3,4)") == 2
+    assert _closed_trace_capacity("2*Identity(1,2)*Identity(3,4)") == 2
+    assert _closed_trace_capacity("f(1,2,3)+d(1,2,3)") is None
+    assert _closed_trace_capacity("unknown") is None

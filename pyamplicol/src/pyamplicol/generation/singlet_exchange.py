@@ -27,8 +27,10 @@ the external legs.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
+from fractions import Fraction
 from itertools import combinations
 
 from ..api.errors import GenerationError
@@ -281,40 +283,150 @@ def _analyse(
     )
 
 
-def _traces_fit_the_limits(
+_COMPILED_LEG = re.compile(r"ufo_c_(\d+)\b")
+_COMPILED_DUMMY = re.compile(r"ufo_c_(dummy_\w+)")
+_UFO_FACTOR = re.compile(r"[A-Za-z_]\w*\((?P<args>-?\d+(?:,-?\d+)*)\)")
+_COLOUR_COEFFICIENT = re.compile(r"-?\d+(?:\.\d+)?(?:/\d+)?")
+
+
+def _top_level_factors(expression: str) -> list[str] | None:
+    """The factors of a product, split at ``*`` outside parentheses; None for
+    a sum of structures."""
+
+    factors, depth, start = [], 0, 0
+    for position, character in enumerate(expression):
+        if character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+        elif depth == 0 and character in "+-" and position > start:
+            return None
+        elif depth == 0 and character == "*":
+            factors.append(expression[start:position])
+            start = position + 1
+    factors.append(expression[start:])
+    return factors
+
+
+def _closed_trace_capacity(colour_expression: str) -> int | None:
+    """How many closed traces one colour structure can end: the connected
+    groups of its legs, factors joined by their shared contraction indices.
+    Legs and contraction indices are read in the compiled form (``ufo_c_1``,
+    ``ufo_c_dummy_1_adjoint``) or the UFO one (``1``, ``-1``):
+    ``f(1,2,-1)*f(3,4,-1)`` gives 1, ``Identity(1,2)*Identity(3,4)`` gives 2.
+    None for anything else (a sum of structures, a factor without indices)."""
+
+    compact = re.sub(r"\s+", "", colour_expression)
+    factors = _top_level_factors(compact) if compact else None
+    if not factors:
+        return None
+    index_sets: list[set[str]] = []
+    for factor in factors:
+        legs = {f"leg{value}" for value in _COMPILED_LEG.findall(factor)}
+        dummies = {f"sum{value}" for value in _COMPILED_DUMMY.findall(factor)}
+        if not legs and not dummies:
+            match = _UFO_FACTOR.fullmatch(re.sub(r"UFO::(?:\{\}::)?", "", factor))
+            if match is not None:
+                values = [int(value) for value in match["args"].split(",")]
+                legs = {f"leg{value}" for value in values if value > 0}
+                dummies = {f"sum{-value}" for value in values if value < 0}
+            elif _COLOUR_COEFFICIENT.fullmatch(factor) is not None:
+                continue
+            else:
+                return None
+        index_sets.append(legs | dummies)
+    groups: list[set[str]] = []
+    for indices in index_sets:
+        joined = [group for group in groups if group & indices]
+        merged = set(indices).union(*joined)
+        groups = [group for group in groups if not group & indices] + [merged]
+    return sum(1 for group in groups if any(index.startswith("leg") for index in group))
+
+
+def _trace_closing_interactions(
     model: Model,
-    max_coupling_orders: Mapping[str, int] | None,
-    trace_count: int,
-) -> bool:
-    """Whether ``trace_count`` closed gluon traces fit in one tree within the
-    coupling-order limits.
+) -> tuple[tuple[int, dict[str, int]], ...] | None:
+    """(closed traces it can end, coupling orders) of every complete model
+    interaction whose coloured legs are gluons beside a colour singlet, or
+    None when that cannot be certified from the vertices and the contact
+    metadata (a contact step without its certificate or final step, a colour
+    structure ``_closed_trace_capacity`` cannot read).
 
-    The colour of a closed trace ends only at a vertex whose coloured legs are
-    gluons beside a colour singlet (the scalar-HEFT ``H g g``, ``H g g g`` and
-    ``H g g g g``), and the gluons of one such vertex belong to one trace, so
-    ``k`` traces need ``k`` such vertices: at least ``k`` times the smallest
-    value each coupling order takes on them. A grouping beyond that is proved
-    rootless; every other grouping is kept and the lanes find its trees (a
-    trace may close through a gluon between two singlet vertices,
-    ``t t~ > H* > g g* g > ...``)."""
+    A trilinear vertex is complete (one trace: ``delta^{ab}``). The steps of a
+    decomposed contact (``H g g g``, ``H g g g g``) are not: they join through
+    their term's contact-orbit certificate, which carries the term's particles
+    and colour structure, and the term's coupling orders sit on its final
+    step."""
 
-    if not max_coupling_orders or trace_count < 2:
-        return True
-    vertices = _gluon_singlet_vertices(model)
-    if not vertices:
-        return True
-    vertex_orders = [
-        {
+    def orders_of(vertex) -> dict[str, int]:
+        return {
             str(name).upper(): int(value)
             for name, value in model.vertex_coupling_orders(vertex)
         }
-        for vertex in vertices
-    ]
-    return all(
-        trace_count * min(orders.get(str(name).upper(), 0) for orders in vertex_orders)
-        <= int(limit)
-        for name, limit in max_coupling_orders.items()
-    )
+
+    closing = {
+        (int(vertex.kind), tuple(vertex.particles))
+        for vertex in _gluon_singlet_vertices(model)
+    }
+    found: list[tuple[int, dict[str, int]]] = []
+    # term id -> (certificate, orders of its final step, touches a singlet and gluons)
+    terms: dict[int, tuple[object, dict[str, int] | None, bool]] = {}
+    for vertex in model.vertices:
+        touches = (int(vertex.kind), tuple(vertex.particles)) in closing
+        if not model.vertex_is_internal_contact_fragment(vertex):
+            if touches:
+                found.append((1, orders_of(vertex)))
+            continue
+        try:
+            certificates, steps = model.vertex_contact_orbit_contracts(vertex.kind)
+        except (NotImplementedError, ValueError):
+            if touches:
+                return None
+            continue
+        if len(certificates) != 1 or not steps:
+            if touches:
+                return None
+            continue
+        (certificate,) = certificates
+        term_id = int(certificate.term_id)
+        _, orders, touched = terms.get(term_id, (certificate, None, False))
+        if any(step.stage == "final" for step in steps):
+            orders = orders_of(vertex)
+        terms[term_id] = (certificate, orders, touched or touches)
+    for certificate, orders, touched in terms.values():
+        if not touched:
+            continue
+        capacity = _closed_trace_capacity(str(certificate.color_expression))
+        if orders is None or not capacity:
+            return None
+        found.append((capacity, orders))
+    return tuple(found)
+
+
+def _traces_fit_the_limits(
+    interactions: tuple[tuple[int, dict[str, int]], ...] | None,
+    max_coupling_orders: Mapping[str, int] | None,
+    trace_count: int,
+) -> bool:
+    """Whether ``trace_count`` closed gluon traces can fit in one tree within
+    the coupling-order limits.
+
+    A closed trace's colour ends only at an interaction whose coloured legs are
+    gluons beside a colour singlet; one such interaction ends at most as many
+    traces as its colour structure has groups of legs, so k traces cost at
+    least k times the least order per trace over them (an uncertified model:
+    no bound, every grouping is kept and the lanes find its trees)."""
+
+    if not max_coupling_orders or trace_count < 2 or not interactions:
+        return True
+    for name, limit in max_coupling_orders.items():
+        least = min(
+            Fraction(orders.get(str(name).upper(), 0), capacity)
+            for capacity, orders in interactions
+        )
+        if trace_count * least > int(limit):
+            return False
+    return True
 
 
 def require_representable_singlet_exchange(
@@ -433,10 +545,11 @@ def closed_trace_groupings(
         )
     if analysis is None or not analysis.trace_groups:
         return ()
+    interactions = _trace_closing_interactions(model) if max_coupling_orders else None
     return disjoint_groupings(
         analysis.trace_groups,
         admit=lambda grouping: _traces_fit_the_limits(
-            model, max_coupling_orders, len(grouping)
+            interactions, max_coupling_orders, len(grouping)
         ),
     )
 
