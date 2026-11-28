@@ -131,6 +131,32 @@ pub(super) fn apply_rational_factor(values: &mut [f64], factor: NativeRationalFa
     }
 }
 
+/// Crossed members on a pattern-resolved companion need the core that evaluates
+/// them there (`rusticol.recurrence-companion-crossing.v1` among the requirements).
+#[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+pub(super) fn require_companion_crossing_capability(
+    template_id: &str,
+    companion: bool,
+    assignments: &[NativeUnionAssignment],
+    required_runtime_capabilities: &[String],
+) -> RusticolResult<()> {
+    let capability = crate::engine::RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY;
+    if companion
+        && assignments
+            .iter()
+            .any(|assignment| assignment.crossing != 0)
+        && !required_runtime_capabilities
+            .iter()
+            .any(|required| required == capability)
+    {
+        return Err(RusticolError::integrity(format!(
+            "flavour-union template {template_id:?} has crossed members on its pattern-resolved \
+             companion but does not require {capability}"
+        )));
+    }
+    Ok(())
+}
+
 /// Largest resolved assignment buffer (f64 values) kept between calls.
 const ASSIGNMENT_SCRATCH_KEEP: usize = 1 << 23;
 
@@ -2504,26 +2530,12 @@ impl NativeRuntime {
                 assignment.crossing = crossing;
                 assignments.push(assignment);
             }
-            // Crossed members on a companion need the core that evaluates them there.
-            if companion
-                && assignments
-                    .iter()
-                    .any(|assignment| assignment.crossing != 0)
-                && !template
-                    .required_runtime_capabilities
-                    .iter()
-                    .any(|capability| {
-                        capability
-                            == crate::engine::RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY
-                    })
-            {
-                return Err(RusticolError::integrity(format!(
-                    "flavour-union template {:?} has crossed members on its pattern-resolved \
-                     companion but does not require {}",
-                    template.id,
-                    crate::engine::RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY
-                )));
-            }
+            require_companion_crossing_capability(
+                &template.id,
+                companion,
+                &assignments,
+                &template.required_runtime_capabilities,
+            )?;
             self.flavour_union_assignments = Some(Arc::new(assignments));
             self.flavour_union_relabelling = Some(Box::new(relabelling));
         }

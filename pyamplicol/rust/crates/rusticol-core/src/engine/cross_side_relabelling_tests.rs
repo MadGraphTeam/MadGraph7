@@ -697,3 +697,58 @@ fn selector_only_lane_refuses_cross_side_relabelling_when_artifacts_are_supplied
     );
     eprintln!("selector-only relabellings: compared {compared}, cross-side refused {refused}");
 }
+
+/// A main/companion slot disagreement refuses every slot, so the pure-vector guard
+/// cannot be bypassed by one refused slot; agreement keeps the main verdicts.
+#[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+#[test]
+fn companion_slot_disagreement_refuses_the_whole_template() {
+    const R: NativeSlotCrossing = NativeSlotCrossing::Refused;
+    assert_eq!(&*combine_slot_crossings(&[W, V, W], &[W, V, W]), &[W, V, W]);
+    assert_eq!(&*combine_slot_crossings(&[W, V, W], &[W, R, W]), &[R, R, R]);
+    assert_eq!(&*combine_slot_crossings(&[W, V, W], &[W, V]), &[R, R, R]);
+    // g g > g g: slot 3 refused by the companion only.
+    let crossed = [2, 1, 0, 3];
+    let pure = |slots: Box<[NativeSlotCrossing]>| {
+        NativeUnionRelabelling::new(vec![21; 4], 2, None, 1, slots).unwrap()
+    };
+    let agreed = combine_slot_crossings(&[V, V, V, V], &[V, V, V, V]);
+    let error = pure(agreed)
+        .intern_crossing("gg", &crossed, false, None)
+        .unwrap_err();
+    assert!(error.to_string().contains("pure-vector"), "{error}");
+    let disagreed = combine_slot_crossings(&[V, V, V, V], &[V, V, V, R]);
+    let error = pure(disagreed)
+        .intern_crossing("gg", &crossed, false, None)
+        .unwrap_err();
+    assert!(
+        error.to_string().contains("crosses template slot 0"),
+        "{error}"
+    );
+}
+
+/// Crossed members on a pattern-resolved companion load only when the template
+/// requires `rusticol.recurrence-companion-crossing.v1`.
+#[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+#[test]
+fn crossed_companion_members_require_the_crossing_capability() {
+    let uncrossed = unit_assignment(
+        "t",
+        vec![1, 21, 1, 1, -1, 21],
+        (0..6).collect(),
+        false,
+        vec![0],
+    );
+    let mut crossed = uncrossed.clone();
+    crossed.crossing = 1;
+    let capability = RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY.to_owned();
+    let check = |companion: bool, assignments: &[NativeUnionAssignment], caps: &[String]| {
+        native_runtime::require_companion_crossing_capability("t", companion, assignments, caps)
+    };
+    let both = [uncrossed.clone(), crossed.clone()];
+    let error = check(true, &both, &[]).unwrap_err();
+    assert!(error.to_string().contains(&capability), "{error}");
+    check(true, &both, std::slice::from_ref(&capability)).unwrap();
+    check(false, &both, &[]).unwrap();
+    check(true, &[uncrossed], &[]).unwrap();
+}

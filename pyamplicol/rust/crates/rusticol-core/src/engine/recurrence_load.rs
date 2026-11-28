@@ -139,9 +139,10 @@ pub(super) fn load_recurrence_native_runtime(
     let slot_crossings = external_slot_crossings(&plan, &source_domains, |slot| {
         unit_crossing_phase(metadata, slot)
     });
-    // Crossed entries run on the companion's sources: both plans must admit a slot.
+    // Crossed entries run on a pattern-resolved companion's sources: both plans must agree.
     let slot_crossings = match helicity_selector_companion
         .as_ref()
+        .filter(|companion| companion.is_pattern_resolved())
         .and_then(|companion| companion.slot_crossings.as_deref())
     {
         Some(companion) => combine_slot_crossings(&slot_crossings, companion),
@@ -479,17 +480,17 @@ pub(super) fn external_slot_crossings(
         .collect()
 }
 
-/// Slot verdicts admitted by both plans (a disagreement refuses the slot).
+/// The main plan's slot verdicts when the companion's agree on every slot; any
+/// disagreement refuses every slot (keeps the pure-vector guard on the main verdicts).
 pub(super) fn combine_slot_crossings(
     main: &[NativeSlotCrossing],
     companion: &[NativeSlotCrossing],
 ) -> Box<[NativeSlotCrossing]> {
-    (0..main.len())
-        .map(|slot| match companion.get(slot) {
-            Some(verdict) if *verdict == main[slot] => main[slot],
-            _ => NativeSlotCrossing::Refused,
-        })
-        .collect()
+    if main == companion {
+        main.into()
+    } else {
+        vec![NativeSlotCrossing::Refused; main.len()].into()
+    }
 }
 
 /// Whether every SourceIR template of the particle at `slot` has a unit crossing phase.
