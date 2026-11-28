@@ -312,9 +312,11 @@ def test_the_correlated_lane_serves_what_the_compiled_mode_serves(
 ) -> None:
     """The correlated lane builds the compiled mode's amplitudes: it serves
     the Higgs exchange between the gluons and the top line (one open line
-    beside a two-gluon trace, and two traces beside the line) with the
-    compiled mode's Born, and refuses, with its own reason, a singlet joining
-    two quark lines through a vertex with gluons alone."""
+    beside a two-gluon trace, and two traces beside the line) and a singlet
+    joining two quark lines through a vertex with gluons alone, each with the
+    compiled mode's Born. What it refuses, by design, is a partial colour or
+    helicity coverage: every correlator interferes all colour sectors and sums
+    all helicities."""
 
     if importlib.util.find_spec("pyamplicol._rusticol") is None:
         pytest.skip("the Rusticol extension has not been built")
@@ -360,15 +362,34 @@ def test_the_correlated_lane_serves_what_the_compiled_mode_serves(
     ) == pytest.approx(
         complex(Runtime.load(tmp_path / "plain").evaluate(points)[0]).real, rel=1e-12
     )
-    # The refusal names the colour-correlated builder and no lane switch.
-    with pytest.raises(SingletExchangeColourError, match="not served yet") as refused:
-        Generator(_config("compiled", "full", {"QCD": 2, "QED": 1, "HIG": 1})).generate(
-            "g g > t t~ u u~",
-            tmp_path / "refused",
+    singlet_cycle = {"QCD": 1, "QED": 1, "HIG": 1}
+    (cycle_reference,) = _references("quark-lines").values()
+    cycle_points = cycle_reference["points"][:1]
+    for name, extra in (("cycle", {"correlators": correlators}), ("cycle-plain", {})):
+        Generator(_config("compiled", "full", singlet_cycle)).generate(
+            "d~ d > t~ t g",
+            tmp_path / name,
+            model=ModelSource.built_in_sm_heft(),
+            **extra,
+        )
+    assert float(
+        Runtime.load(tmp_path / "cycle").evaluate_correlated(cycle_points)[0].real
+    ) == pytest.approx(
+        complex(Runtime.load(tmp_path / "cycle-plain").evaluate(cycle_points)[0]).real,
+        rel=1e-12,
+    )
+    from pyamplicol.api.errors import GenerationError
+
+    partial = _config("compiled", "full", two_traces)
+    partial = replace(partial, process=replace(partial.process, max_color_sectors=1))
+    with pytest.raises(GenerationError, match="complete colour and helicity coverage"):
+        Generator(partial).generate(
+            "g g > t t~ g g",
+            tmp_path / "partial",
             model=ModelSource.built_in_sm_heft(),
             correlators=correlators,
         )
-    assert "Generate it in" not in str(refused.value)
+    assert not (tmp_path / "partial").exists()
     Generator(_config("compiled", "full", {"QCD": 0, "QED": 1, "HIG": 1})).generate(
         "g g > z z",
         tmp_path / "served-colourless",

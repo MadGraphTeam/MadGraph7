@@ -514,23 +514,20 @@ gluons and the rest of a tree:
   `u u~ > z g g`, `g g > u u~ d d~` through `g g > H > Z Z`);
 - two or more traces beside a line or without one (`g g > t t~ g g`,
   `g g > g g` at `HIG = 2`);
-- a trace of three gluons (`t g > t g g`).
+- a trace of three gluons (`t g > t g g`);
+- a colour singlet that the effective vertex joins, through gluons, to two
+  quark lines, closing a cycle of complete lines (`d~ d > t~ t g`,
+  `g g > t t~ u u~` at `HIG >= 1`).
 
 Each of their colour dipoles equals MadGraph's colour-flow amplitudes
 contracted with explicit SU(3) matrices, at full colour, and their LC and NLC
 Borns equal the ordinary compiled and recurrence artifacts of that accuracy.
 
-Refused at generation, with a typed `SingletExchangeColourError`:
-
-- a colour singlet that the effective vertex joins, through gluons, to two
-  quark lines (`d~ d > t~ t g`, `g g > t t~ u u~` at `HIG >= 1`): the
-  correlated builder does not build these trees; `max_coupling_orders` with
-  `HIG = 0` gives the correlators without them;
-- by design, a partial colour or helicity coverage (`process.max_color_sectors`,
-  `process.selected_color_sector_ids`, `process.selected_source_helicities`):
-  a colour correlator interferes every colour sector and sums every helicity,
-  so a partial plan has no correct correlator. Generate the correlations in an
-  inclusive artifact.
+By design, a partial colour or helicity coverage (`process.max_color_sectors`,
+`process.selected_color_sector_ids`, `process.selected_source_helicities`) is
+refused at generation: a colour correlator interferes every colour sector and
+sums every helicity, so a partial plan has no correct correlator. Generate the
+correlations in an inclusive artifact.
 
 ## References
 

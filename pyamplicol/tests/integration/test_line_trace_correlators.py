@@ -8,8 +8,9 @@ correlated lane builds the compiled mode's amplitudes, so it serves the
 classes the compiled mode serves: a closed trace beside one or more open
 lines (``g g > u u~ d d~`` through ``g g > H > Z Z``), two or more traces
 beside a line or without one (``g g > t t~ g g``), a trace of three gluons
-(``t g > t g g``); a singlet that joins two quark lines through a vertex
-with gluons alone is refused, typed. For the served classes:
+(``t g > t g g``), and a singlet that joins two quark lines through a vertex
+with gluons alone, closing a cycle of complete lines (``d~ d > t~ t g``,
+``g g > t t~ u u~``). For every class:
 
 * VALUES: the correlated Born equals the recurrence mode's value of the
   same request and MadGraph heft (fixtures), on two points, and every colour
@@ -72,6 +73,8 @@ def _points(process: str) -> list[list[list[float]]]:
         "madgraph-split-orders-heft.json",
         "madgraph-split-orders-heft-lines-beside-trace.json",
         "madgraph-split-orders-heft-line-trace-two-traces.json",
+        "madgraph-split-orders-heft-quark-lines.json",
+        "madgraph-split-orders-heft-line-trace-two-lines.json",
     ):
         payload = json.loads((_FIXTURES / name).read_text(encoding="utf-8"))
         for entry in payload["processes"]:
@@ -109,6 +112,11 @@ def _config(
 _TWO_LINES = ("g g > u u~ d d~", {"QCD": 0, "QED": 3, "HIG": 1})
 _TWO_TRACES = ("g g > t t~ g g", {"QCD": 0, "QED": 2, "HIG": 2})
 _THREE_GLUON_TRACE = ("t g > t g g", {"QCD": 1, "QED": 1, "HIG": 1})
+# A singlet joining two quark lines: alone (HIG 1, one QCD and one QED
+# vertex), with every other tree, and beside a closed trace.
+_SINGLET_CYCLE = ("d~ d > t~ t g", {"QCD": 1, "QED": 1, "HIG": 1})
+_SINGLET_CYCLE_ALL = ("d~ d > t~ t g", {"QCD": 99, "QED": 99, "HIG": 1})
+_SINGLET_CYCLE_TRACE = ("g g > t t~ u u~", {"QCD": 2, "QED": 1, "HIG": 1})
 
 _CASES = (
     pytest.param("g g > t t~", {"QCD": 0, "QED": 1, "HIG": 1}, id="higgs-only"),
@@ -120,6 +128,11 @@ _CASES = (
     pytest.param(*_TWO_LINES, id="trace-beside-two-lines"),
     pytest.param(*_THREE_GLUON_TRACE, id="three-gluon-trace"),
     pytest.param(*_TWO_TRACES, id="two-traces-beside-a-line", marks=_NIGHTLY),
+    pytest.param(*_SINGLET_CYCLE, id="singlet-between-lines"),
+    pytest.param(*_SINGLET_CYCLE_ALL, id="singlet-between-lines-all-orders"),
+    pytest.param(
+        *_SINGLET_CYCLE_TRACE, id="singlet-between-lines-beside-a-trace", marks=_NIGHTLY
+    ),
 )
 
 
@@ -209,7 +222,11 @@ def test_every_matrix_entry_equals_an_explicit_su3_contraction(
         sector_id: _sector_tensor(sector, representations)
         for sector_id, sector in plan.items()
     }
-    assert any(sector.kind == "lines-and-traces" for sector in plan.values())
+    # A singlet cycle lives in open-line sectors; every other case has a
+    # closed trace beside its lines or traces alone.
+    singlet_cycle = (process, orders) in (_SINGLET_CYCLE, _SINGLET_CYCLE_ALL)
+    kinds = {sector.kind for sector in plan.values()}
+    assert ("open-lines" in kinds) if singlet_cycle else ("lines-and-traces" in kinds)
     # The rebuilt plan is the artifact's: each coherent group's colour word is
     # its sector's flattened word.
     for group in record["coherent_groups"]:
@@ -417,6 +434,13 @@ def _exact(weight) -> complex:
         pytest.param(*_TWO_LINES, id="trace-beside-two-lines"),
         pytest.param(*_THREE_GLUON_TRACE, id="three-gluon-trace"),
         pytest.param(*_TWO_TRACES, id="two-traces-beside-a-line", marks=_NIGHTLY),
+        pytest.param(*_SINGLET_CYCLE, id="singlet-between-lines"),
+        pytest.param(*_SINGLET_CYCLE_ALL, id="singlet-between-lines-all-orders"),
+        pytest.param(
+            *_SINGLET_CYCLE_TRACE,
+            id="singlet-between-lines-beside-a-trace",
+            marks=_NIGHTLY,
+        ),
     ],
 )
 def test_the_correlated_born_inherits_the_colour_accuracy(
@@ -504,45 +528,6 @@ def test_spin_correlations_keep_ward_identity_and_completeness(
     assert total == pytest.approx(born, rel=1e-12)
 
 
-# A colour singlet joining two quark lines through a vertex with gluons
-# alone: refused, typed, by the correlated builder.
-@pytest.mark.parametrize(
-    ("process", "orders", "reason"),
-    [
-        pytest.param(
-            "g g > t t~ u u~",
-            {"QCD": 2, "QED": 1, "HIG": 1},
-            "joins two quark lines",
-            id="singlet-between-two-lines",
-        ),
-    ],
-)
-def test_the_classes_the_compiled_mode_refuses_are_refused(
-    tmp_path: Path, process: str, orders, reason: str
-) -> None:
-    from pyamplicol.generation.singlet_exchange import SingletExchangeColourError
-
-    if importlib.util.find_spec("pyamplicol._rusticol") is None:
-        pytest.skip("the Rusticol extension has not been built")
-    path = tmp_path / "artifact"
-    with pytest.raises(SingletExchangeColourError, match=reason) as refusal:
-        Generator(_config(orders)).generate(
-            process,
-            path,
-            model=ModelSource.built_in_sm_heft(),
-            correlators=CorrelatorConfig(
-                color_correlations=(ColorCorrelator.dipole("T1_1", 1, 1),)
-            ),
-        )
-    # The true reason, without a remedy that cannot work: a correlated request
-    # is built from compiled amplitudes in every mode.
-    message = str(refusal.value)
-    assert "colour-correlated matrix elements" in message
-    assert "not served yet" in message
-    assert "recurrence" not in message and "on-the-fly" not in message
-    assert not path.exists()
-
-
 _SERVED = (
     pytest.param("g g > t t~", {"QCD": 0, "QED": 1, "HIG": 1}, "line-trace"),
     pytest.param("g g > t t~", {"QCD": 2, "QED": 1, "HIG": 1}, "line-trace"),
@@ -552,6 +537,8 @@ _SERVED = (
     pytest.param("g g > g g", {"QCD": 2, "QED": 0, "HIG": 2}, "line-trace-traces-only"),
     pytest.param(*_TWO_LINES, "lines-beside-trace"),
     pytest.param(*_TWO_TRACES, "line-trace-two-traces"),
+    pytest.param(*_SINGLET_CYCLE_ALL, "quark-lines"),
+    pytest.param(*_SINGLET_CYCLE_TRACE, "line-trace-two-lines"),
 )
 
 
@@ -615,6 +602,9 @@ def test_the_correlated_born_equals_recurrence_and_madgraph(
         pytest.param(*_TWO_LINES, id="trace-beside-two-lines"),
         pytest.param(*_TWO_TRACES, id="two-traces-beside-a-line"),
         pytest.param(*_THREE_GLUON_TRACE, id="three-gluon-trace"),
+        pytest.param(*_SINGLET_CYCLE, id="singlet-between-lines"),
+        pytest.param(*_SINGLET_CYCLE_ALL, id="singlet-between-lines-all-orders"),
+        pytest.param(*_SINGLET_CYCLE_TRACE, id="singlet-between-lines-beside-a-trace"),
     ],
 )
 def test_the_dipoles_equal_madgraph_colour_flow_amplitudes(
