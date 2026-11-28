@@ -122,8 +122,9 @@ def test_truncated_colour_of_closed_traces_matches_madgraph(
     if mode == "eager" and process == "g g > g g g":
         refusal = "trace of three or more gluons"
     elif mode == "eager" and process == "g g > g g g g":
-        # Three closed traces: the eager mode refuses, typed.
-        refusal = "three or more gluon traces"
+        # Three closed traces, some groupings with traces of three gluons: the
+        # eager mode refuses, typed, naming the first uncarried sector.
+        refusal = "three or more gluon"
     if refusal is not None:
         with pytest.raises(SingletExchangeColourError, match=refusal):
             Generator(_config(mode, accuracy, orders)).generate(
