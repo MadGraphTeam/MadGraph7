@@ -305,35 +305,45 @@ def test_rebinding_follows_madgraph_heft(generate, tag: str, parameters, mode: s
 def test_two_closed_traces_beside_the_top_line(generate) -> None:
     """``g g > t t~ g g`` through two Higgs bosons alone: two closed traces
     beside the open line; only the three pairings of the gluons are non-zero
-    at leading colour, and every lane agrees at full and leading colour."""
+    at leading colour, and the recurrence, on-the-fly and compiled lanes agree
+    at leading, next-to-leading and full colour (full: MadGraph), flow by
+    flow at leading colour. The eager mode refuses, typed."""
 
     orders = {"QCD": 0, "QED": 2, "HIG": 2}
     reference = _references("line-trace-two-traces")["g g > t t~ g g QCD=0 QED=2 HIG=2"]
     points = reference["points"]
-    for accuracy in ("full", "lc"):
-        for mode in _DAG_MODES:
-            # Two closed traces beside an open line: the compiled colour
-            # engine of this version refuses, typed.
-            with pytest.raises(SingletExchangeColourError, match="two or more"):
-                generate("g g > t t~ g g", mode, accuracy, orders)
-        values = {
-            mode: _real(
-                Runtime.load(
-                    generate("g g > t t~ g g", mode, accuracy, orders)
-                ).evaluate(points)
-            )
-            for mode in _MODES
-            if mode not in _DAG_MODES
+    served = ("recurrence", "on-the-fly", "compiled")
+    for accuracy in ("full", "nlc", "lc"):
+        # Two closed traces beside an open line: the eager mode refuses.
+        with pytest.raises(SingletExchangeColourError, match="two or more"):
+            generate("g g > t t~ g g", "eager", accuracy, orders)
+        runtimes = {
+            mode: Runtime.load(generate("g g > t t~ g g", mode, accuracy, orders))
+            for mode in served
         }
-        for value, target in zip(
-            values["on-the-fly"], values["recurrence"], strict=True
-        ):
-            assert value == pytest.approx(target, rel=1e-12, abs=0.0)
+        values = {
+            mode: _real(runtime.evaluate(points)) for mode, runtime in runtimes.items()
+        }
+        for mode in ("on-the-fly", "compiled"):
+            for value, target in zip(values[mode], values["recurrence"], strict=True):
+                assert value == pytest.approx(target, rel=1e-12, abs=0.0), mode
         if accuracy == "full":
             for value, expected in zip(
                 values["recurrence"], reference["total"], strict=True
             ):
                 assert value == pytest.approx(expected, rel=1e-12, abs=0.0)
+        if accuracy == "lc":
+            flows = [flow.id for flow in runtimes["recurrence"].physics.color_flows]
+            assert {
+                flow.id for flow in runtimes["compiled"].physics.color_flows
+            } == set(flows)
+            for flow in flows:
+                for value, target in zip(
+                    _real(runtimes["compiled"].evaluate(points, color_flows=[flow])),
+                    _real(runtimes["recurrence"].evaluate(points, color_flows=[flow])),
+                    strict=True,
+                ):
+                    assert value == pytest.approx(target, rel=1e-12, abs=1e-300), flow
     runtime = Runtime.load(generate("g g > t t~ g g", "recurrence", "lc", orders))
     nonzero = {
         flow.id
@@ -341,6 +351,54 @@ def test_two_closed_traces_beside_the_top_line(generate) -> None:
         if any(runtime.evaluate(points, color_flows=[flow.id]))
     }
     assert nonzero == {"flow:3,4|1,2|5,6", "flow:3,4|1,5|2,6", "flow:3,4|1,6|2,5"}
+
+
+@_NIGHTLY
+def test_two_closed_traces_beside_the_top_line_compiled_subsets(
+    generate, tmp_path: Path
+) -> None:
+    """The compiled mode serves a cap and each single sector of the
+    two-trace pairings: the kept flows have their complete values and the
+    selection sums them."""
+
+    orders = {"QCD": 0, "QED": 2, "HIG": 2}
+    process = "g g > t t~ g g"
+    reference = _references("line-trace-two-traces")["g g > t t~ g g QCD=0 QED=2 HIG=2"]
+    points = reference["points"]
+    complete = Runtime.load(generate(process, "compiled", "lc", orders))
+    flows = [flow.id for flow in complete.physics.color_flows]
+    values = {
+        flow: _real(complete.evaluate(points, color_flows=[flow])) for flow in flows
+    }
+    # The pairings are the plan's sectors 42, 43 and 44 (of 45).
+    pairings = ("flow:3,4|1,2|5,6", "flow:3,4|1,5|2,6", "flow:3,4|1,6|2,5")
+    selections: list[dict[str, object]] = [
+        {"selected_color_sector_ids": [sector]} for sector in (42, 43, 44)
+    ]
+    selections.append({"max_color_sectors": 43})
+    for index, selection in enumerate(selections):
+        path = tmp_path / f"s{index}"
+        Generator(_config("compiled", "lc", orders, **selection)).generate(
+            process, path, model=ModelSource.built_in_sm_heft()
+        )
+        subset = Runtime.load(path)
+        kept = [flow.id for flow in subset.physics.color_flows]
+        expected = [
+            math.fsum(values[flow][i] for flow in kept) for i in range(len(points))
+        ]
+        for value, target in zip(_real(subset.evaluate(points)), expected, strict=True):
+            assert value == pytest.approx(target, rel=1e-12, abs=1e-300), selection
+        for flow in kept:
+            for value, target in zip(
+                _real(subset.evaluate(points, color_flows=[flow])),
+                values[flow],
+                strict=True,
+            ):
+                assert value == pytest.approx(target, rel=1e-12, abs=1e-300), flow
+        if "selected_color_sector_ids" in selection:
+            assert kept == [pairings[index]]
+        else:
+            assert pairings[0] in kept and len(kept) == 43
 
 
 # Traces alone (no quark line): Higgs exchanges between gluon pairs, alone and
