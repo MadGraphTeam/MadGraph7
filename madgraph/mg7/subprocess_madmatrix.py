@@ -13,6 +13,43 @@ from madgraph.mg7.common import logger, me_parameters, mlm_clustering_history, m
 from madgraph.iolibs.template_files.mg7.custom_function_loader import load_surrogate
 from madgraph.mg7.observables import _flavor_options, build_observable, clean_pids, decay_products, observable_pids, pid_is_qcd
 
+# madnis.enable = "auto" weighs the cost of training against the generation
+# time it saves (see madnis_cost_estimate). The constants were calibrated on an
+# Apple M-series CPU with p p > t t~ j j: 353 s of training (estimate 368 s),
+# and VEGAS needs 138 samples per event at 1M events, 13.7 after training.
+# It breaks even around 4M events, as estimated. A GPU trains faster, so auto
+# trains less there than would pay off: enable = true forces it.
+# VEGAS samples per unweighted event, over the weight spread of the survey
+# (sum of mean |w| * (1 + rsd^2) over the channels, divided by sum of mean
+# |w|; 73 for p p > t t~ j j). Measured at 1M events, where training can pay
+# off: at 10k, the warm-up of the unweighting makes it 4-7.
+MADNIS_AUTO_VEGAS_SAMPLES_PER_SPREAD = 2.
+# Factor by which training cuts the samples per unweighted event, on the low
+# side of the measured ones (10 for p p > t t~ j j, 22 for p p > t t~ t t~).
+MADNIS_AUTO_SAMPLE_GAIN = 10.
+# Wall time per training sample, matrix element excluded: the networks'
+# forward and backward passes (p p > t t~ j j trains in 353 s, estimate 368 s;
+# p p > t t~ t t~ in ~50 s, estimate 46 s).
+MADNIS_AUTO_TRAIN_SECONDS_PER_SAMPLE = 18e-6
+
+
+@dataclass
+class SurveyEstimate:
+    """What the multichannel survey says about one subprocess, for the
+    madnis.enable = "auto" decision (see madnis_cost_estimate)."""
+    # sum over channels of mean |w| * (1 + rsd^2), over the sum of mean |w|:
+    # VEGAS needs about MADNIS_AUTO_VEGAS_SAMPLES_PER_SPREAD times this many
+    # samples per unweighted event. Unlike the survey max weight, it does not
+    # depend on the truncation budget, i.e. on the number of events.
+    weight_spread: float
+    # wall time per sampled point of the survey, matrix element included
+    sample_seconds: float
+    # events this subprocess will generate: its share of the total |sigma|
+    events: float
+    # channels MadNIS would train (after simplify_phasespace in "both" mode)
+    train_channels: int
+
+
 if TYPE_CHECKING:
     from madgraph.mg7.madgraph_process import MadgraphProcess
 
@@ -761,13 +798,13 @@ class MadgraphSubprocess:
             symfact=[None],
         )
 
-    def simplify_phasespace(
-        self,
-        multi_phasespace: PhaseSpace,
-        cross_sections: list[float]
-    ) -> PhaseSpace | None:
-        assert multi_phasespace.mode == "multichannel"
-
+    def kept_channels(
+        self, multi_phasespace: PhaseSpace, cross_sections: list[float]
+    ) -> list[int] | None:
+        """Channels simplify_phasespace keeps (the others are folded into one
+        flat channel): the largest ones, up to 1 - combine_channel_threshold
+        of the cross-section, and any mapping a flavor the larger ones do not.
+        None when there is nothing to fold, i.e. at most one channel would go."""
         threshold = 1 - self.process.run_card["phasespace"]["combine_channel_threshold"]
         kept_channels = []
         tot_cs = sum(cross_sections)
@@ -795,6 +832,18 @@ class MadgraphSubprocess:
                     or cum_cs / tot_cs < threshold:
                 kept_channels.append(index)
         if len(kept_channels) >= len(cross_sections) - 1:
+            return None
+        return kept_channels
+
+    def simplify_phasespace(
+        self,
+        multi_phasespace: PhaseSpace,
+        cross_sections: list[float]
+    ) -> PhaseSpace | None:
+        assert multi_phasespace.mode == "multichannel"
+
+        kept_channels = self.kept_channels(multi_phasespace, cross_sections)
+        if kept_channels is None:
             return multi_phasespace
 
         channels = []
@@ -1176,30 +1225,63 @@ class MadgraphSubprocess:
         element evaluations."""
         return 0.8
 
-    def set_madnis_auto_settings(self, rsd: float, random_dim: int):
+    def madnis_cost_estimate(
+        self, survey: SurveyEstimate, settings: dict
+    ) -> tuple[float, float]:
+        """(training seconds, generation seconds saved) of MadNIS for this
+        subprocess, estimated from its survey and the MadNIS settings.
+
+        Without MadNIS, each unweighted event takes about
+        MADNIS_AUTO_VEGAS_SAMPLES_PER_SPREAD * weight_spread samples, and
+        training cuts that by MADNIS_AUTO_SAMPLE_GAIN. Training runs
+        train_batches batches of batch_size_offset + batch_size_per_channel *
+        channels samples, each costing the networks' passes plus, for the
+        unbuffered steps, a matrix element."""
+        if survey.weight_spread <= 0 or survey.events <= 0:
+            return 0., 0.
+        vegas_seconds = (
+            survey.events * MADNIS_AUTO_VEGAS_SAMPLES_PER_SPREAD
+            * survey.weight_spread * survey.sample_seconds
+        )
+        saved = vegas_seconds * (1. - 1. / MADNIS_AUTO_SAMPLE_GAIN)
+        batch_size = (
+            self.process.run_card["madnis"]["batch_size_offset"]
+            + settings["batch_size_per_channel"] * survey.train_channels
+        )
+        sample_seconds = (
+            MADNIS_AUTO_TRAIN_SECONDS_PER_SAMPLE
+            + (1. - settings["buffered_steps_fraction"]) * survey.sample_seconds
+        )
+        training = settings["train_batches"] * batch_size * sample_seconds
+        return training, saved
+
+    def set_madnis_auto_settings(
+        self, rsd: float, random_dim: int, survey: SurveyEstimate | None = None
+    ):
         """Choose the MadNIS settings of this subprocess from the relative
         spread rsd of the survey. random_dim is the smallest number of random
         numbers of its channels: a normalizing flow needs at least two, so a
-        one-dimensional phase space (a 2 -> 1 process) never uses MadNIS."""
+        one-dimensional phase space (a 2 -> 1 process) never uses MadNIS.
+
+        With enable = "auto", a subprocess with two outgoing particles never
+        trains, a gridpack always does (its events are not known yet), and
+        any other trains when the training time estimated from survey is
+        below the generation time it saves (madnis_cost_estimate): training
+        is a fixed cost of tens of seconds to minutes per subprocess, worth
+        it only for many events or a poor unweighting efficiency. Without a
+        survey estimate, it does not train."""
         madnis_args = self.process.run_card["madnis"]
         n_out = len(self.meta["outgoing"])
-        n_events = self.process.run_card["generation"]["events"]
         is_gridpack = self.process.run_card["gridpack"]["save_gridpack"]
         train_batches = madnis_args["train_batches"]
         hidden_dim = min(max(int((7 * rsd) / 32) * 32 + 64, 64), 256)
         flow_layers = 3 if rsd < 32 else 4
         lr = min(max((10000 - train_batches) / 8000 * 7e-4 + 3e-4, 3e-4), 1e-3)
-        if n_out <= 2:
-            enable = False
-        elif n_out == 3:
-            enable = rsd > 10. or n_events > 1000000 or is_gridpack
-        else:
-            enable = True
         fixed_cwnet_fraction = max(0.33, 1.0 - 10000. / train_batches)
         batch_size_per_channel = min(max(int((7 * rsd) / 32) * 32 + 64, 128), 512)
 
         self.madnis_settings = {
-            "enable": enable,
+            "enable": "auto",
             "flow_layers": flow_layers,
             "flow_hidden_dim": hidden_dim,
             "discrete_hidden_dim": hidden_dim,
@@ -1214,6 +1296,28 @@ class MadgraphSubprocess:
             run_card_value = madnis_args[key]
             if run_card_value != "auto":
                 self.madnis_settings[key] = run_card_value
+        # (training, saved) seconds, reported by MadgraphProcess.survey
+        self.madnis_estimate = None
+        if self.madnis_settings["enable"] == "auto":
+            if n_out <= 2:
+                enable = False
+            elif is_gridpack:
+                enable = True
+            elif survey is None:
+                enable = False
+            else:
+                self.madnis_estimate = self.madnis_cost_estimate(
+                    survey, self.madnis_settings)
+                training, saved = self.madnis_estimate
+                enable = saved > training
+                logger.debug(
+                    "subprocess %s: survey weight spread %.3g, %.0f events, "
+                    "%d channels: MadNIS training ~%.3g s for ~%.3g s of "
+                    "generation saved",
+                    self.subproc_id, survey.weight_spread, survey.events,
+                    survey.train_channels, training, saved,
+                )
+            self.madnis_settings["enable"] = enable
         self.madnis_supported = random_dim >= 2
         if not self.madnis_supported and self.madnis_settings["enable"]:
             logger.warning(

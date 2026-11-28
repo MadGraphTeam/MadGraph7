@@ -749,9 +749,17 @@ restores them. The settings above, ``weighted_histograms``, ``postprocessing_his
 `MadNIS <https://arxiv.org/abs/2212.06172>`_ trains neural networks to improve the phase-space
 sampling. It needs PyTorch. ``enable`` can be ``true``, ``false`` or ``"auto"``. In auto
 mode, MG7 surveys first and then decides for each subprocess. Processes with two outgoing
-particles never use MadNIS. Three outgoing particles use it if the survey is noisy, if more
-than a million events are requested or if a gridpack is built. Four or more outgoing
-particles always use it. Auto mode also sizes the networks and picks the learning rate.
+particles never use MadNIS, and a gridpack always does. Otherwise MG7 compares two
+estimates. The first is the training time, from the number of channels and the network
+settings. The second is the event-generation time training would save, from the spread
+of the survey weights, the time per survey point and the subprocess's share of the
+events. A subprocess trains only if the time saved is larger. Training takes tens of
+seconds to a few minutes per subprocess on a CPU, so it rarely pays off below a few
+million events. ``p p > t t~ j j`` at 10k events, for example, takes about 10 s with
+VEGAS alone against about 6 min with MadNIS. The log reports the two estimates. Set
+``enable = true`` to train anyway, which can be worth it on a GPU, where training is
+faster than these estimates assume. Auto mode also sizes the networks and picks the
+learning rate.
 The parameters marked ``"auto"`` below are chosen this way, and setting one yourself
 overrides this.
 

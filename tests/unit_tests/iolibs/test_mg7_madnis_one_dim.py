@@ -69,7 +69,18 @@ def subprocess_stub(subproc_id, n_out, card, cls=None):
         launch.MadgraphSubprocess.set_madnis_auto_settings, stub)
     stub.auto_buffered_steps_fraction = types.MethodType(
         cls.auto_buffered_steps_fraction, stub)
+    stub.madnis_cost_estimate = types.MethodType(
+        launch.MadgraphSubprocess.madnis_cost_estimate, stub)
     return stub
+
+
+def survey_estimate(events, weight_spread=73., train_channels=3):
+    """A p p > t t~ j j-like survey: 410 VEGAS samples per event, 0.7 us
+    per sample on a CPU."""
+    from madgraph.mg7.subprocess_madmatrix import SurveyEstimate
+    return SurveyEstimate(
+        weight_spread=weight_spread, sample_seconds=0.7e-6, events=events,
+        train_channels=train_channels)
 
 
 @unittest.skipIf(launch is None, 'madspace not available')
@@ -156,6 +167,80 @@ class TestMadnisOneDimension(unittest.TestCase):
         self.assertEqual(trained_ps.channels, ['b'])
         process.build_event_generator.assert_called_once_with([z_ps, trained_ps])
         self.assertTrue(process.madnis_trained)
+
+
+@unittest.skipIf(launch is None, 'madspace not available')
+class TestMadnisAutoCost(unittest.TestCase):
+    """enable = "auto" trains a subprocess only when the training time is
+    below the generation time it saves: p p > t t~ j j at 10k events trained
+    for 6 min to save 3 s."""
+
+    def subprocess(self, n_out=4, events=10000, enable='auto', gridpack=False):
+        card = run_card(enable)
+        card['madnis']['batch_size_offset'] = 512
+        card['generation']['events'] = events
+        card['gridpack']['save_gridpack'] = gridpack
+        return subprocess_stub(0, n_out, card)
+
+    def test_few_events_do_not_pay_for_training(self):
+        subproc = self.subprocess()
+        subproc.set_madnis_auto_settings(10., 7, survey_estimate(10000))
+        self.assertFalse(subproc.madnis_settings['enable'])
+        training, saved = subproc.madnis_estimate
+        self.assertGreater(training, 5 * saved)
+
+    def test_many_events_pay_for_training(self):
+        subproc = self.subprocess(events=5000000)
+        subproc.set_madnis_auto_settings(10., 7, survey_estimate(5000000))
+        self.assertTrue(subproc.madnis_settings['enable'])
+        training, saved = subproc.madnis_estimate
+        self.assertGreater(saved, training)
+
+    def test_a_wider_spread_trains_with_fewer_events(self):
+        subproc = self.subprocess(events=20000)
+        subproc.set_madnis_auto_settings(10., 7, survey_estimate(20000))
+        self.assertFalse(subproc.madnis_settings['enable'])
+        subproc.set_madnis_auto_settings(
+            10., 7, survey_estimate(20000, weight_spread=2000.))
+        self.assertTrue(subproc.madnis_settings['enable'])
+
+    def test_more_channels_cost_more_training(self):
+        subproc = self.subprocess()
+        subproc.set_madnis_auto_settings(10., 7, survey_estimate(10000))
+        few = subproc.madnis_estimate[0]
+        subproc.set_madnis_auto_settings(
+            10., 7, survey_estimate(10000, train_channels=30))
+        self.assertGreater(subproc.madnis_estimate[0], few)
+
+    def test_a_gridpack_always_trains(self):
+        subproc = self.subprocess(gridpack=True)
+        subproc.set_madnis_auto_settings(10., 7, survey_estimate(10000))
+        self.assertTrue(subproc.madnis_settings['enable'])
+
+    def test_two_outgoing_particles_never_train(self):
+        subproc = self.subprocess(n_out=2, events=10**9)
+        subproc.set_madnis_auto_settings(10., 2, survey_estimate(10**9))
+        self.assertFalse(subproc.madnis_settings['enable'])
+
+    def test_no_survey_estimate_does_not_train(self):
+        subproc = self.subprocess(events=5000000)
+        subproc.set_madnis_auto_settings(10., 7)
+        self.assertFalse(subproc.madnis_settings['enable'])
+
+    def test_an_empty_subprocess_does_not_train(self):
+        subproc = self.subprocess(events=5000000)
+        subproc.set_madnis_auto_settings(
+            0., 7, survey_estimate(0., weight_spread=0.))
+        self.assertFalse(subproc.madnis_settings['enable'])
+
+    def test_explicit_enable_skips_the_estimate(self):
+        subproc = self.subprocess(enable=True)
+        subproc.set_madnis_auto_settings(10., 7, survey_estimate(10000))
+        self.assertTrue(subproc.madnis_settings['enable'])
+        self.assertIsNone(subproc.madnis_estimate)
+        subproc = self.subprocess(events=5000000, enable=False)
+        subproc.set_madnis_auto_settings(10., 7, survey_estimate(5000000))
+        self.assertFalse(subproc.madnis_settings['enable'])
 
 
 if __name__ == '__main__':
