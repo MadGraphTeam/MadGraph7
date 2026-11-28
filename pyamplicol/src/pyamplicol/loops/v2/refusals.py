@@ -201,12 +201,12 @@ counts (second genericity audit, ``genericity-audit-2/REPORT.md``):
   (``cms-revived-coupling``). Fixed parameters are real in both schemes
   (``complex-fixed-parameter``). Each is decided by the model's records and
   the card: widths, parameter natures and SLHA blocks, the external legs.
-  The transform's domain: a model binding a helper without a complex-mass
-  continuation (``cms-model-helper``, ``model_cms.CMS_UNSUPPORTED_HELPERS``)
-  and, on a recorded five-flavour electroweak model, a request that
-  evaluates its electroweak counterterms with a massive b
-  (``cms-five-flavour-massive-b``, at generation and at run time) are
-  refused.
+  The scheme's model domain (``loops.model_domain``): a request that
+  evaluates a helper without a complex-mass continuation
+  (``cms-model-helper``), and, on the five-flavour electroweak models, an
+  evaluation whose admitted pairs take their electroweak counterterms at a
+  nonzero bottom mass (``cms-five-flavour-massive-b``, at the dry run,
+  generation, load and run time) are refused.
 """
 
 from __future__ import annotations
@@ -481,15 +481,18 @@ LOOP_ADMISSION_REFUSALS = (
     ),
     LoopAdmissionRefusal(
         "cms-five-flavour-massive-b",
-        "under the complex-mass scheme, a request that evaluates the electroweak "
-        "counterterms (a correction order other than the model's strong one; a "
-        "mixed QCD + QED request as a whole) of a recorded copy of the "
-        "five-flavour electroweak models loop_qcd_qed_sm or loop_qcd_qed_sm_Gmu "
-        "(their sheet certificates, loops.shipped_profiles) with a nonzero "
-        "bottom mass (the request's fixed value, else the card's); at run time, "
-        "a nonzero bottom mass on such an artifact whose card has a massless "
-        "but adjustable b (the preparation fixes it to zero). The QCD "
-        "corrections alone are served",
+        "under the complex-mass scheme, on the five-flavour electroweak models "
+        "loop_qcd_qed_sm and loop_qcd_qed_sm_Gmu (their recorded copies, "
+        "recognised by their executed declarations in the source and in any "
+        "complex-mass model derived from it: model_domain), an evaluation whose "
+        "admitted Born / loop pairs take an electroweak counterterm (the loop "
+        "order less the one-loop increment of a correction other than the "
+        "strong one is a tree order of the process) at a nonzero bottom mass "
+        "(the values the evaluation uses: fixed, given, set, else the model's "
+        "default): at the dry run, at generation, at the load of an artifact "
+        "of any producer and when a parameter is set. A pair the strong "
+        "correction alone reaches (u d~ > t b~ selecting QCD^2 == 2, QED^2 == 4) "
+        "is served",
         "the models' author states that their electroweak counterterms are not "
         "valid with a massive b in the complex-mass scheme (UFOmodeldb issue "
         "2); measured against Recola 2.3.0 in its complex-mass scheme, "
@@ -506,10 +509,13 @@ LOOP_ADMISSION_REFUSALS = (
     ),
     LoopAdmissionRefusal(
         "cms-model-helper",
-        "under the complex-mass scheme, a model that binds a helper function "
-        "whose complex-mass continuation pyAmpliCol does not implement "
-        "(model_cms.CMS_UNSUPPORTED_HELPERS: B0F, the finite part of B0 of "
-        "UFOmodeldb's four- and three-flavour electroweak models)",
+        "under the complex-mass scheme, a request that evaluates (by the "
+        "lowering's own dependencies of what it evaluates) a function whose "
+        "complex-mass continuation pyAmpliCol does not implement: the function "
+        "the model declares as B0F (model_cms.CMS_UNSUPPORTED_HELPERS), the "
+        "finite part of B0 of UFOmodeldb's four- and three-flavour models, "
+        "whatever name binds it; an unused one, or another function bound "
+        "under that name, is not refused",
         "the helper's closed form is valid at real masses only; at complex "
         "masses it needs a continuation along a path (MG5_aMC's B0F follows "
         "its trajectory), which a closed-form stand-in does not reproduce",

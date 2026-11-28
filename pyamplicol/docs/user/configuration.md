@@ -2211,10 +2211,11 @@ the transform revives (`cms-revived-coupling`, see
 of `mass_scheme` other than `"real-on-shell"` and `"complex-mass"`
 (`mass-scheme`), a complex fixed parameter in either scheme
 (`complex-fixed-parameter`), a model binding a helper without a complex-mass
-continuation (`cms-model-helper`: `B0F`), and electroweak corrections with a
-massive b on the five-flavour electroweak models (`cms-five-flavour-massive-b`,
-see [One-loop QCD+QED](electroweak-and-madloop.md); an adjustable massless b is
-then fixed to zero, and a nonzero `MB` at run time is refused with that key). Stored artifacts take the complex pole
+continuation that the request evaluates (`cms-model-helper`: `B0F`), and, on
+the five-flavour electroweak models, admitted pairs that take an electroweak
+counterterm at a nonzero bottom mass (`cms-five-flavour-massive-b`, also at
+load and run time, see [One-loop QCD+QED](electroweak-and-madloop.md); an
+adjustable massless b is then fixed to zero). Stored artifacts take the complex pole
 masses in their native point inputs (the loop propagators read M^2 - i M W; the
 binary64 fast-engine threshold reads |re| + |im| of it), so they keep native
 point inputs and relocate as any other artifact. A width changed at run time

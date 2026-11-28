@@ -21,6 +21,7 @@ cannot evaluate correctly, through import, the dry run and generation.
 
 from __future__ import annotations
 
+import json
 import shutil
 from pathlib import Path
 from types import SimpleNamespace
@@ -156,43 +157,79 @@ def _plan_and_generate(card: Path, process: str, key: str, model=None):
 # ------------------------------------------------------- restriction cards
 
 
-def test_conflicting_card_entries_are_two_values_of_one_address():
-    from pyamplicol.models.source_refusals import conflicting_card_entries
+def test_the_import_reader_decides_what_is_one_entry_assigned_twice():
+    """``restriction-card-entries`` is the import's own card reader's verdict
+    (ufo-model-loader's ``ParamCard``): integer addresses (1 and 01 are one
+    entry), DECAY tables whose channels are no block entries (two channels
+    of equal branching fractions are two entries), an equal repeated value
+    accepted."""
 
-    text = """
-Block SMINPUTS
-    1 0.00000000e+00
-    1 1.32506980e+02 # aEWM1
-    2 1.18000000e-01 # aS
-    2 1.18d-1        # the same value again (Fortran exponent)
-Block MASS # comment
-    5 4.7
-DECAY 25 4.07e-03
-DECAY 25 0.0
-Block yukawa
-    5 4.7
-"""
-    assert conflicting_card_entries(text) == [
-        ("SMINPUTS", ("1",), "0.00000000e+00", "1.32506980e+02"),
-        ("DECAY", ("25",), "4.07e-03", "0.0"),
-    ]
-    assert conflicting_card_entries("Block MASS\n 5 4.7\n 6 173\n") == []
+    from pyamplicol.models.source_refusals import conflicting_card_entry
+
+    assert conflicting_card_entry("Block SMINPUTS\n 1 1.0\n 01 2.0\n")
+    assert conflicting_card_entry("Block SMINPUTS\n 1 1.0\n 01 1.0\n") is None
+    decays = "Block MASS\n 5 4.7\nDECAY 25 4.07e-03\n 0.5 2 1 -1\n 0.5 2 1 -3\n"
+    assert conflicting_card_entry(decays) is None
+    assert conflicting_card_entry("DECAY 25 4.07e-03\nDECAY 25 0.0\n")
 
 
-def test_only_the_gmu_parallel_test_card_assigns_an_entry_twice():
-    from pyamplicol.models.source_refusals import conflicting_card_entries
+def test_only_the_gmu_parallel_test_card_is_one_entry_assigned_twice():
+    """Of every shipped restriction card of the three loop models only G_mu's
+    parallel_test is refused (SMINPUTS 1 = 0.0 and 132.50698)."""
+
+    from pyamplicol.models.source_refusals import conflicting_card_entry
 
     found = {
-        (card.parent.name, card.name): conflicting_card_entries(card.read_text())
+        (card.parent.name, card.name): conflicting_card_entry(card.read_text())
         for name in ("loop_sm", "loop_qcd_qed_sm", "loop_qcd_qed_sm_Gmu")
         for card in sorted((UFO / name).glob("restrict_*.dat"))
     }
-    conflicting = {where: rows for where, rows in found.items() if rows}
-    assert conflicting == {
-        ("loop_qcd_qed_sm_Gmu", "restrict_parallel_test.dat"): [
-            ("SMINPUTS", ("1",), "0.00000000e+00", "1.32506980e+02")
-        ]
-    }
+    refused = {where for where, verdict in found.items() if verdict is not None}
+    assert refused == {("loop_qcd_qed_sm_Gmu", "restrict_parallel_test.dat")}
+    assert "sminputs (1,)" in found[refused.pop()]
+
+
+@pytest.mark.parametrize("mode", ["compiled"])
+def test_a_card_with_decay_tables_serves_tree_generation(tmp_path, mode):
+    """A restriction card with a DECAY table of two equal-fraction channels
+    (the reviewer's 0.5 2 1 -1 and 0.5 2 1 -3) is no conflict: the tree
+    model compiles and the compiled tree dry run of e+ e- > mu+ mu- plans (the
+    eager, recurrence and on-the-fly modes, and the automatic one that picks
+    them, plan on a prepared kernel pack of the model instead)."""
+
+    from pyamplicol.api import Generator, ProcessRequest, ProcessSet
+    from pyamplicol.config import resolve_config
+    from pyamplicol.models.loading import compile_model_source
+
+    model = _copy(tmp_path, "sm")
+    text = (model / "restrict_default.dat").read_text()
+    line = "DECAY  25 6.38233934e-03 # WH\n"
+    assert line in text
+    (model / "restrict_decays.dat").write_text(
+        text.replace(line, line + "      0.5   2   1  -1\n      0.5   2   1  -3\n")
+    )
+    compile_model_source(
+        str(model), restriction="decays", cache_dir=tmp_path / "model-cache"
+    )
+    card = tmp_path / "tree.toml"
+    card.write_text(
+        f"""
+action = "generate"
+[model]
+source = "{model}"
+restriction = "decays"
+cache_dir = "{tmp_path / "model-cache"}"
+[process]
+entries = [{{expression = "e+ e- > mu+ mu-", name = "p"}}]
+[evaluator]
+execution_mode = "{mode}"
+[generation]
+output = "{tmp_path / "out"}"
+"""
+    )
+    processes = ProcessSet((ProcessRequest.parse("e+ e- > mu+ mu-", name="p"),))
+    plan = Generator(resolve_config(card)).plan(processes)
+    assert plan.unsupported_features == ()
 
 
 def test_parallel_test_card_is_refused_typed_at_import_and_in_requests(tmp_path):
@@ -213,7 +250,7 @@ def test_parallel_test_card_is_refused_typed_at_import_and_in_requests(tmp_path)
             "loop_qcd_qed_sm_Gmu", restriction="parallel_test", cache_dir=tmp_path
         )
     assert refused.value.key == key
-    assert "SMINPUTS 1 = 0.00000000e+00 and 1.32506980e+02" in str(refused.value)
+    assert "sminputs (1,) is already define to 0.0" in str(refused.value)
     # The raw route records the card and parses it where the restriction is
     # applied.
     raw = load_raw_loop_model(
@@ -244,7 +281,7 @@ def test_parallel_test_card_is_refused_typed_at_import_and_in_requests(tmp_path)
     # The dry run, which compiles nothing, reads the card as text: its one
     # blocker is the typed refusal.
     (blocker,) = generator.plan(processes).unsupported_features
-    assert blocker.startswith(f"{key}: ") and "SMINPUTS 1" in blocker
+    assert blocker.startswith(f"{key}: ") and "sminputs (1,)" in blocker
 
 
 # --------------------------------------------------------------- helpers
@@ -288,35 +325,67 @@ def test_a_helper_without_a_lowerable_certified_body_is_refused_typed(
     assert "'review_helper'" in blocker
 
 
-def test_a_model_binding_b0f_is_refused_in_the_complex_mass_scheme(tmp_path):
-    """A model binding B0F (here a lowerable closed-form stand-in, like
-    UFOmodeldb 60ee58bb's four-flavour one) is ``cms-model-helper`` in the
-    complex-mass scheme, whatever the body: the transform, the dry run and
-    generation; its real-mass dry run is not refused."""
+def _b0f_model(root: Path, use: str) -> Path:
+    """loop_sm with a helper declared as B0F: ``use`` = "used" (a function
+    named B0F, of value one, multiplying the pole part of the top field
+    counterterm tWcft_UV, which g g > t t~ [QCD] evaluates; the tree model
+    reads no pole part), "unused" (declared, read by nothing) or "alias"
+    (``B0F = complexconjugate``: another function bound under the name)."""
 
-    from pyamplicol.loops.model_cms import (
-        ComplexMassSchemeUnsupported,
-        complex_mass_scheme,
-    )
-    from pyamplicol.models.loop_import import load_raw_loop_model
-
-    model = _copy(tmp_path, "loop_sm")
-    _add_helper(model, "B0F", "('P','A','B')", "'cmath.log(A + B + P)'")
-    raw = load_raw_loop_model(str(model), restriction="default")
-    with pytest.raises(ComplexMassSchemeUnsupported) as refused:
-        complex_mass_scheme(
-            raw, fixed_parameters={"WT": "0", "WZ": "0", "WW": "0", "WH": "0"}
+    model = _copy(root, "loop_sm", f"loop_sm_{use}")
+    if use == "alias":
+        with (model / "function_library.py").open("a") as handle:
+            handle.write("\nB0F = complexconjugate\n")
+        return model
+    _add_helper(model, "B0F", "('P','A','B')", "'1.0 + 0*(P + A + B)'")
+    if use == "used":
+        source = model / "CT_parameters.py"
+        text = source.read_text()
+        old = "value = {-1:'cond(MT,0.0,-((G**2)/(2.0*16.0*cmath.pi**2))*3.0*CF)',"
+        assert text.count(old) == 1
+        source.write_text(
+            text.replace(
+                old,
+                "value = {-1:'cond(MT,0.0,-((G**2)/(2.0*16.0*cmath.pi**2))*3.0*CF"
+                "*B0F(1,1,1))',",
+            )
         )
-    assert refused.value.key == "cms-model-helper"
-    assert "B0F" in str(refused.value) and "trajectory" in str(refused.value)
+    return model
 
+
+def test_b0f_is_refused_where_it_is_used_in_the_complex_mass_scheme(tmp_path):
+    """``cms-model-helper`` on use: a function declared B0F that the request
+    evaluates (reached through the top field counterterm by the lowering's
+    own dependencies) is refused under the complex-mass scheme, by the dry
+    run and generation of g g > t t~ [QCD]; the real on-shell dry run is not
+    refused."""
+
+    model = _b0f_model(tmp_path, "used")
     handle = _handle(tmp_path, model)
+    process = "g g > t t~"
     blocker = _plan_and_generate(
-        _card(tmp_path, model, cms=True), "u u~ > e- e+", "cms-model-helper", handle
+        _card(tmp_path, model, cms=True, process=process),
+        process,
+        "cms-model-helper",
+        handle,
     )
-    assert "B0F" in blocker
-    real = _card(tmp_path, model, cms=False)
-    assert _blockers(real, "u u~ > e- e+", handle) == ()
+    assert "B0F" in blocker and "trajectory" in blocker
+    real = _card(tmp_path, model, cms=False, process=process)
+    assert _blockers(real, process, handle) == ()
+
+
+@pytest.mark.parametrize("use", ["unused", "alias"])
+def test_b0f_unused_or_only_a_name_is_served(tmp_path, use):
+    """A B0F that no evaluated expression reaches, or another function bound
+    under the name B0F (``B0F = complexconjugate``), refuses nothing: the
+    complex-mass QCD dry run of g g > t t~ plans as on the unmodified
+    model."""
+
+    model = _b0f_model(tmp_path, use)
+    handle = _handle(tmp_path, model)
+    process = "g g > t t~"
+    card = _card(tmp_path, model, cms=True, process=process)
+    assert _blockers(card, process, handle) == ()
 
 
 # ------------------------------------------- five-flavour models, massive b
@@ -327,188 +396,196 @@ PHYSICAL = 'WT = "0", WZ = "2.49877", WW = "2.09291", WH = "0.00407468"'
 
 
 @pytest.mark.parametrize("model", FIVE_FLAVOUR)
-def test_the_transform_records_the_bottom_masses_a_request_judges(model):
-    """``five_flavour_bottom`` on the recorded copies: a massive b at the card
-    (with_b_mass, MB = 4.5) is recorded; at the default card (MB = 0) only
-    where MB stays adjustable at run time; a bottom mass fixed by the
-    request to zero is not."""
+def test_the_family_is_recognised_in_sources_and_derived_models(model, tmp_path):
+    """The five-flavour family is recognised by its executed declarations
+    (``model_domain.family_fingerprint``): the source at every card and the
+    complex-mass models derived from it at physical and zero widths; a copy
+    that differs only in MB's TeX name is the same model; a copy with a
+    changed counterterm coupling is another (read as written); loop_sm is
+    not in it."""
 
-    from pyamplicol.loops.model_cms import _Card, five_flavour_bottom
+    from pyamplicol.loops.model_cms import complex_mass_scheme
+    from pyamplicol.loops.model_domain import in_five_flavour_family
     from pyamplicol.models.loop_import import load_raw_loop_model
 
-    massive = load_raw_loop_model(str(UFO / model), restriction="with_b_mass")
-    assert five_flavour_bottom(massive, _Card(massive, WIDTHS), {"MB"}) == {"MB": "4.5"}
-    assert five_flavour_bottom(massive, _Card(massive, WIDTHS), frozenset()) == {
-        "MB": "4.5"
-    }
-    zero = {**WIDTHS, "MB": "0"}
-    assert five_flavour_bottom(massive, _Card(massive, zero), {"MB"}) == {}
-    default = load_raw_loop_model(str(UFO / model), restriction="default")
-    card = _Card(default, WIDTHS)
-    assert five_flavour_bottom(default, card, frozenset()) == {}
-    assert five_flavour_bottom(default, card, {"MB"}) == {"MB": "0"}
-    assert five_flavour_bottom(default, card, None) == {"MB": "0"}
+    for restriction in ("default", "with_b_mass"):
+        raw = load_raw_loop_model(str(UFO / model), restriction=restriction)
+        assert in_five_flavour_family(raw), restriction
+        names = {r["name"] for r in raw.collections["parameters"]}
+        for widths in (WIDTHS, {key: "0" for key in WIDTHS}):
+            fixed = {k: v for k, v in widths.items() if k in names}
+            derived = complex_mass_scheme(raw, fixed_parameters=fixed).derived
+            assert in_five_flavour_family(derived), (restriction, widths)
+    texname = _copy(tmp_path, model, "texname")
+    source = texname / "parameters.py"
+    text = source.read_text()
+    assert text.count("texname = '\\\\text{MB}'") == 1
+    source.write_text(text.replace("texname = '\\\\text{MB}'", "texname = 'm_b'"))
+    assert in_five_flavour_family(
+        load_raw_loop_model(str(texname), restriction="with_b_mass")
+    )
+    physics = _copy(tmp_path, model, "physics")
+    couplings = physics / "CT_couplings.py"
+    text = couplings.read_text()
+    old = "value = '2.0*G**3/(48.0*cmath.pi**2)'"
+    assert text.count(old) == 1
+    couplings.write_text(text.replace(old, "value = '3.0*G**3/(48.0*cmath.pi**2)'"))
+    assert not in_five_flavour_family(
+        load_raw_loop_model(str(physics), restriction="with_b_mass")
+    )
+    assert not in_five_flavour_family(
+        load_raw_loop_model(str(UFO / "loop_sm"), restriction="default")
+    )
 
 
-def test_the_record_keys_on_the_recorded_sources_not_the_name(tmp_path):
-    """A copy whose declarations differ from every recorded source (one
-    helper expression edited) is not one of the copies the statement
-    covers: nothing is recorded, whatever the model's name. loop_sm with a
-    massive b is not recorded either."""
+def test_a_pair_evaluates_electroweak_counterterms_only_on_an_electroweak_tree():
+    """``electroweak_counterterm_pairs``: u d~ > t b~ (one tree, QED^2) with
+    QCD and QED corrections: the pair (QED^2, QED^4) does, the QCD
+    correction's pair (QED^2, QCD^2 QED^2) does not (no tree of order QCD^2);
+    u u~ > d d~ (trees QCD^2 and QED^2): (QED^2, QCD^2 QED^2) does (the QED
+    correction of the QCD^2 tree)."""
 
-    from pyamplicol.loops.model_cms import _Card, five_flavour_bottom
+    from pyamplicol.loops.model_domain import electroweak_counterterm_pairs
+
+    qed2, qed4, mixed = (("QED", 2),), (("QED", 4),), (("QCD", 2), ("QED", 2))
+    pairs = [(qed2, qed4), (qed2, mixed)]
+    assert electroweak_counterterm_pairs(pairs, [qed2], ["QCD", "QED"], "QCD") == (
+        (qed2, qed4),
+    )
+    assert (
+        electroweak_counterterm_pairs([(qed2, mixed)], [qed2], ["QCD", "QED"], "QCD")
+        == ()
+    )
+    assert electroweak_counterterm_pairs(
+        [(qed2, mixed)], [qed2, (("QCD", 2),)], ["QCD", "QED"], "QCD"
+    ) == ((qed2, mixed),)
+    assert electroweak_counterterm_pairs(pairs, [qed2], ["QCD"], "QCD") == ()
+
+
+def test_the_guard_reads_nothing_of_another_model(tmp_path):
+    """Eligibility first: on a loop_sm-derived model with an independent b
+    Yukawa (a YINPUT block), the full restriction, zero widths and the
+    supported numeric override MB = '0x5', the complex-mass transform
+    succeeds as on main, and the guard is None without reading MB."""
+
+    from pyamplicol.loops.model_cms import complex_mass_scheme
+    from pyamplicol.loops.model_domain import in_five_flavour_family
     from pyamplicol.models.loop_import import load_raw_loop_model
 
-    model = _copy(tmp_path, "loop_qcd_qed_sm_Gmu")
-    library = model / "function_library.py"
-    text = library.read_text()
-    edited = text.replace(
-        "expression = '(0.0 if z==0.0", "expression = '(0.0 if z==0", 1
+    model = _copy(tmp_path, "loop_sm", "loop_sm_yinput")
+    source = model / "parameters.py"
+    text = source.read_text()
+    start = text.index("ymb = Parameter(")
+    block = text[start : text.index(")", start) + 1]
+    assert "lhablock = 'YUKAWA'" in block
+    source.write_text(text.replace(block, block.replace("'YUKAWA'", "'YINPUT'")))
+    raw = load_raw_loop_model(str(model), restriction="full")
+    (mb,) = [r["id"] for r in raw.collections["parameters"] if r["name"] == "MB"]
+    raw = load_raw_loop_model(
+        str(model), restriction="full", value_overrides={("parameters", mb): "0x5"}
     )
-    assert edited != text
-    library.write_text(edited)
-    for path, restriction in ((model, "with_b_mass"), (UFO / "loop_sm", "default")):
-        raw = load_raw_loop_model(str(path), restriction=restriction)
-        assert five_flavour_bottom(raw, _Card(raw, WIDTHS), None) == {}
+    names = {r["name"] for r in raw.collections["parameters"]}
+    zero = {k: "0" for k in ("WT", "WZ", "WW", "WH") if k in names}
+    complex_mass_scheme(raw, fixed_parameters=zero)
+    assert not in_five_flavour_family(raw)
 
 
-def _scheme_model(bottom, defaults=("MB",)):
-    """A complex-mass compiled model's view as the request check reads it:
-    the scheme record (``five_flavour_bottom`` = ``bottom``) and the
-    adjustable external parameters."""
+@pytest.mark.parametrize("spelling", ["0x5", "5.0", "(10/2)", "4.5"])
+def test_every_spelling_of_a_nonzero_bottom_mass_is_refused(spelling):
+    """The guard reads the bottom mass with the scalar front end's lowering
+    (``external_number``): every spelling of a nonzero mass is refused, every
+    spelling of zero passes."""
 
-    from pyamplicol.loops.model_cms import BOTTOM_KEY, METADATA_KEY
+    from pyamplicol.loops.model_cms import ComplexMassSchemeUnsupported
+    from pyamplicol.loops.model_domain import MassiveBottomGuard
 
-    record = {"masses": {}, **({BOTTOM_KEY: bottom} if bottom else {})}
-    return SimpleNamespace(
-        source={"options": {METADATA_KEY: record}},
-        raw_loop_model=SimpleNamespace(name="loop_qcd_qed_sm_Gmu_cms"),
-        parameter_defaults={name: (0.0, 0.0) for name in defaults},
-    )
-
-
-@pytest.mark.parametrize(
-    ("corrections", "refused"),
-    [(("QCD",), False), (("QED",), True), (("QCD", "QED"), True)],
-    ids=["QCD", "QED", "QCD+QED"],
-)
-def test_a_request_is_refused_only_with_the_electroweak_counterterms(
-    corrections, refused
-):
-    """``require_complex_mass_bottom``: with MB = 4.5 recorded, a request
-    whose corrections include an order other than the strong one (it
-    evaluates the model's electroweak counterterms; a mixed request as a
-    whole) is ``cms-five-flavour-massive-b``, the QCD corrections alone pass
-    unchanged. A request fixing MB to zero passes in either case."""
-
-    from pyamplicol.loops.model_cms import (
-        ComplexMassSchemeUnsupported,
-        require_complex_mass_bottom,
-    )
-
-    compiled = _scheme_model({"MB": "4.5"})
-    if refused:
-        with pytest.raises(ComplexMassSchemeUnsupported) as error:
-            require_complex_mass_bottom(compiled, corrections, WIDTHS, "QCD")
-        assert error.value.key == KEY
-        message = str(error.value)
-        assert "MB = 4.5" in message and "UFOmodeldb issue 2" in message
-        assert "QCD corrections alone" in message
-        assert "loop_qcd_qed_sm_Gmu_4FS" in message
-    else:
-        assert require_complex_mass_bottom(compiled, corrections, WIDTHS, "QCD") == (
-            WIDTHS
-        )
-    zero = {**WIDTHS, "MB": "0"}
-    assert require_complex_mass_bottom(compiled, corrections, zero, "QCD") == zero
-    # An exact pair is read by its real part.
-    pair = {**WIDTHS, "MB": ("0", "0")}
-    assert require_complex_mass_bottom(compiled, corrections, pair, "QCD") == pair
-
-
-def test_an_adjustable_massless_b_is_fixed_to_zero_and_refused_at_run_time():
-    """A massless b that stays adjustable (the default card compiled without
-    simplification) is fixed to zero by the preparation of an electroweak
-    request, and its run-time refusal of a nonzero value is typed with the
-    same key (``check_model_parameters``); zero is accepted. A QCD request
-    leaves it adjustable; no record, no change."""
-
-    from pyamplicol.loops.model_cms import (
-        ComplexMassSchemeUnsupported,
-        parameter_refusals,
-        require_complex_mass_bottom,
-    )
-    from pyamplicol.loops.v2.assemble import check_model_parameters
-
-    compiled = _scheme_model({"MB": "0"})
-    fixed = require_complex_mass_bottom(compiled, ("QED",), WIDTHS, "QCD")
-    assert fixed == {**WIDTHS, "MB": "0"}
-    assert require_complex_mass_bottom(compiled, ("QCD",), WIDTHS, "QCD") == WIDTHS
-    refusals = parameter_refusals(compiled, {"MB"})
-    assert refusals == {"MB": KEY}
-    assert parameter_refusals(compiled, set()) == {}
-    externals = {"MB", "MT"}
+    raw = SimpleNamespace(name="loop_qcd_qed_sm_Gmu_cms")
+    pair = ((("QED", 2),), (("QED", 4),))
+    guard = MassiveBottomGuard(raw, "MB", [pair], ["QED"], "'u d~ > t b~' ")
     with pytest.raises(ComplexMassSchemeUnsupported) as refused:
-        check_model_parameters({"MB": "4.7"}, externals, None, fixed, {"MB"}, refusals)
-    assert refused.value.key == KEY and "'MB' = 4.7" in str(refused.value)
-    assert check_model_parameters(
-        {"MB": "0.0"}, externals, None, fixed, {"MB"}, refusals
+        guard.require({"MB": spelling}, {})
+    assert refused.value.key == KEY and spelling in str(refused.value)
+    for zero in ("0", "0.0", "(0/1)", "0x0", "complex(0,0)"):
+        guard.require({"MB": zero}, {})
+    guard.require({}, {"MB": (0.0, 0.0)})
+    with pytest.raises(ComplexMassSchemeUnsupported):
+        guard.require({}, {"MB": (4.5, 0.0)})
+
+
+def _ud_card(tmp_path, model, corrections, *, fixed=PHYSICAL, squared=None, name):
+    card = _card(
+        tmp_path,
+        model,
+        cms=True,
+        process="u d~ > t b~",
+        corrections=corrections,
+        restriction="with_b_mass",
+        fixed=fixed,
+        name=name,
     )
-    # Without the record the same value is the generic, untyped refusal.
-    with pytest.raises(ValueError, match="fixed to 0 at generation") as generic:
-        check_model_parameters({"MB": "4.7"}, externals, None, fixed, {"MB"})
-    assert getattr(generic.value, "key", None) is None
-    # Every other model: nothing recorded, nothing fixed.
-    other = _scheme_model({})
-    assert require_complex_mass_bottom(other, ("QED",), WIDTHS, "QCD") == WIDTHS
-    assert parameter_refusals(other, {"MB"}) == {}
+    if squared is not None:
+        text = card.read_text().replace(
+            'coupling_order_policy = "minimal"',
+            'coupling_order_policy = "minimal"\nsquared_coupling_orders = '
+            + json.dumps(squared),
+        )
+        card.write_text(text)
+    return card
 
 
 @pytest.mark.parametrize("model", FIVE_FLAVOUR)
-def test_massive_b_cms_requests_on_the_shipped_models_public_route(tmp_path, model):
-    """The public route on the shipped models (restriction with_b_mass,
-    MB = 4.5) in the complex-mass scheme at the physical widths:
-    u d~ > t b~ with QED or QCD + QED corrections is refused by the dry run
-    and generation; with the QCD corrections alone the dry run has no
-    blocker (its value: ``test_loop_cms_massive_b.py``)."""
+def test_massive_b_requests_on_the_shipped_models_by_their_pairs(tmp_path, model):
+    """The public route on the shipped models (with_b_mass, MB = 4.5) in the
+    complex-mass scheme at the physical widths, u d~ > t b~: [QED] and the
+    unfiltered [QCD, QED] are refused by the dry run and generation; [QCD],
+    [QCD, QED] selecting only QCD^2 == 2, QED^2 == 4 (Born QED^2 x loop
+    QCD^2 QED^2: no electroweak counterterm) and [QED] at MB = 0 plan."""
 
     handle = _handle(tmp_path, model, "with_b_mass")
     process = "u d~ > t b~"
     for corrections in ('"QED"', '"QCD", "QED"'):
-        card = _card(
-            tmp_path,
-            model,
-            cms=True,
-            process=process,
-            corrections=corrections,
-            restriction="with_b_mass",
-            fixed=PHYSICAL,
-        )
+        card = _ud_card(tmp_path, model, corrections, name="refused.toml")
         blocker = _plan_and_generate(card, process, KEY, handle)
         assert "MB = 4.5" in blocker and "QED" in blocker
-    qcd = _card(
+    served = {
+        "qcd": _ud_card(tmp_path, model, '"QCD"', name="qcd.toml"),
+        "sector": _ud_card(
+            tmp_path,
+            model,
+            '"QCD", "QED"',
+            squared=["QCD^2==2", "QED^2==4"],
+            name="sector.toml",
+        ),
+        "zero": _ud_card(
+            tmp_path, model, '"QED"', fixed=PHYSICAL + ', MB = "0"', name="zero.toml"
+        ),
+    }
+    for label, card in served.items():
+        assert _blockers(card, process, handle) == (), label
+
+
+def test_a_copy_differing_only_in_a_display_name_is_refused(tmp_path):
+    """The reviewer's second reproduction: a source that differs from the
+    shipped G_mu model only in MB's TeX name, u d~ > t b~ [QED] at MB = 4.5
+    in the complex-mass scheme: refused by the dry run and generation (it
+    served -0.000180386093897316956 against Recola's
+    -0.00021612793415274806)."""
+
+    model = _copy(tmp_path, "loop_qcd_qed_sm_Gmu", "gmu_texname")
+    source = model / "parameters.py"
+    text = source.read_text()
+    source.write_text(text.replace("texname = '\\\\text{MB}'", "texname = 'm_b'"))
+    handle = _handle(tmp_path, model, "with_b_mass")
+    card = _card(
         tmp_path,
         model,
         cms=True,
-        process=process,
-        corrections='"QCD"',
-        restriction="with_b_mass",
-        fixed=PHYSICAL,
-        name="qcd.toml",
-    )
-    assert _blockers(qcd, process, handle) == ()
-    # Fixing the bottom mass to zero serves the electroweak request.
-    zero = _card(
-        tmp_path,
-        model,
-        cms=True,
-        process=process,
+        process="u d~ > t b~",
         corrections='"QED"',
         restriction="with_b_mass",
-        fixed=PHYSICAL + ', MB = "0"',
-        name="zero.toml",
+        fixed=PHYSICAL,
     )
-    assert _blockers(zero, process, handle) == ()
+    _plan_and_generate(card, "u d~ > t b~", KEY, handle)
 
 
 @pytest.mark.parametrize("model", FIVE_FLAVOUR)
@@ -516,11 +593,11 @@ def test_the_shipped_default_cards_stay_served_in_the_complex_mass_scheme(
     tmp_path, model
 ):
     """The shipped default cards (MB = 0, removed by the restriction) of
-    both models in the complex-mass scheme, the e+ e- > mu+ mu- [QED] class
-    of the validated references: no blocker, and the scheme record carries
-    no bottom entry (the derived model is unchanged)."""
+    both models in the complex-mass scheme, the e+ e- > m+ m- [QED] class of
+    the validated references: no blocker, and the scheme record of the
+    transform is the same as without this guard (it writes nothing for it)."""
 
-    from pyamplicol.loops.model_cms import BOTTOM_KEY, complex_mass_model
+    from pyamplicol.loops.model_cms import complex_mass_model
     from pyamplicol.models.loading import compile_model_source
 
     compiled = compile_model_source(
@@ -530,7 +607,18 @@ def test_the_shipped_default_cards_stay_served_in_the_complex_mass_scheme(
     _transformed, scheme = complex_mass_model(
         compiled, fixed_parameters=WIDTHS, cache_dir=tmp_path / "cms-cache"
     )
-    assert BOTTOM_KEY not in scheme.metadata()
+    assert set(scheme.metadata()) == {
+        "masses",
+        "widths",
+        "real",
+        "internal_widths",
+        "yukawas",
+        "cms_parameter",
+        "reglog_convention",
+        "propagators",
+        "ones",
+        "lines",
+    }
     card = _card(
         tmp_path,
         model,
@@ -565,3 +653,35 @@ def test_the_shipped_complex_mass_example_stays_served():
         (ProcessRequest.parse("u u~ > d d~ e+ e-", name="uux_ddxepem"),)
     )
     assert Generator(resolved).plan(processes).unsupported_features == ()
+
+
+@pytest.mark.parametrize("spelling", ["0x5", "5.0", "(10/2)", "0x0"])
+def test_an_eligible_copy_reads_its_overridden_bottom_mass_by_the_lowering(spelling):
+    """On a recorded copy (G_mu, full restriction: no card) with the supported
+    numeric override MB = '0x5', '5.0' or '(10/2)', the complex-mass
+    transform succeeds (its card reader reads the value by the lowering; on
+    main it evaluated the card itself and recursed on '0x5' and '(10/2)'),
+    the derived model stays in the family, and the guard
+    reads the mass with the scalar front end's lowering as nonzero (refused);
+    '0x0' is zero."""
+
+    from types import SimpleNamespace
+
+    from pyamplicol.loops.model_cms import complex_mass_scheme
+    from pyamplicol.loops.model_domain import MassiveBottomGuard, in_five_flavour_family
+    from pyamplicol.models.loop_import import load_raw_loop_model
+
+    path = str(UFO / "loop_qcd_qed_sm_Gmu")
+    shipped = load_raw_loop_model(path, restriction="full")
+    (mb,) = [r["id"] for r in shipped.collections["parameters"] if r["name"] == "MB"]
+    raw = load_raw_loop_model(
+        path, restriction="full", value_overrides={("parameters", mb): spelling}
+    )
+    assert in_five_flavour_family(raw)
+    derived = complex_mass_scheme(raw, fixed_parameters=WIDTHS).derived
+    assert in_five_flavour_family(derived)
+    guard = MassiveBottomGuard(
+        SimpleNamespace(name=derived.name), "MB", [], ["QED"], "the request "
+    )
+    found = guard.value({}, {}, derived)
+    assert (found is None) == (spelling == "0x0"), found

@@ -53,7 +53,7 @@ from __future__ import annotations
 import ast
 import io
 import tokenize
-from collections.abc import Collection, Iterable, Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from types import MappingProxyType
@@ -101,9 +101,10 @@ REFUSAL_KEYS = (
     "cms-five-flavour-massive-b",
     "cms-model-helper",
 )
-# Helpers whose complex-mass continuation pyAmpliCol does not implement
-# (``cms-model-helper``), by the name a model binds them under, with why. A
-# model binding one is refused in the complex-mass scheme, whatever its body.
+# Functions whose complex-mass continuation pyAmpliCol does not implement
+# (``cms-model-helper``), by the name the model's Function declares, with
+# why. A request that evaluates one is refused in the complex-mass scheme,
+# whatever name binds it (``model_domain.require_complex_mass_helpers_used``).
 CMS_UNSUPPORTED_HELPERS = MappingProxyType(
     {
         "B0F": (
@@ -116,12 +117,6 @@ CMS_UNSUPPORTED_HELPERS = MappingProxyType(
         ),
     }
 )
-# The SLHA address of the bottom mass (``cms-five-flavour-massive-b``). The
-# bottom Yukawa needs no check: the transform ties every Yukawa input to its
-# mass (step 3; fixing one is ``cms-yukawa-input``).
-_BOTTOM_MASS = ("MASS", (5,))
-# The scheme record's entry of ``five_flavour_bottom`` (absent when empty).
-BOTTOM_KEY = "five_flavour_bottom"
 
 
 class ComplexMassSchemeUnsupported(LoopRequestUnsupportedValue):
@@ -133,71 +128,6 @@ class ComplexMassSchemeUnsupported(LoopRequestUnsupportedValue):
         if key not in REFUSAL_KEYS:
             raise ValueError(f"unknown complex-mass refusal {key!r}")
         super().__init__(key, message)
-
-
-def require_complex_mass_helpers(raw: RawLoopModel) -> None:
-    """Refuse (``cms-model-helper``) the complex-mass scheme on a model that
-    binds a helper of ``CMS_UNSUPPORTED_HELPERS``: keyed on the helper the
-    model binds and the scheme, never on the model's name."""
-
-    bound = sorted(
-        name
-        for name in raw.metadata.get("function_bindings", {})
-        if name in CMS_UNSUPPORTED_HELPERS
-    )
-    if bound:
-        raise ComplexMassSchemeUnsupported(
-            "cms-model-helper",
-            f"the model {raw.name!r} binds "
-            + "; ".join(f"{name}, {CMS_UNSUPPORTED_HELPERS[name]}" for name in bound),
-        )
-
-
-def five_flavour_bottom(
-    raw: RawLoopModel, card: _Card, adjustable: Collection[str] | None
-) -> dict[str, str]:
-    """The bottom-mass inputs (SLHA MASS 5) of ``raw`` that
-    ``cms-five-flavour-massive-b`` judges at the request
-    (``require_complex_mass_bottom``), with their real values at ``card``
-    (the transform's fixed parameters, else the restriction card, else the
-    source defaults) as exact decimal text. Only on a recorded copy of the
-    five-flavour electroweak models (its sheet certificate is one of
-    ``shipped_profiles.REAL_MASS_PRINCIPAL_CERTIFICATES``), and only the
-    inputs not zero for good: nonzero at the card, or adjustable at run time
-    (in ``adjustable`` and not fixed by the card's request; None counts every
-    input as adjustable). Empty for every other model and card (the shipped
-    default cards, whose restriction removes the massless b's mass): their
-    scheme record is unchanged. The bottom Yukawa needs no entry, the
-    transform ties it to the mass (step 3)."""
-
-    inputs = [
-        record
-        for record in raw.collections["parameters"]
-        if record["fields"].get("nature") == "external"
-        and (
-            str(record["fields"].get("lhablock", "")).upper(),
-            tuple(record["fields"].get("lhacode") or ()),
-        )
-        == _BOTTOM_MASS
-    ]
-    found: dict[str, str] = {}
-    for record in inputs:
-        name = record["name"]
-        real, _imaginary = card.value(record)
-        free = name not in card.fixed and (adjustable is None or name in adjustable)
-        if real != 0 or free:
-            # Normalised decimal text: 4.500000e+00 at the card is "4.5".
-            found[name] = format(real.normalize(), "f")
-    if not found:
-        return {}
-    from .shipped_profiles import (
-        REAL_MASS_PRINCIPAL_CERTIFICATES,
-        real_mass_sheet_certificate,
-    )
-
-    if real_mass_sheet_certificate(raw) not in REAL_MASS_PRINCIPAL_CERTIFICATES:
-        return {}
-    return found
 
 
 def _massive_b_reason(model: str) -> str:
@@ -213,78 +143,22 @@ def _massive_b_reason(model: str) -> str:
     )
 
 
-def require_complex_mass_bottom(
-    compiled: Any,
-    corrections: Iterable[str],
-    fixed: Mapping[str, Any],
-    strong: str | None,
-) -> dict[str, Any]:
-    """Refuse (``cms-five-flavour-massive-b``) a complex-mass request on a
-    recorded copy of the five-flavour electroweak models (the scheme
-    record's ``BOTTOM_KEY``, ``five_flavour_bottom``) that evaluates the
-    model's electroweak counterterms, with a bottom mass that is not zero
-    (the request's ``fixed`` value, else the card's). A request evaluates
-    them when one of its ``corrections`` is not the model's strong one
-    (``strong``, ``ew_policy.correction_orders``): the UFO counterterms of
-    that order enter every sector it corrects, and a mixed request is
-    judged as a whole. A request of the strong correction alone evaluates
-    the QCD counterterms only and is served (measured equal to Recola 2.3.0
-    to 8e-15 with MB = 4.5).
-
-    Returns ``fixed``, with every such bottom mass that is zero at the card
-    but adjustable at run time fixed to zero by the preparation: a run-time
-    value other than zero is refused with the same key
-    (``PARAMETER_REFUSALS``, ``assemble.check_model_parameters``)."""
-
-    record = scheme_metadata(compiled)
-    bottom = (record or {}).get(BOTTOM_KEY) or {}
-    electroweak = sorted(set(corrections) - {strong})
-    if not bottom or not electroweak:
-        return dict(fixed)
-
-    def real(value: Any) -> str:
-        return str(value if isinstance(value, str) else next(iter(value)))
-
-    values = {
-        name: real(fixed[name]) if name in fixed else value
-        for name, value in bottom.items()
-    }
-    massive = sorted(name for name, value in values.items() if Decimal(value) != 0)
-    model = str(compiled.raw_loop_model.name).removesuffix("_cms")
-    if massive:
-        raise ComplexMassSchemeUnsupported(
-            "cms-five-flavour-massive-b",
-            "the complex-mass request evaluates the electroweak counterterms ("
-            + ", ".join(electroweak)
-            + " corrections) with the bottom mass "
-            + ", ".join(f"{name} = {values[name]}" for name in massive)
-            + "; "
-            + _massive_b_reason(model)
-            + ". Fix the bottom mass to zero ([loop.preparation] fixed_parameters "
-            + ", ".join(f'{name} = "0"' for name in massive)
-            + ", or a restriction with a massless b), request the QCD "
-            "corrections alone, use the real on-shell scheme, or a four- or "
-            "three-flavour model (loop_qcd_qed_sm_Gmu_4FS / _3FS, "
-            "loop_qcd_qed_sm_4FS) once pyAmpliCol accepts them",
-        )
-    adjustable = set(getattr(compiled, "parameter_defaults", {}))
-    return {
-        **fixed,
-        **{name: "0" for name in values if name not in fixed and name in adjustable},
-    }
-
-
 def parameter_refusals(compiled: Any, fixed: Collection[str]) -> dict[str, str]:
-    """The keys of the run-time refusals of ``fixed``, the parameters a
+    """The keys of the typed run-time refusals of ``fixed``, the parameters a
     request's preparation fixed (``LoopSlice.preparation_fixed_parameters``):
-    a bottom mass ``require_complex_mass_bottom`` fixed to zero is
-    ``cms-five-flavour-massive-b``. Empty for every other request."""
+    the bottom mass the preparation fixed to zero on a request in the
+    ``cms-five-flavour-massive-b`` domain (``model_domain``) is that key.
+    Empty for every other request."""
 
-    record = scheme_metadata(compiled)
-    bottom = (record or {}).get(BOTTOM_KEY) or {}
-    return {
-        name: "cms-five-flavour-massive-b" for name in sorted(bottom) if name in fixed
-    }
+    from .model_domain import bottom_mass_name, in_five_flavour_family
+
+    if scheme_metadata(compiled) is None:
+        return {}
+    raw = getattr(compiled, "raw_loop_model", None)
+    if not in_five_flavour_family(raw):
+        return {}
+    name = bottom_mass_name(raw)
+    return {name: "cms-five-flavour-massive-b"} if name in fixed else {}
 
 
 def parameter_refusal(key: str, name: str, value: Any, fixed: Any) -> Exception:
@@ -330,12 +204,9 @@ class ComplexMassScheme:
     propagators: Mapping[int, str] = field(default_factory=dict)
     ones: tuple[str, ...] = ()
     lines: Mapping[str, str] = field(default_factory=dict)
-    # ``five_flavour_bottom``: the bottom masses a request's
-    # ``cms-five-flavour-massive-b`` judges (empty for almost every model).
-    bottom: Mapping[str, str] = field(default_factory=dict)
 
     def metadata(self) -> dict[str, Any]:
-        record = {
+        return {
             "masses": dict(self.masses),
             "widths": dict(self.widths),
             "real": list(self.real),
@@ -347,10 +218,6 @@ class ComplexMassScheme:
             "ones": list(self.ones),
             "lines": dict(self.lines),
         }
-        if self.bottom:
-            # Only where it applies: every other record keeps its bytes.
-            record[BOTTOM_KEY] = dict(self.bottom)
-        return record
 
 
 def _rename_expression(expression, replacements):
@@ -497,6 +364,17 @@ class _Card:
             if source.get("kind") == "expression"
             else None
         )
+        if pair is None and source.get("kind") == "expression":
+            # Any other numeric spelling (0x5, (10/2), 8_2.0) as the scalar
+            # front end lowers it; never an evaluation of the card itself.
+            from .scalar_frontend import external_number
+
+            number = external_number(source["expression"])
+            if number is not None:
+                pair = tuple(
+                    Decimal(part.numerator) / Decimal(part.denominator)
+                    for part in number
+                )
         if pair is not None:
             return pair
         if name not in self._internal:
@@ -575,7 +453,6 @@ def complex_mass_scheme(
     *,
     fixed_parameters: Mapping[str, Any] | None = None,
     reglog_convention: str = "ufo-standard",
-    adjustable: Collection[str] | None = None,
 ) -> ComplexMassScheme:
     """MG5_aMC's ``change_mass_to_complex_scheme`` on the exact source records
     of ``raw`` (module docstring), deciding the widths at the card: the
@@ -584,23 +461,17 @@ def complex_mass_scheme(
     unchanged; the derived model records the transform under
     ``metadata["complex_mass_scheme"]``.
 
-    Refused first, typed: a model binding a helper of
-    ``CMS_UNSUPPORTED_HELPERS`` (``cms-model-helper``). On a recorded
-    five-flavour electroweak model the bottom masses not zero for good are
-    recorded (``five_flavour_bottom``; ``adjustable`` are the external
-    parameters a user can still set at run time, ``complex_mass_model``
-    passes its compiled model's, None counts every one): the request
-    decides on them (``require_complex_mass_bottom``: only a request that
-    evaluates the electroweak counterterms is refused)."""
+    The transform reads nothing of the bottom mass: whether a request on
+    the derived model is in the ``cms-five-flavour-massive-b`` domain is
+    decided on every route from what that request evaluates
+    (``model_domain``)."""
 
     if reglog_convention not in {"ufo-standard", "source"}:
         raise ValueError("reglog_convention must be ufo-standard or source")
     if METADATA_KEY in raw.metadata or "complex_mass_derivation" in raw.metadata:
         raise ValueError("the complex-mass scheme is already applied to this model")
-    require_complex_mass_helpers(raw)
     fixed = dict(fixed_parameters or {})
     card = _Card(raw, fixed)
-    bottom = five_flavour_bottom(raw, card, adjustable)
     payload = raw.to_dict()
     collections = payload["collections"]
     parameters = collections["parameters"]
@@ -910,7 +781,6 @@ def complex_mass_scheme(
         MappingProxyType(propagators),
         tuple(ones),
         MappingProxyType(lines),
-        MappingProxyType(bottom),
     )
     payload["metadata"][METADATA_KEY] = scheme.metadata()
     payload["name"] += "_cms"
@@ -1181,10 +1051,6 @@ def complex_mass_model(
         raw,
         fixed_parameters=fixed_parameters,
         reglog_convention=reglog_convention,
-        # A parameter the compiled model still takes at run time is not fixed
-        # by its card value (``five_flavour_bottom``).
-        adjustable=frozenset(compiled.parameter_defaults)
-        - frozenset(fixed_parameters or {}),
     )
     payload = tree_model_payload(
         compiled.model, scheme, getattr(compiled, "removed_couplings", ())

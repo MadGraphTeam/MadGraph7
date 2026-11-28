@@ -1735,6 +1735,81 @@ def _precision_bits(carrier: str, digits: int | None) -> int:
     return math.ceil(cast(int, digits) * math.log2(10))
 
 
+def _stored_massive_b_guard(compiled: Any, root: Path, process: str, stored: Any):
+    """The ``cms-five-flavour-massive-b`` guard of a stored process
+    (``model_domain.massive_b_guard``) from the artifact's own content, for
+    an artifact of any producer: the model ``compiled`` it stores, the
+    process ``process``, the admitted pairs of the native record's sectors,
+    the corrections of its stored configuration (``config/effective.toml``,
+    ``process.loop_coupling_orders``; absent: every order of the model), and
+    the tree orders of the process on that model (formed only for an
+    eligible model)."""
+
+    from pyamplicol.loops.model_domain import massive_b_guard
+
+    def corrections():
+        import tomllib
+
+        try:
+            config = tomllib.loads(
+                (root / "config" / "effective.toml").read_text(encoding="utf-8")
+            )
+        except (OSError, ValueError):
+            return None
+        found = config.get("process", {}).get("loop_coupling_orders")
+        return None if not found else [str(order) for order in found]
+
+    record = stored.record
+
+    def pairs():
+        return [
+            (_orders_of_record(born), _orders_of_record(loop))
+            for _sector, members in record.get("sectors", ())
+            for born, loop in members
+        ]
+
+    def trees():
+        cap: dict[str, int] = {}
+        for _born, loop in pairs():
+            for name, power in loop:
+                cap[name] = max(cap.get(name, 0), power)
+        orders, _dag = born_amplitude_orders(compiled, process, cap)
+        return orders
+
+    from pyamplicol.loops.model_cms import scheme_metadata
+
+    if scheme_metadata(compiled) is None or "amplitude" in record:
+        return None
+    return massive_b_guard(
+        compiled,
+        corrections=corrections(),
+        pairs=pairs,
+        tree_orders=trees,
+        fixed=dict(record.get("fixed_parameters", {})),
+        where=f"the stored process {process!r} ",
+    )
+
+
+def _readable(values: Mapping[str, Any] | None, name: str) -> dict[str, Any]:
+    """``values``' entry ``name`` when it is a decimal number the parameter
+    reader takes (``runtime.virtual._number``), else nothing (the reader
+    refuses it in its own words)."""
+
+    from pyamplicol.runtime.virtual import _number
+
+    if not values or name not in values:
+        return {}
+    try:
+        _number(values[name], f"parameter {name!r} real part")
+    except (TypeError, ValueError):
+        return {}
+    return {name: values[name]}
+
+
+def _orders_of_record(value: Any) -> tuple[tuple[str, int], ...]:
+    return tuple(sorted((str(name), int(power)) for name, power in value if power))
+
+
 class V2VirtualRuntime:
     """Runtime of one v2 virtual process (the public ``Runtime`` backend).
 
@@ -2018,6 +2093,26 @@ class V2VirtualRuntime:
                 particles=tuple(compiled.ir.particles),
             ),
         )
+        # ``cms-five-flavour-massive-b`` (``model_domain``), decided from what
+        # the artifact itself stores, whoever wrote it: its model (scheme and
+        # executed declarations), its process, its admitted pairs (the
+        # record's sectors) and its corrections (the configuration it was
+        # generated with); a nonzero bottom mass is refused at load, and set
+        # later (``_checked_parameters``).
+        self._bottom_guard = _stored_massive_b_guard(
+            compiled, root, str(selected.get("expression", "")), self._native_process
+        )
+        if (
+            self._bottom_guard is not None
+            and self._bottom_guard.name not in compiled.parameter_defaults
+        ):
+            # A bottom mass that is no input (a constant of the model): judged
+            # here; an input is judged with the load's parameters below.
+            self._bottom_guard.require(
+                dict(self._native_process.record["fixed_parameters"]),
+                compiled.parameter_defaults,
+                compiled.raw_loop_model,
+            )
         del compiled
         self._executor = self._native_process.executor(
             native, externals=self._externals, **self._thread_options()
@@ -3739,6 +3834,21 @@ class V2VirtualRuntime:
 
         if isinstance(mapping, Mapping) and all(isinstance(n, str) for n in mapping):
             mapping = {name: mapping[name] for name in sorted(mapping)}
+        guard = getattr(self, "_bottom_guard", None)
+        if guard is not None:
+            # ``cms-five-flavour-massive-b`` first (typed, before the generic
+            # refusal of a fixed value): the bottom mass this evaluation
+            # would use, the caller's, else the current one, else the
+            # artifact's fixed value or its model's default.
+            given = _real_parameters(mapping)
+            guard.require(
+                {
+                    **self._fixed,
+                    **getattr(self, "_parameters", {}),
+                    **_readable(given, guard.name),
+                },
+                self._mass_model.parameter_defaults,
+            )
         checked = check_model_parameters(
             _real_parameters(mapping),
             self._externals,
@@ -3747,6 +3857,7 @@ class V2VirtualRuntime:
             self._prepared_fixed,
             self._parameter_refusals,
         )
+
         if self._specialization_guards:
             from pyamplicol.models.specialization_guards import (
                 exact_decimal_binding_refusal,

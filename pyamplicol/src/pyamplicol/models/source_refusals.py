@@ -23,11 +23,12 @@ code raised. The rules read the source's code, never a model name:
   non-zero powers past them. Extra zero positions are read positionally, as
   MG5_aMC does (``loops.wavefunction``).
 * ``restriction-card-entries``: the selected restriction card
-  (``restrict_<name>.dat``) assigns one SLHA entry (block and code, or a
-  DECAY) two different values, which MG5_aMC 3.7.0 and ufo-model-loader reject
-  as well (loop_qcd_qed_sm_Gmu's ``restrict_parallel_test.dat`` assigns
-  ``SMINPUTS 1`` both ``0.0`` and ``1.32506980e+02``). Read from the card's
-  text before the model is loaded (``conflicting_card_entries``).
+  (``restrict_<name>.dat``) assigns one entry two different values, as the
+  reader the import itself uses parses it (``conflicting_card_entry``:
+  ufo-model-loader's ``ParamCard``, which rejects it untyped; MG5_aMC 3.7.0
+  rejects it too): loop_qcd_qed_sm_Gmu's ``restrict_parallel_test.dat``
+  assigns ``SMINPUTS 1`` both ``0.0`` and ``1.32506980e+02``. Checked before
+  the model is loaded.
 """
 
 from __future__ import annotations
@@ -206,65 +207,53 @@ def refuse_value_writes(model: str, source: dict) -> None:
         )
 
 
-def conflicting_card_entries(text: str) -> list[tuple[str, tuple[str, ...], str, str]]:
-    """The SLHA entries the card ``text`` assigns two different values, as
-    (block, code, first value, second value) in card order: a ``Block`` line
-    opens a block, a ``DECAY`` line is an entry of the block DECAY, comments
-    (``#``) and blank lines are ignored, an entry's last token is its value.
-    Values are compared as numbers (Fortran ``d`` exponents read as ``e``),
-    as ufo-model-loader's ``ParamCard`` does; an entry repeated with an equal
-    value, or with a token that is no number, is not a conflict here."""
+def conflicting_card_entry(text: str) -> str | None:
+    """The import's own reading of the restriction card ``text``: None when
+    ufo-model-loader's ``ParamCard`` (the reader the model import uses) reads
+    it, else, when it refuses the card because one entry is assigned two
+    different values, that reader's own message naming the entry. Its
+    addresses and record kinds are the reader's: integer SLHA codes (``1``
+    and ``01`` are one entry), DECAY tables (decay channels are no block
+    entries), equal repeated values accepted. Any other error of the reader
+    is left to the import, as before."""
 
-    seen: dict[tuple[str, tuple[str, ...]], tuple[float, str]] = {}
-    conflicts = []
-    block = None
-    for line in text.splitlines():
-        tokens = line.split("#", 1)[0].split()
-        if not tokens:
-            continue
-        head = tokens[0].lower()
-        if head == "block":
-            block = tokens[1].upper() if len(tokens) > 1 else None
-            continue
-        if head == "decay":
-            block, tokens = "DECAY", tokens[1:]
-        if block is None or len(tokens) < 2:
-            continue
-        try:
-            number = float(tokens[-1].lower().replace("d", "e"))
-        except ValueError:
-            continue
-        address = (block, tuple(tokens[:-1]))
-        first = seen.setdefault(address, (number, tokens[-1]))
-        if first[0] != number:
-            conflicts.append((block, address[1], first[1], tokens[-1]))
-    return conflicts
+    import io
+
+    from ufo_model_loader.param_card import InvalidParamCard, ParamCard
+
+    try:
+        ParamCard().read(io.StringIO(text))
+    except InvalidParamCard as error:
+        message = str(error)
+        # ``Block.append``'s refusal of a second, different value of one
+        # (integer) address.
+        if " is already define to " in message:
+            return message
+        return None
+    return None
 
 
 def refuse_conflicting_card_entries(card: str, text: str, model: str) -> None:
-    """Raise ``restriction-card-entries`` when the restriction card ``card``
-    (its file name) of the UFO ``model``, of contents ``text``, assigns an SLHA
-    entry two different values (``conflicting_card_entries``)."""
+    """Raise ``restriction-card-entries`` when the import's reader refuses
+    the restriction card ``card`` (its file name) of the UFO ``model``, of
+    contents ``text``, for one entry assigned two values
+    (``conflicting_card_entry``)."""
 
-    conflicts = conflicting_card_entries(text)
-    if conflicts:
-        named = "; ".join(
-            f"{block} {' '.join(code)} = {first} and {second}"
-            for block, code, first, second in conflicts
-        )
+    conflict = conflicting_card_entry(text)
+    if conflict is not None:
         raise ModelSourceUnsupported(
             "restriction-card-entries",
             f"the restriction card {card} of the UFO model {model!r} assigns "
-            f"one entry two values ({named}); MG5_aMC 3.7.0 rejects the card "
-            "as well",
+            f"one entry two values (the model loader: {conflict}); MG5_aMC "
+            "3.7.0 rejects the card as well",
         )
 
 
 def refuse_source_card(source: Path, restriction: str | None) -> None:
     """``refuse_conflicting_card_entries`` on the restriction card
-    ``restrict_<restriction>.dat`` of the UFO directory ``source``, read as
-    text before the model is imported (no restriction, ``full`` or a missing
-    card: nothing to check)."""
+    ``restrict_<restriction>.dat`` of the UFO directory ``source``, read by
+    the import's own card reader before the model is imported (no
+    restriction, ``full`` or a missing card: nothing to check)."""
 
     if restriction in (None, "full") or not source.is_dir():
         return
@@ -289,7 +278,7 @@ __all__ = [
     "MODEL_SOURCE_REFUSALS",
     "ModelSourceRefusal",
     "ModelSourceUnsupported",
-    "conflicting_card_entries",
+    "conflicting_card_entry",
     "listed_model_source_refusal_keys",
     "python2_evidence",
     "python2_source_evidence",

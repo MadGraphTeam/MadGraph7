@@ -2091,6 +2091,54 @@ class RequestModel(NamedTuple):
     alpha_s_parameter: str | None
 
 
+def request_massive_b_guard(compiled: Any, request: SliceRequest, fixed: Any):
+    """The ``cms-five-flavour-massive-b`` guard of ``request`` on ``compiled``
+    (``model_domain.massive_b_guard``), or None: its admitted pairs are the
+    Born orders of the process within the request's Born bounds times its
+    loop orders, in its squared-order selection (as ``LoopSlice.generate``
+    forms its sectors), and the tree orders those of the process within its
+    loop bounds; both are formed only for an eligible model."""
+
+    from pyamplicol.loops.model_domain import massive_b_guard
+
+    from .artifact import born_amplitude_orders
+
+    def pairs():
+        if request.contribution == "loop-induced":
+            return ()
+        born, _dag = born_amplitude_orders(
+            compiled, request.process, dict(request.born_orders), request.particle_veto
+        )
+        sectors: dict[Orders, set[tuple[Orders, Orders]]] = defaultdict(set)
+        for a in born:
+            for b in request.exact_loop_orders:
+                loop = add_orders(tuple(b.items()))
+                sectors[add_orders(a, loop)].add((a, loop))
+        if request.squared_orders:
+            sectors = defaultdict(
+                set, selected_sectors(sectors, request.squared_orders, request.process)
+            )
+        return tuple(pair for found in sectors.values() for pair in sorted(found))
+
+    def trees():
+        orders, _dag = born_amplitude_orders(
+            compiled,
+            request.process,
+            request.loop_order_bounds,
+            request.particle_veto,
+        )
+        return orders
+
+    return massive_b_guard(
+        compiled,
+        corrections=ew_policy.request_corrections(compiled, request),
+        pairs=pairs,
+        tree_orders=trees,
+        fixed=fixed,
+        where=f"{request.process!r} ",
+    )
+
+
 def prepare_request_model(
     compiled: Any, request: SliceRequest, *, memo: Any = None
 ) -> RequestModel:
@@ -2141,15 +2189,15 @@ def prepare_request_model(
     # The strong correction is identified by the gluon's vertices, not by
     # its order's name (``ew_policy.correction_orders``; genericity m1).
     strong = ew_policy.correction_orders(compiled, fixed).strong
-    # The complex-mass scheme on a recorded five-flavour electroweak model:
-    # a request that evaluates its electroweak counterterms with a massive
-    # b is refused, a massless b that stays adjustable is fixed to zero
-    # (``model_cms.require_complex_mass_bottom``).
-    from pyamplicol.loops.model_cms import require_complex_mass_bottom
-
-    fixed = require_complex_mass_bottom(
-        compiled, ew_policy.request_corrections(compiled, request), fixed, strong
-    )
+    # The complex-mass scheme on the five-flavour electroweak models
+    # (``model_domain``): a request whose admitted Born / loop pairs evaluate
+    # their electroweak counterterms with a massive b is refused; a massless
+    # b that stays adjustable is fixed to zero (refused typed at run time).
+    guard = request_massive_b_guard(compiled, request, fixed)
+    if guard is not None:
+        guard.require(fixed, compiled.parameter_defaults, compiled.raw_loop_model)
+        if guard.name in compiled.parameter_defaults and guard.name not in fixed:
+            fixed = {**fixed, guard.name: "0"}
     if strong is not None and strong in request.corrections:
         try:
             alpha_s_parameter = _external_parameter(
@@ -2194,6 +2242,14 @@ def prepare_request_model(
             },
             prepare,
         )
+    )
+    # A helper without a complex-mass continuation (B0F) that the request
+    # evaluates is refused under the scheme (``cms-model-helper``), here so
+    # that the dry run reports it.
+    from pyamplicol.loops.model_domain import require_complex_mass_helpers_used
+
+    require_complex_mass_helpers_used(
+        compiled, prepared, ew_policy.request_corrections(compiled, request)
     )
     # The gauge scope (WP3.2 EWI-4b, DESIGN §6.8), refused here so that the
     # dry run reports it: loops in which massive vectors can run (an
@@ -2332,6 +2388,32 @@ class LoopSlice:
         return frozenset(self.fixed_parameters) - frozenset(
             self.request.fixed_parameters
         )
+
+    @property
+    def massive_b_guard(self) -> Any:
+        """The ``cms-five-flavour-massive-b`` guard of this slice's admitted
+        pairs (``model_domain.massive_b_guard``), or None."""
+
+        key = "massive-b-guard"
+        if key not in self._cache:
+            from pyamplicol.loops.model_domain import massive_b_guard
+
+            from .artifact import born_amplitude_orders
+
+            self._cache[key] = massive_b_guard(
+                self.compiled,
+                corrections=ew_policy.request_corrections(self.compiled, self.request),
+                pairs=lambda: [pair for _s, pairs in self.sectors for pair in pairs],
+                tree_orders=lambda: born_amplitude_orders(
+                    self.compiled,
+                    self.request.process,
+                    self.request.loop_order_bounds,
+                    self.request.particle_veto,
+                )[0],
+                fixed=self.fixed_parameters,
+                where=f"{self.request.process!r} ",
+            )
+        return self._cache[key]
 
     @property
     def parameter_refusals(self) -> dict[str, str]:
@@ -3408,6 +3490,16 @@ class LoopSlice:
         ``scale``)."""
 
         fixed = self.fixed_parameters
+        guard = self.massive_b_guard
+        if guard is not None:
+            # A run-time bottom mass (``model_domain``), refused typed when
+            # not zero, before the generic refusal of a fixed value.
+            from .artifact import _readable
+
+            guard.require(
+                {**fixed, **_readable(parameters, guard.name)},
+                self.compiled.parameter_defaults,
+            )
         values = check_model_parameters(
             parameters,
             self._external_parameters(),
