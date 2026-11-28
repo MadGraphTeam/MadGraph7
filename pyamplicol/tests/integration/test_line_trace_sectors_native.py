@@ -717,3 +717,71 @@ def test_lines_and_traces_artifacts_declare_their_capability(generate, mode: str
             total[index] += value
     for value, target in zip(total, _real(runtime.evaluate(points)), strict=True):
         assert value == pytest.approx(target, rel=1e-12, abs=0.0)
+
+
+_CLOSED_TRACE_CLASSES = (
+    pytest.param("g g > t t~", {"QCD": 0, "QED": 1, "HIG": 1}, id="trace-beside-line"),
+    pytest.param("g g > g g", {"QCD": 0, "QED": 0, "HIG": 2}, id="two-traces"),
+    pytest.param(
+        "g g > t t~ g g",
+        {"QCD": 0, "QED": 2, "HIG": 2},
+        id="two-traces-beside-line",
+        marks=_NIGHTLY,
+    ),
+    pytest.param(
+        "g g > g g g g",
+        {"QCD": 0, "QED": 1, "HIG": 3},
+        id="three-traces",
+        marks=_NIGHTLY,
+    ),
+    pytest.param("g g > g g g", {"QCD": 1, "QED": 0, "HIG": 2}, id="three-gluon-trace"),
+    pytest.param(
+        "g g > u u~ d d~",
+        {"QCD": 0, "QED": 3, "HIG": 1},
+        id="trace-beside-two-lines",
+        marks=_NIGHTLY,
+    ),
+    pytest.param(
+        "d~ d > t~ t g", {"QCD": 99, "QED": 99, "HIG": 1}, id="singlet-between-lines"
+    ),
+    pytest.param(
+        "u u~ > d d~ t t~",
+        {"QCD": 2, "QED": 1, "HIG": 1},
+        id="virtual-gluons-into-the-vertex",
+        marks=_NIGHTLY,
+    ),
+)
+
+
+@pytest.mark.parametrize("mode", _MODES)
+@pytest.mark.parametrize(("process", "orders"), _CLOSED_TRACE_CLASSES)
+def test_the_dry_run_lists_what_generation_serves(
+    tmp_path: Path, process: str, orders, mode: str
+) -> None:
+    """For every closed-trace class and every mode the dry run and generation
+    agree: what generation serves the dry run lists, what it refuses the dry
+    run refuses with the same typed error and reason, before any work."""
+
+    from dataclasses import replace
+
+    config = _config(mode, "lc", orders)
+    try:
+        with _plan_model(mode) as model:
+            Generator(replace(config, model=ModelConfig())).plan(process, model=model)
+    except SingletExchangeColourError as error:
+        planned: str | None = str(error)
+    else:
+        planned = None
+    output = tmp_path / "artifact"
+    if planned is None:
+        Generator(config).generate(
+            process, output, model=ModelSource.built_in_sm_heft()
+        )
+        assert Runtime.load(output).physics.color_flows
+        return
+    with pytest.raises(SingletExchangeColourError) as refused:
+        Generator(config).generate(
+            process, output, model=ModelSource.built_in_sm_heft()
+        )
+    assert str(refused.value).endswith(planned)
+    assert not output.exists()
