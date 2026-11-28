@@ -2805,13 +2805,11 @@ def _lc_line_trace_flows(color_plan: GenericColorPlan | None) -> bool:
 def _uncarried_closed_trace_sectors(
     color_plan: GenericColorPlan, eager: bool
 ) -> dict[int, str]:
-    """The sectors whose closed traces the compiled colour engine of this
-    version does not carry, each with the reason: two or more closed traces
-    beside two or more open lines, and in the eager mode a closed trace of
-    three or more gluons (``H g g g``), two or more closed traces beside an
-    open line, or three or more closed traces. The compiled mode carries
-    closed traces of any length, any number of them beside one open line or
-    without an open line."""
+    """The sectors whose closed traces the eager mode of this version does
+    not carry, each with the reason: a closed trace of three or more gluons
+    (``H g g g``), two or more closed traces beside an open line, or three or
+    more closed traces. The compiled mode carries closed traces of any
+    length, any number of them beside any number of open lines."""
 
     uncarried: dict[int, str] = {}
     for sector in color_plan.sectors:
@@ -2820,17 +2818,10 @@ def _uncarried_closed_trace_sectors(
                 "its trees close a trace of three or more gluons into a colour "
                 "singlet beside the rest of the colour"
             )
-        elif (
-            len(sector.closed_traces) > 1
-            and sector.word_labels
-            and (eager or len(sector.open_color_lines) > 1)
-        ):
+        elif eager and len(sector.closed_traces) > 1 and sector.word_labels:
             uncarried[int(sector.id)] = (
                 "its trees close two or more gluon traces into colour singlets "
                 "beside an open colour line"
-                if eager
-                else "its trees close two or more gluon traces into colour "
-                "singlets beside two or more open colour lines"
             )
         elif eager and len(sector.closed_traces) > 2:
             uncarried[int(sector.id)] = (
