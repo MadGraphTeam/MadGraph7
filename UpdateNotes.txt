@@ -11,9 +11,9 @@ ANNOUNCEMENT:
        subprocess's share of the events. It used to train every subprocess with four or more
        outgoing particles, whatever the event count: p p > t t~ j j at 10k events took 6 min
        (5m50s of training) instead of 10 s. The training estimate is a third of what was
-       measured on a CPU, so that GPUs, which train faster, start MadNIS earlier: p p > t
-       t~ j j now trains its largest subprocesses from about 1M events. Gridpacks still
-       always train, and two-particle final states never do. The log gives both
+       measured on a CPU, so that GPUs, which train faster, start MadNIS earlier:
+       p p > t t~ j j now trains its largest subprocesses from about 1M events. Gridpacks
+       still always train, and two-particle final states never do. The log gives both
        estimates; set enable = true to train anyway.
    OM: output warns when zerowidth_external (on by default) drops the width of an internal
        propagator that can go on shell inside phase space, e.g. the final-state W- > d u~ of
