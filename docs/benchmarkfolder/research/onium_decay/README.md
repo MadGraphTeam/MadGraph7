@@ -86,3 +86,22 @@ HH_CUT_MODE=mH-m12 python3 -I hh.py run etac e 24   # m12 < m_H - E_cut
 - 1S0[8] > u u~ g agrees to 1e-12.
 - 3S1[8] > g g g agrees to 1e-11.
 - 3P1[8] > u u~ g agrees to 1e-11. This includes the P -> S terms of a decaying octet, to the S-wave singlet and octet states.
+
+## A P wave into a P wave
+
+`ppwave.py` (results in `data/ppwave_results.json`) checks the one-loop virtual of a P-wave state decaying into another P-wave state (b b~ into c c~, m_b 4.7, m_c 1.55, mu = M = 9.4 GeV, TIRust pin 6ba4b53). For each decay it compares, at two points:
+- the Born against the tree-level decay output (onium masses set to m1+m2);
+- the poles at rest and boosted against ONIA_IR_POLES, split into their terms: T1 the colour-linked Borns, T2 the P -> S terms of the two states, T3 the dipole-dipole exchange;
+- the finite part at rest and boosted, in the two loop directions and in quadruple precision.
+
+At leading order in v a P-wave pair (any colour) does not couple to a single gluon or photon. Each quark line needs two vertices, so a P > P decay needs two bosons in the final state. The 1 -> 2 decays chib0 > 3P0[8] g, 3P0[8] > 3P0[8] a and 3P0[8] > chic0 g vanish at tree level: the tree output gives 1e-40, as does MadLoop's Born.
+
+Results, the poles in units of Born * alpha_s/(2 pi):
+
+| Decay | Born / tree | 1/eps: computed - predicted | T1, T2, T3 |
+|---|---|---|---|
+| 3P0[8] > 3P0[8] a a | 1 to 3e-15 | QP 1.3e-14, 3.7e-14; DP 1e-8 to 1.9e-7 | 1.945, 0, -0.971; 0.453, 0, -1.771 |
+| chib0 > chic0 g g | 1 to 3e-15 | DP 1.4e-7, 1.0e-8 at rest, 9.3e-7, 3.7e-7 boosted (of -182.47 and 290.71) | -24.44, 13.26 + -171.47, 0.18; -14.93, 8.44 + 319.56, -22.35 |
+
+- In 3P0[8] > 3P0[8] a a the P -> S terms vanish for equal masses: only the T structure links the two octets. The dipole-dipole term is most of the pole. QP and DP finite parts agree within the accuracy estimate (1.6e-9, 5e-8).
+- In chib0 > chic0 g g a wrong sign of T3 would be off by 45 at the second point, and one of the decaying state's P -> S term (8.44) by 17. 1/eps^2 is -6 (two gluons). Rest and boosted agree to 2.6e-9, the loop directions to 4e-9.

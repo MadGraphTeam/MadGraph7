@@ -928,8 +928,10 @@ def pwave_dipole_dipole(matrix_element, info, amp_to_jamp):
     result = []
     for colour1, label1 in pwave_aux_states(pw1):
         for colour2, label2 in pwave_aux_states(pw2):
+            # the octet index of each pair (its antiquark if it decays, as in
+            # pwave_soft_current)
             projected = _swave_colour_basis(matrix_element, basis, col_obj, onia_numbers,
-                                            {pw1['q1']: colour1, pw2['q1']: colour2},
+                                            {octet_leg(pw1): colour1, octet_leg(pw2): colour2},
                                             amp_to_jamp)
             if projected is None:
                 continue
@@ -940,7 +942,8 @@ def pwave_dipole_dipole(matrix_element, info, amp_to_jamp):
                     insertion = None
                     for label, kind, pw, c_new in ((label1, kind1, pw1, c_new1),
                                                    (label2, kind2, pw2, c_new2)):
-                        qeff = _qeff_insertion(label, kind, pw['q1'], e, c_new, repl_p, repl_s)
+                        qeff = _qeff_insertion(label, kind, octet_leg(pw), e, c_new,
+                                               repl_p, repl_s)
                         if qeff is None:
                             continue
                         if insertion is None:

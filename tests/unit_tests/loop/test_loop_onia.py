@@ -149,10 +149,8 @@ class TestLoopOniaGeneration(unittest.TestCase):
 
     def test_decays_refused(self):
         """The one-loop virtual of a decaying bound state: alone in the
-        initial state, not decaying into a P-wave state if it is one
-        itself."""
-        refused = ['chic0(1|3P01) > hc(1|1P11) a [virt=QCD]',
-                   'etac(1|1S01) g > g g [virt=QCD]',
+        initial state."""
+        refused = ['etac(1|1S01) g > g g [virt=QCD]',
                    'Jpsi(1|3S18) g > u u~ [virt=QCD]']
         for process in refused:
             self.assertRaises(madgraph.InvalidCmd, lambda p=process: self.cmd.exec_cmd(
@@ -369,6 +367,37 @@ class TestLoopOniaGeneration(unittest.TestCase):
         # real (no f) and Hermitian-free: X[a][b] = sum conj(c_a) c'_b
         self.assertTrue(all(c[1] == 0 for row in x for c in row))
         self.assertEqual(len(x), nborn)
+
+    def test_pwave_into_pwave_decay_colour(self):
+        """A P-wave state decaying into another one, 3P0[8] > chic0 a g: two
+        P-wave states, the decaying one first, its octet index (its
+        antiquark) carrying its colour in the soft currents and in the
+        dipole-dipole colour data. The P -> S current of the final singlet
+        links the decaying octet and the gluon, and conserves colour with
+        the octet's charge as an incoming particle; that of the decaying
+        octet links the gluon."""
+        me = self.matrix_element('Upsilon(1|3P08) > chic0(1|3P01) a g / t t~ [virt=QCD]')
+        info = loop_onia.onia_loop_info(me)
+        self.assertEqual(info['ipwaves'], [1, 2])
+        self.assertEqual([o['initial'] for o in info['onia']], [True, False])
+        self.assertEqual([loop_onia.octet_leg(o) for o in info['onia']], [2, 3])
+        self.assertEqual(loop_onia.loop_rank_increase(me), 2)
+        exporter = self.exporter()
+        soft = [loop_onia.pwave_soft_current(me, info, exporter.get_amp_to_jamp_map, ipw)
+                for ipw in info['ipwaves']]
+        self.assertEqual([[(a['label'], a['cnorm'], sorted(a['links'])) for a in s]
+                          for s in soft],
+                         [[('88', 1, [(4, 2)])], [('18', 6, [(1, 1), (4, 1)])]])
+        self.assert_colour_conservation(me, soft[1])
+        dd = loop_onia.pwave_dipole_dipole(me, info, exporter.get_amp_to_jamp_map)
+        self.assertEqual([(d['label1'], d['label2'], d['kind1'], d['kind2'], d['cnorm1'],
+                           d['cnorm2']) for d in dd],
+                         [('81', '18', 1, 1, fractions.Fraction(1, 6), 6),
+                          ('88', '18', 1, 1, 1, 6), ('88', '18', 2, 1, 1, 6)])
+        nborn = me.get_number_of_born_amplitudes()
+        for d in dd:
+            x = loop_onia._to_amplitude_space(d['x'], self.born_map(me), d['amp_s'], nborn)
+            self.assertTrue(any(c != (0, 0) for row in x for c in row))
 
     def test_flow_colour_matrices(self):
         """The colour data in the Born colour-flow basis gives the colour

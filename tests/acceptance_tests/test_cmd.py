@@ -5016,6 +5016,10 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
           values of Petrelli et al. of test_quarkonium_loop_standalone;
         - eta_c > g g and chi_c1 > u u~ g: the poles are those of
           ONIA_IR_POLES, with the P -> S term of the decaying P wave;
+        - 3P0[8] > 3P0[8] a a (b b~ into c c~), a P wave decaying into a P
+          wave: the poles of ONIA_IR_POLES, with the dipole-dipole exchange
+          between the decaying and the produced state;
+        - the finite part of these decays at rest and boosted;
         - eta_c > a a in forced quadruple precision;
         - the P-wave decays almost at rest (a 3-momentum of 1e-15 M): the
           values at rest."""
@@ -5055,6 +5059,7 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
             ('chic0(1|3P01) > a a [virt=QCD]', 2*(pi2/3-28./9), (0., 0.),
              lambda a, L, m: 27*ec**4*a**2*(L*4*math.pi/18)/m**4, True),
             ('chic1(1|3P11) > u u~ g [virt=QCD]', None, None, None, True),
+            ('Upsilon(1|3P08) > Jpsi(1|3P08) a a / t t~ [virt=QCD]', None, None, None, True),
         ]
         for i, (process, finite, poles, width, pwave) in enumerate(processes):
             predicted = poles is None
@@ -5081,8 +5086,12 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
                 near[0][1:] = [3e-16 * masses[0], -7e-16 * masses[0], 5e-16 * masses[0]]
                 r_near, = onia_loop_check.run_points(pdir, [near], mu=masses[0])
                 for key in ('born', 'finite', 'single', 'double'):
+                    # the loop parts to the double-precision accuracy of the
+                    # point (the rounding of the tiny boost moves them by up
+                    # to about the accuracy: 1e-8 for the two P-wave decay)
+                    tol = 1e-12 if key == 'born' else max(1e-12, 10 * results[0]['accuracy'])
                     self.assertLess(abs(r_near[key] - results[0][key]),
-                                    1e-12 * abs(results[0]['born']) + 1e-12 * abs(results[0][key]),
+                                    1e-12 * abs(results[0]['born']) + tol * abs(results[0][key]),
                                     (process, key))
             if i == 0:
                 # forced quadruple precision: the decaying state on its mass
@@ -5094,13 +5103,22 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
                     self.assertLess(abs(r['finite_norm']/finite - 1.), 1e-12, process)
                     self.assertLess(abs(r['single_norm']), 1e-10, process)
                 onia_loop_check.set_reduction(outdir, [9])
+            if predicted:
+                # summed over the polarisations: Lorentz invariant
+                self.assertLess(abs(results[1]['finite_norm'] - results[0]['finite_norm']),
+                                max(1e-8, 10 * results[0]['accuracy']) *
+                                abs(results[0]['finite_norm']), process)
             for r in results:
                 self.assertEqual(r['ret_code'] // 100, 2, process)
                 if predicted:
+                    # to the double-precision accuracy of the point (the two
+                    # P-wave decay: 1e-8 to 2e-7, where QP gets the prediction
+                    # to 1e-12)
+                    tol = max(1e-8, 10 * r['accuracy'])
                     self.assertLess(abs(r['single_norm'] - r['predicted_single_norm']),
-                                    1e-8 * max(1., abs(r['single_norm'])), process)
+                                    tol * max(1., abs(r['single_norm'])), process)
                     self.assertLess(abs(r['double_norm'] - r['predicted_double_norm']),
-                                    1e-8 * max(1., abs(r['double_norm'])), process)
+                                    tol * max(1., abs(r['double_norm'])), process)
                     continue
                 self.assertLess(abs(r['finite_norm']/finite - 1.),
                                 max(5e-9, r['accuracy']), process)
