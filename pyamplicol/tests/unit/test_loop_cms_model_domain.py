@@ -61,7 +61,23 @@ def _card(
     fixed: str = 'WT = "0", WZ = "0", WW = "0", WH = "0"',
     name: str | None = None,
 ) -> Path:
-    scheme = '[loop.model.scheme]\nmass_scheme = "complex-mass"\n' if cms else ""
+    mass_scheme = "complex-mass" if cms else "real-on-shell"
+    scheme = f'[loop.model.scheme]\nmass_scheme = "{mass_scheme}"\n' if cms else ""
+    if not isinstance(model, str) or model not in FIVE_FLAVOUR:
+        # A copied UFO is no shipped model: its loop model is declared.
+        scheme = f"""[loop.model]
+loop_coupling_orders = [{corrections}]
+uv_complete = true
+model_r2_complete = true
+[loop.model.scheme]
+dimensional_regularization = "HV"
+external_states = "physical-four-dimensional"
+gamma5 = "source-UFO-four-dimensional-prescription"
+renormalization = "source-UFO mass-dependent decoupling"
+mass_scheme = "{mass_scheme}"
+finite_restoration = "source-UFO-local-rules"
+model_convention = "the source UFO's supplied QCD rules"
+"""
     restricted = "" if restriction is None else f'restriction = "{restriction}"\n'
     card = tmp_path / (name or ("cms.toml" if cms else "real.toml"))
     card.write_text(
@@ -225,10 +241,10 @@ def test_parallel_test_card_is_refused_typed_at_import_and_in_requests(tmp_path)
         generator.generate(processes, tmp_path / "out")
     assert request_refused.value.key == key
     assert not (tmp_path / "out").exists()
-    # The dry run, which compiles nothing, reads the card as text.
-    with pytest.raises(ModelSourceUnsupported) as planned:
-        generator.plan(processes)
-    assert planned.value.key == key
+    # The dry run, which compiles nothing, reads the card as text: its one
+    # blocker is the typed refusal.
+    (blocker,) = generator.plan(processes).unsupported_features
+    assert blocker.startswith(f"{key}: ") and "SMINPUTS 1" in blocker
 
 
 # --------------------------------------------------------------- helpers
@@ -519,9 +535,33 @@ def test_the_shipped_default_cards_stay_served_in_the_complex_mass_scheme(
         tmp_path,
         model,
         cms=True,
-        process="e+ e- > mu+ mu-",
+        process="e+ e- > m+ m-",
         corrections='"QED"',
         restriction="default",
         fixed=PHYSICAL,
     )
-    assert _blockers(card, "e+ e- > mu+ mu-") == ()
+    assert _blockers(card, "e+ e- > m+ m-") == ()
+
+
+def test_the_shipped_complex_mass_example_stays_served():
+    """The shipped example examples/loop_uux_ddxepem_generate.toml (G_mu
+    default card, complex-mass scheme, QCD and QED corrections, MB fixed to
+    zero; validated against Recola 2.3.0): its dry run has no blocker."""
+
+    from pyamplicol.api import Generator, ProcessRequest, ProcessSet
+    from pyamplicol.config import resolve_config
+    from pyamplicol.models.loading import compile_model_source
+
+    examples = Path(__file__).resolve().parents[2] / "examples"
+    card = examples / "loop_uux_ddxepem_generate.toml"
+    resolved = resolve_config(card)
+    run = resolved.effective
+    assert run.loop.model.scheme.mass_scheme == "complex-mass"
+    # The dry run reads the configured cache; populate it as a generation does.
+    compile_model_source(
+        "loop_qcd_qed_sm_Gmu", restriction="default", cache_dir=run.model.cache_dir
+    )
+    processes = ProcessSet(
+        (ProcessRequest.parse("u u~ > d d~ e+ e-", name="uux_ddxepem"),)
+    )
+    assert Generator(resolved).plan(processes).unsupported_features == ()

@@ -9125,6 +9125,10 @@ class GenerationBackend:
                         require_supported=not self._loop_execution_enabled,
                     )
                 )
+        except ModelError:
+            # A listed model-source refusal (``models.source_refusals``) is a
+            # ModelError already: it keeps its key.
+            raise
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
             raise ModelError(str(exc)) from exc
         self._require_model_support(compiled)

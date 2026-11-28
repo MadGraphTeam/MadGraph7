@@ -186,7 +186,8 @@ def five_flavour_bottom(
         real, _imaginary = card.value(record)
         free = name not in card.fixed and (adjustable is None or name in adjustable)
         if real != 0 or free:
-            found[name] = str(real)
+            # Normalised decimal text: 4.500000e+00 at the card is "4.5".
+            found[name] = format(real.normalize(), "f")
     if not found:
         return {}
     from .shipped_profiles import (
