@@ -158,16 +158,20 @@ the jet matching (``ickkw = 1``, ``JetMatching:qCut = 1.5 xqcut``, and
 ``JetMatching:coneRadius`` equal to ``merging.jet_radius``). It is not set up for an output
 with ``[amplicol]`` subprocesses.
 
-By default MG7 reads the scales off the clustering in its own way. To cluster the events as
-MadEvent does, type ``set mlm madevent`` in the launch question. It turns MLM merging on and
-sets every hidden clustering option to MadEvent's choice: ``scale_scheme``,
-``clustering_measure`` and ``clustering_history`` become ``"madevent"``, ``min_scale`` becomes
+By default MG7 clusters the events as MadEvent does: the hidden options ``scale_scheme``,
+``clustering_measure`` and ``clustering_history`` are ``"madevent"``, ``min_scale`` is
 MadEvent's 2 GeV floor, and ``jet_scale_scheme``, ``parton_line_scheme``,
-``alphas_reweighting`` and ``pdf_reweighting`` are set to the values the two codes share. A
-merging cut of 30 GeV is added if ``xqcut`` is 0. ``jet_radius``, ``max_jet_flavor`` and
-``mlm_shower_start`` are left as they are, since MadEvent has them as run card parameters too
-(``d``, ``maxjetflavor`` and ``mlm_shower_start``). A MadEvent run card with ``ickkw = 1`` is
-converted the same way. ``set mlm mg7`` puts MG7's defaults back.
+``alphas_reweighting`` and ``pdf_reweighting`` have the values the two codes share. ``set mlm
+madevent`` in the launch question turns MLM merging on with these choices, adding a merging cut
+of 30 GeV if ``xqcut`` is 0. ``jet_radius``, ``max_jet_flavor`` and ``mlm_shower_start`` are
+left as they are, since MadEvent has them as run card parameters too (``d``, ``maxjetflavor``
+and ``mlm_shower_start``). A MadEvent run card with ``ickkw = 1`` is converted the same way.
+
+``set mlm mg7`` uses FxFx's choices instead: ``scale_scheme = "clustering_mean"``,
+``clustering_measure = "fxfx"`` and ``clustering_history = "all_diagrams"``, which evaluates the
+matrix element once per event instead of twice. With them, the clustering takes the jet of
+about half of the ``q g > W q`` events into the core process, where the shower leaves it
+unmatched: the merged jet rates of W + jets dip by 15-20 % just above qCut.
 
 .. list-table::
     :header-rows: 1

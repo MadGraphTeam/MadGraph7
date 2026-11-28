@@ -5,6 +5,12 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: The MLM clustering of mg7 is now madevent's by default (scale_scheme, clustering_measure
+       and clustering_history "madevent", as `set mlm madevent`). FxFx's choices, now `set mlm
+       mg7`, cluster the jet of about half of the q g > W q events into the core process, where
+       Pythia8 leaves it unmatched: the merged d01 of W + 0,1,2 jets dipped by 20 % just above
+       qCut, and is now continuous. madevent's history evaluates the matrix element twice per
+       event. [amplicol] subprocesses still cluster over all diagrams, with a warning.
    OM: flavor grouping puts the flavor pairs of a vertex with flavor mixing into as few merged
        vertices as the mixing allows (as many as partners of one flavor). With d, u, s, c
        merged and a full CKM (sm-ckm), the W vertex now has two flavor tables, {V_ud, V_cs}
