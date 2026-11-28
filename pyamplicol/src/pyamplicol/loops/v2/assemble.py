@@ -213,6 +213,7 @@ from .stability import (
     StabilityEstimate,
     cross_check,
     differences,
+    resolved_floor_weight,
 )
 from .wide import magnitude
 
@@ -1835,6 +1836,16 @@ class SliceRequest:
     # the sectors that pass every constraint, and the request's loop orders
     # are those some kept sector pairs (``loop_service``).
     squared_orders: tuple[str, ...] = ()
+    # The card's leading-colour selectors as the user gave them
+    # (``reference_color_order``, ``max_color_sectors``,
+    # ``selected_color_sector_ids``; only those set), recorded so that a
+    # process served through a leg mapping can rebuild the flow list a fresh
+    # artifact of its own spelling would publish (``artifact.
+    # V2VirtualRuntime._fresh_flow_order``); None (the default) when the card
+    # sets none (the request record then has no entry). It selects nothing.
+    # Keyword-only, after every positional field: a new field never moves an
+    # existing positional argument (``test_slice_request_signature``).
+    colour_selectors: Mapping[str, Any] | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         if self.contribution not in CONTRIBUTIONS:
@@ -3313,11 +3324,14 @@ class LoopSlice:
                 exact_point, scale, dict(parameters or {}), precision, poles
             )
             not_run = cross_check(reference, budgets)
+        weight = resolved_floor_weight(stability, reference.largest_loop)
         estimate = StabilityEstimate.from_checks(
             reference.result.components["virtual"],
             budgets,
             scale=reference.stability_scale(),
             roundoff=precision.estimate_roundoff,
+            floor=reference.stability_floor(weight),
+            floor_weight=weight,
             families=reference.family_deviations,
             not_run=not_run,
         )
@@ -4229,6 +4243,27 @@ class _PointEvaluation:
         if self.slice.amplitude is not None:
             return induced.stability_scale(self)
         return self.absolute
+
+    @property
+    def largest_loop(self) -> int:
+        """The number of legs of the highest-point loop the process reduces
+        (its families' propagators; the floor weight's default,
+        ``stability.default_floor_weight``)."""
+        found = getattr(self.slice, "largest_loop", None)
+        if found is not None:
+            # A native process's view: read from its plan's families.
+            return found
+        families = self.slice.families.families.values()
+        return max((family.size for family in families), default=0)
+
+    def stability_floor(self, weight: float) -> dict | None:
+        """The estimate's absolute floor where it is not FLOOR_UNITS u S
+        (``StabilityEstimate.from_checks``' ``floor``): a loop-induced
+        point's at the first-order weight ``weight``, formed on first use
+        (``induced.floor``); None otherwise."""
+        if self.slice.amplitude is not None:
+            return induced.stability_floor(self, weight)
+        return None
 
     def finish(self, retest: str | None) -> _PointEvaluation:
         """Dress (schedule B), reduce and assemble the complete virtual."""
