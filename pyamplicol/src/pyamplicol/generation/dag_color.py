@@ -188,6 +188,7 @@ class ColorEngine:
         self._loop_blocks = bool(loop_blocks)
         self._singlet_cycles = bool(singlet_cycles) and not self._loop_blocks
         self._singlet_cycle_vertex_cache: dict[Vertex, bool] = {}
+        self._alias_sinks_cache: dict[int, frozenset[int]] = {}
         # A leading-colour sector built on its own (no traversal aliases)
         # takes the compatible traversals of the shared orderings: with three
         # or more open lines one traversal does not hold every tree.
@@ -873,7 +874,7 @@ class ColorEngine:
         if not projections:
             return ()
         closed_lines = self._singlet_cycle_closed_lines(
-            left.sector_id, vertex, ordered_external_labels
+            left.sector_id, vertex, ordered_external_labels, right
         )
         if closed_lines:
             projections = tuple(
@@ -903,19 +904,130 @@ class ColorEngine:
             for basis_key, weight in projections
         )
 
+    def _singlet_passing_vertex(self, vertex: Vertex) -> int | None:
+        """The input slot of the colour singlet of a colour-identity vertex
+        that an adjoint current passes (the HEFT ``g H -> g``; the identity
+        first merge of its contact trees), or ``None``."""
+
+        reps = tuple(
+            _known_color_representation(self.model, pdg) for pdg in vertex.particles
+        )
+        if (
+            reps[2] not in (8, -8)
+            or self.model.vertex_color_structure(vertex) != "color-identity"
+        ):
+            return None
+        if reps[0] in (8, -8) and reps[1] == 1:
+            return 1
+        if reps[1] in (8, -8) and reps[0] == 1:
+            return 0
+        return None
+
+    def _passed_singlet_lines(
+        self,
+        sector: LCColorSector,
+        left_index: CurrentIndex,
+        right_index: CurrentIndex,
+        vertex: Vertex,
+    ) -> frozenset[int] | None:
+        """The open-line labels a colour singlet brings into an adjoint
+        current it is passed by (``g H* -> g`` with the Higgs of a top line):
+        complete lines that, like a closed cycle, take no place in the word
+        from then on. The singlet joins on the right only (one input order);
+        ``None`` refuses the other order."""
+
+        slot = self._singlet_passing_vertex(vertex)
+        if slot is None:
+            return frozenset()
+        singlet = (left_index, right_index)[slot]
+        line_labels = {
+            label for line in sector.open_color_lines for label in line.coloured_labels
+        }
+        carried = frozenset(
+            label for label in singlet.ordered_external_labels if label in line_labels
+        ) - _closed_line_labels(singlet.color_state.basis_key)
+        if not carried:
+            return frozenset()
+        if slot == 0 or not self._singlet_cycle_sink_kept(
+            sector, frozenset(singlet.external_labels)
+        ):
+            return None
+        return carried
+
+    def _singlet_cycle_sink_kept(
+        self, sector: LCColorSector, singlet_side: frozenset[int]
+    ) -> bool:
+        """Whether this sector's closure sink builds a tree whose colour
+        singlet closes a cycle of lines (``_singlet_cycle_labels``) or brings
+        lines into a gluon (``_passed_singlet_lines``).
+
+        The closed lines take no place in the word, so every sector that
+        permutes the same open lines (the traversal aliases of NLC and full
+        colour) would build the tree from its own sink, each time through
+        other currents: it is built from one sink of them, the smallest one
+        on the singlet's side of its vertex if there is one (where the
+        singlet closes the cycle), else the smallest one. Leading-colour
+        sectors have no aliases."""
+
+        own = sector.canonical_closure_sink_label(self.color_plan.process)
+        if own is None:
+            return True
+        sinks = self._alias_sinks(sector)
+        beside = [sink for sink in sinks if sink in singlet_side]
+        return own == (min(beside) if beside else min(sinks))
+
+    def _alias_sinks(self, sector: LCColorSector) -> frozenset[int]:
+        cached = self._alias_sinks_cache.get(int(sector.id))
+        if cached is not None:
+            return cached
+
+        def key(candidate: LCColorSector) -> tuple[object, ...]:
+            return (
+                candidate.kind,
+                frozenset(line.coloured_labels for line in candidate.open_color_lines),
+                tuple(sorted(candidate.closed_traces)),
+            )
+
+        own_key = key(sector)
+        sinks = frozenset(
+            int(sink)
+            for candidate in self.color_plan.sectors
+            if key(candidate) == own_key
+            and (
+                sink := candidate.canonical_closure_sink_label(self.color_plan.process)
+            )
+            is not None
+        )
+        self._alias_sinks_cache[int(sector.id)] = sinks
+        return sinks
+
     def _singlet_cycle_closed_lines(
         self,
         sector_id: int,
         vertex: Vertex,
         ordered_external_labels: tuple[int, ...],
+        right: ColorState | None = None,
     ) -> tuple[int, ...]:
         """The open-line labels of a colour singlet that closes a cycle of
-        complete lines (``_singlet_cycle_labels`` admitted the merge)."""
+        complete lines (``_singlet_cycle_labels`` admitted the merge), or
+        that an adjoint current passes (``_passed_singlet_lines``)."""
 
-        if not self._singlet_cycles or not self._singlet_cycle_vertex(vertex):
+        if not self._singlet_cycles:
             return ()
         sector = self._sector_by_id.get(sector_id)
         if sector is None:
+            return ()
+        if right is not None and self._singlet_passing_vertex(vertex) == 1:
+            lines = sector.open_color_lines
+            return tuple(
+                sorted(
+                    label
+                    for group in right.line_groups
+                    if group < len(lines)
+                    for label in lines[group].coloured_labels
+                )
+            )
+        if not self._singlet_cycle_vertex(vertex):
             return ()
         line_labels = {
             label for line in sector.open_color_lines for label in line.coloured_labels
@@ -1711,6 +1823,11 @@ class ColorEngine:
                 labels = cycle or None
                 self._ordered_combination_labels_cache[cache_key] = labels
                 return labels
+            passed = self._passed_singlet_lines(sector, left_index, right_index, vertex)
+            if passed is None:
+                self._ordered_combination_labels_cache[cache_key] = None
+                return None
+            closed = closed | passed
         # Lines that a colour singlet closed into a cycle take no place in the
         # word: the merge is ordered on the others and carries them along.
         left_labels = tuple(
@@ -1774,7 +1891,9 @@ class ColorEngine:
             self._ordered_combination_labels_cache[cache_key] = labels
             return labels
         labels = (
-            self._singlet_cycle_arc_labels(sector, left_labels, right_labels, closed)
+            self._singlet_cycle_arc_labels(
+                sector, left_index, right_index, left_labels, right_labels, closed
+            )
             if self._singlet_cycles and self._adjoint_result(vertex)
             else None
         )
@@ -1863,6 +1982,8 @@ class ColorEngine:
     def _singlet_cycle_arc_labels(
         self,
         sector: LCColorSector,
+        left_index: CurrentIndex,
+        right_index: CurrentIndex,
         left_labels: tuple[int, ...],
         right_labels: tuple[int, ...],
         closed: frozenset[int],
@@ -1877,14 +1998,50 @@ class ColorEngine:
 
         if sector.kind not in {"open-lines", "lines-and-traces"}:
             return None
-        string = (*left_labels, *right_labels)
+        line_labels = {
+            label for line in sector.open_color_lines for label in line.coloured_labels
+        }
+        left = tuple(label for label in left_labels if label in line_labels)
+        right = tuple(label for label in right_labels if label in line_labels)
+        string = (*left, *right)
+        extras = tuple(
+            sorted(
+                label
+                for label in (*left_labels, *right_labels)
+                if label not in line_labels
+            )
+        )
         if (
-            not left_labels
-            or not right_labels
+            not left
+            or not right
             or not self._adjoint_string(sector, string)
+            or not self._cycle_extras_allowed(sector, extras, left_index, right_index)
         ):
             return None
-        return (*string, *sorted(closed))
+        return (*string, *sorted({*extras, *closed}))
+
+    def _cycle_extras_allowed(
+        self,
+        sector: LCColorSector,
+        extras: tuple[int, ...],
+        left_index: CurrentIndex,
+        right_index: CurrentIndex,
+    ) -> bool:
+        """The labels a singlet-cycle merge carries beside its open-line
+        labels are colour singlets and whole closed traces, each trace from
+        one input (as beside a word segment)."""
+
+        return _line_local_singlet_extras_allowed((), extras, sector) and (
+            sector.kind != "lines-and-traces"
+            or _closed_traces_from_one_input(
+                sector,
+                extras,
+                left_index.ordered_external_labels,
+                right_index.ordered_external_labels,
+                left_coloured=self._particle_has_colour(left_index.particle_id),
+                right_coloured=self._particle_has_colour(right_index.particle_id),
+            )
+        )
 
     def _singlet_cycle_labels(
         self,
@@ -1951,17 +2108,14 @@ class ColorEngine:
             )
             if label not in cycle and label not in closed
         )
-        if not _line_local_singlet_extras_allowed((), others, sector) or (
-            sector.kind == "lines-and-traces"
-            and not _closed_traces_from_one_input(
-                sector,
-                others,
-                left_index.ordered_external_labels,
-                right_index.ordered_external_labels,
-                left_coloured=True,
-                right_coloured=True,
-            )
-        ):
+        if not self._cycle_extras_allowed(sector, others, left_index, right_index):
+            return ()
+        singlet_side = (
+            frozenset(self._leg_by_label)
+            - set(left_index.external_labels)
+            - set(right_index.external_labels)
+        )
+        if not self._singlet_cycle_sink_kept(sector, singlet_side):
             return ()
         return tuple(sorted({*cycle, *others, *closed}))
 
@@ -2164,17 +2318,6 @@ class ColorEngine:
             return True
         if sector.kind in {"open-lines", "lines-and-traces"}:
             word = sector.canonical_closure_traversal_word(self.color_plan.process)
-            closed = (
-                _closed_line_labels(left_index.color_state.basis_key)
-                | _closed_line_labels(right_index.color_state.basis_key)
-                if self._singlet_cycles
-                else frozenset()
-            )
-            if closed:
-                word = tuple(label for label in word if label not in closed)
-                if not word:
-                    # Every line closed into singlets: the colour is complete.
-                    return True
             if not word and sector.closed_traces:
                 return _traces_only_closure_allowed(
                     sector,
