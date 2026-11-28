@@ -34,7 +34,7 @@ from __future__ import annotations
 import hashlib
 import json
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING
 
 from pyamplicol.models.loop_declaration import (
     LoopModelDeclaration,
@@ -185,10 +185,12 @@ def shipped_loop_profile(raw: RawLoopModel) -> ShippedLoopProfile | None:
 #
 # The certificate's invariant (``real_mass_sheet_certificate``):
 #   it hashes the complete repaired declarations as the scalar front end
-#   executes them (every record of every collection, each expression as its
-#   parsed AST, and the helper binding map), except exactly what a restriction
-#   card rewrites: the ``value`` and ``value_source`` of an external parameter
-#   whose value is a plain number; any other difference from a recorded
+#   executes them (every record of every collection, each string as its parsed
+#   expression in a fixed, interpreter-independent encoding, and the helper
+#   binding map), except exactly what a restriction card or a numeric value
+#   override rewrites: the ``value`` and ``value_source`` of an external
+#   parameter whose value is one of the loader's numeric representations
+#   (``_internal.declaration_encoding``); any other difference from a recorded
 #   source, in any spelling, is another model, read as written.
 #
 # The derivations of a raw model and what they do to it:
@@ -220,15 +222,15 @@ REAL_MASS_PRINCIPAL_CERTIFICATES = frozenset(
     {
         # loop_qcd_qed_sm: the shipped copy, UFOmodeldb 60ee58bb, UFOmodeldb
         # 6ca4b120, MG5_aMC's download.
-        "240f15a538046818aa05aafbb884d38749ca3bfe0ed9b57d4f2e204dceafd762",
-        "9fa4dd48299bb372d18dd92e5eed33248966cd952e0f316699072bc39784cf9b",
-        "529f52f150ed0ceeb4be645d1aaef1e5b7c5e9fdceca30f274b7b4a534f991cf",
-        "6a4d73bc57edc4332879e294049ca4755f4e2cc8cd3bfe0dc1603eb95148b502",
+        "25c04c8b26034ed605b6aa89645ef6b460b3e36cdca190029c123fffd06599f5",
+        "6f48decd8e24c2736cb09d04a2baa1d8ffb35bb23e33c2508b921a1f95501cd0",
+        "557cd819b410109047b925cdd02902f5488b4812271840949c00b91b56c42090",
+        "d9ebb1e8b0519d268e3d52999013e4321b469bcdfe09cdc138d0b8b3f371ae90",
         # loop_qcd_qed_sm_Gmu: the same four.
-        "fb0d7aa48c40528d0b0a3f4f47d2e5b0a4dc8741c7e6878a8c2dad655684a784",
-        "c9f567780a1ef0cbe0dd383715dd69f4e5aba21145a2c1b6dcf9693fec413094",
-        "42197deccaffa9cb4e681aa9de7fa8aa98aa814c6fd1292061ffbfa8f12dac33",
-        "291e32696840e28aedb2be3411486f72c32259eb39d735b0fa0c3089270f0d8f",
+        "71767e853906756649f7bf4290ad203b0a4c98a530acd5a2fb1549721980057a",
+        "2f1fd1b9a364c1fdd8a0e30996973fa85020dbb8cb72f0795eddfd3e0c48aeb8",
+        "4a43a9a304956513bbb72c7bde6f8cd9a804531490043ce73e1d7fa2a8c9f175",
+        "1c0fe583583b061e21ca4a8a41580523cabb86c8f04427c5b1f4b908d1bb3b08",
     }
 )
 
@@ -256,9 +258,10 @@ def _sheet_shifted_names(raw: RawLoopModel) -> frozenset[str]:
 
 
 def real_mass_sheet_certificate(raw: RawLoopModel) -> str | None:
-    """The sha256 of ``raw``'s complete declarations as the scalar front end
-    executes them (the invariant above), or None for a model without a
-    sheet-shifted helper."""
+    """The certificate of ``raw``'s complete repaired declarations
+    (``_internal.declaration_encoding.sheet_certificate``, the invariant
+    above), or None for a model without a sheet-shifted helper or with a
+    declaration the encoding does not know."""
 
     if not _sheet_shifted_names(raw):
         return None
@@ -268,33 +271,31 @@ def real_mass_sheet_certificate(raw: RawLoopModel) -> str | None:
         "binding_scope": _plain(raw.metadata.get("function_binding_scope")),
     }
     key = hashlib.sha256(_canonical_json(contents).encode("ascii")).hexdigest()
-    found = _CERTIFICATES.get(key)
-    if found is None:
+    if key not in _CERTIFICATES:
+        from pyamplicol._internal.declaration_encoding import sheet_certificate
+
         from .covariant_model import repair_source_declarations
 
         # The certified form is the repaired one (structural and idempotent:
         # a loaded and a repaired copy of a source share one certificate).
         repaired = repair_source_declarations(raw)
-        payload = {
-            "collections": {
-                str(name): [_record_form(str(name), record) for record in records]
-                for name, records in repaired.collections.items()
-            },
-            "bindings": contents["bindings"],
-            "binding_scope": contents["binding_scope"],
-        }
-        found = hashlib.sha256(_canonical_json(payload).encode("ascii")).hexdigest()
-        _CERTIFICATES[key] = found
-    return found
+        _CERTIFICATES[key] = sheet_certificate(
+            _plain(repaired.collections),  # type: ignore[arg-type]
+            contents["bindings"],  # type: ignore[arg-type]
+            contents["binding_scope"],
+        )
+    return _CERTIFICATES[key]
 
 
-# contents digest -> certificate (the certificate is a pure function of the
-# contents; computing it parses every expression).
-_CERTIFICATES: dict[str, str] = {}
+# contents digest -> certificate (a pure function of the contents; computing
+# it parses every expression).
+_CERTIFICATES: dict[str, str | None] = {}
 
 
 def _canonical_json(value: object) -> str:
-    return json.dumps(value, sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return json.dumps(
+        value, sort_keys=True, separators=(",", ":"), ensure_ascii=True, default=str
+    )
 
 
 def _plain(value: object) -> object:
@@ -306,83 +307,6 @@ def _plain(value: object) -> object:
     if isinstance(value, (list, tuple)):
         return [_plain(v) for v in value]
     return value
-
-
-# A restriction card's value: a plain number or complex(number, number).
-_RESTRICTION_FIELDS = ("value", "value_source")
-
-
-def _record_form(collection: str, record: Any) -> object:
-    """A record's canonical form: every string as the AST the front end
-    parses it to (``_expression_form``), without the fields a restriction
-    rewrites on an external parameter with a plain-number value."""
-
-    fields = dict(record["fields"])
-    if (
-        collection == "parameters"
-        and fields.get("nature") == "external"
-        and _plain_number_value(fields.get("value"))
-    ):
-        for key in _RESTRICTION_FIELDS:
-            fields.pop(key, None)
-    return {
-        "name": str(record["name"]),
-        "id": record.get("id"),
-        "ufo_type": record.get("ufo_type"),
-        "fields": _expression_form(fields),
-    }
-
-
-def _expression_form(value: object) -> object:
-    """``value`` with every string replaced by the dump of its parsed Python
-    AST (the structure the scalar front end lowers; a string that is not an
-    expression stays as written), mappings and sequences as JSON's."""
-
-    import ast
-
-    if isinstance(value, str):
-        try:
-            return ["ast", ast.dump(ast.parse(value, mode="eval"))]
-        except (SyntaxError, ValueError):
-            return ["text", value]
-    if isinstance(value, dict) or hasattr(value, "items"):
-        return {str(k): _expression_form(v) for k, v in value.items()}  # type: ignore[union-attr]
-    if isinstance(value, (list, tuple)):
-        return [_expression_form(v) for v in value]
-    return value
-
-
-def _plain_number_value(value: object) -> bool:
-    """Whether an external parameter's ``value`` record is a plain number or
-    complex(number, number), the only values a restriction card writes."""
-
-    import ast
-
-    if not (hasattr(value, "get") and value.get("kind") == "expression"):  # type: ignore[union-attr]
-        return False
-    text = value.get("expression")  # type: ignore[union-attr]
-    if not isinstance(text, str):
-        return False
-    try:
-        node = ast.parse(text, mode="eval").body
-    except SyntaxError:
-        return False
-
-    def number(node: ast.AST) -> bool:
-        if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd)):
-            node = node.operand
-        return isinstance(node, ast.Constant) and type(node.value) in (int, float)
-
-    if number(node):
-        return True
-    return (
-        isinstance(node, ast.Call)
-        and isinstance(node.func, ast.Name)
-        and node.func.id == "complex"
-        and not node.keywords
-        and len(node.args) == 2
-        and all(number(arg) for arg in node.args)
-    )
 
 
 def declared_real_mass_logarithm_reading(raw: RawLoopModel) -> str | None:

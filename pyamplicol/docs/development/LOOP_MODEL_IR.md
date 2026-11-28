@@ -1363,16 +1363,28 @@ sheet certificate (`real_mass_sheet_certificate`) must be one of
 `REAL_MASS_PRINCIPAL_CERTIFICATES`, and no stored digest or metadata entry can
 authorise the reading. The certificate hashes the complete declarations as
 the scalar front end executes them: every record of every collection, each
-expression as its parsed AST, and the helper binding map, taken on the
-structurally repaired form (`repair_source_declarations`, idempotent). It
-excludes exactly what a restriction card rewrites: the `value` and
-`value_source` of an external parameter whose value is a plain number.
+string as the expression it parses to, and the helper binding map, taken on
+the structurally repaired form (`repair_source_declarations`, idempotent).
+The encoding is pyAmpliCol's own (`_internal/declaration_encoding.py`), not
+`ast.dump`, whose output changed between CPython versions. It walks the
+parsed tree with a fixed schema: node kinds and their fields in a fixed
+order, empty lists kept, constants by type and exact value (floats by
+`float.hex`). An unknown node kind makes the model read as written. The
+certificates are the same on CPython 3.11, 3.12, 3.13 and 3.14, and CI's
+compatibility matrix checks it (`tests/unit/test_declaration_encoding.py`,
+on the shipped models' repaired declarations in
+`tests/fixtures/loop/real_mass_sheet`). The certificate excludes exactly what
+a restriction card or a numeric value override rewrites: the `value` and
+`value_source` of an external parameter whose value is one of the loader's
+numeric representations. Those are an int, float or Decimal literal, the
+exact integer ratio `(p/q)` with `q != 0`, and `complex(a, b)` of two such
+literals, with signs; nothing else.
 
 Every derivation of a raw model is listed in `loops/shipped_profiles.py`.
 Metadata-only derivations keep the certificate: declarations, preparation,
 the restriction card text, and the fixed-zero and simplification records.
-Restriction values and numeric `value_overrides` of external parameters are
-excluded, so they keep it too. The repairs are certified on the repaired
+Restriction values and numeric `value_overrides` of external parameters, in
+any of those representations, are excluded, so they keep it too. The repairs are certified on the repaired
 form. The complex-mass derivation is always read as written. Anything else
 is another model and is read as written, for example a `value_overrides` of
 an internal expression, in any spelling. All 18 shipped cards keep the

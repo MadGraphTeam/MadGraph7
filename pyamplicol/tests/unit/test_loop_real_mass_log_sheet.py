@@ -880,3 +880,106 @@ def test_declaration_is_the_package_attribute(tmp_path):
         with pytest.raises(LoopRequestUnsupportedValue) as refused:
             capture_raw_loop_model(module)
     assert refused.value.key == "real-mass-logarithms-declaration"
+
+
+def test_numeric_representations_of_external_values_keep_the_reading(loop_native):
+    """Every numeric representation the loader writes for an external value
+    (int, Decimal, Fraction as (p/q), and the str forms of a float and of a
+    complex) is the same model: MT = ymt = 82 and MB = ymb = 4.7 given in each
+    form read "principal" and give the same counterterms."""
+
+    from decimal import Decimal as D
+    from fractions import Fraction as F
+    from pathlib import Path
+
+    import pyamplicol
+    from pyamplicol.loops.scalar_bindings import (
+        NativeScalarBindings,
+        prepare_scalar_bindings,
+    )
+    from pyamplicol.loops.scalar_frontend import real_mass_logarithms
+
+    base = Path(pyamplicol.__file__).parent / "assets" / "models" / "ufo"
+    shipped = _raw(base / "loop_qcd_qed_sm", "with_b_mass")
+    ids = {
+        r["name"]: r["id"]
+        for r in shipped.collections["parameters"]
+        if r["name"] in ("MT", "ymt", "MB", "ymb")
+    }
+    forms = {
+        "int/Fraction": {"MT": 82, "ymt": 82, "MB": F(47, 10), "ymb": F(47, 10)},
+        "Decimal": {"MT": D("82"), "ymt": D("82"), "MB": D("4.7"), "ymb": D("4.7")},
+        "Fraction": {"MT": F(82, 1), "ymt": F(82), "MB": F(47, 10), "ymb": F(47, 10)},
+        "str": {"MT": "82.0", "ymt": "(82/1)", "MB": "(47/10)", "ymb": "(47/10)"},
+        "complex": {
+            "MT": "complex(82,0)",
+            "ymt": "complex(82.0,0.0)",
+            "MB": "(47/10)",
+            "ymb": "(47/10)",
+        },
+    }
+    outputs = [("tWcft_UV_EW_R", 0), ("dMB_tMass_UV_EW", 0), ("dMB_tWcft_UV_EW_L", 0)]
+    values = {}
+    for label, form in forms.items():
+        raw = load_raw_loop_model(
+            str(base / "loop_qcd_qed_sm"),
+            restriction="with_b_mass",
+            value_overrides={("parameters", ids[n]): v for n, v in form.items()},
+        )
+        assert real_mass_logarithms(raw) == "principal", label
+        plan = prepare_scalar_bindings(raw, outputs)
+        state = NativeScalarBindings(
+            plan, parameters={}, arithmetic="arbitrary", precision=40
+        )
+        values[label] = [
+            complex(float(a), float(b)) for a, b in state.values.to_decimal()
+        ]
+    reference = values["int/Fraction"]
+    for label, found in values.items():
+        for a, b in zip(found, reference, strict=True):
+            assert abs(a - b) <= 1e-30 * max(abs(b), 1e-300), label
+
+
+def test_certificate_fixtures_are_the_shipped_declarations():
+    """The repaired declarations the interpreter-independent test certifies
+    on every CPython (``test_declaration_encoding.py``) are the shipped
+    models' own, and their certificates the recorded ones."""
+
+    import gzip
+    import json
+    from pathlib import Path
+
+    import pyamplicol
+    from pyamplicol._internal.declaration_encoding import sheet_certificate
+    from pyamplicol.loops.covariant_model import repair_source_declarations
+    from pyamplicol.loops.shipped_profiles import (
+        REAL_MASS_PRINCIPAL_CERTIFICATES,
+        _plain,
+        real_mass_sheet_certificate,
+    )
+
+    base = Path(pyamplicol.__file__).parent / "assets" / "models" / "ufo"
+    fixtures = (
+        Path(__file__).resolve().parents[1] / "fixtures" / "loop" / "real_mass_sheet"
+    )
+    for model in ("loop_qcd_qed_sm", "loop_qcd_qed_sm_Gmu"):
+        raw = _raw(base / model, "default")
+        repaired = repair_source_declarations(raw)
+        fresh = json.loads(
+            json.dumps(
+                {
+                    "collections": _plain(repaired.collections),
+                    "bindings": _plain(raw.metadata.get("function_bindings", {})),
+                    "scope": _plain(raw.metadata.get("function_binding_scope")),
+                },
+                default=str,
+            )
+        )
+        with gzip.open(fixtures / f"{model}.declarations.json.gz", "rt") as handle:
+            stored = json.load(handle)
+        assert stored == fresh, model
+        certificate = sheet_certificate(
+            stored["collections"], stored["bindings"], stored["scope"]
+        )
+        assert certificate == real_mass_sheet_certificate(raw)
+        assert certificate in REAL_MASS_PRINCIPAL_CERTIFICATES
