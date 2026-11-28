@@ -188,6 +188,12 @@ class ColorEngine:
         self._loop_blocks = bool(loop_blocks)
         self._singlet_cycles = bool(singlet_cycles) and not self._loop_blocks
         self._singlet_cycle_vertex_cache: dict[Vertex, bool] = {}
+        # A leading-colour sector built on its own (no traversal aliases)
+        # takes the compatible traversals of the shared orderings: with three
+        # or more open lines one traversal does not hold every tree.
+        self._sector_compatible_traversals = (
+            self._singlet_cycles and color_plan.color_accuracy == "lc"
+        )
         self._sector_by_id = {sector.id: sector for sector in color_plan.sectors}
         self._line_trace_plan = any(
             sector.kind == "lines-and-traces" for sector in color_plan.sectors
@@ -1602,7 +1608,7 @@ class ColorEngine:
             )
             for word in _sector_intermediate_order_words(
                 sector,
-                include_compatible_traversals=False,
+                include_compatible_traversals=self._sector_compatible_traversals,
                 process=self.color_plan.process,
             )
         )
@@ -1707,7 +1713,7 @@ class ColorEngine:
             sector,
             _sector_intermediate_order_words(
                 sector,
-                include_compatible_traversals=False,
+                include_compatible_traversals=self._sector_compatible_traversals,
                 process=self.color_plan.process,
             ),
         ):
