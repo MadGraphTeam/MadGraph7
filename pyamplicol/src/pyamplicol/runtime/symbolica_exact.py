@@ -876,7 +876,7 @@ class SymbolicaExactExecutor:
                     rounded = tuple(
                         tuple(+value for value in point) for point in partials
                     )
-                _check_partials_sum_to_totals(resolved.total(), rounded)
+                self._check_partials(momenta, resolved, rounded, precision)
                 return resolved, rounded
             amplitudes = tuple(
                 self._evaluate_point(point, parameters, working_precision)
@@ -940,8 +940,28 @@ class SymbolicaExactExecutor:
             context.prec = precision
             context.rounding = ROUND_HALF_EVEN
             rounded = tuple(tuple(+value for value in point) for point in partials)
-        _check_partials_sum_to_totals(resolved.total(), rounded)
+        self._check_partials(momenta, resolved, rounded, precision)
         return resolved, rounded
+
+    def _check_partials(
+        self,
+        momenta: Momenta,
+        resolved: ResolvedEvaluation,
+        partials: tuple[tuple[Decimal, ...], ...],
+        precision: int,
+    ) -> None:
+        """``_check_partials_sum_to_totals`` of a selection; where the
+        selection's own magnitudes do not bound the difference (a physical
+        zero), again against the inclusive value of each point, evaluated
+        only then."""
+
+        try:
+            _check_partials_sum_to_totals(resolved.total(), partials)
+        except ArtifactError:
+            inclusive = self.evaluate_resolved(
+                momenta, helicities=None, color_flows=None, precision=precision
+            ).total()
+            _check_partials_sum_to_totals(resolved.total(), partials, inclusive)
 
     def _order_partials_helicity_quotient(
         self,
@@ -4660,17 +4680,24 @@ def _reduce_resolved(
 
 
 def _check_partials_sum_to_totals(
-    totals: Sequence[complex | Decimal], partials: Sequence[Sequence[Decimal]]
+    totals: Sequence[complex | Decimal],
+    partials: Sequence[Sequence[Decimal]],
+    inclusive: Sequence[complex | Decimal] | None = None,
 ) -> None:
     """The run-time invariant of the native lanes: per point the partials sum
-    to the total within ``1e-9`` of the larger of the total and the partials'
-    magnitudes; a violation is an integrity error, never wrong columns."""
+    to the total within ``1e-9`` of the larger of the total, the partials'
+    magnitudes and, when given, the point's inclusive value (the scale a
+    physical zero's rounding-size total and partials are rounded from); a
+    violation is an integrity error, never wrong columns."""
+
+    def _real(value: complex | Decimal) -> Decimal:
+        return value if isinstance(value, Decimal) else Decimal(complex(value).real)
 
     for point, (total, row) in enumerate(zip(totals, partials, strict=True)):
-        value = (
-            Decimal(complex(total).real) if not isinstance(total, Decimal) else total
-        )
+        value = _real(total)
         scale = max(abs(value), sum((abs(entry) for entry in row), Decimal(0)))
+        if inclusive is not None:
+            scale = max(scale, abs(_real(inclusive[point])))
         if not abs(sum(row, Decimal(0)) - value) <= Decimal("1e-9") * scale:
             raise ArtifactError(
                 "squared coupling-order partials do not sum to the total at point "

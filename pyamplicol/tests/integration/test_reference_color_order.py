@@ -146,8 +146,9 @@ def generate(tmp_path_factory: pytest.TempPathFactory):
     return artifact
 
 
-# (model, process, orders, references): ordinary QCD with folded reflections,
-# traces only beside QCD (HEFT), an open line beside a trace (HEFT).
+# (model, process, orders, references): ordinary QCD processes (folded
+# reflections), traces only beside QCD (HEFT), an open line beside a trace
+# (HEFT).
 _ALL_FOUR = tuple(permutations((1, 2, 3, 4)))
 _CASES = (
     pytest.param(
@@ -294,6 +295,9 @@ def _reference_flow(flows: list[str], reference: tuple[int, ...]) -> str:
 @pytest.mark.parametrize(
     ("model", "process", "orders", "reference"),
     [
+        pytest.param("sm", "g g > g g", None, (2, 3, 4, 1), id="qcd-cyclic"),
+        pytest.param("sm", "g g > g g", None, (1, 3, 4, 2), id="qcd"),
+        pytest.param("sm", "g g > t t~ g", None, (3, 2, 1, 5, 4), id="line"),
         pytest.param(
             "heft",
             "g g > t t~",
@@ -811,3 +815,57 @@ def test_a_fixed_selection_without_a_tree_is_refused_alike(
             process, tmp_path / "a", model=_model("sm")
         )
     assert not (tmp_path / "a").exists()
+
+
+@pytest.mark.parametrize("mode", _MODES)
+def test_every_selection_of_a_physical_zero_has_its_order_split(
+    generate, mode: str
+) -> None:
+    """``g g > g g`` through two Higgs bosons and gluons (QCD 2, QED 0,
+    HIG 2) at LC: every helicity, every flow and every (helicity, flow)
+    selection has its squared-order split under the default order and two
+    references, physically vanishing selections included (their totals and
+    partials are rounding-size): the partials sum to the selection's value
+    within 1e-9 of the inclusive value, and success never depends on the
+    reference order."""
+
+    orders = {"QCD": 2, "QED": 0, "HIG": 2}
+    default = generate("heft", "g g > g g", mode, "lc", orders)
+    points = _points(default)
+    scale = max(abs(value) for value in _real(default.evaluate(points)))
+    for reference in (None, [2, 3, 4, 1], [1, 3, 4, 2]):
+        runtime = (
+            default
+            if reference is None
+            else generate(
+                "heft",
+                "g g > g g",
+                mode,
+                "lc",
+                orders,
+                reference_color_order=reference,
+            )
+        )
+        helicities = [helicity.id for helicity in runtime.physics.helicities]
+        flows = [flow.id for flow in runtime.physics.color_flows]
+        selections = [
+            *({"helicities": [helicity]} for helicity in helicities),
+            *({"color_flows": [flow]} for flow in flows),
+            *(
+                {"helicities": [helicity], "color_flows": [flow]}
+                for helicity in helicities
+                for flow in flows
+            ),
+        ]
+        for selection in selections:
+            value = _real(runtime.evaluate(points, **selection))
+            split = runtime.evaluate_orders(points, **selection)
+            sums = [
+                math.fsum(column)
+                for column in zip(
+                    *(_real(split.for_order(order)) for order in split.orders),
+                    strict=True,
+                )
+            ]
+            for total, target in zip(sums, value, strict=True):
+                assert abs(total - target) <= 1e-9 * scale, (reference, selection)

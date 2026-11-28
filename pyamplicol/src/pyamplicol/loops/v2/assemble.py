@@ -213,6 +213,7 @@ from .stability import (
     StabilityEstimate,
     cross_check,
     differences,
+    resolved_floor_weight,
 )
 from .wide import magnitude
 
@@ -1835,6 +1836,16 @@ class SliceRequest:
     # the sectors that pass every constraint, and the request's loop orders
     # are those some kept sector pairs (``loop_service``).
     squared_orders: tuple[str, ...] = ()
+    # The card's leading-colour selectors as the user gave them
+    # (``reference_color_order``, ``max_color_sectors``,
+    # ``selected_color_sector_ids``; only those set), recorded so that a
+    # process served through a leg mapping can rebuild the flow list a fresh
+    # artifact of its own spelling would publish (``artifact.
+    # V2VirtualRuntime._fresh_flow_order``); None (the default) when the card
+    # sets none (the request record then has no entry). It selects nothing.
+    # Keyword-only, after every positional field: a new field never moves an
+    # existing positional argument (``test_slice_request_signature``).
+    colour_selectors: Mapping[str, Any] | None = field(default=None, kw_only=True)
 
     def __post_init__(self) -> None:
         if self.contribution not in CONTRIBUTIONS:
@@ -1933,7 +1944,9 @@ def resolve_request(compiled: Any, request: SliceRequest) -> SliceRequest:
     ``models.loop_color_declarations``) when the request names none; its
     ``particle_veto`` with the ghosts of the vector bosons it removes
     (``ew_policy.gauge_closed_veto``). Unchanged when it names both and its
-    veto is so closed."""
+    veto is so closed. LC and NLC of corrections other than the model's
+    strong one are refused here (``ew_policy.require_projectable_corrections``,
+    ``lc-electroweak-corrections``)."""
 
     if request.corrections is None:
         request = replace(
@@ -1957,7 +1970,41 @@ def resolve_request(compiled: Any, request: SliceRequest) -> SliceRequest:
         declaration = resolve_loop_color_declaration(raw)
         if declaration is not None:
             request = replace(request, colour_declaration=declaration)
+    if request.accuracy != "full":
+        # LC/NLC of corrections other than the model's strong one: not
+        # implemented yet (``lc-electroweak-corrections``), on every entry
+        # point (the service, direct slices, artifacts).
+        colour_declared = request.colour_declaration is not None
+        ew_policy.require_projectable_corrections(
+            compiled,
+            request.accuracy,
+            request.corrections,
+            request.fixed_parameters,
+            declared=() if colour_declared else _declared_corrections(raw),
+            colour_declared=colour_declared,
+        )
     return request
+
+
+def _declared_corrections(raw: Any) -> tuple[str, ...]:
+    """The corrections ``raw``'s loop model declaration covers: its
+    metadata's (the public route attaches the effective one), else its
+    shipped profile's (``loops.shipped_profiles``), else none."""
+
+    if raw is None:
+        return ()
+    from pyamplicol.models.loop_declaration import (
+        LOOP_DECLARATION_KEY,
+        LoopModelDeclaration,
+    )
+
+    payload = raw.metadata.get(LOOP_DECLARATION_KEY)
+    if payload is not None:
+        return LoopModelDeclaration.from_dict(payload).loop_coupling_orders
+    from pyamplicol.loops.shipped_profiles import shipped_loop_profile
+
+    profile = shipped_loop_profile(raw)
+    return () if profile is None else profile.declaration.loop_coupling_orders
 
 
 def check_model_parameters(
@@ -3277,11 +3324,14 @@ class LoopSlice:
                 exact_point, scale, dict(parameters or {}), precision, poles
             )
             not_run = cross_check(reference, budgets)
+        weight = resolved_floor_weight(stability, reference.largest_loop)
         estimate = StabilityEstimate.from_checks(
             reference.result.components["virtual"],
             budgets,
             scale=reference.stability_scale(),
             roundoff=precision.estimate_roundoff,
+            floor=reference.stability_floor(weight),
+            floor_weight=weight,
             families=reference.family_deviations,
             not_run=not_run,
         )
@@ -4193,6 +4243,27 @@ class _PointEvaluation:
         if self.slice.amplitude is not None:
             return induced.stability_scale(self)
         return self.absolute
+
+    @property
+    def largest_loop(self) -> int:
+        """The number of legs of the highest-point loop the process reduces
+        (its families' propagators; the floor weight's default,
+        ``stability.default_floor_weight``)."""
+        found = getattr(self.slice, "largest_loop", None)
+        if found is not None:
+            # A native process's view: read from its plan's families.
+            return found
+        families = self.slice.families.families.values()
+        return max((family.size for family in families), default=0)
+
+    def stability_floor(self, weight: float) -> dict | None:
+        """The estimate's absolute floor where it is not FLOOR_UNITS u S
+        (``StabilityEstimate.from_checks``' ``floor``): a loop-induced
+        point's at the first-order weight ``weight``, formed on first use
+        (``induced.floor``); None otherwise."""
+        if self.slice.amplitude is not None:
+            return induced.stability_floor(self, weight)
+        return None
 
     def finish(self, retest: str | None) -> _PointEvaluation:
         """Dress (schedule B), reduce and assemble the complete virtual."""
