@@ -659,8 +659,11 @@ def _madspin_launch_progress(interface, line):
             return ("MadSpin is not available in this installation, so this "
                     "gridpack cannot decay its events.")
         if _madspin_on():
-            return ("MadSpin is on: its card, `madspin_card.dat`, is in the "
-                    "list above. Now the decays, or " + _madspin_next_move())
+            text = ("MadSpin is on: its card, `madspin_card.dat`, is in the "
+                    "list above. Next, the decay lines.")
+            if _save_gridpack_on() is False:
+                text += " Then `set save_gridpack true`, to make a gridpack."
+            return text
         return "MadSpin is off. " + MADSPIN_ON
     if lowered[:1] == ['decay']:
         return ("`madspin_card.dat` now decays %s that way. %s"
@@ -707,10 +710,12 @@ def _decayed_result(directory):
                     break
                 else:
                     init.append(line)
+        # four significant digits, trailing zeros kept: 17.00, not 17
+        xsec = ('%#.4g' % float(init[2].split()[0])).rstrip('.')
         return textwrap.fill(
-            'Their cross section, in the <init> block, is %.4g pb: the '
+            'Their cross section, in the <init> block, is %s pb: the '
             'production cross section times the branching ratio of the '
-            'decays.' % float(init[2].split()[0]), width=76) + '\n\n'
+            'decays.' % xsec, width=76) + '\n\n'
     except Exception:
         return ''
 
@@ -942,10 +947,14 @@ def _merged_decay_note(interface):
 
     found = _gridpack_events_found(interface) or ''
     if os.path.basename(found) == 'events_decayed.lhe.gz':
-        return (' MadSpin is still on, so the merged gridpack\ncarries it '
-                'too and has decayed them.')
-    return (' MadSpin was off for this run, so the merged\ngridpack does not '
-            'decay them.')
+        note = ('MadSpin is still on, so the merged gridpack carries it too '
+                'and has decayed them.')
+    else:
+        note = ('MadSpin was off for this run, so the merged gridpack does '
+                'not decay them.')
+    return textwrap.fill('These events come from the merged gridpack, with '
+                         'the trained MadNIS channels. %s They are in' % note,
+                         width=76)
 
 
 tutorial = Tutorial(
@@ -1193,14 +1202,19 @@ Step('launch', lambda interface: """
   2. **Merging.** The %(nsub)s gridpacks become one with all channels.
   3. **Generation.** Several jobs run the merged gridpack, each with its own
      seed. `events_per_job` sets how many.
-  4. **Combining.** The events are joined into an ordinary run in
-     `%(run)s`, in the `output_format` of the run card. The cross section is
-     averaged over the jobs. With MadSpin on, each generation job decays its
-     own events first, and the decayed events are the ones joined.
+  4. **Combining.** The events are joined into an ordinary run, in the
+     `output_format` of the run card, and the cross section is averaged over
+     the jobs. With MadSpin on, each generation job decays its own events
+     first, and the decayed events are the ones joined. The run is in
 
-The logs of all jobs are in `%(run)s/cluster/`. If a run is interrupted or a
-job fails, launch again without changing the cards. The run continues and
-only repeats the jobs that did not finish.
+       %(run)s
+
+The logs of all jobs are in
+
+  %(run)s/cluster/
+
+If a run is interrupted or a job fails, launch again without changing the
+cards. The run continues and only repeats the jobs that did not finish.
 
 On a real cluster, set `type` to your scheduler, like slurm, condor, pbs, lsf
 or sge. The same jobs are then submitted there. `[cluster_train]` and
@@ -1265,8 +1279,7 @@ Run it the same way as the first one.
      solution=_run_gridpack),
 
 Step('shell', lambda interface: """
-These events come from the merged gridpack, with the trained MadNIS
-channels.%(decayed)s They are in
+%(decayed)s
 
   %(events)s
 

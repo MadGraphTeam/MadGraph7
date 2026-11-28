@@ -7388,7 +7388,7 @@ class AskforEditCard(cmd.OneLinePathCompletion):
                 self.invalid_set("invalid 'set %s %s': %s" % (name, value, error))
                 return
             new_value = self.run_card.get(name)
-            logger.info('modify parameter %s of the run_card.dat to %s' % (name, new_value),'$MG:BOLD')        
+            logger.info('modify parameter %s of the run card to %s' % (name, new_value),'$MG:BOLD')        
 
 
     def setML(self, name, value, default=False):

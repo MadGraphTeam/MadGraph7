@@ -2566,6 +2566,29 @@ class SmartQuestion(BasicCmd):
         if self._redraw is not None:
             self._redraw.tainted = True
 
+    def _keep_with_last_answer(self):
+        """File what was printed since the box was drawn -- a tutorial's
+        progress line, say -- under the answer just given.  Left where it is,
+        the next redraw would take it for output of the next answer and
+        rewrite it there, right after that answer: stale advice, and printed
+        twice once the box no longer fits the screen."""
+
+        if self._redraw is None:
+            return
+        captured = ''.join(self._redraw.captured)
+        self._redraw.captured = []
+        if not captured:
+            return
+        if not captured.endswith('\n'):
+            captured += '\n'
+        if self._answer_history:
+            self._answer_history[-1] += captured
+        else:
+            # no answer of it kept on screen: it goes with the box, erased
+            # by the next redraw and not written again
+            self._prev_box_lines += _screen_rows(captured,
+                                                 _terminal_size()[1])
+
     def display_question(self):
         """Print self.question. When overwrite_display is on and stdout is
         a tty, redraw it in place via ANSI cursor movement instead of
@@ -2587,11 +2610,7 @@ class SmartQuestion(BasicCmd):
                 # than the screen has pushed the first copy into the
                 # scrollback.  Keep it with the answer, so the next redraw
                 # erases it with the rest.
-                captured = ''.join(self._redraw.captured)
-                self._redraw.captured = []
-                if captured:
-                    extra = captured if captured.endswith('\n') else captured + '\n'
-                    self._answer_history[-1] += extra
+                self._keep_with_last_answer()
                 return
             captured = ''.join(self._redraw.captured)
             self._redraw.captured = []
@@ -2780,6 +2799,7 @@ class SmartQuestion(BasicCmd):
                 progress = get_question_progress(line)
             if progress:
                 logger_tuto.info(progress, '$MG:BOLD')
+                self._keep_with_last_answer()
 
         if self.mother_interface:
             answer = self.mother_interface.check_answer_in_input_file(self, 'EOF', 

@@ -802,6 +802,38 @@ class TestEditCardCmd(unittest.TestCase):
         self.assertIn('tutorial progress', question._answer_history[-1])
         self.assertEqual(before.count('QUESTION'), 2)
 
+    def test_progress_stays_with_its_answer(self):
+        """The tutorial progress printed after the redraw for one answer
+        belongs to that answer. The next redraw must not file it under the
+        next answer, right after the line just typed, where it reads as stale
+        advice (and is printed twice once the box no longer fits)."""
+        import io
+        import sys
+        from unittest import mock
+        question = ext_cmd.SmartQuestion('QUESTION', allow_arg=['a'])
+        progress = iter(['progress one', 'progress two'])
+        saved = sys.stdout
+        sys.stdout = io.StringIO()
+        try:
+            with mock.patch.object(ext_cmd, 'get_question_progress',
+                                   lambda line: next(progress)), \
+                 mock.patch.object(ext_cmd.logger_tuto, 'info',
+                                   lambda msg, *a: sys.stdout.write(msg + '\n')):
+                question._redraw = ext_cmd._StdoutLineCounter().__enter__()
+                question.display_question()
+                question._cmd_seq, question.lastcmd = 1, 'set x 1'
+                sys.stdout.write('output one\n')
+                question.reask(line='set x 1')
+                question._cmd_seq, question.lastcmd = 2, 'set x 2'
+                sys.stdout.write('output two\n')
+                question.reask(line='set x 2')
+                question._redraw.__exit__()
+        finally:
+            sys.stdout = saved
+        self.assertEqual(question._answer_history, [
+            question.prompt + 'set x 1\noutput one\nprogress one\n',
+            question.prompt + 'set x 2\noutput two\nprogress two\n'])
+
     def test_wrapped_lines_are_erased_by_the_redraw(self):
         """A line wider than the terminal takes several rows: the redraw
         must move up over all of them, or the start of a long message stays

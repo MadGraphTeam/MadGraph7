@@ -3386,7 +3386,7 @@ class GridpackSubprocessGateTest(unittest.TestCase):
                             '1.7e+01 1e-01 1.7e+01 1\n</init>\n')
             self.assertEqual(gridpack._events_in(path),
                              os.path.join(path, 'events_decayed.lhe.gz'))
-            self.assertIn('17 pb', gridpack._decayed_result(path))
+            self.assertIn('17.00 pb', gridpack._decayed_result(path))
             self.assertEqual(gridpack._decayed_result(os.path.join(path, 'no')), '')
         finally:
             shutil.rmtree(path, ignore_errors=True)
@@ -3586,7 +3586,8 @@ class TutorialGatesTest(unittest.TestCase):
         self.assertIsNone(gridpack._merged_gridpack_made(self.interface))
         # the merged gridpack without MadSpin is not said to decay
         self.touch(self.run, 'gridpack', 'Events', 'run_01', 'events.lhe.gz')
-        self.assertIn('does not decay', gridpack._merged_decay_note(self.interface))
+        self.assertIn('does not decay',
+                      ' '.join(gridpack._merged_decay_note(self.interface).split()))
 
     def test_cluster_question_waits_for_a_batch_system(self):
         import madgraph.interface.tutorials.gridpack as gridpack
@@ -3630,6 +3631,26 @@ class TutorialGatesTest(unittest.TestCase):
         self.assertIn('`save_gridpack` is true', gridpack._madspin_launch_progress(
             None, 'set Save_Gridpack true'))
 
+    def test_the_cluster_result_is_the_one_the_run_printed(self):
+        """A cluster run averages its jobs, so the sum of its channels is not
+        the cross section it printed: the lesson quotes the run's own result.
+        An info.json without one is summed over its channels."""
+
+        import json
+        import madgraph.interface.tutorials.session as session
+
+        info = {'process': {'mean': 381.39883, 'error': 0.59699},
+                'channels': [{'mean': 278.0, 'error': 0.5},
+                             {'mean': 103.34142, 'error': 0.31}]}
+        path = os.path.join(self.run, 'info.json')
+        with open(path, 'w') as handle:
+            json.dump(info, handle)
+        self.assertEqual(session.run_line(self.interface), '**381.4 +- 0.6 pb**')
+        del info['process']
+        with open(path, 'w') as handle:
+            json.dump(info, handle)
+        self.assertEqual(session.run_line(self.interface), '**381.3 +- 0.59 pb**')
+
     def test_decayed_result_after_a_large_banner(self):
         import gzip
         import madgraph.interface.tutorials.gridpack as gridpack
@@ -3637,7 +3658,7 @@ class TutorialGatesTest(unittest.TestCase):
             f.write('<LesHouchesEvents>\n<header>\n' + '#' * 300000 + '\n'
                     '</header>\n<init>\n2212 2212 1 1 0 0 0 0 4 1\n'
                     '1.7e+01 1e-01 1.7e+01 1\n</init>\n')
-        self.assertIn('17 pb', gridpack._decayed_result(self.run))
+        self.assertIn('17.00 pb', gridpack._decayed_result(self.run))
 
     def test_mlm_jet_samples(self):
         import madgraph.interface.tutorials.mlm as mlm

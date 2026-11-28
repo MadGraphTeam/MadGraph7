@@ -449,19 +449,25 @@ def last_run_info(interface=None):
 def run_line(interface=None):
     """What the last run came to, `**X +- dX pb**`, or '' if there is none.
 
-    Rebuilt the way the run builds it: the channel means summed, their errors
-    in quadrature.
+    The result the run reported (`process` in its info.json); for an older
+    info.json without it, rebuilt the way the run builds it: the channel means
+    summed, their errors in quadrature.  A cluster run averages the jobs, so
+    there the channel sum differs from what the run printed.
     """
 
     import math
 
     info = last_run_info(interface)
     try:
-        channels = info['channels']
-        mean = sum(c['mean'] for c in channels)
-        error = math.sqrt(sum(c['error'] ** 2 for c in channels))
+        mean = float(info['process']['mean'])
+        error = float(info['process']['error'])
     except Exception:
-        return ''
+        try:
+            channels = info['channels']
+            mean = sum(c['mean'] for c in channels)
+            error = math.sqrt(sum(c['error'] ** 2 for c in channels))
+        except Exception:
+            return ''
     if not mean:
         return ''
     return '**%.4g +- %.2g pb**' % (mean, error)
