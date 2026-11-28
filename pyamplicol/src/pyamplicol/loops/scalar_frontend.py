@@ -20,6 +20,7 @@ from graphlib import TopologicalSorter
 from types import MappingProxyType
 from typing import Any
 
+from .._internal.declaration_fingerprint import literal_fraction
 from .._internal.physics.symbols import symbols
 
 
@@ -603,11 +604,9 @@ class ScalarFunctionLibrary:
                 token = numeric_tokens[(node.lineno, node.col_offset)]
                 is_imaginary = token.lower().endswith("j")
                 number = token[:-1] if is_imaginary else token
-                rational = (
-                    Fraction(int(number, 0))
-                    if number.lower().startswith(("0x", "0o", "0b"))
-                    else Fraction(number)
-                )
+                # The one reading of a number token, shared with the sheet
+                # certificate's recognition of numeric external values.
+                rational = literal_fraction(number)
                 value = E(f"{rational.numerator}/{rational.denominator}")
                 return ScalarExpression(
                     value * imaginary if is_imaginary else value, zero
