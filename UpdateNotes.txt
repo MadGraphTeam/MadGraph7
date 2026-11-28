@@ -5,6 +5,49 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: [madnis] enable = "auto" now trains a subprocess only when training is estimated to
+       be cheaper than the event-generation time it saves. Both are estimated from the
+       survey: the spread of the weights, the time per point, the number of channels and the
+       subprocess's share of the events. It used to train every subprocess with four or more
+       outgoing particles, whatever the event count: p p > t t~ j j at 10k events took 6 min
+       (5m50s of training) instead of 10 s. The training time follows the CPU threads (on
+       a GPU, the survey time per point) and is divided by 3, so that MadNIS starts
+       somewhat early rather than late: p p > t t~ j j now trains its largest subprocesses
+       from about 1M events. Gridpacks still always train, and two-particle final states
+       never do. The log gives both estimates; set enable = true to train anyway. Since
+       auto now mostly keeps VEGAS, the electroweak channel reduction (ew_channel_reduction)
+       is only applied under auto when a gridpack is built.
+   OM: flavor grouping puts the flavor pairs of a vertex with flavor mixing into as few merged
+       vertices as the mixing allows (as many as partners of one flavor). With d, u, s, c
+       merged and a full CKM (sm-ckm), the W vertex now has two flavor tables, {V_ud, V_cs}
+       and {V_us, V_cd}, instead of three (V_us and V_cd were alone in a vertex): p p > w+ j j
+       goes from 42 to 30 diagrams, p p > w+ w- j from 70 to 52. Three merged generations keep
+       the three cyclic diagonals, and models without mixing are unchanged. A vertex with one
+       merged quark next to t or b still has one vertex per flavor.
+   RF: MC@NLO events (also FxFx and MC@NLO-Delta): AQCDUP was the alpha_s left over from the
+       last phase-space evaluation (typically a real emission or MC term of another FKS
+       sector or fold), not that of the event: for p p > e+ e- [QCD] it was right for 1 of
+       319 S and 39 of 81 H events, for FxFx p p > e+ e- (+j) for 2 of 227 S and 23 of 73 H
+       events. It is now alpha_s at the renormalisation scale of the event kinematics, as
+       used for its contributions: of the Born kinematics for S events, of the real-emission
+       kinematics for H events (for FxFx from their clustering). MadSpin and the reweight
+       interface use this value.
+   RF: FxFx with folding: the <clustering type="real"> record of an H event was that of the
+       last fold evaluated for its FKS sector, not of the event (with folding 2, 2, 2 the
+       renormalisation scale of 62 of 65 H events was not among its scales); the FxFx EW
+       Sudakov reweighting reads it. It is now kept per sector and fold, as the colours and
+       shower scales of the H events. Unfolded runs are unchanged.
+   RF: The Python reading of <mgrwgt> (NLO reweighting, systematics) stopped with a
+       ValueError on a value below 1e-99, which Fortran writes without its exponent letter
+       (0.389379660000-190), e.g. the negligible weight of the soft Born added to some S
+       events.
+   OM: MLM showers with Pythia8 now radiate with the alpha_s(MZ) of the matrix element (the
+       AlphaS_MZ of the LHAPDF set, or of madevent's built-in set) instead of the 0.1365 of
+       Pythia8's default tune: TimeShower:alphaSvalue and SpaceShower:alphaSvalue are set
+       unless the pythia8 card sets them. With two values, the merged differential jet rates
+       stepped at qCut: for t t~ + 0,1 jet with NNPDF4.0 LO (0.118), d01 was 10 % high just
+       below qCut and 13 % low just above it, for madevent and mg7 events alike. It is now
+       4 % high and 5 % low, and the matched cross section 5 % higher (fewer events vetoed).
    OM: output warns when zerowidth_external (on by default) drops the width of an internal
        propagator that can go on shell inside phase space, e.g. the final-state W- > d u~ of
        p p > w+ w+ j j QCD=0 (the W+ being external, every internal W loses its width): the
