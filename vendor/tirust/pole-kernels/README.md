@@ -7,12 +7,14 @@ origin separation belongs to TIRust's tensor executor; these scalar outputs are
 the total poles, including the cancellation in a scaleless bubble.
 
 The committed Rust kernels are generated from oneloopmaster revision
-`cdbc912ab7b8327a23fe5fc08ddb0c58b9d55a21`, the revision TIRust `6ba4b53` uses,
-with Symbolica community `d0424f9e414d3007889f8a98b404a1b1a91b37a7`. Regenerating
-them there gave kernel sources byte-identical to the earlier generations from
-`07fc754f656c4744c9464f7c0f47d00b708b37e6` and
-`bd703d09a78f7849a6b86a07096e6f222fc01193`; only the revision recorded in
-`generated_manifest.txt` changed. The generator requests only the Laurent
+`a4b16f70f113202b491761a7c3da0b8f1e09ac60`, the revision TIRust `654045f` uses,
+with Symbolica community `d0424f9e414d3007889f8a98b404a1b1a91b37a7`. Against the
+generation from `cdbc912ab7b8327a23fe5fc08ddb0c58b9d55a21` (TIRust `6ba4b53`), only
+the D0 kernel changes: oneloopmaster#25 keeps a soft three-mass box's labelling in
+its series (huashengshao/TIRust#81), which adds one branch. The A0, B0 and C0
+kernels and the constants are byte-identical to that generation and to the
+earlier ones from `07fc754f656c4744c9464f7c0f47d00b708b37e6` and
+`bd703d09a78f7849a6b86a07096e6f222fc01193`. The generator requests only the Laurent
 tags `[-1, -2]` through the public `OneLoopExpressions::evaluator` and
 `RustEmitter` APIs. The kernels use oneloopmaster's public native numeric runtime.
 No master formula, numerical primitive, or Symbolica source is copied or patched.

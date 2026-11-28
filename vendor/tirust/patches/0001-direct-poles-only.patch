@@ -107,7 +107,7 @@
      }
  }
  
-@@ -338,55 +338,55 @@
+@@ -338,29 +338,29 @@
  /// computes for a factor with a +0 imaginary part (the zero terms it adds
  /// leave an accumulator started at +0 unchanged).
  #[inline(always)]
@@ -140,6 +140,9 @@
 -    value[3] = csub(&cscale(&finite, a), &cscale(&cadd(&uv, &ir1), &two));
 +    if !POLES { value[3] = csub(&cscale(&finite, a), &cscale(&cadd(&uv, &ir1), &two)); }
  }
+ 
+ /// Multiply `[uv, ir1, ir2, finite]` by `epsilon` (`D = 4 - 2 epsilon`)
+@@ -375,28 +375,28 @@
  
  /// Multiply by `(a - 2 epsilon)^-1` through the finite term, `a != 0`.
  /// `inv_a = 1/a` is supplied by the caller at working precision.
@@ -176,7 +179,7 @@
  }
  
  /// Outcome of a small dense solve.
-@@ -562,11 +562,25 @@
+@@ -572,11 +572,25 @@
      fn dimension_factors_round_trip() {
          let mut value = [c(1., 2.), c(-3., 0.5), c(0.25, -1.), c(7., 3.)];
          let original = value;
@@ -206,7 +209,7 @@
  }
 --- a/crates/iregi-rust/src/direct/exec.rs
 +++ b/crates/iregi-rust/src/direct/exec.rs
-@@ -106,8 +106,8 @@
+@@ -108,8 +108,8 @@
  /// coefficients replace the binary64 recursion; everything else stays
  /// binary64.
  #[derive(Clone)]
@@ -217,7 +220,7 @@
      threshold: f64,
  }
  
-@@ -139,13 +139,13 @@
+@@ -141,13 +141,13 @@
  }
  
  #[derive(Clone)]
@@ -234,7 +237,7 @@
      gram_external: Vec<usize>,
      /// Auxiliary executor of the expansion: its top box is filled from its
      /// triangles up to this rank instead of its Gram system, and lanes
-@@ -223,6 +223,7 @@
+@@ -225,6 +225,7 @@
      constants: Arc<Vec<T>>,
      evaluators: [Option<MasterEvaluator<T>>; 4],
      native: [Option<oneloop::NativeEvaluator<T>>; 4],
@@ -242,7 +245,7 @@
      /// How the workspace evaluates masters; a plan variant that needs a
      /// family its base plan has not gets that family's evaluator on first use.
      master_mode: DirectMasters,
-@@ -381,7 +382,7 @@
+@@ -393,7 +394,7 @@
      normalization: C<T>,
  }
  
@@ -251,7 +254,7 @@
  where
      Complex<T>: EvaluationDomain,
  {
-@@ -391,6 +392,9 @@
+@@ -403,6 +404,9 @@
          masters: DirectMasters,
      ) -> Result<Self, ReductionError> {
          let _oem_license = crate::license::unlock();
@@ -261,7 +264,7 @@
          let zero = czero(&prototype);
          let one = C::new(prototype.one(), prototype.zero());
          let constants: Arc<Vec<T>> = Arc::new(
-@@ -401,10 +405,16 @@
+@@ -413,10 +417,16 @@
          );
          let mut evaluators: [Option<MasterEvaluator<T>>; 4] = Default::default();
          let mut native: [Option<oneloop::NativeEvaluator<T>>; 4] = Default::default();
@@ -278,7 +281,7 @@
              match masters {
                  DirectMasters::Native => {
                      native[family_index] = Some(
-@@ -428,9 +438,11 @@
+@@ -440,9 +450,11 @@
          }
          let pi = prototype.pi();
          let a = prototype.euler() + &pi.log();
@@ -293,7 +296,7 @@
          let mut pi_power = prototype.one();
          for _ in 0..2 + i32::from(plan.settings.dimension_shift) {
              pi_power *= &pi;
-@@ -529,6 +541,7 @@
+@@ -544,6 +556,7 @@
              native_output: vec![zero.clone(); 3],
              master_key: Vec::with_capacity(25),
              native,
@@ -301,7 +304,7 @@
              master_mode: masters,
              master_inputs: Default::default(),
              master_values: Vec::new(),
-@@ -942,7 +955,14 @@
+@@ -967,7 +980,14 @@
              if plan.masters[family].is_empty() {
                  continue;
              }
@@ -317,7 +320,7 @@
                  // A plan variant (a relation variant or a Coulomb partial
                  // fraction) can need a family its base plan has not: its
                  // masters must be evaluated, never left at the previous
-@@ -955,9 +975,6 @@
+@@ -980,9 +1000,6 @@
                  }
                  self.native[family] = Some(native_evaluator(family, self.prototype.get_precision())?);
              }
@@ -327,7 +330,7 @@
              for &(subset, index) in &plan.masters[family] {
                  let members = &plan.subsets[subset].members;
                  let d = |i: usize, j: usize| self.distances[members[i] * n + members[j]].clone();
-@@ -1022,7 +1039,14 @@
+@@ -1047,7 +1064,14 @@
                          provided_master(shared, family, &input[..arity + 1], &mut self.native_output, &self.prototype)
                      });
                      if !provided {
@@ -343,7 +346,7 @@
                      }
                      if let (true, Some(store)) = (dd_key, dd_store) {
                          if let Some(value) = read_dd_master(&self.native_output) {
-@@ -1229,7 +1253,7 @@
+@@ -1254,7 +1278,7 @@
      /// Laurent slots a gather computes: all four, or the UV and finite ones
      /// of an IR-free lane (the others are then zero times the scale).
      const fn gather_slots<const FULL: bool>() -> &'static [usize] {
@@ -352,7 +355,7 @@
      }
  
      /// Exact key of a gather's Cartesian moments: everything the gather
-@@ -1299,7 +1323,7 @@
+@@ -1324,7 +1348,7 @@
          let count = plan.coefficient_counts[id] as usize;
          let mut largest = 0.0f64;
          for value in &self.values[start as usize..start as usize + count] {
@@ -361,7 +364,7 @@
                  if !(z.re.is_finite() && z.im.is_finite()) {
                      return false;
                  }
-@@ -1356,7 +1380,7 @@
+@@ -1381,7 +1405,7 @@
                      std::collections::hash_map::Entry::Vacant(entry) => {
                          let small = DirectPlanData::new(self.subset_settings(size, rank))
                              .map_err(|e| e.to_string())?;
@@ -370,7 +373,7 @@
                              .map_err(|e| e.to_string())?;
                          // It evaluates this lane's inputs, at their precision.
                          executor.set_input_precision(self.input_bits);
-@@ -1365,6 +1389,9 @@
+@@ -1390,6 +1414,9 @@
                          entry.insert(executor)
                      }
                  };
@@ -380,7 +383,7 @@
                  let values = self.subset_row(&subset.members, |z| {
                      Complex::new(DoubleFloat::from(z.re.to_f64()), DoubleFloat::from(z.im.to_f64()))
                  });
-@@ -1961,7 +1988,7 @@
+@@ -2099,7 +2126,7 @@
                  }
                  let factor = cscale(ga, constant);
                  for b in 0..k_len - 1 - a {
@@ -389,7 +392,7 @@
                  }
              }
          }
-@@ -2001,7 +2028,7 @@
+@@ -2139,7 +2166,7 @@
                  for term in terms {
                      debug_assert_ne!(term.geometry, NO_GEOMETRY, "partial-fraction weights are geometry");
                      let factor = cscale(&self.geometry[term.geometry as usize], &self.constants[term.constant as usize]);
@@ -398,7 +401,7 @@
                  }
                  for &(weight, member) in own {
                      let lower = jet.lower[usize::from(member)][c];
-@@ -2011,7 +2038,7 @@
+@@ -2149,7 +2176,7 @@
                      let shifted = raise[lower as usize] as usize;
                      let value = if shifted == 0 { self.values[dst].clone() } else { self.values_jet[shifted - 1][dst].clone() };
                      let factor = self.geometry[weight as usize].clone();
@@ -407,7 +410,7 @@
                  }
              }
              if c == 0 {
-@@ -2913,8 +2940,8 @@
+@@ -3172,8 +3199,8 @@
              // L[n] = int_0^1 x^n log(a + b x) dx, n <= max_k.
              l_values.clear();
              l_values.resize(max_k + 1, self.zero.clone());
@@ -418,7 +421,7 @@
              } else if b_zero {
                  let log_a = log(&a);
                  for (n, value) in l_values.iter_mut().enumerate() {
-@@ -2982,7 +3009,7 @@
+@@ -3241,7 +3268,7 @@
                      *value = csub(&cscale(&log_end, &inverse), &cscale(&cmul(&b, &m_values[n + 1]), &inverse));
                  }
              }
@@ -427,7 +430,7 @@
              for &(lambda, k, index) in entries {
                  let mut value = lzero(&self.zero);
                  if a_zero && b_zero {
-@@ -3011,20 +3038,22 @@
+@@ -3270,20 +3297,22 @@
                          );
                          let inverse = self.prototype.one() / &self.prototype.from_usize(n + 1);
                          i0 = cadd(&i0, &cscale(&weight, &inverse));
@@ -454,57 +457,68 @@
                  }
                  self.values[index as usize] = value;
              }
-@@ -4028,9 +4057,9 @@
-                     let child = powers + ibp_unit(bits, j) - ibp_unit(bits, k);
-                     let value = self.ibp(child)?;
-                     let weight = C::new(self.prototype.from_usize(power(powers, j) as usize), self.prototype.zero());
--                    lfma(&mut sum, &weight, &value);
-+                    lfma::<T, POLES>(&mut sum, &weight, &value);
+@@ -4784,13 +4813,13 @@
+                     let (value, child_error) = self.ibp_child(child)?;
+                     let weight = self.prototype.from_usize(power(powers, j) as usize);
+                     error += &(weight.clone() * &(child_error + &lsize(&value)));
+-                    lfma(&mut sum, &C::new(weight, self.prototype.zero()), &value);
++                    lfma::<T, POLES>(&mut sum, &C::new(weight, self.prototype.zero()), &value);
                  }
+                 // 1 / (c0 - 2 eps) moves each slot by at most 1 + 2 / |c0|.
+                 let mut scale = self.prototype.one() / &self.prototype.from_i64(c0.abs());
+                 scale = scale.clone() + &(scale.clone() * &scale * &self.prototype.from_usize(2));
+                 let error = error * &scale;
 -                div_dimension(&mut sum, &(self.prototype.one() / &self.prototype.from_i64(c0)));
 +                div_dimension::<T, POLES>(&mut sum, &(self.prototype.one() / &self.prototype.from_i64(c0)));
-                 self.ibp_memo.insert(powers, sum.clone());
-                 return Ok(sum);
-             }
-@@ -4049,8 +4078,8 @@
-         let w = powers - ibp_unit(bits, l);
-         let base = self.ibp(w)?;
+                 self.ibp_gate(&active, powers, &sum, &error)?;
+                 self.ibp_memo.insert(powers, (sum.clone(), error.clone()));
+                 return Ok((sum, error));
+@@ -4812,8 +4841,8 @@
+         let (base, base_error) = self.ibp_child(w)?;
+         let a = self.prototype.from_i64(5 - total as i64);
          let mut common = base;
--        mul_dimension(&mut common, &self.prototype.from_i64(5 - total as i64));
+-        mul_dimension(&mut common, &a);
 -        let common: L4<T> = std::array::from_fn(|slot| csub(&self.zero, &common[slot]));
-+        mul_dimension::<T, POLES>(&mut common, &self.prototype.from_i64(5 - total as i64));
++        mul_dimension::<T, POLES>(&mut common, &a);
 +        let common: L4<T> = std::array::from_fn(|slot| if POLES && slot == 3 { self.zero.clone() } else { csub(&self.zero, &common[slot]) });
+         let common_size = lsize(&common);
          let mut result = lzero(&self.zero);
-         let size = active.len();
-         for (local_i, &i) in active.iter().enumerate() {
-@@ -4062,12 +4091,12 @@
+         let mut error = self.prototype.zero();
+@@ -4839,18 +4868,18 @@
+                 if j != i {
+                     children += &(weight.clone() * &child_error);
                  }
-                 let child = w - ibp_unit(bits, i) + ibp_unit(bits, j);
-                 let value = self.ibp(child)?;
--                lfma(&mut term, &C::new(self.prototype.from_usize(wj as usize), self.prototype.zero()), &value);
-+                lfma::<T, POLES>(&mut term, &C::new(self.prototype.from_usize(wj as usize), self.prototype.zero()), &value);
+-                lfma(&mut term, &C::new(weight, self.prototype.zero()), &value);
++                lfma::<T, POLES>(&mut term, &C::new(weight, self.prototype.zero()), &value);
              }
--            lfma(&mut result, &inverse[local_l * size + local_i], &term);
-+            lfma::<T, POLES>(&mut result, &inverse[local_l * size + local_i], &term);
+             let wi = self.prototype.from_usize(power(w, i) as usize);
+             base_weight = cadd(&base_weight, &cscale(coefficient, &(wi - &a)));
+             eps_weight = cadd(&eps_weight, coefficient);
+             error += &(magnitude * &(children + &own));
+-            lfma(&mut result, coefficient, &term);
++            lfma::<T, POLES>(&mut result, coefficient, &term);
          }
+         let two = self.prototype.from_usize(2);
+         error += &((cnorm2(&base_weight).sqrt() + &(cnorm2(&eps_weight).sqrt() * &two)) * &base_error);
          let divisor = self.prototype.one() / &self.prototype.from_usize(power(w, l) as usize);
 -        let result: L4<T> = std::array::from_fn(|slot| cscale(&result[slot], &divisor));
 +        let result: L4<T> = std::array::from_fn(|slot| if POLES && slot == 3 { self.zero.clone() } else { cscale(&result[slot], &divisor) });
-         self.ibp_memo.insert(powers, result.clone());
-         Ok(result)
-     }
-@@ -4173,39 +4202,39 @@
-         }
+         let error = error * &divisor;
+         self.ibp_gate(&active, powers, &result, &error)?;
+         self.ibp_memo.insert(powers, (result.clone(), error.clone()));
+@@ -4979,7 +5008,7 @@
          // rhs_k for k = c and for the better row of a, b.
-         let mut dimension = self.ibp(mu)?;
+         let (mut dimension, dimension_error) = self.ibp_child(mu)?;
+         let mut relative = relative_error(&dimension, &dimension_error, &self.prototype);
 -        mul_dimension(&mut dimension, &self.prototype.from_i64(5 - total));
 +        mul_dimension::<T, POLES>(&mut dimension, &self.prototype.from_i64(5 - total));
          let row = if cnorm2(&r_ac) >= cnorm2(&r_bc) { a } else { b };
          let mut rhs = [lzero(&self.zero), lzero(&self.zero)];
          for (slot, k) in [row, c].into_iter().enumerate() {
-             let mut acc: L4<T> = std::array::from_fn(|s| csub(&self.zero, &dimension[s]));
+@@ -4987,34 +5016,34 @@
              for i in [a, b, c] {
-                 let value = self.ibp(mu + unit(i) - unit(k))?;
+                 let (value, value_error) = self.ibp_child(mu + unit(i) - unit(k))?;
+                 relative = max_of(relative, relative_error(&value, &value_error, &self.prototype));
 -                lfma(&mut acc, &real(power(mu, i) as i64), &value);
 +                lfma::<T, POLES>(&mut acc, &real(power(mu, i) as i64), &value);
              }
@@ -519,10 +533,12 @@
 +        lfma::<T, POLES>(&mut u, &csub(&self.zero, &r_cc), &y_c);
          // W: a lower power of b.
          let mut w = lzero(&self.zero);
-         let k1 = self.ibp(mu + 2 * unit(a) - unit(b))?;
+         let (k1, e1) = self.ibp_child(mu + 2 * unit(a) - unit(b))?;
 -        lfma(&mut w, &real(mu_a as i64 + 1), &k1);
 +        lfma::<T, POLES>(&mut w, &real(mu_a as i64 + 1), &k1);
-         let k2 = self.ibp(mu + unit(a) + unit(c) - unit(b))?;
+         let (k2, e2) = self.ibp_child(mu + unit(a) + unit(c) - unit(b))?;
+         relative = max_of(relative, relative_error(&k1, &e1, &self.prototype));
+         relative = max_of(relative, relative_error(&k2, &e2, &self.prototype));
 -        lfma(&mut w, &real(mu_c as i64), &k2);
 +        lfma::<T, POLES>(&mut w, &real(mu_c as i64), &k2);
          let mut numerator = u.clone();
@@ -543,7 +559,7 @@
          let y_b: L4<T> = std::array::from_fn(|s| cmul(&y_b[s], &cinv(&r_cb)));
          let (y_l, mu_l) = if l == a {
              (y_a, mu_a)
-@@ -4472,13 +4501,13 @@
+@@ -5287,13 +5316,13 @@
                          } else {
                              &self.values_jet[b as usize - 1][src]
                          };
@@ -557,9 +573,9 @@
 -                    div_dimension(value, &self.constants[inverse as usize]);
 +                    div_dimension::<T, POLES>(value, &self.constants[inverse as usize]);
                  }
-             }
-             let dst = instruction.dst as usize;
-@@ -4564,9 +4593,9 @@
+                 if let PostOp::TimesEpsilon = instruction.post {
+                     times_epsilon(value);
+@@ -5386,9 +5415,9 @@
                  let src = term.src as usize;
                  if term.geometry == NO_GEOMETRY {
                      let factor = C::new(constant.clone(), self.prototype.zero());
@@ -571,7 +587,7 @@
                      }
                      continue;
                  }
-@@ -4577,16 +4606,16 @@
+@@ -5399,16 +5428,16 @@
                          continue;
                      }
                      let factor = if term.constant == 0 { ga.clone() } else { cscale(ga, constant) };
@@ -590,8 +606,8 @@
 +                    div_dimension::<T, POLES>(value, inverse);
                  }
              }
-             let dst = instruction.dst as usize;
-@@ -4744,12 +4773,12 @@
+             if let PostOp::TimesEpsilon = instruction.post {
+@@ -5571,12 +5600,12 @@
                              cscale(geometry, &constants[term.constant as usize])
                          }
                      };
@@ -604,9 +620,9 @@
 -                        div_dimension(&mut accumulator, &constants[inverse as usize]);
 +                        div_dimension::<T, POLES>(&mut accumulator, &constants[inverse as usize]);
                      }
-                     // Only plans with a Taylor jet have partial fractions.
-                     PostOp::TaylorShift { .. } => unreachable!("a partial fraction without a Taylor jet"),
-@@ -5282,11 +5311,11 @@
+                     // Only plans with a Taylor jet have partial fractions and
+                     // the pentagons' (D - 4) terms (`run_program` sends them
+@@ -6113,11 +6142,11 @@
                      if real {
                          for (local, product) in &self.sparse_real[from as usize..to as usize] {
                              let total = &mut self.g_buffer[block_start + *local as usize];
@@ -620,7 +636,7 @@
                          }
                      }
                  }
-@@ -5301,14 +5330,14 @@
+@@ -6132,14 +6161,14 @@
                          continue;
                      }
                      let value = &self.g_buffer[usize::from(lambda) * stride + src as usize];
@@ -638,7 +654,7 @@
                      *slot = cscale(slot, &self.gather_scale);
                  }
                  self.values[moment_base + e] = total;
-@@ -5335,7 +5364,7 @@
+@@ -6166,7 +6195,7 @@
                          let mut total = self.values[moment_base + line[j] as usize].clone();
                          for k in 0..j {
                              let factor = cscale(&self.tpow[j - k], &self.binomials[j][k]);
@@ -647,7 +663,7 @@
                          }
                          self.values[moment_base + line[j] as usize] = total;
                      }
-@@ -5383,7 +5412,7 @@
+@@ -6214,7 +6243,7 @@
          }
          self.profile = DirectProfile::default();
          self.master_rows = 0;
@@ -656,7 +672,7 @@
          if batched_masters {
              let started = self.timer();
              self.evaluate_masters(batch)?;
-@@ -5574,7 +5603,7 @@
+@@ -6412,7 +6441,7 @@
                      continue;
                  }
              }
@@ -665,7 +681,7 @@
                  let started = self.timer();
                  if let Err(error) = self.geometry_jets() {
                      statuses.push(LaneStatus::Unstable(error));
-@@ -5605,7 +5634,7 @@
+@@ -6443,7 +6472,7 @@
                      continue;
                  }
              }
@@ -673,8 +689,8 @@
 +            if let Some(unit) = plan.unit_finite.filter(|_| !POLES) {
                  self.values[unit as usize] = [self.zero.clone(), self.zero.clone(), self.zero.clone(), self.one.clone()];
              }
-             self.detect_ir_free(&plan);
-@@ -5673,7 +5702,7 @@
+             self.pentagon_uv_poles(&plan);
+@@ -6512,7 +6541,7 @@
                      Convention::MadLoop => {
                          let mut out = [uv, v[1].clone(), v[2].clone(), v[3].clone()];
                          if flags.odd {
@@ -683,7 +699,7 @@
                                  *slot = csub(&self.zero, slot);
                              }
                          }
-@@ -5681,20 +5710,26 @@
+@@ -6520,20 +6549,26 @@
                      }
                      Convention::IregiNative => {
                          let single_ir = csub(&v[1], &cscale(&v[2], &constants.a));
@@ -716,7 +732,7 @@
                      finite &= entry.re.is_finite() && entry.im.is_finite();
                      lane_out[4 * index + slot] = entry;
                  }
-@@ -6202,4 +6237,13 @@
+@@ -7059,4 +7094,13 @@
          assert_native_c0_is_handwritten(0.0f64);
          assert_native_c0_is_handwritten(DoubleFloat::from(0.0));
      }
