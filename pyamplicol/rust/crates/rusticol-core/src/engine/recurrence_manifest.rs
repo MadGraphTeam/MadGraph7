@@ -3,7 +3,7 @@
 //! Bounded parsing and semantic validation for recurrence execution manifests.
 
 use crate::engine::{
-    QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY,
+    LINE_TRACE_COLOR_SECTORS_CAPABILITY, QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY,
     RECURRENCE_HELICITY_SELECTOR_COMPANION_RUNTIME_CAPABILITY,
     SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY,
 };
@@ -3292,6 +3292,15 @@ fn validate_capabilities(
     }
     if qed_order_weighted {
         expected.push(QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY);
+    }
+    // Whether the plan holds a lines-and-traces sector is known only once the
+    // plan is decoded; the loader then requires the declaration exactly when
+    // the plan carries its line-trace section (`recurrence_load`).
+    if capabilities
+        .iter()
+        .any(|capability| capability == LINE_TRACE_COLOR_SECTORS_CAPABILITY)
+    {
+        expected.push(LINE_TRACE_COLOR_SECTORS_CAPABILITY);
     }
     expected.sort_unstable();
     if capabilities.iter().map(String::as_str).collect::<Vec<_>>() != expected {

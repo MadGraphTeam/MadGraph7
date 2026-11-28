@@ -434,9 +434,7 @@ class ExternalModelCatalogMixin:
                 )
             if (term.component_operation == "close") != closure:
                 expectation = (
-                    "a closure operation"
-                    if closure
-                    else "a non-closure operation"
+                    "a closure operation" if closure else "a non-closure operation"
                 )
                 raise ValueError(
                     f"compiled kernel {kernel.kind} LC color {contract_kind} term "
@@ -533,9 +531,7 @@ class ExternalModelCatalogMixin:
             )
         return (
             tuple(
-                certificate
-                for certificate in certificates
-                if certificate is not None
+                certificate for certificate in certificates if certificate is not None
             ),
             steps,
         )
@@ -630,11 +626,7 @@ class ExternalModelCatalogMixin:
         }
 
     def coupling_order_expansion_orders(self) -> dict[str, int]:
-        return {
-            str(order.name).upper(): int(order.expansion_order)
-            for order in self.compiled.ir.orders
-            if 0 <= int(order.expansion_order) < 99
-        }
+        return compiled_coupling_order_expansion_orders(self.compiled)
 
     def vertex_color_weight(
         self,
@@ -694,3 +686,15 @@ class ExternalModelCatalogMixin:
     def vertex_closure_allowed(self, vertex: Vertex) -> bool:
         del vertex
         return False
+
+
+def compiled_coupling_order_expansion_orders(compiled: Any) -> dict[str, int]:
+    """The UFO ``expansion_order`` below 99 of every coupling order of a
+    compiled model (``Model.coupling_order_expansion_orders``), read from its
+    IR without building the model."""
+
+    return {
+        str(order.name).upper(): int(order.expansion_order)
+        for order in compiled.ir.orders
+        if 0 <= int(order.expansion_order) < 99
+    }

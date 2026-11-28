@@ -52,6 +52,7 @@ pub(super) struct EagerV3CommonParts {
     model_parameter_runtime_slots: BTreeMap<String, RuntimeParameterSlots>,
     model_parameter_values_f64: Vec<f64>,
     qed_order_weights: Option<QedOrderWeights>,
+    line_trace_sectors_declared: bool,
     physics: Arc<PhysicsRuntime>,
 }
 
@@ -207,6 +208,10 @@ impl EagerV3CommonParts {
             model_parameter_runtime_slots,
             model_parameter_values_f64,
             qed_order_weights,
+            line_trace_sectors_declared: manifest
+                .required_runtime_capabilities
+                .iter()
+                .any(|capability| capability == LINE_TRACE_COLOR_SECTORS_CAPABILITY),
             physics,
         })
     }
@@ -231,6 +236,7 @@ impl EagerV3CommonParts {
             amplitude_output_count: self.amplitude_output_count,
             lc_topology_replay_enabled: !topology_replay_mappings.is_empty(),
             zero_color_flows_declared: false,
+            line_trace_sectors_declared: self.line_trace_sectors_declared,
             zero_color_indices: BTreeSet::new(),
             lc_topology_replay_mappings: Arc::new(topology_replay_mappings),
             lc_topology_replay_public_mappings: topology_replay_public_mappings,

@@ -130,6 +130,7 @@ from .contracts import (
     runtime_coupling_component_guards,
 )
 from .dag_algorithms import (
+    ExpansionOrderSource,
     _closure_totals_from_color_plan,
     _minimal_coupling_order_limits_from_totals,
     contributing_color_sector_ids,
@@ -256,6 +257,7 @@ from .runtime_schema import (
 )
 from .singlet_exchange import (
     SingletExchangeColourError,
+    closed_trace_groupings,
     require_representable_singlet_exchange,
 )
 from .stage_compiler import (
@@ -1333,8 +1335,13 @@ _ON_THE_FLY_PROCESS_SEED_IDENTITY_FIELDS = frozenset(
 def _on_the_fly_selector_census_v1(
     projection: OnTheFlyProcessSeedProjectionV1,
     process: CanonicalProcessIR,
+    line_trace_partitions: Sequence[Sequence[Sequence[int]]] = (),
 ) -> dict[str, int]:
-    """Count complete compact selector axes without materializing either axis."""
+    """Count complete compact selector axes without materializing either axis.
+
+    Each closed-trace grouping adds, after the ordinary flows, every cyclic
+    order of its traces times the open-line flows of the remaining gluons.
+    """
 
     helicity_count = math.prod(
         len(source.source_states) for source in projection.external_sources
@@ -1365,6 +1372,20 @@ def _on_the_fly_selector_census_v1(
         color_flow_count = math.factorial(max(adjoint_count - 1, 0))
     else:
         color_flow_count = 1
+    for grouping in line_trace_partitions:
+        remaining = adjoint_count - sum(len(trace) for trace in grouping)
+        # Without an open line every gluon is traced: one flow per trace word.
+        open_line_flows = (
+            math.factorial(fundamental_count)
+            * math.factorial(remaining)
+            * math.comb(remaining + fundamental_count - 1, fundamental_count - 1)
+            if fundamental_count
+            else int(remaining == 0)
+        )
+        color_flow_count += (
+            math.prod(math.factorial(len(trace) - 1) for trace in grouping)
+            * open_line_flows
+        )
     census = {
         "physical_helicity_count": helicity_count,
         # Contracted NLC/full exposes one physical result; ``color_flow_count``
@@ -1717,6 +1738,47 @@ def _invoke_rust_on_the_fly_seed_inspector_v1(
             f"native on-the-fly process-seed inspection failed: {exc}"
         ) from exc
     return _validate_on_the_fly_process_seed_identity_v1(decoded)
+
+
+def _lower_selected_recurrence_sectors(
+    prepared: _PreparedProcessConstruction,
+    selected_color_sector_ids: frozenset[int] | None,
+    lower: Callable[[], _RustRecurrenceLoweringOutput],
+) -> _RustRecurrenceLoweringOutput:
+    """Lower a recurrence schedule; a generation-selected set of single-trace
+    sectors of a request whose colour is closed traces alone is refused with
+    its physics reason when it has no tree.
+
+    Beside closed traces alone (a colour singlet exchanged between gluon
+    groups) a single-trace flow may vanish identically at the requested
+    coupling orders; the complete plan serves it as zero beside its
+    traces-only sectors, but an artifact of vanishing sectors alone has no
+    amplitude to serve."""
+
+    try:
+        return lower()
+    except GenerationError as exc:
+        restricted = prepared.restricted_color_plan.sectors
+        if (
+            selected_color_sector_ids is None
+            or not restricted
+            or any(sector.kind != "single-trace" for sector in restricted)
+            or not any(
+                sector.kind == "lines-and-traces" and not sector.open_color_lines
+                for sector in prepared.complete_color_plan.sectors
+            )
+        ):
+            raise
+        raise GenerationError(
+            f"process {prepared.process.process!r}: the selected colour sectors "
+            + ", ".join(
+                str(sector_id) for sector_id in sorted(selected_color_sector_ids)
+            )
+            + " (single traces beside closed traces alone) have no tree at the "
+            "requested coupling orders; their flows vanish identically (zero "
+            "in the complete artifact), so an artifact of them alone has no "
+            f"amplitude to serve ({exc})"
+        ) from exc
 
 
 def _invoke_rust_recurrence_lowering_v2(
@@ -2724,6 +2786,71 @@ class _ExpandedProcess:
     group_members: tuple[GroupMember, ...] = ()
 
 
+# The execution modes that build "lines-and-traces" colour sectors (the
+# on-the-fly mode takes them in ``_project_on_the_fly_process``).
+_LINE_TRACE_EXECUTION_MODES = frozenset({"compiled", "eager", "recurrence"})
+
+
+def _has_line_trace_sectors(color_plan: GenericColorPlan | None) -> bool:
+    return color_plan is not None and any(
+        sector.kind == "lines-and-traces" for sector in color_plan.sectors
+    )
+
+
+def _lc_line_trace_flows(color_plan: GenericColorPlan | None) -> bool:
+    """LC flow IDs that name closed traces (``flow:...|...``)."""
+
+    return (
+        color_plan is not None
+        and color_plan.color_accuracy == "lc"
+        and _has_line_trace_sectors(color_plan)
+    )
+
+
+def _refuse_long_closed_traces(
+    process: CanonicalProcessIR, dag: GenericDAG, eager: bool
+) -> None:
+    """The compiled colour engine of this version carries closed traces of two
+    gluons: one beside open lines, or two without an open line. A tree that
+    lands in a sector it does not carry is refused, typed, when one is built (a
+    grouping that no tree realises refuses nothing): a closed trace of three or
+    more gluons (``H g g g``), two or more closed traces beside open lines, or
+    three or more closed traces."""
+
+    uncarried: dict[int, str] = {}
+    for sector in dag.color_plan.sectors:
+        if any(len(trace) > 2 for trace in sector.closed_traces):
+            uncarried[int(sector.id)] = (
+                "its trees close a trace of three or more gluons into a colour "
+                "singlet beside the rest of the colour"
+            )
+        elif len(sector.closed_traces) > 1 and sector.word_labels:
+            uncarried[int(sector.id)] = (
+                "its trees close two or more gluon traces into colour singlets "
+                "beside an open colour line"
+            )
+        elif len(sector.closed_traces) > 2:
+            uncarried[int(sector.id)] = (
+                "its trees close three or more gluon traces into colour singlets"
+            )
+    if not uncarried:
+        return
+    for root in dag.amplitude_roots:
+        sector_id = (
+            int(root.color_sector_id)
+            if root.color_sector_id is not None
+            else int(dag.currents[root.left_id].index.color_state.sector_id)
+        )
+        reason = uncarried.get(sector_id)
+        if reason is not None:
+            mode = "eager" if eager else "compiled"
+            raise SingletExchangeColourError(
+                f"process {process.process!r} is refused in the {mode} mode: "
+                f"{reason}, which the compiled colour engine of this version "
+                "does not carry. Generate it in the recurrence or on-the-fly mode"
+            )
+
+
 def _unfolded_subset(
     process: CanonicalProcessIR,
     folded: GenericColorPlan,
@@ -2954,6 +3081,10 @@ class _PreparedProcessConstruction:
     # The minimal-order inference's closure totals over ``restricted_color_plan``
     # within the requested limits, when it ran over that plan.
     closure_totals: tuple[CouplingOrders, ...] | None = None
+    # A capped plan with closed traces: the same plan without the cap. The
+    # colour rules of closed traces read every sector, so the compiled DAG is
+    # built on this plan and keeps the capped sectors' trees afterwards.
+    uncapped_line_trace_plan: GenericColorPlan | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -2998,6 +3129,21 @@ class _ProjectedOnTheFlyProcess:
     # the capped default) the seed's minimal inference works within, as the
     # plan and the artifact record them.
     coupling_order_limits: Mapping[str, int]
+
+
+class _CompiledExpansionOrders:
+    """The expansion orders of a compiled model, read from its IR without
+    building the model (a deferred dry run)."""
+
+    def __init__(self, compiled: _CompiledModelPayload) -> None:
+        from ..models.external_catalog import (
+            compiled_coupling_order_expansion_orders,
+        )
+
+        self._orders = compiled_coupling_order_expansion_orders(compiled)
+
+    def coupling_order_expansion_orders(self) -> dict[str, int]:
+        return dict(self._orders)
 
 
 @dataclass(frozen=True, slots=True)
@@ -3613,11 +3759,32 @@ class GenerationBackend:
                         )
                     )
             else:
+                # A deferred dry run has no model: the request's bounds read
+                # the expansion orders of the resolved compiled model.
+                expansion_orders: ExpansionOrderSource | None = resolved_model.model
+                if expansion_orders is None and resolved_model.compiled is not None:
+                    expansion_orders = _CompiledExpansionOrders(resolved_model.compiled)
+                # A deferred dry run builds no model; the lanes that serve
+                # lines-and-traces sectors detect their closed traces on the
+                # resolved compiled model, as generation does.
+                line_trace_model = resolved_model.model
+                if (
+                    line_trace_model is None
+                    and resolved_model.compiled is not None
+                    and self._run_config is not None
+                    and str(self._run_config.evaluator.execution_mode)
+                    in _LINE_TRACE_EXECUTION_MODES
+                ):
+                    from ..models.external import CompiledUFOModel
+
+                    line_trace_model = CompiledUFOModel(resolved_model.compiled)
                 for entry in expanded:
                     coverage.append(
                         self._plan_concrete_process(
                             entry.process_ir,
                             model=resolved_model.model,
+                            expansion_orders=expansion_orders,
+                            line_trace_model=line_trace_model,
                         )
                     )
             result = GenerationPlan(
@@ -4304,11 +4471,20 @@ class GenerationBackend:
                 expanded.process_ir, model=model, max_coupling_orders=bounds or None
             ),
         )
+        # Closed gluon traces beside open lines: the on-the-fly lane carries
+        # them as lines-and-traces flows (design "line-trace sectors").
+        # They need the trace basis, which such a request then takes.
+        line_trace_groupings = closed_trace_groupings(
+            expanded.process_ir,
+            model=model,
+            max_coupling_orders=checked_limits or None,
+        )
         require_representable_singlet_exchange(
             expanded.process_ir,
             model=model,
             max_coupling_orders=checked_limits or None,
             execution_mode="on-the-fly",
+            line_trace_sectors=bool(line_trace_groupings),
         )
         projection = project_on_the_fly_process_seed_v1(
             expanded.process_ir,
@@ -4324,7 +4500,12 @@ class GenerationBackend:
                 self._process_selection.reference_color_order,
                 folded=False,
             ),
-            color_basis=self._fft_color_basis(expanded.process_ir, model),
+            color_basis=(
+                "trace"
+                if line_trace_groupings
+                else self._fft_color_basis(expanded.process_ir, model)
+            ),
+            line_trace_partitions=line_trace_groupings,
         )
         return _ProjectedOnTheFlyProcess(
             index=index,
@@ -4517,6 +4698,7 @@ class GenerationBackend:
         selector_census = _on_the_fly_selector_census_v1(
             projection.seed,
             expanded.process_ir,
+            projection.line_trace_partitions,
         )
         runtime_path = (
             temporary_root
@@ -4556,7 +4738,10 @@ class GenerationBackend:
             from ..artifacts.umami_otf import build_umami_on_the_fly_physics
 
             umami_physics, umami_sectors = build_umami_on_the_fly_physics(
-                public_metadata, expanded.process_ir, projection.seed
+                public_metadata,
+                expanded.process_ir,
+                projection.seed,
+                projection.line_trace_partitions,
             )
         validation = self._generation_config.validation
         sample_count = (
@@ -4636,6 +4821,17 @@ class GenerationBackend:
                     )
                 ),
                 "selector_census": selector_census,
+                # Written only when non-empty (every other artifact unchanged).
+                **(
+                    {
+                        "line_trace_partitions": [
+                            [list(trace) for trace in grouping]
+                            for grouping in projection.line_trace_partitions
+                        ]
+                    }
+                    if projection.line_trace_partitions
+                    else {}
+                ),
             },
             color_contraction_payload=(
                 None if contracted_color is None else contracted_color.payload
@@ -6853,41 +7049,50 @@ class GenerationBackend:
                     ) -> _RustRecurrenceLoweringOutput:
                         lowering_started = time.perf_counter()
                         try:
-                            return _invoke_rust_recurrence_lowering_v2(
-                                builder_input,
-                                model_inputs.template_input,
-                                model_inputs.direct_template_catalog,
-                                model_inputs.prepared_kernel_pack_digest,
-                                native_schedule_semantic_digest,
-                                destination,
-                                point_tile_size=(recurrence_evaluator.point_tile_size),
-                                workspace_mib=recurrence_evaluator.workspace_mib,
-                                relation_discovery_mode=mode,
-                                relation_discovery_precision_digits=(
-                                    relation_discovery.precision_digits
-                                ),
-                                relation_discovery_probe_count=(
-                                    relation_discovery.probe_count
-                                ),
-                                relation_discovery_verification_probe_count=(
-                                    relation_discovery.verification_probe_count
-                                ),
-                                relation_discovery_relative_tolerance=(
-                                    relation_discovery.relative_tolerance
-                                ),
-                                relation_discovery_absolute_tolerance=(
-                                    relation_discovery.absolute_tolerance
-                                ),
-                                relation_discovery_seed=relation_discovery.seed,
-                                color_accuracy=str(expanded.process_ir.color_accuracy),
-                                relation_discovery_evidence_json=evidence,
-                                progress_callback=(
-                                    report_native
-                                    if report_progress and native_task.sink is not None
-                                    else None
-                                ),
-                                direct_template_catalog_json=(
-                                    model_inputs.direct_template_catalog_json
+                            return _lower_selected_recurrence_sectors(
+                                prepared,
+                                selection.selected_color_sector_ids,
+                                lambda: _invoke_rust_recurrence_lowering_v2(
+                                    builder_input,
+                                    model_inputs.template_input,
+                                    model_inputs.direct_template_catalog,
+                                    model_inputs.prepared_kernel_pack_digest,
+                                    native_schedule_semantic_digest,
+                                    destination,
+                                    point_tile_size=(
+                                        recurrence_evaluator.point_tile_size
+                                    ),
+                                    workspace_mib=recurrence_evaluator.workspace_mib,
+                                    relation_discovery_mode=mode,
+                                    relation_discovery_precision_digits=(
+                                        relation_discovery.precision_digits
+                                    ),
+                                    relation_discovery_probe_count=(
+                                        relation_discovery.probe_count
+                                    ),
+                                    relation_discovery_verification_probe_count=(
+                                        relation_discovery.verification_probe_count
+                                    ),
+                                    relation_discovery_relative_tolerance=(
+                                        relation_discovery.relative_tolerance
+                                    ),
+                                    relation_discovery_absolute_tolerance=(
+                                        relation_discovery.absolute_tolerance
+                                    ),
+                                    relation_discovery_seed=relation_discovery.seed,
+                                    color_accuracy=str(
+                                        expanded.process_ir.color_accuracy
+                                    ),
+                                    relation_discovery_evidence_json=evidence,
+                                    progress_callback=(
+                                        report_native
+                                        if report_progress
+                                        and native_task.sink is not None
+                                        else None
+                                    ),
+                                    direct_template_catalog_json=(
+                                        model_inputs.direct_template_catalog_json
+                                    ),
                                 ),
                             )
                         finally:
@@ -7666,6 +7871,7 @@ class GenerationBackend:
                     "lc_topology_replay": replay.to_json_dict(),
                 }
         artifact = RecurrenceProcessArtifact(
+            line_trace_sectors=_has_line_trace_sectors(prepared.restricted_color_plan),
             process_id=process_name,
             expression=expanded.process_ir.process,
             color_accuracy=expanded.process_ir.color_accuracy,
@@ -8016,6 +8222,7 @@ class GenerationBackend:
             runtime_model_parameters=parameter_records,
         )
         return EagerPlanV3ProcessArtifact(
+            line_trace_flows=_lc_line_trace_flows(dag.color_plan),
             specialization_guards=runtime_coupling_component_guards(
                 model, parameter_records
             ),
@@ -8365,6 +8572,7 @@ class GenerationBackend:
         ir = process.compiled.expanded.process_ir
         dag = process.compiled.dag
         return CompiledProcessArtifact(
+            line_trace_flows=_lc_line_trace_flows(dag.color_plan),
             specialization_guards=runtime_coupling_component_guards(
                 model, process.runtime_schema.to_mapping().get("model_parameters", ())
             ),
@@ -9516,6 +9724,8 @@ class GenerationBackend:
         process: CanonicalProcessIR,
         *,
         model: Model | None,
+        expansion_orders: ExpansionOrderSource | None = None,
+        line_trace_model: Model | None = None,
     ) -> dict[str, object]:
         selection = self._process_selection
         self._validate_lc_flow_layout(selection)
@@ -9526,9 +9736,40 @@ class GenerationBackend:
             raise GenerationError(
                 "process.selected_color_sector_ids is available only for LC generation"
             )
+        run = self._run_config
+        execution_mode = (
+            str(run.evaluator.execution_mode) if run is not None else "compiled"
+        )
+        # The dry run plans the artifact's sector list: with the
+        # lines-and-traces sectors the generation adds for this lane.
+        trace_model = model if model is not None else line_trace_model
+        line_trace_groupings = (
+            closed_trace_groupings(
+                process,
+                model=trace_model,
+                max_coupling_orders=request_coupling_order_limits(
+                    self._coupling_order_limits,
+                    trace_model,
+                    policy=self._coupling_order_policy,
+                    infer=lambda bounds: infer_minimal_coupling_order_limits(
+                        process, model=trace_model, max_coupling_orders=bounds or None
+                    ),
+                )
+                or None,
+            )
+            if trace_model is not None and execution_mode in _LINE_TRACE_EXECUTION_MODES
+            else ()
+        )
+        if line_trace_groupings:
+            # The plan with closed traces is the one generation builds.
+            model = trace_model
         color_plan = build_color_plan(
             process,
-            basis=self._fft_color_basis(process, model),
+            basis=(
+                "trace"
+                if line_trace_groupings
+                else self._fft_color_basis(process, model)
+            ),
             color_accuracy=self._color_accuracy,
             max_sectors=selection.max_color_sectors,
             reference_color_order=selection.reference_color_order,
@@ -9536,6 +9777,7 @@ class GenerationBackend:
                 model is not None
                 and model.lc_trace_reflection_equivalence_is_proven(process)
             ),
+            line_trace_partitions=line_trace_groupings,
         )
         color_plan, missing_sector_ids = _restrict_color_plan(
             color_plan,
@@ -9572,10 +9814,10 @@ class GenerationBackend:
             **self._fft_basis_metadata(color_plan),
             "coupling_order_limits": (
                 self._coupling_order_limits
-                if model is None
+                if expansion_orders is None
                 else request_coupling_order_limits(
                     self._coupling_order_limits,
-                    model,
+                    expansion_orders,
                     policy=self._coupling_order_policy,
                 )
             ),
@@ -9590,6 +9832,7 @@ class GenerationBackend:
         census = _on_the_fly_selector_census_v1(
             projected.projection.seed,
             process,
+            projected.projection.line_trace_partitions,
         )
         color_plan = projected.projection.color_plan
         return {
@@ -9634,9 +9877,38 @@ class GenerationBackend:
         limits = dict(prepared.coupling_order_limits)
         replay_plan = prepared.topology_replay
         selection = self._process_selection
+        line_trace_plan = (
+            prepared.uncapped_line_trace_plan
+            if prepared.uncapped_line_trace_plan is not None
+            else complete_color_plan
+        )
+        line_trace_subset = _has_line_trace_sectors(line_trace_plan) and (
+            prepared.uncapped_line_trace_plan is not None
+            or materialized_sector_ids is not None
+        )
+        if line_trace_subset and self._eager_execution_enabled:
+            raise SingletExchangeColourError(
+                f"process {process.process!r} is refused in the eager mode: a "
+                "subset of its colour sectors (process.max_color_sectors or "
+                "process.selected_color_sector_ids) of a plan with closed gluon "
+                "traces is not served by the eager mode, which is being "
+                "deprecated. Generate it in the compiled, recurrence or "
+                "on-the-fly mode, or without the subset"
+            )
         dag_color_plan = complete_color_plan
         dag_max_color_sectors = selection.max_color_sectors
-        if (
+        if prepared.uncapped_line_trace_plan is not None:
+            # The colour rules of closed traces read every sector: build the
+            # DAG on the plan without the cap, keep the capped sectors' trees.
+            kept = frozenset(int(sector.id) for sector in complete_color_plan.sectors)
+            materialized_sector_ids = (
+                kept
+                if materialized_sector_ids is None
+                else frozenset(materialized_sector_ids) & kept
+            )
+            dag_color_plan = prepared.uncapped_line_trace_plan
+            dag_max_color_sectors = None
+        elif (
             not self._eager_execution_enabled
             and complete_color_plan.color_accuracy == "lc"
             and complete_color_plan.basis == "trace"
@@ -9735,9 +10007,41 @@ class GenerationBackend:
                     else None
                 ),
             )
+        if prepared.uncapped_line_trace_plan is not None:
+            # The artifact's plan is the capped one (its truncation recorded),
+            # restricted to the kept sectors.
+            dag = replace(
+                dag,
+                color_plan=_restrict_color_plan(
+                    complete_color_plan, materialized_sector_ids
+                )[0],
+                color_coverage="selected",
+            )
         if dag.truncated:
             raise GenerationError(
                 f"process {process.process!r} DAG was unexpectedly truncated"
+            )
+        _refuse_long_closed_traces(process, dag, self._eager_execution_enabled)
+        if not dag.has_amplitudes and line_trace_subset:
+            helicities = selection.selected_source_helicities
+            if helicities:
+                fixed = ", ".join(
+                    f"{label}: {helicity:+d}"
+                    for label, helicity in sorted(helicities.items())
+                )
+                raise GenerationError(
+                    f"process {process.process!r}: the selected colour sectors "
+                    "(process.max_color_sectors or "
+                    "process.selected_color_sector_ids) have no tree at these "
+                    "coupling orders for the fixed source helicities "
+                    f"{{{fixed}}} (process.selected_source_helicities): their "
+                    "flows are zero for that helicity selection"
+                )
+            raise GenerationError(
+                f"process {process.process!r}: the selected colour sectors "
+                "(process.max_color_sectors or process.selected_color_sector_ids) "
+                "have no tree at these coupling orders; their flows are zero in "
+                "the complete artifact"
             )
         if not dag.has_amplitudes:
             limit = self._max_quark_pairs
@@ -9818,6 +10122,7 @@ class GenerationBackend:
 
         selection = self._process_selection
         self._validate_lc_flow_layout(selection)
+        uncapped_line_trace_plan: GenericColorPlan | None = None
         if (
             selection.selected_color_sector_ids is not None
             and self._color_accuracy != "lc"
@@ -9835,18 +10140,8 @@ class GenerationBackend:
                 model.lc_trace_reflection_equivalence_is_proven(process)
             ),
         )
-        color_plan, missing_sector_ids = _restrict_color_plan(
-            complete_color_plan,
-            selection.selected_color_sector_ids,
-        )
-        if missing_sector_ids:
-            raise GenerationError(
-                f"process {process.process!r} did not materialize requested LC "
-                "colour sector ids: "
-                + ", ".join(str(sector_id) for sector_id in missing_sector_ids)
-            )
-        if not color_plan.sectors:
-            detail = "; ".join(color_plan.diagnostics) or "no color sectors"
+        if not complete_color_plan.sectors:
+            detail = "; ".join(complete_color_plan.diagnostics) or "no color sectors"
             raise GenerationError(
                 f"process {process.process!r} has no usable color plan: {detail}"
             )
@@ -9881,17 +10176,73 @@ class GenerationBackend:
             policy=self._coupling_order_policy,
             infer=infer,
         )
+        execution_mode = (
+            str(run.evaluator.execution_mode) if run is not None else "compiled"
+        )
+        # Closed gluon traces beside open lines (a colour singlet exchanged
+        # between external gluons and the quark lines): the compiled and eager
+        # modes carry them as "lines-and-traces" sectors.
+        line_trace_groupings = (
+            closed_trace_groupings(
+                process, model=model, max_coupling_orders=limits or None
+            )
+            if execution_mode in _LINE_TRACE_EXECUTION_MODES
+            else ()
+        )
+        if line_trace_groupings:
+            # Closed traces need the trace basis.
+            complete_color_plan = build_color_plan(
+                process,
+                basis="trace",
+                color_accuracy=self._color_accuracy,
+                max_sectors=selection.max_color_sectors,
+                reference_color_order=selection.reference_color_order,
+                # The reflection identity of pure-gluon traces does not hold
+                # for a closed trace beside the rest: tr(T^a T^b T^c) and its
+                # reversal are separate sectors.
+                fold_trace_reflections=False,
+                line_trace_partitions=line_trace_groupings,
+            )
+            if complete_color_plan.truncated:
+                uncapped_line_trace_plan = build_color_plan(
+                    process,
+                    basis="trace",
+                    color_accuracy=self._color_accuracy,
+                    max_sectors=None,
+                    reference_color_order=selection.reference_color_order,
+                    fold_trace_reflections=False,
+                    line_trace_partitions=line_trace_groupings,
+                )
+            closure_totals = None
+        # One ordered sector list (with the lines-and-traces sectors) for the
+        # cap, a fixed sector selection and the artifact.
+        color_plan, missing_sector_ids = _restrict_color_plan(
+            complete_color_plan,
+            selection.selected_color_sector_ids,
+        )
+        if missing_sector_ids:
+            raise GenerationError(
+                f"process {process.process!r} did not materialize requested LC "
+                "colour sector ids: "
+                + ", ".join(str(sector_id) for sector_id in missing_sector_ids)
+            )
+        if not color_plan.sectors:
+            detail = "; ".join(color_plan.diagnostics) or "no color sectors"
+            raise GenerationError(
+                f"process {process.process!r} has no usable color plan: {detail}"
+            )
         require_representable_singlet_exchange(
             process,
             model=model,
             max_coupling_orders=limits or None,
-            execution_mode=(
-                str(run.evaluator.execution_mode) if run is not None else "compiled"
-            ),
+            execution_mode=execution_mode,
+            line_trace_sectors=bool(line_trace_groupings),
         )
         replay_plan = None
         materialized_sector_ids = selection.selected_color_sector_ids
-        if self._nc_expansion is not None:
+        if self._nc_expansion is not None or line_trace_groupings:
+            # The formal N_c expansion materializes every colour sector; the
+            # topology replay does not map closed gluon traces.
             # The formal N_c expansion materializes every colour sector.
             pass
         elif (
@@ -9933,6 +10284,7 @@ class GenerationBackend:
             closure_totals=(
                 closure_totals if color_plan is complete_color_plan else None
             ),
+            uncapped_line_trace_plan=uncapped_line_trace_plan,
         )
 
     def _validate_lc_flow_layout(self, selection: _ProcessSelection) -> None:
