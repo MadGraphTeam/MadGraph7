@@ -429,7 +429,10 @@ def test_the_listing_agrees_with_the_generation_of_its_mode(
 ):
     # Whatever the mode serves the listing lists, and what it refuses the
     # listing refuses with the same reason.
-    _agreement(tmp_path, _heft_card(tmp_path, expression, mode, extra))
+    outcome = _agreement(tmp_path, _heft_card(tmp_path, expression, mode, extra))
+    if expression == "z z > g g" and mode == "recurrence":
+        # The recurrence mode serves the selection (a nonzero value).
+        assert outcome == (0, ["sample"])
 
 
 def test_the_listing_refuses_with_the_eager_mode(tmp_path):
