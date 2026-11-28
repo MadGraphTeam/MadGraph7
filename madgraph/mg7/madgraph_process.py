@@ -44,7 +44,7 @@ from madgraph.mg7.subprocess_amplicol import (
     AmplicolSubprocess, amplicol_parameters, amplicol_subproc_args, event_flavors,
     is_amplicol, lc_flavor_mode, quark_lines,
 )
-from madgraph.mg7.subprocess_madmatrix import MadgraphSubprocess, PhaseSpace, build_multi_channel_data
+from madgraph.mg7.subprocess_madmatrix import MadgraphSubprocess, PhaseSpace, SurveyEstimate, build_multi_channel_data
 
 # From this many subprocess directories to compile, the standard headers are
 # precompiled once ('make PCH=1', see madmatrix.mk): each file of a small process
@@ -2286,7 +2286,10 @@ class MadgraphProcess:
         if len(ps_filtered) == 0:
             return None
         event_generator = self.build_event_generator(ps_filtered)
+        # the sampling alone, for the madnis.enable = "auto" estimate
+        survey_start = time.perf_counter()
         event_generator.survey(survey_pass)
+        self.survey_seconds = time.perf_counter() - survey_start
         return event_generator
 
     def survey(self) -> None:
@@ -2323,32 +2326,68 @@ class MadgraphProcess:
             raise ValueError("Unknown phasespace mode")
 
         channel_status = self.event_generator.channel_status()
+        # inputs of the madnis.enable = "auto" cost estimate (SurveyEstimate)
+        survey_samples = sum(status.count for status in channel_status)
+        sample_seconds = self.survey_seconds / survey_samples if survey_samples else 0.
+        # MadNIS trains on the first device (see train_madnis)
+        train_threads = (
+            0 if self.device_types[0] in ("cuda", "hip")
+            else self.event_generator.cpu_thread_count()
+        )
+        total_abs = sum(status.mean_abs for status in channel_status)
+        n_events = self.run_card["generation"]["events"]
         chan_offset = 0
         madnis_enabled = False
         for subproc, ps in zip(self.subprocesses, self.phasespaces):
             mean = 0.
             variance = 0.
             count_opt = 0
-            for status in channel_status[chan_offset:chan_offset + len(ps.channels)]:
+            # sum over channels of mean_abs * (1 + rel_std_dev^2): what the
+            # unweighting efficiency of VEGAS alone goes with
+            second_moment = 0.
+            chan_slice = slice(chan_offset, chan_offset + len(ps.channels))
+            for status in channel_status[chan_slice]:
                 mean += status.mean_abs
                 variance += status.error_abs**2
                 count_opt += status.count_opt
+                second_moment += status.mean_abs * (1. + status.rel_std_dev**2)
             # A subprocess whose matrix element is identically zero (an FCNC
             # channel with every Wilson coefficient at zero, say) integrates to
             # exactly zero, so there is no relative spread to speak of. Report 0
             # rather than dividing by it: that asks for the smallest networks and
             # leaves MadNIS off, which is what an empty subprocess wants.
             rsd = (variance * count_opt)**0.5 / mean if mean else 0.
+            if phasespace_mode == "flat":
+                train_channels = len(ps.channels)
+            else:
+                # "auto" folds the small channels into a flat one once
+                # MadNIS is on, as "both" does
+                kept = (
+                    subproc.kept_channels(
+                        ps, [status.mean_abs for status in channel_status[chan_slice]]
+                    )
+                    if phasespace_mode != "multichannel" else None
+                )
+                train_channels = len(ps.channels) if kept is None else len(kept) + 1
+            survey = SurveyEstimate(
+                weight_spread=second_moment / mean if mean else 0.,
+                sample_seconds=sample_seconds,
+                events=n_events * mean / total_abs if total_abs else 0.,
+                train_channels=train_channels,
+                train_threads=train_threads,
+            )
             subproc.set_madnis_auto_settings(
                 rsd,
                 min(
                     (channel.phasespace_mapping.random_dim() for channel in ps.channels),
                     default=0,
                 ),
+                survey,
             )
             chan_offset += len(ps.channels)
             if subproc.madnis_settings["enable"]:
                 madnis_enabled = True
+        self.log_madnis_auto_decision()
         if not (
             phasespace_mode == "both" or (phasespace_mode == "auto" and madnis_enabled)
         ):
@@ -2382,6 +2421,38 @@ class MadgraphProcess:
             # multichannel pass (pass 0) into this resurvey must not share its
             # seed stream with that earlier pass.
             self.event_generator = self.survey_phasespaces(self.phasespaces, 1)
+
+    def log_madnis_auto_decision(self) -> None:
+        """One line on what madnis.enable = "auto" chose, and why."""
+        estimates = [
+            (subproc, subproc.madnis_estimate)
+            for subproc in self.subprocesses
+            if getattr(subproc, "madnis_estimate", None) is not None
+        ]
+        if not estimates:
+            return
+        trained = [
+            (training, saved) for subproc, (training, saved) in estimates
+            if subproc.madnis_settings["enable"]
+        ]
+        skipped = [
+            (training, saved) for subproc, (training, saved) in estimates
+            if not subproc.madnis_settings["enable"]
+        ]
+        if trained:
+            logger.info(
+                "MadNIS (auto): training %d of %d subprocesses, ~%.3g s "
+                "estimated, to save ~%.3g s of event generation",
+                len(trained), len(estimates),
+                sum(t for t, _ in trained), sum(s for _, s in trained),
+            )
+        if skipped:
+            logger.info(
+                "MadNIS (auto): not training %d subprocess(es): ~%.3g s of "
+                "training would save ~%.3g s of event generation "
+                "(set [madnis] enable = true to train anyway)",
+                len(skipped), sum(t for t, _ in skipped), sum(s for _, s in skipped),
+            )
 
     def train_madnis(self) -> None:
         madnis_args = self.run_card["madnis"]

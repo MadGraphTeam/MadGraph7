@@ -8097,7 +8097,7 @@ class RunCardMG7(RunCard):
 
         # ----------------------------- [madnis] -----------------------
         self.add_toml_param('madnis', 'enable', False, allowed=["auto", True, False], auto=True,
-            comment="train MadNIS networks to improve the sampling; auto decides by process")
+            comment="train MadNIS networks to improve the sampling; auto decides from the process, the survey and the event count")
         self.add_toml_param('madnis', 'flow_hidden_dim', 64, auto=True,
             comment="hidden units per layer of the flow subnetworks")
         self.add_toml_param('madnis', 'flow_layers', 3, auto=True,
