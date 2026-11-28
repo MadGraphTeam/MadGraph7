@@ -547,3 +547,60 @@ def test_a_dry_run_records_the_default_cap(mode: str, contraction: str | None) -
         plan = Generator(config).plan("g g > h g", model=model)
         ((record),) = plan.estimated_coverage["processes"]
         assert dict(record["coupling_order_limits"]) == recorded
+
+
+@pytest.mark.parametrize("mode", ("recurrence", "compiled", "on-the-fly"))
+def test_the_default_policy_keeps_the_yukawa_route_as_madgraph(
+    generate, mode: str
+) -> None:
+    """HIG has hierarchy 2, as in MadGraph's heft (a QED-like weight): the
+    default (minimal) policy of ``t t~ > h g`` keeps the Yukawa tree
+    (QCD = QED = 1) beside the effective vertex (QCD = HIG = 1), as
+    MadGraph's default output of heft does; with hierarchy 1 it kept the
+    effective vertex alone, 2.3e-4 of the value. The reference
+    (``madgraph-split-orders-heft.json``, written by
+    ``tools/developer/madgraph_split_orders.py``) generates with the
+    squared-order bounds ``QCD^2<=99 QED^2<=99 HIG^2<=99``, not MadGraph's
+    unqualified ``generate``; for ``t t~ > h g`` both admit the same two
+    amplitude orders, which MadGraph's unqualified default keeps."""
+
+    reference = _references()["t t~ > h g"]
+    runtime = Runtime.load(generate("t t~ > h g", mode, "full", None))
+    values = _real(runtime.evaluate(reference["points"]))
+    for value, row in zip(values, reference["partials"], strict=True):
+        assert abs(value - math.fsum(row)) <= 1e-12 * _scale(row)
+    split = runtime.evaluate_orders(reference["points"])
+    assert any(dict(label).get("QED", 0) == 2 for label in split.orders)
+
+
+@pytest.mark.parametrize("process", ("b b~ > h g", "t g > t h", "g g > h t t~"))
+def test_the_default_policy_keeps_every_route_of_the_lowest_weight(
+    generate, process: str
+) -> None:
+    """With HIG of hierarchy 2 the effective vertex and a Yukawa coupling
+    weigh the same, so the default policy keeps both routes of these
+    processes (before: the effective vertex alone)."""
+
+    from pyamplicol.generation.phase_space import massive_rambo_final_state
+
+    runtime = Runtime.load(generate(process, "compiled", "full", None))
+    masses = {6: 173.0, 25: 125.0, 5: 4.7}
+    m = [masses.get(abs(p.pdg_id), 0.0) for p in runtime.physics.external_particles]
+    sqrt_s = 1500.0
+    s = sqrt_s * sqrt_s
+    k = math.sqrt((s - (m[0] + m[1]) ** 2) * (s - (m[0] - m[1]) ** 2)) / (2 * sqrt_s)
+    points = [
+        [
+            [math.hypot(k, m[0]), 0.0, 0.0, k],
+            [math.hypot(k, m[1]), 0.0, 0.0, -k],
+            *[
+                [float(v) for v in q]
+                for q in massive_rambo_final_state(
+                    len(m) - 2, sqrt_s=sqrt_s, masses=m[2:], seed=5
+                )
+            ],
+        ]
+    ]
+    labels = [dict(label) for label in runtime.evaluate_orders(points).orders]
+    assert any(label.get("HIG", 0) == 2 for label in labels), labels
+    assert any(label.get("HIG", 0) == 0 and label.get("QED", 0) for label in labels)

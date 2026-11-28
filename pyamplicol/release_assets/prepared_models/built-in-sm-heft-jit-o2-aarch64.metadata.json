@@ -4,8 +4,8 @@
     "mode": "release"
   },
   "bundle": "built-in-sm-heft-jit-o2-aarch64.pyamplicol-model",
-  "bundle_sha256": "ad6c6c2ede8e09dd50764e8376a559b298db270bdaf3f883ea4e6a670103293d",
-  "bundle_size": 18592016,
+  "bundle_sha256": "7c9f285f7c262929046dbd6d5abf4fdb5cedd241d8d58853521f8a92e4def579",
+  "bundle_size": 18592592,
   "dependencies": {
     "symbolica_serialization_abi": "symbolica-bincode2-v2",
     "symbolica_version": "3.0.3",
@@ -22,9 +22,9 @@
   "prepared_model_bundle_schema": 1,
   "producer": {
     "compiled_model_schema": 9,
-    "model_compiler_sha256": "3a860acd8ff7b04c6a369020f4a318ed1bdf4506bd895e2dabe2a77e280f114f",
+    "model_compiler_sha256": "75193b62d3fee08deae08567ce735e2e351e48523541bd39555536b7029b7b75",
     "model_compiler_version": 17,
-    "model_source_digest": "73465ce130dc82213e0fc9b9d759e68296c249811c7583947ff1d95944930546",
+    "model_source_digest": "d7eaf500e6a273d178fbaa5ae7e3d1e2b19af325560c559657cbd28c6a59df2c",
     "package_version": "1.0.3"
   },
   "schema_version": 1,

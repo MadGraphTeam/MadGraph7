@@ -158,7 +158,7 @@ def _release_bundle(
         package_root / "models" / "loading.py",
         "MODEL_COMPILER_VERSION",
     )
-    compiler_digest = "a" * 64
+    compiler_digest = prepared_models_module.model_compiler_digest(package_root)
     source_digest = prepared_models_module._built_in_source_digest(
         package_root, model_source
     )
@@ -373,9 +373,10 @@ def test_release_source_ready_asset_uses_only_release_lock_identity(
     assert metadata["producer"]["package_version"] == RELEASE_VERSION
     with (overlay / "dependencies/release-lock.toml").open("rb") as stream:
         release = tomllib.load(stream)
-    assert metadata["dependencies"]["symbolica_version"] == release["symbolica"][
-        "python_version"
-    ]
+    assert (
+        metadata["dependencies"]["symbolica_version"]
+        == release["symbolica"]["python_version"]
+    )
     assert metadata["dependencies"]["symjit_version"] == "2.28.3"
     assert bundle_path.read_bytes() == source_bundle.read_bytes()
 
@@ -741,3 +742,56 @@ def test_release_payload_fails_closed_in_candidate_mode(tmp_path: Path) -> None:
 
     with pytest.raises(RuntimeError, match="not the active 'candidate'"):
         stage_packaged_prepared_models(overlay, "candidate")
+
+
+@pytest.mark.parametrize("claim", ["embedded-stale", "sidecar-disagrees"])
+def test_release_staging_refuses_a_bundle_of_another_compiler(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, claim: str
+) -> None:
+    """An old bundle (its compiled model built by another model compiler)
+    beside metadata claiming the current compiler is refused in release
+    staging; so is metadata that disagrees with its bundle's compiler."""
+
+    overlay = _release_overlay(tmp_path)
+    original_contract = prepared_models_module._load_prepared_contract(
+        overlay / "src/pyamplicol/models/prepared.py"
+    )
+    old = "0" * 64
+    current = prepared_models_module.model_compiler_digest(
+        overlay / "src" / "pyamplicol"
+    )
+
+    def load_from_another_compiler(path: Path) -> object:
+        bundle = original_contract.load_prepared_model_bundle(path)
+        compiled_model = dict(bundle.compiled_model)
+        producer = dict(compiled_model["producer"])
+        producer["model_compiler_sha256"] = old
+        compiled_model["producer"] = producer
+        return SimpleNamespace(
+            backend=bundle.backend,
+            compiled_model=compiled_model,
+            kernel_pack=bundle.kernel_pack,
+            manifest=bundle.manifest,
+        )
+
+    if claim == "embedded-stale":
+        asset_root = overlay / "src/pyamplicol/assets/prepared_models"
+        for metadata_path in asset_root.glob("*.metadata.json"):
+            metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+            metadata["producer"]["model_compiler_sha256"] = old
+            metadata_path.write_text(json.dumps(metadata), encoding="utf-8")
+        match = (
+            rf"built by model compiler '{old}', not by the current sources "
+            rf"\('{current}'\)"
+        )
+    else:
+        match = rf"records model compiler '{current}', its bundle was built by '{old}'"
+    monkeypatch.setattr(
+        prepared_models_module,
+        "_load_prepared_contract",
+        lambda _path: SimpleNamespace(
+            load_prepared_model_bundle=load_from_another_compiler
+        ),
+    )
+    with pytest.raises(RuntimeError, match=match):
+        stage_packaged_prepared_models(overlay, "release")
