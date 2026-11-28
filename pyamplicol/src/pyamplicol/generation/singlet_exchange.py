@@ -29,8 +29,8 @@ external legs.
 
 from __future__ import annotations
 
-from collections.abc import Iterable, Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Iterable, Mapping
+from dataclasses import dataclass, field
 from itertools import combinations
 
 from ..api.errors import GenerationError
@@ -103,6 +103,15 @@ class _Analysis:
     # parts that both hold open lines (g g > H > Z Z > u u~ d d~): two or
     # more open lines beside a closed trace.
     lines_beside_trace: bool = False
+    # Leg indices of each external label, and per leg mask the colour-singlet
+    # currents closed from external gluons alone (species, coupling orders):
+    # the inputs of ``_traces_close_together``.
+    leg_by_label: Mapping[int, int] = field(default_factory=dict, compare=False)
+    closed_singlets: Mapping[
+        int, frozenset[tuple[int, tuple[tuple[str, int], ...]]]
+    ] = field(default_factory=dict, compare=False)
+    pdgs: tuple[int, ...] = ()
+    limits: Mapping[str, int] | None = None
 
 
 def _analyse(
@@ -283,6 +292,20 @@ def _analyse(
         two_traces=two_traces,
         quark_line_exchange=quark_line_exchange,
         lines_beside_trace=lines_beside_trace,
+        leg_by_label={int(leg.label): index for index, leg in enumerate(legs)},
+        closed_singlets={
+            mask: frozenset(
+                (species, orders)
+                for species, entries in currents.items()
+                if _colour(model, species) == 1
+                for orders, _through, closed in entries
+                if closed
+            )
+            for mask, currents in reach.items()
+            if not mask & open_mask
+        },
+        pdgs=tuple(pdgs),
+        limits=limits,
     )
 
 
@@ -300,6 +323,83 @@ def quark_line_exchange_trees(
 
     analysis = _analyse(process, model=model, max_coupling_orders=max_coupling_orders)
     return analysis is not None and analysis.quark_line_exchange
+
+
+def _traces_close_together(
+    analysis: _Analysis,
+    model: Model,
+    grouping: tuple[tuple[int, ...], ...],
+) -> bool:
+    """Whether one colour-blind tree within the coupling-order limits closes
+    every gluon group of ``grouping`` into its own colour singlet.
+
+    Each group is contracted to one leg, a colour-singlet current closed from
+    its gluons alone (``_analyse``), and the contracted legs and the other
+    external legs must join into a tree. Groups that each close in some tree
+    need not close in the same one: under ``HIG <= 1`` the scalar-HEFT trees
+    of ``g g > u u~ d d~ g g`` close one gluon pair, never two."""
+
+    units: list[dict[int, set[tuple[tuple[str, int], ...]]]] = []
+    grouped = 0
+    for group in grouping:
+        mask = sum(1 << analysis.leg_by_label[int(label)] for label in group)
+        grouped |= mask
+        entries: dict[int, set[tuple[tuple[str, int], ...]]] = {}
+        for species, orders in analysis.closed_singlets.get(mask, ()):
+            entries.setdefault(species, set()).add(orders)
+        if not entries:
+            return False
+        units.append(entries)
+    for index, pdg in enumerate(analysis.pdgs):
+        if not grouped & (1 << index):
+            units.append({pdg: {()}})
+    limits = analysis.limits
+    count = len(units)
+    full = (1 << count) - 1
+    reach: dict[int, dict[int, set[tuple[tuple[str, int], ...]]]] = {
+        1 << index: unit for index, unit in enumerate(units)
+    }
+    for size in range(2, count):
+        for chosen in combinations(range(count), size):
+            mask = sum(1 << index for index in chosen)
+            currents: dict[int, set[tuple[tuple[str, int], ...]]] = {}
+            low = mask & -mask
+            sub = (mask - 1) & mask
+            while sub:
+                if sub & low:
+                    for a, a_orders in reach.get(sub, {}).items():
+                        for b, b_orders in reach.get(mask ^ sub, {}).items():
+                            for vertex in {
+                                *model.vertices_accepting(a, b),
+                                *model.vertices_accepting(b, a),
+                            }:
+                                own = {
+                                    str(name).upper(): int(value)
+                                    for name, value in model.vertex_coupling_orders(
+                                        vertex
+                                    )
+                                }
+                                for x in a_orders:
+                                    for y in b_orders:
+                                        total = _add(_add(dict(x), dict(y)), own)
+                                        if _within(total, limits):
+                                            currents.setdefault(
+                                                int(vertex.particles[2]), set()
+                                            ).add(tuple(sorted(total.items())))
+                sub = (sub - 1) & mask
+            if currents:
+                reach[mask] = currents
+    for mask, currents in reach.items():
+        if mask & 1 == 0 or mask == full:
+            continue  # each split once: the first unit on the left
+        other = reach.get(full ^ mask, {})
+        for species, orders in currents.items():
+            for partner in (species, -species):
+                for x in orders:
+                    for y in other.get(partner, ()):
+                        if _within(_add(dict(x), dict(y)), limits):
+                            return True
+    return False
 
 
 def require_representable_singlet_exchange(
@@ -425,19 +525,29 @@ def closed_trace_groupings(
         )
     if analysis is None or not analysis.trace_groups:
         return ()
-    return disjoint_groupings(analysis.trace_groups)
+    return disjoint_groupings(
+        analysis.trace_groups,
+        admit=lambda grouping: (
+            len(grouping) < 2 or _traces_close_together(analysis, model, grouping)
+        ),
+    )
 
 
 def disjoint_groupings(
     groups: Iterable[tuple[int, ...]],
+    *,
+    admit: Callable[[tuple[tuple[int, ...], ...]], bool] | None = None,
 ) -> tuple[tuple[tuple[int, ...], ...], ...]:
     """Every non-empty set of pairwise disjoint ``groups``, by number of
     groups and then in the lexicographic order of the sorted groups (the
-    order of ``itertools.combinations`` over them).
+    order of ``itertools.combinations`` over them); with ``admit``, only the
+    sets it admits.
 
     A grouping is extended only by a later group disjoint from the labels it
     already holds, so the cost is the number of groupings times the number
-    of groups, not the number of subsets of the groups."""
+    of groups, not the number of subsets of the groups. ``admit`` must be
+    monotone (a set of traces that cannot occur in one tree has no admitted
+    superset), so a rejected grouping is not extended."""
 
     ordered = sorted(set(groups))
     masks = [sum(1 << label for label in group) for group in ordered]
@@ -448,7 +558,10 @@ def disjoint_groupings(
             if masks[index] & used:
                 continue
             grouping = (*chosen, index)
-            found.append(tuple(ordered[position] for position in grouping))
+            groups_of = tuple(ordered[position] for position in grouping)
+            if admit is not None and not admit(groups_of):
+                continue
+            found.append(groups_of)
             extend(index + 1, grouping, used | masks[index])
 
     extend(0, (), 0)

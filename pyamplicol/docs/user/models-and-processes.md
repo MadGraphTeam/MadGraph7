@@ -191,9 +191,7 @@ A Higgs between the effective gluon vertex and the rest of a tree:
   - by the recurrence and on-the-fly modes for every such tree (traces of any
     length, several traces beside open lines, several open lines);
   - by the compiled mode for closed traces of any length, any number of them
-    beside one open line or without an open line; it refuses, with a typed
-    `SingletExchangeColourError` naming the shape and the modes that serve
-    it, two or more traces beside two or more open lines;
+    beside any number of open lines or without an open line;
   - the eager mode, which is being deprecated, also refuses a trace of three
     or more gluons, two or more traces beside an open line, a trace beside two
     or more open lines and three or more traces, and a cap that leaves sectors out and any fixed selection of such

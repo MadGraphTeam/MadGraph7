@@ -2805,13 +2805,11 @@ def _lc_line_trace_flows(color_plan: GenericColorPlan | None) -> bool:
 def _uncarried_closed_trace_sectors(
     color_plan: GenericColorPlan, eager: bool
 ) -> dict[int, str]:
-    """The sectors whose closed traces the compiled colour engine of this
-    version does not carry, each with the reason: two or more closed traces
-    beside two or more open lines, and in the eager mode a closed trace of
-    three or more gluons (``H g g g``), two or more closed traces beside an
-    open line, or three or more closed traces. The compiled mode carries
-    closed traces of any length, any number of them beside one open line or
-    without an open line."""
+    """The sectors whose closed traces the eager mode of this version does
+    not carry, each with the reason: a closed trace of three or more gluons
+    (``H g g g``), two or more closed traces beside an open line, or three or
+    more closed traces. The compiled mode carries closed traces of any
+    length, any number of them beside any number of open lines."""
 
     uncarried: dict[int, str] = {}
     for sector in color_plan.sectors:
@@ -2820,17 +2818,10 @@ def _uncarried_closed_trace_sectors(
                 "its trees close a trace of three or more gluons into a colour "
                 "singlet beside the rest of the colour"
             )
-        elif (
-            len(sector.closed_traces) > 1
-            and sector.word_labels
-            and (eager or len(sector.open_color_lines) > 1)
-        ):
+        elif eager and len(sector.closed_traces) > 1 and sector.word_labels:
             uncarried[int(sector.id)] = (
                 "its trees close two or more gluon traces into colour singlets "
                 "beside an open colour line"
-                if eager
-                else "its trees close two or more gluon traces into colour "
-                "singlets beside two or more open colour lines"
             )
         elif eager and len(sector.closed_traces) > 2:
             uncarried[int(sector.id)] = (
@@ -2853,35 +2844,22 @@ def _closed_trace_refusal(
 def _refuse_long_closed_traces(
     process: CanonicalProcessIR, dag: GenericDAG, eager: bool
 ) -> None:
-    """A tree that lands in a sector the compiled colour engine does not carry
-    (``_uncarried_closed_trace_sectors``) is refused, typed, when one is built
-    (a grouping that no tree realises refuses nothing). The eager mode, being
-    deprecated, refuses every such sector of its plan, as its dry run does."""
+    """Refuse, typed, a plan with a sector whose closed traces the compiled
+    colour engine does not carry (``_uncarried_closed_trace_sectors``). The
+    dry run makes the same decision on the same plan
+    (``_refuse_planned_closed_traces``)."""
 
-    if eager:
-        _refuse_planned_closed_traces(process, dag.color_plan, eager)
-        return
-    uncarried = _uncarried_closed_trace_sectors(dag.color_plan, eager)
-    if not uncarried:
-        return
-    for root in dag.amplitude_roots:
-        sector_id = (
-            int(root.color_sector_id)
-            if root.color_sector_id is not None
-            else int(dag.currents[root.left_id].index.color_state.sector_id)
-        )
-        reason = uncarried.get(sector_id)
-        if reason is not None:
-            raise _closed_trace_refusal(process, reason, eager)
+    _refuse_planned_closed_traces(process, dag.color_plan, eager)
 
 
 def _refuse_planned_closed_traces(
     process: CanonicalProcessIR, color_plan: GenericColorPlan, eager: bool
 ) -> None:
-    """The dry run's refusal of ``_refuse_long_closed_traces``: its plan holds
-    only the closed-trace groupings that the process's trees need
+    """The refusal of ``_refuse_long_closed_traces``, shared by the dry run
+    and generation: a plan holds only the closed-trace groupings whose traces
+    close together in some tree within the coupling-order limits
     (``closed_trace_groupings``), so an uncarried sector in it is one that a
-    tree lands in."""
+    tree can land in."""
 
     for reason in _uncarried_closed_trace_sectors(color_plan, eager).values():
         raise _closed_trace_refusal(process, reason, eager)
