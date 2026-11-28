@@ -613,7 +613,7 @@ settings
 Version `1.0.2` uses Python Symbolica 3.0.3 from PyPI (or a Symbolica
 Community build of symbolica-dev's `community` branch with
 symbolica-dev/symbolica#163), and the native code builds Symbolica from that
-branch and pull request at a pinned revision. It also uses SymJIT 2.28.3,
+branch and pull request at a pinned revision. It also uses SymJIT 2.28.5,
 ufo-model-loader 1.0.1, and NinjaRS and oneloopmaster from their `main`
 branches for the one-loop reduction. Tree and one-loop process artifacts
 load only in the version that wrote them, and the model compiler version is
