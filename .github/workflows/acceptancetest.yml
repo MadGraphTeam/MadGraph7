@@ -1040,6 +1040,8 @@ jobs:
             ./tests/test_manager.py test_onium_production_default_scale -pA -t0 -l INFO
             ./tests/test_manager.py test_onia_full_model_fock_states -pA -t0 -l INFO
             ./tests/test_manager.py test_onia_fock_states_not_combined -pA -t0 -l INFO
+            ./tests/test_manager.py test_onia_refused_without_mass_or_phase_space -pA -t0 -l INFO
+            ./tests/test_manager.py test_onia_colour_forbidden_warning -pA -t0 -l INFO
             ./tests/test_manager.py test_onium_decay_massive_products -pA -t0 -l INFO
             ./tests/test_manager.py test_onium_decay_all_fock_states -pA -t0 -l INFO
             ./tests/test_manager.py test_onia_vanishing_diagram_channels -pA -t0 -l INFO

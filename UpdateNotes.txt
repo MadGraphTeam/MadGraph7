@@ -530,6 +530,25 @@ ANNOUNCEMENT:
          GET_VALUE_IDX and GET_VALUE_INTERNAL, as the other standalone ones: the f2py
          interface of newer versions calls them for every matrix element, so that the f2py
          library of an onia output (MadSpin, density matrices) did not link or load there.
+       - 'generate' refuses a bound state with a massless constituent, e.g. a charmonium
+         or positronium with the default sm_onia restriction (massless c and e): its
+         matrix element was NaN. Use a restriction with the mass ("import model
+         sm_onia-c_mass", "sm_onia-lepton_masses").
+       - 'generate' refuses the decay of a bound state into the masses of its own
+         constituents, e.g. "Upsilon(2|3S11) > Upsilon(1|3S11) g g", "chib2(2|3P21) >
+         chib0(1|3P01) g g", "chic1(1|3P11) > Jpsi(1|3S11) a", "Jpsi(1|3S11) > c c~ g". The
+         matrix element puts every bound state at m1 + m2, so there is no phase space and
+         |M|^2 was silently zero at every point. Such transitions are non-perturbative at
+         leading order in v; the radiative E1/M1 ones are MadSpin decays. Decays between
+         bound states of different constituents stay accepted, two P waves included
+         ("chib1(1|3P11) > chic1(1|3P11) g g") (test_onia_refused_without_mass_or_phase_space).
+       - 'output' warns about the matrix elements with bound states that vanish by colour
+         (the colour projection leaves no colour structure, CF = 0). With the default
+         coupling orders, "hb(1|1P11) > chic1(1|3P11) a", "chib1(1|3P11) > chic1(1|3P11) a a"
+         or the quark channels of "p p > Jpsi(1|3S11) a" keep the one-gluon diagrams, whose
+         colour factor vanishes between colour-singlet pairs, and were silently zero; a
+         photon or a Z joins the pairs at tree level, with the coupling orders given
+         explicitly (e.g. QCD=0) (test_onia_colour_forbidden_warning).
        - Bug fix (DiscreteSampler, all processes): a grid of grouped subprocesses whose bins
          were all filtered out as zero at the end of an iteration counted as initialized,
          and madevent picked a point from the empty grid (IEEE_INVALID_FLAG, "no point could
