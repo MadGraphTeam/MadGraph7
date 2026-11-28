@@ -2972,9 +2972,12 @@ As a result, the default card will not be tailored to the process generated.""")
             'PABS' if pwave else 'ABS(PROJ)')
         ngraphs = matrix_element.get_number_of_amplitudes()
         model = matrix_element.get('processes')[0].get('model')
-        has_colour = any(abs(l.get('color')) > 1 for l in
-                         fks_onia.physical_fks_legs(matrix_element.get('base_amplitude')
-                                                    .get('process').get('legs'), model))
+        # coloured constituents (any quarkonium): an empty colour basis is
+        # then a colour-forbidden state, e.g. the 3S1[8] daughter of the
+        # chi_c0 of e+ e- > J/psi chi_c0 (colourless physical legs); only
+        # processes of leptonia and colourless particles have one flow
+        has_colour = fks_onia.has_coloured_constituents(
+            matrix_element.get('base_amplitude').get('process').get('legs'), model)
         saved = matrix_element['color_basis']
         matrix_element['color_basis'] = basis
         matrix_element.onia_state_override = state
@@ -3227,10 +3230,11 @@ As a result, the default card will not be tailored to the process generated.""")
                  'ngraphs': born_me.get_number_of_amplitudes(),
                  'nwavefuncs': born_me.get_number_of_wavefunctions()}
         ngraphs = rdict['ngraphs']
-        has_colour = any(abs(l.get('color')) > 1 for l in
-                         fks_onia.physical_fks_legs(born_me.get('base_amplitude')
-                                                    .get('process').get('legs'),
-                                                    born_me.get('processes')[0].get('model')))
+        # a P-wave quarkonium has coloured constituents: an empty colour
+        # basis (of the Born, of a daughter) is a colour-forbidden state
+        has_colour = fks_onia.has_coloured_constituents(
+            born_me.get('base_amplitude').get('process').get('legs'),
+            born_me.get('processes')[0].get('model'))
 
         def jamp_routine(name, basis, ncolor, state=None):
             saved = born_me['color_basis']

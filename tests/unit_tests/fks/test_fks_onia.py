@@ -810,6 +810,39 @@ class TestFKSOniaGeneration(unittest.TestCase):
         finally:
             shutil.rmtree(tmp)
 
+    def test_colour_forbidden_daughter(self):
+        """e+ e- > J/psi chi_c0, whose physical legs are colourless: the
+        3S1[8] daughter of the chi_c0 is colour forbidden (an octet among
+        singlets), so it has no colour flow and a zero colour matrix in
+        born_onia.f (not the single flow of a colourless process), and the
+        soft counterterm vanishes exactly, as does the real."""
+        import shutil
+        import tempfile
+        import madgraph.fks.fks_helas_objects as fks_helas
+        import madgraph.iolibs.export_fks as export_fks
+        import madgraph.iolibs.helas_call_writers as helas_call_writers
+        self.generate('e+ e- > Jpsi(1|3S11) chic0(1|3P01) / z h QED=2 QCD=2 [real=QCD]')
+        multi = fks_helas.FKSHelasMultiProcess(self.cmd._fks_multi_proc)
+        fme = multi.get('matrix_elements')[0]
+        model = fme.born_me.get('processes')[0].get('model')
+        self.assertTrue(fks_onia.has_coloured_constituents(
+            fme.born_me.get('processes')[0].get('legs'), model))
+        data = fks_onia.soft_current_data(fme.born_me)
+        aux, = data['pwaves'][0]['aux']
+        self.assertEqual((aux['label'], len(aux['basis']), aux['cf']), ('18', 0, {}))
+        tmp = tempfile.mkdtemp()
+        try:
+            path = os.path.join(tmp, 'born_onia.f')
+            self.assertTrue(export_fks.ProcessExporterFortranFKS().write_born_onia_file(
+                path, fme, helas_call_writers.FortranUFOHelasCallWriter(model)))
+            with open(path) as fsock:
+                text = fsock.read()
+        finally:
+            shutil.rmtree(tmp)
+        self.assertNotIn('CFS(1,1,1,1) = 1D0', text)
+        jamps = text.split('SUBROUTINE ONIA_SOFT_JAMPS1_1')[1].split('      END')[0]
+        self.assertNotIn('JAMP(1) =', jamps)
+
     def test_colour_forbidden_born(self):
         """q q~ > chi_c0[1] has an empty projected colour basis: zero colour
         flows (not a colourless process) and zero colour links, while g g >

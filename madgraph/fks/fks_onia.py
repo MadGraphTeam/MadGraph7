@@ -549,6 +549,15 @@ def aux_color_basis(amplitude, onium_index, colour=None):
     return basis
 
 
+def has_coloured_constituents(legs, model):
+    """True when a leg of a process (legs: the constituent legs of its onia)
+    is coloured, a constituent of a quarkonium included: its colour basis
+    then has no flow only for a colour-forbidden state (an octet among
+    colour singlets, e.g. 3S1[8] with e+ e- > J/psi), while one with only
+    leptonia and colourless particles has the single flow of ColorOne."""
+    return any(abs(model.get('particle_dict')[l.get('id')].get_color()) > 1 for l in legs)
+
+
 def pwave_quarkonia(legs, model):
     """The P-wave quarkonia of a process, as the legs of their first
     constituents, in the order of the legs (leptonia have no soft current)."""
