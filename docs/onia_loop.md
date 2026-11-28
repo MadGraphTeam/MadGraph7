@@ -251,6 +251,9 @@ particle. The momenta are on shell with the bound-state mass m1 + m2: set its
       1.4e-7). The
       finite part agrees between QP and DP, rest and boosted, and the two
       loop directions within the estimate.
+    - `Upsilon(1|3P08) > chic0(1|3P01) a g`: QP 1/eps equals ONIA_IR_POLES to
+      1.3e-13 and 5e-14 per Born, with dipole-dipole terms of -5.29 and
+      +13.03 out of -28.79 and -8.24; DP to 6.6e-10 to 2.7e-7.
     - `chib0(1|3P01) > chic0(1|3P01) g g`: the 1/eps coefficient equals
       ONIA_IR_POLES to 7.5e-10 and 3.6e-11 at rest (5e-9, 1.3e-9 boosted;
       relative), with a dipole-dipole term of

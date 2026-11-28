@@ -383,5 +383,208 @@
    1.736853382275545e-08
   ]
  },
- "_note": "research/onium_decay/ppwave.py on onia_loop (P > P decays, before commit), TIRust pin 6ba4b53, m_b 4.7, m_c 1.55, mu = M of the decaying state; *_norm in units of Born alpha_s/(2 pi)"
+ "_note": "research/onium_decay/ppwave.py on onia_loop (P > P decays, 0204039a8b), TIRust pin 6ba4b53, m_b 4.7, m_c 1.55, mu = M of the decaying state; *_norm in units of Born alpha_s/(2 pi)",
+ "ups3p08_chic0_ag": {
+  "process": "Upsilon(1|3P08) > chic0(1|3P01) a g / t t~",
+  "masses": [
+   9.4,
+   3.1,
+   0.0,
+   0.0
+  ],
+  "rest": [
+   [
+    [
+     9.4,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     4.852840772976669,
+     3.5610248583902395,
+     0.7072623513281949,
+     -0.8711747770598475
+    ],
+    [
+     3.522007094330355,
+     -3.181667562355081,
+     -0.0013410880118438658,
+     1.5104713491667991
+    ],
+    [
+     1.025152132692977,
+     -0.3793572960351582,
+     -0.7059212633163511,
+     -0.6392965721069519
+    ]
+   ],
+   [
+    [
+     9.4,
+     0.0,
+     0.0,
+     0.0
+    ],
+    [
+     3.463222762510287,
+     -0.3449361646377257,
+     -0.828611257186001,
+     -1.2563177661559326
+    ],
+    [
+     2.441654468591929,
+     1.752924070677292,
+     -0.7603036782934073,
+     -1.5201552760190662
+    ],
+    [
+     3.495122768897783,
+     -1.4079879060395664,
+     1.5889149354794085,
+     2.7764730421749984
+    ]
+   ]
+  ],
+  "default": [
+   {
+    "born": 1.1926428038603967e-09,
+    "finite_norm": 40.54518231170188,
+    "single_norm": -28.789690537981127,
+    "double_norm": -3.0000000002676663,
+    "predicted_single_norm": -28.789690537325644,
+    "predicted_double_norm": -3.0,
+    "ret_code": 213,
+    "accuracy": 1.2024e-07
+   },
+   {
+    "born": 4.195970339425825e-10,
+    "finite_norm": -58.517095087234324,
+    "single_norm": -8.243656065450736,
+    "double_norm": -2.999999998234209,
+    "predicted_single_norm": -8.243656076597793,
+    "predicted_double_norm": -3.0,
+    "ret_code": 213,
+    "accuracy": 2.751e-08
+   },
+   {
+    "born": 1.1926428038604043e-09,
+    "finite_norm": 40.54518281491547,
+    "single_norm": -28.789690453559462,
+    "double_norm": -3.00000000048027,
+    "predicted_single_norm": -28.78969053732565,
+    "predicted_double_norm": -3.0000000000000004,
+    "ret_code": 213,
+    "accuracy": 1.2073e-06
+   },
+   {
+    "born": 4.1959703394258427e-10,
+    "finite_norm": -58.51709512256397,
+    "single_norm": -8.243655804307457,
+    "double_norm": -2.999999941536285,
+    "predicted_single_norm": -8.243656076597757,
+    "predicted_double_norm": -3.0000000000000004,
+    "ret_code": 213,
+    "accuracy": 7.14e-08
+   }
+  ],
+  "mode1": [
+   {
+    "born": 1.1926428038603967e-09,
+    "finite_norm": 40.54518244959668,
+    "single_norm": -28.789690575407107,
+    "double_norm": -3.0000000001214855,
+    "predicted_single_norm": -28.789690537325644,
+    "predicted_double_norm": -3.0,
+    "ret_code": 110,
+    "accuracy": -1.0
+   },
+   {
+    "born": 4.195970339425825e-10,
+    "finite_norm": -58.51709478143459,
+    "single_norm": -8.24365606153462,
+    "double_norm": -2.9999999880987236,
+    "predicted_single_norm": -8.243656076597793,
+    "predicted_double_norm": -3.0,
+    "ret_code": 110,
+    "accuracy": -1.0
+   }
+  ],
+  "mode2": [
+   {
+    "born": 1.1926428038603967e-09,
+    "finite_norm": 40.545182173807085,
+    "single_norm": -28.78969050055515,
+    "double_norm": -3.000000000413848,
+    "predicted_single_norm": -28.789690537325644,
+    "predicted_double_norm": -3.0,
+    "ret_code": 110,
+    "accuracy": -1.0
+   },
+   {
+    "born": 4.195970339425825e-10,
+    "finite_norm": -58.51709539303407,
+    "single_norm": -8.243656069366853,
+    "double_norm": -3.0000000083696943,
+    "predicted_single_norm": -8.243656076597793,
+    "predicted_double_norm": -3.0,
+    "ret_code": 110,
+    "accuracy": -1.0
+   }
+  ],
+  "mode4": [
+   {
+    "born": 1.1926428038603967e-09,
+    "finite_norm": 40.545182386470714,
+    "single_norm": -28.789690537325775,
+    "double_norm": -3.000000000000011,
+    "predicted_single_norm": -28.789690537325644,
+    "predicted_double_norm": -3.0,
+    "ret_code": 120,
+    "accuracy": -1.0
+   },
+   {
+    "born": 4.195970339425825e-10,
+    "finite_norm": -58.517095402877814,
+    "single_norm": -8.243656076597842,
+    "double_norm": -3.00000000000001,
+    "predicted_single_norm": -8.243656076597793,
+    "predicted_double_norm": -3.0,
+    "ret_code": 120,
+    "accuracy": -1.0
+   }
+  ],
+  "terms": [
+   {
+    "T1": -16.63632890999777,
+    "T2": [
+     0.0,
+     -6.859439599011641
+    ],
+    "T3": -5.29392202831624,
+    "im_z": [
+     -4.614200712674413e-16,
+     -1.2817224201873365e-16
+    ],
+    "omega": 1.5654325074118287
+   },
+   {
+    "T1": -9.27716403982679,
+    "T2": [
+     0.0,
+     -11.991610161697592
+    ],
+    "T3": 13.025118124926587,
+    "im_z": [
+     2.1885831218999855e-16,
+     1.3192670309341205e-16
+    ],
+    "omega": 1.1171686330678345
+   }
+  ],
+  "tree_born": [
+   1.1926428038603981e-09,
+   4.1959703394258303e-10
+  ]
+ }
 }
