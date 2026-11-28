@@ -1993,6 +1993,7 @@ class V2VirtualRuntime:
         record = self._native_process.record
         self._fixed = dict(record["fixed_parameters"])
         self._prepared_fixed = frozenset(record.get("preparation_fixed_parameters", ()))
+        self._parameter_refusals = dict(record.get("parameter_refusals", {}))
         self._scale_parameter = record["scale_parameter"]
         if self._specialization_guards:
             from pyamplicol.models.specialization_guards import (
@@ -3744,6 +3745,7 @@ class V2VirtualRuntime:
             self._scale_parameter,
             self._fixed,
             self._prepared_fixed,
+            self._parameter_refusals,
         )
         if self._specialization_guards:
             from pyamplicol.models.specialization_guards import (

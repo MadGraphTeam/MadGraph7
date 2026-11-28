@@ -203,8 +203,10 @@ counts (second genericity audit, ``genericity-audit-2/REPORT.md``):
   the card: widths, parameter natures and SLHA blocks, the external legs.
   The transform's domain: a model binding a helper without a complex-mass
   continuation (``cms-model-helper``, ``model_cms.CMS_UNSUPPORTED_HELPERS``)
-  and a recorded five-flavour electroweak model whose bottom mass is not
-  fixed to zero (``cms-five-flavour-massive-b``) are refused.
+  and, on a recorded five-flavour electroweak model, a request that
+  evaluates its electroweak counterterms with a massive b
+  (``cms-five-flavour-massive-b``, at generation and at run time) are
+  refused.
 """
 
 from __future__ import annotations
@@ -479,21 +481,26 @@ LOOP_ADMISSION_REFUSALS = (
     ),
     LoopAdmissionRefusal(
         "cms-five-flavour-massive-b",
-        "under the complex-mass scheme, a recorded copy of the five-flavour "
-        "electroweak models loop_qcd_qed_sm or loop_qcd_qed_sm_Gmu (their sheet "
-        "certificates, loops.shipped_profiles) with a bottom mass that is not "
-        "fixed to zero (nonzero at the card, or adjustable at run time; the "
-        "bottom Yukawa follows the mass in this scheme)",
+        "under the complex-mass scheme, a request that evaluates the electroweak "
+        "counterterms (a correction order other than the model's strong one; a "
+        "mixed QCD + QED request as a whole) of a recorded copy of the "
+        "five-flavour electroweak models loop_qcd_qed_sm or loop_qcd_qed_sm_Gmu "
+        "(their sheet certificates, loops.shipped_profiles) with a nonzero "
+        "bottom mass (the request's fixed value, else the card's); at run time, "
+        "a nonzero bottom mass on such an artifact whose card has a massless "
+        "but adjustable b (the preparation fixes it to zero). The QCD "
+        "corrections alone are served",
         "the models' author states that their electroweak counterterms are not "
         "valid with a massive b in the complex-mass scheme (UFOmodeldb issue "
         "2); measured against Recola 2.3.0 in its complex-mass scheme, "
         "u d~ > t b~ at MB = 4.5 has its electroweak finite part off by 17 to "
         "56 % (5 % of the Born) at the physical widths, linearly in the widths, "
-        "and MadLoop on the same model equals pyAmpliCol, so no value is served",
-        "the real on-shell scheme with these models (validated with a massive "
-        "b), the bottom mass fixed to zero, or a four- or three-flavour model "
-        "(UFOmodeldb's loop_qcd_qed_sm_Gmu_4FS / _3FS, loop_qcd_qed_sm_4FS) "
-        "once pyAmpliCol accepts them",
+        "and MadLoop on the same model equals pyAmpliCol; its QCD corrections "
+        "equal Recola's to 8e-15",
+        "the QCD corrections alone, the real on-shell scheme with these models "
+        "(validated with a massive b), the bottom mass fixed to zero, or a "
+        "four- or three-flavour model (UFOmodeldb's loop_qcd_qed_sm_Gmu_4FS / "
+        "_3FS, loop_qcd_qed_sm_4FS) once pyAmpliCol accepts them",
         "after the tag: accepting the 4FS / 3FS models (B0F by the trajectory method)",
         "the four- and three-flavour models",
     ),

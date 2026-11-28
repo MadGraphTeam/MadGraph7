@@ -260,6 +260,21 @@ def refuse_conflicting_card_entries(card: str, text: str, model: str) -> None:
         )
 
 
+def refuse_source_card(source: Path, restriction: str | None) -> None:
+    """``refuse_conflicting_card_entries`` on the restriction card
+    ``restrict_<restriction>.dat`` of the UFO directory ``source``, read as
+    text before the model is imported (no restriction, ``full`` or a missing
+    card: nothing to check)."""
+
+    if restriction in (None, "full") or not source.is_dir():
+        return
+    card = source / f"restrict_{restriction}.dat"
+    if card.is_file():
+        refuse_conflicting_card_entries(
+            card.name, card.read_text(encoding="utf-8", errors="replace"), source.name
+        )
+
+
 def refuse_python2_ufo(source: Path, error: BaseException) -> None:
     """Raise ``ufo-python2`` (from ``error``) when the UFO directory
     ``source``, whose import raised ``error``, is Python-2 code; return
@@ -281,5 +296,6 @@ __all__ = [
     "refuse_conflicting_card_entries",
     "refuse_python2_source",
     "refuse_python2_ufo",
+    "refuse_source_card",
     "refuse_value_writes",
 ]

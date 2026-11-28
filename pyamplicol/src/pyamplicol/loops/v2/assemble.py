@@ -2013,6 +2013,7 @@ def check_model_parameters(
     scale_parameter: str | None,
     fixed: Mapping[str, Any],
     prepared: Container[str] = (),
+    refusals: Mapping[str, str] | None = None,
 ) -> dict[str, str]:
     """The caller's real model parameter values, validated as a whole before
     any is applied (the Python API's and the SDK's one rule, genericity audit
@@ -2025,7 +2026,9 @@ def check_model_parameters(
     value other than the one a parameter was fixed to at generation
     (``fixed``, ``LoopSlice.fixed_parameters``: ``[loop.preparation]
     fixed_parameters`` and those the model preparation fixes, ``prepared``,
-    which the refusal names as such) are refused with a ``ValueError``. A
+    which the refusal names as such; a parameter of ``refusals``, a
+    preparation-fixed parameter's listed key, ``model_cms.parameter_refusals``,
+    is refused typed with that key) are refused with a ``ValueError``. A
     known parameter the process does not read is accepted (it has no
     effect). An empty name is the Python API reader's ``TypeError``; every
     value is read first, as the Python API reads it (``runtime.virtual.
@@ -2048,6 +2051,10 @@ def check_model_parameters(
                 f"{name!r} is the renormalisation scale: pass it per point as mu_r2"
             )
         if name in fixed and Decimal(str(value)) != Decimal(str(fixed[name])):
+            if refusals and name in refusals:
+                from pyamplicol.loops.model_cms import parameter_refusal
+
+                raise parameter_refusal(refusals[name], name, value, fixed[name])
             raise ValueError(fixed_refusal(name, fixed[name], name in prepared))
     return dict(parameters)
 
@@ -2134,6 +2141,15 @@ def prepare_request_model(
     # The strong correction is identified by the gluon's vertices, not by
     # its order's name (``ew_policy.correction_orders``; genericity m1).
     strong = ew_policy.correction_orders(compiled, fixed).strong
+    # The complex-mass scheme on a recorded five-flavour electroweak model:
+    # a request that evaluates its electroweak counterterms with a massive
+    # b is refused, a massless b that stays adjustable is fixed to zero
+    # (``model_cms.require_complex_mass_bottom``).
+    from pyamplicol.loops.model_cms import require_complex_mass_bottom
+
+    fixed = require_complex_mass_bottom(
+        compiled, ew_policy.request_corrections(compiled, request), fixed, strong
+    )
     if strong is not None and strong in request.corrections:
         try:
             alpha_s_parameter = _external_parameter(
@@ -2316,6 +2332,17 @@ class LoopSlice:
         return frozenset(self.fixed_parameters) - frozenset(
             self.request.fixed_parameters
         )
+
+    @property
+    def parameter_refusals(self) -> dict[str, str]:
+        """The keys of the typed run-time refusals of preparation-fixed
+        parameters (``model_cms.parameter_refusals``: a bottom mass the
+        complex-mass preparation fixed to zero); empty for almost every
+        request."""
+
+        from pyamplicol.loops.model_cms import parameter_refusals
+
+        return parameter_refusals(self.compiled, self.preparation_fixed_parameters)
 
     @property
     def pole_regulators(self) -> PoleRegulators | None:
@@ -3387,6 +3414,7 @@ class LoopSlice:
             self.scale_parameter,
             fixed,
             self.preparation_fixed_parameters,
+            self.parameter_refusals,
         )
         values.update(fixed)
         digits = precision.working_digits
