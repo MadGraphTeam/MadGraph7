@@ -15,13 +15,17 @@ ANNOUNCEMENT:
        W + 0,1,2 jets (madevent measure and scales, xqcut 20, 10^6 events, Pythia8 with
        Q_cut 30): the light partons of the 1-jet sample left out of the matching (pt_clust =
        sqrt(s)) are 11.9 % with |A_i|^2 (madevent 12.0 %), 10.4 % drawn from the propagators
-       (13.2 % along the planar diagrams of [amplicol]) and none with the history over all
-       diagrams. Against madevent, that history puts the merged d01 at 0.972 between xqcut
-       and Q_cut and 1.060 above (chi2 of d01, d12, d23: 313, 207, 142 for 26, 24, 22 bins);
-       the propagator draw at 1.007 and 1.008 (42, 48, 28), |A_i|^2 at 0.996 and 0.993 (22,
-       30, 12). The draw leaves 10 % of the 2-jet partons unmatched against 18 % for
-       |A_i|^2, whose single-diagram weights favour the W next to an outgoing quark: d12 and
-       d23 are 5-6 % below madevent above 80 and 50 GeV. t t~ + jets is unchanged.
+       and none with the history over all diagrams. Against madevent, that history puts the
+       merged d01 at 0.972 between xqcut and Q_cut and 1.060 above (chi2 of d01, d12, d23:
+       313, 207, 142 for 26, 24, 22 bins); the propagator draw at 1.007 and 1.008 (42, 48,
+       28), |A_i|^2 at 0.996 and 0.993 (22, 30, 12). [amplicol] (pyamplicol 0.2.1) with the
+       draw: 10.3 % unmatched, sigma_ME 14696 +- 3 pb against 14700 +- 4 for madmatrix with
+       the same draw, jet rates alike (chi2 22, 28, 17 for 27, 25, 22 bins), against
+       madevent d01 1.000 and 1.007 (chi2 24, 42, 28); before, its history over all
+       diagrams put d01 at 0.970 and 1.073 (chi2 416, 242, 140). The draw leaves 10 % of the
+       2-jet partons unmatched against 18 % for |A_i|^2, whose single-diagram weights favour
+       the W next to an outgoing quark: d12 and d23 are 5-6 % below madevent above 80 and
+       50 GeV. t t~ + jets is unchanged.
    OM: [madnis] enable = "auto" now trains a subprocess only when training is estimated to
        be cheaper than the event-generation time it saves. Both are estimated from the
        survey: the spread of the weights, the time per point, the number of channels and the
