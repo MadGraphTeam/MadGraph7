@@ -623,11 +623,13 @@ def test_the_sector_cap_counts_the_lines_and_traces_sectors(
 
 def test_the_plan_of_six_gluons_beside_a_top_line_takes_seconds(monkeypatch) -> None:
     """``g g > t t~ g g g g`` (QCD <= 6, QED <= 1, HIG <= 1) has 57 candidate
-    closed-trace groups and 202 disjoint groupings of them; both lanes plan
-    its 2,119 LC sectors (720 open-line words, then for each grouping the
-    open-line words of the remaining gluons times the cyclic words of each
-    trace) without enumerating the subsets of the candidates. The eager dry
-    run refuses it as its generation does (traces of three or more gluons)."""
+    closed-trace groups and 202 disjoint groupings of them, of which a tree
+    closes only the 57 single traces (each trace needs its own HIG vertex);
+    both lanes plan its 1,764 LC sectors (720 open-line words, then for each
+    grouping the open-line words of the remaining gluons times the cyclic
+    words of the trace) without enumerating the subsets of the candidates.
+    The eager dry run refuses it as its generation does (traces of three or
+    more gluons)."""
 
     import time
 
@@ -660,13 +662,14 @@ def test_the_plan_of_six_gluons_beside_a_top_line_takes_seconds(monkeypatch) -> 
             )
         assert time.perf_counter() - started < 300.0, mode
         (groupings,) = set(seen)
-        assert len(groupings) == 202, mode
+        assert len(groupings) == 57, mode
+        assert all(len(grouping) == 1 for grouping in groupings), mode
         expected = math.factorial(6) + sum(
             math.factorial(6 - sum(len(trace) for trace in grouping))
             * math.prod(math.factorial(len(trace) - 1) for trace in grouping)
             for grouping in groupings
         )
-        assert record["color_sector_count"] == expected == 2119, mode
+        assert record["color_sector_count"] == expected == 1764, mode
         assert record["color_coverage"] == "complete", mode
 
 
@@ -839,3 +842,4 @@ def test_a_trace_beside_two_lines_in_the_compiled_mode(generate) -> None:
             SingletExchangeColourError, match="beside two or more open colour lines"
         ):
             generate(process, "eager", accuracy, orders)
+
