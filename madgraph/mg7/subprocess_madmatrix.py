@@ -29,12 +29,20 @@ MADNIS_AUTO_VEGAS_SAMPLES_PER_SPREAD = 2.
 # Factor by which training cuts the samples per unweighted event, on the low
 # side of the measured ones (10 for p p > t t~ j j, 22 for p p > t t~ t t~).
 MADNIS_AUTO_SAMPLE_GAIN = 10.
-# Wall time per training sample, matrix element excluded: the networks'
-# forward and backward passes (p p > t t~ j j trains in 353 s, estimate 368 s;
-# p p > t t~ t t~ in ~50 s, estimate 46 s).
-MADNIS_AUTO_TRAIN_SECONDS_PER_SAMPLE = 18e-6
-# Divides the training time estimated with the CPU constant above, to make
-# up for faster training on a GPU.
+# CPU time per training sample, matrix element excluded: the networks'
+# forward and backward passes, divided by the CPU threads of the run (p p >
+# t t~ j j trains in 353 s, estimate 368 s; p p > t t~ t t~ in ~50 s, estimate
+# 46 s; both with MADNIS_AUTO_CALIBRATION_THREADS threads, i.e. 18 us of wall
+# time per sample).
+MADNIS_AUTO_CALIBRATION_THREADS = 18
+MADNIS_AUTO_TRAIN_CPU_SECONDS_PER_SAMPLE = 18e-6 * MADNIS_AUTO_CALIBRATION_THREADS
+# On a GPU, where the threads say nothing, the training time per sample is
+# taken as this multiple of the survey time per point: the ratio of the CPU
+# calibration (18 us against 0.72 us for p p > t t~ j j). Not calibrated on a
+# GPU.
+MADNIS_AUTO_GPU_TRAIN_SAMPLE_OVER_SURVEY_POINT = 25.
+# Divides the estimated training time, so that auto trains earlier than the
+# calibration says it pays off.
 MADNIS_AUTO_TRAINING_DISCOUNT = 3.
 
 
@@ -53,6 +61,8 @@ class SurveyEstimate:
     events: float
     # channels MadNIS would train (after simplify_phasespace in "both" mode)
     train_channels: int
+    # CPU threads MadNIS trains with, or 0 when it trains on a GPU
+    train_threads: int = MADNIS_AUTO_CALIBRATION_THREADS
 
 
 if TYPE_CHECKING:
@@ -960,12 +970,20 @@ class MadgraphSubprocess:
         return self.keep_channel_groups(mcdata, sorted(kept_groups))
 
     def vegas_guaranteed(self) -> bool:
-        """Whether this subprocess is integrated with VEGAS whatever the survey
-        finds: MadNIS switched off, or left to "auto" for a 2 -> 2 process
-        (see set_madnis_auto_settings)."""
+        """Whether this subprocess is taken to be integrated with VEGAS when
+        its channels are built, i.e. before the survey: MadNIS switched off,
+        or left to "auto" unless a gridpack with three or more outgoing
+        particles is built, the only case where auto is sure to train (see
+        set_madnis_auto_settings). Auto mostly keeps VEGAS otherwise: a run
+        it decides to train after the survey keeps the channels without
+        ew_channel_reduction (simplify_phasespace still folds the small
+        ones into a flat channel)."""
         enable = self.process.run_card["madnis"]["enable"]
         if enable == "auto":
-            return len(self.meta["outgoing"]) <= 2
+            return (
+                len(self.meta["outgoing"]) <= 2
+                or not self.process.run_card["gridpack"]["save_gridpack"]
+            )
         return not enable
 
     def reduce_ew_channels(self, mcdata: MultiChannelData) -> MultiChannelData:
@@ -1240,11 +1258,19 @@ class MadgraphSubprocess:
         MADNIS_AUTO_VEGAS_SAMPLES_PER_SPREAD * weight_spread samples, and
         training cuts that by MADNIS_AUTO_SAMPLE_GAIN. Training runs
         train_batches batches of batch_size_offset + batch_size_per_channel *
-        channels samples, each costing the networks' passes plus, for the
-        unbuffered steps, a matrix element; the total is divided by
-        MADNIS_AUTO_TRAINING_DISCOUNT to favour training."""
+        channels samples, each costing the networks' passes (CPU time over
+        the threads, or on a GPU a multiple of the survey time per point)
+        plus, for the unbuffered steps, a matrix element; the total is
+        divided by MADNIS_AUTO_TRAINING_DISCOUNT to favour training."""
         if survey.weight_spread <= 0 or survey.events <= 0:
             return 0., 0.
+        if survey.train_threads > 0:
+            network_seconds = (
+                MADNIS_AUTO_TRAIN_CPU_SECONDS_PER_SAMPLE / survey.train_threads)
+        else:
+            network_seconds = (
+                MADNIS_AUTO_GPU_TRAIN_SAMPLE_OVER_SURVEY_POINT
+                * survey.sample_seconds)
         vegas_seconds = (
             survey.events * MADNIS_AUTO_VEGAS_SAMPLES_PER_SPREAD
             * survey.weight_spread * survey.sample_seconds
@@ -1255,7 +1281,7 @@ class MadgraphSubprocess:
             + settings["batch_size_per_channel"] * survey.train_channels
         )
         sample_seconds = (
-            MADNIS_AUTO_TRAIN_SECONDS_PER_SAMPLE
+            network_seconds
             + (1. - settings["buffered_steps_fraction"]) * survey.sample_seconds
         )
         training = (
@@ -1305,10 +1331,11 @@ class MadgraphSubprocess:
             run_card_value = madnis_args[key]
             if run_card_value != "auto":
                 self.madnis_settings[key] = run_card_value
+        self.madnis_supported = random_dim >= 2
         # (training, saved) seconds, reported by MadgraphProcess.survey
         self.madnis_estimate = None
         if self.madnis_settings["enable"] == "auto":
-            if n_out <= 2:
+            if n_out <= 2 or not self.madnis_supported:
                 enable = False
             elif is_gridpack:
                 enable = True
@@ -1321,13 +1348,12 @@ class MadgraphSubprocess:
                 enable = saved > training
                 logger.debug(
                     "subprocess %s: survey weight spread %.3g, %.0f events, "
-                    "%d channels: MadNIS training ~%.3g s for ~%.3g s of "
-                    "generation saved",
+                    "%d channels, %d CPU threads (0: GPU): MadNIS training "
+                    "~%.3g s for ~%.3g s of generation saved",
                     self.subproc_id, survey.weight_spread, survey.events,
-                    survey.train_channels, training, saved,
+                    survey.train_channels, survey.train_threads, training, saved,
                 )
             self.madnis_settings["enable"] = enable
-        self.madnis_supported = random_dim >= 2
         if not self.madnis_supported and self.madnis_settings["enable"]:
             logger.warning(
                 "MadNIS disabled for subprocess %s: its phase space has %d "

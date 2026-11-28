@@ -716,6 +716,10 @@ class AmplicolSubprocess(MadgraphSubprocess):
     def build_flat_phasespace(self) -> PhaseSpace:
         return self.build_multichannel_phasespace()
 
+    def kept_channels(self, multi_phasespace, cross_sections) -> None:
+        # simplify_phasespace folds nothing: MadNIS trains every channel
+        return None
+
     def simplify_phasespace(self, multi_phasespace, cross_sections) -> PhaseSpace:
         return multi_phasespace
 

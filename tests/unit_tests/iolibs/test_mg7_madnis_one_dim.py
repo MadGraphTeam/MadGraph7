@@ -74,13 +74,15 @@ def subprocess_stub(subproc_id, n_out, card, cls=None):
     return stub
 
 
-def survey_estimate(events, weight_spread=73., train_channels=3):
+def survey_estimate(events, weight_spread=73., train_channels=3,
+                    train_threads=18, sample_seconds=0.7e-6):
     """A p p > t t~ j j-like survey: 410 VEGAS samples per event, 0.7 us
-    per sample on a CPU."""
+    per sample on an 18-thread CPU."""
     from madgraph.mg7.subprocess_madmatrix import SurveyEstimate
     return SurveyEstimate(
-        weight_spread=weight_spread, sample_seconds=0.7e-6, events=events,
-        train_channels=train_channels)
+        weight_spread=weight_spread, sample_seconds=sample_seconds,
+        events=events, train_channels=train_channels,
+        train_threads=train_threads)
 
 
 @unittest.skipIf(launch is None, 'madspace not available')
@@ -233,6 +235,40 @@ class TestMadnisAutoCost(unittest.TestCase):
             0., 7, survey_estimate(0., weight_spread=0.))
         self.assertFalse(subproc.madnis_settings['enable'])
 
+    def test_training_cost_follows_the_threads(self):
+        """The survey time per point and the training time both scale with
+        the threads, so the decision does not depend on them."""
+        subproc = self.subprocess(events=1000000)
+        subproc.set_madnis_auto_settings(10., 7, survey_estimate(1000000))
+        many = subproc.madnis_estimate
+        # one thread: every time is 18 times longer
+        subproc.set_madnis_auto_settings(10., 7, survey_estimate(
+            1000000, train_threads=1, sample_seconds=18 * 0.7e-6))
+        one = subproc.madnis_estimate
+        self.assertAlmostEqual(one[0] / many[0], 18.)
+        self.assertAlmostEqual(one[1] / many[1], 18.)
+
+    def test_gpu_training_follows_the_survey_time(self):
+        """On a GPU (no CPU threads) the training time per sample is a
+        multiple of the survey time per point: a 100 times faster survey
+        gives a 100 times cheaper training, and the same decision."""
+        cpu = self.subprocess(events=5000000)
+        cpu.set_madnis_auto_settings(10., 7, survey_estimate(
+            5000000, train_threads=0))
+        gpu = self.subprocess(events=5000000)
+        gpu.set_madnis_auto_settings(10., 7, survey_estimate(
+            5000000, train_threads=0, sample_seconds=0.7e-8))
+        self.assertAlmostEqual(cpu.madnis_estimate[0] / gpu.madnis_estimate[0], 100.)
+        self.assertEqual(cpu.madnis_settings['enable'], gpu.madnis_settings['enable'])
+
+    def test_one_dimension_gets_no_estimate(self):
+        """A phase space a flow can not train is neither trained nor counted
+        in the reported estimates."""
+        subproc = self.subprocess(events=10**9)
+        subproc.set_madnis_auto_settings(10., 1, survey_estimate(10**9))
+        self.assertFalse(subproc.madnis_settings['enable'])
+        self.assertIsNone(subproc.madnis_estimate)
+
     def test_explicit_enable_skips_the_estimate(self):
         subproc = self.subprocess(enable=True)
         subproc.set_madnis_auto_settings(10., 7, survey_estimate(10000))
@@ -241,6 +277,34 @@ class TestMadnisAutoCost(unittest.TestCase):
         subproc = self.subprocess(events=5000000, enable=False)
         subproc.set_madnis_auto_settings(10., 7, survey_estimate(5000000))
         self.assertFalse(subproc.madnis_settings['enable'])
+
+
+
+@unittest.skipIf(launch is None, 'madspace not available')
+class TestMadnisAutoChannels(unittest.TestCase):
+
+    def stub(self, n_out, enable, gridpack):
+        card = run_card(enable)
+        card['gridpack']['save_gridpack'] = gridpack
+        stub = subprocess_stub(0, n_out, card)
+        stub.vegas_guaranteed = types.MethodType(
+            launch.MadgraphSubprocess.vegas_guaranteed, stub)
+        return stub
+
+    def test_auto_counts_as_vegas_for_the_channel_reduction(self):
+        """Auto usually keeps VEGAS, so the electroweak channel reduction
+        (meant for MadNIS) is only applied when auto is sure to train."""
+        self.assertTrue(self.stub(4, 'auto', False).vegas_guaranteed())
+        self.assertFalse(self.stub(4, 'auto', True).vegas_guaranteed())
+        self.assertTrue(self.stub(2, 'auto', True).vegas_guaranteed())
+        self.assertFalse(self.stub(4, True, False).vegas_guaranteed())
+        self.assertTrue(self.stub(4, False, True).vegas_guaranteed())
+
+    def test_amplicol_trains_every_channel(self):
+        from madgraph.mg7.subprocess_amplicol import AmplicolSubprocess
+        stub = types.SimpleNamespace()
+        self.assertIsNone(
+            AmplicolSubprocess.kept_channels(stub, object(), [1., 0., 0., 0.]))
 
 
 if __name__ == '__main__':

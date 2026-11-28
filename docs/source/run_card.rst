@@ -440,8 +440,10 @@ changed (``set`` takes them as any other).
 
 ``channel_reduction_with_vegas`` (``false``)
     ``ew_channel_reduction`` is meant for MadNIS, which trains poorly with many channels.
-    By default it is skipped when the run is certain to use VEGAS: ``madnis.enable =
-    false``, or ``"auto"`` for a 2 -> 2 process. ``true`` applies it then as well.
+    By default it is skipped when the run is taken to use VEGAS: ``madnis.enable =
+    false``, or ``"auto"`` unless a gridpack is built for three or more outgoing
+    particles (auto mostly keeps VEGAS; a run it decides to train after the survey trains
+    on the unreduced channels). ``true`` applies it then as well.
 
 ``invariant_power`` (``0.7``)
     Exponent :math:`p` of the :math:`1/s^p` sampling of time-like invariants.
@@ -750,16 +752,17 @@ restores them. The settings above, ``weighted_histograms``, ``postprocessing_his
 sampling. It needs PyTorch. ``enable`` can be ``true``, ``false`` or ``"auto"``. In auto
 mode, MG7 surveys first and then decides for each subprocess. Processes with two outgoing
 particles never use MadNIS, and a gridpack always does. Otherwise MG7 compares two
-estimates. The first is the training time, from the number of channels and the network
-settings. The second is the event-generation time training would save, from the spread
-of the survey weights, the time per survey point and the subprocess's share of the
-events. A subprocess trains only if the time saved is larger. Training takes tens of
-seconds to a few minutes per subprocess on a CPU, so it rarely pays off below a million
-events. ``p p > t t~ j j`` at 10k events, for example, takes about 10 s with VEGAS
-alone against about 6 min with MadNIS. The training estimate is a third of what was
-measured on a CPU, so that MadNIS starts earlier on a GPU, where it trains faster.
-The log reports the two estimates. Set ``enable = true`` to train anyway. Auto mode
-also sizes the networks and picks the learning rate.
+estimates. The first is the training time, from the number of channels, the network
+settings and the CPU threads (on a GPU, from the time per survey point). The second is
+the event-generation time training would save, from the spread of the survey weights,
+the time per survey point and the subprocess's share of the events. A subprocess trains
+only if the time saved is larger. The training estimate is a third of what was measured,
+so that MadNIS starts somewhat early rather than late. Training takes tens of seconds to
+a few minutes per subprocess on a CPU, so it rarely pays off below a million events.
+``p p > t t~ j j`` at 10k events, for example, takes about 10 s with VEGAS alone
+against about 6 min with MadNIS. The log reports the two estimates. Set
+``enable = true`` to train anyway. Auto mode also sizes the networks and picks the
+learning rate.
 The parameters marked ``"auto"`` below are chosen this way, and setting one yourself
 overrides this.
 

@@ -2290,7 +2290,10 @@ class MadgraphProcess:
         if len(ps_filtered) == 0:
             return None
         event_generator = self.build_event_generator(ps_filtered)
+        # the sampling alone, for the madnis.enable = "auto" estimate
+        survey_start = time.perf_counter()
         event_generator.survey(survey_pass)
+        self.survey_seconds = time.perf_counter() - survey_start
         return event_generator
 
     def survey(self) -> None:
@@ -2316,23 +2319,25 @@ class MadgraphProcess:
                 subproc.build_multichannel_phasespace()
                 for subproc in self.subprocesses
             ]
-            survey_start = time.perf_counter()
             self.event_generator = self.survey_phasespaces(self.phasespaces, 0)
         elif phasespace_mode == "flat":
             self.phasespaces = [
                 subproc.build_flat_phasespace()
                 for subproc in self.subprocesses
             ]
-            survey_start = time.perf_counter()
             self.event_generator = self.survey_phasespaces(self.phasespaces, 0)
         else:
             raise ValueError("Unknown phasespace mode")
-        survey_seconds = time.perf_counter() - survey_start
 
         channel_status = self.event_generator.channel_status()
         # inputs of the madnis.enable = "auto" cost estimate (SurveyEstimate)
         survey_samples = sum(status.count for status in channel_status)
-        sample_seconds = survey_seconds / survey_samples if survey_samples else 0.
+        sample_seconds = self.survey_seconds / survey_samples if survey_samples else 0.
+        # MadNIS trains on the first device (see train_madnis)
+        train_threads = (
+            0 if self.device_types[0] in ("cuda", "hip")
+            else self.event_generator.cpu_thread_count()
+        )
         total_abs = sum(status.mean_abs for status in channel_status)
         n_events = self.run_card["generation"]["events"]
         chan_offset = 0
@@ -2373,6 +2378,7 @@ class MadgraphProcess:
                 sample_seconds=sample_seconds,
                 events=n_events * mean / total_abs if total_abs else 0.,
                 train_channels=train_channels,
+                train_threads=train_threads,
             )
             subproc.set_madnis_auto_settings(
                 rsd,

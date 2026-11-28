@@ -10,11 +10,13 @@ ANNOUNCEMENT:
        survey: the spread of the weights, the time per point, the number of channels and the
        subprocess's share of the events. It used to train every subprocess with four or more
        outgoing particles, whatever the event count: p p > t t~ j j at 10k events took 6 min
-       (5m50s of training) instead of 10 s. The training estimate is a third of what was
-       measured on a CPU, so that GPUs, which train faster, start MadNIS earlier:
-       p p > t t~ j j now trains its largest subprocesses from about 1M events. Gridpacks
-       still always train, and two-particle final states never do. The log gives both
-       estimates; set enable = true to train anyway.
+       (5m50s of training) instead of 10 s. The training time follows the CPU threads (on
+       a GPU, the survey time per point) and is divided by 3, so that MadNIS starts
+       somewhat early rather than late: p p > t t~ j j now trains its largest subprocesses
+       from about 1M events. Gridpacks still always train, and two-particle final states
+       never do. The log gives both estimates; set enable = true to train anyway. Since
+       auto now mostly keeps VEGAS, the electroweak channel reduction (ew_channel_reduction)
+       is only applied under auto when a gridpack is built.
    OM: output warns when zerowidth_external (on by default) drops the width of an internal
        propagator that can go on shell inside phase space, e.g. the final-state W- > d u~ of
        p p > w+ w+ j j QCD=0 (the W+ being external, every internal W loses its width): the
