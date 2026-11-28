@@ -683,13 +683,13 @@ def test_two_open_lines_beside_a_closed_trace_match_madgraph(
     sectors that permute whole open strings around the same closed trace
     alias one colour tensor (one owner in the contraction, the structural-zero
     certificate and the helicity-selector companion). Full colour and NLC
-    (which keeps every power of N_c here) equal MadGraph heft in recurrence
-    and on-the-fly; the compiled and eager modes refuse it, typed."""
+    (which keeps every power of N_c here) equal MadGraph heft in recurrence,
+    on-the-fly and compiled; the eager mode refuses it, typed."""
 
     orders = {"QCD": 2, "QED": 1, "HIG": 1}
-    if mode in _DAG_MODES:
+    if mode == "eager":
         # A colour singlet joining the two quark lines through a vertex with
-        # gluons alone: the compiled colour engine refuses, typed.
+        # gluons alone: the eager mode refuses, typed.
         with pytest.raises(SingletExchangeColourError, match="two quark lines"):
             generate("g g > t t~ u u~", mode, accuracy, orders)
         return
