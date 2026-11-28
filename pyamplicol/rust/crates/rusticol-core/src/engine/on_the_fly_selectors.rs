@@ -596,20 +596,34 @@ impl OnTheFlyCompactSelectorAdapterV1 {
         if canonical != value || canonical_trace_segments(labels.clone()) != labels {
             return Err(invalid(format!("LC color ID {value:?} is not canonical")));
         }
-        let representative_labels = canonical_trace_segments(
-            labels
-                .iter()
-                .map(|label| {
-                    if *label == TRACE_SEPARATOR {
-                        return Ok(TRACE_SEPARATOR);
-                    }
-                    self.representative_label_by_public_label
-                        .get(label)
-                        .copied()
-                        .ok_or_else(|| invalid("LC color ID contains an unknown external label"))
-                })
-                .collect::<RusticolResult<Vec<_>>>()?,
-        );
+        let representative_labels = labels
+            .iter()
+            .map(|label| {
+                if *label == TRACE_SEPARATOR {
+                    return Ok(TRACE_SEPARATOR);
+                }
+                self.representative_label_by_public_label
+                    .get(label)
+                    .copied()
+                    .ok_or_else(|| invalid("LC color ID contains an unknown external label"))
+            })
+            .collect::<RusticolResult<Vec<_>>>()?;
+        // A permuted selection names its flows in its own canonical spelling
+        // (`color_id_at`): the same flow in the representative's canonical
+        // spelling (its block order, its trace anchors) selects it. Words
+        // that are no flows stay refused below. In the stored leg order the
+        // labels are the representative's: only the closed traces of a
+        // lines-and-traces word are put in their canonical form.
+        let identity = self
+            .representative_to_public
+            .iter()
+            .enumerate()
+            .all(|(representative, public)| *public as usize == representative);
+        let representative_labels = if identity {
+            canonical_trace_segments(representative_labels)
+        } else {
+            self.canonical_word(&representative_labels, Some)
+        };
         let selector = self.selector_from_labels(&representative_labels)?;
         Ok((representative_labels.into_boxed_slice(), selector))
     }
@@ -880,6 +894,65 @@ impl OnTheFlyCompactSelectorAdapterV1 {
             public[public_slot] = value;
         }
         Ok(public.into_boxed_slice())
+    }
+
+    /// A representative label's colour representation with every leg
+    /// outgoing (`metadata::canonical_lc_flow_word`'s convention).
+    fn representative_colour(&self, label: u32) -> Option<i32> {
+        let slot = *self.public_slot_by_label.get(&label)?;
+        Some(match self.externals_by_public_slot.get(slot)?.color_role {
+            OnTheFlyExternalColorRoleV1::Singlet => 1,
+            OnTheFlyExternalColorRoleV1::Fundamental => 3,
+            OnTheFlyExternalColorRoleV1::Antifundamental => -3,
+            OnTheFlyExternalColorRoleV1::Adjoint => 8,
+        })
+    }
+
+    /// A trace-basis LC word in its canonical spelling (open lines by their
+    /// fundamental label, a trace from its smallest label), its labels read
+    /// through `representative_label`; an adjoint-basis word (fixed
+    /// endpoints) or a word of another shape unchanged. A lines-and-traces
+    /// word puts its open-line word (before the first [`TRACE_SEPARATOR`])
+    /// in that block order and each closed trace from its smallest label,
+    /// the traces ordered by it (`canonical_trace_segments`): the ID a
+    /// single-process artifact of the same spelling gives the flow.
+    fn canonical_word(
+        &self,
+        word: &[u32],
+        representative_label: impl Fn(u32) -> Option<u32>,
+    ) -> Vec<u32> {
+        if self.color_basis != OnTheFlyColorBasis::Trace {
+            return word.to_vec();
+        }
+        let separator = word
+            .iter()
+            .position(|label| *label == TRACE_SEPARATOR)
+            .unwrap_or(word.len());
+        let (open, traces) = word.split_at(separator);
+        let labels: Vec<usize> = open.iter().map(|label| *label as usize).collect();
+        let mut canonical = crate::canonical_lc_flow_word(&labels, |label| {
+            representative_label(u32::try_from(label).ok()?)
+                .and_then(|label| self.representative_colour(label))
+        })
+        .map_or_else(
+            || open.to_vec(),
+            |canonical| canonical.into_iter().map(|label| label as u32).collect(),
+        );
+        canonical.extend_from_slice(traces);
+        canonical_trace_segments(canonical)
+    }
+
+    /// The canonical spelling of a public LC word (the ID a single-process
+    /// artifact of the selected expression gives the flow).
+    fn canonical_public_word(&self, public: &[u32]) -> Vec<u32> {
+        self.canonical_word(public, |label| {
+            Some(
+                self.representative_label_by_public_label
+                    .get(&label)
+                    .copied()
+                    .unwrap_or(label),
+            )
+        })
     }
 
     fn public_labels_from_representative(
@@ -1360,7 +1433,9 @@ impl OnTheFlyLazySelectionV1<'_> {
         let public = self
             .adapter
             .public_labels_from_representative(&representative)?;
-        Ok(canonical_color_id(&public))
+        Ok(canonical_color_id(
+            &self.adapter.canonical_public_word(&public),
+        ))
     }
 
     pub(super) fn request_at(&self, position: usize) -> RusticolResult<OnTheFlyLcQueryRequestV1> {
@@ -2255,6 +2330,7 @@ mod tests {
             external_permutation: vec![0, 1, 3, 2],
             inferred_permutation: true,
             process_group: None,
+            stored_leg_colours: None,
         };
         let lazy = super::super::native_runtime::LazyProcessPhysicsV1::deferred_on_the_fly(
             metadata,
@@ -2505,6 +2581,140 @@ mod tests {
         assert_eq!(parsed, word);
         assert_eq!(aliased.color_ordinal(&parsed).unwrap(), ordinal);
         assert!(aliased.parse_color_id("flow:4,5|2,3,1").is_err());
+    }
+
+    /// The public ID of a flow of a permuted selection, as `color_id_at`
+    /// writes it.
+    fn public_color_id(aliased: &OnTheFlyCompactSelectorAdapterV1, word: &[u32]) -> String {
+        let public = aliased.public_labels_from_representative(word).unwrap();
+        canonical_color_id(&aliased.canonical_public_word(&public))
+    }
+
+    /// A permuted selection of a lines-and-traces flow: its public ID is the
+    /// canonical spelling (open lines by their fundamental label, each trace
+    /// from its smallest label, the traces ordered by it), the ID a
+    /// single-process artifact of that spelling gives the flow; that ID and
+    /// the stored block order relabelled (the spelling before the canonical
+    /// naming) both select the flow; a word that is no flow, or a trace
+    /// written from another label, stays refused.
+    #[test]
+    fn permuted_lines_and_traces_ids_are_canonical_and_both_spellings_select() {
+        // g(1) g(2) > u(3) u~(4) d(5) d~(6) with the closed trace {1, 2},
+        // selected as g g > d d~ u u~ with the gluons exchanged: public slots
+        // representative 1 -> 2, 2 -> 1, 3 -> 5, 4 -> 6, 5 -> 3, 6 -> 4.
+        let representative = with_line_trace_partitions(
+            adapter(&[
+                (1, OnTheFlyExternalColorRoleV1::Adjoint, &[-1, 1]),
+                (2, OnTheFlyExternalColorRoleV1::Adjoint, &[-1, 1]),
+                (3, OnTheFlyExternalColorRoleV1::Fundamental, &[-1, 1]),
+                (4, OnTheFlyExternalColorRoleV1::Antifundamental, &[-1, 1]),
+                (5, OnTheFlyExternalColorRoleV1::Fundamental, &[-1, 1]),
+                (6, OnTheFlyExternalColorRoleV1::Antifundamental, &[-1, 1]),
+            ]),
+            &[&[&[1, 2]]],
+        );
+        let aliased = representative
+            .with_public_permutation(&[1, 0, 4, 5, 2, 3])
+            .unwrap();
+        // (stored ID, canonical public ID, stored block order relabelled)
+        for (stored, canonical, relabelled) in [
+            ("flow:3,4,5,6|1,2", "flow:3,4,5,6|1,2", "flow:5,6,3,4|1,2"),
+            ("flow:3,6,5,4|1,2", "flow:3,6,5,4|1,2", "flow:5,4,3,6|1,2"),
+        ] {
+            let (word, selector) = representative.parse_color_id(stored).unwrap();
+            let ordinal = representative.color_ordinal(&word).unwrap();
+            assert!(ordinal >= representative.ordinary_color_count, "{stored}");
+            assert_eq!(public_color_id(&aliased, &word), canonical);
+            for public in [canonical, relabelled] {
+                let (parsed, parsed_selector) = aliased.parse_color_id(public).unwrap();
+                assert_eq!(parsed, word, "{public}");
+                assert_eq!(parsed_selector, selector, "{public}");
+                assert_eq!(aliased.color_ordinal(&parsed).unwrap(), ordinal);
+            }
+        }
+        // Every flow of the aliased axis round-trips through its public ID.
+        for index in 0..aliased.color_count() {
+            let (word, _) = aliased.color_at(index).unwrap();
+            let id = public_color_id(&aliased, &word);
+            let (parsed, _) = aliased.parse_color_id(&id).unwrap();
+            assert_eq!(parsed, word, "{id}");
+            assert_eq!(aliased.color_ordinal(&parsed).unwrap(), index);
+        }
+        // Not flows: a line from a quark to a quark, a trace from its larger
+        // label, a gluon on a line and in the trace.
+        for id in ["flow:3,5,4,6|1,2", "flow:3,4,5,6|2,1", "flow:3,1,4,5,6|1,2"] {
+            assert!(aliased.parse_color_id(id).is_err(), "{id}");
+        }
+    }
+
+    /// One open line holding a gluon beside a closed trace, permuted so that
+    /// the trace's image starts at another label: the trace is re-anchored,
+    /// the line keeps its order.
+    #[test]
+    fn a_permuted_open_line_beside_a_trace_reanchors_the_trace() {
+        // g(1) g(2) g(3) > t(4) t~(5), trace {1, 2}, gluon 3 on the line;
+        // public slots: representative 1 -> 3, 2 -> 1, 3 -> 2.
+        let representative = with_line_trace_partitions(
+            adapter(&[
+                (1, OnTheFlyExternalColorRoleV1::Adjoint, &[-1, 1]),
+                (2, OnTheFlyExternalColorRoleV1::Adjoint, &[-1, 1]),
+                (3, OnTheFlyExternalColorRoleV1::Adjoint, &[-1, 1]),
+                (4, OnTheFlyExternalColorRoleV1::Fundamental, &[-1, 1]),
+                (5, OnTheFlyExternalColorRoleV1::Antifundamental, &[-1, 1]),
+            ]),
+            &[&[&[1, 2]]],
+        );
+        let aliased = representative
+            .with_public_permutation(&[2, 0, 1, 3, 4])
+            .unwrap();
+        let (word, selector) = representative.parse_color_id("flow:4,3,5|1,2").unwrap();
+        assert_eq!(public_color_id(&aliased, &word), "flow:4,2,5|1,3");
+        let (parsed, parsed_selector) = aliased.parse_color_id("flow:4,2,5|1,3").unwrap();
+        assert_eq!(parsed, word);
+        assert_eq!(parsed_selector, selector);
+        assert!(aliased.parse_color_id("flow:4,2,5|3,1").is_err());
+        assert!(aliased.parse_color_id("flow:4,3,5|1,2").is_err());
+    }
+
+    /// Two closed traces without an open line, permuted: each trace is
+    /// re-anchored at its smallest public label and the traces are ordered
+    /// by it, in the public ID and in the representative word it selects.
+    #[test]
+    fn permuted_traces_only_ids_reanchor_and_reorder_the_traces() {
+        // g(1) g(2) > g(3) g(4) through a Higgs between two gluon pairs;
+        // public slots: representative 1 -> 2, 2 -> 3, 3 -> 4, 4 -> 1.
+        let representative = with_line_trace_partitions(
+            adapter(&[
+                (1, OnTheFlyExternalColorRoleV1::Adjoint, &[-1, 1]),
+                (2, OnTheFlyExternalColorRoleV1::Adjoint, &[-1, 1]),
+                (3, OnTheFlyExternalColorRoleV1::Adjoint, &[-1, 1]),
+                (4, OnTheFlyExternalColorRoleV1::Adjoint, &[-1, 1]),
+            ]),
+            &[
+                &[&[1, 2], &[3, 4]],
+                &[&[1, 3], &[2, 4]],
+                &[&[1, 4], &[2, 3]],
+            ],
+        );
+        let aliased = representative
+            .with_public_permutation(&[1, 2, 3, 0])
+            .unwrap();
+        // {1,2}{3,4} -> {2,3}{4,1}; {1,3}{2,4} -> {2,4}{3,1};
+        // {1,4}{2,3} -> {2,1}{3,4}.
+        for (stored, canonical) in [
+            ("flow:|1,2|3,4", "flow:|1,4|2,3"),
+            ("flow:|1,3|2,4", "flow:|1,3|2,4"),
+            ("flow:|1,4|2,3", "flow:|1,2|3,4"),
+        ] {
+            let (word, selector) = representative.parse_color_id(stored).unwrap();
+            assert_eq!(public_color_id(&aliased, &word), canonical, "{stored}");
+            let (parsed, parsed_selector) = aliased.parse_color_id(canonical).unwrap();
+            assert_eq!(parsed, word, "{stored}");
+            assert_eq!(parsed_selector, selector, "{stored}");
+        }
+        for id in ["flow:|2,3|1,4", "flow:|4,1|2,3"] {
+            assert!(aliased.parse_color_id(id).is_err(), "{id}");
+        }
     }
 
     /// `g(1) g(2) > g(3) g(4)` through a Higgs between two gluon pairs: the

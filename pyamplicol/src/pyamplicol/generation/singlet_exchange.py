@@ -30,7 +30,7 @@ external legs.
 from __future__ import annotations
 
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from itertools import combinations
 
 from ..api.errors import GenerationError
@@ -103,15 +103,6 @@ class _Analysis:
     # parts that both hold open lines (g g > H > Z Z > u u~ d d~): two or
     # more open lines beside a closed trace.
     lines_beside_trace: bool = False
-    # Leg indices of each external label, and per leg mask the colour-singlet
-    # currents closed from external gluons alone (species, coupling orders):
-    # the inputs of ``_traces_close_together``.
-    leg_by_label: Mapping[int, int] = field(default_factory=dict, compare=False)
-    closed_singlets: Mapping[
-        int, frozenset[tuple[int, tuple[tuple[str, int], ...]]]
-    ] = field(default_factory=dict, compare=False)
-    pdgs: tuple[int, ...] = ()
-    limits: Mapping[str, int] | None = None
 
 
 def _analyse(
@@ -292,20 +283,6 @@ def _analyse(
         two_traces=two_traces,
         quark_line_exchange=quark_line_exchange,
         lines_beside_trace=lines_beside_trace,
-        leg_by_label={int(leg.label): index for index, leg in enumerate(legs)},
-        closed_singlets={
-            mask: frozenset(
-                (species, orders)
-                for species, entries in currents.items()
-                if _colour(model, species) == 1
-                for orders, _through, closed in entries
-                if closed
-            )
-            for mask, currents in reach.items()
-            if not mask & open_mask
-        },
-        pdgs=tuple(pdgs),
-        limits=limits,
     )
 
 
@@ -325,81 +302,40 @@ def quark_line_exchange_trees(
     return analysis is not None and analysis.quark_line_exchange
 
 
-def _traces_close_together(
-    analysis: _Analysis,
+def _traces_fit_the_limits(
     model: Model,
-    grouping: tuple[tuple[int, ...], ...],
+    max_coupling_orders: Mapping[str, int] | None,
+    trace_count: int,
 ) -> bool:
-    """Whether one colour-blind tree within the coupling-order limits closes
-    every gluon group of ``grouping`` into its own colour singlet.
+    """Whether ``trace_count`` closed gluon traces fit in one tree within the
+    coupling-order limits.
 
-    Each group is contracted to one leg, a colour-singlet current closed from
-    its gluons alone (``_analyse``), and the contracted legs and the other
-    external legs must join into a tree. Groups that each close in some tree
-    need not close in the same one: under ``HIG <= 1`` the scalar-HEFT trees
-    of ``g g > u u~ d d~ g g`` close one gluon pair, never two."""
+    The colour of a closed trace ends only at a vertex whose coloured legs are
+    gluons beside a colour singlet (the scalar-HEFT ``H g g``, ``H g g g`` and
+    ``H g g g g``), and the gluons of one such vertex belong to one trace, so
+    ``k`` traces need ``k`` such vertices: at least ``k`` times the smallest
+    value each coupling order takes on them. A grouping beyond that is proved
+    rootless; every other grouping is kept and the lanes find its trees (a
+    trace may close through a gluon between two singlet vertices,
+    ``t t~ > H* > g g* g > ...``)."""
 
-    units: list[dict[int, set[tuple[tuple[str, int], ...]]]] = []
-    grouped = 0
-    for group in grouping:
-        mask = sum(1 << analysis.leg_by_label[int(label)] for label in group)
-        grouped |= mask
-        entries: dict[int, set[tuple[tuple[str, int], ...]]] = {}
-        for species, orders in analysis.closed_singlets.get(mask, ()):
-            entries.setdefault(species, set()).add(orders)
-        if not entries:
-            return False
-        units.append(entries)
-    for index, pdg in enumerate(analysis.pdgs):
-        if not grouped & (1 << index):
-            units.append({pdg: {()}})
-    limits = analysis.limits
-    count = len(units)
-    full = (1 << count) - 1
-    reach: dict[int, dict[int, set[tuple[tuple[str, int], ...]]]] = {
-        1 << index: unit for index, unit in enumerate(units)
-    }
-    for size in range(2, count):
-        for chosen in combinations(range(count), size):
-            mask = sum(1 << index for index in chosen)
-            currents: dict[int, set[tuple[tuple[str, int], ...]]] = {}
-            low = mask & -mask
-            sub = (mask - 1) & mask
-            while sub:
-                if sub & low:
-                    for a, a_orders in reach.get(sub, {}).items():
-                        for b, b_orders in reach.get(mask ^ sub, {}).items():
-                            for vertex in {
-                                *model.vertices_accepting(a, b),
-                                *model.vertices_accepting(b, a),
-                            }:
-                                own = {
-                                    str(name).upper(): int(value)
-                                    for name, value in model.vertex_coupling_orders(
-                                        vertex
-                                    )
-                                }
-                                for x in a_orders:
-                                    for y in b_orders:
-                                        total = _add(_add(dict(x), dict(y)), own)
-                                        if _within(total, limits):
-                                            currents.setdefault(
-                                                int(vertex.particles[2]), set()
-                                            ).add(tuple(sorted(total.items())))
-                sub = (sub - 1) & mask
-            if currents:
-                reach[mask] = currents
-    for mask, currents in reach.items():
-        if mask & 1 == 0 or mask == full:
-            continue  # each split once: the first unit on the left
-        other = reach.get(full ^ mask, {})
-        for species, orders in currents.items():
-            for partner in (species, -species):
-                for x in orders:
-                    for y in other.get(partner, ()):
-                        if _within(_add(dict(x), dict(y)), limits):
-                            return True
-    return False
+    if not max_coupling_orders or trace_count < 2:
+        return True
+    vertices = _gluon_singlet_vertices(model)
+    if not vertices:
+        return True
+    vertex_orders = [
+        {
+            str(name).upper(): int(value)
+            for name, value in model.vertex_coupling_orders(vertex)
+        }
+        for vertex in vertices
+    ]
+    return all(
+        trace_count * min(orders.get(str(name).upper(), 0) for orders in vertex_orders)
+        <= int(limit)
+        for name, limit in max_coupling_orders.items()
+    )
 
 
 def require_representable_singlet_exchange(
@@ -506,8 +442,10 @@ def closed_trace_groupings(
     """The groupings of external gluons into closed traces that the
     process's trees need beside its open lines: every non-empty set of
     pairwise disjoint quark-free gluon groups of a singlet exchange
-    (``build_color_plan(line_trace_partitions=...)``); empty for every
-    process without such a tree.
+    (``build_color_plan(line_trace_partitions=...)``) except the sets that
+    cannot fit in one tree within the coupling-order limits
+    (``_traces_fit_the_limits``); empty for every process without such a
+    tree.
 
     A request without quark lines whose trees exchange a singlet between two
     gluon groups (``two_traces``) gets every set partition of its gluons into
@@ -527,8 +465,8 @@ def closed_trace_groupings(
         return ()
     return disjoint_groupings(
         analysis.trace_groups,
-        admit=lambda grouping: (
-            len(grouping) < 2 or _traces_close_together(analysis, model, grouping)
+        admit=lambda grouping: _traces_fit_the_limits(
+            model, max_coupling_orders, len(grouping)
         ),
     )
 

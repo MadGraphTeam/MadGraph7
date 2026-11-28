@@ -787,6 +787,21 @@ pub(super) fn apply_process_permutation_metadata(
         helicity.representative_id = representative_id;
     }
 
+    // The selected process's legs' colour representations (the stored legs'
+    // on their public slots), when the artifact's model names them: each
+    // relabelled LC word is then named by its canonical spelling, the ID a
+    // single-process artifact of the selected expression gives the flow.
+    // The word keeps the stored process's block order (the execution's LC
+    // topology replay matches words).
+    let public_colours = selection.stored_leg_colours.as_ref().and_then(|stored| {
+        (stored.len() == particle_count).then(|| {
+            let mut public = vec![0; particle_count];
+            for (representative_index, alias_index) in permutation.iter().copied().enumerate() {
+                public[alias_index] = stored[representative_index];
+            }
+            public
+        })
+    });
     let mut color_id_map = BTreeMap::new();
     let mut color_updates = Vec::with_capacity(physics.color_components.len());
     for color in &physics.color_components {
@@ -804,7 +819,10 @@ pub(super) fn apply_process_permutation_metadata(
                 if let Some((open, traces)) = split_line_trace_color_id(&flow.id)? {
                     // A lines-and-traces flow maps its open-line word label by
                     // label and each closed trace to its image re-anchored at
-                    // its minimum label (traces ordered by first label).
+                    // its minimum label (traces ordered by first label). Its
+                    // ID names the open-line word in the canonical block
+                    // order, as for an open-line flow; the word keeps the
+                    // stored block order.
                     let open = open
                         .iter()
                         .map(alias_label)
@@ -815,7 +833,15 @@ pub(super) fn apply_process_permutation_metadata(
                             .map(|trace| trace.iter().map(alias_label).collect())
                             .collect::<RusticolResult<Vec<_>>>()?,
                     );
-                    let alias_id = line_trace_color_id(&open, &traces);
+                    let canonical_open = public_colours.as_ref().and_then(|colours| {
+                        crate::canonical_lc_flow_word(&open, |label| {
+                            label
+                                .checked_sub(1)
+                                .and_then(|index| colours.get(index).copied())
+                        })
+                    });
+                    let alias_id =
+                        line_trace_color_id(canonical_open.as_deref().unwrap_or(&open), &traces);
                     color_id_map.insert(flow.id.clone(), alias_id.clone());
                     color_updates.push((Some(line_trace_color_word(&open, &traces)), alias_id));
                     continue;
@@ -825,7 +851,14 @@ pub(super) fn apply_process_permutation_metadata(
                     .iter()
                     .map(alias_label)
                     .collect::<RusticolResult<Vec<_>>>()?;
-                let alias_id = canonical_color_id(&alias_word);
+                let canonical = public_colours.as_ref().and_then(|colours| {
+                    crate::canonical_lc_flow_word(&alias_word, |label| {
+                        label
+                            .checked_sub(1)
+                            .and_then(|index| colours.get(index).copied())
+                    })
+                });
+                let alias_id = canonical_color_id(canonical.as_deref().unwrap_or(&alias_word));
                 color_id_map.insert(flow.id.clone(), alias_id.clone());
                 color_updates.push((Some(alias_word), alias_id));
             }
@@ -935,7 +968,25 @@ pub(super) fn apply_process_group_metadata(
                 conjugate(&mut flow.id);
                 conjugate(&mut flow.representative_id);
                 match split_line_trace_color_id(&flow.id)? {
-                    Some((open, traces)) => flow.word = line_trace_color_word(&open, &traces),
+                    // The open-line labels keep the order of the word they
+                    // reverse (a permuted selection's stored block order,
+                    // whose reversal is the formerly published spelling of
+                    // the member's flow), as an open-line word does; the
+                    // closed traces are the new ID's.
+                    Some((open, traces)) => {
+                        let mut word = flow
+                            .word
+                            .get(..open.len())
+                            .ok_or_else(|| {
+                                RusticolError::integrity(format!(
+                                    "LC color flow {:?} has a shorter word than its open lines",
+                                    flow.id
+                                ))
+                            })?
+                            .to_vec();
+                        word.reverse();
+                        flow.word = line_trace_color_word(&word, &traces);
+                    }
                     None => flow.word.reverse(),
                 }
             }

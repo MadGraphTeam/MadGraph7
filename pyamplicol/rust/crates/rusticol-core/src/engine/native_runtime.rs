@@ -131,6 +131,68 @@ pub(super) fn apply_rational_factor(values: &mut [f64], factor: NativeRationalFa
     }
 }
 
+/// The canonical ID of an LC flow named by its formerly published spelling:
+/// the flow whose word (a permuted selection keeps the stored word relabelled
+/// in the stored block order, `apply_process_permutation_metadata`) spells
+/// `id`, when its ID differs from that spelling; None otherwise. A
+/// lines-and-traces flow keeps its trace boundaries: its spelling is the
+/// word's open-line labels, then the ID's closed traces (`flow:5,6,3,4|1,2`),
+/// so the same labels without the separators name no flow.
+pub(super) fn execution_flow_alias(physics: &ProcessPhysicsV1, id: &str) -> Option<String> {
+    let join = |labels: &[usize]| {
+        labels
+            .iter()
+            .map(usize::to_string)
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    physics
+        .color_components
+        .iter()
+        .find_map(|color| match color {
+            PhysicsColorComponentV1::LcFlow(flow) => {
+                let traced = flow
+                    .id
+                    .strip_prefix("flow:")
+                    .and_then(|payload| payload.split_once('|'));
+                let spelled = match traced {
+                    Some((open, traces)) => {
+                        let count = if open.is_empty() {
+                            0
+                        } else {
+                            open.split(',').count()
+                        };
+                        format!("flow:{}|{traces}", join(flow.word.get(..count)?))
+                    }
+                    None if flow.word.is_empty() => "flow:singlet".to_owned(),
+                    None => format!("flow:{}", join(&flow.word)),
+                };
+                (spelled == id && flow.id != id).then(|| flow.id.clone())
+            }
+            PhysicsColorComponentV1::ContractedColor(_) => None,
+        })
+}
+
+/// The execution IDs of requested colour IDs: a listed ID as given (also
+/// when another requested ID needs the alias), any other through its
+/// formerly published spelling (`execution_flow_alias`), else as given (and
+/// refused by the selector).
+pub(super) fn execution_flow_ids(
+    physics: &ProcessPhysicsV1,
+    listed: impl Fn(&str) -> bool,
+    ids: &[String],
+) -> Vec<String> {
+    ids.iter()
+        .map(|id| {
+            if listed(id) {
+                id.clone()
+            } else {
+                execution_flow_alias(physics, id).unwrap_or_else(|| id.clone())
+            }
+        })
+        .collect()
+}
+
 /// Public metadata of `selection`: the representative physics remapped to the
 /// requested order and, for a process-group member, relabelled as the member.
 fn public_process_physics(
@@ -2007,7 +2069,12 @@ impl NativeRuntime {
             }
         })?;
         let artifact_id = artifact.manifest().artifact_id.clone();
-        let selection = artifact.select_process(process_id)?;
+        let mut selection = artifact.select_process(process_id)?;
+        if selection.remaps_public_process() {
+            // The selected process's LC flows are named canonically from the
+            // artifact's model colours (`apply_process_permutation_metadata`).
+            selection.stored_leg_colours = artifact.stored_leg_colours(&selection.process);
+        }
         if selection.process_group.is_some() {
             ensure_selected_runtime_capabilities_supported(
                 &selection.process.required_runtime_capabilities,
@@ -2394,13 +2461,17 @@ impl NativeRuntime {
         apply_rational_factor(values, group.factor);
     }
 
-    /// Translate caller color IDs to the IDs the execution lanes use.
+    /// Translate caller color IDs to the IDs the execution lanes use: a
+    /// charge-conjugated member's IDs reversed, then a formerly published
+    /// spelling of a permuted selection's flow (the stored word relabelled
+    /// in the stored block order, the ID releases before the canonical
+    /// naming listed) taken as its canonical ID (`execution_flow_alias`).
     pub(super) fn execution_color_ids<'a>(
         &self,
         ids: Option<&'a [String]>,
     ) -> Option<Cow<'a, [String]>> {
         let ids = ids?;
-        Some(if self.charge_conjugated() {
+        let ids: Cow<'a, [String]> = if self.charge_conjugated() {
             Cow::Owned(
                 ids.iter()
                     .map(|id| charge_conjugate_color_id(id).into_owned())
@@ -2408,7 +2479,21 @@ impl NativeRuntime {
             )
         } else {
             Cow::Borrowed(ids)
-        })
+        };
+        let Some(physics) = self.runtime.physics.as_deref() else {
+            return Some(ids);
+        };
+        if ids
+            .iter()
+            .all(|id| physics.color_index_by_id.contains_key(id))
+        {
+            return Some(ids);
+        }
+        Some(Cow::Owned(execution_flow_ids(
+            &physics.manifest,
+            |id| physics.color_index_by_id.contains_key(id),
+            &ids,
+        )))
     }
 
     /// Translate execution color IDs back to the caller's labels.

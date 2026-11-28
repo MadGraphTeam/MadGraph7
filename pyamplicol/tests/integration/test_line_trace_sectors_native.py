@@ -1026,40 +1026,64 @@ def test_closed_traces_beside_colourless_fermions_take_no_pairing_sign(
         assert value == pytest.approx(target, rel=1e-12, abs=0.0)
 
 
+_GROUPING_REQUESTS = (
+    pytest.param(
+        "g g > u u~ d d~ g g", {"QCD": 2, "QED": 3, "HIG": 1}, id="two-pairs-hig1"
+    ),
+    pytest.param(
+        "g g > u u~ d d~ g g", {"QCD": 2, "QED": 3, "HIG": 2}, id="two-pairs-hig2"
+    ),
+    pytest.param(
+        "t t~ > g g g g", {"QCD": 0, "QED": 1, "HIG": 3}, id="trace-on-a-chain"
+    ),
+    pytest.param("t t~ > g g g g", {"QCD": 0, "QED": 2, "HIG": 2}, id="two-traces"),
+    pytest.param("g g > t t~ g g", {"QCD": 2, "QED": 1, "HIG": 1}, id="one-hig"),
+)
+
+
 @pytest.mark.parametrize("mode", ["compiled", "recurrence"])
-def test_traces_that_no_tree_closes_together_are_not_planned(
-    monkeypatch, mode: str
+@pytest.mark.parametrize(("process", "orders"), _GROUPING_REQUESTS)
+def test_only_groupings_proved_rootless_leave_the_plan(
+    monkeypatch, process: str, orders, mode: str
 ) -> None:
-    """Under HIG <= 1 a scalar-HEFT tree closes one gluon group into a Higgs,
-    never two: ``g g > u u~ d d~ g g`` (QCD 2, QED 3) has candidate traces of
-    its gluon pairs but no grouping of two, so its plan has no sector of two
-    traces beside two lines, which no tree reaches (the compiled dry run
-    refused them while generation served the request). Under HIG <= 2 two
-    traces close in one tree. The dry run and generation plan alike."""
+    """The plan keeps every grouping of candidate closed traces except those
+    with more traces than the coupling-order limits allow scalar-HEFT
+    vertices (each trace needs its own ``H g g``-like vertex, HIG 1 each):
+    under HIG <= 1 ``g g > u u~ d d~ g g`` (QCD 2, QED 3) plans no two traces
+    beside its two lines, which no tree reaches (the compiled dry run refused
+    them while generation served the request). A trace may close through a
+    gluon between two Higgs attachments: ``t t~ > g g g g`` at QCD 0, QED 1,
+    HIG 3 (``t t~ > H*``, ``H* > g3 g*``, ``g* > g4 H*``, ``H* > g5 g6``) keeps
+    its two-trace grouping. The dry run and generation plan alike."""
 
     import pyamplicol.generation.service as service
+    import pyamplicol.generation.singlet_exchange as singlet_exchange
 
-    seen: list[tuple[tuple[tuple[int, ...], ...], ...]] = []
+    seen: list[tuple[object, ...]] = []
     original = service.closed_trace_groupings
 
-    def recorded(*args, **kwargs):
-        seen.append(original(*args, **kwargs))
-        return seen[-1]
+    def recorded(process_ir, *, model, max_coupling_orders):
+        result = original(
+            process_ir, model=model, max_coupling_orders=max_coupling_orders
+        )
+        seen.append((process_ir, model, max_coupling_orders, result))
+        return result
 
     monkeypatch.setattr(service, "closed_trace_groupings", recorded)
-    process = "g g > u u~ d d~ g g"
-    for hig in (1, 2):
-        seen.clear()
-        config = _config(mode, "lc", {"QCD": 2, "QED": 3, "HIG": hig})
-        with _plan_model(mode) as model:
-            (record,) = (
-                Generator(config)
-                .plan(process, model=model)
-                .estimated_coverage["processes"]
-            )
-        assert record["color_coverage"] == "complete"
-        (groupings,) = set(seen)
-        assert max(len(grouping) for grouping in groupings) == hig, hig
+    config = _config(mode, "lc", orders)
+    with _plan_model(mode) as model:
+        Generator(config).plan(process, model=model)
+    assert seen
+    for process_ir, model, limits, groupings in seen:
+        analysis = singlet_exchange._analyse(
+            process_ir, model=model, max_coupling_orders=limits
+        )
+        candidates = singlet_exchange.disjoint_groupings(analysis.trace_groups)
+        assert groupings == tuple(
+            grouping for grouping in candidates if len(grouping) <= orders["HIG"]
+        )
+        if process == "t t~ > g g g g" and orders["HIG"] >= 2:
+            assert ((3, 4), (5, 6)) in groupings
 
 
 # --- four-Higgs contacts whose Higgs legs end in closed gluon traces --------
