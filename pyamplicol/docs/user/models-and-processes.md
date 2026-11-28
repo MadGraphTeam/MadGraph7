@@ -190,15 +190,15 @@ A Higgs between the effective gluon vertex and the rest of a tree:
   equal to MadGraph's `heft` with its split orders:
   - by the recurrence and on-the-fly modes for every such tree (traces of any
     length, several traces beside open lines, several open lines);
-  - by the compiled mode for closed traces of two gluons, one beside open
-    lines or any number without an open line up to two; it refuses, with a
-    typed `SingletExchangeColourError` naming the shape and the modes that
-    serve it, a trace of three or more gluons, two or more traces beside
-    open lines, three or more traces, and a trace beside two or more open
-    lines;
-  - the eager mode, which is being deprecated, refuses the same shapes, and
-    a cap that leaves sectors out and any fixed selection of such a plan
-    (`process.max_color_sectors`, `process.selected_color_sector_ids`).
+  - by the compiled mode for closed traces of any length, any number of them
+    beside one open line or without an open line; it refuses, with a typed
+    `SingletExchangeColourError` naming the shape and the modes that serve
+    it, two or more traces beside two or more open lines and a trace beside
+    two or more open lines;
+  - the eager mode, which is being deprecated, also refuses a trace of three
+    or more gluons, two or more traces beside an open line and three or more
+    traces, and a cap that leaves sectors out and any fixed selection of such
+    a plan (`process.max_color_sectors`, `process.selected_color_sector_ids`).
   - `max_coupling_orders = { HIG = 0 }` serves these processes without the
     effective vertex. The default (minimal) coupling-order policy works
     within each order's UFO `expansion_order` (HIG at most 1 per amplitude),

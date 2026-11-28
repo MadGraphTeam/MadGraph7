@@ -1577,10 +1577,13 @@ class ColorEngine:
         if sector is None:
             self._ordered_combination_labels_cache[cache_key] = proposed
             return proposed
-        for word in _sector_intermediate_order_words(
+        for word, whole in _ordered_combination_words(
             sector,
-            include_compatible_traversals=False,
-            process=self.color_plan.process,
+            _sector_intermediate_order_words(
+                sector,
+                include_compatible_traversals=False,
+                process=self.color_plan.process,
+            ),
         ):
             segment = _ordered_combination_segment(
                 left_index.ordered_external_labels,
@@ -1589,6 +1592,13 @@ class ColorEngine:
             )
             if segment is None:
                 continue
+            if whole is not None and set(segment) == set(whole):
+                # A merge over the whole trace splits it into two arcs; each
+                # split is kept once (the left arc holds the trace's first
+                # label) and spelled in the trace's own rotation.
+                if whole[0] not in left_index.ordered_external_labels:
+                    continue
+                segment = whole
             word_labels = set(word)
             extras = tuple(
                 sorted(label for label in proposed if label not in word_labels)
@@ -2026,10 +2036,16 @@ def _traces_only_closure_allowed(
     if len(split) != 1:
         return False
     (trace,) = split
-    return _closure_combination_matches_word(
-        _labels_projected_to_word(left_labels, trace),
-        _labels_projected_to_word(right_labels, trace),
-        trace,
+    # The trace is cyclic: its two inputs are arcs of any rotation of it.
+    return any(
+        _closure_combination_matches_word(
+            _labels_projected_to_word(left_labels, rotation),
+            _labels_projected_to_word(right_labels, rotation),
+            rotation,
+        )
+        for rotation in (
+            tuple(trace[start:]) + tuple(trace[:start]) for start in range(len(trace))
+        )
     )
 
 
@@ -2063,3 +2079,30 @@ def _closed_traces_from_one_input(
         for trace in sector.closed_traces
         if set(trace) & extra_set
     )
+
+
+def _ordered_combination_words(
+    sector: LCColorSector, words: Iterable[tuple[int, ...]]
+) -> tuple[tuple[tuple[int, ...], tuple[int, ...] | None], ...]:
+    """The words a merge's labels may be a segment of, each with the closed
+    trace it spells (None for an open-line word).
+
+    A closed trace of a lines-and-traces sector is cyclic: a segment of any of
+    its rotations is a current of that trace (the three gluons of
+    ``tr(T^a T^b T^c)`` pair as ``a b``, ``b c`` and ``c a``), and the trace
+    through the closure's root gluon ends at the root in one of them. A merge
+    over the whole trace keeps each split of it into two arcs once. Traces of
+    two gluons have one segment per orientation already."""
+
+    if sector.kind != "lines-and-traces":
+        return tuple((word, None) for word in words)
+    traces = {tuple(trace) for trace in sector.closed_traces}
+    expanded: list[tuple[tuple[int, ...], tuple[int, ...] | None]] = []
+    for word in words:
+        word = tuple(word)
+        if word not in traces or len(word) < 3:
+            expanded.append((word, None if word not in traces else word))
+            continue
+        for start in range(len(word)):
+            expanded.append((word[start:] + word[:start], word))
+    return tuple(expanded)

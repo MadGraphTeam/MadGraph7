@@ -10,11 +10,11 @@
   (``g g > t t~`` through ``g g -> H* -> t t~``, ``t g > t g g``,
   ``u u~ > z g g``): its colour, an open line times a closed gluon trace, is
   a "lines-and-traces" colour sector, built in every mode
-  (``test_line_trace_sectors_native.py``); the compiled and eager modes
-  refuse, typed (``SingletExchangeColourError``), the shapes their colour
-  engine does not carry yet (closed traces of three or more gluons, two or
-  more traces beside open lines, three or more traces, a singlet joining two
-  quark lines).
+  (``test_line_trace_sectors_native.py``); the compiled mode refuses, typed
+  (``SingletExchangeColourError``), the shapes its colour engine does not
+  carry yet (traces beside two or more open lines, a singlet joining two
+  quark lines), and the eager mode also closed traces of three or more
+  gluons, two or more traces beside an open line and three or more traces.
 * A colourless pair turned into gluons (``z z > g g``, ``h h > g g``,
   ``ta+ ta- > g g``): the gluons close into a colour singlet, so the process
   closes at a gluon; served in every mode.

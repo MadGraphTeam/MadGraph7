@@ -110,16 +110,16 @@ _CASES = (
 def test_truncated_colour_of_closed_traces_matches_madgraph(
     artifact_root: Path, process: str, orders, mode: str, accuracy: str
 ) -> None:
-    """Totals and every squared-order partial at LC and NLC. Refused, typed: a
-    closed trace of three gluons (``g g > g g g``) in the compiled colour
-    engine, and three closed traces (``g g > g g g g``) in the eager mode."""
+    """Totals and every squared-order partial at LC and NLC. The eager mode
+    refuses, typed, a closed trace of three gluons (``g g > g g g``) and
+    three closed traces (``g g > g g g g``)."""
 
     reference = _reference(process, orders)
     expected = reference[accuracy]
     name = process.replace(" ", "_")
     path = artifact_root / f"{name}-{mode}-{accuracy}-{orders['QCD']}"
     refusal = None
-    if mode in _DAG_MODES and process == "g g > g g g":
+    if mode == "eager" and process == "g g > g g g":
         refusal = "trace of three or more gluons"
     elif mode == "eager" and process == "g g > g g g g":
         # Three closed traces: the eager mode refuses, typed.
@@ -225,6 +225,72 @@ def test_three_closed_traces_in_the_compiled_mode(tmp_path: Path) -> None:
         ]
         for value, target in zip(_real(subset.evaluate(points)), expected, strict=True):
             assert value == pytest.approx(target, rel=1e-10, abs=1e-300), selection
+
+
+@_NIGHTLY
+@pytest.mark.parametrize(
+    ("process", "orders", "fixed"),
+    [
+        # Sector 25 is |1,2|3,5,4: the trace through the root gluon 5.
+        pytest.param("g g > g g g", {"QCD": 1, "QED": 0, "HIG": 2}, 25, id="ggggg"),
+        pytest.param("t g > t g g", {"QCD": 3, "QED": 1, "HIG": 1}, 0, id="tgtgg"),
+    ],
+)
+def test_closed_traces_of_three_gluons_in_the_compiled_mode(
+    tmp_path: Path, process: str, orders, fixed: int
+) -> None:
+    """A closed trace of three gluons (``H g g g``, or ``H g g`` with a gluon
+    splitting): the compiled mode equals the recurrence lane at LC (flow by
+    flow), NLC and full colour, and a fixed sector keeps its complete value."""
+
+    payload = json.loads(
+        (
+            Path(__file__).resolve().parents[1]
+            / "fixtures/tree/madgraph-split-orders-heft-line-trace-hig2.json"
+        ).read_text(encoding="utf-8")
+    )
+    points = payload["processes"][0]["points"][:2]
+    model = ModelSource.built_in_sm_heft()
+
+    def runtime(name: str, mode: str, accuracy: str, **selection: object) -> Runtime:
+        path = tmp_path / name
+        Generator(_config(mode, accuracy, orders, **selection)).generate(
+            process, path, model=model
+        )
+        return Runtime.load(path)
+
+    if process.startswith("g g"):
+        points = _reference(process, orders)["points"]
+    for accuracy in ("lc", "nlc", "full"):
+        compiled = runtime(f"c-{accuracy}", "compiled", accuracy)
+        recurrence = runtime(f"r-{accuracy}", "recurrence", accuracy)
+        for value, target in zip(
+            _real(compiled.evaluate(points)),
+            _real(recurrence.evaluate(points)),
+            strict=True,
+        ):
+            assert value == pytest.approx(target, rel=1e-12, abs=0.0), accuracy
+        if accuracy != "lc":
+            continue
+        flows = [flow.id for flow in recurrence.physics.color_flows]
+        assert {flow.id for flow in compiled.physics.color_flows} == set(flows)
+        values = {
+            flow: _real(compiled.evaluate(points, color_flows=[flow])) for flow in flows
+        }
+        for flow in flows:
+            for value, target in zip(
+                values[flow],
+                _real(recurrence.evaluate(points, color_flows=[flow])),
+                strict=True,
+            ):
+                assert value == pytest.approx(target, rel=1e-12, abs=1e-300), flow
+        subset = runtime("fixed", "compiled", "lc", selected_color_sector_ids=[fixed])
+        (kept,) = [flow.id for flow in subset.physics.color_flows]
+        assert any(values[kept]), kept
+        for value, target in zip(
+            _real(subset.evaluate(points)), values[kept], strict=True
+        ):
+            assert value == pytest.approx(target, rel=1e-12, abs=1e-300), kept
 
 
 _COLOURLESS_FIXTURE = (
