@@ -3198,8 +3198,7 @@ impl NativeRuntime {
         partials: &[f64],
         squared_count: usize,
     ) -> RusticolResult<()> {
-        let Err(error) = check_partials_sum_to_totals(totals, partials, squared_count, None)
-        else {
+        let Err(error) = check_partials_sum_to_totals(totals, partials, squared_count, None) else {
             return Ok(());
         };
         let mut inclusive = vec![0.0; point_count];
