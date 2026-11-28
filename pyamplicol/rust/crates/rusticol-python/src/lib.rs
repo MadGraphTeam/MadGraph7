@@ -2528,6 +2528,10 @@ fn _rusticol(module: &Bound<'_, PyModule>) -> PyResult<()> {
     _loop_reduction::register(&loop_module)?;
     module.add_submodule(&loop_module)?;
     module.add("RusticolError", module.py().get_type::<RusticolError>())?;
+    module.add(
+        "MAX_RELABELLED_ASSIGNMENTS",
+        rusticol_core::MAX_RELABELLED_ASSIGNMENTS,
+    )?;
     module.add("ArtifactError", module.py().get_type::<ArtifactError>())?;
     module.add(
         "CompatibilityError",

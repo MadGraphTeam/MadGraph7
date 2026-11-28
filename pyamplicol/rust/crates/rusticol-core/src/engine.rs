@@ -4625,7 +4625,8 @@ pub struct NativeRuntime {
     // Cold, opt-in metadata and vector defaults; ordinary evaluation never reads it.
     correlated: Option<correlated::CorrelatedRuntime>,
     // Assignments of a pattern-resolved template: the template, its members, relabellings.
-    flavour_union_assignments: Option<Arc<[NativeUnionAssignment]>>,
+    // Arc<Vec>: relabelling appends in place (refcount 1 outside evaluate_assignments).
+    flavour_union_assignments: Option<Arc<Vec<NativeUnionAssignment>>>,
     flavour_union_relabelling: Option<Box<NativeUnionRelabelling>>,
 }
 
@@ -4684,7 +4685,7 @@ impl NativeUnionCrossing {
 }
 
 /// Bound on relabelled assignments per loaded runtime (ids are never evicted).
-pub const MAX_RELABELLED_ASSIGNMENTS: usize = 4096;
+pub const MAX_RELABELLED_ASSIGNMENTS: usize = 16384;
 
 /// How a relabelled assignment was derived: `assignment` evaluated at momenta
 /// `q'[r] = q[permutation[r]]` equals the relabelled one at `q`.

@@ -2532,7 +2532,7 @@ impl NativeRuntime {
     /// Assignments of a loaded pattern-resolved template or member: the
     /// template (all patterns) first, then its union members.
     pub fn flavour_union_assignments(&self) -> Option<&[NativeUnionAssignment]> {
-        self.flavour_union_assignments.as_deref()
+        self.flavour_union_assignments.as_deref().map(Vec::as_slice)
     }
 
     /// Endpoint pairs `[fundamental, antifundamental]` (template slots) per pattern of a
@@ -2694,10 +2694,13 @@ impl NativeRuntime {
             assignment,
             permutation: permutation.to_vec(),
         });
-        let mut grown = assignments.to_vec();
-        grown.push(relabelled);
         relabelling.derived.insert((assignment, crossing, key), id);
-        self.flavour_union_assignments = Some(grown.into());
+        // The base borrow ends above; append in place (no copy at refcount 1).
+        let assignments = self
+            .flavour_union_assignments
+            .as_mut()
+            .ok_or_else(|| RusticolError::internal("flavour-union assignments disappeared"))?;
+        Arc::make_mut(assignments).push(relabelled);
         Ok(id)
     }
 

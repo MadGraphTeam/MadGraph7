@@ -620,6 +620,18 @@ def test_switch_calls_count_the_ids_the_core_derives():
     assert derived == {0: {(1, (False,) * 4, ("template",))}}
 
 
+def test_relabel_cap_is_the_linked_cores():
+    import pyamplicol.artifacts.umami_reweight as module
+
+    try:
+        from pyamplicol import _rusticol
+    except ImportError:
+        _rusticol = None
+    # no extension, or one without the export (an older core): the old cap 4096
+    expected = getattr(_rusticol, "MAX_RELABELLED_ASSIGNMENTS", 4096)
+    assert module.MAX_RELABELLED_ASSIGNMENTS == expected
+
+
 def test_switch_calls_keep_the_side_key_past_the_relabel_cap(monkeypatch):
     import pyamplicol.artifacts.umami_reweight as module
 

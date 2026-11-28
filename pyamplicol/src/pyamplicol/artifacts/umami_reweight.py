@@ -82,8 +82,17 @@ SWITCH_C_DEDUP = os.environ.get("PYAMPLICOL_SWITCH_C_DEDUP", "1") != "0"
 # Switch calls of a template merge across sides by all-outgoing flavour when the
 # core relabels across sides (False: per template side, for A/B comparisons).
 SWITCH_CROSS_SIDE = os.environ.get("PYAMPLICOL_SWITCH_CROSS_SIDE", "1") != "0"
+def _native_relabelled_assignment_cap() -> int:
+    """The linked core's cap; 4096 (older cores) when the extension does not export it."""
+    try:
+        from .. import _rusticol
+    except ImportError:
+        return 4096
+    return int(getattr(_rusticol, "MAX_RELABELLED_ASSIGNMENTS", 4096))
+
+
 # Relabelled assignment ids a loaded runtime may derive (rusticol-core engine.rs).
-MAX_RELABELLED_ASSIGNMENTS = 4096
+MAX_RELABELLED_ASSIGNMENTS = _native_relabelled_assignment_cap()
 
 
 def runtime_capabilities() -> frozenset[str]:

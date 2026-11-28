@@ -196,6 +196,57 @@ fn cross_side_relabelling_crosses_the_member_and_refuses_conjugated_bases() {
     assert_eq!(runtime.flavour_union_assignments().unwrap().len(), count);
 }
 
+/// F6: the cap is 16384 derived ids; a new id appends in place (no copy of the
+/// table) and keeps every earlier id.
+#[test]
+fn relabelled_ids_append_in_place_up_to_the_cap() {
+    assert_eq!(MAX_RELABELLED_ASSIGNMENTS, 16384);
+    let pdgs = vec![1, 21, 1, 1, -1, 21];
+    let member = vec![1, 21, 1, 3, -3, 21];
+    let mut runtime = compiled_runtime(
+        dg_relabelling(vec![W, V, W, W, W, V]),
+        vec![
+            unit_assignment("template", pdgs, (0..6).collect(), false, vec![0, 1]),
+            unit_assignment("member", member, (0..6).collect(), false, vec![0]),
+        ],
+    );
+    let first = runtime.relabel_assignment(1, &[4, 1, 2, 3, 0, 5]).unwrap();
+    let table = runtime.flavour_union_assignments().unwrap().as_ptr();
+    let capacity = runtime.flavour_union_assignments.as_ref().unwrap().capacity();
+    let before = runtime.flavour_union_assignments().unwrap()[..=first as usize]
+        .iter()
+        .map(|assignment| (assignment.patterns.clone(), assignment.crossing))
+        .collect::<Vec<_>>();
+    let second = runtime.relabel_assignment(0, &[0, 5, 2, 3, 4, 1]).unwrap();
+    assert_eq!(second, first + 1);
+    let after = runtime.flavour_union_assignments().unwrap();
+    if capacity > first as usize + 1 {
+        assert_eq!(after.as_ptr(), table, "appended in place");
+    }
+    for (index, entry) in before.iter().enumerate() {
+        assert_eq!((after[index].patterns.clone(), after[index].crossing), *entry);
+    }
+    // A full derived map refuses the next new id and keeps the table.
+    let relabelling = runtime.flavour_union_relabelling.as_mut().unwrap();
+    for key in relabelling.derived.len()..MAX_RELABELLED_ASSIGNMENTS {
+        relabelling
+            .derived
+            .insert((u32::MAX, key as u32, Vec::new()), u32::MAX);
+    }
+    let count = runtime.flavour_union_assignments().unwrap().len();
+    let error = runtime
+        .relabel_assignment(1, &[0, 5, 2, 3, 4, 1])
+        .unwrap_err();
+    assert_eq!(error.kind(), crate::RusticolErrorKind::InvalidArgument);
+    assert!(error.to_string().contains("16384"), "{error}");
+    assert_eq!(runtime.flavour_union_assignments().unwrap().len(), count);
+    // Interned ids still resolve at the cap.
+    assert_eq!(
+        runtime.relabel_assignment(1, &[4, 1, 2, 3, 0, 5]).unwrap(),
+        first
+    );
+}
+
 #[test]
 fn cross_side_capability_is_advertised_with_v1() {
     #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
