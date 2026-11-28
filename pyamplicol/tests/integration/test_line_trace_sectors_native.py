@@ -797,13 +797,11 @@ def test_the_dry_run_lists_what_generation_serves(
     assert not output.exists()
 
 
-def test_a_trace_beside_two_lines_in_the_compiled_mode_at_leading_colour(
-    generate,
-) -> None:
+def test_a_trace_beside_two_lines_in_the_compiled_mode(generate) -> None:
     """``g g > u u~ d d~`` at QCD 0 (the gluons fuse into a Higgs that decays
-    through Z or W pairs into both quark lines): at leading colour the
-    compiled mode equals the recurrence lane flow by flow; at next-to-leading
-    and full colour it refuses, typed (the eager mode at every accuracy)."""
+    through Z or W pairs into both quark lines): the compiled mode equals the
+    recurrence lane flow by flow at leading colour and at next-to-leading
+    colour, and MadGraph at full colour; the eager mode refuses, typed."""
 
     orders = {"QCD": 0, "QED": 3, "HIG": 1}
     process = "g g > u u~ d d~"
@@ -820,14 +818,24 @@ def test_a_trace_beside_two_lines_in_the_compiled_mode_at_leading_colour(
             strict=True,
         ):
             assert value == pytest.approx(target, rel=1e-12, abs=1e-300), flow
-    for value, target in zip(
-        _real(compiled.evaluate(points)),
-        _real(recurrence.evaluate(points)),
-        strict=True,
-    ):
-        assert value == pytest.approx(target, rel=1e-12, abs=0.0)
-    for mode, accuracy in (("compiled", "nlc"), ("compiled", "full"), ("eager", "lc")):
+    for accuracy in ("nlc", "full"):
+        values = _real(
+            Runtime.load(generate(process, "compiled", accuracy, orders)).evaluate(
+                points
+            )
+        )
+        targets = _real(
+            Runtime.load(generate(process, "recurrence", accuracy, orders)).evaluate(
+                points
+            )
+        )
+        for value, target in zip(values, targets, strict=True):
+            assert value == pytest.approx(target, rel=1e-12, abs=0.0), accuracy
+        if accuracy == "full":
+            for value, total in zip(values, reference["total"], strict=True):
+                assert value == pytest.approx(total, rel=1e-12, abs=0.0)
+    for accuracy in ("lc", "full"):
         with pytest.raises(
             SingletExchangeColourError, match="beside two or more open colour lines"
         ):
-            generate(process, mode, accuracy, orders)
+            generate(process, "eager", accuracy, orders)

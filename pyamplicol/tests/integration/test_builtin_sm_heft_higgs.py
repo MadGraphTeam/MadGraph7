@@ -404,11 +404,11 @@ def test_a_closed_trace_beside_two_quark_lines_without_gluon_couplings(
     gluon. Its colour is two open lines beside a closed trace (not a singlet
     joining the lines through gluons): the recurrence and on-the-fly modes
     equal MadGraph heft (its pseudoscalar ``h1`` decoupled and ``HIW = 0``,
-    as the fixture records); the compiled colour engine refuses with that
-    reason."""
+    as the fixture records), and so does the compiled mode; the eager mode
+    refuses with that reason."""
 
     process, orders = "g g > u u~ d d~", {"QCD": 0, "QED": 3, "HIG": 1}
-    if mode in ("compiled", "eager"):
+    if mode == "eager":
         with pytest.raises(
             SingletExchangeColourError, match="beside two or more open colour lines"
         ):
