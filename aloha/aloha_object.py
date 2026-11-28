@@ -112,7 +112,7 @@ class PBar(aloha_lib.FactoryLorentz):
 class L_PSN(aloha_lib.LorentzObject):
     """The reference vector n of the parton-shower gauge for the momentum P of
     the particle, normalised to n.P = 1 (Hagiwara:2020tbx):
-        n = (sgn(P0), -vec P/|vec P|),  n = (sgn(P0), 0, 0, sgn(P0)) if vec P = 0,
+        n = (sgn(P0), -vec P/|vec P|),  n = (sgn(P0), 0, 0, -sgn(P0)) if vec P = 0,
     light-like for any P, and the gauge direction of the FD gauge
     (define_gauge_dir). The writers compute its components from the momentum
     of the particle (get_ps_gauge_txt): the direction depends on |vec P|."""

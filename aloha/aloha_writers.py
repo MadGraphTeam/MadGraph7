@@ -1293,7 +1293,7 @@ class ALOHAWriterForFortran(WriteALOHA):
         """Parton-shower gauge (`set gauge axial`): PSN<i> = n/(n.P<i>), n the
         light-like reference vector of the massless vector propagator (1PS),
         built as define_gauge_dir builds the FD gauge direction:
-            n = (sgn(P0), -vec P/|vec P|),  (sgn(P0), 0, 0, sgn(P0)) if vec P = 0
+            n = (sgn(P0), -vec P/|vec P|),  (sgn(P0), 0, 0, -sgn(P0)) if vec P = 0
         so that n.P = |P0| + |vec P|. The literals are integers, assigned to
         the variables, so that the text holds in any precision."""
 
@@ -1307,7 +1307,7 @@ class ALOHAWriterForFortran(WriteALOHA):
                 '    ELSE\n'
                 '      PSN{0}(1) = 0\n'
                 '      PSN{0}(2) = 0\n'
-                '      PSN{0}(3) = PSN{0}(0)\n'
+                '      PSN{0}(3) = -PSN{0}(0)\n'
                 '    ENDIF\n'
                 '    PSNQ{0} = PSN{0}(0)*P{0}(0)+PSNQ{0}\n'
                 '    PSN{0}(:) = PSN{0}(:)/PSNQ{0}\n').format(i)
@@ -2341,7 +2341,7 @@ class ALOHAWriterForCPP(WriteALOHA):
                 '    }} else {{\n'
                 '      PSN{0}[1] = 0.;\n'
                 '      PSN{0}[2] = 0.;\n'
-                '      PSN{0}[3] = PSN{0}[0];\n'
+                '      PSN{0}[3] = -PSN{0}[0];\n'
                 '    }}\n'
                 '    PSNQ{0} = PSN{0}[0] * P{0}[0] + PSNQ{0};\n'
                 '    PSN{0}[0] /= PSNQ{0};\n'
@@ -3356,7 +3356,7 @@ class ALOHAWriterForPython(WriteALOHA):
                 '    if PSNQ{0} > 0:\n'
                 '        PSN{0}[1:] = [-P{0}[1]/PSNQ{0}, -P{0}[2]/PSNQ{0}, -P{0}[3]/PSNQ{0}]\n'
                 '    else:\n'
-                '        PSN{0}[3] = PSN{0}[0]\n'
+                '        PSN{0}[3] = -PSN{0}[0]\n'
                 '    PSNQ{0} = PSN{0}[0]*P{0}[0]+PSNQ{0}\n'
                 '    PSN{0} = [x/PSNQ{0} for x in PSN{0}]\n').format(i)
 

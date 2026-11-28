@@ -16,7 +16,8 @@ ANNOUNCEMENT:
        the light-like reference vector n = (sgn(q0), -vec q/|vec q|) of Hagiwara et al. and of
        the FD gauge, instead of n = (q0, -vec q), which is light-like only on shell. Matrix
        elements are unchanged (both are exact); individual diagrams (e.g. the multi-channel
-       weights) change by terms in q_mu, and the off-shell currents are now those of the FD gauge.
+       weights) change by terms in q_mu, and the off-shell currents are now those of the FD gauge,
+       including n = +-(1,0,0,-1) for a propagator at rest.
    OM: output warns when zerowidth_external (on by default) drops the width of an internal
        propagator that can go on shell inside phase space, e.g. the final-state W- > d u~ of
        p p > w+ w+ j j QCD=0 (the W+ being external, every internal W loses its width): the

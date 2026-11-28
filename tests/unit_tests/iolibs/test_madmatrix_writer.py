@@ -557,7 +557,7 @@ class TestPropagatorDenominators(unittest.TestCase):
             # the reference vector: declared, built with fpternary (no branch
             # on a SIMD vector), then used
             declared = body.index('fptype_amp_sv PSN%d[4];' % leg)
-            self.assertIn('PSN%d[3] = fpternary( psnQ > 0.f, -P%d[3] / psnQsafe, PSN%d[0] );'
+            self.assertIn('PSN%d[3] = fpternary( psnQ > 0.f, -P%d[3] / psnQsafe, -PSN%d[0] );'
                           % (leg, leg, leg), body, name)
             self.assertLess(declared, body.index('* PSN%d[' % leg), name)
             self.assertNotIn('PBar', body, name)

@@ -1913,7 +1913,7 @@ class PartonShowerGaugePropagatorTest(unittest.TestCase):
     parton-shower gauge (Hagiwara:2020tbx),
         [-g + (n q + q n)/(n.q)] / q^2,  n = (sgn(q0), -vec q/|vec q|),
     with n light-like for any q: the gauge direction of the FD gauge
-    (define_gauge_dir), including its (sgn(q0), 0, 0, sgn(q0)) at vec q = 0.
+    (define_gauge_dir), including its (sgn(q0), 0, 0, -sgn(q0)) at vec q = 0.
     The off-shell currents of the two gauges are then the same, component by
     component (it used n = (q0, -vec q), light-like on shell only)."""
 
@@ -1984,10 +1984,10 @@ class PartonShowerGaugePropagatorTest(unittest.TestCase):
         divides by q^2 only (no P.PBar)"""
         import aloha.create_aloha as create_aloha
         from madmatrix import model_handling
-        expected = {'Fortran': 'PSN3(3) = PSN3(0)',
-                    'CPP': 'PSN3[3] = PSN3[0];',
-                    'Python': 'PSN3[3] = PSN3[0]',
-                    model_handling.MadMatrixALOHAWriter: 'PSN3[3] = fpternary('}
+        expected = {'Fortran': 'PSN3(3) = -PSN3(0)',
+                    'CPP': 'PSN3[3] = -PSN3[0];',
+                    'Python': 'PSN3[3] = -PSN3[0]',
+                    model_handling.MadMatrixALOHAWriter: '-P3[3] / psnQsafe, -PSN3[0] );'}
         saved = (aloha.complex_mass, aloha.unitary_gauge, aloha.loop_mode)
         aloha.complex_mass, aloha.unitary_gauge = False, 2
         try:

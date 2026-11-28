@@ -528,7 +528,7 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
     # massless vector propagator (1PS) is built from the momentum.
     def get_ps_gauge_txt(self, i):
         """Parton-shower gauge: PSN<i> = n/(n.P<i>), n the light-like reference
-        vector (sgn(P0), -vec P/|vec P|), or (sgn(P0), 0, 0, sgn(P0)) when
+        vector (sgn(P0), -vec P/|vec P|), or (sgn(P0), 0, 0, -sgn(P0)) when
         vec P = 0, so that n.P = |P0| + |vec P| (see
         aloha_writers.ALOHAWriterForFortran.get_ps_gauge_txt). Lane by lane
         with fpternary; the divisions use a non-zero |vec P| in every lane. The
@@ -543,7 +543,7 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
                 '      PSN{0}[0] = fpternary( P{0}[0] >= 0.f, psnOne, -psnOne );\n'
                 '      PSN{0}[1] = fpternary( psnQ > 0.f, -P{0}[1] / psnQsafe, psnZero );\n'
                 '      PSN{0}[2] = fpternary( psnQ > 0.f, -P{0}[2] / psnQsafe, psnZero );\n'
-                '      PSN{0}[3] = fpternary( psnQ > 0.f, -P{0}[3] / psnQsafe, PSN{0}[0] );\n'
+                '      PSN{0}[3] = fpternary( psnQ > 0.f, -P{0}[3] / psnQsafe, -PSN{0}[0] );\n'
                 '      const fptype_amp_sv psnNQ = PSN{0}[0] * P{0}[0] + psnQ;\n'
                 '      PSN{0}[0] = PSN{0}[0] / psnNQ;\n'
                 '      PSN{0}[1] = PSN{0}[1] / psnNQ;\n'
