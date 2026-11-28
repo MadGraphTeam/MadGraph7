@@ -7,7 +7,7 @@
 #ifndef RAMBOSAMPLINGKERNELS_H
 #define RAMBOSAMPLINGKERNELS_H 1
 
-#include "mgOnGpuConfig.h"
+#include "MadMatrixConfig.h"
 
 #include "MemoryBuffers.h"
 
@@ -92,7 +92,7 @@ namespace madmatrix
 
   //--------------------------------------------------------------------------
 
-  // Compability port mirroring the massless momenta implementation
+  // Compatibility port mirroring the massless momenta implementation
   // For now own RNG internally (or keep to match Fortran) TODO 
   // rndmom just for interface (maybe delete later) TODO
   class RamboSamplingKernelHost final : public SamplingKernelBase, public NumberOfEvents
@@ -122,13 +122,13 @@ namespace madmatrix
     // The EXTERNAL masses 
     std::vector<double> m_masses;
 
-    // The number of inital particles
+    // The number of initial particles
     const int m_ninitial;
   };
 
   //--------------------------------------------------------------------------
 
-#ifdef MGONGPUCPP_GPUIMPL
+#ifdef MADMATRIX_GPUIMPL
   // A class encapsulating RAMBO phase space sampling on a GPU device
   class MasslessRamboSamplingKernelDevice final : public SamplingKernelBase, public NumberOfEvents
   {

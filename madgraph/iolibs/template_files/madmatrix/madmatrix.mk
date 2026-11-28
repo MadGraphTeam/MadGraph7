@@ -4,7 +4,7 @@
 # Further modified by: S. Hageboeck, D. Massaro, O. Mattelaer, S. Roiser, J. Teig, A. Valassi (2020-2025).
 # Integrated with the MadGraph7 project in Feb 2026.
 
-#=== Check that the user-defined choices of BACKEND, FPTYPE, HELINL, HRDCOD are supported
+#=== Check that the user-defined choices of BACKEND, FPTYPE, HELINL are supported
 #=== Configure default values for these variables if no user-defined choices exist
 
 # Set the default BACKEND (CUDA, HIP or C++/SIMD) choice
@@ -13,12 +13,9 @@ ifeq ($(BACKEND),)
 endif
 
 # Set the default FPTYPE (floating point type) choice
-# NB: this only affects manual 'make' builds (madevent 'launch' builds are controlled by floating_type in run_card.dat)
 ifeq ($(FPTYPE),)
-  # OLD DEFAULT UP TO v1.00.00 INCLUDED (inconsistent with default floating_type='m' in run_card.dat)
-  ###override FPTYPE = d
-  # NEW DEFAULT (#995) AS OF v1.00.01 (now consistent with default floating_type='m' in run_card.dat)
-  override FPTYPE = m
+  # default denom64, consistent with precision='denom64' in run_card.toml
+  override FPTYPE = v
 endif
 
 # Set the default HELINL (inline helicities?) choice
@@ -26,17 +23,12 @@ ifeq ($(HELINL),)
   override HELINL = 0
 endif
 
-# Set the default HRDCOD (hardcode cIPD physics parameters?) choice
-ifeq ($(HRDCOD),)
-  override HRDCOD = 0
-endif
-
 # default USEBUILDDIR = 1
 ifeq ($(USEBUILDDIR),)
   override USEBUILDDIR = 1
 endif
 
-# Check that the user-defined choices of BACKEND, FPTYPE, HELINL, HRDCOD are supported
+# Check that the user-defined choices of BACKEND, FPTYPE, HELINL are supported
 # (NB: use 'filter' and 'words' instead of 'findstring' because they properly handle whitespace-separated words)
 # NB: the CPU backends are the values of the 'cpu_mode' run_card entry; 'auto' picks the
 # widest SIMD flavour supported by the host (see the resolution block further down).
@@ -46,7 +38,7 @@ ifneq ($(words $(filter $(BACKEND), $(SUPPORTED_BACKENDS))),1)
   $(error Invalid backend BACKEND='$(BACKEND)': supported backends are $(foreach backend,$(SUPPORTED_BACKENDS),'$(backend)'))
 endif
 
-# 3 precision macros: amp (MGONGPU_FPTYPE_*), colour (MGONGPU_FPTYPE2_*), momenta/denom (MGONGPU_FPTYPE_MOMENTA_*)
+# 3 precision macros: amp (MADMATRIX_FPTYPE_*), colour (MADMATRIX_FPTYPE2_*), momenta/denom (MADMATRIX_FPTYPE_MOMENTA_*)
 # 5 modes: d=all64, f=all32, m=color32 (colour FP32, momenta+amp FP64), v=denom64 (momenta/denom FP64, colour+amp FP32), e=doubleword expansion (compensated FP64-in-FP32 denom, see MADARITH_DOUBLEEXPANSION below)
 override SUPPORTED_FPTYPES = d f m e v
 ifneq ($(words $(filter $(FPTYPE), $(SUPPORTED_FPTYPES))),1)
@@ -58,9 +50,8 @@ ifneq ($(words $(filter $(HELINL), $(SUPPORTED_HELINLS))),1)
   $(error Invalid helinl HELINL='$(HELINL)': supported helinls are $(foreach helinl,$(SUPPORTED_HELINLS),'$(helinl)'))
 endif
 
-override SUPPORTED_HRDCODS = 0 1
-ifneq ($(words $(filter $(HRDCOD), $(SUPPORTED_HRDCODS))),1)
-  $(error Invalid hrdcod HRDCOD='$(HRDCOD)': supported hrdcods are $(foreach hrdcod,$(SUPPORTED_HRDCODS),'$(hrdcod)'))
+ifneq ($(filter-out 0,$(HRDCOD)),)
+  $(error HRDCOD=$(HRDCOD) is no longer supported: model parameters are always read at runtime (#226))
 endif
 
 # Stop immediately if BACKEND=cuda but nvcc is missing
@@ -79,14 +70,13 @@ endif
 
 #=== Configure MADMATRIX_BUILDDIR
 
-# Build directory "full" tag (used for build lockfiles to prevent mixing builds with different options)
-# NB: the backend name is used as-is ('simd_128', 'scalar', 'cuda', 'hip'...), see TAG below.
-override DIRTAG := $(BACKEND)_$(FPTYPE)_inl$(HELINL)_hrd$(HRDCOD)
-
-# Build directory: build.<BACKEND> by default (USEBUILDDIR=1), or current directory if USEBUILDDIR=0
+# Build directory: build.<BACKEND>_<FPTYPE> by default (USEBUILDDIR=1), or current directory if USEBUILDDIR=0
 # NB: using '=' (not ':=') ensures BACKEND is evaluated lazily after the potential 'auto' resolution
+# NB: FPTYPE is part of the name, as it is of the library names: several FPTYPEs of one
+# backend coexist (an mg7 run with [run] precision_check builds its FPTYPE and FPTYPE=d),
+# and a change of FPTYPE needs no 'make clean'
 ifeq ($(USEBUILDDIR),1)
-  override MADMATRIX_BUILDDIR = build.$(BACKEND)
+  override MADMATRIX_BUILDDIR = build.$(BACKEND)_$(FPTYPE)
 else
   override MADMATRIX_BUILDDIR = .
 endif
@@ -172,7 +162,7 @@ endif
 
 #=== Configure the C++ compiler
 
-CXXFLAGS = $(OPTFLAGS) -std=c++17 -Wall -Wshadow -Wextra
+CXXFLAGS = $(OPTFLAGS) -std=c++20 -Wall -Wshadow -Wextra
 ifeq ($(shell $(CXX) --version | grep ^nvc++),)
   CXXFLAGS += -ffast-math # see issue #117
 endif
@@ -314,7 +304,7 @@ ifeq ($(BACKEND),cuda)
   GPUFLAGS += $(CUDA_INC) $(USE_NVTX) 
 
   # C++ standard
-  GPUFLAGS += -std=c++17 # need CUDA >= 11.2 (see #333): this is enforced in mgOnGpuConfig.h
+  GPUFLAGS += -std=c++20 # need CUDA >= 12.0: this is enforced in MadMatrixConfig.h
 
   # For nvcc, use -maxrregcount to control the maximum number of registries (this does not exist in hipcc)
   # Without -maxrregcount: baseline throughput: 6.5E8 (16384 32 12) up to 7.3E8 (65536 128 12)
@@ -372,7 +362,7 @@ else ifeq ($(BACKEND),hip)
   GPUFLAGS += $(HIP_INC)
 
   # C++ standard
-  GPUFLAGS += -std=c++17
+  GPUFLAGS += -std=c++20
 
 else
 
@@ -409,6 +399,9 @@ else
 endif
 export BACKENDDIR
 
+# Export FPTYPE (used e.g. to name the common library, see MADMATRIX_COMMONLIB below)
+export FPTYPE
+
 #-------------------------------------------------------------------------------
 
 #=== Configure ccache for C++ and CUDA/HIP builds
@@ -438,19 +431,45 @@ ifeq ($(BACKEND),hip)
   override OPTFLAGS = -O2
 endif
 
-# PROFILE=1: reduced optimisation + symbols suitable for profilers (perf, gprof, valgrind...)
+# PROFILE=1: unchanged optimisation (-O3) + symbols and frame pointers for profilers (perf, Adaptyst, gprof, valgrind...)
 # DEBUG=1  : no optimisation + full debug symbols
 # Both flags propagate automatically to src/ sub-makes via MAKEFLAGS.
-# These override the HIP workaround above intentionally: DEBUG in particular must always win.
-ifeq ($(PROFILE),1)
-  override OPTFLAGS = -O2
-else ifeq ($(DEBUG),1)
+# DEBUG overrides the HIP workaround above intentionally: it must always win.
+ifeq ($(DEBUG),1)
   override OPTFLAGS = -O0
 endif
 
+# PCH=1: precompile the standard headers once per build instead of once per file.
+# Every translation unit of a subprocess reparses the same standard headers (~0.3 s
+# each with clang, i.e. most of what a small process costs, six files per
+# subprocess), so for many small processes -- the decay widths, for instance --
+# this makes the build ~3x faster. The precompiled header is shared by all the P*
+# directories (it lives in LIBDIR, tagged like the build) and is made up front by
+# 'commonlib', like the common library. Opt-in, and clang with a C++ (CPU) backend
+# only: other compilers and the GPU compilers have their own requirements. The mg7
+# launcher asks for it from 4 subprocess directories to build (PCH_MIN_SUBPROCESSES):
+# below, the header costs about what it saves.
+PCHFLAGS =
+ifeq ($(PCH),1)
+  ifeq ($(GPUCC),)
+    ifneq ($(shell $(CXX) --version | grep -i clang),)
+      override PCHFILE = $(LIBDIR)/pch_std_$(TAG).h.pch
+      override PCHFLAGS = -include-pch $(PCHFILE)
+    endif
+  endif
+endif
+
 # Dependency on src directory
-# The common library name carries the full BACKEND suffix so each vectorisation/GPU variant is distinct.
-MADMATRIX_COMMONLIB = madmatrix_common_$(BACKEND)
+# The common library name carries the model name and the full BACKEND suffix -- see the
+# matching comment in madmatrix_src.mk for why the model name is required (dlopen
+# collisions across process directories regenerated in different models) -- and, purely
+# for naming consistency with MADMATRIX_LIB, the FPTYPE too; unlike MADMATRIX_LIB this
+# isn't consumed by anything outside these madmatrix makefiles (subprocesses.json never
+# references it directly), so no further propagation is needed for this one.
+# LIBTAG (empty by default) goes into the name of every library of this output: the
+# dynamic loader identifies a library by its name, so two outputs loaded into one
+# process (MadSpin's production and decay matrix elements) need different ones.
+MADMATRIX_COMMONLIB = madmatrix_common$(LIBTAG)_%(model)s_$(BACKEND)_$(FPTYPE)
 LIBFLAGS = -L$(LIBDIR) -l$(MADMATRIX_COMMONLIB)
 INCFLAGS += -I$(SRC) -I$(SRC)/rambo
 
@@ -501,7 +520,7 @@ ifeq ($(USEOPENMP),1)
   ###else ifneq ($(shell $(CXX) --version | egrep '^(Apple clang)'),) # AV for Mac (Apple clang compiler)
   else ifeq ($(UNAME_S),Darwin) # OM for Mac (any compiler)
     override OMPFLAGS = # AV disable OpenMP MT on Apple clang (builds fail in the CI #578)
-    ###override OMPFLAGS = -fopenmp # OM reenable OpenMP MT on Apple clang? (AV Oct 2023: this still fails in the CI)
+    ###override OMPFLAGS = -fopenmp # OM re-enable OpenMP MT on Apple clang? (AV Oct 2023: this still fails in the CI)
   else
     override OMPFLAGS = -fopenmp # enable OpenMP MT by default on all other platforms
     ###override OMPFLAGS = # disable OpenMP MT on all other platforms (default before #575)
@@ -541,14 +560,22 @@ endif
 
 #-------------------------------------------------------------------------------
 
-#=== Set the CUDA/HIP/C++ compiler flags appropriate to user-defined choices of AVX, FPTYPE, HELINL, HRDCOD
+#=== Set the CUDA/HIP/C++ compiler flags appropriate to user-defined choices of AVX, FPTYPE, HELINL
 
 # Set the build flags appropriate to OMPFLAGS
 $(info OMPFLAGS=$(OMPFLAGS))
 CXXFLAGS += $(OMPFLAGS)
 
+# --hel_recycling warm-up probe (make BACKEND=scalar FPTYPE=d HRPROBE=1): the
+# ordinary code with every amplitude recorded, so that the good-helicity scan
+# can report which ones vanish at which helicity (see SigmaKin.cc, MG_HR_PROBE).
+# Built and thrown away by the exporter at generation time.
+ifeq ($(HRPROBE),1)
+  CXXFLAGS += -DMG_HR_PROBE
+endif
+
 # Set the build flags appropriate to each BACKEND choice (example: "make BACKEND=scalar")
-# [NB MGONGPU_PVW512 is needed because "-mprefer-vector-width=256" is not exposed in a macro]
+# [NB MADMATRIX_PVW512 is needed because "-mprefer-vector-width=256" is not exposed in a macro]
 # [See https://gcc.gnu.org/bugzilla/show_bug.cgi?id=96476]
 # [Use 'g++ <buildflags> -E -dM - < /dev/null' to check which #define's are enabled]
 ifeq ($(UNAME_P),ppc64le)
@@ -563,7 +590,7 @@ ifeq ($(UNAME_P),ppc64le)
   endif
 else ifeq ($(UNAME_M),arm64) # ARM on Apple silicon
   ifeq ($(BACKEND),scalar) # this internally undefines __ARM_NEON
-    override AVXFLAGS = -DMGONGPU_NOARMNEON
+    override AVXFLAGS = -DMADMATRIX_NOARMNEON
   else ifeq ($(BACKEND),simd_128) # __ARM_NEON is always defined on Apple silicon
     override AVXFLAGS =
   else ifeq ($(BACKEND),simd_256)
@@ -595,7 +622,7 @@ else ifneq ($(shell $(CXX) --version | grep ^nvc++),) # support nvc++ #531
   else ifeq ($(BACKEND),avx512y)
     override AVXFLAGS = -march=skylake -mprefer-vector-width=256 # AVX512 with 256 width (ymm registers) [DEFAULT for gcc]
   else ifeq ($(BACKEND),simd_512)
-    override AVXFLAGS = -march=skylake -DMGONGPU_PVW512 # AVX512 with 512 width (zmm registers)
+    override AVXFLAGS = -march=skylake -DMADMATRIX_PVW512 # AVX512 with 512 width (zmm registers)
   endif
 else
   ifeq ($(BACKEND),scalar)
@@ -607,7 +634,7 @@ else
   else ifeq ($(BACKEND),avx512y)
     override AVXFLAGS = -march=skylake-avx512 -mprefer-vector-width=256 # AVX512 with 256 width (ymm registers) [DEFAULT for gcc]
   else ifeq ($(BACKEND),simd_512)
-    override AVXFLAGS = -march=skylake-avx512 -DMGONGPU_PVW512 # AVX512 with 512 width (zmm registers)
+    override AVXFLAGS = -march=skylake-avx512 -DMADMATRIX_PVW512 # AVX512 with 512 width (zmm registers)
   endif
 endif
 # For the moment, use AVXFLAGS everywhere (in C++ builds): eventually, use them only in encapsulated implementations?
@@ -616,25 +643,25 @@ ifeq ($(GPUCC),)
 endif
 
 # Set the build flags appropriate to each FPTYPE choice (example: "make FPTYPE=f")
-# 3 precision macros: amp (MGONGPU_FPTYPE_*), colour (MGONGPU_FPTYPE2_*), momenta/denom (MGONGPU_FPTYPE_MOMENTA_*)
+# 3 precision macros: amp (MADMATRIX_FPTYPE_*), colour (MADMATRIX_FPTYPE2_*), momenta/denom (MADMATRIX_FPTYPE_MOMENTA_*)
 # 5 modes: d=all64, f=all32, m=color32 (colour FP32, momenta+amp FP64), v=denom64 (momenta/denom FP64, colour+amp FP32), e=doubleword expansion (compensated FP64-in-FP32 denom, see MADARITH_DOUBLEEXPANSION below)
 $(info FPTYPE='$(FPTYPE)')
 ifeq ($(FPTYPE),d) # all64
-  CXXFLAGS += -DMGONGPU_FPTYPE_DOUBLE -DMGONGPU_FPTYPE2_DOUBLE
-  GPUFLAGS += -DMGONGPU_FPTYPE_DOUBLE -DMGONGPU_FPTYPE2_DOUBLE
+  CXXFLAGS += -DMADMATRIX_FPTYPE_DOUBLE -DMADMATRIX_FPTYPE2_DOUBLE
+  GPUFLAGS += -DMADMATRIX_FPTYPE_DOUBLE -DMADMATRIX_FPTYPE2_DOUBLE
 else ifeq ($(FPTYPE),f) # all32
-  CXXFLAGS += -DMGONGPU_FPTYPE_FLOAT -DMGONGPU_FPTYPE2_FLOAT
-  GPUFLAGS += -DMGONGPU_FPTYPE_FLOAT -DMGONGPU_FPTYPE2_FLOAT
+  CXXFLAGS += -DMADMATRIX_FPTYPE_FLOAT -DMADMATRIX_FPTYPE2_FLOAT
+  GPUFLAGS += -DMADMATRIX_FPTYPE_FLOAT -DMADMATRIX_FPTYPE2_FLOAT
 else ifeq ($(FPTYPE),m) # color32: colour FP32, momenta+amp FP64
-  CXXFLAGS += -DMGONGPU_FPTYPE_DOUBLE -DMGONGPU_FPTYPE2_FLOAT
-  GPUFLAGS += -DMGONGPU_FPTYPE_DOUBLE -DMGONGPU_FPTYPE2_FLOAT
+  CXXFLAGS += -DMADMATRIX_FPTYPE_DOUBLE -DMADMATRIX_FPTYPE2_FLOAT
+  GPUFLAGS += -DMADMATRIX_FPTYPE_DOUBLE -DMADMATRIX_FPTYPE2_FLOAT
 else ifeq ($(FPTYPE),v) # denom64: momenta/denom FP64, colour+amp FP32
   # cppnone/cuda/hip trivial, SIMD denom ex. twice, rest narrowed 
-  GPUFLAGS += -DMGONGPU_FPTYPE_FLOAT -DMGONGPU_FPTYPE2_FLOAT -DMGONGPU_FPTYPE_MOMENTA_DOUBLE
-  CXXFLAGS += -DMGONGPU_FPTYPE_FLOAT -DMGONGPU_FPTYPE2_FLOAT -DMGONGPU_FPTYPE_MOMENTA_DOUBLE
+  GPUFLAGS += -DMADMATRIX_FPTYPE_FLOAT -DMADMATRIX_FPTYPE2_FLOAT -DMADMATRIX_FPTYPE_MOMENTA_DOUBLE
+  CXXFLAGS += -DMADMATRIX_FPTYPE_FLOAT -DMADMATRIX_FPTYPE2_FLOAT -DMADMATRIX_FPTYPE_MOMENTA_DOUBLE
 else ifeq ($(FPTYPE),e)
-  CXXFLAGS += -DMADARITH_DOUBLEEXPANSION -DMGONGPU_FPTYPE_DOUBLE -DMGONGPU_FPTYPE2_FLOAT
-  GPUFLAGS += -DMADARITH_DOUBLEEXPANSION -DMGONGPU_FPTYPE_DOUBLE -DMGONGPU_FPTYPE2_FLOAT
+  CXXFLAGS += -DMADARITH_DOUBLEEXPANSION -DMADMATRIX_FPTYPE_DOUBLE -DMADMATRIX_FPTYPE2_FLOAT
+  GPUFLAGS += -DMADARITH_DOUBLEEXPANSION -DMADMATRIX_FPTYPE_DOUBLE -DMADMATRIX_FPTYPE2_FLOAT
 else
   $(error Unknown FPTYPE='$(FPTYPE)': supported fptypes are $(foreach fptype,$(SUPPORTED_FPTYPES),'$(fptype)'))
 endif
@@ -642,19 +669,10 @@ endif
 # Set the build flags appropriate to each HELINL choice (example: "make HELINL=1")
 $(info HELINL='$(HELINL)')
 ifeq ($(HELINL),1)
-  CXXFLAGS += -DMGONGPU_INLINE_HELAMPS
-  GPUFLAGS += -DMGONGPU_INLINE_HELAMPS
+  CXXFLAGS += -DMADMATRIX_INLINE_HELAMPS
+  GPUFLAGS += -DMADMATRIX_INLINE_HELAMPS
 else ifneq ($(HELINL),0)
   $(error Unknown HELINL='$(HELINL)': only '0' and '1' are supported)
-endif
-
-# Set the build flags appropriate to each HRDCOD choice (example: "make HRDCOD=1")
-$(info HRDCOD='$(HRDCOD)')
-ifeq ($(HRDCOD),1)
-  CXXFLAGS += -DMGONGPU_HARDCODE_PARAM
-  GPUFLAGS += -DMGONGPU_HARDCODE_PARAM
-else ifneq ($(HRDCOD),0)
-  $(error Unknown HRDCOD='$(HRDCOD)': only '0' and '1' are supported)
 endif
 
 #=== Set the CUDA/HIP/C++ compiler and linker flags appropriate to user-defined choices of HASBLAS
@@ -665,7 +683,7 @@ override BLASLIBFLAGS=
 
 # Set the BLASCXXFLAGS and BLASLIBFLAGS build flags appropriate to each HASBLAS choice (example: "make HASBLAS=hasNoBlas")
 ifeq ($(HASBLAS),hasNoBlas)
-  override BLASCXXFLAGS += -DMGONGPU_HAS_NO_BLAS
+  override BLASCXXFLAGS += -DMADMATRIX_HAS_NO_BLAS
 else ifeq ($(HASBLAS),hasBlas)
   ifeq ($(findstring nvcc,$(GPUCC)),nvcc) # Nvidia GPU build
     override BLASLIBFLAGS = -L$(CUDA_HOME)/lib64/ -lcublas
@@ -704,7 +722,7 @@ override CPPBLASCXXFLAGS=
 override CPPBLASLIBFLAGS=
 
 ifeq ($(CPPBLAS),hasBlas)
-  override CPPBLASCXXFLAGS += -DMGONGPU_CPP_HAS_BLAS
+  override CPPBLASCXXFLAGS += -DMADMATRIX_CPP_HAS_BLAS
   override CPPBLASLIBFLAGS += %(cpp_blas_libflags)s
 else ifneq ($(CPPBLAS),hasNoBlas)
   $(error Unknown CPPBLAS='$(CPPBLAS)': only 'hasBlas' and 'hasNoBlas' are supported)
@@ -722,16 +740,15 @@ GPUFLAGS += $(XCOMPILERFLAG) -fPIC
 
 #-------------------------------------------------------------------------------
 
-#=== Configure channelid debugging
-ifneq ($(MADMATRIX_CHANNELID_DEBUG),)
-  CXXFLAGS += -DMGONGPU_CHANNELID_DEBUG
-  GPUFLAGS += -DMGONGPU_CHANNELID_DEBUG
-endif
-
 #=== Configure profiling/debug symbols
 ifneq ($(filter 1,$(PROFILE) $(DEBUG)),)
   CXXFLAGS += -g -fno-omit-frame-pointer
   GPUFLAGS += $(XCOMPILERFLAG) -g $(XCOMPILERFLAG) -fno-omit-frame-pointer
+  # Frame pointers in leaf functions too, for complete stacks (option only exists on x86 and AArch64).
+  ifneq ($(filter x86_64 aarch64 arm64,$(UNAME_M)),)
+    CXXFLAGS += -mno-omit-leaf-frame-pointer
+    GPUFLAGS += $(XCOMPILERFLAG) -mno-omit-leaf-frame-pointer
+  endif
 endif
 
 #-------------------------------------------------------------------------------
@@ -739,13 +756,13 @@ endif
 #=== Configure build directories and build lockfiles ===
 
 # Build lockfile "full" tag (defines full specification of object-file builds that cannot be intermixed)
-# NB: the backend name is used as-is, so it matches DIRTAG above (there is no common prefix to strip)
-override TAG = $(BACKEND)_$(FPTYPE)_inl$(HELINL)_hrd$(HRDCOD)
+# NB: the backend name is used as-is ('simd_128', 'scalar', 'cuda', 'hip'...)
+override TAG = $(BACKEND)_$(FPTYPE)_inl$(HELINL)
 
 # Export TAG (so that there is no need to check/define it again in src/Makefile)
 export TAG
 
-# Build directory for object files: build.<BACKEND> by default, or current directory if USEBUILDDIR=0
+# Build directory for object files: build.<BACKEND>_<FPTYPE> by default, or current directory if USEBUILDDIR=0
 override BUILDDIR = $(MADMATRIX_BUILDDIR)
 
 ###override INCDIR = ../../include
@@ -791,11 +808,64 @@ override RUNTIME =
 processid_short=$(shell basename $(CURDIR))
 ###$(info processid_short=$(processid_short))
 
-MADMATRIX_LIB = madmatrix_$(processid_short)_$(BACKEND)
-objects_lib=$(BUILDDIR)/CPPProcess.o $(BUILDDIR)/color_sum.o $(BUILDDIR)/MatrixElementKernels.o $(BUILDDIR)/CrossSectionKernels.o $(BUILDDIR)/umami.o $(BUILDDIR)/SigmaKin.o
+# The process library name carries LIBTAG (see MADMATRIX_COMMONLIB above), the model
+# name (same %(model)s substitution, and the same dlopen-collision rationale, as
+# MADMATRIX_COMMONLIB above), the process id, the hardware backend, and the
+# floating-point type -- so that libraries built for different models/precisions/backends
+# out of the same process directory never collide, and so that a loader can tell, from
+# the filename alone, exactly which of those a given library on disk was built with
+# (subprocesses.json itself stays agnostic to BACKEND and FPTYPE -- see me_lib_format in
+# madmatrix/output.py -- since a given process directory can be compiled for several of
+# each without regenerating the JSON).
+# HRTAG (HelRecyclingTag.mk, written by madmatrix/hel_recycling_filter.py): a
+# --hel_recycling build for other parameters than the output's own is named after
+# its filter, so that a process that has loaded the library of one filter loads the
+# other one too, rather than the one it already has under the same name.
+-include HelRecyclingTag.mk
+MADMATRIX_LIB = madmatrix$(LIBTAG)_%(model)s_$(processid_short)$(HRTAG)_$(BACKEND)_$(FPTYPE)
+objects_lib=$(BUILDDIR)/CPPProcess.o $(BUILDDIR)/color_sum.o $(BUILDDIR)/umami.o $(BUILDDIR)/SigmaKin.o
+# The spin-density matrices for MadSpin (backend/common/Density.h): C++ backends,
+# and only in the builds madmatrix/density.py asks for (DENSITY=1, the scalar
+# libraries MadSpin loads), not in every library of every output
+ifeq ($(DENSITY)$(GPUCC),1)
+  objects_lib += $(BUILDDIR)/Density.o
+endif
 
-# Backend-owned sources
+# --hel_recycling: the chunks of a big recycled block, in translation units of
+# their own so that they build in parallel (see HelRecyclingChunks.h). CPU only:
+# the GPU backend ignores the recycled build, and so does the warm-up probe.
+ifeq ($(GPUCC),)
+ifneq ($(HRPROBE),1)
+objects_lib += $(patsubst %%.cc,$(BUILDDIR)/%%.o,$(wildcard HelRecyclingChunks_*.cc))
+endif
+# HRMAXMB=<n>: the table size per SIMD page above which the build takes the
+# plain matrix element instead (see hrUseRecycling in
+# backend/{cpu,simd}/SigmaKin.cc; 0: no limit). HRNOBLAS=1: the recycled build
+# makes its color sum row by row even where BLAS is used. Both are read from the
+# environment too, so they reach an mg7 build. SigmaKin.o is rebuilt when they
+# change: the compiler flags are not otherwise a dependency of the objects.
+ifneq ($(HRMAXMB),)
+CXXFLAGS += -DMADMATRIX_HR_MAX_TABLE_MB=$(HRMAXMB)
+endif
+ifneq ($(HRNOBLAS),)
+CXXFLAGS += -DMADMATRIX_HR_NO_BLAS
+endif
+$(BUILDDIR)/.hrflags: FORCE_HRFLAGS
+	@mkdir -p $(BUILDDIR); if [ "$$(cat $@ 2>/dev/null)" != "$(HRMAXMB):$(HRNOBLAS)" ]; then echo "$(HRMAXMB):$(HRNOBLAS)" > $@; fi
+.PHONY: FORCE_HRFLAGS
+FORCE_HRFLAGS:
+$(BUILDDIR)/SigmaKin.o: $(BUILDDIR)/.hrflags
+else
+ifneq ($(wildcard HelRecycling.inc),)
+ifeq ($(filter clean cleanall cleancommon cleanallcommon,$(MAKECMDGOALS)),)
+$(info INFO: --hel_recycling is CPU only: this $(BACKEND) build of $(notdir $(CURDIR)) is the plain matrix element (see backend/gpu/SigmaKin.cc))
+endif
+endif
+endif
+
+# Backend-owned sources (the backend variant first, then what all of them share)
 vpath %%.cc ../../backend/$(BACKENDDIR)
+vpath %%.cc ../../backend/common
 
 # Rambo/random-number sources
 vpath %%.cc ../../src/rambo
@@ -805,6 +875,11 @@ vpath %%.cc ../../src/rambo
 
 # First target (default goal): build the process library (which also builds the common library as a dependency)
 all.$(TAG): $(BUILDDIR)/.build.$(TAG) $(LIBDIR)/lib$(MADMATRIX_LIB).so
+
+# Target: the process library alone, whatever the default goal of the makefile
+# including this one (the standalone one adds check_sa.exe to it)
+.PHONY: lib
+lib: all.$(TAG)
 
 # Target (and build options): address sanitizer #207
 ###CXXLIBFLAGSASAN =
@@ -823,13 +898,6 @@ $(BUILDDIR)/.build.$(TAG):
 	@if [ "$(oldtagsb)" != "" ]; then echo "Cannot build for tag=$(TAG) as old builds exist for other tags:"; echo "  $(oldtagsb)"; echo "Please run 'make clean' first"; echo "If 'make clean' is not enough: run 'make clean USEBUILDDIR=1 BACKEND=$(BACKEND) FPTYPE=$(FPTYPE)' or 'make cleanall'"; exit 1; fi
 	@touch $(BUILDDIR)/.build.$(TAG)
 
-# Apply special build flags only to CrossSectionKernels.o (no fast math, see #117 and #516)
-ifeq ($(shell $(CXX) --version | grep ^nvc++),)
-$(BUILDDIR)/CrossSectionKernels.o: CXXFLAGS := $(filter-out -ffast-math,$(CXXFLAGS))
-$(BUILDDIR)/CrossSectionKernels.o: CXXFLAGS += -fno-fast-math
-$(BUILDDIR)/CrossSectionKernels.o: GPUFLAGS += $(XCOMPILERFLAG) -fno-fast-math
-endif
-
 # Avoid "warning: builtin __has_trivial_... is deprecated; use __is_trivially_... instead" in GPUCC with icx2023 (#592)
 ifneq ($(shell $(CXX) --version | egrep '^(Intel)'),)
 ifneq ($(GPUCC),)
@@ -845,9 +913,9 @@ endif
 # incompatible backends (different BACKEND, FPTYPE, etc.) in the same directory.
 # Use USEBUILDDIR=1 to build for multiple backends simultaneously without cleaning.
 ifeq ($(GPUCC),)
-$(BUILDDIR)/%%.o : %%.cc *.h ../../backend/$(BACKENDDIR)/*.h ../../backend/common/*.h $(SRC)/*.h $(SRC)/rambo/*.h $(BUILDDIR)/.build.$(TAG)
+$(BUILDDIR)/%%.o : %%.cc *.h ../../backend/$(BACKENDDIR)/*.h ../../backend/common/*.h $(SRC)/*.h $(SRC)/rambo/*.h $(BUILDDIR)/.build.$(TAG) $(PCHFILE)
 	@if [ ! -d $(BUILDDIR) ]; then echo "mkdir -p $(BUILDDIR)"; mkdir -p $(BUILDDIR); fi
-	$(CXX) $(CPPFLAGS) $(INCFLAGS) $(CXXFLAGS) -c $< -o $@
+	$(CXX) $(CPPFLAGS) $(INCFLAGS) $(CXXFLAGS) $(PCHFLAGS) -c $< -o $@
 else
 $(BUILDDIR)/%%.o : %%.cc *.h ../../backend/$(BACKENDDIR)/*.h ../../backend/common/*.h $(SRC)/*.h $(SRC)/rambo/*.h $(BUILDDIR)/.build.$(TAG)
 	@if [ ! -d $(BUILDDIR) ]; then echo "mkdir -p $(BUILDDIR)"; mkdir -p $(BUILDDIR); fi
@@ -857,7 +925,19 @@ endif
 #-------------------------------------------------------------------------------
 
 # Target (and build rules): common (src) library
-commonlib : $(LIBDIR)/lib$(MADMATRIX_COMMONLIB).so
+commonlib : $(LIBDIR)/lib$(MADMATRIX_COMMONLIB).so $(PCHFILE)
+
+# The precompiled standard headers (PCH=1), see above. Like the common library
+# they are made once, up front, by whoever owns the build.
+ifneq ($(PCHFILE),)
+ifeq ($(MADMATRIX_COMMONLIB_EXTERNAL),1)
+$(PCHFILE): ;
+else
+$(PCHFILE): ../../backend/common/pch_std.h $(BUILDDIR)/.build.$(TAG)
+	@mkdir -p $(LIBDIR)
+	$(CXX) $(CPPFLAGS) $(INCFLAGS) $(CXXFLAGS) -x c++-header $< -o $@
+endif
+endif
 
 # The common library is shared by every P* directory. When several of them are
 # built concurrently (SubProcesses/makefile fanning out under 'make -j N'), they
@@ -868,7 +948,7 @@ ifeq ($(MADMATRIX_COMMONLIB_EXTERNAL),1)
 $(LIBDIR)/lib$(MADMATRIX_COMMONLIB).so: ;
 else
 $(LIBDIR)/lib$(MADMATRIX_COMMONLIB).so: $(SRC)/*.h $(SRC)/*.cc $(BUILDDIR)/.build.$(TAG)
-	$(MAKE) -C $(SRC) BACKEND=$(BACKEND) LIBDIR=$(LIBDIR)
+	$(MAKE) -C $(SRC) BACKEND=$(BACKEND) FPTYPE=$(FPTYPE) LIBDIR=$(LIBDIR)
 endif
 
 #-------------------------------------------------------------------------------
@@ -971,20 +1051,26 @@ $(addprefix commonlib.,$(BLDBACKENDS)): commonlib.%%:
 clean:
 ifeq ($(USEBUILDDIR),1)
 	rm -rf $(BUILDDIR)
+ifneq ($(MADMATRIX_COMMONLIB_EXTERNAL),1)
+	$(MAKE) -C $(SRC) clean BACKEND=$(BACKEND) FPTYPE=$(FPTYPE) LIBDIR=$(LIBDIR)
+endif
 else
 	rm -f $(BUILDDIR)/.build.* $(BUILDDIR)/*.o
 	rm -f $(LIBDIR)/lib$(MADMATRIX_LIB).so
 	rm -f $(BACKEND_LOG)
 ifneq ($(MADMATRIX_COMMONLIB_EXTERNAL),1)
-	$(MAKE) -C $(SRC) clean BACKEND=$(BACKEND) LIBDIR=$(LIBDIR)
+	$(MAKE) -C $(SRC) clean BACKEND=$(BACKEND) FPTYPE=$(FPTYPE) LIBDIR=$(LIBDIR)
 endif
 endif
 
-# cleanall: remove objects and libraries for ALL backends.
+# cleanall: remove objects and libraries for ALL backends and FPTYPEs.
+# (NB: MADMATRIX_LIB itself only names one BACKEND/FPTYPE combination -- see
+# its own definition above -- so this globs for all of them explicitly,
+# rather than just removing $(MADMATRIX_LIB) as 'clean' above does.)
 cleanall:
 	rm -rf build.*
 	rm -f ./.build.* ./*.o
-	rm -f $(LIBDIR)/libmadmatrix_$(processid_short)_*.so
+	rm -f $(LIBDIR)/libmadmatrix_%(model)s_$(processid_short)_*.so
 ifneq ($(MADMATRIX_COMMONLIB_EXTERNAL),1)
 	$(MAKE) -C $(SRC) cleanall LIBDIR=$(LIBDIR)
 endif
@@ -993,7 +1079,7 @@ endif
 # for the SubProcesses dispatcher, which owns the common library while the P*
 # directories are cleaned in parallel with MADMATRIX_COMMONLIB_EXTERNAL=1.
 cleancommon:
-	$(MAKE) -C $(SRC) clean BACKEND=$(BACKEND) LIBDIR=$(LIBDIR)
+	$(MAKE) -C $(SRC) clean BACKEND=$(BACKEND) FPTYPE=$(FPTYPE) LIBDIR=$(LIBDIR)
 
 cleanallcommon:
 	$(MAKE) -C $(SRC) cleanall LIBDIR=$(LIBDIR)

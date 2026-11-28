@@ -1,5 +1,1 @@
-
-C     Here are the propagators
-      PMASS( -1,   1)  = ABS(MDL_MW)
-      PWIDTH( -1,   1) = ABS(MDL_WW)
-      POW( -1,   1) = 2
+../../_shared/IOExportEWSudTest%test_ppzz_ewsudakov%%SubProcesses%P0_bbx_zz%born_props.inc

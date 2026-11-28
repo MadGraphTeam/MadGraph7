@@ -8,6 +8,10 @@ c
       logical         fixed_ren_scale,fixed_fac_scale1, fixed_fac_scale2,fixed_couplings,hmult
       logical         fixed_extra_scale
       integer         ickkw,nhmult,asrwgtflavor, dynamical_scale_choice
+c     floor on a dynamical renormalisation scale, so that alpha_s is not
+c     evaluated at or below its Landau pole (NLO: minscaleR in setscales.f)
+      double precision min_ren_scale
+      parameter (min_ren_scale=2d0)
 
 c     EVA      
       integer ievo_eva,evaorder,eva_xcut
@@ -67,9 +71,15 @@ c
       logical clusinfo
       double precision lhe_version
       COMMON/TO_LHEFORMAT/lhe_version,clusinfo
+c
+c     MLM: start the shower of the non-jet particles from the hardest scale
+c     of the event, not sqrt(s) (run_card mlm_shower_start = hardest_scale)
+c
+      logical mlm_hardest_shower
+      common/to_mlm_shower/mlm_hardest_shower
 
 c     
-C     Controls wheter to perform Monte-Carlo sampling over grouped subprocesses
+C     Controls whether to perform Monte-Carlo sampling over grouped subprocesses
 C
       logical MC_grouped_subproc
       common/to_MC_grouped_subproc/MC_grouped_subproc
@@ -111,6 +121,11 @@ c
 
        double precision small_width_treatment
        common/narrow_width/small_width_treatment
+
+c      fraction of the cross-section the overweight events of the refine may
+c      carry (negative: maximum weight from the 99% quantile, see store_events)
+       double precision max_overweight_truncation
+       common/to_overweight/max_overweight_truncation
 
        double precision tmin_for_channel
        integer sde_strat ! 1 means standard single diagram enhancement strategy,

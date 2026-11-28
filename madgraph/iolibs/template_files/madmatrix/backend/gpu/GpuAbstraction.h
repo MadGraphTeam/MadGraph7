@@ -7,7 +7,7 @@
 #ifndef MG5AMC_GPUABSTRACTION_H
 #define MG5AMC_GPUABSTRACTION_H 1
 
-#include "mgOnGpuConfig.h"
+#include "MadMatrixConfig.h"
 
 #include <cassert>
 
@@ -15,7 +15,7 @@
 
 #ifdef __CUDACC__ // this must be __CUDACC__
 
-#ifndef MGONGPU_HAS_NO_BLAS
+#ifndef MADMATRIX_HAS_NO_BLAS
 #include "cublas_v2.h"
 #endif
 
@@ -29,6 +29,8 @@
 
 #define gpuMemcpy( dstData, srcData, srcBytes, func ) checkGpu( cudaMemcpy( dstData, srcData, srcBytes, func ) )
 #define gpuMemset( data, value, bytes ) checkGpu( cudaMemset( data, value, bytes ) )
+#define gpuMemcpyAsync( dstData, srcData, srcBytes, func, stream ) checkGpu( cudaMemcpyAsync( dstData, srcData, srcBytes, func, stream ) )
+#define gpuMemsetAsync( data, value, bytes, stream ) checkGpu( cudaMemsetAsync( data, value, bytes, stream ) )
 #define gpuMemcpyHostToDevice cudaMemcpyHostToDevice
 #define gpuMemcpyDeviceToHost cudaMemcpyDeviceToHost
 #define gpuMemcpyDeviceToDevice cudaMemcpyDeviceToDevice
@@ -41,6 +43,7 @@
 #define gpuGetSymbolAddress( devPtr, symbol ) checkGpu( cudaGetSymbolAddress( devPtr, symbol ) )
 
 #define gpuSetDevice cudaSetDevice
+#define gpuGetDevice cudaGetDevice
 #define gpuDeviceSynchronize cudaDeviceSynchronize
 #define gpuDeviceReset cudaDeviceReset
 
@@ -51,6 +54,7 @@
 
 #define gpuStream_t cudaStream_t
 #define gpuStreamCreate( pStream ) checkGpu( cudaStreamCreate( pStream ) )
+#define gpuStreamCreateNonBlocking( pStream ) checkGpu( cudaStreamCreateWithFlags( pStream, cudaStreamNonBlocking ) )
 #define gpuStreamDestroy( stream ) checkGpu( cudaStreamDestroy( stream ) )
 #define gpuMallocAsync( ptr, size, stream ) checkGpu( cudaMallocAsync( ptr, size, stream ) )
 #define gpuFreeAsync( ptr, stream ) checkGpu( cudaFreeAsync( ptr, stream ) )
@@ -58,7 +62,7 @@
 
 #define gpuBlasStatus_t cublasStatus_t
 #define GPUBLAS_STATUS_SUCCESS CUBLAS_STATUS_SUCCESS
-#ifndef MGONGPU_HAS_NO_BLAS
+#ifndef MADMATRIX_HAS_NO_BLAS
 #define gpuBlasHandle_t cublasHandle_t
 #else
 #define gpuBlasHandle_t void // hack to keep the same API also in noBLAS builds
@@ -84,7 +88,7 @@
 
 #elif defined __HIPCC__
 
-#ifndef MGONGPU_HAS_NO_BLAS
+#ifndef MADMATRIX_HAS_NO_BLAS
 #include "hipblas/hipblas.h"
 #endif
 
@@ -98,6 +102,8 @@
 
 #define gpuMemcpy( dstData, srcData, srcBytes, func ) checkGpu( hipMemcpy( dstData, srcData, srcBytes, func ) )
 #define gpuMemset( data, value, bytes ) checkGpu( hipMemset( data, value, bytes ) )
+#define gpuMemcpyAsync( dstData, srcData, srcBytes, func, stream ) checkGpu( hipMemcpyAsync( dstData, srcData, srcBytes, func, stream ) )
+#define gpuMemsetAsync( data, value, bytes, stream ) checkGpu( hipMemsetAsync( data, value, bytes, stream ) )
 #define gpuMemcpyHostToDevice hipMemcpyHostToDevice
 #define gpuMemcpyDeviceToHost hipMemcpyDeviceToHost
 #define gpuMemcpyDeviceToDevice hipMemcpyDeviceToDevice
@@ -110,6 +116,7 @@
 #define gpuGetSymbolAddress( devPtr, symbol ) checkGpu( hipGetSymbolAddress( devPtr, symbol ) )
 
 #define gpuSetDevice hipSetDevice
+#define gpuGetDevice hipGetDevice
 #define gpuDeviceSynchronize hipDeviceSynchronize
 #define gpuDeviceReset hipDeviceReset
 
@@ -120,6 +127,7 @@
 
 #define gpuStream_t hipStream_t
 #define gpuStreamCreate( pStream ) checkGpu( hipStreamCreate( pStream ) )
+#define gpuStreamCreateNonBlocking( pStream ) checkGpu( hipStreamCreateWithFlags( pStream, hipStreamNonBlocking ) )
 #define gpuStreamDestroy( stream ) checkGpu( hipStreamDestroy( stream ) )
 #define gpuMallocAsync( ptr, size, stream ) checkGpu( hipMallocAsync( ptr, size, stream ) )
 #define gpuFreeAsync( ptr, stream ) checkGpu( hipFreeAsync( ptr, stream ) )
@@ -127,7 +135,7 @@
 
 #define gpuBlasStatus_t hipblasStatus_t
 #define GPUBLAS_STATUS_SUCCESS HIPBLAS_STATUS_SUCCESS
-#ifndef MGONGPU_HAS_NO_BLAS
+#ifndef MADMATRIX_HAS_NO_BLAS
 #define gpuBlasHandle_t hipblasHandle_t
 #else
 #define gpuBlasHandle_t void // hack to keep the same API also in noBLAS builds
@@ -153,7 +161,7 @@
 
 //--------------------------------------------------------------------------
 
-#ifdef MGONGPU_FPTYPE2_FLOAT
+#ifdef MADMATRIX_FPTYPE2_FLOAT
 #define gpuBlasTaxpy gpuBlasSaxpy
 #define gpuBlasTdot gpuBlasSdot
 #define gpuBlasTgemv gpuBlasSgemv

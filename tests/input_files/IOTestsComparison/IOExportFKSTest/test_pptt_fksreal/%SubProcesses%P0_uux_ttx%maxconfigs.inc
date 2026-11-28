@@ -1,2 +1,1 @@
-      INTEGER LMAXCONFIGS
-      PARAMETER (LMAXCONFIGS=5)
+../../_shared/IOExportFKSTest%test_pptt_fksreal%%SubProcesses%P0_gg_ttx%maxconfigs.inc

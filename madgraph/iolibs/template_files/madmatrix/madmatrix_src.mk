@@ -47,7 +47,7 @@ endif
 # Use the build lockfile "full" tag exported from the subprocess Makefile
 ###$(info TAG=$(TAG))
 
-# Build directory for object files: current directory by default, or build.<BACKEND> if USEBUILDDIR==1
+# Build directory for object files: current directory by default, or build.<BACKEND>_<FPTYPE> if USEBUILDDIR==1
 ###$(info Current directory is $(shell pwd))
 override BUILDDIR = $(MADMATRIX_BUILDDIR)
 
@@ -66,8 +66,17 @@ endif
 #=== Makefile TARGETS and build rules below
 #===============================================================================
 
-# The common library name carries the full BACKEND suffix so each vectorisation/GPU variant is distinct.
-MADMATRIX_COMMONLIB = madmatrix_common_$(BACKEND)
+# The common library name carries the model name and the full BACKEND suffix, so each
+# vectorisation/GPU variant is distinct AND libraries from different regenerated model
+# directories (eg the same process regenerated in several models and loaded into one
+# program) never collide: dlopen resolves a bare NEEDED entry by matching any
+# already-loaded library of that name anywhere in the process, regardless of RUNPATH,
+# so two "libmadmatrix_common_<backend>.so" from different models would otherwise
+# silently alias -- the second model's process code ends up bound to the first
+# model's Parameters implementation. FPTYPE is appended too, purely for naming
+# consistency with MADMATRIX_LIB (SubProcesses/madmatrix.mk); FPTYPE is exported from
+# there, same as BACKEND. LIBTAG as well, see madmatrix.mk.
+MADMATRIX_COMMONLIB = madmatrix_common$(LIBTAG)_%(model)s_$(BACKEND)_$(FPTYPE)
 
 # Name recorded in the library itself, and hence in whatever links against it.
 # Without it the linker bakes in the absolute build path (LIBDIR), so the process
@@ -97,7 +106,7 @@ $(BUILDDIR)/.build.$(TAG):
 #-------------------------------------------------------------------------------
 
 # Generic target and build rules: objects from C++ or CUDA/HIP compilation.
-# Plain .o suffix — the BUILDDIR (e.g. build.simd_256/) provides backend separation.
+# Plain .o suffix — the BUILDDIR (e.g. build.simd_256_v/) provides backend and FPTYPE separation.
 # Use USEBUILDDIR=1 to build for multiple backends simultaneously without cleaning.
 ifeq ($(GPUCC),)
 $(BUILDDIR)/%%.o : %%.cc *.h $(BUILDDIR)/.build.$(TAG)
@@ -111,7 +120,7 @@ endif
 
 #-------------------------------------------------------------------------------
 
-objects=$(addprefix $(BUILDDIR)/, read_slha.o Parameters.o)
+objects=$(addprefix $(BUILDDIR)/, read_slha.o Parameters.o HelRecyclingScratch.o)
 
 # Target (and build rules): common (src) library
 ifeq ($(GPUCC),)

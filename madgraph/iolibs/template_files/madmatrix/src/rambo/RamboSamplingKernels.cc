@@ -6,7 +6,7 @@
 
 #include "RamboSamplingKernels.h"
 
-#ifdef MGONGPUCPP_GPUIMPL
+#ifdef MADMATRIX_GPUIMPL
 #include "GpuRuntime.h"
 #endif
 #include "MemoryAccessMomenta.h"
@@ -138,7 +138,7 @@ namespace madmatrix
     for( size_t ievt = 0; ievt < nevt(); ++ievt )
     {
       // Clas. RAMBO returns [E,px,py,pz] vector per ex. particle
-      // own RNG, intial final once
+      // own RNG, initial final once
       // For reproducibility betwn fptype = FP32/FP64 generation in FP64
       double wgt = 0.;
       const std::vector<std::vector<double>> point =
@@ -153,7 +153,7 @@ namespace madmatrix
 
   //--------------------------------------------------------------------------
 
-#ifdef MGONGPUCPP_GPUIMPL
+#ifdef MADMATRIX_GPUIMPL
   MasslessRamboSamplingKernelDevice::MasslessRamboSamplingKernelDevice( const fptype energy,               // input: energy
                                                         const BufferRndNumMomenta& rndmom, // input: random numbers in [0,1]
                                                         BufferMomenta& momenta,            // output: momenta
@@ -196,7 +196,7 @@ namespace madmatrix
 
   //--------------------------------------------------------------------------
 
-#ifdef MGONGPUCPP_GPUIMPL
+#ifdef MADMATRIX_GPUIMPL
   __global__ void
   getMomentaInitialDevice( const fptype energy,
                            fptype_momenta* momenta )
@@ -208,7 +208,7 @@ namespace madmatrix
 
   //--------------------------------------------------------------------------
 
-#ifdef MGONGPUCPP_GPUIMPL
+#ifdef MADMATRIX_GPUIMPL
   void
   MasslessRamboSamplingKernelDevice::getMomentaInitial()
   {
@@ -218,7 +218,7 @@ namespace madmatrix
 
   //--------------------------------------------------------------------------
 
-#ifdef MGONGPUCPP_GPUIMPL
+#ifdef MADMATRIX_GPUIMPL
   __global__ void
   getMomentaFinalDevice( const fptype energy,
                          const fptype* rndmom,
@@ -232,7 +232,7 @@ namespace madmatrix
 
   //--------------------------------------------------------------------------
 
-#ifdef MGONGPUCPP_GPUIMPL
+#ifdef MADMATRIX_GPUIMPL
   void
   MasslessRamboSamplingKernelDevice::getMomentaFinal()
   {

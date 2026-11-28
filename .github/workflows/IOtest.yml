@@ -3,13 +3,12 @@
 
 name: running IOTests
 on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
   push:
-    # All branches, no tags: a release tag points at a commit that already
-    # ran this suite when it was pushed to main, and release.yml gates on
-    # that main run rather than re-testing the same tree. '**' is needed
-    # over '*' so branch names containing a slash still match.
+    # main only: other branches run through workflow_dispatch
     branches:
-      - '**'
+      - main
     paths-ignore:
       - 'docs/**'
 #      - '.github/**'
@@ -39,30 +38,29 @@ jobs:
 
   # IOTest framework self-tests (from unittest_2)
 
-
   IOtest_bundle_1:
     # former jobs, run one after the other: IOtest_iotest_examples
-    #   IOtest_modification_to_cuts IOtest_fks IOtest_fd_gauge IOtest_export
+    #   IOtest_fks IOtest_fd_gauge IOtest_export
     #   IOtest_unit_proc IOtest_ewsudakov
     # Each keeps its own steps, run even when an earlier one failed.
-    runs-on: ubuntu-24.04
+    # Runs on the self-hosted alma10 runners (cern1, ...) to spare the hosted queue;
+    # fork PRs stay on ubuntu-24.04 so outside code never runs on our machines.
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || fromJSON('["self-hosted", "alma10"]') }}
+    if: ${{ (github.event_name != 'pull_request' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.fork == true)) || (github.event_name == 'pull_request') }}
     steps:
       - uses: actions/checkout@v5
+      - uses: ./.github/actions/clean_tmp
+      # numpy (madgraph needs it) comes with the pip cache: a fresh self-hosted
+      # machine has none in ~/.local until some other job installs it there
+      - uses: ./.github/actions/checkout_mg5
+      - uses: ./.github/actions/restore-pip-cache
 
       # ---- IOtest_iotest_examples ----
       - name: "IOtest_iotest_examples: test IOTest framework examples"
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py testIO_IOTestWrappedWithSetUP testIO_MyHandwrittenIOTest testIO_MyCustomNameIOTestWithPathRegExpr testIO_MyCustomNameIOTestWrapped testIO_MyCustomNameIOTestWrappedWithReturnPath testIO_MySimpleIOTestWrapped -t0
-
-      # ---- IOtest_modification_to_cuts ----
-      # MadWeight IOTest (from unittest_0 and test_additional_unittest)
-      - name: "IOtest_modification_to_cuts: test testIO_modification_to_cuts"
-        if: ${{ !cancelled() }}
-        run: |
-            cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py testIO_modification_to_cuts -t0
+            ./tests/test_manager.py testIO_IOTestWrappedWithSetUP testIO_MyHandwrittenIOTest testIO_MyCustomNameIOTestWithPathRegExpr testIO_MyCustomNameIOTestWrapped testIO_MyCustomNameIOTestWrappedWithReturnPath testIO_MySimpleIOTestWrapped test_iotest_fortran_comments_are_ignored test_iotest_once_rule_keeps_first_file_of_each_name test_iotest_identical_references_are_shared -t0
 
       # ---- IOtest_fks ----
       # FKS exporter IOTests (from unittest_18_1 and unittest_18_2)
@@ -106,12 +104,37 @@ jobs:
             cd $GITHUB_WORKSPACE
             ./tests/test_manager.py testIO_test_pptt_ewsudakovSA testIO_test_ppzz_ewsudakov -t0
 
+      # Leave /tmp empty for the next job on this self-hosted machine.
+      - if: always()
+        uses: ./.github/actions/clean_tmp
+      - name: Cancel the other CI runs of this commit (fail fast)
+        if: ${{ failure() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-ci') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh run list --repo "$REPO" --commit "$HEAD_SHA" --event pull_request --limit 300 \
+            --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId' |
+          while read -r id; do
+            [ "$id" = "$RUN_ID" ] || gh run cancel "$id" --repo "$REPO" || true
+          done
+          gh run cancel "$RUN_ID" --repo "$REPO" || true
 
   # Loop squared-order IOTest – needs UFO model cache (from unittest_29)
   IOtest_loop_sqso:
-    runs-on: ubuntu-24.04
+    # Runs on the self-hosted alma10 runners (cern1, ...) to spare the hosted queue;
+    # fork PRs stay on ubuntu-24.04 so outside code never runs on our machines.
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || fromJSON('["self-hosted", "alma10"]') }}
+    if: ${{ (github.event_name != 'pull_request' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.fork == true)) || (github.event_name == 'pull_request') }}
     steps:
       - uses: actions/checkout@v5
+      - uses: ./.github/actions/clean_tmp
+      # numpy (madgraph needs it) comes with the pip cache: a fresh self-hosted
+      # machine has none in ~/.local until some other job installs it there
+      - uses: ./.github/actions/checkout_mg5
+      - uses: ./.github/actions/restore-pip-cache
       - uses: ./.github/actions/restore_ufomodel
       - name: test loop squared order IO test
         run: |
@@ -119,28 +142,49 @@ jobs:
             cp Template/LO/Source/.make_opts Template/LO/Source/make_opts
             ./tests/test_manager.py testIO_Loop_sqso_uux_ddx -t0
 
+      # Leave /tmp empty for the next job on this self-hosted machine.
+      - if: always()
+        uses: ./.github/actions/clean_tmp
+      - name: Cancel the other CI runs of this commit (fail fast)
+        if: ${{ failure() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-ci') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh run list --repo "$REPO" --commit "$HEAD_SHA" --event pull_request --limit 300 \
+            --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId' |
+          while read -r id; do
+            [ "$id" = "$RUN_ID" ] || gh run cancel "$id" --repo "$REPO" || true
+          done
+          gh run cancel "$RUN_ID" --repo "$REPO" || true
 
   IOtest_bundle_2:
-    # former jobs, run one after the other: IOtest_acceptance_proc
-    #   IOtest_matchbox
-    # Each keeps its own steps, run even when an earlier one failed.
-    runs-on: ubuntu-24.04
+    # merged jobs, run one after the other: IOtest_bundle_2 IOtest_bundle_3
+    # Each keeps its own steps, run even when an earlier one failed; one
+    # job restores the caches once instead of once per former job.
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || fromJSON('["self-hosted", "alma10", "large"]') }}
+    if: ${{ (github.event_name != 'pull_request' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.fork == true)) || (github.event_name == 'pull_request') }}
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/clean_tmp
       - uses: ./.github/actions/checkout_mg5
-      - uses: ./.github/actions/restore_all
+      - uses: ./.github/actions/restore_heptools
+      - uses: ./.github/actions/restore_ufomodel
+      - uses: ./.github/actions/restore-pip-cache
 
       # ---- IOtest_acceptance_proc ----
       # ---------------------------------------------------------------------------
       # IOTests from acceptance tests (HEP tools cache required)
       # ---------------------------------------------------------------------------
-      # Acceptance and unit proc output IOTests (from acceptancetest_0)
+      # Acceptance proc output IOTests (from acceptancetest_0). The unit ones
+      # (testIO_UnitProcOutputIOTests) run in IOtest_bundle_1.
       - name: "IOtest_acceptance_proc: test acceptance proc output IO tests"
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
             ./tests/test_manager.py testIO_AcceptanceProcOutputIOTests -pA -t0 -l INFO
-            ./tests/test_manager.py testIO_UnitProcOutputIOTests -pA -t0 -l INFO
 
       # ---- IOtest_matchbox ----
       # MatchBox output IOTest (from acceptancetest_77)
@@ -150,17 +194,6 @@ jobs:
             cd $GITHUB_WORKSPACE
             export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/home/runner/work/mg5amcnlo/mg5amcnlo/HEPTools/lib
             ./tests/test_manager.py testIO_MatchBoxOutput -pA -t0 -l INFO
-
-
-  IOtest_bundle_3:
-    # former jobs, run one after the other: IOtest_TIR IOtest_loop_induced
-    # Each keeps its own steps, run even when an earlier one failed.
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/checkout@v4
-      - uses: ./.github/actions/checkout_mg5
-      - uses: ./.github/actions/restore-pip-cache
-      - uses: ./.github/actions/restore_all
 
       # ---- IOtest_TIR ----
       # TIR output IOTest (from acceptancetest_70)
@@ -181,15 +214,54 @@ jobs:
             export LD_LIBRARY_PATH=$LD_LIBRARY_PATH:/home/runner/work/mg5amcnlo/mg5amcnlo/HEPTools/lib
             ./tests/test_manager.py testIO_loop_induced_standalone_output -pA -t0 -l INFO
 
+      # Leave /tmp empty for the next job on this self-hosted machine.
+      - if: always()
+        uses: ./.github/actions/clean_tmp
+      - name: Cancel the other CI runs of this commit (fail fast)
+        if: ${{ failure() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-ci') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh run list --repo "$REPO" --commit "$HEAD_SHA" --event pull_request --limit 300 \
+            --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId' |
+          while read -r id; do
+            [ "$id" = "$RUN_ID" ] || gh run cancel "$id" --repo "$REPO" || true
+          done
+          gh run cancel "$RUN_ID" --repo "$REPO" || true
 
   # Gnuplot histogram output IOTest (from acceptancetest_100)
   IOtest_gnuplot:
-    runs-on: ubuntu-24.04
+    # Runs on the self-hosted alma10 runners (cern1, ...) to spare the hosted queue;
+    # fork PRs stay on ubuntu-24.04 so outside code never runs on our machines.
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || fromJSON('["self-hosted", "alma10"]') }}
+    if: ${{ (github.event_name != 'pull_request' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.fork == true)) || (github.event_name == 'pull_request') }}
     steps:
       - uses: actions/checkout@v4
+      - uses: ./.github/actions/clean_tmp
       - uses: ./.github/actions/checkout_mg5
       - uses: ./.github/actions/restore-pip-cache
       - name: test gnuplot histogram output IO test
         run: |
             cd $GITHUB_WORKSPACE
             ./tests/test_manager.py testIO_gnuplot_histo_output -pA -t0 -l INFO
+
+      # Leave /tmp empty for the next job on this self-hosted machine.
+      - if: always()
+        uses: ./.github/actions/clean_tmp
+      - name: Cancel the other CI runs of this commit (fail fast)
+        if: ${{ failure() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-ci') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh run list --repo "$REPO" --commit "$HEAD_SHA" --event pull_request --limit 300 \
+            --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId' |
+          while read -r id; do
+            [ "$id" = "$RUN_ID" ] || gh run cancel "$id" --repo "$REPO" || true
+          done
+          gh run cancel "$RUN_ID" --repo "$REPO" || true

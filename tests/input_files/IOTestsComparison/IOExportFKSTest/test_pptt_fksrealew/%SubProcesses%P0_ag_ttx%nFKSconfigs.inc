@@ -1,4 +1,1 @@
-      INTEGER FKS_CONFIGS
-      PARAMETER (FKS_CONFIGS=7)
-
-
+../../_shared/IOExportFKSTest%test_pptt_fksrealew%%SubProcesses%P0_ag_ttx%nFKSconfigs.inc

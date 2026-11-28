@@ -47,6 +47,10 @@ C
       INTEGER CURR_RANK, SGN
       INTEGER CURR_INDEX
       INTEGER CURR_MAXCOEF
+      INTEGER LAST_POLE_MODE
+      LOGICAL COMPUTE_UV,COMPUTE_IR,LAST_UV,LAST_IR
+      DATA LAST_POLE_MODE/-2/
+      DATA LAST_UV,LAST_IR/.TRUE.,.TRUE./
       REAL*8 RBUFF(0:3)
 
       INTEGER COEFMAP_ZERO(0:LOOPMAXCOEFS-1)
@@ -109,7 +113,7 @@ C     These global variables cache the coefficients already computed
 C      by COLLIER
 C     so that they can be reused. In particular, in CTMODE 2, the
 C      cached ERROR 
-C     quantities for eahc rank will be used to make use of COLLIER's
+C     quantities for each rank will be used to make use of COLLIER's
 C      internal
 C     assessment of the numerical accuracy.
 C     
@@ -146,6 +150,34 @@ C     Initialize COLLIER if needed
         COLLIERINIT=.FALSE.
         CALL INITCOLLIER()
         CALL CITE('Denner:2016kdg','one-loop reduction with COLLIER')
+      ENDIF
+
+C     Pole selection is part of the tensor-cache key.  Preserve the
+C      legacy
+C     booleans, so returning to mode -1 restores the caller's old
+C      choices.
+      CALL ML_LOOP_POLE_FLAGS(COMPUTE_UV,COMPUTE_IR)
+      IF(LAST_POLE_MODE.NE.LOOPPOLEMODE.OR.(LAST_UV.NEQV.COMPUTE_UV)
+     $ .OR.(LAST_IR.NEQV.COMPUTE_IR)) THEN
+        IF(LAST_POLE_MODE.NE.-2) THEN
+          CALL ML5_0_CLEAR_COLLIER_CACHE()
+          IF(COLLIERGLOBALCACHE.NE.0) THEN
+            IF(COLLIERGLOBALCACHE.EQ.-1) THEN
+              CALL INITCACHESYSTEM_CLL(N_CACHES*NPROCS,MAXNEXTERNAL)
+            ELSE
+              CALL INITCACHESYSTEM_CLL(N_CACHES*NPROCS
+     $         ,COLLIERGLOBALCACHE)
+            ENDIF
+            CALL SWITCHOFFCACHESYSTEM_CLL()
+            NCALLS_IN_CACHE=-1
+            NCOLLIERCALLS=0
+            IF(COLLIER_CACHE_ACTIVE.EQ.1) CALL
+     $        SWITCHONCACHE_CLL((UNIQUE_ID-1)*N_CACHES+1)
+          ENDIF
+        ENDIF
+        LAST_POLE_MODE=LOOPPOLEMODE
+        LAST_UV=COMPUTE_UV
+        LAST_IR=COMPUTE_IR
       ENDIF
 
 C     Initialize the event if it is the first time collier is called
@@ -202,11 +234,11 @@ C              to reset here.
           ENDDO
           CALL INITEVENT_CLL((UNIQUE_ID-1)*N_CACHES+1)
           NCOLLIERCALLS(1) = 0
-          IF(COLLIERCOMPUTEUVPOLES.AND.COLLIERUSECACHEFORPOLES) THEN
+          IF(COMPUTE_UV.AND.COLLIERUSECACHEFORPOLES) THEN
             CALL INITEVENT_CLL((UNIQUE_ID-1)*N_CACHES+2)
             NCOLLIERCALLS(2) = 0
           ENDIF
-          IF(COLLIERCOMPUTEIRPOLES.AND.COLLIERUSECACHEFORPOLES) THEN
+          IF(COMPUTE_IR.AND.COLLIERUSECACHEFORPOLES) THEN
             CALL INITEVENT_CLL((UNIQUE_ID-1)*N_CACHES+3)
             NCOLLIERCALLS(3) = 0
             CALL INITEVENT_CLL((UNIQUE_ID-1)*N_CACHES+4)
@@ -318,7 +350,7 @@ C       This do loop spans over 'i' in the expression above.
      $     **2-RBUFF(3)**2,0.0D0)
 
 C         Now regularize the onshell behavior of the kinematic
-C          invarients
+C          invariants
 C         All loop masses are tested, but that might be a bit too
 C          inclusive.
           DO K=1,NLOOPLINE
@@ -359,7 +391,7 @@ C     We can now call COLLIER
       ENDIF
 
 C     Now compute the UV poles if asked for
-      IF (COLLIERCOMPUTEUVPOLES) THEN
+      IF (COMPUTE_UV) THEN
         IF(COLLIER_CACHE_ACTIVE.EQ.1) THEN
           CALL SWITCHOFFCACHE_CLL((UNIQUE_ID-1)*N_CACHES+1)
           IF(COLLIERUSECACHEFORPOLES) THEN
@@ -387,7 +419,7 @@ C     Now compute the UV poles if asked for
       ENDIF
 
 C     Now compute the IR poles if asked for
-      IF (COLLIERCOMPUTEIRPOLES) THEN
+      IF (COMPUTE_IR) THEN
         IF(COLLIER_CACHE_ACTIVE.EQ.1) THEN
           CALL SWITCHOFFCACHE_CLL((UNIQUE_ID-1)*N_CACHES+1)
           IF(COLLIERUSECACHEFORPOLES) THEN
@@ -443,13 +475,13 @@ C        odd rank
           SGN = 1
         ENDIF
         TIRCOEFS(I,1) = SGN*TNTEN(C0,C1,C2,C3)
-        IF (COLLIERCOMPUTEUVPOLES) THEN
+        IF (COMPUTE_UV) THEN
           TIRCOEFS(I,2) = SGN*( TNTEN_UV(C0,C1,C2,C3)-TNTEN(C0,C1,C2
      $     ,C3) )
         ELSE
           TIRCOEFS(I,2) = DCMPLX(0.0D0,0.0D0)
         ENDIF
-        IF (COLLIERCOMPUTEIRPOLES) THEN
+        IF (COMPUTE_IR) THEN
           TIRCOEFS(I,2) = TIRCOEFS(I,2) + SGN*( TNTEN_IR1(C0,C1,C2,C3)
      $     -TNTEN(C0,C1,C2,C3) )
           TIRCOEFS(I,3) = SGN*( TNTEN_IR2(C0,C1,C2,C3)-TNTEN(C0,C1,C2
@@ -520,7 +552,7 @@ C              complex phase leads to slightly more accurate estimates
 
       LOGICAL LOOP_ID_DONE(NLOOPGROUPS)
       COMPLEX*16 TIR_COEFS_DIRECT_MODE(0:LOOPMAXCOEFS-1,3,NLOOPGROUPS)
-      COMPLEX*16 TIR_COEFS_ERROR(0:MAXRANK,NLOOPGROUPS)
+      REAL*8 TIR_COEFS_ERROR(0:MAXRANK,NLOOPGROUPS)
       COMMON/ML5_0_COLLIER_TIR_COEFS/TIR_COEFS_DIRECT_MODE
      $ ,TIR_COEFS_ERROR,LOOP_ID_DONE
 
@@ -718,7 +750,7 @@ C        the screen, the user must see it
 C       and either change its usage of MadLoop or turnoff COLLIER cache
         WRITE(*,*) 'INFO: MadLoop detected that the global cache of'
      $   //' COLLIER had to be reset because of a change in your use'
-     $   //' of MadLoop. This should not happend for each event.'
+     $   //' of MadLoop. This should not happen for every event.'
         USERHEL_BU         = USERHEL
         SQSO_TARGET_BU     = SQSO_TARGET
         COLLIERMODE_BU     = COLLIERMODE

@@ -1,3 +1,1 @@
-      LOGICAL ICOLAMP(1,2,1)
-      DATA(ICOLAMP(I,1,1),I=1,1)/.TRUE./
-      DATA(ICOLAMP(I,2,1),I=1,1)/.TRUE./
+../../_shared/IOExportEWSudTest%test_ppzz_ewsudakov%%SubProcesses%P0_bbx_zz%born_coloramps.inc

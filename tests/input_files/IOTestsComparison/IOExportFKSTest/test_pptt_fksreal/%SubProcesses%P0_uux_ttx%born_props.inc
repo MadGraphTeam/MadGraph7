@@ -1,5 +1,1 @@
-
-C     Here are the propagators
-      PMASS( -1,   1)  = ZERO
-      PWIDTH( -1,   1) = ZERO
-      POW( -1,   1) = 2
+../../_shared/IOExportEWSudTest%test_ppzz_ewsudakov%%SubProcesses%P0_bbx_zz%born_props.inc

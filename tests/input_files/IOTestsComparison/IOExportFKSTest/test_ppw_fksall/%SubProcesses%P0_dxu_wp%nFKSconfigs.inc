@@ -1,4 +1,1 @@
-      INTEGER FKS_CONFIGS
-      PARAMETER (FKS_CONFIGS=4)
-
-
+../../_shared/IOExportFKSTest%test_ppw_fksall%%SubProcesses%P0_dxu_wp%nFKSconfigs.inc

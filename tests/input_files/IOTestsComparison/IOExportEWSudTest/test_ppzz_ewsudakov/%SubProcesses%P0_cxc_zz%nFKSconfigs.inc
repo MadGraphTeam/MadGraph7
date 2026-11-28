@@ -1,4 +1,1 @@
-      INTEGER FKS_CONFIGS
-      PARAMETER (FKS_CONFIGS=1)
-
-
+../../_shared/IOExportEWSudTest%test_ppzz_ewsudakov%%SubProcesses%P0_bbx_zz%nFKSconfigs.inc

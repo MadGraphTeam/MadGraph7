@@ -1,4 +1,1 @@
-      INTEGER FKS_CONFIGS
-      PARAMETER (FKS_CONFIGS=5)
-
-
+../../_shared/IOExportFKSTest%test_wprod_fksew%%SubProcesses%P0_dxu_veep%nFKSconfigs.inc

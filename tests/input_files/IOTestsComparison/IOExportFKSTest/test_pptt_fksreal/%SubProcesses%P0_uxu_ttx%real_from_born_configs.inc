@@ -1,8 +1,1 @@
-      INTEGER IRFBC
-      INTEGER REAL_FROM_BORN_CONF(1,6)
-      DATA (REAL_FROM_BORN_CONF(IRFBC,1),IRFBC=1,1) /4/
-      DATA (REAL_FROM_BORN_CONF(IRFBC,2),IRFBC=1,1) /5/
-      DATA (REAL_FROM_BORN_CONF(IRFBC,3),IRFBC=1,1) /2/
-      DATA (REAL_FROM_BORN_CONF(IRFBC,4),IRFBC=1,1) /3/
-      DATA (REAL_FROM_BORN_CONF(IRFBC,5),IRFBC=1,1) /4/
-      DATA (REAL_FROM_BORN_CONF(IRFBC,6),IRFBC=1,1) /5/
+../../_shared/IOExportFKSTest%test_pptt_fksreal%%SubProcesses%P0_uux_ttx%real_from_born_configs.inc

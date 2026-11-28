@@ -300,7 +300,7 @@ route — the checker passes it and says so.
   change with the model).
 * *Card and result exercises* — the answer is not a command at all but an edit
   to `param_card.dat` / `run_card.toml`, or a number in a run's output. The
-  checker reads the card back (`models/check_param_card.py` parses it already)
+  checker reads the card back (`madgraph/models/check_param_card.py` parses it already)
   or reads the scan summary. Exercise 9 below is the motivating case, and it is
   the one that pushes the `check` callable to be "inspect whatever state you
   need", not "inspect `self._curr_amps`".
@@ -492,10 +492,9 @@ saying so, and assume an mg7 output directory already exists.
    how to tell an integration is badly channelled rather than merely slow.
 4. **Turning on MadNIS**: `madnis.enable = True`, and what changes in the run.
 5. The `[madnis]` knobs in the order a user should touch them:
-   `train_batches`, `batch_size_per_channel`, `lr` / `lr_scheduler`,
-   `loss` (`stratified_variance` / `kl_divergence` / `rkl_divergence`), and only
+   `train_batches`, `batch_size_per_channel`, `lr` / `lr_scheduler`, and only
    then the network shape (`flow_*`, `discrete_*`, `cwnet_*`).
-6. Running the training, reading the log, `train_madnis.py`; CPU vs GPU and
+6. Running the training, reading the log; CPU vs GPU and
    what torch is needed for.
 7. Measuring the win honestly: cross section, unweighting efficiency and wall
    time, VEGAS vs MadNIS vs MadEvent on the same process.
@@ -568,7 +567,7 @@ Source material already exists: `docs/standalone_flavor_python.md`.
    flavour combinations from one ME; index in `[1, NFLAV]` versus the
    per-leg group-position array; index 1 is always valid.
 7. Loading a `param_card` into a standalone module.
-8. The C++ / cudacpp path for the same process via the `madmatrix` plugin
+8. The C++ path for the same process via the `madmatrix` plugin
    (`./bin/madgraph -m madmatrix`), and how to check the two agree.
 9. Worked end: a short Python script that computes |M|^2 for a phase-space
    point and cross-checks it against `check_sa`.
@@ -609,10 +608,9 @@ Source material already exists: `docs/standalone_flavor_python.md`.
   `stability`, `poles`), plus `display diagrams`, `open index.html`,
   and how to file a useful bug report.
 * **`performance`** — MG7's speed work: `set group_subprocesses`, helicity
-  recycling, crossing (`--use_crossing`), colour basis choice, the C++/cudacpp
-  backends, and how to time a change honestly.
-* **`install`** — `install` targets (`pythia8`, `lhapdf6`, `madspace`,
-  `cudacpp`, ...) and `set` of the associated paths.
+  recycling, crossing (`--use_crossing`), colour basis choice, the C++
+  `madmatrix` backends, and how to time a change honestly.
+* **`install`** — `install` targets (`pythia8`, `lhapdf6`, `madspace`, ...) and `set` of the associated paths.
 
 **Plugin-provided tutorials.** The plugin API already exposes `new_output`,
 `new_cluster` and `new_interface` (see `madmatrix/__init__.py:29-50`); add
@@ -652,7 +650,7 @@ fails. A first set, deliberately ordered so each one has exactly one new idea:
 
    *The task.* Scan the top mass over, say, `scan:[150, 160, 170, 180, 190]` in
    the `param_card` (the syntax is parsed at
-   `models/check_param_card.py:967-988`), and run it twice: once for
+   `madgraph/models/check_param_card.py:967-988`), and run it twice: once for
    `p p > t t~` and once for the decayed `p p > t t~, t > w+ b`. Then form the
    ratio of the two cross sections point by point.
 

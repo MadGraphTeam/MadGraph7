@@ -58,6 +58,18 @@ else:
 logger = logging.getLogger('madgraph.madevent.gen_ximprove')
 pjoin = os.path.join
 
+OW_MARKER = 'ow_enforced.dat'
+
+def ow_marker_path(me_dir, readonly=False):
+    """marker that enforce_overweight_limit ran on the current events: the event
+    combination keeps the maximum weight only then"""
+    return pjoin('.' if readonly else pjoin(me_dir, 'SubProcesses'), OW_MARKER)
+
+def ow_clear_marker(me_dir, readonly=False):
+    path = ow_marker_path(me_dir, readonly)
+    if os.path.exists(path):
+        os.remove(path)
+
 class gensym(object):
     """a class to call the fortran gensym executable and handle it's output
     in order to create the various job that are needed for the survey"""
@@ -131,8 +143,18 @@ class gensym(object):
         P_zero_result = []
         nb_tot_proc = len(subproc)
         job_list = {}      
-        
-          
+        # A directory routing through another group's matrix element (Track B
+        # crossing, crossgroup.mk) is surveyed BEFORE the bases: its survey,
+        # which runs the base's matrix element at its own (crossed) kinematics,
+        # gives rows the base's recycled optim has to cover (see
+        # crossgroup_shared.dat below).
+        def routed(subdir):
+            return os.path.exists(pjoin(self.me_dir, 'SubProcesses',
+                                        subdir.strip(), 'crossgroup.mk'))
+        subproc = [d for d in subproc if routed(d)] + \
+                  [d for d in subproc if not routed(d)]
+        surveys = {}
+
         for nb_proc,subdir in enumerate(subproc):
             self.cmd.update_status('Compiling for process %s/%s.' % \
                                (nb_proc+1,nb_tot_proc), level=None)
@@ -202,7 +224,11 @@ class gensym(object):
             zero_gc = list()
             all_zampperhel = set()
             all_bad_amps_perhel = set()
-            
+            all_csym_pairs = set()
+            # matrix elements whose C-parity scan failed for some caller (a
+            # crossed one included, see me_csym_bad_report)
+            all_csym_bad = set()
+
             for line in stdout.splitlines():
                 if "="  not in line and ":" not in line:
                     continue
@@ -212,8 +238,21 @@ class gensym(object):
                         zero_gc.append(lsplit[0])
                 if 'Matrix Element/Good Helicity:' in line:
                     all_hel.add(tuple(line.split()[3:5]))
+                if 'CSYM PAIR:' in line:
+                    # (me_index, representative_hel, dropped_partner_hel)
+                    all_csym_pairs.add(tuple(line.split()[2:5]))
+                if 'CSYM BAD:' in line:
+                    all_csym_bad.add(line.split()[2])
                 if 'Amplitude/ZEROAMP:' in line:
                     all_zamp.add(tuple(line.split()[1:3]))
+                # A per-helicity zero amplitude is frame specific: one
+                # diagram can vanish because the beams lie on the z axis
+                # in the survey frame while |M|^2 is Lorentz invariant.
+                # madevent_forhel runs the production auto_dsig, so the
+                # survey frame (partonic CM, or the me_frame boost) is the
+                # one the optim sees later; the optim is not valid for
+                # momenta in any other frame (standalone's hel_warmup
+                # boosts part of its points for that reason).
                 if 'HEL/ZEROAMP:' in line:
                     nb_mat, nb_hel, nb_amp = line.split()[1:4]
                     if (nb_mat, nb_hel) not in all_hel:
@@ -221,6 +260,48 @@ class gensym(object):
                     if (nb_mat,nb_amp) in all_zamp:
                         continue
                     all_zampperhel.add(tuple(line.split()[1:4]))
+
+            surveys[subdir] = (set(all_hel), set(all_zamp), set(all_zampperhel),
+                               set(all_csym_pairs), set(all_csym_bad))
+
+            # A matrix element shared by a crossing (crossgroup_shared.dat:
+            # `<me index> [P directories routing through it]`): its recycled
+            # optim is entered by every crossing that routes through it, so it
+            # must cover the rows each of them evaluates: the same rows for
+            # every crossing (APPLY_CROSSING_ROWS) up to the frame-dependent
+            # ones of a massive leg, so each crossing is still scanned at its
+            # own kinematics:
+            # a within-group router calls the base inside this very survey, a
+            # cross-group one in its own directory's survey, done first. An
+            # amplitude is only dropped where it vanishes for every caller.
+            shared = {}
+            sh_file = pjoin(Pdir, 'crossgroup_shared.dat')
+            if os.path.exists(sh_file):
+                for line in open(sh_file):
+                    vals = line.split()
+                    if vals:
+                        shared[vals[0]] = vals[1:]
+            for me_index, dep_dirs in shared.items():
+                for dep in dep_dirs:
+                    if dep not in surveys:
+                        raise Exception('%s routes through %s but was not '
+                                        'surveyed first' % (dep, subdir))
+                    d_hel, d_zamp, d_zph, d_csym, d_bad = surveys[dep]
+                    mine = set(h for (m, h) in all_hel if m == me_index)
+                    theirs = set(h for (m, h) in d_hel if m == me_index)
+                    all_zamp = set(z for z in all_zamp
+                                   if z[0] != me_index or z in d_zamp)
+                    all_zampperhel = set(
+                        z for z in all_zampperhel
+                        if z[0] != me_index or z[1] not in theirs or z in d_zph
+                    ) | set(z for z in d_zph
+                            if z[0] == me_index and z[1] not in mine)
+                    all_hel |= set((me_index, h) for h in theirs)
+                    # C-parity: the dependent evaluates the base rows too, so
+                    # the pairs it confirmed join the base's, and a mismatch it
+                    # found keeps the full helicity sum for everyone.
+                    all_csym_pairs |= set(c for c in d_csym if c[0] == me_index)
+                    all_csym_bad |= d_bad & set([me_index])
 
             if zero_gc and not gensym.done_warning_zero_coupling:
                 gensym.done_warning_zero_coupling = True
@@ -232,8 +313,18 @@ class gensym(object):
                 
             all_good_hels = collections.defaultdict(list)
             for me_index, hel in all_hel:
-                all_good_hels[me_index].append(int(hel))                           
-                               
+                all_good_hels[me_index].append(int(hel))
+
+            # C-parity de-duplication: (representative -> dropped partner) pairs
+            # per matrix element, reported by matrix<i>_orig.f. rep < flip, and
+            # both are good helicities with |M(rep)|^2 == |M(flip)|^2 at every
+            # scan point. The partner keeps its row (helicity table / |M|^2 sum)
+            # but its amplitudes are dropped from the recycled optim and its
+            # |M|^2 reused from the representative.
+            all_csym = collections.defaultdict(list)
+            for me_index, rep, flip in all_csym_pairs:
+                all_csym[me_index].append((int(rep), int(flip)))
+
             #print(all_hel)
             if self.run_card['hel_zeroamp']:
                 all_bad_amps = collections.defaultdict(list)
@@ -272,7 +363,21 @@ class gensym(object):
                 
         
             for matrix_file in misc.glob('matrix*orig.f', Pdir):
-    
+
+                # Track B cross-group crossing: a dependent P directory reuses a
+                # base group's compiled matrix element, so its matrix<i>_orig.f is
+                # a SYMLINK and crossgroup.mk symlinks the base's already-recycled
+                # matrix<i>_optim.o over it. Running the (expensive) recycler here
+                # is redundant -- the resulting matrix<i>_optim.f is never compiled
+                # (its .o comes from the base). But the P makefile discovers its
+                # matrix objects by the presence of matrix<i>_optim.f, so a
+                # placeholder must still exist: copy the source (cheap) instead of
+                # recycling. The base directory, whose source is a real file, bakes
+                # the shared optim over the UNION good-hel of the whole class.
+                if os.path.islink(matrix_file):
+                    files.cp(matrix_file, matrix_file.replace('orig', 'optim'))
+                    continue
+
                 split_file = matrix_file.split('/')
                 me_index = split_file[-1][len('matrix'):-len('_orig.f')]
 
@@ -286,29 +391,91 @@ class gensym(object):
 
                 # Convert to sorted list for reproducibility
                 #good_hels = sorted(list(good_hels))
-                good_hels = [str(x) for x in sorted(all_good_hels[me_index])]
+                # The rows of every caller: the survey already merged those of
+                # the crossings sharing this matrix element (see above).
+                good_set = set(all_good_hels[me_index])
+                shared_me = me_index in shared
+                good_hels = [str(x) for x in sorted(good_set)]
+
+                mtext = open(matrix_file).read()
+                nb_amp = int(re.findall(r'PARAMETER \(NGRAPHS=(\d+)\)', mtext)[0])
+
                 if self.run_card['hel_zeroamp']:
-                    
                     bad_amps = [str(x) for x in sorted(all_bad_amps[me_index])]
                     bad_amps_perhel = [x for x in sorted(all_bad_amps_perhel[me_index])]
                 else:
-                    bad_amps = [] 
+                    bad_amps = []
                     bad_amps_perhel = []
+
+                # C-parity de-duplication: for each surviving pair KEEP both rows
+                # in the helicity table (so the |M|^2 sum and the event-helicity
+                # CDF stay complete) but drop the partner's amplitudes -- add every
+                # (partner, graph) to bad_amps_perhel so its HELAS calls are never
+                # generated -- and reuse the representative's |M|^2 for it. The
+                # reuse indices are the OPTIM's re-indexed positions in good_hels
+                # (helicity indices are renumbered 1..len(good_hels) in the optim).
+                # A matrix element shared by a crossing (shared_me) is entered
+                # by every caller with the base rows (APPLY_CROSSING_ROWS), so
+                # the base FLIP is their C-parity partner too: the reuse holds
+                # unless some caller's scan -- this survey's or a dependent
+                # directory's -- found a mismatch (CSYM BAD). Without it both
+                # rows of a pair get computed: speed only, since AMP2/JAMP2
+                # ratios do not depend on WHICH subset of the good configs is
+                # summed (they are the same for a row and its mirror).
+                csym_reuse_pairs = []
+                if all_csym[me_index] and me_index not in all_csym_bad:
+                    opt_index = {h: i + 1 for i, h in enumerate(sorted(good_set))}
+                    bad_set = set(bad_amps_perhel)
+                    for rep, flip in all_csym[me_index]:
+                        if rep in good_set and flip in good_set:
+                            for a in range(1, nb_amp + 1):
+                                bad_set.add((flip, a))
+                            csym_reuse_pairs.append((opt_index[rep], opt_index[flip]))
+                    bad_amps_perhel = sorted(bad_set)
                 if __debug__:
-                    mtext = open(matrix_file).read()
-                    nb_amp = int(re.findall(r'PARAMETER \(NGRAPHS=(\d+)\)', mtext)[0])
                     logger.debug('(%s) nb_hel: %s zero amp: %s bad_amps_hel: %s/%s', split_file[-1], len(good_hels),len(bad_amps),len(bad_amps_perhel), len(good_hels)*nb_amp )
                 if len(good_hels) == 1:
                     files.cp(matrix_file, matrix_file.replace('orig','optim'))
                     files.cp(matrix_file.replace('.f','.o'), matrix_file.replace('orig','optim').replace('.f','.o'))
-                    continue # avoid optimization if onlye one helicity
+                    continue # avoid optimization if only one helicity
                 
                 gauge = self.cmd.proc_characteristics['gauge']
+                for one in self.cmd.proc_characteristics['gauge_of_dirs']:
+                    if one.split('=')[0] == os.path.basename(Pdir.rstrip(os.sep)):
+                        gauge = one.split('=')[1]
                 recycler = hel_recycle.HelicityRecycler(good_hels, bad_amps, bad_amps_perhel, gauge=gauge)
+                # C-parity de-duplication: copy each dropped partner's |M|^2 from
+                # its representative (both are real fortran helicity indices).
+                if csym_reuse_pairs:
+                    recycler.template_dict['csym_reuse'] = '\n'.join(
+                        '      TS(%d) = TS(%d)' % (flip, rep)
+                        for rep, flip in sorted(csym_reuse_pairs)) + '\n'
+                # A crossing base's optim holds configs that are dead for
+                # whichever member is calling it: dead for the crossing when the
+                # base evaluates its own flavors, dead for the base when a
+                # dependent's crossing enters. Their |M|^2 is zero and costs the
+                # sum nothing, but their individual diagrams and JAMPs are not
+                # zero, so letting them into AMP2 (multi-channel) and JAMP2
+                # (colour flow) reweights channel and colour selection -- the
+                # g g > q q~ defect. A dead config is not always an exact zero:
+                # where diagrams cancel (p p > w+ j) it is left at the rounding
+                # of that cancellation, so AMP2 takes only the configs above
+                # the good-hel cut of the point, the test the filter itself is
+                # trained on, and each caller accumulates over its own good set
+                # as the uncrossed output does (HelicityRecycler.amp2_blocks).
+                # Keyed on the matrix element being shared rather than on the
+                # union having grown: a within-group router's rows already come
+                # with the base's own survey.
+                recycler.shared_rows = shared_me
                 # In case of bugs you can play around with these:
                 recycler.hel_filt = self.run_card['hel_filtering']
                 recycler.amp_splt = self.run_card['hel_splitamp']
                 recycler.amp_filt = self.run_card['hel_zeroamp']
+                # The unrolled call sequence is the whole file at high
+                # multiplicity; write it out in slices of this many statements
+                # (0 keeps it inline) so that gfortran is not handed one
+                # multi-million-line basic block.
+                recycler.amp_chunk_size = self.run_card['amp_chunk_size']
 
                 recycler.set_input(matrix_file)
                 recycler.set_output(out_file)
@@ -374,10 +541,10 @@ class gensym(object):
             jobs = stdout.split()
             job_list[Pdir] = jobs
             try:
-                # check that all input are valid
+                # check that all inputs are valid
                 [float(s) for s in jobs]
             except Exception:
-                logger.debug("unformated string found in gensym. Please check:\n %s" % stdout)
+                logger.debug("unformatted string found in gensym. Please check:\n %s" % stdout)
                 done=False
                 job_list[Pdir] = []
                 lines = stdout.split('\n')
@@ -491,8 +658,8 @@ class gensym(object):
         
     
     def submit_to_cluster_no_splitting(self, job_list):
-        """submit the survey without the parralelization.
-           This is the old mode which is still usefull in single core"""
+        """submit the survey without the parallelization.
+           This is the old mode which is still useful in single core"""
      
         # write the template file for the parameter file   
         self.write_parameter(parralelization=False, Pdirs=list(job_list.keys()))
@@ -541,8 +708,11 @@ class gensym(object):
         Gdir = pjoin(Pdir, 'G%s' % G)
         self.write_parameter_file(pjoin(Gdir, 'input_app.txt'), options)   
         
-        # 2. check that ftn25 exists.
-        assert os.path.exists(pjoin(Gdir, "ftn25"))    
+        # 2. check that the grid the jobs start from exists: refine_splitted.sh
+        #    copies G/ftn26 into each job's ftn25. A split survey puts it there
+        #    when it combines its last iteration, an unsplit one
+        #    (survey_splitting = 1) leaves the one madevent wrote.
+        assert os.path.exists(pjoin(Gdir, "ftn26"))
         
         
         # 3. Submit the new jobs
@@ -566,7 +736,7 @@ class gensym(object):
 
 
     def submit_to_cluster_splitted(self, job_list):
-        """ submit the version of the survey with splitted grid creation 
+        """ submit the version of the survey with split grid creation
         """ 
         
         #if self.splitted_grid <= 1:
@@ -596,7 +766,7 @@ class gensym(object):
         # Compute the number of events used for this run.                      
         nb_events = grid_calculator.target_evt
 
-        Gdirs = [] #build the the list of directory
+        Gdirs = [] #build the list of directory
         for i in range(self.splitted_for_dir(Pdir, G)):
             path = pjoin(Pdir, "G%s_%s" % (G, i+1))
             Gdirs.append(path)
@@ -718,7 +888,7 @@ class gensym(object):
             
              
         #2. combine the information about the total crossection / error
-        # start by keep the interation in memory
+        # start by keep the interaction in memory
         cross, across, sigma = grid_calculator.get_cross_section()
 
         #3. Try to avoid one single PS point which ruins the integration
@@ -1109,6 +1279,7 @@ class gen_ximprove(object):
                 logger.info("Generating %s unweighted events." % self.err_goal)
                 self.gen_events = True
                 self.err_goal = self.err_goal * self.gen_events_security # security
+                self.err_goal_security = self.gen_events_security
                 
     def handle_seed(self):
         """not needed but for gridpack --which is not handle here for the moment"""
@@ -1248,6 +1419,55 @@ class gen_ximprove_v4(gen_ximprove):
 
         
             
+
+    def channel_job_info(self, C, goal_lum):
+        """refine job parameters of channel C: (info, nb_split, needed_event)"""
+
+        #1. Compute the number of points are needed to reach target
+        needed_event = goal_lum*C.get('axsec')
+        nb_split = int(max(1,((needed_event-1)// self.max_request_event) +1))
+        if not self.split_channels:
+            nb_split = 1
+        if nb_split > self.max_splitting:
+            nb_split = self.max_splitting
+        nb_split=max(1, nb_split)
+
+        #2. estimate how many points we need in each iteration
+        if C.get('nunwgt') > 0:
+            nevents =  needed_event / nb_split * (C.get('nevents') / C.get('nunwgt'))
+            #split by iter
+            nevents = int(nevents / (2**self.min_iter-1))
+        else:
+            nevents = self.max_event_in_iter
+
+        if nevents < self.min_event_in_iter:
+            nb_split = int(nb_split * nevents / self.min_event_in_iter) + 1
+            nevents = self.min_event_in_iter
+        #
+        # forbid too low/too large value
+        nevents = max(self.min_event_in_iter, min(self.max_event_in_iter, nevents))
+        logger.debug("%s : need %s event. Need %s split job of %s points", C.name, needed_event, nb_split, nevents)
+
+        #create the  info dict  assume no splitting for the default
+        info = {'name': self.cmd.results.current['run_name'],
+                'script_name': 'unknown',
+                'directory': C.name,    # need to be change for split job
+                'P_dir': C.parent_name, 
+                'Ppath': pjoin(self.cmd.me_dir, 'SubProcesses', C.parent_name), # needed for RO gridpack
+                'offset': 1,            # need to be change for split job
+                'nevents': nevents,
+                'maxiter': self.max_iter,
+                'miniter': self.min_iter,
+                'precision': -goal_lum/nb_split,
+                'nhel': self.run_card['nhel'],
+                'channel': C.name.replace('G',''),
+                'suppress_amplitude': 0 if self.disable_multichannel else 1,
+                'grid_refinment' : 0,    #no refinement of the grid
+                'base_directory': '',   #should be change in split job if want to keep the grid
+                'packet': None,
+                }
+        return info, nb_split, needed_event
+
     alphabet = "abcdefghijklmnopqrstuvwxyz"
     def get_job_for_event(self):
         """generate the script in order to generate a given number of event"""
@@ -1287,61 +1507,22 @@ class gen_ximprove_v4(gen_ximprove):
             
                                                 
         # loop over the channel to refine
+        self.goal_lum = goal_lum
+        self.ow_channels = {}
         for C in to_refine:
-            #1. Compute the number of points are needed to reach target
-            needed_event = goal_lum*C.get('axsec')
-            nb_split = int(max(1,((needed_event-1)// self.max_request_event) +1))
-            if not self.split_channels:
-                nb_split = 1
-            if nb_split > self.max_splitting:
-                nb_split = self.max_splitting
-            nb_split=max(1, nb_split)
+            info, nb_split, needed_event = self.channel_job_info(C, goal_lum)
 
-            
-            #2. estimate how many points we need in each iteration
-            if C.get('nunwgt') > 0:
-                nevents =  needed_event / nb_split * (C.get('nevents') / C.get('nunwgt'))
-                #split by iter
-                nevents = int(nevents / (2**self.min_iter-1))
-            else:
-                nevents = self.max_event_in_iter
-
-            if nevents < self.min_event_in_iter:
-                nb_split = int(nb_split * nevents / self.min_event_in_iter) + 1
-                nevents = self.min_event_in_iter
-            #
-            # forbid too low/too large value
-            nevents = max(self.min_event_in_iter, min(self.max_event_in_iter, nevents))
-            logger.debug("%s : need %s event. Need %s split job of %s points", C.name, needed_event, nb_split, nevents)
-
-            
             # write the multi-job information
             self.write_multijob(C, nb_split)
-            
-            packet = cluster.Packet((C.parent_name, C.name),
+
+            info['packet'] = cluster.Packet((C.parent_name, C.name),
                                     combine_runs.CombineRuns,
                                     (pjoin(self.me_dir, 'SubProcesses', C.parent_name)),
                                     {"subproc": C.name, "nb_split":nb_split})
-                                     
-            
-            #create the  info dict  assume no splitting for the default
-            info = {'name': self.cmd.results.current['run_name'],
-                    'script_name': 'unknown',
-                    'directory': C.name,    # need to be change for splitted job
-                    'P_dir': C.parent_name, 
-                    'Ppath': pjoin(self.cmd.me_dir, 'SubProcesses', C.parent_name), # needed for RO gridpack
-                    'offset': 1,            # need to be change for splitted job
-                    'nevents': nevents,
-                    'maxiter': self.max_iter,
-                    'miniter': self.min_iter,
-                    'precision': -goal_lum/nb_split,
-                    'nhel': self.run_card['nhel'],
-                    'channel': C.name.replace('G',''),
-                    'suppress_amplitude': 0 if self.disable_multichannel else 1,
-                    'grid_refinment' : 0,    #no refinment of the grid
-                    'base_directory': '',   #should be change in splitted job if want to keep the grid
-                    'packet': packet, 
-                    }
+            self.ow_channels[(C.parent_name, C.name)] = self.ow_channel_entry(
+                C, info, nb_split, needed_event)
+            if self.ow_enabled():
+                self.ow_save_grid(pjoin(self.me_dir, 'SubProcesses', C.parent_name), C.name)
 
             if nb_split == 1:
                 jobs.append(info)
@@ -1354,8 +1535,311 @@ class gen_ximprove_v4(gen_ximprove):
                         new_info['base_directory'] = info['directory']
                     jobs.append(new_info)
             
-        self.create_ajob(pjoin(self.me_dir, 'SubProcesses', 'refine.sh'), jobs)    
-                
+        self.create_ajob(pjoin(self.me_dir, 'SubProcesses', 'refine.sh'), jobs)
+
+    ############################################################################
+    # enforce_overweight_limit: per-channel overweight budget, with top-up jobs
+    ############################################################################
+    ow_max_rounds = 4       # top-up rounds
+    ow_max_job_factor = 10  # a round adds at most this many times the channel's points
+    ow_max_job_points = 200000 # points (non-zero weights) per single-iteration top-up job
+    ow_max_job_events = 100000 # events a top-up job stores (unwgt keeps at most maxevents)
+    ow_unit_margin = 1.1    # a top-up job's unit, below the pool's maximum by this factor
+    ow_target_margin = 1.1  # a top-up aims at this many times the channel's share
+    # a channel needs this many times its share: one left below it has a larger unit
+    # than the others, and the event combination would raise the common maximum
+    ow_short_margin = 1.03
+
+    def ow_save_grid(self, pdir, G):
+        """keep the channel's grid for the top-up jobs: a refine job running in the
+        channel directory consumes G/ftn26 (refine.sh removes it)"""
+        grid = pjoin(pdir, G, 'ftn26')
+        if os.path.exists(grid):
+            if not os.path.isdir(pjoin(pdir, G, 'ow_grid')):
+                os.mkdir(pjoin(pdir, G, 'ow_grid'))
+            shutil.copy(grid, pjoin(pdir, G, 'ow_grid', 'ftn26'))
+
+    def ow_enabled(self):
+        return self.run_card['enforce_overweight_limit'] and \
+            self.run_card['max_overweight_truncation'] > 0
+
+    def ow_channel_entry(self, C, info, nb_split, needed_event):
+        """bookkeeping of a channel for enforce_overweight_limit"""
+        base = '.' if getattr(self, 'readonly', False) else pjoin(self.me_dir, 'SubProcesses')
+        pdir = pjoin(base, info['P_dir'])
+        return {'G': C.name, 'P': info['P_dir'], 'pdir': pdir, 'gdir': pjoin(pdir, C.name),
+                'info': info, 'split': nb_split, 'njobs': nb_split,
+                'next_offset': nb_split + 1, 'needed': needed_event,
+                'axsec0': abs(C.get('axsec'))}
+
+    def ow_collect_channels(self):
+        """channels the budget applies to: the refined ones, and the others that
+        have events (survey); a top-up job of those is a refine job"""
+        channels = dict(self.ow_channels)
+        for P in self.results:
+            for C in P:
+                key = (C.parent_name, C.name)
+                if key in channels or C.get('axsec') == 0:
+                    continue
+                info, nb_split, needed = self.channel_job_info(C, self.goal_lum)
+                entry = self.ow_channel_entry(C, info, 1, needed)
+                entry['next_offset'] = 1000 # its earlier jobs are not known
+                self.ow_save_grid(entry['pdir'], C.name)
+                channels[key] = entry
+        return dict((k, e) for k, e in channels.items()
+                    if os.path.exists(pjoin(e['gdir'], 'events.lhe')))
+
+    def enforce_overweight_limit(self):
+        """Enforce max_overweight_truncation on all the events of the channels:
+        the maximum weight of a channel is raised until the events heavier than
+        it carry at most the budget (mg7's definition: their full weight), in
+        overweight_limit_mode
+        - 'channel': max_overweight_truncation times the channel's budget of
+          max(share, overweight_limit_min_events) events, for each channel;
+        - 'process': max_overweight_truncation times the cross-section, shared by
+          all the channels (raised where it costs the fewest additional points).
+        A channel left with fewer events than its share gets additional refine
+        jobs, pooled with its events (one unit per job), until its share is
+        reached or ow_max_rounds is exhausted. Events are never discarded for
+        their weight: the large weights stay in the pool."""
+
+        trunc = self.run_card['max_overweight_truncation']
+        if trunc <= 0:
+            logger.warning('enforce_overweight_limit requires max_overweight_truncation > 0: not applied')
+            return
+        if not hasattr(self, 'ow_channels'):
+            return # not an event generation (refine for a precision)
+        mode = self.run_card['overweight_limit_mode']
+        channels = list(self.ow_collect_channels().values())
+        if not channels:
+            return
+        # the factor the requested events were multiplied with
+        security = getattr(self, 'err_goal_security', self.gen_events_security)
+        negative = [e for e in channels if e['axsec0'] <= 0]
+        if negative:
+            logger.warning('enforce_overweight_limit: %i channel(s) without a positive absolute '
+                           'cross-section are left as they are', len(negative))
+            channels = [e for e in channels if e['axsec0'] > 0]
+            if not channels:
+                return
+        floor = self.run_card['overweight_limit_min_events']
+        if floor < 0:
+            floor = sum(abs(e['needed']) for e in channels) / security / len(channels)
+        axsec0 = sum(e['axsec0'] for e in channels)
+        for e in channels:
+            e['new_jobs'] = []
+
+        start = time.time()
+        nb_jobs = 0
+        active = channels
+        for round in range(self.ow_max_rounds + 1):
+            # the channels' events (and those of their new jobs) under the budget;
+            # in channel mode, only the channels with new jobs can change
+            if mode == 'process':
+                active = channels
+            for e in active:
+                self.ow_gather(e)
+            # shares at the current cross-sections (the requested ones are the survey's)
+            axsec = sum(abs(e['result'].axsec) for e in channels)
+            for e in channels:
+                e['share'] = abs(e['needed']) / security * \
+                    (abs(e['result'].axsec) / e['axsec0']) / (axsec / axsec0)
+                e['n_budget'] = max(e['share'], floor)
+            if mode == 'process':
+                budget = combine_runs.ProcessBudget(trunc)
+                for e in channels:
+                    budget.add(e['weights'], e['min_wgt'], self.ow_target_margin * e['share'],
+                               e['result'].nevents)
+                for e, m in zip(channels, budget.solve()):
+                    e['m'] = m
+            else:
+                for e in active:
+                    e['m'] = combine_runs.overweight_max_weight(e['weights'], e['n_budget'],
+                                                                trunc, e['min_wgt'])
+            for e in active:
+                self.ow_apply(e)
+
+            # a channel whose maximum was raised needs a margin above its share: below
+            # the others' unit, the event combination would raise the common maximum
+            short = [e for e in channels if e['nunwgt'] <
+                     (self.ow_short_margin if e['raised'] else 1.) * e['share']]
+            if not short or round == self.ow_max_rounds:
+                break
+            jobs = []
+            for e in short:
+                jobs += self.ow_topup_jobs(e, round + 1)
+            nb_jobs += len(jobs)
+            active = short
+            logger.info('enforce_overweight_limit (%s): %i channel(s) below their share of events, '
+                        'running %i additional refine job(s) (round %i)', mode, len(short),
+                        len(jobs), round + 1)
+            self.run_ow_jobs(jobs)
+
+        raised = [e for e in channels if e['raised']]
+        still = [e for e in channels if e['nunwgt'] < e['share']]
+        total = sum(e['sigma'] for e in channels)
+        ow = sum(e['ow'] for e in channels)
+        logger.info('enforce_overweight_limit (%s): maximum weight raised in %i of %i channels '
+                    '(largest raise x%.3g), overweight events carry %.3g%% of the cross-section, '
+                    '%i additional refine job(s) [%s]', mode, len(raised), len(channels),
+                    max([e['raise'] for e in raised] or [1]),
+                    100 * ow / total if total else 0, nb_jobs,
+                    misc.format_time(time.time() - start))
+        for e in channels:
+            shutil.rmtree(pjoin(e['gdir'], 'ow_grid'), ignore_errors=True)
+        open(ow_marker_path(self.me_dir, getattr(self, 'readonly', False)), 'w').close()
+        if still:
+            logger.warning('enforce_overweight_limit: %i channel(s) still below their share of '
+                           'events after %i rounds (%s): fewer events than requested may be '
+                           'generated', len(still), self.ow_max_rounds,
+                           ', '.join('%s/%s %i/%i' % (e['P'], e['G'], e['nunwgt'], e['share'])
+                                     for e in still[:5]))
+
+    def ow_topup_jobs(self, e, round):
+        """refine jobs adding points to channel e, for about
+        ow_target_margin*share events at its current maximum weight.
+        With the channel's grid, a top-up job is a single iteration of a given
+        number of points on it, whose events are unweighted at most at a unit
+        finer than the pool's maximum (ow_threshold.dat): no iteration is
+        discarded and a large weight it meets does not thin its other events.
+        Without a grid it is the channel's refine job."""
+
+        points = e['result'].nevents # non-zero points of the pool
+        want = self.ow_target_margin * e['share']
+        if e['nunwgt'] > 0 and points > 0:
+            new_points = points * (want / e['nunwgt'] - 1)
+        else:
+            new_points = points * self.ow_max_job_factor
+        new_points = min(new_points, self.ow_max_job_factor * points)
+
+        grid = pjoin(e['gdir'], 'ow_grid', 'ftn26')
+        if not os.path.exists(grid):
+            grid = pjoin(e['gdir'], 'ftn26')
+        if e['info']['base_directory'] not in ('', './'):
+            grid = pjoin(e['info']['base_directory'], 'ftn26') # read-only gridpack
+        single = points > 0 and e['nunwgt'] > 0 and e['m'] > 0 and os.path.exists(grid)
+        if single:
+            # a job stores about rate*points*ow_unit_margin events at its unit
+            rate = e['nunwgt'] / points
+            max_size = max(self.min_event_in_iter,
+                           self.ow_max_job_events / (self.ow_unit_margin * rate))
+            nb = max(1, int(math.ceil(new_points / min(self.ow_max_job_points, max_size))))
+            size = max(self.min_event_in_iter, int(math.ceil(new_points / nb)))
+            # its events, scaled by size/p_tot in the pool, must stay below the
+            # pool's maximum, which scales by points/p_tot
+            unit = e['m'] * points / size / self.ow_unit_margin
+        else:
+            if not os.path.exists(grid):
+                logger.warning('enforce_overweight_limit: no grid for %s/%s, its top-up uses '
+                               'full refine jobs', e['P'], e['G'])
+            nb = max(1, min(int(math.ceil(e['njobs'] * new_points / max(points, 1))),
+                            self.ow_max_job_factor * e['njobs']))
+        jobs = []
+        for i in range(nb):
+            info = dict(e['info'])
+            info['offset'] = e['next_offset']
+            e['next_offset'] += 1
+            info['directory'] = '%s_ow%i_%i' % (e['G'], round, i)
+            info['packet'] = None
+            if single:
+                # refine.sh leaves an existing job directory (and its ftn25) alone
+                job_dir = pjoin(e['pdir'], info['directory'])
+                if os.path.isdir(job_dir):
+                    shutil.rmtree(job_dir)
+                os.mkdir(job_dir)
+                shutil.copy(grid, pjoin(job_dir, 'ftn25'))
+                with open(pjoin(job_dir, 'ow_threshold.dat'), 'w') as fsock:
+                    fsock.write('%.16e\n' % unit)
+                info.update(nevents=size, maxiter=1, miniter=1, grid_refinment=0)
+            elif info['base_directory'] in ('', './') and \
+                    os.path.exists(pjoin(e['gdir'], 'ow_grid', 'ftn26')):
+                info['base_directory'] = pjoin(e['G'], 'ow_grid') # refine.sh copies its ftn26
+            jobs.append(info)
+            e['new_jobs'].append(info['directory'])
+        return jobs
+
+    def ow_gather(self, e):
+        """read the channel's events and results, and those of its new jobs
+        (e['new_jobs']): the sources of its pool, their weights, the pooled result"""
+
+        gdir = e['gdir']
+        result = sum_html.OneResult(e['G'])
+        result.read_results(pjoin(gdir, 'results.dat'))
+        new = []
+        for d in e['new_jobs']:
+            path = pjoin(e['pdir'], d)
+            r = sum_html.OneResult(d)
+            try:
+                r.read_results(pjoin(path, 'results.dat'))
+            except Exception as error:
+                logger.warning('enforce_overweight_limit: job %s/%s failed and is ignored: %s',
+                               e['P'], d, str(error).split('\n')[0])
+                continue
+            # a job that stored no event still counts with its points and estimate
+            new.append((path if os.path.exists(pjoin(path, 'events.lhe')) else None, r))
+        # the pool's estimate is the points-weighted average of its sources (one
+        # sample of all their points); the events of a source sum to its estimate
+        p_old = result.nevents
+        rs = [r for path, r in new]
+        p_tot = p_old + sum(r.nevents for r in rs)
+        if not new or p_tot <= 0:
+            sources = [(pjoin(gdir, 'events.lhe'), 1.)]
+        else:
+            sources = [(pjoin(gdir, 'events.lhe'), p_old / p_tot)] + \
+                      [(pjoin(path, 'events.lhe'), r.nevents / p_tot) for path, r in new
+                       if path]
+            for key in ('axsec', 'xsec', 'xerrc'):
+                setattr(result, key, (p_old * getattr(result, key) +
+                                      sum(r.nevents * getattr(r, key) for r in rs)) / p_tot)
+            result.xerru = math.sqrt((p_old * result.xerru)**2 +
+                                     sum((r.nevents * r.xerru)**2 for r in rs)) / p_tot
+            result.nevents = p_tot
+            result.timing += sum(r.timing for r in rs)
+        weights, min_wgt = combine_runs.pool_weights(sources)
+        e.update(result=result, sources=sources, weights=weights, min_wgt=min_wgt,
+                 njobs=e['njobs'] + len(new), sigma=sum(weights))
+
+    def ow_apply(self, e):
+        """unweight the channel's pool at e['m']; update results.dat"""
+
+        result, m = e['result'], e['m']
+        nunwgt = combine_runs.write_pool(e['gdir'], e['sources'], m) if e['weights'] else 0
+        result.nunwgt = nunwgt
+        result.maxwgt = m
+        result.luminosity = nunwgt / result.axsec if result.axsec else 0
+        # Combine_results' writer only uses the OneResult fields
+        sum_html.Combine_results.write_results_dat(result, pjoin(e['gdir'], 'results.dat'))
+        for d in e['new_jobs']:
+            shutil.rmtree(pjoin(e['pdir'], d), ignore_errors=True)
+        e['new_jobs'] = []
+        e['nunwgt'], e['maxwgt'] = nunwgt, m
+        # raise over the natural unit, fixed at the first application: unit * points
+        # is invariant under pooling (weights scale as 1/points)
+        if 'unit0' not in e and e['min_wgt'] > 0:
+            e['unit0'] = e['min_wgt'] * result.nevents
+        e['raise'] = m * result.nevents / e['unit0'] if e.get('unit0') else 1.
+        e['raised'] = e['raise'] > 1 + 1e-6
+        e['ow'] = sum(w for w in e['weights'] if w > m)
+
+    def run_ow_jobs(self, jobs):
+        """run the top-up jobs of enforce_overweight_limit and wait for them"""
+
+        P2jobs = collections.defaultdict(list)
+        for j in jobs:
+            P2jobs[j['P_dir']].append(j)
+        template = pjoin(self.me_dir, 'SubProcesses', 'refine.sh')
+        for Pdir in P2jobs:
+            for match in misc.glob('ajob*', pjoin(self.me_dir, 'SubProcesses', Pdir)):
+                os.remove(match)
+        self.create_ajob(template, jobs)
+        scripts = [(j['P_dir'], j['script_name']) for j in jobs]
+        scripts = sorted(set(scripts), key=scripts.index)
+        for i, (Pdir, script) in enumerate(scripts):
+            self.cmd.launch_job(script, cwd=pjoin(self.me_dir, 'SubProcesses', Pdir),
+                                remaining=len(scripts) - i - 1,
+                                run_type='Overweight-limit refine jobs on %s' % Pdir)
+        self.cmd.monitor(run_type='All overweight-limit refine jobs submitted', html=True)
+
 
     def create_ajob(self, template, jobs, write_dir=None):
         """create the ajob"""
@@ -1366,7 +1850,7 @@ class gen_ximprove_v4(gen_ximprove):
         if not write_dir:
             write_dir =  pjoin(self.me_dir, 'SubProcesses')
         
-        #filter the job according to their SubProcess directory # no mix submition
+        #filter the job according to their SubProcess directory # no mix submission
         P2job= collections.defaultdict(list)
         for j in jobs:
             P2job[j['P_dir']].append(j)
@@ -1381,7 +1865,7 @@ class gen_ximprove_v4(gen_ximprove):
         
         template_text = open(template, 'r').read()
         # special treatment if needed to combine the script
-        # computes how many submition miss one job
+        # computes how many submission miss one job
         if self.combining_job > 1:
             skip1=0
             n_channels = len(jobs)
@@ -1485,10 +1969,10 @@ class gen_ximprove_v4(gen_ximprove):
             #create the  info dict  assume no splitting for the default
             info = {'name': self.cmd.results.current['run_name'],
                     'script_name': 'unknown',
-                    'directory': C.name,    # need to be change for splitted job
+                    'directory': C.name,    # need to be change for split job
                     'P_dir': C.parent_name, 
                     'Ppath': pjoin(self.cmd.me_dir, 'SubProcesses', C.parent_name), # used for RO gridpack
-                    'offset': 1,            # need to be change for splitted job
+                    'offset': 1,            # need to be change for split job
                     'nevents': nevents,
                     'maxiter': self.max_iter,
                     'miniter': self.min_iter,
@@ -1683,7 +2167,7 @@ class gen_ximprove_share(gen_ximprove, gensym):
         grid_calculator, cross, error = self.combine_grid(Pdir, G, step)
         
         # collect all the generated_event
-        Gdirs = [] #build the the list of directory
+        Gdirs = [] #build the list of directory
         for i in range(self.splitted_for_dir(Pdir, G)):
             path = pjoin(Pdir, "G%s_%s" % (G, i+1))
             Gdirs.append(path)
@@ -1936,7 +2420,9 @@ class gen_ximprove_gridpack(gen_ximprove_v4):
 
         jobs = [] # list of the refine if some job are split is list of
                   # dict with the parameter of the run.
-                                                
+        self.goal_lum = goal_lum
+        self.ow_channels = {}
+
         # loop over the channel to refine
         for C in to_refine:
             #1. Compute the number of points are needed to reach target
@@ -1970,9 +2456,9 @@ class gen_ximprove_gridpack(gen_ximprove_v4):
             #create the  info dict  assume no splitting for the default
             info = {'name': self.cmd.results.current['run_name'],
                     'script_name': 'unknown',
-                    'directory': C.name,    # need to be change for splitted job
+                    'directory': C.name,    # need to be change for split job
                     'P_dir': os.path.basename(C.parent_name), 
-                    'offset': 1,            # need to be change for splitted job
+                    'offset': 1,            # need to be change for split job
                     'Ppath': pjoin(self.cmd.me_dir, 'SubProcesses', C.parent_name), # use for RO gridpack
                     'nevents': nevents, #int(nevents*self.gen_events_security)+1,
                     'maxiter': self.max_iter,
@@ -1982,8 +2468,8 @@ class gen_ximprove_gridpack(gen_ximprove_v4):
                     'nhel': self.run_card['nhel'],
                     'channel': C.name.replace('G',''),
                     'suppress_amplitude': 0 if self.disable_multichannel else 1,
-                    'grid_refinment' : 0,    #no refinment of the grid
-                    'base_directory': '',   #should be change in splitted job if want to keep the grid
+                    'grid_refinment' : 0,    #no refinement of the grid
+                    'base_directory': '',   #should be change in split job if want to keep the grid
                     'packet': None, 
                     }
 
@@ -1991,6 +2477,10 @@ class gen_ximprove_gridpack(gen_ximprove_v4):
                 basedir = pjoin(os.path.dirname(__file__), '..','..','SubProcesses', info['P_dir'], info['directory'])
                 info['base_directory'] = basedir
 
+            self.ow_channels[(C.parent_name, C.name)] = self.ow_channel_entry(
+                C, dict(info), nb_split, needed_event)
+            if self.ow_enabled() and not self.readonly:
+                self.ow_save_grid(pjoin(self.me_dir, 'SubProcesses', info['P_dir']), C.name)
             if nb_split == 1:
                 jobs.append(info)
             else:
@@ -2000,6 +2490,32 @@ class gen_ximprove_gridpack(gen_ximprove_v4):
                     new_info['directory'] += self.alphabet[i % 26] + str((i+1)//26)
                     new_info['base_directory'] = info['directory']
                     jobs.append(new_info)          
+
+        self.run_gridpack_jobs(jobs)
+
+        if self.readonly:
+            # metadata from the read-only gridpack (me_dir); P/G dirs to combine
+            # are in the worker's cwd
+            combine_runs.CombineRuns(self.me_dir, readonly=True)
+        else:
+            combine_runs.CombineRuns(self.me_dir)
+        if self.ow_enabled():
+            # replaces check_events: the channels short of events get more jobs
+            self.enforce_overweight_limit()
+        else:
+            write_dir = '.' if self.readonly else pjoin(self.me_dir, 'SubProcesses')
+            self.check_events(goal_lum, to_refine, jobs, write_dir)
+
+    def ow_collect_channels(self):
+        """only the refined channels have events in a gridpack run"""
+        return dict((k, e) for k, e in self.ow_channels.items()
+                    if os.path.exists(pjoin(e['gdir'], 'events.lhe')))
+
+    def run_ow_jobs(self, jobs):
+        self.run_gridpack_jobs(jobs)
+
+    def run_gridpack_jobs(self, jobs):
+        """write the ajob scripts of jobs and run them (nprocs cores)"""
 
         write_dir = '.' if self.readonly else None  
         self.create_ajob(pjoin(self.me_dir, 'SubProcesses', 'refine.sh'), jobs, write_dir) 
@@ -2039,14 +2555,6 @@ class gen_ximprove_gridpack(gen_ximprove_v4):
 
         if self.nprocs > 1:
             nprocs_cluster.wait(self.me_dir, gridpack_wait_monitoring)
-
-        if self.readonly:
-            # metadata from the read-only gridpack (me_dir); P/G dirs to combine
-            # are in the worker's cwd
-            combine_runs.CombineRuns(self.me_dir, readonly=True)
-        else:
-            combine_runs.CombineRuns(self.me_dir)
-        self.check_events(goal_lum, to_refine, jobs, write_dir)
     
     def check_events(self, goal_lum, to_refine, jobs, Sdir):
         """check that we get the number of requested events if not resubmit."""

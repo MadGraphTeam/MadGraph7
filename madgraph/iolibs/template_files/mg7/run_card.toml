@@ -1,67 +1,46 @@
+# Documentation: https://docs.madgraph.org/latest/run_card.html
+$hidden_groups
+
 [run]
-run_name = %(run.run_name)s
-# every run is reproducible: the same seed reproduces the run bit-identically,
-# and distinct seeds are statistically independent. -1 draws a fresh random
-# seed each run instead of fixing one here; the seed actually used is still
-# recorded (the MG7Seed tag in the LHE file, or the info.json status file), so
-# the run can be reproduced later.
 seed = %(run.seed)s
-# list of devices; options: cpu, cuda, hip (an optional device index can be added, e.g. "cuda:1")
 device = %(run.device)s
-# SIMD width used by the 'cpu' devices (ignored by cuda/hip)
-# options: auto (widest width supported by the host), scalar, simd_128, simd_256, simd_512, avx512y
-cpu_mode = %(run.cpu_mode)s
-# matrix-element floating-point precision
-# options: all64, all32, color32 (colour FP32, rest FP64), denom64 (momenta + propagator denominator FP64, rest FP32)
-precision = %(run.precision)s
-# options:
-#   -1 to choose automatically
-#   on x86: 1, 4, 8
-#   on Apple silicon: 1, 2
-simd_vector_size = %(run.simd_vector_size)s
-# pool sizes: -1 sets count automatically based on number of CPUs
+cpu_mode = %(run.cpu_mode)s # SIMD width of the matrix elements on cpu; options: auto, scalar, simd_128, simd_256, simd_512, avx512y
+madspace_cpu_mode = %(run.madspace_cpu_mode)s # SIMD width of the phase-space sampling on cpu; options: auto, scalar, simd_128 (ARM), simd_256, avx512y, simd_512
+precision = %(run.precision)s # options: all64, all32, color32 (FP32 color sum), denom64 (FP64 momenta and denominators)
+precision_check = %(run.precision_check)s # fraction of the events evaluated again in all64 to check the precision; 0: off
+validation = %(run.validation)s # FPTYPE to validate the weights against after the run, e.g. d (all64), or d:1000 for 1000 events; empty: off
 cpu_thread_pool_size = %(run.cpu_thread_pool_size)s
 gpu_thread_pool_size = %(run.gpu_thread_pool_size)s
 combine_thread_pool_size = %(run.combine_thread_pool_size)s
-output_format = %(run.output_format)s # options: compact_npy, lhe_npy, lhe (switched to lhe when a post-processing step needs it)
-# fill the [histograms] with the weighted events during the integration
-# (info.json "histograms"); costs an observable evaluation per phase-space point
-weighted_histograms = %(run.weighted_histograms)s
-# fill the [histograms] with the final events and all their scale/PDF weights
-# (info.json "event_histograms"); the plots and the HwU file are drawn from these
-postprocessing_histograms = %(run.postprocessing_histograms)s
-# draw the [histograms] distributions, bands included, into Events/<run>/plots
-# (one PDF per observable). Needs matplotlib: without it the run says so once
-# and carries on, the numbers being in Events/<run>/info.json either way.
-make_plots = %(run.make_plots)s
-# write the [histograms] distributions as MADatLO.HwU next to the events, in
-# the format aMC@NLO writes as MADatNLO.HwU, so that an LO run can be overlaid
-# on an NLO one with madgraph/various/histograms.py. The same numbers (bands
-# included) are in Events/<run>/info.json either way.
-write_hwu = %(run.write_hwu)s
-verbosity = %(run.verbosity)s # options: silent, pretty, log, auto (pretty if attached to a terminal, log otherwise)
-dummy_matrix_element = %(run.dummy_matrix_element)s
+verbosity = %(run.verbosity)s # options: auto, silent, pretty, log
 
-[gridpack]
-save_gridpack = %(gridpack.save_gridpack)s
-include_source = %(gridpack.include_source)s
-include_madspace = %(gridpack.include_madspace)s
-include_madspace_source = %(gridpack.include_madspace_source)s
+[output]
+# the files written: the event file format and its compression, and the run name of Events/
+run_name = %(output.run_name)s
+use_pigz = %(output.use_pigz)s # gzip the lhe output with pigz; auto: when it is installed
+lhe_compression = %(output.lhe_compression)s # auto: on a gpu device when madspace was built with nvCOMP; options: auto, cpu
+lhe_gzip_algorithm = %(output.lhe_gzip_algorithm)s # nvCOMP gzip algorithm on gpu: 0 fastest to 5 smallest output
+output_format = %(output.output_format)s # options: compact_npy, lhe_npy, lhe
+time_of_flight = %(output.time_of_flight)s
 
 [beam]
-e_cm = %(beam.e_cm)s
+ebeam1 = %(beam.ebeam1)s # in GeV, units accepted; beam 1 moves along +z, events and eta cuts are in this lab frame
+ebeam2 = %(beam.ebeam2)s
 leptonic = %(beam.leptonic)s
-pdf = %(beam.pdf)s
-fixed_ren_scale = %(beam.fixed_ren_scale)s
-fixed_fact_scale = %(beam.fixed_fact_scale)s
-ren_scale = %(beam.ren_scale)s
-fact_scale1 = %(beam.fact_scale1)s
-fact_scale2 = %(beam.fact_scale2)s
-# options: transverse_energy, transverse_mass, half_transverse_mass, partonic_energy
-dynamical_scale_choice = %(beam.dynamical_scale_choice)s
-# factor on the dynamical scale (fixed scales are untouched), e.g. 0.5 with
-# half_transverse_mass is H_T/4, also set by: set dynamical_scale_choice HT/4
-scale_factor = %(beam.scale_factor)s
+lepton_density = %(beam.lepton_density)s # dressed-lepton density in Source/PDF/lep_densities (ISR, beamstrahlung); empty: none
+pdf1 = %(beam.pdf1)s # LHAPDF set; set beam.pdf X sets both beams, a leptonic run has none
+pdf2 = %(beam.pdf2)s
+
+[scale]
+# the renormalization and factorization scales of the matrix element and the PDFs
+fixed_ren_scale = %(scale.fixed_ren_scale)s
+fixed_fact_scale = %(scale.fixed_fact_scale)s
+ren_scale = %(scale.ren_scale)s
+fact_scale1 = %(scale.fact_scale1)s
+fact_scale2 = %(scale.fact_scale2)s
+dynamical_scale_choice = %(scale.dynamical_scale_choice)s # options: transverse_energy, transverse_mass, half_transverse_mass, partonic_energy, mlm, ckkwl
+scale_factor = %(scale.scale_factor)s
+min_scale = %(scale.min_scale)s # floor on mu_R and mu_F in GeV (MLM drops the events below it); 0 disables it
 
 [generation]
 events = %(generation.events)s
@@ -74,126 +53,69 @@ survey_max_iters = %(generation.survey_max_iters)s
 survey_target_precision = %(generation.survey_target_precision)s
 cut_efficiency_threshold = %(generation.cut_efficiency_threshold)s
 max_cut_repetitions = %(generation.max_cut_repetitions)s
+interference_helicity = %(generation.interference_helicity)s # helicity of an interference |M|^2; options: exact (as madevent), summed (written as 9)
 
 [systematics]
-# scale/PDF variation weights, computed by madspace when the events are written
-# (LHEF3 <rwgt> blocks in the lhe output, rwgt_<id> columns in the npy outputs)
 enable = %(systematics.enable)s
-mur = %(systematics.mur)s # renormalisation scale factors (1.0 is the nominal point)
-muf = %(systematics.muf)s # factorisation scale factors
-together = %(systematics.together)s # true: all mur x muf combinations, false: one scale at a time
-# alternative dynamical scale choices (transverse_energy, transverse_mass, half_transverse_mass, partonic_energy),
-# each combined with the mur/muf factors above
+mur = %(systematics.mur)s
+muf = %(systematics.muf)s
+alps = %(systematics.alps)s
+together = %(systematics.together)s
 dynamical_scale = %(systematics.dynamical_scale)s
-# PDF variations: "errorset" (all members of the nominal set), "central" (its central member),
-# LHAPDF set names or ids (all members), "<set>@<member>" for a single member
-pdf = %(systematics.pdf)s
-write_inputs = %(systematics.write_inputs)s # keep the per-event reweighting inputs (x1, x2, scales) in the output
-
-[postprocessing]
-time_of_flight = %(postprocessing.time_of_flight)s # threshold (in mm) below which the invariant livetime is not written (-1 means not written)
-# legacy path: recompute the uncertainties with systematics.py + LHAPDF after the run (needs the lhe output)
-systematics = %(postprocessing.systematics)s
-systematics_muf = %(postprocessing.systematics_muf)s
-systematics_mur = %(postprocessing.systematics_mur)s
-systematics_pdf = %(postprocessing.systematics_pdf)s
-systematics_str_options = %(postprocessing.systematics_str_options)s
-
-[vegas]
-enable = %(vegas.enable)s
-bins = %(vegas.bins)s
-damping = %(vegas.damping)s
-optimization_patience = %(vegas.optimization_patience)s
-optimization_threshold = %(vegas.optimization_threshold)s
-start_batch_size = %(vegas.start_batch_size)s
-max_batch_size = %(vegas.max_batch_size)s
+pdf = %(systematics.pdf)s # "errorset", "central", LHAPDF set names or ids, or "<set>@<member>"
+write_inputs = %(systematics.write_inputs)s
 
 [phasespace]
-mode = %(phasespace.mode)s #options: multichannel, flat, both
-merge_subprocesses = %(phasespace.merge_subprocesses)s
-sde_strategy = %(phasespace.sde_strategy)s #options: diagrams, denominators
-decays = %(phasespace.decays)s # options: all, massive, none
-t_channel = %(phasespace.t_channel)s # options: propagator, rambo, chili
-flat_mode = %(phasespace.flat_mode)s # options: propagator, rambo, chili
-combine_channel_threshold = %(phasespace.combine_channel_threshold)s
-drop_qcd_s_channel = %(phasespace.drop_qcd_s_channel)s # -1 keeps all channels, otherwise drop channels without a QCD s-channel resonance once the channel count would exceed this
-invariant_power = %(phasespace.invariant_power)s
-bw_cutoff = %(phasespace.bw_cutoff)s
-adaptive_symmetry_sampling = %(phasespace.adaptive_symmetry_sampling)s
+merge_subprocesses = %(phasespace.merge_subprocesses)s # share the channels of subprocesses with the same topologies; off for MLM
+sde_strategy = %(phasespace.sde_strategy)s # channel weights from the squared diagrams or the denominators; options: diagrams, denominators
 
-[multiparticles]
-$multiparticles
-
-[cuts]
-# possible groups: jet, bottom, lepton, missing, photon
-# possible observables: pt, eta, dR, mass, pair_mass, sqrt_s
-#     (mass is the mass of one particle. Put "-sum-" before it and the momenta
-#      are added up first: "lepton-sum-mass" is the mass of all the leptons
-#      together, while naming a group per member gives one combination at a
-#      time, so "lepton-lepton-sum-mass" is the mass of a lepton pair and
-#      "lepton-jet-top-sum-mass" that of a lepton-jet-top triple.
-#      pair_mass is the invariant mass of a pair, taken over every pair the
-#      named groups can form, so "lepton-pair_mass" is the same cut as
-#      "lepton-lepton-sum-mass". sqrt_s is for all outgoing particles)
-# A pair_mass minimum is also used to bound the integration.
-# A sqrt_s minimum bounds it the same way. The integral is
-# unaffected either way -- only how much of the sampling is wasted.
-# for all cuts, min or max can be specified
-$cuts
-
-[histograms]
-# The observables to histogram, written at output time for this final state.
-# Same names as the cuts above, with "_1", "_2", ... selecting the hardest,
-# second hardest, ... particle of a group (order_by says what "hardest" means,
-# pt by default). Each needs a range and a number of bins:
-#     jet_1-pt.min = 0.0
-#     jet_1-pt.max = 500.0
-#     jet_1-pt.bin_count = 50
-# "weight" is the one name that is not an observable of the momenta: it is the
-# distribution of the event weight, in units of the cross section (so a fully
-# unweighted sample is a spike at 1).
-# "set histograms OFF" in the launch question removes them all, and
-# "set histograms default" puts the generated ones back.
-$histograms
+#@group merging
+[merging]
+# MLM and CKKW-L merging; shown once the sample is merged (dynamical_scale_choice = "mlm" with xqcut > 0, or a CKKW-L cut)
+xqcut = %(merging.xqcut)s # MLM merging cut on the kt of matrix-element jets in GeV (dynamical_scale_choice = "mlm"); 0: off
+auto_ptj_mjj = %(merging.auto_ptj_mjj)s
+# CKKW-L: set at most one of ktdurham and ptlund, not together with xqcut
+ktdurham = %(merging.ktdurham)s
+ptlund = %(merging.ptlund)s
+dparameter = %(merging.dparameter)s
+merging_pdgs = %(merging.merging_pdgs)s
+#@end
 
 [madnis]
 enable = %(madnis.enable)s
-
-# normalizing flow parameters
+train_batches = %(madnis.train_batches)s
+#@group madnis
+# normalizing flow
 flow_hidden_dim = %(madnis.flow_hidden_dim)s
 flow_layers = %(madnis.flow_layers)s
 flow_spline_bins = %(madnis.flow_spline_bins)s
 flow_activation = %(madnis.flow_activation)s # options: relu, leaky_relu, elu, gelu, sigmoid, softplus
 flow_invert_spline = %(madnis.flow_invert_spline)s
-
 # discrete dimensions
 discrete_hidden_dim = %(madnis.discrete_hidden_dim)s
 discrete_layers = %(madnis.discrete_layers)s
 discrete_activation = %(madnis.discrete_activation)s # options: relu, leaky_relu, elu, gelu, sigmoid, softplus
-
+flavor_levels = %(madnis.flavor_levels)s
+flavor_prior_floor = %(madnis.flavor_prior_floor)s
+flavor_logit_bound = %(madnis.flavor_logit_bound)s
 # channel weight network
 cwnet_hidden_dim = %(madnis.cwnet_hidden_dim)s
 cwnet_layers = %(madnis.cwnet_layers)s
 cwnet_activation = %(madnis.cwnet_activation)s # options: relu, leaky_relu, elu, gelu, sigmoid, softplus
-
-# training parameters
-loss = %(madnis.loss)s # options: stratified_variance, kl_divergence, rkl_divergence
-train_batches = %(madnis.train_batches)s
+nn_float_precision = %(madnis.nn_float_precision)s # precision of all networks; options: float32, float64
+# training
 log_interval = %(madnis.log_interval)s
 batch_size_offset = %(madnis.batch_size_offset)s
 batch_size_per_channel = %(madnis.batch_size_per_channel)s
 generator_target_size_factor = %(madnis.generator_target_size_factor)s
 gpu_generator_batch_granularity = %(madnis.gpu_generator_batch_granularity)s
 lr = %(madnis.lr)s
-lr_decay = %(madnis.lr_decay)s
-lr_max = %(madnis.lr_max)s
 lr_scheduler = %(madnis.lr_scheduler)s # options: none, cosine
 adam_beta1 = %(madnis.adam_beta1)s
 adam_beta2 = %(madnis.adam_beta2)s
 adam_eps = %(madnis.adam_eps)s
 adam_weight_decay = %(madnis.adam_weight_decay)s
 grad_clip_threshold = %(madnis.grad_clip_threshold)s
-train_mcw = %(madnis.train_mcw)s
 buffer_capacity = %(madnis.buffer_capacity)s
 minimum_buffer_size = %(madnis.minimum_buffer_size)s
 buffered_steps_fraction = %(madnis.buffered_steps_fraction)s
@@ -201,12 +123,112 @@ buffer_skip_batches = %(madnis.buffer_skip_batches)s
 buffer_unweighting_quantile = %(madnis.buffer_unweighting_quantile)s
 uniform_channel_ratio = %(madnis.uniform_channel_ratio)s
 integration_history_length = %(madnis.integration_history_length)s
-max_stored_channel_weights = %(madnis.max_stored_channel_weights)s
 channel_dropping_threshold = %(madnis.channel_dropping_threshold)s
 channel_dropping_interval = %(madnis.channel_dropping_interval)s
+resonance_guard = %(madnis.resonance_guard)s
 drop_zero_integrands = %(madnis.drop_zero_integrands)s
-batch_size_threshold = %(madnis.batch_size_threshold)s
-channel_grouping_mode = %(madnis.channel_grouping_mode)s # options: none, uniform, learned
 fixed_cwnet_fraction = %(madnis.fixed_cwnet_fraction)s
 softclip_threshold = %(madnis.softclip_threshold)s
 compressed_channel_weight_count = %(madnis.compressed_channel_weight_count)s
+#@end
+
+[multiparticles]
+$multiparticles
+
+[cuts]
+# <group>[-<group>]-<observable>.min / .max
+# groups: jet, bottom, lepton, missing, photon (see [multiparticles])
+# observables: pt, eta_abs, delta_r, mass, pair_mass, sfos_pair_mass, sqrt_s
+cut_decays = %(cuts.cut_decays)s # apply the cuts to the decay products of on-shell particles
+bw_cutoff = %(cuts.bw_cutoff)s # number of widths around the mass sampled with a Breit-Wigner
+max_jet_flavor = %(cuts.max_jet_flavor)s # heaviest quark flavour the jet cuts and the MLM back-clustering treat as a jet
+$cuts
+
+[histograms]
+# <observable>.min, .max and .bin_count; "jet_1-pt" selects the hardest jet
+# "weight" histograms the event weight over the unit weight sigma_abs
+make_plots = %(histograms.make_plots)s # plot the histograms into Events/<run>/plots (needs matplotlib)
+weighted_histograms = %(histograms.weighted_histograms)s # fill the histograms with weighted events during integration
+postprocessing_histograms = %(histograms.postprocessing_histograms)s # fill the histograms with the final events, including scale/PDF weights
+write_hwu = %(histograms.write_hwu)s # also write the histograms as MADatLO.HwU
+$histograms
+
+#@group amplicol
+[amplicol]
+color_accuracy = %(amplicol.color_accuracy)s
+mode = %(amplicol.mode)s
+first_pass_max_overweight_truncation = %(amplicol.first_pass_max_overweight_truncation)s
+first_pass_freeze_max_weight_after = %(amplicol.first_pass_freeze_max_weight_after)s
+prior_partner_share = %(amplicol.prior_partner_share)s
+lc_flavors = %(amplicol.lc_flavors)s # options: all, two_lines_resample (others switched in the full-colour pass), two_lines (others dropped)
+#@end
+
+#@group gridpack
+[gridpack]
+save_gridpack = %(gridpack.save_gridpack)s
+include_source = %(gridpack.include_source)s
+include_madspace = %(gridpack.include_madspace)s
+include_madspace_source = %(gridpack.include_madspace_source)s
+include_madtrex = %(gridpack.include_madtrex)s
+include_madtrex_source = %(gridpack.include_madtrex_source)s
+compress = %(gridpack.compress)s
+run_mode = %(gridpack.run_mode)s # options: regular, minimal (no events), fix_max_weight (no events, adds bin/event_stream.py)
+temp_output_dir = %(gridpack.temp_output_dir)s
+output_dir = %(gridpack.output_dir)s
+#@end
+
+#@group cluster
+[cluster]
+enable = %(cluster.enable)s # train the subprocesses and generate the events in batch jobs
+mode = %(cluster.mode)s # options: full (both passes, events combined), gridpack_only
+type = %(cluster.type)s # auto (cluster_type of the configuration), local_parallel, condor, slurm, pbs, sge, lsf, ...
+parallel_jobs = %(cluster.parallel_jobs)s
+train_queue = %(cluster.train_queue)s
+train_walltime = %(cluster.train_walltime)s
+train_extra_args = %(cluster.train_extra_args)s # e.g. "--gres=gpu:1" for slurm, "request_gpus = 1" for condor
+subprocesses_per_job = %(cluster.subprocesses_per_job)s
+fix_max_weight = %(cluster.fix_max_weight)s # true: max weights of the training jobs (correct); false: estimated by each generation job
+deploy_queue = %(cluster.deploy_queue)s
+deploy_walltime = %(cluster.deploy_walltime)s
+deploy_extra_args = %(cluster.deploy_extra_args)s
+events_per_job = %(cluster.events_per_job)s
+
+[cluster_train]
+# [run], [generation] or [madnis] settings of the training jobs, e.g. run.device = ["cuda"]
+$cluster_train
+
+[cluster_deploy]
+# the same for the event generation jobs, e.g. run.cpu_thread_pool_size = 8
+$cluster_deploy
+#@end
+
+#@group vegas
+[vegas]
+enable = %(vegas.enable)s
+bins = %(vegas.bins)s
+damping = %(vegas.damping)s
+adaptive_discrete = %(vegas.adaptive_discrete)s
+optimization_patience = %(vegas.optimization_patience)s
+optimization_threshold = %(vegas.optimization_threshold)s
+start_batch_size = %(vegas.start_batch_size)s
+max_batch_size = %(vegas.max_batch_size)s
+#@end
+
+#@group custom_functions
+[custom_functions]
+# functions created with bin/init_custom_func, a .so or .py path relative to the process directory; "": off
+cut = %(custom_functions.cut)s
+scale = %(custom_functions.scale)s
+pdf = %(custom_functions.pdf)s
+bias = %(custom_functions.bias)s # events are generated with |w| b and written with w / b
+$custom_function_parameters
+#@end
+
+#@group surrogate
+[surrogate]
+function = %(surrogate.function)s # .so (may contain {subprocess}, {device}) or .py defining custom_surrogate; "": off
+mode = %(surrogate.mode)s
+first_pass_max_overweight_truncation = %(surrogate.first_pass_max_overweight_truncation)s
+first_pass_freeze_max_weight_after = %(surrogate.first_pass_freeze_max_weight_after)s
+param_card = %(surrogate.param_card)s
+#@end

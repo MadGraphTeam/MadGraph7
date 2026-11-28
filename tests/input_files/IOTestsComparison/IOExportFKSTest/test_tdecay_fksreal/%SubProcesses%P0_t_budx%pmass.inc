@@ -1,5 +1,1 @@
-      PMASS(1)=ABS(MDL_MT)
-      PMASS(2)=ABS(MDL_MB)
-      PMASS(3)=ZERO
-      PMASS(4)=ZERO
-      PMASS(5)=ZERO
+../../_shared/IOExportEWSudTest%test_ppzz_ewsudakov%%SubProcesses%P0_bbx_zz%pmass.inc

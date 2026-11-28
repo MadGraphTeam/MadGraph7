@@ -92,7 +92,7 @@ class Step(object):
               step_for scans forward from the current position and would
               otherwise jump the user to that one.  When the invited commands
               cannot be told apart from the lesson's own by their first two
-              words -- `generate ... $ a` against `generate ... / a` -- give it
+              words -- `generate ... $$ a` against `generate ... / a` -- give it
               a callable key; step_for tries sticky callables first, so it
               still shields the steps behind it.
     gate      callable(interface, line) -> a string saying why the step may
@@ -329,9 +329,8 @@ def describe_state(interface, indent='  '):
 def lhapdf_configured(interface):
     """Whether this MG7 has a usable lhapdf-config.
 
-    Scale and PDF variations are computed by systematics.py, which imports the
-    python lhapdf module and finds it through lhapdf-config
-    (mg7/launch.py:_lhapdf_config_path).  Without it the run still produces a
+    Scale and PDF variations need the LHAPDF sets, found through
+    lhapdf-config (mg7/options.py:lhapdf_paths).  Without it the run still produces a
     cross section and its integration error -- only the theory uncertainty is
     missing.  Reported as a tri-state so a tutorial can say "not configured
     here" when it knows, and stay general when it cannot tell.
@@ -359,22 +358,18 @@ def lhapdf_configured(interface):
 
 
 def pythia8_available(interface):
-    """Whether this MG7 has a usable Pythia8 *and* the MG5aMC interface to it.
+    """Whether this MG7 has a usable Pythia8.
 
     MG5 nulls options['pythia8_path'] at startup when the headers are not where
-    it points (madgraph_interface.py:7912), and showering from aMC@NLO also
-    needs options['mg5amc_py8_interface_path'], so both are checked.
+    it points, so that option alone tells: aMC@NLO builds its own Pythia8
+    driver and MadEvent runs Pythia8's main164.
     """
 
     try:
         options = interface.options
     except Exception:
         return False
-    for key in ('pythia8_path', 'mg5amc_py8_interface_path'):
-        value = options.get(key)
-        if value in (None, '', 'None'):
-            return False
-    return True
+    return options.get('pythia8_path') not in (None, '', 'None')
 
 
 def output_name(interface, default):
@@ -914,7 +909,7 @@ class TutorialSession(object):
         # without ending it, which only works if it wins over the later step
         # that would otherwise swallow that command.  A plain-keyed one wins by
         # sitting at a lower index; a callable-keyed one -- the only way to
-        # separate `generate ... $ a` from `generate ... / a`, which share both
+        # separate `generate ... $$ a` from `generate ... / a`, which share both
         # their keys -- needs the priority stated, since the callable pass runs
         # after the plain one.
         for i in allowed:

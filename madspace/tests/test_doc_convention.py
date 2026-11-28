@@ -2,7 +2,7 @@
 
 For each documented ``Mapping`` subclass under ``phasespace/``, construct it
 with every parameter its docstring names passed **by keyword**. This fails if a
-binding drops a constructor argument (as ``DoubleT`` did with ``has_cut``) or
+binding drops a constructor argument (e.g. ``has_cut`` of ``DoubleT``) or
 renames one away from the header, keeping the rendered Parameters list honest.
 """
 
@@ -11,6 +11,9 @@ import inspect
 import pytest
 
 import madspace as ms
+
+# docstrings only, nothing runs on a device
+pytestmark = pytest.mark.cpu_only
 
 # One representative keyword-argument set per in-scope class. Every key here is
 # a parameter the class comment documents; the call must accept all of them.
@@ -23,6 +26,24 @@ CASES = {
         invariant_power=1.0,
         mass=0.0,
         width=0.0,
+    ),
+    "LeptonLuminosity": dict(
+        s_lab=1.0e6,
+        s_hat_min=1.0e4,
+        sampling_power=0.975,
+        reduced_density=False,
+        s_hat_min_condition=False,
+    ),
+    "LeptonLuminosityInvariant": dict(
+        s_lab=1.0e6,
+        s_hat_min=1.0e4,
+        s_hat_max=1.0e6,
+        sampling_power=0.975,
+        mass=91.0,
+        width=2.5,
+        invariant_power=1.0,
+        reduced_density=False,
+        s_hat_min_condition=True,
     ),
     "TwoBodyDecay": dict(com=True),
     "TwoToTwoParticleScattering": dict(
@@ -51,12 +72,11 @@ CASES = {
     "FastRamboMapping": dict(n_particles=4, massless=True, com=True),
     "TPropagatorMapping": dict(integration_order=[0], invariant_power=0.8, pt_min=[]),
     "ColorOrderedMapping": dict(
-        color_order=[0, 1, 2, 3],
-        t_invariant_power=0.8,
-        s_invariant_power=0.8,
+        options=ms.ColorOrderedMapping.Options([0, 1, 2, 3]),
         pt_min=[],
         m_inv_min=[],
         dr_min=[],
+        y_max=[],
     ),
     "MultiChannelMapping": dict(
         mappings=[ms.TwoBodyDecay(com=True), ms.TwoBodyDecay(com=True)]
@@ -78,6 +98,17 @@ CASES = {
         prefix="",
         dims_with_prior=[],
         condition_dim=0,
+        subnet_hidden_dim=32,
+        subnet_layers=3,
+        subnet_activation=ms.MLP.Activation.leaky_relu,
+    ),
+    "DiscreteFlavorLevels": dict(
+        flavor_initials=[0, 0, 1],
+        flavor_contents=[0, 1, 2],
+        flavor_weights=[1.0, 2.0, 1.0],
+        prefix="",
+        condition_dim=2,
+        prior_floor=0.05,
         subnet_hidden_dim=32,
         subnet_layers=3,
         subnet_activation=ms.MLP.Activation.leaky_relu,
@@ -132,12 +163,12 @@ def test_phasespace_mapping_both_constructors():
         invariant_power=0.8,
         mode=ms.PhaseSpaceMapping.TChannelMode.rambo,
         cuts=None,
-        color_order=None,
+        color_ordered=None,
     )
 
 
 def test_matrix_element_index_is_not_diagram_count():
-    """`MatrixElement.matrix_element_index` was bound to `diagram_count`."""
+    """`matrix_element_index` and `diagram_count` are separate parameters."""
     me = ms.MatrixElement(
         matrix_element_index=3,
         particle_count=4,

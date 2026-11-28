@@ -21,6 +21,7 @@ C
     Include 'maxconfigs.inc'
     Include 'nexternal.inc'
     Include 'maxamps.inc'
+    Include '../../Source/vector.inc' ! defines VECSIZE_MEMMAX (needed by run.inc)
     include 'run.inc'
     INTEGER                 NCOMB         
     PARAMETER (             NCOMB=%(ncomb)d)
@@ -47,7 +48,7 @@ C ARGUMENTS
 C  
     REAL*8 P(0:3,NEXTERNAL),ANS
 c
-c global (due to reading writting) 
+c global (due to reading writing)
 c
         LOGICAL GOODHEL(NCOMB)
 	INTEGER NTRY
@@ -74,7 +75,7 @@ C   This stores the different between the full matrix element squared and the su
     REAL*8 , ALLOCATABLE :: PREC_FOUND(:)
 	INTEGER ML_RET_CODE
     INTEGER ML_ANS_DIMENSION
-C Prec_found ans ans_ml are saved so that they don't have to be re-allocated everytime
+C Prec_found ans ans_ml are saved so that they don't have to be re-allocated every time
 	SAVE ML_ANS_DIMENSION,ANS_ML,PREC_FOUND
 
     DATA IDUM /-1/
@@ -142,14 +143,14 @@ C Unless this is the first iteration, make sure to never double check the helici
 C       The double check is turned off here even for the first iteration because the further iteration would anyway be wrong since the new HelFilter is not output. We keep it here as it can be used for diagnostics, for example by triggering a crash if the double-check fails instead of trying to recompute the filter.
         CALL SET_FORBID_HEL_DOUBLECHECK(.True.)
 	  ENDIF
-C So that TIR integrals can be reused accross helicity configuration.
+C So that TIR integrals can be reused across helicity configuration.
 C Notice that ITR integrals for rotated PS points (i.e. which is part of MadLoop's default stabiliy test procedure), will not work. This is why one should always keep the MadLoop parameter 'NRotations_DP' set to 0 in this case.
 C Of course this is only necessary when using MadLoop for several helicity for the same PS point
       IF ((.not.FORCE_ML_Helicity_Sum).and.ISUM_HEL.eq.0) THEN
 	    CALL %(ml_prefix)sSET_AUTOMATIC_CACHE_CLEARING(.FALSE.)
 	  ENDIF
       CALL %(ml_prefix)sGET_ANSWER_DIMENSION(ML_ANS_DIMENSION)
-C In case there is an initialization phase for MadLoop (i.e. everytime except when MC over helicity and disabling the Loop filter, which is the default.
+C In case there is an initialization phase for MadLoop (i.e. every time except when MC over helicity and disabling the Loop filter, which is the default.
 	  CALL %(ml_prefix)sFORCE_STABILITY_CHECK(.TRUE.)
       ALLOCATE(ANS_ML(0:3,0:ML_ANS_DIMENSION))
 	  ALLOCATE(PREC_FOUND(0:ML_ANS_DIMENSION))
@@ -305,7 +306,8 @@ c           Include the Jacobian from helicity sampling
        ENDIF
     ENDIF
 
-   call select_color(rcol, jamp2, iconfig,%(proc_id)s,  icol, ivec)
+C   no grouping: a single matrix element per directory, so iproc=1
+   call select_color(rcol, jamp2, iconfig, 1,  icol, ivec)
 
    IF (MULTI_CHANNEL) THEN
         XTOT=0D0
@@ -370,10 +372,16 @@ C	Local variables
 C
 	real time_after
 	integer u,t,h
+	INTEGER ML_GET_RET_CODE_LIBRARY
+	EXTERNAL ML_GET_RET_CODE_LIBRARY
 c
 c	Global variables
 c
 c   To monitor MadLoop computational aspects.
+      INTEGER TIRUST_DP_USAGE,TIRUST_QP_USAGE
+      COMMON/TIRUSTSTATS/TIRUST_DP_USAGE,TIRUST_QP_USAGE
+      INTEGER NINJARS_DP_USAGE,NINJARS_QP_USAGE
+      COMMON/NINJARSSTATS/NINJARS_DP_USAGE,NINJARS_QP_USAGE
     INTEGER U_RETURN_CODES(0:9)
     INTEGER T_RETURN_CODES(0:9)
     INTEGER H_RETURN_CODES(0:9)
@@ -399,6 +407,14 @@ c   ----
 	T_RETURN_CODES(T) = T_RETURN_CODES(T)+1	
 	H = (mod(RETURN_CODE,1000)-10*T-U)/100
 	H_RETURN_CODES(H) = H_RETURN_CODES(H)+1
+C     Unit 2 is NinjaRS; T records whether QP was used for this point.
+      IF (U.EQ.2.AND.(T.EQ.1.OR.T.EQ.3)) NINJARS_DP_USAGE=NINJARS_DP_USAGE+1
+      IF (U.EQ.2.AND.(T.EQ.2.OR.T.EQ.4)) NINJARS_QP_USAGE=NINJARS_QP_USAGE+1
+C     Unit 3 is shared by IREGI and TIRust (MLReductionLib=9).
+      IF (U.EQ.3.AND.ML_GET_RET_CODE_LIBRARY().EQ.9) THEN
+        IF (T.EQ.1.OR.T.EQ.3) TIRUST_DP_USAGE=TIRUST_DP_USAGE+1
+        IF (T.EQ.2.OR.T.EQ.4) TIRUST_QP_USAGE=TIRUST_QP_USAGE+1
+      ENDIF
 
 	MAX_PREC = max(PREC, MAX_PREC)
 	MIN_PREC = min(PREC, MIN_PREC)

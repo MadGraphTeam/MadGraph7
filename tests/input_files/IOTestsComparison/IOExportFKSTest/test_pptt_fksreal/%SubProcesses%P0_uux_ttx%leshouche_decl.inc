@@ -1,7 +1,1 @@
-      INTEGER MAXPROC_USED, MAXFLOW_USED
-      PARAMETER (MAXPROC_USED = 4)
-      PARAMETER (MAXFLOW_USED = 4)
-      INTEGER IDUP_D(6,5,MAXPROC_USED)
-      INTEGER MOTHUP_D(6,2,5,MAXPROC_USED)
-      INTEGER ICOLUP_D(6,2,5,MAXFLOW_USED)
-      INTEGER NIPROCS_D(6)
+../../_shared/IOExportFKSTest%test_pptt_fksreal%%SubProcesses%P0_uux_ttx%leshouche_decl.inc

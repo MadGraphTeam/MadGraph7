@@ -1,2 +1,1 @@
-
-C     Here are the propagators
+../../_shared/IOExportEWSudTest%test_ppzz_ewsudakov%%SubProcesses%P0_bbx_zz%born_props.inc

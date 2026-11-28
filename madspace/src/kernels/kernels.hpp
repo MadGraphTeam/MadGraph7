@@ -6,6 +6,8 @@
 #include "invariants.hpp"
 #include "kinematics.hpp"
 #include "math.hpp"
+#include "merging.hpp"
+#include "mlm.hpp"
 #include "multichannel.hpp"
 #include "nn.hpp"
 #include "observables.hpp"

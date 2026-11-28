@@ -43,7 +43,7 @@ import madgraph.loop.loop_exporters as loop_exporters
 import madgraph.iolibs.export_v4 as export_v4
 import madgraph.iolibs.save_load_object as save_load_object
 import madgraph.iolibs.helas_call_writers as helas_call_writers
-import models.import_ufo as import_ufo
+import madgraph.models.import_ufo as import_ufo
 import madgraph.various.misc as misc
 import tests.IOTests as IOTests
 import tests.unit_tests.loop.test_loop_exporters as test_loop_exporters
@@ -116,17 +116,22 @@ class IOExportMadLoopAcceptanceTest(test_loop_exporters.IOExportMadLoopUnitTest)
                                    'compute_color_flows': False})
                                   }
 
+            # The model files of loop_sm are compared by short_ML_SMQCD/gg_ttx
+            # (unit tests) for both exporters: compare only process files here.
+
             # d u~ > mu- vmx g
             self.addIOTestsForProcess( testName = 'dux_mumvmxg',
                                        testFolder = 'long_ML_SMQCD',
                                        particles_ids = [1,-2,13,-14,21],
                                        exporters = ['default','optimized'],
-                                       orders = {'QCD': 1, 'QED': 2} )
+                                       orders = {'QCD': 1, 'QED': 2},
+                                       files_to_check=IOTests.IOTest.proc_files)
 
             # g g > w- t b~ Single top (long but really includes everything)
             self.addIOTestsForProcess( testName = 'gg_wmtbx',
                                        testFolder = 'long_ML_SMQCD',
                                        particles_ids = [21,21,-24,6,-5],
                                        exporters = ['default','optimized'],
-                                       orders = {'QCD': 2, 'QED': 1} )
+                                       orders = {'QCD': 2, 'QED': 1},
+                                       files_to_check=IOTests.IOTest.proc_files)
 

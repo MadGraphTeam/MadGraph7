@@ -6,19 +6,18 @@ permissions:
   contents: read
 on:
   push:
-    # Only these two branches warm the caches automatically. Every warm run
-    # rebuilds ~3.5GB of intermediate caches across both images against a 10GB
-    # per-repo quota, so letting a push to any feature branch that happens to
-    # touch one of the paths below start one is how the quota gets exhausted
-    # and the shared heptools caches get evicted. Use the workflow_dispatch
-    # button (below) to warm from anywhere else; that is a deliberate act.
+    # Only main warms the caches, and only main writes them. Every warm run
+    # rebuilds ~3.5GB of intermediate caches against a 10GB per-repo quota, so
+    # a push to a feature branch that touches one of the paths below must not
+    # start one, and a workflow_dispatch from a branch does nothing either: each
+    # save job is gated on refs/heads/main. This file is the only place a cache
+    # is saved (see cache-writers-guard.yml).
     #
     # The schedule trigger needs no equivalent filter: GitHub only ever runs
     # cron workflows on the default branch, which is main here (3.x upstream).
     branches:
-      - 'main'
-      - 'test_ci'
-    # NB both filters must match: a push to main/test_ci that touches none of
+      - main
+    # NB both filters must match: a push to main that touches none of
     # these paths does not warm anything either.
     paths:
       - '.github/workflows/warm_cache.yml'
@@ -27,6 +26,14 @@ on:
       - '.github/actions/check_heptools/**'
       - '.github/actions/restore_root/**'
       - '.github/actions/restore_delphes/**'
+      - 'pyamplicol/**'
+      - '.github/actions/build_pyamplicol/**'
+      - '.github/actions/install_pyamplicol/**'
+      - 'madspace/**'
+      - 'madtrex/**'
+      - '.github/actions/build_madspace/**'
+      - '.github/actions/install_madspace/**'
+      - '.github/actions/install_lhapdf_pdfset/**'
   schedule:
     - cron: '0 3 * * 0,3'  # twice a week (Sun & Wed 3am): keep caches warm
   workflow_dispatch:
@@ -50,7 +57,7 @@ env:
 jobs:
 
   delete-cache:
-    if: (github.ref_name == 'main' || github.ref_name == 'test_ci' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+    if: github.ref == 'refs/heads/main'
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -119,7 +126,9 @@ jobs:
       - name: Collect intermediate caches left behind by earlier runs
         run: |
           set -u
-          for prefix in lhapdf boost pythia8 emela contur looptools; do
+          # both generations: v2 (current) and the unversioned one before it
+          for prefix in lhapdf-v2 boost-v2 pythia8-v2 emela-v2 contur-v2 looptools-v2 \
+                        lhapdf boost pythia8 emela contur looptools; do
             # never let a gh hiccup fail the whole warm run: this is a cleanup,
             # not a precondition (hence the "|| true", which -o pipefail would
             # otherwise turn into a step failure).
@@ -157,13 +166,14 @@ jobs:
         if: inputs.reset_heptools
         run: |
           "$RUNNER_TEMP/delete_caches.sh" \
-            heptools-${{ env.CACHE_KEY }} \
-            lhapdf-${{ env.CACHE_KEY }} \
-            pythia8-${{ env.CACHE_KEY }} \
-            boost-${{ env.CACHE_KEY }} \
-            emela-${{ env.CACHE_KEY }} \
-            contur-${{ env.CACHE_KEY }} \
-            looptools-${{ env.CACHE_KEY }}
+            heptools-v2-${{ env.CACHE_KEY }} \
+            heptools-core-v2-${{ env.CACHE_KEY }} \
+            lhapdf-v2-${{ env.CACHE_KEY }} \
+            pythia8-v2-${{ env.CACHE_KEY }} \
+            boost-v2-${{ env.CACHE_KEY }} \
+            emela-v2-${{ env.CACHE_KEY }} \
+            contur-v2-${{ env.CACHE_KEY }} \
+            looptools-v2-${{ env.CACHE_KEY }}
         env:
           GH_TOKEN: ${{ github.token }}
 
@@ -182,15 +192,17 @@ jobs:
       - name: Delete pip cache
         if: inputs.reset_pip
         run: |
-          "$RUNNER_TEMP/delete_caches.sh" pip-numpy-${{ env.CACHE_KEY }}
+          "$RUNNER_TEMP/delete_caches.sh" pip-numpy-${{ env.CACHE_KEY }} \
+            pip-pyamplicol-${{ env.CACHE_KEY }}
         env:
           GH_TOKEN: ${{ github.token }}
 
       # ROOT/Delphes are deliberately NOT reset on the weekly schedule (they are
       # large and stable). They are only rebuilt on explicit request, so the
-      # cache can be cleaned independently of the heptools one.
+      # cache can be cleaned independently of the heptools one. Main only, like
+      # the root_cache/delphes_cache jobs that rebuild them.
       - name: Delete root/delphes cache
-        if: inputs.reset_delphes
+        if: inputs.reset_delphes && github.ref == 'refs/heads/main'
         run: |
           "$RUNNER_TEMP/delete_caches.sh" \
             root-${{ env.CACHE_KEY }} \
@@ -198,8 +210,53 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
 
+  # pyamplicol's pip download cache (~/.cache/pip), for the pyamplicol workflows
+  # (pyamplicol.yml, pyamplicol-eager-portability.yml). Built here on main only:
+  # PR jobs restore the newest generation with the restore-pyamplicol-pip-cache
+  # action and never save. The key carries a hash of pyproject.toml, so a new
+  # dependency pin is a new generation and an unchanged one is not re-downloaded.
+  pip_cache_pyamplicol:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-24.04]
+        python-version: ["3.11", "3.12", "3.13", "3.14"]
+    needs: delete-cache
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Set cache key
+        run: echo "CACHE_KEY=$ImageOS" >> $GITHUB_ENV
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: ${{ matrix.python-version }}
+
+      - name: Cache pip packages (pyamplicol)
+        id: cache-pip
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/.cache/pip
+          key: pip-pyamplicol-${{ env.CACHE_KEY }}-py${{ matrix.python-version }}-${{ hashFiles('pyamplicol/pyproject.toml') }}
+          restore-keys: |
+            pip-pyamplicol-${{ env.CACHE_KEY }}-py${{ matrix.python-version }}-
+
+      - name: Download pyamplicol's pinned dependencies into the pip cache
+        if: steps.cache-pip.outputs.cache-hit != 'true'
+        run: |
+          python -c "import tomllib; print('\n'.join(tomllib.load(open('pyamplicol/pyproject.toml', 'rb'))['project']['dependencies']))" > "$RUNNER_TEMP/pyamplicol-reqs.txt"
+          python -m pip download --dest "$RUNNER_TEMP/pyamplicol-wheels" -r "$RUNNER_TEMP/pyamplicol-reqs.txt"
+
+      - name: Save the new pip cache generation
+        if: steps.cache-pip.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ~/.cache/pip
+          key: pip-pyamplicol-${{ env.CACHE_KEY }}-py${{ matrix.python-version }}-${{ hashFiles('pyamplicol/pyproject.toml') }}
+
   rebuild-numpy-cache:
-    if: (github.ref_name == 'main' || github.ref_name == 'test_ci' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+    if: github.ref == 'refs/heads/main'
     runs-on: ${{ matrix.os }}
     strategy:
       matrix:
@@ -239,8 +296,134 @@ jobs:
           path: ~/.cache/pip-packages
           key: pip-numpy-${{ env.CACHE_KEY }}-${{ github.run_id }}
 
+  # pyamplicol's build caches, written only here: the install prefix and the
+  # Cargo build tree (both built by .github/actions/build_pyamplicol, which
+  # never saves), and the Cargo download cache that pyamplicol.yml restores.
+  # The job gate is strict (a workflow_dispatch from a branch does not count)
+  # and every save is gated on main again. PR and branch jobs restore these
+  # entries and never save one: an entry saved from a branch is readable only
+  # by that ref and eats the shared 10 GB quota.
+  pyamplicol_cache:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    needs: delete-cache
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.11"
+
+      - name: Restore the pyamplicol pip cache
+        uses: ./.github/actions/restore-pyamplicol-pip-cache
+        with:
+          python-version: "3.11"
+
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          components: clippy, rustfmt
+
+      # Same key and paths as the "Cache Cargo downloads" step of pyamplicol.yml.
+      - name: Restore the Cargo download cache
+        id: cache-cargo-dl
+        uses: actions/cache/restore@v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: ${{ runner.os }}-cargo-1.99.1-${{ hashFiles('pyamplicol/Cargo.lock', 'pyamplicol/dependencies/contributor-lock.toml') }}
+          restore-keys: |
+            ${{ runner.os }}-cargo-1.99.1-
+
+      - name: Build pyamplicol (restore or build)
+        id: pac
+        uses: ./.github/actions/build_pyamplicol
+
+      - name: Save the Cargo download cache
+        if: steps.cache-cargo-dl.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: |
+            ~/.cargo/registry/index
+            ~/.cargo/registry/cache
+            ~/.cargo/git/db
+          key: ${{ runner.os }}-cargo-1.99.1-${{ hashFiles('pyamplicol/Cargo.lock', 'pyamplicol/dependencies/contributor-lock.toml') }}
+
+      - name: Save the pyamplicol install
+        if: steps.pac.outputs.install-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: pyamplicol/install
+          key: ${{ steps.pac.outputs.install-key }}
+
+      # The du listing records what the Cargo entry holds, for whoever trims it next.
+      - name: Size of the Cargo build tree
+        if: steps.pac.outputs.install-hit != 'true' && steps.pac.outputs.cargo-hit != 'true'
+        run: du -h --max-depth=3 pyamplicol/build/cache | sort -h | tail -n 15
+        shell: bash
+
+      - name: Save the Cargo build tree
+        if: steps.pac.outputs.install-hit != 'true' && steps.pac.outputs.cargo-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: pyamplicol/build/cache
+          key: ${{ steps.pac.outputs.cargo-key }}
+
+  # The madspace install (madspace/install), read by every mg7 test job through
+  # install_madspace. Built and saved here only, on main; PR jobs restore it and,
+  # on a miss, get the build from their own build_madspace job as an artifact.
+  # The key is computed by build_madspace itself (cache-key output), so it cannot
+  # drift from the key install_madspace restores.
+  madspace_cache:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    needs: delete-cache
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Build madspace (restore or build)
+        id: ms
+        uses: ./.github/actions/build_madspace
+        with:
+          handoff: 'false'
+
+      - name: Save madspace install
+        if: steps.ms.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: madspace/install
+          key: ${{ steps.ms.outputs.cache-key }}
+
+  # The LHAPDF grid that install_lhapdf_pdfset restores (check_xsec_processes_mg7).
+  lhapdf_data_cache:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    needs: delete-cache
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+
+      - name: Install the PDF set (restore or download)
+        id: pdf
+        uses: ./.github/actions/install_lhapdf_pdfset
+        with:
+          pdfset: NNPDF23_lo_as_0130_qed
+
+      - name: Save the PDF grid
+        if: steps.pdf.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ~/.cache/lhapdf_data
+          key: lhapdf-data-NNPDF23_lo_as_0130_qed
+
   ufo_cache:
-    if: (github.ref_name == 'main' || github.ref_name == 'test_ci' || github.event_name == 'workflow_dispatch' || github.event_name == 'schedule')
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     needs: delete-cache
 
@@ -285,7 +468,7 @@ jobs:
           key: ufomodel-${{ github.run_id }}
            
   lhapdf_cache:
-    if: (github.ref_name == 'main' || github.ref_name == 'test_ci' || github.event_name == 'workflow_dispatch') && github.event_name != 'schedule'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
     needs: delete-cache
     runs-on: ${{ matrix.os }}
     strategy:
@@ -302,7 +485,7 @@ jobs:
          uses: actions/cache@v5
          with:
            path: ~/.cache/HEPtools
-           key: lhapdf-${{ env.CACHE_KEY }}-${{ github.run_id }}
+           key: lhapdf-v2-${{ env.CACHE_KEY }}-${{ github.run_id }}
 
        - name: get mg5
          uses: actions/checkout@v5
@@ -336,6 +519,10 @@ jobs:
                tar -xzpvf NNPDF40_nlo_as_01180.tar.gz
                wget https://lhapdfsets.web.cern.ch/current/NNPDF40_nlo_as_01180_nf_4.tar.gz
                tar -xzpvf NNPDF40_nlo_as_01180_nf_4.tar.gz
+               # photon in the initial state / NLO EW corrections: the QED set
+               # (lhaid 335900, LO and NLO run_card and mg7 [beam] pdf)
+               wget https://lhapdfsets.web.cern.ch/current/NNPDF40_nlo_as_01180_qed.tar.gz
+               tar -xzpvf NNPDF40_nlo_as_01180_qed.tar.gz
                # previous mg7 default; still pinned by some tests
                wget https://lhapdfsets.web.cern.ch/current/NNPDF40MC_lo_as_01180.tar.gz
                tar -xzpvf NNPDF40MC_lo_as_01180.tar.gz
@@ -354,8 +541,16 @@ jobs:
          with:
            tools: lhapdf
 
+       # The downloaded PDF archives (those above, plus the ones "install
+       # lhapdf6" fetches, one of them twice as *.tar.gz.1) stayed next to the
+       # unpacked sets: ~330 MB of already compressed data, so ~330 MB of every
+       # cache built on top of this one. Only the unpacked sets are read.
+       - name: Drop the PDF archives before the cache is saved
+         if: steps.cache-lhapdf.outputs.cache-hit != 'true'
+         run: rm -fv /home/runner/.cache/HEPtools/lhapdf6_py3/share/LHAPDF/*.tar.gz*
+
   pythia8_cache:
-    if: (github.ref_name == 'main' || github.ref_name == 'test_ci' || github.event_name == 'workflow_dispatch') && github.event_name != 'schedule'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
     runs-on: ${{ matrix.os }}
     needs: lhapdf_cache
     strategy:
@@ -372,7 +567,7 @@ jobs:
          uses: actions/cache@v5
          with:
            path: ~/.cache/HEPtools
-           key: pythia8-${{ env.CACHE_KEY }}-${{ github.run_id }}
+           key: pythia8-v2-${{ env.CACHE_KEY }}-${{ github.run_id }}
 
        - name: get mg5
          if: steps.cache-pythia8.outputs.cache-hit != 'true'
@@ -416,7 +611,7 @@ jobs:
   # eMELA itself). Giving it its own cache means a boost failure no longer
   # discards the eMELA build, and an eMELA rebuild no longer recompiles boost.
   boost_cache:
-     if: (github.ref_name == 'main' || github.ref_name == 'test_ci' || github.event_name == 'workflow_dispatch') && github.event_name != 'schedule'
+     if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
      runs-on: ${{ matrix.os }}
      needs: lhapdf_cache
      strategy:
@@ -432,7 +627,7 @@ jobs:
          uses: actions/cache@v5
          with:
            path: ~/.cache/HEPtools
-           key: boost-${{ env.CACHE_KEY }}-${{ github.run_id }}
+           key: boost-v2-${{ env.CACHE_KEY }}-${{ github.run_id }}
 
        - name: get mg5
          if: steps.cache-boost.outputs.cache-hit != 'true'
@@ -465,8 +660,24 @@ jobs:
          with:
            tools: boost
 
+       # The unpacked boost source/build tree (boost/boost_1_74_0, 1.2 GB) was
+       # cached too. Its header tree boost_1_74_0/boost has to stay:
+       # HEPToolInstaller.install_emela takes the first boost/boost* entry as
+       # boost root and builds eMELA with -I on it (deleting the whole tree
+       # failed run 41208465679 with an IndexError there). The rest (build
+       # objects, docs, tests, tools) is never read.
+       - name: Drop the boost source tree, but its headers, before the cache is saved
+         if: steps.cache-boost.outputs.cache-hit != 'true'
+         run: |
+           set -e
+           cd /home/runner/.cache/HEPtools/boost
+           src=$(ls -d boost_[0-9]*/ | head -1)
+           test -d "$src/boost"
+           find "$src" -mindepth 1 -maxdepth 1 ! -name boost -exec rm -rf {} +
+           du -sh "$src"
+
   emela_cache:
-    if: (github.ref_name == 'main' || github.ref_name == 'test_ci' || github.event_name == 'workflow_dispatch') && github.event_name != 'schedule'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
     runs-on: ${{ matrix.os }}
     needs: boost_cache
     strategy:
@@ -483,7 +694,7 @@ jobs:
          uses: actions/cache@v5
          with:
            path: ~/.cache/HEPtools
-           key: emela-${{ env.CACHE_KEY }}-${{ github.run_id }}
+           key: emela-v2-${{ env.CACHE_KEY }}-${{ github.run_id }}
 
        - name: get mg5
          if: steps.cache-eMELA.outputs.cache-hit != 'true'
@@ -523,6 +734,12 @@ jobs:
          with:
            tools: boost emela
 
+       # grids.tar.gz (115 MB, compressed) stayed next to the unpacked
+       # EMELA/share grids that eMELA reads (checked above).
+       - name: Drop the eMELA grid archive before the cache is saved
+         if: steps.cache-eMELA.outputs.cache-hit != 'true'
+         run: rm -fv /home/runner/.cache/HEPtools/EMELA/grids.tar.gz
+
 #  delete_lhapdf_cache:
 #     runs-on: ${{ matrix.os }}
 #     needs: 
@@ -536,12 +753,12 @@ jobs:
 #         run: echo "CACHE_KEY=$ImageOS" >> $GITHUB_ENV
 #       - name: Delete lhapdf cache (included both in emela/pythia8 cache)
 #         run: |
-#             gh cache delete lhapdf-${{ env.CACHE_KEY }} --repo $GITHUB_REPOSITORY || true
+#             gh cache delete lhapdf-v2-${{ env.CACHE_KEY }} --repo $GITHUB_REPOSITORY || true
 #         env:
 #             GH_TOKEN: ${{ github.token }}
 
   contur_cache:
-    if: (github.ref_name == 'main' || github.ref_name == 'test_ci' || github.event_name == 'workflow_dispatch') && github.event_name != 'schedule'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
     runs-on: ${{ matrix.os }}
     needs: pythia8_cache
     strategy:
@@ -557,7 +774,7 @@ jobs:
          uses: actions/cache@v5
          with:
            path: ~/.cache/HEPtools
-           key: contur-${{ env.CACHE_KEY }}-${{ github.run_id }}
+           key: contur-v2-${{ env.CACHE_KEY }}-${{ github.run_id }}
 
        - name: get mg5
          if: steps.cache-contur.outputs.cache-hit != 'true'
@@ -602,12 +819,12 @@ jobs:
 
        #- name: Delete pythia8 cache (include in contur cache)
        #  run: |
-       #      gh cache delete pythia8-${{ env.CACHE_KEY }} --repo $GITHUB_REPOSITORY || true
+       #      gh cache delete pythia8-v2-${{ env.CACHE_KEY }} --repo $GITHUB_REPOSITORY || true
        #  env:
        #     GH_TOKEN: ${{ github.token }}
 
   looptools_cache:
-    if: (github.ref_name == 'main' || github.ref_name == 'test_ci' || github.event_name == 'workflow_dispatch') && github.event_name != 'schedule'
+    if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
     runs-on: ${{ matrix.os }}
     strategy:
      matrix:
@@ -624,7 +841,7 @@ jobs:
        uses: actions/cache@v5
        with:
          path: ~/.cache/HEPtools
-         key: looptools-${{ env.CACHE_KEY }}-${{ github.run_id }}
+         key: looptools-v2-${{ env.CACHE_KEY }}-${{ github.run_id }}
       
      - name: get mg5
        if: steps.cache-nlo.outputs.cache-hit != 'true'
@@ -673,6 +890,54 @@ jobs:
        with:
          tools: looptools
 
+  # The core cache: lhapdf + pythia8 (with hepmc) only, ~0.7 GB against ~1.1 GB
+  # for the full heptools cache. Most jobs (LO, mg7, MadSpin) need nothing
+  # else and restore it with restore_heptools_core, which cuts the cache egress
+  # of a push (GitHub has failed restores with "Egress is over the account
+  # limit"). The pythia8 sub-cache already is exactly that tree (it is built on
+  # top of the lhapdf one), so it is only checked and saved under its own,
+  # generation-suffixed, key here. Must run before heptools_cache deletes the
+  # sub-caches, hence its place in the needs of that job.
+  heptools_core_cache:
+    if: github.ref == 'refs/heads/main' && github.event_name != 'schedule'
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-24.04]
+    needs: pythia8_cache
+    steps:
+      # needed for ./.github/actions/check_heptools below
+      - uses: actions/checkout@v5
+
+      - name: Set cache key
+        run: echo "CACHE_KEY=$ImageOS" >> $GITHUB_ENV
+
+      - name: Restore pythia8 (on top of lhapdf)
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/.cache/HEPtools
+          key: pythia8-v2-${{ env.CACHE_KEY }}-${{ github.run_id }}
+          fail-on-cache-miss: true
+
+      # The check below requires the two NLO PDF sets, which only the lhapdf
+      # job unpacks. If that cache was evicted (repo over its 10 GB quota), the
+      # restored pythia8 tree lacks them: fetch them back before checking.
+      - name: Ensure the NLO PDF sets are present
+        run: |
+          bash ./.github/actions/restore_heptools_lhapdf/fetch_pdfsets.sh \
+            "$HOME/.cache/HEPtools/lhapdf6_py3/share/LHAPDF" \
+            cteq6l1 NNPDF23_nlo_as_0118_qed
+
+      - name: Verify the core tree before saving it
+        uses: ./.github/actions/check_heptools
+        with:
+          tools: lhapdf pythia8
+
+      - uses: actions/cache/save@v5
+        with:
+          path: ~/.cache/HEPtools
+          key: heptools-core-v2-${{ env.CACHE_KEY }}-${{ github.run_id }}
+
   # ---------------------------------------------------------------------------
   # Cache key generations (the reason every key below ends in ${{ github.run_id }})
   #
@@ -694,6 +959,14 @@ jobs:
   # window. Old generations disappear on their own via the 7-day-unused
   # eviction and the repo LRU.
   #
+  # The "v2" in "<name>-v2-<ImageOS>-<generation>" is the layout of the tree:
+  # v2 has Pythia8 built against HepMC3 (plus HepMC2 and a second main164) and
+  # no MG5aMC_PY8_interface. Branches that predate it only know the
+  # unversioned "<name>-<ImageOS>-" keys, so they keep restoring the previous
+  # tree (which their code expects) until they merge main; this workflow only
+  # builds, deletes and keeps warm the v2 entries. Bump it whenever the tree
+  # changes in a way older code cannot use.
+  #
   # run_id is unique per run, which is all that is needed (the prefix match
   # orders by creation time, not by key), and it is stable across "re-run
   # failed jobs" - which is exactly what keeps the recovery path documented
@@ -701,19 +974,20 @@ jobs:
   # their exact key when that run is re-run.
   # ---------------------------------------------------------------------------
   heptools_cache:
-    if: always() && (github.ref_name == 'main' || github.ref_name == 'test_ci' || github.event_name == 'workflow_dispatch') && github.event_name != 'schedule'
+    if: always() && github.ref == 'refs/heads/main' && github.event_name != 'schedule'
     runs-on: ${{ matrix.os }}       
     strategy:
       matrix:
         os: [ubuntu-24.04]
     # runs even if a dependency failed (see always() in the job 'if' above), but
     # never on the scheduled keep-warm run
-    needs: [lhapdf_cache, boost_cache, pythia8_cache, emela_cache, looptools_cache, contur_cache]
+    needs: [lhapdf_cache, boost_cache, pythia8_cache, emela_cache, looptools_cache, contur_cache, heptools_core_cache]
     env:
       # Every sub-cache job reported success. Not enough on its own (see the
       # content check below), but a necessary condition for touching the
-      # combined cache at all.
-      ALL_SUBCACHES_OK: ${{ needs.lhapdf_cache.result == 'success' && needs.boost_cache.result == 'success' && needs.pythia8_cache.result == 'success' && needs.emela_cache.result == 'success' && needs.contur_cache.result == 'success' && needs.looptools_cache.result == 'success' }}
+      # combined cache at all. heptools_core_cache is in it so that a failed
+      # core save keeps the pythia8 sub-cache for its re-run.
+      ALL_SUBCACHES_OK: ${{ needs.lhapdf_cache.result == 'success' && needs.boost_cache.result == 'success' && needs.pythia8_cache.result == 'success' && needs.emela_cache.result == 'success' && needs.contur_cache.result == 'success' && needs.looptools_cache.result == 'success' && needs.heptools_core_cache.result == 'success' }}
     steps:
       # needed for ./.github/actions/check_heptools below
       - uses: actions/checkout@v5
@@ -742,7 +1016,7 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: ~/.cache/HEPtools
-          key: lhapdf-${{ env.CACHE_KEY }}-${{ github.run_id }}
+          key: lhapdf-v2-${{ env.CACHE_KEY }}-${{ github.run_id }}
           fail-on-cache-miss: true
 
       - name: Restore boost
@@ -750,7 +1024,7 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: ~/.cache/HEPtools
-          key: boost-${{ env.CACHE_KEY }}-${{ github.run_id }}
+          key: boost-v2-${{ env.CACHE_KEY }}-${{ github.run_id }}
           fail-on-cache-miss: true
 
       - name: Restore pythia8
@@ -758,7 +1032,7 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: ~/.cache/HEPtools
-          key: pythia8-${{ env.CACHE_KEY }}-${{ github.run_id }}
+          key: pythia8-v2-${{ env.CACHE_KEY }}-${{ github.run_id }}
           fail-on-cache-miss: true
 
       - name: Restore emela
@@ -766,7 +1040,7 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: ~/.cache/HEPtools
-          key: emela-${{ env.CACHE_KEY }}-${{ github.run_id }}
+          key: emela-v2-${{ env.CACHE_KEY }}-${{ github.run_id }}
           fail-on-cache-miss: true
 
       - name: Restore contur
@@ -774,7 +1048,7 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: ~/.cache/HEPtools
-          key: contur-${{ env.CACHE_KEY }}-${{ github.run_id }}
+          key: contur-v2-${{ env.CACHE_KEY }}-${{ github.run_id }}
           fail-on-cache-miss: true
 
       - name: Restore looptools
@@ -782,7 +1056,7 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: ~/.cache/HEPtools
-          key: looptools-${{ env.CACHE_KEY }}-${{ github.run_id }}
+          key: looptools-v2-${{ env.CACHE_KEY }}-${{ github.run_id }}
           fail-on-cache-miss: true
 
       # Green sub-jobs are not proof that the tree is complete: a sub-cache may
@@ -808,7 +1082,7 @@ jobs:
         if: env.ALL_SUBCACHES_OK == 'true'
         with:
           path: ~/.cache/HEPtools
-          key: heptools-${{ env.CACHE_KEY }}-${{ github.run_id }}
+          key: heptools-v2-${{ env.CACHE_KEY }}-${{ github.run_id }}
 
       # The sub-caches are deliberately transient: they exist only to hand
       # content to this job, and each is scoped to this run by the generation
@@ -818,12 +1092,12 @@ jobs:
       - name: Cleanup intermediate caches (only if all succeeded and verified)
         if: env.ALL_SUBCACHES_OK == 'true'
         run: |
-          gh cache delete lhapdf-${{ env.CACHE_KEY }}-${{ github.run_id }} --repo $GITHUB_REPOSITORY --ref "${{ github.ref }}" || true
-          gh cache delete boost-${{ env.CACHE_KEY }}-${{ github.run_id }} --repo $GITHUB_REPOSITORY --ref "${{ github.ref }}" || true
-          gh cache delete pythia8-${{ env.CACHE_KEY }}-${{ github.run_id }} --repo $GITHUB_REPOSITORY --ref "${{ github.ref }}" || true
-          gh cache delete emela-${{ env.CACHE_KEY }}-${{ github.run_id }} --repo $GITHUB_REPOSITORY --ref "${{ github.ref }}" || true
-          gh cache delete contur-${{ env.CACHE_KEY }}-${{ github.run_id }} --repo $GITHUB_REPOSITORY --ref "${{ github.ref }}" || true
-          gh cache delete looptools-${{ env.CACHE_KEY }}-${{ github.run_id }} --repo $GITHUB_REPOSITORY --ref "${{ github.ref }}" || true
+          gh cache delete lhapdf-v2-${{ env.CACHE_KEY }}-${{ github.run_id }} --repo $GITHUB_REPOSITORY --ref "${{ github.ref }}" || true
+          gh cache delete boost-v2-${{ env.CACHE_KEY }}-${{ github.run_id }} --repo $GITHUB_REPOSITORY --ref "${{ github.ref }}" || true
+          gh cache delete pythia8-v2-${{ env.CACHE_KEY }}-${{ github.run_id }} --repo $GITHUB_REPOSITORY --ref "${{ github.ref }}" || true
+          gh cache delete emela-v2-${{ env.CACHE_KEY }}-${{ github.run_id }} --repo $GITHUB_REPOSITORY --ref "${{ github.ref }}" || true
+          gh cache delete contur-v2-${{ env.CACHE_KEY }}-${{ github.run_id }} --repo $GITHUB_REPOSITORY --ref "${{ github.ref }}" || true
+          gh cache delete looptools-v2-${{ env.CACHE_KEY }}-${{ github.run_id }} --repo $GITHUB_REPOSITORY --ref "${{ github.ref }}" || true
         env:
           GH_TOKEN: ${{ github.token }}
 
@@ -851,8 +1125,8 @@ jobs:
   # On the scheduled run the heptools rebuild chain is skipped (the *_cache jobs
   # are guarded with github.event_name != 'schedule'). Restore the combined
   # heptools cache here so its 7-day eviction timer is reset and it stays warm
-  # without recompiling anything. ufo/numpy/root/delphes already keep themselves
-  # warm via their own restores on the scheduled run.
+  # without recompiling anything. ufo/numpy/root/delphes/madtrex already keep
+  # themselves warm via their own restores on the scheduled run.
   keep-warm-heptools:
     if: github.event_name == 'schedule'
     runs-on: ${{ matrix.os }}
@@ -872,10 +1146,9 @@ jobs:
         uses: actions/cache/restore@v5
         with:
           path: ~/.cache/HEPtools
-          key: heptools-${{ env.CACHE_KEY }}-${{ github.run_id }}
+          key: heptools-v2-${{ env.CACHE_KEY }}-${{ github.run_id }}
           restore-keys: |
-            heptools-${{ env.CACHE_KEY }}-
-            heptools-${{ env.CACHE_KEY }}
+            heptools-v2-${{ env.CACHE_KEY }}-
 
       # The twice-weekly run is the only thing that regularly looks at the
       # combined cache, so it is also the place where a cache that was saved
@@ -892,7 +1165,21 @@ jobs:
 
       - name: Warn when there is no combined cache to keep warm
         if: steps.touch-heptools.outputs.cache-matched-key == ''
-        run: echo "::warning::no heptools-${{ env.CACHE_KEY }}-* cache found; it will be rebuilt on the next push or manual dispatch."
+        run: echo "::warning::no heptools-v2-${{ env.CACHE_KEY }}-* cache found; it will be rebuilt on the next push or manual dispatch."
+
+      # same for the core (lhapdf + pythia8) cache; restoring it over the tree
+      # above is harmless, nothing reads that tree after the check
+      - name: Restore (touch) the core heptools cache
+        id: touch-core
+        uses: actions/cache/restore@v5
+        with:
+          path: ~/.cache/HEPtools
+          key: heptools-core-v2-${{ env.CACHE_KEY }}-${{ github.run_id }}
+          restore-keys: |
+            heptools-core-v2-${{ env.CACHE_KEY }}-
+      - name: Warn when there is no core cache to keep warm
+        if: steps.touch-core.outputs.cache-matched-key == ''
+        run: echo "::warning::no heptools-core-v2-${{ env.CACHE_KEY }}-* cache found; it will be rebuilt on the next push or manual dispatch."
 
 
   # ---------------------------------------------------------------------------
@@ -907,8 +1194,13 @@ jobs:
   # (idle >7 days or repo size pressure), the cache-miss branch below rebuilds it
   # automatically. Use the reset_delphes input to force a rebuild, e.g. when
   # bumping the ROOT version.
+  #
+  # Main only, whatever the trigger: a dispatch from another branch (test_ci
+  # included) neither installs ROOT/Delphes nor writes these caches. Every
+  # branch and PR reads main's entries (restore_root/restore_delphes).
   # ---------------------------------------------------------------------------
   root_cache:
+     if: github.ref == 'refs/heads/main'
      runs-on: ${{ matrix.os }}
      needs: delete-cache
      strategy:
@@ -939,8 +1231,8 @@ jobs:
        - name: Install ROOT runtime dependencies
          if: steps.cache-root.outputs.cache-matched-key == ''
          run: |
-               sudo apt-get update
-               sudo apt-get install -y libtbb12 libvdt0 libgsl-dev || true
+               sudo apt-get -o Acquire::Retries=5 update
+               sudo apt-get -o Acquire::Retries=5 install -y libtbb12 libvdt0 libgsl-dev || true
 
        - name: Install ROOT binary into the dedicated cache dir
          if: steps.cache-root.outputs.cache-matched-key == ''
@@ -976,6 +1268,7 @@ jobs:
            key: root-${{ env.CACHE_KEY }}-${{ github.run_id }}
 
   delphes_cache:
+     if: github.ref == 'refs/heads/main'
      runs-on: ${{ matrix.os }}
      needs: root_cache
      strategy:
@@ -983,8 +1276,11 @@ jobs:
          os: [ubuntu-24.04]
 
      steps:
+       # Own variable, not CACHE_KEY: the restore_root action below writes
+       # CACHE_KEY=root-<os> into GITHUB_ENV, which would otherwise rename the
+       # Delphes save to delphes-root-<os>-<run>, a key no PR ever restores.
        - name: Set cache key
-         run: echo "CACHE_KEY=$ImageOS" >> $GITHUB_ENV
+         run: echo "DELPHES_CACHE_KEY=delphes-$ImageOS" >> $GITHUB_ENV
 
        # Same generation-suffixed restore/save split as root_cache above.
        - name: Cache Delphes (stacked on top of ROOT)
@@ -992,10 +1288,10 @@ jobs:
          uses: actions/cache/restore@v5
          with:
            path: ~/.cache/Delphes
-           key: delphes-${{ env.CACHE_KEY }}-${{ github.run_id }}
+           key: ${{ env.DELPHES_CACHE_KEY }}-${{ github.run_id }}
            restore-keys: |
-             delphes-${{ env.CACHE_KEY }}-
-             delphes-${{ env.CACHE_KEY }}
+             ${{ env.DELPHES_CACHE_KEY }}-
+             ${{ env.DELPHES_CACHE_KEY }}
 
        - name: get mg5
          if: steps.cache-delphes.outputs.cache-matched-key == ''
@@ -1005,6 +1301,8 @@ jobs:
          if: steps.cache-delphes.outputs.cache-matched-key == ''
          uses: ./.github/actions/restore_root
 
+       # NOTE: the same install logic is duplicated in the cache-miss fallback
+       # of .github/actions/restore_delphes/action.yml - keep them in sync.
        - name: Install Delphes into the dedicated cache dir
          if: steps.cache-delphes.outputs.cache-matched-key == ''
          env:
@@ -1029,4 +1327,84 @@ jobs:
          uses: actions/cache/save@v5
          with:
            path: ~/.cache/Delphes
-           key: delphes-${{ env.CACHE_KEY }}-${{ github.run_id }}
+           key: ${{ env.DELPHES_CACHE_KEY }}-${{ github.run_id }}
+
+  # ---------------------------------------------------------------------------
+  # MadtRex install prefix (madtrex/install), read by the
+  # acceptancetest_mg7_madtrex job of acceptancetest_mg7.yml. Unlike the caches
+  # above its key is content-addressed (hash of the madtrex and madspace
+  # sources), not generation-suffixed: the same sources always give the same
+  # build, so an exact-key restore is both the "already cached?" test and the
+  # keep-warm touch on the scheduled run, and a rebuild only happens on a real
+  # miss (new sources on main, or eviction).
+  #
+  # Main only, whatever the trigger, like root_cache/delphes_cache: the
+  # acceptance job saves it on a main push only too, so no branch or PR ever
+  # writes a madtrex entry. A PR whose madtrex/madspace sources equal main's
+  # restores this one (a PR can read its base branch's caches).
+  #
+  # The madspace install it is built against comes from the build_madspace
+  # action, which restores (and so keeps warm) main's madspace entry, or
+  # rebuilds and saves it on a miss.
+  # ---------------------------------------------------------------------------
+  madtrex_cache:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+
+      # Must match the key of acceptancetest_mg7.yml (acceptancetest_mg7_madtrex)
+      # exactly. Computed before anything is built, so no build tree can leak
+      # into the madspace/** hash; madspace/install is excluded as it is there.
+      - name: madtrex cache key
+        run: |
+          echo "MADTREX_KEY=madtrex-${{ runner.os }}-py$(python3 -c 'import sys;print(f"{sys.version_info.major}{sys.version_info.minor}")')-${{ hashFiles('madtrex/**', 'madspace/**', '!madspace/install/**') }}" >> $GITHUB_ENV
+
+      - name: Restore (touch) the madtrex install
+        id: cache-madtrex
+        uses: actions/cache/restore@v5
+        with:
+          path: madtrex/install
+          key: ${{ env.MADTREX_KEY }}
+
+      - name: Build (or restore) madspace
+        if: steps.cache-madtrex.outputs.cache-hit != 'true'
+        uses: ./.github/actions/build_madspace
+
+      - name: Put madspace on PYTHONPATH
+        if: steps.cache-madtrex.outputs.cache-hit != 'true'
+        run: echo "PYTHONPATH=$GITHUB_WORKSPACE/madspace/install:$PYTHONPATH" >> "$GITHUB_ENV"
+
+      # numpy from the pip cache, as in the acceptance job, so install.py finds
+      # it importable and does not put its own copy into madtrex/install.
+      - name: Restore the pip cache (numpy)
+        if: steps.cache-madtrex.outputs.cache-hit != 'true'
+        uses: ./.github/actions/restore-pip-cache
+
+      - name: Install madtrex
+        if: steps.cache-madtrex.outputs.cache-hit != 'true'
+        run: |
+          cd $GITHUB_WORKSPACE
+          python3 madtrex/install.py --yes -j 4
+
+      # Check the result with the same tests MadGraph uses to accept an
+      # installed madtrex before publishing it (the acceptance tests skip, and
+      # so fail, without a usable one).
+      - name: Verify madtrex landed in the install prefix
+        if: steps.cache-madtrex.outputs.cache-hit != 'true'
+        run: |
+          cd $GITHUB_WORKSPACE
+          python3 - <<'EOF'
+          from madgraph.various import reweight_backend as rb
+          assert rb.madtrex_is_installed(), 'no madtrex/install/madtrex'
+          problem = rb.madtrex_build_problem()
+          assert not problem, problem
+          print('madtrex install OK')
+          EOF
+
+      - name: Save the madtrex install
+        if: steps.cache-madtrex.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: madtrex/install
+          key: ${{ env.MADTREX_KEY }}

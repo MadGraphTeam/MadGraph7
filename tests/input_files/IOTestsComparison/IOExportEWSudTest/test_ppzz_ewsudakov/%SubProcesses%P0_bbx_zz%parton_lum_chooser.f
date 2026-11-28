@@ -1,11 +1,1 @@
-
-
-      DOUBLE PRECISION FUNCTION DLUM()
-      IMPLICIT NONE
-      INTEGER NFKSPROCESS
-      COMMON/C_NFKSPROCESS/NFKSPROCESS
-
-      CALL DLUM_0(DLUM)
-      RETURN
-      END
-
+../../_shared/IOExportEWSudTest%test_ppzz_ewsudakov%%SubProcesses%P0_bbx_zz%parton_lum_chooser.f

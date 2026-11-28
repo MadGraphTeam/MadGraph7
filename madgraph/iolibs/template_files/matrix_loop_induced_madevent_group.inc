@@ -46,7 +46,7 @@ C   When set negative, the security above is removed
 	PARAMETER (MULTICHANNEL_THRES=1.0d-5)
 
 c
-c global (due to reading writting) 
+c global (due to reading writing)
 c
         LOGICAL GOODHEL(NCOMB,MAXSPROC)
 	INTEGER NTRY(MAXSPROC)
@@ -59,7 +59,7 @@ C
 C LOCAL VARIABLES 
 C  
         INTEGER NHEL(NEXTERNAL,NCOMB)
-		INTEGER I, II, J ,JJ
+		INTEGER I, II, J ,JJ, JB
         INTEGER ISHEL
         REAL*8 R,SUMHEL,TS(NCOMB), T
 		REAL*8 HWGT,XTOT
@@ -78,7 +78,7 @@ C       This is just to temporarily store the reference grid for helicity of the
       	REAL*8 , ALLOCATABLE :: PREC_FOUND(:)
 		INTEGER ML_RET_CODE
 		INTEGER ML_ANS_DIMENSION
-C Prec_found ans ans_ml are saved so that they don't have to be re-allocated everytime
+C Prec_found ans ans_ml are saved so that they don't have to be re-allocated every time
 		SAVE ML_ANS_DIMENSION,ANS_ML,PREC_FOUND
 
 
@@ -148,14 +148,14 @@ C Unless this is the first iteration, make sure to never double check the helici
 C       The double check is turned off here even for the first iteration because the further iteration would anyway be wrong since the new HelFilter is not output. We keep it here as it can be used for diagnostics, for example by triggering a crash if the double-check fails instead of trying to recompute the filter.
         CALL SET_FORBID_HEL_DOUBLECHECK(.True.)
 	  ENDIF
-C So that TIR integrals can be reused accross helicity configuration.
+C So that TIR integrals can be reused across helicity configuration.
 C Notice that ITR integrals for rotated PS points (i.e. which is part of MadLoop's default stabiliy test procedure), will not work. This is why one should always keep the MadLoop parameter 'NRotations_DP' set to 0 in this case.
 C Of course this is only necessary when using MadLoop for several helicity for the same PS point
       IF ((.not.FORCE_ML_Helicity_Sum).and.ISUM_HEL.eq.0) THEN
 	    CALL %(ml_prefix)sSET_AUTOMATIC_CACHE_CLEARING(.FALSE.)
 	  ENDIF
       CALL %(ml_prefix)sGET_ANSWER_DIMENSION(ML_ANS_DIMENSION)
-C In case there is an initialization phase for MadLoop (i.e. everytime except when MC over helicity and disabling the Loop filter, which is the default.
+C In case there is an initialization phase for MadLoop (i.e. every time except when MC over helicity and disabling the Loop filter, which is the default.
 	  CALL %(ml_prefix)sFORCE_STABILITY_CHECK(.TRUE.)
       ALLOCATE(ANS_ML(0:3,0:ML_ANS_DIMENSION))
 	  ALLOCATE(PREC_FOUND(0:ML_ANS_DIMENSION))
@@ -223,10 +223,13 @@ C Of course this option can also not be used for polarized beams.
 			DO JJ=1,nincoming
 c NB_SPIN_STATE_IN/2 avoids a double counting
 c of an explicit polarisation in the process
-               IF(POL(JJ).NE.1d0.AND.NHEL(JJ,I).EQ.INT(SIGN(1d0,POL(JJ)))) THEN
-                  T=T*ABS(POL(JJ))*NB_SPIN_STATE_IN(JJ)/2d0
-               ELSE IF(POL(JJ).NE.1d0)THEN
-                  T=T*(2d0-ABS(POL(JJ)))*NB_SPIN_STATE_IN(JJ)/2d0
+c JB: the beam leg JJ comes from, the other one for a mirror process
+               JB = JJ
+               IF (IMIRROR.EQ.2) JB = 3-JJ
+               IF(POL(JB).NE.1d0.AND.NHEL(JJ,I).EQ.INT(SIGN(1d0,POL(JB)))) THEN
+                  T=T*ABS(POL(JB))*NB_SPIN_STATE_IN(JJ)/2d0
+               ELSE IF(POL(JB).NE.1d0)THEN
+                  T=T*(2d0-ABS(POL(JB)))*NB_SPIN_STATE_IN(JJ)/2d0
                ENDIF
             ENDDO
 			IF (ISUM_HEL.NE.0.and.DS_get_dim_status('Helicity').eq.0.and.ALLOW_HELICITY_GRID_ENTRIES) then
@@ -285,10 +288,12 @@ C           The helicity configuration was chosen already by genps and put in a 
             ENDDO
 
 			DO JJ=1,nincoming
-              IF(POL(JJ).NE.1d0.AND.NHEL(JJ,I).EQ.INT(SIGN(1d0,POL(JJ)))) THEN
-                T=T*ABS(POL(JJ))*NB_SPIN_STATE_IN(JJ)/2d0
-              ELSE IF(POL(JJ).NE.1d0)THEN
-                T=T*(2d0-ABS(POL(JJ)))*NB_SPIN_STATE_IN(JJ)/2d0
+              JB = JJ
+              IF (IMIRROR.EQ.2) JB = 3-JJ
+              IF(POL(JB).NE.1d0.AND.NHEL(JJ,I).EQ.INT(SIGN(1d0,POL(JB)))) THEN
+                T=T*ABS(POL(JB))*NB_SPIN_STATE_IN(JJ)/2d0
+              ELSE IF(POL(JB).NE.1d0)THEN
+                T=T*(2d0-ABS(POL(JB)))*NB_SPIN_STATE_IN(JJ)/2d0
               ENDIF
             ENDDO
 
@@ -379,10 +384,16 @@ C	Local variables
 C
 	real time_after
 	integer u,t,h
+	INTEGER ML_GET_RET_CODE_LIBRARY
+	EXTERNAL ML_GET_RET_CODE_LIBRARY
 c
 c	Global variables
 c
 c   To monitor MadLoop computational aspects.
+      INTEGER TIRUST_DP_USAGE,TIRUST_QP_USAGE
+      COMMON/TIRUSTSTATS/TIRUST_DP_USAGE,TIRUST_QP_USAGE
+      INTEGER NINJARS_DP_USAGE,NINJARS_QP_USAGE
+      COMMON/NINJARSSTATS/NINJARS_DP_USAGE,NINJARS_QP_USAGE
     INTEGER U_RETURN_CODES(0:9)
     INTEGER T_RETURN_CODES(0:9)
     INTEGER H_RETURN_CODES(0:9)
@@ -408,6 +419,14 @@ c   ----
 	T_RETURN_CODES(T) = T_RETURN_CODES(T)+1	
 	H = (mod(RETURN_CODE,1000)-10*T-U)/100
 	H_RETURN_CODES(H) = H_RETURN_CODES(H)+1
+C     Unit 2 is NinjaRS; T records whether QP was used for this point.
+      IF (U.EQ.2.AND.(T.EQ.1.OR.T.EQ.3)) NINJARS_DP_USAGE=NINJARS_DP_USAGE+1
+      IF (U.EQ.2.AND.(T.EQ.2.OR.T.EQ.4)) NINJARS_QP_USAGE=NINJARS_QP_USAGE+1
+C     Unit 3 is shared by IREGI and TIRust (MLReductionLib=9).
+      IF (U.EQ.3.AND.ML_GET_RET_CODE_LIBRARY().EQ.9) THEN
+        IF (T.EQ.1.OR.T.EQ.3) TIRUST_DP_USAGE=TIRUST_DP_USAGE+1
+        IF (T.EQ.2.OR.T.EQ.4) TIRUST_QP_USAGE=TIRUST_QP_USAGE+1
+      ENDIF
 
 	MAX_PREC = max(PREC, MAX_PREC)
 	MIN_PREC = min(PREC, MIN_PREC)

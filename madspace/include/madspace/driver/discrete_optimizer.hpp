@@ -10,10 +10,18 @@ namespace madspace {
  * Refines the categorical probabilities of a @ref DiscreteSampler or @ref
  * DiscreteFlow from accumulated per-category statistics.
  *
- * The training-time counterpart of @ref DiscreteHistogram — @ref add_data
- * feeds in the per-category weight sums accumulated during a warm-up run, and
- * @ref optimize rewrites every `prob_names` global on every context in
- * `contexts` with the refined distribution.
+ * Counterpart of @ref DiscreteHistogram: @ref add_data feeds in the
+ * per-category weight sums and counts it accumulates, and @ref optimize
+ * writes the probability tensor of every `prob_names` global to every context
+ * in `contexts`.
+ *
+ * The weights of the events of category @f$i@f$, sampled with probability
+ * @f$p_i@f$, average to @f$I_i / p_i@f$, with @f$I_i@f$ the contribution of
+ * the category to the integral. @ref optimize takes the new probabilities as
+ * the running average of the old ones and of @f$|I_i| / \sum_j |I_j|@f$,
+ * weighted by the number of events of the update against those of the
+ * updates before, which start at 7000. A category without events keeps a
+ * share of its old probability, so that it is never dropped.
  */
 class DiscreteOptimizer {
 public:
@@ -30,16 +38,17 @@ public:
     /// Accumulate one batch of `values` and `counts` for each dimension of
     /// `prob_names`, interleaved as `[values_0, counts_0, values_1, ...]`.
     void add_data(const std::vector<Tensor>& values_and_counts);
-    /// Refine the probabilities from the accumulated data and write them
-    /// back to every context.
+    /// Update the probabilities from the accumulated data, write them back to
+    /// every context and reset the accumulated data. Without data the
+    /// probabilities are left as they are.
     void optimize();
 
 private:
     std::vector<ContextPtr> _contexts;
     std::vector<std::string> _prob_names;
-    double _damping;
     std::size_t _sample_count;
-    std::vector<std::tuple<std::vector<std::size_t>, std::vector<double>>> _data;
+    // per discrete dimension the weight sums and counts of its categories
+    std::vector<std::tuple<std::vector<double>, std::vector<std::size_t>>> _data;
 };
 
 } // namespace madspace

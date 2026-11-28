@@ -25,6 +25,23 @@
     // Initialize process (read model parameters from file)
     virtual void initProc( const std::string& param_card_name );
 
+    // Re-synchronize the independent parameters/couplings (cIPD/cIPC/cIPF), the
+    // BSM-independent-parameter buffer (bsmIndepParam) and the external masses with the
+    // current values in the model parameters of this process. sigmaKin() and friends read
+    // these copies (parameters()), not the model parameters themselves, for performance,
+    // so updating the model parameters alone (e.g. via modelParameters().setParameterByName())
+    // has no effect until this is called again; it is called once automatically by initProc().
+    void refreshIndependentParams();
+
+    // The model parameters of this process (not shared with any other CPPProcess)
+    Parameters& modelParameters() { return *m_pars; }
+
+    // The parameters the matrix element of this process is evaluated with: the kernels
+    // (sigmaKin and friends) take them as an argument. The good helicities in there are
+    // set by the caller (sigmaKin_setGoodHel).
+    ProcessParameters& parameters() { return m_params; }
+    const ProcessParameters& parameters() const { return m_params; }
+
     // PDG id for a given flavor combination index and particle index (0-based).
     // Useful for tools that need to enumerate flavor combinations without going through UMAMI.
     static int flavorPDG( int iflavor, int ipar );
@@ -55,18 +72,29 @@
     // unless the color sum runs on a smaller basis (see set_color_flow_lines_cpp).
     static constexpr int ncolor_flow = %(ncolor_flow)s;%(split_order_constants)s
     static constexpr int nmaxflavor = ProcessData::nmaxflavor;
+    // Rows of the crossing table (1 without crossing): the extended flavor
+    // ids K*nmaxflavor + flav run over [0, ncross*nmaxflavor).
+    static constexpr int ncross = ProcessTables::ncross;
 
   private: /* clang-format on */
+
+    // Store the parameters and couplings in m_params (the calls are generated in initProc
+    // and refreshIndependentParams)
+    void setIndependentParams( const fptype* tIPD );
+    void setIndependentCouplings( const cxtype* tIPC );
+    void setFlavorCouplings( const int* tIPF_partner1, const int* tIPF_partner2, const cxtype* tIPF_value );
+    void setBsmIndepParam( const double* values, int n );
+    // Re-populate a mass vector from the model parameters, as initProc() does for m_masses
+    void refreshExternalMasses( std::vector<fptype>& masses );
 
     // Command line arguments (constructor)
     bool m_verbose;
     bool m_debug;
 
-    // Physics model parameters to be read from file (initProc function)
-#ifndef MGONGPU_HARDCODE_PARAM
-    Parameters* m_pars;
-#endif
+    // Physics model parameters to be read from file (initProc function), owned by this process
+    std::unique_ptr<Parameters> m_pars;
     std::vector<fptype> m_masses; // external particle masses
+    ProcessParameters m_params{}; // see parameters()
 
     // Other variables of this instance (???)
     //int id1, id2; // initial particle ids

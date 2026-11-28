@@ -1,12 +1,1 @@
-      SUBROUTINE SMATRIX_REAL(P, WGT)
-      IMPLICIT NONE
-      INCLUDE 'nexternal.inc'
-      DOUBLE PRECISION P(0:3, NEXTERNAL)
-      DOUBLE PRECISION WGT
-      INTEGER NFKSPROCESS
-      COMMON/C_NFKSPROCESS/NFKSPROCESS
-
-      WGT=0D0
-      RETURN
-      END
-
+../../_shared/IOExportEWSudTest%test_ppzz_ewsudakov%%SubProcesses%P0_bbx_zz%real_me_chooser.f

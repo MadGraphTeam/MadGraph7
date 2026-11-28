@@ -18,7 +18,7 @@ KERNELSPEC void kernel_sample_discrete(
 
 template <typename T>
 KERNELSPEC void kernel_sample_discrete_inverse(
-    IIn<T, 0> index, IIn<T, 0> option_count, FOut<T, 0> r, FOut<T, 0> det
+    IIn<T, 0> index, ISIn<T, 0> option_count, FOut<T, 0> r, FOut<T, 0> det
 ) {
     IVal<T> opt_count_i(option_count), index_i(index);
     FVal<T> opt_count_f(opt_count_i), index_f(index_i);
@@ -47,6 +47,28 @@ KERNELSPEC void kernel_sample_discrete_probs(
     }
     output = option;
     det = 1. / prob_out;
+}
+
+template <typename T>
+KERNELSPEC void kernel_sample_discrete_probs_reuse(
+    FIn<T, 0> r, FIn<T, 1> probs, IIn<T, 0> preferred,
+    IOut<T, 0> output, IOut<T, 0> replaced
+) {
+    FVal<T> norm(0.);
+    IVal<T> eligible(0);
+    for (std::size_t i = 0; i < probs.size(); ++i) {
+        norm = norm + probs[i];
+        eligible = where((preferred == i) & (probs[i] > 0.), IVal<T>(1), eligible);
+    }
+    FVal<T> cumulative(0.);
+    IVal<T> fallback(0);
+    for (std::size_t i = 0; i < probs.size(); ++i) {
+        auto keep = (r < cumulative) | (probs[i] == 0.);
+        cumulative = cumulative + probs[i] / norm;
+        fallback = where(keep, fallback, IVal<T>(i));
+    }
+    output = where(eligible != 0, IVal<T>(preferred), fallback);
+    replaced = where(eligible != 0, IVal<T>(0), IVal<T>(1));
 }
 
 template <typename T>
@@ -87,7 +109,7 @@ KERNELSPEC void backward_kernel_sample_discrete_probs_inverse(
     FVal<T> det_grad_out(0.);
     auto prob = probs.gather(index) / prob_norm;
     for (std::size_t i = 0; i < probs.size(); ++i) {
-        probs_grad[i] = where(
+        probs_grad[i] += where(
             zero_norm,
             0.,
             (where(index == i, FVal<T>(1.), 0.) - prob) / prob_norm * det_grad
