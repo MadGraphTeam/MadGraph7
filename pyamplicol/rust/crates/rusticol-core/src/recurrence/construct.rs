@@ -644,6 +644,8 @@ fn materialize_projected_pending_rows(
     let mut currents = Vec::with_capacity(projection.projection_members.len());
     let mut contributions = Vec::with_capacity(projection.contributions.len());
     let mut finalizations = Vec::new();
+    // Rows are keyed destination-first, so each class's rows form one run in map order.
+    let mut rows = projection.contributions.values().peekable();
     for (projection_index, members) in projection.projection_members.iter().enumerate() {
         let projection_id = u32::try_from(projection_index)
             .map_err(|_| invalid("projected recurrence current count exceeds u32"))?;
@@ -655,10 +657,8 @@ fn materialize_projected_pending_rows(
             .ok_or_else(|| invalid("projected recurrence representative is absent"))?;
         let start = u64::try_from(contributions.len())
             .map_err(|_| invalid("projected recurrence contribution count exceeds u64"))?;
-        for projected in projection
-            .contributions
-            .values()
-            .filter(|row| row.identity.destination_projection_id == projection_id)
+        while let Some(projected) =
+            rows.next_if(|row| row.identity.destination_projection_id == projection_id)
         {
             if !projected.destination_builder_ids.iter().all(|builder_id| {
                 projection.old_to_projection.get(builder_id) == Some(&projection_id)
@@ -17358,6 +17358,64 @@ mod tests {
         assert_eq!(materialized.finalizations.len(), 2);
         assert_eq!(materialized.remap[&3], materialized.remap[&4]);
         assert_eq!(materialized.remap[&5], materialized.remap[&6]);
+    }
+
+    #[test]
+    fn projected_rows_materialize_in_the_per_class_scan_order() {
+        // Reference: the former per-class scan over every projected row (O(classes x rows)).
+        fn reference(
+            projection: &PendingColorProjection,
+        ) -> Vec<(u32, u32, Vec<u32>, ExactComplexRational)> {
+            (0..projection.projection_members.len() as u32)
+                .flat_map(|projection_id| {
+                    projection
+                        .contributions
+                        .values()
+                        .filter(move |row| row.identity.destination_projection_id == projection_id)
+                        .map(move |row| {
+                            (
+                                projection_id,
+                                row.identity.transition_template_id,
+                                row.identity.parent_projection_ids.to_vec(),
+                                row.identity.exact_factor,
+                            )
+                        })
+                })
+                .collect()
+        }
+        let (mut currents, closures) = projection_test_graph(false, false);
+        // More rows per class: two more kernels into {3,4}, one into {5,6}.
+        add_projection_test_contribution(&mut currents, 3, 12, [0, 1], 0);
+        add_projection_test_contribution(&mut currents, 4, 13, [0, 1], 1);
+        add_projection_test_contribution(&mut currents, 5, 22, [3, 2], 0);
+        add_projection_test_contribution(&mut currents, 6, 22, [4, 2], 1);
+        let projection = plan_topology_replay_color_projection(&currents, &closures)
+            .unwrap()
+            .unwrap();
+        let rows = materialize_projected_pending_rows(&currents, &projection).unwrap();
+        let emitted = rows
+            .contributions
+            .iter()
+            .map(|row| {
+                (
+                    row.result_current_id(),
+                    row.key().transition_template_id(),
+                    row.parent_current_ids().to_vec(),
+                    row.exact_factor(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(emitted, reference(&projection));
+        assert_eq!(emitted.len(), 6);
+        let mut next = 0;
+        for (id, current) in rows.currents.iter().enumerate() {
+            let range = current.contribution_range();
+            assert_eq!(range.start, next);
+            next = range.end("test range").unwrap();
+            let span = &emitted[range.start as usize..next as usize];
+            assert!(span.iter().all(|row| row.0 as usize == id));
+        }
+        assert_eq!(next as usize, emitted.len());
     }
 
     #[test]
