@@ -75,6 +75,7 @@ from .fermion_ordering import (
     apply_colour_connection_signs,
     apply_fermion_ordering_signs,
 )
+from .singlet_exchange import quark_line_exchange_trees
 
 DAGProgressCallback = Callable[[Mapping[str, str | int]], None]
 
@@ -447,6 +448,12 @@ class GenericDAGCompiler:
             ),
             cache_shared_lc_orderings=self.online_evaluation_reuse,
             loop_blocks=self.loop_blocks,
+            singlet_cycles=not self.loop_blocks
+            and quark_line_exchange_trees(
+                process_ir,
+                model=self.model,
+                max_coupling_orders=self.max_coupling_orders or None,
+            ),
         )
         global_flip_anchor = self._eager_global_helicity_flip_anchor(process_ir)
         interactions: list[InteractionNode] = []
@@ -547,6 +554,12 @@ class GenericDAGCompiler:
             and not color_engine.shared_single_trace
             and len(color_plan.sectors) > 1
         )
+        # The strings of a cycle that a colour singlet closes from complete
+        # lines are no segments of the colour words (``ColorEngine`` with
+        # ``singlet_cycles``): the word-segment masks would prune them.
+        color_order_mask_pruning = (
+            self.color_order_mask_pruning and not color_engine.singlet_cycles
+        )
         color_order_reachable_masks = (
             _lc_color_order_reachable_masks(
                 process_ir,
@@ -554,7 +567,7 @@ class GenericDAGCompiler:
                 self.model,
             )
             if (
-                self.color_order_mask_pruning
+                color_order_mask_pruning
                 and tree_pruning
                 and not backward_planner_candidate
             )
@@ -597,7 +610,7 @@ class GenericDAGCompiler:
         if (
             live_state_plan is None
             and backward_planner_candidate
-            and self.color_order_mask_pruning
+            and color_order_mask_pruning
         ):
             color_order_reachable_masks = _lc_color_order_reachable_masks(
                 process_ir,

@@ -341,14 +341,14 @@ def test_a_singlet_between_two_quark_lines_through_the_effective_vertex(
     generate, mode: str
 ) -> None:
     """``d d~ > t t~ g``: a gluon of the d line and the external gluon fuse
-    into a Higgs that the top line absorbs. The recurrence and on-the-fly
-    modes equal MadGraph's heft, split orders included; the compiled and eager
-    modes, which do not build these trees, refuse the request."""
+    into a Higgs that the top line absorbs. The recurrence, on-the-fly and
+    compiled modes equal MadGraph's heft, split orders included; the eager
+    mode, which does not build these trees, refuses the request."""
 
     process, orders = "d~ d > t~ t g", {"QCD": 99, "QED": 99, "HIG": 1}
-    if mode in ("compiled", "eager"):
+    if mode == "eager":
         with pytest.raises(
-            SingletExchangeColourError, match="recurrence or on-the-fly"
+            SingletExchangeColourError, match="compiled, recurrence or on-the-fly"
         ):
             generate(process, mode, "full", orders)
         return
@@ -362,7 +362,7 @@ def test_a_singlet_between_two_quark_lines_through_the_effective_vertex(
     values = _real(runtime.evaluate(reference["points"]))
     for value, row in zip(values, reference["partials"], strict=True):
         assert abs(value - math.fsum(row)) <= 1e-12 * _scale(row)
-    if mode != "recurrence":
+    if mode not in ("recurrence", "compiled"):
         return
     split = runtime.evaluate_orders(reference["points"])
     for index, order in enumerate(reference["squared_orders"]):

@@ -20,9 +20,11 @@ currents only, so an external Higgs at the vertex is not one) and asks
 whether, within the coupling-order limits, one of them joins two leg sets
 whose colour no sector of the lane carries: a quark-free gluon group and a
 quark line (every mode), two gluon groups (every mode), or two parts with
-quark lines (the compiled and eager modes, which do not build these trees:
-also with no external gluon, ``u u~ > d d~ t t~``). The trees decide, not
-the external legs.
+quark lines (the eager mode and the Born of a loop request, which do not
+build these trees: also with no external gluon, ``u u~ > d d~ t t~``; the
+compiled mode builds them as colour singlets closing a cycle of complete
+lines, ``ColorEngine._singlet_cycle_labels``). The trees decide, not the
+external legs.
 """
 
 from __future__ import annotations
@@ -38,6 +40,9 @@ from ..processes.ir import CanonicalProcessIR
 _ADJOINT = 8
 # The execution modes that build their trees by the generic DAG.
 _DAG_MODES = frozenset({"compiled", "eager", None})
+# Those that do not build a singlet joining two quark lines through a vertex
+# with gluons alone: the eager mode, and the Born of a loop request (None).
+_QUARK_LINE_EXCHANGE_REFUSED = frozenset({"eager", None})
 
 
 class SingletExchangeColourError(GenerationError):
@@ -281,6 +286,22 @@ def _analyse(
     )
 
 
+def quark_line_exchange_trees(
+    process: CanonicalProcessIR,
+    *,
+    model: Model,
+    max_coupling_orders: Mapping[str, int] | None,
+) -> bool:
+    """Whether a tree of the request joins two quark lines through a colour
+    singlet from a vertex with gluons alone (``d~ d > t~ t g``): its colour
+    is a cycle of complete lines that the singlet closes on its own, which
+    the compiled colour engine then builds (``ColorEngine`` with
+    ``singlet_cycles``)."""
+
+    analysis = _analyse(process, model=model, max_coupling_orders=max_coupling_orders)
+    return analysis is not None and analysis.quark_line_exchange
+
+
 def require_representable_singlet_exchange(
     process: CanonicalProcessIR,
     *,
@@ -295,7 +316,8 @@ def require_representable_singlet_exchange(
     ``execution_mode`` (``"compiled"``, ``"eager"``, or ``None`` for the
     correlated lane and loop Borns, which build compiled trees) also refuses
     the trees those modes drop: a singlet from a vertex with gluons alone
-    exchanged between two quark lines (``d d~ > t t~ g``), and a closed
+    exchanged between two quark lines (``d d~ > t t~ g``; the eager mode and
+    loop Borns, the compiled mode builds them), and a closed
     gluon trace beside two or more open lines (``g g > u u~ d d~`` through
     ``g g > H > Z Z``), which the recurrence and on-the-fly modes serve.
     ``line_trace_sectors``: the lane carries closed gluon traces beside open
@@ -344,15 +366,23 @@ def require_representable_singlet_exchange(
             "this builder of this version, so its value would be wrong; set "
             f"{remedy} for colour correlators without these trees"
         )
-    if analysis.quark_line_exchange and execution_mode in _DAG_MODES:
+    if analysis.quark_line_exchange and execution_mode in _QUARK_LINE_EXCHANGE_REFUSED:
+        where = (
+            "in the eager mode"
+            if execution_mode == "eager"
+            else "as the Born of a loop request"
+        )
+        served = (
+            "Generate it in the compiled, recurrence or on-the-fly mode"
+            if execution_mode == "eager"
+            else "Its tree is served in the compiled, recurrence and on-the-fly modes"
+        )
         raise SingletExchangeColourError(
-            f"process {process.process!r} is refused in the "
-            f"{execution_mode or 'compiled'} mode: its "
+            f"process {process.process!r} is refused {where}: its "
             "trees in which a colour singlet joins two "
             "quark lines through a "
             "vertex with gluons alone are not built there, "
-            "so its value would be wrong. Generate it in the "
-            "recurrence or on-the-fly mode, or set "
+            f"so its value would be wrong. {served}, or set "
             f"{remedy}"
         )
     if analysis.lines_beside_trace and line_trace_sectors and execution_mode == "eager":
