@@ -198,6 +198,60 @@ def mlm_clustering_history(run_card):
     return beam["clustering_history"]
 
 
+def mlm_clustering_history_is_explicit(run_card):
+    """Whether the run card asks for its clustering_history: written in the
+    card (or set at the launch question, "set mlm madevent" included) rather
+    than left at its default."""
+    return "beam.clustering_history" in run_card.user_set
+
+
+# Names for the line-conflict warning of the MLM clustering; anything else is
+# written as its pdg id.
+_PDG_NAMES = {
+    1: "d", 2: "u", 3: "s", 4: "c", 5: "b", 6: "t",
+    11: "e-", 12: "ve", 13: "mu-", 14: "vm", 15: "ta-", 16: "vt",
+    21: "g", 22: "a", 23: "z", 24: "w+", 25: "h", 81: "q", 82: "l", 83: "vl",
+}
+
+
+def pdg_name(pdg_id):
+    """A short name of a particle for a log message: u, u~, w+, z, ..."""
+    name = _PDG_NAMES.get(abs(pdg_id))
+    if name is None:
+        return str(pdg_id)
+    if pdg_id > 0 or abs(pdg_id) in (21, 22, 23, 25):
+        return name
+    if name.endswith(("+", "-")):
+        return name[:-1] + ("-" if name.endswith("+") else "+")
+    return name + "~"
+
+
+def describe_line_conflicts(conflicts, external_pdg_ids, limit=3):
+    """The MLMClustering.line_conflicts of a subprocess in words, one
+    "g or z between u(1) u(3)" per line, legs numbered from 1 as in the
+    process definition; at most ``limit`` of them."""
+    seen, items = set(), []
+    for mask, pdg_1, pdg_2 in conflicts:
+        legs = [leg for leg in range(len(external_pdg_ids)) if mask >> leg & 1]
+        # a t-channel line is listed from both beams: name it once, from the
+        # side with fewer legs
+        complement = tuple(leg for leg in range(len(external_pdg_ids))
+                           if leg not in legs)
+        pair = frozenset((abs(pdg_1), abs(pdg_2)))
+        if (complement, pair) in seen:
+            continue
+        seen.add((tuple(legs), pair))
+        side = legs if len(legs) <= len(complement) else list(complement)
+        items.append("%s or %s joining %s" % (
+            pdg_name(pdg_1), pdg_name(pdg_2),
+            " ".join("%s(%d)" % (pdg_name(external_pdg_ids[leg]), leg + 1)
+                     for leg in side)))
+    text = "; ".join(items[:limit])
+    if len(items) > limit:
+        text += "; and %d more" % (len(items) - limit)
+    return text
+
+
 def interference_helicities_summed(run_card):
     """Whether [generation] interference_helicity is "summed".
 

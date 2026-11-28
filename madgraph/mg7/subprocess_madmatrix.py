@@ -9,7 +9,9 @@ from dataclasses import dataclass, field
 from typing import Literal, NamedTuple, TYPE_CHECKING
 
 from madgraph.mg7 import lepton_density as lepton_density_module
-from madgraph.mg7.common import logger, me_parameters, mlm_clustering_history, ms
+from madgraph.mg7.common import (
+    describe_line_conflicts, logger, me_parameters, mlm_clustering_history,
+    mlm_clustering_history_is_explicit, pdg_name, ms)
 from madgraph.iolibs.template_files.mg7.custom_function_loader import load_surrogate
 from madgraph.mg7.observables import _flavor_options, build_observable, clean_pids, decay_products, observable_pids, pid_is_qcd
 
@@ -455,16 +457,80 @@ class MadgraphSubprocess:
                 ms.MLMClustering.ClusteringMeasure, beam["clustering_measure"]),
             clustering_mean_pdf_ladder=beam["clustering_mean_pdf_ladder"],
         )
+        self.mlm_history = mlm_clustering_history(self.process.run_card)
         clustering = self.build_mlm_clustering(options)
+        clustering = self.check_mlm_line_conflicts(clustering, options, ckkwl)
         # one copy of the state machine per context, not one per channel function
         clustering.global_name = f"subproc{self.subproc_id}.mlm_state_machine"
         for context in self.process.contexts:
             clustering.initialize_globals(context)
         return ms.EnergyScale(clustering, min_scale=min_scale, max_scale=max_scale)
 
+    # Whether the MLM clustering of this kind of subprocess can follow one
+    # diagram at a time (clustering_history = diagram): it needs the weight of
+    # each diagram from the matrix element.
+    per_diagram_mlm_history = True
+
+    def check_mlm_line_conflicts(self, clustering, options: dict, ckkwl: bool):
+        """Warn about, and where it is safe fall back from, an MLM history over
+        every diagram that cannot tell the diagrams' lines apart.
+
+        The history over every diagram (clustering_history = all_diagrams, the
+        default) gives each internal line one propagator, whichever diagram it
+        is followed along. When the diagrams put a gluon on a line in one
+        diagram and a W, Z, photon or Higgs on it in another - QCD and
+        electroweak production of the same final state generated together,
+        VBF next to gluon fusion - that choice decides the QCD vertices of the
+        alpha_s reweighting, the merging jets and the resonances for both, and
+        is wrong for one of them (MLMClustering.line_conflicts). The history
+        along one diagram at a time (clustering_history = diagram) gives every
+        diagram its own lines, so it is what this subprocess falls back to,
+        unless the run card chose a history: then it is only reported. The
+        fallback leaves every subprocess without a conflict alone."""
+        conflicts = clustering.line_conflicts
+        if not conflicts or self.mlm_history == "diagram":
+            return clustering
+        legs = (clean_pids(self.meta["incoming"])
+                + clean_pids(self.meta["outgoing"]))
+        name = "%s > %s" % (
+            " ".join(pdg_name(pid) for pid in clean_pids(self.meta["incoming"])),
+            " ".join(pdg_name(pid) for pid in clean_pids(self.meta["outgoing"])))
+        what = (
+            "MLM clustering of %s: its diagrams join the same particles by "
+            "lines of different kind (%s), which the clustering history over "
+            "all diagrams cannot tell apart: it would take the QCD vertices, "
+            "merging jets and resonances of one diagram for all of them"
+            % (name, describe_line_conflicts(conflicts, legs)))
+        explicit = mlm_clustering_history_is_explicit(self.process.run_card)
+        if ckkwl:
+            logger.warning(
+                "%s. Kept under dynamical_scale_choice = ckkwl, whose "
+                "starting scales are a function of the momenta alone.", what)
+        elif not self.per_diagram_mlm_history:
+            logger.warning(
+                "%s. [amplicol] subprocesses can only be clustered over all "
+                "diagrams: generate this process without [amplicol] for a "
+                "history along each diagram.", what)
+        elif explicit or self.mlm_history != "all_diagrams":
+            logger.warning(
+                "%s. Kept as the run card asks (clustering_history = %s); "
+                "clustering_history = diagram clusters each event along its "
+                "own diagram.", what, self.mlm_history)
+        else:
+            logger.warning(
+                "%s. This subprocess is clustered along one diagram per event "
+                "instead (clustering_history = diagram), picked with "
+                "probability |A_i|^2, which evaluates its matrix element twice "
+                "per event. Set clustering_history in the run card to "
+                "choose the history yourself.", what)
+            self.mlm_history = "diagram"
+            clustering = self.build_mlm_clustering(options)
+        return clustering
+
     def build_mlm_clustering(self, options: dict):
         """The ms.MLMClustering of the subprocess with the given run card
-        options, along its Feynman diagrams."""
+        options, along its Feynman diagrams, with the clustering_history of
+        self.mlm_history."""
         mc_data = self.build_multi_channel_data()
         all_pids = (clean_pids(self.meta["incoming"])
                     + clean_pids(self.meta["outgoing"]))
@@ -478,8 +544,7 @@ class MadgraphSubprocess:
             },
             external_pdg_ids=all_pids,
             clustering_history=getattr(
-                ms.MLMClustering.ClusteringHistory,
-                mlm_clustering_history(self.process.run_card)),
+                ms.MLMClustering.ClusteringHistory, self.mlm_history),
             **options,
         )
 
@@ -1465,8 +1530,11 @@ class MadgraphSubprocess:
         the step_matrix_elements of the second pass of a [surrogate]."""
         matrix_elements = []
         self.step_matrix_elements = []
+        # self.mlm_history, not the run card: a subprocess whose diagrams the
+        # history over all of them cannot tell apart is clustered along one
+        # (check_mlm_line_conflicts)
         per_diagram_mlm = (self.process.mlm_clustering and
-                           self.process.run_card["beam"]["clustering_history"] != "all_diagrams")
+                           self.mlm_history != "all_diagrams")
         for me_index, matrix_element in enumerate(self.matrix_elements):
             if self.surrogates:
                 # the surrogate in the integrand, the full matrix element in

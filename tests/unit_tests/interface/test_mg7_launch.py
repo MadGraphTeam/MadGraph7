@@ -2539,6 +2539,125 @@ class MG7CkkwlMergingCutTest(unittest.TestCase):
 
 @unittest.skipUnless(mg7_bootstrap.madspace_is_installed(),
                      'madspace is not installed')
+class MG7MLMLineConflictTest(unittest.TestCase):
+    """A subprocess whose diagrams put a gluon and a colour singlet on the
+    same line, which the MLM history over every diagram cannot tell apart:
+    warned about, and clustered along one diagram unless the card chose a
+    history (MadgraphSubprocess.check_mlm_line_conflicts)."""
+
+    # u d > u d g with the t-channel line (legs d(2) d(4), or u(1) u(3) g(5))
+    # a gluon in one diagram and a Z in another
+    CONFLICTS = [(0b01010, 21, 23), (0b10101, 21, 23)]
+
+    def setUp(self):
+        from madgraph.mg7 import launch as mg7_launch
+        self.launch = mg7_launch
+
+    def subprocess(self, card, conflicts, amplicol=False):
+        if amplicol:
+            from madgraph.mg7.subprocess_amplicol import AmplicolSubprocess
+            subprocess = object.__new__(AmplicolSubprocess)
+        else:
+            subprocess = object.__new__(self.launch.MadgraphSubprocess)
+        subprocess.meta = {'incoming': [2, 1], 'outgoing': [2, 1, 21]}
+        subprocess.process = types.SimpleNamespace(run_card=card)
+        subprocess.mlm_history = self.launch.mlm_clustering_history(card)
+        built = []
+
+        def build_mlm_clustering(options):
+            built.append(subprocess.mlm_history)
+            return types.SimpleNamespace(line_conflicts=[])
+        subprocess.build_mlm_clustering = build_mlm_clustering
+        clustering = types.SimpleNamespace(line_conflicts=conflicts)
+        return subprocess, clustering, built
+
+    @staticmethod
+    def card(**beam):
+        card = bannermod.RunCardMG7()
+        card.set('scale.dynamical_scale_choice', 'mlm')
+        for key, value in beam.items():
+            card.set('beam.' + key, value, user=True)
+        return card
+
+    def check(self, card, conflicts, amplicol=False, ckkwl=False):
+        subprocess, clustering, built = self.subprocess(card, conflicts, amplicol)
+        with self.assertLogs('madgraph7', level='WARNING') as logs:
+            logging.getLogger('madgraph7').warning('sentinel')
+            result = subprocess.check_mlm_line_conflicts(clustering, {}, ckkwl)
+        warnings = [r.getMessage() for r in logs.records
+                    if r.getMessage() != 'sentinel']
+        return subprocess, result is clustering, built, warnings
+
+    def test_no_conflict_changes_nothing(self):
+        subprocess, kept, built, warnings = self.check(self.card(), [])
+        self.assertTrue(kept)
+        self.assertEqual(built, [])
+        self.assertEqual(warnings, [])
+        self.assertEqual(subprocess.mlm_history, 'all_diagrams')
+
+    def test_default_history_falls_back_to_the_diagram(self):
+        subprocess, kept, built, warnings = self.check(self.card(), self.CONFLICTS)
+        self.assertFalse(kept)
+        self.assertEqual(built, ['diagram'])
+        self.assertEqual(subprocess.mlm_history, 'diagram')
+        self.assertEqual(len(warnings), 1)
+        self.assertIn('u d > u d g', warnings[0])
+        # the t-channel line once, from the side with fewer legs
+        self.assertIn('g or z joining d(2) d(4)', warnings[0])
+        self.assertNotIn('u(1)', warnings[0])
+        self.assertIn('clustered along one diagram', warnings[0])
+
+    def test_a_history_set_in_the_card_is_kept(self):
+        for history in ('all_diagrams', 'madevent'):
+            subprocess, kept, built, warnings = self.check(
+                self.card(clustering_history=history), self.CONFLICTS)
+            self.assertTrue(kept)
+            self.assertEqual(built, [])
+            self.assertEqual(subprocess.mlm_history, history)
+            self.assertEqual(len(warnings), 1)
+            self.assertIn('Kept as the run card asks', warnings[0])
+
+    def test_the_diagram_history_needs_no_warning(self):
+        subprocess, kept, built, warnings = self.check(
+            self.card(clustering_history='diagram'), self.CONFLICTS)
+        self.assertTrue(kept)
+        self.assertEqual(warnings, [])
+
+    def test_amplicol_only_warns(self):
+        subprocess, kept, built, warnings = self.check(
+            self.card(), self.CONFLICTS, amplicol=True)
+        self.assertTrue(kept)
+        self.assertEqual(built, [])
+        self.assertEqual(subprocess.mlm_history, 'all_diagrams')
+        self.assertIn('[amplicol]', warnings[0])
+
+    def test_ckkwl_only_warns(self):
+        card = self.card()
+        card.set('scale.dynamical_scale_choice', 'ckkwl')
+        subprocess, kept, built, warnings = self.check(
+            card, self.CONFLICTS, ckkwl=True)
+        self.assertTrue(kept)
+        self.assertEqual(built, [])
+        self.assertIn('ckkwl', warnings[0])
+
+    def test_the_card_default_is_not_explicit(self):
+        card = bannermod.RunCardMG7()
+        self.assertFalse(self.launch.mlm_clustering_history_is_explicit(card))
+        card.set('beam.clustering_history', 'all_diagrams', user=True)
+        self.assertTrue(self.launch.mlm_clustering_history_is_explicit(card))
+        # as read back from a written card, and not from one without it
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, 'run_card.toml')
+            card.write(path)
+            self.assertTrue(self.launch.mlm_clustering_history_is_explicit(
+                bannermod.RunCardMG7(path)))
+            bannermod.RunCardMG7().write(path)
+            self.assertFalse(self.launch.mlm_clustering_history_is_explicit(
+                bannermod.RunCardMG7(path)))
+
+
+@unittest.skipUnless(mg7_bootstrap.madspace_is_installed(),
+                     'madspace is not installed')
 class MG7DecayProductsTest(unittest.TestCase):
     """Which particles cuts.cut_decays = false leaves uncut: those an
     on-shell (decay-chain) propagator decays into, as MadEvent's check_decay."""

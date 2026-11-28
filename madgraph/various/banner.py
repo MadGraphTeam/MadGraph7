@@ -7770,7 +7770,12 @@ class RunCardMG7(RunCard):
         #                   along the integration channel.
         # Anything but "all_diagrams" evaluates the matrix element twice per
         # event: once for the diagram weights, once at the scales of the chosen
-        # history. Only read when dynamical_scale_choice = "mlm", which also
+        # history. A subprocess whose diagrams join the same legs by lines of
+        # different kind (a gluon in one, a W/Z/photon/Higgs in another, as
+        # when QCD and electroweak production are generated together) cannot
+        # be clustered over all diagrams at once: it is warned about and, while
+        # this entry is left at its default, clustered as "diagram" instead.
+        # Written in the card, the entry is followed as it is, with the warning. Only read when dynamical_scale_choice = "mlm", which also
         # turns phasespace.merge_subprocesses off: the clustering is built
         # from one flavour assignment per subprocess.
         self.add_toml_param('beam', 'clustering_history', "all_diagrams",

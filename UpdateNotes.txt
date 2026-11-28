@@ -5,6 +5,18 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: MLM clustering (mg7): a subprocess whose diagrams join the same particles by lines of
+       different kind - a gluon in one diagram and a W, Z, photon or Higgs in another, as when
+       QCD and electroweak production of the same final state are generated together (H + jets
+       with gluon fusion and VBF, p p > j j QED<=2, V + 2 jets with VBF-like diagrams) - was
+       clustered over all diagrams with the line of whichever diagram came first, and with it
+       that diagram's QCD vertices (alpha_s reweighting), merging jets and resonances, without
+       any warning. The clustering now detects such lines (also a jet against a non-jet, two
+       different resonances) when its state machine is compiled, warns once per subprocess, and
+       clusters that subprocess along one diagram per event (clustering_history = diagram)
+       unless the run card sets clustering_history, in which case it only warns. [amplicol]
+       subprocesses, which can only be clustered over all diagrams, only warn. Subprocesses
+       without such a line are unchanged.
    OM: MLM showers with Pythia8 now radiate with the alpha_s(MZ) of the matrix element (the
        AlphaS_MZ of the LHAPDF set, or of madevent's built-in set) instead of the 0.1365 of
        Pythia8's default tune: TimeShower:alphaSvalue and SpaceShower:alphaSvalue are set

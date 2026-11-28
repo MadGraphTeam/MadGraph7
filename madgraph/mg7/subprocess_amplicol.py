@@ -442,6 +442,10 @@ def clustering_diagrams(table_path, pdgs, n_in, flow, orders) -> list:
 
 
 class AmplicolSubprocess(MadgraphSubprocess):
+    # no single-diagram weights: the MLM history is always the one over every
+    # diagram, and a line conflict can only be reported
+    per_diagram_mlm_history = False
+
     def __init__(self, process, meta, subproc_id, unmerged_meta=None):
         if process.mlm_clustering and \
                 mlm_clustering_history(process.run_card) != "all_diagrams":
