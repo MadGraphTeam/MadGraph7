@@ -307,7 +307,10 @@ class ScalarFunctionLibrary:
             for name, (_record_id, arguments, body) in selected.items()
             if (found := real_mass_logarithm(arguments, body)) is not None
         }
-        if principal and real_mass_logarithms(raw) == "principal":
+        # The reading the helpers are lowered with (None: no such helper);
+        # ``rebind`` keeps it.
+        self.real_mass_reading = real_mass_logarithms(raw) if principal else None
+        if self.real_mass_reading == "principal":
             selected.update(
                 (name, (selected[name][0], selected[name][1], body))
                 for name, body in principal.items()
@@ -382,8 +385,10 @@ class ScalarFunctionLibrary:
         name, its collections and its helper bindings, the only parts of a
         model ``lower_scalar_program`` and this library read; e.g. the
         restricted model before and after ``prepare_loop_restrictions``
-        records the fixed zeros in its metadata). Refused for any other
-        model, so that a program never serves another model's scalars."""
+        records the fixed zeros in its metadata), read on the same
+        real-mass logarithm sheet (``real_mass_reading``). Refused for any
+        other model, so that a program never serves another model's scalars
+        or helper bodies."""
 
         owner = self.raw
         if raw is not owner and (
@@ -395,6 +400,17 @@ class ScalarFunctionLibrary:
             or raw.collections != owner.collections
         ):
             raise ValueError("scalar program belongs to another raw model")
+        # The helpers' real-mass logarithm sheet (``real_mass_logarithms``,
+        # the complex-mass scheme included) is part of the lowering: a model
+        # read on another sheet needs its own program.
+        if raw is not owner and self.real_mass_reading is not None:
+            reading = real_mass_logarithms(raw)
+            if reading != self.real_mass_reading:
+                raise ValueError(
+                    "scalar program was lowered with the "
+                    f"{self.real_mass_reading!r} real-mass logarithm reading; "
+                    f"the model has the {reading!r} one"
+                )
         self.raw = raw
 
     def decided_number(self, expression: Any) -> Fraction | None:

@@ -75,20 +75,26 @@ def _declaration_data(value: object) -> object:
 
 
 def _with_real_mass_logarithm_reading(raw: RawLoopModel) -> RawLoopModel:
-    """``raw`` with its real-mass logarithm reading recorded in the metadata
-    when it has the "principal" one by its source digest
-    (``loops.shipped_profiles.real_mass_logarithm_reading``), so that models
-    derived from it keep the reading; a declared reading and a source without
-    sheet-shifted helpers are returned unchanged."""
+    """``raw`` with an inferred real-mass logarithm reading recorded in the
+    metadata (the matched source digest under
+    ``REAL_MASS_LOGARITHMS_SOURCE_KEY``,
+    ``loops.shipped_profiles.inferred_real_mass_logarithm_source``), so
+    that models derived from it keep it; a declared reading is validated (a
+    present key must be "principal" or "source": the typed refusal
+    ``real-mass-logarithms-declaration`` otherwise), and a source without
+    sheet-shifted helpers, a recorded one or one that infers nothing is
+    returned unchanged."""
 
     from pyamplicol.loops.scalar_frontend import real_mass_logarithm
     from pyamplicol.loops.shipped_profiles import (
-        REAL_MASS_LOGARITHMS_KEY,
-        real_mass_logarithm_reading,
+        REAL_MASS_LOGARITHMS_SOURCE_KEY,
+        declared_real_mass_logarithm_reading,
+        inferred_real_mass_logarithm_source,
     )
 
-    if REAL_MASS_LOGARITHMS_KEY in raw.metadata:
-        real_mass_logarithm_reading(raw)  # validates the declaration
+    if declared_real_mass_logarithm_reading(raw) is not None:
+        return raw
+    if REAL_MASS_LOGARITHMS_SOURCE_KEY in raw.metadata:
         return raw
     records = raw.collections.get("functions", ())
     shifted = False
@@ -109,10 +115,11 @@ def _with_real_mass_logarithm_reading(raw: RawLoopModel) -> RawLoopModel:
         ):
             shifted = True
             break
-    if not shifted or real_mass_logarithm_reading(raw) != "principal":
+    source = inferred_real_mass_logarithm_source(raw) if shifted else None
+    if source is None:
         return raw
     return replace(
-        raw, metadata={**raw.metadata, REAL_MASS_LOGARITHMS_KEY: "principal"}
+        raw, metadata={**raw.metadata, REAL_MASS_LOGARITHMS_SOURCE_KEY: source}
     )
 
 

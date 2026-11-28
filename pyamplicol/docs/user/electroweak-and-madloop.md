@@ -171,6 +171,7 @@ key with its remedy:
 | `scale-parameter` | no identifiable renormalisation-scale parameter (e.g. fixed) |
 | `veto-external-particle` | a `particle_veto` naming an external particle |
 | `tree-only-model` | a compiled model without its NLO UFO source |
+| `real-mass-logarithms-declaration` | a model declaring `pyamplicol_real_mass_logarithms` with a value other than `"principal"` or `"source"` |
 | `external-photon-scheme` | tagged on-shell photons with QED corrections on a model without the alpha(0) convention |
 | `external-photon-legs` | an `external_photons` leg list naming a leg that is no on-shell photon |
 | `feynman-gauge` | a model that cannot be taken in 't Hooft-Feynman gauge |

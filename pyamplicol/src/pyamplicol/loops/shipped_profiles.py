@@ -174,17 +174,27 @@ def shipped_loop_profile(raw: RawLoopModel) -> ShippedLoopProfile | None:
 #   continuous branch with the principal logarithm.
 #
 # A model declares the reading in its raw-source metadata
-# (``REAL_MASS_LOGARITHMS_KEY``, "principal" or "source"). Without a
-# declaration a source has the "principal" reading exactly when the digest of
-# its declarations (``source_declarations_digest``) is one of
-# ``REAL_MASS_PRINCIPAL_SOURCE_DIGESTS``: H.-S. Shao's loop_qcd_qed_sm and
-# loop_qcd_qed_sm_Gmu in the copies of their shipped profiles, whose
-# counterterm closed forms were checked to need the principal logarithm at
-# every real-mass point (UFOmodeldb issue 2). A repaired upstream text has
-# other declarations and no reading. ``adapt_raw_ufo_model`` records the
-# reading in the metadata when it loads a source, so that models derived from
-# it keep it.
+# (``REAL_MASS_LOGARITHMS_KEY``): when the key exists its value must be
+# exactly "principal" or "source"; anything else (None included) is the typed
+# refusal ``real-mass-logarithms-declaration``. Without a declaration a source
+# has the "principal" reading exactly when the digest of its declarations
+# (``source_declarations_digest``) is one of
+# ``REAL_MASS_PRINCIPAL_SOURCE_DIGESTS`` AND its effective helper bindings
+# are the ones those records determine (``canonical_function_bindings``:
+# every function record's name bound to its last record, nothing else
+# bound, as the module namespace of the unmodified source binds them; the
+# digest covers the records, not the binding map, so a re-pointed or aliased
+# helper keeps the digest but loses the reading). The recorded sources are
+# H.-S. Shao's loop_qcd_qed_sm and loop_qcd_qed_sm_Gmu in the copies of their
+# shipped profiles, whose counterterm closed forms were checked to need the
+# principal logarithm at every real-mass point (UFOmodeldb issue 2). A
+# repaired upstream text has other declarations and no reading.
+# ``adapt_raw_ufo_model`` records an inferred reading under its own key
+# (``REAL_MASS_LOGARITHMS_SOURCE_KEY``, the matched source digest), so that
+# models derived from the source keep it; the bindings are checked again at
+# every use, and the record is never a declaration.
 REAL_MASS_LOGARITHMS_KEY = "pyamplicol_real_mass_logarithms"
+REAL_MASS_LOGARITHMS_SOURCE_KEY = "pyamplicol_real_mass_logarithms_source"
 REAL_MASS_LOGARITHM_READINGS = ("principal", "source")
 REAL_MASS_PRINCIPAL_SOURCE_DIGESTS = frozenset(
     digest
@@ -194,20 +204,61 @@ REAL_MASS_PRINCIPAL_SOURCE_DIGESTS = frozenset(
 )
 
 
+def canonical_function_bindings(raw: RawLoopModel) -> bool:
+    """Whether ``raw``'s helper bindings are the ones its function records
+    determine: each record name bound to the last record of that name (the
+    module namespace of the source as written) and no other binding."""
+
+    records = raw.collections.get("functions", ())
+    last: dict[str, int] = {}
+    for index, record in enumerate(records):
+        last[str(record["name"])] = index
+    return dict(raw.metadata.get("function_bindings", {})) == last
+
+
+def declared_real_mass_logarithm_reading(raw: RawLoopModel) -> str | None:
+    """``raw``'s declared reading (``REAL_MASS_LOGARITHMS_KEY``), or None
+    without the key; a present key with another value than "principal" or
+    "source" is the typed refusal ``real-mass-logarithms-declaration``."""
+
+    if REAL_MASS_LOGARITHMS_KEY not in raw.metadata:
+        return None
+    declared = raw.metadata[REAL_MASS_LOGARITHMS_KEY]
+    if not isinstance(declared, str) or declared not in REAL_MASS_LOGARITHM_READINGS:
+        from pyamplicol.loops.v2.refusals import LoopRequestUnsupportedValue
+
+        raise LoopRequestUnsupportedValue(
+            "real-mass-logarithms-declaration",
+            f"the model metadata declares {REAL_MASS_LOGARITHMS_KEY} = "
+            f"{declared!r}; it must be exactly one of "
+            + ", ".join(repr(reading) for reading in REAL_MASS_LOGARITHM_READINGS),
+        )
+    return declared
+
+
+def inferred_real_mass_logarithm_source(raw: RawLoopModel) -> str | None:
+    """The recorded source digest that gives ``raw`` the inferred
+    "principal" reading (its recorded one, else its own declarations
+    digest), or None; the effective bindings must be canonical either way."""
+
+    if not canonical_function_bindings(raw):
+        return None
+    recorded = raw.metadata.get(REAL_MASS_LOGARITHMS_SOURCE_KEY)
+    if recorded is not None:
+        return recorded if recorded in REAL_MASS_PRINCIPAL_SOURCE_DIGESTS else None
+    digest = source_declarations_digest(raw)
+    return digest if digest in REAL_MASS_PRINCIPAL_SOURCE_DIGESTS else None
+
+
 def real_mass_logarithm_reading(raw: RawLoopModel) -> str:
     """``raw``'s reading of the sheet-shifted logarithm helpers at real
-    masses (the record above): its declared one, else "principal" for the
-    recorded source digests, else "source"."""
+    masses (the record above): its declared one, else "principal" for a
+    recorded source with its own bindings, else "source"."""
 
-    declared = raw.metadata.get(REAL_MASS_LOGARITHMS_KEY)
+    declared = declared_real_mass_logarithm_reading(raw)
     if declared is not None:
-        if declared not in REAL_MASS_LOGARITHM_READINGS:
-            raise ValueError(
-                f"{REAL_MASS_LOGARITHMS_KEY} must be one of "
-                f"{', '.join(REAL_MASS_LOGARITHM_READINGS)}, not {declared!r}"
-            )
-        return str(declared)
-    if source_declarations_digest(raw) in REAL_MASS_PRINCIPAL_SOURCE_DIGESTS:
+        return declared
+    if inferred_real_mass_logarithm_source(raw) is not None:
         return "principal"
     return "source"
 
@@ -217,10 +268,14 @@ __all__ = [
     "LOOP_QCD_QED_SM_SCHEME",
     "LOOP_SM_SCHEME",
     "REAL_MASS_LOGARITHMS_KEY",
+    "REAL_MASS_LOGARITHMS_SOURCE_KEY",
     "REAL_MASS_LOGARITHM_READINGS",
     "REAL_MASS_PRINCIPAL_SOURCE_DIGESTS",
     "SHIPPED_LOOP_PROFILES",
     "ShippedLoopProfile",
+    "canonical_function_bindings",
+    "declared_real_mass_logarithm_reading",
+    "inferred_real_mass_logarithm_source",
     "real_mass_logarithm_reading",
     "shipped_loop_profile",
     "source_declarations_digest",
