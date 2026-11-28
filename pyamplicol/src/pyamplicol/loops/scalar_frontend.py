@@ -121,7 +121,9 @@ REAL_MASS_LOGARITHM = "(0.0 if {z}==0.0 else cmath.log({z}))"
 _COMPLEX_MASS_KEYS = ("complex_mass_scheme", "complex_mass_derivation")
 
 
-def _canonical_tokens(body: str, arguments: tuple[str, ...]) -> tuple:
+def _canonical_tokens(
+    body: str, arguments: tuple[str, ...]
+) -> tuple[tuple[int, str], ...]:
     """The tokens of a helper body with its arguments renamed by position and
     ``math.pi`` read as ``cmath.pi``."""
 
