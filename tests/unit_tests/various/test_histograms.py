@@ -918,7 +918,7 @@ class TestPythia8Main164DJRs(unittest.TestCase):
         parser takes; the bins are read with their edges and scaled"""
         histos = histograms.HwUList.from_pythia8_main164(
             self.write(self.MAIN164), scale=1e9)
-        self.assertEqual([h.title for h in histos], ['log10d01 []', 'log10d12 []'])
+        self.assertEqual([h.title for h in histos], ['log10(d01/GeV)', 'log10(d12/GeV)'])
         bins = histos[0].bins
         self.assertEqual([b.boundaries for b in bins],
                          [(0.0, 1.0), (1.0, 2.0), (2.0, 3.0)])
@@ -953,7 +953,7 @@ class TestPythia8Main164DJRs(unittest.TestCase):
                 '</jethistograms>\n</run>\n</histfile>\n')
         histos = histograms.HwUList.from_pythia8_main164(self.write(text), scale=1e9)
         self.assertEqual([(h.title, h.jetsample) for h in histos],
-                         [('log10d01 []', 0), ('log10d01 []', 1)])
+                         [('log10(d01/GeV)', 0), ('log10(d01/GeV)', 1)])
         self.assertEqual([b.wgts['central'] for b in histos[1].bins], [0.0, 2000.0])
         self.assertEqual([b.wgts['stat_error'] for b in histos[1].bins], [0.0, 100.0])
 
@@ -972,7 +972,7 @@ class TestPythia8Main164DJRs(unittest.TestCase):
                 '</jetsample>\n</run>\n</histfile>\n')
         histos = histograms.HwUList.from_pythia8_main164(self.write(text), scale=1e9)
         self.assertEqual([(h.title, h.jetsample) for h in histos],
-                         [('log10d01 []', 0), ('log10d01 []', 1)])
+                         [('log10(d01/GeV)', 0), ('log10(d01/GeV)', 1)])
         self.assertEqual([b.wgts['central'] for b in histos[0].bins], [3000.0, 0.0])
         self.assertTrue(all(b.wgts['stat_error'] == 0.0 for b in histos[1].bins))
 
