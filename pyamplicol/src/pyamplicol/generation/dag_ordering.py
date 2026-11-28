@@ -436,17 +436,28 @@ def _sector_intermediate_order_words(
     representatives.  This retains the distinct cyclic classes needed by
     three or more open lines without creating duplicate physical sectors.
 
-    Non-LC recursion keeps one sector-private traversal.  For open lines this
-    is the authenticated canonical closure traversal, so intermediate currents
-    and the final sink use the same orientation without changing the public
+    Non-LC recursion keeps one sector-private traversal.  For open lines (also
+    those beside the closed traces of a lines-and-traces sector) this is the
+    authenticated canonical closure traversal, so intermediate currents and
+    the final sink use the same orientation without changing the public
     physical colour word.
     """
 
     physical_words = sector.color_words
     if not include_compatible_traversals:
-        if sector.kind == "open-lines" and process is not None:
+        if (
+            sector.kind in {"open-lines", "lines-and-traces"}
+            and sector.open_color_lines
+            and process is not None
+        ):
+            # The open lines of a lines-and-traces sector (its first word; the
+            # closed traces follow) close on the same canonical traversal.
             canonical_word = sector.canonical_closure_traversal_word(process)
-            return (canonical_word,) if canonical_word else physical_words
+            return (
+                (canonical_word, *physical_words[1:])
+                if canonical_word
+                else physical_words
+            )
         return physical_words or sector.admissible_traversal_words
     if sector.kind != "open-lines" or not physical_words or not physical_words[0]:
         return physical_words or sector.admissible_traversal_words

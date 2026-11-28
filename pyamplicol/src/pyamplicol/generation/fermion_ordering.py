@@ -141,10 +141,13 @@ def open_line_closure_sign(sector: LCColorSector | None) -> int:
     metric lists them) times ``(-1)^(k-1)``, the colour parity of a tree whose
     lines are all joined by gluons. The open lines of a lines-and-traces sector
     (closed gluon traces beside them) take the same sign: the Born colour
-    metric pairs their lines alike. Other sector kinds have no open line.
+    metric pairs their lines alike. A sector without an open colour line
+    (closed traces only, or no coloured particle) takes ``+1``.
     """
 
     if sector is None or sector.kind not in {"open-lines", "lines-and-traces"}:
+        return 1
+    if not sector.open_color_lines:
         return 1
     antifundamentals = tuple(
         line.antifundamental_label

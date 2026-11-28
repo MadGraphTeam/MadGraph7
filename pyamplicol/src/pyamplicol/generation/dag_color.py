@@ -1152,16 +1152,29 @@ class ColorEngine:
         adjacent, left before right, and the root side holds every other line,
         so the line order shows the legs as (left, right, rest). Only the order
         whose smallest line labels increase cyclically is kept. A vertex with
-        no coloured root side has a single order.
+        no coloured root side has a single order. Only open lines count: the
+        closed traces of a lines-and-traces sector are not part of its line
+        order, and a singlet carrying them merges in the one order
+        ``ordered_combination_labels`` keeps (``_closed_trace_groups``).
         """
 
         sector = None if sector_id is None else self._sector_by_id.get(sector_id)
         if sector is None:
             return True
         lines = sector.line_label_groups
+        open_lines = (
+            len(sector.open_color_lines)
+            if sector.kind == "lines-and-traces"
+            else len(lines)
+        )
 
         def first_label(groups: Iterable[int]) -> int | None:
-            labels = [label for group in groups for label in lines[group]]
+            labels = [
+                label
+                for group in groups
+                if group < open_lines
+                for label in lines[group]
+            ]
             return min(labels) if labels else None
 
         rest = first_label(
