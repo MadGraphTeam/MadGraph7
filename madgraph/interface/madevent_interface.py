@@ -4621,8 +4621,11 @@ Beware that this can be dangerous for local multicore runs.""")
         # The jet rates of an MLM shower (Main:InternalAnalysis) split per jet
         # sample (InternalAnalysis:jetSamples), for the DJR plots: a main164
         # that cannot do it is patched (misc.patch_pythia8_main164_djrs).
-        jet_sample_djrs = bool(PY8_Card['Main:InternalAnalysis']) and \
-                                  bool(PY8_Card['InternalAnalysis:jetSamples'])
+        # Also the jet rates the matching itself clustered
+        # (InternalAnalysis:matchingDJR), the same patch.
+        jet_sample_djrs = bool(PY8_Card['Main:InternalAnalysis']) and (
+                              bool(PY8_Card['InternalAnalysis:jetSamples']) or
+                              bool(PY8_Card['InternalAnalysis:matchingDJR']))
         executable = None
         if jet_sample_djrs:
             try:
@@ -4636,6 +4639,8 @@ Beware that this can be dangerous for local multicore runs.""")
         # a main164 that does not know the setting would refuse it
         if not misc.pythia8_main164_knows_jet_samples(executable):
             PY8_Card.vetoParamWriteOut('InternalAnalysis:jetSamples')
+        if not misc.pythia8_main164_knows_matching_djr(executable):
+            PY8_Card.vetoParamWriteOut('InternalAnalysis:matchingDJR')
         return executable
 
     def _get_pythia8_main164(self, hepmc_format, hepmc_version, jet_sample_djrs):
@@ -4853,6 +4858,10 @@ already exists and is not a fifo file."""%fifo_path)
             # and per jet sample (the 0/1/2-jet contributions)
             if 'internalanalysis:jetsamples' not in PY8_Card.user_set:
                 PY8_Card.MadGraphSet('InternalAnalysis:jetSamples', True)
+            # from the event the MLM veto clustered, not from every hadron
+            # (the top decay products of t t~ + jets would fill them)
+            if 'internalanalysis:matchingdjr' not in PY8_Card.user_set:
+                PY8_Card.MadGraphSet('InternalAnalysis:matchingDJR', True)
             if PY8_Card['Main:InternalAnalysis'] and \
                     'internalanalysis:output' not in PY8_Card.user_set:
                 PY8_Card.MadGraphSet('InternalAnalysis:output', './djrs.dat')

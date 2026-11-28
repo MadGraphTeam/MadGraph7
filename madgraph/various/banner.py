@@ -2277,6 +2277,11 @@ class PY8Card(ConfigFile):
         # (misc.patch_pythia8_main164_djrs); off, the plots show their sum.
         self.add_param("InternalAnalysis:jetSamples", False, hidden=True,
                                                  always_write_to_card=False)
+        # main164 (as patched by MadGraph7) fills those jet rates with the
+        # ones the MLM jet matching clustered, the event its veto looked at,
+        # rather than with every final hadron. On for an MLM sample.
+        self.add_param("InternalAnalysis:matchingDJR", False, hidden=True,
+                                                 always_write_to_card=False)
         # for MLM merging
         # -1.0 means that it will be set automatically by MadGraph7
         self.add_param("JetMatching:qCut", -1.0, always_write_to_card=False)
