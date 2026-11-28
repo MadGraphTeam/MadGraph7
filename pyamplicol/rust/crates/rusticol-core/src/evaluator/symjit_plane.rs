@@ -1046,16 +1046,52 @@ pub(crate) fn compile_symbolica_evaluator_to_plane_application_bytes(
     let (inputs, outputs) = (exported.input_count, exported.output_count);
     let program = InlinedProgram::of(&exported)?;
     Ok((
-        compile_inlined_program(&program, (inputs, outputs), opt_level, compress, true)?,
+        compile_inlined_program_bounded(&program, (inputs, outputs), opt_level, compress)?,
         inputs,
         outputs,
     ))
 }
 
+/// [`compile_inlined_program`] (canonical) whatever the size of the
+/// expressions: as composed first, and when SymJIT refuses that translation
+/// again with every operand of a call, of a power with a slot exponent and of
+/// a branch condition held in memory ([`hold_operands`]); the first refusal
+/// when the second translation fails too.
+///
+/// SymJIT folds an intermediate read once into the expression tree of its
+/// reader and bounds the register need of an assignment's tree by splitting
+/// it (`Block::trim`, at its scratch registers: five complex ones on x86-64
+/// and AArch64 below level 3), but not that of the argument trees of a call
+/// through memory (every function that is not one of its intrinsics: `log`
+/// and `sqrt` through the cut canonicalisation [`canonical_cut_row`],
+/// pyAmpliCol's scalar primitives), of a branch condition, nor the pair of a
+/// two-argument call: such a tree whose balanced sums and products need more
+/// registers ("the expression is too large (not enough scratch registers)";
+/// already `log` of a sum of 32 inputs) is refused. An operand read twice is
+/// not folded: SymJIT computes it as an assignment, whose tree it splits,
+/// and the call reads it from memory. The arithmetic is the same; a program
+/// SymJIT translates as composed is compiled as before.
+#[cfg(all(
+    feature = "symbolica-runtime",
+    any(test, feature = "python-generation-bridge")
+))]
+fn compile_inlined_program_bounded(
+    program: &InlinedProgram,
+    shape: (usize, usize),
+    opt_level: u8,
+    compress: bool,
+) -> RusticolResult<Vec<u8>> {
+    compile_inlined_program(program, shape, opt_level, compress, true, false).or_else(|first| {
+        compile_inlined_program(program, shape, opt_level, compress, true, true).map_err(|_| first)
+    })
+}
+
 /// [`compile_symbolica_evaluator_to_plane_application_bytes`] of an inlined
 /// program of `shape` (inputs, outputs); `canonical`: with the cut
 /// arguments canonicalised ([`canonical_cut_row`]; production), else as
-/// SymJIT translates them (the tests' control). Jumps and labels are
+/// SymJIT translates them (the tests' control); `hold`: with the operands of
+/// calls, powers and branches held in memory ([`hold_operands`]; the retry
+/// of [`compile_inlined_program_bounded`]). Jumps and labels are
 /// translated as they are: SymJIT 2.28.3 carries the fix of its
 /// common-subexpression elimination across branches (siravan/symjit#31,
 /// `upstream/symjit-cse-across-branches`), for which the translation used to
@@ -1070,8 +1106,12 @@ fn compile_inlined_program(
     opt_level: u8,
     compress: bool,
     canonical: bool,
+    hold: bool,
 ) -> RusticolResult<Vec<u8>> {
     use symjit::{Composer, Translator};
+    // The held operands' slot: past the program's temporaries and those of
+    // the cut canonicalisation (`temporaries + position`).
+    let held = symbolica::evaluate::Slot::Temp(program.temporaries + operand_arity(&program.rows));
     let layout = SymjitPlaneLayout::complex(inputs, outputs);
     let config = explicit_plane_config(true, opt_level, compress)?;
     let application = guard_symjit_panic(
@@ -1083,6 +1123,9 @@ fn compile_inlined_program(
                     .map_err(|error| error.to_string())?;
             }
             for row in &program.rows {
+                if hold {
+                    hold_operands(&mut translator, row, held)?;
+                }
                 match canonical
                     .then(|| canonical_cut_row(&mut translator, row, program.temporaries))
                     .transpose()?
@@ -1474,6 +1517,62 @@ fn canonical_cut_row(
         }
         _ => None,
     })
+}
+
+/// The retry of [`compile_inlined_program_bounded`]: each temporary or
+/// output slot that `row` reads as an operand of a call, of a power with a
+/// slot exponent or as a branch condition read once more, into `held` (a
+/// slot nothing reads), before `row`. Read twice, SymJIT keeps the operand in
+/// memory instead of folding its expression into the call's argument, the
+/// condition or the two-argument call (whose trees it does not split): the
+/// operand's own assignment is split at SymJIT's register bound. Symbolica
+/// also uses output slots as intermediates, which SymJIT folds like
+/// temporaries (only an output's last value is kept); inputs and constants
+/// need nothing.
+#[cfg(all(
+    feature = "symbolica-runtime",
+    any(test, feature = "python-generation-bridge")
+))]
+fn hold_operands(
+    translator: &mut symjit::Translator,
+    row: &symbolica::evaluate::Instruction,
+    held: symbolica::evaluate::Slot,
+) -> Result<(), String> {
+    use symbolica::evaluate::{Instruction as I, Slot};
+    use symjit::Composer;
+    let operands: Vec<Slot> = match row {
+        I::Fun(_, call, _) => call.2.clone(),
+        I::Powf(_, base, exponent, _) => vec![*base, *exponent],
+        I::IfElse(condition, _) => vec![*condition],
+        _ => Vec::new(),
+    };
+    for slot in &operands {
+        if matches!(slot, Slot::Temp(_) | Slot::Out(_)) {
+            translator
+                .append_assign(&symjit_slot(&held), &symjit_slot(slot))
+                .map_err(|error| error.to_string())?;
+        }
+    }
+    Ok(())
+}
+
+/// The most operands a row of `rows` passes through [`canonical_cut_row`]
+/// (a call's arguments, a power's base): its temporaries are
+/// `temporaries + position` below it.
+#[cfg(all(
+    feature = "symbolica-runtime",
+    any(test, feature = "python-generation-bridge")
+))]
+fn operand_arity(rows: &[symbolica::evaluate::Instruction]) -> usize {
+    use symbolica::evaluate::Instruction as I;
+    rows.iter()
+        .map(|row| match row {
+            I::Fun(_, call, _) => call.2.len(),
+            I::Powf(..) => 1,
+            _ => 0,
+        })
+        .max()
+        .unwrap_or(0)
 }
 
 /// Whether a call's value is the same at -0 and +0 in every argument
@@ -2204,9 +2303,15 @@ mod tests {
                 let values: Vec<f64> = point.iter().flat_map(|&v| [v, 0.0]).collect();
                 for level in [0, 2] {
                     for is_canonical in [true, false] {
-                        let bytes =
-                            compile_inlined_program(&program, (5, 1), level, false, is_canonical)
-                                .expect("compiles");
+                        let bytes = compile_inlined_program(
+                            &program,
+                            (5, 1),
+                            level,
+                            false,
+                            is_canonical,
+                            false,
+                        )
+                        .expect("compiles");
                         let got = evaluate_plane_application_bytes(&bytes, 5, 1, &values, 1)
                             .expect("evaluates");
                         let agrees =
@@ -2241,6 +2346,75 @@ mod tests {
             control_misses.iter().all(|&(text, ..)| text != texts[5]),
             "{control_misses:?}"
         );
+    }
+
+    #[cfg(feature = "symbolica-runtime")]
+    #[test]
+    fn large_call_arguments_are_held_in_memory() {
+        // SymJIT does not split the argument tree of a call through memory
+        // (the cut canonicalisation of log and sqrt, a scalar primitive): a
+        // balanced sum of 23 products of distinct inputs (nothing to factor)
+        // read once by its call needs six
+        // complex registers, one more than it has, and is refused as
+        // composed (the control). Held in memory, the operand is an
+        // assignment SymJIT splits: the plane equals Symbolica's binary64
+        // evaluator, at levels 0 and 2. A program SymJIT translates as
+        // composed compiles to the same bytes as before.
+        use symbolica::atom::AtomCore;
+        use symbolica::domains::float::Complex;
+        let _unlock = crate::licence::unlock();
+        // Inputs bound0 ... bound47; a chain multiplies the even input 2i
+        // (i < 23, so 2i <= 44) by the input 2i + step (step odd, at most
+        // 47): 23 products, each input at most once per chain.
+        const WIDTH: usize = 48;
+        const PRODUCTS: usize = 23;
+        let name = |i: usize| format!("pyamplicol_symjit_tests::bound{i}");
+        let symbols: Vec<_> = (0..WIDTH).map(|i| symbolica::parse!(&name(i))).collect();
+        let chain = |step: usize| {
+            (0..PRODUCTS)
+                .map(|i| format!("{}*{}", name(2 * i), name((2 * i + step) % WIDTH)))
+                .collect::<Vec<_>>()
+                .join("+")
+        };
+        let texts = [
+            format!("log({})", chain(1)),
+            format!("sqrt({})*{}", chain(3), name(0)),
+            format!("exp({})*log({}/{})", name(0), name(1), name(2)),
+        ];
+        let point: Vec<f64> = (0..WIDTH).map(|i| 0.5 + i as f64 / WIDTH as f64).collect();
+        let values: Vec<f64> = point.iter().flat_map(|&v| [v, 0.0]).collect();
+        let input: Vec<Complex<f64>> = point.iter().map(|&v| Complex::new(v, 0.0)).collect();
+        for (index, text) in texts.iter().enumerate() {
+            let evaluator = symbolica::parse!(text)
+                .evaluator(&symbols)
+                .build()
+                .expect("an evaluator");
+            let mut binary64 = evaluator.map_coeff(&|r| Complex::new(r.re.to_f64(), r.im.to_f64()));
+            let mut expected = [Complex::new(0.0, 0.0)];
+            binary64.evaluate(&input, &mut expected);
+            let expected = expected[0];
+            let scale = expected.re.abs().max(expected.im.abs());
+            let program = InlinedProgram::of(&binary64.export_instructions()).expect("inlined");
+            let shape = (WIDTH, 1);
+            for level in [0, 2] {
+                let composed = compile_inlined_program(&program, shape, level, false, true, false);
+                let bounded = compile_inlined_program_bounded(&program, shape, level, false)
+                    .expect("compiles");
+                if index < 2 {
+                    let error = composed.expect_err("the control is refused").to_string();
+                    assert!(error.contains("not enough scratch registers"), "{error}");
+                } else {
+                    assert_eq!(composed.expect("compiles as composed"), bounded);
+                }
+                let got = evaluate_plane_application_bytes(&bounded, WIDTH, 1, &values, 1)
+                    .expect("evaluates");
+                assert!(
+                    (got[0] - expected.re).abs() <= 1e-12 * scale
+                        && (got[1] - expected.im).abs() <= 1e-12 * scale,
+                    "{text}, level {level}: plane {got:?}, exact {expected:?}"
+                );
+            }
+        }
     }
 
     const MODEL: &str = "
