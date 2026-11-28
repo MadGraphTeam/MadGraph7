@@ -942,7 +942,7 @@ def test_numeric_representations_of_external_values_keep_the_reading(loop_native
 
 def test_certificate_fixtures_are_the_shipped_declarations():
     """The repaired declarations the interpreter-independent test certifies
-    on every CPython (``test_declaration_encoding.py``) are the shipped
+    on every CPython (``test_declaration_fingerprint.py``) are the shipped
     models' own, and their certificates the recorded ones."""
 
     import gzip
@@ -950,7 +950,7 @@ def test_certificate_fixtures_are_the_shipped_declarations():
     from pathlib import Path
 
     import pyamplicol
-    from pyamplicol._internal.declaration_encoding import sheet_certificate
+    from pyamplicol._internal.declaration_fingerprint import sheet_certificate
     from pyamplicol.loops.covariant_model import repair_source_declarations
     from pyamplicol.loops.shipped_profiles import (
         REAL_MASS_PRINCIPAL_CERTIFICATES,
@@ -983,3 +983,83 @@ def test_certificate_fixtures_are_the_shipped_declarations():
         )
         assert certificate == real_mass_sheet_certificate(raw)
         assert certificate in REAL_MASS_PRINCIPAL_CERTIFICATES
+
+
+# ------------------------------------- the certificate is the executed text
+
+# dMB_tMass_UV_EW[0] at MT = ymt = 82, MB = ymb = 4.7 (inside the (W, b) window
+# of the top counterterms): the principal reading of a recorded source, and the
+# same model read as written.
+_WINDOW = {"MT": "82", "ymt": "82", "MB": "4.7", "ymb": "4.7"}
+_PRINCIPAL_DMB = -0.0027799038524706375
+_SOURCE_DMB = -0.0016955697648319143
+
+
+def _dmb(raw):
+    return _bubble_value(raw, "dMB_tMass_UV_EW", _WINDOW)
+
+
+def test_an_equivalent_literal_in_a_live_capture_is_another_model(tmp_path):
+    """The reviewer's first counterexample: in a copy of the shipped UFO the
+    literal 2.0 of t.counterterm[(1,0,0)][0] (tWcft_UV's finite part) is
+    written 2.0000000000000000000000001 (the same binary64, another exact
+    number). ``capture_raw_loop_model`` of the imported copy is another
+    model, read as written; the untouched copy keeps the principal reading."""
+
+    from ufo_model_loader.raw import imported_ufo_module
+
+    from pyamplicol.loops.scalar_frontend import real_mass_logarithms
+    from pyamplicol.loops.shipped_profiles import real_mass_sheet_certificate
+    from pyamplicol.models.loop_import import capture_raw_loop_model
+
+    literal = "2.0000000000000000000000001"
+    with imported_ufo_module(_recorded_copy(tmp_path / "shipped")) as module:
+        assert "(2.0*16.0" in module.particles.t.counterterm[(1, 0, 0)][0]
+        shipped = capture_raw_loop_model(module)
+    copy = _recorded_copy(tmp_path / "edited")
+    source = copy / "CT_parameters.py"
+    text = source.read_text()
+    line = (
+        "0:'cond(MT,0.0,-((G**2)/(2.0*16.0*cmath.pi**2))*CF*"
+        "(4.0-3.0*reglog(MT**2/MU_R**2)))'"
+    )
+    assert text.count(line) == 1
+    source.write_text(text.replace(line, line.replace("(2.0*16.0", f"({literal}*16.0")))
+    with imported_ufo_module(copy) as module:
+        assert f"({literal}*16.0" in module.particles.t.counterterm[(1, 0, 0)][0]
+        edited = capture_raw_loop_model(module)
+    assert real_mass_logarithms(shipped) == "principal"
+    assert real_mass_logarithms(edited) == "source"
+    assert real_mass_sheet_certificate(edited) != real_mass_sheet_certificate(shipped)
+    assert abs(_dmb(shipped) - _PRINCIPAL_DMB) <= 1e-15
+    assert abs(_dmb(edited) - _SOURCE_DMB) <= 1e-15
+
+
+@pytest.mark.parametrize("edit", ["tf-literal", "parenthesised-reglogm"])
+def test_an_equivalent_spelling_in_a_sidecar_is_another_model(tmp_path, edit):
+    """The reviewer's other counterexamples, on the raw sidecar of the shipped
+    UFO: TF's literal 0.5 written 0.50000000000000000000000001, and the
+    executed reglogm body wrapped in redundant parentheses (which also drops
+    it from the token-based rewrite set). Both are other models, read as
+    written: the counterterm in the window is the source value."""
+
+    from pyamplicol.loops.scalar_frontend import real_mass_logarithms
+    from pyamplicol.models.loop_import import raw_loop_model_from_dict
+
+    raw = _raw(_recorded_copy(tmp_path), "with_b_mass")
+    assert real_mass_logarithms(raw) == "principal"
+    assert abs(_dmb(raw) - _PRINCIPAL_DMB) <= 1e-15
+    payload = raw.to_dict()
+    if edit == "tf-literal":
+        (record,) = (
+            r for r in payload["collections"]["parameters"] if r["name"] == "TF"
+        )
+        assert record["fields"]["value"]["expression"] == "0.5"
+        record["fields"]["value"]["expression"] = "0.50000000000000000000000001"
+    else:
+        index = payload["metadata"]["function_bindings"]["reglogm"]
+        fields = payload["collections"]["functions"][index]["fields"]
+        fields["expr"] = f"({fields['expr']})"
+    edited = raw_loop_model_from_dict(payload)
+    assert real_mass_logarithms(edited) == "source"
+    assert abs(_dmb(edited) - _SOURCE_DMB) <= 1e-15
