@@ -59,6 +59,105 @@ def _producer_predicate(mode: str):
     return predicate
 
 
+# ------------------------------------------- real-mass logarithm sheets
+#
+# MG5_aMC's NLOCT helper library (the electroweak loop models'
+# ``function_library``: ``reglogm``, ``reglogp``, ``grreglog`` and the
+# complex-mass override of ``reglog``) adds -/+2 pi i to the principal
+# logarithm for arguments in an open quadrant (Re z < 0 with Im z > 0 or
+# < 0; for ``grreglog`` with a second argument fixing the side). These
+# shifts pick a sheet for the complex pole masses of the complex-mass
+# scheme. At real masses the arguments of the counterterms' closed forms
+# are real above every two-particle threshold (exactly real arguments read
+# MadLoop's +0 side and never meet the strict inequalities), and complex only
+# where a square root of a negative Kallen function lambda(p^2, m1^2, m2^2)
+# enters, between a pseudo-threshold and its threshold. There the
+# counterterm is an analytic function of the masses, and a shift that
+# fires there breaks it: the closed forms of a pair of unequal nonzero masses
+# jump where a = p^2 - m1^2 - m2^2 changes sign and are wrong for
+# m1^2 + m2^2 < p^2 < (m1 + m2)^2 (e.g. the (W, b) parts of the top mass and
+# field counterterms for sqrt(MW^2 + MB^2) < MT < MW + MB). Outside the
+# complex-mass scheme the library therefore reads every such helper as the
+# principal logarithm of its (first) logarithm argument, MadLoop's REGLOG
+# (``REAL_MASS_LOGARITHM``): bit-identical wherever no shift fires, which is
+# every real-mass point outside those windows. MadLoop keeps the shifted
+# sheet inside them. The complex-mass scheme keeps the model's bodies.
+#
+# The recognised bodies: (arguments, source text), compared token by token
+# with the arguments renamed by position (``_canonical_tokens``) and
+# ``math.pi`` read as ``cmath.pi``; the value is the index of the argument
+# whose logarithm the helper takes.
+_SHEET_SHIFTED_LOGARITHMS = (
+    (
+        ("z",),
+        "(0.0 if z.imag==0.0 and z.real==0.0 else ( cmath.log(z) - 2*cmath.pi*1j"
+        " if (z.real < 0.0 and z.imag > 0.0) else cmath.log(z) ) )",
+        0,
+    ),
+    (
+        ("z",),
+        "(0.0 if z.imag==0.0 and z.real==0.0 else ( cmath.log(z) + 2*cmath.pi*1j"
+        " if (z.real < 0.0 and z.imag < 0.0) else cmath.log(z) ) )",
+        0,
+    ),
+    (
+        ("logswitch", "z1", "z2"),
+        "(cmath.log(z1) if (z1.real>=0.0 or z2.real>=0.0 or z1.imag*z2.imag>=0.0)"
+        " else ( cmath.log(z1) - logswitch*2*cmath.pi*1j if (z1.imag > 0.0) else"
+        " cmath.log(z1) + logswitch*2*cmath.pi*1j ) )",
+        1,
+    ),
+)
+# The principal logarithm with MadLoop's REGLOG zero (the UFO-standard
+# ``reglog``, ``model_cms.UFO_STANDARD_REGLOG``).
+REAL_MASS_LOGARITHM = "(0.0 if {z}==0.0 else cmath.log({z}))"
+# The raw-model metadata keys of a complex-mass derivation (``model_cms``).
+_COMPLEX_MASS_KEYS = ("complex_mass_scheme", "complex_mass_derivation")
+
+
+def _canonical_tokens(body: str, arguments: tuple[str, ...]) -> tuple:
+    """The tokens of a helper body with its arguments renamed by position and
+    ``math.pi`` read as ``cmath.pi``."""
+
+    renamed = {name: f"_argument_{i}" for i, name in enumerate(arguments)}
+    tokens = [
+        (token.type, renamed.get(token.string, token.string))
+        for token in tokenize.generate_tokens(io.StringIO(body).readline)
+        if token.type
+        not in {tokenize.NL, tokenize.NEWLINE, tokenize.ENDMARKER, tokenize.COMMENT}
+    ]
+    out = []
+    for i, token in enumerate(tokens):
+        if (
+            token == (tokenize.NAME, "math")
+            and i + 2 < len(tokens)
+            and tokens[i + 1][1] == "."
+            and tokens[i + 2][1] == "pi"
+        ):
+            token = (tokenize.NAME, "cmath")
+        out.append(token)
+    return tuple(out)
+
+
+def real_mass_logarithm(arguments: tuple[str, ...], body: str) -> str | None:
+    """The real-mass body of a sheet-shifted logarithm helper (module
+    comment above ``_SHEET_SHIFTED_LOGARITHMS``): the principal logarithm of
+    its logarithm argument; None for any other helper body."""
+
+    tokens = _canonical_tokens(body, arguments)
+    for known, text, index in _SHEET_SHIFTED_LOGARITHMS:
+        if len(known) == len(arguments) and tokens == _canonical_tokens(text, known):
+            return REAL_MASS_LOGARITHM.format(z=arguments[index])
+    return None
+
+
+def complex_mass_model(raw: Any) -> bool:
+    """Whether ``raw`` is a complex-mass derivation (``model_cms``)."""
+
+    metadata = getattr(raw, "metadata", None) or {}
+    return any(key in metadata for key in _COMPLEX_MASS_KEYS)
+
+
 _PREDICATE_NAMES = (
     "truth",
     "equal",
@@ -139,6 +238,7 @@ class ScalarFunctionLibrary:
         if records and raw.metadata.get("function_binding_scope") != "function_library":
             raise ValueError("source helper namespace bindings were not captured")
         selected = {}
+        complex_mass = complex_mass_model(raw)
         for name, record_id in bindings.items():
             if (
                 not isinstance(name, str)
@@ -178,6 +278,10 @@ class ScalarFunctionLibrary:
             body = fields["expr"]
             if not isinstance(body, str):
                 raise ValueError("source helper body must be a string")
+            if not complex_mass:
+                # Real masses: a sheet-shifted logarithm is the principal one
+                # (``real_mass_logarithm``).
+                body = real_mass_logarithm(arguments, body) or body
             selected[name] = (record_id, arguments, body)
         identity = hashlib.sha256(
             json.dumps(

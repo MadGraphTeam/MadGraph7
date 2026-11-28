@@ -1341,6 +1341,31 @@ Reproducible workspace evidence is retained in
 the original provider outputs and source model; no branch is fitted to an
 interference result and no integral implementation is modified.
 
+**Real-mass logarithm sheets.** Outside the complex-mass scheme the scalar
+library (`scalar_frontend.ScalarFunctionLibrary`) lowers every helper whose
+body is token-identical to one of MG5_aMC's NLOCT sheet-shifted logarithms
+(`reglogm`, `reglogp`, `grreglog`, and the complex-mass override of `reglog`
+that both electroweak UFOs bind) as the principal logarithm, MadLoop's REGLOG
+(`real_mass_logarithm`). The same applies to a user-supplied UFO that declares
+these helpers. Every lane lowers its helpers through this library: the
+counterterm program, the native parameter programs, field and site couplings,
+fixed parameters and run-time rebinding. At real masses a helper argument is
+complex only through the square root of a negative Kallen function, between
+a pseudo-threshold and its threshold. There the counterterms are analytic in
+the masses, and the source shifts fire for m1^2 + m2^2 < p^2 < (m1 + m2)^2: they
+make the closed forms jump at p^2 = m1^2 + m2^2 and give wrong values inside.
+Examples are the (W, b) parts of the top mass and field counterterms for
+sqrt(MW^2 + MB^2) < MT < MW + MB, the W, sw and cw counterterms for
+sqrt(MT^2 + MB^2) < MW < MT + MB, and the equal-mass windows 2 m^2 < p^2 < 4 m^2
+of the Z, Higgs and G_mu charge counterterms. Every counterterm is
+bit-identical to the source reading wherever no shift fires, which is every
+point outside the windows and every physical card. At g g > t t~ with QED
+corrections, MT = 82 and MB = 4.7 (G_mu), the virtual then equals Recola2 and
+OpenLoops to 1e-14. MadLoop's REGLOGM, REGLOGP and GRREGLOG keep the shifts, so
+MadLoop differs inside the windows. In the complex-mass scheme the model's
+helpers are evaluated as shipped; whether the same windows need the principal
+sheet there is an open upstream question (`tests/unit/test_loop_real_mass_log_sheet.py`).
+
 The separate `neutral_scalar_vector_counterterm_validations` helper binds exact
 source keys for the neutral `G0-A/Z` two-point structures `P(2,1)` and `P(2,2)`.
 The local oracle in `tools/loop_reference/scalar_vector_oracle.py` compares each
