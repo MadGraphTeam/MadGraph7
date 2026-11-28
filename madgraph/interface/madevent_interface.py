@@ -591,23 +591,25 @@ class AskRun(cmd.ControlSwitch):
         if hasattr(self, 'allowed_shower'):
             return self.allowed_shower
         
+        # Pythia8 first: the shower to use, and the first one the switch
+        # cycles to from OFF
         self.allowed_shower = []
-        if 'PY6' in self.available_module:
-            self.allowed_shower.append('Pythia6')
         if 'PY8' in self.available_module:
             self.allowed_shower.append('Pythia8')
+        if 'PY6' in self.available_module:
+            self.allowed_shower.append('Pythia6')
         if self.allowed_shower:
             self.allowed_shower.append('OFF')
         return self.allowed_shower
     
     def set_default_shower(self):
         
-        if 'PY6' in self.available_module and\
-                   os.path.exists(pjoin(self.me_dir,'Cards','pythia_card.dat')):
-            self.switch['shower'] = 'Pythia6'
-        elif 'PY8' in self.available_module and\
+        if 'PY8' in self.available_module and\
                   os.path.exists(pjoin(self.me_dir,'Cards','pythia8_card.dat')):
             self.switch['shower'] = 'Pythia8'
+        elif 'PY6' in self.available_module and\
+                   os.path.exists(pjoin(self.me_dir,'Cards','pythia_card.dat')):
+            self.switch['shower'] = 'Pythia6'
         elif self.get_allowed_shower():
             self.switch['shower'] = 'OFF'
         else:

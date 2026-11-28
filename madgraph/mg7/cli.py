@@ -370,6 +370,24 @@ def build_selector_cmd(mother=None):
                 self.run_card.allow_scan = True
             return getattr(self, "run_set", out)
 
+        def set_default_shower(self):
+            # an MLM merged sample double counts unless the shower matches
+            # it: shower it with Pythia8 by default when Pythia8 is there.
+            # (The switches are set before the cards are loaded: read the
+            # run card here.)
+            super().set_default_shower()
+            if self.switch.get('shower') != 'OFF' or \
+                    'PY8' not in self.available_module:
+                return
+            path = os.path.join(self.me_dir, 'Cards', 'run_card.toml')
+            try:
+                with _misc.TMP_variable(_banner_mod.RunCard, "allow_scan", True):
+                    merged = RunCardMG7(path, consistency="warning").is_mlm_merged()
+            except Exception:
+                return
+            if merged:
+                self.switch['shower'] = 'Pythia8'
+
         def check_card_consistency(self):
             # madevent settings given per beam ("set fixed_fac_scale1 ...")
             # that the mg7 card could not follow: said once, at the end, so
