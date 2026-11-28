@@ -312,6 +312,14 @@ c        the eight-quark counterterms, at the Born momenta
          k2(0:3)=p_born(0:3,ionium(h2))
          omega=onia_dot(k1,k2)/(mm1*mm2)
          call onia_f12(omega,f1,f2,f1i,f2i)
+c        a decaying onium and a produced one, an incoming-outgoing pair:
+c        no i pi (sigma = 0, as for the eikonal of an incoming and an
+c        outgoing particle); f1, f2 at the physical omega >= 1
+         if ((ionium(h1).le.nincoming).neqv.
+     &       (ionium(h2).le.nincoming)) then
+            f1i=0d0
+            f2i=0d0
+         endif
          v1l(0:3)=metric(0:3)*k1(0:3)/mm1
          v2l(0:3)=metric(0:3)*k2(0:3)/mm2
          x1d=0d0
@@ -421,6 +429,14 @@ c the dipole-dipole pole of the virtual (parallel class)
          omega=onia_dot(p_born(0,ionium(h1)),p_born(0,ionium(h2)))
      &        /(mm1*mm2)
          call onia_f12(omega,f1,f2,f1i,f2i)
+c        a decaying onium and a produced one, an incoming-outgoing pair:
+c        no i pi (sigma = 0, as for the eikonal of an incoming and an
+c        outgoing particle); f1, f2 at the physical omega >= 1
+         if ((ionium(h1).le.nincoming).neqv.
+     &       (ionium(h2).le.nincoming)) then
+            f1i=0d0
+            f2i=0d0
+         endif
          v1l(0:3)=metric(0:3)*p_born(0:3,ionium(h1))/mm1
          v2l(0:3)=metric(0:3)*p_born(0:3,ionium(h2))/mm2
          x1p=(0d0,0d0)
