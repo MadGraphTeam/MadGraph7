@@ -843,3 +843,219 @@ def test_a_trace_beside_two_lines_in_the_compiled_mode(generate) -> None:
         ):
             generate(process, "eager", accuracy, orders)
 
+
+# --- the compiled lines-and-traces classes under crossing ----------------------
+#
+# Each class with a quark line, with that line's ends both final, one initial
+# and one final, and both initial, and with identical flavours: a closed
+# trace beside two open lines (the pairing whose open-line blocks the
+# closure traverses in another order than the sector's word lost its trees
+# at leading colour), two closed traces beside one line, and a trace of three
+# gluons; also three open lines beside a trace and two traces beside two
+# lines. The compiled mode equals the recurrence lane flow by flow at leading
+# colour and inclusively at next-to-leading and full colour.
+
+_CROSSING_MASSES = {"t": 173.0, "t~": 173.0, "b": 4.7, "b~": 4.7, "h": 125.0}
+
+
+def _crossing_points(process: str) -> list[list[list[float]]]:
+    from pyamplicol.generation.phase_space import massive_rambo_final_state
+
+    masses = [
+        _CROSSING_MASSES.get(leg, 0.0) for leg in process.replace(">", "").split()
+    ]
+    energy, (m1, m2) = 1310.0, masses[:2]
+    p = math.sqrt((energy**2 - (m1 + m2) ** 2) * (energy**2 - (m1 - m2) ** 2))
+    p /= 2 * energy
+    return [
+        [
+            [math.hypot(p, m1), 0.0, 0.0, p],
+            [math.hypot(p, m2), 0.0, 0.0, -p],
+            *(
+                list(momentum)
+                for momentum in massive_rambo_final_state(
+                    len(masses) - 2, sqrt_s=energy, masses=masses[2:], seed=seed
+                )
+            ),
+        ]
+        for seed in (2747, 5193)
+    ]
+
+
+def _assert_flows_equal(compiled: Runtime, recurrence: Runtime, points) -> None:
+    flows = [flow.id for flow in recurrence.physics.color_flows]
+    assert {flow.id for flow in compiled.physics.color_flows} == set(flows)
+    scale = max(abs(value) for value in _real(recurrence.evaluate(points)))
+    for flow in flows:
+        for value, target in zip(
+            _real(compiled.evaluate(points, color_flows=[flow])),
+            _real(recurrence.evaluate(points, color_flows=[flow])),
+            strict=True,
+        ):
+            assert abs(value - target) <= 1e-12 * scale, flow
+
+
+_TRACE_BESIDE_TWO_LINES = {"QCD": 0, "QED": 3, "HIG": 1}
+_CROSSINGS = (
+    pytest.param("u u > u g g u", _TRACE_BESIDE_TWO_LINES, id="lines-initial-final"),
+    pytest.param(
+        "u d > u d g g",
+        _TRACE_BESIDE_TWO_LINES,
+        id="lines-initial-final-distinct",
+        marks=_NIGHTLY,
+    ),
+    pytest.param(
+        "g t > g t t t~",
+        _TRACE_BESIDE_TWO_LINES,
+        id="lines-massive-crossed",
+        marks=_NIGHTLY,
+    ),
+    pytest.param(
+        "g g > u u~ u u~",
+        _TRACE_BESIDE_TWO_LINES,
+        id="lines-final-identical",
+        marks=_NIGHTLY,
+    ),
+    pytest.param(
+        "u u~ > d d~ g g",
+        _TRACE_BESIDE_TWO_LINES,
+        id="lines-annihilation",
+        marks=_NIGHTLY,
+    ),
+    pytest.param(
+        "u u > u g g u",
+        {"QCD": 2, "QED": 3, "HIG": 1},
+        id="lines-initial-final-with-qcd",
+        marks=_NIGHTLY,
+    ),
+    pytest.param(
+        "g g > u u~ d d~ s s~",
+        {"QCD": 0, "QED": 5, "HIG": 1},
+        id="three-lines-final",
+        marks=_NIGHTLY,
+    ),
+    pytest.param(
+        "u d > u d s s~ g g",
+        {"QCD": 0, "QED": 5, "HIG": 1},
+        id="three-lines-initial-final",
+        marks=_NIGHTLY,
+    ),
+    pytest.param(
+        "g g > u u~ d d~ g g",
+        {"QCD": 2, "QED": 3, "HIG": 2},
+        id="two-traces-beside-two-lines",
+        marks=_NIGHTLY,
+    ),
+    pytest.param(
+        "g t > g t g g", {"QCD": 0, "QED": 2, "HIG": 2}, id="two-traces-initial-final"
+    ),
+    pytest.param(
+        "t t~ > g g g g",
+        {"QCD": 0, "QED": 2, "HIG": 2},
+        id="two-traces-both-initial",
+        marks=_NIGHTLY,
+    ),
+    pytest.param(
+        "g g > t t~ g",
+        {"QCD": 3, "QED": 1, "HIG": 1},
+        id="three-gluon-trace-final",
+        marks=_NIGHTLY,
+    ),
+    pytest.param(
+        "t t~ > g g g",
+        {"QCD": 3, "QED": 1, "HIG": 1},
+        id="three-gluon-trace-both-initial",
+        marks=_NIGHTLY,
+    ),
+)
+
+
+@pytest.mark.parametrize(("process", "orders"), _CROSSINGS)
+def test_compiled_crossings_equal_the_recurrence_lane_flow_by_flow(
+    generate, process: str, orders
+) -> None:
+    points = _crossing_points(process)
+    _assert_flows_equal(
+        Runtime.load(generate(process, "compiled", "lc", orders)),
+        Runtime.load(generate(process, "recurrence", "lc", orders)),
+        points,
+    )
+    for accuracy in ("nlc", "full"):
+        values = _real(
+            Runtime.load(generate(process, "compiled", accuracy, orders)).evaluate(
+                points
+            )
+        )
+        targets = _real(
+            Runtime.load(generate(process, "recurrence", accuracy, orders)).evaluate(
+                points
+            )
+        )
+        for value, target in zip(values, targets, strict=True):
+            assert value == pytest.approx(target, rel=1e-12, abs=0.0), accuracy
+
+
+@pytest.mark.parametrize("mode", ["compiled", "eager", "recurrence"])
+def test_closed_traces_beside_colourless_fermions_take_no_pairing_sign(
+    generate, mode: str
+) -> None:
+    """``g g > g g ta+ ta-`` (QCD 2, QED 2, HIG 2): the tau pair switches on
+    the Wick ordering of external fermions, and the traces-only sectors have
+    no open colour line, so no pairing sign: the HIG^3 QCD^2 QED^3
+    interference keeps MadGraph's sign at full colour (and the inclusive
+    value at next-to-leading colour equals the recurrence lane's)."""
+
+    orders = {"QCD": 2, "QED": 2, "HIG": 2}
+    process = "g g > g g ta+ ta-"
+    (reference,) = _references("line-trace-tau").values()
+    runtime = Runtime.load(generate(process, mode, "full", orders))
+    _assert_matches_madgraph(runtime, reference, orders, mode)
+    if mode == "recurrence":
+        return
+    points = reference["points"]
+    for value, target in zip(
+        _real(Runtime.load(generate(process, mode, "nlc", orders)).evaluate(points)),
+        _real(
+            Runtime.load(generate(process, "recurrence", "nlc", orders)).evaluate(
+                points
+            )
+        ),
+        strict=True,
+    ):
+        assert value == pytest.approx(target, rel=1e-12, abs=0.0)
+
+
+@pytest.mark.parametrize("mode", ["compiled", "recurrence"])
+def test_traces_that_no_tree_closes_together_are_not_planned(
+    monkeypatch, mode: str
+) -> None:
+    """Under HIG <= 1 a scalar-HEFT tree closes one gluon group into a Higgs,
+    never two: ``g g > u u~ d d~ g g`` (QCD 2, QED 3) has candidate traces of
+    its gluon pairs but no grouping of two, so its plan has no sector of two
+    traces beside two lines, which no tree reaches (the compiled dry run
+    refused them while generation served the request). Under HIG <= 2 two
+    traces close in one tree. The dry run and generation plan alike."""
+
+    import pyamplicol.generation.service as service
+
+    seen: list[tuple[tuple[tuple[int, ...], ...], ...]] = []
+    original = service.closed_trace_groupings
+
+    def recorded(*args, **kwargs):
+        seen.append(original(*args, **kwargs))
+        return seen[-1]
+
+    monkeypatch.setattr(service, "closed_trace_groupings", recorded)
+    process = "g g > u u~ d d~ g g"
+    for hig in (1, 2):
+        seen.clear()
+        config = _config(mode, "lc", {"QCD": 2, "QED": 3, "HIG": hig})
+        with _plan_model(mode) as model:
+            (record,) = (
+                Generator(config)
+                .plan(process, model=model)
+                .estimated_coverage["processes"]
+            )
+        assert record["color_coverage"] == "complete"
+        (groupings,) = set(seen)
+        assert max(len(grouping) for grouping in groupings) == hig, hig
