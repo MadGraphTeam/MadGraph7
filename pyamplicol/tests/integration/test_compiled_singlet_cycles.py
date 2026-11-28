@@ -13,8 +13,7 @@ word. The compiled mode equals the recurrence lane flow by flow at leading
 colour and inclusively at NLC and full colour, for crossings of the lines,
 identical flavours on both lines, an extra gluon, two quark-pair gluons into
 the vertex, an external Higgs or a closed gluon trace beside the exchange,
-with order splits, selections and reference colour orders; the reference
-requests
+with order splits, selections and reference colour orders; the reference requests
 equal MadGraph's ``heft`` (``fixtures/tree/madgraph-split-orders-heft*.json``).
 The eager mode, being deprecated, refuses them, typed; its dry run too.
 """
