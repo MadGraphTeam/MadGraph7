@@ -7756,12 +7756,6 @@ This implies that with decay chains:
                     raise self.InvalidCmd(
                         "The one-loop virtual of processes with more than two P-wave "
                         "bound states is not supported (%s)." % onium.get('name'))
-                if len(pwave) > 1 and any(l.get('onium') and not l.get('state') and
-                                          l.get('onium').get('L', 0) == 1 for l in legs):
-                    raise self.InvalidCmd(
-                        "The one-loop virtual of the decay of a P-wave bound state into "
-                        "another P-wave bound state is not supported (%s)."
-                        % onium.get('name'))
             if leg.get('polarization'):
                 raise self.InvalidCmd(
                     "Polarised bound states (%s) are not supported at one loop."

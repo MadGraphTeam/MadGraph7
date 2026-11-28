@@ -1944,7 +1944,12 @@ C     the two P-wave bound states (the vectors of VXXXXX, as at tree level)
           KD(I)=P(I,Q1)+P(I,Q2)
         ENDDO
         DO ILZ=1,3
+## if(OniaInitial){
+C         (a decaying state: the vectors of an incoming one, as at tree level)
+          CALL VXXXXX(KD,CMASS(Q1)+CMASS(Q2),ILZ-2,1-2*ONIA_IN(K),EPSW)
+## } else {
           CALL VXXXXX(KD,CMASS(Q1)+CMASS(Q2),ILZ-2,+1,EPSW)
+## }
           DO I=0,3
             IF (S.EQ.1) THEN
               EPS1(I,ILZ)=EPSW%%W(I+1)%%COMP(0)
@@ -2374,10 +2379,18 @@ C     other state is a coloured leg if it is an octet)
       ENDIF
       IPHYS=ONIA_MAPPING(ONIA_Q1(KS))
       K(0:3)=P_PHYS(0:3,IPHYS)
+## if(OniaInitial){
+C     a decaying state S: momentum -P and m_Q, m_Qbar exchanged, as for one
+C     P-wave state (ONIA_PW_SOFT_POLE)
+      IF (ONIA_IN(KS).EQ.1) K(0:3)=-K(0:3)
+## }
       KTOT2=K(0)**2-K(1)**2-K(2)**2-K(3)**2
       MQ=CMASS(ONIA_Q1(KS))
       MQB=CMASS(ONIA_Q2(KS))
       R=MQ/MQB
+## if(OniaInitial){
+      IF (ONIA_IN(KS).EQ.1) R=MQB/MQ
+## }
       MSUM=2D0+R+1D0/R
       FAC=FACT/DBLE(ONIA_IDEN)
 C     the cross vectors k.VEC(k)
@@ -2508,6 +2521,9 @@ C     ONIA_PW_SOFT_POLE (Delta: MSUM/sqrt(2 N_c), D: MSUM/2, T: (1/r-r)/2)
             KK=PDD_KIND2(N)
           ENDIF
           R=CMASS(ONIA_Q1(KS))/CMASS(ONIA_Q2(KS))
+## if(OniaInitial){
+          IF (ONIA_IN(KS).EQ.1) R=CMASS(ONIA_Q2(KS))/CMASS(ONIA_Q1(KS))
+## }
           MSUM=2D0+R+1D0/R
           IF (KK.EQ.2) THEN
             FK(ST)=(1D0/R-R)/2D0
@@ -2516,6 +2532,13 @@ C     ONIA_PW_SOFT_POLE (Delta: MSUM/sqrt(2 N_c), D: MSUM/2, T: (1/r-r)/2)
           ELSE
             FK(ST)=MSUM/SQRT(2D0*NC)
           ENDIF
+## if(OniaInitial){
+C         a decaying state: its dipole charge is that of the produced pair
+C         of momentum -P with m_Q, m_Qbar exchanged, with the opposite sign
+C         (as K -> -P in its P -> S term, ONIA_PW2_SOFT_TERM); the kernel
+C         takes the physical w = v1.v2 >= 1
+          IF (ONIA_IN(KS).EQ.1) FK(ST)=-FK(ST)
+## }
         ENDDO
         IF (FK(1)*FK(2).EQ.0D0) CYCLE
         CN=SQRT(PDD_CNORM1(N)*PDD_CNORM2(N))*FK(1)*FK(2)/(PWM1*PWM2)
@@ -2537,6 +2560,10 @@ C     ONIA_PW_SOFT_POLE (Delta: MSUM/sqrt(2 N_c), D: MSUM/2, T: (1/r-r)/2)
      & /(PWM1*PWM2)
       CALL %(proc_prefix)sONIA_PW2_KERNEL(W,F1,F2)
       PDD=4D0*(F1*DBLE(ZG)+F2*DBLE(ZV))
+## if(OniaInitial){
+C     a decaying state and a produced one: no i pi part (sigma = 0)
+      IF (ONIA_IN(ONIA_IPW).NE.ONIA_IN(ONIA_IPW2)) RETURN
+## }
 C     the i pi part of the soft function of two outgoing pairs (zero for
 C     2 -> 2 processes, where Z_G and Z_V are real)
       S=SQRT(MAX(W**2-1D0,0D0))
@@ -3700,7 +3727,11 @@ C     As ONIA_PW2_EPSILONS, in quadruple precision
           KD(I)=P(I,Q1)+P(I,Q2)
         ENDDO
         DO ILZ=1,3
+## if(OniaInitial){
+          CALL MP_VXXXXX(KD,CMASS(Q1)+CMASS(Q2),ILZ-2,1-2*ONIA_IN(K),EPSW)
+## } else {
           CALL MP_VXXXXX(KD,CMASS(Q1)+CMASS(Q2),ILZ-2,+1,EPSW)
+## }
           DO I=0,3
             IF (S.EQ.1) THEN
               EPS1(I,ILZ)=EPSW%%W(I+1)%%COMP(0)

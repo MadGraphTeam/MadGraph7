@@ -139,8 +139,7 @@ polynomial routines are written for that rank (`loop_onia.loop_rank_increase`).
 Refused with an explanatory error:
 - more than two P-wave bound states, and states with L >= 2;
 - a bound state in the initial state other than a decaying one alone in
-  the initial state (2 > N), and a decaying P-wave state with a P-wave state
-  in its final state;
+  the initial state (2 > N);
 - the FKS modes `[QCD]` and `[real=QCD]` (developed on the `onia_fks` branch);
 - loop-induced processes (`[sqrvirt=QCD]`);
 - `[virt=QED]`;
@@ -223,6 +222,42 @@ particle. The momenta are on shell with the bound-state mass m1 + m2: set its
   - Their NLO entries are reproduced within their rounding with one alpha_s
     per state (0.2347 for eta_c, 0.2230 for chi_c2), which is one-loop
     running from alpha_s(m_Z) = 0.118 with 4 flavours below m_b.
+- **A P wave into a P wave** (two P-wave states, one decaying), e.g.
+  `chib0(1|3P01) > chic0(1|3P01) g g / t t~`. The two-state layer takes the
+  decaying state as for one P wave: its incoming polarisation vectors as the
+  directions of its relative momentum, its P -> S term with momentum -P and
+  m_Q, m_Qbar exchanged. In the dipole-dipole exchange its dipole charge
+  changes sign (with m_Q, m_Qbar exchanged); the kernel takes the physical
+  w = v1.v2 >= 1, and an incoming-outgoing pair has no i pi term. The colour
+  data put its octet index on its antiquark, as in its soft current.
+  - At leading order in v a P-wave pair does not couple to a single gluon or
+    photon (parity and C), so each quark line needs two vertices: a P > P
+    decay needs two bosons in the final state. The 1 > 2 decays (chib0 >
+    3P0[8] g, 3P0[8] > chic0 g, 3P0[8] > 3P0[8] a) vanish at tree level. A
+    singlet into a singlet of another flavour needs final gluons with QCD
+    exchange (two gluons between the quark lines close a loop; with QCD=0 a
+    photon or Z gives an EW tree Born).
+  - Same-constituent decays (chi_b(2P) > chi_b(1P) + X) have no phase space
+    with every bound state at m1+m2.
+  - Checks (`research/onium_decay/ppwave.py`, pin 6ba4b53, m_b 4.7, m_c 1.55,
+    two points each, at rest and boosted; the Born equals the tree-level
+    decay output to 3e-15 in every case):
+    - `Upsilon(1|3P08) > Jpsi(1|3P08) a a` (in the acceptance test): the
+      P -> S terms vanish for equal masses (only the T structure links the
+      two octets), and the dipole-dipole term dominates the single pole
+      (-0.971 of 0.974, -1.771 of -1.318 per Born). In quadruple precision
+      the 1/eps coefficient equals ONIA_IR_POLES to 4e-14, in double
+      precision to 1e-8 to 1.9e-7 per Born (its accuracy estimate 3e-8 to
+      1.4e-7). The
+      finite part agrees between QP and DP, rest and boosted, and the two
+      loop directions within the estimate.
+    - `chib0(1|3P01) > chic0(1|3P01) g g`: the 1/eps coefficient equals
+      ONIA_IR_POLES to 7.5e-10 and 3.6e-11 at rest (5e-9, 1.3e-9 boosted;
+      relative), with a dipole-dipole term of
+      -22.35 per Born out of 290.71 at the second point (a wrong sign would
+      be off by 45) and a P -> S term of the decaying state of 8.4; 1/eps^2
+      = -6; rest and boosted agree to 2.6e-9, the two loop directions to
+      4e-9.
 
 ## Conventions
 
