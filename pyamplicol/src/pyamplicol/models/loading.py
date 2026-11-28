@@ -1164,6 +1164,18 @@ def _load_external_model(
         from .specialization_guards import load_ufo_model_with_guards
 
         restriction = _loader_restriction_name(source, options.restriction)
+        if source.is_dir() and restriction not in (None, "full"):
+            card = source / f"restrict_{restriction}.dat"
+            if card.is_file():
+                # A card ufo-model-loader would reject untyped (one SLHA entry
+                # assigned two values), refused typed before the import.
+                from .source_refusals import refuse_conflicting_card_entries
+
+                refuse_conflicting_card_entries(
+                    card.name,
+                    card.read_text(encoding="utf-8", errors="replace"),
+                    source.name,
+                )
         try:
             # The model's own compile-time warnings (an invalid escape in a
             # TeX name) are returned as data, never printed.

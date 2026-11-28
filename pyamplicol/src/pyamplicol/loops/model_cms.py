@@ -53,7 +53,7 @@ from __future__ import annotations
 import ast
 import io
 import tokenize
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from types import MappingProxyType
@@ -98,7 +98,28 @@ REFUSAL_KEYS = (
     "cms-external-width",
     "cms-revived-coupling",
     "complex-fixed-parameter",
+    "cms-five-flavour-massive-b",
+    "cms-model-helper",
 )
+# Helpers whose complex-mass continuation pyAmpliCol does not implement
+# (``cms-model-helper``), by the name a model binds them under, with why. A
+# model binding one is refused in the complex-mass scheme, whatever its body.
+CMS_UNSUPPORTED_HELPERS = MappingProxyType(
+    {
+        "B0F": (
+            "the finite part of the scalar two-point function B0 of UFOmodeldb's "
+            "four- and three-flavour electroweak models (loop_qcd_qed_sm_4FS, "
+            "loop_qcd_qed_sm_Gmu_4FS / _3FS): at complex masses MG5_aMC's "
+            "B0F follows the analytic continuation along a trajectory in the "
+            "mass plane, which pyAmpliCol does not implement, and a "
+            "closed-form stand-in is valid at real masses only"
+        ),
+    }
+)
+# The SLHA address of the bottom mass (``cms-five-flavour-massive-b``). The
+# bottom Yukawa needs no check: the transform ties every Yukawa input to its
+# mass (step 3; fixing one is ``cms-yukawa-input``).
+_BOTTOM_MASS = ("MASS", (5,))
 
 
 class ComplexMassSchemeUnsupported(LoopRequestUnsupportedValue):
@@ -110,6 +131,84 @@ class ComplexMassSchemeUnsupported(LoopRequestUnsupportedValue):
         if key not in REFUSAL_KEYS:
             raise ValueError(f"unknown complex-mass refusal {key!r}")
         super().__init__(key, message)
+
+
+def require_complex_mass_helpers(raw: RawLoopModel) -> None:
+    """Refuse (``cms-model-helper``) the complex-mass scheme on a model that
+    binds a helper of ``CMS_UNSUPPORTED_HELPERS``: keyed on the helper the
+    model binds and the scheme, never on the model's name."""
+
+    bound = sorted(
+        name
+        for name in raw.metadata.get("function_bindings", {})
+        if name in CMS_UNSUPPORTED_HELPERS
+    )
+    if bound:
+        raise ComplexMassSchemeUnsupported(
+            "cms-model-helper",
+            f"the model {raw.name!r} binds "
+            + "; ".join(f"{name}, {CMS_UNSUPPORTED_HELPERS[name]}" for name in bound),
+        )
+
+
+def require_complex_mass_bottom(
+    raw: RawLoopModel, card: _Card, adjustable: Collection[str] | None
+) -> None:
+    """Refuse (``cms-five-flavour-massive-b``) the complex-mass scheme on a
+    recorded copy of the five-flavour electroweak models (its sheet
+    certificate is one of ``shipped_profiles.REAL_MASS_PRINCIPAL_CERTIFICATES``)
+    whose bottom mass (SLHA MASS 5) is not fixed to zero: nonzero at the card
+    (the request's fixed parameters, the restriction card, the source
+    default), or adjustable at run time (in ``adjustable``, unless the
+    request fixes it). The bottom Yukawa follows the mass in this scheme
+    (step 3)."""
+
+    from .shipped_profiles import (
+        REAL_MASS_PRINCIPAL_CERTIFICATES,
+        real_mass_sheet_certificate,
+    )
+
+    inputs = [
+        record
+        for record in raw.collections["parameters"]
+        if record["fields"].get("nature") == "external"
+        and (
+            str(record["fields"].get("lhablock", "")).upper(),
+            tuple(record["fields"].get("lhacode") or ()),
+        )
+        == _BOTTOM_MASS
+    ]
+    if not inputs:
+        return
+
+    def fixed_zero(record: Mapping[str, Any]) -> bool:
+        name = record["name"]
+        if name not in card.fixed and adjustable is not None and name in adjustable:
+            return False
+        return card.value(record) == (Decimal(0), Decimal(0))
+
+    massive = [record["name"] for record in inputs if not fixed_zero(record)]
+    if not massive:
+        return
+    if real_mass_sheet_certificate(raw) not in REAL_MASS_PRINCIPAL_CERTIFICATES:
+        return
+    raise ComplexMassSchemeUnsupported(
+        "cms-five-flavour-massive-b",
+        f"the model {raw.name!r} is a recorded copy of MG5_aMC's five-flavour "
+        "electroweak loop models and its bottom mass "
+        + " and ".join(massive)
+        + " is not fixed to zero; their author states that these "
+        "counterterms are not valid with a massive b in the complex-mass "
+        "scheme (UFOmodeldb issue 2), and a measurement agrees (u d~ > t b~ "
+        "at MB = 4.5 against Recola 2.3.0 in its complex-mass scheme: the "
+        "electroweak finite part off by 17 to 56 %, 5 % of the Born, growing "
+        "linearly with the widths, MadLoop on the same model giving the same "
+        "values); fix the bottom mass to "
+        'zero ([loop.preparation] fixed_parameters = {MB = "0"}, or a '
+        "restriction with a massless b), use the real on-shell scheme, or a "
+        "four- or three-flavour model (loop_qcd_qed_sm_Gmu_4FS / _3FS, "
+        "loop_qcd_qed_sm_4FS) once pyAmpliCol accepts them",
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -374,20 +473,30 @@ def complex_mass_scheme(
     *,
     fixed_parameters: Mapping[str, Any] | None = None,
     reglog_convention: str = "ufo-standard",
+    adjustable: Collection[str] | None = None,
 ) -> ComplexMassScheme:
     """MG5_aMC's ``change_mass_to_complex_scheme`` on the exact source records
     of ``raw`` (module docstring), deciding the widths at the card: the
     request's ``fixed_parameters`` (exact decimal strings or pairs), else
     ``raw``'s restriction card, else the source defaults. ``raw`` is left
     unchanged; the derived model records the transform under
-    ``metadata["complex_mass_scheme"]``."""
+    ``metadata["complex_mass_scheme"]``.
+
+    Refused first, typed: a model binding a helper of
+    ``CMS_UNSUPPORTED_HELPERS`` (``cms-model-helper``), and a recorded
+    five-flavour electroweak model whose bottom mass or Yukawa is not fixed to
+    zero (``cms-five-flavour-massive-b``; ``adjustable`` are the external
+    parameters a user can still set at run time, ``complex_mass_model``
+    passes its compiled model's, None reads the card alone)."""
 
     if reglog_convention not in {"ufo-standard", "source"}:
         raise ValueError("reglog_convention must be ufo-standard or source")
     if METADATA_KEY in raw.metadata or "complex_mass_derivation" in raw.metadata:
         raise ValueError("the complex-mass scheme is already applied to this model")
+    require_complex_mass_helpers(raw)
     fixed = dict(fixed_parameters or {})
     card = _Card(raw, fixed)
+    require_complex_mass_bottom(raw, card, adjustable)
     payload = raw.to_dict()
     collections = payload["collections"]
     parameters = collections["parameters"]
@@ -964,7 +1073,13 @@ def complex_mass_model(
     if raw is None:
         raise ValueError("the complex-mass scheme needs the model's raw UFO records")
     scheme = complex_mass_scheme(
-        raw, fixed_parameters=fixed_parameters, reglog_convention=reglog_convention
+        raw,
+        fixed_parameters=fixed_parameters,
+        reglog_convention=reglog_convention,
+        # A parameter the compiled model still takes at run time is not fixed
+        # by its card value (``require_complex_mass_bottom``).
+        adjustable=frozenset(compiled.parameter_defaults)
+        - frozenset(fixed_parameters or {}),
     )
     payload = tree_model_payload(
         compiled.model, scheme, getattr(compiled, "removed_couplings", ())

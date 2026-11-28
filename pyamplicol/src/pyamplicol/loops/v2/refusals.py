@@ -201,6 +201,10 @@ counts (second genericity audit, ``genericity-audit-2/REPORT.md``):
   (``cms-revived-coupling``). Fixed parameters are real in both schemes
   (``complex-fixed-parameter``). Each is decided by the model's records and
   the card: widths, parameter natures and SLHA blocks, the external legs.
+  The transform's domain: a model binding a helper without a complex-mass
+  continuation (``cms-model-helper``, ``model_cms.CMS_UNSUPPORTED_HELPERS``)
+  and a recorded five-flavour electroweak model whose bottom mass is not
+  fixed to zero (``cms-five-flavour-massive-b``) are refused.
 """
 
 from __future__ import annotations
@@ -472,6 +476,40 @@ LOOP_ADMISSION_REFUSALS = (
         '"complex-mass"',
         "none (a guard)",
         "none",
+    ),
+    LoopAdmissionRefusal(
+        "cms-five-flavour-massive-b",
+        "under the complex-mass scheme, a recorded copy of the five-flavour "
+        "electroweak models loop_qcd_qed_sm or loop_qcd_qed_sm_Gmu (their sheet "
+        "certificates, loops.shipped_profiles) with a bottom mass that is not "
+        "fixed to zero (nonzero at the card, or adjustable at run time; the "
+        "bottom Yukawa follows the mass in this scheme)",
+        "the models' author states that their electroweak counterterms are not "
+        "valid with a massive b in the complex-mass scheme (UFOmodeldb issue "
+        "2); measured against Recola 2.3.0 in its complex-mass scheme, "
+        "u d~ > t b~ at MB = 4.5 has its electroweak finite part off by 17 to "
+        "56 % (5 % of the Born) at the physical widths, linearly in the widths, "
+        "and MadLoop on the same model equals pyAmpliCol, so no value is served",
+        "the real on-shell scheme with these models (validated with a massive "
+        "b), the bottom mass fixed to zero, or a four- or three-flavour model "
+        "(UFOmodeldb's loop_qcd_qed_sm_Gmu_4FS / _3FS, loop_qcd_qed_sm_4FS) "
+        "once pyAmpliCol accepts them",
+        "after the tag: accepting the 4FS / 3FS models (B0F by the trajectory method)",
+        "the four- and three-flavour models",
+    ),
+    LoopAdmissionRefusal(
+        "cms-model-helper",
+        "under the complex-mass scheme, a model that binds a helper function "
+        "whose complex-mass continuation pyAmpliCol does not implement "
+        "(model_cms.CMS_UNSUPPORTED_HELPERS: B0F, the finite part of B0 of "
+        "UFOmodeldb's four- and three-flavour electroweak models)",
+        "the helper's closed form is valid at real masses only; at complex "
+        "masses it needs a continuation along a path (MG5_aMC's B0F follows "
+        "its trajectory), which a closed-form stand-in does not reproduce",
+        'the real on-shell scheme (mass_scheme = "real-on-shell") with the '
+        "widths fixed to zero",
+        "after the tag: B0F by the trajectory method",
+        "a native B0F helper",
     ),
     LoopAdmissionRefusal(
         "lorentz-slot-arity",
@@ -778,6 +816,22 @@ LOOP_CONFIGURATION_REFUSALS = (
         'declare exactly "principal" or "source", or remove the key '
         "(the model is then read as written, or by the recorded source "
         "digests)",
+        "m-final MF-RELEASE",
+        "none",
+    ),
+    LoopAdmissionRefusal(
+        "model-helper",
+        "a loop model that binds a helper function (function_library.py) "
+        "whose body is not certified as its exact source (e.g. built at import "
+        "by string concatenation) or uses syntax the scalar front end does not "
+        "lower (lambda, comprehensions, generator expressions, ...)",
+        "the counterterms are evaluated from the helpers' exact source "
+        "expressions, lowered to the scalar library "
+        "(loops.scalar_frontend.ScalarFunctionLibrary); a body it cannot "
+        "certify or lower has no value",
+        "a helper body written as one literal Python expression of numbers, "
+        "parameters, arithmetic, conditional expressions and the cmath / math "
+        "functions; or a model without the helper",
         "m-final MF-RELEASE",
         "none",
     ),

@@ -22,6 +22,12 @@ code raised. The rules read the source's code, never a model name:
   index) has fewer positions than the model declares coupling orders, or
   non-zero powers past them. Extra zero positions are read positionally, as
   MG5_aMC does (``loops.wavefunction``).
+* ``restriction-card-entries``: the selected restriction card
+  (``restrict_<name>.dat``) assigns one SLHA entry (block and code, or a
+  DECAY) two different values, which MG5_aMC 3.7.0 and ufo-model-loader reject
+  as well (loop_qcd_qed_sm_Gmu's ``restrict_parallel_test.dat`` assigns
+  ``SMINPUTS 1`` both ``0.0`` and ``1.32506980e+02``). Read from the card's
+  text before the model is loaded (``conflicting_card_entries``).
 """
 
 from __future__ import annotations
@@ -67,6 +73,13 @@ MODEL_SOURCE_REFUSALS = (
         "them), for one-loop requests",
         "write one power per coupling order (in coupling_orders.py order) "
         "followed by the loop-group index in every particle.counterterm key",
+    ),
+    ModelSourceRefusal(
+        "restriction-card-entries",
+        "a restriction card that assigns one SLHA entry two different values",
+        "remove one of the two assignments from the card (for "
+        "loop_qcd_qed_sm_Gmu's restrict_parallel_test.dat the leftover "
+        "'1 0.00000000e+00' line of SMINPUTS), or select another restriction",
     ),
 )
 _REFUSALS = {refusal.key: refusal for refusal in MODEL_SOURCE_REFUSALS}
@@ -193,6 +206,60 @@ def refuse_value_writes(model: str, source: dict) -> None:
         )
 
 
+def conflicting_card_entries(text: str) -> list[tuple[str, tuple[str, ...], str, str]]:
+    """The SLHA entries the card ``text`` assigns two different values, as
+    (block, code, first value, second value) in card order: a ``Block`` line
+    opens a block, a ``DECAY`` line is an entry of the block DECAY, comments
+    (``#``) and blank lines are ignored, an entry's last token is its value.
+    Values are compared as numbers (Fortran ``d`` exponents read as ``e``),
+    as ufo-model-loader's ``ParamCard`` does; an entry repeated with an equal
+    value, or with a token that is no number, is not a conflict here."""
+
+    seen: dict[tuple[str, tuple[str, ...]], tuple[float, str]] = {}
+    conflicts = []
+    block = None
+    for line in text.splitlines():
+        tokens = line.split("#", 1)[0].split()
+        if not tokens:
+            continue
+        head = tokens[0].lower()
+        if head == "block":
+            block = tokens[1].upper() if len(tokens) > 1 else None
+            continue
+        if head == "decay":
+            block, tokens = "DECAY", tokens[1:]
+        if block is None or len(tokens) < 2:
+            continue
+        try:
+            number = float(tokens[-1].lower().replace("d", "e"))
+        except ValueError:
+            continue
+        address = (block, tuple(tokens[:-1]))
+        first = seen.setdefault(address, (number, tokens[-1]))
+        if first[0] != number:
+            conflicts.append((block, address[1], first[1], tokens[-1]))
+    return conflicts
+
+
+def refuse_conflicting_card_entries(card: str, text: str, model: str) -> None:
+    """Raise ``restriction-card-entries`` when the restriction card ``card``
+    (its file name) of the UFO ``model``, of contents ``text``, assigns an SLHA
+    entry two different values (``conflicting_card_entries``)."""
+
+    conflicts = conflicting_card_entries(text)
+    if conflicts:
+        named = "; ".join(
+            f"{block} {' '.join(code)} = {first} and {second}"
+            for block, code, first, second in conflicts
+        )
+        raise ModelSourceUnsupported(
+            "restriction-card-entries",
+            f"the restriction card {card} of the UFO model {model!r} assigns "
+            f"one entry two values ({named}); MG5_aMC 3.7.0 rejects the card "
+            "as well",
+        )
+
+
 def refuse_python2_ufo(source: Path, error: BaseException) -> None:
     """Raise ``ufo-python2`` (from ``error``) when the UFO directory
     ``source``, whose import raised ``error``, is Python-2 code; return
@@ -207,9 +274,11 @@ __all__ = [
     "MODEL_SOURCE_REFUSALS",
     "ModelSourceRefusal",
     "ModelSourceUnsupported",
+    "conflicting_card_entries",
     "listed_model_source_refusal_keys",
     "python2_evidence",
     "python2_source_evidence",
+    "refuse_conflicting_card_entries",
     "refuse_python2_source",
     "refuse_python2_ufo",
     "refuse_value_writes",
