@@ -5,6 +5,14 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: Bug fix: an MLM shower split over several Pythia8 jobs stopped with "list index
+       out of range" when one job kept no event of some jet sample (few events per job,
+       e.g. 2000 events on 18 cores): main164 then writes no histograms of that sample, and
+       the DJR histograms of the jobs were added by position. They are now added by jet
+       sample and observable. A shower on one core no longer reads main164's DJR histograms
+       as the XML of the former Pythia8 interface (ExpatError), and a split one no longer
+       warns that the merged cross-sections could not be retrieved. MG7's Pythia8 shower
+       no longer warns "Previous runs exists".
    OM: Bug fix (mg7): MadGraph could abort at exit ("filesystem error: in rename",
        Abort trap) after an 'output' re-created the process directory of an earlier
        launch in the same session: the info.json of that launch was finished from a

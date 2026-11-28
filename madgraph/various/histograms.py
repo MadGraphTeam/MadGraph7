@@ -3272,6 +3272,31 @@ class HwUList(histograms_PhysicsObjectList):
         histos = samples if len(samples) else totals
         return histos if len(histos) else None
 
+    def add_matching(self, other):
+        """Add the histograms of `other`, one more job of a split shower, to
+        the ones of this list with the same title and jet sample, in place.
+
+        main164 writes the histograms of a jet sample only once it has kept an
+        event of it, so a job with few events can lack the last sample, or one
+        in the middle: the lists need not hold the same histograms, and adding
+        them by position runs past the end of the shorter one or adds up two
+        different samples.  A histogram this list lacks is taken as it is, and
+        the result stays ordered by jet sample, then title."""
+
+        def key(histo):
+            return (getattr(histo, 'jetsample', -1), histo.title)
+
+        position = dict((key(histo), i) for i, histo in enumerate(self))
+        for histo in other:
+            i = position.get(key(histo))
+            if i is None:
+                position[key(histo)] = len(self)
+                self.append(histo)
+            else:
+                self[i] = self[i] + histo
+        self.sort(key=key)
+        return self
+
     def parse_histos_from_PY8_XML_stream(self, stream, run_id=None, 
             merging_scale=None, accepted_types_order=[], 
             consider_reweights='ALL', raw_labels=False):

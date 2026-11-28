@@ -5504,8 +5504,9 @@ tar -czf split_$1.tar.gz split_$1
                         if djr_HwU is None:
                             djr_HwU = new_djr_HwU
                         else:
-                            for i, hist in enumerate(djr_HwU):
-                                djr_HwU[i] = hist + new_djr_HwU[i]
+                            # by title and jet sample: a job without a kept
+                            # event of some jet sample has no histogram of it
+                            djr_HwU.add_matching(new_djr_HwU)
                         continue
                     xsecs = self.extract_cross_sections_from_DJR(djr_file)
                     if len(xsecs)>0:
@@ -5708,13 +5709,20 @@ tar -czf split_$1.tar.gz split_$1
 
             # From the djr file generated
             djr_output = pjoin(self.me_dir,'Events',self.run_name,'%s_djrs.dat'%tag)
-            if os.path.isfile(djr_output) and len(PY8_extracted_information['cross_sections'])==0:
+            # Only the XML of the former MG5aMC_PY8_interface holds merged
+            # cross-sections; the DJRs of main164 are HwU histograms, which
+            # the XML parser would raise on.
+            djr_is_xml = False
+            if os.path.isfile(djr_output):
+                with open(djr_output) as djr_stream:
+                    djr_is_xml = djr_stream.read(256).lstrip().startswith('<')
+            if djr_is_xml and len(PY8_extracted_information['cross_sections'])==0:
                 # When parallelization is enable we shouldn't have cannot look in the log in this way
                 if self.options['run_mode']==0 or (self.options['run_mode']==2 and self.options['nb_core']==1):
                     PY8_extracted_information['cross_sections'] = self.extract_cross_sections_from_DJR(djr_output)
                 else:
                     logger.warning('Pythia8 merged cross-sections could not be retrieved.\n'+
-                       'Try turning parallelization off by setting the option nb_core to 1.XXXXX')
+                       'Try turning parallelization off by setting the option nb_core to 1.')
                     PY8_extracted_information['cross_sections'] = {} 
                     
             cross_sections = PY8_extracted_information['cross_sections']

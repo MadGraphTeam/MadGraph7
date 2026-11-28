@@ -976,6 +976,36 @@ class TestPythia8Main164DJRs(unittest.TestCase):
         self.assertEqual([b.wgts['central'] for b in histos[0].bins], [3000.0, 0.0])
         self.assertTrue(all(b.wgts['stat_error'] == 0.0 for b in histos[1].bins))
 
+    def jet_sample_job(self, samples):
+        """The main164 file of one job, with a d01 histogram for each jet
+        sample in `samples`, holding {njet: (bin 0, bin 1)} in mb."""
+        text = '<histfile>\n<run id="0">\n'
+        for njet, (low, high) in sorted(samples.items()):
+            text += ('<jetsample njet="%d">\n'
+                     '<histogram name="log10d01" unit="[]" weight="all">\n'
+                     '  0.0  %g\n  1.0  %g\n</histogram>\n</jetsample>\n'
+                     % (njet, low, high))
+        return histograms.HwUList.from_pythia8_main164(
+            self.write(text + '</run>\n</histfile>\n'), scale=1e9)
+
+    def test_split_jobs_are_added_by_jet_sample(self):
+        """A job of a split shower without a kept event of some jet sample
+        writes no histogram of it: the jobs are added by title and jet
+        sample, not by position, which ran past the end of the shorter list
+        (IndexError, the shower failed) or added up two different samples."""
+        full = {0: (3e-6, 1e-6), 1: (1e-6, 2e-6), 2: (0.0, 1e-6)}
+        no_last = {0: (1e-6, 1e-6), 1: (0.0, 1e-6)}
+        no_middle = {0: (1e-6, 0.0), 2: (0.0, 2e-6)}
+        for jobs in ([full, no_last, no_middle], [no_middle, no_last, full]):
+            merged = self.jet_sample_job(jobs[0])
+            for job in jobs[1:]:
+                merged.add_matching(self.jet_sample_job(job))
+            self.assertEqual([(h.title, h.jetsample) for h in merged],
+                             [('log10(d01/GeV)', n) for n in (0, 1, 2)])
+            self.assertEqual(
+                [[round(b.wgts['central'], 6) for b in h.bins] for h in merged],
+                [[5000.0, 2000.0], [1000.0, 3000.0], [0.0, 3000.0]])
+
     def test_a_file_without_histograms(self):
         self.assertIsNone(histograms.HwUList.from_pythia8_main164(
             self.write('<histfile>\n</histfile>\n')))
