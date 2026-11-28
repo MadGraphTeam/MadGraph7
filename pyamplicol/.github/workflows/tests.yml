@@ -50,6 +50,7 @@ jobs:
           tests/unit/test_ci_fetch_loop_reference_ufos.py
           tests/unit/test_ci_memory_watchdog.py
           tests/unit/test_ci_pytest_files.py
+          tests/unit/test_ci_selection_closure.py
           tests/unit/test_conftest_licence_switch.py
           -q
 
@@ -82,6 +83,10 @@ jobs:
           tests/unit/test_repository_policy.py
           tests/unit/test_sdk_config.py
           tests/unit/test_otf_cache.py
+          tests/unit/test_dependency_gate.py
+          tests/unit/test_release_commands.py
+          tests/unit/test_release_common.py
+          tests/unit/test_release_runtime_environment.py
           tests/release
           --deselect
           tests/unit/test_api_requests.py::test_public_compiled_model_uses_the_canonical_schema
@@ -150,6 +155,10 @@ jobs:
           tests/integration/test_otf_cache_native_sdk.py
           tests/integration/test_umami_api.py
           tests/integration/test_native_sdk_tree_licence_free.py
+          tests/integration/test_tree_permuted_access.py
+          tests/integration/test_line_trace_sectors_native_sdk.py
+          tests/integration/test_umami_line_trace.py
+          tests/integration/test_umami_reweight.py
           -- -s
       - name: Run focused Python unit checks (30 GiB RSS limit)
         run: |
@@ -243,6 +252,7 @@ jobs:
             tests/integration/test_reused_code_pages.py \
             tests/integration/test_adjoint_fft_runtime.py \
             tests/integration/test_generalized_adjoint_fft_runtime.py \
+            tests/integration/test_model_spin2_contraction.py \
             tests/integration/test_recurrence_generation_runtime.py::test_ufo_sm_recurrence_refreshes_real_and_complex_derived_couplings \
             tests/integration/test_recurrence_generation_runtime.py::test_lc_recurrence_export_is_resolved_complete_and_static \
             tests/integration/test_recurrence_generation_runtime.py::test_lc_recurrence_export_covers_aliases_group_members_and_masses \
@@ -428,7 +438,7 @@ jobs:
         # tools/loop_reference.
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y g++ gfortran make
+          sudo apt-get install --no-install-recommends -y g++ gfortran make just
           python dependencies/install_dependencies.py --dependencies-only
           .venv/bin/python tools/developer/build_loop_native.py stage "$RUNNER_TEMP/loop-native"
           .venv/bin/python -m pip install "mpmath==1.3.0"
@@ -496,6 +506,46 @@ jobs:
           --output "$RUNNER_TEMP/loop-units"
           --record "$RUNNER_TEMP/loop-record-${{ matrix.shard }}.json"
           -- -p no:cacheprovider
+      # The default tier: every test without a loop marker in tests/unit and
+      # tests/integration (a file with no selected marker and no list entry
+      # would otherwise be run by nobody), one process per file, sharded like
+      # the loop tier by the wall times of tools/ci/default_durations.json.
+      # tools/ci/default_tier_excludes.txt names the files that cannot run on
+      # this runner (they need the C SDK or more memory, or skip everything
+      # here) and why. Files that an explicit list of release-runtime,
+      # source-contracts or python-compatibility also runs run here too, with
+      # the licence. Some parametrizations skip by design (inapplicable
+      # combinations), so this step does not pass --no-skips; --require-each
+      # fails a file that runs nothing, and the log ends with the skips per
+      # reason.
+      - name: Run the default tier (shard ${{ matrix.shard }}, 12 GiB RSS limit)
+        # Also after a failed loop tier: the two tiers report independently.
+        if: ${{ !cancelled() && needs.licence.outputs.licensed == 'true' }}
+        env:
+          PYAMPLICOL_CACHE_DIR: ${{ runner.temp }}/pyamplicol-cache
+          PYTHONPATH: ${{ github.workspace }}/src
+          SYMBOLICA_LICENSE: ${{ secrets.SYMBOLICA_LICENSE }}
+        run: >-
+          .venv/bin/python tools/ci/memory_watchdog.py --limit-gib 12 --
+          .venv/bin/python tools/ci/run_pytest_files.py tests/unit tests/integration
+          --marker "not (loop_fast or loop_physics or loop_nightly)"
+          --exclude-file tools/ci/default_tier_excludes.txt
+          --durations tools/ci/default_durations.json
+          --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+          --require-each
+          --output "$RUNNER_TEMP/default-units"
+          -- -p no:cacheprovider
+      # Every collected test is run by some pull-request job of this workflow,
+      # or is loop_nightly, deselected by it, or skipped or left out for a
+      # reason tools/ci/check_selection_closure.py states (one shard checks).
+      - name: Check that every test is run by a pull-request job
+        if: ${{ !cancelled() && needs.licence.outputs.licensed == 'true' && matrix.shard == 1 }}
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
+          SYMBOLICA_LICENSE: ${{ secrets.SYMBOLICA_LICENSE }}
+        run: >-
+          .venv/bin/python tools/ci/check_selection_closure.py
+          --python .venv/bin/python
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: needs.licence.outputs.licensed == 'true'
         with:
