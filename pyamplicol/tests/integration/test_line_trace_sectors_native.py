@@ -659,3 +659,97 @@ def test_lines_and_traces_artifacts_declare_their_capability(generate, mode: str
             total[index] += value
     for value, target in zip(total, _real(runtime.evaluate(points)), strict=True):
         assert value == pytest.approx(target, rel=1e-12, abs=0.0)
+
+
+# --- four-Higgs contacts whose Higgs legs end in closed gluon traces --------
+#
+# ``h g > g g g g g`` (QCD 0, QED 2, HIG 3) joins three two-gluon traces
+# through one four-Higgs contact or two three-Higgs exchanges. A merge of two
+# currents that carry closed traces (or closed quark lines) writes those
+# colour factors in the order of its inputs; the contact's binary steps reach
+# its result in both input orders, and the selection of one owner per contact
+# saw two different colour states. The closed factors commute, so a state
+# lists them in one canonical order: each of the contact's leg assignments is
+# counted once (it weighted the contact 5/3 in every flow before).
+# References: MadGraph colour-flow amplitudes with a unit-weight contact
+# (``fixtures/tree/madgraph-heft-four-higgs-contact.json``).
+
+_CONTACT_MODES = (
+    "recurrence",
+    pytest.param("on-the-fly", marks=_NIGHTLY),
+)
+
+
+def _contact_reference(process: str) -> dict[str, object]:
+    name = "madgraph-heft-four-higgs-contact.json"
+    payload = json.loads((_FIXTURES / name).read_text(encoding="utf-8"))
+    (entry,) = (row for row in payload["processes"] if row["process"] == process)
+    return entry
+
+
+def _assert_rows_close(actual, expected, context) -> None:
+    for value, target in zip(actual, expected, strict=True):
+        assert value == pytest.approx(target, rel=1e-12, abs=0.0), context
+
+
+@pytest.mark.parametrize("mode", _CONTACT_MODES)
+def test_a_four_higgs_contact_on_three_traces_has_unit_weight_in_every_flow(
+    generate, mode: str
+) -> None:
+    reference = _contact_reference("h g > g g g g g")
+    runtime = Runtime.load(generate("h g > g g g g g", mode, "lc", reference["orders"]))
+    points = reference["points"]
+    for flow, expected in reference["lc_flows"].items():
+        _assert_rows_close(
+            _real(runtime.evaluate(points, color_flows=[flow])), expected, flow
+        )
+
+
+@pytest.mark.parametrize("mode", _CONTACT_MODES)
+def test_identical_gluons_permute_the_flows_of_three_traces(
+    generate, mode: str
+) -> None:
+    """Exchanging the momenta of outgoing gluons 5 and 7 leaves the total
+    unchanged and maps each flow onto the flow with the two labels swapped."""
+
+    reference = _contact_reference("h g > g g g g g")
+    runtime = Runtime.load(generate("h g > g g g g g", mode, "lc", reference["orders"]))
+    points = reference["points"]
+    swapped = [[*point[:4], point[6], point[5], point[4]] for point in points]
+
+    def relabelled(flow: str) -> str:
+        swap = {5: 7, 7: 5}
+        traces = sorted(
+            tuple(
+                sorted(swap.get(int(label), int(label)) for label in trace.split(","))
+            )
+            for trace in flow.removeprefix("flow:|").split("|")
+        )
+        return "flow:|" + "|".join(",".join(map(str, trace)) for trace in traces)
+
+    _assert_rows_close(
+        _real(runtime.evaluate(swapped)), _real(runtime.evaluate(points)), "total"
+    )
+    for flow in reference["lc_flows"]:
+        _assert_rows_close(
+            _real(runtime.evaluate(swapped, color_flows=[flow])),
+            _real(runtime.evaluate(points, color_flows=[relabelled(flow)])),
+            flow,
+        )
+
+
+@_NIGHTLY
+@pytest.mark.parametrize("mode", ("recurrence", "on-the-fly"))
+@pytest.mark.parametrize("process", ("h g > g g g g g", "t t~ > g g g g h"))
+def test_four_higgs_contacts_on_closed_traces_match_madgraph_at_full_colour(
+    generate, process: str, mode: str
+) -> None:
+    """Full colour: three traces joined by the contact (``h g > g g g g g``)
+    and two traces beside the top line, whose Higgs leg the contact joins
+    with the external Higgs (``t t~ > g g g g h``, QCD 0, QED 3, HIG 2)."""
+
+    reference = _contact_reference(process)
+    runtime = Runtime.load(generate(process, mode, "full", reference["orders"]))
+    _assert_rows_close(
+        _real(runtime.evaluate(reference["points"])), reference["full"], process
+    )
