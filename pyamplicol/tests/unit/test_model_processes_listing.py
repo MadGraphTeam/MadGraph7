@@ -200,14 +200,8 @@ def test_a_grouped_listing_says_what_is_stored_and_what_is_served(
         # does not have.
         (None, 'selected_color_sector_ids = [0]\n[color]\naccuracy = "full"'),
         (None, 'selected_color_sector_ids = [6]\n[color]\naccuracy = "lc"'),
-        # The shipped HEFT: a closed gluon trace times an open colour line.
-        (
-            "built-in-sm-heft",
-            'coupling_order_policy = "explicit"\n'
-            "max_coupling_orders = { QCD = 0, QED = 1, HIG = 1 }",
-        ),
     ],
-    ids=["fixed-sector-full", "absent-lc-sector", "heft-closed-trace"],
+    ids=["fixed-sector-full", "absent-lc-sector"],
 )
 def test_the_listing_refuses_what_tree_generation_refuses(tmp_path, model, extra):
     card = tmp_path / "card.toml"
@@ -374,11 +368,27 @@ output = {json.dumps(str(tmp_path / "artifact"))}
         assert generated[0] != 0 and result[:80] in generated[1]
 
 
-@pytest.mark.parametrize("mode", ["recurrence", "compiled"])
-def test_a_helicity_selection_follows_the_requested_mode(tmp_path, mode):
-    # Built-in HEFT z z > g g with leg 1 at helicity +1: recurrence serves it
-    # (a nonzero value), compiled construction refuses it; the listing says
-    # what the requested mode does.
+def _agreement(tmp_path, card) -> tuple[int, object]:
+    """The listing and the generation of the card's mode agree: both serve,
+    the listing naming the stored processes, or both refuse with one reason
+    (generation names the process it was compiling; long reasons are
+    shortened in the error line: their beginning)."""
+
+    # As a dry run, the listing compiles no model: fill the cache first.
+    _cli("model", "inspect", "--card", str(card), "--json")
+    listed = _outcome("model", "processes", "--card", str(card), "--json")
+    generated = _outcome("generate", "--card", str(card))
+    assert (listed[0] == 0) == (generated[0] == 0), (listed, generated)
+    if listed[0] == 0:
+        manifest = json.loads((tmp_path / "artifact" / "artifact.json").read_text())
+        assert listed[1] == [row["id"] for row in manifest["processes"]]
+    else:
+        assert not (tmp_path / "artifact").exists()
+        assert listed[1][:80] in generated[1], (listed, generated)
+    return listed
+
+
+def _heft_card(tmp_path, expression, mode, extra=""):
     card = tmp_path / "card.toml"
     card.write_text(
         f"""
@@ -386,27 +396,54 @@ action = "generate"
 [model]
 source = "built-in-sm-heft"
 [process]
-entries = [{{ expression = "z z > g g", name = "sample" }}]
+entries = [{{ expression = {json.dumps(expression)}, name = "sample" }}]
 coupling_order_policy = "explicit"
-max_coupling_orders = {{ QCD = 0, QED = 1, HIG = 1 }}
-selected_source_helicities = {{ 1 = 1 }}
-[color]
-accuracy = "full"
+{extra}
 [evaluator]
 execution_mode = "{mode}"
 [generation]
 output = {json.dumps(str(tmp_path / "artifact"))}
 """
     )
-    listed = _outcome("model", "processes", "--card", str(card), "--json")
-    generated = _outcome("generate", "--card", str(card))
-    if mode == "recurrence":
-        assert generated[0] == 0
-        manifest = json.loads((tmp_path / "artifact" / "artifact.json").read_text())
-        assert listed == (0, [row["id"] for row in manifest["processes"]])
-    else:
-        assert listed[0] != 0 and generated[0] != 0
-        assert listed[1][:80] in generated[1]
+    return card
+
+
+@pytest.mark.parametrize("mode", ["recurrence", "compiled"])
+@pytest.mark.parametrize(
+    ("expression", "extra"),
+    [
+        # The shipped HEFT: a closed gluon trace times an open colour line.
+        ("g g > t t~", "max_coupling_orders = { QCD = 0, QED = 1, HIG = 1 }"),
+        # A helicity selection (leg 1 at +1) of z z > g g at full colour.
+        (
+            "z z > g g",
+            "max_coupling_orders = { QCD = 0, QED = 1, HIG = 1 }\n"
+            "selected_source_helicities = { 1 = 1 }\n[color]\n"
+            'accuracy = "full"',
+        ),
+    ],
+    ids=["heft-closed-trace", "helicity-selection"],
+)
+def test_the_listing_agrees_with_the_generation_of_its_mode(
+    tmp_path, expression, extra, mode
+):
+    # Whatever the mode serves the listing lists, and what it refuses the
+    # listing refuses with the same reason.
+    _agreement(tmp_path, _heft_card(tmp_path, expression, mode, extra))
+
+
+def test_the_listing_refuses_with_the_eager_mode(tmp_path):
+    # The eager mode, being deprecated, does not build a colour singlet joining
+    # two quark lines through the effective vertex (d~ d > t~ t g); the listing
+    # refuses with its typed reason.
+    card = _heft_card(
+        tmp_path,
+        "d~ d > t~ t g",
+        "eager",
+        "max_coupling_orders = { QCD = 1, QED = 1, HIG = 1 }",
+    )
+    code, reason = _agreement(tmp_path, card)
+    assert code != 0 and "eager mode" in reason
 
 
 _LOOP_DECLARATION = """
