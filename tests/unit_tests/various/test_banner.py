@@ -2319,7 +2319,7 @@ class TestRunCardMG7(unittest.TestCase):
         hidden = ['jet_radius', 'jet_scale_scheme', 'scale_scheme',
                   'parton_line_scheme', 'alphas_reweighting', 'pdf_reweighting',
                   'clustering_mean_pdf_ladder', 'clustering_measure',
-                  'clustering_history']
+                  'clustering_history', 'clustering_diagram_weight']
         rc = bannermod.RunCardMG7()
         out = io.StringIO()
         rc.write(out, template=self.template)
@@ -2328,11 +2328,13 @@ class TestRunCardMG7(unittest.TestCase):
         self.assertIn('max_jet_flavor', tomllib.loads(out.getvalue())['cuts'])
         rc.set('beam.scale_scheme', 'madevent')
         rc.set('beam.clustering_history', 'diagram', user=True)
+        rc.set('beam.clustering_diagram_weight', 'propagator', user=True)
         out = io.StringIO()
         rc.write(out, template=self.template)
         reread = bannermod.RunCardMG7(out.getvalue())
         self.assertEqual(reread['beam']['scale_scheme'], 'madevent')
         self.assertEqual(reread['beam']['clustering_history'], 'diagram')
+        self.assertEqual(reread['beam']['clustering_diagram_weight'], 'propagator')
         # and a second rewrite keeps them
         out2 = io.StringIO()
         reread.write(out2, template=self.template)

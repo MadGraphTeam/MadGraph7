@@ -169,6 +169,27 @@ merging cut of 30 GeV is added if ``xqcut`` is 0. ``jet_radius``, ``max_jet_flav
 (``d``, ``maxjetflavor`` and ``mlm_shower_start``). A MadEvent run card with ``ickkw = 1`` is
 converted the same way. ``set mlm mg7`` puts MG7's defaults back.
 
+MadEvent clusters each event over all diagrams, but reclusters along the diagram of the
+event's integration channel when that one calls a different number of partons jets (for
+``q g > w q``, the s-channel diagram makes the quark part of the hard process, which the
+shower then leaves out of the matching). ``clustering_history = "madevent"`` does the same
+with a diagram drawn per event, in one of two ways set by the hidden
+``beam.clustering_diagram_weight``:
+
+* ``"amplitude"``: in proportion to the single-diagram weight :math:`|A_i|^2`, as MadEvent's
+  channels with ``sde_strategy = 1``. Only the matrix element knows it, so the history is
+  chosen after a first evaluation, whose result is rescaled to the scales of that history.
+* ``"propagator"``: in proportion to a product over the diagram's propagators of
+  :math:`(|p^2|+m^2)/((p^2-m^2)^2+m^2\Gamma^2)`: the Breit-Wigner of ``sde_strategy =
+  "denominators"`` near a pole, and :math:`1/|p^2|` for a massless line, as such a line
+  enters :math:`|A_i|^2`. The clustering draws it from the momenta, before the matrix
+  element, which needs no diagram weights.
+
+The default, ``"auto"``, takes the first for Feynman-diagram matrix elements and the second
+for ``[amplicol]`` subprocesses, which draw among the planar diagrams of the event's
+leading-colour flow. ``clustering_history = "diagram"`` clusters along the drawn diagram
+alone.
+
 .. list-table::
     :header-rows: 1
     :widths: 30 30 40
