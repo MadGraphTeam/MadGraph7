@@ -2363,11 +2363,15 @@ mod tests {
         use symbolica::atom::AtomCore;
         use symbolica::domains::float::Complex;
         let _unlock = crate::licence::unlock();
+        // Inputs bound0 ... bound47; a chain multiplies the even input 2i
+        // (i < 23, so 2i <= 44) by the input 2i + step (step odd, at most
+        // 47): 23 products, each input at most once per chain.
         const WIDTH: usize = 48;
+        const PRODUCTS: usize = 23;
         let name = |i: usize| format!("pyamplicol_symjit_tests::bound{i}");
         let symbols: Vec<_> = (0..WIDTH).map(|i| symbolica::parse!(&name(i))).collect();
         let chain = |step: usize| {
-            (0..WIDTH - 1)
+            (0..PRODUCTS)
                 .map(|i| format!("{}*{}", name(2 * i), name((2 * i + step) % WIDTH)))
                 .collect::<Vec<_>>()
                 .join("+")
