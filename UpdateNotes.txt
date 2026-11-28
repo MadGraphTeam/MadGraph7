@@ -65,6 +65,20 @@ ANNOUNCEMENT:
    DM: custom UFO propagators may depend on alpha_s in madmatrix (#425).
    FS: coloured banner and prompt (plain = True in mg7_configuration.txt or --plain to
        turn it off) (#155).
+   OM: MLM showers with Pythia8 now radiate with the alpha_s(MZ) of the matrix element (the
+       AlphaS_MZ of the LHAPDF set, or of madevent's built-in set) instead of the 0.1365 of
+       Pythia8's default tune: TimeShower:alphaSvalue and SpaceShower:alphaSvalue are set
+       unless the pythia8 card sets them. With two values, the merged differential jet rates
+       stepped at qCut: for t t~ + 0,1 jet with NNPDF4.0 LO (0.118), d01 was 10 % high just
+       below qCut and 13 % low just above it, for madevent and mg7 events alike. It is now
+       4 % high and 5 % low, and the matched cross section 5 % higher (fewer events vetoed).
+   OM: output warns when zerowidth_external (on by default) drops the width of an internal
+       propagator that can go on shell inside phase space, e.g. the final-state W- > d u~ of
+       p p > w+ w+ j j QCD=0 (the W+ being external, every internal W loses its width): the
+       cross section is then infinite unless a cut removes that invariant-mass region (mmjj),
+       and was 1e2-1e9 pb instead of 0.03 pb for u d~ > w+ w+ d u~ without one. The check
+       covers the crossings folded into a matrix element; t a > t a and g g > t t~ g, whose
+       top pole sits only at the edge of phase space, are not flagged.
    OM: madevent rejected every phase-space point with a dynamical factorisation scale below
        2 GeV whenever lpp was not 0, a floor that only makes sense for hadron PDFs: it
        silently cut the threshold region, e.g. 27% of PbPb > a a > ta+ ta- at 5.52 TeV
