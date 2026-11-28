@@ -529,6 +529,53 @@ class TestNpyProductionFile(unittest.TestCase):
         self.assertEqual(event.get_scales_attributes(), {})
         self.assertEqual(event.parse_matching_scale(), [-1, -1, 40.5, 60.25])
 
+    def _with_columns(self, npy, **columns):
+        """events.npy rewritten with extra float columns (name=value)."""
+        import numpy
+        records = numpy.load(npy)
+        dtype = records.dtype.descr + [(name, 'f8') for name in columns]
+        extended = numpy.zeros(len(records), dtype=dtype)
+        for name in records.dtype.names:
+            extended[name] = records[name]
+        for name, value in columns.items():
+            extended[name] = value
+        numpy.save(npy, extended)
+
+    def test_write_inputs_is_detected(self):
+        """Beam columns next to systematics weights: [systematics]
+        write_inputs, whose <mgrwt> blocks only the LHE output has."""
+        npy = _write_lhe_npy(self.path)
+        self.assertFalse(self.ms.NpyProductionFile(npy).lacks_mgrwt)
+        self._with_columns(npy, x1=0.1, fact_scale1=180.)
+        self.assertTrue(self.ms.NpyProductionFile(npy).lacks_mgrwt)
+
+    def _import(self, npy, spinmode=None):
+        with open(pjoin(_ROOT, 'models', 'sm', 'restrict_default.dat')) as f:
+            slha = f.read()
+        with open(pjoin(self.path, 'header.lhe'), 'w') as fsock:
+            fsock.write(_HEADER.replace(
+                '<header>\n', '<header>\n<MG5ProcCard>\nimport model sm\n'
+                'generate p p > t t~\n</MG5ProcCard>\n<slha>\n%s</slha>\n'
+                % slha))
+        ms = self.ms.MadSpinInterface()
+        if spinmode:
+            ms.options['spinmode'] = spinmode
+        ms.do_import(npy)
+        return ms
+
+    def test_import_warns_about_mgrwt(self):
+        npy = _write_lhe_npy(self.path)
+        self._with_columns(npy, x1=0.1, fact_scale1=180.)
+        with self.assertLogs('decay.stdout', 'WARNING') as logs:
+            ms = self._import(npy)
+        self.assertIsInstance(ms.events_file, self.ms.NpyProductionFile)
+        self.assertIn('<mgrwt>', '\n'.join(logs.output))
+
+    def test_spinmode_none_refuses_npy(self):
+        npy = _write_lhe_npy(self.path)
+        with self.assertRaisesRegex(Exception, 'spinmode none'):
+            self._import(npy, spinmode='none')
+
     def test_gridpack_decay_links_the_npy_events(self):
         npy = _write_lhe_npy(self.path)
         work = pjoin(self.path, 'work')

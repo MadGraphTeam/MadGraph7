@@ -514,8 +514,9 @@ class ClusterRun:
         output_format = self.card["output"]["output_format"]
         if output_format != "lhe" and os.path.isdir(
                 os.path.join(gridpack_path, gridpack_madspin.MS_DIR)):
-            # the gridpack decays the events of each job, and MadSpin reads
-            # and writes LHE (the runner refuses npy with MadSpin)
+            # the gridpack decays the events of each job, and the runner
+            # refuses an npy output with MadSpin: the decayed events are LHE
+            # (it hands MadSpin lhe_npy events internally)
             logger.info("generation pass: the jobs write LHE events (not %s), "
                         "which the MadSpin of the gridpack decays", output_format)
             output_format = "lhe"

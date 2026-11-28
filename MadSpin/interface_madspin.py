@@ -717,7 +717,13 @@ class NpyProductionFile(object):
         self.name = path
         self.header = header or pjoin(os.path.dirname(path), self.HEADER_NAME)
         self.eventgroup = False
-        self._records = numpy.load(path, mmap_mode='r', max_header_size=1 << 30)
+        try:
+            # a header with many weight columns can exceed numpy's default
+            # limit; the keyword exists from numpy 1.24 on
+            self._records = numpy.load(path, mmap_mode='r',
+                                       max_header_size=1 << 30)
+        except TypeError:
+            self._records = numpy.load(path, mmap_mode='r')
         total = len(self._records)
         self._start = max(0, min(int(start), total))
         self._stop = total if stop is None else max(self._start, min(int(stop), total))
@@ -735,6 +741,11 @@ class NpyProductionFile(object):
         # the weights, in file order: the systematics' rwgt_<n>, then the
         # named ones a reweighting adds; their LHE ids drop the prefix
         rwgt = [name for name in names if name.startswith('rwgt_')]
+        # [systematics] write_inputs: only then does a file with systematics
+        # weights keep the beam columns, and only then does the LHE output
+        # carry <mgrwt> blocks, which these columns cannot rebuild
+        self.lacks_mgrwt = 'fact_scale1' in position and any(
+            name[len('rwgt_'):].isdigit() for name in rwgt)
         self._rwgt_cols = [position[name] for name in rwgt]
         self._rwgt_ids = [name[len('rwgt_'):] for name in rwgt]
         self._particle_cols = []
@@ -1355,6 +1366,10 @@ class MadSpinInterface(extended_cmd.Cmd):
                 raise self.InvalidCmd('No such file or directory : %s' % inputfile)
 
         self.inputfile = inputfile
+        if inputfile.endswith('.npy') and self.options['spinmode'] == 'none':
+            raise self.InvalidCmd(
+                'npy events are decayed by the onshell and madspin spin modes '
+                '(spinmode none): give MadSpin the LHE file of these events')
         if self.options['spinmode'] == 'none' and \
            (self.options['input_format'] not in ['lhe','auto'] or 
              (self.options['input_format'] == 'auto' and '.lhe'  not in inputfile[-7:])):  
@@ -1378,6 +1393,12 @@ class MadSpinInterface(extended_cmd.Cmd):
                                       % (inputfile, NpyProductionFile.HEADER_NAME))
             self.events_file = NpyProductionFile(inputfile, header=header)
             self.banner = self.events_file.get_banner()
+            if self.events_file.lacks_mgrwt:
+                logger.warning(
+                    'these npy events were written with [systematics] '
+                    'write_inputs: the <mgrwt> blocks of their LHE output are '
+                    'not in the npy file, so the decayed events have none. '
+                    'Decay the LHE file of the run to keep them.')
         else:
             if inputfile.endswith('.gz'):
                 misc.gunzip(inputfile)

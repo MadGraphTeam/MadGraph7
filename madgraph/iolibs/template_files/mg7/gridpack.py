@@ -103,9 +103,11 @@ def has_madspin() -> bool:
 
 def decay_with_madspin(events_path: str, run_path: str, seed: int,
                        threads: int) -> str:
-    """Decay the LHE events of this run with the prepared MadSpin, in a
-    process of its own (MadSpin seeds its random generator once per process);
-    return the decayed file. Its <init> cross section is sigma x BR."""
+    """Decay the events of this run with the prepared MadSpin, in a process
+    of its own (MadSpin seeds its random generator once per process); return
+    the decayed LHE file, whose <init> cross section is sigma x BR.
+    ``events_path`` is an LHE file, or lhe_npy events with the header.lhe of
+    the run next to them, which MadSpin reads without an LHE file."""
     decayed = os.path.join(run_path, "events_decayed.lhe.gz")
     # the madspace this process runs with serves the decay gridpacks too
     madspace_root = os.path.dirname(os.path.dirname(os.path.abspath(ms.__file__)))
