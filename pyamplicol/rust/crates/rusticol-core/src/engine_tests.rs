@@ -884,6 +884,313 @@ fn stored_alias_selection(
     }
 }
 
+/// Stored LC physics of `process` with one helicity and the given flows
+/// (`(id, word)`), reduced as `alias_test_physics` reduces its flows: the
+/// first flow computed, the others represented by it, one group.
+fn lc_flow_test_physics(
+    process: &str,
+    particles: &[(&str, i32, crate::ParticleRole)],
+    flows: &[(&str, &[usize])],
+) -> ProcessPhysicsV1 {
+    let mut physics = alias_test_physics("lc");
+    let values = vec![1; particles.len()];
+    let helicity_id = format!(
+        "h:{}",
+        values
+            .iter()
+            .map(|value| format!("{value:+}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    physics.process = process.to_string();
+    physics.external_particles = particles
+        .iter()
+        .enumerate()
+        .map(|(index, (name, pdg, role))| test_external_particle(index, name, *pdg, *role))
+        .collect();
+    physics.helicities = vec![crate::Helicity {
+        id: helicity_id.clone(),
+        index: 0,
+        values,
+        representative_id: helicity_id.clone(),
+        computed: true,
+        structural_zero: false,
+        coefficient: 1.0,
+    }];
+    let representative = flows[0].0.to_string();
+    physics.color_components = flows
+        .iter()
+        .enumerate()
+        .map(|(index, (id, word))| {
+            crate::ColorComponent::LcFlow(crate::LcColorFlow {
+                id: (*id).to_string(),
+                index,
+                word: word.to_vec(),
+                representative_id: representative.clone(),
+                computed: index == 0,
+                coefficient: 1.0,
+            })
+        })
+        .collect();
+    physics.reduction.groups = vec![crate::ReductionGroup {
+        id: "group:7".to_string(),
+        representative_helicity_id: helicity_id.clone(),
+        representative_color_id: representative,
+        physical_helicity_ids: vec![helicity_id],
+        physical_color_ids: flows.iter().map(|(id, _)| (*id).to_string()).collect(),
+    }];
+    physics
+}
+
+fn lc_flows(physics: &ProcessPhysicsV1) -> Vec<(String, Vec<usize>)> {
+    physics
+        .color_components
+        .iter()
+        .map(|color| match color {
+            PhysicsColorComponentV1::LcFlow(flow) => (flow.id.clone(), flow.word.clone()),
+            PhysicsColorComponentV1::ContractedColor(_) => panic!("expected LC flows"),
+        })
+        .collect()
+}
+
+fn owned(ids: &[&str]) -> Vec<String> {
+    ids.iter().map(|id| (*id).to_string()).collect()
+}
+
+/// Execution IDs of a request on `physics`, as `execution_color_ids` forms
+/// them: a listed ID as given, any other through its published spelling.
+fn requested_execution_ids(physics: &ProcessPhysicsV1, ids: &[impl AsRef<str>]) -> Vec<String> {
+    let listed = lc_flows(physics);
+    let ids = ids
+        .iter()
+        .map(|id| id.as_ref().to_string())
+        .collect::<Vec<_>>();
+    super::native_runtime::execution_flow_ids(
+        physics,
+        |id| listed.iter().any(|(flow, _)| flow == id),
+        &ids,
+    )
+}
+
+/// Stored `g g > u u~ d d~` (both quark pairings beside the closed trace
+/// {1, 2}) selected as `g g > d d~ u u~`, the two lines swapping labels
+/// (public 3, 4 = stored d, d~; 5, 6 = stored u, u~), its leg colours known.
+/// By hand: stored 3,4,5,6 relabels to 5,6,3,4, whose lines ordered by
+/// their fundamental label give the ID flow:3,4,5,6|1,2; stored 3,6,5,4
+/// relabels to 5,4,3,6, ID flow:3,6,5,4|1,2; the words keep the stored
+/// block order. Natively the published spelling with its trace boundaries
+/// (flow:5,6,3,4|1,2) selects the flow, the same labels without the
+/// separators select none, and a listed ID stays itself when another
+/// requested ID needs the alias.
+#[test]
+fn permuted_lines_and_traces_flows_resolve_their_published_spelling_natively() {
+    use crate::ParticleRole::{Final, Initial};
+    let stored = lc_flow_test_physics(
+        "g g > u u~ d d~",
+        &[
+            ("g", 21, Initial),
+            ("g", 21, Initial),
+            ("u", 2, Final),
+            ("u~", -2, Final),
+            ("d", 1, Final),
+            ("d~", -1, Final),
+        ],
+        &[
+            ("flow:3,4,5,6|1,2", &[3, 4, 5, 6, 1, 2]),
+            ("flow:3,6,5,4|1,2", &[3, 6, 5, 4, 1, 2]),
+        ],
+    );
+    stored.validate().unwrap();
+    let mut selection = stored_alias_selection(&stored, &three_cycle_alias());
+    selection.process.aliases.clear();
+    selection.requested_id = stored.process_id.clone();
+    selection.alias = None;
+    selection.public_expression = "g g > d d~ u u~".to_string();
+    selection.external_pdgs = vec![21, 21, 1, -1, 2, -2];
+    selection.external_permutation = vec![0, 1, 4, 5, 2, 3];
+    selection.inferred_permutation = true;
+    selection.stored_leg_colours = Some(vec![8, 8, 3, -3, 3, -3]);
+    let mapped = apply_process_permutation_metadata(stored, &selection).unwrap();
+    assert_eq!(
+        lc_flows(&mapped),
+        vec![
+            ("flow:3,4,5,6|1,2".to_string(), vec![5, 6, 3, 4, 1, 2]),
+            ("flow:3,6,5,4|1,2".to_string(), vec![5, 4, 3, 6, 1, 2]),
+        ]
+    );
+    let alias = |id: &str| super::native_runtime::execution_flow_alias(&mapped, id);
+    assert_eq!(
+        alias("flow:5,6,3,4|1,2").as_deref(),
+        Some("flow:3,4,5,6|1,2")
+    );
+    assert_eq!(
+        alias("flow:5,4,3,6|1,2").as_deref(),
+        Some("flow:3,6,5,4|1,2")
+    );
+    for unpublished in ["flow:5,6,3,4,1,2", "flow:5,4,3,6,1,2", "flow:3,4,5,6|1,2"] {
+        assert_eq!(alias(unpublished), None, "{unpublished}");
+    }
+    assert_eq!(
+        requested_execution_ids(
+            &mapped,
+            &["flow:3,4,5,6|1,2", "flow:5,4,3,6|1,2", "flow:5,6,3,4,1,2"]
+        ),
+        owned(&["flow:3,4,5,6|1,2", "flow:3,6,5,4|1,2", "flow:5,6,3,4,1,2"])
+    );
+}
+
+/// `g g > g g` at LC through Higgs exchanges alone (HIG^2), with a named
+/// alias exchanging the two incoming gluons. By hand, with labels 1 <-> 2:
+/// - stored flow:1,2,3,4 relabels to 2,1,3,4, ID flow:1,3,4,2 (rotated to
+///   its smallest label), word 2,1,3,4;
+/// - stored flow:1,3,4,2 relabels to 2,3,4,1, ID flow:1,2,3,4, word 2,3,4,1;
+/// - stored flow:|1,2|3,4 relabels to traces 2,1 and 3,4, ID flow:|1,2|3,4,
+///   word 1,2,3,4 (the canonical traces flattened).
+///
+/// A request of flow:1,2,3,4 (listed) and the published flow:2,1,3,4 selects
+/// the two ordinary flows 1,2,3,4 and 1,3,4,2, which vanish at pure HIG^2.
+/// The matcher used to spell the double-trace word 1,2,3,4 as flow:1,2,3,4
+/// and sent every ID of the request through it once one needed the alias:
+/// the listed flow:1,2,3,4 became flow:|1,2|3,4, the only nonzero flow, a
+/// wrong selection. Now the double-trace flow is spelled with its trace
+/// boundaries (flow:|1,2|3,4, its own ID: no alias) and a listed ID is
+/// taken as listed.
+#[test]
+fn a_listed_flow_id_is_never_replaced_by_another_flows_published_spelling() {
+    use crate::ParticleRole::{Final, Initial};
+    let stored = lc_flow_test_physics(
+        "g g > g g",
+        &[
+            ("g", 21, Initial),
+            ("g", 21, Initial),
+            ("g", 21, Final),
+            ("g", 21, Final),
+        ],
+        &[
+            ("flow:1,2,3,4", &[1, 2, 3, 4]),
+            ("flow:1,3,4,2", &[1, 3, 4, 2]),
+            ("flow:|1,2|3,4", &[1, 2, 3, 4]),
+        ],
+    );
+    stored.validate().unwrap();
+    let swapped = crate::ProcessAlias {
+        id: "swapped".to_string(),
+        expression: "g g > g g".to_string(),
+        external_pdgs: vec![21, 21, 21, 21],
+        external_permutation: vec![1, 0, 2, 3],
+    };
+    let mut selection = stored_alias_selection(&stored, &swapped);
+    selection.stored_leg_colours = Some(vec![8, 8, 8, 8]);
+    let mapped = apply_process_permutation_metadata(stored, &selection).unwrap();
+    assert_eq!(
+        lc_flows(&mapped),
+        vec![
+            ("flow:1,3,4,2".to_string(), vec![2, 1, 3, 4]),
+            ("flow:1,2,3,4".to_string(), vec![2, 3, 4, 1]),
+            ("flow:|1,2|3,4".to_string(), vec![1, 2, 3, 4]),
+        ]
+    );
+    assert_eq!(
+        requested_execution_ids(&mapped, &["flow:1,2,3,4", "flow:2,1,3,4"]),
+        owned(&["flow:1,2,3,4", "flow:1,3,4,2"])
+    );
+    assert_eq!(
+        requested_execution_ids(&mapped, &["flow:2,1,3,4", "flow:1,2,3,4"]),
+        owned(&["flow:1,3,4,2", "flow:1,2,3,4"])
+    );
+    let alias = |id: &str| super::native_runtime::execution_flow_alias(&mapped, id);
+    assert_eq!(alias("flow:1,2,3,4"), None);
+    assert_eq!(alias("flow:|1,2|3,4"), None);
+    assert_eq!(alias("flow:2,1,3,4").as_deref(), Some("flow:1,3,4,2"));
+    assert_eq!(alias("flow:2,3,4,1").as_deref(), Some("flow:1,2,3,4"));
+}
+
+/// A charge-conjugated process-group member selected in another leg order:
+/// stored `d u > d u g g` (lines 3-1 and 4-2 or 3-2 and 4-1 beside the trace
+/// {5, 6}) relabelled by the exchange 1 <-> 2, 3 <-> 4 (`u d > u d g g`) and
+/// conjugated. By hand: stored 3,1,4,2 relabels to 4,2,3,1, ID
+/// flow:3,1,4,2|5,6; conjugation reverses the open-line word and each trace
+/// (re-anchored): ID flow:2,4,1,3|5,6, and the word keeps the reversed
+/// stored block order 1,3,2,4 (the spelling releases published,
+/// flow:1,3,2,4|5,6), not the new ID's 2,4,1,3. Natively, that spelling
+/// conjugates to flow:4,2,3,1|5,6, the permuted flow's published spelling,
+/// and selects flow:3,1,4,2|5,6.
+#[test]
+fn a_conjugated_permuted_member_keeps_the_published_open_word() {
+    use crate::ParticleRole::{Final, Initial};
+    let stored = lc_flow_test_physics(
+        "d u > d u g g",
+        &[
+            ("d", 1, Initial),
+            ("u", 2, Initial),
+            ("d", 1, Final),
+            ("u", 2, Final),
+            ("g", 21, Final),
+            ("g", 21, Final),
+        ],
+        &[
+            ("flow:3,1,4,2|5,6", &[3, 1, 4, 2, 5, 6]),
+            ("flow:3,2,4,1|5,6", &[3, 2, 4, 1, 5, 6]),
+        ],
+    );
+    stored.validate().unwrap();
+    let mut selection = stored_alias_selection(&stored, &three_cycle_alias());
+    selection.process.aliases.clear();
+    selection.alias = None;
+    selection.requested_id = "conjugated_member".to_string();
+    selection.public_expression = "u~ d~ > u~ d~ g g".to_string();
+    selection.external_pdgs = vec![-2, -1, -2, -1, 21, 21];
+    selection.external_permutation = vec![1, 0, 3, 2, 4, 5];
+    selection.inferred_permutation = true;
+    selection.stored_leg_colours = Some(vec![-3, -3, 3, 3, 8, 8]);
+    selection.process_group = Some(crate::ProcessGroupRelation {
+        factor_numerator: 1,
+        factor_denominator: 1,
+        conjugated: true,
+        external_particles: ["u~", "d~", "u~", "d~", "g", "g"]
+            .map(str::to_string)
+            .to_vec(),
+        basis: None,
+    });
+    let execution = apply_process_permutation_metadata(stored, &selection).unwrap();
+    assert_eq!(
+        lc_flows(&execution),
+        vec![
+            ("flow:3,1,4,2|5,6".to_string(), vec![4, 2, 3, 1, 5, 6]),
+            ("flow:3,2,4,1|5,6".to_string(), vec![4, 1, 3, 2, 5, 6]),
+        ]
+    );
+    let public = apply_process_group_metadata(&execution, &selection).unwrap();
+    assert_eq!(
+        lc_flows(&public),
+        vec![
+            ("flow:2,4,1,3|5,6".to_string(), vec![1, 3, 2, 4, 5, 6]),
+            ("flow:1,4,2,3|5,6".to_string(), vec![2, 3, 1, 4, 5, 6]),
+        ]
+    );
+    // The public IDs reach the execution lanes conjugated
+    // (`execution_color_ids`), the published spelling then through the alias.
+    let conjugated = |id: &str| charge_conjugate_color_id(id).into_owned();
+    assert_eq!(conjugated("flow:1,3,2,4|5,6"), "flow:4,2,3,1|5,6");
+    assert_eq!(conjugated("flow:2,4,1,3|5,6"), "flow:3,1,4,2|5,6");
+    assert_eq!(
+        requested_execution_ids(
+            &execution,
+            &[
+                conjugated("flow:2,4,1,3|5,6"),
+                conjugated("flow:1,3,2,4|5,6"),
+                conjugated("flow:2,3,1,4|5,6"),
+            ]
+        ),
+        owned(&["flow:3,1,4,2|5,6", "flow:3,1,4,2|5,6", "flow:3,2,4,1|5,6"])
+    );
+    // Without the separators the labels name no flow.
+    assert_eq!(
+        requested_execution_ids(&execution, &[conjugated("flow:1,3,2,4,5,6")]),
+        owned(&["flow:6,5,4,2,3,1"])
+    );
+}
+
 #[test]
 fn final_state_alias_three_cycle_remaps_lc_metadata_and_selectors() {
     let representative_manifest = alias_test_physics("lc");
