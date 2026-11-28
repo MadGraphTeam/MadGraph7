@@ -191,7 +191,6 @@ def test_automatic_catalogues_expand_for_each_generated_process() -> None:
     "selection",
     [
         ProcessConfig(max_color_sectors=1),
-        ProcessConfig(reference_color_order=(1, 2, 3, 4)),
         ProcessConfig(selected_color_sector_ids=(0,)),
         ProcessConfig(selected_source_helicities={"1": -1}),
     ],

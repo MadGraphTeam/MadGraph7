@@ -206,7 +206,6 @@ class CorrelatedGenerationBackend(GenerationBackend):
             name
             for name in (
                 "max_color_sectors",
-                "reference_color_order",
                 "selected_color_sector_ids",
                 "selected_source_helicities",
             )
@@ -268,8 +267,15 @@ class CorrelatedGenerationBackend(GenerationBackend):
                     f"spin-correlated leg {label} requires a full "
                     "four-component vector source"
                 )
+        # A reference colour order relabels the complete plan (its sector moves
+        # first) and leaves the coverage, the Born and every correlator as they
+        # are; a reference that names no sector reorders nothing.
+        reference = self._process_selection.reference_color_order
         plan = build_color_plan(
-            process, color_accuracy="full", fold_trace_reflections=False
+            process,
+            color_accuracy="full",
+            reference_color_order=reference,
+            fold_trace_reflections=False,
         )
         if not plan.sectors or plan.truncated:
             raise GenerationError(
@@ -300,6 +306,7 @@ class CorrelatedGenerationBackend(GenerationBackend):
                 process,
                 basis="trace",
                 color_accuracy="full",
+                reference_color_order=reference,
                 fold_trace_reflections=False,
                 line_trace_partitions=line_trace_groupings,
             )
