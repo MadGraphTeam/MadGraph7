@@ -5137,6 +5137,59 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
                     self.assertAlmostEqual(r['born']/(16*math.pi*masses[0]) /
                                            width(1/aewm1, ldme, mc), 1., 12, process)
 
+    def test_quarkonium_loop_induced_standalone(self):
+        """A loop-induced process with S-wave bound states, Upsilon > etac a
+        [sqrvirt=QCD] (QED=1: the one-gluon diagrams between the two colour
+        singlets vanish, and the photon exchange of QED=3 is left out). MadLoop
+        projects the loop amplitudes of all constituent helicities on the
+        bound states before squaring them (onia_loop.f, ONIA_LI_ADD):
+        - |M|^2 at rest and boosted, in the stability test and in quadruple
+          precision, the reference value of
+          docs/benchmarkfolder/research/loop_induced (where COLLIER's limit
+          q -> 0 of the relative momentum confirms it to 1.3e-9);
+        - no poles;
+        - the physical helicity configurations add up to the summed result;
+        - '[virt=QCD]' of the same process is refused at output (its Born
+          vanishes by colour, and so would its virtual)."""
+
+        import sys
+        sys.path.insert(0, pjoin(MG5DIR, 'tools'))
+        import onia_loop_check
+
+        tirust = self.cmd.options.get('tirust')
+        if not tirust or str(tirust) == 'None' or not os.path.isdir(str(tirust)):
+            self.skipTest('TIRust is not installed (install tirust)')
+
+        process = 'Upsilon(1|3S11) > etac(1|1S01) a QED=1 / t t~'
+        outdir = onia_loop_check.output_process(
+            'loop_sm_onia-c_mass', process + ' [sqrvirt=QCD]', pjoin(self.tmpdir, 'onia_li'),
+            regenerate=True)
+        pdir = onia_loop_check.subprocess_dir(outdir)
+        onia_loop_check.build_driver(pdir)
+        masses = onia_loop_check.driver_masses(pdir)
+        points = onia_loop_check.decay_points(masses[1:], masses[0], count=1) + \
+                 onia_loop_check.decay_points(masses[1:], masses[0], count=1,
+                                              boost=onia_loop_check.DECAY_BOOST)
+        reference = 1.211931708153667e-07
+        for mode, code in ((-1, 2), (4, 1)):
+            onia_loop_check.set_reduction(outdir, [9], {'CTModeRun': mode})
+            for r in onia_loop_check.run_points(pdir, points, mu=masses[0]):
+                self.assertEqual(r['ret_code'] // 100, code, (mode, r['ret_code']))
+                self.assertEqual(r['born'], 0.)
+                self.assertLess(abs(r['finite'] / reference - 1.), 1e-12, mode)
+                self.assertLess(abs(r['single']) + abs(r['double']), 1e-12 * r['finite'], mode)
+        onia_loop_check.set_reduction(outdir, [9])
+        hel = onia_loop_check.run_points_hel(pdir, points[:1], mu=masses[0])[0]
+        self.assertLess(abs(sum(c['finite'] for c in hel['configs']) / hel['helavg'] /
+                            hel['sum']['finite'] - 1.), 1e-12)
+
+        # the same process with [virt=QCD]: its Born vanishes by colour
+        self.assertRaises(RuntimeError, onia_loop_check.output_process,
+                          'loop_sm_onia-c_mass', process + ' [virt=QCD]',
+                          pjoin(self.tmpdir, 'onia_li_virt'), regenerate=True)
+        log = open(pjoin(self.tmpdir, 'onia_li_virt.log')).read()
+        self.assertIn('vanishes by the colour projection', log)
+
     def test_quarkonium_loop_helicities(self):
         """SLOOPMATRIXHEL for bound states (the MC over helicities of MadFKS)
         on g g > Jpsi(1|3S11) g [virt=QCD]: its 24 physical configurations

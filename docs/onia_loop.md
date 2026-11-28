@@ -64,8 +64,8 @@ This is what the MC over helicities of MadFKS uses.
 - **Tool.** `tools/onia_loop_check.py` drives it with `run_points_hel`.
 
 Supported: `[virt=QCD]` with S-wave bound states in the final state, and at
-most one P-wave bound state, and the decays of bound states
-(below). A P-wave output needs a TIRust installation with
+most two P-wave bound states, the decays of bound states (below), and
+loop-induced processes with S-wave bound states (`[sqrvirt=QCD]`, below). A P-wave output needs a TIRust installation with
 raised propagator powers (`raised_powers` in its metadata; `install tirust
 --update`), and must be output alone or with other P-wave processes: its
 HELAS library is in dual numbers.
@@ -141,11 +141,76 @@ Refused with an explanatory error:
 - a bound state in the initial state other than a decaying one alone in
   the initial state (2 > N);
 - the FKS modes `[QCD]` and `[real=QCD]` (developed on the `onia_fks` branch);
-- loop-induced processes (`[sqrvirt=QCD]`);
+- loop-induced processes (`[sqrvirt=QCD]`) with P-wave bound states;
+- a `[virt=QCD]` process whose tree-level amplitude the colour projection
+  removes (its virtual would vanish): it is loop-induced, `[sqrvirt=QCD]`;
 - `[virt=QED]`;
 - massless constituents;
 - the option `loop_color_flows`;
 - a Born with more than one squared split order.
+
+## Loop-induced processes
+
+A process whose lowest order is the one-loop amplitude, with S-wave bound
+states, produced or decaying (checked on colour singlets; the projection is
+that of the virtual for octets too):
+
+```text
+import model loop_sm_onia-c_mass
+generate Upsilon(1|3S11) > etac(1|1S01) a QED=1 / t t~ [sqrvirt=QCD]
+output standalone ups_etac_a
+```
+
+ANS(1) of SLOOPMATRIX is then the one-loop amplitude squared |M|^2 (there is
+no Born, ANS(0) = 0), averaged and summed as at tree level.
+
+- **Projection.** MadLoop reduces the loop amplitudes of each constituent
+  helicity configuration and, for an ordinary loop-induced process, squares
+  them helicity by helicity. A spin projection mixes the constituent
+  helicities, so with bound states the loop amplitudes AMPL(K,I) of every
+  configuration h are first projected on each J_z combination T of the
+  bound states (ONIA_LI_ADD: sum_h PROJ(T,h) AMPL(K,I,h), per signature of
+  the other helicities), and squared after the sum over h (ONIA_LI_COPY, the
+  colour matrix of the loop amplitudes, FACT). The colour projectors are in
+  the loop colour basis, as in the virtual. The squares are those of the
+  direct computation (`DIRECT_ME_COMPUTATION`; not the colour flows of
+  MadEvent's loop-induced mode), in double and quadruple precision. The loop
+  filter is off: it would evaluate the helicities one at a time.
+- **Threshold.** At one loop a loop-induced amplitude has no Coulomb
+  singularity (a gluon between the two constituents of a pair would be a
+  second loop). The constituents at P/2 still make degenerate kinematics,
+  which TIRust reduces.
+- **Which processes.** At the default coupling orders MadGraph may keep
+  tree-level diagrams that the colour projection removes: Upsilon > etac a
+  with one gluon between the b and c lines (QCD=2), and a photon or Z
+  exchange is a genuine tree-level amplitude (QED=3). `[virt=QCD]` of such a
+  process is refused at output (its virtual vanishes), pointing to
+  `[sqrvirt=QCD]` with coupling orders that leave out the other tree level
+  (QED=1 here). Conversely `[sqrvirt=QCD]` of a process with a Born (g g >
+  etac) squares a divergent one-loop amplitude: the output warns when
+  tree-level diagrams keep their colour (`loop_onia.tree_colour_survives`;
+  those of g g > Jpsi Upsilon do but vanish by C parity, two gluons on each
+  quark line), and SLOOPMATRIX warns at run time when the poles of the
+  result do not vanish (beyond 1e-6 of the finite part).
+- **Checks** (`docs/benchmarkfolder/research/loop_induced`, TIRust pin
+  6ba4b53):
+  - Upsilon > etac a (the acceptance test): at rest and boosted, in the
+    stability test, both loop directions and QP, |M|^2 agrees to 1e-14; its
+    poles vanish (1e-15 of |M|^2); the physical helicity configurations of
+    SLOOPMATRIXHEL add up to the summed result. With a relative momentum q
+    of the constituents (ordinary integrals) TIRust and COLLIER agree to
+    1e-9, and their q -> 0 limit (cubic in q^2, q = 0.03 to 0.3 GeV) is the
+    threshold value to 4e-10 (TIRust) and 1.3e-9 (COLLIER).
+  - g g > Jpsi Upsilon (QED=0, 1239 loop diagrams) against HELAC-Onia's
+    loop-induced `pp_psiY_SPS` at 13 points, sqrt(s) = 12.6 GeV (threshold
+    12.556) to 500 GeV: within MadLoop's accuracy estimate everywhere, e.g.
+    -2.2e-9 at 12.6 GeV, 4e-12 at 20 GeV, 1e-9 at 50 GeV, 1e-12 and 5e-11 in
+    QP at 200 GeV (where double precision is 6.6e-5 and 2.4e-4 off, within
+    its estimate of 3-4e-4), 1e-10 at 500 GeV (QP rescue). HELAC-Onia's
+    default gluon mass (mg2 = 1e-10 GeV^2) shifts one point by 1e-4: the
+    comparison uses a massless gluon. Here |M|^2(q) of the relative momentum
+    is continuous at q = 0 but not analytic (0.12 q ln(q/0.8 GeV) below
+    5 MeV), so a fit in q^2 cannot check the threshold value.
 
 ## Decays
 

@@ -7721,7 +7721,7 @@ This implies that with decay chains:
                 "supported for its decay only, the bound state alone in the initial "
                 "state (1 > N).")
 
-        if loop_option != 'virt':
+        if loop_option not in ('virt', 'sqrvirt'):
             if loop_option in ['all', 'real', 'LOonly']:
                 raise self.InvalidCmd(
                     "Bound states at NLO with the FKS subtraction ('[%s]' mode) are "
@@ -7731,8 +7731,8 @@ This implies that with decay chains:
             raise self.InvalidCmd(
                 "Bound states are not supported in the '%s' loop mode: MadLoop "
                 "computes the one-loop virtual of processes with a Born, use "
-                "'[virt=QCD]' (loop-induced processes with bound states are not "
-                "supported yet)." % loop_option)
+                "'[virt=QCD]', and the one-loop amplitude squared of loop-induced "
+                "processes (S-wave bound states), '[sqrvirt=QCD]'." % loop_option)
         others = [o for o in perturbation_couplings if o != 'QCD']
         if others:
             raise self.InvalidCmd(
@@ -7751,6 +7751,11 @@ This implies that with decay chains:
                     "supported: MadLoop handles S- and P-wave bound states."
                     % onium.get('name'))
             if onium.get('L', 0) == 1:
+                if loop_option == 'sqrvirt':
+                    raise self.InvalidCmd(
+                        "Loop-induced processes with P-wave bound states (%s) are not "
+                        "supported yet: MadLoop handles S-wave bound states in "
+                        "loop-induced processes." % onium.get('name'))
                 pwave.add(onium.get('index'))
                 if len(pwave) > 2:
                     raise self.InvalidCmd(

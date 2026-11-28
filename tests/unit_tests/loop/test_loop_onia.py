@@ -135,15 +135,34 @@ class TestLoopOniaGeneration(unittest.TestCase):
 
     def test_refused_processes(self):
         """Only [virt=QCD] with S-wave bound states and at most two P-wave
-        bound states is accepted."""
+        bound states, and [sqrvirt=QCD] (loop-induced) with S-wave bound
+        states, are accepted."""
         refused = ['g g > etac(1|1S01) [QCD]',
                    'g g > etac(1|1S01) [real=QCD]',
-                   'g g > etac(1|1S01) [sqrvirt=QCD]',
+                   'g g > chic0(1|3P01) g [sqrvirt=QCD]',
                    'g g > etac(1|1S01) [virt=QED]',
                    'e+ e- > chic0(1|3P01) chic2(1|3P21) hc(1|1P11) [virt=QCD]']
         for process in refused:
             self.assertRaises(madgraph.InvalidCmd, lambda p=process: self.cmd.exec_cmd(
                               'generate %s' % p, printcmd=False, errorhandling=False))
+
+    def test_loop_induced_tree_colour(self):
+        """Loop-induced processes ([sqrvirt=QCD]) with S-wave bound states:
+        loop_onia.tree_colour_survives tells whether tree-level diagrams keep
+        a colour structure after the colour projection of the bound states.
+        Upsilon > etac a (QED=1) has only one-gluon diagrams between the two
+        singlets, which vanish; g g > etac has a Born. The tree-level diagrams
+        of g g > Jpsi Upsilon keep their colour but vanish by C parity (two
+        gluons on each quark line), which the check cannot see: the exporter
+        only warns, and SLOOPMATRIX warns when the poles do not vanish."""
+        cases = [('Upsilon(1|3S11) > etac(1|1S01) a QED=1 / t t~ [sqrvirt=QCD]', False),
+                 ('g g > etac(1|1S01) [sqrvirt=QCD]', True),
+                 ('g g > Jpsi(1|3S11) Upsilon(1|3S11) QED=0 / t t~ [sqrvirt=QCD]', True)]
+        for process, survives in cases:
+            amp = self.generate(process)[0]
+            self.assertFalse(amp.get('process').get('has_born'), process)
+            self.assertEqual(loop_onia.tree_colour_survives(amp.get('process')), survives,
+                             process)
 
     def test_decays_refused(self):
         """The one-loop virtual of a decaying bound state: alone in the

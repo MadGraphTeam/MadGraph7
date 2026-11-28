@@ -235,6 +235,25 @@ def onia_loop_info(matrix_element):
                 ipwaves=ipwaves, npwave=len(ipwaves))
 
 
+def tree_colour_survives(process):
+    """Whether the tree-level diagrams of the legs and coupling orders of a
+    (loop) process keep a colour structure after the colour projection of
+    its bound states: a loop-induced process ([sqrvirt=QCD]) has none, either
+    no tree-level diagram or only diagrams that the projection removes (e.g.
+    two colour-singlet pairs joined by one gluon)."""
+    import copy
+    import madgraph.core.diagram_generation as diagram_generation
+    import madgraph.core.color_amp as color_amp
+    tree = copy.copy(process)
+    tree.set('perturbation_couplings', [])
+    tree.set('has_born', True)
+    tree.set('NLO_mode', 'tree')
+    amplitude = diagram_generation.Amplitude(tree)
+    if not amplitude.get('diagrams'):
+        return False
+    return len(color_amp.ColorBasis(amplitude)) > 0
+
+
 def npwave(matrix_element):
     """The number of P-wave bound states of the (loop) matrix element."""
     if not has_onia(matrix_element):

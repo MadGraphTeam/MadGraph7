@@ -2070,9 +2070,37 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
     def check_onia_loop_output(self, matrix_element):
         """Refuse the loop outputs of processes with bound states that the
         onia layer (onia_loop.f) does not handle."""
-        if not matrix_element.get('processes')[0].get('has_born'):
-            raise loop_onia.OniaLoopError('Loop-induced processes with bound states '
-                                          'are not supported yet.')
+        if not matrix_element.get('processes')[0].get('has_born') and \
+           loop_onia.has_pwave(matrix_element):
+            # the projection of the loop amplitudes (ONIA_LI_ADD) is that of S
+            # waves: a P wave would need the derivative of every loop
+            # amplitude, reduced with raised propagator powers
+            raise loop_onia.OniaLoopError('Loop-induced processes with P-wave bound '
+                                          'states are not supported yet.')
+        process = matrix_element.get('processes')[0]
+        if process.get('has_born') and not len(matrix_element.get('born_color_basis')):
+            # e.g. Upsilon > etac a [virt=QCD]: the one-gluon diagrams between
+            # the colour-singlet pairs vanish, and so would the virtual
+            raise loop_onia.OniaLoopError(
+                'The tree-level amplitude of %s vanishes by the colour projection of its '
+                'bound states, and so does its one-loop virtual: the process is '
+                "loop-induced, use '[sqrvirt=QCD]' (with coupling orders that leave out "
+                "a tree-level amplitude of other couplings, e.g. 'QED=1')."
+                % process.nice_string(print_weighted=False, prefix=False,
+                                   print_perturbated=False).strip())
+        if not process.get('has_born') and loop_onia.tree_colour_survives(process):
+            # e.g. g g > etac [sqrvirt=QCD], the square of a one-loop amplitude
+            # with IR poles; but the tree-level diagrams of g g > Jpsi Upsilon
+            # vanish by C parity (two gluons on each quark line), which the
+            # colour cannot tell: a warning here, and SLOOPMATRIX warns when
+            # the poles of the result do not vanish
+            logger.warning(
+                "%s has tree-level diagrams that the colour projection of its bound "
+                "states keeps. Unless they vanish (by C or P parity, e.g. g g > Jpsi "
+                "Upsilon), '[sqrvirt=QCD]' squares a one-loop amplitude with IR poles: "
+                "its poles then do not vanish, and '[virt=QCD]' gives the one-loop "
+                "virtual." % process.nice_string(print_weighted=False, prefix=False,
+                                                  print_perturbated=False).strip())
         if self.compute_color_flows:
             raise loop_onia.OniaLoopError("The option 'loop_color_flows' is not "
                                           "supported for processes with bound states.")
@@ -2103,13 +2131,17 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         nborn = matrix_element.get_number_of_born_amplitudes()
         model = matrix_element.get('processes')[0].get('model')
 
+        # A loop-induced process has no Born: its loop amplitudes are
+        # projected and squared in loop_matrix.f (ONIA_LI_ADD, ONIA_LI_COPY)
+        has_born = matrix_element.get('processes')[0].get('has_born')
         # The colour flows of the (projected) Born amplitudes and their
         # colour matrix (loop_onia.py, "Colour in the basis of colour flows")
-        ampb_to_jampb = self.get_amp_to_jamp_map(
-            matrix_element.get_born_color_amplitudes(), nborn)
-        nflow = len(matrix_element.get('born_color_basis'))
-        born_cm = loop_onia.flow_colour_matrix(
-            color_amp.ColorMatrix(matrix_element.get('born_color_basis')))
+        if has_born:
+            ampb_to_jampb = self.get_amp_to_jamp_map(
+                matrix_element.get_born_color_amplitudes(), nborn)
+            nflow = len(matrix_element.get('born_color_basis'))
+            born_cm = loop_onia.flow_colour_matrix(
+                color_amp.ColorMatrix(matrix_element.get('born_color_basis')))
 
         def ints(values):
             return ','.join('%d' % v for v in values)
@@ -2164,12 +2196,13 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
                   'DATA ONIA_PHYS_HEL/%s/' % ints([h for hel in info['phys_helc'] for h in hel]),
                   'DATA ONIA_PHYS_LEG/%s/' % ints(info['phys_leg']),
                   'DATA ONIA_PHYS_OTHERS/%s/' % ints(info['phys_others'])]
-        lines.append('C     the colour flows of the projected Born amplitudes (ONIA_BF, one')
-        lines.append('C     basis: ONIA_BORN_FLOWS) and the colour matrix between them')
-        lines.append('INTEGER ONIA_NFLOW')
-        lines.append('PARAMETER (ONIA_NFLOW=%d)' % nflow)
-        lines.extend(loop_onia.flow_map_lines('ONIA_BF', [ampb_to_jampb], [nflow]))
-        lines.extend(loop_onia.flow_matrix_lines('ONIA_FCM', [born_cm], (nflow, nflow)))
+        if has_born:
+            lines.append('C     the colour flows of the projected Born amplitudes (ONIA_BF, one')
+            lines.append('C     basis: ONIA_BORN_FLOWS) and the colour matrix between them')
+            lines.append('INTEGER ONIA_NFLOW')
+            lines.append('PARAMETER (ONIA_NFLOW=%d)' % nflow)
+            lines.extend(loop_onia.flow_map_lines('ONIA_BF', [ampb_to_jampb], [nflow]))
+            lines.extend(loop_onia.flow_matrix_lines('ONIA_FCM', [born_cm], (nflow, nflow)))
         # QCD loops hold both constituents of a bound state, and so meet the
         # degenerate threshold integrals, only when the constituents are
         # coloured (not for leptonia)
@@ -2250,7 +2283,9 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         # the physical incoming particles (ONIA_IR_POLES,
         # MP_IMPROVE_PS_POINT_PRECISION): a decaying bound state is one
         replace_dict['nincoming'] = info['ninitial_phys']
-        self.write_onia_loop_links(matrix_element, info, model)
+        if has_born:
+            # the colour links of the Born (ONIA_IR_POLES)
+            self.write_onia_loop_links(matrix_element, info, model)
         file = open(os.path.join(self.template_dir, 'onia_loop.inc')).read() % replace_dict
         writers.FortranWriter('onia_loop.f').writelines(file, context=context)
         # The LDMEs of the onia card (Source/MODEL/ldme.inc, export_onia_files)

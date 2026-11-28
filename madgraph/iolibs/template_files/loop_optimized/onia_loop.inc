@@ -55,6 +55,11 @@ C     times the unselected result.
       LOGICAL FAILED_WARNED
       DATA FAILED_WARNED/.FALSE./
       SAVE FAILED_WARNED
+## if(LoopInduced){
+      LOGICAL POLE_WARNED
+      DATA POLE_WARNED/.FALSE./
+      SAVE POLE_WARNED
+## }
       INTEGER I
 ## if(OniaPwave){
       %(real_dp_format)s P_REST(0:3,NEXTERNAL_PHYS)
@@ -96,6 +101,20 @@ C     a P-wave bound state almost at rest put exactly at rest
       CALL %(proc_prefix)sONIA_CONSTITUENT_MOMENTA(P_PHYS,P)
 ## }
       CALL %(proc_prefix)sSLOOPMATRIX_CONSTITUENTS(P,ANS)
+## if(LoopInduced){
+C     A loop-induced amplitude is finite: poles that do not vanish (beyond
+C     the accuracy) come from a tree-level amplitude, whose divergent
+C     one-loop amplitude [sqrvirt=QCD] then squares ([virt=QCD] gives its
+C     virtual)
+      IF ((ABS(ANS(2,0)).GT.1D-6*ABS(ANS(1,0)).OR.
+     &  ABS(ANS(3,0)).GT.1D-6*ABS(ANS(1,0))).AND..NOT.POLE_WARNED) THEN
+        WRITE(*,*) 'WARNING:: bound states, loop-induced process: the',
+     &   ' poles of the result do not vanish (',ANS(2,0)/ANS(1,0),
+     &   ANS(3,0)/ANS(1,0),' of the finite part): the process has a',
+     &   ' tree-level amplitude; use [virt=QCD] for its virtual.'
+        POLE_WARNED=.TRUE.
+      ENDIF
+## }
 C     At threshold only TIRust (MLReductionLib=9) reduces the integrals
 C     reliably. The other libraries can return wrong values that pass
 C     MadLoop's stability tests (the Gram determinants vanish and the
@@ -654,6 +673,7 @@ C     incoming polarisation for spin 1.
       END
 ## }
 
+## if(not LoopInduced){
       SUBROUTINE %(proc_prefix)sONIA_BORN_AMPS(P,NHEL,H,IC)
 C     The Born amplitudes (AMP) of the constituent helicity configuration
 C     NHEL, without the counterterms
@@ -971,6 +991,284 @@ C     their signature ONIA_OTHERS (all by default)
       ENDDO
       END
 
+## } else {
+      SUBROUTINE %(proc_prefix)sONIA_PREPARE(P)
+C     A loop-induced process with bound states: the spin projectors
+C     PROJW(T,H) of the constituent helicity configurations H on the J_z
+C     combinations T of the bound states (zero for a T not selected with
+C     ONIA_SELECT_JZ, or for other helicities of the other legs than those
+C     SLOOPMATRIXHEL selects), the normalisation FACT of the colour
+C     projectors and the LDMEs, for the constituent momenta P, and the
+C     configurations that contribute (LIVE). MadLoop squares the loop
+C     amplitudes of each helicity configuration alone; with bound states the
+C     loop amplitudes of all constituent configurations are first projected
+C     on each T (ONIA_LI_ADD), then squared (loop_matrix.f, ONIA_LI_COPY).
+      IMPLICIT NONE
+      INTEGER NEXTERNAL, NCOMB
+      PARAMETER (NEXTERNAL=%(nexternal)d, NCOMB=%(ncomb)d)
+      %(real_dp_format)s P(0:3,NEXTERNAL)
+      INCLUDE 'onia_loop_data.inc'
+      LOGICAL TSEL(ONIA_NJZT), ALLJZ
+      INTEGER IOSEL
+      LOGICAL LIVE(NCOMB)
+      COMMON/%(proc_prefix)sONIA_LIVE/LIVE
+      %(complex_dp_format)s PROJW(ONIA_NJZT,NCOMB)
+      %(real_dp_format)s FACT
+      COMMON/%(proc_prefix)sONIA_LI_PROJ/PROJW,FACT
+      %(complex_dp_format)s PR, PRK
+      %(real_dp_format)s CMASS(NEXTERNAL), KQ(0:3)
+      INTEGER H, T, K, Q1, Q2
+      INCLUDE 'coupl.inc'
+      INCLUDE 'ldme.inc'
+      CALL %(proc_prefix)sONIA_MASSES(CMASS)
+C     The normalisation of the colour projectors and the LDMEs
+      FACT=%(onia_dp_norm)s
+      DO K=1,ONIA_NONIA
+        Q1=ONIA_Q1(K)
+        Q2=ONIA_Q2(K)
+        FACT=FACT*(CMASS(Q1)+CMASS(Q2))/(2D0*CMASS(Q1)*CMASS(Q2))
+        IF (ONIA_C(K).EQ.1) THEN
+          FACT=FACT/6D0/(2D0*ONIA_J(K)+1D0)
+        ELSE
+          FACT=FACT/8D0/(2D0*ONIA_J(K)+1D0)
+        ENDIF
+## if(OniaInitial){
+C       a decaying bound state: its decay LDME <O_H> (Block ldme_decay),
+C       the average over its 2J+1 states in ONIA_IDEN (as at tree level)
+        IF (ONIA_IN(K).EQ.1) FACT=FACT*(2D0*ONIA_J(K)+1D0)
+## }
+      ENDDO
+%(onia_ldme_perturbative)s
+      FACT=FACT*%(onia_ldme_product)s
+C     The J_z and the other helicities selected (all by default)
+      CALL %(proc_prefix)sONIA_JZ_TSEL(TSEL,ALLJZ)
+      CALL %(proc_prefix)sONIA_OTHERS_SEL(.FALSE.,IOSEL)
+C     The spin projectors of the constituent helicity configurations
+      DO H=1,NCOMB
+        LIVE(H)=.FALSE.
+        DO T=1,ONIA_NJZT
+          PROJW(T,H)=(0D0,0D0)
+          IF (.NOT.(ALLJZ.OR.TSEL(T))) CYCLE
+          IF (IOSEL.NE.0.AND.ONIA_OTHERS(H).NE.IOSEL) CYCLE
+          PR=(1D0,0D0)
+          DO K=1,ONIA_NONIA
+            Q1=ONIA_Q1(K)
+            Q2=ONIA_Q2(K)
+            KQ(0:3)=P(0:3,Q1)+P(0:3,Q2)
+## if(OniaInitial){
+            IF (ONIA_IN(K).EQ.1) THEN
+            CALL %(proc_prefix)sONIA_PROJ_IN(P(0,Q1),CMASS(Q1),ONIA_HELC(Q1,H),
+     &       P(0,Q2),CMASS(Q2),ONIA_HELC(Q2,H),KQ,
+     &       SQRT(MAX(KQ(0)**2-KQ(1)**2-KQ(2)**2-KQ(3)**2,0D0)),
+     &       ONIA_JZ(K,T),ONIA_S(K),PRK)
+            ELSE
+## }
+            CALL %(proc_prefix)sONIA_PROJ(P(0,Q1),CMASS(Q1),ONIA_HELC(Q1,H),
+     &       P(0,Q2),CMASS(Q2),ONIA_HELC(Q2,H),KQ,
+     &       SQRT(MAX(KQ(0)**2-KQ(1)**2-KQ(2)**2-KQ(3)**2,0D0)),
+     &       ONIA_JZ(K,T),ONIA_S(K),PRK)
+## if(OniaInitial){
+            ENDIF
+## }
+            PR=PR*PRK
+          ENDDO
+          PROJW(T,H)=PR
+          IF (PR.NE.(0D0,0D0)) LIVE(H)=.TRUE.
+        ENDDO
+      ENDDO
+      END
+
+      SUBROUTINE %(proc_prefix)sMP_ONIA_PREPARE(P)
+C     As ONIA_PREPARE of a loop-induced process, in quadruple precision
+      IMPLICIT NONE
+      INTEGER NEXTERNAL, NCOMB
+      PARAMETER (NEXTERNAL=%(nexternal)d, NCOMB=%(ncomb)d)
+      %(real_mp_format)s P(0:3,NEXTERNAL)
+      INCLUDE 'onia_loop_data.inc'
+      LOGICAL TSEL(ONIA_NJZT), ALLJZ
+      INTEGER IOSEL
+      LOGICAL LIVE(NCOMB)
+      COMMON/%(proc_prefix)sONIA_LIVE/LIVE
+      %(complex_mp_format)s PROJW(ONIA_NJZT,NCOMB)
+      %(real_mp_format)s FACT
+      COMMON/%(proc_prefix)sMP_ONIA_LI_PROJ/PROJW,FACT
+      %(complex_mp_format)s PR, PRK
+      %(real_mp_format)s CMASS(NEXTERNAL), KQ(0:3)
+      INTEGER H, T, K, Q1, Q2
+      INCLUDE 'coupl.inc'
+      INCLUDE 'ldme.inc'
+      CALL %(proc_prefix)sMP_ONIA_MASSES(CMASS)
+C     The normalisation of the colour projectors and the LDMEs
+      FACT=%(onia_mp_norm)s
+      DO K=1,ONIA_NONIA
+        Q1=ONIA_Q1(K)
+        Q2=ONIA_Q2(K)
+        FACT=FACT*(CMASS(Q1)+CMASS(Q2))/(2.0E0_16*CMASS(Q1)*CMASS(Q2))
+        IF (ONIA_C(K).EQ.1) THEN
+          FACT=FACT/6.0E0_16/(2.0E0_16*ONIA_J(K)+1.0E0_16)
+        ELSE
+          FACT=FACT/8.0E0_16/(2.0E0_16*ONIA_J(K)+1.0E0_16)
+        ENDIF
+## if(OniaInitial){
+C       a decaying bound state: its decay LDME <O_H> (Block ldme_decay),
+C       the average over its 2J+1 states in ONIA_IDEN (as at tree level)
+        IF (ONIA_IN(K).EQ.1) FACT=FACT*(2.0E0_16*ONIA_J(K)+1.0E0_16)
+## }
+      ENDDO
+%(onia_ldme_perturbative)s
+      FACT=FACT*%(onia_ldme_product)s
+C     The J_z and the other helicities selected (all by default)
+      CALL %(proc_prefix)sONIA_JZ_TSEL(TSEL,ALLJZ)
+      CALL %(proc_prefix)sONIA_OTHERS_SEL(.FALSE.,IOSEL)
+C     The spin projectors of the constituent helicity configurations
+      DO H=1,NCOMB
+        LIVE(H)=.FALSE.
+        DO T=1,ONIA_NJZT
+          PROJW(T,H)=(0.0E0_16,0.0E0_16)
+          IF (.NOT.(ALLJZ.OR.TSEL(T))) CYCLE
+          IF (IOSEL.NE.0.AND.ONIA_OTHERS(H).NE.IOSEL) CYCLE
+          PR=(1.0E0_16,0.0E0_16)
+          DO K=1,ONIA_NONIA
+            Q1=ONIA_Q1(K)
+            Q2=ONIA_Q2(K)
+            KQ(0:3)=P(0:3,Q1)+P(0:3,Q2)
+## if(OniaInitial){
+            IF (ONIA_IN(K).EQ.1) THEN
+            CALL %(proc_prefix)sMP_ONIA_PROJ_IN(P(0,Q1),CMASS(Q1),ONIA_HELC(Q1,H),
+     &       P(0,Q2),CMASS(Q2),ONIA_HELC(Q2,H),KQ,
+     &       SQRT(MAX(KQ(0)**2-KQ(1)**2-KQ(2)**2-KQ(3)**2,0.0E0_16)),
+     &       ONIA_JZ(K,T),ONIA_S(K),PRK)
+            ELSE
+## }
+            CALL %(proc_prefix)sMP_ONIA_PROJ(P(0,Q1),CMASS(Q1),ONIA_HELC(Q1,H),
+     &       P(0,Q2),CMASS(Q2),ONIA_HELC(Q2,H),KQ,
+     &       SQRT(MAX(KQ(0)**2-KQ(1)**2-KQ(2)**2-KQ(3)**2,0.0E0_16)),
+     &       ONIA_JZ(K,T),ONIA_S(K),PRK)
+## if(OniaInitial){
+            ENDIF
+## }
+            PR=PR*PRK
+          ENDDO
+          PROJW(T,H)=PR
+          IF (PR.NE.(0.0E0_16,0.0E0_16)) LIVE(H)=.TRUE.
+        ENDDO
+      ENDDO
+      END
+
+      SUBROUTINE %(proc_prefix)sONIA_LI_ADD(H,AMPL)
+C     Adds the loop amplitudes AMPL(K,I) of the constituent helicity
+C     configuration H (MadLoop's AMPL: the counterterm amplitudes, then the
+C     loop groups), projected on each J_z combination T of the bound states,
+C     to the projected amplitudes BL(K,I,O,T) of the signature O of the
+C     helicities of the other legs (ONIA_OTHERS)
+      IMPLICIT NONE
+      INTEGER NCOMB, NLOOPAMPS
+      PARAMETER (NCOMB=%(ncomb)d, NLOOPAMPS=%(nloopamps)d)
+      INCLUDE 'onia_loop_data.inc'
+      INTEGER H
+      %(complex_dp_format)s AMPL(3,NLOOPAMPS)
+      %(complex_dp_format)s PROJW(ONIA_NJZT,NCOMB)
+      %(real_dp_format)s FACT
+      COMMON/%(proc_prefix)sONIA_LI_PROJ/PROJW,FACT
+      %(complex_dp_format)s BL(3,NLOOPAMPS,ONIA_NOTHERS,ONIA_NJZT)
+      COMMON/%(proc_prefix)sONIA_LI_AMPS/BL
+      INTEGER T, O
+      O=ONIA_OTHERS(H)
+      DO T=1,ONIA_NJZT
+        IF (PROJW(T,H).EQ.(0D0,0D0)) CYCLE
+        BL(1:3,1:NLOOPAMPS,O,T)=BL(1:3,1:NLOOPAMPS,O,T)
+     &   +PROJW(T,H)*AMPL(1:3,1:NLOOPAMPS)
+      ENDDO
+      END
+
+      SUBROUTINE %(proc_prefix)sMP_ONIA_LI_ADD(H,AMPL)
+C     As ONIA_LI_ADD, in quadruple precision
+      IMPLICIT NONE
+      INTEGER NCOMB, NLOOPAMPS
+      PARAMETER (NCOMB=%(ncomb)d, NLOOPAMPS=%(nloopamps)d)
+      INCLUDE 'onia_loop_data.inc'
+      INTEGER H
+      %(complex_mp_format)s AMPL(3,NLOOPAMPS)
+      %(complex_mp_format)s PROJW(ONIA_NJZT,NCOMB)
+      %(real_mp_format)s FACT
+      COMMON/%(proc_prefix)sMP_ONIA_LI_PROJ/PROJW,FACT
+      %(complex_mp_format)s BL(3,NLOOPAMPS,ONIA_NOTHERS,ONIA_NJZT)
+      COMMON/%(proc_prefix)sMP_ONIA_LI_AMPS/BL
+      INTEGER T, O
+      O=ONIA_OTHERS(H)
+      DO T=1,ONIA_NJZT
+        IF (PROJW(T,H).EQ.(0.0E0_16,0.0E0_16)) CYCLE
+        BL(1:3,1:NLOOPAMPS,O,T)=BL(1:3,1:NLOOPAMPS,O,T)
+     &   +PROJW(T,H)*AMPL(1:3,1:NLOOPAMPS)
+      ENDDO
+      END
+
+      SUBROUTINE %(proc_prefix)sONIA_LI_COPY(IP,AMPL)
+C     AMPL = sqrt(FACT) times the projected loop amplitudes of the IP-th
+C     pair (O,T) of a signature of the other helicities and a J_z
+C     combination (1 to ONIA_LI_NPROJ()): their square with MadLoop's colour
+C     matrix of the loop amplitudes, summed over IP, is the loop-induced
+C     matrix element of the bound states (before the average IDEN)
+      IMPLICIT NONE
+      INTEGER NCOMB, NLOOPAMPS
+      PARAMETER (NCOMB=%(ncomb)d, NLOOPAMPS=%(nloopamps)d)
+      INCLUDE 'onia_loop_data.inc'
+      INTEGER IP
+      %(complex_dp_format)s AMPL(3,NLOOPAMPS)
+      %(complex_dp_format)s PROJW(ONIA_NJZT,NCOMB)
+      %(real_dp_format)s FACT
+      COMMON/%(proc_prefix)sONIA_LI_PROJ/PROJW,FACT
+      %(complex_dp_format)s BL(3,NLOOPAMPS,ONIA_NOTHERS,ONIA_NJZT)
+      COMMON/%(proc_prefix)sONIA_LI_AMPS/BL
+      INTEGER T, O
+      O=MOD(IP-1,ONIA_NOTHERS)+1
+      T=(IP-1)/ONIA_NOTHERS+1
+      AMPL(1:3,1:NLOOPAMPS)=SQRT(FACT)*BL(1:3,1:NLOOPAMPS,O,T)
+      END
+
+      SUBROUTINE %(proc_prefix)sMP_ONIA_LI_COPY(IP,AMPL)
+C     As ONIA_LI_COPY, in quadruple precision
+      IMPLICIT NONE
+      INTEGER NCOMB, NLOOPAMPS
+      PARAMETER (NCOMB=%(ncomb)d, NLOOPAMPS=%(nloopamps)d)
+      INCLUDE 'onia_loop_data.inc'
+      INTEGER IP
+      %(complex_mp_format)s AMPL(3,NLOOPAMPS)
+      %(complex_mp_format)s PROJW(ONIA_NJZT,NCOMB)
+      %(real_mp_format)s FACT
+      COMMON/%(proc_prefix)sMP_ONIA_LI_PROJ/PROJW,FACT
+      %(complex_mp_format)s BL(3,NLOOPAMPS,ONIA_NOTHERS,ONIA_NJZT)
+      COMMON/%(proc_prefix)sMP_ONIA_LI_AMPS/BL
+      INTEGER T, O
+      O=MOD(IP-1,ONIA_NOTHERS)+1
+      T=(IP-1)/ONIA_NOTHERS+1
+      AMPL(1:3,1:NLOOPAMPS)=SQRT(FACT)*BL(1:3,1:NLOOPAMPS,O,T)
+      END
+
+      SUBROUTINE %(proc_prefix)sONIA_LI_RESET()
+C     A loop-induced process with bound states: clears the projected loop
+C     amplitudes (in both precisions) before the sum over the constituent
+C     helicity configurations
+      IMPLICIT NONE
+      INTEGER NLOOPAMPS
+      PARAMETER (NLOOPAMPS=%(nloopamps)d)
+      INCLUDE 'onia_loop_data.inc'
+      %(complex_dp_format)s BL(3,NLOOPAMPS,ONIA_NOTHERS,ONIA_NJZT)
+      COMMON/%(proc_prefix)sONIA_LI_AMPS/BL
+      %(complex_mp_format)s MPBL(3,NLOOPAMPS,ONIA_NOTHERS,ONIA_NJZT)
+      COMMON/%(proc_prefix)sMP_ONIA_LI_AMPS/MPBL
+      BL=(0D0,0D0)
+      MPBL=(0.0E0_16,0.0E0_16)
+      END
+
+      INTEGER FUNCTION %(proc_prefix)sONIA_LI_NPROJ()
+C     The number of pairs (O,T) of ONIA_LI_COPY
+      IMPLICIT NONE
+      INCLUDE 'onia_loop_data.inc'
+      %(proc_prefix)sONIA_LI_NPROJ=ONIA_NOTHERS*ONIA_NJZT
+      END
+
+## }
 ## }
       LOGICAL FUNCTION %(proc_prefix)sONIA_HEL_LIVE(H)
 C     .TRUE. if the constituent helicity configuration H has a non-zero
@@ -989,7 +1287,7 @@ C     point.
       %(proc_prefix)sONIA_HEL_LIVE=LIVE(H)
       END
 
-## if(not OniaPwave){
+## if(not OniaPwave and not LoopInduced){
       SUBROUTINE %(proc_prefix)sONIA_EFFECTIVE_BORN(H,AMP)
 C     AMP = the effective Born W(H) of the last ONIA_PREPARE
       IMPLICIT NONE
@@ -4469,6 +4767,7 @@ C     (Born basis) and V.
       ENDDO
       END
 
+## if(not LoopInduced){
       SUBROUTINE %(proc_prefix)sONIA_BORN_FLOWS(V,J)
 C     The colour flows J(1:ONIA_NFLOW) of the Born amplitudes V in the
 C     Born colour basis
@@ -4478,6 +4777,7 @@ C     Born colour basis
       CALL %(proc_prefix)sONIA_COLOUR_FLOWS(ONIA_BF_MPTR(1),ONIA_BF_MPTR(2)-1,
      & ONIA_BF_MA,ONIA_BF_MF,ONIA_BF_MC_RE,ONIA_BF_MC_IM,ONIA_NFLOW,V,J)
       END
+## }
 
       %(complex_dp_format)s FUNCTION %(proc_prefix)sONIA_SANDWICH(NL,JL,NR,JR,LD,XRE,XIM)
 C     sum_cd conj(JL(c)) X(c,d) JR(d) over c <= NL, d <= NR, for the
@@ -4500,6 +4800,7 @@ C     flow matrix X = XRE + i XIM of leading dimension LD
       %(proc_prefix)sONIA_SANDWICH=RES
       END
 
+## if(not LoopInduced){
       SUBROUTINE %(proc_prefix)sONIA_BORN(P,ANSB)
 C     The projected Born matrix element (ANSB(0), and ANSB(1) for its
 C     single squared split order) for the constituent momenta P. It also
@@ -4515,7 +4816,21 @@ C     prepares the effective Born.
       ANSB(0)=BORN2
       ANSB(1)=BORN2
       END
+## }
 
+## if(LoopInduced){
+      SUBROUTINE %(proc_prefix)sONIA_IR_POLES(P_PHYS,POLES)
+C     A loop-induced process: the one-loop amplitude is its lowest order,
+C     UV and IR finite, so no poles are predicted (MadLoop's computed ones
+C     vanish within the accuracy)
+      IMPLICIT NONE
+      INTEGER NEXTERNAL_PHYS
+      PARAMETER (NEXTERNAL_PHYS=%(onia_nexternal_phys)d)
+      %(real_dp_format)s P_PHYS(0:3,NEXTERNAL_PHYS), POLES(2)
+      POLES(1)=0D0
+      POLES(2)=0D0
+      END
+## } else {
 ## if(OniaPwave){
       SUBROUTINE %(proc_prefix)sONIA_IR_POLES(P_USER,POLES)
 ## } else {
@@ -4623,3 +4938,4 @@ C     the P -> S transitions of the soft current of the P-wave state
       POLES(1)=AO2PI*POLES(1)
       POLES(2)=AO2PI*POLES(2)
       END
+## }
