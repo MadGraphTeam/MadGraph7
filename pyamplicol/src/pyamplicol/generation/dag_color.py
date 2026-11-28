@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import replace
 from itertools import pairwise
 
 from ..color.plan import GenericColorPlan, LCColorSector
@@ -49,6 +50,12 @@ _SINGLET_CONTACT_PARTIAL_PREFIX = "singlet-contact-partial:"
 # cycle of their own (``ColorEngine._singlet_cycle_labels``): like a closed
 # trace, they no longer take a place in the open-line word.
 _CLOSED_LINES_PREFIX = "lc-closed-lines:"
+
+
+# Basis key of a current built through a traversal word that the request
+# would not use without singlet cycles (``ColorEngine._sector_words``): such a
+# current enters only a tree that a colour singlet closes into a cycle.
+_CYCLE_TRAVERSAL_KEY = "lc-cycle-traversal"
 
 
 def _closed_lines_key(labels: Iterable[int]) -> str:
@@ -189,14 +196,9 @@ class ColorEngine:
         self._singlet_cycles = bool(singlet_cycles) and not self._loop_blocks
         self._singlet_cycle_vertex_cache: dict[Vertex, bool] = {}
         self._alias_owner_cache: dict[int, bool] = {}
-        # Every sector takes the compatible traversals of the shared
-        # orderings: with three or more open lines one traversal does not
-        # hold every tree. Of the sectors that permute the same open lines
-        # (the traversal aliases of NLC and full colour) only the first one
-        # closes amplitudes (``ordered_closure_allowed``): closed lines take
-        # no place in the word, so each alias would build such a tree again
-        # from its own sink.
-        self._sector_compatible_traversals = self._singlet_cycles
+        self._sector_words_cache: dict[
+            int, tuple[tuple[tuple[int, ...], ...], tuple[tuple[int, ...], ...]]
+        ] = {}
         self._sector_by_id = {sector.id: sector for sector in color_plan.sectors}
         self._line_trace_plan = any(
             sector.kind == "lines-and-traces" for sector in color_plan.sectors
@@ -883,6 +885,17 @@ class ColorEngine:
                 (tuple(sorted({*basis_key, _closed_lines_key(closed_lines)})), weight)
                 for basis_key, weight in projections
             )
+        if self._singlet_cycles and self._cycle_traversal(
+            left.sector_id,
+            ordered_external_labels,
+            _closed_line_labels(
+                (*left.basis_key, *right.basis_key, *projections[0][0])
+            ),
+        ):
+            projections = tuple(
+                (tuple(sorted({*basis_key, _CYCLE_TRAVERSAL_KEY})), weight)
+                for basis_key, weight in projections
+            )
         return tuple(
             ColorFlow(
                 state=ColorState(
@@ -953,6 +966,87 @@ class ColorEngine:
         if slot == 0:
             return None
         return carried
+
+    def _sector_words(
+        self, sector: LCColorSector
+    ) -> tuple[tuple[tuple[int, ...], ...], tuple[tuple[int, ...], ...]]:
+        """The words a sector builds its currents on: the words it takes
+        without singlet cycles, and, for a request with singlet cycles, the
+        further compatible traversals of its open lines (sink last, the
+        closed traces after them) that such a tree may need.
+
+        Invariant: a tree without a singlet cycle is built on the first words
+        and closed exactly as without singlet cycles, at every accuracy
+        (``_CYCLE_TRAVERSAL_KEY``, ``_cycle_closure_allowed``)."""
+
+        cached = self._sector_words_cache.get(int(sector.id))
+        if cached is not None:
+            return cached
+        process = self.color_plan.process
+        # Without singlet cycles a leading-colour open-line plan takes the
+        # shared orderings, whose words are the compatible traversals.
+        shared = self.color_plan.color_accuracy == "lc" and sector.kind == "open-lines"
+        base = _sector_intermediate_order_words(
+            sector, include_compatible_traversals=shared, process=process
+        )
+        extra: tuple[tuple[int, ...], ...] = ()
+        if self._singlet_cycles and sector.open_color_lines:
+            lines = replace(sector, kind="open-lines", closed_traces=())
+            traversals = _sector_intermediate_order_words(
+                lines, include_compatible_traversals=True, process=process
+            )
+            extra = tuple(word for word in traversals if word not in base)
+        cached = (tuple(base), extra)
+        self._sector_words_cache[int(sector.id)] = cached
+        return cached
+
+    def _cycle_traversal(
+        self,
+        sector_id: int,
+        ordered_external_labels: tuple[int, ...],
+        closed: frozenset[int],
+    ) -> bool:
+        """Whether a merge result's open-line string is a segment of none of
+        the words the sector takes without singlet cycles (it was built on a
+        further traversal, ``_sector_words``)."""
+
+        sector = self._sector_by_id.get(sector_id)
+        if sector is None or not sector.open_color_lines:
+            return False
+        line_labels = {
+            label for line in sector.open_color_lines for label in line.coloured_labels
+        }
+        string = tuple(
+            label
+            for label in ordered_external_labels
+            if label in line_labels and label not in closed
+        )
+        if not string:
+            return False
+        base, _extra = self._sector_words(sector)
+        return not any(
+            _word_contains_ordered_segment(
+                tuple(label for label in word if label not in closed), string
+            )
+            for word in base
+        )
+
+    def _cycle_closure_allowed(
+        self,
+        sector: LCColorSector,
+        left_index: CurrentIndex,
+        right_index: CurrentIndex,
+    ) -> bool:
+        """The closure of a request with singlet cycles. A tree with closed
+        lines (a singlet cycle) closes in the first sector of those that
+        permute the same open lines, where every traversal builds it; a tree
+        without one closes as without singlet cycles: in every such sector,
+        on currents of the words it takes without them."""
+
+        keys = (*left_index.color_state.basis_key, *right_index.color_state.basis_key)
+        if _closed_line_labels(keys):
+            return self._alias_owner(sector)
+        return _CYCLE_TRAVERSAL_KEY not in keys
 
     def _alias_owner(self, sector: LCColorSector) -> bool:
         """Whether the sector is the first of those that permute the same open
@@ -1708,10 +1802,8 @@ class ColorEngine:
                 right_index.ordered_external_labels,
                 word,
             )
-            for word in _sector_intermediate_order_words(
-                sector,
-                include_compatible_traversals=self._sector_compatible_traversals,
-                process=self.color_plan.process,
+            for word in (
+                (lambda words: (*words[0], *words[1]))(self._sector_words(sector))
             )
         )
 
@@ -1816,13 +1908,9 @@ class ColorEngine:
             if label not in closed
         )
         proposed = (*left_labels, *right_labels)
+        base_words, cycle_words = self._sector_words(sector)
         for word, whole in _ordered_combination_words(
-            sector,
-            _sector_intermediate_order_words(
-                sector,
-                include_compatible_traversals=self._sector_compatible_traversals,
-                process=self.color_plan.process,
-            ),
+            sector, (*base_words, *cycle_words)
         ):
             if closed:
                 word = tuple(label for label in word if label not in closed)
@@ -2286,7 +2374,9 @@ class ColorEngine:
             not word for word in sector.admissible_traversal_words
         ):
             return True
-        if self._singlet_cycles and not self._alias_owner(sector):
+        if self._singlet_cycles and not self._cycle_closure_allowed(
+            sector, left_index, right_index
+        ):
             return False
         if sector.kind in {"open-lines", "lines-and-traces"}:
             word = sector.canonical_closure_traversal_word(self.color_plan.process)
