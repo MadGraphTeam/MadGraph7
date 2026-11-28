@@ -244,14 +244,19 @@ pub(crate) struct PersistedBindCountersV1 {
     pub(crate) parameter_refreshes: u64,
 }
 
+/// A whole-plan workspace serves a call only up to this multiple of its capacity class.
+const WHOLE_PLAN_WORKSPACE_OVERSIZE: u32 = 4;
+/// Retained non-active whole-plan workspaces (typically packed singleton, small, large).
+const WHOLE_PLAN_WORKSPACE_ALTERNATES: usize = 2;
+
 struct BoundPersistedHelicityFamilyV1 {
     family: PersistedHelicityFamilyV1,
     /// Whole-plan family: every live helicity on one row table.
     whole_plan: bool,
     workspace: PersistedHelicityWorkspaceV1,
-    /// Whole-plan only: the other of the packed-singleton / tiled workspaces
-    /// with its applied parameter version, swapped in by point count.
-    alternate: Option<(PersistedHelicityWorkspaceV1, u64)>,
+    /// Whole-plan only: retained other workspaces (packed singleton, smaller or
+    /// larger tiles) with their applied parameter versions, least recent first.
+    alternates: Vec<(PersistedHelicityWorkspaceV1, u64)>,
     resolved_groups: Box<[Option<ResolvedOnTheFlyExecutor>]>,
     sources: BoundFamilySources,
     packed_singleton_capable: bool,
@@ -1487,9 +1492,10 @@ impl<R: OnTheFlyPreparedExecutorResolver> PersistedHelicityFamilyExecutorV1<R> {
         self.family.as_ref().map_or(0, |family| {
             family.workspace.byte_len()
                 + family
-                    .alternate
-                    .as_ref()
-                    .map_or(0, |(workspace, _)| workspace.byte_len())
+                    .alternates
+                    .iter()
+                    .map(|(workspace, _)| workspace.byte_len())
+                    .sum::<u64>()
         })
     }
 
@@ -1826,7 +1832,7 @@ impl<R: OnTheFlyPreparedExecutorResolver> PersistedHelicityFamilyExecutorV1<R> {
             family,
             whole_plan: false,
             workspace,
-            alternate: None,
+            alternates: Vec::new(),
             resolved_groups,
             sources: BoundFamilySources::Selected(union_source_program),
             packed_singleton_capable,
@@ -1967,7 +1973,7 @@ impl<R: OnTheFlyPreparedExecutorResolver> PersistedHelicityFamilyExecutorV1<R> {
             family,
             whole_plan: true,
             workspace,
-            alternate: None,
+            alternates: Vec::new(),
             resolved_groups,
             sources: BoundFamilySources::PerLane(lane_program),
             packed_singleton_capable,
@@ -1985,7 +1991,8 @@ impl<R: OnTheFlyPreparedExecutorResolver> PersistedHelicityFamilyExecutorV1<R> {
     }
 
     /// Make the whole-plan family's active workspace fit `point_count`: one
-    /// point runs packed when capable, more points on the tiled workspace.
+    /// point runs packed when capable, more points on a tiled workspace at most
+    /// 4x their capacity class (retained workspaces are swapped in first).
     fn arrange_whole_plan_workspace(
         &mut self,
         point_count: u32,
@@ -2000,21 +2007,26 @@ impl<R: OnTheFlyPreparedExecutorResolver> PersistedHelicityFamilyExecutorV1<R> {
             .as_mut()
             .ok_or_else(|| integrity("persisted whole-plan family disappeared"))?;
         let packed_singleton = point_count == 1 && family.packed_singleton_capable;
+        // A tile far larger than the call strides its points over many pages (G5).
+        let oversized_limit = target_capacity.saturating_mul(WHOLE_PLAN_WORKSPACE_OVERSIZE);
         let fits = |workspace: &PersistedHelicityWorkspaceV1| {
             workspace.logical_point_capacity >= point_count
                 && !(packed_singleton && workspace.point_stride != 1)
+                && (point_count == 1 || workspace.logical_point_capacity <= oversized_limit)
         };
         if fits(&family.workspace) {
             return Ok(());
         }
-        if family
-            .alternate
-            .as_ref()
-            .is_some_and(|(workspace, _)| fits(workspace))
+        if let Some(index) = family
+            .alternates
+            .iter()
+            .position(|(workspace, _)| fits(workspace))
         {
-            let (workspace, version) = family.alternate.as_mut().expect("alternate checked");
-            std::mem::swap(&mut family.workspace, workspace);
-            std::mem::swap(&mut family.applied_parameter_version, version);
+            let (workspace, version) = family.alternates.remove(index);
+            let previous = std::mem::replace(&mut family.workspace, workspace);
+            let previous_version =
+                std::mem::replace(&mut family.applied_parameter_version, version);
+            family.alternates.push((previous, previous_version));
             return Ok(());
         }
         let replacement = PersistedHelicityWorkspaceV1::new(
@@ -2022,8 +2034,6 @@ impl<R: OnTheFlyPreparedExecutorResolver> PersistedHelicityFamilyExecutorV1<R> {
             target_capacity,
             family.packed_singleton_capable,
         )?;
-        // Keep the packed singleton (or the tiled one) as the alternate.
-        let keep_active = (family.workspace.point_stride == 1) != (replacement.point_stride == 1);
         self.invalidate_exposed_row_tables()?;
         let family = self
             .family
@@ -2031,8 +2041,9 @@ impl<R: OnTheFlyPreparedExecutorResolver> PersistedHelicityFamilyExecutorV1<R> {
             .expect("whole-plan family disappeared after invalidation");
         let previous = std::mem::replace(&mut family.workspace, replacement);
         let previous_version = std::mem::replace(&mut family.applied_parameter_version, u64::MAX);
-        if keep_active {
-            family.alternate = Some((previous, previous_version));
+        family.alternates.push((previous, previous_version));
+        if family.alternates.len() > WHOLE_PLAN_WORKSPACE_ALTERNATES {
+            family.alternates.remove(0);
         }
         self.bind_counters.resizes += 1;
         Ok(())
@@ -3213,6 +3224,48 @@ mod tests {
                 &[f64::from(helicity) + 1.0; 3]
             );
         }
+    }
+
+    /// Small calls after a large one run on a small retained workspace (no page-wide
+    /// stride); alternating sizes swap workspaces without new allocations.
+    #[test]
+    fn whole_plan_small_calls_leave_an_oversized_workspace() {
+        let plan = all_flow_plan();
+        let dispatch = all_flow_dispatch_listing(&plan, false);
+        let mut executor = PersistedHelicityFamilyExecutorV1::new(probe_resolver(true));
+        executor.set_parameter_planes(&[4.0], &[-2.0]).unwrap();
+        let input = point_input(64);
+        let lanes = (0..64).map(|point| point % 2).collect::<Vec<u32>>();
+        let run = |executor: &mut PersistedHelicityFamilyExecutorV1<_>, points: usize| {
+            executor
+                .prepare_whole_plan(&plan, &dispatch, 4, &[true, true], points as u32, 64)
+                .unwrap()
+                .unwrap();
+            let tile = executor
+                .execute_tile_lanes_unprofiled(
+                    &input[..points * 4],
+                    &lanes[..points],
+                    points as u32,
+                )
+                .unwrap();
+            for (point, lane) in lanes[..points].iter().enumerate() {
+                assert_eq!(
+                    tile.destination_re(0).unwrap()[point],
+                    f64::from(*lane) + 1.0
+                );
+            }
+            tile.point_stride()
+        };
+        let big = run(&mut executor, 64);
+        let small = run(&mut executor, 4);
+        assert!(big >= 64 && small < 64, "strides {big} / {small}");
+        assert_eq!(executor.bind_counters().resizes, 1);
+        // 16 points still fit the 64-point tile (within 4x of their class).
+        assert_eq!(run(&mut executor, 16), big);
+        assert_eq!(run(&mut executor, 4), small);
+        assert_eq!(run(&mut executor, 64), big);
+        let counters = executor.bind_counters();
+        assert_eq!((counters.cold_whole_plan, counters.resizes), (1, 1));
     }
 
     #[test]
