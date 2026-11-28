@@ -359,13 +359,18 @@ def require_representable_singlet_exchange(
         analysis.lines_beside_trace
         and line_trace_sectors
         and execution_mode in _DAG_MODES
+        and (execution_mode == "eager" or process.color_accuracy != "lc")
     ):
+        # The compiled mode carries them at leading colour.
+        where = (
+            "" if execution_mode == "eager" else " at next-to-leading and full colour"
+        )
         raise SingletExchangeColourError(
             f"process {process.process!r} is refused in the {execution_mode} "
             "mode: its trees close external gluons into a colour singlet (a "
             "closed gluon trace) beside two or more open colour lines, which "
-            "the compiled colour engine of this version does not carry, so "
-            "its value would be wrong. Generate it in the recurrence or "
+            f"the compiled colour engine of this version does not carry{where}, "
+            "so its value would be wrong. Generate it in the recurrence or "
             f"on-the-fly mode, or set {remedy}"
         )
 

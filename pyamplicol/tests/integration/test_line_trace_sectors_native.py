@@ -795,3 +795,39 @@ def test_the_dry_run_lists_what_generation_serves(
         )
     assert str(refused.value).endswith(planned)
     assert not output.exists()
+
+
+def test_a_trace_beside_two_lines_in_the_compiled_mode_at_leading_colour(
+    generate,
+) -> None:
+    """``g g > u u~ d d~`` at QCD 0 (the gluons fuse into a Higgs that decays
+    through Z or W pairs into both quark lines): at leading colour the
+    compiled mode equals the recurrence lane flow by flow; at next-to-leading
+    and full colour it refuses, typed (the eager mode at every accuracy)."""
+
+    orders = {"QCD": 0, "QED": 3, "HIG": 1}
+    process = "g g > u u~ d d~"
+    (reference,) = _references("lines-beside-trace").values()
+    points = reference["points"]
+    compiled = Runtime.load(generate(process, "compiled", "lc", orders))
+    recurrence = Runtime.load(generate(process, "recurrence", "lc", orders))
+    flows = [flow.id for flow in recurrence.physics.color_flows]
+    assert {flow.id for flow in compiled.physics.color_flows} == set(flows)
+    for flow in flows:
+        for value, target in zip(
+            _real(compiled.evaluate(points, color_flows=[flow])),
+            _real(recurrence.evaluate(points, color_flows=[flow])),
+            strict=True,
+        ):
+            assert value == pytest.approx(target, rel=1e-12, abs=1e-300), flow
+    for value, target in zip(
+        _real(compiled.evaluate(points)),
+        _real(recurrence.evaluate(points)),
+        strict=True,
+    ):
+        assert value == pytest.approx(target, rel=1e-12, abs=0.0)
+    for mode, accuracy in (("compiled", "nlc"), ("compiled", "full"), ("eager", "lc")):
+        with pytest.raises(
+            SingletExchangeColourError, match="beside two or more open colour lines"
+        ):
+            generate(process, mode, accuracy, orders)

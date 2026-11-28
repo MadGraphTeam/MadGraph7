@@ -1331,7 +1331,8 @@ class ColorEngine:
                 singlet_orientation
                 and not left_colored
                 and left_groups.isdisjoint(right_groups)
-                and not self._closed_trace_groups(sector_id, groups)
+                and not self._closed_trace_groups(sector_id, left_groups)
+                and not self._closed_trace_groups(sector_id, right_groups)
                 and not self._singlet_vertex_orientation_allowed(
                     sector_id, left_groups, right_groups
                 )
@@ -1342,10 +1343,11 @@ class ColorEngine:
     def _closed_trace_groups(self, sector_id: int | None, groups: set[int]) -> bool:
         """Whether every group is a closed trace of a lines-and-traces sector.
 
-        Two colour singlets carrying complete closed traces merge in the one
-        order ``ordered_combination_labels`` keeps (the order of the sector's
-        trace blocks); a second, label-based choice of orientation could keep
-        the other order and so lose the merge in both."""
+        A colour singlet carrying complete closed traces merges with another
+        singlet in the one order ``ordered_combination_labels`` keeps (lines
+        before traces, traces in the order of the sector's blocks); a second,
+        label-based choice of orientation could keep the other order and so
+        lose the merge in both."""
 
         sector = None if sector_id is None else self._sector_by_id.get(sector_id)
         if sector is None or sector.kind != "lines-and-traces":
