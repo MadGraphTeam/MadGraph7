@@ -444,12 +444,15 @@ def clustering_diagrams(table_path, pdgs, n_in, flow, orders) -> list:
 class AmplicolSubprocess(MadgraphSubprocess):
     def __init__(self, process, meta, subproc_id, unmerged_meta=None):
         if process.mlm_clustering and \
-                mlm_clustering_history(process.run_card) != "all_diagrams":
-            # there is no single-diagram weight to pick a diagram by
-            raise RuntimeError(
-                "the MLM clustering of [amplicol] subprocesses needs "
-                "clustering_history = all_diagrams"
-            )
+                mlm_clustering_history(process.run_card) != "all_diagrams" and \
+                not getattr(AmplicolSubprocess, "_history_warned", False):
+            # there is no single-diagram weight to pick a diagram by: these
+            # subprocesses cluster over all diagrams whatever the card says
+            AmplicolSubprocess._history_warned = True
+            logger.warning(
+                "the MLM clustering of [amplicol] subprocesses runs over all "
+                "diagrams: clustering_history = %s applies to the others only",
+                mlm_clustering_history(process.run_card))
         # before lc_flavors drops the flavours it switches to; the matrix
         # elements loaded by the base class need it
         self.switch = flavor_switch(meta, process)

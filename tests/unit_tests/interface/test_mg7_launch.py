@@ -703,6 +703,42 @@ class MG7CmdTest(unittest.TestCase):
         obj.modified_card = set()
         return obj
 
+    def test_mlm_sample_showers_with_pythia8_by_default(self):
+        """An MLM merged sample double counts without the matched shower:
+        the launch question selects Pythia8 for it when Pythia8 is there.
+        Pythia8 also comes first among the showers."""
+        from madgraph.various.banner import RunCardMG7
+        path = os.path.join(self.me_dir, 'Cards', 'run_card.toml')
+        cwd = os.getcwd()
+        os.chdir(self.me_dir)
+        try:
+            selector_class, _ = self.launch.build_selector_cmd()
+        finally:
+            os.chdir(cwd)
+
+        def selector(card, modules):
+            card.write(path)
+            obj = selector_class.__new__(selector_class)
+            obj.me_dir = self.me_dir
+            obj.available_module = set(modules)
+            obj.switch = {}
+            return obj
+
+        def default_shower(card, modules):
+            obj = selector(card, modules)
+            obj.set_default_shower()
+            return obj.switch['shower']
+
+        card = RunCardMG7()
+        self.assertEqual(default_shower(card, {'PY8'}), 'OFF')
+        card.set('scale.dynamical_scale_choice', 'mlm')
+        card.set('merging.xqcut', 30.)
+        self.assertEqual(default_shower(card, {'PY8'}), 'Pythia8')
+        self.assertEqual(default_shower(card, {'PY6'}), 'OFF')
+        self.assertEqual(default_shower(card, set()), 'Not Avail.')
+        self.assertEqual(selector(card, {'PY6', 'PY8'}).get_allowed_shower(),
+                         ['Pythia8', 'Pythia6', 'OFF'])
+
     def test_set_histograms_off_removes_them_all(self):
         obj = self.histogram_selector()
         self.assertTrue(obj.run_card['histograms'])

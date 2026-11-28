@@ -14,8 +14,9 @@
 ################################################################################
 """The `mlm` tutorial -- MLM merging with the Pythia8 shower.
 
-Generates t t~ with up to one extra jet, showers it with Pythia8 and opens the
-differential jet rate (DJR) plots that MG7 makes after an MLM shower.
+Generates W production (p p > e+ ve) with up to two extra jets, showers it
+with Pythia8 and opens the differential jet rate (DJR) plots that MG7 makes
+after an MLM shower.
 """
 
 from __future__ import absolute_import
@@ -145,7 +146,48 @@ def _pythia8_note(interface):
     if pythia8_available(interface):
         return ''
     return ("\n**Pythia8 is not installed yet.** Install it before you go on.\n"
-            "It takes a few minutes.\n\n  %s install pythia8\n" % P)
+            "It takes a few minutes.\n\n%s install pythia8\n" % P)
+
+
+NO_PYTHIA8 = ("**Pythia8 is not installed**, so this run cannot shower, and "
+              "the jet samples would double count. Press Ctrl-C to stop "
+              "the launch, type `install pythia8`, then launch again.")
+
+
+def _launch_gate(interface, line):
+    """The run this lesson starts is the merged, showered one: Enter, done or
+    0 wait while Pythia8 is missing (the shower switch is then unavailable),
+    while the shower is off, and for an xqcut that does not merge."""
+
+    if not pythia8_available(interface):
+        return NO_PYTHIA8
+    if _shower_off():
+        return ("Not yet: the shower is off, so there would be no merging "
+                "and no DJR plots. Type `shower=Pythia8`, then press Enter.")
+    try:
+        if float(_card_value('merging.xqcut')) <= 0:
+            return "Not yet: " + _xqcut_note()
+    except (TypeError, ValueError):
+        pass
+    return None
+
+
+def _launch_hint(interface=None):
+    if pythia8_available(interface):
+        return LAUNCH_HINT
+    return LAUNCH_HINT.split('`shower=Pythia8` is already')[0] + NO_PYTHIA8 + '\n'
+
+
+def _before_launch(interface):
+    """The last words before `launch`: install Pythia8 first if it is
+    missing."""
+
+    if pythia8_available(interface):
+        return ("Launch. The card question explains the MLM settings of the "
+                "run card.\n")
+    return ("**Pythia8 is not installed yet.** Install it first. It takes a "
+            "few minutes.\n\n%s install pythia8\n\nThen launch. The card "
+            "question explains the MLM settings of the run card.\n" % P)
 
 
 def _pythia8data_mismatch(interface):
@@ -189,6 +231,13 @@ def _version_mismatch(interface):
     return False
 
 
+def _launch_step_number():
+    """The `skip` number of the step that waits for `launch`."""
+
+    titles = [step.title for step in tutorial.steps]
+    return titles.index('the MLM settings') + 1
+
+
 def _shower_started(run):
     """Whether the shower was started on `run` at all: it leaves its
     directory, its logs or its crash report."""
@@ -215,14 +264,19 @@ def _shower_failed(interface):
         return text + """
 Pythia8 found data files of another version. PYTHIA8DATA points to them.
 Leave MG7, run `unset PYTHIA8DATA` in your shell, and start MG7 again.
-Then `tutorial mlm` and `skip 4` bring you back to the launch.
-"""
+Then `tutorial mlm` and `skip %d` bring you back to the launch.
+""" % _launch_step_number()
     return text + ("\nThe Pythia8 logs are in the run's PY8_parallelization "
                    "directory.\nFix the problem and launch again with the "
                    "same answers. Once the plot exists, open it.\n")
 
 
 def _plots_found(interface):
+    if not _found_plot_dir(interface) and not pythia8_available(interface):
+        return ("**Pythia8 is not installed**, so the run stopped at parton "
+                "level: no shower,\nno matching, no DJR plots. Install it "
+                "with `install pythia8`, launch again\nwith the same answers, "
+                "then open the plot.\n")
     if not _found_plot_dir(interface):
         if _shower_ran(interface):
             return _not_drawn(interface)
@@ -249,17 +303,30 @@ as a Python script, if you want to restyle it. Open the main plot.
 
 def _parton_result(interface):
     found = run_line(interface)
-    return ('The parton-level cross section is %s.\nIt adds up both jet '
-            'samples.\n\n' % found) if found else ''
+    return ('The parton-level cross section is %s.\nIt adds up the three '
+            'jet samples.\n\n' % found) if found else ''
 
 
 LAUNCH_HINT = """
-Type these lines, then press Enter.
+The run card already holds the MLM settings.
 
-  shower=Pythia8      shower the events with Pythia8
+  dynamical_scale_choice = "mlm"   the scales follow the clustering of each
+                                   event, as MLM needs
+  xqcut = 30.0                     the smallest kt of the matrix-element
+                                   jets, in GeV
+  auto_ptj_mjj = true              ties the jet cuts to xqcut
+
+`xqcut` is in the `[merging]` section. It sets where the matrix element takes
+over from the shower. Jets above it come from the matrix element.
+
+The matching itself happens in Pythia8. It uses its own scale, `qCut`. MG7
+sets it to the larger of `xqcut` + 20 GeV and 1.5 times `xqcut`, so 50 GeV
+here, unless you choose another value in the Pythia8 card.
+
+`shower=Pythia8` is already selected above. Lower the number of events, then
+press Enter.
+
   set events 10000    fewer events than the default, for a quick run
-
-The [merging] section of run_card.toml holds the MLM settings.
 """
 
 
@@ -287,7 +354,7 @@ def _card_value(name):
 def _shower_off():
     """Whether the question asked right now has the shower switch, off. Not
     when Pythia8 is not available: there is nothing to switch on, and the
-    next lesson says so."""
+    gate says what to do instead."""
 
     value = _question_switch('shower')
     return value is not None and not value.startswith('NOT AVAIL') and \
@@ -302,13 +369,13 @@ def _xqcut_note():
     except (TypeError, ValueError):
         return None
     if xqcut <= 0:
-        return ("`xqcut` is 0, which turns the MLM merging off: the two jet "
+        return ("`xqcut` is 0, which turns the MLM merging off: the jet "
                 "samples would then count the same jets twice. Type `set "
                 "xqcut 30`.")
     if xqcut < 10:
         return ("`xqcut` = %g GeV is very low: the matrix element then makes "
-                "soft jets the shower describes better, and the sample with "
-                "a jet gets slow. 20 to 30 GeV is usual for t t~." % xqcut)
+                "soft jets the shower describes better, and the samples with "
+                "jets get slow. 20 to 30 GeV is usual for W + jets." % xqcut)
     return None
 
 
@@ -323,21 +390,6 @@ def _launch_progress(interface, line):
         if _shower_off():
             return "Now the shower: type `shower=Pythia8`, then press Enter."
         return "Now press Enter to start the run."
-    return None
-
-
-def _launch_gate(interface, line):
-    """The run this lesson starts is showered and merged: Enter, done or 0
-    wait for the shower, and for an xqcut that merges."""
-
-    if _shower_off():
-        return ("Not yet: the shower is off, so there would be no merging "
-                "and no DJR plots. Type `shower=Pythia8`, then press Enter.")
-    try:
-        if float(_card_value('merging.xqcut')) <= 0:
-            return "Not yet: " + _xqcut_note()
-    except (TypeError, ValueError):
-        pass
     return None
 
 
@@ -364,8 +416,20 @@ def _relaunch_aside(interface, line):
         else '\n%s %s\n' % (P, _open_plot(interface))))
 
 
+# the jet samples of the lesson, from the one without a jet up
+SAMPLES = ('p p > e+ ve', 'p p > e+ ve j', 'p p > e+ ve j j')
+
+RESTART = """
+Start the list again:
+
+%(p)s generate %(s0)s
+%(p)s add process %(s1)s
+%(p)s add process %(s2)s""" % {'p': P, 's0': SAMPLES[0], 's1': SAMPLES[1],
+                              's2': SAMPLES[2]}
+
+
 def _process_definitions(interface):
-    """[(final-state legs, 'p p > t t~ j')] of the processes generated so
+    """[(final-state legs, 'p p > e+ ve j')] of the processes generated so
     far, in order."""
 
     definitions = list(getattr(interface, '_curr_proc_defs', None) or [])
@@ -386,7 +450,7 @@ def _process_definitions(interface):
 
 def _typed_processes(interface):
     """The processes as the reader typed them, from the last `generate` on:
-    `p p > t t~ j`, where MG5 would spell out every multiparticle."""
+    `p p > e+ ve j`, where MG5 would spell out every multiparticle."""
 
     typed = []
     for line in getattr(interface, 'history', None) or []:
@@ -398,36 +462,38 @@ def _typed_processes(interface):
     return [name.split('@')[0].strip() for name in typed]
 
 
-RESTART = """
-Start the list again:
-
-%(p)s generate p p > t t~
-%(p)s add process p p > t t~ j""" % {'p': P}
-
-
-def _jet_samples(interface, line=None):
+def _jet_samples(interface, line=None, expected=None):
     """Gate on `add process`: one process per jet multiplicity, from the one
-    without a jet up. Two lines with the same multiplicity are one jet
-    sample twice, not a merged sample."""
+    without a jet up, and `expected` of them for the step it guards. Two lines
+    with the same multiplicity are one jet sample twice, not a merged
+    sample."""
 
     found = _process_definitions(interface)
     if len(found) < 2:
         return None
     counts = [count for count, _ in found]
-    if len(set(counts)) == len(counts) and \
-            max(counts) - min(counts) == len(counts) - 1:
-        return None
     listed = '\n'.join('  %s' % name for _, name in found)
-    return ("""
+    if len(set(counts)) != len(counts) or \
+            max(counts) - min(counts) != len(counts) - 1:
+        return ("""
 The list of processes is now
 
 %s
 
 Each line of a merged sample needs its own number of jets, from none up.
-Here two lines have the same number, so there is no sample without a jet.
-`generate` starts the list over, which is how the first line got lost. The
-tutorial stays here.
+Here two lines have the same number. `generate` starts the list over, which
+is how a line gets lost. The tutorial stays here.
 %s""" % (listed, RESTART))
+    if expected and len(found) < expected and len(found) < len(SAMPLES):
+        return ("""
+The list of processes is now
+
+%s
+
+Add the next jet sample too:
+
+%s add process %s""" % (listed, P, SAMPLES[len(found)]))
+    return None
 
 
 def _generate_aside(interface, line):
@@ -438,8 +504,8 @@ def _generate_aside(interface, line):
     found = _process_definitions(interface)
     if len(found) == 1 and found[0][0] == 2:
         return ("`generate` started the list over: it holds `%s` again, the "
-                "sample without a jet. Now add the one with a jet.\n\n"
-                "%s add process p p > t t~ j" % (found[0][1], P))
+                "sample without a jet. Add the jet samples from the one with "
+                "one jet.\n\n%s add process %s" % (found[0][1], P, SAMPLES[1]))
     return ("`generate` starts the list of processes over: the sample without "
             "a jet is gone, and the list holds only `%s`. The tutorial stays "
             "here.\n%s" % (found[-1][1] if found else (line or '')[9:], RESTART))
@@ -448,8 +514,8 @@ def _generate_aside(interface, line):
 tutorial = Tutorial(
     name='mlm',
     title='MLM merging and DJR plots',
-    description='merge t t~ + 0 and 1 jet with MLM, shower with Pythia8 and '
-                'check the DJR plots',
+    description='merge W + 0, 1 and 2 jets with MLM, shower with Pythia8 '
+                'and check the DJR plots',
     aliases=('merging',),
     section='advanced',
     ai_generated=False,
@@ -458,8 +524,9 @@ tutorial = Tutorial(
     steps=[
 
 Step('tutorial', lambda interface: """
-This tutorial assumes you have run a process before. If not, start with
-`tutorial lo`. It covers **MLM merging**.
+This tutorial covers **MLM merging**: generating a process with several
+jet multiplicities and removing the double counting between them. It
+assumes you have run a process before. If not, start with `tutorial lo`.
 
 The matrix element describes hard, well separated jets well. The parton
 shower describes soft and collinear emissions well. A merged sample takes
@@ -470,71 +537,87 @@ Both can produce the same jet, so a merged sample has to remove the double
 counting. MLM does this in the shower. An event is kept only if its jets
 match the partons of the matrix element.
 
-We merge t t~ with up to one extra jet. Each jet multiplicity is a process
-of its own. Start with the one without a jet.
+We merge W production with up to two extra jets. The W decays to a
+positron and a neutrino, written `e+ ve`. Each jet multiplicity is a
+process of its own. Start with the one without a jet.
 %(pythia8)s%(pythia8data)s
-%(p)s generate p p > t t~
+%(p)s generate p p > e+ ve
 """ % {'p': P, 'pythia8': _pythia8_note(interface),
        'pythia8data': _pythia8data_note(interface)},
      title='welcome',
-     solution='generate p p > t t~'),
+     hint="If Pythia8 is already installed, go straight to `generate`.",
+     solution='generate p p > e+ ve'),
+
+Step('install_pythia8', lambda interface: """
+%(status)s
+Now the first jet sample, the one without a jet.
+
+%(p)s generate p p > e+ ve
+""" % {'p': P, 'status': 'Pythia8 is installed. MG7 uses it for the shower '
+       'and the MLM matching.\n' if pythia8_available(interface) else
+       '**Pythia8 is still not available.** Check the end of the install '
+       'output.\n'},
+     title='install Pythia8',
+     entry='install pythia8',
+     solution='generate p p > e+ ve'),
 
 Step('generate', lambda interface: """
 %(counts)sNow add the same process with one more jet.
 
-%(p)s add process p p > t t~ j
+%(p)s add process p p > e+ ve j
 """ % {'p': P, 'counts': counts_line(interface)},
      title='the sample without a jet',
      aside=_generate_aside,
-     solution='add process p p > t t~ j'),
+     solution='add process p p > e+ ve j'),
 
 Step('add_process', lambda interface: """
-%(counts)sThe two lines you typed are the two **jet samples**. Sample 0 is
-t t~, sample 1 is t t~ with one jet. Each sample has several subprocesses,
-which is why the count is higher.
+%(counts)sAnd the one with two jets.
 
-The second process only adds a jet to the first. MG7 recognises this and
+%(p)s add process p p > e+ ve j j
+""" % {'p': P, 'counts': counts_line(interface)},
+     title='the sample with one jet',
+     gate=lambda interface, line=None: _jet_samples(interface, line, 2),
+     aside=_generate_aside,
+     solution='add process p p > e+ ve j j'),
+
+Step('add_process', lambda interface: """
+%(counts)sThe three lines you typed are the three **jet samples**. Sample 0
+is e+ ve alone, sample 1 has one jet and sample 2 two jets. Each sample has
+several subprocesses, which is why the count is higher.
+
+The extra processes only add jets to the first one. MG7 recognises this and
 sets up an MLM sample on its own. Write the output.
 
 %(p)s output %(run)s
 """ % {'p': P, 'run': RUN, 'counts': counts_line(interface)},
-     title='the sample with one jet',
-     gate=_jet_samples,
+     title='the sample with two jets',
+     gate=lambda interface, line=None: _jet_samples(interface, line, 3),
+     aside=_generate_aside,
      solution='output %s' % RUN),
 
 Step('output', lambda interface: """
-The run card already holds the MLM settings.
+The **shower is required** to remove the double counting. Sample 1 already
+holds e+ ve with one jet, and showering sample 0 makes such events too. The
+MLM matching, done during the shower, keeps an event only if its jets match
+its partons, so each jet is counted once. For an MLM sample, MG7 therefore
+turns the Pythia8 shower on by default.
 
-  dynamical_scale_choice = "mlm"   the scales follow the clustering of each
-                                   event, as MLM needs
-  xqcut = 30.0                     the smallest kt of the matrix-element
-                                   jets, in GeV
-  auto_ptj_mjj = true              ties the jet cuts to xqcut
-
-`xqcut` is in the `[merging]` section. It sets where the matrix element takes
-over from the shower. Jets above it come from the matrix element.
-
-The matching itself happens in Pythia8. It uses its own scale, `qCut`. MG7
-sets it to 1.5 times `xqcut` unless you choose another value in the Pythia8
-card.
-
-Launch, turn on the shower at the card question, and lower the number of
-events. The hint there lists the lines to type.
-
+%(before)s
 %(p)s %(launch)s
-""" % {'p': P, 'launch': _launch(interface)},
+""" % {'p': P, 'launch': _launch(interface),
+       'before': _before_launch(interface)},
      title='the MLM settings',
-     question_hint=LAUNCH_HINT,
+     question_hint=_launch_hint,
      question_progress=_launch_progress,
      question_gate=_launch_gate,
-     hint="At the card question, `shower=Pythia8` and `set events 10000`, "
-          "then Enter.",
+     hint="At the card question, `set events 10000`, then Enter. The "
+          "shower is already `Pythia8`.",
      solution=_launch),
 
 Step('launch', lambda interface: """
 %(result)s%(found)s%(open)s""" % {
        'result': _parton_result(interface), 'found': _plots_found(interface),
-       # after `skip 4` this step shows again, with the right path
+       # after `skip N` this step shows again, with the right path
        'open': '' if not _found_plot_dir(interface) and
                (_version_mismatch(interface) or _shower_ran(interface))
                else '\n%s %s\n' % (P, _open_plot(interface))},
@@ -548,28 +631,30 @@ Step('launch', lambda interface: """
 
 Step('shell', lambda interface: """
 `d01` is the kt scale where a showered event goes from zero to one jet,
-`d12` from one to two, and so on. The plots show their log10. Jet sample 0
-dominates at low values, where the shower makes the jet. Jet sample 1
-dominates at high values, where the matrix element makes it. Their **sum**
-should be smooth, in particular around log10(qCut), about 1.65 here. A step
-or a dip means the merging is not under control. Then change the merging
+`d12` from one to two, and so on. The plots show their log10, as the MLM
+matching clusters the event: without the leptons, before hadronization. In
+`d01`, jet sample 0 stops at log10(qCut), about 1.7 here: below it the
+shower makes the jet. Jet samples 1 and 2 take over above it, where the
+matrix element makes the jet. `d12` shows the same hand-over between jet
+samples 1 and 2. The **sum** should be smooth across log10(qCut). A step or
+a dip means the merging is not under control. Then change the merging
 scales and run again.
 
   set xqcut 40                  at the card question. `qCut` follows it.
   set JetMatching:qCut 60       sets `qCut` in the Pythia8 card directly.
                                 Keep it at least 1.5 times `xqcut`.
 
-The highest jet sample is inclusive. Here, jet sample 1 also contains events
-with a second jet, from the shower. For more jets, add the next process, for
-example `add process p p > t t~ j j`.
+The highest jet sample is inclusive. Here, jet sample 2 also contains events
+with a third jet, from the shower. For more jets, add the next process,
+`add process p p > e+ ve j j j`.
 
 In short:
 
   * Add one process per jet multiplicity. MG7 then sets up MLM on its own.
   * `xqcut` in the run card and `qCut` in the Pythia8 card set the merging
     scales.
-  * `shower=Pythia8` showers and matches the events. The DJR plots are in
-    `HTML/<run>/<tag>_PY8_plots`.
+  * `shower=Pythia8`, on by default for MLM, showers and matches the
+    events. The DJR plots are in `HTML/<run>/<tag>_PY8_plots`.
 
 The documentation has every option.
 

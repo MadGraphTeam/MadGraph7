@@ -3176,7 +3176,8 @@ class TestRunCardMG7(unittest.TestCase):
 
     def test_set_mlm_modes(self):
         """set mlm madevent: MLM merging with every clustering option at
-        madevent's choice; set mlm mg7: back to mg7's defaults"""
+        madevent's choice, the card's defaults; set mlm mg7: FxFx's scales
+        and measure over all diagrams"""
         default = bannermod.RunCardMG7()
         rc = bannermod.RunCardMG7()
         # options moved away from madevent's beforehand
@@ -3198,14 +3199,23 @@ class TestRunCardMG7(unittest.TestCase):
         for key, val in expected.items():
             self.assertEqual(rc[key], val, key)
             self.assertEqual(changes[key], val, key)
-        # mg7 mode: every option the madevent mode sets goes back to the
-        # card's default
+            # madevent's clustering is the default
+            self.assertEqual(default[key], val, key)
+        # mg7 mode: FxFx's scales and measure, over all diagrams
         rc.set('merging.xqcut', 20.0)
         rc.set('beam.clustering_mean_pdf_ladder', False)
         rc.set_lo_param('mlm', 'mg7')
         self.assertEqual(rc['scale']['dynamical_scale_choice'], 'mlm')
-        for key in list(expected) + ['beam.clustering_mean_pdf_ladder']:
-            self.assertEqual(rc[key], default[key], key)
+        mg7 = dict(expected, **{'beam.scale_scheme': 'clustering_mean',
+                                'beam.clustering_measure': 'fxfx',
+                                'beam.clustering_history': 'all_diagrams',
+                                'beam.clustering_mean_pdf_ladder': True})
+        for key, val in mg7.items():
+            self.assertEqual(rc[key], val, key)
+        # and back
+        rc.set_lo_param('mlm', 'madevent')
+        for key, val in expected.items():
+            self.assertEqual(rc[key], val, key)
         # a merging cut already set is kept
         self.assertEqual(rc['merging']['xqcut'], 20.0)
         self.assertRaises(bannermod.InvalidCmd, rc.set_lo_param, 'mlm', 'ckkw')

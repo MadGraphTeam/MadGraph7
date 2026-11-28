@@ -335,7 +335,7 @@ class TestOrdering(_TutorialTestCase):
         """
 
         session = TutorialSession(self._tutorial('sequence'))
-        self.assertEqual(session.step_for('generate p p > t t~')[1].text, 'FIRST')
+        self.assertEqual(session.step_for('generate p p > e+ ve')[1].text, 'FIRST')
         session.advance(0)
         self.assertEqual(session.step_for('output PROC')[1].text, 'SECOND')
         session.advance(1)
@@ -2625,6 +2625,85 @@ class TutorialGateTest(unittest.TestCase):
         self.assertEqual(found[0], 1)
 
 
+class LoInstallFailureTest(unittest.TestCase):
+    """`install madspace` which fails must not take `lo` on to "madspace is
+    in place" (issue #198: pip missing, and the tutorial carried on)."""
+
+    def _run(self, installed, failed, bootstrap_works=True):
+        """The lo intro, then `install madspace`; (index, last message).
+
+        `installed` is what bootstrap reports once the command has run;
+        bootstrap_works=False makes it unimportable from then on.
+        """
+
+        import types
+        import madgraph.interface.tutorials.lo as lo_module
+
+        captured = []
+
+        class _Handler(logging.Handler):
+            def emit(self, record):
+                captured.append(record.getMessage())
+
+        state = {'installed': False, 'works': True}
+        fake = types.SimpleNamespace(
+            madspace_is_installed=lambda: state['installed'])
+
+        logger = logging.getLogger('tutorial')
+        saved = (logger.handlers, logger.propagate, logger.level)
+        original = lo_module._mg7_bootstrap
+        logger.handlers = [_Handler()]
+        logger.propagate = False
+        logger.setLevel(logging.INFO)
+        interface = _Recording()
+        try:
+            lo_module._mg7_bootstrap = (
+                lambda: fake if state['works'] else None)
+            tutorial_mixin.attach(interface, tutorials.start('lo'))
+            interface.postcmd(None, 'tutorial lo')
+            state['installed'] = installed
+            state['works'] = bootstrap_works
+            if failed:
+                # what onecmd does when do_install raises
+                interface.notify_failed_command('install madspace')
+            interface.postcmd(None, 'install madspace')
+            return interface._tutorial_session.index, captured[-1]
+        finally:
+            lo_module._mg7_bootstrap = original
+            (logger.handlers, logger.propagate, logger.level) = saved
+            tutorial_mixin.detach(interface)
+
+    def test_a_failed_install_stays_and_says_why(self):
+        import madgraph.interface.tutorials.lo as lo_module
+
+        index, text = self._run(installed=False, failed=True)
+        self.assertEqual(index, 0)
+        self.assertIn('did not run', text)
+        self.assertNotIn('madspace is in place', text)
+        self.assertIn(lo_module.INSTALL_FAILED.strip().splitlines()[0], text)
+
+    def test_an_install_which_left_nothing_is_refused(self):
+        """`install madspace --help` exits 0 and installs nothing."""
+
+        index, text = self._run(installed=False, failed=False)
+        self.assertEqual(index, 0)
+        self.assertIn('not in place yet', text)
+
+    def test_a_real_install_moves_on(self):
+        index, text = self._run(installed=True, failed=False)
+        self.assertEqual(index, 1)
+        self.assertIn('madspace is in place', text)
+
+    def test_a_check_which_cannot_run_does_not_hold_the_lesson(self):
+        """No bootstrap to ask: the gate lets the step through rather than
+        claim madspace is missing after an install that worked."""
+
+        index, text = self._run(installed=False, failed=False,
+                                bootstrap_works=False)
+        self.assertEqual(index, 1)
+        self.assertNotIn('not in place yet', text)
+
+
 class BsmInterferenceDetourTest(_TutorialTestCase):
     """The pure-interference lesson is a side quest, not a step of the line.
 
@@ -3325,7 +3404,8 @@ class TutorialRunFilesTest(unittest.TestCase):
         self.run = os.path.join(self.dir, 'Events', 'run_01')
         os.makedirs(self.run)
         self.interface = type('Interface', (), {
-            '_done_export': (self.dir, 'madevent')})()
+            '_done_export': (self.dir, 'madevent'),
+            'options': {'pythia8_path': '/opt/pythia8'}})()
 
     def test_compressed_gridpack_commands_use_the_unpacked_directory(self):
         """With `compress` on, the run leaves gridpack.tar.gz: the lesson
@@ -3376,6 +3456,42 @@ class TutorialRunFilesTest(unittest.TestCase):
         text = mlm._plots_found(self.interface)
         self.assertIn('differential jet rates', text)
         self.assertIn(mlm.DJR_PLOT, step.text(self.interface))
+
+    def test_mlm_launch_waits_for_pythia8(self):
+        """Without Pythia8 the MLM lesson offers the install, keeps the card
+        question open (the run could not shower), and after a parton-level
+        run says why there is no plot."""
+
+        import madgraph.interface.tutorials.mlm as mlm
+
+        steps = tutorials.get('mlm').steps
+        install = [s for s in steps if s.title == 'install Pythia8'][0]
+        self.assertEqual(install.entry, 'install pythia8')
+        # from the welcome, `install pythia8` takes the detour and
+        # `generate` goes straight on
+        session = TutorialSession(tutorials.get('mlm'))
+        session.advance(0)
+        self.assertIs(session.step_for('install pythia8')[1], install)
+        self.assertEqual(session.step_for('generate p p > e+ ve')[1].title,
+                         'the sample without a jet')
+        # `skip N` in the version-mismatch advice lands on the launch step
+        self.assertEqual(steps[mlm._launch_step_number() - 1].title,
+                         'the MLM settings')
+        settings = [s for s in steps if s.title == 'the MLM settings'][0]
+
+        self.assertIsNone(settings.question_gate(self.interface, ''))
+        self.assertIn('already selected',
+                      settings.question_hint(self.interface))
+        self.assertNotIn('install pythia8', settings.text(self.interface))
+
+        self.interface.options = {'pythia8_path': None}
+        self.assertIn('Ctrl-C', settings.question_gate(self.interface, ''))
+        self.assertIn('not installed', settings.question_hint(self.interface))
+        self.assertNotIn('already selected',
+                         settings.question_hint(self.interface))
+        self.assertIn('MG7> install pythia8', settings.text(self.interface))
+        self.assertIn('stopped at parton level',
+                      mlm._plots_found(self.interface))
 
 
 class _CardQuestion(object):
@@ -3542,46 +3658,57 @@ class TutorialGatesTest(unittest.TestCase):
                 return self.name.replace('p p', 'g/u g/u') + ' WEIGHTED=3'
 
         interface = type('Interface', (), {})()
-        interface.history = ['import model sm', 'generate p p > t t~',
-                             'generate p p > t t~ j',
-                             'add process p p > t t~ j']
-        interface._curr_proc_defs = [_Definition('p p > t t~ j'),
-                                     _Definition('p p > t t~ j')]
+        interface.history = ['import model sm', 'generate p p > e+ ve',
+                             'generate p p > e+ ve j',
+                             'add process p p > e+ ve j']
+        interface._curr_proc_defs = [_Definition('p p > e+ ve j'),
+                                     _Definition('p p > e+ ve j')]
         refusal = mlm._jet_samples(interface)
-        self.assertIn('no sample without a jet', refusal)
-        self.assertIn('generate p p > t t~', refusal)
+        self.assertIn('two lines have the same number', refusal)
+        self.assertIn('generate p p > e+ ve\n', refusal)
         # named as the reader typed them
-        self.assertIn('  p p > t t~ j\n  p p > t t~ j', refusal)
+        self.assertIn('  p p > e+ ve j\n  p p > e+ ve j', refusal)
         self.assertNotIn('g/u', refusal)
         interface.history = []
-        interface._curr_proc_defs = [_Definition('p p > t t~'),
-                                     _Definition('p p > t t~ j')]
-        self.assertIsNone(mlm._jet_samples(interface))
+        interface._curr_proc_defs = [_Definition('p p > e+ ve'),
+                                     _Definition('p p > e+ ve j')]
+        steps = {step.title: step for step in mlm.tutorial.steps}
+        one_jet = steps['the sample with one jet']
+        two_jets = steps['the sample with two jets']
+        self.assertIsNone(one_jet.gate(interface, 'add process p p > e+ ve j'))
+        # the lesson after the two-jet sample waits for all three
+        self.assertIn('add process p p > e+ ve j j',
+                      two_jets.gate(interface, 'add process p p > e+ ve j'))
+        interface._curr_proc_defs.append(_Definition('p p > e+ ve j j'))
+        self.assertIsNone(two_jets.gate(interface, 'add process p p > e+ ve j j'))
         # `generate` where the lesson asks for `add process`
-        interface._curr_proc_defs = [_Definition('p p > t t~ j')]
+        interface._curr_proc_defs = [_Definition('p p > e+ ve j')]
         self.assertIn('starts the list of processes over', mlm._generate_aside(
-            interface, 'generate p p > t t~ j'))
-        interface._curr_proc_defs = [_Definition('p p > t t~')]
-        self.assertIn('add process p p > t t~ j', mlm._generate_aside(
-            interface, 'generate p p > t t~'))
+            interface, 'generate p p > e+ ve j'))
+        interface._curr_proc_defs = [_Definition('p p > e+ ve')]
+        self.assertIn('add process p p > e+ ve j', mlm._generate_aside(
+            interface, 'generate p p > e+ ve'))
         self.assertIsNone(mlm._generate_aside(interface, 'display processes'))
 
     def test_mlm_launch_question(self):
         import madgraph.interface.tutorials.mlm as mlm
+        self.interface.options = {'pythia8_path': '/somewhere/pythia8'}
         self.question(switch={'shower': 'OFF'}, run_card={'merging.xqcut': 30.0})
-        self.assertIn('shower=Pythia8', mlm._launch_gate(None, ''))
+        self.assertIn('shower=Pythia8', mlm._launch_gate(self.interface, ''))
         self.assertIn('shower=Pythia8', mlm._launch_progress(None, 'set events 4000'))
         self.question(switch={'shower': 'Pythia8'}, run_card={'merging.xqcut': 0.0})
-        self.assertIn('turns the MLM merging off', mlm._launch_gate(None, ''))
+        self.assertIn('turns the MLM merging off',
+                      mlm._launch_gate(self.interface, ''))
         self.assertIn('turns the MLM merging off',
                       mlm._launch_progress(None, 'set xqcut 0'))
         self.question(switch={'shower': 'Pythia8'}, run_card={'merging.xqcut': 5.0})
-        self.assertIsNone(mlm._launch_gate(None, ''))
+        self.assertIsNone(mlm._launch_gate(self.interface, ''))
         self.assertIn('very low', mlm._launch_progress(None, 'set xqcut 5'))
-        # Pythia8 not installed: nothing to switch on, not held
+        # Pythia8 not installed: held, with the install to do instead
+        self.interface.options = {'pythia8_path': None}
         self.question(switch={'shower': 'Not Avail.'},
                       run_card={'merging.xqcut': 30.0})
-        self.assertIsNone(mlm._launch_gate(None, ''))
+        self.assertIn('install pythia8', mlm._launch_gate(self.interface, ''))
         # a relaunch at the DJR lessons is answered with where its plots are
         self.assertIn('That was a new run', mlm._relaunch_aside(
             self.interface, 'launch MY_MLM_RUN'))

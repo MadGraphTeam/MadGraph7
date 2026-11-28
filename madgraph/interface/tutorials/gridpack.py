@@ -957,7 +957,7 @@ tutorial = Tutorial(
     section='advanced',
     ai_generated=False,
     order='sequence',
-    see_also=('lo', 'mg7'),
+    see_also=('lo', 'mlm'),
     steps=[
 
 Step('tutorial', """
