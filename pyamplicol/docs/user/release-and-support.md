@@ -547,7 +547,7 @@ worker processes (default 10; `benchmark.n_core`) with an estimated time to
 completion.
 
 Version `1.0.3` uses the Python dependencies of 1.0.2 (Symbolica 3.0.3
-from PyPI, SymJIT 2.28.3, ufo-model-loader 1.0.1). The native code builds
+from PyPI, SymJIT 2.28.5, ufo-model-loader 1.0.1). The native code builds
 Symbolica from symbolica-dev/symbolica's `community` branch (`d0424f9e`),
 NinjaRS and oneloopmaster at newer commits of their `main` branches (their
 sources pinned on that revision), and TIRust
@@ -613,7 +613,7 @@ settings
 Version `1.0.2` uses Python Symbolica 3.0.3 from PyPI (or a Symbolica
 Community build of symbolica-dev's `community` branch with
 symbolica-dev/symbolica#163), and the native code builds Symbolica from that
-branch and pull request at a pinned revision. It also uses SymJIT 2.28.3,
+branch and pull request at a pinned revision. It also uses SymJIT 2.28.5,
 ufo-model-loader 1.0.1, and NinjaRS and oneloopmaster from their `main`
 branches for the one-loop reduction. Tree and one-loop process artifacts
 load only in the version that wrote them, and the model compiler version is
