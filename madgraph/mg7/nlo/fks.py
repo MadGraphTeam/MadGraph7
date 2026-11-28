@@ -82,10 +82,12 @@ of lhaid (its densities and alpha_s at the scales of the run) and the PDF
 uncertainty of LHAPDF (FKSCrossSection with pdf_variations).
 
 Not covered yet: PDF schemes other than MSbar, densities of eMELA, photons
-of gamma-UPC and FxFx. The run refuses settings of MadFKS it would
-otherwise ignore: cuts by PDG code, functions of the user other than the
-scale (custom_fcts), more than one dynamical scale choice or PDF set, and
-beams of different energies.
+of gamma-UPC, dressed leptons with incoming photons or emission from the
+initial state (check_dressed of nlo.core) and FxFx. The run refuses
+settings of MadFKS it would otherwise ignore: cuts by PDG code, functions of
+the user other than the scale (custom_fcts), more than one dynamical scale
+choice or PDF set, beams of different energies, another frame of the
+matrix elements (me_frame) and PineAPPL grids.
 """
 
 import argparse
@@ -101,6 +103,7 @@ from madgraph.mg7.nlo.core import (  # noqa: F401 (the names the tests import)
     Runtime,
     born_cuts,
     born_topology,
+    check_dressed,
     default_histograms,
     integer,
     madspace,
@@ -137,6 +140,7 @@ class SubprocessIntegrand:
 
         self.name = os.path.basename(os.path.normpath(directory))
         self.context = context
+        check_dressed(directory, run_card)
         self.provider = FortranProvider(directory)
         self.configurations = self.provider.fks_configurations
         # the QED coupling of the model, and the factors of tagged photons

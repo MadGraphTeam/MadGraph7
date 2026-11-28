@@ -94,9 +94,8 @@ momentum fractions of the Born, which the inverse maps of the densities of
 the channels take with 1 - x. Relative errors of their real stream at the
 same points: e+ e- > j j with ISR 2.1% (9.3% with the dipole channels of the
 first driver), e+ e- > t t~ 0.37% (0.40%). Beams of elastic photons from
-protons (lpp
-2 and -2) take the equivalent-photon density of epa_proton of MadFKS
-(ElasticPhotonDensity). Neither the leptons nor the photons radiate QCD, so
+protons (lpp 2 and -2) take the equivalent-photon density of epa_proton of
+MadFKS (ElasticPhotonDensity). Neither the leptons nor the photons radiate QCD, so
 that their Borns have no K and P operators. The luminosities of all beams
 are those of NLOLuminosity (nlo_luminosity of madspace.nlo), which the FKS
 integrand takes too: the Born and the real over their flavors, and those of
@@ -115,11 +114,13 @@ NLOIterationState, see nlo.core), also with a MadNIS training
 (madnis_batches), with the histograms of CSHistograms (CSObservableHistograms
 of madspace).
 
-Not covered yet: PDF schemes other than MSbar, densities of eMELA, photons of gamma-UPC, the
-scale and PDF variations of reweight_scale and reweight_PDF and the Sudakov
-approximation of the EW corrections of --ewsudakov, which the run leaves out
-with a warning. The run refuses the settings of MadFKS it would otherwise
-ignore (check_run_card of nlo.core).
+Not covered yet: PDF schemes other than MSbar, densities of eMELA, photons
+of gamma-UPC, dressed leptons with incoming photons or emission from the
+initial state (check_dressed of nlo.core), the scale and PDF variations of
+reweight_scale and reweight_PDF and the Sudakov approximation of the EW
+corrections of --ewsudakov, which the run leaves out with a warning. The
+run refuses the settings of MadFKS it would otherwise ignore (check_run_card
+of nlo.core).
 """
 
 import argparse
@@ -137,6 +138,7 @@ from madgraph.mg7.nlo.core import (
     Runtime,
     born_cuts,
     born_topology,
+    check_dressed,
     integer,
     madspace,
     pdf_reweight,
@@ -394,6 +396,7 @@ class CSBornIntegrand(CSGeneratorIntegrand):
         self.name = os.path.basename(os.path.normpath(directory))
         self.directory = directory
         self.context = context
+        check_dressed(directory, run_card)
         self.provider = FortranProvider(directory)
         self.configurations = self.provider.fks_configurations
         if "ewsudakov" in self.configurations:

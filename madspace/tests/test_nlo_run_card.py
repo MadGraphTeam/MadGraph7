@@ -1,14 +1,18 @@
 """The settings of the run card the NLO drivers refuse (check_run_card of
 madgraph/mg7/nlo/core.py) rather than ignore: cuts by PDG code, functions of
-the user (custom_fcts), more than one dynamical scale choice or PDF set, and
-beams of different energies for scattering. The number of incoming
-particles of an output from its proc_characteristics.
+the user (custom_fcts), more than one dynamical scale choice or PDF set,
+beams of different energies for scattering, another frame of the matrix
+elements and PineAPPL grids. The processes the drivers refuse with dressed
+leptons (check_dressed): incoming photons and emission from the initial
+state. The number of incoming particles of an output from its
+proc_characteristics.
 """
 
+import json
 import os
 
 import pytest
-from madgraph.mg7.nlo.core import check_run_card, incoming_count
+from madgraph.mg7.nlo.core import check_dressed, check_run_card, incoming_count
 
 BASE = dict(
     ickkw=0,
@@ -90,3 +94,52 @@ def test_incoming_count(tmp_path):
     with open(tmp_path / "SubProcesses" / "proc_characteristics", "w") as f:
         f.write("  ninitial = 1 \n  nexternal = 3\n")
     assert incoming_count(str(tmp_path)) == 1
+
+
+@pytest.mark.parametrize("value", [[1, 3], "1,3", "[1, 2, 3]"])
+def test_matrix_element_frame(value):
+    check_run_card(dict(BASE, me_frame=[1, 2]))
+    check_run_card(dict(BASE, me_frame="1, 2"))
+    with pytest.raises(NotImplementedError, match="me_frame"):
+        check_run_card(dict(BASE, me_frame=value))
+
+
+@pytest.mark.parametrize("value", [True, "True", ".true."])
+def test_pineappl(value):
+    check_run_card(dict(BASE, pineappl="False"))
+    with pytest.raises(NotImplementedError, match="PineAPPL"):
+        check_run_card(dict(BASE, pineappl=value))
+
+
+def dressed_output(tmp_path, born, reals, emitters):
+    """A subprocess directory with the fks_configurations.json of a Born, its
+    real flavors and the emitters j_fks (from 1) of its configurations."""
+    configurations = dict(
+        nincoming=2,
+        born_flavors=[born],
+        real_flavors=[reals],
+        configurations=[dict(i_fks=len(born) + 1, j_fks=j) for j in emitters],
+    )
+    with open(tmp_path / "fks_configurations.json", "w") as stream:
+        json.dump(configurations, stream)
+    return str(tmp_path)
+
+
+def test_dressed(tmp_path):
+    """With dressed leptons a run takes the leptons of the beams with final
+    emitters (e+ e- > t t~ [QCD]), and refuses incoming photons (which MadFKS
+    takes with photons_from_lepton, with it off neither does) and emitters
+    among the incoming leptons (e+ e- > mu+ mu- [QED])."""
+    card = dict(BASE, lpp1=-3, lpp2=3, pdlabel="isronlyll")
+    ttx = dressed_output(tmp_path, [-11, 11, 6, -6], [[-11, 11, 6, -6, 21]], [3, 4])
+    check_dressed(ttx, card)
+    check_dressed(ttx, dict(card, lpp1=1, lpp2=1))
+    photon = dressed_output(tmp_path, [-11, 11, 13, -13], [[22, 11, 13, -13, 11]], [3])
+    with pytest.raises(NotImplementedError, match="incoming 22"):
+        check_dressed(photon, card)
+    check_dressed(photon, dict(card, photons_from_lepton=False))
+    # protons have their photons in their densities
+    check_dressed(photon, dict(card, lpp1=1, lpp2=1))
+    isr = dressed_output(tmp_path, [-11, 11, 13, -13], [[-11, 11, 13, -13, 22]], [1, 3])
+    with pytest.raises(NotImplementedError, match="initial state"):
+        check_dressed(isr, card)

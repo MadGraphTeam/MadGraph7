@@ -666,9 +666,10 @@ def check_run_card(run_card, incoming=2):
     cover, for processes of incoming particles. Settings of MadFKS that the
     driver would otherwise ignore are among them: cuts by PDG code, the
     functions of the user (custom_fcts, such as dummy_cuts), more than one
-    dynamical scale choice or PDF set, and beams of different energies (the
-    lab frame of the cuts and histograms is the center-of-mass frame of the
-    beams)."""
+    dynamical scale choice or PDF set, beams of different energies (the lab
+    frame of the cuts and histograms is the center-of-mass frame of the
+    beams), another frame of the matrix elements (me_frame) and PineAPPL
+    grids."""
     if integer(run_card.get("ickkw", 0)) != 0:
         raise NotImplementedError("nlo.core: no FxFx merging (ickkw)")
     for key in ("pt_min_pdg", "pt_max_pdg", "mxx_min_pdg"):
@@ -706,6 +707,46 @@ def check_run_card(run_card, incoming=2):
         raise NotImplementedError("nlo.core: no photons of gamma-UPC")
     if integer(run_card.get("pdfscheme", 0)) != 0:
         raise NotImplementedError("nlo.core: only the MSbar PDF scheme")
+    frame = [str(entry).strip("[] ") for entry in entries(run_card.get("me_frame"))]
+    frame = [integer(entry) for entry in frame if entry] or [1, 2]
+    if frame != [1, 2]:
+        raise NotImplementedError(
+            f"nlo.core: the matrix elements in the frame of the incoming "
+            f"particles only, not me_frame {frame}"
+        )
+    if flag(run_card.get("pineappl", False)):
+        raise NotImplementedError("nlo.core: no PineAPPL grids")
+
+
+def check_dressed(directory, run_card):
+    """Raises NotImplementedError for what the drivers do not cover with the
+    dressed leptons of the run card, for the FKS configurations of the
+    subprocess directory (its fks_configurations.json, read before the
+    provider is built): incoming partons other than the leptons of the beams,
+    such as their photons (which MadFKS takes with photons_from_lepton, and
+    with it off gives zero as the drivers do), and emitters among the
+    incoming particles (the QED corrections of their initial state)."""
+    if beam_kind(run_card) != "dressed":
+        return
+    with open(os.path.join(directory, "fks_configurations.json")) as stream:
+        configurations = json.load(stream)
+    if configurations["nincoming"] != 2:
+        return
+    leptons = [DRESSED_LEPTONS[integer(run_card[f"lpp{k}"])] for k in (1, 2)]
+    photons = flag(run_card.get("photons_from_lepton", True))
+    flavors = list(configurations["born_flavors"])
+    flavors += [flavor for real in configurations["real_flavors"] for flavor in real]
+    for flavor in flavors:
+        for pdg, lepton in zip(flavor[:2], leptons):
+            if pdg != lepton and (photons or pdg != 22):
+                raise NotImplementedError(
+                    f"nlo.core: dressed leptons {leptons} with an incoming {pdg}"
+                )
+    if any(c["j_fks"] <= 2 for c in configurations["configurations"]):
+        raise NotImplementedError(
+            "nlo.core: dressed leptons with emission from the initial state "
+            "(QED corrections)"
+        )
 
 
 class DressedLeptons:
