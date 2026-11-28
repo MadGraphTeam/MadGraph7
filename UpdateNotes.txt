@@ -25,7 +25,6 @@ ANNOUNCEMENT:
        bookkeeping). Each diagram now has its own propagators; for p p > e+ ve + 0,1,2 jets
        this moves the g q > e+ ve g q and g q~ > e+ ve g q~ contributions by +0.6% and -0.4%
        (same seed) and the total by 0.01%; every other subprocess is clustered as before.
-||||||| 4f3c046af2
    RF: MC@NLO events (also FxFx and MC@NLO-Delta): AQCDUP was the alpha_s left over from the
        last phase-space evaluation (typically a real emission or MC term of another FKS
        sector or fold), not that of the event: for p p > e+ e- [QCD] it was right for 1 of
