@@ -7754,13 +7754,16 @@ class RunCardMG7(RunCard):
         #   "madevent":        follow each beam's parton line and use
         #                      (s_jlast1 s_jcentral1 s_jlast2 s_jcentral2)^(1/4),
         #                      with a separate factorisation scale per beam.
-        # "madevent" by default, with clustering_measure and clustering_history:
-        # the MLM clustering of madevent. "set mlm mg7" switches the three to
-        # FxFx's choices (clustering_mean, fxfx, all_diagrams); with them the
-        # q* > q W clustering takes half of the q g > W q jets into the core,
-        # which Pythia8 then leaves unmatched, and the merged jet rates of
-        # W + jets dip by 15-20 % just above qCut.
-        self.add_toml_param('beam', 'scale_scheme', "madevent",
+        # The defaults are mg7's MLM clustering (set mlm mg7, _MLM_MG7): FxFx's
+        # scales (clustering_mean) and measure (fxfx), reclustered as madevent
+        # does (clustering_history "madevent") along a diagram drawn from its
+        # propagators (clustering_diagram_weight "propagator"), the same for
+        # madmatrix and [amplicol]. "set mlm madevent" switches to madevent's
+        # (_MLM_MADEVENT). Over all diagrams at once (clustering_history
+        # "all_diagrams"), the fxfx measure takes the q* > q W clustering for
+        # half of the q g > W q jets, which Pythia8 then leaves unmatched: the
+        # merged jet rates of W + jets dip by 15-20 % just above qCut.
+        self.add_toml_param('beam', 'scale_scheme', "clustering_mean",
             allowed=['clustering_mean', 'madevent'],
             comment="how mu_R and mu_F are read off the MLM clustering history",
             hidden=True)
@@ -7824,7 +7827,7 @@ class RunCardMG7(RunCard):
         #               LO clustering does: the massless one's transverse mass
         #               for a massless-massive pair, the kt measure otherwise
         # Only read by madmatrix, when dynamical_scale_choice = "mlm" or "ckkwl".
-        self.add_toml_param('beam', 'clustering_measure', "madevent",
+        self.add_toml_param('beam', 'clustering_measure', "fxfx",
             allowed=['fxfx', 'madevent'],
             comment="measure scoring a candidate MLM final-state clustering",
             hidden=True)
@@ -7866,8 +7869,10 @@ class RunCardMG7(RunCard):
         #                 needs no diagram weights: it works for [amplicol]
         #                 (the planar diagrams of the event's colour flow) and
         #                 costs no extra evaluation.
-        #   "auto":       "amplitude" for madmatrix, "propagator" for [amplicol].
-        self.add_toml_param('beam', 'clustering_diagram_weight', "auto",
+        #   "auto":       "amplitude" for madmatrix, "propagator" for [amplicol]
+        #                 (set mlm madevent).
+        # "propagator" by default (set mlm mg7).
+        self.add_toml_param('beam', 'clustering_diagram_weight', "propagator",
             allowed=['auto', 'amplitude', 'propagator'],
             comment="how clustering_history diagram / madevent picks an event's diagram",
             hidden=True)
@@ -9012,16 +9017,18 @@ class RunCardMG7(RunCard):
             items.append((key, val))
         return items
 
-    MLM_MODE_HELP = ("the mode is 'madevent' (the MLM clustering as madevent "
-                     "does it, the default) or 'mg7' (FxFx's scales and "
-                     "measure, over all diagrams at once)")
+    MLM_MODE_HELP = ("the mode is 'mg7' (FxFx's scales and measure, "
+                     "reclustered as madevent does along a diagram drawn from "
+                     "its propagators, the default) or 'madevent' (the MLM "
+                     "clustering as madevent does it)")
 
     def set_mlm_mode(self, mode, user=False):
         """MLM merging (dynamical_scale_choice "mlm") with the clustering
-        options of ``mode``: "madevent" as madevent does it
-        (``_MLM_MADEVENT``, the card's defaults), "mg7" with FxFx's scales and
-        measure over all diagrams (``_MLM_MG7``). The merging cut is left to
-        the caller. Returns the keys set, in order."""
+        options of ``mode``: "mg7", the card's defaults (``_MLM_MG7``), with
+        FxFx's scales and measure, reclustered as madevent does along a
+        diagram drawn from its propagators; "madevent" as madevent does it
+        (``_MLM_MADEVENT``). The merging cut is left to the caller. Returns
+        the keys set, in order."""
         if mode == 'madevent':
             values = self._MLM_MADEVENT
         elif mode == 'mg7':
@@ -9112,9 +9119,9 @@ class RunCardMG7(RunCard):
             put('cuts.max_jet_flavor', flavours)
 
         elif name == 'mlm':
-            # "set mlm madevent": MLM merging with every clustering option
-            # at madevent's choice (the defaults); "set mlm mg7": with
-            # FxFx's scales and measure over all diagrams
+            # "set mlm mg7": MLM merging with mg7's clustering (the
+            # defaults); "set mlm madevent": with every clustering option at
+            # madevent's choice
             for key in self.set_mlm_mode(text.lower(), user=True):
                 changes[key] = self[key]
             # no merging cut, no merged sample: take madevent's default
@@ -10351,22 +10358,30 @@ class RunCardMG7(RunCard):
     # setclscales' hard-coded 2 GeV floor. jet_radius, max_jet_flavor and
     # mlm_shower_start are not here: madevent has them as run_card
     # parameters too (d, maxjetflavor, mlm_shower_start).
+    # The diagram madevent reclusters along is its integration channel's,
+    # drawn with |A_i|^2 (sde_strategy 1): "auto" draws it with |A_i|^2 for
+    # madmatrix, from the propagators for [amplicol], which has no
+    # single-diagram weights.
     _MLM_MADEVENT = collections.OrderedDict([
         ('beam.scale_scheme', 'madevent'),
         ('beam.clustering_measure', 'madevent'),
         ('beam.clustering_history', 'madevent'),
+        ('beam.clustering_diagram_weight', 'auto'),
         ('beam.jet_scale_scheme', 'production'),
         ('beam.parton_line_scheme', 'goodjet'),
         ('beam.alphas_reweighting', 'per_vertex'),
         ('beam.pdf_reweighting', True),
         ('scale.min_scale', 2.0),
     ])
-    # set_mlm_mode('mg7'): FxFx's scales and measure, over all diagrams at
-    # once (one matrix element evaluation per event)
+    # set_mlm_mode('mg7'), the card's defaults: FxFx's scales and measure,
+    # reclustered as madevent does along a diagram drawn from its propagators,
+    # with no matrix-element input (one evaluation per event, the same for
+    # madmatrix and [amplicol])
     _MLM_MG7 = collections.OrderedDict([
         ('beam.scale_scheme', 'clustering_mean'),
         ('beam.clustering_measure', 'fxfx'),
-        ('beam.clustering_history', 'all_diagrams'),
+        ('beam.clustering_history', 'madevent'),
+        ('beam.clustering_diagram_weight', 'propagator'),
         ('beam.jet_scale_scheme', 'production'),
         ('beam.parton_line_scheme', 'goodjet'),
         ('beam.alphas_reweighting', 'per_vertex'),

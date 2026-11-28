@@ -5,6 +5,18 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: MLM: mg7's own clustering is the default again (set mlm mg7): FxFx's scales and measure,
+       now reclustered as madevent does (clustering_history = "madevent") along a diagram drawn
+       from its propagators (clustering_diagram_weight = "propagator"), with one matrix-element
+       evaluation per event and the same for madmatrix and [amplicol]. Over all diagrams, as
+       before, the fxfx measure put the jet of about half of the q g > W q events into the core
+       process, where Pythia8 leaves it unmatched: the merged d01 of W + 0,1,2 jets dipped by
+       20 % just above qCut. Now (W + 0,1,2 jets, xqcut 20, Q_cut 30, 2 10^5 events) the
+       merged rate is 1.000 +- 0.003 of madevent's and d01 1.014 +- 0.008 between xqcut and
+       Q_cut, 1.001 +- 0.007 above (chi2 of d01, d12, d23: 27, 23, 12 for 25, 22, 19 bins).
+       set mlm madevent keeps madevent's scales and measure, with the diagram drawn from
+       |A_i|^2 for madmatrix (clustering_diagram_weight = "auto"). The MLM tutorial describes
+       both modes.
    OM: MLM: clustering_history = "diagram" / "madevent" can draw the diagram of an event from
        its propagators (hidden beam.clustering_diagram_weight = "propagator"): in proportion
        to prod (|p^2|+m^2)/((p^2-m^2)^2+m^2 Gamma^2), the Breit-Wigner of sde_strategy =

@@ -323,6 +323,13 @@ The matching itself happens in Pythia8. It uses its own scale, `qCut`. MG7
 sets it to the larger of `xqcut` + 20 GeV and 1.5 times `xqcut`, so 50 GeV
 here, unless you choose another value in the Pythia8 card.
 
+MG7 finds the scales of each event by clustering it back to a core process.
+It can do this in two ways:
+
+  set mlm mg7         the default: the scales of FxFx (the NLO merging),
+                      the same for every matrix element, [amplicol] too
+  set mlm madevent    as MadEvent does, to compare with a MadEvent sample
+
 `shower=Pythia8` is already selected above. Lower the number of events, then
 press Enter.
 
@@ -399,6 +406,8 @@ merging scales, change them here, for example:
 
   set xqcut 40                  `qCut` follows it
   set JetMatching:qCut 60       `qCut` itself, at least 1.5 times `xqcut`
+  set mlm madevent              the scales as MadEvent finds them
+                                (`set mlm mg7` goes back)
 
 Then press Enter. The new run makes its own DJR plots.
 """
@@ -648,11 +657,20 @@ The highest jet sample is inclusive. Here, jet sample 2 also contains events
 with a third jet, from the shower. For more jets, add the next process,
 `add process p p > e+ ve j j j`.
 
+The scales of each event come from clustering it back, in one of two modes.
+The default, `set mlm mg7`, takes FxFx's scales and works the same for every
+matrix element, [amplicol] included. `set mlm madevent` takes the scales as
+MadEvent does, to compare with a MadEvent sample. Both hand over smoothly at
+qCut. They differ in the choice of scales, so the jet rates of a sample
+change a little from one mode to the other.
+
 In short:
 
   * Add one process per jet multiplicity. MG7 then sets up MLM on its own.
   * `xqcut` in the run card and `qCut` in the Pythia8 card set the merging
     scales.
+  * `set mlm mg7` (the default) or `set mlm madevent` chooses how the scales
+    are found.
   * `shower=Pythia8`, on by default for MLM, showers and matches the
     events. The DJR plots are in `HTML/<run>/<tag>_PY8_plots`.
 

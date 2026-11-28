@@ -3178,8 +3178,9 @@ class TestRunCardMG7(unittest.TestCase):
 
     def test_set_mlm_modes(self):
         """set mlm madevent: MLM merging with every clustering option at
-        madevent's choice, the card's defaults; set mlm mg7: FxFx's scales
-        and measure over all diagrams"""
+        madevent's choice; set mlm mg7, the card's defaults: FxFx's scales
+        and measure, reclustered as madevent does along a diagram drawn from
+        its propagators"""
         default = bannermod.RunCardMG7()
         rc = bannermod.RunCardMG7()
         # options moved away from madevent's beforehand
@@ -3193,6 +3194,7 @@ class TestRunCardMG7(unittest.TestCase):
         expected = {'beam.scale_scheme': 'madevent',
                     'beam.clustering_measure': 'madevent',
                     'beam.clustering_history': 'madevent',
+                    'beam.clustering_diagram_weight': 'auto',
                     'beam.jet_scale_scheme': 'production',
                     'beam.parton_line_scheme': 'goodjet',
                     'beam.alphas_reweighting': 'per_vertex',
@@ -3201,19 +3203,19 @@ class TestRunCardMG7(unittest.TestCase):
         for key, val in expected.items():
             self.assertEqual(rc[key], val, key)
             self.assertEqual(changes[key], val, key)
-            # madevent's clustering is the default
-            self.assertEqual(default[key], val, key)
-        # mg7 mode: FxFx's scales and measure, over all diagrams
+        # mg7 mode, the card's defaults
         rc.set('merging.xqcut', 20.0)
         rc.set('beam.clustering_mean_pdf_ladder', False)
         rc.set_lo_param('mlm', 'mg7')
         self.assertEqual(rc['scale']['dynamical_scale_choice'], 'mlm')
         mg7 = dict(expected, **{'beam.scale_scheme': 'clustering_mean',
                                 'beam.clustering_measure': 'fxfx',
-                                'beam.clustering_history': 'all_diagrams',
+                                'beam.clustering_history': 'madevent',
+                                'beam.clustering_diagram_weight': 'propagator',
                                 'beam.clustering_mean_pdf_ladder': True})
         for key, val in mg7.items():
             self.assertEqual(rc[key], val, key)
+            self.assertEqual(default[key], val, key)
         # and back
         rc.set_lo_param('mlm', 'madevent')
         for key, val in expected.items():

@@ -828,10 +828,13 @@ class MG7CmdTest(unittest.TestCase):
         self.assertEqual(obj.run_card['scale.dynamical_scale_choice'], 'mlm')
         self.assertEqual(beam['scale_scheme'], 'madevent')
         self.assertEqual(beam['clustering_history'], 'madevent')
+        self.assertEqual(beam['clustering_diagram_weight'], 'auto')
         self.assertEqual(obj.run_card['merging']['xqcut'], 30.0)
         obj.do_set('mlm mg7')
         self.assertEqual(beam['scale_scheme'], 'clustering_mean')
         self.assertEqual(beam['clustering_measure'], 'fxfx')
+        self.assertEqual(beam['clustering_history'], 'madevent')
+        self.assertEqual(beam['clustering_diagram_weight'], 'propagator')
         obj.do_set('d 0.7')
         self.assertEqual(obj.run_card['merging.jet_radius'], 0.7)
         self.assertIn('run', obj.modified_card)
@@ -2624,16 +2627,17 @@ class MG7CkkwlMergingCutTest(unittest.TestCase):
         self.assertEqual(self.launch.mlm_clustering_history(card), 'all_diagrams')
 
     def test_the_history_diagram_weight(self):
-        """auto: |A_i|^2 where the matrix element has single-diagram weights
-        (madmatrix), the propagators otherwise ([amplicol]), which cannot be
-        asked for |A_i|^2."""
+        """The propagators by default (set mlm mg7), for every matrix element;
+        auto (set mlm madevent): |A_i|^2 where the matrix element has
+        single-diagram weights (madmatrix), the propagators otherwise
+        ([amplicol]), which cannot be asked for |A_i|^2."""
         card = bannermod.RunCardMG7()
         weight = self.launch.mlm_diagram_weight
-        self.assertEqual(card['beam']['clustering_diagram_weight'], 'auto')
-        self.assertEqual(weight(card), 'amplitude')
-        self.assertEqual(weight(card, amplitudes=False), 'propagator')
-        card.set('beam.clustering_diagram_weight', 'propagator')
+        self.assertEqual(card['beam']['clustering_diagram_weight'], 'propagator')
         self.assertEqual(weight(card), 'propagator')
+        self.assertEqual(weight(card, amplitudes=False), 'propagator')
+        card.set('beam.clustering_diagram_weight', 'auto')
+        self.assertEqual(weight(card), 'amplitude')
         self.assertEqual(weight(card, amplitudes=False), 'propagator')
         card.set('beam.clustering_diagram_weight', 'amplitude')
         self.assertEqual(weight(card), 'amplitude')
