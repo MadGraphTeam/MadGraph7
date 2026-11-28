@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from ..api.errors import GenerationError
@@ -444,6 +445,24 @@ def _sector_intermediate_order_words(
     """
 
     physical_words = sector.color_words
+    if (
+        sector.kind == "lines-and-traces"
+        and len(sector.open_color_lines) > 1
+        and process is not None
+        and process.color_accuracy == "lc"
+    ):
+        # A leading-colour lines-and-traces sector is built on its own, with
+        # no block-order aliases: one traversal of its open lines does not
+        # hold every tree (three lines beside a trace lost and doubled trees).
+        # Its open lines take the compatible traversals of open-line sectors;
+        # the closed traces follow.
+        open_lines = replace(sector, kind="open-lines", closed_traces=())
+        return (
+            *_sector_intermediate_order_words(
+                open_lines, include_compatible_traversals=True, process=process
+            ),
+            *sector.closed_traces,
+        )
     if not include_compatible_traversals:
         if (
             sector.kind in {"open-lines", "lines-and-traces"}
