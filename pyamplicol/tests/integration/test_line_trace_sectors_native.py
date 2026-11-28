@@ -1083,7 +1083,12 @@ def test_only_groupings_proved_rootless_leave_the_plan(
             grouping for grouping in candidates if len(grouping) <= orders["HIG"]
         )
         if process == "t t~ > g g g g" and orders["HIG"] >= 2:
-            assert ((3, 4), (5, 6)) in groupings
+            # Each pairing of the four gluons into two traces closes in a
+            # tree (the first pair on a gluon between two Higgs attachments).
+            for pairing in (((3, 4), (5, 6)), ((3, 5), (4, 6)), ((3, 6), (4, 5))):
+                assert pairing in groupings, pairing
+        if process == "t t~ > g g g g" and orders == {"QCD": 0, "QED": 1, "HIG": 3}:
+            assert len(groupings) == 10
 
 
 # --- four-Higgs contacts whose Higgs legs end in closed gluon traces --------
