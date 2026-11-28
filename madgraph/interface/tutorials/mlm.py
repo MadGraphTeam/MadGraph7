@@ -296,8 +296,8 @@ The run card already holds the MLM settings.
 over from the shower. Jets above it come from the matrix element.
 
 The matching itself happens in Pythia8. It uses its own scale, `qCut`. MG7
-sets it to 1.5 times `xqcut` unless you choose another value in the Pythia8
-card.
+sets it to the larger of `xqcut` + 20 GeV and 1.5 times `xqcut`, so 50 GeV
+here, unless you choose another value in the Pythia8 card.
 
 `shower=Pythia8` is already selected above. Lower the number of events, then
 press Enter.
@@ -429,7 +429,7 @@ Step('shell', lambda interface: """
 `d01` is the kt scale where a showered event goes from zero to one jet,
 `d12` from one to two, and so on. The plots show their log10, as the MLM
 matching clusters the event: without the leptons, before hadronization. In
-`d01`, jet sample 0 stops at log10(qCut), about 1.65 here: below it the
+`d01`, jet sample 0 stops at log10(qCut), about 1.7 here: below it the
 shower makes the jet. Jet samples 1 and 2 take over above it, where the
 matrix element makes the jet. `d12` shows the same hand-over between jet
 samples 1 and 2. The **sum** should be smooth across log10(qCut). A step or

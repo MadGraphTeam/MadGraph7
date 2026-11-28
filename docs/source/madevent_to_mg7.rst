@@ -154,7 +154,7 @@ MLM merging
 As MadEvent, MG7 sets up MLM merging by itself when the process has several jet
 multiplicities (for example ``p p > w+`` with ``add process p p > w+ j``): the scale choice
 ``"mlm"``, a merging cut ``xqcut = 30`` GeV and no jet ``delta_r`` cuts. The shower then does
-the jet matching (``ickkw = 1``, ``JetMatching:qCut = 1.5 xqcut``, and
+the jet matching (``ickkw = 1``, ``JetMatching:qCut = max(xqcut + 20 GeV, 1.5 xqcut)``, and
 ``JetMatching:coneRadius`` equal to ``merging.jet_radius``). It is not set up for an output
 with ``[amplicol]`` subprocesses.
 
