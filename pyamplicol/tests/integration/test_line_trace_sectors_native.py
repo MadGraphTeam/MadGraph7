@@ -34,6 +34,7 @@ import importlib.util
 import json
 import math
 from contextlib import contextmanager
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -738,9 +739,15 @@ def test_identical_gluons_permute_the_flows_of_three_traces(
         )
 
 
-@_NIGHTLY
-@pytest.mark.parametrize("mode", ("recurrence", "on-the-fly"))
-@pytest.mark.parametrize("process", ("h g > g g g g g", "t t~ > g g g g h"))
+@pytest.mark.parametrize(
+    ("process", "mode"),
+    [
+        pytest.param("t t~ > g g g g h", "recurrence"),
+        pytest.param("t t~ > g g g g h", "on-the-fly", marks=_NIGHTLY),
+        pytest.param("h g > g g g g g", "recurrence", marks=_NIGHTLY),
+        pytest.param("h g > g g g g g", "on-the-fly", marks=_NIGHTLY),
+    ],
+)
 def test_four_higgs_contacts_on_closed_traces_match_madgraph_at_full_colour(
     generate, process: str, mode: str
 ) -> None:
@@ -752,4 +759,87 @@ def test_four_higgs_contacts_on_closed_traces_match_madgraph_at_full_colour(
     runtime = Runtime.load(generate(process, mode, "full", reference["orders"]))
     _assert_rows_close(
         _real(runtime.evaluate(reference["points"])), reference["full"], process
+    )
+
+
+# Four-Higgs contacts without closed traces (one, two and three internal Higgs
+# legs, and Higgs legs ending in gluon pairs without a trace beside them): the
+# values of the released version, at full colour, in both modes. The states
+# of these processes hold no closed trace, so the canonical order of closed
+# factors does not reach them.
+_CONTACT_CONTROLS = (
+    pytest.param(
+        "heft",
+        "g g > h h h",
+        (8.610420218035171e-12, 7.205095211568768e-12, 7.12842422785397e-12),
+        id="g-g-to-h-h-h",
+    ),
+    pytest.param(
+        "sm",
+        "h h > t t~ t t~",
+        (2.2150780497696102e-08, 1.59835889387043e-09, 1.9200652946087653e-09),
+        id="h-h-to-t-t-t-t",
+    ),
+    pytest.param(
+        "sm",
+        "z z > z z z z h",
+        (4.896353187796367e-17, 4.8297018433821835e-17, 7.192569596381225e-17),
+        id="z-z-to-z-z-z-z-h",
+    ),
+    pytest.param(
+        "sm",
+        "t t~ > t t~ t t~ h",
+        (3.001149509279482e-14, 7.077229434161161e-14, 8.513556363213747e-14),
+        id="t-t-to-t-t-t-t-h",
+        marks=_NIGHTLY,
+    ),
+)
+_CONTROL_MASSES = {"t": 173.0, "t~": 173.0, "h": 125.0, "z": 91.188}
+
+
+def _control_points(process: str) -> list[list[list[float]]]:
+    from pyamplicol.generation.phase_space import massive_rambo_final_state
+
+    legs = process.replace(">", "").split()
+    masses = [_CONTROL_MASSES.get(leg, 0.0) for leg in legs]
+    energy = 1500.0 if sum(masses) < 1200 else 2.0 * sum(masses)
+    m1, m2 = masses[:2]
+    p = math.sqrt((energy**2 - (m1 + m2) ** 2) * (energy**2 - (m1 - m2) ** 2))
+    p /= 2 * energy
+    return [
+        [
+            [math.hypot(p, m1), 0.0, 0.0, p],
+            [math.hypot(p, m2), 0.0, 0.0, -p],
+            *(
+                list(momentum)
+                for momentum in massive_rambo_final_state(
+                    len(masses) - 2, sqrt_s=energy, masses=masses[2:], seed=seed
+                )
+            ),
+        ]
+        for seed in (5322, 193, 17302)
+    ]
+
+
+@pytest.mark.parametrize("mode", _CONTACT_MODES)
+@pytest.mark.parametrize(("model", "process", "released"), _CONTACT_CONTROLS)
+def test_four_higgs_contacts_without_closed_traces_keep_their_values(
+    tmp_path: Path, model: str, process: str, released, mode: str
+) -> None:
+    if importlib.util.find_spec("pyamplicol._rusticol") is None:
+        pytest.skip("the Rusticol extension has not been built")
+    config = _config(mode, "full", {})
+    config = replace(config, process=ProcessConfig())
+    Generator(config).generate(
+        process,
+        tmp_path / "artifact",
+        model=(
+            ModelSource.built_in_sm()
+            if model == "sm"
+            else ModelSource.built_in_sm_heft()
+        ),
+    )
+    runtime = Runtime.load(tmp_path / "artifact")
+    _assert_rows_close(
+        _real(runtime.evaluate(_control_points(process))), released, process
     )
