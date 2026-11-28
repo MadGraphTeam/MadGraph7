@@ -1063,3 +1063,103 @@ def test_an_equivalent_spelling_in_a_sidecar_is_another_model(tmp_path, edit):
     edited = raw_loop_model_from_dict(payload)
     assert real_mass_logarithms(edited) == "source"
     assert abs(_dmb(edited) - _SOURCE_DMB) <= 1e-15
+
+
+# --------------------------------- numeric external values in every spelling
+
+
+def test_an_external_number_in_another_python_spelling_is_the_same_model(tmp_path):
+    """The reviewer's r7 counterexample, live: two copies of the shipped UFO
+    that differ only in the external MT literal (``82.0`` / ``8_2.0``) are
+    the shipped model (its certificate, the principal reading) and serve the
+    same value dMB_tMass_UV_EW[0] at MT = ymt = 82, MB = ymb = 4.7."""
+
+    from ufo_model_loader.raw import imported_ufo_module
+
+    from pyamplicol.loops.scalar_frontend import real_mass_logarithms
+    from pyamplicol.loops.shipped_profiles import real_mass_sheet_certificate
+    from pyamplicol.models.loop_import import capture_raw_loop_model
+
+    line = "               value = 172,\n               texname = '\\\\text{MT}',"
+    captured = {}
+    for label, literal in (("plain", "82.0"), ("separated", "8_2.0")):
+        copy = _recorded_copy(tmp_path / label)
+        source = copy / "parameters.py"
+        text = source.read_text()
+        assert text.count(line) == 1
+        source.write_text(text.replace(line, line.replace("172", literal)))
+        with imported_ufo_module(copy) as module:
+            assert module.parameters.MT.value == 82
+            captured[label] = capture_raw_loop_model(module)
+        (mt,) = [
+            r for r in captured[label].collections["parameters"] if r["name"] == "MT"
+        ]
+        assert mt["fields"]["value"]["expression"] == literal
+    with imported_ufo_module(_recorded_copy(tmp_path / "shipped")) as module:
+        shipped = capture_raw_loop_model(module)
+    for label, raw in captured.items():
+        assert real_mass_logarithms(raw) == "principal", label
+        assert real_mass_sheet_certificate(raw) == real_mass_sheet_certificate(
+            shipped
+        ), label
+        assert _dmb(raw) == pytest.approx(_PRINCIPAL_DMB, rel=1e-12, abs=0.0), label
+
+
+@pytest.mark.parametrize("override", ["82.0", "8_2.0", "0x52", "0o122", "(0x52/1)"])
+def test_a_numeric_value_override_in_any_python_spelling_keeps_the_reading(
+    override,
+):
+    """The supported ``value_overrides`` route on the untouched shipped UFO:
+    MT given as ``8_2.0``, ``0x52`` (or another real Python spelling of 82)
+    is recognised as a number and serves the value of MT = 82.0."""
+
+    from pathlib import Path
+
+    import pyamplicol
+    from pyamplicol.loops.scalar_frontend import real_mass_logarithms
+
+    base = Path(pyamplicol.__file__).parent / "assets" / "models" / "ufo"
+    shipped = _raw(base / "loop_qcd_qed_sm", "with_b_mass")
+    (mt,) = [r["id"] for r in shipped.collections["parameters"] if r["name"] == "MT"]
+    raw = load_raw_loop_model(
+        str(base / "loop_qcd_qed_sm"),
+        restriction="with_b_mass",
+        value_overrides={("parameters", mt): override},
+    )
+    assert real_mass_logarithms(raw) == "principal"
+    assert _dmb(raw) == pytest.approx(_PRINCIPAL_DMB, rel=1e-12, abs=0.0)
+
+
+def test_the_recogniser_accepts_what_the_front_end_lowers_as_that_number():
+    """What is recognised as an external number is what the scalar front end
+    lowers as that number, and a text the front end refuses (non-ASCII
+    digits, a leading zero, a doubled separator, leading whitespace) is not
+    recognised: such an override is another model, read as written."""
+
+    from pathlib import Path
+
+    import pyamplicol
+    from pyamplicol._internal.declaration_fingerprint import is_numeric_text
+    from pyamplicol.loops.scalar_frontend import (
+        ScalarFunctionLibrary,
+        real_mass_logarithms,
+    )
+
+    base = Path(pyamplicol.__file__).parent / "assets" / "models" / "ufo"
+    shipped = _raw(base / "loop_qcd_qed_sm", "with_b_mass")
+    library = ScalarFunctionLibrary(shipped)
+    eighty_two = library.lower("82").value
+    for text in ("82.0", "8_2.0", "0x52", "0o122", "0b1010010", "(0x52/1)", "+82"):
+        assert is_numeric_text(text), text
+        assert library.lower(text).value == eighty_two, text
+    for text in ("\uff18\uff12", "082", "8__2.0", " 82.0"):
+        assert not is_numeric_text(text), text
+        with pytest.raises(SyntaxError):
+            library.lower(text)
+    (mt,) = [r["id"] for r in shipped.collections["parameters"] if r["name"] == "MT"]
+    raw = load_raw_loop_model(
+        str(base / "loop_qcd_qed_sm"),
+        restriction="with_b_mass",
+        value_overrides={("parameters", mt): "\uff18\uff12"},
+    )
+    assert real_mass_logarithms(raw) == "source"

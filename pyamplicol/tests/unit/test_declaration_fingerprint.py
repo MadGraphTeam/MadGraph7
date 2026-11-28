@@ -24,6 +24,7 @@ import pytest
 from pyamplicol._internal.declaration_fingerprint import (
     CHECKED_PYTHON_VERSIONS,
     is_numeric_text,
+    literal_fraction,
     sheet_certificate,
 )
 
@@ -80,17 +81,60 @@ def test_the_interpreter_is_one_the_fingerprint_was_checked_on():
         ("complex(1)", False),
         ("True", False),
         ("inf", False),
-        ("1_000", False),
+        ("1_000", True),
+        ("8_2.0", True),
+        ("0x52", True),
+        ("0o122", True),
+        ("0b1010010", True),
+        ("-0x52", True),
+        ("(0x52/1_0)", True),
+        ("complex(8_2.0, 0x0)", True),
+        ("82.", True),
+        ("82.0 ", True),
+        ("(82/0x0)", False),
+        ("8__2.0", False),
+        ("07", False),
+        (" 82.0", False),
+        ("82j", False),
+        ("--82", False),
+        ("82 # c", False),
+        ("\uff11\uff12", False),
         ("reglogp(1)", False),
         ("", False),
     ],
 )
 def test_numeric_external_values(text, numeric):
-    """The numeric representations of an external value (a strict grammar,
-    no parser): signed int and float literals, the exact ratio (p/q) with
-    q != 0, and complex(a, b) of those."""
+    """The numeric representations of an external value, in the tokens of
+    Python's own tokenizer of a text Python parses (the scalar front end's
+    reading of numbers): signed real int and float literals in any Python
+    spelling (digit separators, base prefixes), the exact ratio (p/q) of
+    integer literals with q != 0, and complex(a, b) of those. A text Python
+    does not parse (non-ASCII digits, a leading zero, leading whitespace in
+    an expression) is none, nor is an imaginary literal."""
 
     assert is_numeric_text(text) is numeric
+
+
+@pytest.mark.parametrize(
+    ("token", "value"),
+    [
+        ("82", 82),
+        ("8_2.0", 82),
+        ("0x52", 82),
+        ("0o122", 82),
+        ("0b1010010", 82),
+        ("4.70", Decimal("4.7")),
+        ("1E+2", 100),
+        (".5", Decimal("0.5")),
+    ],
+)
+def test_a_number_token_reads_as_its_exact_value(token, value):
+    """``literal_fraction``, the scalar front end's reading of a number
+    token, is the token's exact value in every Python spelling."""
+
+    from fractions import Fraction
+
+    assert literal_fraction(token) == Fraction(value)
 
 
 def _model(external_value, internal="2*MT", helper="cmath.log(z)"):

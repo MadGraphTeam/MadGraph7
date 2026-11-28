@@ -1378,9 +1378,14 @@ on the shipped models' repaired declarations in
 `tests/fixtures/loop/real_mass_sheet`). The certificate excludes exactly what
 a restriction card or a numeric value override rewrites: the `value` and
 `value_source` of an external parameter whose value is one of the loader's
-numeric representations. A strict grammar recognises them, with no parser: a
-signed int or float literal (a Decimal by `str`), the exact integer ratio
-`(p/q)` with `q != 0`, and `complex(a, b)` of two such numbers; nothing else.
+numeric representations: a signed real number literal in any Python spelling
+(a Decimal by `str`, digit separators such as `8_2.0`, base prefixes such as
+`0x52`), the exact integer ratio `(p/q)` with `q != 0`, and `complex(a, b)` of
+two such numbers; nothing else. A literal is what Python's own tokenizer reads
+as a number in a text Python parses, of the value the scalar front end lowers
+it to (one shared function, `literal_fraction`), so a value is recognised as a
+number exactly when the front end lowers it as that number: a text it refuses
+(non-ASCII digits such as `１２`, a leading zero) is not one.
 
 Every derivation of a raw model is listed in `loops/shipped_profiles.py`.
 Metadata-only derivations keep the certificate: declarations, preparation,
