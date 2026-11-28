@@ -5,6 +5,13 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: MLM showers with Pythia8 now radiate with the alpha_s(MZ) of the matrix element (the
+       AlphaS_MZ of the LHAPDF set, or of madevent's built-in set) instead of the 0.1365 of
+       Pythia8's default tune: TimeShower:alphaSvalue and SpaceShower:alphaSvalue are set
+       unless the pythia8 card sets them. With two values, the merged differential jet rates
+       stepped at qCut: for t t~ + 0,1 jet with NNPDF4.0 LO (0.118), d01 was 10 % high just
+       below qCut and 13 % low just above it, for madevent and mg7 events alike. It is now
+       4 % high and 5 % low, and the matched cross section 5 % higher (fewer events vetoed).
    OM: output warns when zerowidth_external (on by default) drops the width of an internal
        propagator that can go on shell inside phase space, e.g. the final-state W- > d u~ of
        p p > w+ w+ j j QCD=0 (the W+ being external, every internal W loses its width): the
