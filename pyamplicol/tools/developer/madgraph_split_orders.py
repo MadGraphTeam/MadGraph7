@@ -27,11 +27,18 @@ a fixed-width recursion.
 
 Inputs are never written: each run works in a fresh directory of its own
 under ``--work`` (the MadGraph command file, every process directory, copies
-of the model and of the points), and MadGraph sees only the copies. The one
-write outside it is ``--output``, which must not be an input or lie inside
-one; an existing ``--output`` must be a fixture of this tool's kind, of
-which only the entries of the given processes are replaced (every other key
-is kept), atomically.
+of the model and of the points), and MadGraph sees only the copies. The writes
+outside it are ``--output`` (with a lock file beside it), which must not be,
+or lie inside, a directory or file the inputs reach (symbolic links
+followed, as the model copy follows them); an existing ``--output`` must be
+a fixture of this tool's kind, of which only the entries of the given
+processes are replaced (every other key is kept; a later run wins), under
+an exclusive lock that re-reads it, atomically. ``--model`` is resolved as
+MadGraph resolves it (a directory, or a name of the installation's
+``models/``, with an optional ``-restriction`` suffix) and only a copy of the
+resolved directory is loaded; MadGraph's ``set`` commands are issued with
+``--no_save`` and no bytecode is written, so the installation is not
+written either.
 
 Colour-flow amplitudes ``JAMP`` are zeroed before MadGraph assigns them:
 MadGraph 3.7 leaves the entries no diagram feeds unset (u u~ > d d~ s s~).
@@ -46,6 +53,7 @@ with external gluons.
 from __future__ import annotations
 
 import argparse
+import fcntl
 import json
 import os
 import re
@@ -89,7 +97,11 @@ _DRIVER = """      PROGRAM PYAMPLICOL_SPLIT_ORDERS
 
 
 def _run(args: list[str], cwd: Path) -> str:
-    result = subprocess.run(args, cwd=cwd, capture_output=True, text=True)
+    # No bytecode written into the MadGraph installation or the model.
+    environment = {**os.environ, "PYTHONDONTWRITEBYTECODE": "1"}
+    result = subprocess.run(
+        args, cwd=cwd, capture_output=True, text=True, env=environment
+    )
     if result.returncode != 0:
         raise SystemExit(
             f"command failed ({result.returncode}): {' '.join(args)}\n"
@@ -114,9 +126,11 @@ def _generate(
     card.write_text(
         "\n".join(
             (
-                "set automatic_html_opening False",
-                "set auto_update 0",
-                "set zerowidth_tchannel False",
+                # --no_save: the installation's input/mg5_configuration.txt
+                # is not rewritten.
+                "set automatic_html_opening False --no_save",
+                "set auto_update 0 --no_save",
+                "set zerowidth_tchannel False --no_save",
                 f"import model {model}",
                 f"generate {process} {constraints}",
                 f"output standalone {output} -f",
@@ -280,48 +294,68 @@ def overlapping(first: Path, second: Path) -> bool:
     return first == second or first in second.parents or second in first.parents
 
 
+def protected_paths(inputs: Iterable[Path]) -> tuple[set[Path], set[Path]]:
+    """The real paths of every directory and file the inputs reach, by the
+    walk ``shutil.copytree`` makes (symbolic links followed)."""
+
+    directories: set[Path] = set()
+    files: set[Path] = set()
+
+    def walk(path: Path) -> None:
+        real = path.resolve()
+        if path.is_dir():
+            if real in directories:
+                return
+            directories.add(real)
+            for child in path.iterdir():
+                walk(child)
+        elif path.exists():
+            files.add(real)
+
+    for source in inputs:
+        walk(Path(source))
+    return directories, files
+
+
+def _inside(path: Path, directories: Iterable[Path]) -> Path | None:
+    for directory in directories:
+        if path == directory or directory in path.parents:
+            return directory
+    return None
+
+
 def fresh_directory(work: Path, prefix: str, inputs: Iterable[Path]) -> Path:
     """A new directory under ``work`` for everything a run generates. A work
-    directory inside an input directory (or equal to it) is refused first:
-    the run would write into the input."""
+    directory that is, or lies inside, a directory an input reaches is
+    refused first: the run would write into the input."""
 
     work = work.resolve()
-    for source in inputs:
-        real = source.resolve()
-        if source.is_dir() and (work == real or real in work.parents):
-            raise SystemExit(
-                f"--work {work} is (or lies inside) the input {real}; "
-                "give a work directory outside it"
-            )
+    directories, _files = protected_paths(inputs)
+    reached = _inside(work, directories)
+    if reached is not None:
+        raise SystemExit(
+            f"--work {work} is (or lies inside) {reached}, which an input reaches; "
+            "give a work directory outside it"
+        )
     work.mkdir(parents=True, exist_ok=True)
     return Path(tempfile.mkdtemp(prefix=prefix, dir=work)).resolve()
 
 
-def input_files(inputs: Iterable[Path]) -> list[Path]:
-    """Every file of the inputs (a file, or the files of a directory)."""
-
-    files: list[Path] = []
-    for source in inputs:
-        if source.is_dir():
-            files.extend(path for path in source.rglob("*") if path.is_file())
-        elif source.exists():
-            files.append(source)
-    return files
-
-
 def checked_output(output: Path, inputs: Sequence[Path]) -> Path:
-    """The resolved output path, refused when it is an input, lies inside an
-    input directory, or is the same file as an input file."""
+    """The resolved output path, refused when it is, or lies inside, a
+    directory or file an input reaches (the walk the model copy makes), or is
+    the same file as one."""
 
     resolved = output.resolve()
-    for source in inputs:
-        real = source.resolve()
-        if resolved == real or (source.is_dir() and real in resolved.parents):
-            raise SystemExit(
-                f"--output {output} is (or lies inside) the input {source}"
-            )
+    directories, files = protected_paths(inputs)
+    reached = _inside(resolved, directories)
+    if reached is not None or resolved in files:
+        raise SystemExit(
+            f"--output {output} is (or lies inside) {reached or resolved}, "
+            "which an input reaches"
+        )
     if resolved.exists():
-        for path in input_files(inputs):
+        for path in files:
             if os.path.samefile(resolved, path):
                 raise SystemExit(f"--output {output} is the input file {path}")
     return resolved
@@ -363,8 +397,9 @@ def replace_entries(
     output: Path,
 ) -> list[dict[str, object]]:
     """``entries`` with each entry of the same identity as one of ``new``
-    replaced, the others kept in order; refused when a replaced entry holds
-    keys this tool does not write (they would be dropped)."""
+    replaced (the later run wins), the others kept in order; refused when a
+    replaced entry holds keys this tool does not write (they would be
+    dropped)."""
 
     replacing = {identity(entry): entry for entry in new}
     for entry in entries:
@@ -394,16 +429,81 @@ def write_atomically(output: Path, text: str) -> None:
         raise
 
 
-def copied_model(model: str, private: Path) -> str:
-    """A copy of a model directory inside ``private`` (the model a run hands
-    to MadGraph); a MadGraph model name as given."""
+def update_fixture(
+    output: Path,
+    kind: str,
+    entry_keys: Sequence[str],
+    written_keys: Sequence[str],
+    identity,
+    entries: Sequence[dict[str, object]],
+    new_payload,
+    check=None,
+) -> None:
+    """The final step, serialized by an exclusive lock beside ``output``
+    (held only here): read the output again, validate it again (kind,
+    shape, ``check`` of its settings), merge ``entries`` into what is there
+    now, and replace it atomically. A fresh file is ``new_payload()``."""
 
-    source = Path(model)
-    if not source.is_dir():
-        return model
+    output.parent.mkdir(parents=True, exist_ok=True)
+    lock = output.parent / f".{output.name}.lock"
+    # O_NOFOLLOW: a lock path planted as a symbolic link is not opened.
+    descriptor = os.open(lock, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o644)
+    try:
+        fcntl.flock(descriptor, fcntl.LOCK_EX)
+        existing = existing_fixture(output, kind, entry_keys)
+        if existing is None:
+            payload = new_payload()
+        else:
+            if check is not None:
+                check(existing)
+            payload = dict(existing)
+            payload["processes"] = replace_entries(
+                existing["processes"],  # type: ignore[arg-type]
+                entries,
+                identity,
+                written_keys,
+                output,
+            )
+        write_atomically(output, json.dumps(payload, indent=1) + "\n")
+    finally:
+        os.close(descriptor)
+
+
+def resolved_model(model: str, madgraph: Path) -> tuple[Path, str]:
+    """The model directory and restriction suffix MadGraph's ``import model``
+    gives ``model``: a directory, or a name in the installation's
+    ``models/``; otherwise the text after the last ``-`` is a restriction
+    (``restrict_<name>.dat``) of the model the text before it names."""
+
+    def directory(name: str) -> Path | None:
+        if Path(name).is_dir():
+            return Path(name)
+        installed = madgraph / "models" / name
+        return installed if installed.is_dir() else None
+
+    found = directory(model)
+    if found is not None:
+        return found, ""
+    if "-" in model:
+        base, restriction = model.rsplit("-", 1)
+        found = directory(base)
+        if found is not None:
+            return found, f"-{restriction}"
+    raise SystemExit(
+        f"--model {model!r} is neither a model directory nor a model of "
+        f"{madgraph / 'models'} (with a -restriction suffix)"
+    )
+
+
+def copied_model(model: str, private: Path, madgraph: Path) -> str:
+    """A copy of the model directory MadGraph would load inside ``private``,
+    with the same restriction suffix: MadGraph writes its model cache into
+    the copy."""
+
+    source, restriction = resolved_model(model, madgraph)
     copy = private / "model" / source.resolve().name
     shutil.copytree(source, copy)
-    return str(copy)
+    return f"{copy}{restriction}"
 
 
 def _references(options, names, model: str, private: Path, points) -> list:
@@ -454,12 +554,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--set-param", action="append", default=[])
     options = parser.parse_args(argv)
     names = tuple(name.strip() for name in options.orders.split(",") if name.strip())
-    inputs = [options.points] + (
-        [Path(options.model)] if Path(options.model).is_dir() else []
-    )
-    # Every check before anything is written.
-    output = checked_output(options.output, inputs)
-    existing = existing_fixture(output, _KIND, _ENTRY_KEYS)
+    madgraph = options.madgraph.resolve()
+    model_directory, _restriction = resolved_model(options.model, madgraph)
+    inputs = [options.points, model_directory]
     run = {
         "madgraph": options.madgraph.name,
         "model": options.model,
@@ -467,31 +564,36 @@ def main(argv: list[str] | None = None) -> int:
         "colour": options.colour,
         "zerowidth_tchannel": False,
     }
-    if existing is not None:
+
+    def check(existing) -> None:
         differing = [key for key in _RUN_KEYS if existing.get(key) != run[key]]
         if differing:
             raise SystemExit(
                 f"--output {output} was made with other {differing}; refusing to mix"
             )
+
+    # Every check before anything is written (and again under the lock).
+    output = checked_output(options.output, inputs)
+    existing = existing_fixture(output, _KIND, _ENTRY_KEYS)
+    if existing is not None:
+        check(existing)
     private = fresh_directory(options.work, "split-orders-", inputs)
     points_copy = private / "points.json"
     shutil.copyfile(options.points, points_copy)
     points = json.loads(points_copy.read_text())
     references = _references(
-        options, names, copied_model(options.model, private), private, points
+        options, names, copied_model(options.model, private, madgraph), private, points
     )
-    if existing is None:
-        payload: dict[str, object] = {"kind": _KIND, **run, "processes": references}
-    else:
-        payload = dict(existing)
-        payload["processes"] = replace_entries(
-            existing["processes"],  # type: ignore[arg-type]
-            references,
-            lambda entry: entry["process"],
-            _ENTRY_KEYS,
-            output,
-        )
-    write_atomically(output, json.dumps(payload, indent=1) + "\n")
+    update_fixture(
+        output,
+        _KIND,
+        _ENTRY_KEYS,
+        _ENTRY_KEYS,
+        lambda entry: entry["process"],
+        references,
+        lambda: {"kind": _KIND, **run, "processes": references},
+        check,
+    )
     return 0
 
 

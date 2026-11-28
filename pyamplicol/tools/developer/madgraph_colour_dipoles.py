@@ -30,11 +30,13 @@ https://github.com/mg5amcnlo/UFOmodeldb, ``heft.tgz`` unpacked; a copy in
 with ``F=tests/fixtures/tree``.
 
 ``--output`` is updated in place: the entry of the same process and orders is
-replaced, the others (and every other key of the file) are kept, atomically;
-an existing ``--output`` that is not a fixture of this tool's kind is refused.
-Each call works in a fresh directory of its own under ``--work`` (the
-MadGraph command file and output, a copy of the model) and writes nothing
-else but ``--output``, which must not be an input or lie inside one.
+replaced, the others (and every other key of the file) are kept, under an
+exclusive lock that re-reads the file, atomically; an existing ``--output``
+that is not a fixture of this tool's kind is refused. Each call works in a
+fresh directory of its own under ``--work`` (the MadGraph command file and
+output, a copy of the resolved model) and writes nothing else but
+``--output`` and its lock file (``madgraph_split_orders.py`` describes the
+rules both tools share).
 """
 
 from __future__ import annotations
@@ -315,41 +317,36 @@ def main(argv: list[str] | None = None) -> int:
     for required in ("madgraph", "process", "name", "orders_json", "work", "output"):
         if getattr(options, required) is None:
             parser.error(f"--{required.replace('_', '-')} is required")
+    madgraph = options.madgraph.resolve()
+    model_name = options.model or "sm"
+    model_directory, _restriction = mg.resolved_model(model_name, madgraph)
     inputs = [
         path for path in (options.points, options.points_fixture) if path is not None
-    ]
-    if options.model is not None and Path(options.model).is_dir():
-        inputs.append(Path(options.model))
-    # Every check before anything is written: the output is no input and, when
-    # it exists, a fixture of this tool whose other entries and keys are kept.
+    ] + [model_directory]
+    # Every check before anything is written (and again under the lock): the
+    # output is reached by no input and, when it exists, a fixture of this
+    # tool whose other entries and keys are kept.
     output = mg.checked_output(options.output, inputs)
-    existing = mg.existing_fixture(output, _KIND, _ENTRY_KEYS)
-    if options.raise_expansion_order and not (
-        options.model is not None and Path(options.model).is_dir()
-    ):
-        raise SystemExit("--raise-expansion-order needs a model directory")
+    mg.existing_fixture(output, _KIND, _ENTRY_KEYS)
     points = _points(options)
     private = mg.fresh_directory(options.work, "colour-dipoles-", inputs)
     entry = _reference_entry(
-        options, mg.copied_model(options.model or "sm", private), private, points
+        options, mg.copied_model(model_name, private, madgraph), private, points
     )
-    if existing is None:
-        payload: dict[str, object] = {
+    mg.update_fixture(
+        output,
+        _KIND,
+        _ENTRY_KEYS,
+        _WRITTEN_KEYS,
+        lambda item: (item["process"], json.dumps(item["orders"], sort_keys=True)),
+        [entry],
+        lambda: {
             "kind": _KIND,
             "madgraph": options.madgraph.name,
             "method": _METHOD,
             "processes": [entry],
-        }
-    else:
-        payload = dict(existing)
-        payload["processes"] = mg.replace_entries(
-            existing["processes"],  # type: ignore[arg-type]
-            [entry],
-            lambda item: (item["process"], json.dumps(item["orders"], sort_keys=True)),
-            _WRITTEN_KEYS,
-            output,
-        )
-    mg.write_atomically(output, json.dumps(payload, indent=1) + "\n")
+        },
+    )
     return 0
 
 
@@ -358,7 +355,11 @@ def _reference_entry(options, model: str, private: Path, points) -> dict[str, ob
     ``private`` on the model copy ``model``."""
 
     if options.raise_expansion_order:
-        _raise_expansion_orders(Path(model), options.raise_expansion_order)
+        # The model copy (without its restriction suffix).
+        _raise_expansion_orders(
+            mg.resolved_model(model, options.madgraph.resolve())[0],
+            options.raise_expansion_order,
+        )
     names = tuple(name.strip() for name in options.orders.split(",") if name.strip())
     output = private / mg._MADGRAPH_DIRECTORY / "process"
     subprocess_dir = mg._generate(

@@ -46,12 +46,17 @@ def _stub_madgraph(monkeypatch) -> None:
                 (directory / "nsqso_born.inc").write_text("      INTEGER NSQSO_BORN\n")
             (output / "SubProcesses" / "P1_gg_gg").mkdir(parents=True)
             (output / "SubProcesses" / "P1_gg_gg" / "matrix.f").write_text("stub\n")
-            if model.is_dir():
+            if not model.is_dir() and "-" in model.name:
+                model = model.with_name(model.name.rsplit("-", 1)[0])
+            if model.is_dir():  # MadGraph caches the model it loads
                 (model / "py3_model.pkl").write_text("pickled\n")
         return ""
 
     tool = madgraph_split_orders
     monkeypatch.setattr(tool, "_run", run)
+    # The dipole tool's own reference of the split-order tool (imported by
+    # file name) shares the stub.
+    monkeypatch.setattr(madgraph_colour_dipoles.mg, "_run", run)
     monkeypatch.setattr(tool, "_squared_orders", lambda source, names: [{"QCD": 2}])
     monkeypatch.setattr(tool, "_zero_colour_amplitudes", lambda source: source)
     monkeypatch.setattr(
@@ -378,17 +383,26 @@ def test_no_placement_of_inputs_and_output_writes_an_input(
             assert len(private) == 1, label
             new = set(_listing(root)) - set(listing)
             output_entry = str(Path(output).resolve().relative_to(root.resolve()))
+            # The lock file of the final step, beside the output.
+            lock_entry = str(
+                Path(output_entry).parent / f".{Path(output_entry).name}.lock"
+            )
             stray = {
                 entry
                 for entry in new
                 if not (root / entry).resolve().is_relative_to(private[0])
-                and entry != output_entry
+                and entry not in (output_entry, lock_entry)
                 and not output_entry.startswith(entry + "/")
             }
             assert not stray, (label, sorted(stray))
         assert _digests(inputs) == before, label
         # No temporary file of the atomic write is left beside the output.
-        assert not list(Path(output).parent.glob(f".{Path(output).name}.*")), label
+        leftovers = [
+            path
+            for path in Path(output).parent.glob(f".{Path(output).name}.*")
+            if path.name != f".{Path(output).name}.lock"
+        ]
+        assert not leftovers, label
 
 
 def test_overlap_is_decided_on_resolved_paths(tmp_path: Path) -> None:
@@ -401,3 +415,153 @@ def test_overlap_is_decided_on_resolved_paths(tmp_path: Path) -> None:
     assert overlapping(tmp_path / "link" / "b", tmp_path / "a")
     assert overlapping(tmp_path / "a" / ".." / "a", tmp_path / "a")
     assert not overlapping(tmp_path / "a", tmp_path / "c")
+
+
+# --- model resolution, one traversal, no lost update ------------------------
+
+
+@pytest.mark.parametrize("spelling", ["directory-restriction", "installed-restriction"])
+def test_a_restricted_model_is_loaded_from_a_copy(
+    tmp_path: Path, monkeypatch, spelling: str
+) -> None:
+    """``import model <dir>-no_b_mass`` and ``sm-no_b_mass`` (a model of the
+    installation): MadGraph loads, and caches into, the copy only; the
+    model and the whole installation hash the same."""
+
+    _stub_madgraph(monkeypatch)
+    installation = tmp_path / "madgraph"
+    installed = _model(installation / "models" / "sm")
+    (installed / "restrict_no_b_mass.dat").write_text("restriction\n")
+    if spelling == "directory-restriction":
+        model = _model(tmp_path / "heft")
+        (model / "restrict_no_b_mass.dat").write_text("restriction\n")
+        name = f"{model}-no_b_mass"
+    else:
+        model = installed
+        name = "sm-no_b_mass"
+    points = tmp_path / "points.json"
+    points.write_text(json.dumps({"g g > g g": [_POINT]}))
+    before = _digests([installation, model, points])
+    arguments = _split(name, points, tmp_path / "work", tmp_path / "o.json")
+    arguments[arguments.index("madgraph")] = str(installation)
+    assert madgraph_split_orders.main(arguments) == 0
+    assert _digests([installation, model, points]) == before
+    (copy,) = (tmp_path / "work").glob("split-orders-*/model/*")
+    assert (copy / "py3_model.pkl").exists()
+
+
+def test_an_output_reached_through_a_model_symlink_is_refused(
+    tmp_path: Path, monkeypatch
+) -> None:
+    """``model/tables -> shared``: the copy follows the link, so the output
+    ``shared/references.json`` is the model's too and is refused."""
+
+    _stub_madgraph(monkeypatch)
+    shared = tmp_path / "shared"
+    shared.mkdir()
+    output = shared / "references.json"
+    shutil.copyfile(
+        _FIXTURES / "madgraph-split-orders-heft-line-trace-traces-only.json", output
+    )
+    original = output.read_bytes()
+    model = _model(tmp_path / "heft")
+    (model / "tables").symlink_to(shared)
+    points = tmp_path / "points.json"
+    points.write_text(json.dumps({"g g > g g": [_POINT]}))
+    with pytest.raises(SystemExit, match="which an input reaches"):
+        madgraph_split_orders.main(_split(model, points, tmp_path / "work", output))
+    assert output.read_bytes() == original
+    assert not (tmp_path / "work").exists()
+
+
+def _interleaved(monkeypatch, tool: str, tmp_path: Path, same_process: bool):
+    """Run A whose generation, in its middle, runs B to completion; B is for
+    another process, or for the same one with another value."""
+
+    output = tmp_path / "references.json"
+    model = _model(tmp_path / "heft")
+    if tool == "dipoles":
+        points = tmp_path / "points.json"
+        points.write_text(json.dumps([_POINT]))
+        nested = []
+
+        def entry(options, model, private, points):
+            if not nested:
+                nested.append(True)
+                other = "g g > g g" if same_process else "g g > g g g"
+                b = _dipoles(model_path, points_path, tmp_path / "work", output)
+                b[b.index("--name") + 1] = other
+                assert madgraph_colour_dipoles.main(b) == 0
+                born = [1.0]
+            else:
+                born = [2.0]
+            return {
+                "process": options.name, "orders": json.loads(options.orders_json),
+                "madgraph_process": options.process, "basis": ["Tr(1,2,3,4)"],
+                "points": points, "born": born, "ratios": [{"1,2": -1.5}],
+            }  # fmt: skip
+
+        model_path, points_path = model, points
+        monkeypatch.setattr(madgraph_colour_dipoles, "_reference_entry", entry)
+        assert (
+            madgraph_colour_dipoles.main(
+                _dipoles(model, points, tmp_path / "work", output)
+            )
+            == 0
+        )
+        return [
+            (entry["process"], entry["born"])
+            for entry in json.loads(output.read_text())["processes"]
+        ]
+    _stub_madgraph(monkeypatch)
+    other = "g g > g g" if same_process else "g g > g g g"
+    points = tmp_path / "points.json"
+    points.write_text(json.dumps({"g g > g g": [_POINT], "g g > g g g": [_POINT]}))
+    calls = []
+    original = madgraph_split_orders._evaluate
+
+    def evaluate(directory, points_):
+        calls.append(True)
+        if len(calls) == 1:
+            b = _split(model, points, tmp_path / "work", output)
+            b[b.index("--process") + 1] = other
+            assert madgraph_split_orders.main(b) == 0
+            return [[1.0, 1.0] for _ in points_]
+        return [[2.0, 2.0] for _ in points_]
+
+    monkeypatch.setattr(madgraph_split_orders, "_evaluate", evaluate)
+    assert (
+        madgraph_split_orders.main(_split(model, points, tmp_path / "work", output))
+        == 0
+    )
+    del original
+    return [
+        (entry["process"], entry["total"])
+        for entry in json.loads(output.read_text())["processes"]
+    ]
+
+
+@pytest.mark.parametrize("tool", ["split", "dipoles"])
+def test_interleaved_updates_keep_every_completed_entry(
+    tmp_path: Path, monkeypatch, tool: str
+) -> None:
+    """Two runs for distinct processes, one finishing while the other is
+    generating: both entries are in the output (the final step re-reads the
+    output under the lock)."""
+
+    entries = _interleaved(monkeypatch, tool, tmp_path, same_process=False)
+    assert sorted(process for process, _ in entries) == ["g g > g g", "g g > g g g"]
+
+
+@pytest.mark.parametrize("tool", ["split", "dipoles"])
+def test_for_the_same_process_the_later_run_wins(
+    tmp_path: Path, monkeypatch, tool: str
+) -> None:
+    """Two interleaved runs for the same process: the one that finishes
+    later replaces the other's entry; one entry is left."""
+
+    entries = _interleaved(monkeypatch, tool, tmp_path, same_process=True)
+    assert len(entries) == 1
+    ((_process, value),) = entries
+    # B finished first (value 2.0 in the nested run), A last (value 1.0).
+    assert value == [1.0]
