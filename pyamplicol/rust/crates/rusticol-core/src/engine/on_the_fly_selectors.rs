@@ -2614,6 +2614,7 @@ mod tests {
             &[&[&[1, 2]]],
         );
         let aliased = representative
+            .clone()
             .with_public_permutation(&[1, 0, 4, 5, 2, 3])
             .unwrap();
         // (stored ID, canonical public ID, stored block order relabelled)
@@ -2665,6 +2666,7 @@ mod tests {
             &[&[&[1, 2]]],
         );
         let aliased = representative
+            .clone()
             .with_public_permutation(&[2, 0, 1, 3, 4])
             .unwrap();
         let (word, selector) = representative.parse_color_id("flow:4,3,5|1,2").unwrap();
@@ -2697,6 +2699,7 @@ mod tests {
             ],
         );
         let aliased = representative
+            .clone()
             .with_public_permutation(&[1, 2, 3, 0])
             .unwrap();
         // {1,2}{3,4} -> {2,3}{4,1}; {1,3}{2,4} -> {2,4}{3,1};
