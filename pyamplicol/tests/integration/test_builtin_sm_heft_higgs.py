@@ -312,9 +312,11 @@ def test_the_correlated_lane_serves_what_the_compiled_mode_serves(
 ) -> None:
     """The correlated lane builds the compiled mode's amplitudes: it serves
     the Higgs exchange between the gluons and the top line (one open line
-    beside a two-gluon trace) with the compiled mode's Born, and refuses,
-    with its own reason, a colour structure the compiled mode does not serve
-    yet (two traces beside the line)."""
+    beside a two-gluon trace, and two traces beside the line) and a singlet
+    joining two quark lines through a vertex with gluons alone, each with the
+    compiled mode's Born. What it refuses, by design, is a partial colour or
+    helicity coverage: every correlator interferes all colour sectors and sums
+    all helicities."""
 
     if importlib.util.find_spec("pyamplicol._rusticol") is None:
         pytest.skip("the Rusticol extension has not been built")
@@ -343,17 +345,78 @@ def test_the_correlated_lane_serves_what_the_compiled_mode_serves(
     )
     born = float(Runtime.load(served).evaluate_correlated((point,))[0].real)
     assert born == pytest.approx(
-        complex(Runtime.load(ordinary).evaluate((point,))[0]).real, rel=1e-12
+        complex(Runtime.load(ordinary).evaluate((point,))[0]).real,
+        rel=1e-12,
+        abs=0.0,
     )
-    # The refusal names the colour-correlated builder and no lane switch.
-    with pytest.raises(SingletExchangeColourError, match="not served yet") as refused:
-        Generator(_config("compiled", "full", {"QCD": 0, "QED": 2, "HIG": 2})).generate(
+    two_traces = {"QCD": 0, "QED": 2, "HIG": 2}
+    (two_traces_point,) = _references("line-trace-two-traces").values()
+    points = two_traces_point["points"][:1]
+    for name, extra in (("two-traces", {"correlators": correlators}), ("plain", {})):
+        Generator(_config("compiled", "full", two_traces)).generate(
             "g g > t t~ g g",
-            tmp_path / "refused",
+            tmp_path / name,
             model=ModelSource.built_in_sm_heft(),
-            correlators=correlators,
+            **extra,
         )
-    assert "Generate it in" not in str(refused.value)
+    assert float(
+        Runtime.load(tmp_path / "two-traces").evaluate_correlated(points)[0].real
+    ) == pytest.approx(
+        complex(Runtime.load(tmp_path / "plain").evaluate(points)[0]).real,
+        rel=1e-12,
+        abs=0.0,
+    )
+    singlet_cycle = {"QCD": 1, "QED": 1, "HIG": 1}
+    (cycle_reference,) = _references("quark-lines").values()
+    cycle_points = cycle_reference["points"][:1]
+    for name, extra in (("cycle", {"correlators": correlators}), ("cycle-plain", {})):
+        Generator(_config("compiled", "full", singlet_cycle)).generate(
+            "d~ d > t~ t g",
+            tmp_path / name,
+            model=ModelSource.built_in_sm_heft(),
+            **extra,
+        )
+    assert float(
+        Runtime.load(tmp_path / "cycle").evaluate_correlated(cycle_points)[0].real
+    ) == pytest.approx(
+        complex(Runtime.load(tmp_path / "cycle-plain").evaluate(cycle_points)[0]).real,
+        rel=1e-12,
+        abs=0.0,
+    )
+    from pyamplicol.api.errors import GenerationError, RequestFilterError
+
+    # A partial coverage raises a plain GenerationError, also for a cap that
+    # covers every sector of the plan.
+    for cap in (1, 10**6):
+        partial = _config("compiled", "full", two_traces)
+        partial = replace(
+            partial, process=replace(partial.process, max_color_sectors=cap)
+        )
+        with pytest.raises(
+            GenerationError, match="complete colour and helicity coverage"
+        ) as refused_partial:
+            Generator(partial).generate(
+                "g g > t t~ g g",
+                tmp_path / f"partial-{cap}",
+                model=ModelSource.built_in_sm_heft(),
+                correlators=correlators,
+            )
+        assert not isinstance(refused_partial.value, SingletExchangeColourError)
+        assert not (tmp_path / f"partial-{cap}").exists()
+    # HIG = 0 removes the effective trees: with no other Born diagram within
+    # the other bounds there is nothing to correlate.
+    for process, orders in (
+        ("d~ d > t~ t g", {"QCD": 1, "QED": 1, "HIG": 0}),
+        ("g g > t t~ u u~", {"QCD": 2, "QED": 1, "HIG": 0}),
+    ):
+        with pytest.raises(RequestFilterError):
+            Generator(_config("compiled", "full", orders)).generate(
+                process,
+                tmp_path / "no-effective-trees",
+                model=ModelSource.built_in_sm_heft(),
+                correlators=correlators,
+            )
+        assert not (tmp_path / "no-effective-trees").exists()
     Generator(_config("compiled", "full", {"QCD": 0, "QED": 1, "HIG": 1})).generate(
         "g g > z z",
         tmp_path / "served-colourless",

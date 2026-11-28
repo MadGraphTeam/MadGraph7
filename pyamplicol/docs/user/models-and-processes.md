@@ -203,9 +203,9 @@ A Higgs between the effective gluon vertex and the rest of a tree:
     hierarchy 2, as in MadGraph's `heft`: the effective vertex weighs as a
     QED coupling, so a default `t t~ > h g`, `b b~ > h g`, `t g > t h` or
     `g g > h t t~` keeps its Yukawa route beside the effective vertex.
-  - The colour-correlated matrix builder does not compute the correlators of
-    closed traces yet and refuses them, typed; the uncorrelated matrix
-    element is served as above.
+  - Colour-correlated matrix elements (`correlators=`) of these processes are
+    served wherever the compiled mode serves them, at LC, NLC and full colour
+    ([Born Correlations](../correlators.md#served-processes)).
 - A colour singlet that the effective vertex joins, through gluons of quark
   lines, to another quark line (`d d~ > t t~ g`, `s t~ > s t~ g` with
   `HIG >= 1`; also with no external gluon, two virtual gluons of two lines

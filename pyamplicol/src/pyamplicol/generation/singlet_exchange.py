@@ -510,14 +510,6 @@ def require_representable_singlet_exchange(
             "trace, which the colour sectors of this lane do not carry, so "
             "their value would be wrong"
         )
-    if analysis.quark_line_exchange and consumer == "correlated":
-        raise SingletExchangeColourError(
-            f"process {process.process!r} is refused by the colour-correlated "
-            "matrix builder: its trees in which a colour singlet joins two "
-            "quark lines through a vertex with gluons alone are not built by "
-            "this builder of this version, so its value would be wrong; set "
-            f"{remedy} for colour correlators without these trees"
-        )
     if analysis.quark_line_exchange and execution_mode in _QUARK_LINE_EXCHANGE_REFUSED:
         where = (
             "in the eager mode"
