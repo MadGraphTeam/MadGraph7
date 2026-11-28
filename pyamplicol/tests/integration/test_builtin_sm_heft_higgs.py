@@ -10,11 +10,11 @@
   (``g g > t t~`` through ``g g -> H* -> t t~``, ``t g > t g g``,
   ``u u~ > z g g``): its colour, an open line times a closed gluon trace, is
   a "lines-and-traces" colour sector, built in every mode
-  (``test_line_trace_sectors_native.py``); the compiled and eager modes
-  refuse, typed (``SingletExchangeColourError``), the shapes their colour
-  engine does not carry yet (closed traces of three or more gluons, two or
-  more traces beside open lines, three or more traces, a singlet joining two
-  quark lines).
+  (``test_line_trace_sectors_native.py``); the compiled mode refuses, typed
+  (``SingletExchangeColourError``), the shapes its colour engine does not
+  carry yet (a singlet joining two quark lines), and the eager mode also
+  traces beside two or more open lines, closed traces of three or more
+  gluons, two or more traces beside an open line and three or more traces.
 * A colourless pair turned into gluons (``z z > g g``, ``h h > g g``,
   ``ta+ ta- > g g``): the gluons close into a colour singlet, so the process
   closes at a gluon; served in every mode.
@@ -430,11 +430,11 @@ def test_a_closed_trace_beside_two_quark_lines_without_gluon_couplings(
     gluon. Its colour is two open lines beside a closed trace (not a singlet
     joining the lines through gluons): the recurrence and on-the-fly modes
     equal MadGraph heft (its pseudoscalar ``h1`` decoupled and ``HIW = 0``,
-    as the fixture records); the compiled colour engine refuses with that
-    reason."""
+    as the fixture records), and so does the compiled mode; the eager mode
+    refuses with that reason."""
 
     process, orders = "g g > u u~ d d~", {"QCD": 0, "QED": 3, "HIG": 1}
-    if mode in ("compiled", "eager"):
+    if mode == "eager":
         with pytest.raises(
             SingletExchangeColourError, match="beside two or more open colour lines"
         ):

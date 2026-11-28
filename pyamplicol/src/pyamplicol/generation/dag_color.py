@@ -1070,16 +1070,29 @@ class ColorEngine:
         adjacent, left before right, and the root side holds every other line,
         so the line order shows the legs as (left, right, rest). Only the order
         whose smallest line labels increase cyclically is kept. A vertex with
-        no coloured root side has a single order.
+        no coloured root side has a single order. Only open lines count: the
+        closed traces of a lines-and-traces sector are not part of its line
+        order, and a singlet carrying them merges in the one order
+        ``ordered_combination_labels`` keeps (``_closed_trace_groups``).
         """
 
         sector = None if sector_id is None else self._sector_by_id.get(sector_id)
         if sector is None:
             return True
         lines = sector.line_label_groups
+        open_lines = (
+            len(sector.open_color_lines)
+            if sector.kind == "lines-and-traces"
+            else len(lines)
+        )
 
         def first_label(groups: Iterable[int]) -> int | None:
-            labels = [label for group in groups for label in lines[group]]
+            labels = [
+                label
+                for group in groups
+                if group < open_lines
+                for label in lines[group]
+            ]
             return min(labels) if labels else None
 
         rest = first_label(
@@ -1331,12 +1344,29 @@ class ColorEngine:
                 singlet_orientation
                 and not left_colored
                 and left_groups.isdisjoint(right_groups)
+                and not self._closed_trace_groups(sector_id, left_groups)
+                and not self._closed_trace_groups(sector_id, right_groups)
                 and not self._singlet_vertex_orientation_allowed(
                     sector_id, left_groups, right_groups
                 )
             ):
                 return None
         return tuple(sorted(groups))
+
+    def _closed_trace_groups(self, sector_id: int | None, groups: set[int]) -> bool:
+        """Whether every group is a closed trace of a lines-and-traces sector.
+
+        A colour singlet carrying complete closed traces merges with another
+        singlet in the one order ``ordered_combination_labels`` keeps (lines
+        before traces, traces in the order of the sector's blocks); a second,
+        label-based choice of orientation could keep the other order and so
+        lose the merge in both."""
+
+        sector = None if sector_id is None else self._sector_by_id.get(sector_id)
+        if sector is None or sector.kind != "lines-and-traces":
+            return False
+        first_trace = len(sector.open_color_lines)
+        return bool(groups) and all(group >= first_trace for group in groups)
 
     def _line_trace_singlet_allowed(
         self,
@@ -1562,10 +1592,13 @@ class ColorEngine:
         if sector is None:
             self._ordered_combination_labels_cache[cache_key] = proposed
             return proposed
-        for word in _sector_intermediate_order_words(
+        for word, whole in _ordered_combination_words(
             sector,
-            include_compatible_traversals=False,
-            process=self.color_plan.process,
+            _sector_intermediate_order_words(
+                sector,
+                include_compatible_traversals=False,
+                process=self.color_plan.process,
+            ),
         ):
             segment = _ordered_combination_segment(
                 left_index.ordered_external_labels,
@@ -1574,6 +1607,13 @@ class ColorEngine:
             )
             if segment is None:
                 continue
+            if whole is not None and set(segment) == set(whole):
+                # A merge over the whole trace splits it into two arcs; each
+                # split is kept once (the left arc holds the trace's first
+                # label) and spelled in the trace's own rotation.
+                if whole[0] not in left_index.ordered_external_labels:
+                    continue
+                segment = whole
             word_labels = set(word)
             extras = tuple(
                 sorted(label for label in proposed if label not in word_labels)
@@ -2011,10 +2051,16 @@ def _traces_only_closure_allowed(
     if len(split) != 1:
         return False
     (trace,) = split
-    return _closure_combination_matches_word(
-        _labels_projected_to_word(left_labels, trace),
-        _labels_projected_to_word(right_labels, trace),
-        trace,
+    # The trace is cyclic: its two inputs are arcs of any rotation of it.
+    return any(
+        _closure_combination_matches_word(
+            _labels_projected_to_word(left_labels, rotation),
+            _labels_projected_to_word(right_labels, rotation),
+            rotation,
+        )
+        for rotation in (
+            tuple(trace[start:]) + tuple(trace[:start]) for start in range(len(trace))
+        )
     )
 
 
@@ -2048,3 +2094,30 @@ def _closed_traces_from_one_input(
         for trace in sector.closed_traces
         if set(trace) & extra_set
     )
+
+
+def _ordered_combination_words(
+    sector: LCColorSector, words: Iterable[tuple[int, ...]]
+) -> tuple[tuple[tuple[int, ...], tuple[int, ...] | None], ...]:
+    """The words a merge's labels may be a segment of, each with the closed
+    trace it spells (None for an open-line word).
+
+    A closed trace of a lines-and-traces sector is cyclic: a segment of any of
+    its rotations is a current of that trace (the three gluons of
+    ``tr(T^a T^b T^c)`` pair as ``a b``, ``b c`` and ``c a``), and the trace
+    through the closure's root gluon ends at the root in one of them. A merge
+    over the whole trace keeps each split of it into two arcs once. Traces of
+    two gluons have one segment per orientation already."""
+
+    if sector.kind != "lines-and-traces":
+        return tuple((word, None) for word in words)
+    traces = {tuple(trace) for trace in sector.closed_traces}
+    expanded: list[tuple[tuple[int, ...], tuple[int, ...] | None]] = []
+    for word in words:
+        word = tuple(word)
+        if word not in traces or len(word) < 3:
+            expanded.append((word, None if word not in traces else word))
+            continue
+        for start in range(len(word)):
+            expanded.append((word[start:] + word[:start], word))
+    return tuple(expanded)
