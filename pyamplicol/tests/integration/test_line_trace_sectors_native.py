@@ -1071,12 +1071,15 @@ def test_traces_that_no_tree_closes_together_are_not_planned(
 # its result in both input orders, and the selection of one owner per contact
 # saw two different colour states. The closed factors commute, so a state
 # lists them in one canonical order: each of the contact's leg assignments is
-# counted once (it weighted the contact 5/3 in every flow before).
+# counted once (it weighted the contact 5/3 in every flow before). The
+# compiled mode builds the contact by a partial and a final merge, each leg
+# assignment once (it dropped one in seven pairings before, weight 2/3).
 # References: MadGraph colour-flow amplitudes with a unit-weight contact
 # (``fixtures/tree/madgraph-heft-four-higgs-contact.json``).
 
 _CONTACT_MODES = (
     "recurrence",
+    "compiled",
     pytest.param("on-the-fly", marks=_NIGHTLY),
 )
 
@@ -1143,8 +1146,10 @@ def test_identical_gluons_permute_the_flows_of_three_traces(
     ("process", "mode"),
     [
         pytest.param("t t~ > g g g g h", "recurrence"),
+        pytest.param("t t~ > g g g g h", "compiled"),
         pytest.param("t t~ > g g g g h", "on-the-fly", marks=_NIGHTLY),
         pytest.param("h g > g g g g g", "recurrence", marks=_NIGHTLY),
+        pytest.param("h g > g g g g g", "compiled", marks=_NIGHTLY),
         pytest.param("h g > g g g g g", "on-the-fly", marks=_NIGHTLY),
     ],
 )
@@ -1164,9 +1169,10 @@ def test_four_higgs_contacts_on_closed_traces_match_madgraph_at_full_colour(
 
 # Four-Higgs contacts without closed traces (one, two and three internal Higgs
 # legs, and Higgs legs ending in gluon pairs without a trace beside them): the
-# values of the released version, at full colour, in both modes. The states
-# of these processes hold no closed trace, so the canonical order of closed
-# factors does not reach them.
+# values of the released version, at full colour, in every mode tested. The
+# states of these processes hold no closed trace, so the canonical order of
+# closed factors (and the compiled contact's leg assignments between closed
+# traces) does not reach them.
 _CONTACT_CONTROLS = (
     pytest.param(
         "heft",
