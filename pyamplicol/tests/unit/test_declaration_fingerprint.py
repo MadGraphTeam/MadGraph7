@@ -23,8 +23,6 @@ import pytest
 
 from pyamplicol._internal.declaration_fingerprint import (
     CHECKED_PYTHON_VERSIONS,
-    is_numeric_text,
-    literal_fraction,
     sheet_certificate,
 )
 
@@ -49,92 +47,26 @@ def test_the_interpreter_is_one_the_fingerprint_was_checked_on():
     )
 
 
-@pytest.mark.parametrize(
-    ("text", "numeric"),
-    [
-        ("82", True),
-        ("-82", True),
-        ("+82", True),
-        ("82.0", True),
-        ("4.70", True),
-        ("1E+2", True),
-        ("1.32506980e+02", True),
-        (".5", True),
-        ("2.0000000000000000000000001", True),
-        ("(82/1)", True),
-        ("(-1/2)", True),
-        ("complex(82.0,0.0)", True),
-        ("complex(4.5, 0)", True),
-        ("complex(-1.5,0.0)", True),
-        ("complex((1/2),0.0)", True),
-        ("complex(-(1/2),0.0)", False),
-        ("-(1/2)", False),
-        ("1/2", False),
-        ("(82/0)", False),
-        ("complex(1,(1/0))", False),
-        ("(1.5/2)", False),
-        ("82+0", False),
-        ("MT", False),
-        ("cmath.sqrt(4)", False),
-        ("complex(MT,0)", False),
-        ("complex(1,2,3)", False),
-        ("complex(1)", False),
-        ("True", False),
-        ("inf", False),
-        ("1_000", True),
-        ("8_2.0", True),
-        ("0x52", True),
-        ("0o122", True),
-        ("0b1010010", True),
-        ("-0x52", True),
-        ("(0x52/1_0)", True),
-        ("complex(8_2.0, 0x0)", True),
-        ("82.", True),
-        ("82.0 ", True),
-        ("(82/0x0)", False),
-        ("8__2.0", False),
-        ("07", False),
-        (" 82.0", False),
-        ("82j", False),
-        ("--82", False),
-        ("82 # c", False),
-        ("\uff11\uff12", False),
-        ("reglogp(1)", False),
-        ("", False),
-    ],
-)
-def test_numeric_external_values(text, numeric):
-    """The numeric representations of an external value, in the tokens of
-    Python's own tokenizer of a text Python parses (the scalar front end's
-    reading of numbers): signed real int and float literals in any Python
-    spelling (digit separators, base prefixes), the exact ratio (p/q) of
-    integer literals with q != 0, and complex(a, b) of those. A text Python
-    does not parse (non-ASCII digits, a leading zero, leading whitespace in
-    an expression) is none, nor is an imaginary literal."""
-
-    assert is_numeric_text(text) is numeric
+# The numbers the scalar front end reads the fixtures' external value texts as
+# (``loops.scalar_frontend.external_number``, the one reader of such a text;
+# this file runs without it). test_loop_real_mass_log_sheet.py checks the
+# record against the lowering.
+NUMBERS = json.loads((FIXTURES / "external_numbers.json").read_text())["numbers"]
 
 
-@pytest.mark.parametrize(
-    ("token", "value"),
-    [
-        ("82", 82),
-        ("8_2.0", 82),
-        ("0x52", 82),
-        ("0o122", 82),
-        ("0b1010010", 82),
-        ("4.70", Decimal("4.7")),
-        ("1E+2", 100),
-        (".5", Decimal("0.5")),
-    ],
-)
-def test_a_number_token_reads_as_its_exact_value(token, value):
-    """``literal_fraction``, the scalar front end's reading of a number
-    token, is the token's exact value in every Python spelling."""
+def _recorded(text):
+    """The recorded verdict of a fixture's external value text; a text the
+    record lacks fails the test (it is no stand-in for the lowering)."""
 
-    from fractions import Fraction
+    assert isinstance(text, str) and text in NUMBERS, text
+    return True
 
-    assert literal_fraction(token) == Fraction(value)
+
+def _numeric_as_82(text):
+    """A stand-in decision for the plumbing tests below: the texts listed
+    are numbers, any other is not."""
+
+    return text in {"82", "82.0", "(82/1)", "complex(82,0)"}
 
 
 def _model(external_value, internal="2*MT", helper="cmath.log(z)"):
@@ -178,12 +110,20 @@ def _model(external_value, internal="2*MT", helper="cmath.log(z)"):
     )
 
 
-def test_numeric_representations_of_an_external_value_share_the_certificate():
-    reference = sheet_certificate(*_model("82"))
-    for text in ("82.0", "(82/1)", "complex(82,0)", "complex(82.0,0.0)", "1.73E+2"):
-        assert sheet_certificate(*_model(text)) == reference, text
-    # An expression in an external value is another model.
-    assert sheet_certificate(*_model("80+2")) != reference
+def test_an_external_number_is_excluded_exactly_when_the_decision_says_so():
+    """The value of an external parameter is excluded exactly when the
+    caller's decision (``numeric``) says its text is a number; any other
+    value text is part of the certificate as written."""
+
+    reference = sheet_certificate(*_model("82"), numeric=_numeric_as_82)
+    for text in ("82.0", "(82/1)", "complex(82,0)"):
+        assert sheet_certificate(*_model(text), numeric=_numeric_as_82) == reference
+    for text in ("80+2", "MT0"):
+        assert sheet_certificate(*_model(text), numeric=_numeric_as_82) != reference
+    # The decision is all that decides: the same texts, none a number.
+    assert sheet_certificate(*_model("82"), numeric=lambda _: False) != (
+        sheet_certificate(*_model("82.0"), numeric=lambda _: False)
+    )
 
 
 @pytest.mark.parametrize(
@@ -202,8 +142,9 @@ def test_every_other_spelling_is_another_model(internal, helper):
     rounds to the same binary64, redundant parentheses or spaces) is another
     model, however equivalent it looks."""
 
-    assert sheet_certificate(*_model("82")) != sheet_certificate(
-        *_model("82", internal=internal, helper=helper)
+    edited = _model("82", internal=internal, helper=helper)
+    assert sheet_certificate(*_model("82"), numeric=_numeric_as_82) != (
+        sheet_certificate(*edited, numeric=_numeric_as_82)
     )
 
 
@@ -216,9 +157,9 @@ def test_a_value_object_is_not_its_text():
     as_object["parameters"][1]["fields"]["value"]["expression"] = Decimal("2")
     as_text = json.loads(json.dumps(collections))
     as_text["parameters"][1]["fields"]["value"]["expression"] = "2"
-    assert sheet_certificate(as_object, bindings, scope) != sheet_certificate(
-        as_text, bindings, scope
-    )
+    assert sheet_certificate(
+        as_object, bindings, scope, numeric=_numeric_as_82
+    ) != sheet_certificate(as_text, bindings, scope, numeric=_numeric_as_82)
 
 
 @pytest.mark.parametrize("model", sorted(SHIPPED))
@@ -229,6 +170,9 @@ def test_shipped_certificates_on_every_interpreter(model):
     with gzip.open(FIXTURES / f"{model}.declarations.json.gz", "rt") as handle:
         payload = json.load(handle)
     certificate = sheet_certificate(
-        payload["collections"], payload["bindings"], payload["scope"]
+        payload["collections"],
+        payload["bindings"],
+        payload["scope"],
+        numeric=_recorded,
     )
     assert certificate == SHIPPED[model]

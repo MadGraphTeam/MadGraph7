@@ -192,9 +192,11 @@ def shipped_loop_profile(raw: RawLoopModel) -> ShippedLoopProfile | None:
 # character (``_internal.declaration_fingerprint``: no parse, no
 # normalisation, no equivalence between spellings), except exactly what a
 # restriction card or a numeric value override rewrites: the ``value`` and
-# ``value_source`` of an external parameter whose value is one of the
-# loader's numeric representations. Any other difference from a recorded
-# source, however equivalent it looks, is another model, read as written.
+# ``value_source`` of an external parameter whose value text is a number,
+# which is what the scalar front end's own lowering of it says
+# (``scalar_frontend.external_number``: the one reader of such a text). Any
+# other difference from a recorded source, however equivalent it looks, is
+# another model, read as written.
 #
 # The derivations of a raw model and what they do to it:
 #   * metadata only (certificate unchanged): the loader's restriction (its card
@@ -279,6 +281,7 @@ def real_mass_sheet_certificate(raw: RawLoopModel) -> str | None:
         from pyamplicol._internal.declaration_fingerprint import sheet_certificate
 
         from .covariant_model import repair_source_declarations
+        from .scalar_frontend import external_number
 
         # The certified form is the repaired one (structural and idempotent:
         # a loaded and a repaired copy of a source share one certificate).
@@ -287,6 +290,7 @@ def real_mass_sheet_certificate(raw: RawLoopModel) -> str | None:
             _plain(repaired.collections),  # type: ignore[arg-type]
             contents["bindings"],  # type: ignore[arg-type]
             contents["binding_scope"],
+            numeric=lambda text: external_number(text) is not None,
         )
     return _CERTIFICATES[key]
 

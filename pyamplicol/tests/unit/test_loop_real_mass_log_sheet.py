@@ -952,6 +952,7 @@ def test_certificate_fixtures_are_the_shipped_declarations():
     import pyamplicol
     from pyamplicol._internal.declaration_fingerprint import sheet_certificate
     from pyamplicol.loops.covariant_model import repair_source_declarations
+    from pyamplicol.loops.scalar_frontend import external_number
     from pyamplicol.loops.shipped_profiles import (
         REAL_MASS_PRINCIPAL_CERTIFICATES,
         _plain,
@@ -979,7 +980,10 @@ def test_certificate_fixtures_are_the_shipped_declarations():
             stored = json.load(handle)
         assert stored == fresh, model
         certificate = sheet_certificate(
-            stored["collections"], stored["bindings"], stored["scope"]
+            stored["collections"],
+            stored["bindings"],
+            stored["scope"],
+            numeric=lambda text: external_number(text) is not None,
         )
         assert certificate == real_mass_sheet_certificate(raw)
         assert certificate in REAL_MASS_PRINCIPAL_CERTIFICATES
@@ -1065,101 +1069,283 @@ def test_an_equivalent_spelling_in_a_sidecar_is_another_model(tmp_path, edit):
     assert abs(_dmb(edited) - _SOURCE_DMB) <= 1e-15
 
 
-# --------------------------------- numeric external values in every spelling
+# ------------------------- an external value is a number as the lowering reads it
+
+# Fullwidth digits (Unicode category Nd, no Python number).
+_FULLWIDTH_12 = "".join(map(chr, (0xFF11, 0xFF12)))
+_FULLWIDTH_82 = "".join(map(chr, (0xFF18, 0xFF12)))
+
+# The corpus: number spellings (value by construction: real, imaginary) under
+# wrappers the interpreter's parser takes as the same expression, and texts
+# that are no number. Python's eval-mode parser refuses a leading space or
+# tab (an indent), so those wrappers are no number.
+_SPELLINGS = (
+    ("82", 82, 0),
+    ("82.0", 82, 0),
+    ("82.", 82, 0),
+    ("8_2.0", 82, 0),
+    ("0x52", 82, 0),
+    ("0o122", 82, 0),
+    ("0b1010010", 82, 0),
+    ("8.2e1", 82, 0),
+    ("820E-1", 82, 0),
+    ("+82", 82, 0),
+    ("-82", -82, 0),
+    ("--82", 82, 0),
+    ("0", 0, 0),
+    ("0.0", 0, 0),
+    ("-0.0", 0, 0),
+    ("0j", 0, 0),
+    ("0.0j", 0, 0),
+    ("2j", 0, 2),
+    ("1_0j", 0, 10),
+    ("(82/1)", 82, 0),
+    ("(-1/2)", "-1/2", 0),
+    ("(0x52/1_0)", "41/5", 0),
+    ("164/2", 82, 0),
+    ("80+2", 82, 0),
+    ("complex(82,0)", 82, 0),
+    ("complex(82,0,)", 82, 0),
+    ("complex(82.0, 0.0)", 82, 0),
+    ("complex(4.5,1)", "9/2", 1),
+    ("complex(-(1/2),0)", "-1/2", 0),
+    ("complex( 8_2 , 0x0 , )", 82, 0),
+    ("4.70", "47/10", 0),
+    (".5", "1/2", 0),
+    ("1.32506980e+02", "6625349/50000", 0),
+    ("0.0000116637", "116637/10000000000", 0),
+    ("True", 1, 0),
+)
+_WRAPPERS = (
+    ("{}", True),
+    ("({})", True),
+    ("(({}))", True),
+    ("((({})))", True),
+    ("{} ", True),
+    (" {}", False),
+    ("\t{}", False),
+    ("{}\t", True),
+    ("{}\r", True),
+    ("{}\r\n", True),
+    ("{}\n", True),
+    ("\n{}", True),
+    ("({}\r)", True),
+    ("({}\n)", True),
+    ("\f{}", True),
+    ("{}\f", True),
+    ("{} # c", True),
+    ("({} # c\n)", True),
+    ("{}  ", True),
+    ("( {} )", True),
+)
+_NON_NUMBERS = (
+    "",
+    " ",
+    "MT",
+    "mt",
+    "x0",
+    "cmath.pi",
+    "pi",
+    "cmath.sqrt(2)",
+    "reglog(1)",
+    "complex(MT,0)",
+    "complex(1,2,3)",
+    _FULLWIDTH_12,
+    _FULLWIDTH_82 + ".0",
+    "082",
+    "8__2.0",
+    "82_",
+    "0x",
+    "1e",
+    "(82/0)",
+    "complex(1,(1/0))",
+    "82 +",
+    "+",
+    "()",
+    "[82]",
+    "{82}",
+    "'82'",
+    "82;",
+    "82\n83",
+    "lambda: 82",
+    "(82,)",
+    "82 if MT else 0",
+    "None",
+    "abs",
+    "1/MT",
+    "MT*0",
+)
 
 
-def test_an_external_number_in_another_python_spelling_is_the_same_model(tmp_path):
-    """The reviewer's r7 counterexample, live: two copies of the shipped UFO
-    that differ only in the external MT literal (``82.0`` / ``8_2.0``) are
-    the shipped model (its certificate, the principal reading) and serve the
-    same value dMB_tMass_UV_EW[0] at MT = ymt = 82, MB = ymb = 4.7."""
+def _corpus():
+    from fractions import Fraction
+
+    for spelling, real, imaginary in _SPELLINGS:
+        value = (Fraction(real), Fraction(imaginary))
+        for wrapper, parsed in _WRAPPERS:
+            yield wrapper.format(spelling), value if parsed else None
+    for text in _NON_NUMBERS:
+        yield text, None
+
+
+def test_an_external_value_is_a_number_exactly_as_the_lowering_reads_it():
+    """The property, over 735 texts: ``external_number`` (the one reader of
+    an external value) is the value the corpus was built with, whatever the
+    wrapper the parser takes (parentheses, a trailing call comma, comments,
+    spaces after the text, tabs, CR, CRLF, LF, form feeds), and None for a
+    text the parser refuses or that needs a name, a non-rational constant or
+    is infinite; the scalar front end's own lowering of every text gives the
+    same verdict and the same number. Checked on CPython 3.11 to 3.14 with
+    identical verdicts on each."""
+
+    from symbolica import E
+
+    from pyamplicol.loops.scalar_frontend import _constant_library, external_number
+
+    library = _constant_library()
+    corpus = list(_corpus())
+    assert len(corpus) == 735
+    for text, expected in corpus:
+        found = external_number(text)
+        assert found == expected, (text, found, expected)
+        if found is not None:
+            real, imaginary = found
+            number = E(f"{real.numerator}/{real.denominator}") + E(
+                f"{imaginary.numerator}/{imaginary.denominator}"
+            ) * E("1i")
+            assert library.lower(text, closed=True).value == number, text
+
+
+def test_the_recorded_numbers_of_the_fixtures_are_the_lowering_s():
+    """The verdicts the stdlib fingerprint test certifies the declaration
+    fixtures with (``external_numbers.json``) are ``external_number``'s, for
+    every external value text of the two fixtures."""
+
+    import gzip
+    import json
+    from fractions import Fraction
+    from pathlib import Path
+
+    from pyamplicol.loops.scalar_frontend import external_number
+
+    fixtures = (
+        Path(__file__).resolve().parents[1] / "fixtures" / "loop" / "real_mass_sheet"
+    )
+    recorded = json.loads((fixtures / "external_numbers.json").read_text())["numbers"]
+    texts = set()
+    for model in ("loop_qcd_qed_sm", "loop_qcd_qed_sm_Gmu"):
+        with gzip.open(fixtures / f"{model}.declarations.json.gz", "rt") as handle:
+            payload = json.load(handle)
+        texts.update(
+            record["fields"]["value"]["expression"]
+            for record in payload["collections"]["parameters"]
+            if record["fields"].get("nature") == "external"
+        )
+    assert set(recorded) == texts
+    for text, (real, imaginary) in recorded.items():
+        assert external_number(text) == (Fraction(real), Fraction(imaginary)), text
+
+
+def _shipped_with(overrides):
+    from pathlib import Path
+
+    import pyamplicol
+
+    base = Path(pyamplicol.__file__).parent / "assets" / "models" / "ufo"
+    shipped = _raw(base / "loop_qcd_qed_sm", "with_b_mass")
+    ids = {r["name"]: r["id"] for r in shipped.collections["parameters"]}
+    return load_raw_loop_model(
+        str(base / "loop_qcd_qed_sm"),
+        restriction="with_b_mass",
+        value_overrides={("parameters", ids[n]): v for n, v in overrides.items()},
+    )
+
+
+@pytest.mark.parametrize(
+    "spelling",
+    ["82", "82.0", "82\r", "82\r\n", "(82.0)", "complex(82,0,)", "8_2.0", "0x52"],
+)
+def test_the_reviewers_spellings_keep_the_reading_through_value_overrides(spelling):
+    """The supported ``value_overrides`` route on the shipped UFO
+    (restriction with_b_mass): MT in each of the reviewer's spellings is the
+    number 82, keeps the shipped certificate and the principal reading, and
+    serves dMB_tMass_UV_EW[0] = -0.0027799038524706375 at MT = ymt = 82,
+    MB = ymb = 4.7."""
+
+    from pyamplicol.loops.scalar_frontend import real_mass_logarithms
+    from pyamplicol.loops.shipped_profiles import real_mass_sheet_certificate
+
+    raw = _shipped_with({"MT": spelling})
+    reference = _shipped_with({"MT": "82"})
+    assert real_mass_logarithms(raw) == "principal"
+    assert real_mass_sheet_certificate(raw) == real_mass_sheet_certificate(reference)
+    assert _dmb(raw) == pytest.approx(_PRINCIPAL_DMB, rel=1e-12, abs=0.0)
+
+
+def test_an_imaginary_zero_width_is_the_zero_width():
+    """WT = "0j" is the number 0, as WT = 0: the same certificate and
+    reading, and the same counterterm in the window."""
+
+    from pyamplicol.loops.scalar_frontend import real_mass_logarithms
+    from pyamplicol.loops.shipped_profiles import real_mass_sheet_certificate
+
+    imaginary, real = _shipped_with({"WT": "0j"}), _shipped_with({"WT": 0})
+    assert real_mass_logarithms(imaginary) == "principal"
+    assert real_mass_sheet_certificate(imaginary) == real_mass_sheet_certificate(real)
+    assert _dmb(imaginary) == pytest.approx(_dmb(real), rel=1e-12, abs=0.0)
+    assert _dmb(imaginary) == pytest.approx(_PRINCIPAL_DMB, rel=1e-12, abs=0.0)
+
+
+def test_a_text_that_is_no_number_is_another_model():
+    """An override the lowering does not read as a number (fullwidth digits,
+    a leading zero, a name) is another model, read as written."""
+
+    from pyamplicol.loops.scalar_frontend import real_mass_logarithms
+
+    for spelling in (_FULLWIDTH_82, "082", "MW"):
+        assert real_mass_logarithms(_shipped_with({"MT": spelling})) == "source"
+
+
+@pytest.mark.parametrize("literal", ["82.0", "8_2.0", "(82.0)", "complex(82,0,)"])
+def test_a_live_copy_with_another_spelling_of_mt_is_the_shipped_model(
+    tmp_path, literal
+):
+    """Live copies of the shipped UFO that differ only in the spelling of
+    the external MT: the shipped certificate and the principal reading, and
+    the principal value in the window (a call, complex(82,0,), is a computed
+    value the loader gives no exact input, so it is not evaluated at all)."""
 
     from ufo_model_loader.raw import imported_ufo_module
 
-    from pyamplicol.loops.scalar_frontend import real_mass_logarithms
+    from pyamplicol.loops.scalar_frontend import (
+        external_number,
+        real_mass_logarithms,
+    )
     from pyamplicol.loops.shipped_profiles import real_mass_sheet_certificate
     from pyamplicol.models.loop_import import capture_raw_loop_model
 
     line = "               value = 172,\n               texname = '\\\\text{MT}',"
-    captured = {}
-    for label, literal in (("plain", "82.0"), ("separated", "8_2.0")):
-        copy = _recorded_copy(tmp_path / label)
-        source = copy / "parameters.py"
-        text = source.read_text()
-        assert text.count(line) == 1
-        source.write_text(text.replace(line, line.replace("172", literal)))
-        with imported_ufo_module(copy) as module:
-            assert module.parameters.MT.value == 82
-            captured[label] = capture_raw_loop_model(module)
-        (mt,) = [
-            r for r in captured[label].collections["parameters"] if r["name"] == "MT"
-        ]
-        assert mt["fields"]["value"]["expression"] == literal
+    copy = _recorded_copy(tmp_path / "copy")
+    source = copy / "parameters.py"
+    text = source.read_text()
+    assert text.count(line) == 1
+    source.write_text(text.replace(line, line.replace("172", literal)))
+    with imported_ufo_module(copy) as module:
+        assert module.parameters.MT.value == 82
+        raw = capture_raw_loop_model(module)
+    (mt,) = [r for r in raw.collections["parameters"] if r["name"] == "MT"]
+    # The loader keeps a literal's text (8_2.0) and writes the value of other
+    # spellings ((82.0) as 82.0, complex(82,0,) as complex(82.0,0.0)): a
+    # number either way.
+    assert external_number(mt["fields"]["value"]["expression"]) == (82, 0)
     with imported_ufo_module(_recorded_copy(tmp_path / "shipped")) as module:
         shipped = capture_raw_loop_model(module)
-    for label, raw in captured.items():
-        assert real_mass_logarithms(raw) == "principal", label
-        assert real_mass_sheet_certificate(raw) == real_mass_sheet_certificate(
-            shipped
-        ), label
-        assert _dmb(raw) == pytest.approx(_PRINCIPAL_DMB, rel=1e-12, abs=0.0), label
-
-
-@pytest.mark.parametrize("override", ["82.0", "8_2.0", "0x52", "0o122", "(0x52/1)"])
-def test_a_numeric_value_override_in_any_python_spelling_keeps_the_reading(
-    override,
-):
-    """The supported ``value_overrides`` route on the untouched shipped UFO:
-    MT given as ``8_2.0``, ``0x52`` (or another real Python spelling of 82)
-    is recognised as a number and serves the value of MT = 82.0."""
-
-    from pathlib import Path
-
-    import pyamplicol
-    from pyamplicol.loops.scalar_frontend import real_mass_logarithms
-
-    base = Path(pyamplicol.__file__).parent / "assets" / "models" / "ufo"
-    shipped = _raw(base / "loop_qcd_qed_sm", "with_b_mass")
-    (mt,) = [r["id"] for r in shipped.collections["parameters"] if r["name"] == "MT"]
-    raw = load_raw_loop_model(
-        str(base / "loop_qcd_qed_sm"),
-        restriction="with_b_mass",
-        value_overrides={("parameters", mt): override},
-    )
     assert real_mass_logarithms(raw) == "principal"
-    assert _dmb(raw) == pytest.approx(_PRINCIPAL_DMB, rel=1e-12, abs=0.0)
-
-
-def test_the_recogniser_accepts_what_the_front_end_lowers_as_that_number():
-    """What is recognised as an external number is what the scalar front end
-    lowers as that number, and a text the front end refuses (non-ASCII
-    digits, a leading zero, a doubled separator, leading whitespace) is not
-    recognised: such an override is another model, read as written."""
-
-    from pathlib import Path
-
-    import pyamplicol
-    from pyamplicol._internal.declaration_fingerprint import is_numeric_text
-    from pyamplicol.loops.scalar_frontend import (
-        ScalarFunctionLibrary,
-        real_mass_logarithms,
-    )
-
-    base = Path(pyamplicol.__file__).parent / "assets" / "models" / "ufo"
-    shipped = _raw(base / "loop_qcd_qed_sm", "with_b_mass")
-    library = ScalarFunctionLibrary(shipped)
-    eighty_two = library.lower("82").value
-    for text in ("82.0", "8_2.0", "0x52", "0o122", "0b1010010", "(0x52/1)", "+82"):
-        assert is_numeric_text(text), text
-        assert library.lower(text).value == eighty_two, text
-    for text in ("\uff18\uff12", "082", "8__2.0", " 82.0"):
-        assert not is_numeric_text(text), text
-        with pytest.raises(SyntaxError):
-            library.lower(text)
-    (mt,) = [r["id"] for r in shipped.collections["parameters"] if r["name"] == "MT"]
-    raw = load_raw_loop_model(
-        str(base / "loop_qcd_qed_sm"),
-        restriction="with_b_mass",
-        value_overrides={("parameters", mt): "\uff18\uff12"},
-    )
-    assert real_mass_logarithms(raw) == "source"
+    assert real_mass_sheet_certificate(raw) == real_mass_sheet_certificate(shipped)
+    if literal.startswith("complex"):
+        # A call in the live source is a computed value: the loader certifies
+        # no exact input for it, so its evaluation is refused (no value).
+        with pytest.raises(ValueError, match="exact input unavailable"):
+            _dmb(raw)
+    else:
+        assert _dmb(raw) == pytest.approx(_PRINCIPAL_DMB, rel=1e-12, abs=0.0)
