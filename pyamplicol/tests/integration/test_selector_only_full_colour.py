@@ -273,6 +273,8 @@ def test_per_helicity_values_equal_the_default_companion_bitwise(
                 assert (
                     _real(selector.evaluate(points, helicities=[helicity])) == expected
                 )
+            # Mixed helicities share one tile pass; the selector lane also runs the
+            # default's structural zeros, so tile packing (and roundoff) may differ.
             mixed = [generator.choice(helicities) for _ in points]
             actual = _real(selector.evaluate(points, helicity_by_point=mixed))
             expected = _real(default.evaluate(points, helicity_by_point=mixed))
@@ -280,7 +282,9 @@ def test_per_helicity_values_equal_the_default_companion_bitwise(
                 if helicity in zeros:
                     assert abs(value) <= 1.0e-12 * scale
                 else:
-                    assert value == reference, (process_id, helicity)
+                    assert value == pytest.approx(
+                        reference, rel=1.0e-12, abs=1.0e-12 * scale
+                    ), (process_id, helicity)
 
 
 def test_apis_needing_the_main_schedule_are_refused(
