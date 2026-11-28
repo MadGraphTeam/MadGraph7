@@ -235,6 +235,7 @@ def _recurrence_process() -> SimpleNamespace:
         expression="d d~ > z g",
         process_id="d_dbar_to_z_g",
         color_accuracy="lc",
+        line_trace_sectors=False,
         external_pdgs=(1, -1, 23, 21),
         recurrence_schedule_size_bytes=256,
         recurrence_schedule_sha256=_digest("a"),
