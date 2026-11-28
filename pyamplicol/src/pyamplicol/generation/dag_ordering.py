@@ -503,6 +503,12 @@ def _line_local_singlet_extras_allowed(
     extra_set = set(extras)
     if not extra_set:
         return True
+    if sector.kind == "lines-and-traces":
+        # A closed trace joins an open-line current only as a whole (through
+        # the colour singlet it closed into).
+        for trace in sector.closed_traces:
+            if set(trace) <= extra_set:
+                extra_set -= set(trace)
     if sector.kind != "open-lines":
         return extra_set.issubset(set(sector.singlet_labels))
     return extra_set.issubset(set(sector.singlet_labels))
@@ -532,6 +538,32 @@ def _canonical_sink_mask(process_ir: CanonicalProcessIR, model: Model) -> int:
     if not labels:
         return 0
     return 1 << (min(labels) - 1)
+
+
+def _gluon_sink_for_colourless_sink(
+    process_ir: CanonicalProcessIR, model: Model, label: int
+) -> int:
+    """A colourless sink of a process whose colour is gluons alone closes no
+    colour: every tree joins the gluons into a colour singlet first (a
+    colourless pair turned into gluons through the singlet-gluons vertex,
+    ``Z Z > g g``), which the colour engine builds as no current. Such a
+    process closes at its first gluon instead; any other sink is kept."""
+
+    representations = {
+        leg.label: _known_color_representation(model, int(leg.outgoing_pdg))
+        for leg in process_ir.legs
+        if leg.outgoing_pdg is not None
+    }
+    if representations.get(label) not in (None, 1):
+        return label
+    coloured = [
+        leg_label
+        for leg_label, representation in representations.items()
+        if representation not in (None, 1)
+    ]
+    if not coloured or any(representations[other] != 8 for other in coloured):
+        return label
+    return min(coloured)
 
 
 def _closure_candidate_splits(
@@ -594,7 +626,11 @@ def _closure_candidate_splits(
         fallback_sink_mask = _canonical_sink_mask(process_ir, model)
         fallback_sink_labels = _mask_labels(fallback_sink_mask)
         if fallback_sink_labels:
-            sink_labels.append(fallback_sink_labels[0])
+            sink_labels.append(
+                _gluon_sink_for_colourless_sink(
+                    process_ir, model, fallback_sink_labels[0]
+                )
+            )
     seen: set[int] = set()
     for label in sink_labels:
         if label in seen:

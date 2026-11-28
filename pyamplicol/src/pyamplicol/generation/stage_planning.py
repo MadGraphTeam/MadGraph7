@@ -576,25 +576,41 @@ def lc_zero_color_sector_ids(dag: GenericDAG) -> tuple[int, ...]:
     stays refused (``_lc_materialized_sector_memberships``).
     """
 
-    if dag.process.color_accuracy != "lc" or dag.color_coverage != "complete":
+    if dag.process.color_accuracy != "lc" or not _lc_roots_exhaustive(dag):
         return ()
     roots_by_sector = _lc_materialized_roots_by_sector(dag)
     if not any(roots_by_sector.values()):
         return ()
     sector_kinds = {int(sector.id): sector.kind for sector in dag.color_plan.sectors}
+    # With closed gluon traces beside or instead of open lines, a single-trace
+    # or lines-and-traces sector can have no tree at the requested orders too
+    # (g g > g g with HIG alone has no single-trace tree).
+    zero_kinds = (
+        {"open-lines", "single-trace", "lines-and-traces"}
+        if "lines-and-traces" in sector_kinds.values() or dag.exhaustive_sector_roots
+        else {"open-lines"}
+    )
     return tuple(
         sorted(
             sector_id
             for sector_id, root_ids in roots_by_sector.items()
-            if not root_ids and sector_kinds.get(sector_id) == "open-lines"
+            if not root_ids and sector_kinds.get(sector_id) in zero_kinds
         )
     )
+
+
+def _lc_roots_exhaustive(dag: GenericDAG) -> bool:
+    """Whether the DAG enumerated every root of its plan's sectors: a
+    complete plan, or a subset of a plan with closed gluon traces kept after
+    the roots of the complete plan were built."""
+
+    return dag.color_coverage == "complete" or dag.exhaustive_sector_roots
 
 
 def _lc_materialized_sector_memberships(
     dag: GenericDAG,
 ) -> tuple[dict[int, tuple[int, ...]], dict[int, tuple[int, ...]]]:
-    if dag.process.color_accuracy != "lc" or dag.color_coverage != "complete":
+    if dag.process.color_accuracy != "lc" or not _lc_roots_exhaustive(dag):
         return {}, {}
     roots_by_sector = _lc_materialized_roots_by_sector(dag)
     zero_sector_ids = set(lc_zero_color_sector_ids(dag))
@@ -680,13 +696,11 @@ def _stage_with_fanout_aware_output_order(
         helicity_ids or color_ids
         for helicity_ids, color_ids in signature_by_owner.values()
     )
-    owners_by_signature: dict[
-        tuple[tuple[int, ...], tuple[int, ...]], list[int]
-    ] = {}
+    owners_by_signature: dict[tuple[tuple[int, ...], tuple[int, ...]], list[int]] = {}
     for owner_id in natural_order:
-        owners_by_signature.setdefault(
-            signature_by_owner[owner_id], []
-        ).append(owner_id)
+        owners_by_signature.setdefault(signature_by_owner[owner_id], []).append(
+            owner_id
+        )
 
     owner_order: list[int] = []
     before = 0

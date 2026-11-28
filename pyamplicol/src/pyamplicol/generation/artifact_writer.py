@@ -61,6 +61,7 @@ from .._internal.versions import (
     EAGER_DIRECT_TABLE_DESCRIPTOR_ABI,
     EVALUATOR_RUNTIME_CAPABILITIES,
     LEGACY_LOOP_ARTIFACT_REMOVED,
+    LINE_TRACE_SECTORS_CAPABILITY,
     LOOP_V2_RUNTIME_CAPABILITIES,
     NATIVE_COMPILED_DIRECT_APPLICATION_ABI,
     ON_THE_FLY_CONTRACTED_COLOR_RUNTIME_CAPABILITY,
@@ -278,6 +279,9 @@ class CompiledProcessArtifact:
     # ``lc_zero_color_sector_ids``); nonzero requires
     # ``rusticol.compiled.zero-color-flows.v1``.
     zero_color_flow_count: int = 0
+    #: LC flows that name closed gluon traces (``lines-and-traces`` sectors);
+    #: true requires ``rusticol.color.line-trace-sectors.v1``.
+    line_trace_flows: bool = False
     #: Guards a generation-time producer recorded for this process
     #: (``models.specialization_guards``); the model's own are added to every
     #: process by the writer.
@@ -319,6 +323,9 @@ class EagerPlanV3ProcessArtifact:
     #: (``models.specialization_guards``); the model's own are added to every
     #: process by the writer.
     specialization_guards: tuple[SpecializationGuard, ...] = ()
+    #: LC flows that name closed gluon traces; requires
+    #: ``rusticol.color.line-trace-sectors.v1``.
+    line_trace_flows: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -365,6 +372,9 @@ class RecurrenceProcessArtifact:
     #: (``models.specialization_guards``); the model's own are added to every
     #: process by the writer.
     specialization_guards: tuple[SpecializationGuard, ...] = ()
+    #: The plan carries "lines-and-traces" sectors; requires
+    #: ``rusticol.color.line-trace-sectors.v1``.
+    line_trace_sectors: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -2546,7 +2556,25 @@ def _on_the_fly_execution_summary(
 ) -> bytes:
     capabilities = list(_on_the_fly_process_runtime_capabilities(process))
     selector_policy = _mapping(process.selector_policy)
-    if set(selector_policy) - {"color_basis"} != {
+    partitions = selector_policy.get("line_trace_partitions")
+    if partitions is not None and (
+        not isinstance(partitions, list)
+        or not partitions
+        or any(
+            not isinstance(grouping, list)
+            or not grouping
+            or any(
+                not isinstance(trace, list)
+                or len(trace) < 2
+                or trace != sorted(trace)
+                or not all(type(label) is int and label > 0 for label in trace)
+                for trace in grouping
+            )
+            for grouping in partitions
+        )
+    ):
+        raise ValueError("on-the-fly line-trace partitions are invalid")
+    if set(selector_policy) - {"color_basis", "line_trace_partitions"} != {
         "color_coverage",
         "reference_color_word",
         "trace_reflections_folded",
@@ -3360,6 +3388,8 @@ def _execution_manifest(
         required_runtime_capabilities.add(COMPILED_ZERO_COLOR_FLOWS_CAPABILITY)
     if _process_is_qed_order_weighted(process):
         required_runtime_capabilities.add(QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY)
+    if process.line_trace_flows:
+        required_runtime_capabilities.add(LINE_TRACE_SECTORS_CAPABILITY)
     return {
         "schema_version": PROCESS_ARTIFACT_SCHEMA_VERSION,
         "kind": "pyamplicol-runtime-execution",
@@ -5716,6 +5746,8 @@ def _compiled_process_runtime_capabilities(
         capabilities.add(COMPILED_ZERO_COLOR_FLOWS_CAPABILITY)
     if _process_is_qed_order_weighted(process):
         capabilities.add(QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY)
+    if process.line_trace_flows:
+        capabilities.add(LINE_TRACE_SECTORS_CAPABILITY)
     if process.color_selector_executions:
         capabilities.add(COMPILED_COLOR_TOPOLOGY_LANES_CAPABILITY)
         capabilities.add(COMPILED_RUNTIME_SELECTORS_CAPABILITY)
@@ -5866,16 +5898,20 @@ def _process_is_qed_order_weighted(process: ProcessArtifact) -> bool:
 def _eager_plan_v3_process_runtime_capabilities(
     process: EagerPlanV3ProcessArtifact,
 ) -> tuple[str, ...]:
-    if not _process_is_qed_order_weighted(process):
-        return _EAGER_PLAN_V3_RUNTIME_CAPABILITIES
-    return tuple(
-        sorted(
-            {
-                *_EAGER_PLAN_V3_RUNTIME_CAPABILITIES,
+    extra = {
+        capability
+        for capability, required in (
+            (
                 QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY,
-            }
+                _process_is_qed_order_weighted(process),
+            ),
+            (LINE_TRACE_SECTORS_CAPABILITY, process.line_trace_flows),
         )
-    )
+        if required
+    }
+    if not extra:
+        return _EAGER_PLAN_V3_RUNTIME_CAPABILITIES
+    return tuple(sorted({*_EAGER_PLAN_V3_RUNTIME_CAPABILITIES, *extra}))
 
 
 def _on_the_fly_process_runtime_capabilities(
@@ -5897,6 +5933,8 @@ def _on_the_fly_process_runtime_capabilities(
         capabilities.add(SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY)
     if _process_is_qed_order_weighted(process):
         capabilities.add(QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY)
+    if _mapping(process.selector_policy).get("line_trace_partitions"):
+        capabilities.add(LINE_TRACE_SECTORS_CAPABILITY)
     return tuple(sorted(capabilities))
 
 
@@ -5918,6 +5956,8 @@ def _recurrence_process_runtime_capabilities(
         capabilities.add(SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY)
     if _process_is_qed_order_weighted(process):
         capabilities.add(QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY)
+    if process.line_trace_sectors:
+        capabilities.add(LINE_TRACE_SECTORS_CAPABILITY)
     return tuple(sorted(capabilities))
 
 

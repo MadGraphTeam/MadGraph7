@@ -107,6 +107,7 @@ def _generate(
     blind: bool,
     extra: str = "",
     aliases=(),
+    model: str = "built-in-sm",
 ) -> Path:
     from pyamplicol.api import Generator, ProcessAlias, ProcessRequest, ProcessSet
     from pyamplicol.config import resolve_config
@@ -121,7 +122,7 @@ def _generate(
         f"""
 action = "generate"
 [model]
-source = "built-in-sm"
+source = "{model}"
 [process]
 entries = [{processes}]
 flavor_blind = {"true" if blind else "false"}
@@ -566,3 +567,343 @@ def test_a_single_on_the_fly_flow_builds_no_catalogue(eight_partons, monkeypatch
         color_flows=["flow:1,3,4,5,6,7,8,2"],
     )
     assert not built and runtime._backend._physics is None
+
+
+# Two open lines beside a closed gluon trace (built-in SM + HEFT, ``g g > u u~
+# d d~`` at QCD 0: the gluons fuse into a Higgs that decays through Z or W
+# pairs into both quark lines), selected as ``g g > d d~ u u~``: the two
+# lines swap labels. Stored flow words relabelled in the stored block order
+# (the spelling before the canonical naming) -> the canonical IDs.
+LINE_TRACE_RELABELLED = {
+    "flow:5,6,3,4|1,2": "flow:3,4,5,6|1,2",
+    "flow:5,4,3,6|1,2": "flow:3,6,5,4|1,2",
+}
+
+
+@pytest.mark.parametrize("mode", ("recurrence", "on-the-fly"))
+def test_a_lines_and_traces_flow_of_another_leg_order_has_the_canonical_id(
+    tmp_path, mode
+):
+    """A lines-and-traces flow of a permuted selection is listed under its
+    canonical ID (open lines ordered by their fundamental label, each trace
+    from its smallest label), the ID a single-process artifact of that
+    spelling gives it; that ID and the stored block order relabelled both
+    select the flow, with the single-process artifact's value; a word that
+    is no flow, or a trace written from its larger label, is refused. The
+    compiled mode does not serve two lines beside a trace."""
+
+    from pyamplicol.api.errors import PyAmpliColError
+    from pyamplicol.generation.phase_space import massive_rambo_final_state
+
+    extra = (
+        'coupling_order_policy = "explicit"\n'
+        "max_coupling_orders = { QCD = 0, QED = 3, HIG = 1 }"
+    )
+    stored = _generate(
+        tmp_path / "stored",
+        (("gguudd", "g g > u u~ d d~"),),
+        mode,
+        "lc",
+        False,
+        extra,
+        model="built-in-sm-heft",
+    )
+    single = _generate(
+        tmp_path / "single",
+        (("ggdduu", "g g > d d~ u u~"),),
+        mode,
+        "lc",
+        False,
+        extra,
+        model="built-in-sm-heft",
+    )
+    mapped = _load(stored, "g g > d d~ u u~")
+    own = _load(single, "g g > d d~ u u~")
+    points = [
+        [
+            [500.0, 0.0, 0.0, 500.0],
+            [500.0, 0.0, 0.0, -500.0],
+            *[
+                [float(v) for v in momentum]
+                for momentum in massive_rambo_final_state(
+                    4, sqrt_s=1000.0, masses=[0.0] * 4, seed=seed
+                )
+            ],
+        ]
+        for seed in (7, 8)
+    ]
+    flows = [flow.id for flow in mapped.physics.color_flows]
+    assert sorted(flows) == sorted(flow.id for flow in own.physics.color_flows)
+    assert set(LINE_TRACE_RELABELLED.values()) <= set(flows)
+    assert not set(LINE_TRACE_RELABELLED) & set(flows)
+    inclusive = mapped.evaluate(points)
+    scale = max(abs(x) for x in _values(inclusive))
+    assert scale > 0
+    _close(inclusive, own.evaluate(points), scale, mode)
+    for flow in flows:
+        _close(
+            mapped.evaluate(points, color_flows=[flow]),
+            own.evaluate(points, color_flows=[flow]),
+            scale,
+            flow,
+        )
+    for relabelled, canonical in LINE_TRACE_RELABELLED.items():
+        selected = _values(mapped.evaluate(points, color_flows=[canonical]))
+        assert max(abs(x) for x in selected) > 0, canonical
+        assert _values(mapped.evaluate(points, color_flows=[relabelled])) == selected
+        resolved = mapped.evaluate_resolved(points, color_flows=[canonical])
+        assert tuple(resolved.color_ids) == (canonical,)
+    for word in ("flow:3,5,4,6|1,2", "flow:3,4,5,6|2,1"):
+        with pytest.raises(PyAmpliColError):
+            mapped.evaluate(points, color_flows=[word])
+
+
+def test_the_python_selector_takes_listed_ids_and_published_trace_spellings():
+    """Python's own translation of requested flow IDs on a permuted handle
+    (``_released_color_flow_aliases``), fed with the flows the native
+    metadata lists (Rust ``engine_tests``):
+
+    * a charge-conjugated process-group member in another leg order
+      (stored ``d u > d u g g``, the member ``u~ d~ > u~ d~ g g``): the flow
+      ``flow:2,4,1,3|5,6`` keeps the word 1,3,2,4 | 5,6 (the reversed stored
+      block order), so the spelling releases published, ``flow:1,3,2,4|5,6``,
+      selects it, and ``flow:2,3,1,4|5,6`` selects ``flow:1,4,2,3|5,6``;
+    * ``g g > g g`` at pure HIG^2 with the incoming gluons exchanged: the
+      listed ``flow:1,2,3,4`` stays itself beside the published
+      ``flow:2,1,3,4`` (-> ``flow:1,3,4,2``), never the double-trace
+      ``flow:|1,2|3,4`` whose flattened word is 1,2,3,4;
+    * the same labels without the trace separators name no flow (passed on
+      unchanged, the runtime then refuses them)."""
+
+    from types import SimpleNamespace
+
+    from pyamplicol.runtime.backend import RusticolRuntimeBackend
+
+    def translate(permutation, flows, requested):
+        handle = SimpleNamespace(
+            _execution_mode="recurrence",
+            external_permutation=permutation,
+            physics=SimpleNamespace(
+                color_flows=tuple(
+                    SimpleNamespace(id=id, word=word) for id, word in flows
+                )
+            ),
+        )
+        return RusticolRuntimeBackend._released_color_flow_aliases(handle, requested)
+
+    member = (
+        ("flow:2,4,1,3|5,6", (1, 3, 2, 4, 5, 6)),
+        ("flow:1,4,2,3|5,6", (2, 3, 1, 4, 5, 6)),
+    )
+    exchange = (1, 0, 3, 2, 4, 5)
+    assert translate(exchange, member, ["flow:1,3,2,4|5,6"]) == ("flow:2,4,1,3|5,6",)
+    assert translate(exchange, member, ["flow:2,4,1,3|5,6", "flow:2,3,1,4|5,6"]) == (
+        "flow:2,4,1,3|5,6",
+        "flow:1,4,2,3|5,6",
+    )
+    assert translate(exchange, member, ["flow:1,3,2,4,5,6"]) == ("flow:1,3,2,4,5,6",)
+    gluons = (
+        ("flow:1,3,4,2", (2, 1, 3, 4)),
+        ("flow:1,2,3,4", (2, 3, 4, 1)),
+        ("flow:|1,2|3,4", (1, 2, 3, 4)),
+    )
+    swap = (1, 0, 2, 3)
+    assert translate(swap, gluons, ["flow:1,2,3,4", "flow:2,1,3,4"]) == (
+        "flow:1,2,3,4",
+        "flow:1,3,4,2",
+    )
+    assert translate(swap, gluons, ["flow:2,1,3,4", "flow:|1,2|3,4"]) == (
+        "flow:1,3,4,2",
+        "flow:|1,2|3,4",
+    )
+
+
+# One point read from a file (the number of doubles, then the doubles); each
+# further argument is one requested flow ID, or two joined by '+', selected
+# through the C ABI alone (no Python translation).
+TRACE_PROBE = r"""
+#include <rusticol.h>
+#include <stdio.h>
+#include <string.h>
+
+int main(int argc, char **argv) {
+    double momenta[64];
+    size_t count = 0;
+    FILE *file = fopen(argv[3], "r");
+    if (file == NULL || fscanf(file, "%zu", &count) != 1 || count == 0 || count > 64) {
+        printf("MOMENTA-ERROR\n");
+        return 0;
+    }
+    for (size_t k = 0; k < count; ++k) {
+        if (fscanf(file, "%lf", &momenta[k]) != 1) {
+            printf("MOMENTA-ERROR\n");
+            return 0;
+        }
+    }
+    fclose(file);
+    RusticolRuntimeHandle *handle = NULL;
+    if (rusticol_runtime_load(argv[1], argv[2], NULL, &handle) != 0) {
+        printf("LOAD-ERROR\n");
+        return 0;
+    }
+    for (int arg = 4; arg < argc; ++arg) {
+        char request[512];
+        snprintf(request, sizeof request, "%s", argv[arg]);
+        const char *ids[2] = {request, NULL};
+        size_t selected = 1;
+        char *plus = strchr(request, '+');
+        if (plus != NULL) {
+            *plus = '\0';
+            ids[1] = plus + 1;
+            selected = 2;
+        }
+        double value = 0.0;
+        int status = rusticol_runtime_evaluate_selected_f64(
+            handle, momenta, count, 1, NULL, 0, ids, selected, NULL, 0, NULL, 0,
+            &value, 1);
+        unsigned long long word = 0;
+        memcpy(&word, &value, sizeof word);
+        printf("SELECT %s %d %016llx\n", argv[arg], status, word);
+    }
+    rusticol_runtime_free(handle);
+    return 0;
+}
+"""
+
+
+def _c_abi_select(binary: Path, artifact: Path, process: str, point, requests):
+    """Status and value bits of each request through the C ABI alone."""
+
+    momenta = artifact.parent / "point.txt"
+    values = [component for momentum in point for component in momentum]
+    momenta.write_text(
+        " ".join([str(len(values)), *(repr(float(v)) for v in values)]) + "\n"
+    )
+    run = subprocess.run(
+        [str(binary), str(artifact), process, str(momenta), *requests],
+        capture_output=True,
+        text=True,
+        env=_source_environment(),
+        timeout=120,
+        check=True,
+    )
+    rows = [line.split() for line in run.stdout.splitlines()]
+    assert all(row[0] == "SELECT" for row in rows), run.stdout
+    return {row[1]: (row[2], row[3]) for row in rows}
+
+
+@pytest.mark.parametrize("mode", ("recurrence", "on-the-fly"))
+def test_the_c_abi_selects_published_trace_spellings_without_python(
+    native_sdk: _NativeSdk, tmp_path, mode
+):
+    """Directly through the C ABI (no Python translation first), on the
+    permuted ``g g > d d~ u u~`` served by a stored ``g g > u u~ d d~``
+    (HEFT, two lines beside a closed trace): each canonical ID and each
+    published spelling with its trace boundaries selects the flow with the
+    same bits, a request mixing a canonical and a published ID gives the
+    two canonical flows' value, and the labels without the separators are
+    refused."""
+
+    binary = _compile_probe("c", TRACE_PROBE, native_sdk, tmp_path)
+    extra = (
+        'coupling_order_policy = "explicit"\n'
+        "max_coupling_orders = { QCD = 0, QED = 3, HIG = 1 }"
+    )
+    stored = _generate(
+        tmp_path / "stored",
+        (("gguudd", "g g > u u~ d d~"),),
+        mode,
+        "lc",
+        False,
+        extra,
+        model="built-in-sm-heft",
+    )
+    spelling = "g g > d d~ u u~"
+    point = [
+        [500.0, 0.0, 0.0, 500.0],
+        [500.0, 0.0, 0.0, -500.0],
+        [250.0, 0.0, 150.0, 200.0],
+        [250.0, 0.0, -150.0, -200.0],
+        [250.0, 200.0, 150.0, 0.0],
+        [250.0, -200.0, -150.0, 0.0],
+    ]
+    mapped = _load(stored, spelling)
+
+    def python_bits(flows):
+        return _bits(_values(mapped.evaluate([point], color_flows=flows))[0])
+
+    mixed = "flow:3,4,5,6|1,2+flow:5,4,3,6|1,2"
+    selected = _c_abi_select(
+        binary,
+        stored,
+        spelling,
+        point,
+        [
+            *LINE_TRACE_RELABELLED.values(),
+            *LINE_TRACE_RELABELLED,
+            mixed,
+            "flow:5,6,3,4,1,2",
+            "flow:5,4,3,6,1,2",
+        ],
+    )
+    for relabelled, canonical in LINE_TRACE_RELABELLED.items():
+        assert selected[canonical] == ("0", python_bits([canonical])), canonical
+        assert selected[relabelled] == selected[canonical], relabelled
+    assert selected[mixed] == ("0", python_bits(list(LINE_TRACE_RELABELLED.values())))
+    for unpublished in ("flow:5,6,3,4,1,2", "flow:5,4,3,6,1,2"):
+        assert selected[unpublished][0] != "0", unpublished
+
+
+def test_the_c_abi_never_trades_a_listed_flow_for_a_double_trace(
+    native_sdk: _NativeSdk, tmp_path
+):
+    """``g g > g g`` at LC through Higgs exchanges alone (HIG^2) with a named
+    alias exchanging the incoming gluons, on the recurrence mode, through
+    the C ABI alone. By hand (labels 1 <-> 2): the listed ``flow:1,2,3,4`` is
+    the stored ordinary flow 1,3,4,2 and the published ``flow:2,1,3,4`` the
+    stored ordinary flow 1,2,3,4; both vanish at pure HIG^2, so a request of
+    the two together is zero. The double-trace ``flow:|1,2|3,4`` (its
+    flattened word 1,2,3,4) is nonzero; the matcher used to substitute it
+    for the listed ``flow:1,2,3,4`` in that request."""
+
+    binary = _compile_probe("c", TRACE_PROBE, native_sdk, tmp_path)
+    stored = _generate(
+        tmp_path / "stored",
+        (("gggg", "g g > g g"),),
+        "recurrence",
+        "lc",
+        False,
+        'coupling_order_policy = "explicit"\n'
+        "max_coupling_orders = { QCD = 0, QED = 0, HIG = 2 }",
+        (("gggg_swap", "gggg", (1, 0, 2, 3)),),
+        model="built-in-sm-heft",
+    )
+    point = POINTS[0]
+    mapped = _load(stored, "gggg_swap")
+    listed = {flow.id for flow in mapped.physics.color_flows}
+    assert {"flow:1,2,3,4", "flow:1,3,4,2", "flow:|1,2|3,4"} <= listed
+    assert "flow:2,1,3,4" not in listed
+    requests = [
+        "flow:1,2,3,4",
+        "flow:2,1,3,4",
+        "flow:|1,2|3,4",
+        "flow:1,2,3,4+flow:2,1,3,4",
+        "flow:2,1,3,4+flow:1,2,3,4",
+    ]
+    selected = _c_abi_select(binary, stored, "gggg_swap", point, requests)
+    assert all(status == "0" for status, _bits_ in selected.values()), selected
+    value = {
+        request: struct.unpack(">d", bytes.fromhex(bits))[0]
+        for request, (_status, bits) in selected.items()
+    }
+    double_trace = abs(value["flow:|1,2|3,4"])
+    assert double_trace > 0
+    canonical = {"flow:1,2,3,4": "flow:1,2,3,4", "flow:2,1,3,4": "flow:1,3,4,2"}
+    for both in requests[3:]:
+        flows = [canonical[flow] for flow in both.split("+")]
+        expected = _bits(_values(mapped.evaluate([point], color_flows=flows))[0])
+        assert selected[both][1] == expected, both
+        assert abs(value[both]) <= 1e-12 * double_trace, both
+    assert selected["flow:2,1,3,4"][1] == _bits(
+        _values(mapped.evaluate([point], color_flows=["flow:1,3,4,2"]))[0]
+    )

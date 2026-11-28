@@ -62,6 +62,12 @@ later, separately validated refactor.
 - A color-singlet LC axis may have an empty ordered color word. Every nonempty
   LC word contains exactly once every external label whose model-derived color
   representation is non-singlet.
+- A flow of open colour lines times closed gluon traces has the ID
+  `flow:<open-line word>|<trace>|...` (`flow:|1,2|3,4` without an open line),
+  each trace a cyclic word from its smallest label. A flat word cannot say
+  where a cycle ends: its word lists the ID's labels in ID order (the
+  open-line word, then each trace), and the ID's `|` segments carry the
+  partition into the open lines and the closed traces.
 
 ## Model Determinism
 

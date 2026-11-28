@@ -181,21 +181,31 @@ A Higgs between the effective gluon vertex and the rest of a tree:
   versions refused them in the compiled and eager modes ("no model-supported
   tree-level amplitudes").
 - A colour singlet exchanged between a part of the tree that holds only
-  gluons and a part that holds a quark line is refused in every mode with a
-  typed `GenerationError` that names a closed gluon trace. Examples:
-  `g g > t t~` or `t g > t g g` with `HIG >= 1`, `u u~ > z g g`,
-  `g g > h t t~`. The colour of such a tree is an open colour line times a
-  separate closed trace of the gluons, `delta_ij tr(T^a T^b)`, and no
-  colour-flow sector of this version carries it.
-  - Earlier versions served these trees silently with wrong values: the
-    compiled and eager modes projected them onto the open-line flows, and the
-    recurrence and on-the-fly modes dropped them.
+  gluons and the rest: its colour holds closed gluon traces, an open colour
+  line times a closed trace (`delta_ij tr(T^a T^b)`: `g g > t t~` or
+  `t g > t g g` with `HIG >= 1`, `u u~ > z g g`, `g g > h t t~`), or closed
+  traces alone (`g g > g g` with `HIG = 2`, `tr(T^a T^b) tr(T^c T^d)`). These
+  "lines-and-traces" colour sectors (flow IDs `flow:<open lines>|<trace>|...`,
+  e.g. `flow:3,4|1,2`, `flow:|1,2|3,4`) are served at LC, NLC and full colour,
+  equal to MadGraph's `heft` with its split orders:
+  - by the recurrence and on-the-fly modes for every such tree (traces of any
+    length, several traces beside open lines, several open lines);
+  - by the compiled mode for closed traces of two gluons, one beside open
+    lines or any number without an open line up to two; it refuses, with a
+    typed `SingletExchangeColourError` naming the shape and the modes that
+    serve it, a trace of three or more gluons, two or more traces beside
+    open lines, three or more traces, and a trace beside two or more open
+    lines;
+  - the eager mode, which is being deprecated, refuses the same shapes, and
+    a cap that leaves sectors out and any fixed selection of such a plan
+    (`process.max_color_sectors`, `process.selected_color_sector_ids`).
   - `max_coupling_orders = { HIG = 0 }` serves these processes without the
     effective vertex. The default (minimal) coupling-order policy works
     within each order's UFO `expansion_order` (HIG at most 1 per amplitude),
     as MadGraph does, so a default `t g > t g g` is its QCD tree.
-  - Two closed traces, a Higgs between two groups of gluons through two
-    effective vertices (`g g > g g` with `HIG = 2`): refused alike.
+  - The colour-correlated matrix builder does not compute the correlators of
+    closed traces yet and refuses them, typed; the uncorrelated matrix
+    element is served as above.
 - A colour singlet that the effective vertex joins, through gluons of quark
   lines, to another quark line (`d d~ > t t~ g`, `s t~ > s t~ g` with
   `HIG >= 1`; also with no external gluon, two virtual gluons of two lines
@@ -205,12 +215,9 @@ A Higgs between the effective gluon vertex and the rest of a tree:
   `ymt`. The compiled and eager modes do not
   build these trees and refuse the request. Earlier versions gave their
   value without these trees.
-- Leftover gaps, refused with "no model-supported tree-level amplitudes" by
-  the compiled and eager modes only: a colourless pair that the Higgs turns
-  into gluons when the tree closes on a gluon (`z z > g g`, `w- w+ > g g`,
-  `h h > g g`, `ta+ ta- > g g`, `g g > ta+ ta-`, `ta+ g > ta+ g`). The
-  recurrence and on-the-fly modes serve these (`ta+ ta- > g g` checked against
-  MadGraph's `heft`).
+- A colourless pair that the Higgs turns into gluons (`z z > g g`,
+  `h h > g g g`, `ta+ ta- > g g`) is served in every mode; the compiled and
+  eager modes refused it before ("no model-supported tree-level amplitudes").
 - Processes whose effective vertex attaches to an external Higgs
   (`g g > H g g`), or through a gluon to a quark line (`u u~ > H g`,
   `u u~ > h g g`, `t t~ > h g`), are unchanged and equal MadGraph's `heft`,

@@ -7,7 +7,7 @@ from collections import deque
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import pairwise
-from typing import cast
+from typing import Protocol, cast
 
 from ..color.plan import GenericColorPlan, build_color_plan
 from ..color.plan_types import _canonical_open_string_product_key
@@ -986,9 +986,16 @@ def _infer_minimal_coupling_order_limits_from_color_plan(
     return _minimal_coupling_order_limits_from_totals(totals, model=model)
 
 
+class ExpansionOrderSource(Protocol):
+    """What the request limits read of a model: its UFO expansion orders
+    (``Model.coupling_order_expansion_orders``)."""
+
+    def coupling_order_expansion_orders(self) -> dict[str, int]: ...
+
+
 def minimal_policy_coupling_limits(
     max_coupling_orders: Mapping[str, int] | None,
-    model: Model,
+    model: ExpansionOrderSource,
 ) -> dict[str, int] | None:
     """The upper limits the minimal coupling-order policy works within: the
     explicit ones, and the model's ``expansion_order`` for every order the
@@ -1006,7 +1013,7 @@ def minimal_policy_coupling_limits(
 
 def request_coupling_order_limits(
     max_coupling_orders: Mapping[str, int] | None,
-    model: Model,
+    model: ExpansionOrderSource,
     *,
     policy: str,
     infer: Callable[[dict[str, int]], Mapping[str, int] | None] | None = None,
@@ -1247,6 +1254,7 @@ def prune_dag_to_required_currents(
         process=dag.process,
         color_plan=dag.color_plan,
         nc_expansion=dag.nc_expansion,
+        exhaustive_sector_roots=dag.exhaustive_sector_roots,
         currents=pruned_currents,
         sources=pruned_sources,
         interactions=pruned_interactions,
@@ -1311,6 +1319,7 @@ def prune_global_helicity_flip_equivalent_roots(
             process=dag.process,
             color_plan=dag.color_plan,
             nc_expansion=dag.nc_expansion,
+            exhaustive_sector_roots=dag.exhaustive_sector_roots,
             currents=dag.currents,
             sources=dag.sources,
             interactions=dag.interactions,
@@ -1779,6 +1788,7 @@ def filter_dag_to_color_sectors(
             process=dag.process,
             color_plan=dag.color_plan,
             nc_expansion=dag.nc_expansion,
+            exhaustive_sector_roots=dag.exhaustive_sector_roots,
             currents=(),
             sources=(),
             interactions=(),
@@ -1802,6 +1812,7 @@ def filter_dag_to_color_sectors(
             process=dag.process,
             color_plan=dag.color_plan,
             nc_expansion=dag.nc_expansion,
+            exhaustive_sector_roots=dag.exhaustive_sector_roots,
             currents=(),
             sources=(),
             interactions=(),
@@ -1914,6 +1925,7 @@ def filter_dag_to_color_sectors(
         process=dag.process,
         color_plan=dag.color_plan,
         nc_expansion=dag.nc_expansion,
+        exhaustive_sector_roots=dag.exhaustive_sector_roots,
         currents=tuple(currents),
         sources=sources,
         interactions=tuple(interactions),
@@ -1954,6 +1966,7 @@ def filter_dag_to_source_helicities(
             process=dag.process,
             color_plan=dag.color_plan,
             nc_expansion=dag.nc_expansion,
+            exhaustive_sector_roots=dag.exhaustive_sector_roots,
             currents=dag.currents,
             sources=dag.sources,
             interactions=dag.interactions,

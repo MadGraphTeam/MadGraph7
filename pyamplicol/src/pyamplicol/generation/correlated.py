@@ -289,7 +289,10 @@ class CorrelatedGenerationBackend(GenerationBackend):
             ),
         )
         require_representable_singlet_exchange(
-            process, model=model, max_coupling_orders=limits or None
+            process,
+            model=model,
+            max_coupling_orders=limits or None,
+            consumer="correlated",
         )
         return _PreparedProcessConstruction(
             process=process,
