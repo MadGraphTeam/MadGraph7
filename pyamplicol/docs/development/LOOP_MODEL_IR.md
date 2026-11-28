@@ -1341,6 +1341,81 @@ Reproducible workspace evidence is retained in
 the original provider outputs and source model; no branch is fitted to an
 interference result and no integral implementation is modified.
 
+**Real-mass logarithm sheets.** MG5_aMC's NLOCT helpers `reglogm`, `reglogp`
+and `grreglog`, and the complex-mass override of `reglog` that both
+electroweak UFOs bind, add -/+2 pi i to the principal logarithm in an open
+quadrant. Whether a real-mass closed form needs that shift depends on how it
+writes its arguments. The equal-mass B0 below threshold written as
+2 + (i beta / 2) reglogp(z^2) needs it near s = 3 m^2. The counterterm closed
+forms of `loop_qcd_qed_sm` and `loop_qcd_qed_sm_Gmu` do not: there the
+shifts fire for m1^2 + m2^2 < p^2 < (m1 + m2)^2 and make the counterterms jump
+and be wrong (UFOmodeldb issue 2). An example is the (W, b) parts of the top
+mass and field counterterms for sqrt(MW^2 + MB^2) < MT < MW + MB.
+
+The scalar library therefore reads these helpers as the principal logarithm
+(MadLoop's REGLOG, `scalar_frontend.real_mass_logarithm`) only for a model
+with the "principal" reading (`loops.shipped_profiles`), and only outside the
+complex-mass scheme. Every lane lowers its helpers through this library, so
+the reading reaches all of them. The reading is a separate record of the
+source, not part of `[loop.model]`, so an explicit `[loop.model]` keeps it.
+Without a declaration the model's own contents decide it every time. The
+sheet certificate (`real_mass_sheet_certificate`) must be one of
+`REAL_MASS_PRINCIPAL_CERTIFICATES`, and no stored digest or metadata entry can
+authorise the reading. The certificate hashes the complete declarations as
+the scalar front end executes them: every record of every collection, each
+string as the expression it parses to, and the helper binding map, taken on
+the structurally repaired form (`repair_source_declarations`, idempotent).
+The encoding is pyAmpliCol's own (`_internal/declaration_encoding.py`), not
+`ast.dump`, whose output changed between CPython versions. It walks the
+parsed tree with a fixed schema: node kinds and their fields in a fixed
+order, empty lists kept, constants by type and exact value (floats by
+`float.hex`). An unknown node kind makes the model read as written. The
+certificates are the same on CPython 3.11, 3.12, 3.13 and 3.14, and CI's
+compatibility matrix checks it (`tests/unit/test_declaration_encoding.py`,
+on the shipped models' repaired declarations in
+`tests/fixtures/loop/real_mass_sheet`). The certificate excludes exactly what
+a restriction card or a numeric value override rewrites: the `value` and
+`value_source` of an external parameter whose value is one of the loader's
+numeric representations. Those are an int, float or Decimal literal, the
+exact integer ratio `(p/q)` with `q != 0`, and `complex(a, b)` of two such
+literals, with signs; nothing else.
+
+Every derivation of a raw model is listed in `loops/shipped_profiles.py`.
+Metadata-only derivations keep the certificate: declarations, preparation,
+the restriction card text, and the fixed-zero and simplification records.
+Restriction values and numeric `value_overrides` of external parameters, in
+any of those representations, are excluded, so they keep it too. The repairs are certified on the repaired
+form. The complex-mass derivation is always read as written. Anything else
+is another model and is read as written, for example a `value_overrides` of
+an internal expression, in any spelling. All 18 shipped cards keep the
+certificate, loaded, restricted with simplification off and on, and
+repaired. The recorded certificates, one per copy, are those of the shipped
+copies of the two models, UFOmodeldb 60ee58bb and 6ca4b120, and MG5_aMC's
+downloads. When upstream repairs the model text, the certificate changes and
+the reading no longer applies.
+
+A user model declares the reading with a top-level attribute of its UFO
+package, read from the loaded package object at capture (`getattr`, in the
+directory loader, `capture_raw_loop_model` and model compilation alike):
+`pyamplicol_real_mass_logarithms = "principal"` asserts that the model's
+real-mass closed forms take their continuous branch with the principal
+logarithm, and `"source"` evaluates the helpers as written, which is also the
+default without the attribute. When the attribute exists its value must be
+exactly one of these two strings. Anything else (`None`, any non-string, a
+callable or a module, however it was assigned) is the typed refusal
+`real-mass-logarithms-declaration`. It is raised at import, and it is the
+reason a loop request on the model reports. A lowered program is handed over
+(`ScalarFunctionLibrary.rebind`) only to a model with the same reading. For these models every
+counterterm is bit-identical to the source reading wherever no shift fires,
+which is every point outside the windows and every physical card. At
+g g > t t~ with QED corrections, MT = 82 and MB = 4.7 (G_mu), the virtual
+then equals Recola2 and OpenLoops to 1e-14. MadLoop's REGLOGM, REGLOGP and
+GRREGLOG keep the shifts, so MadLoop differs inside the windows, except in
+the G_mu charge counterterm, whose shift comes from `reglog`. In the
+complex-mass scheme the model's helpers are evaluated as shipped; whether
+the same windows need the principal sheet there is an open upstream question
+(`tests/unit/test_loop_real_mass_log_sheet.py`).
+
 The separate `neutral_scalar_vector_counterterm_validations` helper binds exact
 source keys for the neutral `G0-A/Z` two-point structures `P(2,1)` and `P(2,2)`.
 The local oracle in `tools/loop_reference/scalar_vector_oracle.py` compares each

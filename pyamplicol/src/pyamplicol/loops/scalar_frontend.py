@@ -59,6 +59,141 @@ def _producer_predicate(mode: str):
     return predicate
 
 
+# ------------------------------------------- real-mass logarithm sheets
+#
+# MG5_aMC's NLOCT helper library (the electroweak loop models'
+# ``function_library``: ``reglogm``, ``reglogp``, ``grreglog`` and the
+# complex-mass override of ``reglog``) adds -/+2 pi i to the principal
+# logarithm for arguments in an open quadrant (Re z < 0 with Im z > 0 or
+# < 0; for ``grreglog`` with a second argument fixing the side). These
+# shifts pick a sheet for the complex pole masses of the complex-mass
+# scheme. At real masses the arguments of the counterterms' closed forms
+# are real above every two-particle threshold (exactly real arguments read
+# MadLoop's +0 side and never meet the strict inequalities), and complex only
+# where a square root of a negative Kallen function lambda(p^2, m1^2, m2^2)
+# enters, between a pseudo-threshold and its threshold. There the
+# counterterm is an analytic function of the masses, and a shift that
+# fires there breaks it: the closed forms of a pair of unequal nonzero masses
+# jump where a = p^2 - m1^2 - m2^2 changes sign and are wrong for
+# m1^2 + m2^2 < p^2 < (m1 + m2)^2 (e.g. the (W, b) parts of the top mass and
+# field counterterms for sqrt(MW^2 + MB^2) < MT < MW + MB). Outside the
+# complex-mass scheme the library therefore reads every such helper of
+# these models as the principal logarithm of its (first) logarithm argument,
+# MadLoop's REGLOG (``REAL_MASS_LOGARITHM``): bit-identical wherever no shift
+# fires, which is every real-mass point outside those windows. MadLoop keeps
+# the shifted sheet inside them. This is a property of those closed forms,
+# not of the helpers: a closed form written differently can need the shift
+# at real masses (the equal-mass B0 below threshold written as
+# 2 + (i beta / 2) reglogp(z^2)). So the reading applies only to a model that
+# has it (``real_mass_logarithms``: declared in its metadata, or the
+# recorded digests of the checked sources, ``loops.shipped_profiles``); every
+# other model, and the complex-mass scheme, keeps the model's bodies.
+#
+# The recognised bodies: (arguments, source text), compared token by token
+# with the arguments renamed by position (``_canonical_tokens``) and
+# ``math.pi`` read as ``cmath.pi``; the value is the index of the argument
+# whose logarithm the helper takes.
+_SHEET_SHIFTED_LOGARITHMS = (
+    (
+        ("z",),
+        "(0.0 if z.imag==0.0 and z.real==0.0 else ( cmath.log(z) - 2*cmath.pi*1j"
+        " if (z.real < 0.0 and z.imag > 0.0) else cmath.log(z) ) )",
+        0,
+    ),
+    (
+        ("z",),
+        "(0.0 if z.imag==0.0 and z.real==0.0 else ( cmath.log(z) + 2*cmath.pi*1j"
+        " if (z.real < 0.0 and z.imag < 0.0) else cmath.log(z) ) )",
+        0,
+    ),
+    (
+        ("logswitch", "z1", "z2"),
+        "(cmath.log(z1) if (z1.real>=0.0 or z2.real>=0.0 or z1.imag*z2.imag>=0.0)"
+        " else ( cmath.log(z1) - logswitch*2*cmath.pi*1j if (z1.imag > 0.0) else"
+        " cmath.log(z1) + logswitch*2*cmath.pi*1j ) )",
+        1,
+    ),
+)
+# The principal logarithm with MadLoop's REGLOG zero (the UFO-standard
+# ``reglog``, ``model_cms.UFO_STANDARD_REGLOG``).
+REAL_MASS_LOGARITHM = "(0.0 if {z}==0.0 else cmath.log({z}))"
+# The raw-model metadata keys of a complex-mass derivation (``model_cms``).
+_COMPLEX_MASS_KEYS = ("complex_mass_scheme", "complex_mass_derivation")
+
+
+def _canonical_tokens(
+    body: str, arguments: tuple[str, ...]
+) -> tuple[tuple[int, str], ...]:
+    """The tokens of a helper body with its arguments renamed by position and
+    ``math.pi`` read as ``cmath.pi``."""
+
+    renamed = {name: f"_argument_{i}" for i, name in enumerate(arguments)}
+    tokens = [
+        (token.type, renamed.get(token.string, token.string))
+        for token in tokenize.generate_tokens(io.StringIO(body).readline)
+        if token.type
+        not in {tokenize.NL, tokenize.NEWLINE, tokenize.ENDMARKER, tokenize.COMMENT}
+    ]
+    out = []
+    for i, token in enumerate(tokens):
+        if (
+            token == (tokenize.NAME, "math")
+            and i + 2 < len(tokens)
+            and tokens[i + 1][1] == "."
+            and tokens[i + 2][1] == "pi"
+        ):
+            token = (tokenize.NAME, "cmath")
+        out.append(token)
+    return tuple(out)
+
+
+def helper_arguments(fields: Any) -> tuple[str, ...] | None:
+    """The argument names of a raw function record's ``fields`` (a tuple
+    record, a historical one-name string or a sequence), or None."""
+
+    arguments = fields.get("arguments")
+    if isinstance(arguments, str):
+        return (arguments,)
+    if hasattr(arguments, "get") and arguments.get("kind") == "tuple":
+        return tuple(str(item) for item in arguments["items"])
+    if isinstance(arguments, (list, tuple)):
+        return tuple(str(item) for item in arguments)
+    return None
+
+
+def real_mass_logarithm(arguments: tuple[str, ...], body: str) -> str | None:
+    """The real-mass body of a sheet-shifted logarithm helper (module
+    comment above ``_SHEET_SHIFTED_LOGARITHMS``): the principal logarithm of
+    its logarithm argument; None for any other helper body."""
+
+    tokens = _canonical_tokens(body, arguments)
+    for known, text, index in _SHEET_SHIFTED_LOGARITHMS:
+        if len(known) == len(arguments) and tokens == _canonical_tokens(text, known):
+            return REAL_MASS_LOGARITHM.format(z=arguments[index])
+    return None
+
+
+def complex_mass_model(raw: Any) -> bool:
+    """Whether ``raw`` is a complex-mass derivation (``model_cms``)."""
+
+    metadata = getattr(raw, "metadata", None) or {}
+    return any(key in metadata for key in _COMPLEX_MASS_KEYS)
+
+
+def real_mass_logarithms(raw: Any) -> str:
+    """How the library reads ``raw``'s sheet-shifted logarithm helpers:
+    "source" (as written) in the complex-mass scheme and for every source
+    without the reading, "principal" for a real-mass model with the
+    "principal" reading (``loops.shipped_profiles.real_mass_logarithm_reading``:
+    its declaration, else the recorded source digests)."""
+
+    if complex_mass_model(raw):
+        return "source"
+    from .shipped_profiles import real_mass_logarithm_reading
+
+    return real_mass_logarithm_reading(raw)
+
+
 _PREDICATE_NAMES = (
     "truth",
     "equal",
@@ -179,6 +314,21 @@ class ScalarFunctionLibrary:
             if not isinstance(body, str):
                 raise ValueError("source helper body must be a string")
             selected[name] = (record_id, arguments, body)
+        # Real masses: a sheet-shifted logarithm is the principal one where
+        # the model's reading says so (``real_mass_logarithms``).
+        principal = {
+            name: found
+            for name, (_record_id, arguments, body) in selected.items()
+            if (found := real_mass_logarithm(arguments, body)) is not None
+        }
+        # The reading the helpers are lowered with (None: no such helper);
+        # ``rebind`` keeps it.
+        self.real_mass_reading = real_mass_logarithms(raw) if principal else None
+        if self.real_mass_reading == "principal":
+            selected.update(
+                (name, (selected[name][0], selected[name][1], body))
+                for name, body in principal.items()
+            )
         identity = hashlib.sha256(
             json.dumps(
                 {"model": raw.name, "helpers": selected}, sort_keys=True
@@ -249,8 +399,10 @@ class ScalarFunctionLibrary:
         name, its collections and its helper bindings, the only parts of a
         model ``lower_scalar_program`` and this library read; e.g. the
         restricted model before and after ``prepare_loop_restrictions``
-        records the fixed zeros in its metadata). Refused for any other
-        model, so that a program never serves another model's scalars."""
+        records the fixed zeros in its metadata), read on the same
+        real-mass logarithm sheet (``real_mass_reading``). Refused for any
+        other model, so that a program never serves another model's scalars
+        or helper bodies."""
 
         owner = self.raw
         if raw is not owner and (
@@ -262,6 +414,17 @@ class ScalarFunctionLibrary:
             or raw.collections != owner.collections
         ):
             raise ValueError("scalar program belongs to another raw model")
+        # The helpers' real-mass logarithm sheet (``real_mass_logarithms``,
+        # the complex-mass scheme included) is part of the lowering: a model
+        # read on another sheet needs its own program.
+        if raw is not owner and self.real_mass_reading is not None:
+            reading = real_mass_logarithms(raw)
+            if reading != self.real_mass_reading:
+                raise ValueError(
+                    "scalar program was lowered with the "
+                    f"{self.real_mass_reading!r} real-mass logarithm reading; "
+                    f"the model has the {reading!r} one"
+                )
         self.raw = raw
 
     def decided_number(self, expression: Any) -> Fraction | None:

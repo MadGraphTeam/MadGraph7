@@ -604,6 +604,7 @@ def _compile_model_source(
     phase_started = time.perf_counter()
     raw_loop_model = None
     raw_loop_import_error = None
+    raw_loop_import_refusal = None
     specialization_guards: tuple[SpecializationGuard, ...] = ()
     removed_couplings: tuple[Mapping[str, Any], ...] = ()
     if source_kind == "built-in-sm":
@@ -628,6 +629,7 @@ def _compile_model_source(
                 _mapping(worker_payload["raw_loop_model"], "raw_loop_model")
             )
         raw_loop_import_error = worker_payload.get("raw_loop_import_error")
+        raw_loop_import_refusal = worker_payload.get("raw_loop_import_refusal")
         specialization_guards = tuple(
             SpecializationGuard.from_dict(_mapping(record, "specialisation guard"))
             for record in _sequence_or_empty(
@@ -711,6 +713,12 @@ def _compile_model_source(
             "error": str(raw_loop_import_error),
             "loop_runtime_supported": False,
         }
+        if raw_loop_import_refusal is not None:
+            # A listed loop refusal of the source's own declarations
+            # (``loops.v2.refusals``): a loop request reports it.
+            capabilities["loop_model_import"]["refusal"] = dict(
+                _mapping(raw_loop_import_refusal, "raw loop import refusal")
+            )
     conversion_seconds = time.perf_counter() - started
     phase_timings["total"] = conversion_seconds
     compiled = CompiledModel(
@@ -1117,6 +1125,29 @@ def _sanitized_model_environment() -> Iterator[None]:
             os.environ.update(removed)
 
 
+@contextmanager
+def _module_declarations() -> Iterator[None]:
+    """Within the loader's model import, capture the raw source with the
+    declared real-mass logarithm reading read from the UFO package object
+    (``loop_import.with_module_declaration``: the loader's metadata keeps only
+    plain values)."""
+
+    import ufo_model_loader.model as loader_model
+
+    from .loop_import import with_module_declaration
+
+    original = loader_model.capture_raw_ufo_model
+
+    def capture(module: Any, *args: Any, **kwargs: Any) -> Any:
+        return with_module_declaration(module, original(module, *args, **kwargs))
+
+    loader_model.capture_raw_ufo_model = capture
+    try:
+        yield
+    finally:
+        loader_model.capture_raw_ufo_model = original
+
+
 def _load_external_model(
     source: Path,
     *,
@@ -1136,7 +1167,7 @@ def _load_external_model(
         try:
             # The model's own compile-time warnings (an invalid escape in a
             # TeX name) are returned as data, never printed.
-            with ufo_source_warnings(source):
+            with ufo_source_warnings(source), _module_declarations():
                 model, parameter_card, specialization_guards, removed_couplings = (
                     load_ufo_model_with_guards(
                         load_model,
@@ -1160,6 +1191,7 @@ def _load_external_model(
 
         raw_loop_model = None
         raw_loop_import_error = model.raw_ufo_error
+        raw_loop_import_refusal = None
         if model.raw_ufo is not None:
             try:
                 raw_loop_model = adapt_raw_ufo_model(model.raw_ufo)
@@ -1167,6 +1199,12 @@ def _load_external_model(
                 # Invalid loop declarations do not reject a usable tree view,
                 # but cannot silently acquire a complete loop source.
                 raw_loop_import_error = str(error)
+                key = getattr(error, "key", None)
+                if isinstance(key, str):
+                    raw_loop_import_refusal = {
+                        "key": key,
+                        "detail": str(getattr(error, "detail", error)),
+                    }
         propagator_sources = _classify_external_propagators(model)
         model.wrap_indices_in_lorentz_structures()
         model_payload = json.loads(model.to_json(JSONLook.COMPACT))
@@ -1195,6 +1233,8 @@ def _load_external_model(
             result["raw_loop_model"] = raw_loop_model.to_dict()
         if raw_loop_import_error is not None:
             result["raw_loop_import_error"] = raw_loop_import_error
+        if raw_loop_import_refusal is not None:
+            result["raw_loop_import_refusal"] = raw_loop_import_refusal
         if specialization_guards:
             # Written only when there is one, so other models are unchanged.
             result["specialization_guards"] = [
