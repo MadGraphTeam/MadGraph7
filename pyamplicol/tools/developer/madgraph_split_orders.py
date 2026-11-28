@@ -25,6 +25,14 @@ to split by (default ``QCD,QED``; ``QCD,QED,HIG`` for the ``heft`` model), and
 T-channel widths are kept (``zerowidth_tchannel False``) so propagators match
 a fixed-width recursion.
 
+Inputs are never written: each run works in a fresh directory of its own
+under ``--work`` (the MadGraph command file, every process directory, copies
+of the model and of the points), and MadGraph sees only the copies. The one
+write outside it is ``--output``, which must not be an input or lie inside
+one; an existing ``--output`` must be a fixture of this tool's kind, of
+which only the entries of the given processes are replaced (every other key
+is kept), atomically.
+
 Colour-flow amplitudes ``JAMP`` are zeroed before MadGraph assigns them:
 MadGraph 3.7 leaves the entries no diagram feeds unset (u u~ > d d~ s s~).
 
@@ -39,8 +47,12 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
+import shutil
 import subprocess
+import tempfile
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 
 _SPLIT_ORDER_NAMES = ("QCD", "QED")
@@ -94,6 +106,10 @@ def _generate(
     names: tuple[str, ...] = _SPLIT_ORDER_NAMES,
 ) -> Path:
     constraints = " ".join(f"{name}^2<=99" for name in names)
+    # MadGraph writes into its working directory (output.parent) and copies
+    # nsqso_born.inc into the directory above it: both lie inside the run's
+    # own directory, which holds output.parent (``_MADGRAPH_DIRECTORY``).
+    output.parent.mkdir(parents=True, exist_ok=True)
     card = output.with_suffix(".mg5")
     card.write_text(
         "\n".join(
@@ -249,12 +265,175 @@ def _evaluate(
     return rows
 
 
+_KIND = "pyamplicol-madgraph-split-orders-v1"
+# The sub-directory of a run's own directory that MadGraph works in.
+_MADGRAPH_DIRECTORY = "madgraph"
+_ENTRY_KEYS = ("process", "squared_orders", "points", "total", "partials")
+_RUN_KEYS = ("madgraph", "model", "parameters", "colour", "zerowidth_tchannel")
+
+
 def overlapping(first: Path, second: Path) -> bool:
     """Whether two paths are the same directory or one lies inside the
     other, by their resolved real paths."""
 
     first, second = first.resolve(), second.resolve()
     return first == second or first in second.parents or second in first.parents
+
+
+def fresh_directory(work: Path, prefix: str, inputs: Iterable[Path]) -> Path:
+    """A new directory under ``work`` for everything a run generates. A work
+    directory inside an input directory (or equal to it) is refused first:
+    the run would write into the input."""
+
+    work = work.resolve()
+    for source in inputs:
+        real = source.resolve()
+        if source.is_dir() and (work == real or real in work.parents):
+            raise SystemExit(
+                f"--work {work} is (or lies inside) the input {real}; "
+                "give a work directory outside it"
+            )
+    work.mkdir(parents=True, exist_ok=True)
+    return Path(tempfile.mkdtemp(prefix=prefix, dir=work)).resolve()
+
+
+def input_files(inputs: Iterable[Path]) -> list[Path]:
+    """Every file of the inputs (a file, or the files of a directory)."""
+
+    files: list[Path] = []
+    for source in inputs:
+        if source.is_dir():
+            files.extend(path for path in source.rglob("*") if path.is_file())
+        elif source.exists():
+            files.append(source)
+    return files
+
+
+def checked_output(output: Path, inputs: Sequence[Path]) -> Path:
+    """The resolved output path, refused when it is an input, lies inside an
+    input directory, or is the same file as an input file."""
+
+    resolved = output.resolve()
+    for source in inputs:
+        real = source.resolve()
+        if resolved == real or (source.is_dir() and real in resolved.parents):
+            raise SystemExit(
+                f"--output {output} is (or lies inside) the input {source}"
+            )
+    if resolved.exists():
+        for path in input_files(inputs):
+            if os.path.samefile(resolved, path):
+                raise SystemExit(f"--output {output} is the input file {path}")
+    return resolved
+
+
+def existing_fixture(
+    output: Path, kind: str, entry_keys: Sequence[str]
+) -> dict[str, object] | None:
+    """The fixture at ``output`` when it exists, refused unless it is one of
+    ``kind`` whose every entry has ``entry_keys``."""
+
+    if not output.exists():
+        return None
+    try:
+        payload = json.loads(output.read_text())
+    except (OSError, ValueError) as error:
+        raise SystemExit(f"--output {output} is not a JSON fixture: {error}") from error
+    entries = payload.get("processes") if isinstance(payload, dict) else None
+    if (
+        not isinstance(payload, dict)
+        or payload.get("kind") != kind
+        or not isinstance(entries, list)
+        or not all(
+            isinstance(entry, dict) and set(entry_keys) <= set(entry)
+            for entry in entries
+        )
+    ):
+        raise SystemExit(
+            f"--output {output} is not a {kind} fixture; refusing to change it"
+        )
+    return payload
+
+
+def replace_entries(
+    entries: list[dict[str, object]],
+    new: Sequence[dict[str, object]],
+    identity,
+    written_keys: Sequence[str],
+    output: Path,
+) -> list[dict[str, object]]:
+    """``entries`` with each entry of the same identity as one of ``new``
+    replaced, the others kept in order; refused when a replaced entry holds
+    keys this tool does not write (they would be dropped)."""
+
+    replacing = {identity(entry): entry for entry in new}
+    for entry in entries:
+        extra = set(entry) - set(written_keys)
+        if identity(entry) in replacing and extra:
+            raise SystemExit(
+                f"--output {output}: the entry {identity(entry)!r} holds keys this "
+                f"tool does not write ({sorted(extra)}); refusing to drop them"
+            )
+    kept = [entry for entry in entries if identity(entry) not in replacing]
+    return kept + list(new)
+
+
+def write_atomically(output: Path, text: str) -> None:
+    """Write ``text`` to ``output`` through a temporary file in its directory."""
+
+    output.parent.mkdir(parents=True, exist_ok=True)
+    descriptor, temporary = tempfile.mkstemp(
+        prefix=f".{output.name}.", dir=output.parent
+    )
+    try:
+        with os.fdopen(descriptor, "w") as handle:
+            handle.write(text)
+        os.replace(temporary, output)
+    except BaseException:
+        Path(temporary).unlink(missing_ok=True)
+        raise
+
+
+def copied_model(model: str, private: Path) -> str:
+    """A copy of a model directory inside ``private`` (the model a run hands
+    to MadGraph); a MadGraph model name as given."""
+
+    source = Path(model)
+    if not source.is_dir():
+        return model
+    copy = private / "model" / source.resolve().name
+    shutil.copytree(source, copy)
+    return str(copy)
+
+
+def _references(options, names, model: str, private: Path, points) -> list:
+    references = []
+    for index, process in enumerate(options.process):
+        output = private / _MADGRAPH_DIRECTORY / f"process-{index}"
+        subprocess_dir = _generate(
+            options.madgraph.resolve(), model, process, output, names
+        )
+        _set_parameters(output / "Cards" / "param_card.dat", options.set_param)
+        matrix = subprocess_dir / "matrix.f"
+        source = matrix.read_text()
+        orders = _squared_orders(source, names)
+        source = _zero_colour_amplitudes(source)
+        if options.colour == "lc":
+            source = _leading_colour(source)
+        matrix.write_text(source)
+        values = _evaluate(subprocess_dir, points[process])
+        if any(len(row) != len(orders) + 1 for row in values):
+            raise SystemExit("MadGraph split-order output has the wrong width")
+        references.append(
+            {
+                "process": process,
+                "squared_orders": orders,
+                "points": points[process],
+                "total": [row[0] for row in values],
+                "partials": [row[1:] for row in values],
+            }
+        )
+    return references
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -275,67 +454,44 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--set-param", action="append", default=[])
     options = parser.parse_args(argv)
     names = tuple(name.strip() for name in options.orders.split(",") if name.strip())
-    points = json.loads(options.points.read_text())
-    # MadGraph's ``output ... -f`` replaces each process directory: refuse a
-    # model directory that one of them is, contains, or lies inside.
-    model = Path(options.model)
-    if model.is_dir():
-        for index in range(len(options.process)):
-            target = options.work / f"process-{index}"
-            if overlapping(model, target):
-                raise SystemExit(
-                    f"--model {model.resolve()} overlaps the process directory "
-                    f"{target.resolve()} that MadGraph replaces; give a model "
-                    "directory outside it"
-                )
-    options.work.mkdir(parents=True, exist_ok=True)
-    references = []
-    for index, process in enumerate(options.process):
-        subprocess_dir = _generate(
-            options.madgraph.resolve(),
-            options.model,
-            process,
-            options.work.resolve() / f"process-{index}",
-            names,
-        )
-        _set_parameters(
-            options.work.resolve() / f"process-{index}" / "Cards" / "param_card.dat",
-            options.set_param,
-        )
-        matrix = subprocess_dir / "matrix.f"
-        source = matrix.read_text()
-        orders = _squared_orders(source, names)
-        source = _zero_colour_amplitudes(source)
-        if options.colour == "lc":
-            source = _leading_colour(source)
-        matrix.write_text(source)
-        values = _evaluate(subprocess_dir, points[process])
-        if any(len(row) != len(orders) + 1 for row in values):
-            raise SystemExit("MadGraph split-order output has the wrong width")
-        references.append(
-            {
-                "process": process,
-                "squared_orders": orders,
-                "points": points[process],
-                "total": [row[0] for row in values],
-                "partials": [row[1:] for row in values],
-            }
-        )
-    options.output.write_text(
-        json.dumps(
-            {
-                "kind": "pyamplicol-madgraph-split-orders-v1",
-                "madgraph": options.madgraph.name,
-                "model": options.model,
-                "parameters": options.set_param,
-                "colour": options.colour,
-                "zerowidth_tchannel": False,
-                "processes": references,
-            },
-            indent=1,
-        )
-        + "\n"
+    inputs = [options.points] + (
+        [Path(options.model)] if Path(options.model).is_dir() else []
     )
+    # Every check before anything is written.
+    output = checked_output(options.output, inputs)
+    existing = existing_fixture(output, _KIND, _ENTRY_KEYS)
+    run = {
+        "madgraph": options.madgraph.name,
+        "model": options.model,
+        "parameters": options.set_param,
+        "colour": options.colour,
+        "zerowidth_tchannel": False,
+    }
+    if existing is not None:
+        differing = [key for key in _RUN_KEYS if existing.get(key) != run[key]]
+        if differing:
+            raise SystemExit(
+                f"--output {output} was made with other {differing}; refusing to mix"
+            )
+    private = fresh_directory(options.work, "split-orders-", inputs)
+    points_copy = private / "points.json"
+    shutil.copyfile(options.points, points_copy)
+    points = json.loads(points_copy.read_text())
+    references = _references(
+        options, names, copied_model(options.model, private), private, points
+    )
+    if existing is None:
+        payload: dict[str, object] = {"kind": _KIND, **run, "processes": references}
+    else:
+        payload = dict(existing)
+        payload["processes"] = replace_entries(
+            existing["processes"],  # type: ignore[arg-type]
+            references,
+            lambda entry: entry["process"],
+            _ENTRY_KEYS,
+            output,
+        )
+    write_atomically(output, json.dumps(payload, indent=1) + "\n")
     return 0
 
 

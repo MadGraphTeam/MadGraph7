@@ -30,10 +30,11 @@ https://github.com/mg5amcnlo/UFOmodeldb, ``heft.tgz`` unpacked; a copy in
 with ``F=tests/fixtures/tree``.
 
 ``--output`` is updated in place: the entry of the same process and orders is
-replaced, the others are kept. Each call works in a fresh directory of its own
-under ``--work`` (the model copy, MadGraph's output) and removes nothing; a
-``--model`` inside ``--work``, or containing it, is refused before anything is
-written.
+replaced, the others (and every other key of the file) are kept, atomically;
+an existing ``--output`` that is not a fixture of this tool's kind is refused.
+Each call works in a fresh directory of its own under ``--work`` (the
+MadGraph command file and output, a copy of the model) and writes nothing
+else but ``--output``, which must not be an input or lie inside one.
 """
 
 from __future__ import annotations
@@ -43,9 +44,7 @@ import itertools
 import json
 import math
 import re
-import shutil
 import sys
-import tempfile
 from pathlib import Path
 
 import numpy as np
@@ -76,6 +75,17 @@ _METHOD = (
     "MadGraph's colour basis (t = lambda/2; the explicit metric equals "
     "MadGraph's CF/DENOM); ratios <T_i.T_j>/<M|M> at full colour, i <= j, all "
     "outgoing physical charges"
+)
+# Every entry of a fixture of this kind has these keys; this tool writes these.
+_ENTRY_KEYS = ("process", "orders", "basis", "points", "born", "ratios")
+_WRITTEN_KEYS = (
+    "process",
+    "orders",
+    "madgraph_process",
+    "basis",
+    "points",
+    "born",
+    "ratios",
 )
 _CF_ROW = re.compile(
     r"      DATA \(CF\(I\),I=\s*(\d+),\s*(\d+)\) /([^/]*)/\nC\s+1 ([^\n]*)"
@@ -305,36 +315,54 @@ def main(argv: list[str] | None = None) -> int:
     for required in ("madgraph", "process", "name", "orders_json", "work", "output"):
         if getattr(options, required) is None:
             parser.error(f"--{required.replace('_', '-')} is required")
-    work = options.work.resolve()
-    source = Path(options.model) if options.model is not None else None
-    if source is not None and source.is_dir():
-        source = source.resolve()
-        if mg.overlapping(source, work):
-            raise SystemExit(
-                f"--model {source} lies inside --work {work} (or contains it); "
-                "give a model directory outside the work directory"
-            )
-    # Everything this tool writes goes into a fresh directory of its own: it
-    # removes nothing, and no input can lie inside what it writes.
-    work.mkdir(parents=True, exist_ok=True)
-    private = Path(tempfile.mkdtemp(prefix="colour-dipoles-", dir=work)).resolve()
-    if source is not None and source.is_dir():
-        model = private / source.name
-        shutil.copytree(source, model)
+    inputs = [
+        path for path in (options.points, options.points_fixture) if path is not None
+    ]
+    if options.model is not None and Path(options.model).is_dir():
+        inputs.append(Path(options.model))
+    # Every check before anything is written: the output is no input and, when
+    # it exists, a fixture of this tool whose other entries and keys are kept.
+    output = mg.checked_output(options.output, inputs)
+    existing = mg.existing_fixture(output, _KIND, _ENTRY_KEYS)
+    if options.raise_expansion_order and not (
+        options.model is not None and Path(options.model).is_dir()
+    ):
+        raise SystemExit("--raise-expansion-order needs a model directory")
+    points = _points(options)
+    private = mg.fresh_directory(options.work, "colour-dipoles-", inputs)
+    entry = _reference_entry(
+        options, mg.copied_model(options.model or "sm", private), private, points
+    )
+    if existing is None:
+        payload: dict[str, object] = {
+            "kind": _KIND,
+            "madgraph": options.madgraph.name,
+            "method": _METHOD,
+            "processes": [entry],
+        }
     else:
-        model = None
+        payload = dict(existing)
+        payload["processes"] = mg.replace_entries(
+            existing["processes"],  # type: ignore[arg-type]
+            [entry],
+            lambda item: (item["process"], json.dumps(item["orders"], sort_keys=True)),
+            _WRITTEN_KEYS,
+            output,
+        )
+    mg.write_atomically(output, json.dumps(payload, indent=1) + "\n")
+    return 0
+
+
+def _reference_entry(options, model: str, private: Path, points) -> dict[str, object]:
+    """MadGraph's Born and colour dipoles of the request at the points, run in
+    ``private`` on the model copy ``model``."""
+
     if options.raise_expansion_order:
-        if model is None:
-            raise SystemExit("--raise-expansion-order needs a model directory")
         _raise_expansion_orders(Path(model), options.raise_expansion_order)
     names = tuple(name.strip() for name in options.orders.split(",") if name.strip())
-    output = private / "process"
+    output = private / mg._MADGRAPH_DIRECTORY / "process"
     subprocess_dir = mg._generate(
-        options.madgraph.resolve(),
-        str(model or options.model or "sm"),
-        options.process,
-        output,
-        names,
+        options.madgraph.resolve(), model, options.process, output, names
     )
     mg._set_parameters(output / "Cards" / "param_card.dat", options.set_param)
     matrix = subprocess_dir / "matrix.f"
@@ -346,7 +374,6 @@ def main(argv: list[str] | None = None) -> int:
     ncolor = len(_basis(source)[0])
     matrix.write_text(source.replace("      RES(:) = 0.D0\n", _JAMP_DUMP))
     (subprocess_dir / "matrix.o").unlink(missing_ok=True)
-    points = _points(options)
     born, jamps_per_point = [], []
     for point in points:
         (subprocess_dir / "jamps.txt").unlink(missing_ok=True)
@@ -379,35 +406,7 @@ def main(argv: list[str] | None = None) -> int:
         "points": points,
         **dipoles(source, jamps_per_point, born=born),
     }
-    entry = {
-        key: entry[key]
-        for key in (
-            "process",
-            "orders",
-            "madgraph_process",
-            "basis",
-            "points",
-            "born",
-            "ratios",
-        )
-    }
-    if options.output.exists():
-        payload = json.loads(options.output.read_text())
-    else:
-        payload = {
-            "kind": _KIND,
-            "madgraph": options.madgraph.name,
-            "method": _METHOD,
-            "processes": [],
-        }
-    payload["processes"] = [
-        existing
-        for existing in payload["processes"]
-        if (existing["process"], existing["orders"])
-        != (entry["process"], entry["orders"])
-    ] + [entry]
-    options.output.write_text(json.dumps(payload, indent=1) + "\n")
-    return 0
+    return {key: entry[key] for key in _WRITTEN_KEYS}
 
 
 if __name__ == "__main__":
