@@ -490,11 +490,11 @@ class MadgraphSubprocess:
         conflicts = clustering.line_conflicts
         if not conflicts or self.mlm_history == "diagram":
             return clustering
-        legs = (clean_pids(self.meta["incoming"])
-                + clean_pids(self.meta["outgoing"]))
+        # signed, unlike the clean_pids the clustering is given
+        legs = list(self.meta["incoming"]) + list(self.meta["outgoing"])
         name = "%s > %s" % (
-            " ".join(pdg_name(pid) for pid in clean_pids(self.meta["incoming"])),
-            " ".join(pdg_name(pid) for pid in clean_pids(self.meta["outgoing"])))
+            " ".join(pdg_name(pid) for pid in self.meta["incoming"]),
+            " ".join(pdg_name(pid) for pid in self.meta["outgoing"]))
         what = (
             "MLM clustering of %s: its diagrams join the same particles by "
             "lines of different kind (%s), which the clustering history over "
@@ -527,17 +527,63 @@ class MadgraphSubprocess:
             clustering = self.build_mlm_clustering(options)
         return clustering
 
+    def mlm_topologies(self):
+        """The (topologies, permutations, diagram indices) the MLM clustering
+        is compiled from: the first topology of each channel with the
+        diagrams it stands for.
+
+        A diagram merged into a channel by a permutation of its external legs
+        has the shape and masses of the channel's topology, which is all the
+        phase space needs, but not necessarily its propagators: with flavour
+        grouping, g q > e+ ve g q has a diagram that is the channel's one with
+        the outgoing g and q swapped, so the t-channel line the channel calls
+        a gluon is a quark in it. The clustering reads the flavour of every
+        line (QCD vertex, merging jet, pdf reweighting), so such a diagram
+        gets a topology of its own, with its propagator_pdgs. Diagrams that
+        agree with the one before them stay together, so that a process
+        without such a diagram is compiled from the very same topologies."""
+        if self.unmerged_meta is not None:
+            # the channels of merged subprocesses: no per-diagram propagators
+            mc_data = self.build_multi_channel_data()
+            return ([topo[0] for topo in mc_data.topologies],
+                    mc_data.permutations, mc_data.diagram_indices)
+        topologies, permutations, diagram_indices = [], [], []
+        for channel in self.meta["channels"]:
+            channel_topologies = build_topologies(
+                self.incoming_masses, self.outgoing_masses, channel, self.process)
+            # skipped by build_multi_channel_data as well
+            if not channel_topologies:
+                continue
+            runs = []
+            for diagram in channel["diagrams"]:
+                pdgs = list(diagram.get("propagator_pdgs", channel["propagators"]))
+                if runs and runs[-1][0] == pdgs:
+                    runs[-1][1].append(diagram)
+                else:
+                    runs.append((pdgs, [diagram]))
+            for pdgs, diagrams in runs:
+                if pdgs == list(channel["propagators"]):
+                    topology = channel_topologies[0]
+                else:
+                    topology = build_topologies(
+                        self.incoming_masses, self.outgoing_masses,
+                        dict(channel, propagators=pdgs), self.process)[0]
+                topologies.append(topology)
+                permutations.append([d["permutation"] for d in diagrams])
+                diagram_indices.append([d["diagram"] for d in diagrams])
+        return topologies, permutations, diagram_indices
+
     def build_mlm_clustering(self, options: dict):
         """The ms.MLMClustering of the subprocess with the given run card
         options, along its Feynman diagrams, with the clustering_history of
         self.mlm_history."""
-        mc_data = self.build_multi_channel_data()
+        topologies, permutations, diagram_indices = self.mlm_topologies()
         all_pids = (clean_pids(self.meta["incoming"])
                     + clean_pids(self.meta["outgoing"]))
         return ms.MLMClustering(
-            topologies=[topo[0] for topo in mc_data.topologies],
-            permutations=mc_data.permutations,
-            diagram_indices=mc_data.diagram_indices,
+            topologies=topologies,
+            permutations=permutations,
+            diagram_indices=diagram_indices,
             pdg_color_types={
                 int(key): value
                 for key, value in self.meta["pdg_color_types"].items()

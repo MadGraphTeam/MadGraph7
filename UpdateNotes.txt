@@ -17,6 +17,13 @@ ANNOUNCEMENT:
        unless the run card sets clustering_history, in which case it only warns. [amplicol]
        subprocesses, which can only be clustered over all diagrams, only warn. Subprocesses
        without such a line are unchanged.
+   OM: MLM clustering (mg7): a diagram merged into a phase-space channel by a permutation of
+       its external legs was clustered with the propagators of the channel's first diagram.
+       With flavour grouping, g q > V g q (W, Z or heft H + 2 jets) has such a diagram with the
+       outgoing g and q swapped, so the t-channel quark between the incoming gluon and the
+       outgoing quark was taken for a gluon (wrong pdf reweighting flavour and jet-vertex
+       bookkeeping). Each diagram now has its own propagators; for p p > e+ ve + 0,1,2 jets
+       this moves the g q > e+ ve g q contributions by RESULT_GQ and the total by RESULT_TOT.
    OM: MLM showers with Pythia8 now radiate with the alpha_s(MZ) of the matrix element (the
        AlphaS_MZ of the LHAPDF set, or of madevent's built-in set) instead of the 0.1365 of
        Pythia8's default tune: TimeShower:alphaSvalue and SpaceShower:alphaSvalue are set

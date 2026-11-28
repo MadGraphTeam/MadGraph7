@@ -2603,7 +2603,7 @@ class MG7MLMLineConflictTest(unittest.TestCase):
         self.assertEqual(len(warnings), 1)
         self.assertIn('u d > u d g', warnings[0])
         # the t-channel line once, from the side with fewer legs
-        self.assertIn('g or z joining d(2) d(4)', warnings[0])
+        self.assertIn('g/z joining d(2) d(4)', warnings[0])
         self.assertNotIn('u(1)', warnings[0])
         self.assertIn('clustered along one diagram', warnings[0])
 
@@ -2639,6 +2639,53 @@ class MG7MLMLineConflictTest(unittest.TestCase):
         self.assertTrue(kept)
         self.assertEqual(built, [])
         self.assertIn('ckkwl', warnings[0])
+
+    def test_the_competing_lines_are_grouped_per_line(self):
+        from madgraph.mg7.common import describe_line_conflicts
+        # q q > h q q: g, a, z and w on the line between the two first quarks
+        conflicts = [(0b00101, 22, 21), (0b00101, 21, 23), (0b00101, 21, -24),
+                     (0b11010, 21, 24), (0b01001, 21, 23)]
+        self.assertEqual(
+            describe_line_conflicts(conflicts, [81, -81, 81, -81, 25], limit=1),
+            'a/g/z/w joining q(1) q(3); and 1 more line(s)')
+
+    def test_a_permuted_diagram_keeps_its_own_propagators(self):
+        """g q > e+ ve g q: diagram 3 is diagram 0's channel with the outgoing
+        g and q swapped, so the line the channel calls a gluon (p0) is a
+        quark in it. It gets a topology of its own; diagrams agreeing with
+        the channel stay on the channel's."""
+        card = bannermod.RunCardMG7()
+        vertices = [['i0', 'o2', 'p0'], ['o3', 'p0', 'p1'],
+                    ['o0', 'o1', 'p2'], ['i1', 'p1', 'p2']]
+        channel = {
+            'propagators': [21, 81, 24], 'vertices': vertices,
+            'on_shell_propagators': [],
+            'diagrams': [
+                {'diagram': 0, 'permutation': [0, 1, 2, 3, 4, 5],
+                 'propagator_pdgs': [21, 81, 24]},
+                {'diagram': 3, 'permutation': [0, 1, 2, 3, 5, 4],
+                 'propagator_pdgs': [81, 81, 24]},
+                {'diagram': 5, 'permutation': [0, 1, 2, 3, 5, 4],
+                 'propagator_pdgs': [81, 81, 24]},
+            ],
+        }
+        subprocess = object.__new__(self.launch.MadgraphSubprocess)
+        subprocess.meta = {'channels': [channel]}
+        subprocess.unmerged_meta = None
+        subprocess.incoming_masses = [0.0, 0.0]
+        subprocess.outgoing_masses = [0.0] * 4
+        subprocess.process = types.SimpleNamespace(
+            run_card=card, get_mass=lambda pid: 80.4 if pid == 24 else 0.0,
+            get_width=lambda pid: 2.0 if pid == 24 else 0.0)
+        topologies, permutations, diagrams = subprocess.mlm_topologies()
+        self.assertEqual(diagrams, [[0], [3, 5]])
+        self.assertEqual(permutations, [[[0, 1, 2, 3, 4, 5]],
+                                        [[0, 1, 2, 3, 5, 4]] * 2])
+        self.assertEqual(len(topologies), 2)
+        channel['diagrams'][1]['propagator_pdgs'] = [21, 81, 24]
+        channel['diagrams'][2]['propagator_pdgs'] = [21, 81, 24]
+        topologies, permutations, diagrams = subprocess.mlm_topologies()
+        self.assertEqual(diagrams, [[0, 3, 5]])
 
     def test_the_card_default_is_not_explicit(self):
         card = bannermod.RunCardMG7()
