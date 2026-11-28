@@ -1377,15 +1377,15 @@ CPython 3.11, 3.12, 3.13 and 3.14 (`tests/unit/test_declaration_fingerprint.py`,
 on the shipped models' repaired declarations in
 `tests/fixtures/loop/real_mass_sheet`). The certificate excludes exactly what
 a restriction card or a numeric value override rewrites: the `value` and
-`value_source` of an external parameter whose value is one of the loader's
-numeric representations: a signed real number literal in any Python spelling
-(a Decimal by `str`, digit separators such as `8_2.0`, base prefixes such as
-`0x52`), the exact integer ratio `(p/q)` with `q != 0`, and `complex(a, b)` of
-two such numbers; nothing else. A literal is what Python's own tokenizer reads
-as a number in a text Python parses, of the value the scalar front end lowers
-it to (one shared function, `literal_fraction`), so a value is recognised as a
-number exactly when the front end lowers it as that number: a text it refuses
-(non-ASCII digits such as `１２`, a leading zero) is not one.
+`value_source` of an external parameter whose value text is
+a number. A value text is a number exactly when the scalar front end's own
+lowering of it, with no name in scope, gives a finite exact (complex) rational
+constant (`loops.scalar_frontend.external_number`); the fingerprint module
+reads no value text itself, it is handed that decision. So every spelling the
+interpreter's parser takes (`8_2.0`, `0x52`, `(82.0)`, `complex(82,0,)`,
+`0j`, a trailing CR or CRLF, a comment) is the number it lowers to, and a text
+the lowering refuses or that needs a name (`１２`, `082`, `MW`) is none; the
+lowering reads CR and CRLF as LF, so every interpreter decides alike.
 
 Every derivation of a raw model is listed in `loops/shipped_profiles.py`.
 Metadata-only derivations keep the certificate: declarations, preparation,

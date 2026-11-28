@@ -20,7 +20,6 @@ from graphlib import TopologicalSorter
 from types import MappingProxyType
 from typing import Any
 
-from .._internal.declaration_fingerprint import literal_fraction
 from .._internal.physics.symbols import symbols
 
 
@@ -205,6 +204,93 @@ _PREDICATE_NAMES = (
 )
 _PREDICATES: dict[str, Any] = {}
 _PREDICATE_BLOCK = 1 << 16
+
+
+def literal_fraction(token: str) -> Fraction:
+    """The exact value of a real Python number token (``tokenize.NUMBER``,
+    no imaginary suffix), as the lowering reads it: a base-prefixed integer
+    (``0x52``, ``0o``, ``0b``) by ``int(token, 0)``, any other int or float
+    literal (digit separators included) by ``Fraction``."""
+
+    if token.lower().startswith(("0x", "0o", "0b")):
+        return Fraction(int(token, 0))
+    return Fraction(token)
+
+
+# What the lowering of a closed constant text may raise: then the text is no
+# number (``external_number``).
+_NOT_A_NUMBER = (
+    SyntaxError,
+    # Python 3.12+'s tokenizer raises its own error for a text it refuses.
+    tokenize.TokenError,
+    ValueError,
+    TypeError,
+    KeyError,
+    NotImplementedError,
+    ZeroDivisionError,
+    OverflowError,
+    RecursionError,
+)
+
+
+def external_number(text: object) -> tuple[Fraction, Fraction] | None:
+    """The number an external parameter's value text is, as (real,
+    imaginary) exact rationals, or None when it is none: by definition, what
+    this front end's own lowering (``ScalarFunctionLibrary.lower``) of
+    ``text`` gives with no name in scope (closed, no helper bound). The text
+    is a number exactly when that lowering succeeds with a zero diagnostic
+    and yields a finite exact (complex) rational constant; a name, a
+    non-rational constant (pi, an irrational root), an infinite value or a
+    text the lowering refuses is none. So whatever spelling the interpreter's
+    parser accepts (parentheses, a trailing call comma, a comment, an
+    imaginary literal, line ends) is decided once, as it is lowered.
+
+    The sheet certificate excludes the value of an external parameter that
+    is a number (``loops.shipped_profiles.real_mass_sheet_certificate``)."""
+
+    if not isinstance(text, str):
+        return None
+    library = _constant_library()
+    try:
+        lowered = library.lower(text, closed=True)
+    except _NOT_A_NUMBER:
+        return None
+    from symbolica import AtomType, E
+
+    value = lowered.value
+    if lowered.diagnostic != library.zero or value.get_type() != AtomType.Num:
+        return None
+    if value.is_finite() is not True:
+        return None
+    conjugate = value.conj()
+    parts = ((value + conjugate) / 2, (value - conjugate) * E("-1i") / 2)
+    try:
+        real, imaginary = (Fraction(part.to_canonical_string()) for part in parts)
+    except (ValueError, ZeroDivisionError):
+        return None
+    return real, imaginary
+
+
+_CONSTANTS: list[Any] = []
+
+
+def _constant_library() -> ScalarFunctionLibrary:
+    """The library of a model without helpers: the lowering of closed
+    constant texts (``external_number``)."""
+
+    if not _CONSTANTS:
+        from types import SimpleNamespace
+
+        _CONSTANTS.append(
+            ScalarFunctionLibrary(
+                SimpleNamespace(
+                    name="pyamplicol-external-numbers",
+                    collections={"functions": []},
+                    metadata={},
+                )
+            )
+        )
+    return _CONSTANTS[0]
 
 
 def scalar_predicates() -> dict[str, Any]:
@@ -576,7 +662,12 @@ class ScalarFunctionLibrary:
     ) -> ScalarExpression:
         from symbolica import E
 
-        lines = source.splitlines()
+        # One reading of a text on every interpreter: CR and CRLF line ends
+        # are LF (as Python's own compiler reads source), and the token rows
+        # are the LF-separated lines (a form feed or another character
+        # ``str.splitlines`` breaks at is no line end for the tokenizer).
+        source = source.replace("\r\n", "\n").replace("\r", "\n")
+        lines = source.split("\n")
         numeric_tokens = {
             (
                 token.start[0],
