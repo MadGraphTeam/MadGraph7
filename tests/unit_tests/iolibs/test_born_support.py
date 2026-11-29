@@ -629,7 +629,7 @@ class TestBornLibrary(unittest.TestCase):
             'logical calculatedBorn', 'common/ccalculatedBorn/calculatedBorn',
             'logical need_color_links,need_charge_links', 'common/c_need_links/need_color_links,need_charge_links',
             'logical split_type_used(nsplitorders)', 'common/to_split_type_used/split_type_used',
-            'real(8) p(0:3,%d),pother(0:3,%d),ans,corr,mass,energy,magnitude' % (n,n),
+            'real(8) p(0:3,%d),pother(0:3,%d),ploop(0:3,%d),ans,corr,mass,energy,magnitude' % (n,n,n),
             'real(8) amp2(%d),jamp2(0:%d)' % (ng,nc), 'common/to_amps/amp2,jamp2',
             'real(8) amp2b(%d),jamp2b(0:%d,0:%d)' % (ng,nc,r['namps']),
             'common/to_amps_born/amp2b,jamp2b',
@@ -786,6 +786,17 @@ class TestBornLibrary(unittest.TestCase):
             # Transverse components alone must invalidate SAVEAMP; keep model,
             # E and pz identical, then compare with the standalone calculation.
             'pother=p', 'pother(1,:)=p(2,:)', 'pother(2,:)=p(1,:)',
+            # The good helicities are learned over the first MAXTRIES_HEL = 10
+            # calls of a sector (born_fks templates): a new point for every call
+            # (p rotated about the beam), so that no cache short-circuits one,
+            # until the learning is over.
+            'do iteration=1,12',
+            'ploop=p',
+            'ploop(1,:)=cos(0.1d0*iteration)*p(1,:)-sin(0.1d0*iteration)*p(2,:)',
+            'ploop(2,:)=sin(0.1d0*iteration)*p(1,:)+cos(0.1d0*iteration)*p(2,:)',
+            'call born_evaluate(%d,%d,ploop,state,request,other,status)' % (r['provider'],r['context']),
+            'if(status.ne.0)stop 37',
+            'enddo',
             'calls_before=born_test_helas_calls(%d)' % r['provider'],
             'call born_evaluate(%d,%d,pother,state,request,other,status)' % (r['provider'],r['context']),
             'if(status.ne.0)stop 35',

@@ -169,6 +169,11 @@ ml_get_ret_code_library=0
 end function
 subroutine onia_set_ldme_common()
 end subroutine
+! MadLoop's momenta: the Born ones without a decaying bound state
+subroutine onia_loop_frame(p,pl)
+double precision p(0:3,3),pl(0:3,3)
+pl=p
+end subroutine
 ''')
             self.compile_and_run(work, work / 'params.f90', work / 'virtual.f',
                                  work / 'driver.f90')

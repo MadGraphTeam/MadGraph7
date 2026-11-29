@@ -135,6 +135,12 @@ integer function orders_to_amp_split_pos(ord)
 integer ord(*)
 orders_to_amp_split_pos=1
 end function
+! the orders of the Born for the bound-state soft terms (reached only for a
+! nonzero bsv_onia)
+subroutine amp_split_pos_to_orders(pos,orders)
+integer pos,orders(*)
+orders(1)=0
+end subroutine
 subroutine timing_leave(label)
 integer label
 end subroutine
