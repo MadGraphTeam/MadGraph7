@@ -303,7 +303,7 @@ public:
     // Offset of the diagram-draw table of each clustering class (of the
     // single union for a clustering built from topologies) in
     // cluster_state_machine; empty unless picks_diagram. Its layout is
-    // described at kernel_mlm_clustering in kernels/mlm.hpp.
+    // described at draw_diagram in kernels/mlm.hpp.
     const std::vector<me_int_t>& pick_tables() const { return _pick_tables; }
     // Offset of each diagram's own state machine in cluster_state_machine,
     // indexed by diagram index, or 0 for a diagram that has none. Empty under

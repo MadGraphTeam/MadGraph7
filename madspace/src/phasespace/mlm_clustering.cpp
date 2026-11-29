@@ -737,11 +737,12 @@ int same_flavor_legs(
 // ClusteringDiagramWeight::propagator (draw_diagram in kernels/mlm.hpp),
 // appended to the machine; returns its offset. Layout: the root of the history
 // over every diagram, the diagram count, the offset of the propagator masses
-// and widths in the kernel parameters, then per diagram its root, its
-// propagator count and two words per propagator: mask | index << 12 (index
-// into those masses and widths, one based, zero for a massless line without
-// width) and its same_flavor_legs. A propagator is listed once: a t-channel
-// line by its beam 2 side.
+// and widths in the kernel parameters, the count of distinct propagators and
+// two words for each: mask | index << 12 (index into those masses and widths,
+// one based, zero for a massless line without width) and its
+// same_flavor_legs; then per diagram its root, its propagator count and the
+// position of each of its propagators in that list, in the diagram's order. A
+// propagator is listed once: a t-channel line by its beam 2 side.
 me_int_t append_pick_table(
     std::vector<me_int_t>& machine,
     me_int_t union_root,
@@ -758,12 +759,15 @@ me_int_t append_pick_table(
     std::vector<me_int_t> body;
     me_int_t count = 0;
     std::set<std::size_t> listed;
+    // the distinct propagators, two words each, and their positions
+    std::vector<me_int_t> line_words;
+    std::map<std::pair<me_int_t, me_int_t>, me_int_t> line_positions;
     for (auto& [diag_index, lines] : diagram_lines) {
         auto root = roots.find(diag_index);
         if (root == roots.end() || !listed.insert(diag_index).second) {
             continue;
         }
-        std::vector<me_int_t> words;
+        std::vector<me_int_t> positions;
         std::set<int> seen;
         for (auto& [mask, meta] : lines) {
             if (!meta.known || (mask & 1) || std::popcount(static_cast<unsigned int>(mask)) < 2 ||
@@ -786,12 +790,24 @@ me_int_t append_pick_table(
             if (index >= (1 << 19)) {
                 throw std::logic_error("too many propagator masses for the MLM clustering");
             }
-            words.push_back(mask | (index << 12));
-            words.push_back(same_flavor_legs(mask, meta.pdg_id, n_ext, leg_meta));
+            auto line = std::pair{
+                static_cast<me_int_t>(mask | (index << 12)),
+                static_cast<me_int_t>(
+                    same_flavor_legs(mask, meta.pdg_id, n_ext, leg_meta)
+                )
+            };
+            auto position = line_positions.find(line);
+            if (position == line_positions.end()) {
+                auto next = static_cast<me_int_t>(line_positions.size());
+                position = line_positions.emplace(line, next).first;
+                line_words.push_back(line.first);
+                line_words.push_back(line.second);
+            }
+            positions.push_back(position->second);
         }
         body.push_back(root->second);
-        body.push_back(static_cast<me_int_t>(words.size() / 2));
-        body.insert(body.end(), words.begin(), words.end());
+        body.push_back(static_cast<me_int_t>(positions.size()));
+        body.insert(body.end(), positions.begin(), positions.end());
         ++count;
     }
     me_int_t offset = static_cast<me_int_t>(machine.size());
@@ -799,6 +815,8 @@ me_int_t append_pick_table(
     machine.push_back(count);
     // the parameter offset, filled in once every Breit-Wigner line is known
     machine.push_back(-1);
+    machine.push_back(static_cast<me_int_t>(line_positions.size()));
+    machine.insert(machine.end(), line_words.begin(), line_words.end());
     machine.insert(machine.end(), body.begin(), body.end());
     return offset;
 }

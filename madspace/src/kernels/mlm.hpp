@@ -1555,6 +1555,47 @@ KERNELSPEC FVal<T> line_invariant(FIn<T, 2> momenta, int mask) {
     return lsquare<T>(p);
 }
 
+// A diagram draw keeps, per event, the log weight of each distinct line of its
+// table and of its first diagrams in local arrays of these sizes; a larger
+// table recomputes the rest where it needs them.
+constexpr int DRAW_LINE_CACHE = 128;
+constexpr int DRAW_DIAGRAM_CACHE = 128;
+
+// The log weight log((|p^2| + m^2) / ((p^2 - m^2)^2 + m^2 Gamma^2)) of the line
+// at offset line of a diagram-draw table (see draw_diagram), or -SCALE_MAX when
+// the event's flavours rule the line out.
+template <typename T>
+KERNELSPEC FVal<T> draw_line_weight(
+    FIn<T, 2> momenta,
+    FIn<T, 1> parameters,
+    IIn<T, 1> state_machine,
+    const int* leg_flavor,
+    int prop_offset,
+    int line
+) {
+    int word = state_machine[line];
+    int legs = state_machine[line + 1];
+    for (int pair = legs; pair != 0; pair >>= 8) {
+        int leg1 = (pair & 0xF) - 1, leg2 = ((pair >> 4) & 0xF) - 1;
+        if (leg1 >= 0 && leg2 >= 0 && leg_flavor[leg1] != 0 && leg_flavor[leg2] != 0 &&
+            leg_flavor[leg1] != leg_flavor[leg2]) {
+            return FVal<T>(-SCALE_MAX);
+        }
+    }
+    int index = word >> DRAW_MASK_BITS;
+    FVal<T> mass = 0.0, width = 0.0;
+    if (index > 0) {
+        mass = parameters[prop_offset + 2 * (index - 1)];
+        width = parameters[prop_offset + 2 * (index - 1) + 1];
+    }
+    FVal<T> invariant = line_invariant<T>(momenta, word & ((1 << DRAW_MASK_BITS) - 1));
+    FVal<T> off_shell = invariant - mass * mass;
+    FVal<T> denominator = off_shell * off_shell + mass * mass * width * width;
+    // the floors only keep an exactly on-shell massless line finite
+    return log(max(fabs(invariant) + mass * mass, FVal<T>(1e-300))) -
+        log(max(denominator, FVal<T>(1e-300)));
+}
+
 // Draw the diagram a per-diagram history follows (ClusteringDiagramWeight::
 // propagator) from the table at offset table, with probability proportional to
 // the product over its propagators of
@@ -1571,10 +1612,12 @@ KERNELSPEC FVal<T> line_invariant(FIn<T, 2> momenta, int mask) {
 // u is rescaled to a fresh uniform number for the walk. The table, as
 // MLMClustering builds it (append_pick_table):
 //     union root, diagram count D, offset of the propagator (mass, width)
-//     pairs in parameters, then D times: root, line count L, L times
-//     (mask | index << DRAW_MASK_BITS, same-flavour legs)
+//     pairs in parameters, distinct line count N, then N times
+//     (mask | index << DRAW_MASK_BITS, same-flavour legs), then D times:
+//     root, line count L, L times the line's position among the N
 // where index is one based (zero: massless, no width) and the same-flavour
-// word holds up to two pairs of 4-bit (leg + 1) fields.
+// word holds up to two pairs of 4-bit (leg + 1) fields. Diagrams share most
+// of their lines, so each distinct line is weighed once per event.
 template <typename T>
 KERNELSPEC int draw_diagram(
     FIn<T, 2> momenta,
@@ -1595,69 +1638,93 @@ KERNELSPEC int draw_diagram(
     int union_root = state_machine[table];
     int count = state_machine[table + 1];
     int prop_offset = state_machine[table + 2];
+    int line_count = state_machine[table + 3];
+    int lines_at = table + 4;
+    int diagrams_at = lines_at + 2 * line_count;
+    FVal<T> line_cache[DRAW_LINE_CACHE];
+    for (int l = 0; l < line_count && l < DRAW_LINE_CACHE; ++l) {
+        line_cache[l] = draw_line_weight<T>(
+            momenta,
+            parameters,
+            state_machine,
+            leg_flavor,
+            prop_offset,
+            lines_at + 2 * l
+        );
+    }
     // log w_d, or -SCALE_MAX for a diagram the flavours rule out
     auto log_weight = [&](int entry) {
         int lines = state_machine[entry + 1];
         FVal<T> result = 0.0;
         for (int l = 0; l < lines; ++l) {
-            int word = state_machine[entry + 2 + 2 * l];
-            int legs = state_machine[entry + 3 + 2 * l];
-            for (int pair = legs; pair != 0; pair >>= 8) {
-                int leg1 = (pair & 0xF) - 1, leg2 = ((pair >> 4) & 0xF) - 1;
-                if (leg1 >= 0 && leg2 >= 0 && leg_flavor[leg1] != 0 &&
-                    leg_flavor[leg2] != 0 && leg_flavor[leg1] != leg_flavor[leg2]) {
-                    return FVal<T>(-SCALE_MAX);
-                }
+            int line = state_machine[entry + 2 + l];
+            FVal<T> line_weight = line < DRAW_LINE_CACHE
+                ? line_cache[line]
+                : draw_line_weight<T>(
+                      momenta,
+                      parameters,
+                      state_machine,
+                      leg_flavor,
+                      prop_offset,
+                      lines_at + 2 * line
+                  );
+            if (!(line_weight > -SCALE_MAX)) {
+                return FVal<T>(-SCALE_MAX);
             }
-            int index = word >> DRAW_MASK_BITS;
-            FVal<T> mass = 0.0, width = 0.0;
-            if (index > 0) {
-                mass = parameters[prop_offset + 2 * (index - 1)];
-                width = parameters[prop_offset + 2 * (index - 1) + 1];
-            }
-            FVal<T> invariant =
-                line_invariant<T>(momenta, word & ((1 << DRAW_MASK_BITS) - 1));
-            FVal<T> off_shell = invariant - mass * mass;
-            FVal<T> denominator =
-                off_shell * off_shell + mass * mass * width * width;
-            // the floors only keep an exactly on-shell massless line finite
-            result += log(max(fabs(invariant) + mass * mass, FVal<T>(1e-300))) -
-                log(max(denominator, FVal<T>(1e-300)));
+            result += line_weight;
         }
         return result;
     };
+    // log w_d of the first diagrams, then their weight w_d / w_max (-1: ruled out)
+    FVal<T> diagram_cache[DRAW_DIAGRAM_CACHE];
     FVal<T> log_max = -SCALE_MAX;
-    for (int d = 0, entry = table + 3; d < count; ++d) {
-        log_max = max(log_max, log_weight(entry));
-        entry += 2 + 2 * state_machine[entry + 1];
+    for (int d = 0, entry = diagrams_at; d < count; ++d) {
+        FVal<T> lw = log_weight(entry);
+        if (d < DRAW_DIAGRAM_CACHE) {
+            diagram_cache[d] = lw;
+        }
+        log_max = max(log_max, lw);
+        entry += 2 + state_machine[entry + 1];
     }
     if (!(log_max > -SCALE_MAX)) {
         return union_root;
     }
     FVal<T> total = 0.0;
-    for (int d = 0, entry = table + 3; d < count; ++d) {
-        FVal<T> lw = log_weight(entry);
+    for (int d = 0, entry = diagrams_at; d < count; ++d) {
+        FVal<T> lw = d < DRAW_DIAGRAM_CACHE ? diagram_cache[d] : log_weight(entry);
+        FVal<T> weight = -1.0;
         if (lw > -SCALE_MAX) {
-            total += exp(lw - log_max);
+            weight = exp(lw - log_max);
+            total += weight;
         }
-        entry += 2 + 2 * state_machine[entry + 1];
+        if (d < DRAW_DIAGRAM_CACHE) {
+            diagram_cache[d] = weight;
+        }
+        entry += 2 + state_machine[entry + 1];
     }
     FVal<T> target = u * total, below = 0.0;
     int chosen = -1, last = -1;
     FVal<T> chosen_weight = 0.0;
-    for (int d = 0, entry = table + 3; d < count; ++d) {
-        FVal<T> lw = log_weight(entry);
-        if (lw > -SCALE_MAX) {
-            FVal<T> weight = exp(lw - log_max);
+    for (int d = 0, entry = diagrams_at; d < count; ++d) {
+        FVal<T> weight = -1.0;
+        if (d < DRAW_DIAGRAM_CACHE) {
+            weight = diagram_cache[d];
+        } else {
+            FVal<T> lw = log_weight(entry);
+            if (lw > -SCALE_MAX) {
+                weight = exp(lw - log_max);
+            }
+        }
+        if (!(weight < 0.0)) {
             last = entry;
-            if (chosen < 0 && target < below + weight) {
+            if (target < below + weight) {
                 chosen = entry;
                 chosen_weight = weight;
                 break;
             }
             below += weight;
         }
-        entry += 2 + 2 * state_machine[entry + 1];
+        entry += 2 + state_machine[entry + 1];
     }
     if (chosen < 0) {
         // u * total rounded up to total: the last allowed diagram

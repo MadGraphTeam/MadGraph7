@@ -231,11 +231,40 @@ def test_every_diagram_of_the_table_has_its_history(process):
     (table,) = clustering.pick_tables
     assert machine[table] == 0
     count = machine[table + 1]
+    line_count = machine[table + 3]
+    lines = machine[table + 4 : table + 4 + 2 * line_count]
+    pairs = list(zip(lines[::2], lines[1::2]))
+    assert len(set(pairs)) == line_count
     roots = set()
-    entry = table + 3
+    used = set()
+    entry = table + 4 + 2 * line_count
     for _ in range(count):
         roots.add(machine[entry])
-        entry += 2 + 2 * machine[entry + 1]
+        positions = machine[entry + 2 : entry + 2 + machine[entry + 1]]
+        # n - 3 propagators, none twice
+        assert len(positions) == len(pdg_ids) - 3
+        assert len({pairs[p][0] & 0xFFF for p in positions}) == len(positions)
+        used.update(positions)
+        entry += 2 + machine[entry + 1]
     assert entry == len(machine)
+    assert used == set(range(line_count))
     starts = {s for s in clustering.diagram_start_states if s}
     assert roots == starts
+
+
+def test_shared_lines_are_listed_once():
+    """The s- and t-channel diagrams of u g > W+ d share the W line: the table
+    lists three distinct propagators, the t-channel quark by its beam 2 side."""
+    clustering = ug_clustering("diagram")
+    machine = list(clustering.cluster_state_machine)
+    (table,) = clustering.pick_tables
+    assert machine[table + 1] == 2
+    assert machine[table + 3] == 3
+    masks = [machine[table + 4 + 2 * i] & 0xFFF for i in range(3)]
+    entry = table + 4 + 2 * 3
+    drawn = []
+    for _ in range(2):
+        positions = machine[entry + 2 : entry + 2 + machine[entry + 1]]
+        drawn.append([masks[p] for p in positions])
+        entry += 2 + machine[entry + 1]
+    assert drawn == [[0b01100, 0b11100], [0b01100, 0b10010]]
