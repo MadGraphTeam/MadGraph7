@@ -51,13 +51,15 @@ tests). Each test:
 The source of truth is ``check_xsec_processes_reference.json`` (mirrors the
 table in CLAUDE.md, produced with fixed scale and 1M events).
 
-MadNIS training (``[madnis] enable = "auto"``: always on for four or more
-final-state particles, on for three when the survey spread is large) is ~95%
-of the run time of the processes that use it, independently of the event
-count. Half of those entries therefore carry ``"madnis": false`` and run on
-the VEGAS multichannel sampling alone, including the inclusive ``p p > ...``
-ones (whose reference is the sum of the sub-channel references); the other
-half keeps the default, so both samplers stay covered.
+MadNIS training is ~95% of the run time of the processes that use it,
+independently of the event count. ``[madnis] enable = "auto"`` only trains
+when the training time is below the generation time it saves, which never
+happens at the 10k events of this test, so the multi-jet entries pick their
+sampler explicitly: half carry ``"madnis": false`` and run on the VEGAS
+multichannel sampling alone, including the inclusive ``p p > ...`` ones
+(whose reference is the sum of the sub-channel references), and the other
+half ``"madnis": true``, so both samplers stay covered. The remaining entries
+keep ``"auto"``, i.e. VEGAS.
 
 Five knobs are read from the environment so the CI can dial them without
 touching the code:
