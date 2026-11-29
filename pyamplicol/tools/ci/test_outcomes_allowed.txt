@@ -73,6 +73,8 @@ tests/release/test_artifacts.py::test_capi_archive_scan_reads_macho_archives_wit
 tests/release/test_artifacts.py::test_relative_path_scan_skips_macho_code_sections[arm64] | skipped | needs a Mach-O C toolchain
 tests/release/test_artifacts.py::test_relative_path_scan_skips_macho_code_sections[x86_64] | skipped | needs a Mach-O C toolchain
 tests/release/test_packaged_prepared_model_freshness.py::test_every_packaged_prepared_model_is_built_from_the_current_compiler | skipped | a release contract: checked with PYAMPLICOL_BUILD_MODE=release
+tests/unit/test_artifact_format_floor.py::test_the_tree_c_api_refuses_another_runtime_physics[newer] | skipped | tree C API library unavailable; set PYAMPLICOL_CAPI_LIBRARY
+tests/unit/test_artifact_format_floor.py::test_the_tree_c_api_refuses_another_runtime_physics[older] | skipped | tree C API library unavailable; set PYAMPLICOL_CAPI_LIBRARY
 tests/unit/test_ci_memory_watchdog.py::test_darwin_physical_footprint_probe_observes_current_process | skipped | physical-footprint probing uses Darwin libproc
 tests/unit/test_cli_utilities.py::test_copied_profiling_campaign_launcher_runs_from_installed_package | skipped | needs the installed pyAmpliCol wheel (just dev-install), which bundles pyamplicol._performance_report for copied campaigns
 tests/unit/test_fft_gluon_performance_acceptance.py::test_observed_default_bg_n4_protocol_times_one_cell_but_retains_ten_mes | skipped | needs the optional reference-fft checkout (just dev-install --with-reference-fft)
