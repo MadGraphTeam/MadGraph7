@@ -94,6 +94,12 @@ jobs:
     needs: check_version
     runs-on: ubuntu-24.04
     timeout-minutes: 360
+    # actions: write lets the gate re-dispatch suites that main cancelled
+    # (redispatch_ref below); a workflow_dispatch made with GITHUB_TOKEN does
+    # start a run, unlike most other events.
+    permissions:
+      actions: write
+      contents: read
     steps:
       - uses: actions/checkout@v5
         with:
@@ -121,12 +127,20 @@ jobs:
       # The full suite takes a few hours from cold; poll_timeout_minutes stays
       # under this job's own timeout-minutes so we report which suite hung
       # rather than having the runner killed out from under us.
+      #
+      # Every suite cancels main's previous run on the next merge (concurrency
+      # is keyed on the branch), so merging anything while a release waits
+      # used to cancel the tagged commit's CI and fail the gate (v0.4.0, PR
+      # #578). redispatch_ref makes the gate re-run each cancelled (or never
+      # run) suite once on the release tag instead, where merges to main
+      # cannot reach it; a failed suite still fails the release.
       - name: Require main's CI for this commit to be green
         uses: ./.github/actions/require_green_ci
         with:
           sha: ${{ github.sha }}
           branch: main
           absent_is_failure: 'true'
+          redispatch_ref: ${{ github.ref_name }}
           poll_timeout_minutes: '330'
           poll_interval_seconds: '60'
           required_workflows: |
@@ -417,9 +431,26 @@ jobs:
       - name: Revert the release to draft
         env:
           GITHUB_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+          REPO: ${{ github.repository }}
         run: |
-          gh release edit '${{ github.ref_name }}' --draft --repo '${{ github.repository }}'
-          echo "::error::Release checks failed -- '${{ github.ref_name }}' was reverted to draft. Fix the issue and re-publish."
+          set -uo pipefail
+          # This job runs even when the run is cancelled, and it can sit in the
+          # runner queue for hours. By then the release may have been moved to
+          # another commit and re-published -- the v0.4.0 retag had to use
+          # force-cancel to keep this job from drafting the new release in the
+          # middle of its own run. A run is stale when the tag no longer points
+          # at the commit it tested, or when a newer run of this workflow
+          # exists for the same tag; a stale run must not touch the release.
+          tag_sha=$(gh api "repos/$REPO/commits/$TAG" --jq .sha) || tag_sha=
+          newer=$(gh api "repos/$REPO/actions/workflows/release.yml/runs?event=release&per_page=50" \
+            --jq "[.workflow_runs[] | select(.head_branch == \"$TAG\" and .id > $GITHUB_RUN_ID)] | length") || newer=0
+          if [ -n "$tag_sha" ] && [ "$tag_sha" != "$GITHUB_SHA" ] || [ "${newer:-0}" -gt 0 ]; then
+            echo "::error::Release checks failed, but this run is stale ($TAG now at ${tag_sha:-?}, this run tested $GITHUB_SHA; $newer newer release run(s)) -- leaving the release as it is."
+            exit 1
+          fi
+          gh release edit "$TAG" --draft --repo "$REPO"
+          echo "::error::Release checks failed -- '$TAG' was reverted to draft. Fix the issue and re-publish."
           # An ::error:: annotation does not set an exit code. Without this the
           # run is still green when the trigger was skipped jobs rather than a
           # failed one, which is exactly the case this job now catches.
