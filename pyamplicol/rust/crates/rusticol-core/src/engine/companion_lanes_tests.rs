@@ -409,3 +409,84 @@ fn crossed_companion_entries_match_the_main_route_when_artifacts_are_supplied() 
         checked * POINTS
     );
 }
+
+/// J2 on generated artifacts: the loader accepts the companion-crossing
+/// capability, and every crossed member runs at `q[r] = sigma_r p[pi_r]`; on a
+/// default lane it equals the main contracted route's helicity column (1e-12).
+#[test]
+fn generated_crossed_members_match_the_main_route_when_artifacts_are_supplied() {
+    let Some(roots) = std::env::var_os("RUSTICOL_S3_ARTIFACTS") else {
+        return;
+    };
+    let (mut members, mut compared) = (0, 0);
+    for root in std::env::split_paths(&roots) {
+        let manifest: Value =
+            serde_json::from_slice(&std::fs::read(root.join("artifact.json")).unwrap()).unwrap();
+        for process in manifest["processes"].as_array().unwrap() {
+            let id = process["id"].as_str().unwrap();
+            let mut runtime = NativeRuntime::load(root.to_str().unwrap(), Some(id), None).unwrap();
+            let Some(assignments) = runtime.flavour_union_assignments().map(<[_]>::to_vec) else {
+                continue;
+            };
+            let selector_only = matches!(
+                runtime.execution_lane,
+                NativeExecutionLane::RecurrenceSelector(_)
+            );
+            for (index, assignment) in assignments.iter().enumerate() {
+                let sigma = runtime.flavour_union_crossing(index).unwrap().momentum_signs.clone();
+                if sigma.iter().all(|sign| *sign > 0) {
+                    continue;
+                }
+                let n = sigma.len();
+                let momenta = (0..POINTS)
+                    .flat_map(|point| {
+                        let legs = massless_point(n, 301 + point as u64);
+                        (0..n)
+                            .flat_map(|r| {
+                                legs[assignment.permutation[r]].map(|x| f64::from(sigma[r]) * x)
+                            })
+                            .collect::<Vec<_>>()
+                    })
+                    .collect::<Vec<_>>();
+                let ids = vec![index as u32; POINTS];
+                let helicities = mixed_helicities(&runtime, POINTS, index);
+                let companion = evaluate_entries(&mut runtime, &momenta, &ids, &helicities)
+                    .unwrap_or_else(|error| panic!("{id} member {index}: {error}"));
+                assert!(companion.iter().all(|value| value.is_finite()), "{id}");
+                assert!(companion.iter().any(|value| *value != 0.0), "{id} member {index}");
+                members += 1;
+                if selector_only {
+                    continue;
+                }
+                let width = runtime.helicity_ids().unwrap().len();
+                let offsets = (0..=POINTS).collect::<Vec<_>>();
+                let mut resolved = vec![f64::NAN; POINTS * width];
+                runtime
+                    .evaluate_assignments_f64_into(
+                        &momenta,
+                        POINTS,
+                        &offsets,
+                        &ids,
+                        None,
+                        None,
+                        AssignmentOutputMode::PerHelicity,
+                        &mut resolved,
+                    )
+                    .unwrap_or_else(|error| panic!("{id} member {index}: main route: {error}"));
+                for point in 0..POINTS {
+                    let main = resolved[point * width + helicities[point] as usize];
+                    assert!(
+                        close(companion[point], main, scale(&companion)),
+                        "{id} member {index} point {point}: companion {} main {main}",
+                        companion[point]
+                    );
+                }
+                compared += 1;
+            }
+        }
+    }
+    eprintln!(
+        "J2 generated crossed members: {members} evaluated on the companion, {compared} \
+         compared with the main contracted route"
+    );
+}
