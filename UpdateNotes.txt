@@ -18,6 +18,57 @@ ANNOUNCEMENT:
        elements are unchanged (both are exact); individual diagrams (e.g. the multi-channel
        weights) change by terms in q_mu, and the off-shell currents are now those of the FD gauge,
        including n = +-(1,0,0,-1) for a propagator at rest.
+   OM: Bug fix (mg7): a contact interaction joining both beams and both final-state
+       particles at one vertex (e.g. the four-fermion operators of SMEFTatNLO-LO in
+       p p > t t~) crashed the survey with "IndexError: vector" when building its
+       phase-space topology. It is now mapped like a pure s-channel 2 -> n process.
+   OM: Bug fix (FD gauge): the couplings rotated into the goldstone phase convention
+       (GC_FDPH_*) and the summed couplings (GC_SUM_*) were registered twice in the model,
+       so the generated code declared them twice and did not compile
+       (SMEFTatNLO-LO p p > t t~ NP<=1). A cached model_FDG.pkl built before this fix
+       keeps the duplicate: delete it to rebuild the model.
+   OM: madevent (LO): when the param_card and run_card had both changed (e.g. every decay
+       generation of MadSpin), 'make -j' in a P directory built the Source libraries in up to
+       four concurrent sub-makes. Two 'treatcards param' then raced on Source/param_card.inc.tmp
+       (FileNotFoundError), and two builds of lib/libmodel.a broke it ("ranlib: ... file
+       truncated"). The SubProcesses makefile now builds them one sub-make at a time, all
+       through Source/makefile.
+   OM: [madnis] enable = "auto" now trains a subprocess only when training is estimated to
+       be cheaper than the event-generation time it saves. Both are estimated from the
+       survey: the spread of the weights, the time per point, the number of channels and the
+       subprocess's share of the events. It used to train every subprocess with four or more
+       outgoing particles, whatever the event count: p p > t t~ j j at 10k events took 6 min
+       (5m50s of training) instead of 10 s. The training time follows the CPU threads (on
+       a GPU, the survey time per point) and is divided by 3, so that MadNIS starts
+       somewhat early rather than late: p p > t t~ j j now trains its largest subprocesses
+       from about 1M events. Gridpacks still always train, and two-particle final states
+       never do. The log gives both estimates; set enable = true to train anyway. Since
+       auto now mostly keeps VEGAS, the electroweak channel reduction (ew_channel_reduction)
+       is only applied under auto when a gridpack is built.
+   OM: flavor grouping puts the flavor pairs of a vertex with flavor mixing into as few merged
+       vertices as the mixing allows (as many as partners of one flavor). With d, u, s, c
+       merged and a full CKM (sm-ckm), the W vertex now has two flavor tables, {V_ud, V_cs}
+       and {V_us, V_cd}, instead of three (V_us and V_cd were alone in a vertex): p p > w+ j j
+       goes from 42 to 30 diagrams, p p > w+ w- j from 70 to 52. Three merged generations keep
+       the three cyclic diagonals, and models without mixing are unchanged. A vertex with one
+       merged quark next to t or b still has one vertex per flavor.
+   RF: MC@NLO events (also FxFx and MC@NLO-Delta): AQCDUP was the alpha_s left over from the
+       last phase-space evaluation (typically a real emission or MC term of another FKS
+       sector or fold), not that of the event: for p p > e+ e- [QCD] it was right for 1 of
+       319 S and 39 of 81 H events, for FxFx p p > e+ e- (+j) for 2 of 227 S and 23 of 73 H
+       events. It is now alpha_s at the renormalisation scale of the event kinematics, as
+       used for its contributions: of the Born kinematics for S events, of the real-emission
+       kinematics for H events (for FxFx from their clustering). MadSpin and the reweight
+       interface use this value.
+   RF: FxFx with folding: the <clustering type="real"> record of an H event was that of the
+       last fold evaluated for its FKS sector, not of the event (with folding 2, 2, 2 the
+       renormalisation scale of 62 of 65 H events was not among its scales); the FxFx EW
+       Sudakov reweighting reads it. It is now kept per sector and fold, as the colours and
+       shower scales of the H events. Unfolded runs are unchanged.
+   RF: The Python reading of <mgrwgt> (NLO reweighting, systematics) stopped with a
+       ValueError on a value below 1e-99, which Fortran writes without its exponent letter
+       (0.389379660000-190), e.g. the negligible weight of the soft Born added to some S
+       events.
    OM: MLM showers with Pythia8 now radiate with the alpha_s(MZ) of the matrix element (the
        AlphaS_MZ of the LHAPDF set, or of madevent's built-in set) instead of the 0.1365 of
        Pythia8's default tune: TimeShower:alphaSvalue and SpaceShower:alphaSvalue are set
