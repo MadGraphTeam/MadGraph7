@@ -571,7 +571,10 @@ class _Reader:
             tag = tag.to_bytes(4, "little")
             record = _RECORDS.get(tag)
             if record is None or tag in self.sections:
-                raise ValueError(f"reweight data: unknown or repeated section {tag!r}")
+                raise ValueError(
+                    f"reweight data: unknown or repeated section {tag!r} (a newer "
+                    "writer?): regenerate the output with this pyamplicol"
+                )
             if size != record.size or offset % 8 or offset + size * count > file_size:
                 raise ValueError(f"reweight data: section {tag!r} is malformed")
             self.sections[tag] = (offset, count)
@@ -725,8 +728,9 @@ def decode_reweight_data(data: bytes) -> ReweightTables:
                     None if fths is None else ints(fths[position], n, -1, 2),
                 )
             )
-            if rows[-1].target_helicity_signs is not None and tsigns == NULL:
-                raise ValueError("reweight data: helicity signs of an uncrossed target")
+            # a crossed target (sigma) has its rho and an uncrossed one none
+            if (rows[-1].target_helicity_signs is None) != (tsigns == NULL):
+                raise ValueError("reweight data: invalid flavour helicity signs")
             for signs in (
                 rows[-1].reference_signs,
                 rows[-1].target_signs,
@@ -842,7 +846,7 @@ def decode_reweight_data(data: bytes) -> ReweightTables:
                 if (
                     0 in (signs or ())
                     or 0 in (helicity or ())
-                    or (signs is None and helicity is not None)
+                    or (signs is None) != (helicity is None)
                 ):
                     raise ValueError("reweight data: invalid switch target signs")
                 targets.signs.append(signs)  # type: ignore[union-attr]

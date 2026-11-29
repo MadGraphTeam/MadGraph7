@@ -166,8 +166,37 @@ def test_crossed_target_signs_round_trip_in_optional_sections(switch):
             crossed.channels[1],
         ],
     )
-    with pytest.raises(ValueError, match="helicity signs of an uncrossed target"):
+    with pytest.raises(ValueError, match="invalid flavour helicity signs"):
         decode_reweight_data(encode_reweight_data(unsigned))
+    # and a crossed target needs its rho (flavour row, switch target)
+    stripped = dataclasses.replace(
+        crossed,
+        channels=[
+            [dataclasses.replace(crossed.channels[0][1], target_helicity_signs=None)],
+            crossed.channels[1],
+        ],
+    )
+    with pytest.raises(ValueError, match="invalid flavour helicity signs"):
+        decode_reweight_data(encode_reweight_data(stripped))
+    if switch:
+        targets = dataclasses.replace(
+            crossed.switch.targets, helicity_signs=[None, None]
+        )
+        stripped = dataclasses.replace(
+            crossed, switch=dataclasses.replace(crossed.switch, targets=targets)
+        )
+        with pytest.raises(ValueError, match="invalid switch target signs"):
+            decode_reweight_data(encode_reweight_data(stripped))
+
+
+def test_unknown_sections_ask_for_a_regeneration():
+    data = bytearray(encode_reweight_data(_crossed_targets(_tables())))
+    table = section_table(bytes(data))
+    # rename FTHS in the section table (as an older reader sees a newer section)
+    start = data.index(b"FTHS", 0, table["PROV"][0])
+    data[start : start + 4] = b"XTHS"
+    with pytest.raises(ValueError, match=r"unknown or repeated section.*regenerate"):
+        decode_reweight_data(reseal_reweight_data(bytes(data)))
 
 
 def test_equal_arrays_are_stored_once():

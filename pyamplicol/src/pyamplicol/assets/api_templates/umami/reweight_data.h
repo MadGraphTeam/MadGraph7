@@ -222,14 +222,15 @@ static bool rw_validate(RwdView *view) {
             e->target_factor >= constants)
             return rw_fail(view, "invalid flavour record");
     }
-    if (view->at[RW_FTHS] != NULL) {
-        uint32_t const *fths = view->at[RW_FTHS];
-        if (view->count[RW_FTHS] != view->count[RW_FLAV])
-            return rw_fail(view, "flavour helicity sign count mismatch");
-        for (uint64_t f = 0; f < view->count[RW_FLAV]; ++f)
-            if (!rw_signs(view, fths[f]) ||
-                (fths[f] != REWEIGHT_NULL && flavours[f].target_signs == REWEIGHT_NULL))
-                return rw_fail(view, "invalid flavour helicity signs");
+    uint32_t const *fths = view->at[RW_FTHS];
+    if (fths != NULL && view->count[RW_FTHS] != view->count[RW_FLAV])
+        return rw_fail(view, "flavour helicity sign count mismatch");
+    /* a crossed target (sigma) has its rho and an uncrossed one none */
+    for (uint64_t f = 0; f < view->count[RW_FLAV]; ++f) {
+        uint32_t rho = fths == NULL ? REWEIGHT_NULL : fths[f];
+        if (!rw_signs(view, rho) ||
+            (rho == REWEIGHT_NULL) != (flavours[f].target_signs == REWEIGHT_NULL))
+            return rw_fail(view, "invalid flavour helicity signs");
     }
     if (!has_switch)
         return view->at[RW_STSG] == NULL ? true
@@ -370,7 +371,9 @@ static bool rw_check(RwdView *view) {
         memcpy(&entry, rw_data + REWEIGHT_HEADER_SIZE + s * sizeof(entry), sizeof(entry));
         int k = 0;
         while (k < RW_SECTIONS && rw_tags[k] != entry.tag) ++k;
-        if (k == RW_SECTIONS || seen[k]) return rw_fail(view, "unknown or repeated section");
+        if (k == RW_SECTIONS || seen[k])
+            return rw_fail(view, "unknown or repeated section (a newer writer?): regenerate "
+                           "the output with this pyamplicol");
         if (entry.elem_size != rw_sizes[k] || entry.offset % 8 != 0 ||
             entry.offset > rw_size || entry.count > (rw_size - entry.offset) / rw_sizes[k])
             return rw_fail(view, "malformed section");
