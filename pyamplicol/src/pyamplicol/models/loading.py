@@ -1174,6 +1174,11 @@ def _load_external_model(
         from .specialization_guards import load_ufo_model_with_guards
 
         restriction = _loader_restriction_name(source, options.restriction)
+        # A card ufo-model-loader would reject untyped (one SLHA entry
+        # assigned two values), refused typed before the import.
+        from .source_refusals import refuse_source_card
+
+        refuse_source_card(source, restriction)
         try:
             # The model's own compile-time warnings (an invalid escape in a
             # TeX name) are returned as data, never printed.

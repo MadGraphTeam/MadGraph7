@@ -191,6 +191,7 @@ def test_the_loop_runtime_refuses_a_binding_a_guard_rejects() -> None:
         _scale_parameter=None,
         _fixed={},
         _prepared_fixed=frozenset(),
+        _parameter_refusals={},
         _specialization_guards=(_vanishing("(UFO::MT-173)*UFO::ee"),),
         _parameters={},
     )

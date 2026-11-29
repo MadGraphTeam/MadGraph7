@@ -53,7 +53,7 @@ from __future__ import annotations
 import ast
 import io
 import tokenize
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass, field, replace
 from decimal import Decimal, InvalidOperation
 from types import MappingProxyType
@@ -98,6 +98,24 @@ REFUSAL_KEYS = (
     "cms-external-width",
     "cms-revived-coupling",
     "complex-fixed-parameter",
+    "cms-five-flavour-massive-b",
+    "cms-model-helper",
+)
+# Functions whose complex-mass continuation pyAmpliCol does not implement
+# (``cms-model-helper``), by the name the model's Function declares, with
+# why. A request that evaluates one is refused in the complex-mass scheme,
+# whatever name binds it (``model_domain.require_complex_mass_helpers_used``).
+CMS_UNSUPPORTED_HELPERS = MappingProxyType(
+    {
+        "B0F": (
+            "the finite part of the scalar two-point function B0 of UFOmodeldb's "
+            "four- and three-flavour electroweak models (loop_qcd_qed_sm_4FS, "
+            "loop_qcd_qed_sm_Gmu_4FS / _3FS): at complex masses MG5_aMC's "
+            "B0F follows the analytic continuation along a trajectory in the "
+            "mass plane, which pyAmpliCol does not implement, and a "
+            "closed-form stand-in is valid at real masses only"
+        ),
+    }
 )
 
 
@@ -110,6 +128,56 @@ class ComplexMassSchemeUnsupported(LoopRequestUnsupportedValue):
         if key not in REFUSAL_KEYS:
             raise ValueError(f"unknown complex-mass refusal {key!r}")
         super().__init__(key, message)
+
+
+def _massive_b_reason(model: str) -> str:
+    return (
+        f"the model {model!r} is a recorded copy of MG5_aMC's five-flavour "
+        "electroweak loop models, whose author states that their electroweak "
+        "counterterms are not valid with a massive b in the complex-mass "
+        "scheme (UFOmodeldb issue 2); a measurement agrees (u d~ > t b~ with "
+        "electroweak corrections at MB = 4.5 against Recola 2.3.0 in its "
+        "complex-mass scheme: the finite part off by 17 to 56 %, 5 % of the "
+        "Born, linear in the widths, MadLoop on the same model giving "
+        "pyAmpliCol's values; the QCD corrections agree to 8e-15)"
+    )
+
+
+def parameter_refusals(compiled: Any, fixed: Collection[str]) -> dict[str, str]:
+    """The keys of the typed run-time refusals of ``fixed``, the parameters a
+    request's preparation fixed (``LoopSlice.preparation_fixed_parameters``):
+    the bottom mass the preparation fixed to zero on a request in the
+    ``cms-five-flavour-massive-b`` domain (``model_domain``) is that key.
+    Empty for every other request."""
+
+    from .model_domain import bottom_mass_name, in_five_flavour_family
+
+    if scheme_metadata(compiled) is None:
+        return {}
+    raw = getattr(compiled, "raw_loop_model", None)
+    if not in_five_flavour_family(raw):
+        return {}
+    name = bottom_mass_name(raw)
+    return {name: "cms-five-flavour-massive-b"} if name in fixed else {}
+
+
+def parameter_refusal(key: str, name: str, value: Any, fixed: Any) -> Exception:
+    """The typed run-time refusal ``key`` (``parameter_refusals``) of the
+    value ``value`` of the parameter ``name``, which the preparation fixed to
+    ``fixed``; a ``ValueError`` too."""
+
+    if key != "cms-five-flavour-massive-b":
+        raise ValueError(f"unknown run-time parameter refusal {key!r}")
+    return ComplexMassSchemeUnsupported(
+        key,
+        f"parameter {name!r} = {value}: the complex-mass artifact evaluates the "
+        f"electroweak counterterms, and its preparation fixed the bottom mass "
+        f"{name!r} to {fixed}, as the only value served; "
+        + _massive_b_reason("of this artifact")
+        + ". Generate the request with the QCD corrections alone, in the real "
+        "on-shell scheme, or with a four- or three-flavour model once "
+        "pyAmpliCol accepts them",
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -296,6 +364,17 @@ class _Card:
             if source.get("kind") == "expression"
             else None
         )
+        if pair is None and source.get("kind") == "expression":
+            # Any other numeric spelling (0x5, (10/2), 8_2.0) as the scalar
+            # front end lowers it; never an evaluation of the card itself.
+            from .scalar_frontend import external_number
+
+            number = external_number(source["expression"])
+            if number is not None:
+                pair = tuple(
+                    Decimal(part.numerator) / Decimal(part.denominator)
+                    for part in number
+                )
         if pair is not None:
             return pair
         if name not in self._internal:
@@ -380,7 +459,12 @@ def complex_mass_scheme(
     request's ``fixed_parameters`` (exact decimal strings or pairs), else
     ``raw``'s restriction card, else the source defaults. ``raw`` is left
     unchanged; the derived model records the transform under
-    ``metadata["complex_mass_scheme"]``."""
+    ``metadata["complex_mass_scheme"]``.
+
+    The transform reads nothing of the bottom mass: whether a request on
+    the derived model is in the ``cms-five-flavour-massive-b`` domain is
+    decided on every route from what that request evaluates
+    (``model_domain``)."""
 
     if reglog_convention not in {"ufo-standard", "source"}:
         raise ValueError("reglog_convention must be ufo-standard or source")
@@ -964,7 +1048,9 @@ def complex_mass_model(
     if raw is None:
         raise ValueError("the complex-mass scheme needs the model's raw UFO records")
     scheme = complex_mass_scheme(
-        raw, fixed_parameters=fixed_parameters, reglog_convention=reglog_convention
+        raw,
+        fixed_parameters=fixed_parameters,
+        reglog_convention=reglog_convention,
     )
     payload = tree_model_payload(
         compiled.model, scheme, getattr(compiled, "removed_couplings", ())

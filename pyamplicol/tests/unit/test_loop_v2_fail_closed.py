@@ -157,6 +157,9 @@ def test_refusals_are_listed_typed_and_name_their_rule():
         # The removed-coupling record (``test_loop_cms_revived_couplings.py``).
         "cms-revived-coupling",
         "complex-fixed-parameter",
+        # The complex-mass model domain (``test_loop_cms_model_domain.py``).
+        "cms-five-flavour-massive-b",
+        "cms-model-helper",
         "lorentz-slot-arity",
         "majorana-fermion",
         "multi-fermion-contact",

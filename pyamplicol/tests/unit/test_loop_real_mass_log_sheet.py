@@ -577,8 +577,13 @@ def test_every_shipped_restriction_keeps_the_reading():
             assert real_mass_logarithms(raw) == "principal", (model, name)
             assert real_mass_logarithms(repair_source_declarations(raw)) == "principal"
             if (model, name) == ("loop_qcd_qed_sm_Gmu", "parallel_test"):
-                with pytest.raises(Exception, match="already define"):
+                from pyamplicol.models.source_refusals import (
+                    ModelSourceUnsupported,
+                )
+
+                with pytest.raises(ModelSourceUnsupported) as refused:
                     prepare_loop_restrictions(raw, simplify=False)
+                assert refused.value.key == "restriction-card-entries"
                 continue
             for simplify in (False, True):
                 derived = prepare_loop_restrictions(raw, simplify=simplify).derived

@@ -111,6 +111,16 @@ _EXTERNAL_INPUTS: dict[str, tuple[tuple[str, ...], tuple[Path, ...]]] = {
         ("PYAMPLICOL_EW_NLO_UFO_REFERENCE",),
         _under(_WORKSPACE, f"{_UFODB}/loop_qcd_qed_sm"),
     ),
+    # UFOmodeldb 60ee58bb (the b-flavour R2 split alone), a recorded copy of
+    # the five-flavour models (``loops.model_domain.FIVE_FLAVOUR_FAMILY``).
+    "loop_gmu_ufodb_60ee58bb_ufo": (
+        ("PYAMPLICOL_EW_UFO_60EE58BB_REFERENCE",),
+        _under(_WORKSPACE, "reference/models/ufodb-60ee58bb/loop_qcd_qed_sm_Gmu_py3"),
+    ),
+    "loop_qcd_qed_sm_ufodb_60ee58bb_ufo": (
+        ("PYAMPLICOL_EW_NLO_UFO_60EE58BB_REFERENCE",),
+        _under(_WORKSPACE, "reference/models/ufodb-60ee58bb/loop_qcd_qed_sm"),
+    ),
     # Controls: UFOmodeldb 6ca4b120 without the issue-1 model patch.
     "loop_gmu_ufodb_unpatched_ufo": (
         ("PYAMPLICOL_EW_UFO_UNPATCHED_REFERENCE",),

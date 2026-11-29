@@ -286,8 +286,25 @@ def scalar_predicates() -> dict[str, Any]:
     return dict(_PREDICATES)
 
 
+def _helper_refusal(model: str, helper: str, reason: str) -> Exception:
+    """The typed refusal (``model-helper``) of a bound helper whose body the
+    library cannot certify or lower; a ``ValueError`` too, as the errors it
+    replaces."""
+
+    from .v2.refusals import LoopRequestUnsupportedValue
+
+    return LoopRequestUnsupportedValue(
+        "model-helper",
+        f"the model {model!r} binds the helper function {helper!r}, and {reason}",
+    )
+
+
 class ScalarFunctionLibrary:
-    """A source-bound helper library; raw registry order never chooses a helper."""
+    """A source-bound helper library; raw registry order never chooses a helper.
+
+    A bound helper whose body is not certified as its exact source, is no
+    Python expression or cannot be lowered is refused, typed
+    (``model-helper``), naming the helper."""
 
     def __init__(self, raw: Any):
         from symbolica import E, FunctionDefinition
@@ -325,7 +342,16 @@ class ScalarFunctionLibrary:
                 from pyamplicol.models.source_refusals import refuse_value_writes
 
                 refuse_value_writes(raw.name, fields["expression_source"])
-                raise ValueError(f"source helper {name!r} lacks a certified body")
+                raise _helper_refusal(
+                    raw.name,
+                    name,
+                    "its body is not certified as its exact source ("
+                    + str(
+                        fields["expression_source"].get("reason")
+                        or "the loader recorded no reason"
+                    )
+                    + ")",
+                )
             arguments = fields["arguments"]
             if isinstance(arguments, str):
                 # Recognize historical UFO ('z'), not arbitrary string iteration.
@@ -347,6 +373,12 @@ class ScalarFunctionLibrary:
             body = fields["expr"]
             if not isinstance(body, str):
                 raise ValueError("source helper body must be a string")
+            try:
+                ast.parse(body, mode="eval")
+            except SyntaxError as error:
+                raise _helper_refusal(
+                    raw.name, name, f"its body is no Python expression ({error.msg})"
+                ) from error
             selected[name] = (record_id, arguments, body)
         # Real masses: a sheet-shifted logarithm is the principal one where
         # the model's reading says so (``real_mass_logarithms``).
@@ -403,9 +435,18 @@ class ScalarFunctionLibrary:
                 symbols.qualified(f"{self.namespace}::arg_{record_id}_{i}")
                 for i in range(len(arguments))
             ]
-            lowered = self.lower(
-                body, locals=dict(zip(arguments, parameters, strict=True)), closed=True
-            )
+            try:
+                lowered = self.lower(
+                    body,
+                    locals=dict(zip(arguments, parameters, strict=True)),
+                    closed=True,
+                )
+            except (NotImplementedError, ValueError) as error:
+                if getattr(error, "key", None) is not None:
+                    raise
+                raise _helper_refusal(
+                    raw.name, name, f"its body cannot be lowered ({error})"
+                ) from error
             value, diagnostic, _ = self.helpers[name]
             self._bodies[value] = (parameters, lowered.value)
             self._bodies[diagnostic] = (parameters, lowered.diagnostic)

@@ -1737,6 +1737,22 @@ def _precision_bits(carrier: str, digits: int | None) -> int:
     return math.ceil(cast(int, digits) * math.log2(10))
 
 
+def _readable(values: Mapping[str, Any] | None, name: str) -> dict[str, Any]:
+    """``values``' entry ``name`` when it is a decimal number the parameter
+    reader takes (``runtime.virtual._number``), else nothing (the reader
+    refuses it in its own words)."""
+
+    from pyamplicol.runtime.virtual import _number
+
+    if not values or name not in values:
+        return {}
+    try:
+        _number(values[name], f"parameter {name!r} real part")
+    except (TypeError, ValueError):
+        return {}
+    return {name: values[name]}
+
+
 class V2VirtualRuntime:
     """Runtime of one v2 virtual process (the public ``Runtime`` backend).
 
@@ -2001,6 +2017,7 @@ class V2VirtualRuntime:
         self._guarded = (
             "counterterm_guards" in self._native_process.trees.program["parameters"]
         )
+        self._parameter_refusals = dict(record.get("parameter_refusals", {}))
         self._scale_parameter = record["scale_parameter"]
         if self._specialization_guards:
             from pyamplicol.models.specialization_guards import (
@@ -3776,7 +3793,9 @@ class V2VirtualRuntime:
             self._scale_parameter,
             self._fixed,
             self._prepared_fixed,
+            self._parameter_refusals,
         )
+
         if self._specialization_guards:
             from pyamplicol.models.specialization_guards import (
                 exact_decimal_binding_refusal,
