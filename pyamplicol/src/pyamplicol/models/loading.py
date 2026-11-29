@@ -1427,6 +1427,12 @@ def _compilation_cache_identity(
             {
                 "source_digest": source_digest,
                 "options": options.canonical_payload(),
+                # The bytes of the restriction the loader reads (a name is
+                # resolved to a file beside the model, which the source
+                # digest of a JSON model does not cover).
+                "restriction_input": _restriction_input(
+                    source_kind, source, options.restriction
+                ),
                 "producer": fingerprint,
             },
             separators=(",", ":"),
@@ -1439,6 +1445,49 @@ def _compilation_cache_identity(
         fingerprint,
         active_cache / f"{cache_key}.pyAmplicol-model.json",
     )
+
+
+def _restriction_file(source: Path, restriction: str) -> Path | None:
+    """The restriction file the loader reads to compile ``source`` with the
+    public ``restriction`` (``_loader_restriction_name``, then the lookup of
+    ``ufo_model_loader.commands.load_model``): ``restrict_<name>.dat`` in a
+    UFO directory, ``restrict_<name>.json`` beside a JSON model; for the
+    default, ``restrict_default.dat``, or ``restrict_default.json`` and then
+    the legacy ``<stem>_default.json``; ``None`` for no restriction (full,
+    none). A file that does not exist is returned as the first candidate."""
+
+    name = _loader_restriction_name(source, restriction)
+    if name is not None and name.lower() in {"full", "none"}:
+        return None
+    if source.is_dir():
+        return source / f"restrict_{name or 'default'}.dat"
+    if name is not None:
+        return source.parent / f"restrict_{name}.json"
+    candidates = (
+        source.parent / "restrict_default.json",
+        source.parent / f"{source.stem}_default.json",
+    )
+    return next((path for path in candidates if path.is_file()), candidates[0])
+
+
+def _restriction_input(
+    source_kind: str, source: str | Path, restriction: str
+) -> dict[str, object] | None:
+    """What the model cache keys of the restriction a compile reads: the
+    file's name and SHA-256 (``"absent"`` when it does not exist), ``None``
+    for a source no restriction applies to (the built-in SM) or no
+    restriction."""
+
+    if source_kind not in {"json", "ufo"}:
+        return None
+    path = _restriction_file(Path(source), restriction)
+    if path is None:
+        return None
+    try:
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    except FileNotFoundError:
+        digest = "absent"
+    return {"file": path.name, "sha256": digest}
 
 
 def _sequence_or_empty(value: object) -> tuple[object, ...]:
