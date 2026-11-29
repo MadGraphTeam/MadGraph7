@@ -566,8 +566,8 @@ joins, in the leading-colour artifact, the flavours whose legs agree once all of
 outgoing, for example ``q g > q g`` with ``g g > q q~``. ``p p > j j j`` then needs 3
 leading-colour programs instead of 7, ``p p > j j j j`` 4 instead of 10 and six jets 5
 instead of 14, which shortens the leading-colour generation and lowers the memory use of a
-run. The full-colour artifact keeps its side-aware unions, and it sets the total
-generation time of an output. The event generation is also no slower: the CPU time per
+run. Without ``amplicol_selector_only_full_colour``, the full-colour artifact keeps its
+side-aware unions, and it sets the total generation time of an output. The event generation is also no slower: the CPU time per
 weighted event is 5-8% lower at four and six jets and within noise to 4% lower at five,
 with and without MLM merging (per point, the leading-colour matrix element takes 6-18%
 less, and the ratio step, full colour over leading colour with the flavour switch, about
@@ -586,6 +586,13 @@ generation sets the total). The leading-colour artifact is unchanged. The matrix
 agree with those of the default artifact to about 1e-12 relative. In the tests at
 ``p p > j j j`` and ``p p > j j j j``, an unmerged VEGAS run with the same seed gave the
 same events, but an event close to the unweighting threshold can change in rare cases.
+With ``amplicol_flavor_union_crossing`` (on by default) the selector-only full-colour
+artifact also joins the crossed flavours, as the leading-colour one does: ``p p > j j j``
+needs 3 full-colour programs instead of 7, four jets 4 instead of 10 and five jets 4
+instead of 11. The ratios agree with those of the uncrossed full-colour artifact to about
+4e-12 relative (median 0, in replays of 3400 events at four jets and 1100-1300 at five
+jets, with and without MLM merging), with the same switched flavours, helicities and
+colour flows.
 
 ``color_accuracy`` (``"full"``)
     ``"full"`` corrects the events to full colour in the second pass. ``"lc"`` keeps the
