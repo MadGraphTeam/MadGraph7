@@ -1883,7 +1883,7 @@ impl V2Runtime {
         scales: &[Rational],
         mode: V2Poles,
     ) -> RusticolResult<Vec<V2Point>> {
-        self.partitioned(momenta, scales, mode, |runtime, momenta, scales| {
+        self.partitioned(momenta, scales, mode, 53, |runtime, momenta, scales| {
             runtime.evaluate_batch::<_, _, false>(
                 momenta,
                 scales,
@@ -1911,10 +1911,11 @@ impl V2Runtime {
         precision: V2Precision,
     ) -> RusticolResult<Vec<V2Point<Decimal>>> {
         let arith = DecimalArith::new(precision.working_digits());
+        let bits = precision.bits()?;
         match precision {
             V2Precision::Double => Err(invalid("binary64 evaluations are V2Runtime::evaluate's")),
             V2Precision::DoubleDouble => {
-                self.partitioned(momenta, scales, mode, |runtime, momenta, scales| {
+                self.partitioned(momenta, scales, mode, bits, |runtime, momenta, scales| {
                     runtime.evaluate_batch::<_, _, false>(
                         momenta,
                         scales,
@@ -1929,7 +1930,7 @@ impl V2Runtime {
             }
             V2Precision::Arbitrary(_) => {
                 let zero = Float::with_val(precision.bits()?, 0);
-                self.partitioned(momenta, scales, mode, |runtime, momenta, scales| {
+                self.partitioned(momenta, scales, mode, bits, |runtime, momenta, scales| {
                     runtime.evaluate_batch::<_, _, false>(
                         momenta,
                         scales,
@@ -1979,6 +1980,7 @@ impl V2Runtime {
         momenta: &[Vec<Rational>],
         scales: &[Rational],
         mode: V2Poles,
+        bits: u32,
         mut batch: impl FnMut(&mut Self, &[Vec<Rational>], &[Rational]) -> RusticolResult<Vec<P>>,
     ) -> RusticolResult<Vec<P>> {
         self.check_batch(momenta, scales)?;
@@ -1986,12 +1988,65 @@ impl V2Runtime {
         if momenta.is_empty() {
             return Ok(Vec::new());
         }
-        // A branch guard of the lowered counterterms that reads the scale is
-        // decided per point: a batch of mixed scales runs per scale, so the
-        // points of a refused scale fail alone (`refusing`).
-        let guarded = self.process.trees.counterterm_guards_read_scale();
-        if scales.iter().all(|scale| *scale == scales[0]) || !(guarded || self.partitions(mode)?) {
+        let mixed = scales.iter().any(|scale| *scale != scales[0]);
+        let partitions = mixed && self.partitions(mode)?;
+        if !mixed || (!partitions && !self.process.trees.counterterm_guards_read_scale()) {
             return refusing(batch(self, momenta, scales), momenta.len());
+        }
+        if !partitions {
+            // Branch guards that read the scale: every distinct scale decided
+            // once before the batch, by the decision `TreeProgram::bind`
+            // makes; the batch then runs whole, at full lane width, without
+            // the points of a refused scale, which fail alone (their reason
+            // the refusal). Where the run is still refused by a guard (a
+            // binding the pre-pass does not see: a split selection's
+            // regulated values, the companion's), the batch runs per scale
+            // below, so that only that scale's points fail.
+            let values = self.parameter_values()?;
+            let refused = self
+                .process
+                .trees
+                .counterterm_scale_refusals(&values, scales, bits);
+            let kept: Vec<usize> = (0..momenta.len()).filter(|&i| refused[i].is_none()).collect();
+            let saved = std::mem::take(&mut self.uncertified);
+            let whole = if kept.is_empty() {
+                Ok(Vec::new())
+            } else if kept.len() == momenta.len() {
+                batch(self, momenta, scales)
+            } else {
+                let part_momenta: Vec<Vec<Rational>> =
+                    kept.iter().map(|&i| momenta[i].clone()).collect();
+                let part_scales: Vec<Rational> = kept.iter().map(|&i| scales[i].clone()).collect();
+                batch(self, &part_momenta, &part_scales)
+            };
+            match whole {
+                Ok(points) => {
+                    let part = std::mem::take(&mut self.uncertified);
+                    let mut uncertified = saved;
+                    for (&index, reasons) in kept.iter().zip(part) {
+                        if uncertified.len() <= index {
+                            uncertified.resize_with(index + 1, BTreeSet::new);
+                        }
+                        uncertified[index].extend(reasons);
+                    }
+                    self.uncertified = uncertified;
+                    let mut points = points.into_iter();
+                    return Ok(refused
+                        .into_iter()
+                        .map(|reason| match reason {
+                            Some(reason) => P::refused(&reason),
+                            None => points.next().expect("a result per kept point"),
+                        })
+                        .collect());
+                }
+                Err(error) if rusticol_core::loop_v2::trees::is_counterterm_branch(&error) => {
+                    self.uncertified = saved;
+                }
+                Err(error) => {
+                    self.uncertified = saved;
+                    return Err(error);
+                }
+            }
         }
         // Exact partition by mu_R² (first-seen order); every part is a batch
         // of one scale.

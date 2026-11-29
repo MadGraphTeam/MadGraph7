@@ -2802,10 +2802,35 @@ impl TreeProgram {
         }
     }
 
+    /// Per point of a batch (`values`, exact, in `parameter_names` order, at
+    /// each point's `scales`, mu_R²) evaluated in a carrier of `precision`
+    /// bits, the refusal of its scale by the branch guards (none: they hold;
+    /// the decision `bind` makes), each distinct scale decided once: a batch
+    /// of mixed scales runs whole without the refused scales' points, which
+    /// fail alone (`V2Runtime::partitioned`).
+    pub fn counterterm_scale_refusals(
+        &self,
+        values: &[Rational],
+        scales: &[Rational],
+        precision: u32,
+    ) -> Vec<Option<String>> {
+        let program = &self.parameters;
+        match &program.guards {
+            Some(guards) if values.len() == program.names.len() => guards.refused_scales(
+                &program.names,
+                values,
+                scales,
+                program.scale,
+                precision,
+            ),
+            _ => vec![None; scales.len()],
+        }
+    }
+
     /// Whether a branch guard of the lowered counterterms reads the
     /// renormalisation scale: `bind` then decides it per point, and a batch
-    /// of mixed scales runs per scale, so a refused scale fails its points
-    /// alone.
+    /// of mixed scales is decided per scale first, so a refused scale fails
+    /// its points alone.
     pub fn counterterm_guards_read_scale(&self) -> bool {
         self.parameters
             .guards

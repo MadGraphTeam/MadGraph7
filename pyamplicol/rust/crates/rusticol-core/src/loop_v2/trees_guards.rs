@@ -40,6 +40,8 @@
 //! [`TreeProgram::bind`]: super::TreeProgram::bind
 //! [`TreeProgram::check_counterterm_binding`]: super::TreeProgram::check_counterterm_binding
 
+use std::collections::HashSet;
+
 use crate::{RusticolError, RusticolResult};
 use serde::Deserialize;
 use symbolica::domains::Ring;
@@ -69,6 +71,11 @@ pub(super) struct GuardsFile {
     /// The model's name (what the refusal names).
     model: String,
     guards: Vec<GuardFile>,
+    /// Each condition as the program computes it: (guard, exponent) pairs
+    /// of the guards that do not read the scale (`MB^2` of
+    /// `reglog(MB**2/MU_R**2)`; [`Guards::check_range`]).
+    #[serde(default)]
+    products: Vec<Vec<(usize, String)>>,
 }
 
 #[derive(Deserialize)]
@@ -133,6 +140,8 @@ pub struct Violation {
 pub(super) struct Guards {
     model: String,
     guards: Vec<Guard>,
+    /// `GuardsFile::products`, the exponents as binary64.
+    products: Vec<Vec<(usize, f64)>>,
 }
 
 impl Guards {
@@ -182,9 +191,26 @@ impl Guards {
                 })
             })
             .collect::<RusticolResult<Vec<_>>>()?;
+        let products = file
+            .products
+            .into_iter()
+            .map(|product| {
+                product
+                    .into_iter()
+                    .map(|(guard, exponent)| {
+                        if guard >= guards.len() {
+                            return Err(invalid("a counterterm guard product reads no guard"));
+                        }
+                        let exponent = super::exact(&exponent)?;
+                        Ok((guard, exponent.to_f64()))
+                    })
+                    .collect::<RusticolResult<Vec<_>>>()
+            })
+            .collect::<RusticolResult<Vec<_>>>()?;
         Ok(Self {
             model: file.model,
             guards,
+            products,
         })
     }
 
@@ -216,9 +242,11 @@ impl Guards {
     }
 
     /// Refuse an evaluation (`values` at each of `scales`, mu_R²) in a
-    /// carrier of `precision` bits at which a guard breaks: every guard at
-    /// every distinct scale, its value standing out of that carrier's
-    /// rounding (`Guard::decide`).
+    /// carrier of `precision` bits at which a guard breaks, its value
+    /// standing out of that carrier's rounding (`Guard::decide`): the guards
+    /// that do not read the scale once (with the carrier's range,
+    /// [`Guards::check_range`]), the others at every distinct scale (found
+    /// by hashing).
     pub(super) fn check_points(
         &self,
         names: &[String],
@@ -227,21 +255,142 @@ impl Guards {
         scale: Option<usize>,
         precision: u32,
     ) -> RusticolResult<()> {
-        let mut seen: Vec<&Rational> = Vec::new();
+        self.check_free(names, values, scales.first(), scale, precision)?;
+        let mut seen: HashSet<&Rational> = HashSet::with_capacity(scales.len());
         for mu in scales {
-            if seen.contains(&mu) {
-                continue;
+            if seen.insert(mu) {
+                self.check_scale(names, values, mu, scale, precision)?;
             }
-            seen.push(mu);
-            let inputs = complex_inputs(values, scale, Some(mu));
-            let broken: Vec<Violation> = self
-                .guards
-                .iter()
-                .filter_map(|guard| guard.violation(names, &inputs, Some(precision), scale))
-                .collect();
-            self.refuse("this evaluation", &broken)?;
         }
         Ok(())
+    }
+
+    /// Per point of an evaluation the refusal of its scale by
+    /// [`Guards::check_points`] (none: it holds), the guards that do not
+    /// read the scale once and each distinct scale once: the pre-pass of a
+    /// batch of mixed scales, which then runs whole without the refused
+    /// scales' points (`V2Runtime::partitioned`).
+    pub(super) fn refused_scales(
+        &self,
+        names: &[String],
+        values: &[Rational],
+        scales: &[Rational],
+        scale: Option<usize>,
+        precision: u32,
+    ) -> Vec<Option<String>> {
+        if let Err(error) = self.check_free(names, values, scales.first(), scale, precision) {
+            let text = error.message().to_owned();
+            return scales.iter().map(|_| Some(text.clone())).collect();
+        }
+        let mut verdicts: std::collections::HashMap<&Rational, Option<String>> =
+            std::collections::HashMap::with_capacity(scales.len());
+        scales
+            .iter()
+            .map(|mu| {
+                verdicts
+                    .entry(mu)
+                    .or_insert_with(|| {
+                        self.check_scale(names, values, mu, scale, precision)
+                            .err()
+                            .map(|error| error.message().to_owned())
+                    })
+                    .clone()
+            })
+            .collect()
+    }
+
+    /// The guards that do not read the scale, at an evaluation in a carrier
+    /// of `precision` bits (`mu_r2` any of its scales).
+    fn check_free(
+        &self,
+        names: &[String],
+        values: &[Rational],
+        mu_r2: Option<&Rational>,
+        scale: Option<usize>,
+        precision: u32,
+    ) -> RusticolResult<()> {
+        let inputs = complex_inputs(values, scale, mu_r2);
+        let mut broken: Vec<Violation> = self
+            .guards
+            .iter()
+            .filter(|guard| !scale.is_some_and(|s| guard.reads.contains(&s)))
+            .filter_map(|guard| guard.violation(names, &inputs, Some(precision), scale))
+            .collect();
+        if broken.is_empty() {
+            broken = self.check_range(names, &inputs, scale, precision);
+        }
+        self.refuse("this evaluation", &broken)
+    }
+
+    /// The guards that read the scale, at one of an evaluation's scales.
+    fn check_scale(
+        &self,
+        names: &[String],
+        values: &[Rational],
+        mu_r2: &Rational,
+        scale: Option<usize>,
+        precision: u32,
+    ) -> RusticolResult<()> {
+        let Some(s) = scale else {
+            return Ok(());
+        };
+        let inputs = complex_inputs(values, scale, Some(mu_r2));
+        let broken: Vec<Violation> = self
+            .guards
+            .iter()
+            .filter(|guard| guard.reads.contains(&s))
+            .filter_map(|guard| guard.violation(names, &inputs, Some(precision), scale))
+            .collect();
+        self.refuse("this evaluation", &broken)
+    }
+
+    /// In a carrier of binary64's exponent range (binary64, double-double:
+    /// `precision` <= 106 bits) the program computes each condition as the
+    /// product of its guards to their powers (`GuardsFile::products`): every
+    /// such power, and the product, must lie in the carrier's normal range
+    /// with [`MARGIN_BITS`] to spare, else the program's own arithmetic
+    /// underflows (or overflows) to the other branch or to a non-finite value
+    /// (`reglog(MB**2/MU_R**2)` at MB = 1e-160: MB^2 is 0 in binary64): the
+    /// point is undecided at the evaluation's precision (an arbitrary
+    /// precision, of a far larger range, serves it).
+    fn check_range(
+        &self,
+        names: &[String],
+        inputs: &[Complex<Rational>],
+        scale: Option<usize>,
+        precision: u32,
+    ) -> Vec<Violation> {
+        if precision > 106 || self.products.is_empty() {
+            return Vec::new();
+        }
+        let low = -1022.0 + f64::from(MARGIN_BITS);
+        let high = 1023.0 - f64::from(MARGIN_BITS);
+        let mut magnitudes: Vec<Option<Option<f64>>> = vec![None; self.guards.len()];
+        let mut broken: Vec<Violation> = Vec::new();
+        for product in &self.products {
+            let mut total = 0.0;
+            for &(guard, exponent) in product {
+                let magnitude = *magnitudes[guard]
+                    .get_or_insert_with(|| self.guards[guard].log2_magnitude(inputs, scale));
+                let Some(magnitude) = magnitude else {
+                    continue;
+                };
+                let term = exponent * magnitude;
+                total += term;
+                if !(low..=high).contains(&term) || !(low..=high).contains(&total) {
+                    if let Some(mut violation) =
+                        self.guards[guard].shown(names, inputs, scale, Decision::Undecided)
+                    {
+                        if !broken.iter().any(|v| v.expression == violation.expression) {
+                            violation.decision = Decision::Undecided;
+                            broken.push(violation);
+                        }
+                    }
+                    break;
+                }
+            }
+        }
+        broken
     }
 
     fn refuse(&self, place: &str, broken: &[Violation]) -> RusticolResult<()> {
@@ -276,12 +425,80 @@ const MARGIN_BITS: u32 = 10;
 /// The relative step of the sensitivity's perturbations (2^-STEP_BITS).
 const STEP_BITS: u64 = 64;
 
+/// log2 |value| (none at zero), from its numerator's and denominator's
+/// decimal digits: exact to far better than the range check needs.
+fn log2_abs(value: &Rational) -> Option<f64> {
+    if value.is_zero() {
+        return None;
+    }
+    let digits = |text: String| -> f64 {
+        let text = text.trim_start_matches('-');
+        let head: String = text.chars().take(17).collect();
+        let lead: f64 = head.parse().unwrap_or(1.0);
+        (lead.log10() + (text.len() - head.len()) as f64) * std::f64::consts::LOG2_10
+    };
+    Some(digits(value.numerator().to_string()) - digits(value.denominator().to_string()))
+}
+
 fn size(value: &Complex<Rational>) -> Rational {
     let (re, im) = (value.re.abs(), value.im.abs());
     if re > im { re } else { im }
 }
 
 impl Guard {
+    /// log2 of the guard's value at exact `inputs` (none where it is zero,
+    /// singular or not known): a rational guard exactly, any other by its
+    /// evaluator at [`BINDING_PRECISION`].
+    fn log2_magnitude(&self, inputs: &[Complex<Rational>], scale: Option<usize>) -> Option<f64> {
+        let value = match &self.rational {
+            Some((numerator, denominator)) => {
+                let (top, _) = polynomial_at(numerator, inputs, scale, 64);
+                let (bottom, _) = polynomial_at(denominator, inputs, scale, 64);
+                if !(top.b.is_zero() && bottom.b.is_zero()) || bottom.a.is_zero() {
+                    // (A guard that reads the scale is no product's.)
+                    return None;
+                }
+                top.a / &bottom.a
+            }
+            None => {
+                let _unlock = crate::licence::unlock();
+                match self.value(inputs, BINDING_PRECISION) {
+                    Value::Known(value) => size(&value),
+                    _ => return None,
+                }
+            }
+        };
+        log2_abs(&value)
+    }
+
+    /// The guard as a violation with `decision` at `inputs`.
+    fn shown(
+        &self,
+        names: &[String],
+        inputs: &[Complex<Rational>],
+        scale: Option<usize>,
+        decision: Decision,
+    ) -> Option<Violation> {
+        let values = self
+            .reads
+            .iter()
+            .map(|&input| {
+                let value = decimal(&inputs[input].re);
+                if Some(input) == scale {
+                    ("mu_r2".to_owned(), value)
+                } else {
+                    (names[input].clone(), value)
+                }
+            })
+            .collect();
+        Some(Violation {
+            expression: self.expression.clone(),
+            parameter: self.parameter.clone(),
+            values,
+            decision,
+        })
+    }
+
     fn violation(
         &self,
         names: &[String],
@@ -700,6 +917,12 @@ pub fn message(model: &str, place: &str, broken: &[Violation]) -> String {
             rest.join(" and ")
         ));
     }
+    if broken
+        .iter()
+        .any(|v| matches!(v.decision, Decision::Undecided | Decision::NonZero))
+    {
+        remedies.push("or evaluate at a higher precision (it is decided there)".to_owned());
+    }
     let of_model = if model.is_empty() {
         String::new()
     } else {
@@ -734,6 +957,75 @@ mod tests {
                 .collect(),
             decision: Decision::Zero,
         }
+    }
+
+    /// Guards on the inputs (one rational guard per entry: the input it
+    /// is) and `products` of them.
+    fn input_guards(inputs: &[usize], products: Vec<Vec<(usize, f64)>>) -> Guards {
+        let one = || vec![(Rational::from(1), vec![])];
+        Guards {
+            model: "loop_sm".to_owned(),
+            guards: inputs
+                .iter()
+                .map(|&input| Guard {
+                    expression: format!("x{input}"),
+                    parameter: Some(format!("x{input}")),
+                    reads: vec![input],
+                    rational: Some((vec![(Rational::from(1), vec![(input, 1)])], one())),
+                    evaluator: None,
+                })
+                .collect(),
+            products,
+        }
+    }
+
+    #[test]
+    fn a_condition_the_carrier_cannot_hold_is_undecided_there() {
+        // reglog(x0^2 / mu^2): x0 = 1e-160 is nonzero, but its square is 0 in
+        // binary64 (and double-double); an arbitrary precision holds it.
+        let guards = input_guards(&[0, 1], vec![vec![(0, 2.0)]]);
+        let names = vec!["x0".to_owned(), "MU_R".to_owned()];
+        let tiny = Rational::from((1, 1)) / Rational::from(10).pow(160);
+        let values = [tiny.clone(), Rational::from(0)];
+        let scales = [Rational::from(8315)];
+        for bits in [53, 106] {
+            let refused = guards
+                .check_points(&names, &values, &scales, Some(1), bits)
+                .unwrap_err();
+            assert!(is_counterterm_branch(&refused));
+            assert!(
+                refused
+                    .message()
+                    .contains("leaves x0 undecided at the evaluation's precision"),
+                "{}",
+                refused.message()
+            );
+            assert!(refused.message().contains("or evaluate at a higher precision"));
+        }
+        guards.check_points(&names, &values, &scales, Some(1), 160).unwrap();
+        let card = [Rational::from((47, 10)), Rational::from(0)];
+        guards.check_points(&names, &card, &scales, Some(1), 53).unwrap();
+        // Overflow likewise.
+        let huge = [Rational::from(10).pow(200), Rational::from(0)];
+        assert!(guards.check_points(&names, &huge, &scales, Some(1), 53).is_err());
+    }
+
+    #[test]
+    fn the_pre_pass_decides_each_distinct_scale_once() {
+        // The scale's own guard (MU_R, input 1) vanishes at mu_r2 = 0 only:
+        // a guard on the scale's parameter refuses nothing at a positive
+        // scale; x0 = 0 refuses every point (scale free).
+        let guards = input_guards(&[0, 1], vec![]);
+        let names = vec!["x0".to_owned(), "MU_R".to_owned()];
+        let scales = [Rational::from(3), Rational::from(5), Rational::from(3)];
+        let fine = [Rational::from(2), Rational::from(0)];
+        assert_eq!(
+            guards.refused_scales(&names, &fine, &scales, Some(1), 53),
+            vec![None, None, None]
+        );
+        let zero = [Rational::from(0), Rational::from(0)];
+        let refused = guards.refused_scales(&names, &zero, &scales, Some(1), 53);
+        assert!(refused.iter().all(|r| r.as_deref().is_some_and(|t| t.contains("makes x0 vanish"))));
     }
 
     #[test]

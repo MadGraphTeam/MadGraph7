@@ -2707,12 +2707,15 @@ def _counterterm_guards(
     ]
     found: list[dict[str, Any]] = []
     seen: set[str] = set()
+    # Per guard base, its index in ``found`` (``products``).
+    position: dict[str, int] = {}
     for text in texts:
         for base in ct_assumptions.bases(E(text.replace("UFO::{}::", namespace))):
             key = base.to_canonical_string()
             if key in seen:
                 continue
             seen.add(key)
+            position[key] = len(found)
             shown = ct_assumptions.display(base)
             read = ct_assumptions.parameters_of([base])
             try:
@@ -2777,7 +2780,39 @@ def _counterterm_guards(
             found.append(entry)
     if not found:
         return None
-    return {"model": str(compiled.name), "guards": found}
+    # Each condition as the program computes it: the product of its guards'
+    # bases to their powers (``MB^2*MU_R^-2`` of ``reglog(MB**2/MU_R**2)``).
+    # A binary64 or double-double evaluation needs each power of a guard
+    # that does not read the scale, and their product, in the carrier's
+    # normal range, else the program's own arithmetic underflows (or
+    # overflows) to the other branch or to a non-finite value: refused
+    # there as undecided at the evaluation's precision
+    # (``rusticol_core::loop_v2::trees::guards``).
+    from symbolica import AtomType
+
+    products: list[list[list[Any]]] = []
+    for text in texts:
+        product = []
+        expression = E(text.replace("UFO::{}::", namespace))
+        factors = (
+            list(expression) if expression.get_type() == AtomType.Mul else [expression]
+        )
+        for factor in factors:
+            base, exponent = (
+                tuple(factor) if factor.get_type() == AtomType.Pow else (factor, E("1"))
+            )
+            index_ = position.get(base.to_canonical_string())
+            if index_ is None or exponent.get_type() != AtomType.Num:
+                continue
+            if scale is not None and scale in found[index_]["reads"]:
+                continue
+            product.append([index_, str(exponent)])
+        if product and product not in products:
+            products.append(product)
+    record: dict[str, Any] = {"model": str(compiled.name), "guards": found}
+    if products:
+        record["products"] = products
+    return record
 
 
 def _rational_form(expression: Any, inputs: Sequence[Any]) -> list[Any] | None:

@@ -340,6 +340,8 @@ VARIANTS = {
     "zero": "7.0",
     "inner": "0.2",
     "regular": "0.1",
+    # loop_sm as shipped (no condition edited)
+    "shipped": None,
 }
 TINY = "5.000000000000000000000000000000000001"
 # (family, binding, mu_r2, digits or None, the branch-correct control)
@@ -389,16 +391,25 @@ CASES = [
     ("nested", {"MB": "5"}, "8100", None, "zero"),
     ("nested", {"MB": "7", "aEWM1": "7"}, "8100", None, "inner"),
     ("nested", {"MB": "4.5"}, "8100", None, "regular"),
+    # A shipped model through the public API: MB = 1e-160 is nonzero, but
+    # the program's reglog(MB**2/MU_R**2) squares it to 0 in binary64 (it
+    # served a NaN finite part with the ordinary status): undecided at the
+    # evaluation's precision there, served at 48 digits.
+    ("shipped", {"MB": "1e-160"}, "8100", None, "shipped"),
+    ("shipped", {"MB": "1e-160"}, "8100", 48, "shipped"),
+    ("shipped", {"MB": "4.5"}, "8100", None, "shipped"),
 ]
 
 
-def _variant(source: Path, root: Path, form: str) -> Path:
-    """A copy of loop_sm whose condition is ``form``."""
+def _variant(source: Path, root: Path, form: str | None) -> Path:
+    """A copy of loop_sm whose condition is ``form`` (None: as shipped)."""
 
     target = root / "loop_sm"
     shutil.copytree(
         source, target, ignore=shutil.ignore_patterns("*.pkl", "__pycache__")
     )
+    if form is None:
+        return target
     path = target / "CT_parameters.py"
     text = path.read_text()
     assert text.count(SOURCE_COND) == 1
@@ -603,6 +614,10 @@ def test_every_entry_point_serves_the_branch_or_refuses(family, tmp_path):
     assert verdict("scale", {}, "10000", None) == "point"
     assert verdict("scale", {}, "8100", None) == "served"
     assert verdict("function", {"MB": "5"}, "8100", None) != "served"
+    # The shipped model at a mass whose square binary64 cannot hold: refused
+    # there (it served NaN with the ordinary status), served at 48 digits.
+    assert verdict("shipped", {"MB": "1e-160"}, "8100", None) == "point"
+    assert verdict("shipped", {"MB": "1e-160"}, "8100", 48) == "served"
     path = Path(
         os.environ.get("PYAMPLICOL_V4_CT_GUARD_CASES_OUT", tmp_path / "cases.json")
     )
@@ -611,31 +626,37 @@ def test_every_entry_point_serves_the_branch_or_refuses(family, tmp_path):
 
 @pytest.mark.loop_physics
 def test_a_refused_point_fails_alone_in_its_batch(family):
-    """A batch of two scales on the scale variant: the point at mu_r2 =
-    10000 (MU_R - 100 vanishes) fails with the refusal as its reason, the
-    point at 8100 is served with its single-point value, in the Python
-    runtime (status "failed") and through the C API (status 3, the call
-    succeeding)."""
+    """A batch of 16 distinct scales on the scale variant, one of them
+    mu_r2 = 10000 (MU_R - 100 vanishes): that point fails with the refusal
+    as its reason; the other 15 are served with their single-point values,
+    bit for bit, in the Python runtime (status "failed") and through the C
+    API (status 3, the call succeeding: every distinct scale is decided once
+    first, and the batch runs whole without the refused scale's point,
+    ``V2Runtime::partitioned``)."""
 
     from pyamplicol import Runtime
     from tests.unit.test_loop_v2_sdk_induced import _evaluate
 
     point = _point(EXPRESSION)
+    scales = [str(8100 + 37 * k) for k in range(16)]
+    scales[5] = "10000"
     runtime = Runtime.load(family["scale"], process=EXPRESSION)
-    result = runtime.evaluate(
-        [point, point], mu_r2=["10000", "8100"], on_failure="return"
-    )
-    assert list(result.valid) == [False, True]
-    assert result.statuses[0] == "failed"
-    assert result.diagnostics[0].failures[0].detail.startswith(f"{KEY}: ")
-    assert "makes -100+MU_R vanish (mu_r2 = 10000)" in (
-        result.diagnostics[0].failures[0].detail
-    )
-    alone = runtime.evaluate([point], mu_r2=["8100"])
-    assert float(result.values[1][0].finite) == float(alone.values[0][0].finite)
+    result = runtime.evaluate([point] * 16, mu_r2=scales, on_failure="return")
+    assert [bool(v) for v in result.valid] == [k != 5 for k in range(16)]
+    assert result.statuses[5] == "failed"
+    detail = result.diagnostics[5].failures[0].detail
+    assert detail.startswith(f"{KEY}: ")
+    assert "makes -100+MU_R vanish (mu_r2 = 10000)" in detail
+    alone = [runtime.evaluate([point], mu_r2=[mu]) for mu in scales]
+    for k in range(16):
+        if k != 5:
+            assert [float(x) for x in result.values[k][0]] == [
+                float(x) for x in alone[k].values[0][0]
+            ], k
     # The default policy: the refused point stays failed (no value).
-    default = runtime.evaluate([point, point], mu_r2=["10000", "8100"])
-    assert default.statuses[0] == "failed" and default.statuses[1] == "success"
+    default = runtime.evaluate([point] * 16, mu_r2=scales)
+    assert default.statuses[5] == "failed"
+    assert all(default.statuses[k] == "success" for k in range(16) if k != 5)
     sdk = _c_api()
     handle = ctypes.c_void_p()
     assert (
@@ -645,15 +666,17 @@ def test_a_refused_point_fails_alone_in_its_batch(family):
         == 0
     )
     try:
-        found = _evaluate(sdk, handle, [point, point], [10000.0, 8100.0])
+        found = _evaluate(sdk, handle, [point] * 16, [float(mu) for mu in scales])
+        single = [_evaluate(sdk, handle, [point], [float(mu)]) for mu in scales]
     finally:
         sdk.rusticol_virtual_free(handle)
-    assert found["statuses"] == [3, 4]
-    (reason,) = found["diagnostics"]["failures"]["0"]
-    assert reason == result.diagnostics[0].failures[0].detail
-    assert found["virtual"][:1] == pytest.approx(
-        [float(alone.values[0][0].finite)], rel=TIGHT, abs=0.0
-    )
+    assert found["statuses"] == [3 if k == 5 else 4 for k in range(16)]
+    (reason,) = found["diagnostics"]["failures"]["5"]
+    assert reason == detail
+    width = len(single[0]["virtual"])
+    rows = [found["virtual"][i * width : (i + 1) * width] for i in range(15)]
+    served = [single[k]["virtual"] for k in range(16) if k != 5]
+    assert rows == served  # bit for bit
 
 
 @pytest.mark.loop_physics
