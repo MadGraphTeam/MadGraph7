@@ -2374,11 +2374,12 @@ c        longitudinal: eps0 (eps0*. w)
          n(4) = 0.d0
               
       else
-           
+c     q at rest: n = +-(1,0,0,-1), as for the external vector at rest in
+c     vxxxxx (sign(-1.d0,q0) would be +sign(q0), i.e. n = +-(1,0,0,1))
          n(0) = sign(1.d0,dble(q(0)))
          n(1) = 0.d0
          n(2) = 0.d0
-         n(3) = sign(-1.d0,dble(q(0)))
+         n(3) = -sign(1.d0,dble(q(0)))
          n(4) = 0.d0
          
       endif

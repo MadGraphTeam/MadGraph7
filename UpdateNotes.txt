@@ -5,6 +5,19 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: FD gauge: for a propagator at rest (q_vec = 0, e.g. the s-channel line of a 2 > n
+       process in the partonic CM frame) the Fortran, Python and C++ HELAS libraries took
+       n = +-(1,0,0,+1) (Fortran SIGN(-1.d0,q0) is +sign(q0)), while MadMatrix, every external
+       vxxxxx and the original FD-gauge HELAS code of arXiv:2203.10440 take n = +-(1,0,0,-1).
+       All now use the latter (fix pointed out by J. Kanzaki). Cross sections are unchanged;
+       the amplitude of a single diagram, and so the multichannel weights, now agree between
+       backends.
+   OM: `set gauge axial` (parton-shower gauge) now uses for the massless photon/gluon propagator
+       the light-like reference vector n = (sgn(q0), -vec q/|vec q|) of Hagiwara et al. and of
+       the FD gauge, instead of n = (q0, -vec q), which is light-like only on shell. Matrix
+       elements are unchanged (both are exact); individual diagrams (e.g. the multi-channel
+       weights) change by terms in q_mu, and the off-shell currents are now those of the FD gauge,
+       including n = +-(1,0,0,-1) for a propagator at rest.
    OM: Bug fix (mg7): a contact interaction joining both beams and both final-state
        particles at one vertex (e.g. the four-fermion operators of SMEFTatNLO-LO in
        p p > t t~) crashed the survey with "IndexError: vector" when building its
