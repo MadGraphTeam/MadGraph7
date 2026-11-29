@@ -82,7 +82,16 @@ def points(masses, decay, energy, count, boost=None, seed=7):
 
 def keys(r):
     return dict((k, r[k]) for k in ('finite', 'single', 'double', 'accuracy', 'ret_code',
-                                    'time'))
+                                    'time', 'predicted_single', 'predicted_double'))
+
+
+def predicted(r):
+    """the poles predicted by ONIA_IR_POLES against the computed ones (two P
+    waves: the dipole-dipole exchange), or ''"""
+    if not r['single'] or abs(r['single']) < 1e-12 * abs(r['finite']):
+        return ''
+    return '  pred/computed - 1: %.1e %.1e' % (r['predicted_single'] / r['single'] - 1,
+                                             r['predicted_double'] / r['double'] - 1)
 
 
 def run_case(name):
@@ -126,12 +135,13 @@ def run_case(name):
     ref = out['default'][0]['finite']
     print('==', name, out['process'], 'masses', masses, flush=True)
     for k, r in enumerate(out['default']):
-        print('  %-6s |M|^2 %.15e  1/eps %.1e 1/eps^2 %.1e (rel.)  code %d acc %.1e' % (
+        print('  %-6s |M|^2 %.15e  1/eps %.1e 1/eps^2 %.1e (rel.)  code %d acc %.1e%s' % (
             'rest' if k < 2 else 'moved', r['finite'], r['single'] / r['finite'],
-            r['double'] / r['finite'], r['ret_code'], r['accuracy']))
+            r['double'] / r['finite'], r['ret_code'], r['accuracy'], predicted(r)))
     for mode in (1, 2, 4):
         for r in out['mode%d' % mode]:
-            print('  mode %d |M|^2 %.15e code %d' % (mode, r['finite'], r['ret_code']))
+            print('  mode %d |M|^2 %.15e code %d%s' % (mode, r['finite'], r['ret_code'],
+                                                        predicted(r)))
     print('  helicity configurations: sum/HELAVG/total - 1 = %.1e' % (
         sum(out['hel']['configs']) / out['hel']['helavg'] / out['hel']['sum'] - 1))
     for lib, sc in scan.items():

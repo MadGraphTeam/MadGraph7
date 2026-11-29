@@ -317,6 +317,7 @@ def run_points(pdir, momenta, mu=None, warmup=3, timeout=None, relmom=None, jz=N
         results.append(dict(born=born, finite=fin, single=sp, double=dp,
                             accuracy=float(f[6]), ret_code=int(f[7]), ao2pi=ao2pi,
                             mu=float(f[9]), time=float(f[10]),
+                            predicted_single=pred1, predicted_double=pred2,
                             predicted_single_norm=pred1 / norm if norm else float('nan'),
                             predicted_double_norm=pred2 / norm if norm else float('nan'),
                             finite_norm=fin / norm if norm else float('nan'),

@@ -211,8 +211,21 @@ no Born, ANS(0) = 0), averaged and summed as at tree level.
   averaged as |M|^2). At an NRQCD scale mu_L the subtracted |M|^2 is
   |a0 - a1 L|^2 = ANS(1) - L ANS(2) + L^2 ANS(3), L = ln(mu_R^2/mu_L^2).
   SLOOPMATRIX says so once (INFO) instead of the warning of non-vanishing
-  poles; ONIA_IR_POLES does not predict this pole (it returns zero for
-  loop-induced processes).
+  poles. ONIA_IR_POLES predicts the pole, at the amplitude level: the
+  dipole-dipole term of the two-P-wave virtual (ONIA_PW2_DIPOLE_DIPOLE),
+  with the tree-level amplitudes of the constituent process in the place of
+  the Born, a1 = alpha_s/(2 pi) sum_N CN_N [2 f1 G_N + 2 f2 V_N - i pi sigma
+  (G_N/s^3 - 3 w V_N/s^5)], G_N (V_N) the tree amplitudes with both pairs
+  in their S-wave octets, contracted with eps1.eps2 ((v2.eps1)(v1.eps2)).
+  It returns POLES(1) = 2 Re <a0|a1> (a0 of the last evaluation, at the same
+  point) and POLES(2) = |a1|^2, summed and averaged. The tree-level
+  amplitudes are those of the process with the same legs and coupling
+  orders (`loop_onia.li_tree_matrix_element`, ONIA_LI_TREE_AMPS; their
+  routines and couplings join the output's), their colour data that of
+  `loop_onia.pwave_dipole_dipole_li` (onia_loop_pwli.inc: the loop colour
+  flows against the octet flows of the tree, and the tree against itself).
+  Colour-singlet P-wave states only: with an octet the gluon index is that
+  of the octet, and the pole is not predicted (zero).
 - **Threshold.** After the colour projection a loop-induced amplitude has no
   Coulomb singularity at one loop (a gluon between the two constituents of
   a pair would be a second loop): single colour-stripped loop amplitudes do
@@ -273,7 +286,12 @@ no Born, ANS(0) = 0), averaged and summed as at tree level.
     (`pw_fd.py`; at h = 1e-3 and 3e-4 GeV TIRust refuses some integrals of
     a doubled line of the one-P-wave outputs). chib2 > hc a (3P2):
     3.4912752481671e-09, rest and boosted to 7e-14, QP to 3e-14, finite
-    differences to 1.8e-9 (c c~) and 5.5e-8 (b b~).
+    differences to 1.8e-9 (c c~) and 5.5e-8 (b b~). The poles predicted by
+    ONIA_IR_POLES equal the computed ones, 1/eps and 1/eps^2: to 6e-14 (DP)
+    and 3e-15 (QP) for chib0 > hc a, to 3e-13 for chib2 > hc a, and for
+    two produced pairs, g g > hc hb (QED=0, 1239 loop diagrams, sqrt(s) =
+    20 GeV; 1/eps -0.035 and 1/eps^2 0.0040 of |M|^2, the i pi part of the
+    kernel included), to 8e-15 in QP and 7e-11 in DP (its accuracy there).
 
 ## Decays
 

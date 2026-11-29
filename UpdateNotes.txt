@@ -53,7 +53,8 @@ ANNOUNCEMENT:
        finite differences of S-wave and one-P-wave amplitudes. With two P waves the
        amplitude has the infrared pole of the dipole-dipole exchange (He, Kniehl,
        Wang): ANS(1) is the MS-bar subtracted |M|^2 at the NRQCD scale mu_R, ANS(2:3)
-       its poles (docs/onia_loop.md). A [virt=QCD] process whose Born vanishes by
+       its poles, which ONIA_IR_POLES predicts from the tree-level amplitudes of the
+       pairs in S-wave octets (to 1e-13; docs/onia_loop.md). A [virt=QCD] process whose Born vanishes by
        colour is refused at output (use [sqrvirt=QCD]).
    HS: MadLoop: ONIA_SELECT_JZ(K,NJZ,JZS) restricts a bound state to chosen J_z (its
        helicity in the frame of the momenta): polarised one-loop virtuals, e.g. the

@@ -123,6 +123,28 @@ to two gluons, which make the c c~ pair with the photon.
   the differentiated pair with the two constituents of the other one).
 - The relative-momentum scan of `li_check.py` is left out: with the pole,
   |M|^2(q) is not analytic at q = 0.
+- **The pole predicted** (ONIA_IR_POLES): the dipole-dipole term of the
+  two-P-wave virtual at the amplitude level, with the tree-level amplitudes
+  of b b~ > c c~ a (4 diagrams, the photon on any quark line) with both
+  pairs in S-wave octets in the place of the Born. Predicted against
+  computed 1/eps and 1/eps^2 coefficients of |M|^2 (the points of
+  `li_check.py`, which prints them):
+
+| Case | rest (DP) | boosted (DP) | QP |
+|---|---|---|---|
+| chib0 > hc a | 6e-15 / 8e-15 | 5e-14 / 6e-14 | 3e-15 |
+| chib2 > hc a | 1e-13 / 1e-14 | 3e-13 / 2e-13 | |
+| g g > hc hb | 7e-11 / 4e-11 | | 8e-15 / 6e-15 |
+
+  g g > hc(1|1P11) hb(1|1P11) QED=0 / t t~ (1239 loop diagrams, one point
+  at sqrt(s) = 20 GeV, seed 7; CTModeRun 1 and 4) has two produced pairs,
+  with the i pi part of the kernel: |M|^2 = 5.6821299416597e-11 (QP; DP
+  6e-12 off), 1/eps -1.999959306092e-12, 1/eps^2 2.298064160066e-13. The
+  DP difference is that of the double-precision poles (2.4e-10 from QP).
+
+  So the pole is the dipole-dipole exchange, with the normalisation of the
+  virtual (`../two_pwave`): an independent check of MadLoop's 1/eps parts of
+  the doubled, tripled and two doubled lines.
 
 ## g g > Jpsi Upsilon
 

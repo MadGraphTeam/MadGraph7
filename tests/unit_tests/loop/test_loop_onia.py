@@ -285,6 +285,33 @@ class TestLoopOniaGeneration(unittest.TestCase):
         self.assertFalse(loop_onia.has_pwave(
             self.matrix_element('g g > etac(1|1S01) [virt=QCD]')))
 
+    def test_two_pwave_loop_induced_pole_colour(self):
+        """chib0 > hc a [sqrvirt=QCD]: the tree level of the infrared pole of
+        two P waves (loop_onia.li_tree_matrix_element: b b~ > c c~ a through
+        one gluon, the photon on any of the four quark lines) and its colour
+        (pwave_dipole_dipole_li): both singlet pairs in octets joined by the
+        gluon of the exchange, one loop flow and one tree flow, X_LT = 4 and
+        X_TT = 16 = X_LT^2 (the loop flow of norm 1: the colour space of two
+        colour singlets and a photon is one-dimensional)."""
+        import madgraph.loop.loop_exporters as loop_exporters
+        amp_to_jamp = self.exporter().get_amp_to_jamp_map
+        me = self.matrix_element('chib0(1|3P01) > hc(1|1P11) a QED=1 / t t~ [sqrvirt=QCD]')
+        info = loop_onia.onia_loop_info(me)
+        tree = loop_onia.li_tree_matrix_element(me)
+        self.assertEqual(len(tree.get('diagrams')), 4)
+        self.assertEqual(tree.get_number_of_amplitudes(), 4)
+        self.assertEqual(sorted(set(l[0][0] for l in tree.get_used_lorentz())), ['FFV1'])
+        terms, xtt = loop_onia.pwave_dipole_dipole_li(me, tree, info, amp_to_jamp)
+        self.assertEqual([(t['label1'], t['label2'], t['nflow']) for t in terms],
+                         [('18', '18', 1)])
+        self.assertEqual((terms[0]['cnorm1'], terms[0]['cnorm2']), (6, 6))
+        self.assertEqual(len(me.get('loop_color_basis')), 1)
+        F = fractions.Fraction
+        self.assertEqual(terms[0]['x'], {(0, 0): (F(4), F(0))})
+        self.assertEqual(xtt, {(0, 0): {(0, 0): (F(16), F(0))}})
+        calls = loop_onia.li_tree_names(['CALL FFV1_0(W(3),W(4),W(10),GC_5,AMP(1))'])
+        self.assertEqual(calls, ['CALL FFV1_0(TW(3),TW(4),TW(10),GC_5,TAMP(1))'])
+
     def test_two_pwave_projection_data(self):
         """e+ e- > chic0 hc: two P-wave bound states, in the order of their dual
         directions."""

@@ -598,6 +598,14 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
         fortran subroutine.
         """
         self.get_aloha_model(model)
+        # the routines and couplings of the tree-level amplitudes that the
+        # onia layer evaluates besides the loop matrix element (the infrared
+        # pole of two P waves in a loop-induced process, write_onia_loop_files)
+        if getattr(self, 'onia_extra_lorentz', None):
+            wanted_lorentz = misc.make_unique(list(wanted_lorentz) + self.onia_extra_lorentz)
+        if getattr(self, 'onia_extra_couplings', None):
+            wanted_couplings = misc.make_unique(list(wanted_couplings) +
+                                                self.onia_extra_couplings)
         super(LoopProcessExporterFortranSA, self).convert_model(model,
            wanted_lorentz = wanted_lorentz, wanted_couplings = wanted_couplings)
 
@@ -2252,6 +2260,26 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         if loop_onia.has_pwave(matrix_element):
             born_calls = loop_onia.pwave_dual_names(born_calls)
             mp_born_calls = loop_onia.pwave_dual_names(mp_born_calls, mp=True)
+        # A loop-induced process with two P-wave states: the tree-level
+        # amplitudes of its constituent process, the tree level of the
+        # infrared pole of the dipole-dipole exchange (ONIA_LI_TREE_AMPS,
+        # ONIA_IR_POLES); their routines and couplings join the output's
+        # (convert_model)
+        tree_me, tree_calls = None, []
+        if not has_born and info['npwave'] == 2:
+            tree_me = loop_onia.li_tree_matrix_element(matrix_element)
+        if tree_me is not None:
+            for diagram in tree_me.get('diagrams'):
+                tree_calls.extend([fortran_model.get_wavefunction_call(wf)
+                                   for wf in diagram.get('wavefunctions')])
+                for amplitude in diagram.get('amplitudes'):
+                    tree_calls.append(fortran_model.get_amplitude_call(amplitude))
+            tree_calls = loop_onia.li_tree_names(tree_calls)
+            self.onia_extra_lorentz = misc.make_unique(
+                list(getattr(self, 'onia_extra_lorentz', [])) + tree_me.get_used_lorentz())
+            self.onia_extra_couplings = misc.make_unique(
+                list(getattr(self, 'onia_extra_couplings', [])) +
+                [c for l in tree_me.get_used_couplings() for c in l])
 
         ldme_product = self.get_ldme_product(matrix_element) or '1D0'
         # the entries of loop_matrix.f (split orders, colour matrix, ...) and
@@ -2267,6 +2295,9 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
             'onia_mp_masses': mp_mass_lines,
             'onia_born_calls': '\n'.join(born_calls),
             'onia_mp_born_calls': '\n'.join(mp_born_calls),
+            'onia_li_tree_calls': '\n'.join(tree_calls),
+            'onia_li_ntreewf': max(tree_me.get_number_of_wavefunctions(), 1) if tree_me else 1,
+            'onia_li_ntreeamps': max(tree_me.get_number_of_amplitudes(), 1) if tree_me else 1,
             'onia_dp_norm': loop_onia.fortran_double(info['norm']),
             'onia_mp_norm': loop_onia.fortran_quad(info['norm']),
             'onia_ldme_product': ldme_product,
@@ -2279,6 +2310,9 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         if has_born:
             # the colour links of the Born (ONIA_IR_POLES)
             self.write_onia_loop_links(matrix_element, info, model)
+        elif info['npwave'] == 2:
+            # the colour of the infrared pole of two P waves (ONIA_IR_POLES)
+            self.write_onia_loop_pwli(matrix_element, info, tree_me)
         file = open(os.path.join(self.template_dir, 'onia_loop.inc')).read() % replace_dict
         writers.FortranWriter('onia_loop.f').writelines(file, context=context)
         # The LDMEs of the onia card (Source/MODEL/ldme.inc, export_onia_files)
@@ -2336,6 +2370,59 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
             self.write_onia_loop_pwsoft2(matrix_element, info)
         elif info['ipwave']:
             self.write_onia_loop_pwsoft(matrix_element, info)
+
+    def write_onia_loop_pwli(self, matrix_element, info, tree_me):
+        """onia_loop_pwli.inc of a loop-induced process with two P-wave bound
+        states: the colour of the infrared pole of the dipole-dipole exchange
+        (loop_onia.pwave_dipole_dipole_li) for ONIA_IR_POLES: its terms N
+        (labels, colour structures, normalisations), the colour flows of the
+        tree-level amplitudes in the basis of each term (PLI_SF, basis N), those
+        of the loop amplitudes (PLI_LF), and the flow matrices between the loop
+        flows and those of term N (PLI_XL) and between the flows of terms N and
+        M (PLI_XT). PLI_N=0 when the pole is not predicted."""
+
+        terms, xtt = loop_onia.pwave_dipole_dipole_li(matrix_element, tree_me, info,
+                                                      self.get_amp_to_jamp_map)
+        nterm = len(terms)
+        nmax = max(nterm, 1)
+        nlf = len(matrix_element.get('loop_color_basis'))
+        amp_l = self.get_amp_to_jamp_map(matrix_element.get_loop_color_amplitudes(),
+                                         matrix_element.get_number_of_loop_amplitudes())
+        nfmax = max([t['nflow'] for t in terms] + [1])
+
+        def col(values):
+            return ','.join(loop_onia.fortran_double(v) for v in values)
+
+        lines = ['C     A loop-induced process with two P-wave bound states: the colour',
+                 'C     of the infrared pole of the dipole-dipole exchange (ONIA_IR_POLES)',
+                 'INTEGER PLI_N, PLI_NMAX, PLI_NFMAX, PLI_NLF',
+                 'PARAMETER (PLI_N=%d, PLI_NMAX=%d, PLI_NFMAX=%d, PLI_NLF=%d)'
+                 % (nterm, nmax, nfmax, max(nlf, 1)),
+                 'CHARACTER*2 PLI_LABEL1(PLI_NMAX), PLI_LABEL2(PLI_NMAX)',
+                 'INTEGER PLI_KIND1(PLI_NMAX), PLI_KIND2(PLI_NMAX)',
+                 'REAL*8 PLI_CNORM1(PLI_NMAX), PLI_CNORM2(PLI_NMAX)']
+        if terms:
+            lines.append('DATA PLI_LABEL1/%s/' % ','.join("'%s'" % t['label1'] for t in terms))
+            lines.append('DATA PLI_LABEL2/%s/' % ','.join("'%s'" % t['label2'] for t in terms))
+            lines.append('DATA PLI_KIND1/%s/' % ','.join('%d' % t['kind1'] for t in terms))
+            lines.append('DATA PLI_KIND2/%s/' % ','.join('%d' % t['kind2'] for t in terms))
+            lines.append('DATA PLI_CNORM1/%s/' % col(t['cnorm1'] for t in terms))
+            lines.append('DATA PLI_CNORM2/%s/' % col(t['cnorm2'] for t in terms))
+        else:
+            lines.append("DATA PLI_LABEL1/'  '/, PLI_LABEL2/'  '/, PLI_KIND1/0/, PLI_KIND2/0/")
+            lines.append('DATA PLI_CNORM1/0D0/, PLI_CNORM2/0D0/')
+        lines.append('C     the colour flows of the tree-level amplitudes of each term, and of')
+        lines.append('C     the loop amplitudes (ONIA_COLOUR_FLOWS)')
+        lines.extend(loop_onia.flow_map_lines('PLI_SF', [t['amp_s'] for t in terms],
+                                              [t['nflow'] for t in terms]))
+        lines.extend(loop_onia.flow_map_lines('PLI_LF', [amp_l], [nlf]))
+        lines.extend(loop_onia.flow_matrix_lines(
+            'PLI_XL', [t['x'] for t in terms], (max(nlf, 1), nfmax, nmax),
+            'X between the loop flows and those of term N'))
+        lines.extend(loop_onia.flow_matrix_lines(
+            'PLI_XT', [xtt[(n, m)] for m in range(nterm) for n in range(nterm)],
+            (nfmax, nfmax, nmax, nmax), 'X between the flows of terms N and M'))
+        writers.FortranWriter('onia_loop_pwli.inc').writelines(lines)
 
     def write_onia_loop_pwsoft(self, matrix_element, info):
         """onia_loop_pwsoft.inc: the colour of the soft current of the P-wave

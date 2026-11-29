@@ -5153,7 +5153,7 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
           finite differences of the S-wave amplitudes the P wave to 3e-8,
           of the one-P-wave amplitudes the two P waves to 3e-8);
         - no poles, but with two P waves those of the dipole-dipole exchange
-          (their reference values);
+          (their reference values, and the prediction of ONIA_IR_POLES);
         - the physical helicity configurations add up to the summed result;
         - '[virt=QCD]' of the same process is refused at output (its Born
           vanishes by colour, and so would its virtual)."""
@@ -5195,6 +5195,10 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
                     else:
                         self.assertLess(abs(r['single'] / poles[0] - 1.), 1e-12, (proc, mode))
                         self.assertLess(abs(r['double'] / poles[1] - 1.), 1e-12, (proc, mode))
+                        self.assertLess(abs(r['predicted_single'] / r['single'] - 1.), 1e-11,
+                                        (proc, mode))
+                        self.assertLess(abs(r['predicted_double'] / r['double'] - 1.), 1e-11,
+                                        (proc, mode))
             onia_loop_check.set_reduction(outdir, [9])
             hel = onia_loop_check.run_points_hel(pdir, points[:1], mu=masses[0])[0]
             self.assertLess(abs(sum(c['finite'] for c in hel['configs']) / hel['helavg'] /

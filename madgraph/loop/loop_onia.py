@@ -986,6 +986,175 @@ def pwave_dipole_dipole(matrix_element, info, amp_to_jamp):
 
 
 #===============================================================================
+# Two P waves in a loop-induced process: the dipole-dipole pole
+#===============================================================================
+def li_tree_matrix_element(matrix_element):
+    """The tree-level HelasMatrixElement of the constituent process of a
+    loop-induced loop matrix element (the legs and coupling orders of its
+    process, as tree_colour_survives), or None without tree-level diagrams.
+    Its diagrams are those that the colour projection of the bound states
+    removes; with the pairs in other colour states they make the tree level
+    of the infrared pole of two P waves (pwave_dipole_dipole_li)."""
+    import copy
+    import madgraph.core.diagram_generation as diagram_generation
+    import madgraph.core.helas_objects as helas_objects
+    tree = copy.copy(matrix_element.get('processes')[0])
+    tree.set('perturbation_couplings', [])
+    tree.set('has_born', True)
+    tree.set('NLO_mode', 'tree')
+    amplitude = diagram_generation.Amplitude(tree)
+    if not amplitude.get('diagrams'):
+        return None
+    return helas_objects.HelasMatrixElement(amplitude, gen_color=False)
+
+
+class _TreeAsBorn(object):
+    """A tree-level HelasMatrixElement seen as the Born of a loop matrix
+    element (for _swave_colour_basis)"""
+
+    def __init__(self, tree_me):
+        self.tree_me = tree_me
+
+    def get(self, name):
+        return self.tree_me.get(name)
+
+    def get_number_of_born_amplitudes(self):
+        return self.tree_me.get_number_of_amplitudes()
+
+    def get_born_diagrams(self):
+        return self.tree_me.get('diagrams')
+
+    def generate_color_amplitudes(self, basis, diagrams):
+        return self.tree_me.generate_color_amplitudes(basis, diagrams)
+
+
+def _colour_contract2(struct_a, struct_b, repl_a, repl_b, ins_a, ins_b, Nc=3):
+    """sum over colours of conj([ins_a] c_a) [ins_b] c_b for two immutable
+    colour strings, their indices renamed by repl_a and repl_b first, as (re,
+    im) Fractions: _colour_contract with an insertion on both sides (the
+    indices summed within each side stay apart)"""
+    import madgraph.core.color_algebra as color_algebra
+    import madgraph.core.color_amp as color_amp
+
+    def side(struct, repl, ins):
+        string = color_algebra.ColorString()
+        string.from_immutable(tuple((elem[0], tuple(repl.get(i, i) for i in elem[1]))
+                                    for elem in struct))
+        if ins is not None:
+            string.product(ins.create_copy())
+        return string
+
+    linked = side(struct_b, repl_b, ins_b)
+    a = side(struct_a, repl_a, ins_a)
+    other = color_algebra.ColorString([], a.coeff, a.is_imaginary, a.Nc_power)
+    other.from_immutable(color_amp.ColorMatrix.fix_summed_indices(
+        linked.to_immutable(), a.to_immutable()))
+    other.coeff, other.is_imaginary, other.Nc_power = a.coeff, a.is_imaginary, a.Nc_power
+    product = linked.create_copy()
+    product.product(other.complex_conjugate())
+    re, im = color_algebra.ColorFactor([product]).full_simplify().set_Nc(Nc)
+    return fractions.Fraction(re), fractions.Fraction(im)
+
+
+def pwave_dipole_dipole_li(matrix_element, tree_me, info, amp_to_jamp):
+    """The colour data of the infrared pole of a loop-induced process with
+    two colour-singlet P-wave bound states (the dipole-dipole exchange of
+    pwave_dipole_dipole at the amplitude level, ONIA_IR_POLES): its pole is
+    a1 = alpha_s/(2 pi) X tree, the tree-level amplitudes (tree_me,
+    li_tree_matrix_element) with both pairs in S-wave colour octets and the
+    gluon of the exchange between them. Returns (terms, xtt): terms a list
+    with one dict per pair of S-wave states (S1', S2') and colour structures
+    (k1, k2) that the colour allows, with label1, label2, kind1, kind2,
+    cnorm1, cnorm2, amp_s, nflow as in pwave_dipole_dipole, and
+      x     X[(l, d')] = sum_colours conj(c_l) Q_eff1^e Q_eff2^e c'_d', c_l
+            the strings of the loop colour basis (projected on the colours of
+            the bound states, sorted: the loop colour flows) and c'_d' those of
+            the tree colour basis of (S1', S2');
+    and xtt {(n, m): X} the colour matrices between the terms n and m,
+      X[(d, d')] = sum_colours conj(Q_eff1^e Q_eff2^e c_d) Q_eff1^f Q_eff2^f c'_d'.
+    Empty without tree level, or when a P-wave state is a colour octet (the
+    gluon index is then the octet index of the P-wave state; not
+    implemented)."""
+    import madgraph.loop.loop_color_amp as loop_color_amp
+
+    pw1, pw2 = [info['onia'][i - 1] for i in info['ipwaves']]
+    if tree_me is None or pw1['C'] != 1 or pw2['C'] != 1 or not (
+            _coloured_pair(matrix_element, pw1) and _coloured_pair(matrix_element, pw2)):
+        return [], {}
+    process = matrix_element.get('processes')[0]
+    model = process.get('model')
+    basis = loop_color_amp.LoopColorBasis()
+    col_obj = [basis.colorize(d, model) for d in tree_me.get('base_amplitude').get('diagrams')]
+    onia_numbers = basis.get_onia_color_numbers(process)
+    keys_l = sorted(matrix_element.get('loop_color_basis').keys())
+    born = _TreeAsBorn(tree_me)
+    norm = {1: fractions.Fraction(1, 3), 8: fractions.Fraction(2)}
+    terms = []
+    for colour1, label1 in pwave_aux_states(pw1):
+        for colour2, label2 in pwave_aux_states(pw2):
+            projected = _swave_colour_basis(born, basis, col_obj, onia_numbers,
+                                            {octet_leg(pw1): colour1, octet_leg(pw2): colour2},
+                                            amp_to_jamp)
+            if projected is None:
+                continue
+            keys_s, amp_s, _ = projected
+            # the two sides of |a1|^2 with their own summed indices
+            sides = []
+            for e, c_new1, c_new2 in ((-4101, -4102, -4103), (-4201, -4202, -4203)):
+                repl_p, repl_s = {}, {}
+                insertion = None
+                for label, pw, c_new in ((label1, pw1, c_new1), (label2, pw2, c_new2)):
+                    qeff = _qeff_insertion(label, 'Delta', octet_leg(pw), e, c_new,
+                                           repl_p, repl_s)
+                    if qeff is None:
+                        continue
+                    if insertion is None:
+                        insertion = qeff
+                    else:
+                        insertion.product(qeff)
+                sides.append((repl_p, repl_s, insertion))
+            repl_p, repl_s, insertion = sides[0]
+            xmat = {}
+            for il, kl in enumerate(keys_l):
+                for ib, ks in enumerate(keys_s):
+                    value = _colour_contract(kl, ks, repl_p, repl_s, insertion)
+                    if value != (0, 0):
+                        xmat[(il, ib)] = value
+            terms.append(dict(label1=label1, label2=label2, kind1=1, kind2=1,
+                              cnorm1=norm[colour1] / norm[pw1['C']],
+                              cnorm2=norm[colour2] / norm[pw2['C']],
+                              amp_s=amp_s, nflow=len(keys_s), keys_s=keys_s, sides=sides,
+                              x=xmat))
+    xtt = {}
+    for n, a in enumerate(terms):
+        for m, b in enumerate(terms):
+            mat = {}
+            for ia, ka in enumerate(a['keys_s']):
+                for ib, kb in enumerate(b['keys_s']):
+                    value = _colour_contract2(ka, kb, a['sides'][1][1], b['sides'][0][1],
+                                              a['sides'][1][2], b['sides'][0][2])
+                    if value != (0, 0):
+                        mat[(ia, ib)] = value
+            xtt[(n, m)] = mat
+    return terms, xtt
+
+
+_LI_TREE_NAMES = [(re.compile(r'\bW\('), 'TW('), (re.compile(r'\bAMP\('), 'TAMP(')]
+
+
+def li_tree_names(calls):
+    """The HELAS calls of the tree-level amplitudes of li_tree_matrix_element
+    with the names of ONIA_LI_TREE_AMPS (onia_loop.f): wavefunctions TW,
+    amplitudes TAMP."""
+    result = []
+    for call in calls:
+        for pattern, name in _LI_TREE_NAMES:
+            call = pattern.sub(name, call)
+        result.append(call)
+    return result
+
+
+#===============================================================================
 # P-wave: the coefficient construction in dual numbers
 #===============================================================================
 _PW_UPDATE = re.compile(r'^CALL (?P<pre>\w*?)UPDATE_WL_(?P<r>\d+)_(?P<v>\d+)'
