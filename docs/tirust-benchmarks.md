@@ -47,45 +47,47 @@ published as a new bundle version (`build --workspace`).
 
 ## Current results
 
-Campaign `tirust-6ba4b531-1` (TIRust `main` `6ba4b53`, bridge method choice
+Campaign `tirust-654045fb-1` (TIRust `main` `654045f`, bridge method choice
 off, shifted DP check pass), measured on a shared host. It requalifies the pin
-move from `1c130a81`, which brings the triangle PV error estimate
-(huashengshao/TIRust#64) and the estimate-only refusal split
-(huashengshao/TIRust#72). This campaign is in the workspace but not yet in a
-benchmark release; version 2 holds the previous pin's campaign
+move from `6ba4b53`, which brings oneloopmaster `a4b16f70`
+(alphal00p/oneloopmaster#25), identities held to their rounding error and
+amplification (huashengshao/TIRust#76, huashengshao/TIRust#80,
+huashengshao/TIRust#82), the MPFR tiers' own lightlike tolerance
+(huashengshao/TIRust#86) and seven-point raised powers
+(huashengshao/TIRust#71). This campaign and `tirust-6ba4b531-1` are in the
+workspace but not yet in a benchmark release; version 2 holds
 `tirust-1c130a81-1`, whose `CURRENT_STATUS.md` describes the protocol.
 
-- **Ordinary matrix:** 66/66 lanes pass `3e-6`; 54 also meet `1e-8`, the same
-  lanes at the same points as at `1c130a81`. TIRust needs no genuine-QP rescue
-  in any process. Per-point TIRust finite parts change by at most 5.7e-12
-  relative (`u u~ > z z g g`); seven of the eleven processes are
-  bit-identical.
+- **Ordinary matrix:** 66/66 lanes pass `3e-6`; 54 also meet `1e-8`. Every
+  per-point TIRust output of the eleven processes is bit-identical to
+  `6ba4b53`. TIRust needs no genuine-QP rescue in any process.
 - **Double-double gate (headroom 26):** 1,289,214 captured bridge calls replay
-  bit for bit, and every DD-tier call (28,753, up from 23,123) agrees with
+  bit for bit, and every DD-tier call (28,753, as at `6ba4b53`) agrees with
   256-bit evaluation within 1.7e-16. Qualified.
-- **Pin-move replay:** 16 recorded traces (about 2.0 million calls, the
-  ordinary and stress captures of `tirust-1c130a81-1` and a Zggg trace)
-  replayed at `6ba4b53`. No call changes between served and refused. In the
-  ordinary traces and the `u u~ > z z g g` stress capture, each of the 52
-  served calls that moved by more than 1e-9 is closer to a 1024-bit reference
-  than before; the worst was 5.1e-4 off and is now 3e-23 off. Inside the
-  refused soft-collinear stress points, served calls improve from up to 0.40
-  off to up to 1.05e-4 off, and two are slightly worse (up to 2.8e-6). Those
-  values never reach MadLoop, because the point is refused as a whole.
+- **Pin-move replay:** the 16 recorded traces used for the previous pin move (about
+  2.0 million calls) replayed at `6ba4b53` and at `654045f`. The eleven
+  ordinary traces and the Zggg trace change no status, route or value. In the
+  four stress captures, 228 calls move from the 256-bit to the 512-bit tier
+  and 82 calls are newly refused; no phase-space point gains or loses a
+  refusal. Against 1024-bit references, each of the 2,607 calls that
+  `654045f` serves from the 256- and 512-bit tiers is within 2.1e-16; at
+  `6ba4b53`, 138 of its 256-bit tier calls were more than 1e-10 off (up to
+  8.4e-6), and the newly refused calls had been up to 2.2e-7 off.
 - **Caches:** cache-off and a 1 MiB budget reproduce every bit at all 1,100
   ordinary points.
-- **Stress (38 points):** the same classification as at `1c130a81`, number for
+- **Stress (38 points):** the same classification as at `6ba4b53`, number for
   number. TIRust accepts 28 and refuses 10, and no accepted TIRust value is
   wrong. Two wrong values in the TIRust-first chain come from its CutTools
-  fallback, which accepts them without TIRust too.
-- **Cost:** points served by binary64 alone drop from 66 to 18 of 100 in
-  `u u~ > z g g`, from 97 to 86 in `e+ e- > t t~ a` and from 12 to 3 in
-  `e+ e- > mu+ mu- a a`; the rest use the DD or MPFR tiers. Replaying a
-  recorded Zggg trace's TIRust calls, alternating the two pins on one core,
-  takes 12% longer at `6ba4b53` (4.36 s against 3.90 s, three runs each). Of
-  the 0.46 s, 0.35 s is in DD-tier pentagons and hexagons that were already in
-  the tier, and 0.02 s is in the 323 triangles that newly reach it. At
-  `1c130a81`, with method choice off, TIRust took 5.5% (stock `check profile`)
-  to 22% (default card) more time per Zggg point; that end-to-end figure was
-  not remeasured. A precise local timing is optional and not a merge
-  condition; the bundle's `LOCAL_FINAL_VALIDATION_TODO.md` describes it.
+  fallback, which accepts them without TIRust too. The tier changes above
+  occur only inside four soft-collinear points that TIRust refuses at both
+  pins.
+- **Cost:** per-point provenance (binary64 alone, DD or MPFR tiers) and the
+  stability study are identical to `6ba4b53`. Replaying the recorded traces'
+  TIRust calls, alternating the two pins on one core, the Zggg trace takes
+  3.21 s in the tiers against 3.16 s, and the other traces change by -5% to
+  +8%, within the noise of the shared host. `6ba4b53` had taken 12% longer
+  than `1c130a81` on that Zggg replay. At `1c130a81`, with method choice off,
+  TIRust took 5.5% (stock `check profile`) to 22% (default card) more time
+  per Zggg point; that end-to-end figure was not remeasured. A precise local
+  timing is optional and not a merge condition; the bundle's
+  `LOCAL_FINAL_VALIDATION_TODO.md` describes it.
