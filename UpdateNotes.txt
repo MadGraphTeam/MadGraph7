@@ -4,7 +4,7 @@ ANNOUNCEMENT:
    The 2.9.X LONG TERM STABLE version is now at end of life for bug fixing/support since December 2025.
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
-0.3.0 (23/11/26):
+0.4.0 (XX/XX/XX):
    TH: AmpliCol, a second matrix-element backend of the mg7 output: 'generate p p > j j j
        [amplicol]' takes colour-ordered matrix elements from pyAmpliCol, alone or mixed with
        madmatrix processes in one output (#291). pyAmpliCol is now part of the repository
@@ -65,7 +65,11 @@ ANNOUNCEMENT:
    DM: custom UFO propagators may depend on alpha_s in madmatrix (#425).
    FS: coloured banner and prompt (plain = True in mg7_configuration.txt or --plain to
        turn it off) (#155).
-0.4.0 (XX/XX/XX):
+   OM: install ninja failed when MAKEFLAGS=-jN was set in the environment (e.g. exported by a
+       batch script): Ninja's Makefile has no rule for its Fortran .mod files, which only appear
+       as a side effect of compiling the .F90 sources, so a parallel make stopped with "No rule
+       to make target 'quadninjago_module.mod'". Ninja is now built without inherited parallel
+       make flags, as its installer intends.
    OM: multicore runs (run_mode 2) on a machine that exposes GPUs (NVIDIA_VISIBLE_DEVICES,
        ROCR_VISIBLE_DEVICES or MG5_GPU_VISIBLE_DEVICES set, as on a Slurm GPU node) no longer
        fail at the first python job, for example the compilation of aMC@NLO, with
