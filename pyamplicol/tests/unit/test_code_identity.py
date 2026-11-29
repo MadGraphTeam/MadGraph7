@@ -102,12 +102,18 @@ def _flip_one_byte(monkeypatch, changed: Path) -> None:
 
 def _one_source_per_top_level_package() -> list[Path]:
     """A source file of every top-level package of the installed package
-    (walked, not listed), and one top-level module."""
+    whose sources the rule includes (walked, not listed; the declared
+    classes, e.g. the profiling campaign, are held out by
+    ``test_code_identity_portability``), and one top-level module."""
+
+    def included(path: Path) -> bool:
+        relative = path.relative_to(PACKAGE).as_posix()
+        return versions.package_file_class(relative) == "code"
 
     picked = []
     for entry in sorted(PACKAGE.iterdir()):
         if entry.is_dir() and entry.name not in {"assets", "__pycache__"}:
-            sources = sorted(entry.rglob("*.py"))
+            sources = sorted(path for path in entry.rglob("*.py") if included(path))
             if sources:
                 picked.append(sources[0])
     picked.append(sorted(PACKAGE.glob("*.py"))[0])

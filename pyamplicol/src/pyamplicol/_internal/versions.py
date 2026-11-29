@@ -1158,48 +1158,127 @@ def package_version(default: str = "1.0.3") -> str:
         return default
 
 
-
 # The package directory whose code ``code_identity`` digests.
 _PACKAGE_ROOT = Path(__file__).resolve().parents[1]
-# What is not code of the package: the shipped data below ``assets/`` (UFO
-# models, prepared packs, self-test artifacts, templates; each reader keys or
-# checks those bytes itself) and byte-compiled files.
-_NOT_CODE_DIRECTORIES = frozenset({"assets", "__pycache__"})
-# Byte-compiled files and native libraries (the native build is carried by
-# its own build-input digest), and the build record of an installation.
-_NOT_CODE_SUFFIXES = frozenset({".pyc", ".pyo", ".so", ".pyd", ".dylib", ".dll"})
-_NOT_CODE_NAMES = frozenset({"_build_info.json"})
+
+# The rule of the code identity (``first_party_sources_sha256``), by
+# inclusion. The identity is what forms a cached result: the code and the
+# data the code reads to shape that result. It is the same on every platform
+# and for every way of installing the same sources, so only files that are
+# the same in every installation of these sources may enter.
+#
+# INCLUDED: every Python source (``.py``) of the package outside the declared
+# classes below, and the data files the code reads to shape a result, named
+# here by directory and suffix:
+_CODE_DATA = (
+    # The shipped loop colour declarations (``models.loop_color_declarations``),
+    # read by the loop-model preparation.
+    ("models/loop_color_declarations", ".json"),
+)
+# DECLARED: every other file of an installed package belongs to one of these
+# classes and stays out, each for its reason (``package_file_class``). A file
+# that is neither included nor declared is out of the identity as well; the
+# closure test (``tests/unit/test_code_identity_portability.py``) fails on
+# it, so that a new kind of file forces a decision here.
+_DECLARED_CLASSES = {
+    "shipped-assets": (
+        "the data below assets/ (UFO and JSON models with their cards and "
+        "restrictions, prepared packs that differ per target, self-test "
+        "artifacts, templates, schemas): each reader keys or checks those "
+        "bytes itself (the model cache digests the model source it compiles)"
+    ),
+    "byte-compiled": (
+        "__pycache__, .pyc and .pyo files: compiled from the included "
+        "sources by each interpreter, absent from some installations"
+    ),
+    "native-libraries": (
+        "the native extension and the libraries a wheel repair bundles "
+        "(.so, .pyd, .dylib, .dll, .dylibs/): built per target; the native "
+        "build enters the identity by its build-input digest instead"
+    ),
+    "sdk-build-products": (
+        "_sdk/ except its Python modules: the C, C++, Fortran and Rust "
+        "client SDK a wheel stages (headers, bindings, the static archive "
+        "of the target and its compressed form, link.json and metadata.json "
+        "naming the target); read by client builds and the SDK report, "
+        "never by the code that forms a cached result"
+    ),
+    "build-record": (
+        "_build_info.json: the record of one installation (its source "
+        "revision, location and native digest); the package version and the "
+        "native digest enter the caches' keys on their own"
+    ),
+    "type-information": (
+        "py.typed and .pyi stubs: read by type checkers only; a wheel adds "
+        "the native module's stub"
+    ),
+    "examples-and-reports": (
+        "_examples/, _profiling_campaign/ and _performance_report/: the "
+        "example cards and scripts, the profiling campaign and the "
+        "performance-report runtime a wheel stages; read by the example "
+        "and report commands only, never imported by the code that forms a "
+        "model, an artifact or a cache entry"
+    ),
+}
+_NATIVE_LIBRARY_SUFFIXES = frozenset({".so", ".pyd", ".dylib", ".dll"})
+_REPORT_DIRECTORIES = frozenset(
+    {"_examples", "_profiling_campaign", "_performance_report"}
+)
+
+
+def package_file_class(relative: str) -> str | None:
+    """The role of the package file at ``relative`` (POSIX path below the
+    package directory) in the code identity: ``"code"`` for an included
+    file, the name of its declared class (``_DECLARED_CLASSES``) otherwise,
+    ``None`` for a file of no known kind (left out; the closure test fails
+    on it)."""
+
+    parts = tuple(relative.split("/"))
+    name = parts[-1]
+    suffix = name[name.rfind(".") :] if "." in name[1:] else ""
+    if parts[0] == "assets":
+        return "shipped-assets"
+    if "__pycache__" in parts or suffix in {".pyc", ".pyo"}:
+        return "byte-compiled"
+    if (
+        ".dylibs" in parts
+        or suffix in _NATIVE_LIBRARY_SUFFIXES
+        or ".so." in name  # a versioned shared library (libgmp.so.10)
+    ):
+        return "native-libraries"
+    if parts[0] == "_sdk" and suffix != ".py":
+        return "sdk-build-products"
+    if parts == ("_build_info.json",):
+        return "build-record"
+    if name == "py.typed" or suffix == ".pyi":
+        return "type-information"
+    if parts[0] in _REPORT_DIRECTORIES:
+        return "examples-and-reports"
+    if suffix == ".py":
+        return "code"
+    directory = "/".join(parts[:-1])
+    if any(directory == root and suffix == kind for root, kind in _CODE_DATA):
+        return "code"
+    return None
 
 
 def first_party_sources_sha256(root: Path | None = None) -> str:
     """The SHA-256 of the code of the installed package (``root``, default:
-    this package's directory): every regular file below it (the ``.py``
-    sources and the data they read to shape a result, e.g.
-    ``models/loop_color_declarations``), in the order of its path relative to
+    this package's directory): every regular file the rule above includes
+    (``package_file_class`` is ``"code"``: the ``.py`` sources and the data
+    the code reads to shape a result), in the order of its path relative to
     ``root`` (POSIX form), hashed as that path, a NUL byte, its bytes and a
-    NUL byte.
-
-    Left out, so that the digest is the same wherever and however the same
-    sources are installed: what is not code of the package (the shipped
-    assets below ``assets/``, whose readers key or check those bytes
-    themselves; tests, docs and tools live outside the package directory),
-    byte-compiled files (``__pycache__``, ``.pyc``), native libraries (carried
-    by the native build-input digest, ``code_identity``), an installation's
-    build record (``_build_info.json``) and the absolute location (only
-    relative paths enter). About 0.1 s for the whole package."""
+    NUL byte. Only relative paths enter, so the digest is the same wherever
+    the package is installed. About 0.1 s for the whole package."""
 
     base = (_PACKAGE_ROOT if root is None else Path(root)).resolve()
     paths = []
     for path in base.rglob("*"):
-        relative = path.relative_to(base)
-        if (
-            not path.is_file()
-            or _NOT_CODE_DIRECTORIES.intersection(relative.parts)
-            or path.suffix in _NOT_CODE_SUFFIXES
-            or path.name in _NOT_CODE_NAMES
-        ):
+        if not path.is_file():
             continue
-        paths.append((relative.as_posix(), path))
+        relative = path.relative_to(base).as_posix()
+        if package_file_class(relative) == "code":
+            paths.append((relative, path))
     digest = hashlib.sha256()
     for relative, path in sorted(paths):
         digest.update(relative.encode("utf-8") + b"\0")
@@ -1227,13 +1306,18 @@ def _code_identity_values() -> tuple[str, str]:
 
 def code_identity() -> dict[str, str]:
     """The identity of the code that formed a cached result: the digest of
-    every first-party source (``first_party_sources_sha256``) and the loaded
-    native module's build-input digest. The one definition the model cache,
+    the package's code (``first_party_sources_sha256``: its Python sources
+    and the data they read to shape a result, by the rule above) and the
+    loaded native module's build-input digest (a digest of the native
+    build's checked-in inputs: sources, lock file, toolchain pin and build
+    configuration, with no target, host or path). Both are the same on
+    every target built from the same sources, so a compiled model saved on
+    one platform is read on another. The one definition the model cache,
     the counterterm-lowering cache and the loop-preparation cache key their
     entries on (``models.loading._compiler_code_identity``,
     ``loops.preparation_cache.code_identity``): an entry formed by other
-    code, a development edit anywhere in the package or another native
-    build, is a miss. Formed once per process (``_code_identity_values``)."""
+    code, an edit of any included file or another native build, is a miss.
+    Formed once per process (``_code_identity_values``)."""
 
     sources, native = _code_identity_values()
     return {"sources_sha256": sources, "native_build_inputs_sha256": native}
@@ -1294,6 +1378,7 @@ __all__ = [
     "active_source_revision",
     "code_identity",
     "first_party_sources_sha256",
+    "package_file_class",
     "package_version",
     "verify_native_module",
 ]
