@@ -17,6 +17,10 @@ tests/integration/test_tree_permuted_access.py
 tests/integration/test_line_trace_sectors_native_sdk.py
 tests/integration/test_umami_line_trace.py
 tests/integration/test_umami_reweight.py
+# 50 of its 53 tests compare the C, C++, Fortran and Rust SDKs with Python.
+tests/integration/test_runtime_selector_api_parity.py
+# It builds and runs the generated C API driver.
+tests/integration/test_on_the_fly_runtime_capabilities.py
 # 8 of its 16 tests need the C SDK (the rest skip without it); release-runtime
 # runs it whole in its focused integration step.
 tests/integration/test_adjoint_fft_runtime.py

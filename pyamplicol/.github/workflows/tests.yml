@@ -159,6 +159,10 @@ jobs:
           tests/integration/test_line_trace_sectors_native_sdk.py
           tests/integration/test_umami_line_trace.py
           tests/integration/test_umami_reweight.py
+          tests/integration/test_runtime_selector_api_parity.py
+          tests/integration/test_on_the_fly_runtime_capabilities.py
+          tests/integration/test_correlated_zero_groups.py::test_native_sdks_serve_certified_zero_groups
+          tests/integration/test_process_group_routing.py::test_c_api_selects_a_process_group_member
           -- -s
       - name: Run focused Python unit checks (30 GiB RSS limit)
         run: |
@@ -512,12 +516,13 @@ jobs:
       # the loop tier by the wall times of tools/ci/default_durations.json.
       # tools/ci/default_tier_excludes.txt names the files that cannot run on
       # this runner (they need the C SDK or more memory, or skip everything
-      # here) and why. Files that an explicit list of release-runtime,
-      # source-contracts or python-compatibility also runs run here too, with
-      # the licence. Some parametrizations skip by design (inapplicable
-      # combinations), so this step does not pass --no-skips; --require-each
-      # fails a file that runs nothing, and the log ends with the skips per
-      # reason.
+      # here) and why; the native-SDK cases of two files run in the native API
+      # step of release-runtime and are deselected here. Files that an explicit
+      # list of release-runtime, source-contracts or python-compatibility also
+      # runs run here too, with the licence. Some parametrizations skip by
+      # design (inapplicable combinations), so this step does not pass
+      # --no-skips; --require-each fails a file that runs nothing, and the log
+      # ends with the skips per reason.
       - name: Run the default tier (shard ${{ matrix.shard }}, 12 GiB RSS limit)
         # Also after a failed loop tier: the two tiers report independently.
         if: ${{ !cancelled() && needs.licence.outputs.licensed == 'true' }}
@@ -530,6 +535,8 @@ jobs:
           .venv/bin/python tools/ci/run_pytest_files.py tests/unit tests/integration
           --marker "not (loop_fast or loop_physics or loop_nightly)"
           --exclude-file tools/ci/default_tier_excludes.txt
+          --deselect tests/integration/test_correlated_zero_groups.py::test_native_sdks_serve_certified_zero_groups
+          --deselect tests/integration/test_process_group_routing.py::test_c_api_selects_a_process_group_member
           --durations tools/ci/default_durations.json
           --shard ${{ matrix.shard }}/${{ strategy.job-total }}
           --require-each
