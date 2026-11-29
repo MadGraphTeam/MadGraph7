@@ -751,9 +751,10 @@ class ArtifactManifest:
 
             own = package_version()
             raise CompatibilityError(
-                f"process-artifact schema v{schema} is unsupported; this "
-                f"pyAmpliCol {own} does not read it: regenerate the artifact "
-                f"with pyAmpliCol {own}"
+                f"process-artifact schema v{schema} is unsupported (this "
+                f"pyAmpliCol reads schema v{SCHEMA_VERSION}); this pyAmpliCol "
+                f"{own} does not read it: regenerate the artifact with "
+                f"pyAmpliCol {own}"
             )
         if schema != SCHEMA_VERSION:
             raise CompatibilityError(

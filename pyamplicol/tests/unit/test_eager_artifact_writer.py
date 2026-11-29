@@ -9,6 +9,7 @@ from typing import get_args
 import pytest
 
 import pyamplicol.generation.artifact_writer as artifact_writer
+from pyamplicol._internal import versions as _floor
 from pyamplicol._internal.versions import (
     EAGER_DAG_F64_RUNTIME_CAPABILITY,
     EAGER_LC_TOPOLOGY_REPLAY_RUNTIME_CAPABILITY,
@@ -183,7 +184,7 @@ def _prepared_model(
     pack = PreparedKernelPack(
         backend="jit",
         optimization_settings=settings,
-        producer={"distribution": "pyamplicol", "version": "test"},
+        producer={"distribution": "pyamplicol", "version": _floor.package_version()},
         dependency_abis={
             "symjit_application": artifact_writer.SYMJIT_APPLICATION_ABI,
             "symjit_plane_application": "pyamplicol-symjit-plane-application-v2",
@@ -617,15 +618,15 @@ def test_append_rejects_legacy_eager_plan_v2_before_pack_rewrite(
             kind="pyamplicol-process",
             producer={
                 "distribution": "pyamplicol",
-                "version": "test",
+                "version": _floor.package_version(),
                 "versions": {
-                    "python_api": 1,
-                    "toml": 1,
-                    "compiled_model": 9,
-                    "process_artifact": 3,
+                    "python_api": _floor.PYTHON_API_VERSION,
+                    "toml": _floor.TOML_SCHEMA_VERSION,
+                    "compiled_model": _floor.COMPILED_MODEL_SCHEMA_VERSION,
+                    "process_artifact": _floor.PROCESS_ARTIFACT_SCHEMA_VERSION,
                     "runtime_physics": RUNTIME_PHYSICS_SCHEMA_VERSION,
                     "symbolica_serialization": "test",
-                    "c_abi": 1,
+                    "c_abi": _floor.C_ABI_VERSION,
                 },
                 "target": {"triple": "aarch64-apple-darwin", "cpu_features": []},
             },
@@ -656,7 +657,7 @@ def test_append_rejects_legacy_eager_plan_v2_before_pack_rewrite(
             default_process_id="legacy",
             runtime={
                 "engine": "rusticol",
-                "engine_version": "test",
+                "engine_version": _floor.package_version(),
                 "evaluator_manifest_path": "runtime/evaluators.json",
                 "api_bundle_path": None,
                 "required_runtime_capabilities": [legacy_capability],

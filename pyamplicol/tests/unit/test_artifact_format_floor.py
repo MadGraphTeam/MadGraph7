@@ -439,3 +439,59 @@ def test_the_recurrence_bootstrap_refuses_another_outer_floor(
     _assert_regenerate(str(refused.value), producer, version)
     point = [[45.6, 0.0, 0.0, 45.6], [45.6, 0.0, 0.0, -45.6], [91.2, 0.0, 0.0, 0.0]]
     assert Runtime.load(recurrence_artifact, mute_warnings=True).evaluate([point])
+
+
+def _capi_library():
+    """The tree C API as a shared library (``PYAMPLICOL_CAPI_LIBRARY``, from
+    ``cargo rustc --release -p rusticol-capi --crate-type cdylib``): not a
+    product of the staged native build (the Python extension and the loop
+    SDK), so the test skips with its name without it."""
+
+    import os
+
+    library = os.environ.get("PYAMPLICOL_CAPI_LIBRARY")
+    if not library:
+        pytest.skip("tree C API library unavailable; set PYAMPLICOL_CAPI_LIBRARY")
+    if not Path(library).is_file():
+        pytest.fail(f"PYAMPLICOL_CAPI_LIBRARY={library} does not exist")
+    return library
+
+
+@pytest.mark.parametrize("version", OTHER, ids=["older", "newer"])
+def test_the_tree_c_api_refuses_another_runtime_physics(tmp_path, version):
+    """The tree C API (``rusticol_runtime_load``, the reader of the C, C++
+    and Fortran tree clients) refuses a tree artifact of another runtime
+    physics version with the regenerate sentence and returns no handle; the
+    unchanged artifact loads."""
+
+    import ctypes
+
+    capi = ctypes.CDLL(_capi_library())
+    capi.rusticol_last_error_message.argtypes = [
+        ctypes.c_char_p,
+        ctypes.c_size_t,
+        ctypes.POINTER(ctypes.c_size_t),
+    ]
+
+    def load(root: Path) -> tuple[int, ctypes.c_void_p]:
+        handle = ctypes.c_void_p()
+        status = capi.rusticol_runtime_load(
+            str(root).encode(), None, None, ctypes.byref(handle)
+        )
+        return status, handle
+
+    def last_error() -> str:
+        needed = ctypes.c_size_t()
+        capi.rusticol_last_error_message(None, 0, ctypes.byref(needed))
+        buffer = ctypes.create_string_buffer(needed.value + 1)
+        capi.rusticol_last_error_message(buffer, len(buffer), ctypes.byref(needed))
+        return buffer.value.decode()
+
+    copy = _with_runtime_physics(PORTABLE, tmp_path / "artifact", version)
+    producer = json.loads((PORTABLE / "artifact.json").read_text())["producer"]
+    status, handle = load(copy)
+    assert status != 0 and not handle.value
+    _assert_regenerate(last_error(), producer, version)
+    status, handle = load(PORTABLE)
+    assert status == 0 and handle.value, last_error()
+    capi.rusticol_runtime_free(handle)
