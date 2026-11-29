@@ -247,6 +247,13 @@ C     Accumulate ordered prefixes once, preserving the zero-seeded sum.
 	    enddo
       enddo
       ENDIF
+## if(OniaPwave){
+C     A P-wave bound state: the lines and masses before the reduction (which
+C     may reverse them in place, and which a cached reduction skips), for
+C     the integrals with a doubled line
+      PW_PL=PL
+      PW_M2L=M2L
+## }
 C NUMBER OF INDEPENDENT LOOPCOEFS FOR RANK=RANK
       NLOOPCOEFS=0
       DO I=0,RANK
@@ -298,10 +305,6 @@ C       We add here the numerical inaccuracies linearly to be conservative
 ## }
       CASE(9)
 ## if(tirust_available){
-## if(OniaPwave){
-      PW_PL=PL
-      PW_M2L=M2L
-## }
       CALL %(proc_prefix)sTIRUSTLOOP(CTMODE,NLOOPLINE,RANK,PL,M2L,TIRCOEFS,STABLE)
       IF(.NOT.STABLE) THEN
         FPE_IN_DP_REDUCTION=.TRUE.

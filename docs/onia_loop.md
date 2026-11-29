@@ -64,8 +64,9 @@ This is what the MC over helicities of MadFKS uses.
 - **Tool.** `tools/onia_loop_check.py` drives it with `run_points_hel`.
 
 Supported: `[virt=QCD]` with S-wave bound states in the final state, and at
-most one P-wave bound state, and the decays of bound states
-(below). A P-wave output needs a TIRust installation with
+most two P-wave bound states, the decays of bound states (below), and
+loop-induced processes with S-wave bound states and at most two P-wave bound
+states (`[sqrvirt=QCD]`, below). A P-wave output needs a TIRust installation with
 raised propagator powers (`raised_powers` in its metadata; `install tirust
 --update`), and must be output alone or with other P-wave processes: its
 HELAS library is in dual numbers.
@@ -146,19 +147,219 @@ LDMEs of `COMMON/LDME` from the onia card for it (`ONIA_SET_LDME_COMMON`).
 `BinothLHA.f` samples the helicities of the virtual with the weights of the
 FKS Born and calls `SLOOPMATRIXHEL_THRES` (`NHelForMCoverHels` of
 `FKS_params.dat`, default 4; -1 sums them explicitly). A Born that vanishes
-identically gets no `V*` directory. P-wave bound states keep the built-in or user virtual there, since this
-layer's P-wave HELAS library is in dual numbers for every process of an
-output.
+identically gets no `V*` directory. Up to two P-wave bound states take this
+layer's virtual too (`onia_fks` d960f8f2cd): their dual HELAS library is
+renamed `LD<n>_` (`Source/DHELAS_LD<n>`) beside the FKS one; more P waves
+keep the built-in or user virtual. The FKS output adds the NRQCD (LDME and
+eight-quark) counterterms itself (`bsv_onia`), so `#OniaNRQCDCounterterm`
+below must stay `.FALSE.` there.
+
+**Options.** Three entries of an output's `Cards/MadLoopParams.dat` belong to
+the onia layer (other outputs ignore them; MadLoop prints their values with
+the others at its first call):
+
+| Option | Default | Outputs | Effect |
+|---|---|---|---|
+| `#PWaveExtendedPrecision` | `.FALSE.` | one P-wave bound state, TIRust with extended inputs | the double-precision passes in extended (80-bit) precision ("Extended precision" in How it works) |
+| `#OniaNRQCDCounterterm` | `.FALSE.` | two P-wave bound states, virtual or loop-induced | SLOOPMATRIX (and SLOOPMATRIX_THRES, SLOOPMATRIXHEL, ...) adds the MS-bar NRQCD counterterm `ONIA_NRQCD_CT`, of the dipole-dipole exchange for a virtual and of the whole infrared pole for a loop-induced process (the dipole-dipole exchange and the P -> S terms, of a colour-octet P-wave state for example) ("Two P-wave states" in How it works; "Infrared pole of two P waves" for loop-induced processes); `.FALSE.`: the plain QCD result |
+| `#OniaNRQCDScale` | `-1.0d0` | the same | the NRQCD scale mu_L of that counterterm and of the one `check_sa` prints: in GeV if positive, -OniaNRQCDScale x MU_R if negative (-1: mu_L = MU_R); not zero (MadLoop stops) |
+
+The card's comments say the same; `banner.MadLoopParam` knows the three
+entries. In a program, `ONIA_NRQCD_CT_INCLUDED()` and `ONIA_NRQCD_SCALE()` (two
+P-wave outputs) return the last two, and `SLOOPMATRIX_NRQCD(P, MU_L, ANS)` adds
+the counterterm at any MU_L whatever the card says.
 
 Refused with an explanatory error:
 - more than two P-wave bound states, and states with L >= 2;
 - a bound state in the initial state other than a decaying one alone in
   the initial state (2 > N);
-- loop-induced processes (`[sqrvirt=QCD]`);
+- a `[virt=QCD]` process whose tree-level amplitude the colour projection
+  removes (its virtual would vanish): it is loop-induced, `[sqrvirt=QCD]`;
 - `[virt=QED]`;
 - massless constituents;
 - the option `loop_color_flows`;
 - a Born with more than one squared split order.
+
+## Loop-induced processes
+
+A process whose lowest order is the one-loop amplitude, with S-wave bound
+states and at most two P-wave bound states, produced or decaying (checked on
+colour singlets; the projection is that of the virtual for octets too):
+
+```text
+import model loop_sm_onia-c_mass
+generate Upsilon(1|3S11) > etac(1|1S01) a QED=1 / t t~ [sqrvirt=QCD]
+output standalone ups_etac_a
+```
+
+ANS(1) of SLOOPMATRIX is then the one-loop amplitude squared |M|^2 (there is
+no Born, ANS(0) = 0), averaged and summed as at tree level.
+
+- **Projection.** MadLoop reduces the loop amplitudes of each constituent
+  helicity configuration and, for an ordinary loop-induced process, squares
+  them helicity by helicity. A spin projection mixes the constituent
+  helicities, so with bound states the loop amplitudes AMPL(K,I) of every
+  configuration h are first projected on each J_z combination T of the
+  bound states (ONIA_LI_ADD: sum_h PROJ(T,h) AMPL(K,I,h), per signature of
+  the other helicities), and squared after the sum over h (ONIA_LI_COPY, the
+  colour matrix of the loop amplitudes, FACT). The colour projectors are in
+  the loop colour basis, as in the virtual. The squares are those of the
+  direct computation (`DIRECT_ME_COMPUTATION`; not the colour flows of
+  MadEvent's loop-induced mode), in double and quadruple precision. The loop
+  filter is off: it would evaluate the helicities one at a time.
+- **P wave.** For each constituent helicity configuration and direction
+  eps(L_z) of the relative momentum, the loop amplitudes are reduced twice
+  (ONIA_LI_PW_PASS): their derivative (the dual loop numerators DWL, and the
+  derivatives of the propagators, the integrals of a doubled line of
+  ONIA_PW_DOUBLED with the polynomials WL eps, PW_LI_CREATE_LOOP_COEFS) and,
+  on the first direction, their value (WL). The projected amplitudes are the
+  mixed component of the dual product of the spin projector and the
+  amplitudes, sum [PR0 L1 + PR1 L0] (ONIA_LI_ADD_PW), squared as for S
+  waves. The doubled lines need TIRust with raised propagator powers.
+- **Two P waves.** For each pair of directions IDIR = (L_z1, L_z2), four
+  passes (ONIA_LI_PW_PASS): the mixed derivative L3 of the loop amplitudes
+  (the loop numerators D2WL; a line doubled, with DWL2 eps1, DWL eps2 and
+  WL eps1.eps2; a line tripled and two lines doubled, with WL eps1 eps2:
+  the integral families of the two-P-wave virtual, ONIA_PW_DOUBLED), on one
+  pair per L_z1 the derivative L1 along eps1 (DWL, a line doubled with WL
+  eps1), on one pair per L_z2 the derivative L2 along eps2, and on one pair
+  the value L0. PW2_LI_CREATE_LOOP_COEFS keeps the four components of each closed
+  loop apart, and each pass builds its loop coefficients and polynomials
+  from them. The projected amplitudes are sum [PR_0 L3 + PR_2 L1 + PR_1 L2 +
+  PR_3 L0], with PR_c the components of the product of the two dual
+  projectors (ONIA_LI_ADD_PW). Only the pairs and passes with a non-zero
+  projector are computed (at most 9 + 3 + 3 + 1 reductions per helicity
+  configuration).
+- **Infrared pole of two P waves.** With two P-wave bound states the
+  loop-induced amplitude is not finite: a soft gluon between the two pairs
+  couples to their colour dipoles (the dipole-dipole exchange of He, Kniehl
+  and Wang, arXiv:1809.07993) and leaves the tree-level amplitude of the two
+  pairs in S-wave colour octets (b b~[3S1(8)] > c c~[1S0(8)] a for chib0 >
+  hc a), which NRQCD absorbs into the colour-octet contributions. Each
+  projected amplitude is A = a1/eps + a0, and SLOOPMATRIX returns the plain
+  one-loop result (by default; with the counterterm added with the option
+  OniaNRQCDCounterterm of MadLoopParams.dat, see the two-P-wave virtual
+  below): ANS(1) = |a0|^2, the MS-bar subtracted |M|^2 at the NRQCD
+  scale mu_R, ANS(2) = 2 Re(a1 a0*) and ANS(3) = |a1|^2 (summed and
+  averaged as |M|^2). At an NRQCD scale mu_L the subtracted |M|^2 is
+  |a0 - a1 L|^2 = ANS(1) - L ANS(2) + L^2 ANS(3), L = ln(mu_R^2/mu_L^2).
+  SLOOPMATRIX says so once (INFO) instead of the warning of non-vanishing
+  poles. ONIA_IR_POLES predicts the pole, at the amplitude level: the
+  soft-current terms of the two-P-wave virtual (ONIA_PW_SOFT_POLE) with the
+  tree-level amplitudes of the constituent process in the place of the Born
+  (its tree level with both pairs P waves vanishes), a1 = alpha_s/(2 pi)
+  sum_N Y_N over:
+  - the P -> S term of each state (ONIA_PW2_SOFT_TERM), its pair in an
+    S-wave state and the other one still a P wave, linked to each coloured
+    leg (the gluons and quarks, and the other state if it is an octet),
+    Y_N = -F sqrt(n_C'/n_C) kappa(v.p_k) k.VS;
+  - the dipole-dipole exchange (ONIA_PW2_DIPOLE_DIPOLE), both pairs in
+    S-wave states, Y_N = CN_N [2 f1 G_N + 2 f2 V_N - i pi sigma (G_N/s^3 -
+    3 w V_N/s^5)], G_N (V_N) contracted with eps1.eps2 ((v2.eps1)(v1.eps2));
+  with the S-wave states of `pwave_aux_states`: P[1] -> S[8], and for a
+  colour-octet P-wave state P[8] -> S[1] and S[8] (d and f structures). It
+  returns POLES(1) = 2 Re <a0|a1> (a0 of the last evaluation, at the same
+  point) and POLES(2) = |a1|^2, summed and averaged. The tree-level
+  amplitudes (and their derivatives along eps1 and eps2) are those of the
+  process with the same legs and coupling orders
+  (`loop_onia.li_tree_matrix_element`, ONIA_LI_TREE_AMPS; their routines and
+  couplings join the output's), their colour data those of
+  `loop_onia.pwave_poles_li` (onia_loop_pwli.inc: the loop colour flows
+  against the tree flows of each contribution, and the contributions
+  against each other; the octet index of a P-wave state that becomes an
+  S-wave singlet is that of the gluon, an adjoint delta). A process with a
+  colour-octet P-wave state is loop-induced when its tree amplitudes vanish
+  otherwise than by colour, e.g. chib0 > etac(1|1P18) g: a single gluon
+  makes no 1P1 or 3P0 pair.
+  `ONIA_NRQCD_CT(P_PHYS, MU_L, CT)` returns the MS-bar NRQCD counterterm at
+  the NRQCD scale MU_L, as for the virtual but at the amplitude level and of
+  the whole pole (the P -> S terms too, where the virtual's has only the
+  dipole-dipole term): A_CT = -a1 [1/eps + L], L = ln(mu_R^2/mu_L^2), with
+  the predicted a1, and CT the change of |M|^2 in the units of ANS(1:3)
+  (three entries, the virtual's two), CT(1) = -L POLES(1) + L^2 POLES(2), CT(2) = -POLES(1), CT(3) =
+  -POLES(2): ANS + CT = |a0 - a1 L|^2, without poles. It uses a0 of the last
+  SLOOPMATRIX evaluation, at the same point. For chib0 > hc a the poles
+  left are 1e-15 of |M|^2, and at mu_L = M the subtracted |M|^2 is the same
+  to 1e-14 for mu_R = M/2 to 4 M at fixed alpha_s (the standalone MU_R does
+  not run it), while the plain one changes by 24-49% (the ln mu_R of a0):
+  ANS(1) is the subtracted |M|^2 at mu_L = mu_R, and the mu_L dependence that
+  remains is that of the colour-octet contributions. `SLOOPMATRIX_NRQCD` and
+  `SLOOPMATRIX_THRES_NRQCD`, or SLOOPMATRIX with OniaNRQCDCounterterm (see the
+  two-P-wave virtual below), return ANS + CT directly.
+- **Threshold.** After the colour projection a loop-induced amplitude has no
+  Coulomb singularity at one loop (a gluon between the two constituents of
+  a pair would be a second loop): single colour-stripped loop amplitudes do
+  grow like 1/q at a relative momentum q, but their colour vanishes. The
+  constituents at P/2 still make degenerate kinematics, which TIRust
+  reduces.
+- **Which processes.** At the default coupling orders MadGraph may keep
+  tree-level diagrams that the colour projection removes: Upsilon > etac a
+  with one gluon between the b and c lines (QCD=2), and a photon or Z
+  exchange is a genuine tree-level amplitude (QED=3). `[virt=QCD]` of such a
+  process is refused at output (its virtual vanishes), pointing to
+  `[sqrvirt=QCD]` with coupling orders that leave out the other tree level
+  (QED=1 here). Conversely `[sqrvirt=QCD]` of a process with a Born (g g >
+  etac) squares a divergent one-loop amplitude: the output warns when
+  tree-level diagrams keep their colour (`loop_onia.tree_colour_survives`;
+  those of g g > Jpsi Upsilon do but vanish by C parity, two gluons on each
+  quark line), and SLOOPMATRIX warns at run time when the poles of the
+  result do not vanish (beyond 1e-6 of the finite part).
+- **Checks** (`docs/benchmarkfolder/research/loop_induced`, TIRust pin
+  6ba4b53):
+  - Upsilon > etac a (the acceptance test): at rest and boosted, in the
+    stability test, both loop directions and QP, |M|^2 agrees to 1e-14; its
+    poles vanish (1e-15 of |M|^2); the physical helicity configurations of
+    SLOOPMATRIXHEL add up to the summed result. With a relative momentum q
+    of the constituents (ordinary integrals) TIRust and COLLIER agree to
+    1e-9, and their q -> 0 limit (cubic in q^2, q = 0.03 to 0.3 GeV) is the
+    threshold value to 4e-10 (TIRust) and 1.3e-9 (COLLIER).
+  - g g > Jpsi Upsilon (QED=0, 1239 loop diagrams) against HELAC-Onia's
+    loop-induced `pp_psiY_SPS` at 13 points, sqrt(s) = 12.6 GeV (threshold
+    12.556) to 500 GeV: within MadLoop's accuracy estimate everywhere, e.g.
+    -2.2e-9 at 12.6 GeV, 4e-12 at 20 GeV, 1e-9 at 50 GeV, 1e-12 and 5e-11 in
+    QP at 200 GeV (where double precision is 6.6e-5 and 2.4e-4 off, within
+    its estimate of 3-4e-4), 1e-10 at 500 GeV (QP rescue). HELAC-Onia's
+    default gluon mass (mg2 = 1e-10 GeV^2) shifts one point by 1e-4: the
+    comparison uses a massless gluon. Here |M|^2(q) of the relative momentum
+    is continuous at q = 0 but not analytic (0.12 q ln(q/0.8 GeV) below
+    5 MeV), so a fit in q^2 cannot check the threshold value.
+  - chib0 > Jpsi a (QED=1, 62 loop diagrams; the acceptance test), chib1,2 >
+    Jpsi a and Upsilon > chic0,2 a: at rest and boosted to 5e-14, both loop
+    directions and QP to 3e-15 (chib0), no poles (below 2e-14 of |M|^2),
+    the helicity configurations add up (9e-16). The projected 3PJ amplitudes agree with
+    finite differences of the 3S1 amplitudes of Upsilon > Jpsi a (the same
+    constituents with a relative momentum +-h, combined with the
+    Clebsch-Gordan coefficients), colour-weighted, to 8e-9..7e-8 at
+    h = 1e-4 GeV, and |M|^2 to 7e-10..8e-8 (`pw_fd.py`). The doubled lines
+    are 44% of |M|^2 of chib0 > Jpsi a; the photon's Ward identity (3e-14
+    DP, 3e-16 QP) and the frames hold without them too, so only the finite
+    differences test them. |M|^2 goes to the threshold value linearly in the
+    relative momentum (-0.155 q/GeV).
+  - chib0 > hc a (two P waves; QED=1, 62 loop diagrams; the acceptance
+    test): |M|^2 = 3.9407220493274e-09, 1/eps -0.188 and 1/eps^2 0.0248 of
+    it, at rest and boosted to 1.2e-14, both loop directions and QP to
+    3e-14 (finite part and poles); the helicity configurations add up
+    (2e-16). Its projected amplitudes, finite part and 1/eps part, agree
+    with finite differences of the one-P-wave amplitudes of chib0 > etac a
+    (in the relative momentum of the c c~ pair) to 1.7e-10 at h = 3e-5 GeV,
+    and of Upsilon > hc a (that of the b b~ pair) to 2.5e-8 at 1e-4 GeV
+    (`pw_fd.py`; at h = 1e-3 and 3e-4 GeV TIRust refuses some integrals of
+    a doubled line of the one-P-wave outputs). chib2 > hc a (3P2):
+    3.4912752481671e-09, rest and boosted to 7e-14, QP to 3e-14, finite
+    differences to 1.8e-9 (c c~) and 5.5e-8 (b b~). The poles predicted by
+    ONIA_IR_POLES equal the computed ones, 1/eps and 1/eps^2: to 6e-14 (DP)
+    and 3e-15 (QP) for chib0 > hc a, to 3e-13 for chib2 > hc a, and for
+    two produced pairs, g g > hc hb (QED=0, 1239 loop diagrams, sqrt(s) =
+    20 GeV; 1/eps -0.035 and 1/eps^2 0.0040 of |M|^2, the i pi part of the
+    kernel included), to 8e-15 in QP and 7e-11 in DP (its accuracy there).
+    With colour-octet P-wave states (QED=0 / t t~; their tree amplitudes
+    vanish to 1e-36..1e-41 of the one-loop |M|^2): chib0 > etac(1|1P18) g
+    (6 contributions) to 2e-12 at rest in DP and 7e-13 in QP, hb >
+    Jpsi(1|3P08) g to 2e-13 (DP) and 3e-15 (QP), Upsilon(1|3P08) >
+    etac(1|1P18) g (two octets, 20 contributions) to 6e-12 (DP) and 8e-13
+    (QP); boosted to 1e-10 in DP. The QP residues of 1e-13 are those of the
+    double-precision prediction, whose contributions cancel (|a1| is 2e-3 of
+    |a0| for the two octets).
 
 ## Decays
 
@@ -264,6 +465,9 @@ particle. The momenta are on shell with the bound-state mass m1 + m2: set its
       1.4e-7). The
       finite part agrees between QP and DP, rest and boosted, and the two
       loop directions within the estimate.
+    - `Upsilon(1|3P08) > chic0(1|3P01) a g`: QP 1/eps equals ONIA_IR_POLES to
+      1.3e-13 and 5e-14 per Born, with dipole-dipole terms of -5.29 and
+      +13.03 out of -28.79 and -8.24; DP to 6.6e-10 to 2.7e-7.
     - `chib0(1|3P01) > chic0(1|3P01) g g`: the 1/eps coefficient equals
       ONIA_IR_POLES to 7.5e-10 and 3.6e-11 at rest (5e-9, 1.3e-9 boosted;
       relative), with a dipole-dipole term of
@@ -582,6 +786,54 @@ of `ANS` (CT(1) finite, CT(2) the 1/eps coefficient), for the NLO layer. For
 independent evaluation of the research folder: 0.71157569957729 at
 sqrt(s) = 10.6 GeV, 0.72155466286996 at 7 GeV and 0.67519653345551 at 30 GeV,
 to 6e-15.
+
+`SLOOPMATRIX_NRQCD(P_PHYS, MU_L, ANS)` and
+`SLOOPMATRIX_THRES_NRQCD(P_PHYS, MU_L, ANS, PREC_ASKED, PREC_FOUND, RET_CODE)`
+(both two-P-wave outputs, virtual and loop-induced) return the result of
+`SLOOPMATRIX` (`SLOOPMATRIX_THRES`) with the counterterm added
+(`ONIA_ADD_NRQCD_CT(P_PHYS, MU_L, ANS)`, which adds `ONIA_NRQCD_CT` at the same
+point to ANS(1:3,0), and to ANS(1:3,1) with one squared split order): the
+result in the MS-bar scheme of NRQCD at MU_L, without the dipole-dipole pole
+(a loop-induced result without any pole: its counterterm has the P -> S terms
+too, "Infrared pole of two P waves").
+PREC_FOUND and RET_CODE are those of the loop matrix element. For
+`e+ e- > chic0 hc`, whose whole 1/eps is the dipole-dipole term, the 1/eps of
+the result is 1e-11 of that of the virtual (at 10.6 GeV).
+
+SLOOPMATRIX itself adds the counterterm with the options of
+`MadLoopParams.dat` (both two-P-wave outputs; the others ignore them):
+
+| Option | Default | |
+|---|---|---|
+| `#OniaNRQCDCounterterm` | `.FALSE.` | `.TRUE.`: SLOOPMATRIX (and SLOOPMATRIXHEL, SLOOPMATRIX_THRES, ...) returns the result with the counterterm added, at the NRQCD scale below, with the J_z and helicities selected |
+| `#OniaNRQCDScale` | `-1.0d0` | mu_L in GeV if positive; if negative, -OniaNRQCDScale x MU_R (-1: mu_L = MU_R). Not zero |
+
+(`ONIA_NRQCD_CT_INCLUDED()` and `ONIA_NRQCD_SCALE()` return them;
+`SLOOPMATRIX_NRQCD` and `SLOOPMATRIX_THRES_NRQCD` add the counterterm at their
+own MU_L whatever OniaNRQCDCounterterm, which they suspend during their call.)
+
+`check_sa` of both two-P-wave outputs prints, after the matrix element, the
+counterterm at the NRQCD scale of OniaNRQCDScale and the result with it (with
+OniaNRQCDCounterterm the matrix element itself, and then also the result
+without it); at the default scale mu_L = MU_R the finite part of the
+counterterm is zero and the result keeps no dipole-dipole pole (no pole at all
+for a loop-induced process). The
+loop-induced one also prints the poles of the matrix element. `result.dat` has
+the keys (after `2EPS`):
+
+| Key | Value |
+|---|---|
+| `NRQCD_MU_L` | the NRQCD scale mu_L (GeV) |
+| `NRQCD_INCLUDED` | 1 if the matrix element includes the counterterm (OniaNRQCDCounterterm; then FIN = SUM_FIN), else 0 |
+| `CT_FIN`, `CT_1EPS`, `CT_2EPS` | the counterterm CT(1:3) of `ONIA_NRQCD_CT` (the virtual's CT_2EPS = 0) |
+| `SUM_FIN`, `SUM_1EPS`, `SUM_2EPS` | the matrix element plus the counterterm |
+
+normalised as `FIN`, `1EPS`, `2EPS` of the same file: by Born x alpha_s/(2 pi)
+for the virtual (alpha_s/(2 pi) without a Born), not for a loop-induced process.
+`process_checks.LoopMatrixElementEvaluator.parse_check_output` (format
+`'dict'`) returns them as `nrqcd_mu_l`, `nrqcd_included`, `nrqcd_ct_finite`, `nrqcd_ct_1eps`,
+`nrqcd_ct_2eps`, `nrqcd_sum_finite`, `nrqcd_sum_1eps`, `nrqcd_sum_2eps`, when
+present; other outputs write none, and the tuple format is unchanged.
 
 With the first TIRust candidate with two dotted propagators (59aee45 and the
 bridge patch v3), every integral of `e+ e- > chic0 hc` is served in both

@@ -235,6 +235,25 @@ def onia_loop_info(matrix_element):
                 ipwaves=ipwaves, npwave=len(ipwaves))
 
 
+def tree_colour_survives(process):
+    """Whether the tree-level diagrams of the legs and coupling orders of a
+    (loop) process keep a colour structure after the colour projection of
+    its bound states: a loop-induced process ([sqrvirt=QCD]) has none, either
+    no tree-level diagram or only diagrams that the projection removes (e.g.
+    two colour-singlet pairs joined by one gluon)."""
+    import copy
+    import madgraph.core.diagram_generation as diagram_generation
+    import madgraph.core.color_amp as color_amp
+    tree = copy.copy(process)
+    tree.set('perturbation_couplings', [])
+    tree.set('has_born', True)
+    tree.set('NLO_mode', 'tree')
+    amplitude = diagram_generation.Amplitude(tree)
+    if not amplitude.get('diagrams'):
+        return False
+    return len(color_amp.ColorBasis(amplitude)) > 0
+
+
 def npwave(matrix_element):
     """The number of P-wave bound states of the (loop) matrix element."""
     if not has_onia(matrix_element):
@@ -967,6 +986,266 @@ def pwave_dipole_dipole(matrix_element, info, amp_to_jamp):
 
 
 #===============================================================================
+# Two P waves in a loop-induced process: the dipole-dipole pole
+#===============================================================================
+def li_tree_matrix_element(matrix_element):
+    """The tree-level HelasMatrixElement of the constituent process of a
+    loop-induced loop matrix element (the legs and coupling orders of its
+    process, as tree_colour_survives), or None without tree-level diagrams.
+    Its diagrams are those that the colour projection of the bound states
+    removes; with the pairs in other colour states they make the tree level
+    of the infrared pole of two P waves (pwave_poles_li)."""
+    import copy
+    import madgraph.core.diagram_generation as diagram_generation
+    import madgraph.core.helas_objects as helas_objects
+    tree = copy.copy(matrix_element.get('processes')[0])
+    tree.set('perturbation_couplings', [])
+    tree.set('has_born', True)
+    tree.set('NLO_mode', 'tree')
+    amplitude = diagram_generation.Amplitude(tree)
+    if not amplitude.get('diagrams'):
+        return None
+    return helas_objects.HelasMatrixElement(amplitude, gen_color=False)
+
+
+class _TreeAsBorn(object):
+    """A tree-level HelasMatrixElement seen as the Born of a loop matrix
+    element (for _swave_colour_basis)"""
+
+    def __init__(self, tree_me):
+        self.tree_me = tree_me
+
+    def get(self, name):
+        return self.tree_me.get(name)
+
+    def get_number_of_born_amplitudes(self):
+        return self.tree_me.get_number_of_amplitudes()
+
+    def get_born_diagrams(self):
+        return self.tree_me.get('diagrams')
+
+    def generate_color_amplitudes(self, basis, diagrams):
+        return self.tree_me.generate_color_amplitudes(basis, diagrams)
+
+
+def _li_side(struct, spec):
+    """One side of the colour data of the infrared pole of two P waves in a
+    loop-induced process: the colour string of the immutable string struct
+    (a colour basis key) with spec = (repl, insertion, deltas) applied: its
+    indices renamed by repl, times the insertion, times the adjoint delta
+    delta^xy = 2 Tr(T^x T^y) of each pair (x, y) in deltas (an octet P-wave
+    state whose S-wave state is a singlet: its octet index is that of the
+    gluon, '81'). spec None: the string alone (the loop side)."""
+    import madgraph.core.color_algebra as color_algebra
+    string = color_algebra.ColorString()
+    if spec is None:
+        string.from_immutable(struct)
+        return string
+    repl, insertion, deltas = spec
+    string.from_immutable(tuple((elem[0], tuple(repl.get(i, i) for i in elem[1]))
+                                for elem in struct))
+    if insertion is not None:
+        string.product(insertion.create_copy())
+    for x, y in deltas:
+        delta = color_algebra.ColorString([color_algebra.Tr(x, y)])
+        delta.coeff = fractions.Fraction(2)
+        string.product(delta)
+    return string
+
+
+def _colour_overlap(struct_a, spec_a, struct_b, spec_b, Nc=3):
+    """sum over colours of conj(side_a) side_b (_li_side; the indices summed
+    within each side kept apart), as (re, im) Fractions"""
+    import madgraph.core.color_algebra as color_algebra
+    import madgraph.core.color_amp as color_amp
+    linked = _li_side(struct_b, spec_b)
+    a = _li_side(struct_a, spec_a)
+    other = color_algebra.ColorString()
+    other.from_immutable(color_amp.ColorMatrix.fix_summed_indices(
+        linked.to_immutable(), a.to_immutable()))
+    other.coeff, other.is_imaginary, other.Nc_power = a.coeff, a.is_imaginary, a.Nc_power
+    product = linked.create_copy()
+    product.product(other.complex_conjugate())
+    re, im = color_algebra.ColorFactor([product]).full_simplify().set_Nc(Nc)
+    return fractions.Fraction(re), fractions.Fraction(im)
+
+
+def _li_charged_legs(matrix_element, info, pw):
+    """The coloured physical legs other than the P-wave state pw that its
+    soft current links to, as in pwave_soft_current: (number of the colour
+    index, representation of the colour charge, physical leg); the other
+    bound states count if they are colour octets."""
+    process = matrix_element.get('processes')[0]
+    model = process.get('model')
+    octet_index = dict((octet_leg(o), o) for o in info['onia'])
+    charged = []
+    for leg in process.get('legs'):
+        num = leg.get('number')
+        onium = leg.get('onium')
+        if onium:
+            o = octet_index.get(num)
+            if o is None or o is pw or o['C'] != 8:
+                continue
+            if abs(model.get_particle(leg.get('id')).get_color()) != 3:
+                continue
+            charged.append((num, 8, info['mapping'][num - 1]))
+            continue
+        colour = model.get_particle(leg.get('id')).get_color()
+        if colour in (1, 0):
+            continue
+        rep = 8 if colour == 8 else (colour if leg.get('state') else -colour)
+        charged.append((num, rep, info['mapping'][num - 1]))
+    return charged
+
+
+def _li_spec(contribution, index_set):
+    """The side spec (_li_side) of a contribution of pwave_poles_li for one
+    set of summed indices (0 or 1: the two sides of |a1|^2)"""
+    base = -4100 - 100 * index_set
+    a, fresh, c_new1, c_new2 = base - 1, base - 2, base - 3, base - 4
+    repl_p, repl_s = {}, {}
+    insertion = None
+    if contribution['type'] == 3:
+        pairs = ((contribution['label1'], contribution['k1'], contribution['nq1'], c_new1),
+                 (contribution['label2'], contribution['k2'], contribution['nq2'], c_new2))
+    else:
+        num, rep = contribution['num'], contribution['rep']
+        repl_s[num] = fresh
+        insertion = _colour_charge_string(rep, num, a, fresh)
+        pairs = ((contribution['label1'], contribution['k1'], contribution['nq1'], c_new1),)
+    for label, kind, n_q, c_new in pairs:
+        qeff = _qeff_insertion(label, kind, n_q, a, c_new, repl_p, repl_s)
+        if qeff is None:
+            continue
+        if insertion is None:
+            insertion = qeff
+        else:
+            insertion.product(qeff)
+    return repl_s, insertion, sorted(repl_p.items())
+
+
+def pwave_poles_li(matrix_element, tree_me, info, amp_to_jamp):
+    """The colour data of the infrared pole of a loop-induced process with
+    two P-wave bound states (ONIA_IR_POLES): its pole a1 is that of the
+    two-P-wave virtual at the amplitude level, alpha_s/(2 pi) X tree, with
+    the tree-level amplitudes of tree_me (li_tree_matrix_element) in other
+    colour and spin states of the pairs:
+    - type 1, 2: the P -> S term of P-wave state 1 (ONIA_IPW) or 2
+      (ONIA_IPW2), its pair in the S-wave state of pwave_aux_states, the
+      other one still a P wave, linked to a coloured leg (pwave_soft_current;
+      the other state if it is an octet);
+    - type 3: the dipole-dipole exchange, both pairs in S-wave states
+      (pwave_dipole_dipole).
+    Returns (contributions, xtt): one dict per contribution that the colour
+    allows, with type, label1 (label2), kind1 (kind2) (1 for Delta or D, 2
+    for T), cnorm1 (cnorm2) n_C'/n_C, leg (the physical leg of the link,
+    types 1, 2), amp_s and nflow of the tree colour basis of its states, and
+      x     X[(l, d')] = sum_colours conj(c_l) Q c'_d', c_l the strings of the
+            loop colour basis (the loop colour flows, sorted) and Q c'_d' those
+            of the tree colour basis with the colour of the contribution,
+            Q_k^a Q_eff^a (types 1, 2) or Q_eff1^e Q_eff2^e (type 3);
+    and xtt {(n, m): X[(d, d')] = sum_colours conj(Q c_d) Q' c'_d'} between
+    contributions n and m. Empty without tree level."""
+    import madgraph.loop.loop_color_amp as loop_color_amp
+
+    if tree_me is None:
+        return [], {}
+    pws = [info['onia'][i - 1] for i in info['ipwaves']]
+    process = matrix_element.get('processes')[0]
+    model = process.get('model')
+    basis = loop_color_amp.LoopColorBasis()
+    col_obj = [basis.colorize(d, model) for d in tree_me.get('base_amplitude').get('diagrams')]
+    onia_numbers = basis.get_onia_color_numbers(process)
+    keys_l = sorted(matrix_element.get('loop_color_basis').keys())
+    born = _TreeAsBorn(tree_me)
+    norm = {1: fractions.Fraction(1, 3), 8: fractions.Fraction(2)}
+
+    def kinds(label):
+        return ['Delta'] if label in ('18', '81') else ['D', 'T']
+
+    candidates = []
+    # the P -> S terms of each state, the other one keeping its colour
+    for s, pw in enumerate(pws):
+        if not _coloured_pair(matrix_element, pw):
+            continue
+        charged = _li_charged_legs(matrix_element, info, pw)
+        for colour, label in pwave_aux_states(pw):
+            if not charged:
+                break
+            projected = _swave_colour_basis(born, basis, col_obj, onia_numbers,
+                                            {octet_leg(pw): colour}, amp_to_jamp)
+            if projected is None:
+                continue
+            keys_s, amp_s, _ = projected
+            for num, rep, phys in charged:
+                for kind in kinds(label):
+                    candidates.append(dict(
+                        type=s + 1, label1=label, label2='  ', k1=kind, k2=None,
+                        kind1=2 if kind == 'T' else 1, kind2=0,
+                        cnorm1=norm[colour] / norm[pw['C']], cnorm2=fractions.Fraction(1),
+                        nq1=octet_leg(pw), nq2=None, num=num, rep=rep, leg=phys,
+                        keys_s=keys_s, amp_s=amp_s, nflow=len(keys_s)))
+    # the dipole-dipole exchange
+    pw1, pw2 = pws
+    if _coloured_pair(matrix_element, pw1) and _coloured_pair(matrix_element, pw2):
+        for colour1, label1 in pwave_aux_states(pw1):
+            for colour2, label2 in pwave_aux_states(pw2):
+                projected = _swave_colour_basis(
+                    born, basis, col_obj, onia_numbers,
+                    {octet_leg(pw1): colour1, octet_leg(pw2): colour2}, amp_to_jamp)
+                if projected is None:
+                    continue
+                keys_s, amp_s, _ = projected
+                for kind1 in kinds(label1):
+                    for kind2 in kinds(label2):
+                        candidates.append(dict(
+                            type=3, label1=label1, label2=label2, k1=kind1, k2=kind2,
+                            kind1=2 if kind1 == 'T' else 1, kind2=2 if kind2 == 'T' else 1,
+                            cnorm1=norm[colour1] / norm[pw1['C']],
+                            cnorm2=norm[colour2] / norm[pw2['C']],
+                            nq1=octet_leg(pw1), nq2=octet_leg(pw2), num=None, rep=None, leg=0,
+                            keys_s=keys_s, amp_s=amp_s, nflow=len(keys_s)))
+    contributions = []
+    for c in candidates:
+        c['specs'] = [_li_spec(c, 0), _li_spec(c, 1)]
+        xmat = {}
+        for il, kl in enumerate(keys_l):
+            for ib, ks in enumerate(c['keys_s']):
+                value = _colour_overlap(kl, None, ks, c['specs'][0])
+                if value != (0, 0):
+                    xmat[(il, ib)] = value
+        if xmat:
+            c['x'] = xmat
+            contributions.append(c)
+    xtt = {}
+    for n, a in enumerate(contributions):
+        for m, b in enumerate(contributions):
+            mat = {}
+            for ia, ka in enumerate(a['keys_s']):
+                for ib, kb in enumerate(b['keys_s']):
+                    value = _colour_overlap(ka, a['specs'][1], kb, b['specs'][0])
+                    if value != (0, 0):
+                        mat[(ia, ib)] = value
+            xtt[(n, m)] = mat
+    return contributions, xtt
+
+
+_LI_TREE_NAMES = [(re.compile(r'\bW\('), 'TW('), (re.compile(r'\bAMP\('), 'TAMP(')]
+
+
+def li_tree_names(calls):
+    """The HELAS calls of the tree-level amplitudes of li_tree_matrix_element
+    with the names of ONIA_LI_TREE_AMPS (onia_loop.f): wavefunctions TW,
+    amplitudes TAMP."""
+    result = []
+    for call in calls:
+        for pattern, name in _LI_TREE_NAMES:
+            call = pattern.sub(name, call)
+        result.append(call)
+    return result
+
+
+#===============================================================================
 # P-wave: the coefficient construction in dual numbers
 #===============================================================================
 _PW_UPDATE = re.compile(r'^CALL (?P<pre>\w*?)UPDATE_WL_(?P<r>\d+)_(?P<v>\d+)'
@@ -976,7 +1255,7 @@ _PW_CREATE = re.compile(r'^CALL (?P<pre>\w*?)CREATE_LOOP_COEFS'
                         r'\(WL\((?P<a>[^()]*)\),(?P<rest>[^()]*)\)$')
 
 
-def pwave_coef_construction_calls(calls, npwave=1):
+def pwave_coef_construction_calls(calls, npwave=1, loop_induced=False):
     """The double-precision coefficient construction of a P-wave output: the
     loop wavefunctions WL carry their derivative DWL in the relative
     momentum. The (dual) loop vertex routines are unchanged: their dual
@@ -994,15 +1273,21 @@ def pwave_coef_construction_calls(calls, npwave=1):
        WL' = U(WL,C0),  DWL' = U(DWL,C0) + U(WL,C1),
        DWL2' = U(DWL2,C0) + U(WL,C2),
        D2WL' = U(D2WL,C0) + U(DWL,C2) + U(DWL2,C1) + U(WL,C3);
-    the closed loops are merged by PW_CREATE_LOOP_COEFS2."""
+    the closed loops are merged by PW_CREATE_LOOP_COEFS2.
+
+    A loop-induced process (loop_induced) reduces every loop amplitude:
+    PW_LI_CREATE_LOOP_COEFS keeps the derivative and the value of each
+    closed loop apart, PW2_LI_CREATE_LOOP_COEFS (two P-wave states) its four
+    components (onia_loop.f, ONIA_LI_PW_PASS)."""
 
     result = []
     for entry in calls:
-        result.append('\n'.join(_pwave_coef_statements(entry.split('\n'), npwave)))
+        result.append('\n'.join(_pwave_coef_statements(entry.split('\n'), npwave,
+                                                       loop_induced)))
     return result
 
 
-def _pwave_coef_statements(statements, npwave=1):
+def _pwave_coef_statements(statements, npwave=1, loop_induced=False):
     """pwave_coef_construction_calls for the statements of one entry"""
     result = []
     for call in statements:
@@ -1029,8 +1314,9 @@ def _pwave_coef_statements(statements, npwave=1):
                 u % ('WL', 'COEFS2', 'TWL'), add % 'DWL2',
                 u % ('WL', 'COEFS0', 'WL({b})')]).format(**d))
         elif create and npwave == 2:
-            result.append('CALL {pre}PW_CREATE_LOOP_COEFS2(WL({a}),DWL({a}),DWL2({a}),'
-                          'D2WL({a}),{rest})'.format(**create.groupdict()))
+            name = 'PW2_LI_CREATE_LOOP_COEFS' if loop_induced else 'PW_CREATE_LOOP_COEFS2'
+            result.append(('CALL {pre}' + name + '(WL({a}),DWL({a}),DWL2({a}),'
+                           'D2WL({a}),{rest})').format(**create.groupdict()))
         elif update:
             d = update.groupdict()
             d['rout'] = int(d['r']) + int(d['v'])
@@ -1041,7 +1327,8 @@ def _pwave_coef_statements(statements, npwave=1):
                 'CALL {pre}UPDATE_WL_{r}_{v}(WL({a}),{n},COEFS1,{m},{k},TWL)',
                 'CALL {pre}PW_ADD_WL(TWL,{rout},{n},{k},DWL({b}))']).format(**d))
         elif create:
-            result.append('CALL {pre}PW_CREATE_LOOP_COEFS(WL({a}),DWL({a}),{rest})'
+            name = 'PW_LI_CREATE_LOOP_COEFS' if loop_induced else 'PW_CREATE_LOOP_COEFS'
+            result.append(('CALL {pre}' + name + '(WL({a}),DWL({a}),{rest})')
                           .format(**create.groupdict()))
         elif 'UPDATE_WL' in text.upper() or 'LOOP_COEFS' in text.upper() or \
                 'TERMINAL_WL' in text.upper():

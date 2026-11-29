@@ -134,18 +134,37 @@ class TestLoopOniaGeneration(unittest.TestCase):
         return mes.get_matrix_elements()[0]
 
     def test_refused_processes(self):
-        """MadLoop: only [virt=QCD] with S-wave bound states and at most two
-        P-wave bound states is accepted. [QCD] and [real=QCD] go to the FKS
-        subtraction (fks_onia.check_nlo_onia), which accepts them."""
+        """MadLoop: [virt=QCD] and [sqrvirt=QCD] (loop-induced) with S-wave
+        bound states and at most two P-wave bound states are accepted. [QCD]
+        and [real=QCD] go to the FKS subtraction (fks_onia.check_nlo_onia),
+        which accepts them."""
         for process in ['g g > etac(1|1S01) [real=QCD]', 'g g > etac(1|1S01) [QCD]']:
             self.cmd.exec_cmd('generate %s' % process, printcmd=False, errorhandling=False)
             self.assertTrue(self.cmd._fks_multi_proc['born_processes'])
-        refused = ['g g > etac(1|1S01) [sqrvirt=QCD]',
-                   'g g > etac(1|1S01) [virt=QED]',
-                   'e+ e- > chic0(1|3P01) chic2(1|3P21) hc(1|1P11) [virt=QCD]']
+        refused = ['g g > etac(1|1S01) [virt=QED]',
+                   'e+ e- > chic0(1|3P01) chic2(1|3P21) hc(1|1P11) [virt=QCD]',
+                   'e+ e- > chic0(1|3P01) chic2(1|3P21) hc(1|1P11) [sqrvirt=QCD]']
         for process in refused:
             self.assertRaises(madgraph.InvalidCmd, lambda p=process: self.cmd.exec_cmd(
                               'generate %s' % p, printcmd=False, errorhandling=False))
+
+    def test_loop_induced_tree_colour(self):
+        """Loop-induced processes ([sqrvirt=QCD]) with S-wave bound states:
+        loop_onia.tree_colour_survives tells whether tree-level diagrams keep
+        a colour structure after the colour projection of the bound states.
+        Upsilon > etac a (QED=1) has only one-gluon diagrams between the two
+        singlets, which vanish; g g > etac has a Born. The tree-level diagrams
+        of g g > Jpsi Upsilon keep their colour but vanish by C parity (two
+        gluons on each quark line), which the check cannot see: the exporter
+        only warns, and SLOOPMATRIX warns when the poles do not vanish."""
+        cases = [('Upsilon(1|3S11) > etac(1|1S01) a QED=1 / t t~ [sqrvirt=QCD]', False),
+                 ('g g > etac(1|1S01) [sqrvirt=QCD]', True),
+                 ('g g > Jpsi(1|3S11) Upsilon(1|3S11) QED=0 / t t~ [sqrvirt=QCD]', True)]
+        for process, survives in cases:
+            amp = self.generate(process)[0]
+            self.assertFalse(amp.get('process').get('has_born'), process)
+            self.assertEqual(loop_onia.tree_colour_survives(amp.get('process')), survives,
+                             process)
 
     def test_decays_refused(self):
         """The one-loop virtual of a decaying bound state: alone in the
@@ -268,6 +287,129 @@ class TestLoopOniaGeneration(unittest.TestCase):
         self.assertEqual(info['jz'], [(-2,), (-1,), (0,), (1,), (2,)])
         self.assertFalse(loop_onia.has_pwave(
             self.matrix_element('g g > etac(1|1S01) [virt=QCD]')))
+
+    def test_two_pwave_loop_induced_pole_colour(self):
+        """chib0 > hc a [sqrvirt=QCD]: the tree level of the infrared pole of
+        two P waves (loop_onia.li_tree_matrix_element: b b~ > c c~ a through
+        one gluon, the photon on any of the four quark lines) and its colour
+        (pwave_poles_li): both singlet pairs in octets joined by the
+        gluon of the exchange, one loop flow and one tree flow, X_LT = 4 and
+        X_TT = 16 = X_LT^2 (the loop flow of norm 1: the colour space of two
+        colour singlets and a photon is one-dimensional)."""
+        import madgraph.loop.loop_exporters as loop_exporters
+        amp_to_jamp = self.exporter().get_amp_to_jamp_map
+        me = self.matrix_element('chib0(1|3P01) > hc(1|1P11) a QED=1 / t t~ [sqrvirt=QCD]')
+        info = loop_onia.onia_loop_info(me)
+        tree = loop_onia.li_tree_matrix_element(me)
+        self.assertEqual(len(tree.get('diagrams')), 4)
+        self.assertEqual(tree.get_number_of_amplitudes(), 4)
+        self.assertEqual(sorted(set(l[0][0] for l in tree.get_used_lorentz())), ['FFV1'])
+        terms, xtt = loop_onia.pwave_poles_li(me, tree, info, amp_to_jamp)
+        # no coloured leg but the pairs: only the dipole-dipole exchange
+        self.assertEqual([(t['type'], t['label1'], t['label2'], t['nflow']) for t in terms],
+                         [(3, '18', '18', 1)])
+        self.assertEqual((terms[0]['cnorm1'], terms[0]['cnorm2']), (6, 6))
+        self.assertEqual(len(me.get('loop_color_basis')), 1)
+        F = fractions.Fraction
+        self.assertEqual(terms[0]['x'], {(0, 0): (F(4), F(0))})
+        self.assertEqual(xtt, {(0, 0): {(0, 0): (F(16), F(0))}})
+        calls = loop_onia.li_tree_names(['CALL FFV1_0(W(3),W(4),W(10),GC_5,AMP(1))'])
+        self.assertEqual(calls, ['CALL FFV1_0(TW(3),TW(4),TW(10),GC_5,TAMP(1))'])
+
+    def test_two_pwave_loop_induced_octet_pole_colour(self):
+        """chib0 > etac(1|1P18) g [sqrvirt=QCD] (loop-induced: its tree
+        vanishes, a single gluon makes no 1P1 pair): the contributions of the
+        infrared pole with a colour-octet P-wave state (pwave_poles_li), the
+        P -> S term of chib0 linked to the octet state (leg 2) and to the
+        gluon (leg 3), that of the octet (88, T) linked to the gluon, and the
+        dipole-dipole exchange with the octet in an S-wave singlet (81) or
+        octet (88, D and T); their loop-tree colour that of the virtual
+        (_colour_contract, the octet index of the P-wave state renamed to that
+        of the gluon instead of the adjoint delta)."""
+        amp_to_jamp = self.exporter().get_amp_to_jamp_map
+        me = self.matrix_element('chib0(1|3P01) > etac(1|1P18) g QED=0 / t t~ [sqrvirt=QCD]')
+        info = loop_onia.onia_loop_info(me)
+        tree = loop_onia.li_tree_matrix_element(me)
+        terms, xtt = loop_onia.pwave_poles_li(me, tree, info, amp_to_jamp)
+        self.assertEqual([(t['type'], t['label1'], t['label2'].strip(), t['kind1'], t['kind2'],
+                           t['leg']) for t in terms],
+                         [(1, '18', '', 1, 0, 2), (1, '18', '', 1, 0, 3), (2, '88', '', 2, 0, 3),
+                          (3, '18', '81', 1, 1, 0), (3, '18', '88', 1, 1, 0),
+                          (3, '18', '88', 1, 2, 0)])
+        keys_l = sorted(me.get('loop_color_basis').keys())
+        for t in terms:
+            repl_s, insertion, deltas = t['specs'][0]
+            for (il, ib), value in t['x'].items():
+                self.assertEqual(value, loop_onia._colour_contract(
+                    keys_l[il], t['keys_s'][ib], dict(deltas), repl_s, insertion))
+        F = fractions.Fraction
+        self.assertEqual((terms[3]['cnorm1'], terms[3]['cnorm2']), (F(6), F(1, 6)))
+        self.assertEqual(xtt[(3, 3)], {(0, 0): (F(2), F(0))})
+
+    def test_two_pwave_result_dat_keys(self):
+        """The result.dat of check_sa with two P-wave bound states: the NRQCD
+        scale, counterterm and sum read by parse_check_output (dict), the
+        tuple format unchanged."""
+        import madgraph.various.process_checks as process_checks
+        text = '\n'.join([
+            'PS 4.7 0.0 0.0 0.0', 'EXP -2', 'BORN 0.0', 'FIN 3.0E-09', '1EPS -7.0E-10',
+            '2EPS 9.0E-11', 'NRQCD_MU_L 9.4', 'NRQCD_INCLUDED 0.0', 'CT_FIN 0.0', 'CT_1EPS 7.0E-10',
+            'CT_2EPS -9.0E-11', 'SUM_FIN 3.0E-09', 'SUM_1EPS 0.0', 'SUM_2EPS 0.0',
+            'ASO2PI 0.03', 'RETCODE 213', 'ACC 1.0E-13'])
+        evaluator = process_checks.LoopMatrixElementEvaluator
+        res = evaluator.parse_check_output(text, format='dict')
+        self.assertEqual((res['nrqcd_mu_l'], res['nrqcd_included'], res['nrqcd_ct_1eps'],
+                          res['nrqcd_ct_2eps']), (9.4, 0., 7.0e-10, -9.0e-11))
+        self.assertEqual((res['nrqcd_ct_finite'], res['nrqcd_sum_finite'],
+                          res['nrqcd_sum_1eps'], res['nrqcd_sum_2eps']), (0., 3.0e-9, 0., 0.))
+        self.assertEqual((res['finite'], res['1eps'], res['2eps']), (3.0e-9, -7.0e-10, 9.0e-11))
+        self.assertEqual(evaluator.parse_check_output(text)[0], (3.0e-9, 0., -7.0e-10, 9.0e-11, -2))
+        self.assertNotIn('nrqcd_mu_l', evaluator.parse_check_output('FIN 1.0', format='dict'))
+
+    def test_two_pwave_check_sa(self):
+        """check_sa of the two-P-wave outputs (check_sa.inc of the virtual,
+        check_sa_loop_induced.inc): the NRQCD counterterm of ONIA_NRQCD_CT
+        (CT(1:2) of the virtual, CT(1:3) loop-induced) at the NRQCD scale
+        OniaNRQCDScale of MadLoopParams.dat (ONIA_NRQCD_SCALE), printed with
+        the sum (the matrix element itself when SLOOPMATRIX includes it,
+        ONIA_NRQCD_CT_INCLUDED) and written to result.dat (NRQCD_MU_L,
+        NRQCD_INCLUDED, CT_*, SUM_*), only with two P-wave bound states; the
+        loop-induced one also prints the poles."""
+        import madgraph.iolibs.file_writers as writers
+        tdir = os.path.join(mg_root, 'madgraph', 'iolibs', 'template_files', 'loop_optimized')
+        keys = ['NRQCD_MU_L', 'CT_FIN', 'CT_1EPS', 'CT_2EPS', 'SUM_FIN', 'SUM_1EPS', 'SUM_2EPS']
+        once = ['ONIA_MU_L=%(proc_prefix)sONIA_NRQCD_SCALE()',
+                'ONIA_INCLUDED=%(proc_prefix)sONIA_NRQCD_CT_INCLUDED()']
+        tmp = tempfile.mkdtemp()
+        try:
+            for name, call, li in (
+                    ('check_sa.inc', 'ONIA_NRQCD_CT(P,ONIA_MU_L,ONIA_CT(1:2))', False),
+                    ('check_sa_loop_induced.inc', 'ONIA_NRQCD_CT(P,ONIA_MU_L,ONIA_CT)', True)):
+                text = open(os.path.join(tdir, name)).read()
+                for pw2 in (True, False):
+                    writer = writers.FortranWriter(os.path.join(tmp, 'check_sa.f'))
+                    lines = writer.preprocess_template(
+                        text, context={'Onia': True, 'OniaPwave2': pw2, 'UseDensity': False})
+                    writer.close()
+                    body = '\n'.join(lines)
+                    tag = (name, pw2)
+                    self.assertEqual(body.count(call), 1 if pw2 else 0, tag)
+                    for text_once in once:
+                        self.assertEqual(body.count(text_once), 1 if pw2 else 0, (tag, text_once))
+                    self.assertEqual('With counterterm finite' in body, pw2, tag)
+                    self.assertEqual('Without counterterm finite' in body, pw2, tag)
+                    # with OniaNRQCDCounterterm, the matrix element includes it
+                    self.assertEqual(body.count('(included in the matrix element above:'),
+                                     1 if pw2 else 0, tag)
+                    self.assertEqual(body.count('IF (ONIA_INCLUDED) THEN'), 4 if pw2 else 0, tag)
+                    for key in keys:
+                        self.assertEqual(body.count("'%s'," % key), 1 if pw2 else 0, (tag, key))
+                    # NRQCD_INCLUDED: 1 or 0
+                    self.assertEqual(body.count("'NRQCD_INCLUDED',"), 2 if pw2 else 0, tag)
+                    if li:
+                        self.assertEqual('Matrix element 1eps' in body, pw2, tag)
+        finally:
+            shutil.rmtree(tmp)
 
     def test_two_pwave_projection_data(self):
         """e+ e- > chic0 hc: two P-wave bound states, in the order of their dual
@@ -510,6 +652,21 @@ class TestPwaveCoefficientCalls(unittest.TestCase):
             u % ('WL', 'COEFS0', 'WL(1,0,1,1)')])
         self.assertEqual(out[1], 'CALL ML5_0_PW_CREATE_LOOP_COEFS2(WL(1,0,1,2),DWL(1,0,1,2),'
                                  'DWL2(1,0,1,2),D2WL(1,0,1,2),2,4,1,2,1,92,H)')
+
+    def test_two_pwave_loop_induced_calls(self):
+        """A loop-induced process with two P-wave states: the closed loops keep
+        their four components apart (PW2_LI_CREATE_LOOP_COEFS, without the
+        colour and helicity arguments of amplitude reduction), in both
+        precisions."""
+        calls = ['CALL ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,2),2,4,1,2,1)']
+        out = loop_onia.pwave_coef_construction_calls(calls, npwave=2, loop_induced=True)
+        self.assertEqual(out, ['CALL ML5_0_PW2_LI_CREATE_LOOP_COEFS(WL(1,0,1,2),'
+                               'DWL(1,0,1,2),DWL2(1,0,1,2),D2WL(1,0,1,2),2,4,1,2,1)'])
+        out = loop_onia.pwave_dual_names(loop_onia.pwave_coef_construction_calls(
+            ['CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,2),2,4,1,2,1)'], npwave=2,
+            loop_induced=True), mp=True)
+        self.assertEqual(out, ['CALL MP_ML5_0_PW2_LI_CREATE_LOOP_COEFS(WL(1,0,1,2),'
+                               'DWL(1,0,1,2),DWL2(1,0,1,2),D2WL(1,0,1,2),2,4,1,2,1)'])
 
     def test_mp_calls(self):
         """The quadruple-precision calls: MP_ updaters, MPPW names."""

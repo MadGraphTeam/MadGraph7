@@ -67,6 +67,24 @@
 !     to three digits at high energy (docs/onia_loop.md). The quadruple-
 !     precision rescue (4, 5) is unchanged. Other outputs ignore it.
 
+#OniaNRQCDCounterterm
+!.FALSE.
+! Default :: .FALSE.
+!     Outputs with two P-wave bound states only: .TRUE. adds to the result of
+!     SLOOPMATRIX the MS-bar NRQCD counterterm ONIA_NRQCD_CT at the NRQCD
+!     scale OniaNRQCDScale: the virtual without the pole of the dipole-dipole
+!     exchange between them, or the loop-induced |M|^2 without its infrared
+!     pole (the dipole-dipole exchange and the P -> S terms, of a colour-octet
+!     P-wave state for example). .FALSE.: the plain QCD result. Other outputs
+!     ignore it.
+
+#OniaNRQCDScale
+!-1.0d0
+! Default :: -1.0d0
+!     The NRQCD scale mu_L of OniaNRQCDCounterterm and of the counterterm
+!     that check_sa prints: in GeV if positive; if negative, -OniaNRQCDScale
+!     times the renormalisation scale MU_R (-1: mu_L = MU_R). Not zero.
+
 !     When using quadruple precision with Ninja, NinjaRS, TIRust or CutTools, the reduction will
 !     always be done in quadruple precision, but the parameters below allow you to
 !     chose if you want to also recompute the *integrand* in quadruple precision.

@@ -102,6 +102,15 @@ C
 ## if(Onia) {
       LOGICAL %(proc_prefix)sONIA_HEL_LIVE
 ## }
+## if(Onia and LoopInduced) {
+C     A loop-induced process with bound states (loop_matrix.f)
+      INTEGER %(proc_prefix)sONIA_LI_NPROJ, ONIA_IP
+      LOGICAL ONIA_LI_S(NLOOPGROUPS)
+## if(OniaPwave) {
+      LOGICAL %(proc_prefix)sMP_ONIA_LI_PW_PASS
+      INTEGER ONIA_PASS
+## }
+## }
 ## if(OniaPwave) {
       LOGICAL %(proc_prefix)sMP_ONIA_PW_DIRECTION
       INTEGER ONIA_ILZ
@@ -380,6 +389,12 @@ ELSE
   CALL %(proc_prefix)sONIA_PREPARE(P)
 ENDIF
 ## }
+## if(LoopInduced) {
+CALL %(proc_prefix)sONIA_LI_RESET()
+DO I=1,NLOOPGROUPS
+  ONIA_LI_S(I)=.TRUE.
+ENDDO
+## }
 ## }
 DO H=1,NCOMB
   IF ((HELPICKED.EQ.H).OR.((HELPICKED.EQ.-1).AND.(CHECKPHASE.OR.(.NOT.HELDOUBLECHECKED).OR.(GOODHEL(H).GT.-HELOFFSET.AND.GOODHEL(H).NE.0)))) THEN
@@ -449,6 +464,10 @@ C The coefficient were already computed previously with another CTMode, so we ca
 	ENDIF
   ENDDO
 ENDDO
+## if(Onia and OniaPwave and LoopInduced) {
+C The value coefficients and the propagator derivatives of this direction
+  CALL %(proc_prefix)sONIA_LI_PW_CLEAR()
+## }
 ## }
 
   IF (COMPUTE_INTEGRAND_IN_QP) THEN
@@ -496,11 +515,13 @@ C   Copy back to the quantities computed in DP in the QP containers (but only th
 3000 CONTINUE
   MP_UVCT_REQ_SO_DONE=.TRUE.
 ## if(OniaPwave) {
+## if(not LoopInduced) {
 C The P-wave bound state: the counterterm amplitudes with their effective
 C Born (onia_loop.f)
   CALL %(proc_prefix)sMP_ONIA_PW_CT(H,HEL_MULT,ANS)
+## }
 ## } else {
-## if(Onia) {
+## if(Onia and not LoopInduced) {
 C The bound states: the Born amplitudes are replaced by the effective Born
 C of this constituent helicity configuration
   IF (COMPUTE_INTEGRAND_IN_QP) THEN
@@ -579,8 +600,22 @@ C   Copy back to the coefficients computed in DP in the QP containers
 
   4000 CONTINUE
   MP_LOOP_REQ_SO_DONE=.TRUE.
-## if(OniaPwave) {
+## if(OniaPwave and not LoopInduced) {
   ENDDO
+## }
+## if(Onia and OniaPwave and LoopInduced) {
+C A loop-induced process with a P-wave bound state: for this direction the
+C reduction of the derivative of the loop amplitudes (pass 1) and, on the
+C first direction, of their value (pass 2), in quadruple precision; with two P-wave states, for
+C this pair of directions, their mixed derivative (pass 1), and on the
+C pair of each pass their derivatives d/d eps1 (2) and d/d eps2 (3) and
+C their value (4)
+## if(OniaPwave2) {
+  DO ONIA_PASS=1,4
+## } else {
+  DO ONIA_PASS=1,2
+## }
+  IF (.NOT.%(proc_prefix)sMP_ONIA_LI_PW_PASS(H,ONIA_ILZ,ONIA_PASS,AMPL)) CYCLE
 ## }
 
 ## if(AmplitudeReduction) {
@@ -642,6 +677,23 @@ C precision variable) to the AMPL multiple precision array.
 ## if(ComputeColorFlows) {
   IF (DIRECT_ME_COMPUTATION) THEN
 ## }
+## if(Onia and LoopInduced) {
+C The bound states: the loop amplitudes of this constituent helicity
+C configuration projected on the bound states (loop_matrix.f)
+## if(OniaPwave) {
+C (the integrand of a P wave is always computed in quadruple precision)
+  CALL %(proc_prefix)sMP_ONIA_LI_ADD_PW(H,ONIA_ILZ,ONIA_PASS,AMPL)
+## } else {
+  IF (COMPUTE_INTEGRAND_IN_QP) THEN
+    CALL %(proc_prefix)sMP_ONIA_LI_ADD(H,AMPL)
+  ELSE
+    CALL %(proc_prefix)sONIA_LI_ADD(H,DP_AMPL)
+  ENDIF
+## }
+  DO J=1,NLOOPGROUPS
+    ONIA_LI_S(J)=ONIA_LI_S(J).AND.S(1,J)
+  ENDDO
+## } else {
   DO I=1,NLOOPAMPS
 ## if(not LoopInduced) {
     DO J=1,NBORNAMPS
@@ -714,16 +766,21 @@ C During the evaluation of the AMPL, we had stored the stability in S(1,*) so we
       ENDIF
     ENDDO
   ENDDO
+## }
 
 ## if(ComputeColorFlows) {
   ENDIF
+## }
+## if(Onia and OniaPwave and LoopInduced) {
+  ENDDO
+  ENDDO
 ## }
   
 ## }
 
 
 
-## if(ComputeColorFlows){
+## if(ComputeColorFlows and not (Onia and LoopInduced)){
 C We should compute the color flow either if it contributes to the final result (i.e. not used just for the filtering), or if the computation is only done from the color flows
 IF (((.NOT.DIRECT_ME_COMPUTATION).AND.ME_COMPUTATION_FROM_JAMP).OR.((H.EQ.USERHEL.OR.USERHEL.EQ.-1).and.(POLARIZATIONS(0,0).eq.-1.or.%(proc_prefix)sIS_HEL_SELECTED(H)))) THEN
 C The cumulative quantities must only be computed if that helicity contributes according to user request (second argument of the subroutine below).
@@ -781,6 +838,57 @@ ENDIF
   ENDIF
 ENDDO
 
+## if(Onia and LoopInduced) {
+C The bound states: the squares of the projected loop amplitudes
+C (loop_matrix.f), in the precision of the integrand
+DO ONIA_IP=1,%(proc_prefix)sONIA_LI_NPROJ()
+  IF (COMPUTE_INTEGRAND_IN_QP) THEN
+    CALL %(proc_prefix)sMP_ONIA_LI_COPY(ONIA_IP,AMPL)
+  ELSE
+    CALL %(proc_prefix)sONIA_LI_COPY(ONIA_IP,DP_AMPL)
+  ENDIF
+  DO I=1,NLOOPAMPS
+    DO J=1,NLOOPAMPS
+      ITEMP = %(proc_prefix)sML5SQSOINDEX(%(proc_prefix)sML5SOINDEX_FOR_LOOP_AMP(I),%(proc_prefix)sML5SOINDEX_FOR_LOOP_AMP(J))
+      IF (COMPUTE_INTEGRAND_IN_QP) THEN
+        CFTOT=CMPLX(CF_N(I,J)/REAL(ABS(CF_D(I,J)),KIND=16),0.0e0_16,KIND=16)
+        IF(CF_D(I,J).LT.0) CFTOT=CFTOT*IMAG1
+        TEMP2(1) = REAL(CFTOT*AMPL(1,I)*CONJG(AMPL(1,J)),KIND=16)
+        TEMP2(2) = REAL(CFTOT*(AMPL(2,I)*CONJG(AMPL(1,J)) + AMPL(1,I)*CONJG(AMPL(2,J))),KIND=16)
+        TEMP2(3) = REAL(CFTOT*(AMPL(3,I)*CONJG(AMPL(1,J)) + AMPL(1,I)*CONJG(AMPL(3,J))+AMPL(2,I)*CONJG(AMPL(2,J))),KIND=16)
+      ELSE
+        DP_CFTOT=CMPLX(CF_N(I,J)/REAL(ABS(CF_D(I,J)),KIND=8),0.0d0,KIND=8)
+        IF(CF_D(I,J).LT.0) DP_CFTOT=DP_CFTOT*DP_IMAG1
+        DP_TEMP2(1) = REAL(DP_CFTOT*DP_AMPL(1,I)*DCONJG(DP_AMPL(1,J)),KIND=8)
+        DP_TEMP2(2) = REAL(DP_CFTOT*(DP_AMPL(2,I)*DCONJG(DP_AMPL(1,J)) + DP_AMPL(1,I)*DCONJG(DP_AMPL(2,J))),KIND=8)
+        DP_TEMP2(3) = REAL(DP_CFTOT*(DP_AMPL(3,I)*DCONJG(DP_AMPL(1,J)) + DP_AMPL(1,I)*DCONJG(DP_AMPL(3,J))+DP_AMPL(2,I)*DCONJG(DP_AMPL(2,J))),KIND=8)
+      ENDIF
+      IF (I.LE.NCTAMPS) THEN
+        IF (.NOT.FILTER_SO.OR.SQSO_TARGET.EQ.ITEMP) THEN
+          DO K=1,3
+            IF (COMPUTE_INTEGRAND_IN_QP) THEN
+              ANS(K,ITEMP)=ANS(K,ITEMP)+TEMP2(K)
+              ANS(K,0)=ANS(K,0)+TEMP2(K)
+            ELSE
+              ANSDP(K,ITEMP)=ANSDP(K,ITEMP)+DP_TEMP2(K)
+              ANSDP(K,0)=ANSDP(K,0)+DP_TEMP2(K)
+            ENDIF
+          ENDDO
+        ENDIF
+      ELSE
+        DO K=1,3
+          IF (COMPUTE_INTEGRAND_IN_QP) THEN
+            LOOPRES(K,ITEMP,I-NCTAMPS)=LOOPRES(K,ITEMP,I-NCTAMPS)+DBLE(TEMP2(K))
+          ELSE
+            LOOPRES(K,ITEMP,I-NCTAMPS)=LOOPRES(K,ITEMP,I-NCTAMPS)+DP_TEMP2(K)
+          ENDIF
+        ENDDO
+        S(ITEMP,I-NCTAMPS)=ONIA_LI_S(I-NCTAMPS)
+      ENDIF
+    ENDDO
+  ENDDO
+ENDDO
+## }
 
 C If we were not computing the integrand in QP, then we were already updating ANSDP all along, so that fetching it here from the QP ANS(:,:) should not be done.
 IF (COMPUTE_INTEGRAND_IN_QP) THEN

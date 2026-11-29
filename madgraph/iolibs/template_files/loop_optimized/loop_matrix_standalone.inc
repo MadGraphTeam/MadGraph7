@@ -85,9 +85,18 @@ C        DIRECT_ME_COMPUTATION    = Each loop amplitude is squared individually 
 C        ME_COMPUTATION_FROM_JAMP = Amplitudes are first projected onto color flows (many less of them) which are then squared to form the ME.
 C     When setting both computation method to .TRUE., their systematic comparisons will be printed out.
 ## if(LoopInduced) {
+## if(Onia) {
+C     Bound states: the loop amplitudes of all constituent helicity
+C     configurations are projected on the bound states before they are
+C     squared (onia_loop.f, ONIA_LI_ADD), which only the direct computation
+C     does
+      DATA DIRECT_ME_COMPUTATION/.TRUE./
+      DATA ME_COMPUTATION_FROM_JAMP/.FALSE./
+## } else {
       DATA DIRECT_ME_COMPUTATION/.FALSE./
 c     When using this MadLoop output for integration with MadEvent, ME_COMPUTATION_FROM_JAMP *must* be set to .True. because it is necessary to compute the AMP2 setting up the multichanneling. 
       DATA ME_COMPUTATION_FROM_JAMP/.TRUE./
+## }
 ## } else {
       DATA DIRECT_ME_COMPUTATION/.TRUE./
       DATA ME_COMPUTATION_FROM_JAMP/.FALSE./
@@ -327,6 +336,16 @@ C     units of rounding per term
 ## }
 ## if(OniaPwave) {
       LOGICAL %(proc_prefix)sONIA_PW_DIRECTION, %(proc_prefix)sONIA_PW_CT_INPUT
+## }
+## if(Onia and LoopInduced) {
+C     A loop-induced process with bound states: the pairs of a signature of
+C     the other helicities and a J_z combination of the bound states, and
+C     the stability of each loop group over all constituent helicities
+      INTEGER %(proc_prefix)sONIA_LI_NPROJ, ONIA_IP
+      LOGICAL ONIA_LI_S(NLOOPGROUPS)
+## if(OniaPwave) {
+      LOGICAL %(proc_prefix)sONIA_LI_PW_PASS
+## }
 ## }
       INTEGER SET_RET_CODE_U
 ## if(LoopInduced){
@@ -749,6 +768,15 @@ C SLOOPMATRIXHEL for MadFKS, not the constituent ones.
     WRITE(*,*) '##INFO: Helicity filter deactivated for processes with bound states.'
     HelicityFilterLevel = 0
   ENDIF
+## if(LoopInduced) {
+C A loop-induced process with bound states squares the loop amplitudes
+C after the sum over the constituent helicities: the loop filter, which
+C evaluates the helicities one at a time on the first points, is off.
+  IF (UseLoopFilter) THEN
+    WRITE(*,*) '##INFO: Loop filter deactivated for loop-induced processes with bound states.'
+    UseLoopFilter = .FALSE.
+  ENDIF
+## }
 ## }
 C Disable the helicity filter for 2>1 and 1>2 processes.
 C In the c.m. frame one particle is then at rest (the
@@ -1308,6 +1336,14 @@ ENDIF
 C The effective Born amplitudes of the bound states for this PS point
 CALL %(proc_prefix)sONIA_PREPARE(P)
 ONIA_CTSQ=0.0d0
+## if(LoopInduced) {
+C (a loop-induced process: the spin projectors, and the projected loop
+C amplitudes cleared)
+CALL %(proc_prefix)sONIA_LI_RESET()
+DO I=1,NLOOPGROUPS
+  ONIA_LI_S(I)=.TRUE.
+ENDDO
+## }
 ## }
 DO H=1,NCOMB
   IF ((HELPICKED.EQ.H).OR.((HELPICKED.EQ.-1).AND.(CHECKPHASE.OR.(.NOT.HELDOUBLECHECKED).OR.(GOODHEL(H).GT.-HELOFFSET.AND.GOODHEL(H).NE.0)))) THEN
@@ -1365,6 +1401,10 @@ C The coefficient were already computed previously with another CTMode, so we ca
       AMPL(K,I)=(0.0d0,0.0d0)
     ENDDO
   ENDDO
+## if(Onia and OniaPwave and LoopInduced) {
+C The value coefficients and the propagator derivatives of this direction
+  CALL %(proc_prefix)sONIA_LI_PW_CLEAR()
+## }
 ## }
 
 C Helas calls for the born amplitudes and counterterms associated to given loops
@@ -1381,7 +1421,7 @@ c FeynRules, there are none of these type of counterterms.
   %(uvct_helas_calls)s
 3000 CONTINUE
   UVCT_REQ_SO_DONE=.TRUE.
-## if(OniaPwave) {
+## if(OniaPwave and not LoopInduced) {
 C The P-wave bound state: the counterterm amplitudes (pass 1: derivative,
 C pass 2: value) with their effective Born; with two P-wave states the
 C four components of each pair of directions
@@ -1392,7 +1432,7 @@ C four components of each pair of directions
 ## }
   IF (.NOT.%(proc_prefix)sONIA_PW_CT_INPUT(H,ONIA_PASS,AMP,AMPL)) CYCLE
 ## } else {
-## if(Onia) {
+## if(Onia and not LoopInduced) {
 C The bound states: the Born amplitudes are replaced by the effective Born
 C of this constituent helicity configuration
   CALL %(proc_prefix)sONIA_EFFECTIVE_BORN(H,AMP)
@@ -1443,18 +1483,32 @@ C goes to ANS(K,1) and ANS(K,0): they are accumulated in registers instead.
   ENDDO
   ENDIF
 ## }
-## if(OniaPwave) {
+## if(OniaPwave and not LoopInduced) {
   ENDDO
 ## }
   
   %(coef_construction)s
 4000 CONTINUE
   LOOP_REQ_SO_DONE=.TRUE.
-## if(OniaPwave) {
+## if(OniaPwave and not LoopInduced) {
   ENDDO
 ## }
 
 ## if(AmplitudeReduction) {
+## if(Onia and OniaPwave and LoopInduced) {
+C A loop-induced process with a P-wave bound state: for this direction the
+C reduction of the derivative of the loop amplitudes (pass 1) and, on the
+C first direction, of their value (pass 2); with two P-wave states, for
+C this pair of directions, their mixed derivative (pass 1), and on the
+C pair of each pass their derivatives d/d eps1 (2) and d/d eps2 (3) and
+C their value (4)
+## if(OniaPwave2) {
+  DO ONIA_PASS=1,4
+## } else {
+  DO ONIA_PASS=1,2
+## }
+  IF (.NOT.%(proc_prefix)sONIA_LI_PW_PASS(H,ONIA_ILZ,ONIA_PASS,AMPL)) CYCLE
+## }
   IF(SKIPLOOPEVAL.OR.(.NOT.LOOP_REQ_SO_DONE.AND..NOT.MP_LOOP_REQ_SO_DONE)) THEN
     GOTO 5000
   ENDIF
@@ -1472,6 +1526,19 @@ C We need the dummy argument I_SO for the squared order index to conform to the 
 ## if(ComputeColorFlows) {
   IF (DIRECT_ME_COMPUTATION) THEN
 ## }
+## if(Onia and LoopInduced) {
+C The bound states: the loop amplitudes of this constituent helicity
+C configuration projected on the bound states (squared after the sum over
+C the configurations)
+## if(OniaPwave) {
+  CALL %(proc_prefix)sONIA_LI_ADD_PW(H,ONIA_ILZ,ONIA_PASS,AMPL)
+## } else {
+  CALL %(proc_prefix)sONIA_LI_ADD(H,AMPL)
+## }
+  DO J=1,NLOOPGROUPS
+    ONIA_LI_S(J)=ONIA_LI_S(J).AND.S(1,J)
+  ENDDO
+## } else {
   DO I=1,NLOOPAMPS
 ## if(not LoopInduced) {
     DO J=1,NBORNAMPS
@@ -1511,11 +1578,16 @@ C During the evaluation of the AMPL, we had stored the stability in S(1,*) so we
     ENDDO
   ENDDO
 ## }
+## }
 ## if(ComputeColorFlows) {
 ENDIF
 ## }
+## if(Onia and OniaPwave and LoopInduced) {
+  ENDDO
+  ENDDO
+## }
 
-## if(ComputeColorFlows){
+## if(ComputeColorFlows and not (Onia and LoopInduced)){
 C We should compute the color flow either if it contributes to the final result (i.e. not used just for the filtering), or if the computation is only done from the color flows
 IF (((.NOT.DIRECT_ME_COMPUTATION).AND.ME_COMPUTATION_FROM_JAMP).OR.((H.EQ.USERHEL.OR.USERHEL.EQ.-1).and.(POLARIZATIONS(0,0).eq.-1.or.%(proc_prefix)sIS_HEL_SELECTED(H)))) THEN
 C The cumulative quantities must only be computed if that helicity contributes according to user request (second argument of the subroutine below).
@@ -1574,6 +1646,38 @@ ENDIF
   ENDIF
 ENDDO
 
+## if(Onia and LoopInduced) {
+C The bound states: the squares of the loop amplitudes projected on each
+C J_z combination of the bound states and signature of the other
+C helicities, with the colour matrix of the loop amplitudes (the colour
+C projectors are in the loop colour basis) and FACT (ONIA_LI_COPY)
+DO ONIA_IP=1,%(proc_prefix)sONIA_LI_NPROJ()
+  CALL %(proc_prefix)sONIA_LI_COPY(ONIA_IP,AMPL)
+  DO I=1,NLOOPAMPS
+    DO J=1,NLOOPAMPS
+      CFTOT=DCMPLX(CF_N(I,J)/DBLE(ABS(CF_D(I,J))),0.0d0)
+      IF(CF_D(I,J).LT.0) CFTOT=CFTOT*IMAG1
+      ITEMP = %(proc_prefix)sML5SQSOINDEX(%(proc_prefix)sML5SOINDEX_FOR_LOOP_AMP(I),%(proc_prefix)sML5SOINDEX_FOR_LOOP_AMP(J))
+      TEMP2(1) = DBLE(CFTOT*(AMPL(1,I)*DCONJG(AMPL(1,J))))
+      TEMP2(2) = DBLE(CFTOT*(AMPL(2,I)*DCONJG(AMPL(1,J)) + AMPL(1,I)*DCONJG(AMPL(2,J))))
+      TEMP2(3) = DBLE(CFTOT*(AMPL(3,I)*DCONJG(AMPL(1,J)) + AMPL(1,I)*DCONJG(AMPL(3,J))+AMPL(2,I)*DCONJG(AMPL(2,J))))
+      IF (I.LE.NCTAMPS) THEN
+        IF (.NOT.FILTER_SO.OR.SQSO_TARGET.EQ.ITEMP) THEN
+          DO K=1,3
+            ANS(K,ITEMP)=ANS(K,ITEMP)+TEMP2(K)
+            ANS(K,0)=ANS(K,0)+TEMP2(K)
+          ENDDO
+        ENDIF
+      ELSE
+        DO K=1,3
+          LOOPRES(K,ITEMP,I-NCTAMPS)=LOOPRES(K,ITEMP,I-NCTAMPS)+TEMP2(K)
+        ENDDO
+        S(ITEMP,I-NCTAMPS)=ONIA_LI_S(I-NCTAMPS)
+      ENDIF
+    ENDDO
+  ENDDO
+ENDDO
+## }
 ## if(not AmplitudeReduction){
 %(coef_merging)s
 ## }

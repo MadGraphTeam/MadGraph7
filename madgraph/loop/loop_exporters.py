@@ -598,6 +598,14 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
         fortran subroutine.
         """
         self.get_aloha_model(model)
+        # the routines and couplings of the tree-level amplitudes that the
+        # onia layer evaluates besides the loop matrix element (the infrared
+        # pole of two P waves in a loop-induced process, write_onia_loop_files)
+        if getattr(self, 'onia_extra_lorentz', None):
+            wanted_lorentz = misc.make_unique(list(wanted_lorentz) + self.onia_extra_lorentz)
+        if getattr(self, 'onia_extra_couplings', None):
+            wanted_couplings = misc.make_unique(list(wanted_couplings) +
+                                                self.onia_extra_couplings)
         super(LoopProcessExporterFortranSA, self).convert_model(model,
            wanted_lorentz = wanted_lorentz, wanted_couplings = wanted_couplings)
 
@@ -1373,10 +1381,12 @@ PARAMETER(MAX_SPIN_EXTERNAL_PARTICLE=%(max_spin_external_particle)d)
             if key not in list(replace_dict.keys()):
                 replace_dict[key]=''
         # With bound states the driver sees the physical legs (one per bound
-        # state, of mass m1+m2: pmass.inc)
+        # state, of mass m1+m2: pmass.inc), a decaying bound state one
+        # incoming leg
         onia = loop_onia.has_onia(matrix_element)
         if onia:
-            replace_dict['nexternal'] = matrix_element.get_physical_nexternal_ninitial()[0]
+            (replace_dict['nexternal'], replace_dict['nincoming']) = \
+                matrix_element.get_physical_nexternal_ninitial()
         
         #initialisation of the parameters for density matrix (dont think it is needed)
         replace_dict['use_density'] = '.false.'
@@ -2070,9 +2080,30 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
     def check_onia_loop_output(self, matrix_element):
         """Refuse the loop outputs of processes with bound states that the
         onia layer (onia_loop.f) does not handle."""
-        if not matrix_element.get('processes')[0].get('has_born'):
-            raise loop_onia.OniaLoopError('Loop-induced processes with bound states '
-                                          'are not supported yet.')
+        process = matrix_element.get('processes')[0]
+        if process.get('has_born') and not len(matrix_element.get('born_color_basis')):
+            # e.g. Upsilon > etac a [virt=QCD]: the one-gluon diagrams between
+            # the colour-singlet pairs vanish, and so would the virtual
+            raise loop_onia.OniaLoopError(
+                'The tree-level amplitude of %s vanishes by the colour projection of its '
+                'bound states, and so does its one-loop virtual: the process is '
+                "loop-induced, use '[sqrvirt=QCD]' (with coupling orders that leave out "
+                "a tree-level amplitude of other couplings, e.g. 'QED=1')."
+                % process.nice_string(print_weighted=False, prefix=False,
+                                   print_perturbated=False).strip())
+        if not process.get('has_born') and loop_onia.tree_colour_survives(process):
+            # e.g. g g > etac [sqrvirt=QCD], the square of a one-loop amplitude
+            # with IR poles; but the tree-level diagrams of g g > Jpsi Upsilon
+            # vanish by C parity (two gluons on each quark line), which the
+            # colour cannot tell: a warning here, and SLOOPMATRIX warns when
+            # the poles of the result do not vanish
+            logger.warning(
+                "%s has tree-level diagrams that the colour projection of its bound "
+                "states keeps. Unless they vanish (by C or P parity, e.g. g g > Jpsi "
+                "Upsilon), '[sqrvirt=QCD]' squares a one-loop amplitude with IR poles: "
+                "its poles then do not vanish, and '[virt=QCD]' gives the one-loop "
+                "virtual." % process.nice_string(print_weighted=False, prefix=False,
+                                                  print_perturbated=False).strip())
         if self.compute_color_flows:
             raise loop_onia.OniaLoopError("The option 'loop_color_flows' is not "
                                           "supported for processes with bound states.")
@@ -2103,13 +2134,17 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         nborn = matrix_element.get_number_of_born_amplitudes()
         model = matrix_element.get('processes')[0].get('model')
 
+        # A loop-induced process has no Born: its loop amplitudes are
+        # projected and squared in loop_matrix.f (ONIA_LI_ADD, ONIA_LI_COPY)
+        has_born = matrix_element.get('processes')[0].get('has_born')
         # The colour flows of the (projected) Born amplitudes and their
         # colour matrix (loop_onia.py, "Colour in the basis of colour flows")
-        ampb_to_jampb = self.get_amp_to_jamp_map(
-            matrix_element.get_born_color_amplitudes(), nborn)
-        nflow = len(matrix_element.get('born_color_basis'))
-        born_cm = loop_onia.flow_colour_matrix(
-            color_amp.ColorMatrix(matrix_element.get('born_color_basis')))
+        if has_born:
+            ampb_to_jampb = self.get_amp_to_jamp_map(
+                matrix_element.get_born_color_amplitudes(), nborn)
+            nflow = len(matrix_element.get('born_color_basis'))
+            born_cm = loop_onia.flow_colour_matrix(
+                color_amp.ColorMatrix(matrix_element.get('born_color_basis')))
 
         def ints(values):
             return ','.join('%d' % v for v in values)
@@ -2164,12 +2199,13 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
                   'DATA ONIA_PHYS_HEL/%s/' % ints([h for hel in info['phys_helc'] for h in hel]),
                   'DATA ONIA_PHYS_LEG/%s/' % ints(info['phys_leg']),
                   'DATA ONIA_PHYS_OTHERS/%s/' % ints(info['phys_others'])]
-        lines.append('C     the colour flows of the projected Born amplitudes (ONIA_BF, one')
-        lines.append('C     basis: ONIA_BORN_FLOWS) and the colour matrix between them')
-        lines.append('INTEGER ONIA_NFLOW')
-        lines.append('PARAMETER (ONIA_NFLOW=%d)' % nflow)
-        lines.extend(loop_onia.flow_map_lines('ONIA_BF', [ampb_to_jampb], [nflow]))
-        lines.extend(loop_onia.flow_matrix_lines('ONIA_FCM', [born_cm], (nflow, nflow)))
+        if has_born:
+            lines.append('C     the colour flows of the projected Born amplitudes (ONIA_BF, one')
+            lines.append('C     basis: ONIA_BORN_FLOWS) and the colour matrix between them')
+            lines.append('INTEGER ONIA_NFLOW')
+            lines.append('PARAMETER (ONIA_NFLOW=%d)' % nflow)
+            lines.extend(loop_onia.flow_map_lines('ONIA_BF', [ampb_to_jampb], [nflow]))
+            lines.extend(loop_onia.flow_matrix_lines('ONIA_FCM', [born_cm], (nflow, nflow)))
         # QCD loops hold both constituents of a bound state, and so meet the
         # degenerate threshold integrals, only when the constituents are
         # coloured (not for leptonia)
@@ -2226,6 +2262,26 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         if loop_onia.has_pwave(matrix_element):
             born_calls = loop_onia.pwave_dual_names(born_calls)
             mp_born_calls = loop_onia.pwave_dual_names(mp_born_calls, mp=True)
+        # A loop-induced process with two P-wave states: the tree-level
+        # amplitudes of its constituent process, the tree level of the
+        # infrared pole of the dipole-dipole exchange (ONIA_LI_TREE_AMPS,
+        # ONIA_IR_POLES); their routines and couplings join the output's
+        # (convert_model)
+        tree_me, tree_calls = None, []
+        if not has_born and info['npwave'] == 2:
+            tree_me = loop_onia.li_tree_matrix_element(matrix_element)
+        if tree_me is not None:
+            for diagram in tree_me.get('diagrams'):
+                tree_calls.extend([fortran_model.get_wavefunction_call(wf)
+                                   for wf in diagram.get('wavefunctions')])
+                for amplitude in diagram.get('amplitudes'):
+                    tree_calls.append(fortran_model.get_amplitude_call(amplitude))
+            tree_calls = loop_onia.li_tree_names(tree_calls)
+            self.onia_extra_lorentz = misc.make_unique(
+                list(getattr(self, 'onia_extra_lorentz', [])) + tree_me.get_used_lorentz())
+            self.onia_extra_couplings = misc.make_unique(
+                list(getattr(self, 'onia_extra_couplings', [])) +
+                [c for l in tree_me.get_used_couplings() for c in l])
 
         ldme_product = self.get_ldme_product(matrix_element) or '1D0'
         # the entries of loop_matrix.f (split orders, colour matrix, ...) and
@@ -2241,6 +2297,9 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
             'onia_mp_masses': mp_mass_lines,
             'onia_born_calls': '\n'.join(born_calls),
             'onia_mp_born_calls': '\n'.join(mp_born_calls),
+            'onia_li_tree_calls': '\n'.join(tree_calls),
+            'onia_li_ntreewf': max(tree_me.get_number_of_wavefunctions(), 1) if tree_me else 1,
+            'onia_li_ntreeamps': max(tree_me.get_number_of_amplitudes(), 1) if tree_me else 1,
             'onia_dp_norm': loop_onia.fortran_double(info['norm']),
             'onia_mp_norm': loop_onia.fortran_quad(info['norm']),
             'onia_ldme_product': ldme_product,
@@ -2250,7 +2309,12 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         # the physical incoming particles (ONIA_IR_POLES,
         # MP_IMPROVE_PS_POINT_PRECISION): a decaying bound state is one
         replace_dict['nincoming'] = info['ninitial_phys']
-        self.write_onia_loop_links(matrix_element, info, model)
+        if has_born:
+            # the colour links of the Born (ONIA_IR_POLES)
+            self.write_onia_loop_links(matrix_element, info, model)
+        elif info['npwave'] == 2:
+            # the colour of the infrared pole of two P waves (ONIA_IR_POLES)
+            self.write_onia_loop_pwli(matrix_element, info, tree_me)
         file = open(os.path.join(self.template_dir, 'onia_loop.inc')).read() % replace_dict
         writers.FortranWriter('onia_loop.f').writelines(file, context=context)
         # The LDMEs of the onia card (Source/MODEL/ldme.inc, export_onia_files)
@@ -2308,6 +2372,67 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
             self.write_onia_loop_pwsoft2(matrix_element, info)
         elif info['ipwave']:
             self.write_onia_loop_pwsoft(matrix_element, info)
+
+    def write_onia_loop_pwli(self, matrix_element, info, tree_me):
+        """onia_loop_pwli.inc of a loop-induced process with two P-wave bound
+        states: the colour of the infrared pole of its amplitude
+        (loop_onia.pwave_poles_li) for ONIA_IR_POLES: its contributions N (the
+        type, 1 or 2 for the P -> S term of a state linked to the leg
+        PLI_LEG, 3 for the dipole-dipole exchange; labels, colour structures,
+        normalisations), the colour flows of the tree-level amplitudes in the
+        basis of each contribution (PLI_SF, basis N), those of the loop
+        amplitudes (PLI_LF), and the flow matrices between the loop flows and
+        those of contribution N (PLI_XL) and between the flows of
+        contributions N and M (PLI_XT). PLI_N=0 without tree level."""
+
+        terms, xtt = loop_onia.pwave_poles_li(matrix_element, tree_me, info,
+                                              self.get_amp_to_jamp_map)
+        nterm = len(terms)
+        nmax = max(nterm, 1)
+        nlf = len(matrix_element.get('loop_color_basis'))
+        amp_l = self.get_amp_to_jamp_map(matrix_element.get_loop_color_amplitudes(),
+                                         matrix_element.get_number_of_loop_amplitudes())
+        nfmax = max([t['nflow'] for t in terms] + [1])
+
+        lines = ['C     A loop-induced process with two P-wave bound states: the colour',
+                 'C     of the infrared pole of the dipole-dipole exchange (ONIA_IR_POLES)',
+                 'INTEGER PLI_N, PLI_NMAX, PLI_NFMAX, PLI_NLF',
+                 'PARAMETER (PLI_N=%d, PLI_NMAX=%d, PLI_NFMAX=%d, PLI_NLF=%d)'
+                 % (nterm, nmax, nfmax, max(nlf, 1)),
+                 'INTEGER PLI_TYPE(PLI_NMAX), PLI_LEG(PLI_NMAX)',
+                 'C     the labels of Q_eff (18, 81, 88; 0 for none) and its colour structures',
+                 'INTEGER PLI_LABEL1(PLI_NMAX), PLI_LABEL2(PLI_NMAX)',
+                 'INTEGER PLI_KIND1(PLI_NMAX), PLI_KIND2(PLI_NMAX)',
+                 'REAL*8 PLI_CNORM1(PLI_NMAX), PLI_CNORM2(PLI_NMAX)']
+        if terms:
+            # (the labels as integers: the writer wraps a long line within a
+            # string literal, which a DATA statement cannot continue)
+            for name, values in (
+                    ('PLI_TYPE', ['%d' % t['type'] for t in terms]),
+                    ('PLI_LEG', ['%d' % t['leg'] for t in terms]),
+                    ('PLI_LABEL1', ['%d' % int(t['label1'].strip() or 0) for t in terms]),
+                    ('PLI_LABEL2', ['%d' % int(t['label2'].strip() or 0) for t in terms]),
+                    ('PLI_KIND1', ['%d' % t['kind1'] for t in terms]),
+                    ('PLI_KIND2', ['%d' % t['kind2'] for t in terms]),
+                    ('PLI_CNORM1', [loop_onia.fortran_double(t['cnorm1']) for t in terms]),
+                    ('PLI_CNORM2', [loop_onia.fortran_double(t['cnorm2']) for t in terms])):
+                lines.extend(loop_onia.fortran_data(name, values, (nterm,)))
+        else:
+            lines.append('DATA PLI_TYPE/0/, PLI_LEG/0/')
+            lines.append('DATA PLI_LABEL1/0/, PLI_LABEL2/0/, PLI_KIND1/0/, PLI_KIND2/0/')
+            lines.append('DATA PLI_CNORM1/0D0/, PLI_CNORM2/0D0/')
+        lines.append('C     the colour flows of the tree-level amplitudes of each term, and of')
+        lines.append('C     the loop amplitudes (ONIA_COLOUR_FLOWS)')
+        lines.extend(loop_onia.flow_map_lines('PLI_SF', [t['amp_s'] for t in terms],
+                                              [t['nflow'] for t in terms]))
+        lines.extend(loop_onia.flow_map_lines('PLI_LF', [amp_l], [nlf]))
+        lines.extend(loop_onia.flow_matrix_lines(
+            'PLI_XL', [t['x'] for t in terms], (max(nlf, 1), nfmax, nmax),
+            'X between the loop flows and those of contribution N'))
+        lines.extend(loop_onia.flow_matrix_lines(
+            'PLI_XT', [xtt[(n, m)] for m in range(nterm) for n in range(nterm)],
+            (nfmax, nfmax, nmax, nmax), 'X between the flows of contributions N and M'))
+        writers.FortranWriter('onia_loop_pwli.inc').writelines(lines)
 
     def write_onia_loop_pwsoft(self, matrix_element, info):
         """onia_loop_pwsoft.inc: the colour of the soft current of the P-wave
@@ -3836,7 +3961,9 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
             momenta = 'MPPWPD'
             coef_construction = loop_onia.pwave_dual_names(
                 loop_onia.pwave_coef_construction_calls(
-                    coef_construction, loop_onia.npwave(matrix_element)), mp=True)
+                    coef_construction, loop_onia.npwave(matrix_element),
+                    loop_induced=not matrix_element.get('processes')[0].get('has_born')),
+                mp=True)
             born_ct_helas_calls = loop_onia.pwave_dual_names(born_ct_helas_calls, mp=True)
             uvct_helas_calls = loop_onia.pwave_dual_names(uvct_helas_calls, mp=True)
         else:
@@ -4363,7 +4490,8 @@ PARAMETER (NSQUAREDSO=%d)"""%matrix_element.rep_dict['nSquaredSO'])
             momenta = 'PWPD'
             coef_construction = loop_onia.pwave_dual_names(
                 loop_onia.pwave_coef_construction_calls(
-                    coef_construction, loop_onia.npwave(matrix_element)))
+                    coef_construction, loop_onia.npwave(matrix_element),
+                    loop_induced=not matrix_element.get('processes')[0].get('has_born')))
             born_ct_helas_calls = loop_onia.pwave_dual_names(born_ct_helas_calls)
             uvct_helas_calls = loop_onia.pwave_dual_names(uvct_helas_calls)
         file=self.split_HELASCALLS(writer,replace_dict,\

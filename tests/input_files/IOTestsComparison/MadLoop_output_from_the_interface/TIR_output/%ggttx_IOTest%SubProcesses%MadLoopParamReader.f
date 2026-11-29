@@ -46,6 +46,13 @@
              read(666,*,end=999) UseQPIntegrandForTIRust
            else if (buff .eq. '#PWaveExtendedPrecision') then
              read(666,*,end=999) PWaveExtendedPrecision
+           else if (buff .eq. '#OniaNRQCDCounterterm') then
+             read(666,*,end=999) OniaNRQCDCounterterm
+           else if (buff .eq. '#OniaNRQCDScale') then
+             read(666,*,end=999) OniaNRQCDScale
+             if (OniaNRQCDScale.eq.0.0d0) then
+               stop 'OniaNRQCDScale must not be zero'
+             endif
            else if (buff .eq. '#TIRustGlobalCache') then
              read(666,*,end=999) TIRustGlobalCache
              if (TIRustGlobalCache.lt.-1) then
@@ -309,6 +316,9 @@ C     than the uninitialized local string used only while parsing that entry.
       write(*,*) ' > TIRustCacheMaxBytes       = ',TIRustCacheMaxBytes
       write(*,*) ' > PWaveExtendedPrecision    = ',
      &PWaveExtendedPrecision
+      write(*,*) ' > OniaNRQCDCounterterm      = ',
+     &OniaNRQCDCounterterm
+      write(*,*) ' > OniaNRQCDScale            = ',OniaNRQCDScale
       write(*,*) ' > MLStabThres               = ',MLStabThres
       write(*,*) ' > NRotations_DP             = ',NRotations_DP
       write(*,*) ' > NRotations_QP             = ',NRotations_QP
@@ -371,6 +381,8 @@ C     than the uninitialized local string used only while parsing that entry.
       TIRustGlobalCache=-1
       TIRustCacheMaxBytes=268435456_8
       PWaveExtendedPrecision=.FALSE.
+      OniaNRQCDCounterterm=.FALSE.
+      OniaNRQCDScale=-1.0d0
       IREGIMODE=2
       IREGIRECY=.TRUE.
       COLLIERComputeIRpoles = .TRUE.
@@ -505,4 +517,6 @@ C     as a request for partial tensors or replace caller-selected old values.
       DATA TIRustGlobalCache/-1/
       DATA TIRustCacheMaxBytes/268435456_8/
       DATA PWaveExtendedPrecision/.FALSE./
+      DATA OniaNRQCDCounterterm/.FALSE./
+      DATA OniaNRQCDScale/-1.0d0/
       END

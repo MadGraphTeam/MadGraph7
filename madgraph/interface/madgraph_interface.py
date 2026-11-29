@@ -7724,12 +7724,12 @@ This implies that with decay chains:
                 "supported for its decay only, the bound state alone in the initial "
                 "state (1 > N).")
 
-        if loop_option != 'virt':
+        if loop_option not in ('virt', 'sqrvirt'):
             raise self.InvalidCmd(
                 "Bound states are not supported in the '%s' loop mode: MadLoop "
                 "computes the one-loop virtual of processes with a Born, use "
-                "'[virt=QCD]' (loop-induced processes with bound states are not "
-                "supported yet)." % loop_option)
+                "'[virt=QCD]', and the one-loop amplitude squared of loop-induced "
+                "processes (S-wave bound states), '[sqrvirt=QCD]'." % loop_option)
         others = [o for o in perturbation_couplings if o != 'QCD']
         if others:
             raise self.InvalidCmd(
@@ -8356,6 +8356,18 @@ This implies that with decay chains:
                     aloha.dual_mode += 1
                 for i in range(2):
                     mypart = self._curr_model['particles'].get_copy(constituents[i])
+                    # the projectors and the LDME normalisation divide by the
+                    # constituent masses, and the matrix element puts the bound
+                    # state at their sum: a massless constituent gives NaN
+                    if str(mypart.get('mass')).upper() == 'ZERO':
+                        raise self.InvalidCmd(
+                            "The bound state %s has a massless constituent (%s) in this "
+                            "model: bound states need massive constituents. Import a "
+                            "restriction of the model that keeps the %s mass (e.g. "
+                            "'import model sm_onia-c_mass' for charmonia, "
+                            "'import model sm_onia-lepton_masses' for leptonia)."
+                            % (onium_name, mypart.get('name'), mypart.get('name')))
+
                     onium_dict = {'id':onium_id, 'name':onium_name,
                                   'N':onium_principal, 'S':onium_spin,
                                   'L':onium_orbit, 'J':onium_j,
@@ -8452,6 +8464,9 @@ This implies that with decay chains:
             else:
                 self.validate_loop_onia(myleglist, LoopOption if HasBorn else 'sqrvirt',
                                      perturbation_couplings.split())
+
+        if onium_index:
+            self.refuse_onium_decay_without_phase_space(myleglist)
 
         if aloha.dual_mode:
             aloha.npwave.append(aloha.dual_mode)
@@ -9621,6 +9636,91 @@ This implies that with decay chains:
             for one_amp in amps:
                 if isinstance(one_amp, dict) and 'process' in one_amp:
                     yield one_amp.get('process')
+
+    def refuse_onium_decay_without_phase_space(self, legs):
+        """Refuse the decay of a bound state (alone in the initial state) that
+        has no phase space at leading order in v. The matrix element puts every
+        bound state at the mass of its constituents, m1 + m2. If the mass
+        parameters of the two constituents of the decaying state are all found
+        again in the final state (the constituents of a final bound state, or
+        other particles), the products weigh at least m1 + m2 whatever the
+        parameter values: the momentum reshuffling fails at every point and
+        |M|^2 is identically zero (e.g. Upsilon(2|3S11) > Upsilon(1|3S11) g g,
+        chib2(2|3P21) > chib0(1|3P01) g g, Jpsi(1|3S11) > c c~ g). A final leg
+        of several particles of different masses (a multiparticle) is not
+        counted, so that no decay with phase space is refused."""
+
+        initial = [leg for leg in legs if not leg.get('state')]
+        if len(initial) != 2 or not all(leg.get('onium') for leg in initial) or \
+           initial[0].get('onium').get('index') != initial[1].get('onium').get('index'):
+            return
+
+        model = self._curr_model
+        def mass(pdg):
+            return str(model.get_particle(pdg).get('mass')).upper()
+
+        needed = collections.Counter(mass(leg.get('ids')[0]) for leg in initial)
+        needed.pop('ZERO', None)
+        found = collections.Counter()
+        for leg in legs:
+            if leg.get('state'):
+                masses = set(mass(pdg) for pdg in leg.get('ids'))
+                if len(masses) == 1:
+                    found.update(masses)
+        if not needed or any(found[m] < n for m, n in needed.items()):
+            return
+
+        name = initial[0].get('onium').get('name')
+        raise self.InvalidCmd(
+            "The decay of %s has no phase space at leading order in v: the matrix "
+            "element puts every bound state at the mass of its constituents (m1 + m2), "
+            "and the final state holds particles of the masses of %s, so that "
+            "|M|^2 would vanish at every point. Transitions between bound states of "
+            "the same constituents (psi(2S) > J/psi pi pi, chi_b(2P) > chi_b(1P) g g, "
+            "...) are non-perturbative at this order; the radiative E1 and M1 "
+            "transitions are MadSpin decays, e.g. 'decay chic1 > Jpsi a', with the "
+            "branching ratio of a BR line of the param_card."
+            % (name, ' and '.join(model.get_particle(leg.get('ids')[0]).get_name()
+                                  for leg in initial)))
+
+    def warn_colour_forbidden_onia(self, nb_shown=5):
+        """Warn about the matrix elements with bound states that the colour
+        projection empties: no colour structure is left (the exporter writes
+        CF = 0), so |M|^2 is zero at every point. This happens when the
+        diagrams of the lowest order kept by the generation join two
+        colour-singlet pairs, or a colour-singlet pair and colourless
+        particles, through a single gluon: "hb(1|1P11) > chic1(1|3P11) a" and
+        "u u~ > Jpsi(1|3S11) a" keep the one-gluon diagrams (WEIGHTED <= 4),
+        whose colour factor Tr(T^a) vanishes, while a photon or a Z gives
+        them a tree-level amplitude at a higher order in QED."""
+
+        try:
+            mes = self._curr_matrix_elements.get_matrix_elements()
+        except Exception:
+            return
+        onia = [me for me in mes if hasattr(me, 'get_nonia') and me.get_nonia() > 0]
+        zero = [me for me in onia if not me.get('color_matrix')]
+        if not zero:
+            return
+        names = [me.get('processes')[0].nice_string(print_weighted=False, prefix=False)
+                 .split(' @')[0].strip() for me in zero]
+        example = names[0]
+        if len(names) > nb_shown:
+            names = names[:nb_shown] + ['...']
+        if len(zero) == len(onia):
+            what = 'The matrix elements with bound states vanish' if len(zero) > 1 \
+                else 'The matrix element with bound states vanishes'
+        else:
+            what = '%d of the %d matrix elements with bound states vanish' \
+                % (len(zero), len(onia))
+        logger.warning(
+            "%s by colour: the colour projection of the bound states leaves no colour "
+            "structure in their diagrams, so |M|^2 is zero at every point:\n    %s\n"
+            "With the default coupling orders the generation keeps the diagrams of "
+            "lowest order in QED; if these join colour-singlet pairs through a single "
+            "gluon, a photon or a Z may still give a tree-level amplitude at a higher "
+            "order. Ask for it with the coupling orders, e.g. 'generate %s QCD=0'."
+            % (what, '\n    '.join(names), example))
 
     def has_onium_amplitude(self, amplitudes=None):
         """True if one of the generated processes (or of `amplitudes`) has a
@@ -15306,6 +15406,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         made = not self._curr_matrix_elements.get_matrix_elements()
         generated_amps = self._curr_amps
         ndiags, cpu_time = generate_matrix_elements(self,group_processes)
+        self.warn_colour_forbidden_onia()
         if made:
             self._trimmed_amps = None
             if any(getattr(me, '_flavor_allow_trimming', False) for me in

@@ -1,0 +1,458 @@
+{
+ "cases": [
+  {
+   "name": "ups_etac_a",
+   "label": "Upsilon -> eta_c thin gamma",
+   "process": "Upsilon(1|3S11) > etac(1|1S01) a QED=1 / t t~ [sqrvirt=QCD]",
+   "finite": 1.211931708153667e-07,
+   "frames": 9.325873406851315e-15,
+   "directions": 6.328271240363392e-15,
+   "qp": 7.771561172376096e-15,
+   "codes": [
+    213
+   ],
+   "helicities": 0.0,
+   "poles": 1.6293579022920132e-15
+  },
+  {
+   "name": "chib0_jpsi_a",
+   "label": "chi_(b 0) -> J\\/psi thin gamma",
+   "process": "chib0(1|3P01) > Jpsi(1|3S11) a QED=1 / t t~ [sqrvirt=QCD]",
+   "finite": 4.09973336599859e-08,
+   "frames": 1.3877787807814457e-14,
+   "directions": 1.9984014443252818e-15,
+   "qp": 2.55351295663786e-15,
+   "codes": [
+    213
+   ],
+   "helicities": 8.881784197001252e-16,
+   "poles": 1.9971531959794946e-15
+  },
+  {
+   "name": "chib0_hc_a",
+   "label": "chi_(b 0) -> h_c thin gamma",
+   "process": "chib0(1|3P01) > hc(1|1P11) a QED=1 / t t~ [sqrvirt=QCD]",
+   "finite": 3.9407220493274015e-09,
+   "frames": 1.2212453270876722e-14,
+   "directions": 1.3766765505351941e-14,
+   "qp": 4.440892098500626e-15,
+   "codes": [
+    213
+   ],
+   "helicities": 2.220446049250313e-16,
+   "single": -0.18830538908155686,
+   "double": 0.024756726507719717,
+   "pole_prediction": 5.5067062021407764e-14
+  },
+  {
+   "name": "gg_jpsi_ups",
+   "label": "g g -> J\\/psi thin Upsilon",
+   "process": "g g > Jpsi(1|3S11) Upsilon(1|3S11) QED=0 / t t~ [sqrvirt=QCD]",
+   "finite": 4.969903948463433e-09,
+   "frames": 1.2707612739859542e-12,
+   "directions": 8.801848139228241e-13,
+   "qp": 6.223910276048628e-13,
+   "codes": [
+    213
+   ],
+   "helicities": 3.660405312189141e-13,
+   "poles": 6.701763917682927e-13
+  }
+ ],
+ "helac": [
+  {
+   "name": "thr_12p6",
+   "sqrt_s": 12.6,
+   "code": 213,
+   "accuracy": 4.2827e-09,
+   "deviation": -2.201179238880968e-09,
+   "qp": null,
+   "gluon_mass": 2.1470181188476545e-10
+  },
+  {
+   "name": "thr_13",
+   "sqrt_s": 13.0,
+   "code": 213,
+   "accuracy": 1.0435e-09,
+   "deviation": 1.821875983409882e-12,
+   "qp": null,
+   "gluon_mass": 1.0584111365119497e-10
+  },
+  {
+   "name": "thr_14",
+   "sqrt_s": 14.0,
+   "code": 213,
+   "accuracy": 1.0824e-11,
+   "deviation": 1.9519941218959502e-12,
+   "qp": null,
+   "gluon_mass": 1.4058354480539492e-10
+  },
+  {
+   "name": "PS.input",
+   "sqrt_s": 18.4654172481609,
+   "code": 213,
+   "accuracy": 2.1677e-07,
+   "deviation": -7.744893504302297e-08,
+   "qp": null,
+   "gluon_mass": -9.684029816747763e-05
+  },
+  {
+   "name": "20_s11",
+   "sqrt_s": 20.0,
+   "code": 213,
+   "accuracy": 2.1085e-11,
+   "deviation": -4.013012144810091e-12,
+   "qp": null,
+   "gluon_mass": 4.6386383623087113e-10
+  },
+  {
+   "name": "50_0",
+   "sqrt_s": 50.0,
+   "code": 213,
+   "accuracy": 1.3598e-09,
+   "deviation": 1.0793310689649616e-09,
+   "qp": null,
+   "gluon_mass": -4.8188120160830294e-12
+  },
+  {
+   "name": "50_1",
+   "sqrt_s": 50.0,
+   "code": 213,
+   "accuracy": 5.7834e-09,
+   "deviation": 2.5932389569049974e-10,
+   "qp": null,
+   "gluon_mass": -5.236366895644551e-12
+  },
+  {
+   "name": "100_0",
+   "sqrt_s": 100.0,
+   "code": 213,
+   "accuracy": 2.9591e-06,
+   "deviation": -2.423412824859028e-07,
+   "qp": null,
+   "gluon_mass": -1.3748557847748089e-11
+  },
+  {
+   "name": "100_1",
+   "sqrt_s": 100.0,
+   "code": 213,
+   "accuracy": 1.5861e-06,
+   "deviation": 6.312046614276312e-07,
+   "qp": null,
+   "gluon_mass": -1.081557066129335e-11
+  },
+  {
+   "name": "200_0",
+   "sqrt_s": 200.0,
+   "code": 213,
+   "accuracy": 0.00033096,
+   "deviation": -6.640143337577342e-05,
+   "qp": -1.0128564653655303e-12,
+   "gluon_mass": -1.94986249368867e-11
+  },
+  {
+   "name": "200_1",
+   "sqrt_s": 200.0,
+   "code": 213,
+   "accuracy": 0.00041656,
+   "deviation": 0.0002359485922782678,
+   "qp": -5.4548032757395504e-11,
+   "gluon_mass": -1.5957346555239837e-11
+  },
+  {
+   "name": "500_0",
+   "sqrt_s": 500.0,
+   "code": 323,
+   "accuracy": 0.0,
+   "deviation": 1.1585488124410404e-10,
+   "qp": null,
+   "gluon_mass": 2.540712085163932e-10
+  },
+  {
+   "name": "500_1",
+   "sqrt_s": 500.0,
+   "code": 323,
+   "accuracy": 0.0,
+   "deviation": -3.2107860814534206e-10,
+   "qp": null,
+   "gluon_mass": -5.073719222536965e-13
+  }
+ ],
+ "poles": [
+  {
+   "name": "chib0_hc_a",
+   "label": "chi_(b 0) -> h_c thin gamma",
+   "finite": 3.940722e-09,
+   "single": -0.18830539143865005,
+   "double": 0.02475672681760855,
+   "codes": [
+    213,
+    120
+   ],
+   "dp_rest": [
+    7.7e-15,
+    6.7e-15
+   ],
+   "dp_moved": [
+    4.6e-14,
+    5.5e-14
+   ],
+   "qp": [
+    1.4e-15,
+    3e-15
+   ]
+  },
+  {
+   "name": "chib0_etac8_g",
+   "label": "chi_(b 0) -> c overline(c) thin [\"\"^1 P_1^((8))] thin g",
+   "finite": 4.513716e-07,
+   "single": -0.00047256625302500205,
+   "double": 0.00046467501718207353,
+   "codes": [
+    213,
+    120
+   ],
+   "dp_rest": [
+    2.2e-12,
+    1.3e-13
+   ],
+   "dp_moved": [
+    9.9e-11,
+    1.2e-12
+   ],
+   "qp": [
+    6.9e-13,
+    2.3e-14
+   ]
+  },
+  {
+   "name": "hb_jpsi8_g",
+   "label": "h_b -> c overline(c) thin [\"\"^3 P_0^((8))] thin g",
+   "finite": 9.793915e-09,
+   "single": 0.056677881878115136,
+   "double": 0.03348196191857904,
+   "codes": [
+    213,
+    120
+   ],
+   "dp_rest": [
+    2.4e-13,
+    7.3e-14
+   ],
+   "dp_moved": [
+    2.5e-12,
+    2.3e-13
+   ],
+   "qp": [
+    8.9e-16,
+    2.7e-15
+   ]
+  },
+  {
+   "name": "ups8_etac8_g",
+   "label": "b overline(b) thin [\"\"^3 P_0^((8))] -> c overline(c) thin [\"\"^1 P_1^((8))] thin g",
+   "finite": 4.911823e-08,
+   "single": -0.0003705017078726168,
+   "double": 4.628261023167977e-06,
+   "codes": [
+    213,
+    120
+   ],
+   "dp_rest": [
+    1.9e-12,
+    6.1e-12
+   ],
+   "dp_moved": [
+    7e-11,
+    8.5e-11
+   ],
+   "qp": [
+    6.7e-13,
+    8e-13
+   ]
+  },
+  {
+   "name": "gg_hc_hb",
+   "label": "g g -> h_c thin h_b",
+   "finite": 5.682129941626868e-11,
+   "single": -0.035197352526475774,
+   "double": 0.004044371008342826,
+   "codes": [
+    110
+   ],
+   "dp_rest": [
+    6.8e-11,
+    3.9e-11
+   ]
+  }
+ ],
+ "fd1": [
+  {
+   "name": "chib0_jpsi_a",
+   "label": "chi_(b 0) -> J\\/psi thin gamma",
+   "K": 1,
+   "companion": null,
+   "h": [
+    0.001,
+    0.0003,
+    0.0001,
+    3e-05
+   ],
+   "finite": [
+    4.74e-07,
+    5.13e-08,
+    3.43e-08,
+    5.14e-07
+   ],
+   "single": []
+  },
+  {
+   "name": "chib1_jpsi_a",
+   "label": "chi_(b 1) -> J\\/psi thin gamma",
+   "K": 1,
+   "companion": null,
+   "h": [
+    0.001,
+    0.0003,
+    0.0001
+   ],
+   "finite": [
+    3.41e-07,
+    3.71e-08,
+    6.87e-08
+   ],
+   "single": []
+  },
+  {
+   "name": "chib2_jpsi_a",
+   "label": "chi_(b 2) -> J\\/psi thin gamma",
+   "K": 1,
+   "companion": null,
+   "h": [
+    0.001,
+    0.0003,
+    0.0001
+   ],
+   "finite": [
+    5.6e-07,
+    5.59e-08,
+    7.11e-08
+   ],
+   "single": []
+  },
+  {
+   "name": "ups_chic0_a",
+   "label": "Upsilon -> chi_(c 0) thin gamma",
+   "K": 2,
+   "companion": null,
+   "h": [
+    0.001,
+    0.0003,
+    0.0001
+   ],
+   "finite": [
+    4.59e-07,
+    3.21e-08,
+    8.29e-09
+   ],
+   "single": []
+  },
+  {
+   "name": "ups_chic2_a",
+   "label": "Upsilon -> chi_(c 2) thin gamma",
+   "K": 2,
+   "companion": null,
+   "h": [
+    0.001,
+    0.0003,
+    0.0001
+   ],
+   "finite": [
+    5.8e-07,
+    4.44e-08,
+    1.05e-08
+   ],
+   "single": []
+  }
+ ],
+ "fd2": [
+  {
+   "name": "chib0_hc_a",
+   "label": "chi_(b 0) -> h_c thin gamma",
+   "K": 2,
+   "companion": "chib0 > etac a",
+   "h": [
+    0.0003,
+    0.0001,
+    3e-05
+   ],
+   "finite": [
+    1.22e-08,
+    1.35e-09,
+    1.67e-10
+   ],
+   "single": [
+    1.07e-08,
+    1.2e-09,
+    1.79e-10
+   ]
+  },
+  {
+   "name": "chib0_hc_a",
+   "label": "chi_(b 0) -> h_c thin gamma",
+   "K": 1,
+   "companion": "Upsilon > hc a",
+   "h": [
+    0.0001,
+    3e-05
+   ],
+   "finite": [
+    2.47e-08,
+    5.63e-07
+   ],
+   "single": [
+    4.87e-08,
+    6.21e-07
+   ]
+  },
+  {
+   "name": "chib2_hc_a",
+   "label": "chi_(b 2) -> h_c thin gamma",
+   "K": 1,
+   "companion": "Upsilon > hc a",
+   "h": [
+    0.0001,
+    3e-05
+   ],
+   "finite": [
+    5.52e-08,
+    5.02e-07
+   ],
+   "single": [
+    1.1e-07,
+    5.68e-07
+   ]
+  },
+  {
+   "name": "chib2_hc_a",
+   "label": "chi_(b 2) -> h_c thin gamma",
+   "K": 2,
+   "companion": "chib2 > etac a",
+   "h": [
+    0.0003,
+    0.0001,
+    3e-05
+   ],
+   "finite": [
+    1.39e-08,
+    1.75e-09,
+    2.47e-09
+   ],
+   "single": [
+    1.78e-08,
+    1.98e-09,
+    2.04e-10
+   ]
+  }
+ ]
+}

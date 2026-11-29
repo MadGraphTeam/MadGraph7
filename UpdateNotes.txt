@@ -40,6 +40,48 @@ ANNOUNCEMENT:
        H > l+ l- a widths of He and Huang (arXiv:2608.23439). A P-wave state can
        decay into another P-wave state ('generate chib0(1|3P01) > chic0(1|3P01) g g
        [virt=QCD]'); its poles include the dipole-dipole exchange between the two.
+   HS: MadLoop: loop-induced processes with S-wave bound states and at most two P-wave
+       bound states ('generate Upsilon(1|3S11) > etac(1|1S01) a QED=1 [sqrvirt=QCD]',
+       'g g > Jpsi(1|3S11) Upsilon(1|3S11) QED=0 [sqrvirt=QCD]', 'chib0(1|3P01) >
+       Jpsi(1|3S11) a QED=1 / t t~ [sqrvirt=QCD]', 'chib0(1|3P01) > hc(1|1P11) a
+       QED=1 / t t~ [sqrvirt=QCD]'): the loop amplitudes of all constituent
+       helicities are projected on the bound states before they are squared; a P wave
+       adds the derivative of every loop amplitude (with the integrals of a doubled
+       line, from TIRust), two P waves the derivatives and the mixed derivative (with
+       lines tripled and two lines doubled). g g > Jpsi Upsilon agrees with
+       HELAC-Onia's loop-induced pp_psiY_SPS from threshold to 500 GeV, the P waves with
+       finite differences of S-wave and one-P-wave amplitudes. With two P waves the
+       amplitude has the infrared pole of the dipole-dipole exchange (He, Kniehl,
+       Wang) and, with coloured legs or octet states, of P -> S terms: ANS(1) is
+       the MS-bar subtracted |M|^2 at the NRQCD scale mu_R, ANS(2:3)
+       its poles, which ONIA_IR_POLES predicts from the tree-level amplitudes of the
+       pairs in S-wave states (the dipole-dipole and P -> S terms of the virtual;
+       colour-singlet and -octet P waves; to 1e-12), and ONIA_NRQCD_CT(P_PHYS,MU_L,CT(3)) returns
+       the MS-bar NRQCD counterterm that cancels them (docs/onia_loop.md).
+   HS: MadLoop: new MadLoopParams.dat options for outputs with two P-wave bound states
+       (virtual and loop-induced; other outputs ignore them):
+       - #OniaNRQCDCounterterm (default .FALSE.): .TRUE. makes SLOOPMATRIX (and
+         SLOOPMATRIX_THRES, SLOOPMATRIXHEL, ...) return the result with the MS-bar NRQCD
+         counterterm added (of the dipole-dipole exchange; for a loop-induced process of
+         its whole infrared pole, P -> S terms included); .FALSE. the plain QCD result;
+       - #OniaNRQCDScale (default -1.0d0): its NRQCD scale mu_L, in GeV if positive,
+         -OniaNRQCDScale times MU_R if negative (-1: mu_L = MU_R); zero is refused.
+       They are in the card, MadLoopParamReader and banner.MadLoopParam
+       (docs/onia_loop.md, "Options").
+   HS: MadLoop: two P-wave bound states (virtual and loop-induced): SLOOPMATRIX_NRQCD(P,MU_L,ANS)
+       and SLOOPMATRIX_THRES_NRQCD return the result with the NRQCD counterterm (of the
+       dipole-dipole exchange; loop-induced: of the whole infrared pole) at the NRQCD
+       scale MU_L added (ONIA_ADD_NRQCD_CT), whatever
+       OniaNRQCDCounterterm; check_sa prints the counterterm and the sum at the scale of
+       OniaNRQCDScale and writes them to result.dat (NRQCD_MU_L, NRQCD_INCLUDED, CT_FIN,
+       CT_1EPS, CT_2EPS, SUM_FIN, SUM_1EPS, SUM_2EPS), which parse_check_output reads
+       (docs/onia_loop.md).
+   HS: Bug fix (MadLoop, bound states): check_sa of the decay of a bound state counted its
+       two incoming constituents (NINCOMING=2 with the physical legs), so that it generated
+       other kinematics (a 1 > 2 decay as 2 > 1); and check_sa of a loop-induced process
+       with bound states did not read the onia card (zero LDMEs, |M|^2 = 0). SLOOPMATRIX
+       and its other callers were not affected. A [virt=QCD] process whose Born vanishes by
+       colour is refused at output (use [sqrvirt=QCD]).
    HS: MadLoop: ONIA_SELECT_JZ(K,NJZ,JZS) restricts a bound state to chosen J_z (its
        helicity in the frame of the momenta): polarised one-loop virtuals, e.g. the
        transverse and longitudinal J/psi of g g > Jpsi g.
@@ -582,6 +624,25 @@ ANNOUNCEMENT:
          GET_VALUE_IDX and GET_VALUE_INTERNAL, as the other standalone ones: the f2py
          interface of newer versions calls them for every matrix element, so that the f2py
          library of an onia output (MadSpin, density matrices) did not link or load there.
+       - 'generate' refuses a bound state with a massless constituent, e.g. a charmonium
+         or positronium with the default sm_onia restriction (massless c and e): its
+         matrix element was NaN. Use a restriction with the mass ("import model
+         sm_onia-c_mass", "sm_onia-lepton_masses").
+       - 'generate' refuses the decay of a bound state into the masses of its own
+         constituents, e.g. "Upsilon(2|3S11) > Upsilon(1|3S11) g g", "chib2(2|3P21) >
+         chib0(1|3P01) g g", "chic1(1|3P11) > Jpsi(1|3S11) a", "Jpsi(1|3S11) > c c~ g". The
+         matrix element puts every bound state at m1 + m2, so there is no phase space and
+         |M|^2 was silently zero at every point. Such transitions are non-perturbative at
+         leading order in v; the radiative E1/M1 ones are MadSpin decays. Decays between
+         bound states of different constituents stay accepted, two P waves included
+         ("chib1(1|3P11) > chic1(1|3P11) g g") (test_onia_refused_without_mass_or_phase_space).
+       - 'output' warns about the matrix elements with bound states that vanish by colour
+         (the colour projection leaves no colour structure, CF = 0). With the default
+         coupling orders, "hb(1|1P11) > chic1(1|3P11) a", "chib1(1|3P11) > chic1(1|3P11) a a"
+         or the quark channels of "p p > Jpsi(1|3S11) a" keep the one-gluon diagrams, whose
+         colour factor vanishes between colour-singlet pairs, and were silently zero; a
+         photon or a Z joins the pairs at tree level, with the coupling orders given
+         explicitly (e.g. QCD=0) (test_onia_colour_forbidden_warning).
        - Bug fix (DiscreteSampler, all processes): a grid of grouped subprocesses whose bins
          were all filtered out as zero at the end of an iteration counted as initialized,
          and madevent picked a point from the empty grid (IEEE_INVALID_FLAG, "no point could

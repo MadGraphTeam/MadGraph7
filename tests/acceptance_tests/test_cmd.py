@@ -5137,6 +5137,195 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
                     self.assertAlmostEqual(r['born']/(16*math.pi*masses[0]) /
                                            width(1/aewm1, ldme, mc), 1., 12, process)
 
+    def test_quarkonium_loop_induced_standalone(self):
+        """Loop-induced processes with bound states: Upsilon > etac a and,
+        with P waves, chib0 > Jpsi a, chib0 > hc a and hb > Jpsi(1|3P08) g
+        (a colour-octet P wave, QED=0) [sqrvirt=QCD] (QED=1:
+        the one-gluon diagrams between the two colour singlets vanish, and
+        the photon exchange of QED=3 is left out). MadLoop projects the loop
+        amplitudes of all constituent helicities on the bound states before
+        squaring them (onia_loop.f, ONIA_LI_ADD; for a P wave the derivative
+        and the value of every loop amplitude, for two P waves their four
+        components, ONIA_LI_PW_PASS):
+        - |M|^2 at rest and boosted, in the stability test and in quadruple
+          precision, the reference values of
+          docs/benchmarkfolder/research/loop_induced (where COLLIER's limit
+          q -> 0 of the relative momentum confirms the S wave to 1.3e-9, and
+          finite differences of the S-wave amplitudes the P wave to 3e-8,
+          of the one-P-wave amplitudes the two P waves to 3e-8);
+        - no poles, but with two P waves those of the dipole-dipole exchange
+          (their reference values, and the prediction of ONIA_IR_POLES),
+          which the NRQCD counterterm of ONIA_NRQCD_CT cancels: with it
+          |M|^2 does not depend on mu_R at a fixed NRQCD scale mu_L (and the
+          alpha_s of the param card, which MU_R does not run);
+        - SLOOPMATRIX_THRES_NRQCD and, with OniaNRQCDCounterterm of
+          MadLoopParams.dat, SLOOPMATRIX add it; so does check_sa (result.dat)
+          of chib0 > hc a and of the octet hb > Jpsi(1|3P08) g with the
+          option (check_two_pwave_check_sa_option);
+        - the physical helicity configurations add up to the summed result;
+        - '[virt=QCD]' of the same process is refused at output (its Born
+          vanishes by colour, and so would its virtual)."""
+
+        import sys
+        sys.path.insert(0, pjoin(MG5DIR, 'tools'))
+        import onia_loop_check
+
+        tirust = self.cmd.options.get('tirust')
+        if not tirust or str(tirust) == 'None' or not os.path.isdir(str(tirust)):
+            self.skipTest('TIRust is not installed (install tirust)')
+
+        process = 'Upsilon(1|3S11) > etac(1|1S01) a QED=1 / t t~'
+        raised = ['set tirust %s --no_save' % self.raised_power_tirust()]
+        cases = [(process, 'onia_li', 1.211931708153667e-07, [], None),
+                 ('chib0(1|3P01) > Jpsi(1|3S11) a QED=1 / t t~', 'onia_li_pw',
+                  4.099733365998590e-08, raised, None),
+                 ('chib0(1|3P01) > hc(1|1P11) a QED=1 / t t~', 'onia_li_pw2',
+                  3.940722049327402e-09, raised, (-7.420591987608681e-10, 9.755937801814010e-11)),
+                 # a colour-octet P wave (its tree vanishes: a single gluon
+                 # makes no 3P0 pair): the P -> S terms in the pole too
+                 ('hb(1|1P11) > Jpsi(1|3P08) g QED=0 / t t~', 'onia_li_pw8',
+                  9.793914638198536e-09, raised, (5.550983574943264e-10, 3.279194890637512e-10))]
+        for proc, name, reference, extra, poles in cases:
+            outdir = onia_loop_check.output_process(
+                'loop_sm_onia-c_mass', proc + ' [sqrvirt=QCD]', pjoin(self.tmpdir, name),
+                extra=extra, regenerate=True)
+            pdir = onia_loop_check.subprocess_dir(outdir)
+            onia_loop_check.build_driver(pdir)
+            masses = onia_loop_check.driver_masses(pdir)
+            points = onia_loop_check.decay_points(masses[1:], masses[0], count=1) + \
+                     onia_loop_check.decay_points(masses[1:], masses[0], count=1,
+                                                  boost=onia_loop_check.DECAY_BOOST)
+            for mode, code in ((-1, 2), (4, 1)):
+                onia_loop_check.set_reduction(outdir, [9], {'CTModeRun': mode})
+                for r in onia_loop_check.run_points(pdir, points, mu=masses[0]):
+                    self.assertEqual(r['ret_code'] // 100, code, (proc, mode, r['ret_code']))
+                    self.assertEqual(r['born'], 0.)
+                    self.assertLess(abs(r['finite'] / reference - 1.), 1e-12, (proc, mode))
+                    if poles is None:
+                        self.assertLess(abs(r['single']) + abs(r['double']),
+                                        1e-12 * r['finite'], (proc, mode))
+                    else:
+                        self.assertLess(abs(r['single'] / poles[0] - 1.), 1e-12, (proc, mode))
+                        self.assertLess(abs(r['double'] / poles[1] - 1.), 1e-12, (proc, mode))
+                        self.assertLess(abs(r['predicted_single'] / r['single'] - 1.), 1e-11,
+                                        (proc, mode))
+                        self.assertLess(abs(r['predicted_double'] / r['double'] - 1.), 1e-11,
+                                        (proc, mode))
+            onia_loop_check.set_reduction(outdir, [9])
+            if poles is not None:
+                # the NRQCD counterterm: no pole left, and at mu_L = M the
+                # subtracted |M|^2 is the same at mu_R = M and 2 M
+                renorm = []
+                for mu in (masses[0], 2. * masses[0]):
+                    r = onia_loop_check.run_points(pdir, points[:1], mu=mu, warmup=0,
+                                                   mu_l=masses[0])[0]
+                    ct = r['nrqcd_ct']
+                    self.assertLess(abs(r['single'] + ct[1]) + abs(r['double'] + ct[2]),
+                                    1e-12 * r['finite'], (proc, mu))
+                    renorm.append(r['finite'] + ct[0])
+                self.assertLess(abs(renorm[1] / renorm[0] - 1.), 1e-11, proc)
+                # SLOOPMATRIX_THRES_NRQCD: the same with the counterterm added
+                with_ct = onia_loop_check.run_points(pdir, points[:1], mu=2. * masses[0],
+                                                     warmup=0, mu_l=masses[0], nrqcd=True)[0]
+                for k, key in enumerate(('finite', 'single', 'double')):
+                    self.assertLess(abs(with_ct[key] - r[key] - ct[k]), 1e-13 * r['finite'],
+                                    (proc, key))
+                # SLOOPMATRIX itself with OniaNRQCDCounterterm (MadLoopParams.dat),
+                # at mu_L = 0.5 mu_R = M
+                onia_loop_check.set_reduction(outdir, [9], {'OniaNRQCDCounterterm': '.TRUE.',
+                                                            'OniaNRQCDScale': '-0.5d0'})
+                with_opt = onia_loop_check.run_points(pdir, points[:1], mu=2. * masses[0],
+                                                      warmup=0)[0]
+                onia_loop_check.set_reduction(outdir, [9], {'OniaNRQCDCounterterm': '.FALSE.',
+                                                            'OniaNRQCDScale': '-1.0d0'})
+                for k, key in enumerate(('finite', 'single', 'double')):
+                    self.assertLess(abs(with_opt[key] - r[key] - ct[k]), 1e-13 * r['finite'],
+                                    (proc, 'option', key))
+                if name in ('onia_li_pw2', 'onia_li_pw8'):
+                    # check_sa at rest, mu_R = the decaying mass
+                    self.check_two_pwave_check_sa_option(outdir, pdir, 0.5 * masses[0],
+                                                         reference)
+            hel = onia_loop_check.run_points_hel(pdir, points[:1], mu=masses[0])[0]
+            self.assertLess(abs(sum(c['finite'] for c in hel['configs']) / hel['helavg'] /
+                                hel['sum']['finite'] - 1.), 1e-12, proc)
+
+        # the same process with [virt=QCD]: its Born vanishes by colour
+        self.assertRaises(RuntimeError, onia_loop_check.output_process,
+                          'loop_sm_onia-c_mass', process + ' [virt=QCD]',
+                          pjoin(self.tmpdir, 'onia_li_virt'), regenerate=True)
+        log = open(pjoin(self.tmpdir, 'onia_li_virt.log')).read()
+        self.assertIn('vanishes by the colour projection', log)
+
+    def check_two_pwave_check_sa_option(self, outdir, pdir, mu_l, reference=None,
+                                        ps_point=None):
+        """check_sa of an output with two P-wave bound states (check_sa.inc
+        of a virtual, check_sa_loop_induced.inc), run without and with
+        OniaNRQCDCounterterm, both at OniaNRQCDScale = -0.5 (mu_L = 0.5 MU_R,
+        MU_R the sqrt(s) of check_sa, here mu_l): result.dat has
+        NRQCD_INCLUDED 0 and 1 and the same counterterm; with the option,
+        the matrix element is the one without plus the counterterm (no pole
+        left, as in these processes it is the whole pole) and SUM_* is the
+        matrix element itself; ./check says that it is included and prints
+        it without. Without the option, FIN is the reference if given (at
+        the point of check_sa, in the units of result.dat). check_sa.f
+        evaluates one point (NPSPOINTS = 1; result.dat has the last one);
+        with ps_point (the physical momenta), it reads that point from
+        PS.input (READPS) instead of its own (RAMBO at 1 TeV for a 2 -> 2
+        process, slow in quadruple precision with bound states)."""
+        import sys
+        sys.path.insert(0, pjoin(MG5DIR, 'tools'))
+        import onia_loop_check
+        import madgraph.various.process_checks as process_checks
+
+        check_f = pjoin(pdir, 'check_sa.f')
+        with open(check_f) as f:
+            text = f.read()
+        text, n = re.subn(r'PARAMETER \(NPSPOINTS = \d+\)', 'PARAMETER (NPSPOINTS = 1)', text)
+        self.assertEqual(n, 1)
+        if ps_point is not None:
+            with open(pjoin(pdir, 'PS.input'), 'w') as ps:
+                ps.write(''.join(' '.join('%.17e' % c for c in v) + '\n' for v in ps_point))
+            self.assertEqual(text.count('PARAMETER (READPS = .FALSE.)'), 1)
+            text = text.replace('PARAMETER (READPS = .FALSE.)', 'PARAMETER (READPS = .TRUE.)')
+        with open(check_f, 'w') as f:
+            f.write(text)
+        subprocess.call(['make', 'check'], cwd=pdir, stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL)
+        self.assertTrue(os.path.isfile(pjoin(pdir, 'check')), './check did not build')
+        res = {}
+        try:
+            for included in (False, True):
+                onia_loop_check.set_reduction(outdir, [9], {
+                    'OniaNRQCDCounterterm': '.TRUE.' if included else '.FALSE.',
+                    'OniaNRQCDScale': '-0.5d0'})
+                out = subprocess.run(['./check'], cwd=pdir, stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     universal_newlines=True, timeout=1800).stdout
+                self.assertEqual('(included in the matrix element above:' in out, included)
+                self.assertEqual('Without counterterm finite' in out, included)
+                with open(pjoin(pdir, 'result.dat')) as f:
+                    res[included] = process_checks.LoopMatrixElementEvaluator.parse_check_output(
+                        f.read(), format='dict')
+        finally:
+            onia_loop_check.set_reduction(outdir, [9], {'OniaNRQCDCounterterm': '.FALSE.',
+                                                        'OniaNRQCDScale': '-1.0d0'})
+        off, on = res[False], res[True]
+        self.assertEqual((off['nrqcd_included'], on['nrqcd_included']), (0., 1.))
+        for r in (off, on):
+            self.assertLess(abs(r['nrqcd_mu_l'] / mu_l - 1.), 1e-12)
+        if reference is not None:
+            self.assertLess(abs(off['finite'] / reference - 1.), 1e-12)
+        size = abs(off['finite'])
+        for key in ('finite', '1eps', '2eps'):
+            ct, total = 'nrqcd_ct_' + key, 'nrqcd_sum_' + key
+            self.assertLess(abs(on[ct] - off[ct]), 1e-13 * size, key)
+            self.assertLess(abs(on[key] - off[key] - off[ct]), 1e-13 * size, key)
+            self.assertLess(abs(off[total] - off[key] - off[ct]), 1e-13 * size, key)
+            # the same, but for the rounding of the normalisation of result.dat
+            # (SUM_* / (Born alpha_s/(2 pi)), FIN etc. / Born / (alpha_s/(2 pi)))
+            self.assertLess(abs(on[total] - on[key]), 1e-15 * size, key)
+        self.assertLess(abs(on['1eps']) + abs(on['2eps']), 1e-12 * size)
+
     def test_quarkonium_loop_helicities(self):
         """SLOOPMATRIXHEL for bound states (the MC over helicities of MadFKS)
         on g g > Jpsi(1|3S11) g [virt=QCD]: its 24 physical configurations
@@ -5279,6 +5468,7 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
         results = onia_loop_check.run_points(
             pdir, [p['momenta'] for p in points], warmup=0)
         self.assertEqual(len(results), npoints)
+        self.two_pwave_last = (pdir, [p['momenta'] for p in points])
         return results
 
     def test_two_pwave_loop_standalone(self):
@@ -5291,7 +5481,11 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
           pole derivation (research/two_pwave, sigma3_check.py);
         - the computed 1/eps against the prediction;
         - the finite part against the benchmark (at 10.58 GeV, the value of
-          quadruple precision, which is the same at both points).
+          quadruple precision, which is the same at both points);
+        - the NRQCD counterterm (ONIA_NRQCD_CT) removes the pole, and
+          SLOOPMATRIX_THRES_NRQCD returns the virtual with it added, as
+          SLOOPMATRIX with OniaNRQCDCounterterm (MadLoopParams.dat), and
+          check_sa (result.dat) with it (check_two_pwave_check_sa_option).
         Needs TIRust with raised propagator powers, two of them dotted
         (TIRUST_LIB)."""
         cases = [(7.0, 1, 0.7215546628699606, 21.9602612422),
@@ -5309,6 +5503,42 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
                 self.assertLess(abs(r['double_norm']), 1e-9, tag)
                 self.assertLess(abs(r['finite_norm'] / finite - 1.),
                                 max(5e-9, r['accuracy']), tag)
+                # the pole is the dipole-dipole one: none left with the
+                # counterterm (at mu_L = mu_R its finite part is zero)
+                ct = r['nrqcd_ct']
+                self.assertLess(abs(r['single'] + ct[1]), 1e-8 * abs(r['single']), tag)
+                self.assertEqual((ct[0], ct[2]), (0., 0.), tag)
+        # the virtual with the counterterm at mu_L = sqrt(s)/2
+        import sys
+        sys.path.insert(0, pjoin(MG5DIR, 'tools'))
+        import onia_loop_check
+        pdir, momenta = self.two_pwave_last
+        plain = onia_loop_check.run_points(pdir, momenta[:1], warmup=0, mu_l=energy / 2.)[0]
+        with_ct = onia_loop_check.run_points(pdir, momenta[:1], warmup=0, mu_l=energy / 2.,
+                                             nrqcd=True)[0]
+        ct = plain['nrqcd_ct']
+        self.assertNotEqual(ct[0], 0.)
+        for k, key in enumerate(('finite', 'single', 'double')):
+            self.assertLess(abs(with_ct[key] - plain[key] - ct[k]), 1e-13 * abs(plain['finite']),
+                            key)
+        # SLOOPMATRIX itself with OniaNRQCDCounterterm (MadLoopParams.dat),
+        # at mu_L = 0.5 mu_R
+        outdir = os.path.dirname(os.path.dirname(pdir))
+        onia_loop_check.set_reduction(outdir, [9], {'OniaNRQCDCounterterm': '.TRUE.',
+                                                    'OniaNRQCDScale': '-0.5d0'})
+        with_opt = onia_loop_check.run_points(pdir, momenta[:1], warmup=0)[0]
+        onia_loop_check.set_reduction(outdir, [9], {'OniaNRQCDCounterterm': '.FALSE.',
+                                                    'OniaNRQCDScale': '-1.0d0'})
+        for k, key in enumerate(('finite', 'single', 'double')):
+            self.assertLess(abs(with_opt[key] - plain[key] - ct[k]), 1e-13 * abs(plain['finite']),
+                            ('option', key))
+        # check_sa (check_sa.inc) with the option, at the same point
+        # (PS.input): FIN without it is the virtual per Born * alpha_s/(2 pi)
+        # above, at mu_R = sqrt(s) (that of check_sa)
+        self.assertLess(abs(plain['mu'] / energy - 1.), 1e-12)
+        self.check_two_pwave_check_sa_option(outdir, pdir, 0.5 * energy,
+                                             reference=plain['finite_norm'],
+                                             ps_point=momenta[0])
 
     def test_two_pwave_gg_loop_standalone(self):
         """One-loop QCD virtual of g g > chic0 chic0 (two P-wave bound
@@ -5502,6 +5732,100 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
         self.assertIn('Jpsi(1|3S11)', names)
         mg_cmd.exec_cmd('generate tata(1|1S0) > Jpsi(1|3S11) a / z h')
         self.assertTrue(mg_cmd._curr_amps[0].get('diagrams'))
+
+    def test_onia_refused_without_mass_or_phase_space(self):
+        """'generate' refuses two kinds of onia whose matrix element would be
+        NaN or identically zero, instead of writing them out:
+        - a bound state with a massless constituent (the charm and the
+          electron of the default sm_onia restriction): the projectors divide
+          by the constituent masses;
+        - the decay of a bound state into the masses of its own constituents
+          (another bound state of the same constituents, or the constituents
+          themselves): the matrix element puts every bound state at m1 + m2,
+          so the reshuffling fails at every point (e.g. chi_b(2P) > chi_b(1P)
+          g g gave exactly 0).
+        The decays with phase space stay accepted, P wave > P wave included."""
+
+        import madgraph
+        import madgraph.interface.master_interface as MGCmd
+
+        mg_cmd = MGCmd.MasterCmd()
+        mg_cmd.no_notification()
+        mg_cmd.exec_cmd('set automatic_html_opening False --no_save')
+
+        def refused(line, text):
+            with self.assertRaises(madgraph.InvalidCmd) as error:
+                mg_cmd.exec_cmd(line)
+            self.assertIn(text, str(error.exception))
+
+        def accepted(line):
+            mg_cmd.exec_cmd(line)
+            self.assertTrue(mg_cmd._curr_amps[0].get('diagrams'), line)
+
+        mg_cmd.exec_cmd('import model sm_onia')
+        refused('generate g g > Jpsi(1|3S11) g', 'massless constituent (c)')
+        refused('generate Ps(1|3S1) > a a a', 'massless constituent (e-)')
+        accepted('generate g g > Upsilon(1|3S11) g')
+        refused('generate Upsilon(2|3S11) > Upsilon(1|3S11) g g', 'no phase space')
+        refused('generate chib2(2|3P21) > chib0(1|3P01) g g', 'no phase space')
+
+        mg_cmd.exec_cmd('import model sm_onia-c_mass')
+        refused('generate Jpsi(1|3S11) > c c~ g', 'masses of c and c~')
+        refused('generate chic1(1|3P11) > Jpsi(1|3S11) a', "MadSpin decays")
+        accepted('generate etab(1|1S01) > c c~ g')
+        accepted('generate chib1(1|3P11) > chic1(1|3P11) g g')
+        # a multiparticle of mixed masses is not counted (s s~ g has phase
+        # space), and an onium with a second incoming particle is no decay
+        mg_cmd.exec_cmd('define cs = c s')
+        mg_cmd.exec_cmd('define csx = c~ s~')
+        accepted('generate Jpsi(1|3S11) > cs csx g')
+        accepted('generate Jpsi(1|3S11) g > g g')
+
+    def test_onia_colour_forbidden_warning(self):
+        """'output' warns about the matrix elements with bound states that
+        vanish by colour (no colour structure left by the projection: CF = 0).
+        With the default coupling orders 'hb(1|1P11) > chic1(1|3P11) a' keeps
+        the one-gluon diagrams, whose colour factor vanishes between two
+        colour-singlet pairs, while with QCD=0 a photon or a Z joins the pairs
+        at tree level; in 'p p > Jpsi(1|3S11) a' the quark channels vanish and
+        g g does not."""
+
+        import madgraph.interface.master_interface as MGCmd
+
+        mg_cmd = MGCmd.MasterCmd()
+        mg_cmd.no_notification()
+        mg_cmd.exec_cmd('set automatic_html_opening False --no_save')
+        mg_cmd.exec_cmd('import model sm_onia-c_mass')
+        out = tempfile.mkdtemp(prefix='mg7_onia_colour_')
+        try:
+            def output(process):
+                mg_cmd.exec_cmd('generate %s' % process)
+                with self.assertLogs('cmdprint', level='INFO') as logs:
+                    mg_cmd.exec_cmd('output standalone_fortran %s -f' % out)
+                warnings = [r.getMessage() for r in logs.records
+                            if r.levelno == logging.WARNING and 'vanish' in r.getMessage()]
+                matrix = open(os.path.join(out, 'SubProcesses',
+                    [d for d in os.listdir(os.path.join(out, 'SubProcesses'))
+                     if d.startswith('P')][0], 'matrix.f')).read()
+                return warnings, matrix
+
+            warnings, matrix = output('hb(1|1P11) > chic1(1|3P11) a')
+            self.assertEqual(len(warnings), 1, warnings)
+            self.assertIn('The matrix element with bound states vanishes by colour', warnings[0])
+            self.assertIn("'generate hb(1|1P11) > chic1(1|3P11) a QCD=0'", warnings[0])
+            self.assertIn('DATA CF/0/', matrix)
+
+            warnings, matrix = output('hb(1|1P11) > chic1(1|3P11) a QCD=0')
+            self.assertEqual(warnings, [])
+            self.assertNotIn('DATA CF/0/', matrix)
+
+            warnings, matrix = output('p p > Jpsi(1|3S11) a')
+            self.assertEqual(len(warnings), 1, warnings)
+            self.assertIn('2 of the 3 matrix elements with bound states vanish', warnings[0])
+            self.assertIn('u u~ > Jpsi(1|3S11) a', warnings[0])
+            self.assertNotIn('g g > Jpsi(1|3S11) a', warnings[0])
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
 
     def test_onia_fock_states_not_combined(self):
         """Fock states with the same diagrams but a different J (or L, S,

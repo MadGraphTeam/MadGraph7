@@ -10504,6 +10504,11 @@ class MadLoopParam(ConfigFile):
         # outputs with a P-wave bound state: the double-precision passes in
         # extended precision (madgraph/loop/onia_ep.py)
         self.add_param("PWaveExtendedPrecision", False)
+        # outputs with two P-wave bound states: the NRQCD counterterm of the
+        # dipole-dipole exchange added to the result (docs/onia_loop.md), at
+        # the NRQCD scale OniaNRQCDScale (GeV; negative: times MU_R)
+        self.add_param("OniaNRQCDCounterterm", False)
+        self.add_param("OniaNRQCDScale", -1.0)
         self.add_param("UseQPIntegrandForCutTools", True)
         self.add_param("COLLIERMode", 1)
         self.add_param("COLLIERComputeUVpoles", True)

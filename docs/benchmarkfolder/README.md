@@ -3,7 +3,8 @@
 `benchmark.pdf` is the validation, reducer and performance report of the
 one-loop virtuals of processes with S-wave and P-wave bound states in MadLoop
 (branch `onia_loop`; usage and design in `docs/onia_loop.md`), with the S-wave
-onium + jet virtuals against the MG5 2.5.5 onia outputs.
+onium + jet virtuals against the MG5 2.5.5 onia outputs, the decays of bound
+states and the loop-induced processes with bound states.
 
 | Path | Content |
 |---|---|
@@ -16,6 +17,8 @@ onium + jet virtuals against the MG5 2.5.5 onia outputs.
 | `research/tirust_qp_repro/` | reproducers of the open TIRust items |
 | `research/mg255_swave/` | the S-wave onium + jet comparison with MG5 2.5.5 (`data/cmp_*.json`) |
 | `research/pwave_fd/` | the P-wave checks: finite differences, literature values, poles |
+| `research/onium_decay/` | the one-loop decays of bound states: He and Huang's H > l+ l- a, colour octets against their productions, P waves into P waves (`data/`, read by `collect.py --decays`) |
+| `research/loop_induced/` | the loop-induced processes: frames, precision, HELAC-Onia, finite differences, the pole of two P waves (`data/`, read by `collect.py --loop-induced`) |
 | `research/stability/` | the stability profiles (after appendix C of arXiv:1604.01363): `stability.py` |
 | `research/estimate_gap/` | the trace of MadLoop's estimate gap at the softest u u~ > eta_c g point (double-precision loop coefficients of two nearly degenerate pentagons, amplified by the contraction) |
 | `scripts/stability_plot.py`, `figures/stability.svg`, `figures/stability_octets.svg`, `figures/stability_v16.svg`, `figures/stability_v16_octets.svg`, `figures/stability_pin.svg`, `figures/stability_pin_octets.svg` | their figures (the P-wave colour octets in the second; then TIRust da7902b + bridge v16, and the pin 6ba4b53, against the builds of the records) and `data/stability.json` |
@@ -38,6 +41,7 @@ python3 tools/onia_loop_timing.py --root base=BASELINE_CHECKOUT --root cand=. \
 cd docs/benchmarkfolder
 python3 scripts/collect.py --validation WORK/validate.json --reducers WORK/validate.json \
     --timing WORK/timing --mg255 research/mg255_swave/data --pwave data/raw/pwave \
+    --decays research/onium_decay/data --loop-induced research/loop_induced/data \
     --git $(git rev-parse --short=10 HEAD) --date YYYY-MM-DD
 typst compile benchmark.typ benchmark.pdf
 ```

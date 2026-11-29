@@ -1,9 +1,137 @@
 {
- "revision": "47557d1af4",
- "date": "2026-11-27",
+ "revision": "79ef275305",
+ "date": "2026-11-29",
  "host": "AMD EPYC 9754 (shared host)",
  "baseline": "5c5b573794",
  "commits": [
+  [
+   "f10ae17c97",
+   "Onium decays and onium production in 1 -> N decays (LO NRQCD/NRQED)"
+  ],
+  [
+   "aef1c4966d",
+   "madevent launch offers the onia card; unit tests for onium decays"
+  ],
+  [
+   "c44d14dbf3",
+   "helas_objects: drop the unused get_onia_incoming helper"
+  ],
+  [
+   "d1ef0070ea",
+   "onia: put a bound state almost at rest exactly at rest"
+  ],
+  [
+   "e3a8270a99",
+   "interface: onium output checks no longer break decay-chain outputs"
+  ],
+  [
+   "561064995c",
+   "madevent: onium 1 -> N channels follow the propagators of their diagram"
+  ],
+  [
+   "a228541d03",
+   "madevent: a massive propagator carrying one onium constituent maps nothing"
+  ],
+  [
+   "7fe398f020",
+   "tests: acceptance test of the onium decay channels; CI and update notes"
+  ],
+  [
+   "c2909f75d9",
+   "madevent: onium decay channels weight only diagrams that enter a colour flow"
+  ],
+  [
+   "1fb9a30924",
+   "madevent: onium production channels follow the s- and t-channels of their diagram"
+  ],
+  [
+   "ef71ed523d",
+   "onia reshuffling: no absolute cut-offs on |p|^2 and m^2"
+  ],
+  [
+   "b0a71325e7",
+   "onia configs: the s-channel particle of every grouped subprocess"
+  ],
+  [
+   "25345b00f2",
+   "onia: decay LDMEs of their own (Block ldme_decay of the onia card)"
+  ],
+  [
+   "c0401dde3f",
+   "onia: a decaying onium has the same mass as in production (no switch)"
+  ],
+  [
+   "2da98d57aa",
+   "onia card: no LDME entry for leptonia (computed from the Coulomb wave function)"
+  ],
+  [
+   "d0dd854f12",
+   "onia: Fock states of an unrestricted model; onium mass in madevent's symmetry"
+  ],
+  [
+   "b4df689309",
+   "onia: declare the photon coupling of a leptonium's Coulomb LDME"
+  ],
+  [
+   "5af4b9d041",
+   "onia: leptonium LDME with alpha from GAL(1)"
+  ],
+  [
+   "53a946eba7",
+   "onia: spin-density matrices (output standalone_fortran --density)"
+  ],
+  [
+   "9c589a0c05",
+   "MadSpin: spin-correlated decays of bound states (colour singlets, leptonia)"
+  ],
+  [
+   "fb8764313a",
+   "MadSpin: colour-octet onia decay as their hadron (heavy-quark spin symmetry)"
+  ],
+  [
+   "285bff7a82",
+   "MadSpin onia after a 2 -> 2 production: reshuffling at record precision, no BW truncation"
+  ],
+  [
+   "ea8f793c82",
+   "MadSpin: onia_breit_wigner option for the mass of a decaying onium"
+  ],
+  [
+   "d565009524",
+   "MadSpin: radiative E1/M1 transitions between bound states"
+  ],
+  [
+   "e3019ee2aa",
+   "onia: reshuffling keeps the beam directions; radiative decay pools refill"
+  ],
+  [
+   "d5fca38830",
+   "onia: PDG 2026 widths and branching fractions for MadSpin's radiative decays"
+  ],
+  [
+   "6cc1dadca8",
+   "MadSpin onia: colour octets decay to their hadron and a soft gluon"
+  ],
+  [
+   "3e6f9f1279",
+   "onia: 2 -> 1 reshuffling on the mass shell; f2py libraries reshuffle as madevent"
+  ],
+  [
+   "b8201ad14d",
+   "onia: madevent decays of every Fock state and of colour octets"
+  ],
+  [
+   "111c05a5c0",
+   "onia: unused onia_card settings warn in scripted runs"
+  ],
+  [
+   "a609a79e87",
+   "onia: channels of diagrams that vanish by the projection are zero"
+  ],
+  [
+   "d986f19547",
+   "onia: subprocesses forbidden as a whole are zero; empty sampler grids"
+  ],
   [
    "d30307276a",
    "loop_sm_onia: the loop_sm UFO model with the bound states of sm_onia"
@@ -379,6 +507,114 @@
   [
    "018f772126",
    "docs: the TIRust pin 6ba4b53 in the onia report"
+  ],
+  [
+   "c33fa113b8",
+   "docs: the stability profiles on the TIRust pin 6ba4b53"
+  ],
+  [
+   "8d232a196a",
+   "IOTests: FKS MadLoop references with the tabulated CT colour contraction"
+  ],
+  [
+   "467c82aba1",
+   "tests: FKS IO outputs without a configured TIRust"
+  ],
+  [
+   "3a307e446f",
+   "Merge onia_decay: onium decays at tree level (LO NRQCD/NRQED)"
+  ],
+  [
+   "85c29a2be0",
+   "MadLoop onia: one-loop virtual of the decay of a colour-singlet bound state"
+  ],
+  [
+   "e228ab97b8",
+   "MadLoop onia: one-loop virtual of colour-octet decays"
+  ],
+  [
+   "4a626b85ab",
+   "onia: GET_NHEL and GET_VALUE in the onia standalone matrix elements"
+  ],
+  [
+   "66554a1ba5",
+   "MadLoop onia: allocate the P-wave derivative arrays at the first evaluation"
+  ],
+  [
+   "c2f4bf5e99",
+   "MadLoop onia: decays exactly at threshold in quadruple precision"
+  ],
+  [
+   "c17cca4a6e",
+   "MadLoop onia: P-wave bound states almost at rest; mass exchange of a decaying pair"
+  ],
+  [
+   "57b288f963",
+   "Merge onia_decay: GET_NHEL and GET_VALUE in the onia standalone matrix elements"
+  ],
+  [
+   "00d688121a",
+   "export_v4: the helicity encoder takes a bound state's own helicity list"
+  ],
+  [
+   "d4c168537b",
+   "onia: refuse massless constituents and decays without phase space; warn about colour-forbidden matrix elements"
+  ],
+  [
+   "0204039a8b",
+   "MadLoop onia: one-loop decays of a P-wave bound state into a P-wave state"
+  ],
+  [
+   "ce877b7bde",
+   "Merge onia_decay: refuse massless constituents and decays without phase space; warn about colour-forbidden onia"
+  ],
+  [
+   "d0d69284c9",
+   "onia decays: 3P0[8] > chic0 a g, the third P > P check"
+  ],
+  [
+   "e8901f7bae",
+   "MadLoop onia: loop-induced processes with S-wave bound states"
+  ],
+  [
+   "bd294d9474",
+   "MadLoop onia: loop-induced processes with a P-wave bound state"
+  ],
+  [
+   "6260256c47",
+   "MadLoop onia: loop-induced processes with two P-wave bound states"
+  ],
+  [
+   "ee4ccf84aa",
+   "MadLoop onia: predicted infrared pole of two P waves in loop-induced processes"
+  ],
+  [
+   "21709d94fc",
+   "MadLoop onia: NRQCD counterterm of two P waves in loop-induced processes"
+  ],
+  [
+   "b075706f4f",
+   "MadLoop onia: the NRQCD counterterm added, printed and parsed (two P waves)"
+  ],
+  [
+   "c031ffb7a7",
+   "MadLoop onia: predicted pole of loop-induced processes with octet P waves"
+  ],
+  [
+   "bec512fd94",
+   "MadLoop onia: SLOOPMATRIX adds the NRQCD counterterm behind an option"
+  ],
+  [
+   "127832a2cb",
+   "MadLoop onia: name the loop-induced NRQCD counterterm that of the whole pole"
+  ],
+  [
+   "00586b3470",
+   "MadLoop onia: test check_sa with OniaNRQCDCounterterm (two P waves)"
+  ],
+  [
+   "79ef275305",
+   "IOTests: TIR_output without NinjaRS and TIRust, references updated"
   ]
  ],
  "decisions": [
@@ -407,6 +643,8 @@
   "*Stability profiles* (@stability, after appendix C of arXiv:1604.01363), charmonium and bottomonium: S waves steep, apart from points the old pin refused (3% at 1 TeV) and a tail of true double-precision errors in 1\u20132% of the $J\\/psi$, $Upsilon$ points; the P-wave singlets lose digits in double precision at 1 TeV, not at 20 GeV, through TIRust's pentagons with a doubled line. TIRust 5025e12 (PR \\#56) with the bridge patch for its relation tiers and a binary64 gate (MadGraph7\\#528) fixes all three: no point of any process above $10^(-3)$, no S wave above $10^(-6)$, no rescue at 1 TeV, 18\u201349% more time for the P waves at 20 GeV (@stability). The P-wave octets $e^+ e^- -> Q overline(Q) thin [n^((8))] thin g$ stay below $10^(-4)$ even with 48958d1. On the pin `6ba4b53` (@stability-pin) no point is refused and no S wave is at or above $10^(-3)$, but MadGraph's bridge has neither the gate nor the relation tiers: the $J\\/psi$, $Upsilon$ tail stays (1.9% and 1.7% at 1 TeV), and the P-wave estimates are those of 48958d1 and 370b632.",
   "*80-bit switch for the P waves* (@ep): `#PWaveExtendedPrecision` (off by default) computes the double-precision passes in extended precision. At 1 TeV it gains about three digits ($u overline(u) -> chi_(c 0) thin g$: $2 dot 10^(-8)$ worst instead of $3 dot 10^(-5)$) for 5 to 6 times the time. It needs TIRust d17085a (PR \\#56) with the bridge patch v2, not yet in MadGraph.",
   "*Two P-wave bound states* (@twopw): the predicted poles include the dipole-dipole exchange of He, Kniehl and Wang, whose eq. (5) the derivation reproduces (up to a factor 4 and two $J = 1$ misprints there). With TIRust 4f1b06c (TIRust main, now in the pin) the computed poles are as predicted: $e^+ e^- -> chi_(c 0) thin h_c$ to $10^(-10)$, $g g -> chi_(c 0) thin chi_(c 0)$ to $10^(-8)$ up to 20 GeV, also in quadruple precision. With da7902b (TIRust PR \\#71) they are too for the other colour assignments and unequal flavours (@twopw16): two octets with a jet to $4 dot 10^(-11)$, a singlet with an octet to $3 dot 10^(-12)$ at 8 GeV, $g g -> chi_(c 1) thin chi_(b 0)$ to $10^(-12)$, whose Born is the tree output's bit for bit. `ONIA_NRQCD_CT` gives the MS-bar counterterm of the exchange. The poles are those of eq. (B.2) of the two-P-wave manuscript (@appb): its table 2 to all seven digits, each of its terms tested; for unequal constituent masses ($B_c$) the virtual has no self-like pole, as eq. (B.2) says; `ONIA_IR_POLES` now has none either (it kept the self term and LDME counterterm of arXiv:2402.19221, off by up to 90% for a $B_c$ octet).",
+  "*Decays of bound states* (@decays): S and P waves, singlets and octets, and a P wave into a P wave. The textbook corrections of $eta_c$, $J\\/psi$, $chi_(c 0)$, $chi_(c 2)$ at rest and boosted; He and Huang's $H -> l^+ l^- gamma$ widths, LO to every digit (their photon cut read as $m_(12) < m_H - E_\"cut\"$) and NLO within their rounding with one $alpha_s$ per state; the octets equal to their time-reversed productions to $10^(-12)$; the poles as predicted, with the $P -> S$ and dipole-dipole terms of P-wave decays.",
+  "*Loop-induced processes* (@li, `[sqrvirt=QCD]`): S waves, a P wave and two P waves, at rest and boosted, in both loop directions and in quadruple precision to $10^(-12)$; $g g -> J\\/psi thin Upsilon$ agrees with HELAC-Onia within MadLoop's estimate (quadruple precision to $10^(-12)$); the P waves agree with finite differences to $10^(-8)$ at the best step; with two P waves the dipole-dipole pole, and the $P -> S$ terms of octets, are as predicted to $10^(-10)$, and `ONIA_NRQCD_CT` (added by `SLOOPMATRIX` with an option) cancels them.",
   "*Every example on TIRust da7902b* with the bridge patch v16 (@v16all): every point the old pin refused is served and stable, and the other results reproduce their records. With $b$ and $t$ excluded from the loops (now the setup of @tab:mg255), the 2.5.5 comparison agrees at every point, to $4 dot 10^(-10)$ in quadruple and $1.4 dot 10^(-8)$ in double precision; with the $10^4$ GeV quarks their counterterm rounding leaves up to $1.5 dot 10^(-5)$ at a 0.9 MeV jet, even in quadruple precision. The stability profiles on da7902b equal those of 5025e12 and of the 80-bit switch on d17085a (@stability-v16), and so do the 80-bit accuracy and cost (@ep).",
   "*MadLoop speed* (@perf): `-O2` builds, tabulated colour contraction and hoisted IEEE checks, bit-identical, faster on every benchmark process. The final campaign, after all the bound-state work (`4ba297a911`, 15 pairs, pinned cores), gives upper 95% bounds of 0.67\u20130.86. Unit tests and IOTests against the baseline: no failure the baseline does not have, except one sealed TIRust fixture (open items)."
  ],
@@ -414,7 +652,7 @@
   "*P-wave in TIRust:* the raised powers at threshold are pinned (`6ba4b53`, @pin6ba). For double precision at high energy, the relation tiers of \\#56 (5025e12) with their bridge patch (@stability): MadGraph's bridge does not enable them, so on the pin 75% of the $u overline(u) -> chi_(c 0) thin g$ points at 1 TeV still need the quadruple-precision rescue (@stability-pin).",
   "*Binary64 gate of the bridge* (patch 0006, gate $10^(-10)$; MadGraph7\\#528): it removes the true double-precision errors of the $J\\/psi$, $Upsilon$ tail (@stability). A bridge patch with the gate and the relation tiers together exists; neither is on `onia_loop`'s bridge yet, and the tail stays on the pin (@stability-pin).",
   "*Soft jets:* TIRust refuses the Coulomb triangle and boxes and pentagons with a jet of $p_T$ below about 0.05 GeV (charmonium) to 0.9 GeV ($g g -> eta_b\\/Upsilon thin g$); such points are reported unstable. TIRust 08edee3 serves them, and MadLoop's double precision is then silently wrong at the softest: the R2 counterterms of heavy quarks ($M^2$-enhanced; 22% at a 1.5 MeV gluon with the $10^4$ GeV $b$, $t$ of the comparison, $1.7 dot 10^(-4)$ with physical masses), which MadLoop's loop-direction test does not vary. Fixed: bound-state outputs now estimate the rounding of the counterterm interference and rescue such points in quadruple precision (every point right). da7902b serves them too: the $J\\/psi$, $Upsilon$ ones are rescued in quadruple precision, the $eta_c$, $eta_b$ ones are within $10^(-5)$ in double precision (@v16all).",
-  "*Loop-induced processes* with bound states; the FKS integration on `onia_fks` (its `BinothLHA` can call this virtual).",
+  "*FKS integration* on `onia_fks` (its `BinothLHA` can call this virtual, decays included). The bound-state loop outputs have no Python (f2py) wrapper: `check_sa` and the points driver of `tools/onia_loop_check.py` only.",
   "*80-bit switch:* the bridge patch v2 (inputs as hi + lo words, check pass at the input precision) into MadGraph, then the TIRust pin with it (@ep).",
   "*Two P-wave bound states:* two dotted propagators are pinned (`6ba4b53` serves @tab:ee2p, @tab:gg2p and the singlet with an octet on MadGraph's bridge); still to come, the rank-7 pentagons of raised-power plans (da7902b, TIRust PR \\#71) and the bridge patch v16 in MadGraph; a quadruple-precision pass of $g g -> chi_(c 0) thin chi_(c 0)$ takes about 75 minutes, nearly all in MadLoop's binary128 numerator. No one-loop finite part is published to compare with (@twopw).",
   "*MadLoop speed, not yet applied:* rank-limited clearing of the DP updaters' output (it breaks tests that pin full clearing) and the opt-in `-march` builds of the audit.",
