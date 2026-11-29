@@ -42,6 +42,7 @@ jobs:
           python -m pytest
           tests/unit/test_config_models.py
           tests/unit/test_config_resolution.py
+          tests/unit/test_declaration_fingerprint.py
           -q
       - name: Check the CI tools and the loop-test licence switch
         if: matrix.python-version == '3.11'
