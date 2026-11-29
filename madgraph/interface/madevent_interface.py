@@ -4535,6 +4535,71 @@ Beware that this can be dangerous for local multicore runs.""")
         """launch MadAnalysis5 at the parton level."""
         return self.run_madanalysis5(line,mode='parton')
 
+    # alpha_s(MZ) of madevent's built-in PDF sets (Source/PDF/pdfwrap.f)
+    BUILTIN_PDF_ALPHAS_MZ = {'cteq6_m': 0.118, 'cteq6_d': 0.118, 'cteq6_l': 0.118,
+                             'cteq6l1': 0.130, 'nn23lo': 0.119, 'nn23lo1': 0.130,
+                             'nn23nlo': 0.119}
+
+    def get_me_alphas_mz(self):
+        """alpha_s(MZ) of the matrix element of this run, the one of its PDF
+        set: the AlphaS_MZ of the LHAPDF set's .info, or madevent's value for
+        its built-in sets. None when it cannot be told."""
+
+        run_card = self.run_card
+        names = []
+        try:
+            # mg7: the set is named in the card
+            names = [run_card['beam']['pdf1']]
+        except Exception:
+            try:
+                pdlabel = run_card['pdlabel']
+            except Exception:
+                return None
+            if pdlabel in self.BUILTIN_PDF_ALPHAS_MZ:
+                return self.BUILTIN_PDF_ALPHAS_MZ[pdlabel]
+            if pdlabel != 'lhapdf':
+                return None
+        search = []
+        if os.environ.get('LHAPDF_DATA_PATH'):
+            search += os.environ['LHAPDF_DATA_PATH'].split(os.pathsep)
+        try:
+            search.append(self.get_lhapdf_pdfsetsdir())
+        except Exception:
+            pass
+        if not names:
+            # madevent with lhapdf: the set whose first id is the largest one
+            # not above lhaid, in pdfsets.index
+            try:
+                lhaid = int(run_card.get_lhapdf_id())
+            except Exception:
+                return None
+            for base in search:
+                index = pjoin(base, 'pdfsets.index')
+                if not os.path.exists(index):
+                    continue
+                best = None
+                for line in open(index):
+                    fields = line.split()
+                    if len(fields) >= 2 and fields[0].isdigit() and \
+                            int(fields[0]) <= lhaid and \
+                            (best is None or int(fields[0]) > best[0]):
+                        best = (int(fields[0]), fields[1])
+                if best:
+                    names = [best[1]]
+                    break
+        for name in names:
+            for base in search:
+                info = pjoin(base, name, '%s.info' % name)
+                if not os.path.exists(info):
+                    continue
+                for line in open(info):
+                    if line.strip().startswith('AlphaS_MZ:'):
+                        try:
+                            return float(line.split(':', 1)[1].split()[0])
+                        except (IndexError, ValueError):
+                            return None
+        return None
+
     def get_pythia8_main164(self, PY8_Card):
         """Return Pythia8's main164, which runs the shower, compiled (if needed)
         against the HepMC version asked by 'HEPMCoutput:format' in the card."""
@@ -4717,6 +4782,25 @@ already exists and is not a fifo file."""%fifo_path)
             # particles (beam.mlm_shower_start), so its shower starts there;
             # madevent writes sqrt(s) for them, where this changes nothing.
             PY8_Card.MadGraphSet('SpaceShower:pTmaxMatch', 1)
+            # The shower radiates with alpha_s(MZ) of its tune (0.1365 for
+            # Pythia8's default), the matrix element with that of the PDF set.
+            # Below qCut the jets come from the shower, above it from the
+            # matrix element: with two values the 0-jet sample overshoots just
+            # below qCut and the 1-jet one undershoots just above it, a step in
+            # the merged d01 (-20 % for t t~ + 0,1j with NNPDF4.0 LO, 0.118).
+            # So the shower takes the matrix element's, unless the card says.
+            alphas_mz = self.get_me_alphas_mz()
+            if alphas_mz:
+                for name in ('TimeShower:alphaSvalue', 'SpaceShower:alphaSvalue'):
+                    if name.lower() not in PY8_Card.user_set:
+                        PY8_Card.MadGraphSet(name, alphas_mz)
+                logger.info('MLM shower: alpha_s(MZ) = %s in the shower, as in '
+                            'the matrix element (TimeShower/SpaceShower:alphaSvalue '
+                            'in the pythia8 card to change it).' % alphas_mz)
+            else:
+                logger.warning('MLM shower: the alpha_s(MZ) of the matrix element '
+                               'is unknown, the shower keeps its own. The merged '
+                               'jet rates may then show a step at qCut.')
 
 
             if PY8_Card['SysCalc:qCutList']!='auto':
@@ -4748,7 +4832,7 @@ already exists and is not a fifo file."""%fifo_path)
                              'the heaviest quark the events were clustered as a jet')
             # The matching clusters the showered event with the D the events
             # were clustered with at generation (the hidden run_card d of
-            # madevent, beam.jet_radius of mg7; 1.0 by default in both)
+            # madevent, merging.jet_radius of mg7; 1.0 by default in both)
             set_mlm_matching('JetMatching:coneRadius', float(self.run_card['d']),
                              'the jet radius D the events were clustered with')
             # And the value of etaj_max is already infinity by default.

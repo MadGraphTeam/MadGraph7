@@ -938,6 +938,9 @@ c value to the list of weights using the add_wgt_buffered subroutine
       ! PDF scheme prefactors
       double precision f_pdfsch_d,f_pdfsch_p,f_pdfsch_l
       common/factor_pdfsch/f_pdfsch_d,f_pdfsch_p,f_pdfsch_l
+      ! ISR with resonances (see compute_prefactors_n1body)
+      double precision f_isrbw_kt,f_isrbw_ktl
+      common/factor_isrbw/f_isrbw_kt,f_isrbw_ktl
       double precision pmass(nexternal)
       integer get_orders_tag
       include 'pmass.inc'
@@ -989,6 +992,14 @@ C      call sreal(p1_cnt(0,1,2),zero,one,fx_sc,ret_amp_split)
      $            amp_split_wgtpsch_p(iamp)*f_pdfsch_p+
      $            amp_split_wgtpsch_l(iamp)*f_pdfsch_l)/g22
           wgt3=-amp_split_wgtdegrem_muF(iamp)*f_dsc(4)/g22
+c ISR with resonances: add back the integral over xi of the
+c difference between the BW-reweighted and the original terms (f_dsc(1)
+c and f_dsc(4) contain the factor r_c). f_isrbw_* are zero otherwise
+          wgt1=wgt1+((amp_split_wgtdegrem_xi(iamp)
+     $         +amp_split_wgtpsch_p(iamp))*f_isrbw_kt
+     $         +(amp_split_wgtdegrem_lxi(iamp)
+     $         +amp_split_wgtpsch_l(iamp))*f_isrbw_ktl)/g22
+          wgt3=wgt3+amp_split_wgtdegrem_muF(iamp)*f_isrbw_kt/g22
         else
           wgt3=0d0
         endif
@@ -1053,6 +1064,8 @@ C      common/to_amps/  amp2,          jamp2
      $     ,f_sc_MC_S,f_sc_MC_H,f_MC_S,f_MC_H
       double precision f_pdfsch_d,f_pdfsch_p,f_pdfsch_l
       common/factor_pdfsch/f_pdfsch_d,f_pdfsch_p,f_pdfsch_l
+      double precision f_isrbw_kt,f_isrbw_ktl
+      common/factor_isrbw/f_isrbw_kt,f_isrbw_ktl
       integer igranny,iaunt
       logical granny_chain(-nexternal:nexternal),granny_is_res
      &     ,granny_chain_real_final(-nexternal:nexternal)
@@ -1106,8 +1119,15 @@ c Compute the multi-channel enhancement factor 'enhance'.
 c In the case there is the special phase-space mapping for resonances,
 C or when not doing event projection
 c use the Born computed with those as the mapping.
+c Without event projection, the real emission is weighted with the
+c factor of the xi=0 Born (p_born, at shat), i.e. with the same factor
+c as all its counterterms (see include_multichannel_enhance in
+c fks_singular.f). p_born_norad is only a fallback if the xi=0 Born is
+c not available.
       enhance_real=1.d0
-      if (imode.eq.2) then
+      if (imode.eq.2 .and. .not.use_evpr .and. p_born(0,1).gt.0d0) then
+         enhance_real=enhance
+      elseif (imode.eq.2) then
          ! if (granny_is_res) p_born_used(:,:) = p_born_ev(:,:) 
          ! if (.not.use_evpr) p_born_used(:,:) = p_born_norad(:,:) 
          if (use_evpr) then
@@ -1182,6 +1202,8 @@ c Compute the multi-channel enhancement factor 'enhance_real'.
          f_pdfsch_d=  f_pdfsch_d  *enhance
          f_pdfsch_p=  f_pdfsch_p  *enhance
          f_pdfsch_l=  f_pdfsch_l  *enhance
+         f_isrbw_kt=  f_isrbw_kt  *enhance
+         f_isrbw_ktl= f_isrbw_ktl *enhance
       endif
 
       return

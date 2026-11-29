@@ -899,7 +899,7 @@ c         wgt_me_real=0d0
          call set_cms_stuff(mohdr)
          if (ickkw.eq.3) call set_FxFx_scale(3,p)
          passcuts_n1body=passcuts(p,rwgt)
-         if (passcuts_nbody .and. abrv.ne.'real') then
+         if ((passcuts_nbody.or.passcuts_coll) .and. abrv.ne.'real') then
             pass_cuts_check=.true.
             call set_cms_stuff(izero)
 c Clustering the real event above overwrites the active FxFx scales.
@@ -908,8 +908,15 @@ c Counterevents keep the scales of their underlying Born state.
             call set_alphaS(p1_cnt(0,1,0))
             call sborn_amp_frame(p_born,born_amp2,born_jamp2,real_amp_split
      $                    ,born_amp_split_cnt,wgt_born,born_ans_cnt,born_saveamp)
+c The multi-channel enhancement factor multiplies the prefactors of all
+c the counterterms (soft, collinear, soft-collinear, PDF-scheme and
+c ISR-resonance terms). Without event projection the collinear
+c counterevent can pass the cuts when the soft one does not (e.g. with
+c rapidity cuts), so it must be included also in that case.
             call include_multichannel_enhance_buffered(3,born_amp2,ev_amp2,
      $           norad_amp2)
+         endif
+         if (passcuts_nbody .and. abrv.ne.'real') then
             call sreal_store_buffered(p1_cnt(0,1,0),0d0,y_ij_fks_ev,fx_s,
      $              ret_amp_split,real_amp_split,born_amp_split,
      $              born_ans_cnt,born_amp_split_cnt,born_saveamp
