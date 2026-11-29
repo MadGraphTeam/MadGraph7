@@ -2029,7 +2029,10 @@ class V2VirtualRuntime:
         )
         with self._lock:
             parameters = self._checked_parameters(model_parameters)
-            self._check_counterterm_binding(parameters)
+            if parameters:
+                # The card's defaults passed at generation: only a binding
+                # given here is decided (no executor is built otherwise).
+                self._check_counterterm_binding(parameters)
             self._parameters = parameters
         self._load_seconds = time.perf_counter() - started
         self._admission = admission
