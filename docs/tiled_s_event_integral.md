@@ -1,8 +1,8 @@
 # Tiled S-event integral (`FKSSectorLearning`)
 
 An opt-in MC@NLO sampler that reduces negative S-event weights at folding
-`(1,1,1)`. It is off by default, and with `FKSSectorLearning=.false.` runs
-are identical to `main`.
+`(1,1,1)`. It is off by default, and with `FKSSectorLearning=.false.` it
+changes nothing.
 
 ## What it does
 

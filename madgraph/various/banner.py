@@ -6471,7 +6471,7 @@ class RunCardNLO(RunCard):
 
         #technical
         self.add_param('folding', [1,1,1], include=False)
-        self.add_param('born_spreading', False, fortran_name='born_spreading',
+        self.add_param('born_spreading', True, fortran_name='born_spreading',
             comment="Redistribute the Born (and soft-virtual) contribution over the FKS "
                     "radiation variables to reduce negative S-event weights. The normalized "
                     "tables are learned from the points of integration step 0.")

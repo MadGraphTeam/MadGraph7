@@ -1235,18 +1235,23 @@ class TestRunCard(unittest.TestCase):
                     self.assertEqual(card['ickkw'], initial_mode)
 
     def test_born_spreading_option(self):
-        """Born spreading is off by default and can be enabled."""
+        """Born spreading is on by default, is written to the card and can be disabled."""
         run_card = bannermod.RunCardNLO()
-        self.assertFalse(run_card['born_spreading'])
+        self.assertTrue(run_card['born_spreading'])
         self.assertEqual(run_card.fortran_name.get('born_spreading'),
                          'born_spreading')
-        run_card['born_spreading'] = True
-        self.assertTrue(run_card['born_spreading'])
         card_path = pjoin(self.tmpdir, 'born_spreading_run_card.dat')
         with open(card_path, 'w') as output:
             run_card.write(output)
+        with open(card_path) as card:
+            self.assertRegex(card.read(), r'(?m)^\s*True\s*=\s*born_spreading\b')
+        self.assertTrue(bannermod.RunCard(card_path, consistency=False)['born_spreading'])
+        run_card['born_spreading'] = False
+        self.assertFalse(run_card['born_spreading'])
+        with open(card_path, 'w') as output:
+            run_card.write(output)
         saved_card = bannermod.RunCard(card_path, consistency=False)
-        self.assertTrue(saved_card['born_spreading'])
+        self.assertFalse(saved_card['born_spreading'])
 
 
     def test_herwig7_legacy_run_card(self):

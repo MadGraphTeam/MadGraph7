@@ -5,7 +5,8 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
-   RF: born_spreading learns its tables from the ordinary MINT step-0 points instead of
+   RF: born_spreading is now on by default (FKSSectorLearning stays off). It
+       learns its tables from the ordinary MINT step-0 points instead of
        1M extra calibration points followed by a restart of step 0. After every
        iteration, the candidate tables fitted to the earlier iterations are scored on
        the new iteration's points (as large as all earlier ones together), the best is
