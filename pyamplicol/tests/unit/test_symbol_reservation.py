@@ -3416,3 +3416,312 @@ def test_in_restricted_mode_a_second_thread_is_refused_typed_before_symbolica(
         assert "restricted mode" in seen[label], seen
         assert "one thread per process" in seen[label], seen
     assert seen["main_growth"] == 1 << 17, seen
+
+
+# ---------------------------------------------------------------------------
+# A forked child (r11 review): in licensed mode it gets its own helper at
+# fork time and the parent's guarantees; in restricted mode it is refused.
+
+_FORKED = """
+import json, multiprocessing, os, signal, sys, threading, time
+from pathlib import Path
+
+case, how, folder = sys.argv[1], sys.argv[2], Path(sys.argv[3])
+CLOSED = sys.argv[4] if len(sys.argv) > 4 else ""
+from pyamplicol._internal.physics import reservation as r  # the parent's helper starts
+
+
+def attempt(function):
+    try:
+        function()
+    except BaseException as error:
+        return type(error).__name__
+    return "served"
+
+
+def in_thread(function):
+    box = {}
+    thread = threading.Thread(target=lambda: box.update(value=attempt(function)))
+    thread.start()
+    thread.join(120)
+    return box.get("value", "hung")
+
+
+def helper_state():
+    helper = r._HELPERS.get(os.getpid())
+    thread = helper.thread if helper is not None else None
+    # The child's own helper: registered for this process id, on another OS
+    # thread than the parent's (thread idents can repeat across processes).
+    return {
+        "helper": thread is not None and thread.is_alive(),
+        "helper_is_new": helper is not None
+        and helper.pid == os.getpid()
+        and thread is not None
+        and thread.native_id != parent_helper,
+    }
+
+
+def interrupted_then_retried(run):
+    # A real Ctrl-C after the first registration of the claim (on the
+    # helper), then a retry on this thread and one from another thread.
+    from pyamplicol._internal.physics import reservation as r
+
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    fired = []
+
+    def fire(what):
+        if not fired:
+            fired.append(what)
+            os.kill(os.getpid(), signal.SIGINT)
+
+    r._HOOKS["registered"] = fire
+    seen = {"first": attempt(run)}
+    r._HOOKS.clear()
+    seen["retry"] = attempt(run)
+    seen["other_thread"] = in_thread(run)
+    seen["published"] = r.published()
+    seen["failed"] = r._STATE["failed"] is not None
+    seen["owner_left"] = r._STATE["owner"] is not None
+    return seen
+
+
+def child_work():
+    from pyamplicol import reserve_symbols
+    from pyamplicol.loops.v2 import assemble
+
+    seen = helper_state()
+    if case == "closed":
+        sys.argv = [sys.argv[0], "closed"]
+        exec(compile(CLOSED, "<closed>", "exec"), {"__name__": "__main__"})
+        return None
+    if case == "interrupt":
+        seen.update(interrupted_then_retried(reserve_symbols))
+    elif case == "grandchild":
+        reserve_symbols()
+        pid = os.fork()
+        if pid == 0:
+            seen = helper_state()
+            seen.update(
+                interrupted_then_retried(
+                    lambda: assemble._canonical_symbols(r.BLOCK + 1)
+                )
+            )
+            seen["pool"] = len(assemble._CANONICAL_SYMBOLS)
+            print(json.dumps(seen), flush=True)
+            os._exit(0)
+        _done, status = os.waitpid(pid, 0)
+        return {"exit": os.waitstatus_to_exitcode(status)}
+    return seen
+
+
+def child():
+    try:
+        result = child_work()
+        if result is not None:
+            print(json.dumps(result), flush=True)
+    finally:
+        sys.stdout.flush()
+
+
+parent_helper = r._HELPERS[os.getpid()].thread.native_id
+if how == "os.fork":
+    pid = os.fork()
+    if pid == 0:
+        try:
+            child()
+        finally:
+            os._exit(0)
+    _done, status = os.waitpid(pid, 0)
+    code = os.waitstatus_to_exitcode(status)
+else:
+    process = multiprocessing.get_context("fork").Process(target=child)
+    process.start()
+    process.join(600)
+    code = process.exitcode
+sys.exit(code)
+"""
+
+
+def _forked(case, how, tmp_path, extra=()):
+    run = subprocess.run(
+        [sys.executable, "-c", _FORKED, case, how, str(tmp_path), *extra],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=900,
+    )
+    assert run.returncode == 0, run.stderr[-4000:]
+    lines = [line for line in run.stdout.splitlines() if line.startswith("{")]
+    return [json.loads(line) for line in lines]
+
+
+@pytest.mark.parametrize("how", ["os.fork", "multiprocessing-fork"])
+def test_a_forked_childs_claims_run_on_its_own_helper_on_the_closed_path(tmp_path, how):
+    """The instrumented closed-path claim (reservation, a growth of each
+    pool, a load) in a licensed child forked after the allocator was
+    imported, by ``os.fork`` and by a multiprocessing 'fork' worker: every
+    claim runs on the child's own helper (started at fork time), with no
+    thread start, no foreign lock and no import but Symbolica's lookups of
+    ``marshal`` and ``types``."""
+
+    seen = _forked("closed", how, tmp_path, (_CLOSED,))[-1]
+    assert seen["outcome"] == {
+        "reserve": "served",
+        "loop growth": "served",
+        "canonical growth": "served",
+        "load": "served",
+    }, seen
+    assert [here for _what, here in seen["claims"]] == [True] * 4, seen
+    assert seen["events"]["threads"] == [] and seen["events"]["locks"] == [], seen
+    assert set(seen["events"]["imports"]) <= {
+        f"{name} from pyamplicol._internal.physics.reservation:{function}"
+        for name in ("marshal", "types")
+        for function in ("<listcomp>", "_register")
+    }, seen
+
+
+@pytest.mark.parametrize("how", ["os.fork", "multiprocessing-fork"])
+def test_a_ctrl_c_in_a_forked_childs_reservation_returns_and_the_retries_are_served(
+    tmp_path, how
+):
+    """The r11 review's case: in a licensed child forked after the
+    allocator's import (on r11 it ran its claims inline), a real Ctrl-C
+    after the predicates' registration. The call raises
+    ``KeyboardInterrupt`` at once; the reservation completes on the child's
+    own helper; a retry on the same thread and one from another thread are
+    served; published, never failed."""
+
+    seen = _forked("interrupt", how, tmp_path)[-1]
+    assert seen == {
+        "helper": True,
+        "helper_is_new": True,
+        "first": "KeyboardInterrupt",
+        "retry": "served",
+        "other_thread": "served",
+        "published": True,
+        "failed": False,
+        "owner_left": False,
+    }, seen
+
+
+def test_the_child_of_a_forked_child_has_its_own_helper_and_guarantees(tmp_path):
+    """A grandchild (forked by a child that reserved): its own helper; a
+    real Ctrl-C during a growth returns at once, the growth completes and
+    the retries are served."""
+
+    grandchild, child = _forked("grandchild", "os.fork", tmp_path)[-2:]
+    assert child == {"exit": 0}, child
+    assert grandchild == {
+        "helper": True,
+        "helper_is_new": True,
+        "first": "KeyboardInterrupt",
+        "retry": "served",
+        "other_thread": "served",
+        "published": True,
+        "failed": False,
+        "owner_left": False,
+        "pool": 1 << 17,
+    }, grandchild
+
+
+_SPAWNED = """
+import os, queue
+
+
+def work(results):
+    from pyamplicol import reserve_symbols
+    from pyamplicol._internal.physics import reservation as r
+
+    helper = r._HELPERS.get(os.getpid())
+    thread = helper.thread if helper is not None else None
+    alive = thread is not None and thread.is_alive()
+    reserve_symbols()
+    results.put({"helper": alive, "published": r.published()})
+"""
+
+_SPAWN = """
+import json, multiprocessing, sys
+
+sys.path.insert(0, sys.argv[1])
+import spawned_worker
+
+context = multiprocessing.get_context("spawn")
+results = context.Queue()
+process = context.Process(target=spawned_worker.work, args=(results,))
+process.start()
+print(json.dumps(results.get(timeout=600)))
+process.join(120)
+"""
+
+
+def test_a_spawned_worker_gets_its_helper_when_it_imports_the_allocator(tmp_path):
+    """A multiprocessing 'spawn' worker imports pyAmpliCol afresh: its
+    helper starts with the allocator's import, and its reservation is
+    served."""
+
+    (tmp_path / "spawned_worker.py").write_text(_SPAWNED)
+    seen = _probe(_SPAWN, tmp_path, timeout=900)
+    assert seen == {"helper": True, "published": True}, seen
+
+
+_RESTRICTED_FORK = """
+import json, os, threading
+
+import symbolica
+
+symbolica.set_library_key = lambda key: None  # restricted mode, as above
+from pyamplicol import Generator, ModelSource, reserve_symbols
+from pyamplicol._internal.physics import reservation as r
+
+reserve_symbols()  # the parent uses Symbolica through pyAmpliCol
+
+
+def plan():
+    try:
+        Generator().plan("g g > H g g", model=ModelSource.built_in_sm_heft())
+    except Exception as error:
+        return f"{type(error).__name__}: {error}"
+    return "served"
+
+
+pid = os.fork()
+if pid == 0:
+    seen = {"main": plan()}
+    box = {}
+    thread = threading.Thread(target=lambda: box.update(value=plan()))
+    thread.start()
+    thread.join(120)
+    seen["worker"] = box.get("value", "hung")
+    print(json.dumps(seen), flush=True)
+    os._exit(0)
+_done, status = os.waitpid(pid, 0)
+child = os.waitstatus_to_exitcode(status)
+print(json.dumps({"child_exit": child, "parent": plan()}))
+"""
+
+
+def test_in_restricted_mode_a_forked_child_is_refused_typed_before_symbolica(
+    tmp_path,
+):
+    """The r11 review's case: in restricted mode a parent reserves and
+    forks while idle; its child's public HEFT plan aborted the process
+    (signal 6) on its main thread or a worker. Symbolica's single permit
+    belongs to the parent: the child's plan raises ``SymbolTableError``
+    saying so, on its main thread and on a worker, before Symbolica is
+    touched; the child exits normally and the parent is still served."""
+
+    run = subprocess.run(
+        [sys.executable, "-c", _RESTRICTED_FORK],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=900,
+        env=_unlicensed(tmp_path),
+    )
+    assert run.returncode == 0, run.stderr[-4000:]
+    child, parent = (json.loads(line) for line in run.stdout.splitlines()[-2:])
+    for label in ("main", "worker"):
+        assert child[label].startswith("SymbolTableError: "), child
+        assert "forked child" in child[label], child
+        assert "single permit to the parent process" in child[label], child
+    assert parent == {"child_exit": 0, "parent": "served"}, parent

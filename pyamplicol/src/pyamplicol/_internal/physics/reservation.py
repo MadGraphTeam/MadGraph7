@@ -58,14 +58,20 @@ On the calling thread itself (inline) when no helper may run: Symbolica in
 restricted mode (no licence and no package key in effect: Symbolica admits
 one thread, and a second one aborts the process; decided once per process
 by ``symbolica.is_licensed()`` asked from this module), a helper that could
-not start, a process forked after this module was imported (its helper is
-not started on a claim's path), or an interpreter that is finalising.
+not start, or an interpreter that is finalising. A forked child gets its
+own helper at fork time (an ``os.register_at_fork`` hook, before any user
+code, never on a claim's path), unless it was forked during a claim.
 Inline, an interruption in the middle of a claim's registrations leaves a
 partial block: that claim fails, and every later one refuses, typed, saying
 the reservation was interrupted and the process must be restarted. In
 restricted mode every allocator entry, its published fast path included,
 records the first thread that uses Symbolica through pyAmpliCol and refuses
-any other, typed, before anything touches Symbolica (``refuse_other_thread``).
+any other, typed, before anything touches Symbolica (``refuse_other_thread``),
+and a forked child of that process too (Symbolica's single permit belongs to
+the parent). Who holds the permit otherwise (a host thread that used
+Symbolica directly first) Symbolica does not tell: in restricted mode
+pyAmpliCol must be the first and only user of Symbolica in the process, on
+one thread.
 A child forked while a claim was in progress, in any thread, finds that
 claim owned by its parent and refuses with ``SymbolTableForkError``; a
 thread waiting for a claim in a forked child (a handler that forked) does
@@ -165,6 +171,9 @@ _LOCKS: dict[int, Any] = {}
 _HELPERS: dict[int, _Helper] = {}
 _LICENSED: dict[int, bool] = {}
 _SYMBOLICA_THREADS: dict[int, int] = {}
+# The mode decided when this module was imported (``_licensed``); a forked
+# child inherits it, and its at-fork hook never asks Symbolica.
+_MODE: list[bool] = []
 # How long a waiter waits before it checks again (seconds).
 _SLICE = 0.05
 # Test hooks at the steps of a claim (``_hook``): point -> callable(what).
@@ -287,10 +296,13 @@ def _licensed(pid: int) -> bool:
 
     licensed = _LICENSED.get(pid)
     if licensed is None:
-        try:
-            licensed = is_licensed is not None and bool(is_licensed())
-        except Exception:
-            licensed = False
+        if _MODE:
+            licensed = _MODE[0]
+        else:
+            try:
+                licensed = is_licensed is not None and bool(is_licensed())
+            except Exception:
+                licensed = False
         licensed = _LICENSED.setdefault(pid, licensed)
     return licensed
 
@@ -304,6 +316,17 @@ def refuse_other_thread(what: str) -> None:
     pid = os.getpid()
     if _licensed(pid):
         return
+    for parent in _SYMBOLICA_THREADS:
+        if parent != pid:
+            raise SymbolTableError(
+                f"{what} was called in a forked child, but Symbolica runs in "
+                "restricted mode (no Symbolica licence, and pyAmpliCol's library "
+                "key is not in effect): Symbolica's restricted mode gives its "
+                "single permit to the parent process, which used Symbolica "
+                "through pyAmpliCol, and a forked child cannot use Symbolica "
+                "without a licence (Symbolica would abort the process). Use a "
+                "Symbolica licence, or the spawn start method"
+            )
     thread = get_ident()
     first = _SYMBOLICA_THREADS.setdefault(pid, thread)
     if first != thread:
@@ -440,19 +463,41 @@ def _start_helper() -> None:
     nothing."""
 
     pid = os.getpid()
-    if S is None or not _licensed(pid):
+    if S is None:
+        return
+    licensed = _licensed(pid)
+    if not _MODE:
+        _MODE.append(licensed)
+    if not licensed:
         return
     helper = _Helper(pid)
     if _HELPERS.setdefault(pid, helper) is helper:
         helper.thread = start_auxiliary(helper.serve, name="pyamplicol-symbol-claims")
 
 
+def _after_fork_in_child() -> None:
+    """The at-fork hook (``os.register_at_fork(after_in_child=...)``,
+    registered when this module is imported): in a forked child, on the
+    forking thread, before any user code, and after the threading module's
+    own hook (registered when it was imported, earlier) has reinitialised
+    its locks. A child forked while a claim was in progress keeps its
+    parent's owner, and every reserving call refuses with
+    ``SymbolTableForkError``. Otherwise, in licensed mode, the child gets
+    its own helper here, never on a claim's path (the per-process state is
+    keyed by process id; the mode is the parent's, Symbolica is not asked).
+    In restricted mode a child gets none (``refuse_other_thread``)."""
+
+    if _STATE["owner"] is not None:
+        return
+    if _MODE and _MODE[0]:
+        _start_helper()
+
+
 def _helper() -> _Helper | None:
     """This process's helper; None when claims run inline (module
-    docstring): restricted mode, a helper that could not start, a process
-    forked after this module was imported (its helper is not started on a
-    claim's path), an interpreter that is finalising, or a call on the
-    helper itself."""
+    docstring): restricted mode, a helper that could not start, a child
+    forked during a claim (refused anyway), an interpreter that is
+    finalising, or a call on the helper itself."""
 
     if sys.is_finalizing():
         return None
@@ -980,3 +1025,5 @@ __all__ = [
 ]
 
 _start_helper()
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_after_fork_in_child)
