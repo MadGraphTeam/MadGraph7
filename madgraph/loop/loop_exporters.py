@@ -1381,10 +1381,12 @@ PARAMETER(MAX_SPIN_EXTERNAL_PARTICLE=%(max_spin_external_particle)d)
             if key not in list(replace_dict.keys()):
                 replace_dict[key]=''
         # With bound states the driver sees the physical legs (one per bound
-        # state, of mass m1+m2: pmass.inc)
+        # state, of mass m1+m2: pmass.inc), a decaying bound state one
+        # incoming leg
         onia = loop_onia.has_onia(matrix_element)
         if onia:
-            replace_dict['nexternal'] = matrix_element.get_physical_nexternal_ninitial()[0]
+            (replace_dict['nexternal'], replace_dict['nincoming']) = \
+                matrix_element.get_physical_nexternal_ninitial()
         
         #initialisation of the parameters for density matrix (dont think it is needed)
         replace_dict['use_density'] = '.false.'

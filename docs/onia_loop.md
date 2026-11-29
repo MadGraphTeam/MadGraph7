@@ -236,7 +236,9 @@ no Born, ANS(0) = 0), averaged and summed as at tree level.
   left are 1e-15 of |M|^2, and at mu_L = M the subtracted |M|^2/alpha_s^4 is
   the same to 1e-14 for mu_R = M/2 to 4 M (the plain one changes by 24-49%):
   ANS(1) is the subtracted |M|^2 at mu_L = mu_R, and the mu_L dependence that
-  remains is that of the colour-octet contributions.
+  remains is that of the colour-octet contributions. `SLOOPMATRIX_NRQCD` and
+  `SLOOPMATRIX_THRES_NRQCD` (see the two-P-wave virtual below) return ANS +
+  CT directly.
 - **Threshold.** After the colour projection a loop-induced amplitude has no
   Coulomb singularity at one loop (a gluon between the two constituents of
   a pair would be a second loop): single colour-stripped loop amplitudes do
@@ -729,6 +731,37 @@ of `ANS` (CT(1) finite, CT(2) the 1/eps coefficient), for the NLO layer. For
 independent evaluation of the research folder: 0.71157569957729 at
 sqrt(s) = 10.6 GeV, 0.72155466286996 at 7 GeV and 0.67519653345551 at 30 GeV,
 to 6e-15.
+
+`SLOOPMATRIX_NRQCD(P_PHYS, MU_L, ANS)` and
+`SLOOPMATRIX_THRES_NRQCD(P_PHYS, MU_L, ANS, PREC_ASKED, PREC_FOUND, RET_CODE)`
+(both two-P-wave outputs, virtual and loop-induced) return the result of
+`SLOOPMATRIX` (`SLOOPMATRIX_THRES`) with the counterterm added
+(`ONIA_ADD_NRQCD_CT(P_PHYS, MU_L, ANS)`, which adds `ONIA_NRQCD_CT` at the same
+point to ANS(1:3,0), and to ANS(1:3,1) with one squared split order): the
+result in the MS-bar scheme of NRQCD at MU_L, without the dipole-dipole pole.
+PREC_FOUND and RET_CODE are those of the loop matrix element. For
+`e+ e- > chic0 hc`, whose whole 1/eps is the dipole-dipole term, the 1/eps of
+the result is 1e-11 of that of the virtual (at 10.6 GeV).
+
+`check_sa` of both two-P-wave outputs prints, after the matrix element, the
+counterterm and the result with it added, at the NRQCD scale mu_L =
+`MU_L_OVER_MU_R` x MU_R (a parameter at the top of `check_sa.f`, 1 by default:
+then the finite part of the counterterm is zero and the result keeps no
+dipole-dipole pole); the loop-induced one also prints the poles of the
+matrix element. `result.dat` has the keys (after `2EPS`):
+
+| Key | Value |
+|---|---|
+| `NRQCD_MU_L` | the NRQCD scale mu_L (GeV) |
+| `CT_FIN`, `CT_1EPS`, `CT_2EPS` | the counterterm CT(1:3) of `ONIA_NRQCD_CT` (the virtual's CT_2EPS = 0) |
+| `SUM_FIN`, `SUM_1EPS`, `SUM_2EPS` | the matrix element plus the counterterm |
+
+normalised as `FIN`, `1EPS`, `2EPS` of the same file: by Born x alpha_s/(2 pi)
+for the virtual (alpha_s/(2 pi) without a Born), not for a loop-induced process.
+`process_checks.LoopMatrixElementEvaluator.parse_check_output` (format
+`'dict'`) returns them as `nrqcd_mu_l`, `nrqcd_ct_finite`, `nrqcd_ct_1eps`,
+`nrqcd_ct_2eps`, `nrqcd_sum_finite`, `nrqcd_sum_1eps`, `nrqcd_sum_2eps`, when
+present; other outputs write none, and the tuple format is unchanged.
 
 With the first TIRust candidate with two dotted propagators (59aee45 and the
 bridge patch v3), every integral of `e+ e- > chic0 hc` is served in both

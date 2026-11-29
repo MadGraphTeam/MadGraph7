@@ -3364,3 +3364,68 @@ C     the P -> S transitions of the soft current of the P-wave state
       POLES(2)=AO2PI*POLES(2)
       END
 
+C     -----------------------------------------------------------------
+C     -----
+C     Two P-wave bound states: the loop matrix element with the MS-bar
+C      NRQCD
+C     counterterm of the dipole-dipole exchange (ONIA_NRQCD_CT) added
+C     -----------------------------------------------------------------
+C     -----
+
+      SUBROUTINE ML5_0_SLOOPMATRIX_NRQCD(P_PHYS,MU_L,ANS)
+C     SLOOPMATRIX(P_PHYS,ANS) with the NRQCD counterterm at the NRQCD
+C      scale
+C     MU_L added (ONIA_ADD_NRQCD_CT): the virtual (or the loop-induced
+C     |M|^2) without the pole of the dipole-dipole exchange, in the
+C     MS-bar scheme of NRQCD at MU_L
+      IMPLICIT NONE
+      INTEGER NEXTERNAL_PHYS
+      PARAMETER (NEXTERNAL_PHYS=4)
+      REAL*8 P_PHYS(0:3,NEXTERNAL_PHYS), MU_L, ANS(0:3,0:*)
+      CALL ML5_0_SLOOPMATRIX(P_PHYS,ANS)
+      CALL ML5_0_ONIA_ADD_NRQCD_CT(P_PHYS,MU_L,ANS)
+      END
+
+      SUBROUTINE ML5_0_SLOOPMATRIX_THRES_NRQCD(P_PHYS,MU_L,ANS
+     $ ,PREC_ASKED,
+     & PREC_FOUND,RET_CODE)
+C     SLOOPMATRIX_THRES with the NRQCD counterterm at the NRQCD scale
+C      MU_L
+C     added (ONIA_ADD_NRQCD_CT); PREC_FOUND and RET_CODE are those of
+C      the
+C     loop matrix element
+      IMPLICIT NONE
+      INTEGER NEXTERNAL_PHYS
+      PARAMETER (NEXTERNAL_PHYS=4)
+      REAL*8 P_PHYS(0:3,NEXTERNAL_PHYS), MU_L, ANS(0:3,0:*)
+      REAL*8 PREC_ASKED, PREC_FOUND(0:*)
+      INTEGER RET_CODE
+      CALL ML5_0_SLOOPMATRIX_THRES(P_PHYS,ANS,PREC_ASKED,PREC_FOUND
+     $ ,RET_CODE)
+      CALL ML5_0_ONIA_ADD_NRQCD_CT(P_PHYS,MU_L,ANS)
+      END
+
+      SUBROUTINE ML5_0_ONIA_ADD_NRQCD_CT(P_PHYS,MU_L,ANS)
+C     Adds the NRQCD counterterm CT of ONIA_NRQCD_CT at the NRQCD scale
+C     MU_L to the result ANS of SLOOPMATRIX at the same point P_PHYS
+C      (the
+C     last evaluation): ANS(1:3,0), the finite part and the
+C      coefficients
+C     of 1/eps and 1/eps^2 summed over the squared split orders, and
+C      with
+C     a single squared split order ANS(1:3,1) too.
+C     The virtual: CT(1:2) (no 1/eps^2), and ANS + CT has no
+C      dipole-dipole
+C     pole.
+      IMPLICIT NONE
+      INTEGER NEXTERNAL_PHYS
+      PARAMETER (NEXTERNAL_PHYS=4)
+      REAL*8 P_PHYS(0:3,NEXTERNAL_PHYS), MU_L, ANS(0:3,0:*)
+      INCLUDE 'nsquaredSO.inc'
+      REAL*8 CT(3)
+      CT(3)=0D0
+      CALL ML5_0_ONIA_NRQCD_CT(P_PHYS,MU_L,CT(1:2))
+      ANS(1:3,0)=ANS(1:3,0)+CT(1:3)
+      IF (NSQUAREDSO.EQ.1) ANS(1:3,1)=ANS(1:3,1)+CT(1:3)
+      END
+

@@ -5215,6 +5215,12 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
                                     1e-12 * r['finite'], (proc, mu))
                     renorm.append((r['finite'] + ct[0]) / r['ao2pi'] ** 4)
                 self.assertLess(abs(renorm[1] / renorm[0] - 1.), 1e-11, proc)
+                # SLOOPMATRIX_THRES_NRQCD: the same with the counterterm added
+                with_ct = onia_loop_check.run_points(pdir, points[:1], mu=2. * masses[0],
+                                                     warmup=0, mu_l=masses[0], nrqcd=True)[0]
+                for k, key in enumerate(('finite', 'single', 'double')):
+                    self.assertLess(abs(with_ct[key] - r[key] - ct[k]), 1e-13 * r['finite'],
+                                    (proc, key))
             hel = onia_loop_check.run_points_hel(pdir, points[:1], mu=masses[0])[0]
             self.assertLess(abs(sum(c['finite'] for c in hel['configs']) / hel['helavg'] /
                                 hel['sum']['finite'] - 1.), 1e-12, proc)
@@ -5368,6 +5374,7 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
         results = onia_loop_check.run_points(
             pdir, [p['momenta'] for p in points], warmup=0)
         self.assertEqual(len(results), npoints)
+        self.two_pwave_last = (pdir, [p['momenta'] for p in points])
         return results
 
     def test_two_pwave_loop_standalone(self):
@@ -5380,7 +5387,9 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
           pole derivation (research/two_pwave, sigma3_check.py);
         - the computed 1/eps against the prediction;
         - the finite part against the benchmark (at 10.58 GeV, the value of
-          quadruple precision, which is the same at both points).
+          quadruple precision, which is the same at both points);
+        - the NRQCD counterterm (ONIA_NRQCD_CT) removes the pole, and
+          SLOOPMATRIX_THRES_NRQCD returns the virtual with it added.
         Needs TIRust with raised propagator powers, two of them dotted
         (TIRUST_LIB)."""
         cases = [(7.0, 1, 0.7215546628699606, 21.9602612422),
@@ -5398,6 +5407,24 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
                 self.assertLess(abs(r['double_norm']), 1e-9, tag)
                 self.assertLess(abs(r['finite_norm'] / finite - 1.),
                                 max(5e-9, r['accuracy']), tag)
+                # the pole is the dipole-dipole one: none left with the
+                # counterterm (at mu_L = mu_R its finite part is zero)
+                ct = r['nrqcd_ct']
+                self.assertLess(abs(r['single'] + ct[1]), 1e-8 * abs(r['single']), tag)
+                self.assertEqual((ct[0], ct[2]), (0., 0.), tag)
+        # the virtual with the counterterm at mu_L = sqrt(s)/2
+        import sys
+        sys.path.insert(0, pjoin(MG5DIR, 'tools'))
+        import onia_loop_check
+        pdir, momenta = self.two_pwave_last
+        plain = onia_loop_check.run_points(pdir, momenta[:1], warmup=0, mu_l=energy / 2.)[0]
+        with_ct = onia_loop_check.run_points(pdir, momenta[:1], warmup=0, mu_l=energy / 2.,
+                                             nrqcd=True)[0]
+        ct = plain['nrqcd_ct']
+        self.assertNotEqual(ct[0], 0.)
+        for k, key in enumerate(('finite', 'single', 'double')):
+            self.assertLess(abs(with_ct[key] - plain[key] - ct[k]), 1e-13 * abs(plain['finite']),
+                            key)
 
     def test_two_pwave_gg_loop_standalone(self):
         """One-loop QCD virtual of g g > chic0 chic0 (two P-wave bound

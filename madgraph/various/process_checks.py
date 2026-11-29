@@ -899,8 +899,17 @@ class LoopMatrixElementEvaluator(MatrixElementEvaluator):
         """Parse the output string and return a pair where first four values are 
         the finite, born, single and double pole of the ME and the fourth is the
         GeV exponent and the second value is a list of 4 momenta for all particles 
-        involved. Return the answer in two possible formats, 'tuple' or 'dict'."""
+        involved. Return the answer in two possible formats, 'tuple' or 'dict'.
+        With two P-wave bound states (MadLoop's onia layer) the 'dict' also
+        has, when check_sa writes them, the NRQCD scale nrqcd_mu_l, the
+        NRQCD counterterm of the dipole-dipole exchange nrqcd_ct_finite,
+        nrqcd_ct_1eps, nrqcd_ct_2eps and the sum with it nrqcd_sum_finite,
+        nrqcd_sum_1eps, nrqcd_sum_2eps (normalised as finite, 1eps, 2eps)."""
 
+        nrqcd_keys = {'NRQCD_MU_L': 'nrqcd_mu_l', 'CT_FIN': 'nrqcd_ct_finite',
+                      'CT_1EPS': 'nrqcd_ct_1eps', 'CT_2EPS': 'nrqcd_ct_2eps',
+                      'SUM_FIN': 'nrqcd_sum_finite', 'SUM_1EPS': 'nrqcd_sum_1eps',
+                      'SUM_2EPS': 'nrqcd_sum_2eps'}
         res_dict = {'res_p':[],
                     'born':0.0,
                     'finite':0.0,
@@ -946,6 +955,8 @@ class LoopMatrixElementEvaluator(MatrixElementEvaluator):
                 res_dict['1eps']=float(splitline[1])
             elif splitline[0]=='2EPS':
                 res_dict['2eps']=float(splitline[1])
+            elif splitline[0] in nrqcd_keys:
+                res_dict[nrqcd_keys[splitline[0]]]=float(splitline[1])
             elif splitline[0]=='EXP':
                 res_dict['gev_pow']=int(splitline[1])
             elif splitline[0]=='Export_Format':

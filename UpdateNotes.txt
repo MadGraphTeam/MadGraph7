@@ -55,7 +55,18 @@ ANNOUNCEMENT:
        Wang): ANS(1) is the MS-bar subtracted |M|^2 at the NRQCD scale mu_R, ANS(2:3)
        its poles, which ONIA_IR_POLES predicts from the tree-level amplitudes of the
        pairs in S-wave octets (to 1e-13), and ONIA_NRQCD_CT(P_PHYS,MU_L,CT(3)) returns
-       the MS-bar NRQCD counterterm that cancels them (docs/onia_loop.md). A [virt=QCD] process whose Born vanishes by
+       the MS-bar NRQCD counterterm that cancels them (docs/onia_loop.md).
+   HS: MadLoop: two P-wave bound states (virtual and loop-induced): SLOOPMATRIX_NRQCD(P,MU_L,ANS)
+       and SLOOPMATRIX_THRES_NRQCD return the result with the NRQCD counterterm of the
+       dipole-dipole exchange at the NRQCD scale MU_L added (ONIA_ADD_NRQCD_CT); check_sa
+       prints the counterterm and the sum (mu_L = MU_L_OVER_MU_R * MU_R) and writes them
+       to result.dat (NRQCD_MU_L, CT_FIN, CT_1EPS, CT_2EPS, SUM_FIN, SUM_1EPS, SUM_2EPS),
+       which parse_check_output reads (docs/onia_loop.md).
+   HS: Bug fix (MadLoop, bound states): check_sa of the decay of a bound state counted its
+       two incoming constituents (NINCOMING=2 with the physical legs), so that it generated
+       other kinematics (a 1 > 2 decay as 2 > 1); and check_sa of a loop-induced process
+       with bound states did not read the onia card (zero LDMEs, |M|^2 = 0). SLOOPMATRIX
+       and its other callers were not affected. A [virt=QCD] process whose Born vanishes by
        colour is refused at output (use [sqrvirt=QCD]).
    HS: MadLoop: ONIA_SELECT_JZ(K,NJZ,JZS) restricts a bound state to chosen J_z (its
        helicity in the frame of the momenta): polarised one-loop virtuals, e.g. the

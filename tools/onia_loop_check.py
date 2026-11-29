@@ -51,7 +51,9 @@ C     With --masses, writes the masses of pmass.inc. With --jz K N JZ1 ...
 C     JZN (bound states), only those J_z of bound state K (ONIA_SELECT_JZ).
 C     An output with ONIA_NRQCD_CT (two P-wave bound states) writes after
 C     each RESULT line its NRQCD counterterm (NRQCDCT: CT(1:3), the
-C     virtual's CT(3) = 0) at the NRQCD scale of --mu-l MU_L (default MU_R).
+C     virtual's CT(3) = 0) at the NRQCD scale of --mu-l MU_L (default MU_R);
+C     with --mu-l MU_L --nrqcd its RESULT is that of SLOOPMATRIX_THRES_NRQCD
+C     (the counterterm added).
       PROGRAM ML_POINTS_DRIVER
       IMPLICIT NONE
       INTEGER NEXTERNAL, NINCOMING
@@ -66,6 +68,7 @@ C     virtual's CT(3) = 0) at the NRQCD scale of --mu-l MU_L (default MU_R).
       INTEGER*8 T0, T1, RATE
       CHARACTER*64 ARG
       REAL*8 QREL(3), MU_L, CT(3)
+      LOGICAL NRQCD
       INTEGER KJZ, NJZ, JZS(32)
       PI = 4D0*DATAN(1D0)
       CALL SETPARA('param_card.dat')
@@ -73,9 +76,12 @@ C     virtual's CT(3) = 0) at the NRQCD scale of --mu-l MU_L (default MU_R).
       INCLUDE 'pmass.inc'
       CALL GET_COMMAND_ARGUMENT(1,ARG)
       MU_L=-1D0
+      NRQCD=.FALSE.
       IF (TRIM(ARG).EQ.'--mu-l') THEN
         CALL GET_COMMAND_ARGUMENT(2,ARG)
         READ(ARG,*) MU_L
+        CALL GET_COMMAND_ARGUMENT(3,ARG)
+        NRQCD=TRIM(ARG).EQ.'--nrqcd'
       ENDIF
 @RELMOM@
 @SELJZ@
@@ -103,7 +109,7 @@ C     virtual's CT(3) = 0) at the NRQCD scale of --mu-l MU_L (default MU_R).
         CALL UPDATE_AS_PARAM()
         AO2PI=G**2/(8D0*PI**2)
         CALL SYSTEM_CLOCK(T0,RATE)
-        CALL @PREFIX@SLOOPMATRIX_THRES(P,ANS,-1D0,PREC,RET)
+@SLOOPCALL@
         CALL SYSTEM_CLOCK(T1)
         TIME=DBLE(T1-T0)/DBLE(RATE)
         POLES(1)=0D0
@@ -241,6 +247,14 @@ def build_driver(pdir):
         WRITE(*,'(A,I7,3ES26.17E3)') 'NRQCDCT',K,CT(1),CT(2),CT(3)''' % (prefix, prefix)
     has_ct = onia and 'ONIA_NRQCD_CT' in open(os.path.join(pdir, 'onia_loop.f')).read()
     source = source.replace('@NRQCDCT@', nrqcd_ct if has_ct else '')
+    call = '        CALL %sSLOOPMATRIX_THRES(P,ANS,-1D0,PREC,RET)' % prefix
+    if has_ct and 'SLOOPMATRIX_THRES_NRQCD' in open(os.path.join(pdir, 'onia_loop.f')).read():
+        call = '''        IF (NRQCD) THEN
+          CALL %sSLOOPMATRIX_THRES_NRQCD(P,MU_L,ANS,-1D0,PREC,RET)
+        ELSE
+%s
+        ENDIF''' % (prefix, call)
+    source = source.replace('@SLOOPCALL@', call)
     seljz = '''      IF (TRIM(ARG).EQ.'--jz') THEN
         CALL GET_COMMAND_ARGUMENT(2,ARG)
         READ(ARG,*) KJZ
@@ -303,13 +317,15 @@ def set_masses(outdir, masses):
 
 
 def run_points(pdir, momenta, mu=None, warmup=3, timeout=None, relmom=None, jz=None,
-               mu_l=None):
+               mu_l=None, nrqcd=False):
     """Evaluate the virtual at the given points (lists of 4-vectors); the
     first point is repeated `warmup` times first (MadLoop's initialisation
     of its filters), and those results are dropped. jz = (k, [J_z, ...])
     restricts bound state k to those J_z (ONIA_SELECT_JZ). With two P-wave
     bound states each result has the NRQCD counterterm 'nrqcd_ct' (CT(1:3)
-    of ONIA_NRQCD_CT) at the NRQCD scale mu_l (default: that of MU_R)."""
+    of ONIA_NRQCD_CT) at the NRQCD scale mu_l (default: that of MU_R), and
+    with nrqcd (and mu_l) the result is that of SLOOPMATRIX_THRES_NRQCD,
+    the counterterm added."""
     lines = [str(len(momenta) + warmup)]
     for p in [momenta[0]] * warmup + list(momenta):
         lines.append('%.17e' % (mu if mu else -1.0))
@@ -321,7 +337,7 @@ def run_points(pdir, momenta, mu=None, warmup=3, timeout=None, relmom=None, jz=N
         # (bound state, [J_z, ...]): only those J_z of that bound state
         cmd += ['--jz', str(jz[0]), str(len(jz[1]))] + [str(j) for j in jz[1]]
     elif mu_l is not None:
-        cmd += ['--mu-l', '%.17e' % mu_l]
+        cmd += ['--mu-l', '%.17e' % mu_l] + (['--nrqcd'] if nrqcd else [])
     proc = subprocess.run(cmd, cwd=pdir,
                           input='\n'.join(lines) + '\n', capture_output=True, text=True,
                           timeout=timeout)

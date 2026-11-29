@@ -15,6 +15,13 @@ C
 
       INTEGER NPSPOINTS
       PARAMETER (NPSPOINTS = 10)
+## if(OniaPwave2) {
+C Two P-wave bound states: the NRQCD scale mu_L of the MS-bar counterterm of
+C the dipole-dipole exchange printed below (ONIA_NRQCD_CT), in units of MU_R
+      REAL*8 MU_L_OVER_MU_R
+      PARAMETER (MU_L_OVER_MU_R = 1.0d0)
+      REAL*8 ONIA_CT(3), ONIA_MU_L, ONIA_NORM
+## }
 
 C integer nexternal C number particles (incoming+outgoing) in the me 
       INTEGER NEXTERNAL, NINCOMING
@@ -117,6 +124,10 @@ C     in Source/MODEL/couplings.f. The values are stored in common blocks that a
 C     in coupl.inc .
 C first call to set up the parameters
       call setpara('param_card.dat')
+## if(Onia) {
+C the LDMEs of the bound states (Cards/onia_card.dat)
+      call setonia('onia_card.dat')
+## }
 C set up masses
       include "pmass.inc"             
         
@@ -285,6 +296,28 @@ C      WRITE(*,*) "%(proc_prefix)sCOMPUTE_RES_FROM_JAMP", RES(1:3,0)
       write (*,*) "---------------------------------"
       write (*,*) "Matrix element finite = ", MATELEM(1,0), " GeV^",-(2*nexternal-8)
       write (*,*) "---------------------------------"
+## if(OniaPwave2) {
+C Two P-wave bound states: the MS-bar NRQCD counterterm of the
+C dipole-dipole exchange (ONIA_NRQCD_CT) at the NRQCD scale
+C mu_L = MU_L_OVER_MU_R*MU_R, and the result with it added (as
+C SLOOPMATRIX_NRQCD)
+      write (*,*) " Two P-wave bound states: the amplitude has the"
+      write (*,*) " infrared pole of the dipole-dipole exchange."
+      write (*,*) "Matrix element 1eps   = ", MATELEM(2,0), " GeV^",-(2*nexternal-8)
+      write (*,*) "Matrix element 2eps   = ", MATELEM(3,0), " GeV^",-(2*nexternal-8)
+      write (*,*) "---------------------------------"
+      ONIA_MU_L=MU_L_OVER_MU_R*MU_R
+      ONIA_CT(1:3)=0.0d0
+      CALL %(proc_prefix)sONIA_NRQCD_CT(P,ONIA_MU_L,ONIA_CT)
+      write (*,*) "NRQCD counterterm of the dipole-dipole exchange, mu_L =", ONIA_MU_L
+      write (*,*) "Counterterm finite    = ", ONIA_CT(1), " GeV^",-(2*nexternal-8)
+      write (*,*) "Counterterm 1eps      = ", ONIA_CT(2), " GeV^",-(2*nexternal-8)
+      write (*,*) "Counterterm 2eps      = ", ONIA_CT(3), " GeV^",-(2*nexternal-8)
+      write (*,*) "With counterterm finite = ", MATELEM(1,0)+ONIA_CT(1), " GeV^",-(2*nexternal-8)
+      write (*,*) "With counterterm 1eps   = ", MATELEM(2,0)+ONIA_CT(2), " GeV^",-(2*nexternal-8)
+      write (*,*) "With counterterm 2eps   = ", MATELEM(3,0)+ONIA_CT(3), " GeV^",-(2*nexternal-8)
+      write (*,*) "---------------------------------"
+## }
 ## if(UseDensity) {
       IF ((HelicityFilterLevel.eq.0).OR.(HelicityFilterLevel.eq.1)) THEN
         write (*,*) "Spin-density matrix (non normalised)."
@@ -302,6 +335,19 @@ C      WRITE(*,*) "%(proc_prefix)sCOMPUTE_RES_FROM_JAMP", RES(1:3,0)
       write (69,'(a3,1x,1ES30.15E3)') 'FIN',MATELEM(1,0)
       write (69,'(a4,1x,1ES30.15E3)') '1EPS',MATELEM(2,0)
       write (69,'(a4,1x,1ES30.15E3)') '2EPS',MATELEM(3,0)
+## if(OniaPwave2) {
+C     Two P-wave bound states: the NRQCD scale, the NRQCD counterterm of the
+C     dipole-dipole exchange (ONIA_NRQCD_CT) and the sum with it
+C     (not normalised, as FIN)
+      ONIA_NORM=1.0d0
+      write (69,'(a,1x,1ES30.15E3)') 'NRQCD_MU_L',ONIA_MU_L
+      write (69,'(a,1x,1ES30.15E3)') 'CT_FIN',ONIA_CT(1)/ONIA_NORM
+      write (69,'(a,1x,1ES30.15E3)') 'CT_1EPS',ONIA_CT(2)/ONIA_NORM
+      write (69,'(a,1x,1ES30.15E3)') 'CT_2EPS',ONIA_CT(3)/ONIA_NORM
+      write (69,'(a,1x,1ES30.15E3)') 'SUM_FIN',(MATELEM(1,0)+ONIA_CT(1))/ONIA_NORM
+      write (69,'(a,1x,1ES30.15E3)') 'SUM_1EPS',(MATELEM(2,0)+ONIA_CT(2))/ONIA_NORM
+      write (69,'(a,1x,1ES30.15E3)') 'SUM_2EPS',(MATELEM(3,0)+ONIA_CT(3))/ONIA_NORM
+## }
       write (69,'(a6,1x,1ES30.15E3)') 'ASO2PI',AO2PI
       write (69,*) 'Export_Format LoopInduced'
       write (69,'(a7,1x,i3)') 'RETCODE',RETURNCODE

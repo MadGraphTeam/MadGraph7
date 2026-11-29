@@ -312,6 +312,59 @@ class TestLoopOniaGeneration(unittest.TestCase):
         calls = loop_onia.li_tree_names(['CALL FFV1_0(W(3),W(4),W(10),GC_5,AMP(1))'])
         self.assertEqual(calls, ['CALL FFV1_0(TW(3),TW(4),TW(10),GC_5,TAMP(1))'])
 
+    def test_two_pwave_result_dat_keys(self):
+        """The result.dat of check_sa with two P-wave bound states: the NRQCD
+        scale, counterterm and sum read by parse_check_output (dict), the
+        tuple format unchanged."""
+        import madgraph.various.process_checks as process_checks
+        text = '\n'.join([
+            'PS 4.7 0.0 0.0 0.0', 'EXP -2', 'BORN 0.0', 'FIN 3.0E-09', '1EPS -7.0E-10',
+            '2EPS 9.0E-11', 'NRQCD_MU_L 9.4', 'CT_FIN 0.0', 'CT_1EPS 7.0E-10',
+            'CT_2EPS -9.0E-11', 'SUM_FIN 3.0E-09', 'SUM_1EPS 0.0', 'SUM_2EPS 0.0',
+            'ASO2PI 0.03', 'RETCODE 213', 'ACC 1.0E-13'])
+        evaluator = process_checks.LoopMatrixElementEvaluator
+        res = evaluator.parse_check_output(text, format='dict')
+        self.assertEqual((res['nrqcd_mu_l'], res['nrqcd_ct_1eps'], res['nrqcd_ct_2eps']),
+                         (9.4, 7.0e-10, -9.0e-11))
+        self.assertEqual((res['nrqcd_ct_finite'], res['nrqcd_sum_finite'],
+                          res['nrqcd_sum_1eps'], res['nrqcd_sum_2eps']), (0., 3.0e-9, 0., 0.))
+        self.assertEqual((res['finite'], res['1eps'], res['2eps']), (3.0e-9, -7.0e-10, 9.0e-11))
+        self.assertEqual(evaluator.parse_check_output(text)[0], (3.0e-9, 0., -7.0e-10, 9.0e-11, -2))
+        self.assertNotIn('nrqcd_mu_l', evaluator.parse_check_output('FIN 1.0', format='dict'))
+
+    def test_two_pwave_check_sa(self):
+        """check_sa of the two-P-wave outputs (check_sa.inc of the virtual,
+        check_sa_loop_induced.inc): the NRQCD counterterm of ONIA_NRQCD_CT
+        (CT(1:2) of the virtual, CT(1:3) loop-induced) at mu_L =
+        MU_L_OVER_MU_R * MU_R, printed with the sum and written to result.dat
+        (NRQCD_MU_L, CT_*, SUM_*), only with two P-wave bound states; the
+        loop-induced one also prints the poles."""
+        import madgraph.iolibs.file_writers as writers
+        tdir = os.path.join(mg_root, 'madgraph', 'iolibs', 'template_files', 'loop_optimized')
+        keys = ['NRQCD_MU_L', 'CT_FIN', 'CT_1EPS', 'CT_2EPS', 'SUM_FIN', 'SUM_1EPS', 'SUM_2EPS']
+        tmp = tempfile.mkdtemp()
+        try:
+            for name, call, li in (
+                    ('check_sa.inc', 'ONIA_NRQCD_CT(P,ONIA_MU_L,ONIA_CT(1:2))', False),
+                    ('check_sa_loop_induced.inc', 'ONIA_NRQCD_CT(P,ONIA_MU_L,ONIA_CT)', True)):
+                text = open(os.path.join(tdir, name)).read()
+                for pw2 in (True, False):
+                    writer = writers.FortranWriter(os.path.join(tmp, 'check_sa.f'))
+                    lines = writer.preprocess_template(
+                        text, context={'Onia': True, 'OniaPwave2': pw2, 'UseDensity': False})
+                    writer.close()
+                    body = '\n'.join(lines)
+                    tag = (name, pw2)
+                    self.assertEqual(body.count(call), 1 if pw2 else 0, tag)
+                    self.assertEqual('PARAMETER (MU_L_OVER_MU_R = 1.0d0)' in body, pw2, tag)
+                    self.assertEqual('With counterterm finite' in body, pw2, tag)
+                    for key in keys:
+                        self.assertEqual(body.count("'%s'," % key), 1 if pw2 else 0, (tag, key))
+                    if li:
+                        self.assertEqual('Matrix element 1eps' in body, pw2, tag)
+        finally:
+            shutil.rmtree(tmp)
+
     def test_two_pwave_projection_data(self):
         """e+ e- > chic0 hc: two P-wave bound states, in the order of their dual
         directions."""
