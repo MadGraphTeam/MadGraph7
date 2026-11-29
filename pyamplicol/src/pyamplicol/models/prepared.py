@@ -259,9 +259,7 @@ def prepared_kernel_pack_manifest_identity_sha256(
         sort_keys=True,
     ).encode("ascii")
     return _sha256(
-        PREPARED_KERNEL_PACK_IDENTITY_ABI.encode("ascii")
-        + b"\x00"
-        + canonical_manifest
+        PREPARED_KERNEL_PACK_IDENTITY_ABI.encode("ascii") + b"\x00" + canonical_manifest
     )
 
 
@@ -1961,9 +1959,14 @@ def write_prepared_model_bundle(
         }
         for member_path, data in sorted(hashed_members.items())
     ]
+    from pyamplicol._internal.versions import RUNTIME_PHYSICS_SCHEMA_VERSION
+
     manifest: dict[str, object] = {
         "kind": PREPARED_MODEL_BUNDLE_KIND,
         "schema_version": PREPARED_MODEL_BUNDLE_SCHEMA_VERSION,
+        # The format floor (``_internal.versions.RUNTIME_PHYSICS_SCHEMA_VERSION``):
+        # a bundle of another build's physics is refused at load.
+        "runtime_physics": RUNTIME_PHYSICS_SCHEMA_VERSION,
         "eager_kernel_abi": EAGER_KERNEL_ABI,
         "kernel_pack": kernel_pack.to_dict(),
         "members": member_records,
@@ -1977,6 +1980,35 @@ def write_prepared_model_bundle(
     output = _bundle_output_path(path)
     _write_zip(output, members)
     return output
+
+
+def _require_runtime_physics(manifest: Mapping[str, object]) -> None:
+    """Refuse a bundle that carries another format floor than this build
+    (``RUNTIME_PHYSICS_SCHEMA_VERSION``; a bundle written before the floor
+    carries none): its kernels are an earlier build's, whose values this
+    build need not serve. The message names the build that wrote it and says
+    to regenerate it, as the artifact readers do."""
+
+    from pyamplicol._internal.versions import (
+        RUNTIME_PHYSICS_SCHEMA_VERSION,
+        package_version,
+    )
+
+    found = manifest.get("runtime_physics")
+    if found == RUNTIME_PHYSICS_SCHEMA_VERSION:
+        return
+    pack = manifest.get("kernel_pack")
+    producer = pack.get("producer") if isinstance(pack, Mapping) else None
+    producer = producer if isinstance(producer, Mapping) else {}
+    identity = producer.get("native_build_inputs_sha256") or "unrecorded"
+    own = package_version()
+    raise PreparedModelBundleError(
+        f"this prepared-model bundle was written by pyAmpliCol "
+        f"{producer.get('version', 'unknown')} (native build inputs {identity}) "
+        f"with runtime physics version {found if found is not None else 'none'}; "
+        f"this pyAmpliCol {own} does not read it: regenerate the bundle with "
+        f"pyAmpliCol {own} (pyamplicol model compile)"
+    )
 
 
 def _archive_members(archive: zipfile.ZipFile) -> dict[str, zipfile.ZipInfo]:
@@ -2063,10 +2095,12 @@ def load_prepared_model_bundle(path: Path) -> PreparedModelBundle:
                 PREPARED_MODEL_MANIFEST_PATH,
                 "manifest",
             )
+            _require_runtime_physics(manifest)
             base_manifest_fields = frozenset(
                 (
                     "kind",
                     "schema_version",
+                    "runtime_physics",
                     "eager_kernel_abi",
                     "kernel_pack",
                     "members",

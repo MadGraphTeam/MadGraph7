@@ -16,18 +16,14 @@ from types import MappingProxyType
 from typing import Any, Literal, cast
 
 from pyamplicol._internal.versions import (
-    C_ABI_VERSION,
-    COMPILED_MODEL_SCHEMA_VERSION,
     KNOWN_EVALUATOR_RUNTIME_CAPABILITIES,
     LEGACY_LOOP_ARTIFACT_REMOVED,
     PROCESS_ARTIFACT_SCHEMA_VERSION,
-    PYTHON_API_VERSION,
     RETIRED_LOOP_RUNTIME_CAPABILITY,
     RUNTIME_PHYSICS_SCHEMA_VERSION,
     SYMBOLICA_ASM_RUNTIME_CAPABILITY,
     SYMBOLICA_CPP_RUNTIME_CAPABILITY,
     SYMBOLICA_LEGACY_JIT_RUNTIME_CAPABILITY,
-    TOML_SCHEMA_VERSION,
     verify_native_module,
 )
 from pyamplicol.api.errors import ArtifactError, CompatibilityError
@@ -280,17 +276,13 @@ def _producer(value: object) -> Mapping[str, object]:
         name: _integer(versions.get(name), f"producer.versions.{name}", minimum=1)
         for name in version_fields - {"symbolica_serialization"}
     }
-    # Every format number this build reads (the Rust reader's
-    # ``validate_manifest`` checks the same, with the same sentence): another
-    # one, older or newer, is an artifact this build does not read (the format
-    # floor, ``RUNTIME_PHYSICS_SCHEMA_VERSION``).
+    # The format numbers this reader checks (the Rust reader's
+    # ``validate_manifest`` checks these and the others, with the same
+    # sentence): another one, older or newer, is an artifact this build does
+    # not read (the format floor, ``RUNTIME_PHYSICS_SCHEMA_VERSION``).
     for name, label, required in (
-        ("python_api", "python API", PYTHON_API_VERSION),
-        ("toml", "TOML", TOML_SCHEMA_VERSION),
-        ("compiled_model", "compiled model", COMPILED_MODEL_SCHEMA_VERSION),
         ("process_artifact", "process artifact", PROCESS_ARTIFACT_SCHEMA_VERSION),
         ("runtime_physics", "runtime physics", RUNTIME_PHYSICS_SCHEMA_VERSION),
-        ("c_abi", "C ABI", C_ABI_VERSION),
     ):
         found = normalized_versions[name]
         if found != required:
