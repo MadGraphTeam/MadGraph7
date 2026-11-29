@@ -2,10 +2,21 @@
   "aliases": [],
   "channels": [
     {
+      "colored_resonances": [],
+      "phasespace_channels": [
+        {
+          "phasespace_order": [
+            0,
+            2,
+            1
+          ],
+          "resonances": []
+        }
+      ],
       "phasespace_order": [
-        1,
         0,
-        2
+        2,
+        1
       ],
       "processes": [
         {
@@ -296,7 +307,7 @@
   ],
   "provider": {
     "alpha_s_parameter": null,
-    "artifact_id": "0f338c9a6bcc099eaa03ba5a41acfde43291018ffb4e222042b5c9985ef97429",
+    "artifact_id": "36cc013e0c3b89248c0e4ec8c318f6467f19f6735a87e68bf76c7980c1e8f631",
     "color_accuracy": "lc",
     "color_count": 1,
     "helicity_count": 12,
@@ -319,6 +330,7 @@
   "runtime_processes": [
     {
       "alpha_s_parameter": null,
+      "alpha_s_power": null,
       "color_accuracy": "lc",
       "coverage": {
         "color": "complete",
@@ -447,6 +459,6 @@
       ]
     }
   ],
-  "schema_version": 1,
+  "schema_version": 3,
   "xml_header": "<generator name=\"pyAmpliCol\">UMAMI artifact provider</generator>"
 }
