@@ -484,15 +484,15 @@ LOOP_ADMISSION_REFUSALS = (
         "under the complex-mass scheme, on the five-flavour electroweak models "
         "loop_qcd_qed_sm and loop_qcd_qed_sm_Gmu (their recorded copies, "
         "recognised by their executed declarations in the source and in any "
-        "complex-mass model derived from it: model_domain), an evaluation whose "
-        "admitted Born / loop pairs take an electroweak counterterm (the loop "
-        "order less the one-loop increment of a correction other than the "
-        "strong one is a tree order of the process) at a nonzero bottom mass "
-        "(the values the evaluation uses: fixed, given, set, else the model's "
-        "default): at the dry run, at generation, at the load of an artifact "
-        "of any producer and when a parameter is set. A pair the strong "
-        "correction alone reaches (u d~ > t b~ selecting QCD^2 == 2, QED^2 == 4) "
-        "is served",
+        "complex-mass model derived from it: model_domain), a request whose own "
+        "counterterm content (the counterterm rules its counterterm program "
+        "evaluates and its external field counterterms) binds an electroweak "
+        "counterterm parameter (one the models' electroweak counterterms bind "
+        "and no strong one does) at a nonzero bottom mass (fixed, else the "
+        "model's value): refused at the dry run and at generation; nothing is "
+        "decided at the load of an artifact. An adjustable massless b is fixed "
+        "to zero, and the runtimes refuse another value. A request that binds "
+        "none (u d~ > t b~ selecting QCD^2 == 2, QED^2 == 4) is served",
         "the models' author states that their electroweak counterterms are not "
         "valid with a massive b in the complex-mass scheme (UFOmodeldb issue "
         "2); measured against Recola 2.3.0 in its complex-mass scheme, "
@@ -500,10 +500,11 @@ LOOP_ADMISSION_REFUSALS = (
         "56 % (5 % of the Born) at the physical widths, linearly in the widths, "
         "and MadLoop on the same model equals pyAmpliCol; its QCD corrections "
         "equal Recola's to 8e-15",
-        "the QCD corrections alone, the real on-shell scheme with these models "
-        "(validated with a massive b), the bottom mass fixed to zero, or a "
-        "four- or three-flavour model (UFOmodeldb's loop_qcd_qed_sm_Gmu_4FS / "
-        "_3FS, loop_qcd_qed_sm_4FS) once pyAmpliCol accepts them",
+        "a massless b (the default restriction card, or the bottom mass fixed to "
+        "zero), the QCD corrections alone, the real on-shell scheme with these "
+        "models (validated with a massive b), or a four- or three-flavour model "
+        "(UFOmodeldb's loop_qcd_qed_sm_Gmu_4FS / _3FS, loop_qcd_qed_sm_4FS) once "
+        "pyAmpliCol accepts them",
         "after the tag: accepting the 4FS / 3FS models (B0F by the trajectory method)",
         "the four- and three-flavour models",
     ),

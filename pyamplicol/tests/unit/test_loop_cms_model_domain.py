@@ -632,6 +632,25 @@ def _ud_card(tmp_path, model, corrections, *, fixed=PHYSICAL, squared=None, name
     return card
 
 
+def test_the_listed_massive_b_refusal_states_the_rule_and_its_remedies():
+    """The text every plan prints for the key: decided on the request's own
+    counterterm content, at the dry run and generation, not at load."""
+
+    from pyamplicol.loops.v2.refusals import LOOP_ADMISSION_REFUSALS
+
+    (listed,) = [r for r in LOOP_ADMISSION_REFUSALS if r.key == KEY]
+    assert "own counterterm content" in listed.feature
+    assert "refused at the dry run and at generation" in listed.feature
+    assert "nothing is decided at the load of an artifact" in listed.feature
+    assert "Born / loop pairs" not in listed.feature
+    for remedy in (
+        "a massless b (the default restriction card, or the bottom mass fixed to zero)",
+        "the QCD corrections alone",
+        "the real on-shell scheme",
+    ):
+        assert remedy in listed.remedy
+
+
 @pytest.mark.parametrize("model", FIVE_FLAVOUR)
 def test_massive_b_requests_on_the_shipped_models_by_their_counterterms(
     tmp_path, model

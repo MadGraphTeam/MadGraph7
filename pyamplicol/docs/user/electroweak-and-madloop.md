@@ -55,8 +55,8 @@ finite part off Recola 2.3.0 (in its complex-mass scheme) by 17, 56 and 37 % at
 three points (5 % of the Born), growing linearly with the widths (0.5 % of the
 Born at a tenth of them), while MadLoop on the same model equals pyAmpliCol to
 7e-12 and the poles agree. pyAmpliCol therefore refuses
-(`cms-five-flavour-massive-b`) an evaluation in the complex-mass scheme on these
-models whose admitted Born / loop pairs take an electroweak counterterm, at a
+(`cms-five-flavour-massive-b`) a request in the complex-mass scheme on these
+models whose own counterterms bind an electroweak counterterm parameter, at a
 nonzero bottom mass. It decides on what the request itself evaluates:
 
 - the model: `loop_qcd_qed_sm` or `loop_qcd_qed_sm_Gmu` as shipped, as published
