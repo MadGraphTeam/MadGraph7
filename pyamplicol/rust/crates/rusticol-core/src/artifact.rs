@@ -818,7 +818,7 @@ fn validate_schema_version(schema_version: u64) -> RusticolResult<()> {
     if matches!(schema_version, 1 | 2) {
         let own = rusticol_package_version();
         return Err(RusticolError::compatibility(format!(
-            "process artifact schema v{schema_version} is unsupported; this pyAmpliCol {own} does not read it: regenerate the artifact with pyAmpliCol {own}"
+            "process artifact schema v{schema_version} is unsupported (this pyAmpliCol reads schema v{PROCESS_ARTIFACT_SCHEMA_VERSION}); this pyAmpliCol {own} does not read it: regenerate the artifact with pyAmpliCol {own}"
         )));
     }
     if schema_version != u64::from(PROCESS_ARTIFACT_SCHEMA_VERSION) {
