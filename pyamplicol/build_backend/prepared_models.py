@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 import ast
+import contextlib
 import hashlib
 import importlib.util
 import json
@@ -11,7 +12,7 @@ import os
 import shutil
 import sys
 import tomllib
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from pathlib import Path
 from types import ModuleType
 from typing import Any, cast
@@ -224,7 +225,8 @@ def stage_packaged_prepared_models(
                     "packaged prepared-model bundle SHA-256 does not match metadata"
                 )
             try:
-                bundle = contract.load_prepared_model_bundle(bundle_path)
+                with _source_package(package_root):
+                    bundle = contract.load_prepared_model_bundle(bundle_path)
             except Exception as error:
                 raise RuntimeError(
                     f"packaged prepared-model bundle is invalid: {error}"
@@ -324,7 +326,8 @@ def _write_packaged_prepared_model_asset(
     source_bundle = bundle_path.resolve(strict=True)
     bundle_bytes = source_bundle.read_bytes()
     try:
-        bundle = contract.load_prepared_model_bundle(source_bundle)
+        with _source_package(package_root):
+            bundle = contract.load_prepared_model_bundle(source_bundle)
     except Exception as error:
         raise RuntimeError(f"prepared-model bundle is invalid: {error}") from error
     pack = bundle.kernel_pack
@@ -837,6 +840,37 @@ def _literal_assignment(path: Path, name: str) -> str | int:
             break
         return value
     raise RuntimeError(f"could not read literal {name} from {path}")
+
+
+@contextlib.contextmanager
+def _source_package(package_root: Path) -> Iterator[None]:
+    """Resolve the contract's absolute ``pyamplicol`` imports in the source
+    tree being built: the build environment has no ``pyamplicol`` to import,
+    or an older installed one whose format numbers are not this tree's. The
+    package's ``__init__`` is not executed (it needs the runtime's
+    dependencies), and the symbol reservation is a stand-in: reading a bundle
+    creates no Symbolica symbol."""
+
+    def ours(name: str) -> bool:
+        return name == "pyamplicol" or name.startswith("pyamplicol.")
+
+    package = ModuleType("pyamplicol")
+    package.__package__ = "pyamplicol"
+    package.__path__ = [str(package_root)]  # type: ignore[attr-defined]
+    reservation = ModuleType("pyamplicol._internal.physics.reservation")
+    reservation.reserving = lambda function: function  # type: ignore[attr-defined]
+    hidden = {name: module for name, module in sys.modules.items() if ours(name)}
+    try:
+        for name in hidden:
+            del sys.modules[name]
+        sys.modules[package.__name__] = package
+        sys.modules[reservation.__name__] = reservation
+        yield
+    finally:
+        for name in tuple(sys.modules):
+            if ours(name):
+                del sys.modules[name]
+        sys.modules.update(hidden)
 
 
 def _load_prepared_contract(path: Path) -> ModuleType:
