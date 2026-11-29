@@ -2031,7 +2031,7 @@ class V2VirtualRuntime:
             parameters = self._checked_parameters(model_parameters)
             if parameters:
                 # The card's defaults passed at generation: only a binding
-                # given here is decided (no executor is built otherwise).
+                # given here is decided.
                 self._check_counterterm_binding(parameters)
             self._parameters = parameters
         self._load_seconds = time.perf_counter() - started
@@ -3785,7 +3785,10 @@ class V2VirtualRuntime:
         every runtime (``V2Executor.check_counterterm_binding``, refusal
         ``counterterm-parameter-branch``): the exact values an evaluation's
         batch binds (``native_trees.batch_parameters``: the fixed values,
-        then the caller's, else the defaults)."""
+        then the caller's, else the defaults). Decided by an executor the
+        process holds already, else by one made for the check
+        (``NativeProcess.counterterm_checker``): a binding builds no executor
+        that stays, so it leaves the admitted plan program untaken."""
 
         if not self._guarded:
             return
@@ -3800,8 +3803,11 @@ class V2VirtualRuntime:
             self._native_process.trees,
             [SimpleNamespace(parameters={**binding, **self._fixed})],
         )
+        executor = self._executor.tree_executor()
+        if executor is None:
+            executor = self._native_process.counterterm_checker(self._native)
         try:
-            self._executor.native("double").check_counterterm_binding(values)
+            executor.check_counterterm_binding(values)
         except load_loop_native().CountertermBranchError as error:
             raise from_native(str(error)) from None
 

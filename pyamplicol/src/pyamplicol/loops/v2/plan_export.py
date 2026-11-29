@@ -2500,6 +2500,15 @@ class NativeExecutor:
             self.slice.largest_loop = found.largest_loop
         return found
 
+    def tree_executor(self) -> Any:
+        """A native executor built already that has a tree program (native
+        inputs), of any carrier, else None (nothing is built)."""
+
+        for found in tuple(self._native.values()):
+            if found.has_trees:
+                return found
+        return None
+
     @property
     def scaleless(self) -> NativeExecutor | None:
         """The executor of the slice's certified-scaleless families
