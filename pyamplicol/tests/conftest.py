@@ -427,17 +427,27 @@ def pytest_runtest_setup(item):
 # collection. tools/ci/check_test_outcomes.py reads both.
 TEST_OUTCOMES = "PYAMPLICOL_TEST_OUTCOMES"
 TEST_COLLECTED = "PYAMPLICOL_TEST_COLLECTED"
+# Bound at import: a test may patch json.dumps, open or os.environ while its
+# own report is written (test_generation_stage_contract.py patches
+# json.dumps), and a record must neither fail nor change with it.
+_ENCODE = json.JSONEncoder().encode
+_ENVIRON = dict(os.environ)
+_MAKEDIRS, _OPEN, _WRITE, _CLOSE = os.makedirs, os.open, os.write, os.close
+_APPEND = os.O_WRONLY | os.O_APPEND | os.O_CREAT
 
 
 def _append(variable: str, line: str) -> None:
-    path = Path(os.environ[variable])
-    path.parent.mkdir(parents=True, exist_ok=True)
-    with path.open("a", encoding="utf-8") as handle:
-        handle.write(line + "\n")
+    path = _ENVIRON[variable]
+    _MAKEDIRS(os.path.dirname(path) or ".", exist_ok=True)
+    handle = _OPEN(path, _APPEND, 0o644)
+    try:
+        _WRITE(handle, (line + "\n").encode("utf-8"))
+    finally:
+        _CLOSE(handle)
 
 
 def _record_outcome(nodeid: str, outcome: str, reason: str = "") -> None:
-    line = json.dumps({"nodeid": nodeid, "outcome": outcome, "reason": reason})
+    line = _ENCODE({"nodeid": nodeid, "outcome": outcome, "reason": reason})
     _append(TEST_OUTCOMES, line)
 
 
@@ -451,7 +461,7 @@ def _skip_reason(report) -> str:
 
 
 def pytest_runtest_logreport(report):
-    if not os.environ.get(TEST_OUTCOMES):
+    if not _ENVIRON.get(TEST_OUTCOMES):
         return
     final = report.when == "call" or (report.when == "setup" and not report.passed)
     if not (final or (report.when == "teardown" and report.failed)):
@@ -469,7 +479,7 @@ def pytest_runtest_logreport(report):
 
 
 def pytest_collectreport(report):
-    if not os.environ.get(TEST_OUTCOMES):
+    if not _ENVIRON.get(TEST_OUTCOMES):
         return
     if report.skipped:
         _record_outcome(report.nodeid, "skipped", _skip_reason(report))
@@ -478,6 +488,6 @@ def pytest_collectreport(report):
 
 
 def pytest_collection_finish(session):
-    if os.environ.get(TEST_COLLECTED):
+    if _ENVIRON.get(TEST_COLLECTED):
         for item in session.items:
             _append(TEST_COLLECTED, item.nodeid)

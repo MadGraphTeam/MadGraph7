@@ -142,7 +142,8 @@ def test_the_allowed_file_format_is_checked(tmp_path):
 def test_the_conftest_records_every_outcome_and_collection_skips(tmp_path):
     """``tests/conftest.py``'s records, through pytest itself: a pass, a
     failure, a marked skip and a fixture skip with their reasons, an xfail,
-    an xpass, a setup error and a module skipped at collection."""
+    an xpass, a setup error, a module skipped at collection, and a test that
+    patches what a recorder could use."""
 
     repo_conftest = str(ROOT / "tests" / "conftest.py")
     (tmp_path / "conftest.py").write_text(
@@ -172,6 +173,13 @@ def test_the_conftest_records_every_outcome_and_collection_skips(tmp_path):
         "@pytest.mark.xfail(reason='fixed')\n"
         "def test_xpass(): pass\n"
         "def test_error(broken): pass\n"
+        "def test_patches(monkeypatch):\n"
+        "    import builtins, json\n"
+        "    def refuse(*args, **kwargs):\n"
+        "        raise AssertionError('patched')\n"
+        "    monkeypatch.setattr(json, 'dumps', refuse)\n"
+        "    monkeypatch.setattr(builtins, 'open', refuse)\n"
+        "    monkeypatch.delenv('PYAMPLICOL_TEST_OUTCOMES')\n"
     )
     (tmp_path / "test_module_skip.py").write_text(
         "import pytest\n"
@@ -203,6 +211,9 @@ def test_the_conftest_records_every_outcome_and_collection_skips(tmp_path):
         "test_xfail": ("xfailed", "known"),
         "test_xpass": ("xpassed", "fixed"),
         "test_error": ("error", ""),
+        # Its patches of json.dumps, open and the environment are active
+        # while its report is written.
+        "test_patches": ("passed", ""),
         "test_module_skip.py": (
             "skipped",
             "could not import 'a_module_that_does_not_exist': "
@@ -212,5 +223,5 @@ def test_the_conftest_records_every_outcome_and_collection_skips(tmp_path):
     names = [line.rsplit("::", 1)[-1] for line in collected.read_text().splitlines()]
     assert names == [
         "test_pass", "test_fail", "test_marked", "test_fixture",
-        "test_xfail", "test_xpass", "test_error",
+        "test_xfail", "test_xpass", "test_error", "test_patches",
     ]  # fmt: skip
