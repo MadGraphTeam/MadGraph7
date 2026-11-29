@@ -1677,6 +1677,10 @@ fired = []
 
 
 def handler(signum, frame):
+    if actor == "escape":
+        # An application's handler whose exception leaves the interrupted
+        # call (the application catches it around that call).
+        raise RuntimeError("raised by the application's signal handler")
     for name, call in (
         ("reserve", lambda: __import__("pyamplicol").reserve_symbols()),
         ("load", lambda: reservation.load_expression(c53)),
@@ -1695,8 +1699,10 @@ def act(what):
         return
     fired.append(what)
     seen["held"] = reservation._STATE.get("claim") is not None
-    if actor == "handler":
+    if actor in ("handler", "escape"):
         os.kill(os.getpid(), signal.SIGUSR1)
+    elif actor == "sigint":
+        os.kill(os.getpid(), signal.SIGINT)  # a real Ctrl-C
     else:
         try:
             S(target, is_real=True)  # another thread's symbol, a wrong attribute
@@ -1712,7 +1718,35 @@ try:
     seen["outcome"] = "published"
 except SymbolTableError as error:
     seen["outcome"] = f"refused: {error}"
+except (KeyboardInterrupt, RuntimeError) as error:
+    seen["outcome"] = f"interrupted: {type(error).__name__}"
 reservation._HOOKS.clear()
+seen["claim_left"] = "claim" in reservation._STATE
+seen["failed_after"] = reservation._STATE["failed"] is not None
+seen["published_after"] = reservation.published()
+if seen["outcome"].startswith("interrupted"):
+    # Both retries: a fresh call on this thread, then one from a second
+    # thread (bounded: waiting for ever fails the test).
+    import threading
+
+    try:
+        run()
+        seen["retry_same"] = "served"
+    except Exception as error:
+        seen["retry_same"] = f"{type(error).__name__}: {error}"
+    other = {}
+
+    def second():
+        try:
+            run()
+            other["outcome"] = "served"
+        except Exception as error:
+            other["outcome"] = f"{type(error).__name__}: {error}"
+
+    thread = threading.Thread(target=second, daemon=True)
+    thread.start()
+    thread.join(120)
+    seen["retry_thread"] = other.get("outcome", "hung")
 seen["published"] = reservation.published()
 seen["failed"] = reservation._STATE["failed"] is not None
 seen["capped"] = sorted(reservation._STATE["capped"])
@@ -1741,7 +1775,7 @@ _HOOK_POINTS = (
 )
 
 
-@pytest.mark.parametrize("actor", ["handler", "mismatch"])
+@pytest.mark.parametrize("actor", ["handler", "mismatch", "sigint", "escape"])
 @pytest.mark.parametrize("hook", _HOOK_POINTS)
 @pytest.mark.parametrize("phase", ["reserve", "growth"])
 def test_every_step_of_a_claim_against_reentry_and_a_foreign_symbol(
@@ -1749,18 +1783,39 @@ def test_every_step_of_a_claim_against_reentry_and_a_foreign_symbol(
 ):
     """At every step of a claim (block 0 at the reservation, block 1 at a
     growth), on the claiming thread: a real SIGUSR1 whose handler calls
-    ``reserve_symbols`` and loads a stored expression, or a symbol of other
-    code registered under the claim's next name with a wrong attribute
-    (``is_real``). The outcome is one of exactly two: the block published,
-    owned, aligned and carrying its own attributes, or a typed refusal with
-    nothing of the block published (a growth's pool capped, never block 0
-    lost). The handler's calls are refused, typed, exactly while its thread
-    holds the claim, and served otherwise; ``published`` and ``failed`` are
-    never both set."""
+    ``reserve_symbols`` and loads a stored expression; a symbol of other code
+    registered under the claim's next name with a wrong attribute
+    (``is_real``); a real SIGINT (``KeyboardInterrupt``); or a SIGUSR1 whose
+    handler raises, the exception leaving the call and the application
+    catching it. With the handler or the foreign symbol the outcome is one
+    of exactly two: the block published, owned, aligned and carrying its own
+    attributes, or a typed refusal with nothing of the block published (a
+    growth's pool capped, never block 0 lost); the handler's calls are
+    refused, typed, exactly while its thread holds the claim. After an
+    exception that left the call, no claim is left without its call, nothing
+    is failed or capped, and both a fresh call on the same thread and a call
+    from a second thread are served (the interrupted claim resumes).
+    ``published`` and ``failed`` are never both set."""
 
     seen = _probe(_HOOKS_X_ACTORS, phase, hook, actor, tmp_path, timeout=600)
     assert not (seen["published"] and seen["failed"]), seen
     published_size = 1 << 17 if phase == "growth" else 1 << 16
+    if actor in ("sigint", "escape"):
+        # An exception left the call at this hook: no claim is left, nothing
+        # is marked failed or capped, the state is unpublished or published
+        # (block 0 stays published at a growth), and both retries are served
+        # and leave the block published, owned and aligned.
+        assert seen["outcome"].startswith("interrupted: "), seen
+        assert seen["claim_left"] is False, seen
+        assert seen["failed_after"] is False, seen
+        if phase == "growth":
+            assert seen["published_after"] is True, seen
+        assert seen["retry_same"] == "served", seen
+        assert seen["retry_thread"] == "served", seen
+        assert seen["published"] is True and seen["failed"] is False, seen
+        assert seen["pool"] == published_size, seen
+        assert seen["aligned"] is True and seen["capped"] == [], seen
+        return
     if seen["outcome"] == "published":
         assert seen["pool"] == published_size, seen
         assert seen["aligned"] is True, seen
@@ -1903,3 +1958,93 @@ def test_a_name_with_thousands_of_leading_zeros_is_ordinary_on_every_load(
 
     result = _probe(_ZEROS, tmp_path, timeout=600)
     assert result == {"outcomes": ["served", "served"], "capped": {}}, result
+
+
+# ---------------------------------------------------------------------------
+# The review's interruption (r7): an exception leaves the claiming call.
+
+_INTERRUPTED_PLAN = """
+import json, os, signal, sys, threading
+
+from pyamplicol import Generator, ModelSource
+from pyamplicol._internal.physics import reservation
+
+mode = sys.argv[1]
+
+
+def plan():
+    return Generator().plan("g g > H g g", model=ModelSource.built_in_sm_heft())
+
+
+if mode == "usr1":
+    def handler(signum, frame):
+        plan()  # the same plan; its exception leaves the interrupted call
+
+    signal.signal(signal.SIGUSR1, handler)
+fired = []
+
+
+def schedule(frame, event, argument):
+    # The instant the claim's test-and-set returns (the review's schedule).
+    if (
+        not fired
+        and frame.f_code.co_name == "_claimed"
+        and event == "c_return"
+        and getattr(argument, "__name__", "") == "setdefault"
+        and getattr(argument, "__self__", None) is reservation._STATE
+    ):
+        fired.append(frame.f_lineno)
+        sys.setprofile(None)
+        os.kill(os.getpid(), signal.SIGINT if mode == "int" else signal.SIGUSR1)
+
+
+def try_plan():
+    try:
+        plan()
+    except BaseException as error:
+        return type(error).__name__
+    return "served"
+
+
+sys.setprofile(schedule)
+seen = {"first": try_plan()}
+sys.setprofile(None)
+seen["fired"] = bool(fired)
+seen["claim_left"] = "claim" in reservation._STATE
+seen["published"] = reservation.published()
+seen["failed"] = reservation._STATE["failed"] is not None
+seen["retry"] = try_plan()
+other = {}
+worker = threading.Thread(target=lambda: other.update(outcome=try_plan()), daemon=True)
+worker.start()
+worker.join(120)
+seen["worker"] = other.get("outcome", "hung")
+print(json.dumps(seen))
+"""
+
+
+@pytest.mark.parametrize(
+    ("mode", "first"), [("int", "KeyboardInterrupt"), ("usr1", "SymbolTableReentry")]
+)
+def test_an_interrupted_heft_plan_leaves_no_claim_and_both_retries_are_served(
+    mode, first
+):
+    """The review's reproducer through the public API: a HEFT plan is
+    interrupted exactly when the reservation's test-and-set returns, by a
+    real SIGINT, or by a SIGUSR1 whose handler runs the same plan and whose
+    exception leaves the interrupted call (on r7 the claim then stayed
+    without its call: a retry on the same thread was refused and a second
+    thread waited for ever; ``main`` served both). No claim is left, nothing
+    is failed, and both a retry on the same thread and one from a second
+    thread are served (bounded wait)."""
+
+    seen = _probe(_INTERRUPTED_PLAN, mode, timeout=600)
+    assert seen == {
+        "first": first,
+        "fired": True,
+        "claim_left": False,
+        "published": False,
+        "failed": False,
+        "retry": "served",
+        "worker": "served",
+    }, seen

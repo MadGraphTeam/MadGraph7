@@ -97,7 +97,7 @@ def _create_predicates() -> None:
     under its lock): the six predicates, each first registered here with its
     producer evaluation, at the consecutive ids from a multiple of 2^16."""
 
-    from .._internal.physics.reservation import claim
+    from .._internal.physics.reservation import claim, settle
 
     heads = claim(
         [f"pyamplicol_scalar_v1::{name}" for name in _PREDICATE_NAMES],
@@ -110,6 +110,7 @@ def _create_predicates() -> None:
         size=_PREDICATE_BLOCK,
     )
     _PREDICATES.update(zip(_PREDICATE_NAMES, heads, strict=True))
+    settle(heads[0].get_name())
 
 
 class ScalarFunctionLibrary:
