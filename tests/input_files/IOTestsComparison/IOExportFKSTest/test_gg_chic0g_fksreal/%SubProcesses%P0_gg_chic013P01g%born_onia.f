@@ -687,6 +687,12 @@ C     the S_z combinations with a non-zero Clebsch-Gordan weight
       COMMON/ONIA_SOFT_AMPPRL/ONIA_RLAST
       DOUBLE PRECISION ONIA_FLUSH_REL
       PARAMETER (ONIA_FLUSH_REL=1.0D-24)
+      DOUBLE PRECISION ONIA_FLUSH_FLOOR, ONIA_STENCIL_STAB
+      PARAMETER (ONIA_FLUSH_FLOOR=1.0D-30)
+      PARAMETER (ONIA_STENCIL_STAB=1.0D-02)
+      INTEGER ONIA_PASS
+      DOUBLE PRECISION ONIA_M2_1, ONIA_DM2
+      COMPLEX*16 ONIA_AMP_1(NGRAPHS)
 C     ----------
 C     BEGIN CODE
 C     ----------
@@ -764,6 +770,7 @@ C     the frame of P)
       ENDDO
       AMP_OUT(:) = (0D0,0D0)
       ONIA_ABSAMP(:) = 0D0
+      ONIA_PASS = 1
 C     the combinations of S_z of the onia (ISZ codes them) with a
 C      non-zero
 C     Clebsch-Gordan weight, and for each P wave eps*(L_z) = sum_a
@@ -809,6 +816,9 @@ C         eps*(L_z) of an outgoing onium, eps(L_z) of a decaying one
       IF (NGOOD.EQ.0) RETURN
 C     the derivatives: the directions and stencil points of every P
 C      wave
+C     (from 7100 again with the step 2h when the amplitudes are below
+C     the bound of a stencil residual, export_fks.get_onia_flush)
+ 7100 CONTINUE
       NPT = 18**NPWAVE
       DO IPT = 1, NPT
         K = IPT-1
@@ -959,13 +969,32 @@ C           Amplitude(s) for diagram number 16
         ENDDO
       ENDDO
 C     an amplitude that vanishes identically (symmetry, colour,
-C     helicity, dynamics) is rounding noise here: set to zero
-C     (export_fks.get_onia_flush)
+C     helicity, dynamics, the angular projection) is rounding
+C     noise or a residual of the stencil here; below
+C     ONIA_FLUSH_REL it is told from a genuine amplitude by the
+C     step 2h: a residual changes by 2**6, a genuine amplitude
+C     does not (export_fks.get_onia_flush)
       CALL ONIA_SOFT_AMPPM2(AMP_OUT,ONIA_ABSAMP,ONIA_M2,ONIA_SCALE)
-      ONIA_RLAST = 0D0
-      IF (ONIA_SCALE.GT.0D0) ONIA_RLAST = ABS(ONIA_M2)/ONIA_SCALE
-      IF (ABS(ONIA_M2).LE.ONIA_FLUSH_REL*ONIA_SCALE)
-     &  AMP_OUT(:) = (0D0,0D0)
+      IF (ONIA_PASS.EQ.1) ONIA_RLAST = 0D0
+      IF (ONIA_PASS.EQ.1 .AND. ONIA_SCALE.GT.0D0)
+     &  ONIA_RLAST = ABS(ONIA_M2)/ONIA_SCALE
+      IF (ONIA_PASS.EQ.2) THEN
+        ONIA_DM2 = ABS(ONIA_M2-ONIA_M2_1)
+        IF (ONIA_DM2.GT.ONIA_STENCIL_STAB*ABS(ONIA_M2_1))
+     &    ONIA_AMP_1(:) = (0D0,0D0)
+        AMP_OUT(:) = ONIA_AMP_1(:)
+      ELSE IF (ABS(ONIA_M2).LE.ONIA_FLUSH_REL*ONIA_SCALE) THEN
+        IF (ABS(ONIA_M2).GT.ONIA_FLUSH_FLOOR*ONIA_SCALE) THEN
+          ONIA_PASS = 2
+          ONIA_M2_1 = ONIA_M2
+          ONIA_AMP_1(:) = AMP_OUT(:)
+          H(:) = 2D0*H(:)
+          AMP_OUT(:) = (0D0,0D0)
+          ONIA_ABSAMP(:) = 0D0
+          GOTO 7100
+        ENDIF
+        AMP_OUT(:) = (0D0,0D0)
+      ENDIF
       END
 
 
@@ -1392,6 +1421,12 @@ C     the S_z combinations with a non-zero Clebsch-Gordan weight
       COMMON/ONIA_SOFT_AMPS1_1RL/ONIA_RLAST
       DOUBLE PRECISION ONIA_FLUSH_REL
       PARAMETER (ONIA_FLUSH_REL=1.0D-24)
+      DOUBLE PRECISION ONIA_FLUSH_FLOOR, ONIA_STENCIL_STAB
+      PARAMETER (ONIA_FLUSH_FLOOR=1.0D-30)
+      PARAMETER (ONIA_STENCIL_STAB=1.0D-02)
+      INTEGER ONIA_PASS
+      DOUBLE PRECISION ONIA_M2_1, ONIA_DM2
+      COMPLEX*16 ONIA_AMP_1(NGRAPHS)
 C     ----------
 C     BEGIN CODE
 C     ----------
@@ -1469,6 +1504,7 @@ C     the frame of P)
       ENDDO
       AMP_OUT(:) = (0D0,0D0)
       ONIA_ABSAMP(:) = 0D0
+      ONIA_PASS = 1
 C     the combinations of S_z of the onia (ISZ codes them) with a
 C      non-zero
 C     Clebsch-Gordan weight, and for each P wave eps*(L_z) = sum_a
@@ -1514,6 +1550,9 @@ C         eps*(L_z) of an outgoing onium, eps(L_z) of a decaying one
       IF (NGOOD.EQ.0) RETURN
 C     the derivatives: the directions and stencil points of every P
 C      wave
+C     (from 7100 again with the step 2h when the amplitudes are below
+C     the bound of a stencil residual, export_fks.get_onia_flush)
+ 7100 CONTINUE
       NPT = 18**NPWAVE
       DO IPT = 1, NPT
         K = IPT-1
@@ -1664,13 +1703,32 @@ C           Amplitude(s) for diagram number 16
         ENDDO
       ENDDO
 C     an amplitude that vanishes identically (symmetry, colour,
-C     helicity, dynamics) is rounding noise here: set to zero
-C     (export_fks.get_onia_flush)
+C     helicity, dynamics, the angular projection) is rounding
+C     noise or a residual of the stencil here; below
+C     ONIA_FLUSH_REL it is told from a genuine amplitude by the
+C     step 2h: a residual changes by 2**6, a genuine amplitude
+C     does not (export_fks.get_onia_flush)
       CALL ONIA_SOFT_AMPS1_1M2(AMP_OUT,ONIA_ABSAMP,ONIA_M2,ONIA_SCALE)
-      ONIA_RLAST = 0D0
-      IF (ONIA_SCALE.GT.0D0) ONIA_RLAST = ABS(ONIA_M2)/ONIA_SCALE
-      IF (ABS(ONIA_M2).LE.ONIA_FLUSH_REL*ONIA_SCALE)
-     &  AMP_OUT(:) = (0D0,0D0)
+      IF (ONIA_PASS.EQ.1) ONIA_RLAST = 0D0
+      IF (ONIA_PASS.EQ.1 .AND. ONIA_SCALE.GT.0D0)
+     &  ONIA_RLAST = ABS(ONIA_M2)/ONIA_SCALE
+      IF (ONIA_PASS.EQ.2) THEN
+        ONIA_DM2 = ABS(ONIA_M2-ONIA_M2_1)
+        IF (ONIA_DM2.GT.ONIA_STENCIL_STAB*ABS(ONIA_M2_1))
+     &    ONIA_AMP_1(:) = (0D0,0D0)
+        AMP_OUT(:) = ONIA_AMP_1(:)
+      ELSE IF (ABS(ONIA_M2).LE.ONIA_FLUSH_REL*ONIA_SCALE) THEN
+        IF (ABS(ONIA_M2).GT.ONIA_FLUSH_FLOOR*ONIA_SCALE) THEN
+          ONIA_PASS = 2
+          ONIA_M2_1 = ONIA_M2
+          ONIA_AMP_1(:) = AMP_OUT(:)
+          H(:) = 2D0*H(:)
+          AMP_OUT(:) = (0D0,0D0)
+          ONIA_ABSAMP(:) = 0D0
+          GOTO 7100
+        ENDIF
+        AMP_OUT(:) = (0D0,0D0)
+      ENDIF
       END
 
 

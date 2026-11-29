@@ -2921,6 +2921,11 @@ As a result, the default card will not be tailored to the process generated.""")
     # (get_onia_flush): S-wave kernels, and P-wave kernels (the stencil)
     ONIA_FLUSH_REL = 1e-28
     ONIA_FLUSH_REL_PWAVE = 1e-24
+    # P-wave kernels below ONIA_FLUSH_REL_PWAVE: rounding noise below the floor,
+    # otherwise the stencil is evaluated again with the step 2h, and the
+    # amplitudes are kept when M2 changes by less than ONIA_STENCIL_STAB
+    ONIA_FLUSH_FLOOR_PWAVE = 1e-30
+    ONIA_STENCIL_STAB = 1e-2
 
     def get_onia_flush(self, matrix_element, kname, basis, state, pwave=False):
         """The numerical test of a Born-type onium kernel for amplitudes that
@@ -2940,34 +2945,88 @@ As a result, the default card will not be tailored to the process generated.""")
         t-channel diagrams grow like 1/t while their sum stays finite and
         exact to rounding, so M2/SCALE falls like theta**4 (g g > J/psi g,
         gluon at theta from the beam: 4.5d-3 theta**4, a Born exact to 1d-14
-        at theta = 1d-7). Below ONIA_FLUSH_REL (1d-28; P-wave kernels
-        ONIA_FLUSH_REL_PWAVE = 1d-24, above the stencil) the amplitudes of
+        at theta = 1d-7). Below ONIA_FLUSH_REL (1d-28) the amplitudes of
         that helicity are set to zero, so that the Born, its colour links and
         the soft currents built from them vanish together. (A bound of 1d-18
         zeroed the J/psi + jet Born within theta ~ 1.2d-4 of the beam.)
+        P-wave kernels: an amplitude that vanishes only after the angular
+        projection leaves a stencil residual, up to ~ (h/M)**12 = 1d-24 of
+        SCALE, but genuine amplitudes go below that too: g g > chi_c0 chi_c0
+        at sqrt(s) = 650 GeV has M2/SCALE = 2d-27 to 9d-27 for every helicity
+        (two P waves, gauge cancellations between the 76 diagrams), with a
+        stencil Born exact to 1d-9 against the dual-number LO standalone; a
+        plain bound zeroed it. Below ONIA_FLUSH_REL_PWAVE = 1d-24 the kernel
+        is therefore evaluated again with the step 2h: a residual of the
+        stencil changes by 2**6, a genuine amplitude does not, and the
+        amplitudes of the first evaluation are kept when M2 agrees to
+        ONIA_STENCIL_STAB = 1d-2. Below ONIA_FLUSH_FLOOR_PWAVE = 1d-30
+        (rounding, <= 1.5d-32 measured) they are set to zero directly.
         M2/SCALE of the last call is kept in COMMON /<kname>RL/ (checks).
         Returns the declarations, the test, the initialisation and the
         accumulation of B for the kernel (pwave: the P-wave template, whose
         projector weight is PABS), and the routines <kname>M2 and <kname>JF
         (colour flows of the basis, state: onium quantum numbers of the
         flows as in write_born_onia_file)."""
-        decl = '\n'.join([
+        fd = lambda x: ('%.1e' % x).replace('e', 'D')
+        decl = [
             '      DOUBLE PRECISION ONIA_M2, ONIA_SCALE, ONIA_RLAST',
             '      DOUBLE PRECISION ONIA_ABSAMP(NGRAPHS)',
             '      COMMON/%sRL/ONIA_RLAST' % kname,
             '      DOUBLE PRECISION ONIA_FLUSH_REL',
-            '      PARAMETER (ONIA_FLUSH_REL=%s)' % ('%.1e' % (
-                self.ONIA_FLUSH_REL_PWAVE if pwave else self.ONIA_FLUSH_REL)).replace('e', 'D')])
-        test = '\n'.join([
-            'C     an amplitude that vanishes identically (symmetry, colour,',
-            'C     helicity, dynamics) is rounding noise here: set to zero',
-            'C     (export_fks.get_onia_flush)',
-            '      CALL %sM2(AMP_OUT,ONIA_ABSAMP,ONIA_M2,ONIA_SCALE)' % kname,
-            '      ONIA_RLAST = 0D0',
-            '      IF (ONIA_SCALE.GT.0D0) ONIA_RLAST = ABS(ONIA_M2)/ONIA_SCALE',
-            '      IF (ABS(ONIA_M2).LE.ONIA_FLUSH_REL*ONIA_SCALE)',
-            '     &  AMP_OUT(:) = (0D0,0D0)'])
-        init = '      ONIA_ABSAMP(:) = 0D0'
+            '      PARAMETER (ONIA_FLUSH_REL=%s)' % fd(
+                self.ONIA_FLUSH_REL_PWAVE if pwave else self.ONIA_FLUSH_REL)]
+        if not pwave:
+            test = [
+                'C     an amplitude that vanishes identically (symmetry, colour,',
+                'C     helicity, dynamics) is rounding noise here: set to zero',
+                'C     (export_fks.get_onia_flush)',
+                '      CALL %sM2(AMP_OUT,ONIA_ABSAMP,ONIA_M2,ONIA_SCALE)' % kname,
+                '      ONIA_RLAST = 0D0',
+                '      IF (ONIA_SCALE.GT.0D0) ONIA_RLAST = ABS(ONIA_M2)/ONIA_SCALE',
+                '      IF (ABS(ONIA_M2).LE.ONIA_FLUSH_REL*ONIA_SCALE)',
+                '     &  AMP_OUT(:) = (0D0,0D0)']
+            init = '      ONIA_ABSAMP(:) = 0D0'
+        else:
+            decl += [
+                '      DOUBLE PRECISION ONIA_FLUSH_FLOOR, ONIA_STENCIL_STAB',
+                '      PARAMETER (ONIA_FLUSH_FLOOR=%s)' % fd(self.ONIA_FLUSH_FLOOR_PWAVE),
+                '      PARAMETER (ONIA_STENCIL_STAB=%s)' % fd(self.ONIA_STENCIL_STAB),
+                '      INTEGER ONIA_PASS',
+                '      DOUBLE PRECISION ONIA_M2_1, ONIA_DM2',
+                '      COMPLEX*16 ONIA_AMP_1(NGRAPHS)']
+            # (no ELSE after an ENDIF: the Born-support sources are rewritten
+            # line by line, born_support.py)
+            test = [
+                'C     an amplitude that vanishes identically (symmetry, colour,',
+                'C     helicity, dynamics, the angular projection) is rounding',
+                'C     noise or a residual of the stencil here; below',
+                'C     ONIA_FLUSH_REL it is told from a genuine amplitude by the',
+                'C     step 2h: a residual changes by 2**6, a genuine amplitude',
+                'C     does not (export_fks.get_onia_flush)',
+                '      CALL %sM2(AMP_OUT,ONIA_ABSAMP,ONIA_M2,ONIA_SCALE)' % kname,
+                '      IF (ONIA_PASS.EQ.1) ONIA_RLAST = 0D0',
+                '      IF (ONIA_PASS.EQ.1 .AND. ONIA_SCALE.GT.0D0)',
+                '     &  ONIA_RLAST = ABS(ONIA_M2)/ONIA_SCALE',
+                '      IF (ONIA_PASS.EQ.2) THEN',
+                '        ONIA_DM2 = ABS(ONIA_M2-ONIA_M2_1)',
+                '        IF (ONIA_DM2.GT.ONIA_STENCIL_STAB*ABS(ONIA_M2_1))',
+                '     &    ONIA_AMP_1(:) = (0D0,0D0)',
+                '        AMP_OUT(:) = ONIA_AMP_1(:)',
+                '      ELSE IF (ABS(ONIA_M2).LE.ONIA_FLUSH_REL*ONIA_SCALE) THEN',
+                '        IF (ABS(ONIA_M2).GT.ONIA_FLUSH_FLOOR*ONIA_SCALE) THEN',
+                '          ONIA_PASS = 2',
+                '          ONIA_M2_1 = ONIA_M2',
+                '          ONIA_AMP_1(:) = AMP_OUT(:)',
+                '          H(:) = 2D0*H(:)',
+                '          AMP_OUT(:) = (0D0,0D0)',
+                '          ONIA_ABSAMP(:) = 0D0',
+                '          GOTO 7100',
+                '        ENDIF',
+                '        AMP_OUT(:) = (0D0,0D0)',
+                '      ENDIF']
+            init = '      ONIA_ABSAMP(:) = 0D0\n      ONIA_PASS = 1'
+        decl = '\n'.join(decl)
+        test = '\n'.join(test)
         acc = '          ONIA_ABSAMP(:) = ONIA_ABSAMP(:)+ABS(AMP(:))*%s' % (
             'PABS' if pwave else 'ABS(PROJ)')
         ngraphs = matrix_element.get_number_of_amplitudes()
