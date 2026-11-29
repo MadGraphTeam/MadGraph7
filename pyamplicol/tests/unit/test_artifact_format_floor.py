@@ -259,6 +259,88 @@ def test_a_pack_of_this_build_feeds_generation_and_another_is_refused(
         assert not output.exists(), label
 
 
+def _pre_floor_copy(pack: Path, target: Path) -> Path:
+    """``pack`` as a build before the floor wrote it: its manifest without
+    the runtime physics version (the only floor field; a pack prepared by
+    the release before the floor has the same manifest keys otherwise)."""
+
+    return _bundle_copy(
+        pack, target, lambda manifest: manifest.pop("runtime_physics", None)
+    )
+
+
+def _pre_floor_wheel_store(pack: Path, root: Path) -> Path:
+    """A wheel's prepared-model store (``assets/prepared_models``) whose
+    built-in SM pack for this host is ``pack`` with metadata that matches its
+    bytes: what an installation finds without being given a path."""
+
+    import hashlib
+
+    from pyamplicol.assets import prepared_models
+    from pyamplicol.models.prepared_target import canonical_architecture
+
+    shipped = Path(prepared_models.__file__).parent
+    shutil.copytree(shipped, root, ignore=shutil.ignore_patterns("__pycache__"))
+    metadata_name, bundle_name = prepared_models._asset_names(
+        prepared_models.BUILTIN_SM_JIT_O2, canonical_architecture()
+    )
+    data = pack.read_bytes()
+    (root / bundle_name).write_bytes(data)
+    metadata = json.loads((root / metadata_name).read_text(encoding="utf-8"))
+    metadata.update(
+        bundle_size=len(data), bundle_sha256=hashlib.sha256(data).hexdigest()
+    )
+    (root / metadata_name).write_text(json.dumps(metadata), encoding="utf-8")
+    return root
+
+
+@pytest.mark.parametrize("mode", ["eager", "recurrence", "on-the-fly"])
+@pytest.mark.parametrize("route", ["explicit", "wheel-store"])
+def test_a_pre_floor_pack_stops_every_prepared_generation(
+    tmp_path, monkeypatch, route, mode, this_build_pack
+):
+    """A built-in SM prepared pack written before the floor stops a
+    generation in each prepared mode (eager, recurrence, on-the-fly), typed,
+    with the regenerate sentence, and nothing is written. That holds when the
+    pack is given explicitly (``model=ModelSource.from_path(pack)``) and when
+    the generation finds it in the wheel's pack store (the default built-in
+    SM). The gate is ``load_prepared_model_bundle``'s
+    ``_require_runtime_physics``, which the store validation
+    (``_validate_bundle``) and every load of a materialized copy pass
+    through. The same pack of this build generates (explicit route)."""
+
+    from pyamplicol import Generator, ModelSource
+    from pyamplicol.api.errors import ModelError
+    from pyamplicol.assets import prepared_models
+    from pyamplicol.config import Action, EvaluatorConfig, RunConfig
+
+    generator = Generator(
+        RunConfig(
+            action=Action.GENERATE, evaluator=EvaluatorConfig(execution_mode=mode)
+        )
+    )
+    stale = _pre_floor_copy(this_build_pack, tmp_path / "pre-floor.pyamplicol-model")
+    if route == "explicit":
+        control = tmp_path / "control"
+        generator.generate(
+            "d d~ > z", control, model=ModelSource.from_path(this_build_pack)
+        )
+        assert (control / "artifact.json").is_file()
+        model = ModelSource.from_path(stale)
+    else:
+        store = _pre_floor_wheel_store(stale, tmp_path / "prepared_models")
+        monkeypatch.setattr(prepared_models.resources, "files", lambda _package: store)
+        monkeypatch.setenv("PYAMPLICOL_CACHE_DIR", str(tmp_path / "user-cache"))
+        model = ModelSource.built_in_sm()
+    output = tmp_path / "refused"
+    with pytest.raises(ModelError) as refused:
+        generator.generate("d d~ > z", output, model=model)
+    message = str(refused.value)
+    assert "with runtime physics version none" in message, message
+    assert f"regenerate the bundle with pyAmpliCol {package_version()}" in message
+    assert not output.exists()
+
+
 def _replaced_payloads(manifest_members, members) -> None:
     """``members`` with every kernel payload changed by one byte and its
     manifest record updated: a valid pack of this build's format with other
