@@ -215,16 +215,70 @@ def test_external_import_paths_do_not_load_builtin_model(module_name: str) -> No
     )
 
 
-def _type_checking_only(node: ast.AST, parents: dict[ast.AST, ast.AST]) -> bool:
-    """Whether ``node`` lies in the body of an ``if TYPE_CHECKING:`` block:
-    an import there is never executed (annotations only)."""
+def _module_level(tree: ast.AST):
+    """The nodes of a module outside function, class and lambda bodies."""
 
+    stack = list(ast.iter_child_nodes(tree))
+    while stack:
+        node = stack.pop()
+        yield node
+        if not isinstance(
+            node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef, ast.Lambda)
+        ):
+            stack.extend(ast.iter_child_nodes(node))
+
+
+def _typing_guards(tree: ast.AST) -> tuple[set[str], set[str]]:
+    """The names a module binds to typing's own guard: ``TYPE_CHECKING``
+    imported from ``typing`` (under its name or an alias), and ``typing``
+    itself (``import typing [as t]``, read as ``t.TYPE_CHECKING``). A name
+    the module also assigns at module level is not typing's guard (an
+    attribute of a class or a function's local is another name)."""
+
+    guards: set[str] = set()
+    modules: set[str] = set()
+    assigned: set[str] = set()
+    for node in _module_level(tree):
+        if (
+            isinstance(node, ast.ImportFrom)
+            and node.module == "typing"
+            and not node.level
+        ):
+            guards |= {
+                alias.asname or alias.name
+                for alias in node.names
+                if alias.name == "TYPE_CHECKING"
+            }
+        elif isinstance(node, ast.Import):
+            modules |= {
+                alias.asname or alias.name
+                for alias in node.names
+                if alias.name == "typing"
+            }
+        elif isinstance(node, ast.Name) and isinstance(node.ctx, ast.Store):
+            assigned.add(node.id)
+    return guards - assigned, modules - assigned
+
+
+def _type_checking_only(
+    node: ast.AST, parents: dict[ast.AST, ast.AST], guards: tuple[set[str], set[str]]
+) -> bool:
+    """Whether ``node`` lies in the body of an ``if`` on typing's own guard
+    (``if TYPE_CHECKING:`` with the name imported from ``typing``, or
+    ``if typing.TYPE_CHECKING:``, ``_typing_guards``): an import there is
+    never executed (annotations only). A flag of that name on any other
+    object (``if Flags.TYPE_CHECKING:``) is executed code."""
+
+    names, modules = guards
     child, parent = node, parents.get(node)
     while parent is not None:
         if isinstance(parent, ast.If) and child in parent.body:
             test = parent.test
-            if (isinstance(test, ast.Name) and test.id == "TYPE_CHECKING") or (
-                isinstance(test, ast.Attribute) and test.attr == "TYPE_CHECKING"
+            if (isinstance(test, ast.Name) and test.id in names) or (
+                isinstance(test, ast.Attribute)
+                and test.attr == "TYPE_CHECKING"
+                and isinstance(test.value, ast.Name)
+                and test.value.id in modules
             ):
                 return True
         child, parent = parent, parents.get(parent)
@@ -244,6 +298,7 @@ def _builtin_import_violations(path: Path, source: str) -> list[str]:
     }
     relative = _relative(path)
     allowed = BUILTIN_IMPORT_ALLOWLIST.get(relative, set())
+    guards = _typing_guards(tree)
     violations: list[str] = []
     for node in ast.walk(tree):
         if isinstance(node, ast.ImportFrom):
@@ -258,7 +313,7 @@ def _builtin_import_violations(path: Path, source: str) -> list[str]:
                 or module.startswith("pyamplicol.models.builtin.")
             ):
                 continue
-            if _type_checking_only(node, parents):
+            if _type_checking_only(node, parents, guards):
                 continue
             import_scope = _scope(node, parents)
             if (module, import_scope) not in allowed:
@@ -284,6 +339,12 @@ def test_the_import_audit_ignores_only_type_checking_imports() -> None:
         "    from ..models.builtin.process_types import BuiltinProcessOptions\n"
     )
     assert _builtin_import_violations(service, annotation_only) == []
+    aliased = (
+        "import typing as t\n"
+        "if t.TYPE_CHECKING:\n"
+        "    from ..models.builtin.process_types import BuiltinProcessOptions\n"
+    )
+    assert _builtin_import_violations(service, aliased) == []
     lazy = (
         "def f():\n"
         "    from ..models.builtin.process_types import BuiltinProcessOptions\n"
@@ -295,7 +356,25 @@ def test_the_import_audit_ignores_only_type_checking_imports() -> None:
         "import typing\nif typing.TYPE_CHECKING:\n    pass\nelse:\n"
         "    from ..models.builtin.process_types import BuiltinProcessOptions\n": 5,
         "def f():\n    from ..models.builtin.lowering import x\n": 2,
+        # A flag of that name on another object is executed when true.
+        "class Flags:\n    TYPE_CHECKING = True\n"
+        "if Flags.TYPE_CHECKING:\n"
+        "    from ..models.builtin.process_types import BuiltinProcessOptions\n": 4,
+        # A module's own variable of that name is not typing's guard.
+        "TYPE_CHECKING = True\nif TYPE_CHECKING:\n"
+        "    from ..models.builtin.process_types import BuiltinProcessOptions\n": 3,
     }
+    # Both in one module: the flag's import is caught, typing's guard still exempts.
+    both = (
+        "from typing import TYPE_CHECKING\n"
+        "class Flags:\n    TYPE_CHECKING = True\n"
+        "if Flags.TYPE_CHECKING:\n"
+        "    from ..models.builtin.process_types import BuiltinProcessOptions\n"
+        "if TYPE_CHECKING:\n"
+        "    from ..models.builtin.process_types import BuiltinProcessOptions\n"
+    )
+    (violation,) = _builtin_import_violations(service, both)
+    assert violation.startswith("generation/service.py:5: "), violation
     for source, line in executed.items():
         violations = _builtin_import_violations(service, source)
         assert len(violations) == 1, (source, violations)
