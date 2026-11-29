@@ -59,7 +59,14 @@ _SETS = {
 }
 
 
-def _config(accuracy: str, *, unions: bool, crossing: bool, bundle: bool) -> RunConfig:
+def _config(
+    accuracy: str,
+    *,
+    unions: bool,
+    crossing: bool,
+    bundle: bool,
+    selector_only: bool = False,
+) -> RunConfig:
     return RunConfig(
         action="generate",
         color=ColorConfig(accuracy=accuracy),
@@ -73,6 +80,7 @@ def _config(accuracy: str, *, unions: bool, crossing: bool, bundle: bool) -> Run
         generation=GenerationConfig(
             workers=1,
             emit_api_bundle=bundle,
+            selector_only_full_colour=selector_only,
             relation_discovery=GenerationRelationDiscoveryConfig(mode="off"),
             validation=GenerationValidationConfig(
                 enabled=False, post_build_validation=False
@@ -101,6 +109,10 @@ def artifacts(
         "crossing": _config("lc", unions=True, crossing=True, bundle=True),
         "reference": _config("lc", unions=False, crossing=False, bundle=False),
         "full": _config("full", unions=True, crossing=False, bundle=True),
+        # full colour crosses on the selector-only (pattern-resolved) companion
+        "full-crossing": _config(
+            "full", unions=True, crossing=True, bundle=True, selector_only=True
+        ),
     }
     paths = {}
     try:
@@ -143,6 +155,12 @@ def test_crossing_generates_one_program_per_all_outgoing_content(
     # the side-aware full-colour artifact keeps schema 1
     plain = json.loads((paths["full"] / "process-groups.json").read_text("utf-8"))
     assert plain["schema_version"] == 1
+    # crossed full colour: the leading-colour programs and groups
+    full = json.loads((paths["full-crossing"] / "artifact.json").read_text("utf-8"))
+    assert sorted(p["id"] for p in full["processes"]) == sorted(
+        p["id"] for p in raw["processes"]
+    )
+    assert len(_crossed_groups(paths["full-crossing"])) == unions
 
 
 def test_crossed_members_equal_their_own_programs(
@@ -216,20 +234,30 @@ def test_crossed_members_equal_their_own_programs(
     assert checked > 0
 
 
+@pytest.mark.parametrize("target", ("full", "full-crossing"))
 def test_every_crossed_member_has_a_full_colour_target_route(
-    artifacts: tuple[str, dict[str, Path]],
+    artifacts: tuple[str, dict[str, Path]], target: str
 ) -> None:
+    """Side-aware full colour routes each flavour to an uncrossed assignment;
+    crossed full colour to the same crossed member, with its (sigma, rho)."""
     _, paths = artifacts
-    index = _route_index(_target_routes(load_umami_metadata(paths["full"])), 2)
+    index = _route_index(_target_routes(load_umami_metadata(paths[target])), 2)
     routed = 0
     for _, _, members in _crossed_groups(paths["crossing"]):
         for member in members:
-            process, _artifact, legs, factor, assignment, key = _route(
+            process, _artifact, legs, factor, assignment, key, crossing = _route(
                 index, member.pdgs, 2
             )
             assert sorted(legs) == list(range(len(member.pdgs)))
             assert factor > 0 and (assignment < 0 or isinstance(key, str))
             assert len(process["pdgs"]) == len(member.pdgs)
+            if target == "full":
+                assert crossing is None
+            else:
+                assert key == member.process_id
+                sigma, rho = crossing
+                assert sigma == member.crossing_momentum_signs
+                assert rho == member.crossing_helicity_signs
             routed += 1
     assert routed > 0
 

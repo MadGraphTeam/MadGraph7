@@ -355,7 +355,8 @@ def _add_process_grouping_options(
             help=(
                 "with --flavor-unions, key unions of quarks and gluons by their "
                 "all-outgoing content so one template serves every crossing "
-                "(leading colour; in development)"
+                "(leading colour, or full colour with a pattern-resolved "
+                "companion; in development)"
             ),
         )
     parser.add_argument(
