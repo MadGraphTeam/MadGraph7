@@ -3,7 +3,7 @@
 
 Where the Born trees of a squared-order sector join the coloured legs in more
 than one way (u d > u d h at QCD = 0: a Z or a W between the quark lines), a
-[QCD] request serves the loops of gluons and quarks only. The notice comes
+[QCD] request serves the loops of the model's QCD loop species only. The notice comes
 once at generation and in the dry run, and for the stored artifact in
 ``inspect``, ``Runtime.inspect`` and ``check``; nothing else changes. No
 notice for a pure-QCD process, a Born with one common partition (u b > d t), a
@@ -20,12 +20,13 @@ import pytest
 from pyamplicol.loops.v2.qcd_subset import notice_text, stored_notice
 
 NOTICE = (
-    "u d > u d H, sector QCD^2 QED^6: a [QCD] request serves the loops of "
-    "gluons and quarks only (MadLoop's [virt=QCD] selection). The Born of this "
+    "u d > u d H, sector QCD^2 QED^6: a [QCD] request serves the loops of the "
+    "model's QCD loop species (MadLoop's [virt=QCD] selection). The Born of this "
     "sector joins its quark lines in more than one way, so this is not the "
-    "complete order-alpha_s correction. For the Standard Model the complete "
-    "correction is served by model loop_qcd_qed_sm with loop coupling orders "
-    "[QCD, QED] at full colour, selecting this squared order."
+    "complete order-alpha_s correction. Completeness needs the electroweak "
+    "particles in the loops as well: for the Standard Model, the joint [QCD, QED] "
+    "correction of loop_qcd_qed_sm at full colour, selecting this squared order, "
+    "where that request is admitted."
 )
 MARK = "not the complete order-alpha_s correction"
 
@@ -96,7 +97,7 @@ def test_the_notice_names_the_sectors_and_the_route():
     two = notice_text("p", [sector, (("QCD", 4), ("QED", 4))])
     assert two.startswith("p, sectors QCD^2 QED^6, QCD^4 QED^4: a [QCD] request")
     assert "each of these sectors joins its quark lines" in two
-    assert two.endswith("selecting these squared orders.")
+    assert "selecting these squared orders, where that request is admitted." in two
 
 
 @pytest.mark.loop_fast

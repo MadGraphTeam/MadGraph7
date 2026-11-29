@@ -19,7 +19,8 @@ from collections.abc import Callable, Iterable, Mapping, Sequence
 from pathlib import Path
 from typing import Any
 
-# The route to the complete correction of a Standard Model sector.
+# The request of the complete correction of a Standard Model sector (where it is
+# admitted: the notice does not check that).
 COMPLETE_MODEL = "loop_qcd_qed_sm"
 COMPLETE_CORRECTIONS = ("QCD", "QED")
 
@@ -126,14 +127,15 @@ def notice_text(
     one = len(sectors) == 1
     return (
         f"{process}, sector{'' if one else 's'} {names}: a [{correction}] request "
-        "serves the loops of gluons and quarks only (MadLoop's "
+        "serves the loops of the model's QCD loop species (MadLoop's "
         f"[virt={correction}] selection). The Born of "
         f"{'this sector joins its' if one else 'each of these sectors joins its'} "
         "quark lines in more than one way, so this is not the complete "
-        "order-alpha_s correction. For the Standard Model the complete correction "
-        f"is served by model {COMPLETE_MODEL} with loop coupling orders "
-        f"[{', '.join(COMPLETE_CORRECTIONS)}] at full colour, selecting "
-        f"{'this squared order' if one else 'these squared orders'}."
+        "order-alpha_s correction. Completeness needs the electroweak particles in "
+        "the loops as well: for the Standard Model, the joint "
+        f"[{', '.join(COMPLETE_CORRECTIONS)}] correction of {COMPLETE_MODEL} at full "
+        f"colour, selecting {'this squared order' if one else 'these squared orders'}, "
+        "where that request is admitted."
     )
 
 
