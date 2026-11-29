@@ -2384,12 +2384,21 @@ class RunConfig:
                 "evaluator.execution_mode='recurrence' and "
                 "generation.relation_discovery.mode='off'"
             )
-        if self.process.flavor_union_crossing and self.color.accuracy is not (
-            ColorAccuracy.LC
+        if self.process.flavor_union_crossing and not (
+            self.color.accuracy is ColorAccuracy.LC
+            or (
+                self.color.accuracy is ColorAccuracy.FULL
+                and (
+                    self.generation.selector_only_full_colour
+                    or self.generation.pattern_resolved_companion
+                )
+            )
         ):
+            # Crossed full-colour members run only on the pattern-resolved companion.
             raise ConfigurationError(
-                "full-colour flavour-union crossing is not supported yet "
-                "(process.flavor_union_crossing requires color.accuracy='lc')"
+                "process.flavor_union_crossing requires color.accuracy='lc', or "
+                "color.accuracy='full' with generation.selector_only_full_colour or "
+                "generation.pattern_resolved_companion"
             )
         if (
             self.color.contraction is ColorContraction.SYMMETRIC_GROUP_FFT

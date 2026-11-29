@@ -27,6 +27,7 @@ from pyamplicol.config import (
     ColorConfig,
     EvaluatorConfig,
     GenerationConfig,
+    GenerationRelationDiscoveryConfig,
     ProcessConfig,
     RunConfig,
 )
@@ -674,7 +675,8 @@ def test_crossing_config_is_leading_colour_with_the_api_bundle() -> None:
             flavor_union_crossing=True,
             selected_source_helicities={"1": -1},
         )
-    with pytest.raises(ConfigurationError, match="full-colour flavour-union crossing"):
+    # full colour crosses only on the pattern-resolved companion
+    with pytest.raises(ConfigurationError, match="selector_only_full_colour"):
         RunConfig(
             action=Action.GENERATE,
             process=process,
@@ -682,6 +684,28 @@ def test_crossing_config_is_leading_colour_with_the_api_bundle() -> None:
             generation=bundle_off,
             color=ColorConfig(accuracy="full"),
         )
+    for flag in ("selector_only_full_colour", "pattern_resolved_companion"):
+        companion = GenerationConfig(
+            emit_api_bundle=False,
+            relation_discovery=GenerationRelationDiscoveryConfig(mode="off"),
+            **{flag: True},
+        )
+        assert RunConfig(
+            action=Action.GENERATE,
+            process=process,
+            evaluator=recurrence,
+            generation=companion,
+            color=ColorConfig(accuracy="full"),
+        ).process.flavor_union_crossing
+        # NLC has no unions, so no crossing
+        with pytest.raises(ConfigurationError, match="flavor_unions requires"):
+            RunConfig(
+                action=Action.GENERATE,
+                process=process,
+                evaluator=recurrence,
+                generation=companion,
+                color=ColorConfig(accuracy="nlc"),
+            )
     # the UMAMI bundle evaluates crossed members
     assert RunConfig(
         action=Action.GENERATE, process=process, evaluator=recurrence

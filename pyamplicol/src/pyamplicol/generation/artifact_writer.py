@@ -68,6 +68,7 @@ from .._internal.versions import (
     PYTHON_API_VERSION,
     RECURRENCE_BUILDER_INPUT_ABI,
     RECURRENCE_COLOR_RUNTIME_CAPABILITY,
+    RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY,
     RECURRENCE_CONTRACTED_COLOR_RUNTIME_CAPABILITY,
     RECURRENCE_DIRECT_ARENA_RUNTIME_CAPABILITY,
     RECURRENCE_DIRECT_BACKEND_ABI,
@@ -345,6 +346,9 @@ class RecurrenceProcessArtifact:
     # Selector-only full colour: no main schedule (its fields are None); the
     # companion carries the process.
     selector_only: bool = False
+    # Full-colour union template whose crossed members run on its pattern-resolved
+    # companion (requires the companion-crossing runtime capability).
+    companion_crossing: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -5408,6 +5412,13 @@ def _recurrence_process_runtime_capabilities(
         and companion.pattern_resolution is not None
     ):
         capabilities.add(RECURRENCE_PATTERN_RESOLVED_COMPANION_RUNTIME_CAPABILITY)
+        if process.companion_crossing:
+            capabilities.add(RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY)
+    elif process.companion_crossing:
+        raise ValueError(
+            f"recurrence process {process.process_id!r} has crossed members but no "
+            "pattern-resolved companion"
+        )
     if _uses_symmetric_group_fft_color_contraction(process):
         capabilities.add(SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY)
     return tuple(sorted(capabilities))
