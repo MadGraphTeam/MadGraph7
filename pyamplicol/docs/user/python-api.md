@@ -2129,8 +2129,10 @@ predicates and its canonical symbols), so that generated records do not
 depend on what the process computed before. It reserves them once per
 process, at its first generation of a one-loop request, check, model
 compile or load of a stored Symbolica state: about 2.4 s and 340 MB, which
-those calls spend anyway. A binary64 runtime, a tree generation and a plan
-never reserve; the first evaluation above 16 digits does. Generations from
+those calls spend anyway. A binary64 runtime, and a tree generation or a
+plan on the built-in model, never reserve; a tree generation or a plan on a
+model with contact contracts (the scalar HEFT model) and the first
+evaluation above 16 digits do. Generations from
 several threads run in parallel. Code that also loads stored Symbolica
 states or expressions with Symbolica directly should call
 `pyamplicol.reserve_symbols()` first: a state that names pyAmpliCol's
@@ -2139,14 +2141,17 @@ reservation then raises `SymbolTableError`: pyAmpliCol never takes over a
 reserved name it did not create itself, whatever its id or attributes. So
 does a symbol created by another thread's own Symbolica calls during the
 reservation. Nothing is computed on foreign or misplaced symbols. A signal
-handler (or a Symbolica callback) that runs on the thread while it reserves
-must not call pyAmpliCol: such a call raises `SymbolTableError` at once,
-saying the reservation is in progress. The handler should catch it, or
-defer the work until the interrupted call returns; left uncaught, it ends
-the reservation for the process. A process forked while another thread
-reserves, or grows a block of canonical symbols, raises
-`SymbolTableForkError` at its first reservation; fork before or after, or
-use the spawn start method.
+handler (or a Symbolica callback) that runs on a thread while it reserves,
+grows a block of canonical symbols or loads a stored state must not call
+pyAmpliCol: such a call raises `SymbolTableError` at once, saying that work
+is in progress, and the interrupted call then completes. The handler should
+catch it, or defer the work until the interrupted call returns; left
+uncaught, it ends the interrupted reservation for the process. A process
+forked while another thread does that work raises `SymbolTableForkError` at
+its first reservation; fork before or after, or use the spawn start method.
+A thread of the host that registers names in pyAmpliCol's private
+namespaces while pyAmpliCol is claiming them is not supported: pyAmpliCol
+verifies every attribute Symbolica lets it read, but not attached functions.
 
 ## API design notes
 

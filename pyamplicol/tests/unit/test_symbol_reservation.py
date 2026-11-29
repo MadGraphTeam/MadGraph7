@@ -1378,7 +1378,7 @@ from pyamplicol.api.errors import SymbolTableError
 
 def handler(signum, frame):
     # A user's handler, run on the thread that is reserving.
-    seen["busy"] = reservation._STATE["busy"] is not None
+    seen["busy"] = reservation._STATE.get("claim") is not None
     for name, call in (
         ("reserve_symbols", pyamplicol.reserve_symbols),
         ("load", lambda: reservation.load_expression(c53)),
@@ -1504,10 +1504,12 @@ def test_every_reserving_public_entry_raises_the_symbol_table_error_itself(
 def test_no_broad_handler_wraps_the_symbol_table_error():
     """Every handler of the package that catches ``Exception`` (or
     ``BaseException``, or everything) and raises another error lets
-    ``SymbolTableError`` pass first (an ``except SymbolTableError: raise``
-    before it): a new wrapper between a reservation and a public entry
-    cannot change the promised type. The reservation's own handlers record
-    the failure and are exempt."""
+    ``SymbolTableError`` pass: an ``except SymbolTableError: raise`` before
+    it, or, where the handler cleans up first (a progress end, discarded
+    output), an ``isinstance(..., SymbolTableError)`` re-raise after the
+    clean-up. A new wrapper between a reservation and a public entry cannot
+    change the promised type. The reservation's own handlers record the
+    failure and are exempt."""
 
     import ast
 
@@ -1541,6 +1543,363 @@ def test_no_broad_handler_wraps_the_symbol_table_error():
                     )
                     for item in ast.walk(ast.Module(body=handler.body, type_ignores=[]))
                 )
-                if (caught & (broad | {"<all>"})) and wraps and not passed:
+                checks = any(
+                    isinstance(item, ast.Call)
+                    and getattr(item.func, "id", "") == "isinstance"
+                    and len(item.args) == 2
+                    and "SymbolTableError" in ast.dump(item.args[1])
+                    for item in ast.walk(ast.Module(body=handler.body, type_ignores=[]))
+                )
+                if (caught & (broad | {"<all>"})) and wraps and not (passed or checks):
                     missing.append(f"{path.relative_to(package)}:{handler.lineno}")
     assert missing == [], missing
+
+
+# ---------------------------------------------------------------------------
+# One claim, one state (r6 review, 3).
+
+_HEFT_SIGNAL = """
+import json, os, signal, sys
+
+from pyamplicol import Generator, ModelSource
+from pyamplicol._internal.physics import reservation
+
+when = sys.argv[1]
+seen = {}
+
+
+def plan():
+    Generator().plan("g g > H g g", model=ModelSource.built_in_sm_heft())
+
+
+def handler(signum, frame):
+    # The same public HEFT plan, in a SIGUSR1 handler on the planning thread.
+    try:
+        plan()
+        seen["handler"] = "served"
+    except Exception as error:
+        seen["handler"] = type(error).__name__
+
+
+fired = []
+
+
+def deliver(what):
+    if not fired and what == "reserving the aligned blocks":
+        fired.append(what)
+        os.kill(os.getpid(), signal.SIGUSR1)
+
+
+signal.signal(signal.SIGUSR1, handler)
+reservation._HOOKS[when] = deliver
+try:
+    plan()
+    seen["outer"] = "served"
+except Exception as error:
+    seen["outer"] = f"{type(error).__name__}: {error}"
+reservation._HOOKS.clear()
+seen["published"] = reservation.published()
+seen["failed"] = reservation._STATE["failed"] is not None
+try:
+    plan()
+    seen["again"] = "served"
+except Exception as error:
+    seen["again"] = type(error).__name__
+print(json.dumps(seen))
+"""
+
+
+@pytest.mark.parametrize(
+    ("when", "handler"),
+    [
+        ("enter", "served"),
+        ("claimed", "SymbolTableReentry"),
+        ("published", "SymbolTableReentry"),
+        ("released", "served"),
+    ],
+)
+def test_a_signal_handler_running_the_same_heft_plan_never_breaks_the_outer(
+    tmp_path, when, handler
+):
+    """The review's case: a public HEFT plan is interrupted by a real SIGUSR1
+    whose handler runs the same plan (on r6 the handler was served and the
+    outer plan refused its own ``truth`` predicate, leaving the process both
+    published and failed; ``main`` served both). The signal arrives just
+    before the reservation takes its claim, as its first act, at the end of
+    its publication, or after the release. The outer plan is always served,
+    the process is published and never failed, and a later plan is served.
+    The handler's plan is served when no claim is held; while the claim is
+    held by its own thread it gets ``SymbolTableError`` at once (the claim
+    cannot be waited for on its own thread), where ``main`` served it on
+    misordered symbols."""
+
+    seen = _probe(_HEFT_SIGNAL, when, timeout=600)
+    assert seen == {
+        "handler": handler,
+        "outer": "served",
+        "published": True,
+        "failed": False,
+        "again": "served",
+    }, seen
+
+
+_HOOKS_X_ACTORS = """
+import json, os, signal, subprocess, sys
+from pathlib import Path
+
+from symbolica import Expression, S
+
+from pyamplicol._internal.physics import reservation
+from pyamplicol.api.errors import SymbolTableError
+from pyamplicol.loops.v2 import assemble
+
+phase, hook, actor, folder = sys.argv[1], sys.argv[2], sys.argv[3], Path(sys.argv[4])
+c53 = folder / "c53.dat"
+subprocess.run(
+    [sys.executable, "-c",
+     "import sys; from symbolica import S; "
+     "(S('pyamplicol_v2_canonical::c53') + 1).save(sys.argv[1])", str(c53)],
+    check=True,
+)
+if phase == "growth":
+    reservation.reserve()
+    claim_what = "growing the pyamplicol_v2_canonical pool"
+    block_first = "pyamplicol_v2_canonical::c65536"
+    target = "pyamplicol_v2_canonical::c65553"
+    run = lambda: assemble._canonical_symbols((1 << 16) + 1)  # noqa: E731
+else:
+    claim_what = "reserving the aligned blocks"
+    block_first = "pyamplicol_v2_canonical::c0"
+    target = "pyamplicol_v2_canonical::c17"
+    run = reservation.reserve
+seen = {}
+fired = []
+
+
+def handler(signum, frame):
+    for name, call in (
+        ("reserve", lambda: __import__("pyamplicol").reserve_symbols()),
+        ("load", lambda: reservation.load_expression(c53)),
+    ):
+        try:
+            call()
+            seen[name] = "served"
+        except SymbolTableError as error:
+            seen[name] = type(error).__name__
+
+
+def act(what):
+    # Once, at the hook, for the loop canonical block's claim.
+    relevant = what == claim_what or what.startswith(block_first + " ")
+    if fired or not relevant:
+        return
+    fired.append(what)
+    seen["held"] = reservation._STATE.get("claim") is not None
+    if actor == "handler":
+        os.kill(os.getpid(), signal.SIGUSR1)
+    else:
+        try:
+            S(target, is_real=True)  # another thread's symbol, a wrong attribute
+            seen["foreign"] = "registered"
+        except Exception as error:
+            seen["foreign"] = type(error).__name__
+
+
+signal.signal(signal.SIGUSR1, handler)
+reservation._HOOKS[hook] = act
+try:
+    run()
+    seen["outcome"] = "published"
+except SymbolTableError as error:
+    seen["outcome"] = f"refused: {error}"
+reservation._HOOKS.clear()
+seen["published"] = reservation.published()
+seen["failed"] = reservation._STATE["failed"] is not None
+seen["capped"] = sorted(reservation._STATE["capped"])
+seen["pool"] = len(assemble._CANONICAL_SYMBOLS)
+try:
+    pool = assemble._CANONICAL_SYMBOLS
+    for block in (pool[s : s + (1 << 16)] for s in range(0, len(pool), 1 << 16)):
+        reservation.check_aligned_ids(block)
+    seen["aligned"] = True
+except SymbolTableError:
+    seen["aligned"] = False
+if seen["pool"] > int(target.rsplit("c", 1)[1]):
+    seen["target_attributes"] = [str(a) for a in S(target).get_attributes()]
+print(json.dumps(seen))
+"""
+
+_HOOK_POINTS = (
+    "enter",
+    "claimed",
+    "precheck",
+    "padding",
+    "registered",
+    "verified",
+    "published",
+    "released",
+)
+
+
+@pytest.mark.parametrize("actor", ["handler", "mismatch"])
+@pytest.mark.parametrize("hook", _HOOK_POINTS)
+@pytest.mark.parametrize("phase", ["reserve", "growth"])
+def test_every_step_of_a_claim_against_reentry_and_a_foreign_symbol(
+    tmp_path, phase, hook, actor
+):
+    """At every step of a claim (block 0 at the reservation, block 1 at a
+    growth), on the claiming thread: a real SIGUSR1 whose handler calls
+    ``reserve_symbols`` and loads a stored expression, or a symbol of other
+    code registered under the claim's next name with a wrong attribute
+    (``is_real``). The outcome is one of exactly two: the block published,
+    owned, aligned and carrying its own attributes, or a typed refusal with
+    nothing of the block published (a growth's pool capped, never block 0
+    lost). The handler's calls are refused, typed, exactly while its thread
+    holds the claim, and served otherwise; ``published`` and ``failed`` are
+    never both set."""
+
+    seen = _probe(_HOOKS_X_ACTORS, phase, hook, actor, tmp_path, timeout=600)
+    assert not (seen["published"] and seen["failed"]), seen
+    published_size = 1 << 17 if phase == "growth" else 1 << 16
+    if seen["outcome"] == "published":
+        assert seen["pool"] == published_size, seen
+        assert seen["aligned"] is True, seen
+        assert seen["capped"] == [], seen
+        assert seen.get("target_attributes", []) == [], seen
+    else:
+        assert seen["outcome"].startswith("refused: "), seen
+        assert actor == "mismatch", seen
+        assert seen["pool"] == published_size - (1 << 16), seen
+        if phase == "growth":
+            assert seen["capped"] == ["pyamplicol_v2_canonical"], seen
+            assert seen["published"] is True, seen
+        else:
+            assert seen["published"] is False and seen["failed"] is True, seen
+    if actor == "handler":
+        assert seen["outcome"] == "published", seen
+        expected = "SymbolTableReentry" if seen["held"] else "served"
+        assert seen["load"] == expected, seen
+        assert seen["reserve"] == expected, seen
+    else:
+        before_registration = hook in ("enter", "claimed", "precheck", "padding")
+        if before_registration:
+            assert seen["outcome"].startswith("refused: "), seen
+            assert "pyamplicol_v2_canonical::c" in seen["outcome"], seen
+        else:
+            assert seen["outcome"] == "published", seen
+            assert seen["foreign"] == "TypeError", seen
+
+
+# ---------------------------------------------------------------------------
+# Small follow-ups (r6 review).
+
+_FAILURE_COPIES = """
+import json, traceback
+
+from symbolica import S
+
+S("pyamplicol_v2_canonical::c53")
+import pyamplicol
+from pyamplicol.api.errors import SymbolTableError
+
+errors = []
+for _ in range(3):
+    try:
+        pyamplicol.reserve_symbols()
+    except SymbolTableError as error:
+        errors.append(error)
+print(json.dumps({
+    "count": len(errors),
+    "distinct": len({id(error) for error in errors}),
+    "messages": len({str(error) for error in errors}),
+    "frames": [len(traceback.extract_tb(e.__traceback__)) for e in errors],
+}))
+"""
+
+
+def test_a_failed_reservation_raises_fresh_errors_without_growing_tracebacks():
+    """A failed reservation is raised again on every later call as a fresh
+    error with the same message: no stored exception accumulates the
+    tracebacks (and their frames' buffers) of every later caller."""
+
+    result = _probe(_FAILURE_COPIES, timeout=600)
+    assert result["count"] == 3 and result["distinct"] == 3, result
+    assert result["messages"] == 1, result
+    assert result["frames"][2] <= result["frames"][1] + 1, result
+
+
+_PROGRESS_END = """
+import json
+
+from symbolica import S
+
+S("pyamplicol_v2_canonical::c53")
+from pyamplicol import Generator, ModelSource
+from pyamplicol.reporting import CallbackProgressSink, ProgressEnd, ProgressStart
+
+events = []
+
+
+def record(event):
+    if isinstance(event, (ProgressStart, ProgressEnd)):
+        success = getattr(event, "success", None)
+        events.append([type(event).__name__, event.task_id, success])
+
+
+try:
+    sink = CallbackProgressSink(record)
+    Generator(progress=sink).plan("g g > H g g", model=ModelSource.built_in_sm_heft())
+    outcome = "served"
+except Exception as error:
+    outcome = type(error).__name__
+print(json.dumps({"outcome": outcome, "events": events}))
+"""
+
+
+def test_the_typed_heft_plan_error_ends_its_progress_task():
+    """A HEFT plan refused with ``SymbolTableError`` (``c53`` created first)
+    still ends the progress task it started, unsuccessfully."""
+
+    result = _probe(_PROGRESS_END, timeout=600)
+    assert result["outcome"] == "SymbolTableError", result
+    starts = [task for kind, task, _ in result["events"] if kind == "ProgressStart"]
+    ends = {task: ok for kind, task, ok in result["events"] if kind == "ProgressEnd"}
+    assert starts and all(task in ends for task in starts), result
+    assert ends[starts[0]] is False, result
+
+
+_ZEROS = """
+import json, subprocess, sys
+from pathlib import Path
+
+from pyamplicol._internal.physics import reservation
+
+path = Path(sys.argv[1]) / "zeros.dat"
+name = "pyamplicol_v2_canonical::c" + "0" * 5000 + "7"
+subprocess.run(
+    [sys.executable, "-c",
+     "import sys; from symbolica import S; (S(sys.argv[2]) + 1).save(sys.argv[1])",
+     str(path), name],
+    check=True,
+)
+outcomes = []
+for _ in range(2):
+    try:
+        reservation.load_expression(path)
+        outcomes.append("served")
+    except Exception as error:
+        outcomes.append(f"{type(error).__name__}: {error}")
+print(json.dumps({"outcomes": outcomes, "capped": dict(reservation._STATE["capped"])}))
+"""
+
+
+def test_a_name_with_thousands_of_leading_zeros_is_ordinary_on_every_load(
+    tmp_path,
+):
+    """A stored name ``c`` followed by 5,000 zeros and a digit (on r6 its
+    first load raised an untyped error converting the index, and a retry
+    loaded): not a name the allocator writes, so it is ordinary; both loads
+    are served and nothing is capped."""
+
+    result = _probe(_ZEROS, tmp_path, timeout=600)
+    assert result == {"outcomes": ["served", "served"], "capped": {}}, result

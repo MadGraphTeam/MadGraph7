@@ -2421,10 +2421,10 @@ def _generate_v2(backend, processes, output, *, model, mode, correlators):
                 )
                 phase.update(1, message=str(result.output))
         reporter.timings["total"] = time.perf_counter() - started
-    except SymbolTableError:
-        raise
     except BaseException as error:
         reporter.finish_generation(success=False, message=str(error))
+        if isinstance(error, SymbolTableError):
+            raise
         if isinstance(error, (KeyboardInterrupt, SystemExit, PyAmpliColError)):
             raise
         from pyamplicol.loops.v2.refusals import keyed_error

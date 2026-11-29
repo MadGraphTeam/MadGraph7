@@ -1213,10 +1213,10 @@ def _invoke_rust_eager_lowering_v1(
                 "Rust eager lowering produced an empty runtime payload"
             )
         payload_sha256 = _file_sha256(destination)
-    except SymbolTableError:
-        raise
     except Exception as exc:
         _discard_rust_eager_output(destination)
+        if isinstance(exc, SymbolTableError):
+            raise
         if isinstance(exc, GenerationError):
             raise
         raise GenerationError(f"Rust eager plan-v3 lowering failed: {exc}") from exc
@@ -1952,12 +1952,12 @@ def _invoke_rust_recurrence_lowering_v2(
                     dispatch_metadata["resolved_helicity_count"],
                 ),
             )
-    except SymbolTableError:
-        raise
     except Exception as exc:
         _discard_rust_eager_output(destination)
         if helicity_dispatch_destination is not None:
             _discard_rust_eager_output(helicity_dispatch_destination)
+        if isinstance(exc, SymbolTableError):
+            raise
         if isinstance(exc, GenerationError | ArtifactError):
             raise
         raise GenerationError(f"Rust recurrence lowering failed: {exc}") from exc
@@ -3638,13 +3638,13 @@ def _map_process_phase(
         item = items[index]
         try:
             future = executor.submit(operation, item)
-        except SymbolTableError:
-            raise
         except Exception as exc:
             for pending in active:
                 pending.cancel()
             if active:
                 wait(tuple(active))
+            if isinstance(exc, SymbolTableError):
+                raise
             raise GenerationError(
                 f"{phase_name} failed to schedule process {item_name(item)!r}: {exc}"
             ) from exc
@@ -3833,13 +3833,13 @@ class GenerationBackend:
                 adjustments=self._configuration.adjustments,
                 unsupported_features=(),
             )
-        except SymbolTableError:
-            raise
         except Exception as exc:
             if self._progress is not None:
                 self._progress.emit(
                     ProgressEnd(task_id, success=False, message=str(exc))
                 )
+            if isinstance(exc, SymbolTableError):
+                raise
             if isinstance(exc, (GenerationError, ModelError, ConfigurationError)):
                 raise
             raise GenerationError(str(exc)) from exc
@@ -4281,10 +4281,10 @@ class GenerationBackend:
         except KeyboardInterrupt:
             reporter.finish_generation(success=False, message="interrupted")
             raise
-        except SymbolTableError:
-            raise
         except Exception as exc:
             reporter.finish_generation(success=False, message=str(exc))
+            if isinstance(exc, SymbolTableError):
+                raise
             if isinstance(exc, PyAmpliColError):
                 raise
             raise GenerationError(str(exc)) from exc

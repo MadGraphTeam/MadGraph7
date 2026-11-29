@@ -703,13 +703,13 @@ class BenchmarkBackend:
                     )
                 )
             raise
-        except SymbolTableError:
-            raise
         except Exception as exc:
             if self._progress is not None:
                 self._progress.emit(
                     ProgressEnd(active_task_id, success=False, message=str(exc))
                 )
+            if isinstance(exc, SymbolTableError):
+                raise
             if isinstance(exc, EvaluationError):
                 raise
             if exc is chunk_guard_failure:
