@@ -489,6 +489,36 @@ def _b0f_copy(root: Path, name: str, body: str) -> Path:
     return model
 
 
+def test_a_served_generation_builds_its_counterterm_program_once(tmp_path, monkeypatch):
+    """The content the model domain is decided on is the slice's own: a
+    served eligible generation (the strong sector of u d~ > t b~) builds one
+    counterterm program for its preflight, its preparation and its slice,
+    and two processes of one generation one each."""
+
+    from pyamplicol.loops.v2.ct_closure import CountertermProgram
+
+    built: list[str] = []
+    original = CountertermProgram.build.__func__
+
+    def build(cls, compiled, prepared, process, *args, **kwargs):
+        built.append(_canonical(process))
+        return original(cls, compiled, prepared, process, *args, **kwargs)
+
+    monkeypatch.setattr(CountertermProgram, "build", classmethod(build))
+    corrections, squared, _names = GROUPS["sector-qcd"]
+    entries = [("tb", "u d~ > t b~"), ("cs", "c s~ > t b~")]
+    card = _card(
+        tmp_path / "card.toml",
+        "loop_qcd_qed_sm_Gmu",
+        entries,
+        corrections,
+        fixed=PHYSICAL,
+        squared=squared,
+    )
+    assert _generate(card, entries, tmp_path / "artifact") is None
+    assert sorted(built) == ["c s~ > t b~", "u d~ > t b~"]
+
+
 def test_the_helper_refusal_is_the_value_moving_row_by_row(
     tmp_path, monkeypatch, loop_native
 ):

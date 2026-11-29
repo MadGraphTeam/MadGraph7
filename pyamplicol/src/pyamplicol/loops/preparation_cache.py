@@ -24,7 +24,10 @@ consumers and dropped with the call:
   (with the source-colour ones and a probe's zeroed widths), the
   compatibility profile and the colour declaration, everything it reads.
   The refusals that read a request's process, veto or compiled model
-  (``prepare_request_model``) run again for every request.
+  (``prepare_request_model``) run again for every request, except the
+  complex-mass model domain: decided once per request and kept with the
+  counterterm content it was decided on, which the request's slice takes
+  over (``PreparationMemo.domain``), so that a generation builds it once.
 
 **Across generations** (``PreparationStore``, on by default): the lowered
 scalar program of a raw model (its definitions and the lowered sources the
@@ -154,6 +157,8 @@ class PreparationMemo:
         self._raws: dict[int, Any] = {}
         self._sources: dict[tuple[int, bool], Any] = {}
         self._requests: dict[tuple[Any, ...], tuple[Any, Any]] = {}
+        # (id(compiled), process) -> [(compiled, request, decision)]
+        self._domains: dict[tuple[int, str], list[tuple[Any, Any, Any]]] = {}
         self.counts: Counter[str] = Counter()
 
     def _raw_key(self, raw: Any) -> int:
@@ -280,6 +285,24 @@ class PreparationMemo:
         ):
             prepared = replace(prepared, compiled_model=compiled)
         return prepared, continuation
+
+    # -- the complex-mass model domain --------------------------------------
+
+    def domain(self, compiled: Any, request: Any, decide: Any) -> Any:
+        """``decide()`` (the complex-mass model domain of ``request``,
+        ``prepare_request_model``) once per ``compiled`` object and equal
+        request: the parameter it fixes to zero (or None) and the list of
+        the counterterm content it was decided on, which its taker empties.
+        A refused request raises and is not kept."""
+
+        entries = self._domains.setdefault((id(compiled), request.process), [])
+        for model, known, decision in entries:
+            if model is compiled and known == request:
+                self.counts["domain_hits"] += 1
+                return decision
+        decision = decide()
+        entries.append((compiled, request, decision))
+        return decision
 
 
 # ---------------------------------------------------------------- the store

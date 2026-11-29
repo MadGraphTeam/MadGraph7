@@ -2375,11 +2375,12 @@ def prepare_request_model(
     prepared here) shares the prepared request model between requests of
     the same recipe (every input of ``prepare_loop_request_model`` and of
     the colour continuation) and the lowered declarations between all;
-    the parameters and refusals of each request are decided for it.
-    ``content`` (a list, None: not wanted) receives the request's
+    the parameters and refusals of each request are decided for it, the
+    complex-mass model domain once per request (``memo.domain``).
+    ``content`` (a list, None: not wanted) takes over the request's
     counterterm content (``request_counterterm_content``) when the
     complex-mass model domain was decided on it with the returned
-    preparation."""
+    preparation: one taker, which may bind its program."""
 
     from pyamplicol.loops.compiler import prepare_loop_request_model
 
@@ -2486,23 +2487,31 @@ def prepare_request_model(
     # refused with a massive b (``cms-five-flavour-massive-b``), and a
     # massless b that stays adjustable is fixed to zero (refused typed at run
     # time) and the model prepared again with it.
-    built: list[CountertermContent] = []
 
-    def domain_content() -> CountertermContent:
-        built.append(
-            request_domain_content(compiled, request, prepared, continuation, fixed)
-        )
-        return built[-1]
+    def decide() -> tuple[str | None, list[CountertermContent]]:
+        built: list[CountertermContent] = []
 
-    guard = request_model_domain(compiled, request, fixed, domain_content)
-    if guard is not None:
+        def domain_content() -> CountertermContent:
+            built.append(
+                request_domain_content(compiled, request, prepared, continuation, fixed)
+            )
+            return built[-1]
+
+        guard = request_model_domain(compiled, request, fixed, domain_content)
+        if guard is None:
+            return None, built
         guard.require(fixed, compiled.parameter_defaults, compiled.raw_loop_model)
         if guard.name in compiled.parameter_defaults and guard.name not in fixed:
-            fixed = {**fixed, guard.name: "0"}
-            prepared, continuation = prepared_model()
-            built.clear()
+            return guard.name, []
+        return None, built
+
+    zeroed, built = decide() if memo is None else memo.domain(compiled, request, decide)
+    if zeroed is not None:
+        fixed = {**fixed, zeroed: "0"}
+        prepared, continuation = prepared_model()
     if content is not None:
-        content.extend(built[-1:])
+        content.extend(built)
+        built.clear()
     return RequestModel(
         prepared, continuation, fixed, scale_parameter, alpha_s_parameter
     )
@@ -2896,7 +2905,14 @@ class LoopSlice:
             # loop lines and counterterms of a request with electroweak loop
             # species take 't Hooft-Feynman gauge with explicit Goldstones
             # and ghosts; QCD-only requests keep the model's gauge.
-            compiled = ew_policy.feynman_gauge_model(compiled, request)
+            # The content the model domain was decided on holds that model of
+            # ``compiled`` (``request_domain_content``): its counterterm
+            # program is then the slice's own (below).
+            compiled = (
+                decided_content[0].compiled
+                if decided_content
+                else ew_policy.feynman_gauge_model(compiled, request)
+            )
         else:
             # A tag list naming a leg that is no on-shell photon is refused
             # for every request; without the electromagnetic correction the
