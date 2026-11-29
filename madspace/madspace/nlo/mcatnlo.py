@@ -12,15 +12,22 @@ mcatnlo_born build the spin vector of the azimuthal part of the Born of the
 MC counterterms (MCatNLOSpinVector) and that Born per NLO order
 (MCatNLOBorn), as get_mbar of MadFKS, and mcatnlo_counterterm the
 MCatNLOCounterterm of the MC counterterms of the FKS configurations, as
-compute_MCsubtraction_kl of MadFKS.
+compute_MCsubtraction_kl of MadFKS. mcatnlo_shower_scale builds the
+MCatNLOShowerScale of the shower scales of the S events from the Born
+configurations of a process, as compute_shower_scale_nbody of MadFKS.
 """
 
 from .._madspace_py import (
     MCatNLOBorn,
     MCatNLOColorFlow,
     MCatNLOCounterterm,
+    MCatNLOShowerScale,
     MCatNLOSpinVector,
 )
+
+# the colors of get_color of MadFKS for the SM by the absolute PDG code, 1
+# for the others
+SM_COLORS = {**{q: 3 for q in range(1, 7)}, 21: 8}
 
 
 def born_color_flows(data):
@@ -89,4 +96,53 @@ def mcatnlo_counterterm(born, data, shower, **g_functions):
         len(data["orders"]["nlo"]),
         shower,
         **g_functions,
+    )
+
+
+def mcatnlo_shower_scale(
+    pdgs,
+    channels,
+    masses,
+    lepton_collider,
+    collider_energy,
+    colors=None,
+    **options,
+):
+    """The MCatNLOShowerScale of a Born process.
+
+    Args:
+        pdgs: the PDG codes of the Born, the two incoming first.
+        channels: the Born configurations in the order of the channels, as
+            born_conf.inc of MadFKS has them (channels of FortranProvider of
+            madgraph.mg7.nlo.provider): per configuration a dict with its
+            forest, per propagator [propagator, daughter 1, daughter 2,
+            sprop, tprid], and props, per propagator [mass, width].
+        masses: the masses by the PDG code (int or str, its absolute value,
+            as the mass block of the param card), the absent ones massless.
+        lepton_collider: whether neither beam has a parton density.
+        collider_energy: the sum of the beam energies.
+        colors: the colors by the absolute PDG code, those of the SM by
+            default (SM_COLORS, 1 for the particles outside it).
+        options: shower_scale_factor, max_jet_flavor and bw_cutoff of
+            MCatNLOShowerScale.
+    """
+    forests = [[list(entry[1:5]) for entry in c["forest"]] for c in channels]
+    propagators = [[list(prop) for prop in c["props"]] for c in channels]
+    masses = {abs(int(pdg)): float(mass) for pdg, mass in masses.items()}
+    used = {abs(pdg) for pdg in pdgs}
+    for forest in forests:
+        used.update(abs(entry[k]) for entry in forest for k in (2, 3))
+    if colors is None:
+        colors = {pdg: SM_COLORS.get(pdg, 1) for pdg in used}
+    else:
+        colors = {abs(int(pdg)): int(color) for pdg, color in colors.items()}
+    return MCatNLOShowerScale(
+        list(pdgs),
+        forests,
+        propagators,
+        masses,
+        colors,
+        lepton_collider,
+        collider_energy,
+        **options,
     )

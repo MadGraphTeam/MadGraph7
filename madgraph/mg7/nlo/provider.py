@@ -109,7 +109,8 @@ EWSUDAKOV_SOURCES = {
     EWSUDAKOV,
     EWSUDAKOV_WEIGHTS,
     FLOWS,
-) = range(14)
+    MC_SCALE,
+) = range(15)
 INT = np.dtype(np.int32)
 FLOAT = np.dtype(np.float64)
 
@@ -534,6 +535,23 @@ class FortranProvider:
             count = int(self._read(INT, 1)[0])
             out = self._read(FLOAT, len(momenta) * count)
         return out.reshape(len(momenta), count)
+
+    def mc_scale(self, momenta, channels):
+        """The reference scale of the shower of MC@NLO at Born kinematics
+        (batch, n, 4) in the frame of the collider, with the integration
+        channel of each point (a Born configuration, from 1): the smallest
+        scale of the clustering of cluster_and_reweight with
+        for_mcatnlo_scale (get_global_ref_scale of scale_module.f90)."""
+        momenta = np.ascontiguousarray(momenta, dtype=float)
+        if momenta.ndim != 3 or momenta.shape[1:] != (self.particle_count - 1, 4):
+            raise ValueError(
+                f"momenta of shape (batch, {self.particle_count - 1}, 4) expected"
+            )
+        channels = np.ascontiguousarray(channels, dtype=INT).reshape(-1)
+        if len(channels) != len(momenta):
+            raise ValueError("one channel per point expected")
+        self._request(MC_SCALE, len(momenta), 0, momenta, channels)
+        return self._read(FLOAT, len(momenta))
 
     def color_flow_count(self):
         """The number of colour flows of the Born."""

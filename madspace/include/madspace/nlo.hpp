@@ -26,4 +26,5 @@
 #include "nlo/mcatnlo_born.hpp"
 #include "nlo/mcatnlo_color_flow.hpp"
 #include "nlo/mcatnlo_counterterm.hpp"
+#include "nlo/mcatnlo_scale.hpp"
 #include "nlo/scale.hpp"

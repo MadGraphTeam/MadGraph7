@@ -18,6 +18,7 @@
 #include "nlo/histograms.hpp"
 #include "nlo/luminosity.hpp"
 #include "nlo/mcatnlo.hpp"
+#include "nlo/mcatnlo_scale.hpp"
 #include "nlo/scale.hpp"
 #include "nn.hpp"
 #include "observables.hpp"

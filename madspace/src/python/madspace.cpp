@@ -3269,6 +3269,34 @@ PYBIND11_MODULE(_madspace_py, m) {
             pydoc::doc("MCatNLOCounterterm::shower")
         );
 
+    py::classh<MCatNLOShowerScale, FunctionGenerator>(
+        m, "MCatNLOShowerScale", pydoc::doc("MCatNLOShowerScale")
+    )
+        .def(
+            py::init<
+                const std::vector<int>&,
+                const nested_vector3<int>&,
+                const nested_vector3<double>&,
+                const std::unordered_map<int, double>&,
+                const std::unordered_map<int, int>&,
+                bool,
+                double,
+                double,
+                int,
+                double>(),
+            py::arg("pdgs"),
+            py::arg("forests"),
+            py::arg("propagators"),
+            py::arg("masses"),
+            py::arg("colors"),
+            py::arg("lepton_collider"),
+            py::arg("collider_energy"),
+            py::arg("shower_scale_factor") = 1.,
+            py::arg("max_jet_flavor") = 4,
+            py::arg("bw_cutoff") = 15.,
+            pydoc::doc("MCatNLOShowerScale::MCatNLOShowerScale")
+        );
+
     py::classh<FKSCrossSection, FunctionGenerator> fks_cross_section(
         m, "FKSCrossSection", pydoc::doc("FKSCrossSection")
     );

@@ -5152,6 +5152,75 @@ mcatnlo_mc_counterterm:
   vectorized: False
   desc: "The MC counterterms of MC@NLO of compute_MCsubtraction_kl in montecarlocounter.f of MadFKS for a QCD splitting and the showers PYTHIA8 and HERWIG7, with the G functions and the damping of the shower scale. With the color partners of the mother in the color flow of the event (find_color_connectors), the shower variables z, xi_shower and their Jacobian, qMC and the dead zone of each connection, the kernel K and its azimuthal part K_azi of compute_splitting_kernels times G_soft (K_azi also times G_azi) give (K born + K_azi born_spin) D / (xi^2 (1 - y)) with the damping D = 1 - F((qMC - scale_min) / (scale_max - scale_min)), F(x) = x^2 / (x^2 + (1 - x)^2) between 0 and 1. See @ref MCatNLOCounterterm."
 
+mcatnlo_shower_scale:
+  inputs:
+    - name: p
+      type: [float, n, 4]
+      desc: "momenta of the Born, the two incoming first, in any frame boosted along the beams (the clustering takes the partonic center-of-mass frame)"
+    - name: channel
+      type: [int]
+      desc: "integration channel of the event, a Born configuration"
+    - name: r
+      type: [float]
+      desc: "random number of the hard scale in [0, 1]"
+    - name: cl_list
+      type: [int, single, c, l]
+      desc: "per configuration the mask of the particles of each branching of iforest_to_list (from 1, the reversed t-channels after the first n - 3, 0 at 0)"
+    - name: cl_pdg
+      type: [int, single, c, 3, l]
+      desc: "PDG codes of the mother and the two daughters of each branching"
+    - name: cl_color
+      type: [int, single, c, 3, l]
+      desc: "their colors"
+    - name: cl_mass
+      type: [float, single, c, 3, l]
+      desc: "their masses"
+    - name: qcd_mask
+      type: [int, single, c, l]
+      desc: "bits of the colored ones among the mother and the daughters of each branching"
+    - name: cl_type
+      type: [int, single, k]
+      desc: "particle type (set_particle_type) of each mask of clustered particles"
+    - name: conf_has
+      type: [int, single, c, k]
+      desc: "1 where the configuration has a branching of the mask"
+    - name: forest
+      type: [int, single, c, q, 3]
+      desc: "per configuration and propagator the two daughters and the PDG code of the s-channel (iforest and sprop)"
+    - name: props
+      type: [float, single, c, q, 2]
+      desc: "mass and width of each propagator"
+    - name: ext_pdg
+      type: [int, single, n]
+      desc: "PDG codes of the Born"
+    - name: ext_color
+      type: [int, single, n]
+      desc: "colors of the Born"
+    - name: ext_mass
+      type: [float, single, n]
+      desc: "masses of the Born"
+    - name: ext_type
+      type: [int, single, n]
+      desc: "particle types of the Born"
+    - name: options
+      type: [float, single, 5]
+      desc: "lepton collider (1 or 0), maxjetflavor, bwcutoff, shower_scale_factor and the collider energy"
+  outputs:
+    - name: reference
+      type: [float]
+      desc: "the reference scale, zero where no clustering is found"
+    - name: scale_min
+      type: [float]
+      desc: "lower end of the damping of the shower scale"
+    - name: scale_max
+      type: [float]
+      desc: "upper end of the damping of the shower scale"
+    - name: scale_hard
+      type: [float]
+      desc: "the hard shower scale of the S event"
+  vectorized: False
+  desc: "The shower scales of the S events of MC@NLO with PYTHIA8 and HERWIG7 of compute_shower_scale_nbody in scale_module.f90 of MadFKS. The reference scale is the smallest scale of the clustering of cluster_and_reweight with for_mcatnlo_scale in cluster.f (get_global_ref_scale) along the Born configurations, those with the resonances of the channel near their mass shell (IsBreitWigner). With the shower_scale_factor f the ends of the damping are s_min = max(min(0.1 f ref, s), 3) and s_max = max(s, s_min + 3) with s = min(max(f ref, 0.1 f ref + 3), E) and the collider energy E, and the hard scale s_min + sqrt(r) / (sqrt(r) + sqrt(1 - r)) (s_max - s_min). Where several configurations remain after the clustering and the channel is not among them the first is taken, where MadFKS cycles through them. See @ref MCatNLOShowerScale."
+
 ---
 title: Invariants
 

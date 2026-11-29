@@ -49,6 +49,10 @@ c   point, for the tests.
 c - FLOWS: the number of colour flows of the Born and per point jamp2 of
 c   sborn_frame, the weights of the colour flows with which MC@NLO picks
 c   the flow of the Born (mc_born_flow_weight of mc_native_runtime.f).
+c - MC_SCALE: the reference scale of the shower of MC@NLO at Born
+c   kinematics with their integration channels (get_global_ref_scale of
+c   scale_module.f90), the smallest scale of cluster_and_reweight with
+c   for_mcatnlo_scale along the Born configurations.
 c A request is three integers (command, number of points, argument)
 c then its data, an answer is a status (0 for success) then its data,
 c all in the native byte order. Command 0 stops the server, 1 gives
@@ -166,6 +170,8 @@ c the sizes and the orders of the split-order positions.
             call provider_ewsudakov_weights(header(2),header(3))
          case (13)
             call provider_flows(header(2),header(3))
+         case (14)
+            call provider_mc_scale(header(2))
          case default
             call write_status(1)
          end select
@@ -356,6 +362,39 @@ c sborn_frame (with the configuration nfks, which does not change them).
       call write_ints(1,values)
       call write_reals(ncolor*count,out)
       deallocate(p,out)
+      end
+
+
+c The reference scale of the shower of MC@NLO at count Born kinematics,
+c each with its integration channel (this_config), as
+c get_global_ref_scale of scale_module.f90 takes it from
+c cluster_and_reweight for the n-body kinematics.
+      subroutine provider_mc_scale(count)
+      use fks_provider_io
+      use fks_phase_space_data, only: p_born
+      implicit none
+      include 'nexternal.inc'
+      integer this_config
+      common/to_mconfigs/this_config
+      integer count,k,nscales,need_matching(nexternal)
+      integer(c_int32_t), allocatable :: configs(:)
+      double precision, allocatable :: p(:,:,:),out(:)
+      double precision scales(0:nexternal),fac_scale(2),sudakov
+     $     ,expanded_sudakov
+      allocate(p(0:3,nexternal-1,count),configs(count),out(count))
+      call read_reals(4*(nexternal-1)*count,p)
+      call read_ints(count,configs)
+      call provider_configuration(1)
+      do k=1,count
+         p_born(0:3,1:nexternal-1)=p(0:3,1:nexternal-1,k)
+         this_config=configs(k)
+         call cluster_and_reweight(-1,sudakov,expanded_sudakov,nscales
+     $        ,scales(0),fac_scale(1),need_matching,.true.)
+         out(k)=minval(scales(0:nscales))
+      enddo
+      call write_status(0)
+      call write_reals(count,out)
+      deallocate(p,configs,out)
       end
 
 
