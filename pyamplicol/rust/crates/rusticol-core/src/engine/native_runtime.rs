@@ -2692,7 +2692,7 @@ impl NativeRuntime {
         }
         let physics = self.runtime.physics.as_ref().ok_or_else(|| {
             RusticolError::artifact(
-                "schema-v3 artifact is missing resolved physics metadata; regenerate it with pyAmpliCol 0.1.0 or newer",
+                "schema-v3 artifact is missing resolved physics metadata; regenerate the artifact with this pyAmpliCol",
             )
         })?;
         let helicity_count = physics
@@ -3491,7 +3491,7 @@ impl NativeRuntime {
         }
         let physics = self.runtime.physics.clone().ok_or_else(|| {
             RusticolError::artifact(
-                "schema-v3 artifact is missing resolved physics metadata; regenerate it with pyAmpliCol 0.1.0 or newer",
+                "schema-v3 artifact is missing resolved physics metadata; regenerate the artifact with this pyAmpliCol",
             )
         })?;
         let crossing_lookup = std::mem::take(&mut self.input_crossing_map);
@@ -4524,7 +4524,7 @@ impl NativeRuntime {
         } else {
             Some(self.runtime.physics.clone().ok_or_else(|| {
                 RusticolError::artifact(
-                    "schema-v3 artifact is missing resolved physics metadata; regenerate it with pyAmpliCol 0.1.0 or newer",
+                    "schema-v3 artifact is missing resolved physics metadata; regenerate the artifact with this pyAmpliCol",
                 )
             })?)
         };
@@ -4924,7 +4924,7 @@ impl NativeRuntime {
         }
         let physics = self.runtime.physics.clone().ok_or_else(|| {
             RusticolError::artifact(
-                "schema-v3 artifact is missing resolved physics metadata; regenerate it with pyAmpliCol 0.1.0 or newer",
+                "schema-v3 artifact is missing resolved physics metadata; regenerate the artifact with this pyAmpliCol",
             )
         })?;
         let crossing_lookup = std::mem::take(&mut self.input_crossing_map);

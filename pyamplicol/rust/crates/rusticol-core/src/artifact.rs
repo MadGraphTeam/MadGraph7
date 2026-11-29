@@ -54,7 +54,7 @@ const NATIVE_LIBRARY_SNAPSHOT_ATTEMPTS: u64 = 128;
 #[cfg(feature = "f64-compiled")]
 static NEXT_NATIVE_LIBRARY_SNAPSHOT: AtomicU64 = AtomicU64::new(0);
 
-fn rusticol_package_version() -> &'static str {
+pub(crate) fn rusticol_package_version() -> &'static str {
     option_env!("PYAMPLICOL_PACKAGE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
 }
 
@@ -812,6 +812,64 @@ impl EvaluatorPayloadStore {
     }
 }
 
+/// The process-artifact schema of a manifest: v3 only; an earlier one is
+/// refused with the regenerate advice.
+fn validate_schema_version(schema_version: u64) -> RusticolResult<()> {
+    if matches!(schema_version, 1 | 2) {
+        let own = rusticol_package_version();
+        return Err(RusticolError::compatibility(format!(
+            "process artifact schema v{schema_version} is unsupported; this pyAmpliCol {own} does not read it: regenerate the artifact with pyAmpliCol {own}"
+        )));
+    }
+    if schema_version != u64::from(PROCESS_ARTIFACT_SCHEMA_VERSION) {
+        return Err(RusticolError::compatibility(format!(
+            "unsupported process artifact schema {schema_version}; this runtime requires schema v{PROCESS_ARTIFACT_SCHEMA_VERSION}"
+        )));
+    }
+    Ok(())
+}
+
+/// The writer records of an artifact manifest (`producer` and `runtime`),
+/// deserialized without materialising the rest (unknown fields are
+/// skipped), for `validate_writer` before any other byte of the artifact is
+/// decoded (the recurrence bootstrap's fast path).
+#[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+#[derive(Deserialize)]
+struct ManifestWriter {
+    producer: Producer,
+    runtime: ArtifactRuntime,
+}
+
+#[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+fn read_manifest_writer(manifest_path: &Path) -> RusticolResult<ManifestWriter> {
+    let bytes = fs::read(manifest_path).map_err(|error| {
+        RusticolError::artifact(format!(
+            "could not read artifact manifest {}: {error}",
+            manifest_path.display()
+        ))
+    })?;
+    #[derive(Deserialize)]
+    struct Schema {
+        #[serde(default)]
+        schema_version: u64,
+    }
+    let schema: Schema = serde_json::from_slice(&bytes).map_err(|error| {
+        RusticolError::serialization(format!(
+            "could not parse artifact manifest {} as JSON: {error}",
+            manifest_path.display()
+        ))
+    })?;
+    validate_schema_version(schema.schema_version)?;
+    let writer: ManifestWriter = serde_json::from_slice(&bytes).map_err(|error| {
+        RusticolError::serialization(format!(
+            "artifact manifest {} does not conform to schema v3: {error}",
+            manifest_path.display()
+        ))
+    })?;
+    validate_writer(&writer.producer, &writer.runtime)?;
+    Ok(writer)
+}
+
 impl VerifiedArtifact {
     /// Try the authenticated recurrence-only bootstrap without materializing
     /// broad generation/reporting extension trees.
@@ -840,6 +898,10 @@ impl VerifiedArtifact {
         reject_symlink_chain(requested)?;
         let (root, manifest_path) = locate_manifest(requested)?;
         reject_symlink_chain(&manifest_path)?;
+        // The outer manifest's writer is validated before the sidecar is
+        // read or decoded (the one check, `validate_writer`): an artifact of
+        // another build is refused here as by every other reader.
+        let writer = read_manifest_writer(&manifest_path)?;
         let discovered_process_id = if requested_process.is_none() {
             discover_single_recurrence_bootstrap_process(&root)?
         } else {
@@ -868,6 +930,13 @@ impl VerifiedArtifact {
             )));
         }
         validate_recurrence_bootstrap_metadata(&decoded.producer, &decoded.runtime)?;
+        if decoded.producer != writer.producer
+            || decoded.runtime.engine_version != writer.runtime.engine_version
+        {
+            return Err(RusticolError::integrity(format!(
+                "recurrence bootstrap at {bootstrap_path:?} was written by another producer than its artifact manifest"
+            )));
+        }
 
         let bootstrap_size = u64::try_from(bootstrap_bytes.len()).map_err(|_| {
             RusticolError::artifact("recurrence bootstrap size exceeds the u64 domain")
@@ -1012,20 +1081,12 @@ impl VerifiedArtifact {
                 manifest_path.display()
             ))
         })?;
-        let schema_version = header
-            .get("schema_version")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        if matches!(schema_version, 1 | 2) {
-            return Err(RusticolError::compatibility(format!(
-                "process artifact schema v{schema_version} is unsupported and unsafe to migrate; regenerate it with `pyamplicol generate` to produce schema v3"
-            )));
-        }
-        if schema_version != u64::from(PROCESS_ARTIFACT_SCHEMA_VERSION) {
-            return Err(RusticolError::compatibility(format!(
-                "unsupported process artifact schema {schema_version}; this runtime requires schema v{PROCESS_ARTIFACT_SCHEMA_VERSION}"
-            )));
-        }
+        validate_schema_version(
+            header
+                .get("schema_version")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+        )?;
         validate_artifact_identity_header(&header)?;
         reject_forbidden_nulls(&header)?;
         let manifest: ArtifactManifest = serde_json::from_slice(&bytes).map_err(|error| {
@@ -1624,46 +1685,12 @@ fn validate_recurrence_bootstrap_metadata(
     producer: &Producer,
     runtime: &ArtifactRuntime,
 ) -> RusticolResult<()> {
-    if producer.distribution != "pyamplicol"
-        || runtime.engine != "rusticol"
-        || runtime.engine_version != producer.version
-        || !compatible_distribution_version(&producer.version)
-    {
-        return Err(RusticolError::compatibility(format!(
-            "recurrence bootstrap producer/runtime {}/{}/{} is incompatible with Rusticol {}",
-            producer.distribution,
-            producer.version,
-            runtime.engine_version,
-            rusticol_package_version()
+    validate_writer(producer, runtime)?;
+    if runtime.engine_version != producer.version {
+        return Err(RusticolError::integrity(format!(
+            "recurrence bootstrap runtime engine version {} differs from its producer version {}",
+            runtime.engine_version, producer.version
         )));
-    }
-    let versions = &producer.versions;
-    for (name, found, expected) in [
-        ("python API", versions.python_api, PYTHON_API_VERSION),
-        ("TOML", versions.toml, TOML_SCHEMA_VERSION),
-        (
-            "compiled model",
-            versions.compiled_model,
-            COMPILED_MODEL_SCHEMA_VERSION,
-        ),
-        (
-            "process artifact",
-            versions.process_artifact,
-            PROCESS_ARTIFACT_SCHEMA_VERSION,
-        ),
-        (
-            "runtime physics",
-            versions.runtime_physics,
-            RUNTIME_PHYSICS_SCHEMA_VERSION,
-        ),
-        ("C ABI", versions.c_abi, C_ABI_VERSION),
-    ] {
-        if found != expected {
-            return Err(regenerate_refusal(
-                producer,
-                &format!("{name} version {found} (this pyAmpliCol reads version {expected})"),
-            ));
-        }
     }
     if let Some(revision) = &producer.git_revision
         && (revision.len() != 40
@@ -2899,25 +2926,33 @@ pub(crate) fn regenerate_refusal(producer: &Producer, what: &str) -> RusticolErr
     ))
 }
 
-fn validate_manifest(manifest: &ArtifactManifest) -> RusticolResult<()> {
-    validate_sha256(&manifest.artifact_id, "artifact_id")?;
-    validate_datetime(&manifest.created_utc)?;
-    validate_artifact_identity_extension(&manifest.extensions)?;
-    if manifest.producer.distribution != "pyamplicol" {
+/// The one check of an artifact's writer, run by every reader before any
+/// other byte of the artifact is used (`validate_manifest`, the recurrence
+/// bootstrap's outer manifest and its sidecar): the producer distribution,
+/// the producer and runtime engine versions against this package's, every
+/// format number by equality (the format floor is the runtime physics
+/// version) and the runtime engine; each version refusal says to regenerate
+/// (`regenerate_refusal`). The Python reader holds the same table in the
+/// same order (`pyamplicol.artifacts.manifest.WRITER_VERSIONS`).
+pub(crate) fn validate_writer(
+    producer: &Producer,
+    runtime: &ArtifactRuntime,
+) -> RusticolResult<()> {
+    if producer.distribution != "pyamplicol" {
         return Err(RusticolError::compatibility(format!(
             "unsupported artifact producer {:?}; expected pyamplicol",
-            manifest.producer.distribution
+            producer.distribution
         )));
     }
-    if !compatible_distribution_version(&manifest.producer.version)
-        || !compatible_distribution_version(&manifest.runtime.engine_version)
+    if !compatible_distribution_version(&producer.version)
+        || !compatible_distribution_version(&runtime.engine_version)
     {
         return Err(regenerate_refusal(
-            &manifest.producer,
-            &format!("runtime engine version {}", manifest.runtime.engine_version),
+            producer,
+            &format!("runtime engine version {}", runtime.engine_version),
         ));
     }
-    let versions = &manifest.producer.versions;
+    let versions = &producer.versions;
     let expected = [
         ("python API", versions.python_api, PYTHON_API_VERSION),
         ("TOML", versions.toml, TOML_SCHEMA_VERSION),
@@ -2941,17 +2976,25 @@ fn validate_manifest(manifest: &ArtifactManifest) -> RusticolResult<()> {
     for (name, found, required) in expected {
         if found != required {
             return Err(regenerate_refusal(
-                &manifest.producer,
+                producer,
                 &format!("{name} version {found} (this pyAmpliCol reads version {required})"),
             ));
         }
     }
-    if manifest.runtime.engine != "rusticol" {
+    if runtime.engine != "rusticol" {
         return Err(RusticolError::compatibility(format!(
             "unsupported runtime engine {:?}",
-            manifest.runtime.engine
+            runtime.engine
         )));
     }
+    Ok(())
+}
+
+fn validate_manifest(manifest: &ArtifactManifest) -> RusticolResult<()> {
+    validate_sha256(&manifest.artifact_id, "artifact_id")?;
+    validate_datetime(&manifest.created_utc)?;
+    validate_artifact_identity_extension(&manifest.extensions)?;
+    validate_writer(&manifest.producer, &manifest.runtime)?;
     validate_target(&manifest.producer.target, "producer")?;
     for payload in &manifest.payloads {
         if let Some(target) = &payload.target {

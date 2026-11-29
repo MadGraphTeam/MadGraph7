@@ -257,3 +257,184 @@ def test_a_pack_of_this_build_feeds_generation_and_another_is_refused(
             )
         assert "regenerate the bundle with pyAmpliCol" in str(refused.value), label
         assert not output.exists(), label
+
+
+def _replaced_payloads(manifest_members, members) -> None:
+    """``members`` with every kernel payload changed by one byte and its
+    manifest record updated: a valid pack of this build's format with other
+    kernel content (as another build sharing the number writes)."""
+
+    import hashlib
+
+    records = {record["path"]: record for record in manifest_members}
+    for name in [m for m in members if m.startswith("kernels/")]:
+        data = bytearray(members[name])
+        data[-1] ^= 0x01
+        members[name] = bytes(data)
+        records[name]["sha256"] = hashlib.sha256(members[name]).hexdigest()
+
+
+@pytest.mark.parametrize("replacement", ["pre-floor", "other-content"])
+def test_a_retained_model_refuses_a_pack_replaced_at_its_path(
+    tmp_path, replacement, this_build_pack
+):
+    """The reviewer's sequence: a this-build pack is loaded into a public
+    ``CompiledModel`` (``ModelSource.from_path(path).compile()``), then
+    another pack is put at that pathname (one written before the floor, or
+    one of this format with other kernel content), and the retained model
+    generates ``d d~ > z`` in the recurrence mode. The archive actually
+    opened for streaming is checked against what the model recorded at its
+    load: the generation stops, typed, and writes nothing. The same
+    sequence without the replacement generates."""
+
+    from pyamplicol import Generator, ModelSource
+    from pyamplicol.config import Action, EvaluatorConfig, RunConfig
+
+    path = tmp_path / "model.pyamplicol-model"
+    shutil.copyfile(this_build_pack, path)
+    retained = ModelSource.from_path(path).compile()
+    generator = Generator(
+        RunConfig(
+            action=Action.GENERATE,
+            evaluator=EvaluatorConfig(execution_mode="recurrence"),
+        )
+    )
+    control = tmp_path / "control"
+    generator.generate("d d~ > z", control, model=retained)
+    assert (control / "artifact.json").is_file()
+
+    with zipfile.ZipFile(this_build_pack) as archive:
+        members = {info.filename: archive.read(info) for info in archive.infolist()}
+    manifest = json.loads(members["manifest.json"])
+    if replacement == "pre-floor":
+        manifest.pop("runtime_physics")
+        expected = "runtime physics version none"
+    else:
+        _replaced_payloads(manifest["members"], members)
+        expected = "is not the one this model was loaded with"
+    members["manifest.json"] = (
+        json.dumps(manifest, sort_keys=True, separators=(",", ":")) + "\n"
+    ).encode()
+    with zipfile.ZipFile(path, "w", zipfile.ZIP_STORED) as archive:
+        for name, data in members.items():
+            archive.writestr(name, data)
+
+    output = tmp_path / "refused"
+    with pytest.raises(Exception) as refused:
+        generator.generate("d d~ > z", output, model=retained)
+    assert expected in str(refused.value), refused.value
+    assert not output.exists()
+
+
+def _with_writer(source: Path, target: Path, edit) -> Path:
+    """A copy of the artifact ``source`` whose manifest's writer records are
+    edited by ``edit(manifest)``, with its identity recomputed."""
+
+    from pyamplicol.artifacts.manifest import (
+        MANIFEST_NAME,
+        canonical_manifest_bytes,
+        compute_artifact_id,
+    )
+
+    shutil.copytree(source, target)
+    path = target / MANIFEST_NAME
+    manifest = json.loads(path.read_text(encoding="utf-8"))
+    edit(manifest)
+    manifest["artifact_id"] = compute_artifact_id(manifest)
+    path.write_bytes(canonical_manifest_bytes(manifest))
+    return target
+
+
+def _writer_cases():
+    from pyamplicol.artifacts.manifest import WRITER_VERSIONS
+
+    cases = []
+    for name, label, required in WRITER_VERSIONS:
+        for found in (required - 1, required + 1):
+            if found < 0:
+                continue
+
+            def edit(manifest, name=name, found=found):
+                manifest["producer"]["versions"][name] = found
+
+            cases.append(
+                pytest.param(
+                    edit,
+                    f"{label} version {found} (this pyAmpliCol reads version {required})",
+                    id=f"{name}-{found}",
+                )
+            )
+
+    def other_package(manifest):
+        manifest["producer"]["version"] = "1.0.2"
+        manifest["runtime"]["engine_version"] = "1.0.2"
+
+    cases.append(
+        pytest.param(other_package, "runtime engine version 1.0.2", id="package-1.0.2")
+    )
+    return cases
+
+
+@pytest.mark.parametrize(("edit", "what"), _writer_cases())
+def test_the_two_readers_agree_on_every_writer_number(tmp_path, edit, what):
+    """Each format number of the writer (``WRITER_VERSIONS``, the Rust
+    ``validate_writer`` table) moved down and up, and another package
+    version: the Python manifest reader and the Rust reader behind
+    ``Runtime.load`` both refuse the artifact, typed, with the same
+    regenerate sentence."""
+
+    from pyamplicol import Runtime
+    from pyamplicol.api.errors import CompatibilityError
+    from pyamplicol.artifacts import load_manifest
+    from pyamplicol.artifacts.manifest import regenerate_message
+
+    copy = _with_writer(PORTABLE, tmp_path / "artifact", edit)
+    producer = json.loads((copy / "artifact.json").read_text())["producer"]
+    expected = regenerate_message(producer, what)
+    with pytest.raises(CompatibilityError) as python:
+        load_manifest(copy)
+    assert str(python.value) == expected
+    with pytest.raises(CompatibilityError) as native:
+        Runtime.load(copy, mute_warnings=True)
+    assert expected in str(native.value), native.value
+
+
+@pytest.fixture(scope="module")
+def recurrence_artifact(tmp_path_factory, this_build_pack):
+    """A recurrence artifact of this build with its native bootstrap
+    sidecar (the fast path of the default native loading)."""
+
+    from pyamplicol import Generator, ModelSource
+    from pyamplicol.config import Action, EvaluatorConfig, RunConfig
+
+    output = tmp_path_factory.mktemp("recurrence") / "artifact"
+    Generator(
+        RunConfig(
+            action=Action.GENERATE,
+            evaluator=EvaluatorConfig(execution_mode="recurrence"),
+        )
+    ).generate("d d~ > z", output, model=ModelSource.from_path(this_build_pack))
+    assert list(output.glob("processes/*/recurrence-bootstrap.bin"))
+    return output
+
+
+@pytest.mark.parametrize("version", OTHER, ids=["older", "newer"])
+def test_the_recurrence_bootstrap_refuses_another_outer_floor(
+    tmp_path, recurrence_artifact, version
+):
+    """The native recurrence bootstrap (``Runtime.load``'s default fast
+    path) validates the outer manifest's writer before it decodes its
+    sidecar: a current sidecar under an outer manifest of another runtime
+    physics version is refused with the regenerate sentence; the unchanged
+    artifact loads and evaluates."""
+
+    from pyamplicol import Runtime
+    from pyamplicol.api.errors import CompatibilityError
+
+    copy = _with_runtime_physics(recurrence_artifact, tmp_path / "artifact", version)
+    producer = json.loads((copy / "artifact.json").read_text())["producer"]
+    with pytest.raises(CompatibilityError) as refused:
+        Runtime.load(copy, mute_warnings=True)
+    _assert_regenerate(str(refused.value), producer, version)
+    point = [[45.6, 0.0, 0.0, 45.6], [45.6, 0.0, 0.0, -45.6], [91.2, 0.0, 0.0, 0.0]]
+    assert Runtime.load(recurrence_artifact, mute_warnings=True).evaluate([point])
