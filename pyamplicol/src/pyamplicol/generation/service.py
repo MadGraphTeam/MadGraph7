@@ -2816,48 +2816,67 @@ def _lc_line_trace_flows(color_plan: GenericColorPlan | None) -> bool:
     )
 
 
-def _refuse_long_closed_traces(
-    process: CanonicalProcessIR, dag: GenericDAG, eager: bool
-) -> None:
-    """The compiled colour engine of this version carries closed traces of two
-    gluons: one beside open lines, or two without an open line. A tree that
-    lands in a sector it does not carry is refused, typed, when one is built (a
-    grouping that no tree realises refuses nothing): a closed trace of three or
-    more gluons (``H g g g``), two or more closed traces beside open lines, or
-    three or more closed traces."""
+def _uncarried_closed_trace_sectors(
+    color_plan: GenericColorPlan, eager: bool
+) -> dict[int, str]:
+    """The sectors whose closed traces the eager mode of this version does
+    not carry, each with the reason: a closed trace of three or more gluons
+    (``H g g g``), two or more closed traces beside an open line, or three or
+    more closed traces. The compiled mode carries closed traces of any
+    length, any number of them beside any number of open lines."""
 
     uncarried: dict[int, str] = {}
-    for sector in dag.color_plan.sectors:
-        if any(len(trace) > 2 for trace in sector.closed_traces):
+    for sector in color_plan.sectors:
+        if eager and any(len(trace) > 2 for trace in sector.closed_traces):
             uncarried[int(sector.id)] = (
                 "its trees close a trace of three or more gluons into a colour "
                 "singlet beside the rest of the colour"
             )
-        elif len(sector.closed_traces) > 1 and sector.word_labels:
+        elif eager and len(sector.closed_traces) > 1 and sector.word_labels:
             uncarried[int(sector.id)] = (
                 "its trees close two or more gluon traces into colour singlets "
                 "beside an open colour line"
             )
-        elif len(sector.closed_traces) > 2:
+        elif eager and len(sector.closed_traces) > 2:
             uncarried[int(sector.id)] = (
                 "its trees close three or more gluon traces into colour singlets"
             )
-    if not uncarried:
-        return
-    for root in dag.amplitude_roots:
-        sector_id = (
-            int(root.color_sector_id)
-            if root.color_sector_id is not None
-            else int(dag.currents[root.left_id].index.color_state.sector_id)
-        )
-        reason = uncarried.get(sector_id)
-        if reason is not None:
-            mode = "eager" if eager else "compiled"
-            raise SingletExchangeColourError(
-                f"process {process.process!r} is refused in the {mode} mode: "
-                f"{reason}, which the compiled colour engine of this version "
-                "does not carry. Generate it in the recurrence or on-the-fly mode"
-            )
+    return uncarried
+
+
+def _closed_trace_refusal(
+    process: CanonicalProcessIR, reason: str, eager: bool
+) -> SingletExchangeColourError:
+    mode = "eager" if eager else "compiled"
+    return SingletExchangeColourError(
+        f"process {process.process!r} is refused in the {mode} mode: "
+        f"{reason}, which the compiled colour engine of this version "
+        "does not carry. Generate it in the recurrence or on-the-fly mode"
+    )
+
+
+def _refuse_long_closed_traces(
+    process: CanonicalProcessIR, dag: GenericDAG, eager: bool
+) -> None:
+    """Refuse, typed, a plan with a sector whose closed traces the compiled
+    colour engine does not carry (``_uncarried_closed_trace_sectors``). The
+    dry run makes the same decision on the same plan
+    (``_refuse_planned_closed_traces``)."""
+
+    _refuse_planned_closed_traces(process, dag.color_plan, eager)
+
+
+def _refuse_planned_closed_traces(
+    process: CanonicalProcessIR, color_plan: GenericColorPlan, eager: bool
+) -> None:
+    """The refusal of ``_refuse_long_closed_traces``, shared by the dry run
+    and generation: a plan holds only the closed-trace groupings whose traces
+    close together in some tree within the coupling-order limits
+    (``closed_trace_groupings``), so an uncarried sector in it is one that a
+    tree can land in."""
+
+    for reason in _uncarried_closed_trace_sectors(color_plan, eager).values():
+        raise _closed_trace_refusal(process, reason, eager)
 
 
 def _unfolded_subset(
@@ -4621,8 +4640,10 @@ class GenerationBackend:
                 "the eager mode does not generate a subset of the colour sectors "
                 f"of {process.process!r}, whose leading-colour traces are folded "
                 f"with their reflections ({settings}); generate the subset in the "
-                "compiled or recurrence mode, or select the flows at run time on "
-                "a complete artifact (eager, compiled, recurrence or on-the-fly)"
+                "compiled mode, or in the recurrence mode as fixed sector ids "
+                "(process.selected_color_sector_ids; it takes no truncating "
+                "process.max_color_sectors), or select the flows at run time on a "
+                "complete artifact (eager, compiled, recurrence or on-the-fly)"
             )
 
     def _validate_on_the_fly_process_selection(self) -> None:
@@ -6783,7 +6804,8 @@ class GenerationBackend:
         permuted helicity support leaves the materialized one (identical
         fermion lines joined by colour-singlet exchange only) is built again
         with every sector materialized, as the DAG lanes do
-        (``topology_replay_opens_helicity_support``)."""
+        (``topology_replay_opens_helicity_support``). A fixed selection that
+        keeps no tree is refused as the compiled mode refuses it."""
 
         def attempt(topology_replay: bool) -> _GeneratedRecurrenceProcess:
             return self._construct_recurrence_artifact_attempt(
@@ -6799,11 +6821,56 @@ class GenerationBackend:
             )
 
         try:
-            return attempt(True)
+            try:
+                return attempt(True)
+            except GenerationError as exc:
+                if not _recurrence_replay_opens_helicity_support(exc):
+                    raise
+            return attempt(False)
         except GenerationError as exc:
-            if not _recurrence_replay_opens_helicity_support(exc):
-                raise
-        return attempt(False)
+            if str(exc).startswith(
+                "Rust recurrence lowering failed"
+            ) and not self._fixed_selection_has_a_tree(expanded.process_ir, model):
+                # The compiled mode's refusal of the same request, typed alike.
+                raise _NoModelSupportedAmplitudes(
+                    f"process {expanded.process_ir.process!r} has no "
+                    "model-supported tree-level amplitudes"
+                ) from exc
+            raise
+
+    def _fixed_selection_has_a_tree(
+        self, process: CanonicalProcessIR, model: Model
+    ) -> bool:
+        """Whether a generation-time selection (fixed colour sectors or source
+        helicities) keeps a tree amplitude: the compiled mode's own DAG of the
+        selection, built only after the recurrence lowering has failed. True
+        without a fixed selection."""
+
+        selection = self._process_selection
+        if (
+            selection.selected_color_sector_ids is None
+            and selection.selected_source_helicities is None
+        ):
+            return True
+        prepared = self._prepare_process_construction(process, model)
+        dag = compile_generic_dag(
+            prepared.process,
+            model=model,
+            color_plan=prepared.uncapped_line_trace_plan
+            or prepared.complete_color_plan,
+            max_color_sectors=(
+                None
+                if prepared.uncapped_line_trace_plan is not None
+                else selection.max_color_sectors
+            ),
+            reference_color_order=None,
+            selected_color_sector_ids=prepared.materialized_sector_ids,
+            max_coupling_orders=dict(prepared.coupling_order_limits) or None,
+            max_quark_pairs=self._max_quark_pairs,
+            selected_source_helicities=selection.selected_source_helicities,
+            nc_expansion=self._nc_expansion,
+        )
+        return bool(dag.has_amplitudes)
 
     def _construct_recurrence_artifact_attempt(
         self,
@@ -9760,21 +9827,25 @@ class GenerationBackend:
         # The dry run plans the artifact's sector list: with the
         # lines-and-traces sectors the generation adds for this lane.
         trace_model = model if model is not None else line_trace_model
+        plan_limits = (
+            request_coupling_order_limits(
+                self._coupling_order_limits,
+                trace_model,
+                policy=self._coupling_order_policy,
+                infer=lambda bounds: infer_minimal_coupling_order_limits(
+                    process, model=trace_model, max_coupling_orders=bounds or None
+                ),
+            )
+            if trace_model is not None and execution_mode in _LINE_TRACE_EXECUTION_MODES
+            else None
+        )
         line_trace_groupings = (
             closed_trace_groupings(
                 process,
                 model=trace_model,
-                max_coupling_orders=request_coupling_order_limits(
-                    self._coupling_order_limits,
-                    trace_model,
-                    policy=self._coupling_order_policy,
-                    infer=lambda bounds: infer_minimal_coupling_order_limits(
-                        process, model=trace_model, max_coupling_orders=bounds or None
-                    ),
-                )
-                or None,
+                max_coupling_orders=plan_limits or None,
             )
-            if trace_model is not None and execution_mode in _LINE_TRACE_EXECUTION_MODES
+            if trace_model is not None and plan_limits is not None
             else ()
         )
         if line_trace_groupings:
@@ -9811,6 +9882,20 @@ class GenerationBackend:
             raise GenerationError(
                 f"process {process.process!r} has no usable color plan: {detail}"
             )
+        if trace_model is not None and plan_limits is not None:
+            # The refusals generation makes of this mode's trees, before any
+            # DAG: the dry run lists what generation serves.
+            require_representable_singlet_exchange(
+                process,
+                model=trace_model,
+                max_coupling_orders=plan_limits or None,
+                execution_mode=execution_mode,
+                line_trace_sectors=bool(line_trace_groupings),
+            )
+            if line_trace_groupings and execution_mode in {"compiled", "eager"}:
+                _refuse_planned_closed_traces(
+                    process, color_plan, execution_mode == "eager"
+                )
         return {
             "key": process.key,
             "process": process.process,

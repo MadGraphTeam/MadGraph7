@@ -190,15 +190,12 @@ A Higgs between the effective gluon vertex and the rest of a tree:
   equal to MadGraph's `heft` with its split orders:
   - by the recurrence and on-the-fly modes for every such tree (traces of any
     length, several traces beside open lines, several open lines);
-  - by the compiled mode for closed traces of two gluons, one beside open
-    lines or any number without an open line up to two; it refuses, with a
-    typed `SingletExchangeColourError` naming the shape and the modes that
-    serve it, a trace of three or more gluons, two or more traces beside
-    open lines, three or more traces, and a trace beside two or more open
-    lines;
-  - the eager mode, which is being deprecated, refuses the same shapes, and
-    a cap that leaves sectors out and any fixed selection of such a plan
-    (`process.max_color_sectors`, `process.selected_color_sector_ids`).
+  - by the compiled mode for closed traces of any length, any number of them
+    beside any number of open lines or without an open line;
+  - the eager mode, which is being deprecated, also refuses a trace of three
+    or more gluons, two or more traces beside an open line, a trace beside two
+    or more open lines and three or more traces, and a cap that leaves sectors out and any fixed selection of such
+    a plan (`process.max_color_sectors`, `process.selected_color_sector_ids`).
   - `max_coupling_orders = { HIG = 0 }` serves these processes without the
     effective vertex. The default (minimal) coupling-order policy works
     within each order's UFO `expansion_order` (HIG at most 1 per amplitude),
@@ -206,18 +203,21 @@ A Higgs between the effective gluon vertex and the rest of a tree:
     hierarchy 2, as in MadGraph's `heft`: the effective vertex weighs as a
     QED coupling, so a default `t t~ > h g`, `b b~ > h g`, `t g > t h` or
     `g g > h t t~` keeps its Yukawa route beside the effective vertex.
-  - The colour-correlated matrix builder does not compute the correlators of
-    closed traces yet and refuses them, typed; the uncorrelated matrix
-    element is served as above.
+  - Colour-correlated matrix elements (`correlators=`) of these processes are
+    served wherever the compiled mode serves them, at LC, NLC and full colour
+    ([Born Correlations](../correlators.md#served-processes)).
 - A colour singlet that the effective vertex joins, through gluons of quark
   lines, to another quark line (`d d~ > t t~ g`, `s t~ > s t~ g` with
   `HIG >= 1`; also with no external gluon, two virtual gluons of two lines
   fusing into the Higgs that a top pair absorbs, `u u~ > d d~ t t~`,
   `u d > u d t t~`) is served by the recurrence and on-the-fly modes, equal to
   MadGraph's `heft` with its split orders, also after a run-time change of
-  `ymt`. The compiled and eager modes do not
-  build these trees and refuse the request. Earlier versions gave their
-  value without these trees.
+  `ymt`, and by the compiled mode at LC, NLC and full colour (the singlet
+  closes a cycle of complete colour lines of its own). The eager mode, which
+  is being deprecated, and the Born of a loop request do not build these
+  trees and refuse the request with a typed `SingletExchangeColourError`
+  naming the modes that serve it. Earlier versions gave their value without
+  these trees.
 - A colourless pair that the Higgs turns into gluons (`z z > g g`,
   `h h > g g g`, `ta+ ta- > g g`) is served in every mode; the compiled and
   eager modes refused it before ("no model-supported tree-level amplitudes").
