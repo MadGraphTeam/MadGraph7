@@ -4,6 +4,7 @@ import argparse
 import atexit
 import glob
 import gzip
+import importlib.util
 import json
 import os
 import shutil
@@ -99,6 +100,14 @@ def madspin_seed(seed: int) -> int:
 
 def has_madspin() -> bool:
     return os.path.isfile(os.path.join(MADSPIN_MS_DIR, "madspin_card.dat"))
+
+
+def numpy_available() -> bool:
+    """Whether MadSpin can run here: it reads the production and decay events
+    as numpy arrays, and nothing else of a gridpack run needs numpy. MadSpin
+    runs with this Python and this path (plus the gridpack's own), so it
+    finds what this finds."""
+    return importlib.util.find_spec("numpy") is not None
 
 
 def decay_with_madspin(events_path: str, run_path: str, seed: int,
@@ -250,6 +259,11 @@ def main() -> None:
         if not has_madspin():
             sys.exit("\033[1m\033[31mERROR\033[39m: this gridpack carries no "
                      "MadSpin (make it with [gridpack] include_madspin)\033[0m")
+        if not numpy_available():
+            # said before the generation, not after it in the MadSpin log
+            sys.exit("\033[1m\033[31mERROR\033[39m: MadSpin needs numpy, "
+                     "which this Python cannot import. Install it (pip install "
+                     "numpy), or use --no_madspin for undecayed events.\033[0m")
         if args.output_format == "compact_npy":
             # MadSpin reads LHE or lhe_npy events; compact_npy events would
             # need the LHE completion first, which a gridpack does not ship

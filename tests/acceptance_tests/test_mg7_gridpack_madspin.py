@@ -250,7 +250,13 @@ class MG7GridpackMadSpinTest(unittest.TestCase):
         moved = pjoin(self.path, 'elsewhere', 'my_gridpack')
         shutil.copytree(gridpack, moved, symlinks=True)
         env = dict(self.env)
-        env.pop('PYTHONPATH', None)
+        # MadGraph off the path, but not what else is there: numpy, which
+        # MadSpin needs, may come from PYTHONPATH (it does on the CI runners)
+        kept = [entry for entry in env.pop('PYTHONPATH', '').split(os.pathsep)
+                if entry and not any(os.path.isdir(pjoin(entry, package))
+                                     for package in ('madgraph', 'MadSpin'))]
+        if kept:
+            env['PYTHONPATH'] = os.pathsep.join(kept)
         # a directory that holds no MadGraph: neither the cwd nor the path
         cwd = tempfile.mkdtemp(dir=self.path)
         out, _ = self._run_gridpack(moved, 'moved', 31, env=env, cwd=cwd)
