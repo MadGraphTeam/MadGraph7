@@ -47,6 +47,11 @@ LINES = {
 }
 
 
+# the momentum fractions of the Born and the MC lines against those of the
+# weight lines of MadFKS
+X_RTOL = 1e-11
+
+
 @pytest.fixture(scope="module")
 def context():
     return ms.Context(device=ms.cpu_device())
@@ -299,11 +304,19 @@ def test_against_madfks(path, context):
                 )
                 if b != 0:
                     seen[key[0]] += 1
-            # the luminosity of the MC lines at x_j / z of the Born
+            # the luminosity of the MC lines at x_j / z of the Born, to the
+            # precision of the momentum fractions of the Born that the
+            # kinematics take from y_bst (2e-12 at p p > e+ e-)
+            born_x = np.array([kinematics["born_x1"][k], kinematics["born_x2"][k]])
             for c in point["contributions"]:
-                if c["nFKS"] == h["nFKSprocess"] and c["type"] in (12, 13):
+                if c["nFKS"] != h["nFKSprocess"]:
+                    continue
+                bjx = np.array(c["bjx"])
+                if c["type"] in (4, 6, 8, 10):
+                    np.testing.assert_allclose(born_x, bjx, rtol=X_RTOL)
+                elif c["type"] in (12, 13):
                     x = np.stack([parts["mc_x1"][k], parts["mc_x2"][k]], axis=1)
-                    assert np.abs(x - c["bjx"]).sum(axis=1).min() < 1e-12
+                    assert (np.abs(x - bjx) <= X_RTOL * bjx).all(axis=1).any()
     # the lines of every type somewhere in the references of a shower
     assert all(seen[kind] > 0 for kind in (1, 11, 12, 13, 8, 4, 5, 6)), seen
     if "epem_jj_" in path or "pp_epem" in path:
