@@ -9247,7 +9247,9 @@ class GenerationBackend:
                     raise ModelError(
                         "dry-run does not compile external model sources and model "
                         "caching is disabled; compile the ModelSource explicitly and "
-                        "pass its CompiledModel"
+                        "pass its CompiledModel, or on the command line enable "
+                        "model.cache and run `pyamplicol model inspect --card "
+                        "<card>` (or `pyamplicol model compile`) first"
                     )
                 cache_dir = None if run is None else run.model.cache_dir
                 compiled = (
@@ -9276,7 +9278,10 @@ class GenerationBackend:
                     raise ModelError(
                         "dry-run does not compile external model sources; call "
                         "ModelSource.compile() first and pass the returned "
-                        "CompiledModel, or populate the configured model cache"
+                        "CompiledModel, or populate the configured model cache "
+                        "(on the command line: `pyamplicol model inspect --card "
+                        "<card>`, or `pyamplicol model compile`, before the dry "
+                        "run)"
                     )
         except ModelError:
             raise

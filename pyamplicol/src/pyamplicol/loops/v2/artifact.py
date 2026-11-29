@@ -1993,6 +1993,21 @@ class V2VirtualRuntime:
         record = self._native_process.record
         self._fixed = dict(record["fixed_parameters"])
         self._prepared_fixed = frozenset(record.get("preparation_fixed_parameters", ()))
+        # The lowered counterterms' parameter assumptions (``ct_assumptions``)
+        # with the defaults of the parameters they read: a binding that sets
+        # one to zero is refused (``_checked_parameters``).
+        self._assumptions = tuple(record.get("counterterm_assumptions", ()))
+        self._assumption_model = str(compiled.name)
+        read = {
+            str(name)
+            for item in self._assumptions
+            for name in item.get("parameters", ())
+        }
+        self._assumption_defaults = {
+            name: complex(*compiled.parameter_defaults[name])
+            for name in sorted(read)
+            if name in compiled.parameter_defaults
+        }
         self._scale_parameter = record["scale_parameter"]
         if self._specialization_guards:
             from pyamplicol.models.specialization_guards import (
@@ -3764,6 +3779,22 @@ class V2VirtualRuntime:
             )
             if refusal is not None:
                 raise ValueError(refusal)
+        if self._assumptions:
+            from .ct_assumptions import refusal as branch_refusal
+            from .ct_assumptions import violations
+
+            # The card's defaults, the generation's fixed values, the current
+            # bindings, then this one (``counterterm-parameter-branch``).
+            values = dict(self._assumption_defaults)
+            for layer in (self._fixed, getattr(self, "_parameters", {}), checked):
+                values.update(
+                    {name: complex(float(value)) for name, value in layer.items()}
+                )
+            names = violations(self._assumptions, values)
+            if names:
+                raise branch_refusal(
+                    names, "this binding", model=self._assumption_model
+                )
         return checked
 
     def set_model_parameters(self, mapping: ModelParameters) -> None:

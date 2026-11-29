@@ -403,7 +403,11 @@ def test_lowered_couplings_are_exact_model_expressions(lowered_ct_model):
         "multi-trace colour state" in reason for reason in reasons
     ), reasons
     model.check_parameters({"MT": 173.0, "MU_R": 91.188})
-    with pytest.raises(ValueError, match="vanish"):
+    # A parameter at zero where the lowering took it nonzero: the listed
+    # refusal (``ct_assumptions``), still a ValueError, naming it.
+    with pytest.raises(
+        ValueError, match=r"counterterm-parameter-branch: .*sets MT = 0"
+    ):
         model.check_parameters({"MT": 0.0})
 
 
@@ -648,12 +652,13 @@ def test_constant_factors_are_decided_not_assumed():
     )
     model.check_parameters({})
     model.check_parameters({"MT": 4.5, "MU_R": 1000.0})
-    with pytest.raises(ValueError, match=re.escape("make UFO::{}::MT vanish")):
+    with pytest.raises(ValueError, match=re.escape("sets MT = 0")):
         model.check_parameters({"MT": 0.0})
-    with pytest.raises(ValueError, match="singular"):
+    # Singular at MT = 0 (MT in a denominator): the same refusal, naming MT.
+    with pytest.raises(ValueError, match=re.escape("sets MT = 0")):
         replace(model, assumptions=model.assumptions[2:3]).check_parameters({"MT": 0.0})
     undecided = replace(model, assumptions=("sin(𝜋)*UFO::{}::MT",))
-    with pytest.raises(ValueError, match="cannot decide"):
+    with pytest.raises(ValueError, match="makes it undecidable"):
         undecided.check_parameters({})
 
     from pyamplicol.loops.v2.ct_recursion import decide_constant

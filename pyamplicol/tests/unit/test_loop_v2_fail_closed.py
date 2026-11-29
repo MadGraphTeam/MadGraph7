@@ -178,6 +178,9 @@ def test_refusals_are_listed_typed_and_name_their_rule():
         "feynman-gauge",
         "antiparticle-metadata",
         "anomalous-veto",
+        # The lowered counterterms' parameter assumptions
+        # (``test_loop_v2_counterterm_assumptions.py``).
+        "counterterm-parameter-branch",
     ]
     with pytest.raises(ValueError, match="unknown loop admission refusal"):
         LoopRequestUnsupported("lc-downgrade", "a projection")
@@ -510,8 +513,13 @@ def _identity(generated, *, fourier: bool = True) -> tuple[str, str, str]:
     native = generated.native
     # Catani's stored QCD record (``dipoles.catani_record``, M-FINAL
     # MF-8G-3) postdates the pins.
-    if "catani" in native.record:
-        record = {key: value for key, value in native.record.items() if key != "catani"}
+    # So does the lowered counterterms' parameter assumptions record
+    # (``ct_assumptions``, ``counterterm_assumptions``).
+    later = ("catani", "counterterm_assumptions")
+    if any(key in native.record for key in later):
+        record = {
+            key: value for key, value in native.record.items() if key not in later
+        }
         native = dataclasses.replace(native, record=record)
     if not fourier:
         record = {

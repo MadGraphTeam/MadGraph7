@@ -382,6 +382,9 @@ class CountertermBlocks:
                         native.dag,
                         recursion.model.lowered.compiled,
                         counterterm_slots(recursion),
+                        check_read=lambda read: check_request_assumptions(
+                            recursion, read
+                        ),
                     )
                 native.dag.release()
                 return program
@@ -1172,6 +1175,19 @@ def lowered_counterterm_model(
     return found[1]
 
 
+def check_request_assumptions(recursion: Any, read: Sequence[str]) -> None:
+    """The counterterm assumptions of a request (``ct_assumptions``): those
+    of the rules whose lowered terms its program reads (``read``: the
+    runtime names of its model-parameter records), checked against the card
+    in use and kept on the request's recursion (``request_assumptions``, the
+    stored process's record)."""
+
+    model = recursion.model
+    texts = model.request_assumptions(read)
+    object.__setattr__(recursion, "request_assumptions", texts)
+    model.check_parameters({}, where="the card in use", only=texts)
+
+
 def counterterm_program_blocks(
     compiled: Any,
     prepared: Any,
@@ -1445,7 +1461,9 @@ class CountertermProgram:
         key = tuple(sorted(values.items()))
         if self._parameter_work[0] != key:
             recursion.model.check_parameters(
-                {name: complex(float(v)) for name, v in parameters.items()}
+                {name: complex(float(v)) for name, v in parameters.items()},
+                where="this evaluation's parameter set",
+                only=getattr(recursion, "request_assumptions", None),
             )
             self._parameter_work = (key, {})
         rows = self.rows.evaluate(point, values, numbers, sources=sources)
