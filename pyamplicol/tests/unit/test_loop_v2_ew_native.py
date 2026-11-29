@@ -573,5 +573,5 @@ def test_electroweak_artifact_stores_native_inputs_and_relocates_bitwise(
     )
     scan = verdict["scan"]
     assert scan["clean"], scan["findings"]
-    assert set(scan["member_kinds"]) == {"1", "2", "11"}, scan["member_kinds"]
+    assert set(scan["member_kinds"]) == {"1", "2", "12"}, scan["member_kinds"]
     assert verdict["relocated_bitwise"]["bitwise"], verdict["relocated_bitwise"]

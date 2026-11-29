@@ -162,7 +162,7 @@ def test_scan_reports_host_strings_absolute_paths_and_native_code(tmp_path):
 
     clean = portability.scan(artifact(tmp_path / "clean", leak=False))
     assert clean["clean"], clean["findings"]
-    assert clean["member_kinds"] == {"11": 1}
+    assert clean["member_kinds"] == {"12": 1}
 
     leaked = portability.scan(artifact(tmp_path / "leaked", leak=True))
     kinds = {(f["kind"], f["where"]) for f in leaked["findings"]}
@@ -665,7 +665,7 @@ def test_loop_v4_artifact_relocates_bitwise(loop_artifact, name):
     # No native code: the plan (kind 11), the saved exact evaluator states
     # (kind 2) and their binary64 SymJIT plane applications (kind 1), all
     # storage-v4 IR that the loader recompiles for its CPU.
-    assert set(scan["member_kinds"]) == {"1", "2", "11"}, scan["member_kinds"]
+    assert set(scan["member_kinds"]) == {"1", "2", "12"}, scan["member_kinds"]
     assert scan["member_kinds"]["1"] == scan["member_kinds"]["2"]
     symjit = scan["symjit_applications"]
     assert symjit["members"] > 0 and symjit["storage_v4"] == symjit["members"]
