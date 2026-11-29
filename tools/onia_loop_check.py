@@ -49,6 +49,9 @@ C     decaying particle of a decay) and the momenta of the NEXTERNAL
 C     physical legs; writes one RESULT line per point.
 C     With --masses, writes the masses of pmass.inc. With --jz K N JZ1 ...
 C     JZN (bound states), only those J_z of bound state K (ONIA_SELECT_JZ).
+C     An output with ONIA_NRQCD_CT (two P-wave bound states) writes after
+C     each RESULT line its NRQCD counterterm (NRQCDCT: CT(1:3), the
+C     virtual's CT(3) = 0) at the NRQCD scale of --mu-l MU_L (default MU_R).
       PROGRAM ML_POINTS_DRIVER
       IMPLICIT NONE
       INTEGER NEXTERNAL, NINCOMING
@@ -62,13 +65,18 @@ C     JZN (bound states), only those J_z of bound state K (ONIA_SELECT_JZ).
       INTEGER NDIM, NSO, NPOINTS, K, I, J, RET
       INTEGER*8 T0, T1, RATE
       CHARACTER*64 ARG
-      REAL*8 QREL(3)
+      REAL*8 QREL(3), MU_L, CT(3)
       INTEGER KJZ, NJZ, JZS(32)
       PI = 4D0*DATAN(1D0)
       CALL SETPARA('param_card.dat')
 @SETONIA@
       INCLUDE 'pmass.inc'
       CALL GET_COMMAND_ARGUMENT(1,ARG)
+      MU_L=-1D0
+      IF (TRIM(ARG).EQ.'--mu-l') THEN
+        CALL GET_COMMAND_ARGUMENT(2,ARG)
+        READ(ARG,*) MU_L
+      ENDIF
 @RELMOM@
 @SELJZ@
       IF (TRIM(ARG).EQ.'--masses') THEN
@@ -104,6 +112,7 @@ C     JZN (bound states), only those J_z of bound state K (ONIA_SELECT_JZ).
         WRITE(*,'(A,I7,4ES26.17E3,ES12.4,I5,2ES26.17E3,ES14.6,2ES26.17E3)')
      &   'RESULT',K,ANS(0,0),ANS(1,0),ANS(2,0),ANS(3,0),PREC(0),RET,
      &   AO2PI,MU,TIME,POLES(1),POLES(2)
+@NRQCDCT@
       ENDDO
       END
 """
@@ -223,6 +232,15 @@ def build_driver(pdir):
         CALL %sONIA_SET_RELATIVE_MOMENTUM(QREL)
       ENDIF''' % prefix
     source = source.replace('@RELMOM@', relmom if onia else '')
+    nrqcd_ct = '''        CT(1:3)=0D0
+        IF (MU_L.GT.0D0) THEN
+          CALL %sONIA_NRQCD_CT(P,MU_L,CT)
+        ELSE
+          CALL %sONIA_NRQCD_CT(P,MU,CT)
+        ENDIF
+        WRITE(*,'(A,I7,3ES26.17E3)') 'NRQCDCT',K,CT(1),CT(2),CT(3)''' % (prefix, prefix)
+    has_ct = onia and 'ONIA_NRQCD_CT' in open(os.path.join(pdir, 'onia_loop.f')).read()
+    source = source.replace('@NRQCDCT@', nrqcd_ct if has_ct else '')
     seljz = '''      IF (TRIM(ARG).EQ.'--jz') THEN
         CALL GET_COMMAND_ARGUMENT(2,ARG)
         READ(ARG,*) KJZ
@@ -284,11 +302,14 @@ def set_masses(outdir, masses):
     open(card, 'w').writelines(lines)
 
 
-def run_points(pdir, momenta, mu=None, warmup=3, timeout=None, relmom=None, jz=None):
+def run_points(pdir, momenta, mu=None, warmup=3, timeout=None, relmom=None, jz=None,
+               mu_l=None):
     """Evaluate the virtual at the given points (lists of 4-vectors); the
     first point is repeated `warmup` times first (MadLoop's initialisation
     of its filters), and those results are dropped. jz = (k, [J_z, ...])
-    restricts bound state k to those J_z (ONIA_SELECT_JZ)."""
+    restricts bound state k to those J_z (ONIA_SELECT_JZ). With two P-wave
+    bound states each result has the NRQCD counterterm 'nrqcd_ct' (CT(1:3)
+    of ONIA_NRQCD_CT) at the NRQCD scale mu_l (default: that of MU_R)."""
     lines = [str(len(momenta) + warmup)]
     for p in [momenta[0]] * warmup + list(momenta):
         lines.append('%.17e' % (mu if mu else -1.0))
@@ -299,6 +320,8 @@ def run_points(pdir, momenta, mu=None, warmup=3, timeout=None, relmom=None, jz=N
     elif jz is not None:
         # (bound state, [J_z, ...]): only those J_z of that bound state
         cmd += ['--jz', str(jz[0]), str(len(jz[1]))] + [str(j) for j in jz[1]]
+    elif mu_l is not None:
+        cmd += ['--mu-l', '%.17e' % mu_l]
     proc = subprocess.run(cmd, cwd=pdir,
                           input='\n'.join(lines) + '\n', capture_output=True, text=True,
                           timeout=timeout)
@@ -307,6 +330,9 @@ def run_points(pdir, momenta, mu=None, warmup=3, timeout=None, relmom=None, jz=N
                                                                  proc.stderr[-2000:]))
     results = []
     for line in proc.stdout.splitlines():
+        if line.startswith('NRQCDCT') and results:
+            results[-1]['nrqcd_ct'] = [float(x) for x in line.split()[2:5]]
+            continue
         if not line.startswith('RESULT'):
             continue
         f = line.split()

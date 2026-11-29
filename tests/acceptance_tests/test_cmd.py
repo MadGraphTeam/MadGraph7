@@ -5153,7 +5153,10 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
           finite differences of the S-wave amplitudes the P wave to 3e-8,
           of the one-P-wave amplitudes the two P waves to 3e-8);
         - no poles, but with two P waves those of the dipole-dipole exchange
-          (their reference values, and the prediction of ONIA_IR_POLES);
+          (their reference values, and the prediction of ONIA_IR_POLES),
+          which the NRQCD counterterm of ONIA_NRQCD_CT cancels: with it
+          |M|^2/alpha_s^4 does not depend on mu_R at a fixed NRQCD scale
+          mu_L;
         - the physical helicity configurations add up to the summed result;
         - '[virt=QCD]' of the same process is refused at output (its Born
           vanishes by colour, and so would its virtual)."""
@@ -5200,6 +5203,18 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
                         self.assertLess(abs(r['predicted_double'] / r['double'] - 1.), 1e-11,
                                         (proc, mode))
             onia_loop_check.set_reduction(outdir, [9])
+            if poles is not None:
+                # the NRQCD counterterm: no pole left, and at mu_L = M the
+                # subtracted |M|^2/alpha_s^4 is the same at mu_R = M and 2 M
+                renorm = []
+                for mu in (masses[0], 2. * masses[0]):
+                    r = onia_loop_check.run_points(pdir, points[:1], mu=mu, warmup=0,
+                                                   mu_l=masses[0])[0]
+                    ct = r['nrqcd_ct']
+                    self.assertLess(abs(r['single'] + ct[1]) + abs(r['double'] + ct[2]),
+                                    1e-12 * r['finite'], (proc, mu))
+                    renorm.append((r['finite'] + ct[0]) / r['ao2pi'] ** 4)
+                self.assertLess(abs(renorm[1] / renorm[0] - 1.), 1e-11, proc)
             hel = onia_loop_check.run_points_hel(pdir, points[:1], mu=masses[0])[0]
             self.assertLess(abs(sum(c['finite'] for c in hel['configs']) / hel['helavg'] /
                                 hel['sum']['finite'] - 1.), 1e-12, proc)

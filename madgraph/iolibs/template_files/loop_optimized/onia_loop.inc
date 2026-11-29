@@ -6337,6 +6337,37 @@ C             momentum -P with m_Q, m_Qbar exchanged, of the opposite sign
       POLES(1)=2D0*AO2PI*FAC*DBLE(Z1)
       POLES(2)=AO2PI**2*FAC*DBLE(Z2)
       END
+
+      SUBROUTINE %(proc_prefix)sONIA_NRQCD_CT(P_PHYS,MU_L,CT)
+C     A loop-induced process with two P-wave bound states: the MS-bar
+C     NRQCD counterterm of the dipole-dipole pole (the eight-quark
+C     operators of He, Kniehl, Wang, arXiv:1809.07993), for the physical
+C     momenta P_PHYS and the NRQCD scale MU_L. The counterterm amplitude of
+C     each projected amplitude A = a1/eps + a0 is
+C       A_CT = -a1 [1/eps + ln(mu_R^2/mu_L^2)],
+C     a1 the pole predicted by ONIA_IR_POLES, so that A + A_CT = a0 - a1 L,
+C     L = ln(mu_R^2/mu_L^2), has no pole. CT is the change of |M|^2 in the
+C     units of ANS(1:3) of SLOOPMATRIX (alpha_s/(2 pi) (4 pi)^eps/
+C     Gamma(1-eps) at the scale MU_R): CT(1) the finite part, CT(2) and
+C     CT(3) the coefficients of 1/eps and 1/eps^2,
+C       CT(1) = -L POLES(1) + L^2 POLES(2), CT(2) = -POLES(1),
+C       CT(3) = -POLES(2),
+C     and ANS + CT = |a0 - a1 L|^2, summed and averaged, without poles. As
+C     ONIA_IR_POLES it uses a0 of the last evaluation of SLOOPMATRIX, at
+C     the same point. Unlike that of the virtual (CT(1:2)) CT has three
+C     entries. It is not added to ANS.
+      IMPLICIT NONE
+      INTEGER NEXTERNAL_PHYS
+      PARAMETER (NEXTERNAL_PHYS=%(onia_nexternal_phys)d)
+      %(real_dp_format)s P_PHYS(0:3,NEXTERNAL_PHYS), MU_L, CT(3)
+      INCLUDE 'coupl.inc'
+      %(real_dp_format)s POLES(2), L
+      CALL %(proc_prefix)sONIA_IR_POLES(P_PHYS,POLES)
+      L=LOG(MU_R**2/MU_L**2)
+      CT(1)=-L*POLES(1)+L**2*POLES(2)
+      CT(2)=-POLES(1)
+      CT(3)=-POLES(2)
+      END
 ## } else {
       SUBROUTINE %(proc_prefix)sONIA_IR_POLES(P_PHYS,POLES)
 C     A loop-induced process: the one-loop amplitude is its lowest order,

@@ -145,6 +145,21 @@ to two gluons, which make the c c~ pair with the photon.
   So the pole is the dipole-dipole exchange, with the normalisation of the
   virtual (`../two_pwave`): an independent check of MadLoop's 1/eps parts of
   the doubled, tripled and two doubled lines.
+- **The NRQCD counterterm** (ONIA_NRQCD_CT, printed by the points driver of
+  `tools/onia_loop_check.py`, `run_points(..., mu_l=...)`): A_CT = -a1
+  [1/eps + ln(mu_R^2/mu_L^2)]. chib0 > hc a at the point of `li_check.py`:
+  the poles of ANS + CT are 1e-15 of |M|^2, and at mu_L = M = 9.4 GeV
+
+| mu_R | (ANS(1)+CT(1))/(alpha_s/2pi)^4 | / mu_R = M/2 - 1 | ANS(1)/(alpha_s/2pi)^4 / mu_R = M/2 - 1 |
+|---|---|---|---|
+| M/2 | 3.16786924844965e-02 | 0 | 0 |
+| M | 3.16786924844967e-02 | 7e-15 | -0.24 |
+| 2 M | 3.16786924844965e-02 | 2e-15 | -0.40 |
+| 4 M | 3.16786924844968e-02 | 1e-14 | -0.49 |
+
+  (|M|^2 is of order alpha_s^4, and the amplitude has no UV
+  renormalisation): the subtracted |M|^2 does not depend on mu_R, and
+  ANS(1) is the subtracted |M|^2 at mu_L = mu_R.
 
 ## g g > Jpsi Upsilon
 

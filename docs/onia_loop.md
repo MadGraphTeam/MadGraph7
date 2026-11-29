@@ -226,6 +226,17 @@ no Born, ANS(0) = 0), averaged and summed as at tree level.
   flows against the octet flows of the tree, and the tree against itself).
   Colour-singlet P-wave states only: with an octet the gluon index is that
   of the octet, and the pole is not predicted (zero).
+  `ONIA_NRQCD_CT(P_PHYS, MU_L, CT)` returns the MS-bar NRQCD counterterm at
+  the NRQCD scale MU_L, as for the virtual but at the amplitude level: A_CT
+  = -a1 [1/eps + L], L = ln(mu_R^2/mu_L^2), with the predicted a1, and CT
+  the change of |M|^2 in the units of ANS(1:3) (three entries, the virtual's
+  two), CT(1) = -L POLES(1) + L^2 POLES(2), CT(2) = -POLES(1), CT(3) =
+  -POLES(2): ANS + CT = |a0 - a1 L|^2, without poles. It uses a0 of the last
+  SLOOPMATRIX evaluation, at the same point. For chib0 > hc a the poles
+  left are 1e-15 of |M|^2, and at mu_L = M the subtracted |M|^2/alpha_s^4 is
+  the same to 1e-14 for mu_R = M/2 to 4 M (the plain one changes by 24-49%):
+  ANS(1) is the subtracted |M|^2 at mu_L = mu_R, and the mu_L dependence that
+  remains is that of the colour-octet contributions.
 - **Threshold.** After the colour projection a loop-induced amplitude has no
   Coulomb singularity at one loop (a gluon between the two constituents of
   a pair would be a second loop): single colour-stripped loop amplitudes do

@@ -54,7 +54,8 @@ ANNOUNCEMENT:
        amplitude has the infrared pole of the dipole-dipole exchange (He, Kniehl,
        Wang): ANS(1) is the MS-bar subtracted |M|^2 at the NRQCD scale mu_R, ANS(2:3)
        its poles, which ONIA_IR_POLES predicts from the tree-level amplitudes of the
-       pairs in S-wave octets (to 1e-13; docs/onia_loop.md). A [virt=QCD] process whose Born vanishes by
+       pairs in S-wave octets (to 1e-13), and ONIA_NRQCD_CT(P_PHYS,MU_L,CT(3)) returns
+       the MS-bar NRQCD counterterm that cancels them (docs/onia_loop.md). A [virt=QCD] process whose Born vanishes by
        colour is refused at output (use [sqrvirt=QCD]).
    HS: MadLoop: ONIA_SELECT_JZ(K,NJZ,JZS) restricts a bound state to chosen J_z (its
        helicity in the frame of the momenta): polarised one-loop virtuals, e.g. the
