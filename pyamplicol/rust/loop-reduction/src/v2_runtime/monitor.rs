@@ -99,7 +99,7 @@ impl V2Runtime {
         if let Some(induced) = self.induced.clone() {
             self.check_batch(momenta, scales)?;
             self.check_poles(mode)?;
-            return self.partitioned(momenta, scales, mode, |runtime, momenta, scales| {
+            return self.partitioned(momenta, scales, mode, 53, |runtime, momenta, scales| {
                 runtime.induced_checked_batch(&induced, momenta, scales, mode, checks)
             });
         }
@@ -110,7 +110,7 @@ impl V2Runtime {
                  the Python API estimates the \"uv\" and \"ir\" selections",
             ));
         }
-        self.partitioned(momenta, scales, mode, |runtime, momenta, scales| {
+        self.partitioned(momenta, scales, mode, 53, |runtime, momenta, scales| {
             runtime.checked_batch(momenta, scales, mode, checks)
         })
     }
@@ -625,7 +625,8 @@ impl V2Runtime {
                 ),
             }
         };
-        self.partitioned(momenta, scales, mode, &mut batch)
+        let bits = precision.bits()?;
+        self.partitioned(momenta, scales, mode, bits, &mut batch)
     }
 
     /// The outputs of a loop-induced `call` in an extended carrier

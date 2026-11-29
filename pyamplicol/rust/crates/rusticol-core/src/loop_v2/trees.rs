@@ -638,6 +638,12 @@ struct ParameterFile {
     /// older native refuses the record (unknown field).
     #[serde(default)]
     photons: Option<(usize, Vec<usize>)>,
+    /// The branch guards of the lowered counterterms the request reads
+    /// (`guards`, refusal `counterterm-parameter-branch`): written only when
+    /// present (an older native refuses the record, unknown field, instead
+    /// of serving a point on the wrong branch).
+    #[serde(default)]
+    counterterm_guards: Option<guards::GuardsFile>,
 }
 
 #[derive(Deserialize)]
@@ -993,6 +999,8 @@ struct Parameters {
     scale_outputs: Option<Vec<(usize, String)>>,
     /// `ParameterFile::photons`.
     photons: Option<(usize, Vec<usize>)>,
+    /// `ParameterFile::counterterm_guards`.
+    guards: Option<guards::Guards>,
 }
 
 impl Parameters {
@@ -2057,6 +2065,10 @@ fn load_parameters(
         file.defaults.len() == inputs,
         "a default per external parameter",
     )?;
+    let counterterm_guards = file
+        .counterterm_guards
+        .map(|guards| guards::Guards::load(guards, inputs))
+        .transpose()?;
     require(file.model.len() == model_count, "model parameter sources")?;
     require(
         file.counterterm_model.len() == counterterm_model_count,
@@ -2166,6 +2178,7 @@ fn load_parameters(
         scale: file.scale,
         scale_outputs: file.scale_outputs,
         photons: file.photons,
+        guards: counterterm_guards,
     })
 }
 
@@ -2769,6 +2782,58 @@ impl TreeProgram {
         &self.parameters.names
     }
 
+    /// Refuse a binding of the external parameters (`values`, exact, in
+    /// `parameter_names` order; the scale's entry is ignored) at which a
+    /// branch guard of the lowered counterterms that does not read the scale
+    /// vanishes, is singular or cannot be decided (`guards`, refusal
+    /// `counterterm-parameter-branch`, a typed `ModelParameter` error). The
+    /// guards that read the scale are decided at every point by `bind`.
+    pub fn check_counterterm_binding(&self, values: &[Rational]) -> RusticolResult<()> {
+        let program = &self.parameters;
+        require(
+            values.len() == program.names.len(),
+            "external parameter count",
+        )?;
+        match &program.guards {
+            Some(guards) => {
+                guards.check_binding(&program.names, values, program.scale, "this binding")
+            }
+            None => Ok(()),
+        }
+    }
+
+    /// Per point of a batch (`values`, exact, in `parameter_names` order, at
+    /// each point's `scales`, mu_R²) evaluated in a carrier of `precision`
+    /// bits, the refusal of its scale by the branch guards (none: they hold;
+    /// the decision `bind` makes), each distinct scale decided once: a batch
+    /// of mixed scales runs whole without the refused scales' points, which
+    /// fail alone (`V2Runtime::partitioned`).
+    pub fn counterterm_scale_refusals(
+        &self,
+        values: &[Rational],
+        scales: &[Rational],
+        precision: u32,
+    ) -> Vec<Option<String>> {
+        let program = &self.parameters;
+        match &program.guards {
+            Some(guards) if values.len() == program.names.len() => {
+                guards.refused_scales(&program.names, values, scales, program.scale, precision)
+            }
+            _ => vec![None; scales.len()],
+        }
+    }
+
+    /// Whether a branch guard of the lowered counterterms reads the
+    /// renormalisation scale: `bind` then decides it per point, and a batch
+    /// of mixed scales is decided per scale first, so a refused scale fails
+    /// its points alone.
+    pub fn counterterm_guards_read_scale(&self) -> bool {
+        self.parameters
+            .guards
+            .as_ref()
+            .is_some_and(|guards| guards.read_scale(self.parameters.scale))
+    }
+
     /// Exact default value per external parameter.
     pub fn parameter_defaults(&self) -> &[Rational] {
         &self.parameters.defaults
@@ -2829,6 +2894,38 @@ impl TreeProgram {
     where
         Complex<T>: Real + EvaluationDomain,
     {
+        self.bind_with(runtime, values, scales, zero, true)
+    }
+
+    /// `bind` for the bound masses alone (`BoundParameters::masses`,
+    /// `leg_masses`: the kinematics improvement's targets and the shell
+    /// screen's), which no branch guard of the lowered counterterms decides:
+    /// its guards are not checked (an evaluation at the same values checks
+    /// them).
+    pub fn bind_masses<T: TreeCarrier + Real>(
+        &self,
+        runtime: &mut TreeRuntime<T>,
+        values: &[Rational],
+        scales: &[Rational],
+        zero: &T,
+    ) -> RusticolResult<BoundParameters<T>>
+    where
+        Complex<T>: Real + EvaluationDomain,
+    {
+        self.bind_with(runtime, values, scales, zero, false)
+    }
+
+    fn bind_with<T: TreeCarrier + Real>(
+        &self,
+        runtime: &mut TreeRuntime<T>,
+        values: &[Rational],
+        scales: &[Rational],
+        zero: &T,
+        guarded: bool,
+    ) -> RusticolResult<BoundParameters<T>>
+    where
+        Complex<T>: Real + EvaluationDomain,
+    {
         // Exact states under the key; plane applications touch no Symbolica
         // state.
         let _unlock = runtime
@@ -2852,6 +2949,26 @@ impl TreeProgram {
                 dependent.join(", "),
                 self.scale_parameter().unwrap_or("parameter"),
             )));
+        }
+        // The branch guards of the lowered counterterms, at every distinct
+        // scale of the batch, from the exact inputs (`guards`): before any
+        // value of the program is read, so a point on the other branch is
+        // refused, not served (a batch of mixed scales whose guards read the
+        // scale runs per scale, `counterterm_guards_read_scale`).
+        if let Some(guards) = program.guards.as_ref().filter(|_| guarded) {
+            for scale in scales {
+                require(
+                    !scale.is_zero() && !scale.is_negative(),
+                    "mu_R^2 must be positive",
+                )?;
+            }
+            guards.check_points(
+                &program.names,
+                values,
+                scales,
+                program.scale,
+                zero.get_precision(),
+            )?;
         }
         let czero = Complex::new(zero.clone(), zero.clone());
         let shared: Vec<T> = values.iter().map(|value| cast(zero, value)).collect();
@@ -5658,6 +5775,10 @@ pub use rows::TreeRows;
 
 #[path = "trees_binary.rs"]
 pub mod binary;
+
+#[path = "trees_guards.rs"]
+pub mod guards;
+pub use guards::is_counterterm_branch;
 
 #[cfg(test)]
 #[path = "trees_tests.rs"]

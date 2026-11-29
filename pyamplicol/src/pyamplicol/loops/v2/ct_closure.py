@@ -382,6 +382,9 @@ class CountertermBlocks:
                         native.dag,
                         recursion.model.lowered.compiled,
                         counterterm_slots(recursion),
+                        check_read=lambda read: check_request_assumptions(
+                            recursion, read
+                        ),
                     )
                 native.dag.release()
                 return program
@@ -1172,6 +1175,27 @@ def lowered_counterterm_model(
     return found[1]
 
 
+def check_request_assumptions(recursion: Any, read: Sequence[str]) -> None:
+    """The counterterm assumptions of a request (``ct_assumptions``): those
+    of the rules whose lowered terms its program reads (``read``: the
+    runtime names of its model-parameter records), kept on the request's
+    recursion (``request_assumptions``: the guards the native export stores
+    with the parameter program) and their guards checked against the card
+    in use, except those that read the renormalisation scale (the SLHA
+    ``LOOP 1`` parameter), which the runtimes decide at every point."""
+
+    from .assemble import _LHA_SCALE, _external_parameter
+
+    model = recursion.model
+    texts = model.request_assumptions(read)
+    object.__setattr__(recursion, "request_assumptions", texts)
+    try:
+        scale = {_external_parameter(model.lowered.compiled, None, _LHA_SCALE, {})}
+    except (ValueError, AttributeError):
+        scale = set()
+    model.check_parameters({}, where="the card in use", only=texts, skip=scale)
+
+
 def counterterm_program_blocks(
     compiled: Any,
     prepared: Any,
@@ -1445,7 +1469,9 @@ class CountertermProgram:
         key = tuple(sorted(values.items()))
         if self._parameter_work[0] != key:
             recursion.model.check_parameters(
-                {name: complex(float(v)) for name, v in parameters.items()}
+                {name: complex(float(v)) for name, v in parameters.items()},
+                where="this evaluation's parameter set",
+                only=getattr(recursion, "request_assumptions", None),
             )
             self._parameter_work = (key, {})
         rows = self.rows.evaluate(point, values, numbers, sources=sources)

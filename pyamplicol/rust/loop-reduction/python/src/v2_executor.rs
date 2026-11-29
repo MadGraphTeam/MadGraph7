@@ -380,6 +380,8 @@ impl Trees {
             .map_err(|failure| {
                 if rusticol_core::loop_v2::trees::is_nonfinite_counterterm(&failure) {
                     NonFiniteCountertermError::new_err(failure.to_string())
+                } else if rusticol_core::loop_v2::trees::is_counterterm_branch(&failure) {
+                    CountertermBranchError::new_err(failure.to_string())
                 } else {
                     error(failure)
                 }
@@ -1547,7 +1549,22 @@ where
         .lock()
         .map_err(|_| error("a poisoned tree runtime"))?;
     let values = Trees::values(inputs)?;
-    let (_runtime, bound) = Trees::bind(&trees.program, &mut guard, &values, scales, zero)?;
+    // The masses alone: no branch guard of the counterterms decides them
+    // (`TreeProgram::bind_masses`; the evaluation checks the guards).
+    if !guard
+        .as_ref()
+        .is_some_and(|runtime| runtime.is::<TreeRuntime<T>>())
+    {
+        *guard = Some(Box::new(trees.program.runtime(zero).map_err(error)?));
+    }
+    let runtime = guard
+        .as_mut()
+        .and_then(|runtime| runtime.downcast_mut::<TreeRuntime<T>>())
+        .expect("a runtime of this carrier");
+    let bound = trees
+        .program
+        .bind_masses(runtime, &values, scales, zero)
+        .map_err(error)?;
     Ok((
         bound.masses.iter().map(ToString::to_string).collect(),
         bound
@@ -2070,6 +2087,40 @@ impl V2Executor {
     #[getter]
     fn has_trees(&self) -> bool {
         self.trees.is_some()
+    }
+
+    /// Refuse a binding (`parameters`: the exact external values in the tree
+    /// program's order, as an evaluation's ``inputs["parameters"]``) at
+    /// which a branch guard of the lowered counterterms that does not read
+    /// the scale breaks (`TreeProgram::check_counterterm_binding`, refusal
+    /// `counterterm-parameter-branch`): `CountertermBranchError` with the
+    /// refusal's text; nothing without a tree program or guards.
+    fn check_counterterm_binding(&self, parameters: Vec<String>) -> PyResult<()> {
+        let _unlock = pyamplicol::unlock();
+        let Some(trees) = &self.trees else {
+            return Ok(());
+        };
+        let values = rationals(parameters)?;
+        trees
+            .program
+            .check_counterterm_binding(&values)
+            .map_err(|failure| {
+                if rusticol_core::loop_v2::trees::is_counterterm_branch(&failure) {
+                    CountertermBranchError::new_err(failure.to_string())
+                } else {
+                    error(failure)
+                }
+            })
+    }
+
+    /// Whether a branch guard of the lowered counterterms reads the
+    /// renormalisation scale (decided per point: a batch of mixed scales
+    /// then runs per scale, `runtime.virtual.isolate_scale_failures`).
+    #[getter]
+    fn counterterm_guards_read_scale(&self) -> bool {
+        self.trees
+            .as_ref()
+            .is_some_and(|trees| trees.program.counterterm_guards_read_scale())
     }
 
     /// The number of legs of the plan's highest-point loop (its families'
@@ -2743,6 +2794,64 @@ pyo3::create_exception!(
 
 pyo3::create_exception!(
     _loop_reduction,
+    CountertermBranchError,
+    pyo3::exceptions::PyValueError,
+    "A binding or a batch refused because a branch guard of the lowered \
+     counterterms vanishes, is singular or cannot be decided there \
+     (`rusticol_core::loop_v2::trees::guards`, refusal \
+     `counterterm-parameter-branch`): the counterterms were lowered on the \
+     other side of a UFO cond or reglog. A guard that reads the scale is \
+     decided per point, so the Python runtimes re-run a refused batch per \
+     scale (`runtime.virtual.isolate_scale_failures`). A `ValueError`; its \
+     argument is the refusal's text."
+);
+
+/// The refusal message of `place` (a binding, an evaluation, the card in
+/// use) against the broken branch guards `broken` of the counterterms of
+/// `model` (`rusticol_core::loop_v2::trees::guards::message`: its key, rule
+/// and remedy are the listed refusal's): per guard its expression, the
+/// external parameter it is (or None), the values it reads (name, text) and
+/// its decision ("zero", "singular" or "undecided"). One text for the
+/// generation's refusal and the runtimes'.
+#[pyfunction]
+fn counterterm_branch_message(
+    model: &str,
+    place: &str,
+    broken: Vec<(String, Option<String>, Vec<(String, String)>, String)>,
+) -> PyResult<String> {
+    let _unlock = pyamplicol::unlock();
+    use rusticol_core::loop_v2::trees::guards::{Decision, Violation, message};
+    let broken = broken
+        .into_iter()
+        .map(|(expression, parameter, values, decision)| {
+            let decision = match decision.as_str() {
+                "zero" => Decision::Zero,
+                "singular" => Decision::Singular,
+                "undecided" => Decision::Undecided,
+                other => return Err(error(format!("unknown guard decision {other:?}"))),
+            };
+            Ok(Violation {
+                expression,
+                parameter,
+                values,
+                decision,
+            })
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    Ok(message(model, place, &broken))
+}
+
+/// The listed refusal's rule and remedy as the runtimes write them
+/// (`rusticol_core::loop_v2::trees::guards::{RULE, REMEDY}`).
+#[pyfunction]
+fn counterterm_branch_rule() -> (&'static str, &'static str) {
+    let _unlock = pyamplicol::unlock();
+    use rusticol_core::loop_v2::trees::guards::{REMEDY, RULE};
+    (RULE, REMEDY)
+}
+
+pyo3::create_exception!(
+    _loop_reduction,
     NonFiniteCountertermError,
     pyo3::exceptions::PyValueError,
     "A batch the tree program's parameter binding refuses because a \
@@ -3371,6 +3480,12 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
         "NonFiniteCountertermError",
         module.py().get_type::<NonFiniteCountertermError>(),
     )?;
+    module.add(
+        "CountertermBranchError",
+        module.py().get_type::<CountertermBranchError>(),
+    )?;
+    module.add_function(wrap_pyfunction!(counterterm_branch_message, module)?)?;
+    module.add_function(wrap_pyfunction!(counterterm_branch_rule, module)?)?;
     module.add_function(wrap_pyfunction!(native_library_key_active, module)?)?;
     module.add_function(wrap_pyfunction!(admit_v2_artifact, module)?)?;
     module.add_function(wrap_pyfunction!(admit_v2_artifact_program, module)?)?;
