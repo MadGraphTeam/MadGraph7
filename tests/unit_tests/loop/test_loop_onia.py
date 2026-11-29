@@ -395,6 +395,10 @@ class TestLoopOniaGeneration(unittest.TestCase):
                         self.assertEqual(body.count(text_once), 1 if pw2 else 0, (tag, text_once))
                     self.assertEqual('With counterterm finite' in body, pw2, tag)
                     self.assertEqual('Without counterterm finite' in body, pw2, tag)
+                    # with OniaNRQCDCounterterm, the matrix element includes it
+                    self.assertEqual(body.count('(included in the matrix element above:'),
+                                     1 if pw2 else 0, tag)
+                    self.assertEqual(body.count('IF (ONIA_INCLUDED) THEN'), 4 if pw2 else 0, tag)
                     for key in keys:
                         self.assertEqual(body.count("'%s'," % key), 1 if pw2 else 0, (tag, key))
                     # NRQCD_INCLUDED: 1 or 0

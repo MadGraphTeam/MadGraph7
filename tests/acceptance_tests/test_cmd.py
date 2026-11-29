@@ -5158,6 +5158,10 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
           which the NRQCD counterterm of ONIA_NRQCD_CT cancels: with it
           |M|^2 does not depend on mu_R at a fixed NRQCD scale mu_L (and the
           alpha_s of the param card, which MU_R does not run);
+        - SLOOPMATRIX_THRES_NRQCD and, with OniaNRQCDCounterterm of
+          MadLoopParams.dat, SLOOPMATRIX add it; so does check_sa (result.dat)
+          of chib0 > hc a and of the octet hb > Jpsi(1|3P08) g with the
+          option (check_two_pwave_check_sa_option);
         - the physical helicity configurations add up to the summed result;
         - '[virt=QCD]' of the same process is refused at output (its Born
           vanishes by colour, and so would its virtual)."""
@@ -5237,6 +5241,10 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
                 for k, key in enumerate(('finite', 'single', 'double')):
                     self.assertLess(abs(with_opt[key] - r[key] - ct[k]), 1e-13 * r['finite'],
                                     (proc, 'option', key))
+                if name in ('onia_li_pw2', 'onia_li_pw8'):
+                    # check_sa at rest, mu_R = the decaying mass
+                    self.check_two_pwave_check_sa_option(outdir, pdir, 0.5 * masses[0],
+                                                         reference)
             hel = onia_loop_check.run_points_hel(pdir, points[:1], mu=masses[0])[0]
             self.assertLess(abs(sum(c['finite'] for c in hel['configs']) / hel['helavg'] /
                                 hel['sum']['finite'] - 1.), 1e-12, proc)
@@ -5247,6 +5255,76 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
                           pjoin(self.tmpdir, 'onia_li_virt'), regenerate=True)
         log = open(pjoin(self.tmpdir, 'onia_li_virt.log')).read()
         self.assertIn('vanishes by the colour projection', log)
+
+    def check_two_pwave_check_sa_option(self, outdir, pdir, mu_l, reference=None,
+                                        ps_point=None):
+        """check_sa of an output with two P-wave bound states (check_sa.inc
+        of a virtual, check_sa_loop_induced.inc), run without and with
+        OniaNRQCDCounterterm, both at OniaNRQCDScale = -0.5 (mu_L = 0.5 MU_R,
+        MU_R the sqrt(s) of check_sa, here mu_l): result.dat has
+        NRQCD_INCLUDED 0 and 1 and the same counterterm; with the option,
+        the matrix element is the one without plus the counterterm (no pole
+        left, as in these processes it is the whole pole) and SUM_* is the
+        matrix element itself; ./check says that it is included and prints
+        it without. Without the option, FIN is the reference if given (at
+        the point of check_sa, in the units of result.dat). check_sa.f
+        evaluates one point (NPSPOINTS = 1; result.dat has the last one);
+        with ps_point (the physical momenta), it reads that point from
+        PS.input (READPS) instead of its own (RAMBO at 1 TeV for a 2 -> 2
+        process, slow in quadruple precision with bound states)."""
+        import sys
+        sys.path.insert(0, pjoin(MG5DIR, 'tools'))
+        import onia_loop_check
+        import madgraph.various.process_checks as process_checks
+
+        check_f = pjoin(pdir, 'check_sa.f')
+        with open(check_f) as f:
+            text = f.read()
+        text, n = re.subn(r'PARAMETER \(NPSPOINTS = \d+\)', 'PARAMETER (NPSPOINTS = 1)', text)
+        self.assertEqual(n, 1)
+        if ps_point is not None:
+            with open(pjoin(pdir, 'PS.input'), 'w') as ps:
+                ps.write(''.join(' '.join('%.17e' % c for c in v) + '\n' for v in ps_point))
+            self.assertEqual(text.count('PARAMETER (READPS = .FALSE.)'), 1)
+            text = text.replace('PARAMETER (READPS = .FALSE.)', 'PARAMETER (READPS = .TRUE.)')
+        with open(check_f, 'w') as f:
+            f.write(text)
+        subprocess.call(['make', 'check'], cwd=pdir, stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL)
+        self.assertTrue(os.path.isfile(pjoin(pdir, 'check')), './check did not build')
+        res = {}
+        try:
+            for included in (False, True):
+                onia_loop_check.set_reduction(outdir, [9], {
+                    'OniaNRQCDCounterterm': '.TRUE.' if included else '.FALSE.',
+                    'OniaNRQCDScale': '-0.5d0'})
+                out = subprocess.run(['./check'], cwd=pdir, stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     universal_newlines=True, timeout=1800).stdout
+                self.assertEqual('(included in the matrix element above:' in out, included)
+                self.assertEqual('Without counterterm finite' in out, included)
+                with open(pjoin(pdir, 'result.dat')) as f:
+                    res[included] = process_checks.LoopMatrixElementEvaluator.parse_check_output(
+                        f.read(), format='dict')
+        finally:
+            onia_loop_check.set_reduction(outdir, [9], {'OniaNRQCDCounterterm': '.FALSE.',
+                                                        'OniaNRQCDScale': '-1.0d0'})
+        off, on = res[False], res[True]
+        self.assertEqual((off['nrqcd_included'], on['nrqcd_included']), (0., 1.))
+        for r in (off, on):
+            self.assertLess(abs(r['nrqcd_mu_l'] / mu_l - 1.), 1e-12)
+        if reference is not None:
+            self.assertLess(abs(off['finite'] / reference - 1.), 1e-12)
+        size = abs(off['finite'])
+        for key in ('finite', '1eps', '2eps'):
+            ct, total = 'nrqcd_ct_' + key, 'nrqcd_sum_' + key
+            self.assertLess(abs(on[ct] - off[ct]), 1e-13 * size, key)
+            self.assertLess(abs(on[key] - off[key] - off[ct]), 1e-13 * size, key)
+            self.assertLess(abs(off[total] - off[key] - off[ct]), 1e-13 * size, key)
+            # the same, but for the rounding of the normalisation of result.dat
+            # (SUM_* / (Born alpha_s/(2 pi)), FIN etc. / Born / (alpha_s/(2 pi)))
+            self.assertLess(abs(on[total] - on[key]), 1e-15 * size, key)
+        self.assertLess(abs(on['1eps']) + abs(on['2eps']), 1e-12 * size)
 
     def test_quarkonium_loop_helicities(self):
         """SLOOPMATRIXHEL for bound states (the MC over helicities of MadFKS)
@@ -5406,7 +5484,8 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
           quadruple precision, which is the same at both points);
         - the NRQCD counterterm (ONIA_NRQCD_CT) removes the pole, and
           SLOOPMATRIX_THRES_NRQCD returns the virtual with it added, as
-          SLOOPMATRIX with OniaNRQCDCounterterm (MadLoopParams.dat).
+          SLOOPMATRIX with OniaNRQCDCounterterm (MadLoopParams.dat), and
+          check_sa (result.dat) with it (check_two_pwave_check_sa_option).
         Needs TIRust with raised propagator powers, two of them dotted
         (TIRUST_LIB)."""
         cases = [(7.0, 1, 0.7215546628699606, 21.9602612422),
@@ -5453,6 +5532,13 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
         for k, key in enumerate(('finite', 'single', 'double')):
             self.assertLess(abs(with_opt[key] - plain[key] - ct[k]), 1e-13 * abs(plain['finite']),
                             ('option', key))
+        # check_sa (check_sa.inc) with the option, at the same point
+        # (PS.input): FIN without it is the virtual per Born * alpha_s/(2 pi)
+        # above, at mu_R = sqrt(s) (that of check_sa)
+        self.assertLess(abs(plain['mu'] / energy - 1.), 1e-12)
+        self.check_two_pwave_check_sa_option(outdir, pdir, 0.5 * energy,
+                                             reference=plain['finite_norm'],
+                                             ps_point=momenta[0])
 
     def test_two_pwave_gg_loop_standalone(self):
         """One-loop QCD virtual of g g > chic0 chic0 (two P-wave bound
