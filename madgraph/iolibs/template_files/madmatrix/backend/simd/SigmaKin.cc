@@ -1578,11 +1578,18 @@ namespace madmatrix
     // The rows of each flavor, as bits over the positions in params.goodHel. A
     // C-parity representative stands for its mirror too: it is kept for a flavor
     // that has either (they have the same |M|^2 when the dedup holds).
+    // Only without split amplitude orders (nampso == 1): there a row whose |M|^2
+    // vanishes for a flavor has vanishing jamps, and skipping it changes nothing.
+    // With them, the scan sees the |M|^2 of the chosen squared orders (an
+    // interference such as QED^2==2), which can vanish for a flavor while the jamps
+    // of the row do not: they still weigh the colour choice (jamp2) and the squared
+    // orders captured for every order (allSquaredOrderMEs). Every flavor keeps the
+    // union there, as on GPU, which chooses the same colours.
     for( int iflavor = 0; iflavor < nmaxflavor; iflavor++ )
     {
       unsigned long long* mask = params.goodHelFlavor[iflavor];
       for( int w = 0; w < ProcessParameters::nGoodHelWords; w++ ) mask[w] = 0;
-      const bool* flavorGood = isGoodHelFlavor != nullptr ? isGoodHelFlavor + iflavor * ncomb : nullptr;
+      const bool* flavorGood = isGoodHelFlavor != nullptr && nampso == 1 ? isGoodHelFlavor + iflavor * ncomb : nullptr;
       for( int ighel = 0; ighel < params.nGoodHel; ighel++ )
       {
         const int ihel = params.goodHel[ighel];
@@ -1777,6 +1784,15 @@ namespace madmatrix
         if( learned[h] ) fullParams.goodHel[fullParams.nGoodHel++] = h;
       fullParams.nGoodHelRows = fullParams.nGoodHel;
       fullParams.csymOk = false;
+      // goodHelFlavor indexes positions in goodHel, which this list renumbers: every
+      // flavor gets every row (the union, as sigmaKin_setGoodHel sets with nampso > 1,
+      // the only case that captures the squared orders)
+      for( int iflavor = 0; iflavor < nmaxflavor; iflavor++ )
+        for( int w = 0; w < ProcessParameters::nGoodHelWords; w++ )
+          fullParams.goodHelFlavor[iflavor][w] = 0;
+      for( int iflavor = 0; iflavor < nmaxflavor; iflavor++ )
+        for( int ighel = 0; ighel < fullParams.nGoodHel; ighel++ )
+          fullParams.goodHelFlavor[iflavor][ighel / 64] |= 1ULL << ( ighel % 64 );
       sigmaKin( fullParams, allmomenta, allcouplings, iflavorVec, allrndhel, allrndcol,
                 allChannelIds, allrnddiagram, allMEs, allselhel, allselcol,
                 allNumerators, allDenominators, allDiagramIdsOut, mulChannelWeight,
