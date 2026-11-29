@@ -54,6 +54,41 @@ class TestMultiCore(unittest.TestCase):
         self.assertEqual(len(raised), 1)
         self.assertIn('non zero status', str(raised[0]))
 
+    def test_gpu_environment_not_passed_to_python_job(self):
+        """GPU subprocess settings must not become Python function kwargs."""
+        calls = []
+
+        def python_job(value):
+            calls.append(value)
+            return 0
+
+        with mock.patch.dict(os.environ,
+                             {'NVIDIA_VISIBLE_DEVICES': 'GPU-test'},
+                             clear=True):
+            multicore = cluster.MultiCore(nb_core=1,
+                                          cluster_temp_path=None)
+            multicore.submit(python_job, argument=['done'])
+            multicore.wait('.', lambda *args: None)
+
+        self.assertEqual(calls, ['done'])
+
+    def test_gpu_environment_is_passed_to_executable(self):
+        """GPU selection remains part of a submitted process environment."""
+        with tempfile.TemporaryDirectory() as tmpdir:
+            output = os.path.join(tmpdir, 'gpu.txt')
+            code = ('import os; open(%r, "w").write('
+                    'os.environ["CUDA_VISIBLE_DEVICES"])' % output)
+            with mock.patch.dict(os.environ,
+                                 {'NVIDIA_VISIBLE_DEVICES': 'GPU-test'},
+                                 clear=True):
+                multicore = cluster.MultiCore(nb_core=1,
+                                              cluster_temp_path=None)
+                multicore.submit(sys.executable, argument=['-c', code])
+                multicore.wait('.', lambda *args: None)
+
+            with open(output) as stream:
+                self.assertEqual(stream.read(), 'GPU-test')
+
     def test_gpu_env_python_function_job(self):
         """with visible GPUs, a python function job gets no 'env' argument,
         while an executable job still runs on one of the GPUs"""
