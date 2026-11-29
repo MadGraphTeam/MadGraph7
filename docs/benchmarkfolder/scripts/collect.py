@@ -113,6 +113,8 @@ STATUS_LINES = [
     'flavours (@twopw16): two octets with a jet to $4 dot 10^(-11)$, a singlet with an octet to '
     '$3 dot 10^(-12)$ at 8 GeV, $g g -> chi_(c 1) thin chi_(b 0)$ to $10^(-12)$, whose Born is '
     'the tree output\'s bit for bit. '
+    'The finite part of $e^+ e^- -> chi_(c 0) thin h_c$ equals finite differences of the virtual '
+    'away from threshold to $10^(-7)$, every loop group included (@fd2). '
     '`ONIA_NRQCD_CT` gives the MS-bar counterterm of the exchange. The poles are those of eq. (B.2) '
     'of the two-P-wave manuscript (@appb): its table 2 to all seven digits, each of its terms '
     'tested; for unequal constituent masses ($B_c$) the virtual has no self-like pole, as eq. (B.2) '
@@ -530,6 +532,12 @@ def summarize_pwave(folder):
                 qp_floor=summarize_qp_floor(folder))
 
 
+FD2_LABELS = {
+    'e+ e- > chic0(1|3P01) hc(1|1P11) [virt=QCD]': r'e^+ e^- -> chi_(c 0) thin h_c',
+    'g g > chic0(1|3P01) chic0(1|3P01) [virt=QCD]': r'g g -> chi_(c 0) thin chi_(c 0)',
+}
+
+
 def summarize_two_pwave(folder):
     """Two P-wave bound states (data/raw/two_pwave): the comparison of the
     Phase 0 derivation with He, Kniehl and Wang (hkw_phase0.json), and the
@@ -579,8 +587,13 @@ def summarize_two_pwave(folder):
                         double_dev=abs(x['double_norm'] - x['predicted_double_norm']),
                         finite=x['finite_norm'], code=x['ret_code'], time=x['time']))
     ggq.sort(key=lambda e: e['energy'])
+    # the mixed dual derivative against finite differences away from threshold
+    # (research/pwave_fd/pw2_fd_collect.py)
+    path = os.path.join(folder, 'fd2_mixed.json')
+    fd2 = json.load(open(path)) if os.path.exists(path) else {}
     return dict(kernel=hkw['kernel'], eq5=eq5, eq5_fit_J1=hkw['eq5_fit_J1'], ee=ee, gg=gg, gg_qp=ggq,
-                appb=summarize_appendix_b(folder), v16=summarize_two_pwave_v16(folder))
+                appb=summarize_appendix_b(folder), v16=summarize_two_pwave_v16(folder),
+                fd2=[dict(name=k, label=FD2_LABELS[v['process']], **v) for k, v in fd2.items()])
 
 
 def qp_check_row(r, modes):

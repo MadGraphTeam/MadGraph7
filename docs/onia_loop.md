@@ -374,7 +374,8 @@ output standalone etac_aa
 
 The tree level is that of the onia decays (`onia_decay`): the incoming
 constituents with momentum P/2 each, their spin projector
-`ONIA_PROJ_IN` (ubar(p1) Gamma' v(p2), an incoming polarisation), for a P wave
+`ONIA_PROJ_IN` (ubar(p1) Gamma' v(p2), an incoming polarisation; in
+`onia_loop.f` `ONIA_LOOP_PROJ_IN`), for a P wave
 the incoming polarisation vectors as directions of the relative momentum, and
 the decay LDME `<O_H>` of `Block ldme_decay` of the onia card (for a colour
 singlet 2 Nc |R(0)|^2/(4 pi) for an S wave, 2 Nc 3 |R'(0)|^2/(4 pi) for a P
@@ -844,9 +845,12 @@ passes, and the computed poles match the prediction:
 
 Three further checks:
 - **State order.** The other order of the two states gives the same virtual.
-- **Finite part.** At a relative momentum q != 0, the mixed dual derivative
-  agrees with finite differences
-  (`docs/benchmarkfolder/research/pwave_fd/README.md`).
+- **Finite part.** At relative momenta q1, q2 != 0 of the two pairs, the
+  mixed dual derivative of the whole virtual (every loop group and the
+  counterterms) agrees with mixed central differences to 1e-7, the floor of
+  the double-precision differences (`e+ e- > chic0 hc` with TIRust da7902b
+  and the bridge patch v16; the pin refuses some raised-power pentagons
+  there; `docs/benchmarkfolder/research/pwave_fd/README.md`).
 - **Quadruple precision** (`research/two_pwave/qp_check.py`, TIRust d5442e6,
   four points at 7, 10.58 and 30 GeV):
   - The QP 1/eps coefficient matches the prediction to 1e-15 to 2e-14, where

@@ -674,6 +674,36 @@ the derivation's own tree amplitudes, with no MadLoop code.
     (`research/two_pwave/FIXTURES.md`).
 ]
 
+=== The finite part against finite differences <fd2>
+
+No finite part is published, but the virtual can be checked against itself
+away from threshold (`research/pwave_fd`, `fd2_patch.py`,
+`pw2_fd_driver.f`). At relative momenta $q_(0 1), q_(0 2) != 0$ of the two
+pairs every loop integral is an ordinary one, and the mixed derivative that
+MadLoop's duals give, with the doubled, tripled and two doubled lines and the
+counterterms, must equal the mixed central difference of the virtual at
+$q_(0 1) plus.minus h e_1$, $q_(0 2) plus.minus h e_2$ with the same frozen Born
+weights (Richardson with $h$ and $h\/2$, summed over two directions $e$
+perpendicular to each $q_0$). The bound states have the masses
+$2 sqrt(m^2 + q^2)$, so every leg stays on its mass shell. All loop groups
+are compared; the first version of the check (TIRust 59aee45) had to leave
+out the pentagons, and found the rank bug of the two-P-wave polynomial
+routines (the tripled and two doubled terms of the boxes were dropped). For
+$g g -> chi_(c 0) thin chi_(c 0)$ the check is not feasible this way: at these
+relative momenta its first dual evaluation had not finished after 35 minutes,
+and a step needs 34 evaluations.
+
+#figure(caption: [The mixed dual derivative of the two-P-wave virtual against mixed central differences, $sqrt(s) = 10.58$ GeV, $q_(0 1) = (0.3, 0.2, 0.4)$, $q_(0 2) = (-0.25, 0.35, 0.15)$ GeV, $mu_R = sqrt(s)$, double precision (`CTModeRun` 1): the relative difference of the finite part and of the 1/ε and 1/ε² coefficients at each step $h$, and the return code of the dual derivative. Below about $4 dot 10^(-3)$ GeV the rounding of the second difference grows like $1\/h^2$ (the parts of the virtual are far larger than its total); above, the difference is the floor of the double-precision finite differences. On the pin `6ba4b53` TIRust refuses pentagons with raised powers at these points (code 410), so that the dual derivative misses them.])[
+  #tstyle(table(columns: 7,
+    stroke: tstroke, fill: thead-fill, align: (left, left, right, right, right, right, center),
+    [Process], [TIRust], [$h$ (GeV)], [finite part], [1/ε], [1/ε²], [code],
+    ..two.fd2.map(e => e.runs.map(r => (
+      lbl(e),
+      raw(e.tirust), sci(r.h, d: 1),
+      sci(r.reldiff.at(0)), sci(r.reldiff.at(1)), if r.reldiff.at(2) == 0 [—] else { sci(r.reldiff.at(2)) },
+      str(r.dual2_code)))).flatten()))
+] <tab:fd2>
+
 === The manuscript's appendix B <appb>
 
 #let ab = two.appb
