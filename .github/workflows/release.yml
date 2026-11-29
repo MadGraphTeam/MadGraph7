@@ -189,6 +189,13 @@ jobs:
   pyamplicol:
     needs: require_green_ci
     uses: ./.github/workflows/pyamplicol.yml
+    # pyamplicol.yml declares actions: write (its PR fail-fast step cancels
+    # runs). A called workflow cannot ask for more than its caller grants, and
+    # the workflow-level actions: read above made v0.4.0's release run die with
+    # startup_failure before any job started. Grant it to this job only.
+    permissions:
+      actions: write
+      contents: read
     with:
       full_matrix: true
 
