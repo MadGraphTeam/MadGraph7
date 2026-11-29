@@ -2081,6 +2081,15 @@ def lower_counterterm_vertices(
             sort_keys=True,
         ).encode()
     ).hexdigest()
+    # The lowered model keeps its source model's restriction-simplification
+    # record (the guards, the record flag, the removed couplings): lowering
+    # adds counterterm vertices, couplings and parameters but simplifies no
+    # restriction, so the source's guards are exactly its own, and a lowered
+    # model written and compiled again is trusted as its source is
+    # (``require_specialization_record``). Dropped on purpose: the raw NLO
+    # sidecar (the lowered model is the tree model of a counterterm program,
+    # never a loop source of its own) and the serialised path and prepared
+    # bundle (they describe the source's files, not this content).
     lowered = CompiledModel(
         source={**compiled.source, "counterterm_lowering": digest},
         producer=compiled.producer,
@@ -2097,6 +2106,9 @@ def lower_counterterm_vertices(
             "counterterm_lowering": time.perf_counter() - started,
         },
         conversion_seconds=compiled.conversion_seconds,
+        specialization_guards=compiled.specialization_guards,
+        specialization_record=compiled.specialization_record,
+        removed_couplings=compiled.removed_couplings,
     )
     return CountertermLoweredModel(
         lowered,
