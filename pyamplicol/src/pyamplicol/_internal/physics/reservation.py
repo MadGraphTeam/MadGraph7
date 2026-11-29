@@ -56,15 +56,25 @@ pyAmpliCol from inside a Python signal handler is not a supported use either.
 
 On the calling thread itself (inline) only when no helper may run. In
 licensed mode: a helper start attempted in this process that failed, an
-interpreter that is finalising, or a call on the helper itself. A forked
-child gets its own helper at fork time (an ``os.register_at_fork`` hook,
-before any user code, never on a claim's path), unless it was forked during
-a claim; a process with no recorded start attempt (a child before that hook
-has run, called from an at-fork handler registered earlier) is refused,
-typed and transiently (``SymbolTableNotReady``), before anything is
-registered. In restricted mode always: an interruption in the middle of a
-claim's registrations leaves a partial block, that claim fails, and every
-later one refuses, typed, saying the reservation was interrupted and the
+interpreter that is finalising, or a call on the helper itself. The start
+(``_start_helper``) is one function, keyed by process id and idempotent: the
+import calls it, a forked child's at-fork hook calls it (before any user
+code), and so does any allocator entry that finds no start for its process
+id (a child forked before that hook was registered, or whose hook was
+interrupted), before its claim begins and holding nothing of the allocator,
+never on a claim's path. Its "starting" mark names its owner and is removed
+in a ``finally`` when the start does not complete, so no abandoned mark
+exists. ``SymbolTableNotReady`` (typed, transient, before anything is
+registered) is raised only while something that will end is under way: a
+forked child's fork handlers before pyAmpliCol's own hook has run (an at-fork
+handler registered before pyAmpliCol was imported, which runs first; known
+from pyAmpliCol's own ``before`` and last ``after_in_child`` handlers), or a
+start in progress on another live call. A start made by an entry cannot
+recreate the waits ruled out above: the entry waits for no claim and holds
+nothing a claim or the new thread needs (``_Helper.serve`` imports nothing).
+In restricted mode always: an interruption in the middle of a claim's
+registrations leaves a partial block, that claim fails, and every later one
+refuses, typed, saying the reservation was interrupted and the
 process must be restarted. A child forked while a claim was in progress, in
 any thread, finds that claim owned by its parent and refuses with
 ``SymbolTableForkError``; a thread waiting for a claim in a forked child (a
@@ -108,7 +118,7 @@ import math
 import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
-from functools import wraps
+from functools import partial, wraps
 from os import PathLike
 from queue import SimpleQueue
 from threading import Lock, RLock, Thread, get_ident
@@ -182,6 +192,13 @@ _SYMBOLICA_THREADS: dict[int, int] = {}
 # The mode decided when this module was imported (``_licensed``); a forked
 # child inherits it, and its at-fork hook never asks Symbolica.
 _MODE: list[bool] = []
+# Non-empty from this module's ``before`` at-fork handler in the forking
+# process until, in the child, this module's last ``after_in_child`` handler
+# (in the parent, ``after_in_parent``). All three are C callables (a
+# ``functools.partial`` of ``set.add``, ``set.clear``): no Python code, so no
+# signal handler, runs inside them, and the child's mark is cleared even when
+# an earlier handler, this module's own hook included, was interrupted.
+_FORKING: set[int] = set()
 # How long a waiter waits before it checks again (seconds).
 _SLICE = 0.05
 # Test hooks at the steps of a claim (``_hook``): point -> callable(what).
@@ -316,11 +333,19 @@ def _licensed(pid: int) -> bool:
 
 
 class SymbolTableNotReady(SymbolTableError):
-    """A pyAmpliCol call in a forked child before its fork-time
-    initialisation has run (transient: nothing was done)."""
+    """A pyAmpliCol call made while this process's helper start cannot be
+    attempted or is in progress: in a forked child before its fork-time
+    initialisation has run, or during another call's start (transient:
+    nothing was done)."""
 
 
-def _not_ready(what: str) -> Exception:
+def _not_ready(what: str, *, starting: bool = False) -> Exception:
+    if starting:
+        return SymbolTableNotReady(
+            f"{what} was called while another call of this process was starting "
+            "pyAmpliCol's symbol-table helper thread (its initialisation): "
+            "nothing was done. Call it again once that call has returned"
+        )
     return SymbolTableNotReady(
         f"{what} was called in a forked child before pyAmpliCol's fork-time "
         "initialisation had run (from an at-fork handler registered before "
@@ -345,11 +370,12 @@ def refuse_other_thread(what: str) -> None:
     included, before anything touches Symbolica.
 
     Licensed mode: no claim runs inline before this process's helper start
-    has been attempted. A process id with no helper entry and no recorded
-    start attempt (a forked child before pyAmpliCol's at-fork hook has run)
-    is refused, typed and transiently (``SymbolTableNotReady``): nothing is
-    registered, nothing is marked failed, and the call succeeds once the
-    fork handlers have run.
+    has been attempted, and the entry brings that start about itself when
+    no start was made for this process id (``_ensure_helper``), before any
+    claim. It is refused, typed and transiently (``SymbolTableNotReady``:
+    nothing is registered, nothing is marked failed) only in a forked child
+    whose fork handlers have not reached pyAmpliCol's own, or while another
+    call's start is in progress.
 
     Restricted mode (decided when pyAmpliCol was imported): record the first
     thread that uses Symbolica through pyAmpliCol, and refuse, typed, every
@@ -360,12 +386,7 @@ def refuse_other_thread(what: str) -> None:
 
     pid = os.getpid()
     if _licensed(pid):
-        helper = _HELPERS.get(pid)
-        starting = helper is not None and helper.thread is None
-        if (
-            helper is None or (starting and not helper.start_failed)
-        ) and not sys.is_finalizing():
-            raise _not_ready(what)
+        _ensure_helper(what)
         return
     activated = (
         " A Symbolica licence was activated in this process after pyAmpliCol was "
@@ -488,7 +509,11 @@ class _Helper:
 
     def __init__(self, pid: int) -> None:
         self.pid = pid
-        self.jobs: SimpleQueue[_Job[Any]] = SimpleQueue()
+        # The call that starts it (process id, thread): while ``thread`` is
+        # None and ``start_failed`` false, the entry is that call's
+        # "starting" mark (``_start_helper``).
+        self.starter = (pid, get_ident())
+        self.jobs: SimpleQueue[_Job[Any] | None] = SimpleQueue()
         self.thread: Thread | None = None
         # The start was attempted and gave no thread (or, in a child forked
         # during a claim, deliberately none): claims may then run inline.
@@ -497,6 +522,8 @@ class _Helper:
     def serve(self) -> None:
         while True:
             job = self.jobs.get()
+            if job is None:
+                return  # its start was interrupted: never published
             job.run()
             del job
 
@@ -524,11 +551,25 @@ class _Helper:
 
 
 def _start_helper() -> None:
-    """Start this process's helper when this module is imported and
-    Symbolica is unlocked for the package (never on a claim's path: a
-    thread's start takes the threading module's registry lock, which a
-    waiting caller may hold). Its target, ``_Helper.serve``, imports
-    nothing."""
+    """Attempt this process's helper start, once per process id (module
+    docstring): called when this module is imported, by the at-fork hook of
+    a forked child, and by an allocator entry that finds no start for its
+    process id (``_ensure_helper``), never on a claim's path (a thread's
+    start takes the threading module's registry lock, which a caller
+    waiting for a claim may hold). A no-op when an entry exists for this
+    process id, and in restricted mode. Its target, ``_Helper.serve``,
+    imports nothing.
+
+    The entry is created, as this call's "starting" mark, inside the
+    ``try`` whose ``finally`` removes it unless the start completed (a
+    thread, or a recorded failure): an interruption at any instruction (a
+    real Ctrl-C in an at-fork hook) leaves no mark, and the next entry
+    starts again. The removal is a test and a deletion without a call, so no
+    signal handler runs inside it; a thread started before the interruption
+    is then told to end (it was never published). A child forked while a
+    claim was in progress keeps its parent's owner and records a failed
+    start without a thread: every reserving call refuses with
+    ``SymbolTableForkError`` (``refuse_reentry``)."""
 
     pid = os.getpid()
     if S is None:
@@ -539,10 +580,21 @@ def _start_helper() -> None:
     if not licensed:
         return
     helper = _Helper(pid)
-    if _HELPERS.setdefault(pid, helper) is helper:
-        thread = start_auxiliary(helper.serve, name="pyamplicol-symbol-claims")
-        helper.thread = thread
-        helper.start_failed = thread is None
+    try:
+        if _HELPERS.setdefault(pid, helper) is helper:
+            holder = _STATE["owner"]
+            if holder is not None and holder[0] != pid:
+                helper.start_failed = True
+            else:
+                thread = start_auxiliary(helper.serve, name="pyamplicol-symbol-claims")
+                helper.thread = thread
+                helper.start_failed = thread is None
+    finally:
+        abandoned = helper.thread is None and not helper.start_failed
+        if abandoned and pid in _HELPERS and _HELPERS[pid] is helper:
+            del _HELPERS[pid]
+        if abandoned:
+            helper.jobs.put(None)
 
 
 def _after_fork_in_child() -> None:
@@ -550,46 +602,57 @@ def _after_fork_in_child() -> None:
     registered when this module is imported): in a forked child, on the
     forking thread, before any user code, and after the threading module's
     own hook (registered when it was imported, earlier) has reinitialised
-    its locks. A child forked while a claim was in progress keeps its
-    parent's owner, and every reserving call refuses with
-    ``SymbolTableForkError``. Otherwise, in licensed mode, the child gets
-    its own helper here, never on a claim's path (the per-process state is
-    keyed by process id; the mode is the parent's, Symbolica is not asked).
-    In restricted mode a child gets none (``refuse_other_thread``)."""
+    its locks. In licensed mode the child attempts its own helper start
+    here (``_start_helper``: the per-process state is keyed by process id;
+    the mode is the parent's, Symbolica is not asked). When this hook was
+    not registered yet at the fork, or did not complete, the child's first
+    allocator entry starts it (``_ensure_helper``). In restricted mode a
+    child gets none (``refuse_other_thread``)."""
 
-    if _STATE["owner"] is not None:
-        # No helper, recorded: every reserving call refuses (fork).
-        helper = _Helper(os.getpid())
-        helper.start_failed = True
-        _HELPERS.setdefault(helper.pid, helper)
-        return
     if _MODE and _MODE[0]:
         _start_helper()
 
 
-def _helper(what: str) -> _Helper | None:
-    """This process's helper; None when claims run inline (module
-    docstring). In licensed mode only: a helper start attempted in this
-    process that failed (a child forked during a claim records none, and is
-    refused anyway), an interpreter that is finalising, or a call on the
-    helper itself; a process with no recorded start attempt, or one whose
-    start is in progress, is refused transiently (``SymbolTableNotReady``).
-    In restricted mode: always None."""
+def _ensure_helper(what: str) -> _Helper | None:
+    """Licensed mode, at every allocator entry before its claim: this
+    process's helper entry, its start attempted by this call when no start
+    was made for this process id (``_start_helper``, holding nothing of the
+    allocator). Refused, typed and transiently (``SymbolTableNotReady``),
+    only in a forked child whose fork handlers have not reached
+    pyAmpliCol's (``_FORKING``: set in the forking process during
+    ``os.fork`` only, where an entry already exists for its process id),
+    and while another call's start is in progress (that call removes or
+    completes its mark when it ends). None when the interpreter is
+    finalising (claims then run inline)."""
 
     if sys.is_finalizing():
         return None
     pid = os.getpid()
     helper = _HELPERS.get(pid)
-    if helper is None:
-        if _licensed(pid):
+    while helper is None:
+        if _FORKING:
             raise _not_ready(what)
+        _start_helper()
+        helper = _HELPERS.get(pid)
+    if helper.thread is None and not helper.start_failed:
+        raise _not_ready(what, starting=True)
+    return helper
+
+
+def _helper(what: str) -> _Helper | None:
+    """This process's helper; None when claims run inline (module
+    docstring). In licensed mode only: a helper start attempted in this
+    process that failed (a child forked during a claim records one, and is
+    refused anyway), an interpreter that is finalising, or a call on the
+    helper itself; otherwise the entry's ``_ensure_helper`` (already made
+    by ``refuse_other_thread``, idempotent). In restricted mode: always
+    None."""
+
+    if sys.is_finalizing() or not _licensed(os.getpid()):
         return None
-    thread = helper.thread
-    if thread is None:
-        if helper.start_failed:
-            return None
-        raise _not_ready(what)
-    if thread.ident == get_ident():
+    helper = _ensure_helper(what)
+    thread = None if helper is None else helper.thread
+    if thread is None or thread.ident == get_ident():
         return None
     return helper
 
@@ -1110,4 +1173,13 @@ __all__ = [
 
 _start_helper()
 if hasattr(os, "register_at_fork"):
+    # The hook first, then the fork mark's handlers in one call: a fork
+    # between the two leaves the child no mark, and its hook (or its first
+    # entry) starts its helper; the mark's ``after_in_child`` runs after the
+    # hook, whether or not the hook completed.
     os.register_at_fork(after_in_child=_after_fork_in_child)
+    os.register_at_fork(
+        before=partial(_FORKING.add, 0),
+        after_in_parent=_FORKING.clear,
+        after_in_child=_FORKING.clear,
+    )

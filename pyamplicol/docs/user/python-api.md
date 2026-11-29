@@ -2152,12 +2152,15 @@ pyAmpliCol from inside a Python signal handler is not a supported use (as
 for any library that keeps locks), nor is calling it from inside a Python
 callback that Symbolica itself invokes (such a call during one of these
 steps raises `SymbolTableError`). A child forked in licensed mode gets its
-own helper thread at fork time and the same guarantees as its parent; a call
-made in the child before that (from an at-fork handler registered before
-pyAmpliCol was imported) raises `SymbolTableError` saying the child's
-initialisation has not finished, and succeeds once the fork handlers have
-run. A process forked while such a step is in progress raises
-`SymbolTableForkError` at its first reservation; fork before or after, or
+own helper thread, at fork time or, when that did not happen (a fork during
+pyAmpliCol's import, a Ctrl-C in the child's fork handlers), at its first
+pyAmpliCol call, and the same guarantees as its parent. Only a call made in
+the child before pyAmpliCol's own fork handler has run (from an at-fork
+handler registered before pyAmpliCol was imported), or while another call
+of the process is starting the helper, raises `SymbolTableError` saying the
+initialisation has not finished; it succeeds once the fork handlers have
+run, or that start has returned. A process forked while such a step is in
+progress raises `SymbolTableForkError` at its first reservation; fork before or after, or
 use the spawn start method. Exceptions injected into a thread from another
 thread (`PyThreadState_SetAsyncExc` and tools built on it) are out of scope.
 Using pyAmpliCol from several interpreters in one process is not supported.

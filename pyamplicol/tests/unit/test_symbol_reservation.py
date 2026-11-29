@@ -3864,7 +3864,7 @@ def test_a_call_from_an_earlier_at_fork_handler_is_refused_transiently(case):
 
 
 _NOT_READY = """
-import json, os, sys, tempfile
+import json, os, sys, tempfile, threading
 
 from symbolica import Expression, S
 
@@ -3880,13 +3880,34 @@ folder = tempfile.mkdtemp()
 saved = os.path.join(folder, "x.dat")
 S("not_ready_case::x").save(saved)
 pid = os.getpid()
-if case == "absent":
-    del r._HELPERS[pid]  # no helper entry, no recorded start attempt
-else:
-    r._HELPERS[pid] = r._Helper(pid)  # a start in progress
-before = len(Expression.get_all_symbol_names())
-seen = {}
-for label, call in (
+imported = r._HELPERS.pop(pid)  # no start made for this process id
+imported.jobs.put(None)  # the import's helper ends
+release, starting = threading.Event(), threading.Event()
+if case == "starting":
+    # A start genuinely in progress on another live thread.
+    real = r.start_auxiliary
+
+    def slow(*args, **kwargs):
+        starting.set()
+        release.wait(600)
+        return real(*args, **kwargs)
+
+    r.start_auxiliary = slow
+    starter = threading.Thread(target=r._start_helper)
+    starter.start()
+    starting.wait(600)
+elif case == "forking":
+    r._FORKING.add(0)  # a forked child before pyAmpliCol's fork handlers ran
+claims = []
+
+
+def claimed(what):
+    helper = r._HELPERS.get(pid)
+    claims.append(helper is not None and threading.current_thread() is helper.thread)
+
+
+r._HOOKS["claimed"] = claimed
+ENTRIES = (
     ("reserve_symbols", reserve_symbols),
     ("grow", lambda: r.grow(r.LOOP_CANONICAL_NAMESPACE, r.BLOCK + 1)),
     ("load_expression", lambda: r.load_expression(saved)),
@@ -3900,36 +3921,448 @@ for label, call in (
     ("heft plan", lambda: Generator().plan(
         "g g > H g g", model=ModelSource.built_in_sm_heft()
     )),
-):
-    try:
-        call()
-        seen[label] = "served"
-    except Exception as error:
-        seen[label] = type(error).__name__
-seen["table_unchanged"] = len(Expression.get_all_symbol_names()) == before
+)
+
+
+def each():
+    seen, messages = {}, set()
+    for label, call in ENTRIES:
+        try:
+            call()
+            seen[label] = "served"
+        except Exception as error:
+            seen[label] = type(error).__name__
+            messages.add(str(error))
+    return seen, sorted(messages)
+
+
+before = len(Expression.get_all_symbol_names())
+seen = {"first": None, "second": None}
+if case != "absent":
+    seen["first"], seen["messages"] = each()
+    seen["table_unchanged"] = len(Expression.get_all_symbol_names()) == before
+    seen["published_early"] = r.published()
+    release.set()
+    r._FORKING.clear()
+    if case == "starting":
+        starter.join(600)
+seen["second"], _messages = each()
+helper = r._HELPERS[pid]
+seen["helper_new"] = (
+    helper is not imported
+    and helper.thread is not None
+    and helper.thread.is_alive()
+    and helper.thread.name == "pyamplicol-symbol-claims"
+)
+seen["started_by_entry"] = helper.starter == (pid, threading.main_thread().ident)
+seen["claims"] = len(claims)
+seen["claims_on_helper"] = bool(claims) and all(claims)
 seen["published"] = r.published()
 seen["failed"] = r._STATE["failed"] is not None
 print(json.dumps(seen))
 """
 
 
-@pytest.mark.parametrize("case", ["absent", "starting"])
-def test_without_an_attempted_helper_start_every_allocator_entry_refuses(case):
-    """The invariant itself, in licensed mode: with no helper entry and no
-    recorded start attempt for the current process id (or a start still in
-    progress), every allocator entry (the reservation, a growth, a load, the
-    predicates, the three pools, the registry, the model compiler's and the
-    tensor normalisation's Symbolica set-up, a public HEFT plan) refuses
-    with ``SymbolTableNotReady`` and none registers a symbol; nothing is
-    published or failed."""
+@pytest.mark.parametrize("case", ["absent", "starting", "forking"])
+def test_an_entry_finds_or_starts_its_helper_and_refuses_only_while_one_is_under_way(
+    case,
+):
+    """The r14 invariant, in licensed mode, at every allocator entry (the
+    reservation, a growth, a load, the predicates, the three pools, the
+    registry, the model compiler's and the tensor normalisation's Symbolica
+    set-up, a public HEFT plan). ``absent``: no start was made for this
+    process id (on r13 every entry refused, for ever): the first entry
+    starts this process's helper itself, on the calling thread before its
+    claim, and every entry is served, each claim on that helper.
+    ``starting``: a start in progress on another live thread: every entry
+    refuses with ``SymbolTableNotReady`` naming it, registering nothing;
+    once that start has returned, every entry is served on its helper.
+    ``forking``: the fork mark of a child whose fork handlers have not
+    reached pyAmpliCol's: refused the same way; once the mark is cleared
+    (pyAmpliCol's last ``after_in_child`` handler), the entry starts the
+    helper and is served."""
 
     seen = _probe(_NOT_READY, case, timeout=600)
-    states = ("table_unchanged", "published", "failed")
-    entries = [key for key in seen if key not in states]
-    assert len(entries) == 11, seen
-    assert all(seen[key] == "SymbolTableNotReady" for key in entries), seen
-    assert seen["table_unchanged"] is True, seen
-    assert seen["published"] is False and seen["failed"] is False, seen
+    if case != "absent":
+        first = seen["first"]
+        assert len(first) == 11, seen
+        assert all(outcome == "SymbolTableNotReady" for outcome in first.values()), seen
+        wanted = "starting" if case == "starting" else "fork-time initialisation"
+        assert seen["messages"], seen
+        assert all(wanted in message for message in seen["messages"]), seen
+        assert seen["table_unchanged"] is True, seen
+        assert seen["published_early"] is False, seen
+    second = seen["second"]
+    assert len(second) == 11, seen
+    assert all(outcome == "served" for outcome in second.values()), seen
+    assert seen["helper_new"] is True, seen
+    assert seen["started_by_entry"] is (case != "starting"), seen
+    assert seen["claims"] > 0 and seen["claims_on_helper"] is True, seen
+    assert seen["published"] is True and seen["failed"] is False, seen
+
+
+# The r13 review's family, closed by generation (r14): the cases are the line
+# events a trace records, not a list kept by hand. ``list-a``: every line of
+# the package executed from the import's ``_start_helper()`` to the end of
+# the allocator module (the at-fork registrations), in the importing
+# process; ``list-b``: every line of the package executed by a forked
+# child's at-fork hook. ``run-a k``: os.fork() at event k; ``run-c k``: a
+# real SIGINT in the importing process at event k; ``run-b k``: a real
+# SIGINT in the child at event k of its hook. After each, two ordinary public
+# calls (a HEFT plan, a reservation) in the child and in the parent.
+_GENERATED = """
+import importlib.util, json, linecache, os, signal, sys, threading
+
+# mode: list-a | run-a (fork) | run-c (Ctrl-C in the importer): the import
+# tail of the allocator; list-b | run-b (Ctrl-C in the child): its at-fork
+# hook. index: the generated line event to act at.
+mode = sys.argv[1]
+index = int(sys.argv[2]) if len(sys.argv) > 2 else -1
+PACKAGE = os.path.realpath(
+    importlib.util.find_spec("pyamplicol").submodule_search_locations[0]
+)
+RESERVATION = os.path.join(PACKAGE, "_internal", "physics", "reservation.py")
+root = os.getpid()
+signal.signal(signal.SIGINT, signal.default_int_handler)
+events = []
+state = {"active": False, "done": False, "forked": None, "hook": None}
+_paths = {}
+
+
+def path_of(code):
+    name = code.co_filename
+    if name not in _paths:
+        _paths[name] = os.path.realpath(name)
+    return _paths[name]
+
+
+def ours(frame):
+    return path_of(frame.f_code).startswith(PACKAGE + os.sep)
+
+
+def at(frame):
+    path = path_of(frame.f_code)
+    events.append(
+        [
+            os.path.relpath(path, PACKAGE),
+            frame.f_lineno,
+            frame.f_code.co_name,
+            linecache.getline(path, frame.f_lineno).strip(),
+        ]
+    )
+    if len(events) - 1 != index:
+        return
+    if mode == "run-a":
+        state["done"] = True
+        state["forked"] = os.fork()
+    elif mode in ("run-b", "run-c"):
+        state["done"] = True
+        signal.raise_signal(signal.SIGINT)
+
+
+# The import: from the module-level start of the helper to the end of the
+# module (the hook registrations), every line of the package it executes.
+def import_global(frame, event, arg):
+    if state["done"] or not ours(frame):
+        return None
+    return import_local
+
+
+def import_local(frame, event, arg):
+    if state["done"]:
+        return None
+    code = frame.f_code
+    module = code.co_name == "<module>" and path_of(code) == RESERVATION
+    if event == "line":
+        if (
+            module
+            and not state["active"]
+            and linecache.getline(RESERVATION, frame.f_lineno).strip()
+            == "_start_helper()"
+        ):
+            state["active"] = True
+        if state["active"]:
+            at(frame)
+    elif event == "return" and module and state["active"]:
+        state["done"] = True
+    return import_local
+
+
+# The child's at-fork hook: every line of the package it executes.
+def child_global(frame, event, arg):
+    if os.getpid() == root or state["done"]:
+        return None
+    if frame.f_code is state["hook"]:
+        state["active"] = True
+    if not state["active"] or not ours(frame):
+        return None
+    return child_local
+
+
+def child_local(frame, event, arg):
+    if state["done"]:
+        return None
+    if event == "line":
+        at(frame)
+    elif event == "return" and frame.f_code is state["hook"]:
+        state["done"] = True
+    return child_local
+
+
+def work():
+    # Two ordinary public calls; every claim must run on this process's own
+    # helper (thread pyamplicol-symbol-claims, keyed by this process id).
+    from pyamplicol import Generator, ModelSource, reserve_symbols
+    from pyamplicol._internal.physics import reservation as r
+
+    pid = os.getpid()
+    claims = []
+
+    def claimed(what):
+        helper = r._HELPERS.get(pid)
+        thread = threading.current_thread()
+        claims.append(
+            helper is not None
+            and helper.pid == pid
+            and thread is helper.thread
+            and thread.name == "pyamplicol-symbol-claims"
+        )
+
+    r._HOOKS["claimed"] = claimed
+    seen = {}
+    for label, call in (
+        (
+            "plan",
+            lambda: Generator().plan(
+                "g g > H g g", model=ModelSource.built_in_sm_heft()
+            ),
+        ),
+        ("reserve", reserve_symbols),
+    ):
+        try:
+            call()
+            seen[label] = "served"
+        except BaseException as error:
+            seen[label] = type(error).__name__
+    r._HOOKS.pop("claimed", None)
+    seen["claims"] = len(claims)
+    seen["on_own_helper"] = bool(claims) and all(claims)
+    seen["published"] = r.published()
+    seen["failed"] = r._STATE["failed"] is not None
+    return seen
+
+
+def report(tag, value):
+    print(tag + " " + json.dumps(value), flush=True)
+
+
+if mode in ("list-a", "run-a", "run-c"):
+    interrupted = False
+    sys.settrace(import_global)
+    try:
+        from pyamplicol._internal.physics import reservation  # noqa: F401
+    except KeyboardInterrupt:
+        interrupted = True
+    sys.settrace(None)
+    if mode == "list-a":
+        report("EVENTS", events)
+        sys.exit(0)
+    event = events[index] if index < len(events) else None
+    if mode == "run-c":
+        seen = {"event": event, "interrupted": interrupted, "importer": work()}
+        report("RESULT", seen)
+        sys.exit(0)
+    pid = state["forked"]
+    if pid == 0:
+        try:
+            report("CHILD", work())
+        finally:
+            os._exit(0)
+    parent = work()
+    if pid is None:
+        report("RESULT", {"event": event, "forked": False, "parent": parent})
+        sys.exit(0)
+    _done, status = os.waitpid(pid, 0)
+    report(
+        "RESULT",
+        {"event": event, "forked": True, "parent": parent,
+         "child_exit": os.waitstatus_to_exitcode(status)},
+    )
+    sys.exit(0)
+
+# list-b / run-b: fork with the trace on; the child's hook is traced.
+from pyamplicol._internal.physics import reservation as r  # noqa: E402
+
+state["hook"] = r._after_fork_in_child.__code__
+sys.settrace(child_global)
+late = False
+try:
+    pid = os.fork()
+except KeyboardInterrupt:
+    # A Ctrl-C handled after the hook returned, on os.fork's return.
+    late = True
+    pid = 0 if os.getpid() != root else -1
+sys.settrace(None)
+if pid == 0:
+    try:
+        if mode == "list-b":
+            report("EVENTS", events)
+        else:
+            event = events[index] if index < len(events) else None
+            report("CHILD", {"event": event, "late": late, **work()})
+    finally:
+        os._exit(0)
+parent = work() if mode == "run-b" else None
+_done, status = os.waitpid(pid, 0)
+report("RESULT", {"parent": parent, "child_exit": os.waitstatus_to_exitcode(status)})
+"""
+
+
+def _generated(mode: str, index: int | None = None) -> dict:
+    arguments = [mode] if index is None else [mode, str(index)]
+    run = subprocess.run(
+        [sys.executable, "-c", _GENERATED, *arguments],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=900,
+    )
+    tagged: dict = {
+        "returncode": run.returncode,
+        "interrupted": "KeyboardInterrupt" in run.stderr,
+        "stderr": run.stderr[-600:],
+    }
+    for line in run.stdout.splitlines():
+        tag, _, value = line.partition(" ")
+        if tag in ("EVENTS", "CHILD", "RESULT"):
+            tagged[tag] = json.loads(value)
+    return tagged
+
+
+def _each_generated(mode: str, events: list) -> list[dict]:
+    from concurrent.futures import ThreadPoolExecutor
+
+    workers = max(1, min(8, (os.cpu_count() or 2) // 2))
+    with ThreadPoolExecutor(workers) as pool:
+        return list(pool.map(lambda k: _generated(mode, k), range(len(events))))
+
+
+def _served(seen: dict | None) -> bool:
+    # Both calls served, every claim on this process's own helper (nothing
+    # inline), published, nothing failed.
+    return (
+        seen is not None
+        and seen["plan"] == "served"
+        and seen["reserve"] == "served"
+        and seen["on_own_helper"] is True
+        and seen["published"] is True
+        and seen["failed"] is False
+    )
+
+
+def _import_tail_events() -> list:
+    events = _generated("list-a")["EVENTS"]
+    assert events[0][2:] == ["<module>", "_start_helper()"], events
+    assert events[-1][2] == "<module>" and "register_at_fork" in events[-1][3], events
+    assert any(event[2] == "_start_helper" for event in events), events
+    assert any(event[0].endswith("threads.py") for event in events), events
+    return events
+
+
+def test_a_fork_at_every_line_of_the_import_tail_leaves_child_and_parent_served():
+    """(a) os.fork() at every line executed from the import's helper start
+    to the end of the at-fork registrations (the module's tail,
+    ``_start_helper`` and what it calls in this package). The child finishes
+    the import, then its HEFT plan and reservation are served on its own
+    helper, nothing inline, no ``SymbolTableNotReady``; the parent serves
+    too. Among the cases: the r13 review's first schedule (a fork after the
+    parent's helper started, before its hook was registered), which failed
+    on r13."""
+
+    events = _import_tail_events()
+    assert any(
+        event[2:] == ["<module>", 'if hasattr(os, "register_at_fork"):']
+        for event in events
+    ), events
+    failures = []
+    for k, (event, result) in enumerate(
+        zip(events, _each_generated("run-a", events), strict=True)
+    ):
+        outcome = result.get("RESULT")
+        if not (
+            result["returncode"] == 0
+            and outcome is not None
+            and outcome["event"] == event
+            and outcome["forked"] is True
+            and outcome["child_exit"] == 0
+            and _served(result.get("CHILD"))
+            and _served(outcome["parent"])
+        ):
+            failures.append((k, event, result))
+    assert not failures, f"{len(failures)} of {len(events)} forks failed: {failures}"
+
+
+def test_a_ctrl_c_at_every_line_of_the_childs_fork_hook_leaves_the_child_served():
+    """(b) A real SIGINT in a forked child at every line executed by
+    pyAmpliCol's at-fork hook and the start it calls (in this package):
+    CPython reports the hook's ``KeyboardInterrupt`` and returns from the
+    fork; the child's HEFT plan and reservation are then served on its own
+    helper, nothing inline, no ``SymbolTableNotReady``; the parent serves
+    too. Among the cases: the r13 review's second schedule (the interrupt
+    after the helper entry was created, before the thread's start), which
+    failed on r13."""
+
+    events = _generated("list-b")["EVENTS"]
+    assert events[0][2] == "_after_fork_in_child", events
+    assert any(event[0].endswith("threads.py") for event in events), events
+    assert any(
+        event[2] == "_start_helper" and event[3].startswith("thread = start_auxiliary(")
+        for event in events
+    ), events
+    failures = []
+    for k, (event, result) in enumerate(
+        zip(events, _each_generated("run-b", events), strict=True)
+    ):
+        child, outcome = result.get("CHILD"), result.get("RESULT")
+        if not (
+            result["returncode"] == 0
+            and result["interrupted"]
+            and child is not None
+            and child["event"] == event
+            and _served(child)
+            and outcome is not None
+            and outcome["child_exit"] == 0
+            and _served(outcome["parent"])
+        ):
+            failures.append((k, event, result))
+    assert not failures, (
+        f"{len(failures)} of {len(events)} interrupts failed: {failures}"
+    )
+
+
+def test_a_ctrl_c_at_every_line_of_the_import_tail_leaves_the_importer_served():
+    """(a) for the importing process itself: a real SIGINT at every line of
+    the same range ends the import with ``KeyboardInterrupt``; the process's
+    HEFT plan and reservation (which import the allocator again) are then
+    served on its helper, nothing inline."""
+
+    events = _import_tail_events()
+    failures = []
+    for k, (event, result) in enumerate(
+        zip(events, _each_generated("run-c", events), strict=True)
+    ):
+        outcome = result.get("RESULT")
+        if not (
+            result["returncode"] == 0
+            and outcome is not None
+            and outcome["event"] == event
+            and outcome["interrupted"] is True
+            and _served(outcome["importer"])
+        ):
+            failures.append((k, event, result))
+    assert not failures, (
+        f"{len(failures)} of {len(events)} interrupts failed: {failures}"
+    )
 
 
 # The mode is fixed when pyAmpliCol is imported (r12 review, item 3).
