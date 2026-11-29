@@ -137,6 +137,21 @@ polynomial.f), not static: g g > chic0 chic0 has 0.8 GB of static data
 load. Their loop numerators reach rank R+2, and the
 polynomial routines are written for that rank (`loop_onia.loop_rank_increase`).
 
+**Options.** Three entries of an output's `Cards/MadLoopParams.dat` belong to
+the onia layer (other outputs ignore them; MadLoop prints their values with
+the others at its first call):
+
+| Option | Default | Outputs | Effect |
+|---|---|---|---|
+| `#PWaveExtendedPrecision` | `.FALSE.` | one P-wave bound state, TIRust with extended inputs | the double-precision passes in extended (80-bit) precision ("Extended precision" in How it works) |
+| `#OniaNRQCDCounterterm` | `.FALSE.` | two P-wave bound states, virtual or loop-induced | SLOOPMATRIX (and SLOOPMATRIX_THRES, SLOOPMATRIXHEL, ...) adds the MS-bar NRQCD counterterm of the dipole-dipole exchange, `ONIA_NRQCD_CT` ("Two P-wave states" in How it works; "Infrared pole of two P waves" for loop-induced processes); `.FALSE.`: the plain QCD result |
+| `#OniaNRQCDScale` | `-1.0d0` | the same | the NRQCD scale mu_L of that counterterm and of the one `check_sa` prints: in GeV if positive, -OniaNRQCDScale x MU_R if negative (-1: mu_L = MU_R); not zero (MadLoop stops) |
+
+The card's comments say the same; `banner.MadLoopParam` knows the three
+entries. In a program, `ONIA_NRQCD_CT_INCLUDED()` and `ONIA_NRQCD_SCALE()` (two
+P-wave outputs) return the last two, and `SLOOPMATRIX_NRQCD(P, MU_L, ANS)` adds
+the counterterm at any MU_L whatever the card says.
+
 Refused with an explanatory error:
 - more than two P-wave bound states, and states with L >= 2;
 - a bound state in the initial state other than a decaying one alone in
@@ -206,7 +221,9 @@ no Born, ANS(0) = 0), averaged and summed as at tree level.
   pairs in S-wave colour octets (b b~[3S1(8)] > c c~[1S0(8)] a for chib0 >
   hc a), which NRQCD absorbs into the colour-octet contributions. Each
   projected amplitude is A = a1/eps + a0, and SLOOPMATRIX returns the plain
-  one-loop result: ANS(1) = |a0|^2, the MS-bar subtracted |M|^2 at the NRQCD
+  one-loop result (by default; with the counterterm added with the option
+  OniaNRQCDCounterterm of MadLoopParams.dat, see the two-P-wave virtual
+  below): ANS(1) = |a0|^2, the MS-bar subtracted |M|^2 at the NRQCD
   scale mu_R, ANS(2) = 2 Re(a1 a0*) and ANS(3) = |a1|^2 (summed and
   averaged as |M|^2). At an NRQCD scale mu_L the subtracted |M|^2 is
   |a0 - a1 L|^2 = ANS(1) - L ANS(2) + L^2 ANS(3), L = ln(mu_R^2/mu_L^2).
@@ -250,8 +267,8 @@ no Born, ANS(0) = 0), averaged and summed as at tree level.
   not run it), while the plain one changes by 24-49% (the ln mu_R of a0):
   ANS(1) is the subtracted |M|^2 at mu_L = mu_R, and the mu_L dependence that
   remains is that of the colour-octet contributions. `SLOOPMATRIX_NRQCD` and
-  `SLOOPMATRIX_THRES_NRQCD` (see the two-P-wave virtual below) return ANS +
-  CT directly.
+  `SLOOPMATRIX_THRES_NRQCD`, or SLOOPMATRIX with OniaNRQCDCounterterm (see the
+  two-P-wave virtual below), return ANS + CT directly.
 - **Threshold.** After the colour projection a loop-induced amplitude has no
   Coulomb singularity at one loop (a gluon between the two constituents of
   a pair would be a second loop): single colour-stripped loop amplitudes do
@@ -764,23 +781,37 @@ PREC_FOUND and RET_CODE are those of the loop matrix element. For
 `e+ e- > chic0 hc`, whose whole 1/eps is the dipole-dipole term, the 1/eps of
 the result is 1e-11 of that of the virtual (at 10.6 GeV).
 
+SLOOPMATRIX itself adds the counterterm with the options of
+`MadLoopParams.dat` (both two-P-wave outputs; the others ignore them):
+
+| Option | Default | |
+|---|---|---|
+| `#OniaNRQCDCounterterm` | `.FALSE.` | `.TRUE.`: SLOOPMATRIX (and SLOOPMATRIXHEL, SLOOPMATRIX_THRES, ...) returns the result with the counterterm added, at the NRQCD scale below, with the J_z and helicities selected |
+| `#OniaNRQCDScale` | `-1.0d0` | mu_L in GeV if positive; if negative, -OniaNRQCDScale x MU_R (-1: mu_L = MU_R). Not zero |
+
+(`ONIA_NRQCD_CT_INCLUDED()` and `ONIA_NRQCD_SCALE()` return them;
+`SLOOPMATRIX_NRQCD` and `SLOOPMATRIX_THRES_NRQCD` add the counterterm at their
+own MU_L whatever OniaNRQCDCounterterm, which they suspend during their call.)
+
 `check_sa` of both two-P-wave outputs prints, after the matrix element, the
-counterterm and the result with it added, at the NRQCD scale mu_L =
-`MU_L_OVER_MU_R` x MU_R (a parameter at the top of `check_sa.f`, 1 by default:
-then the finite part of the counterterm is zero and the result keeps no
-dipole-dipole pole); the loop-induced one also prints the poles of the
-matrix element. `result.dat` has the keys (after `2EPS`):
+counterterm at the NRQCD scale of OniaNRQCDScale and the result with it (with
+OniaNRQCDCounterterm the matrix element itself, and then also the result
+without it); at the default scale mu_L = MU_R the finite part of the
+counterterm is zero and the result keeps no dipole-dipole pole. The
+loop-induced one also prints the poles of the matrix element. `result.dat` has
+the keys (after `2EPS`):
 
 | Key | Value |
 |---|---|
 | `NRQCD_MU_L` | the NRQCD scale mu_L (GeV) |
+| `NRQCD_INCLUDED` | 1 if the matrix element includes the counterterm (OniaNRQCDCounterterm; then FIN = SUM_FIN), else 0 |
 | `CT_FIN`, `CT_1EPS`, `CT_2EPS` | the counterterm CT(1:3) of `ONIA_NRQCD_CT` (the virtual's CT_2EPS = 0) |
 | `SUM_FIN`, `SUM_1EPS`, `SUM_2EPS` | the matrix element plus the counterterm |
 
 normalised as `FIN`, `1EPS`, `2EPS` of the same file: by Born x alpha_s/(2 pi)
 for the virtual (alpha_s/(2 pi) without a Born), not for a loop-induced process.
 `process_checks.LoopMatrixElementEvaluator.parse_check_output` (format
-`'dict'`) returns them as `nrqcd_mu_l`, `nrqcd_ct_finite`, `nrqcd_ct_1eps`,
+`'dict'`) returns them as `nrqcd_mu_l`, `nrqcd_included`, `nrqcd_ct_finite`, `nrqcd_ct_1eps`,
 `nrqcd_ct_2eps`, `nrqcd_sum_finite`, `nrqcd_sum_1eps`, `nrqcd_sum_2eps`, when
 present; other outputs write none, and the tuple format is unchanged.
 

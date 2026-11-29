@@ -73,6 +73,10 @@ C     times the unselected result.
       COMMON/ML5_0_PW_REFUSED/PW_REFUSED
       DATA PW_WARNED/.FALSE./
       SAVE PW_WARNED
+C     (OniaNRQCDCounterterm and OniaNRQCDScale: the NRQCD counterterm)
+      INCLUDE 'MadLoopParams.inc'
+      LOGICAL ML5_0_ONIA_NRQCD_CT_SUSPENDED
+      REAL*8 ML5_0_ONIA_NRQCD_SCALE
       INCLUDE 'onia_loop_data.inc'
 C     A physical helicity configuration (SLOOPMATRIXHEL): the J_z of
 C      each
@@ -168,6 +172,19 @@ C     precision).
       DO I=0,NSQUAREDSO
         ACCURACY(I)=1D0
       ENDDO
+      ENDIF
+C     Two P-wave bound states: with OniaNRQCDCounterterm
+C      (MadLoopParams.dat)
+C     the MS-bar NRQCD counterterm of the dipole-dipole exchange at the
+C     NRQCD scale OniaNRQCDScale added (ONIA_ADD_NRQCD_CT), with the
+C      J_z
+C     and helicities selected, before a selected configuration is
+C      scaled;
+C     not within SLOOPMATRIX_NRQCD, which adds it at its own scale
+      IF (ONIANRQCDCOUNTERTERM.AND.
+     &  .NOT.ML5_0_ONIA_NRQCD_CT_SUSPENDED(.FALSE.,.FALSE.)) THEN
+      CALL ML5_0_ONIA_ADD_NRQCD_CT(P_PHYS,
+     &   ML5_0_ONIA_NRQCD_SCALE(),ANS)
       ENDIF
       IF (HEL_PHYS.NE.-1) THEN
 C       As MadLoop's SLOOPMATRIXHEL and the tree-level SMATRIXHEL: one
@@ -3377,12 +3394,15 @@ C     SLOOPMATRIX(P_PHYS,ANS) with the NRQCD counterterm at the NRQCD
 C      scale
 C     MU_L added (ONIA_ADD_NRQCD_CT): the virtual (or the loop-induced
 C     |M|^2) without the pole of the dipole-dipole exchange, in the
-C     MS-bar scheme of NRQCD at MU_L
+C     MS-bar scheme of NRQCD at MU_L, whatever OniaNRQCDCounterterm
       IMPLICIT NONE
       INTEGER NEXTERNAL_PHYS
       PARAMETER (NEXTERNAL_PHYS=4)
       REAL*8 P_PHYS(0:3,NEXTERNAL_PHYS), MU_L, ANS(0:3,0:*)
+      LOGICAL ML5_0_ONIA_NRQCD_CT_SUSPENDED, SUSPENDED
+      SUSPENDED=ML5_0_ONIA_NRQCD_CT_SUSPENDED(.TRUE.,.TRUE.)
       CALL ML5_0_SLOOPMATRIX(P_PHYS,ANS)
+      SUSPENDED=ML5_0_ONIA_NRQCD_CT_SUSPENDED(.TRUE.,.FALSE.)
       CALL ML5_0_ONIA_ADD_NRQCD_CT(P_PHYS,MU_L,ANS)
       END
 
@@ -3391,17 +3411,20 @@ C     MS-bar scheme of NRQCD at MU_L
      & PREC_FOUND,RET_CODE)
 C     SLOOPMATRIX_THRES with the NRQCD counterterm at the NRQCD scale
 C      MU_L
-C     added (ONIA_ADD_NRQCD_CT); PREC_FOUND and RET_CODE are those of
-C      the
-C     loop matrix element
+C     added (ONIA_ADD_NRQCD_CT), whatever OniaNRQCDCounterterm;
+C      PREC_FOUND
+C     and RET_CODE are those of the loop matrix element
       IMPLICIT NONE
       INTEGER NEXTERNAL_PHYS
       PARAMETER (NEXTERNAL_PHYS=4)
       REAL*8 P_PHYS(0:3,NEXTERNAL_PHYS), MU_L, ANS(0:3,0:*)
       REAL*8 PREC_ASKED, PREC_FOUND(0:*)
       INTEGER RET_CODE
+      LOGICAL ML5_0_ONIA_NRQCD_CT_SUSPENDED, SUSPENDED
+      SUSPENDED=ML5_0_ONIA_NRQCD_CT_SUSPENDED(.TRUE.,.TRUE.)
       CALL ML5_0_SLOOPMATRIX_THRES(P_PHYS,ANS,PREC_ASKED,PREC_FOUND
      $ ,RET_CODE)
+      SUSPENDED=ML5_0_ONIA_NRQCD_CT_SUSPENDED(.TRUE.,.FALSE.)
       CALL ML5_0_ONIA_ADD_NRQCD_CT(P_PHYS,MU_L,ANS)
       END
 
@@ -3427,5 +3450,40 @@ C     pole.
       CALL ML5_0_ONIA_NRQCD_CT(P_PHYS,MU_L,CT(1:2))
       ANS(1:3,0)=ANS(1:3,0)+CT(1:3)
       IF (NSQUAREDSO.EQ.1) ANS(1:3,1)=ANS(1:3,1)+CT(1:3)
+      END
+
+      LOGICAL FUNCTION ML5_0_ONIA_NRQCD_CT_SUSPENDED(SET,VALUE)
+C     Whether SLOOPMATRIX leaves out the counterterm of
+C     OniaNRQCDCounterterm (during SLOOPMATRIX_NRQCD and
+C     SLOOPMATRIX_THRES_NRQCD); with SET, set to VALUE first
+      IMPLICIT NONE
+      LOGICAL SET, VALUE, SUSPENDED
+      DATA SUSPENDED/.FALSE./
+      SAVE SUSPENDED
+      IF (SET) SUSPENDED=VALUE
+      ML5_0_ONIA_NRQCD_CT_SUSPENDED=SUSPENDED
+      END
+
+      LOGICAL FUNCTION ML5_0_ONIA_NRQCD_CT_INCLUDED()
+C     Whether SLOOPMATRIX adds the NRQCD counterterm of the
+C      dipole-dipole
+C     exchange (OniaNRQCDCounterterm of MadLoopParams.dat)
+      IMPLICIT NONE
+      INCLUDE 'MadLoopParams.inc'
+      ML5_0_ONIA_NRQCD_CT_INCLUDED=ONIANRQCDCOUNTERTERM
+      END
+
+      REAL*8 FUNCTION ML5_0_ONIA_NRQCD_SCALE()
+C     The NRQCD scale mu_L of OniaNRQCDScale (MadLoopParams.dat): in
+C      GeV if
+C     positive, -OniaNRQCDScale times MU_R if negative
+      IMPLICIT NONE
+      INCLUDE 'MadLoopParams.inc'
+      INCLUDE 'coupl.inc'
+      IF (ONIANRQCDSCALE.GT.0D0) THEN
+        ML5_0_ONIA_NRQCD_SCALE=ONIANRQCDSCALE
+      ELSE
+        ML5_0_ONIA_NRQCD_SCALE=-ONIANRQCDSCALE*MU_R
+      ENDIF
       END
 

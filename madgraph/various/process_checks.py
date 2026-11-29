@@ -901,12 +901,14 @@ class LoopMatrixElementEvaluator(MatrixElementEvaluator):
         GeV exponent and the second value is a list of 4 momenta for all particles 
         involved. Return the answer in two possible formats, 'tuple' or 'dict'.
         With two P-wave bound states (MadLoop's onia layer) the 'dict' also
-        has, when check_sa writes them, the NRQCD scale nrqcd_mu_l, the
+        has, when check_sa writes them, the NRQCD scale nrqcd_mu_l, 1. if
+        the matrix element includes the counterterm (nrqcd_included), the
         NRQCD counterterm of the dipole-dipole exchange nrqcd_ct_finite,
         nrqcd_ct_1eps, nrqcd_ct_2eps and the sum with it nrqcd_sum_finite,
         nrqcd_sum_1eps, nrqcd_sum_2eps (normalised as finite, 1eps, 2eps)."""
 
-        nrqcd_keys = {'NRQCD_MU_L': 'nrqcd_mu_l', 'CT_FIN': 'nrqcd_ct_finite',
+        nrqcd_keys = {'NRQCD_MU_L': 'nrqcd_mu_l', 'NRQCD_INCLUDED': 'nrqcd_included',
+                      'CT_FIN': 'nrqcd_ct_finite',
                       'CT_1EPS': 'nrqcd_ct_1eps', 'CT_2EPS': 'nrqcd_ct_2eps',
                       'SUM_FIN': 'nrqcd_sum_finite', 'SUM_1EPS': 'nrqcd_sum_1eps',
                       'SUM_2EPS': 'nrqcd_sum_2eps'}

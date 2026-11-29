@@ -57,12 +57,22 @@ ANNOUNCEMENT:
        pairs in S-wave states (the dipole-dipole and P -> S terms of the virtual;
        colour-singlet and -octet P waves; to 1e-12), and ONIA_NRQCD_CT(P_PHYS,MU_L,CT(3)) returns
        the MS-bar NRQCD counterterm that cancels them (docs/onia_loop.md).
+   HS: MadLoop: new MadLoopParams.dat options for outputs with two P-wave bound states
+       (virtual and loop-induced; other outputs ignore them):
+       - #OniaNRQCDCounterterm (default .FALSE.): .TRUE. makes SLOOPMATRIX (and
+         SLOOPMATRIX_THRES, SLOOPMATRIXHEL, ...) return the result with the MS-bar NRQCD
+         counterterm of the dipole-dipole exchange added; .FALSE. the plain QCD result;
+       - #OniaNRQCDScale (default -1.0d0): its NRQCD scale mu_L, in GeV if positive,
+         -OniaNRQCDScale times MU_R if negative (-1: mu_L = MU_R); zero is refused.
+       They are in the card, MadLoopParamReader and banner.MadLoopParam
+       (docs/onia_loop.md, "Options").
    HS: MadLoop: two P-wave bound states (virtual and loop-induced): SLOOPMATRIX_NRQCD(P,MU_L,ANS)
        and SLOOPMATRIX_THRES_NRQCD return the result with the NRQCD counterterm of the
-       dipole-dipole exchange at the NRQCD scale MU_L added (ONIA_ADD_NRQCD_CT); check_sa
-       prints the counterterm and the sum (mu_L = MU_L_OVER_MU_R * MU_R) and writes them
-       to result.dat (NRQCD_MU_L, CT_FIN, CT_1EPS, CT_2EPS, SUM_FIN, SUM_1EPS, SUM_2EPS),
-       which parse_check_output reads (docs/onia_loop.md).
+       dipole-dipole exchange at the NRQCD scale MU_L added (ONIA_ADD_NRQCD_CT), whatever
+       OniaNRQCDCounterterm; check_sa prints the counterterm and the sum at the scale of
+       OniaNRQCDScale and writes them to result.dat (NRQCD_MU_L, NRQCD_INCLUDED, CT_FIN,
+       CT_1EPS, CT_2EPS, SUM_FIN, SUM_1EPS, SUM_2EPS), which parse_check_output reads
+       (docs/onia_loop.md).
    HS: Bug fix (MadLoop, bound states): check_sa of the decay of a bound state counted its
        two incoming constituents (NINCOMING=2 with the physical legs), so that it generated
        other kinematics (a 1 > 2 decay as 2 > 1); and check_sa of a loop-induced process

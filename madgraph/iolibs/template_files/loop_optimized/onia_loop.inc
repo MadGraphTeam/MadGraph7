@@ -68,6 +68,12 @@ C     times the unselected result.
       DATA PW_WARNED/.FALSE./
       SAVE PW_WARNED
 ## }
+## if(OniaPwave2){
+C     (OniaNRQCDCounterterm and OniaNRQCDScale: the NRQCD counterterm)
+      INCLUDE 'MadLoopParams.inc'
+      LOGICAL %(proc_prefix)sONIA_NRQCD_CT_SUSPENDED
+      %(real_dp_format)s %(proc_prefix)sONIA_NRQCD_SCALE
+## }
       INCLUDE 'onia_loop_data.inc'
 C     A physical helicity configuration (SLOOPMATRIXHEL): the J_z of each
 C     bound state (ONIA_SELECT_JZ) and the helicities of the other legs
@@ -201,6 +207,18 @@ C     precision).
           ACCURACY(I)=1D0
         ENDDO
       ENDIF
+## if(OniaPwave2){
+C     Two P-wave bound states: with OniaNRQCDCounterterm (MadLoopParams.dat)
+C     the MS-bar NRQCD counterterm of the dipole-dipole exchange at the
+C     NRQCD scale OniaNRQCDScale added (ONIA_ADD_NRQCD_CT), with the J_z
+C     and helicities selected, before a selected configuration is scaled;
+C     not within SLOOPMATRIX_NRQCD, which adds it at its own scale
+      IF (OniaNRQCDCounterterm.AND.
+     &  .NOT.%(proc_prefix)sONIA_NRQCD_CT_SUSPENDED(.FALSE.,.FALSE.)) THEN
+        CALL %(proc_prefix)sONIA_ADD_NRQCD_CT(P_PHYS,
+     &   %(proc_prefix)sONIA_NRQCD_SCALE(),ANS)
+      ENDIF
+## }
       IF (HEL_PHYS.NE.-1) THEN
 C       As MadLoop's SLOOPMATRIXHEL and the tree-level SMATRIXHEL: one
 C       configuration is not averaged over the initial helicities (the
@@ -6605,27 +6623,33 @@ C ----------------------------------------------------------------------
 C     SLOOPMATRIX(P_PHYS,ANS) with the NRQCD counterterm at the NRQCD scale
 C     MU_L added (ONIA_ADD_NRQCD_CT): the virtual (or the loop-induced
 C     |M|^2) without the pole of the dipole-dipole exchange, in the
-C     MS-bar scheme of NRQCD at MU_L
+C     MS-bar scheme of NRQCD at MU_L, whatever OniaNRQCDCounterterm
       IMPLICIT NONE
       INTEGER NEXTERNAL_PHYS
       PARAMETER (NEXTERNAL_PHYS=%(onia_nexternal_phys)d)
       %(real_dp_format)s P_PHYS(0:3,NEXTERNAL_PHYS), MU_L, ANS(0:3,0:*)
+      LOGICAL %(proc_prefix)sONIA_NRQCD_CT_SUSPENDED, SUSPENDED
+      SUSPENDED=%(proc_prefix)sONIA_NRQCD_CT_SUSPENDED(.TRUE.,.TRUE.)
       CALL %(proc_prefix)sSLOOPMATRIX(P_PHYS,ANS)
+      SUSPENDED=%(proc_prefix)sONIA_NRQCD_CT_SUSPENDED(.TRUE.,.FALSE.)
       CALL %(proc_prefix)sONIA_ADD_NRQCD_CT(P_PHYS,MU_L,ANS)
       END
 
       SUBROUTINE %(proc_prefix)sSLOOPMATRIX_THRES_NRQCD(P_PHYS,MU_L,ANS,PREC_ASKED,
      & PREC_FOUND,RET_CODE)
 C     SLOOPMATRIX_THRES with the NRQCD counterterm at the NRQCD scale MU_L
-C     added (ONIA_ADD_NRQCD_CT); PREC_FOUND and RET_CODE are those of the
-C     loop matrix element
+C     added (ONIA_ADD_NRQCD_CT), whatever OniaNRQCDCounterterm; PREC_FOUND
+C     and RET_CODE are those of the loop matrix element
       IMPLICIT NONE
       INTEGER NEXTERNAL_PHYS
       PARAMETER (NEXTERNAL_PHYS=%(onia_nexternal_phys)d)
       %(real_dp_format)s P_PHYS(0:3,NEXTERNAL_PHYS), MU_L, ANS(0:3,0:*)
       %(real_dp_format)s PREC_ASKED, PREC_FOUND(0:*)
       INTEGER RET_CODE
+      LOGICAL %(proc_prefix)sONIA_NRQCD_CT_SUSPENDED, SUSPENDED
+      SUSPENDED=%(proc_prefix)sONIA_NRQCD_CT_SUSPENDED(.TRUE.,.TRUE.)
       CALL %(proc_prefix)sSLOOPMATRIX_THRES(P_PHYS,ANS,PREC_ASKED,PREC_FOUND,RET_CODE)
+      SUSPENDED=%(proc_prefix)sONIA_NRQCD_CT_SUSPENDED(.TRUE.,.FALSE.)
       CALL %(proc_prefix)sONIA_ADD_NRQCD_CT(P_PHYS,MU_L,ANS)
       END
 
@@ -6656,5 +6680,38 @@ C     pole.
 ## }
       ANS(1:3,0)=ANS(1:3,0)+CT(1:3)
       IF (NSQUAREDSO.EQ.1) ANS(1:3,1)=ANS(1:3,1)+CT(1:3)
+      END
+
+      LOGICAL FUNCTION %(proc_prefix)sONIA_NRQCD_CT_SUSPENDED(SET,VALUE)
+C     Whether SLOOPMATRIX leaves out the counterterm of
+C     OniaNRQCDCounterterm (during SLOOPMATRIX_NRQCD and
+C     SLOOPMATRIX_THRES_NRQCD); with SET, set to VALUE first
+      IMPLICIT NONE
+      LOGICAL SET, VALUE, SUSPENDED
+      DATA SUSPENDED/.FALSE./
+      SAVE SUSPENDED
+      IF (SET) SUSPENDED=VALUE
+      %(proc_prefix)sONIA_NRQCD_CT_SUSPENDED=SUSPENDED
+      END
+
+      LOGICAL FUNCTION %(proc_prefix)sONIA_NRQCD_CT_INCLUDED()
+C     Whether SLOOPMATRIX adds the NRQCD counterterm of the dipole-dipole
+C     exchange (OniaNRQCDCounterterm of MadLoopParams.dat)
+      IMPLICIT NONE
+      INCLUDE 'MadLoopParams.inc'
+      %(proc_prefix)sONIA_NRQCD_CT_INCLUDED=OniaNRQCDCounterterm
+      END
+
+      %(real_dp_format)s FUNCTION %(proc_prefix)sONIA_NRQCD_SCALE()
+C     The NRQCD scale mu_L of OniaNRQCDScale (MadLoopParams.dat): in GeV if
+C     positive, -OniaNRQCDScale times MU_R if negative
+      IMPLICIT NONE
+      INCLUDE 'MadLoopParams.inc'
+      INCLUDE 'coupl.inc'
+      IF (OniaNRQCDScale.GT.0D0) THEN
+        %(proc_prefix)sONIA_NRQCD_SCALE=OniaNRQCDScale
+      ELSE
+        %(proc_prefix)sONIA_NRQCD_SCALE=-OniaNRQCDScale*MU_R
+      ENDIF
       END
 ## }

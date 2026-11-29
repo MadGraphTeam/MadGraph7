@@ -5226,6 +5226,17 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
                 for k, key in enumerate(('finite', 'single', 'double')):
                     self.assertLess(abs(with_ct[key] - r[key] - ct[k]), 1e-13 * r['finite'],
                                     (proc, key))
+                # SLOOPMATRIX itself with OniaNRQCDCounterterm (MadLoopParams.dat),
+                # at mu_L = 0.5 mu_R = M
+                onia_loop_check.set_reduction(outdir, [9], {'OniaNRQCDCounterterm': '.TRUE.',
+                                                            'OniaNRQCDScale': '-0.5d0'})
+                with_opt = onia_loop_check.run_points(pdir, points[:1], mu=2. * masses[0],
+                                                      warmup=0)[0]
+                onia_loop_check.set_reduction(outdir, [9], {'OniaNRQCDCounterterm': '.FALSE.',
+                                                            'OniaNRQCDScale': '-1.0d0'})
+                for k, key in enumerate(('finite', 'single', 'double')):
+                    self.assertLess(abs(with_opt[key] - r[key] - ct[k]), 1e-13 * r['finite'],
+                                    (proc, 'option', key))
             hel = onia_loop_check.run_points_hel(pdir, points[:1], mu=masses[0])[0]
             self.assertLess(abs(sum(c['finite'] for c in hel['configs']) / hel['helavg'] /
                                 hel['sum']['finite'] - 1.), 1e-12, proc)
@@ -5394,7 +5405,8 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
         - the finite part against the benchmark (at 10.58 GeV, the value of
           quadruple precision, which is the same at both points);
         - the NRQCD counterterm (ONIA_NRQCD_CT) removes the pole, and
-          SLOOPMATRIX_THRES_NRQCD returns the virtual with it added.
+          SLOOPMATRIX_THRES_NRQCD returns the virtual with it added, as
+          SLOOPMATRIX with OniaNRQCDCounterterm (MadLoopParams.dat).
         Needs TIRust with raised propagator powers, two of them dotted
         (TIRUST_LIB)."""
         cases = [(7.0, 1, 0.7215546628699606, 21.9602612422),
@@ -5430,6 +5442,17 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
         for k, key in enumerate(('finite', 'single', 'double')):
             self.assertLess(abs(with_ct[key] - plain[key] - ct[k]), 1e-13 * abs(plain['finite']),
                             key)
+        # SLOOPMATRIX itself with OniaNRQCDCounterterm (MadLoopParams.dat),
+        # at mu_L = 0.5 mu_R
+        outdir = os.path.dirname(os.path.dirname(pdir))
+        onia_loop_check.set_reduction(outdir, [9], {'OniaNRQCDCounterterm': '.TRUE.',
+                                                    'OniaNRQCDScale': '-0.5d0'})
+        with_opt = onia_loop_check.run_points(pdir, momenta[:1], warmup=0)[0]
+        onia_loop_check.set_reduction(outdir, [9], {'OniaNRQCDCounterterm': '.FALSE.',
+                                                    'OniaNRQCDScale': '-1.0d0'})
+        for k, key in enumerate(('finite', 'single', 'double')):
+            self.assertLess(abs(with_opt[key] - plain[key] - ct[k]), 1e-13 * abs(plain['finite']),
+                            ('option', key))
 
     def test_two_pwave_gg_loop_standalone(self):
         """One-loop QCD virtual of g g > chic0 chic0 (two P-wave bound

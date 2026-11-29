@@ -16,11 +16,12 @@ C
       INTEGER NPSPOINTS
       PARAMETER (NPSPOINTS = 4)
 ## if(OniaPwave2) {
-C Two P-wave bound states: the NRQCD scale mu_L of the MS-bar counterterm of
-C the dipole-dipole exchange printed below (ONIA_NRQCD_CT), in units of MU_R
-      REAL*8 MU_L_OVER_MU_R
-      PARAMETER (MU_L_OVER_MU_R = 1.0d0)
-      REAL*8 ONIA_CT(3), ONIA_MU_L, ONIA_NORM
+C Two P-wave bound states: the MS-bar NRQCD counterterm of the
+C dipole-dipole exchange printed below (ONIA_NRQCD_CT), at the NRQCD scale
+C OniaNRQCDScale of MadLoopParams.dat, and the sum with it
+      REAL*8 ONIA_CT(3), ONIA_SUM(3), ONIA_MU_L, ONIA_NORM
+      REAL*8 %(proc_prefix)sONIA_NRQCD_SCALE
+      LOGICAL %(proc_prefix)sONIA_NRQCD_CT_INCLUDED, ONIA_INCLUDED
 ## }
 
 C integer nexternal and number particles (incoming+outgoing) in the me 
@@ -304,19 +305,34 @@ C
 
 ## if(OniaPwave2) {
 C Two P-wave bound states: the MS-bar NRQCD counterterm of the
-C dipole-dipole exchange (ONIA_NRQCD_CT) at the NRQCD scale
-C mu_L = MU_L_OVER_MU_R*MU_R, and the result with it added (as
-C SLOOPMATRIX_NRQCD)
-      ONIA_MU_L=MU_L_OVER_MU_R*MU_R
+C dipole-dipole exchange (ONIA_NRQCD_CT) at the NRQCD scale OniaNRQCDScale
+C (MadLoopParams.dat), and the result with it (as SLOOPMATRIX_NRQCD); with
+C OniaNRQCDCounterterm the matrix element above includes it already
+      ONIA_MU_L=%(proc_prefix)sONIA_NRQCD_SCALE()
+      ONIA_INCLUDED=%(proc_prefix)sONIA_NRQCD_CT_INCLUDED()
       ONIA_CT(1:3)=0.0d0
       CALL %(proc_prefix)sONIA_NRQCD_CT(P,ONIA_MU_L,ONIA_CT(1:2))
+      IF (ONIA_INCLUDED) THEN
+        ONIA_SUM(1:3)=MATELEM(1:3,0)
+      ELSE
+        ONIA_SUM(1:3)=MATELEM(1:3,0)+ONIA_CT(1:3)
+      ENDIF
       write (*,*) "NRQCD counterterm of the dipole-dipole exchange, mu_L =", ONIA_MU_L
+      IF (ONIA_INCLUDED) THEN
+        write (*,*) " (included in the matrix element above:",
+     &   " OniaNRQCDCounterterm of MadLoopParams.dat)"
+      ENDIF
       write (*,*) "Counterterm finite    = ", ONIA_CT(1), " GeV^",-(2*nexternal-8)
       write (*,*) "Counterterm 1eps      = ", ONIA_CT(2), " GeV^",-(2*nexternal-8)
       write (*,*) "Counterterm 2eps      = ", ONIA_CT(3), " GeV^",-(2*nexternal-8)
-      write (*,*) "With counterterm finite = ", MATELEM(1,0)+ONIA_CT(1), " GeV^",-(2*nexternal-8)
-      write (*,*) "With counterterm 1eps   = ", MATELEM(2,0)+ONIA_CT(2), " GeV^",-(2*nexternal-8)
-      write (*,*) "With counterterm 2eps   = ", MATELEM(3,0)+ONIA_CT(3), " GeV^",-(2*nexternal-8)
+      write (*,*) "With counterterm finite = ", ONIA_SUM(1), " GeV^",-(2*nexternal-8)
+      write (*,*) "With counterterm 1eps   = ", ONIA_SUM(2), " GeV^",-(2*nexternal-8)
+      write (*,*) "With counterterm 2eps   = ", ONIA_SUM(3), " GeV^",-(2*nexternal-8)
+      IF (ONIA_INCLUDED) THEN
+        write (*,*) "Without counterterm finite = ", ONIA_SUM(1)-ONIA_CT(1), " GeV^",-(2*nexternal-8)
+        write (*,*) "Without counterterm 1eps   = ", ONIA_SUM(2)-ONIA_CT(2), " GeV^",-(2*nexternal-8)
+        write (*,*) "Without counterterm 2eps   = ", ONIA_SUM(3)-ONIA_CT(3), " GeV^",-(2*nexternal-8)
+      ENDIF
       write (*,*) "---------------------------------"
 ## }
       open(69, file="result.dat", err=976, action='WRITE')
@@ -344,12 +360,18 @@ C     (normalised as FIN)
         ONIA_NORM=AO2PI
       ENDIF
       write (69,'(a,1x,1ES30.15E3)') 'NRQCD_MU_L',ONIA_MU_L
+C     (1 when the matrix element includes the counterterm, FIN = SUM_FIN)
+      IF (ONIA_INCLUDED) THEN
+        write (69,'(a,1x,1ES30.15E3)') 'NRQCD_INCLUDED',1.0d0
+      ELSE
+        write (69,'(a,1x,1ES30.15E3)') 'NRQCD_INCLUDED',0.0d0
+      ENDIF
       write (69,'(a,1x,1ES30.15E3)') 'CT_FIN',ONIA_CT(1)/ONIA_NORM
       write (69,'(a,1x,1ES30.15E3)') 'CT_1EPS',ONIA_CT(2)/ONIA_NORM
       write (69,'(a,1x,1ES30.15E3)') 'CT_2EPS',ONIA_CT(3)/ONIA_NORM
-      write (69,'(a,1x,1ES30.15E3)') 'SUM_FIN',(MATELEM(1,0)+ONIA_CT(1))/ONIA_NORM
-      write (69,'(a,1x,1ES30.15E3)') 'SUM_1EPS',(MATELEM(2,0)+ONIA_CT(2))/ONIA_NORM
-      write (69,'(a,1x,1ES30.15E3)') 'SUM_2EPS',(MATELEM(3,0)+ONIA_CT(3))/ONIA_NORM
+      write (69,'(a,1x,1ES30.15E3)') 'SUM_FIN',ONIA_SUM(1)/ONIA_NORM
+      write (69,'(a,1x,1ES30.15E3)') 'SUM_1EPS',ONIA_SUM(2)/ONIA_NORM
+      write (69,'(a,1x,1ES30.15E3)') 'SUM_2EPS',ONIA_SUM(3)/ONIA_NORM
 ## }
       write (69,'(a6,1x,1ES30.15E3)') 'ASO2PI',AO2PI
       write (69,*) 'Export_Format Default'
