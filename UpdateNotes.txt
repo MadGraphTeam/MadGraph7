@@ -66,6 +66,11 @@ ANNOUNCEMENT:
    FS: coloured banner and prompt (plain = True in mg7_configuration.txt or --plain to
        turn it off) (#155).
 0.4.0 (XX/XX/XX):
+   OM: multicore runs (run_mode 2) on a machine that exposes GPUs (NVIDIA_VISIBLE_DEVICES,
+       ROCR_VISIBLE_DEVICES or MG5_GPU_VISIBLE_DEVICES set, as on a Slurm GPU node) no longer
+       fail at the first python job, for example the compilation of aMC@NLO, with
+       "compile_dir() got an unexpected keyword argument 'env'". The GPU assignment is now only
+       passed to executable jobs.
    OM: MLM: mg7's own clustering is the default again (set mlm mg7): FxFx's scales and measure,
        now reclustered as madevent does (clustering_history = "madevent") along a diagram drawn
        from its propagators (clustering_diagram_weight = "propagator"), with one matrix-element
