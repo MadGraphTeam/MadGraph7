@@ -240,10 +240,18 @@ typedef enum {
      * type: `double`, shape: `(helicity count, interference count, 2)` with the
      * interference count of `UMAMI_META_EW_SUDAKOV_INTERFERENCE_COUNT` */
     UMAMI_OUT_EW_SUDAKOV_INTERFERENCE,
+    /** the weight of each colour flow of `UMAMI_META_COLOR_COUNT`, in the
+     * order of the colour flows of the process, with which MC@NLO picks the
+     * colour flow of the Born: the squared colour-flow amplitude |J_c|^2 at
+     * leading colour, summed over helicities and coupling orders and averaged
+     * as `UMAMI_OUT_MATRIX_ELEMENT`, at the couplings of `UMAMI_IN_ALPHA_S` and
+     * `UMAMI_IN_G_EW`. The caller keeps the leading colour flows (provisional),
+     * type: `double`, shape: `(color count)` */
+    UMAMI_OUT_COLOR_FLOW_WEIGHTS,
 } UmamiOutputKey;
 
 /** Number of values in `UmamiOutputKey` */
-#define UMAMI_OUTPUT_KEY_COUNT (UMAMI_OUT_EW_SUDAKOV_INTERFERENCE + 1)
+#define UMAMI_OUTPUT_KEY_COUNT (UMAMI_OUT_COLOR_FLOW_WEIGHTS + 1)
 
 /** Implementation-defined pointer to a matrix element instance */
 typedef void* UmamiHandle;

@@ -1080,6 +1080,7 @@ TypeVec MatrixElementInstruction::signature(const ValueVec& args) const {
             break;
         case UMAMI_OUT_EW_SUDAKOV_DIAGONAL:
         case UMAMI_OUT_EW_SUDAKOV_LO2:
+        case UMAMI_OUT_COLOR_FLOW_WEIGHTS:
             dtype = DataType::dt_float64;
             shape = {output_size};
             break;

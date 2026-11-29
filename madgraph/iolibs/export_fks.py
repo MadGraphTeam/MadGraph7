@@ -179,6 +179,9 @@ def get_fks_configurations(fksborn, orders=None):
         ewsudakov (with --ewsudakov, see get_ewsudakov_info): the matrix
             elements of the Sudakov approximation of the EW corrections
 
+        born_color_flows (see get_born_color_flows): the colour flows of the
+            Born and whether each is leading, as MC@NLO picks them
+
     The Born is the real process without i, with i + j at the position of j.
     A Born without FKS configurations ([LOonly]) has none, not the fake one
     of fks_info.inc."""
@@ -238,7 +241,59 @@ def get_fks_configurations(fksborn, orders=None):
         }
     if getattr(fksborn, 'ewsudakov', False):
         data['ewsudakov'] = get_ewsudakov_info(fksborn)
+    if isinstance(fksborn.born_me, helas_objects.HelasMatrixElement):
+        data['born_color_flows'] = get_born_color_flows(fksborn.born_me)
     return data
+
+
+def get_born_color_flows(born_me):
+    """The colour flows of a Born matrix element as MC@NLO takes them, in the
+    order of the colour flows (and of jamp2) of the Born:
+
+        flows: per colour flow the colour and anticolour of each Born leg,
+            in the order of its momenta, ICOLUP of born_leshouche.inc
+        leading: whether each colour flow is leading, that is whether a Born
+            configuration (a diagram of born_conf.inc) contributes to it at
+            leading colour, ICOLAMP of born_coloramps.inc for any
+            configuration, as set_QCD_flows of montecarlocounter.f takes it
+
+    A Born without colour has one flow without colours."""
+    process = born_me['processes'][0]
+    legs = process.get_legs_with_decays()
+    nexternal, ninitial = born_me.get_nexternal_ninitial()
+    if not born_me.get('color_basis'):
+        return {'flows': [[[0, 0]] * nexternal], 'leading': [True]}
+    model = process.get('model')
+    representations = {
+        leg.get('number'): model.get_particle(leg.get('id')).get_color()
+        * (-1) ** (1 + leg.get('state'))
+        for leg in legs}
+    flows = [
+        [list(flow[leg.get('number')]) for leg in legs]
+        for flow in born_me.get('color_basis').color_flow_decomposition(
+            representations, ninitial)]
+    # the leading flows of each diagram, as get_icolamp_lines of export_v4
+    basis = born_me.get('color_basis').get_flow_basis()
+    max_nc = max(v[4] - v[5] for value in basis.values() for v in value)
+    diagram_flows = {}
+    for flow, element in enumerate(sorted(basis.keys())):
+        for diagram in basis[element]:
+            if diagram[4] - diagram[5] == max_nc:
+                diagram_flows.setdefault(diagram[0] + 1, set()).add(flow)
+    # the configurations of born_conf.inc: the diagrams with the fewest legs
+    # at their largest vertex, as write_born_conf_file
+    diagrams = born_me.get('base_amplitude').get('diagrams')
+    minvert = min(max(len(vertex.get('legs')) for vertex in diagram.get('vertices'))
+                  for diagram in diagrams)
+    leading = set()
+    for index, diagram in enumerate(diagrams):
+        if any(len(vertex.get('legs')) > minvert
+               for vertex in diagram.get('vertices')):
+            continue
+        number = born_me.get('diagrams')[index].get('number')
+        leading |= diagram_flows.get(number, set())
+    return {'flows': flows,
+            'leading': [flow in leading for flow in range(len(flows))]}
 
 
 def get_ewsudakov_lo(fksborn):

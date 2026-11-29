@@ -428,6 +428,11 @@ PYBIND11_MODULE(_madspace_py, m) {
             pydoc::doc("MatrixElementApi::ew_sudakov_interference_count")
         )
         .def(
+            "color_count",
+            &MatrixElementApi::color_count,
+            pydoc::doc("MatrixElementApi::color_count")
+        )
+        .def(
             "helicity_count",
             &MatrixElementApi::helicity_count,
             pydoc::doc("MatrixElementApi::helicity_count")
@@ -644,6 +649,7 @@ PYBIND11_MODULE(_madspace_py, m) {
              {"ew_sudakov_lo2", UMAMI_OUT_EW_SUDAKOV_LO2},
              {"ew_sudakov_derivatives", UMAMI_OUT_EW_SUDAKOV_DERIVATIVES},
              {"ew_sudakov_interference", UMAMI_OUT_EW_SUDAKOV_INTERFERENCE},
+             {"color_flow_weights", UMAMI_OUT_COLOR_FLOW_WEIGHTS},
          }) {
         umami_output_keys[name] = key;
     }
@@ -656,6 +662,7 @@ PYBIND11_MODULE(_madspace_py, m) {
              {"squared_order_count", UMAMI_META_SQUARED_ORDER_COUNT},
              {"color_representations", UMAMI_META_COLOR_REPRESENTATIONS},
              {"helicity_count", UMAMI_META_HELICITY_COUNT},
+             {"color_count", UMAMI_META_COLOR_COUNT},
              {"ew_sudakov_interference_count",
               UMAMI_META_EW_SUDAKOV_INTERFERENCE_COUNT},
          }) {
@@ -3189,6 +3196,20 @@ PYBIND11_MODULE(_madspace_py, m) {
             pydoc::doc("NLOScale::with_particle_count")
         );
 
+    py::classh<MCatNLOColorFlow, FunctionGenerator>(
+        m, "MCatNLOColorFlow", pydoc::doc("MCatNLOColorFlow")
+    )
+        .def(
+            py::init<const std::vector<bool>&>(),
+            py::arg("leading"),
+            pydoc::doc("MCatNLOColorFlow::MCatNLOColorFlow")
+        )
+        .def(
+            "leading",
+            &MCatNLOColorFlow::leading,
+            pydoc::doc("MCatNLOColorFlow::leading")
+        );
+
     py::classh<FKSCrossSection, FunctionGenerator> fks_cross_section(
         m, "FKSCrossSection", pydoc::doc("FKSCrossSection")
     );
@@ -3519,6 +3540,7 @@ PYBIND11_MODULE(_madspace_py, m) {
             {"ew_sudakov_lo2_out", MatrixElement::ew_sudakov_lo2_out},
             {"ew_sudakov_derivatives_out", MatrixElement::ew_sudakov_derivatives_out},
             {"ew_sudakov_interference_out", MatrixElement::ew_sudakov_interference_out},
+            {"color_flow_weights_out", MatrixElement::color_flow_weights_out},
         }
     );
     matrix_element
@@ -3533,6 +3555,7 @@ PYBIND11_MODULE(_madspace_py, m) {
                 const std::vector<me_int_t>&,
                 std::size_t,
                 me_int_t,
+                std::size_t,
                 std::size_t,
                 std::size_t,
                 std::size_t,
@@ -3552,6 +3575,7 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::arg("color_pair_count") = 0,
             py::arg("helicity_count") = 0,
             py::arg("interference_count") = 0,
+            py::arg("color_flow_count") = 0,
             pydoc::doc("MatrixElement::MatrixElement")
         )
         .def(
@@ -3606,6 +3630,11 @@ PYBIND11_MODULE(_madspace_py, m) {
             "interference_count",
             &MatrixElement::interference_count,
             pydoc::doc("MatrixElement::interference_count")
+        )
+        .def(
+            "color_flow_count",
+            &MatrixElement::color_flow_count,
+            pydoc::doc("MatrixElement::color_flow_count")
         )
         .def("inputs", &MatrixElement::inputs, pydoc::doc("MatrixElement::inputs"))
         .def("outputs", &MatrixElement::outputs, pydoc::doc("MatrixElement::outputs"))

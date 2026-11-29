@@ -143,6 +143,13 @@ public:
         check_umami_status(status);
         return count;
     }
+    /// Number of color flows, those of the color index and of the color-flow
+    /// weights.
+    std::size_t color_count() const {
+        int count;
+        check_umami_status(_functions.get_meta(UMAMI_META_COLOR_COUNT, &count));
+        return count;
+    }
     /// Number of helicity configurations.
     std::size_t helicity_count() const {
         int count;

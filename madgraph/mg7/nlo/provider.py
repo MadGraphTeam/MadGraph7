@@ -108,7 +108,8 @@ EWSUDAKOV_SOURCES = {
     EWSUDAKOV_INFO,
     EWSUDAKOV,
     EWSUDAKOV_WEIGHTS,
-) = range(13)
+    FLOWS,
+) = range(14)
 INT = np.dtype(np.int32)
 FLOAT = np.dtype(np.float64)
 
@@ -522,6 +523,21 @@ class FortranProvider:
         parts = out[:, self.size : self.size + counterterm].copy()
         parts = parts.view(np.complex128).reshape(-1, k, 2, self.size)
         return out[:, : self.size], parts, out[:, self.size + counterterm :]
+
+    def color_flows(self, momenta):
+        """The weights of the colour flows of the Born at Born kinematics
+        (batch, n, 4), (batch, colour flows): jamp2 of the Born, with which
+        MC@NLO picks the colour flow of the Born, at g = 1."""
+        momenta = self._momenta(momenta, self.particle_count - 1)
+        with self._timed("born", len(momenta)):
+            self._request(FLOWS, len(momenta), 1, momenta)
+            count = int(self._read(INT, 1)[0])
+            out = self._read(FLOAT, len(momenta) * count)
+        return out.reshape(len(momenta), count)
+
+    def color_flow_count(self):
+        """The number of colour flows of the Born."""
+        return self.color_flows(np.zeros((0, self.particle_count - 1, 4))).shape[1]
 
     def extra(self, momenta, fks_index):
         """The counterterm parts of the Born of the extra counterterm of the

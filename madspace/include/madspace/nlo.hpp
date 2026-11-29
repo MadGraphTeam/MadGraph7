@@ -2,7 +2,8 @@
 
 // The NLO classes of madspace: those that every subtraction scheme takes
 // (cuts, jets, scales, histograms, EW Sudakov), those of the FKS subtraction
-// (prefix fks_) and those of the Catani-Seymour dipoles (prefix cs_).
+// (prefix fks_), those of the Catani-Seymour dipoles (prefix cs_) and those of
+// MC@NLO (prefix mcatnlo_).
 #include "nlo/common.hpp"
 #include "nlo/cs_histograms.hpp"
 #include "nlo/cs_integrand.hpp"
@@ -22,4 +23,5 @@
 #include "nlo/iteration_state.hpp"
 #include "nlo/jets.hpp"
 #include "nlo/luminosity.hpp"
+#include "nlo/mcatnlo_color_flow.hpp"
 #include "nlo/scale.hpp"

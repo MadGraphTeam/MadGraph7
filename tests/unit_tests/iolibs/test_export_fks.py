@@ -497,6 +497,83 @@ class TestBornGscale(unittest.TestCase):
             self.assertEqual(power, '1' if name in gluon else '0', name)
 
 
+class TestBornColorFlows(unittest.TestCase):
+    """The colour flows of the Born and whether each is leading, which
+    fks_configurations.json carries for MC@NLO in madspace. The expected
+    values are those that MadFKS takes at run time (ICOLUP and the leading
+    flows of set_QCD_flows), as madspace/tests/test_data/mcatnlo has them."""
+
+    @classmethod
+    def setUpClass(cls):
+        interface = MGCmd.MasterCmd()
+        interface.do_import('model loop_sm')
+        interface.do_generate('g g > t t~ [real=QCD]')
+        interface.do_add('process u u~ > t t~ [real=QCD]')
+        interface.do_add('process e+ e- > u u~ [real=QCD]')
+        helas = fks_helas.FKSHelasMultiProcess(interface._fks_multi_proc)
+        cls.borns = {
+            tuple(leg['id'] for leg in me.born_me['processes'][0]['legs']):
+            me.born_me for me in helas.get_matrix_elements()}
+
+    def test_flows(self):
+        expected = {
+            (21, 21, 6, -6): (
+                [[[501, 502], [502, 503], [501, 0], [0, 503]],
+                 [[503, 502], [501, 503], [501, 0], [0, 502]]],
+                [True, True]),
+            # the flow of the colour-singlet exchange is subleading
+            (2, -2, 6, -6): (
+                [[[501, 0], [0, 501], [502, 0], [0, 502]],
+                 [[502, 0], [0, 501], [502, 0], [0, 501]]],
+                [False, True]),
+            (-11, 11, 2, -2): (
+                [[[0, 0], [0, 0], [501, 0], [0, 501]]], [True]),
+        }
+        for pdgs, (flows, leading) in expected.items():
+            data = export_fks.get_born_color_flows(self.borns[pdgs])
+            self.assertEqual(data, {'flows': flows, 'leading': leading}, pdgs)
+
+    def test_same_as_fortran(self):
+        """The flows of born_leshouche.inc and the leading flows of
+        born_coloramps.inc."""
+        exporter = object.__new__(export_fks.ProcessExporterFortranFKS)
+        exporter.proc_characteristic = {}
+        for pdgs, born_me in self.borns.items():
+            data = export_fks.get_born_color_flows(born_me)
+            with tempfile.TemporaryDirectory() as path:
+                filename = os.path.join(path, 'born_leshouche.inc')
+                exporter.write_born_leshouche_file(
+                    writers.FortranWriter(filename), born_me, None)
+                with open(filename) as stream:
+                    lines = stream.read()
+                filename = os.path.join(path, 'born_conf.inc')
+                _, mapconfigs, _ = exporter.write_born_conf_file(
+                    writers.FortranWriter(filename), born_me, None)
+            for flow, colours in enumerate(data['flows']):
+                for k in range(2):
+                    found = re.search(
+                        r'DATA \(ICOLUP\(%d,I,\s*%d\),I=1,\s*\d+\)/([-0-9, ]+)/'
+                        % (k + 1, flow + 1), lines, re.IGNORECASE)
+                    self.assertEqual(
+                        [int(v) for v in found.group(1).split(',')],
+                        [c[k] for c in colours], pdgs)
+            icolamp = exporter.get_icolamp_lines(mapconfigs, born_me, 1)
+            leading = [False] * len(data['flows'])
+            for line in icolamp:
+                values = line.split('/')[1].split(',')
+                for flow, value in enumerate(values):
+                    leading[flow] |= value == '.true.'
+            self.assertEqual(data['leading'], leading, pdgs)
+
+    def test_in_configurations(self):
+        born_me = self.borns[(21, 21, 6, -6)]
+        fksborn = SimpleNamespace(born_me=born_me, get_fks_info_list=lambda: [],
+                                  real_processes=[])
+        data = export_fks.get_fks_configurations(fksborn)
+        self.assertEqual(data['born_color_flows'],
+                         export_fks.get_born_color_flows(born_me))
+
+
 class TestSplitOrdersInfo(unittest.TestCase):
     """The coupling orders of orders.inc and amp_split_orders.inc, which
     fks_configurations.json also carries for MadSpace."""

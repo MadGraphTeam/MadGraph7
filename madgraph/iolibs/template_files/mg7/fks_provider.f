@@ -46,6 +46,9 @@ c   madspace.
 c - EWSUDAKOV_WEIGHTS: the weights of compute_ewsudakov of fks_singular.f
 c   at the Born of one configuration and a renormalization scale per
 c   point, for the tests.
+c - FLOWS: the number of colour flows of the Born and per point jamp2 of
+c   sborn_frame, the weights of the colour flows with which MC@NLO picks
+c   the flow of the Born (mc_born_flow_weight of mc_native_runtime.f).
 c A request is three integers (command, number of points, argument)
 c then its data, an answer is a status (0 for success) then its data,
 c all in the native byte order. Command 0 stops the server, 1 gives
@@ -161,6 +164,8 @@ c the sizes and the orders of the split-order positions.
             call provider_ewsudakov(header(2),header(3))
          case (12)
             call provider_ewsudakov_weights(header(2),header(3))
+         case (13)
+            call provider_flows(header(2),header(3))
          case default
             call write_status(1)
          end select
@@ -318,6 +323,38 @@ c diagrams of the channels.
       enddo
       call write_status(0)
       call write_reals(width*count,out)
+      deallocate(p,out)
+      end
+
+
+c The weights of the colour flows of the Born at count Born kinematics:
+c the number of colour flows, then per point jamp2(1:ncolor) of
+c sborn_frame (with the configuration nfks, which does not change them).
+      subroutine provider_flows(count,nfks)
+      use fks_provider_io
+      implicit none
+      include 'nexternal.inc'
+      include 'genps.inc'
+      double precision amp2(ngraphs),jamp2(0:ncolor)
+      common/to_amps/amp2,jamp2
+      logical calculatedBorn
+      common/ccalculatedBorn/calculatedBorn
+      integer count,nfks,k
+      integer(c_int32_t) values(1)
+      double precision, allocatable :: p(:,:,:),out(:,:)
+      double precision wme
+      allocate(p(0:3,nexternal-1,count),out(ncolor,count))
+      call read_reals(4*(nexternal-1)*count,p)
+      call provider_configuration(nfks)
+      do k=1,count
+         calculatedBorn=.false.
+         call sborn_frame(p(0,1,k),wme)
+         out(:,k)=jamp2(1:ncolor)
+      enddo
+      call write_status(0)
+      values(1)=ncolor
+      call write_ints(1,values)
+      call write_reals(ncolor*count,out)
       deallocate(p,out)
       end
 

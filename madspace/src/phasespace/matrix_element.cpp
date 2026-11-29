@@ -45,7 +45,8 @@ MatrixElement::MatrixElement(
     std::size_t squared_order_count,
     std::size_t color_pair_count,
     std::size_t helicity_count,
-    std::size_t interference_count
+    std::size_t interference_count,
+    std::size_t color_flow_count
 ) :
     FunctionGenerator(
         "MatrixElement",
@@ -244,6 +245,11 @@ MatrixElement::MatrixElement(
                         )
                     );
                     break;
+                case color_flow_weights_out:
+                    ret_types.push_back(
+                        "color_flow_weights", batch_float_array(color_flow_count)
+                    );
+                    break;
                 default:
                     throw std::invalid_argument("unknown output type");
                 }
@@ -260,6 +266,7 @@ MatrixElement::MatrixElement(
     _color_pair_count(color_pair_count),
     _helicity_count(helicity_count),
     _interference_count(interference_count),
+    _color_flow_count(color_flow_count),
     _sample_random_inputs(sample_random_inputs),
     _channel(channel),
     _frame_mask(
@@ -318,6 +325,9 @@ MatrixElement::MatrixElement(
             "the interferences of the EW Sudakov approximation need interference "
             "amplitudes"
         );
+    }
+    if (has_output(color_flow_weights_out) && color_flow_count == 0) {
+        throw std::invalid_argument("the colour-flow weights need colour flows");
     }
     if (!_frame_mask.empty() &&
         std::find(inputs.begin(), inputs.end(), spin_vectors_in) != inputs.end()) {
@@ -519,6 +529,10 @@ NamedVector<Value> MatrixElement::build_function_impl(
         case ew_sudakov_interference_out:
             output_key = UMAMI_OUT_EW_SUDAKOV_INTERFERENCE;
             size_arg = _helicity_count;
+            break;
+        case color_flow_weights_out:
+            output_key = UMAMI_OUT_COLOR_FLOW_WEIGHTS;
+            size_arg = _color_flow_count;
             break;
         }
         matrix_args.push_back(static_cast<me_int_t>(output_key));

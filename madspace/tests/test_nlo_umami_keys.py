@@ -3,8 +3,8 @@ PythonFunction: the outputs per squared coupling order (squared_orders,
 color_correlated over the pairs of coloured legs, spin_correlated, loop), the
 inputs of the spin correlation (spin_legs, spin_vectors) and the electroweak
 coupling (g_ew), the outputs of the Sudakov approximation of the EW
-corrections per helicity combination, and the counts and colour
-representations a PythonFunction reports as metadata.
+corrections per helicity combination, the weights of the colour flows, and
+the counts and colour representations a PythonFunction reports as metadata.
 The function of the tests returns known arrays of its inputs, on several
 threads, so that the strides and offsets of the batch are those of the
 runtime."""
@@ -370,3 +370,52 @@ def test_ew_sudakov_outputs(context, inputs):
             element_outputs[3:],
             helicity_count=HELICITIES,
         )
+
+
+FLOWS = 3
+
+
+def test_color_flow_weights(context, inputs):
+    """The weights of the colour flows with the colour count of the metadata,
+    also through the constructor with the count as argument, and their
+    errors."""
+    momenta = inputs[0]
+    reference = np.arange(1, FLOWS + 1) * momenta[:, 0, 0][:, None] ** 2
+
+    def weights(p):
+        p = np.asarray(p)
+        return np.ascontiguousarray(np.arange(1, FLOWS + 1) * p[:, 0, 0][:, None] ** 2)
+
+    api = context.add_matrix_element(
+        ms.PythonFunction(
+            weights,
+            ["momenta"],
+            ["color_flow_weights"],
+            particle_count=PARTICLES,
+            color_count=FLOWS,
+        )
+    )
+    assert api.color_count() == FLOWS
+    element_inputs = [ms.MatrixElement.momenta_in]
+    element_outputs = [ms.MatrixElement.color_flow_weights_out]
+    for element in (
+        ms.MatrixElement(api, element_inputs, element_outputs),
+        ms.MatrixElement(
+            api.index(),
+            PARTICLES,
+            element_inputs,
+            element_outputs,
+            color_flow_count=FLOWS,
+        ),
+    ):
+        assert element.color_flow_count() == FLOWS
+        assert list(element.return_types().keys()) == ["color_flow_weights"]
+        value = np.asarray(ms.FunctionRuntime(element.function(), context)(momenta))
+        assert value.shape == reference.shape
+        np.testing.assert_array_equal(value, reference)
+    with pytest.raises(ValueError, match="needs color_count"):
+        ms.PythonFunction(
+            weights, ["momenta"], ["color_flow_weights"], particle_count=PARTICLES
+        )
+    with pytest.raises(ValueError, match="need colour flows"):
+        ms.MatrixElement(api.index(), PARTICLES, element_inputs, element_outputs)

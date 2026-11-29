@@ -36,8 +36,9 @@ _INPUT_SHAPES = {
 }
 # output name: (data type, shape after the batch dimension); "n" is the particle
 # count, "d" the diagram count, "o" the squared-order count, "p" the number of
-# pairs of coloured legs, "h" the helicity count and "t" the number of
+# pairs of coloured legs, "h" the helicity count, "t" the number of
 # interference amplitudes of the Sudakov approximation of the EW corrections
+# and "c" the number of colour flows
 _OUTPUT_SHAPES = {
     "matrix_element": (DataType.float64, ()),
     "diagram_amp2": (DataType.float64, ("d",)),
@@ -60,6 +61,7 @@ _OUTPUT_SHAPES = {
     "ew_sudakov_lo2": (DataType.float64, ("h",)),
     "ew_sudakov_derivatives": (DataType.float64, ("h", 6)),
     "ew_sudakov_interference": (DataType.float64, ("h", "t", 2)),
+    "color_flow_weights": (DataType.float64, ("c",)),
 }
 
 
@@ -85,7 +87,8 @@ class PythonFunction:
     the Sudakov approximation of the EW corrections ``ew_sudakov_diagonal`` and
     ``ew_sudakov_lo2`` ``(batch, h)``, ``ew_sudakov_derivatives`` ``(batch, h,
     6)`` and ``ew_sudakov_interference`` ``(batch, h, t, 2)``, with ``h`` the
-    ``helicity_count`` and ``t`` the ``interference_count``.
+    ``helicity_count`` and ``t`` the ``interference_count``, and for the
+    provisional ``color_flow_weights`` ``(batch, color_count)``.
 
     The arrays are views of madspace's buffers on the device of the context, so they
     must not be kept after the call. numpy functions only run on the CPU, torch
@@ -113,6 +116,8 @@ class PythonFunction:
             the EW Sudakov approximation, also reported as metadata.
         interference_count: The number of interference amplitudes of
             ``ew_sudakov_interference``, also reported as metadata.
+        color_count: The number of colour flows of ``color_flow_weights``,
+            also reported as metadata.
         parameters: Names and default values of parameters set through
             ``umami_set_parameter``, e.g. the ``parameters`` argument of
             ``Context.add_matrix_element``. With parameters, ``function`` gets a
@@ -133,6 +138,7 @@ class PythonFunction:
         color_representations=None,
         helicity_count=None,
         interference_count=None,
+        color_count=None,
     ):
         if framework not in ("numpy", "torch"):
             raise ValueError(f"framework must be 'numpy' or 'torch', not {framework!r}")
@@ -163,6 +169,7 @@ class PythonFunction:
             p=color_pairs,
             h=helicity_count,
             t=interference_count,
+            c=color_count,
         )
         names = dict(
             d="diagram_count",
@@ -170,6 +177,7 @@ class PythonFunction:
             p="color_representations",
             h="helicity_count",
             t="interference_count",
+            c="color_count",
         )
         for key in outputs:
             for size in _OUTPUT_SHAPES[key][1]:
@@ -188,6 +196,7 @@ class PythonFunction:
         self.color_pair_count = color_pairs
         self.helicity_count = helicity_count
         self.interference_count = interference_count
+        self.color_count = color_count
         self.name = name or getattr(function, "__name__", "python_function")
         self.parameters = (
             None
@@ -207,6 +216,7 @@ class PythonFunction:
                 ("squared_order_count", squared_order_count),
                 ("helicity_count", helicity_count),
                 ("ew_sudakov_interference_count", interference_count),
+                ("color_count", color_count),
             )
             if value is not None
         }
@@ -249,6 +259,7 @@ class PythonFunction:
             p=self.color_pair_count,
             h=self.helicity_count,
             t=self.interference_count,
+            c=self.color_count,
         )
         return [sizes.get(size, size) for size in _OUTPUT_SHAPES[key][1]]
 

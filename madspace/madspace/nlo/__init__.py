@@ -23,9 +23,12 @@ fks: the FKS subtraction (Frixione, Kunszt, Signer, arXiv:hep-ph/9512328; MadFKS
 arXiv:0908.4272) on the FKS configurations of an NLO output.
 cs: the Catani-Seymour dipoles (arXiv:hep-ph/9605323, with the masses of
 arXiv:hep-ph/0201036) of the real processes of an NLO output.
+mcatnlo: the pieces of MC@NLO (arXiv:hep-ph/0204244, as MadFKS matches it,
+arXiv:1405.0301) on the FKS configurations of an NLO output.
 
 Their C++ classes also live in the madspace module, those of FKS with the
-prefix FKS and those of Catani-Seymour with CS.
+prefix FKS, those of Catani-Seymour with CS and those of MC@NLO with
+MCatNLO.
 """
 
 import math

@@ -31,6 +31,10 @@ on the side of the caller.
   for a CustomFunction of type scale.
 - born_plain and born_scale: the Born without the spin inputs and output and
   the reference scale at the Born, for the n-body stream of Catani-Seymour.
+- color_flows: the weights of the colour flows of the Born
+  (color_flow_weights, one per colour flow of the color count), jamp2 of the
+  Born as FortranProvider.color_flows gives it, with which MC@NLO picks the
+  colour flow of the Born among the leading ones. It takes g_ew = e only.
 - ew_sudakov: with --ewsudakov, the blocks of the Sudakov approximation of
   the EW corrections per helicity combination of the Born (the provisional
   ew_sudakov outputs of umami.h): the base amplitude squared at the LO1 and
@@ -235,6 +239,15 @@ class ProviderLibraries:
             particle_count=n,
             name=f"reference scale at the Born of {self.name}",
         )
+        # the weights of the colour flows of the Born, for MC@NLO
+        self.color_flows = PythonFunction(
+            self._color_flows,
+            ["momenta", "alpha_s", "g_ew"],
+            ["color_flow_weights"],
+            particle_count=n,
+            color_count=provider.color_flow_count(),
+            name=f"colour flows of {self.name}",
+        )
         # the blocks of the Sudakov approximation of the EW corrections
         self.ew_sudakov = None
         info = provider.ew_sudakov_info()
@@ -290,8 +303,9 @@ class ProviderLibraries:
         """The MatrixElementApi of the libraries in context: born, reals (a
         list by real matrix element), loop, extras (a list by extra
         counterterm), scale, born_plain (the Born without the spin inputs and
-        output), born_scale (the reference scale at the Born) and ew_sudakov
-        (None without --ewsudakov)."""
+        output), born_scale (the reference scale at the Born), color_flows
+        (the weights of the colour flows of the Born) and ew_sudakov (None
+        without --ewsudakov)."""
         return dict(
             born=context.add_matrix_element(self.born),
             reals=[context.add_matrix_element(real) for real in self.reals],
@@ -300,6 +314,7 @@ class ProviderLibraries:
             scale=context.add_matrix_element(self.scale),
             born_plain=context.add_matrix_element(self.born_plain),
             born_scale=context.add_matrix_element(self.born_scale),
+            color_flows=context.add_matrix_element(self.color_flows),
             ew_sudakov=(
                 None
                 if self.ew_sudakov is None
@@ -451,6 +466,17 @@ class ProviderLibraries:
             scale = self.provider.reference_scales(np.asarray(momenta))
         scale = np.ascontiguousarray(scale)
         return scale, scale, scale
+
+    def _color_flows(self, momenta, alpha_s, g_ew):
+        provider = self.provider
+        name = self.color_flows.name
+        check_coupling(alpha_s, name)
+        if not np.all(np.asarray(g_ew) == self.e):
+            raise ValueError(f"{name}: the weights take g_ew = e of the model only")
+        momenta, _ = partonic_frame(np.asarray(momenta), provider.incoming)
+        with self.lock:
+            weights = provider.color_flows(momenta)
+        return np.ascontiguousarray(weights)
 
     def _ew_sudakov(self, momenta, alpha_s, g_ew):
         provider = self.provider

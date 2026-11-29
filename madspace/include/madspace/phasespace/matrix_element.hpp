@@ -60,6 +60,10 @@ namespace madspace {
  *   renormalization; `ew_sudakov_interference` – `float`, shape
  *   `(batch, h, interference_count, 2)` – the interferences with the
  *   interference amplitudes, real and imaginary part.
+ * - `color_flow_weights` – `float`, shape `(batch, color_flow_count)` – the
+ *   weight of each color flow, the squared color-flow amplitude at leading
+ *   color with which MC@NLO picks the color flow of the Born (provisional
+ *   UMAMI key, see umami.h).
  *
  * **References**
  * - [1] S. Hageböck et al., "Data-parallel leading-order event generation in
@@ -125,7 +129,10 @@ public:
         ew_sudakov_derivatives_out,
         /// Their interferences with the interference amplitudes
         /// (provisional).
-        ew_sudakov_interference_out
+        ew_sudakov_interference_out,
+        /// Weights of the color flows with which MC@NLO picks the color flow
+        /// of the Born (provisional).
+        color_flow_weights_out
     };
 
     /**
@@ -158,11 +165,14 @@ public:
      *                               outputs of the EW Sudakov approximation.
      * @param interference_count     Number of interference amplitudes of
      *                               `ew_sudakov_interference_out`.
+     * @param color_flow_count       Number of color flows of
+     *                               `color_flow_weights_out`.
      * @throws std::invalid_argument for `spin_vectors_in` with @p me_frame, as
      *         the vectors would need the boost of the momenta, for
-     *         `color_correlated_out` without colour pairs, and for the outputs
+     *         `color_correlated_out` without colour pairs, for the outputs
      *         of the EW Sudakov approximation without helicity combinations
-     *         or `ew_sudakov_interference_out` without interferences.
+     *         or `ew_sudakov_interference_out` without interferences, and for
+     *         `color_flow_weights_out` without color flows.
      */
     MatrixElement(
         std::size_t matrix_element_index,
@@ -177,15 +187,17 @@ public:
         std::size_t squared_order_count = 1,
         std::size_t color_pair_count = 0,
         std::size_t helicity_count = 0,
-        std::size_t interference_count = 0
+        std::size_t interference_count = 0,
+        std::size_t color_flow_count = 0
     );
     /**
      * Take @p matrix_element_index, @p particle_count, @p diagram_count (only
      * with `diagram_amp2_out`, one otherwise), @p squared_order_count,
      * @p color_pair_count (only with `color_correlated_out`, from the colour
      * representations of the legs), @p helicity_count (only with the outputs
-     * of the EW Sudakov approximation) and @p interference_count (only with
-     * `ew_sudakov_interference_out`) from an already-loaded matrix element.
+     * of the EW Sudakov approximation), @p interference_count (only with
+     * `ew_sudakov_interference_out`) and @p color_flow_count (only with
+     * `color_flow_weights_out`) from an already-loaded matrix element.
      * @param matrix_element_api    The loaded matrix element.
      * @param inputs                Quantities to pass in.
      * @param outputs               Quantities to return.
@@ -224,6 +236,10 @@ public:
             std::find(outputs.begin(), outputs.end(), ew_sudakov_interference_out) !=
                     outputs.end()
                 ? matrix_element_api.ew_sudakov_interference_count()
+                : 0,
+            std::find(outputs.begin(), outputs.end(), color_flow_weights_out) !=
+                    outputs.end()
+                ? matrix_element_api.color_count()
                 : 0
         ) {};
     /// Whether the outputs ask for a block of the EW Sudakov approximation.
@@ -248,6 +264,8 @@ public:
     std::size_t helicity_count() const { return _helicity_count; }
     /// Number of interference amplitudes of `ew_sudakov_interference_out`.
     std::size_t interference_count() const { return _interference_count; }
+    /// Number of color flows of `color_flow_weights_out`.
+    std::size_t color_flow_count() const { return _color_flow_count; }
     /// The configured input quantities.
     const std::vector<MatrixElementInput>& inputs() const { return _inputs; }
     /// The configured output quantities.
@@ -291,6 +309,7 @@ private:
     std::size_t _color_pair_count;
     std::size_t _helicity_count;
     std::size_t _interference_count;
+    std::size_t _color_flow_count;
     std::vector<MatrixElementInput> _inputs;
     std::vector<MatrixElementOutput> _outputs;
     bool _sample_random_inputs;
