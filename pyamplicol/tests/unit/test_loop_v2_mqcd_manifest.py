@@ -22,6 +22,8 @@ import pytest
 
 from tools.loop_benchmark import mqcd
 
+MSM_MANIFEST = mqcd.ROOT / "tests" / "fixtures" / "loop" / "msm" / "manifest.json"
+
 pytestmark = pytest.mark.loop_fast
 
 # PLAN §4.2, verbatim row ids per block (§4.3: 76 core rows), plus the VV +
@@ -385,7 +387,9 @@ def _reference(providers):
 def test_relative_is_strict():
     assert mqcd.relative(1, 1) == 0.0
     assert mqcd.relative(0, 0) == 0.0
-    assert mqcd.relative("1", "1.000000000001") == pytest.approx(1e-12, rel=1e-6)
+    assert mqcd.relative("1", "1.000000000001") == pytest.approx(
+        1e-12, rel=1e-6, abs=0.0
+    )
     assert mqcd.relative(0, 1e-300) == 1.0  # no floor
     assert mqcd.o1_bound(1e-13) == 1e-12
     assert mqcd.o1_bound(1e-12) == 1e-12
@@ -445,7 +449,8 @@ def test_rule1_holds_each_row_to_its_stated_tolerance():
     checks = mqcd.rule1(high, _reference(off), 0, dd)
     assert all(c.passed for c in checks)
     (finite,) = [c for c in checks if c.coefficient == "finite"]
-    assert finite.bound == 1e-10 and finite.error == pytest.approx(5e-11, rel=1e-6)
+    assert finite.bound == 1e-10
+    assert finite.error == pytest.approx(5e-11, rel=1e-6, abs=0.0)
     (failed,) = [
         c
         for c in mqcd.rule1(
@@ -535,7 +540,7 @@ def test_rule2_bands_and_rule3_bracketing():
     # 1e-12 < E <= 1e-9: held to E.
     found = checks(_row(), 5e-11, 6e-11)
     assert found["2", "finite"].passed
-    assert found["2", "finite"].bound == pytest.approx(6e-11, rel=1e-9)
+    assert found["2", "finite"].bound == pytest.approx(6e-11, rel=1e-9, abs=0.0)
     # The estimate under-reports tenfold: rule 3 fails.
     found = checks(_row(), 5e-11, 4e-12)
     assert not found["2", "finite"].passed and not found["3", "finite"].passed
@@ -543,7 +548,7 @@ def test_rule2_bands_and_rule3_bracketing():
     # rule 3 still holds it.
     found = checks(_row(), 1e-8, 2e-9)
     assert found["2", "finite"].passed and not found["2", "finite"].asserted
-    assert found["2", "finite"].bound == pytest.approx(2e-9, rel=1e-6)
+    assert found["2", "finite"].bound == pytest.approx(2e-9, rel=1e-6, abs=0.0)
     assert found["3", "finite"].passed
     found = checks(_row(), 1e-7, 2e-9)
     assert not found["3", "finite"].passed
@@ -579,7 +584,7 @@ def test_relaxed_tolerances_stay_below_the_attention_threshold(rows):
 
     for name, row in rows.items():
         for rule, tolerance in row.relaxed.items():
-            assert rule in ("2", "6"), name
+            assert rule in ("2", "2born", "6"), name
             assert 0 < tolerance <= mqcd.ATTENTION, name
 
 
@@ -1073,7 +1078,7 @@ def test_public_route_values_become_absolute_estimates():
     assert point.born == {(("QCD", 4),): Decimal("1.5")}
     assert point.virtual == {(("QCD", 6),): (Decimal(2), Decimal("-0.5"), Decimal(0))}
     (budget,) = point.estimate.values()
-    assert budget == pytest.approx((2e-13, 2e-13, 2e-12), rel=1e-12)
+    assert budget == pytest.approx((2e-13, 2e-13, 2e-12), rel=1e-12, abs=0.0)
     assert point.catani is None
     result.stability = None
     assert mqcd.public_evaluated(result, 0, "double", 0.0).estimate is None
@@ -1320,6 +1325,316 @@ def test_ward_rule_reads_the_ward_criterion():
     assert not mqcd.rule_ward(
         _row(), 0, "double", {"rows": [entry([0, 0, 0], passed=None)]}
     )[1].passed
+
+
+def _ward_point(virtual, bound=None, estimate=(1e-15, 1e-15, 1e-15), scale=1.0):
+    """A synthetic ``PointResult`` of one sector for ``ward.ward_row``:
+    every physical component ``scale``, the virtual ``virtual``, the
+    reduction-direction estimate ``estimate`` (None: no checks) and
+    ``bound`` the absolute bound of its lanes served without accuracy
+    evidence (None: none)."""
+
+    from types import SimpleNamespace
+
+    from pyamplicol.loops.v2 import ward
+
+    sector = (("QCD", 6),)
+
+    def block(values):
+        return SimpleNamespace(coefficients=tuple(values))
+
+    components = {name: {sector: block([scale] * 3)} for name in ward.COMPONENTS}
+    components["virtual"] = {sector: block(virtual)}
+    stability = None
+    if estimate is not None:
+        stability = SimpleNamespace(
+            budgets={ward.REDUCTION: {}}, absolute={sector: block(estimate)}
+        )
+    return SimpleNamespace(
+        components=components,
+        born={sector: 1.0},
+        loop_born={sector: 0.0},
+        stability=stability,
+        uncertified_bound={} if bound is None else {sector: bound},
+    )
+
+
+def _ward_check(physical, result, carrier, factor=(1, 0)):
+    from pyamplicol.loops.v2 import ward
+
+    row = {**ward.ward_row(physical, result, carrier), "leg": 1, "factor": factor}
+    return {"physical": physical, "results": [result], "rows": [row]}
+
+
+def test_ward_binary64_on_unbounded_normalisation_defers_only_on_its_own_evidence():
+    """A binary64 Ward row inconclusive because its physical normalisation
+    rests on uncertified lanes with an INFINITE bound is not asserted only
+    when its own evaluation carries the evidence: an estimate that brackets
+    the residual within 10 E, and a residual small against the certified
+    double-double scale (rule 2's band there), whose row of the same leg
+    and factor passes. The reviewer's three probes fail: a wrong substituted
+    value with a passing double-double row, a missing estimate, and a finite
+    interval over a vanishing central scale."""
+
+    inf = math.inf
+    dd = _ward_check(_ward_point((1.0,) * 3), _ward_point((0.0,) * 3), "double-double")
+    physical = _ward_point((1.0,) * 3, bound=(inf, 0.0, 0.0))
+
+    def verdict(result, decided=dd, physical=physical):
+        b64 = _ward_check(physical, result, "double")
+        assert b64["rows"][0]["virtual_passed"] is None
+        return mqcd.rule_ward(_row(), 0, "double", b64, double_double=decided)[1]
+
+    # The evidence holds: a residual of 1e-16 of the certified scale, E = 1e-15.
+    deferred = verdict(_ward_point((1e-16, 0.0, 0.0)))
+    assert deferred.passed and not deferred.asserted
+    assert deferred.note.startswith(
+        "binary64: not asserted, normalisation on uncertified lanes; its estimate "
+        "brackets the residual, small against the certified double-double scale"
+    )
+    # The substituted lanes' own bound unbounded too (TT03 point 0): the
+    # finite estimate and the finite independent scale are the evidence; the
+    # estimate brackets a small residual, so the row defers ...
+    unbounded = verdict(_ward_point((0.0, 1e-16, 0.0), bound=(0.0, inf, 0.0)))
+    assert unbounded.passed and not unbounded.asserted
+    # ... and fails where it does not (the reviewer's other-coefficient probe).
+    assert not verdict(_ward_point((0.0, 1.0, 0.0), bound=(0.0, inf, 0.0))).passed
+    # Probe 1: the substituted finite part 1 at scale 1, the double-double row passing.
+    assert not verdict(_ward_point((1.0, 0.0, 0.0))).passed
+    # Bracketed but above rule 2's band: E = 1e-11 in scope, |V| = 5e-11.
+    assert not verdict(
+        _ward_point((5e-11, 0.0, 0.0), estimate=(1e-11, 1e-15, 1e-15))
+    ).passed
+    # Probe 2: no estimate.
+    assert not verdict(_ward_point((1e-16, 0.0, 0.0), estimate=None)).passed
+    # The second review's probes: non-finite evidence never defers. An
+    # infinite estimate with a residual of 5e-10 (refused with E = 1e-15 too) ...
+    for estimate in ((inf, 1e-15, 1e-15), (1e-15, 1e-15, 1e-15)):
+        assert not verdict(_ward_point((5e-10, 0.0, 0.0), estimate=estimate)).passed
+    # ... and an infinite double-double bare coefficient, whose Ward row
+    # passes, with a binary64 residual of 1 (bracketed by E = 1).
+    bare = _ward_point((1.0,) * 3)
+    bare.components["bare"] = {
+        s: type(b)(coefficients=(inf, 1.0, 1.0))
+        for s, b in bare.components["bare"].items()
+    }
+    infinite = _ward_check(bare, _ward_point((0.0,) * 3), "double-double")
+    assert infinite["rows"][0]["virtual_passed"] is True
+    bracketed = _ward_point((1.0, 0.0, 0.0), estimate=(1.0, 1e-15, 1e-15))
+    assert not verdict(bracketed, decided=infinite).passed
+    # A non-finite binary64 residual fails the row outright.
+    nan = _ward_check(physical, _ward_point((math.nan, 0.0, 0.0)), "double")
+    assert not mqcd.rule_ward(_row(), 0, "double", nan, double_double=dd)[1].passed
+    # Within 10 E, E outside the binary64 scope: small means at most 1e-9 S.
+    assert not verdict(
+        _ward_point((1e-8, 0.0, 0.0), estimate=(1e-8, 1e-15, 1e-15))
+    ).passed
+    # The double-double row failing, missing, or of another factor.
+    failing = _ward_check(
+        _ward_point((1.0,) * 3), _ward_point((1e-20, 0.0, 0.0)), "double-double"
+    )
+    assert failing["rows"][0]["virtual_passed"] is False
+    other = _ward_check(
+        _ward_point((1.0,) * 3), _ward_point((0.0,) * 3), "double-double", (0, 1)
+    )
+    for decided in (failing, None, other):
+        assert not verdict(_ward_point((1e-16, 0.0, 0.0)), decided=decided).passed
+    # The double-double scale itself uncertified: not a certified scale.
+    uncertified = _ward_check(
+        _ward_point((1.0,) * 3, bound=(1e-30, 0.0, 0.0)),
+        _ward_point((0.0,) * 3),
+        "double-double",
+    )
+    uncertified["rows"][0]["virtual_passed"] = True
+    assert not verdict(_ward_point((1e-16, 0.0, 0.0)), decided=uncertified).passed
+    # Probe 3: a finite bound (100) over a vanishing central scale is a finite
+    # interval, not an unbounded one, even though its ratio to the scale is not.
+    vanishing = _ward_point((0.0, 1.0, 1.0), bound=(100.0, 0.0, 0.0))
+    for name in vanishing.components:
+        vanishing.components[name] = {
+            s: type(b)(coefficients=(0.0, 1.0, 1.0))
+            for s, b in vanishing.components[name].items()
+        }
+    finite = _ward_check(vanishing, _ward_point((1e-15, 0.0, 0.0)), "double")
+    assert finite["rows"][0]["scale_interval"][0][1] == inf
+    assert finite["rows"][0]["virtual_passed"] is None
+    assert not mqcd.rule_ward(_row(), 0, "double", finite, double_double=dd)[1].passed
+    # Without the evaluations (rows alone) nothing is deferred.
+    rows_only = {
+        "rows": _ward_check(physical, _ward_point((1e-16, 0, 0)), "double")["rows"]
+    }
+    assert not mqcd.rule_ward(_row(), 0, "double", rows_only, double_double=dd)[
+        1
+    ].passed
+
+
+def test_rule3_brackets_tenfold_unless_the_row_states_a_factor():
+    """Rule 3 holds the binary64 error to 10 E; a row's ``relaxed["3"]`` (at
+    least 10, at most 100: the owner's ruling of 2026-11-27) widens it, and
+    the check's note prints the factor used. M-SM's TT06 states 100 (its
+    QCD^2 QED^6 finite parts are about 20 times their estimates); an error
+    200 times the estimate still fails there."""
+
+    dd = _point("double-double", 2.0, (1.0, -3.0, 0.5))
+
+    def rule3(row, ratio):
+        estimate = 1e-12
+        b64 = _point("double", 2.0, (1.0 + ratio * estimate, -3.0, 0.5),
+                     (estimate, 0.0, 0.0))  # fmt: skip
+        found = mqcd.rule2_and_3(row, _reference({"m": (2, 1, -3, 0.5)}), 0, b64, dd)
+        return next(c for c in found if (c.rule, c.coefficient) == ("3", "finite"))
+
+    plain = rule3(_row(), 20)
+    assert not plain.passed and plain.note == "absolute error against 10 E"
+    assert rule3(_row(), 9).passed
+    tt06 = mqcd.rows(mqcd.load_manifest(MSM_MANIFEST))["TT06"]
+    assert tt06.relaxed == {"4dd": 1e-13, "3": 100}
+    relaxed = rule3(tt06, 20)
+    assert relaxed.passed and relaxed.note == "absolute error against 100 E"
+    assert not rule3(tt06, 200).passed
+    for factor in (5, 101, 1000):
+        with pytest.raises(ValueError, match="relaxed rule-3 factor"):
+            _row(relaxed={"3": factor})
+
+
+def test_rule2_relaxed_cells_cover_their_named_cells_only():
+    """A row's ``relaxed_cells`` give one rule a bound on the named cells
+    (squared order, coefficient, points) only. TT06 names rule 2's finite
+    part of QCD^2 QED^6 at points 0 and 3 (measured 1.41e-9 and 1.32e-9
+    against E = 6.87e-11 and 6.4e-11) with 1e-8; every other cell keeps rule
+    2, the Born included (the review's probe: the QCD^2 QED^4 Born at point
+    1 off by 5e-9 fails). A cell entry that names no point or no coefficient
+    is refused."""
+
+    tt06 = mqcd.rows(mqcd.load_manifest(MSM_MANIFEST))["TT06"]
+    (cell,) = tt06.relaxed_cells
+    assert (cell.rule, cell.sector, cell.coefficient, cell.points, cell.bound) == (
+        "2",
+        "QCD^2 QED^6",
+        "finite",
+        (0, 3),
+        1e-8,
+    )
+    reference = mqcd.load_reference(tt06)
+    born_sector = (("QCD", 2), ("QED", 4))
+    virtual_sector = (("QCD", 2), ("QED", 6))
+    born, finite = Decimal("1.5e-5"), Decimal("-2.589269166176405e-7")
+
+    def rule2(index, coefficient, error, estimate=6.87e-11):
+        """Rule 2's check of one cell with the binary64 value off by
+        ``error`` (relative) and the finite part's relative estimate."""
+
+        shift = Decimal(1) + Decimal(repr(error))
+        laurent = (finite, Decimal("1e-7"), Decimal("1e-8"))
+        b64_born = born * shift if coefficient == "born" else born
+        b64_laurent = (
+            finite * shift if coefficient == "finite" else finite,
+            *laurent[1:],
+        )
+        absolute = (estimate * abs(float(finite)), 1e-24, 1e-24)
+        dd = mqcd.Evaluated(
+            "double-double", {born_sector: born}, {virtual_sector: laurent}, None, None
+        )
+        b64 = mqcd.Evaluated(
+            "double",
+            {born_sector: b64_born},
+            {virtual_sector: b64_laurent},
+            None,
+            {virtual_sector: absolute},
+        )
+        (check,) = [
+            c
+            for c in mqcd.rule2_and_3(tt06, reference, index, b64, dd)
+            if c.rule == "2" and c.coefficient == coefficient
+        ]
+        return check
+
+    # The review's probe: the QCD^2 QED^4 Born at point 1 off by 5e-9.
+    probe = rule2(1, "born", 5e-9)
+    assert not probe.passed and probe.bound == mqcd.O1_STRICT
+    # The two measured cells pass, a 2e-8 error on them fails.
+    for index, error, estimate in ((0, 1.41e-9, 6.87e-11), (3, 1.32e-9, 6.4e-11)):
+        measured = rule2(index, "finite", error, estimate)
+        assert measured.passed and measured.bound == 1e-8
+        assert measured.note.endswith("relaxed cell 1e-08")
+        assert not rule2(index, "finite", 2e-8, estimate).passed
+    # Another point, and the Born at a named point, keep rule 2.
+    assert not rule2(1, "finite", 1.41e-9).passed
+    assert not rule2(0, "born", 1.41e-9).passed
+    # Validation: a cell names a point and a coefficient.
+    entry = {
+        "rule": "2",
+        "sector": "QCD^2 QED^6",
+        "coefficient": "finite",
+        "points": [0],
+        "bound": 1e-8,
+        "reason": "measured",
+    }
+    assert _row(relaxed_cells=[entry]).relaxed_cells[0].points == (0,)
+    for missing in ("points", "coefficient", "sector", "reason"):
+        broken = {k: v for k, v in entry.items() if k != missing}
+        with pytest.raises(ValueError, match="relaxed cell"):
+            _row(relaxed_cells=[broken])
+    for change in ({"rule": "3"}, {"bound": 1e-4}, {"points": []}):
+        with pytest.raises(ValueError, match="relaxed cell"):
+            _row(relaxed_cells=[{**entry, **change}])
+
+
+def test_rule2_born_relaxation_is_declared_by_its_row_alone(rows):
+    """Rule 2 holds the binary64 Born to 1e-12 at every point, whatever its
+    angles; only a row that declares ``relaxed["2born"]`` widens it, and only
+    A09@collinear does (its measured Born errors 1.29e-9, 5.78e-9 and
+    6.1e-7). The declaration leaves the row's Laurent bands alone."""
+
+    declaring = {
+        name
+        for manifest in (mqcd.MANIFEST, MSM_MANIFEST)
+        for name, row in mqcd.rows(mqcd.load_manifest(manifest)).items()
+        if "2born" in row.relaxed
+    }
+    assert declaring == {"A09@collinear"}
+    assert rows["A09@collinear"].relaxed == {"2born": 2e-6}
+
+    dd = _point("double-double", 1.0, (1.0, 1.0, 1.0))
+
+    def born(row, reference, index, value, laurent=(1.0, 1.0, 1.0)):
+        b64 = _point("double", value, laurent, (1e-15,) * 3)
+        return [
+            c
+            for c in mqcd.rule2_and_3(row, reference, index, b64, dd)
+            if c.rule == "2" and c.coefficient == "born"
+        ]
+
+    # B03 point 1 (smallest pair angle 0.033) with a 1.5e-12 Born error fails.
+    b03 = rows["B03"]
+    (check,) = born(b03, mqcd.load_reference(b03), 1, 1.0000000000015)
+    assert not check.passed and check.bound == mqcd.O1_STRICT
+    # A doubled massive Born at a forward point (zero angle between legs) fails.
+    forward = _reference({"m": (1.0, 1.0, 1.0, 1.0)})
+    forward.points[0] = [
+        [5.0, 0, 0, 4.0],
+        [5.0, 0, 0, -4.0],
+        [5.0, 0, 0, 4.0],
+        [5.0, 0, 0, -4.0],
+    ]
+    (check,) = born(_row(), forward, 0, 2.0)
+    assert not check.passed and check.bound == mqcd.O1_STRICT
+    # The declaring row: its measured errors pass, a larger one does not.
+    collinear = rows["A09@collinear"]
+    reference = mqcd.load_reference(collinear)
+    for index, error in enumerate((1.29e-9, 5.78e-9, 6.1e-7)):
+        (check,) = born(collinear, reference, index, 1.0 + error)
+        assert check.passed and check.bound == 2e-6
+    (check,) = born(collinear, reference, 2, 1.0 + 3e-6)
+    assert not check.passed
+    # Its Laurent coefficients keep rule 2's bands (E = 1e-15 -> 1e-12).
+    b64 = _point("double", 1.0, (1.0 + 2e-12, 1.0, 1.0), (1e-15,) * 3)
+    (finite,) = [
+        c
+        for c in mqcd.rule2_and_3(collinear, reference, 0, b64, dd)
+        if c.rule == "2" and c.coefficient == "finite"
+    ]
+    assert not finite.passed and finite.bound == mqcd.O1_STRICT
 
 
 def test_ward_extras_are_checked_on_their_rows(rows):
