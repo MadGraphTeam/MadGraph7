@@ -1485,6 +1485,12 @@ class IOTestMadLoopOutputFromInterface(IOTests.IOTestManager):
         misc.deactivate_dependence('pjfry', cmd = interface, log='stdout')
         misc.deactivate_dependence('samurai', cmd = interface, log='stdout')        
         misc.deactivate_dependence('golem', cmd = interface, log='stdout')
+        # NinjaRS and TIRust (optional, not on the CI runners) would change
+        # CT_interface.f, loop_matrix.f and TIR_interface.f and add
+        # TIRUST_interface.f: the reference is without them on every runner.
+        for tir in ('ninjars', 'tirust'):
+            if interface.options.get(tir) not in ['None', None, '']:
+                interface.options[tir] = None
         misc.activate_dependence('ninja', cmd = interface, log='stdout',MG5dir=MG5DIR)
 
         # The reference includes COLLIER interfaces on every runner.
