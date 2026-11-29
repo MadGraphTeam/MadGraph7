@@ -466,10 +466,12 @@ def define_gauge_dir(q):
         n[3] = -q[3].real / qabs
         n[4] = 0.
     else:
+        # q at rest: n = +-(1,0,0,-1), as for the external vector at rest in
+        # vxxxxx (sign(-1., q0) would be +sign(q0), i.e. n = +-(1,0,0,1))
         n[0] = sign(1., q[0].real)
         n[1] = 0.
         n[2] = 0.
-        n[3] = sign(-1., q[0].real)
+        n[3] = -sign(1., q[0].real)
         n[4] = 0.
 
     return n

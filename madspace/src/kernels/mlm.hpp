@@ -313,12 +313,19 @@ constexpr int MLM_SHIFT_PDF_REWEIGHTING = 8;
 constexpr int MLM_SHIFT_CLUSTERING_MEASURE = 10;
 constexpr int MLM_SHIFT_HISTORY_MODE = 12;
 constexpr int MLM_SHIFT_HADRONIC = 14;
-// Layout of the parameters input, the Breit-Wigner (mass, width) pairs last.
+// One bit: start_state is a diagram-draw table (MLMClustering::picks_diagram),
+// see kernel_mlm_clustering.
+constexpr int MLM_SHIFT_DRAW_DIAGRAM = 16;
+// Layout of the parameters input, the Breit-Wigner (mass, width) pairs last,
+// followed by those of the propagators a diagram draw weighs.
 constexpr int MLM_PARAM_BW_CUTOFF = 0;
 constexpr int MLM_PARAM_JET_RADIUS = 1;
 constexpr int MLM_PARAM_CM_ENERGY = 2;
 constexpr int MLM_PARAM_XQCUT = 3;
 constexpr int MLM_PARAM_BW = 4;
+// A diagram-draw propagator word: the line's mask in the low bits, the one
+// based index of its (mass, width) above (zero: massless, no width).
+constexpr int DRAW_MASK_BITS = 12;
 
 // The outputs of the kernel, as the walk writes them.
 template <typename T>
@@ -372,7 +379,7 @@ struct MlmLocalOutputs {
 template <typename T, typename Outputs>
 KERNELSPEC int mlm_clustering_walk(
     FIn<T, 2> momenta,
-    FIn<T, 0> random,
+    FVal<T> random,
     IIn<T, 1> state_machine,
     FIn<T, 1> external_masses,
     FIn<T, 1> parameters,
@@ -1531,6 +1538,137 @@ constexpr int HISTORY_ALL_DIAGRAMS = 0;
 constexpr int HISTORY_DIAGRAM = 1;
 constexpr int HISTORY_MADEVENT = 2;
 
+// p^2 of the internal line separating the legs in mask from the others, every
+// leg taken outgoing (an incoming momentum reversed).
+template <typename T>
+KERNELSPEC FVal<T> line_invariant(FIn<T, 2> momenta, int mask) {
+    FourMom<T> p{0.0, 0.0, 0.0, 0.0};
+    int n_part = momenta.size();
+    for (int i = 0; i < n_part; ++i) {
+        if (mask & (1 << i)) {
+            FVal<T> sign = i < 2 ? -1.0 : 1.0;
+            for (int k = 0; k < 4; ++k) {
+                p[k] += sign * momenta[i][k];
+            }
+        }
+    }
+    return lsquare<T>(p);
+}
+
+// Draw the diagram a per-diagram history follows (ClusteringDiagramWeight::
+// propagator) from the table at offset table, with probability proportional to
+// the product over its propagators of
+//     (|p^2| + m^2) / ((p^2 - m^2)^2 + m^2 Gamma^2)
+// the Breit-Wigner of the channel weight of sde_strategy = "denominators"
+// (sde2_channel_weights) near the pole, but one power of 1/|p^2| for a
+// massless line: as a collinear splitting, or a quark line whose numerator
+// p-slash takes one power back, contributes to |A_i|^2. With 1/p^4 per line
+// the s-channel diagram of q g > W q takes 7 % of the events against 17 %
+// for |A_i|^2; with this weight 17 %. Only diagrams that exist for the
+// event's flavours take part: a line joining two external fermions through a
+// g, a, Z or h needs them to share their flavour. Returns the root of the
+// drawn diagram's history, or the table's union root when no diagram is left;
+// u is rescaled to a fresh uniform number for the walk. The table, as
+// MLMClustering builds it (append_pick_table):
+//     union root, diagram count D, offset of the propagator (mass, width)
+//     pairs in parameters, then D times: root, line count L, L times
+//     (mask | index << DRAW_MASK_BITS, same-flavour legs)
+// where index is one based (zero: massless, no width) and the same-flavour
+// word holds up to two pairs of 4-bit (leg + 1) fields.
+template <typename T>
+KERNELSPEC int draw_diagram(
+    FIn<T, 2> momenta,
+    FIn<T, 1> parameters,
+    IIn<T, 1> state_machine,
+    IIn<T, 0> flavor_index,
+    IIn<T, 1> leg_flavors,
+    int table,
+    FVal<T>& u
+) {
+    int n_part = momenta.size();
+    int leg_flavor[N_EXT_MAX];
+    for (int i = 0; i < n_part; ++i) {
+        int entry = flavor_index * n_part + i;
+        leg_flavor[i] =
+            flavor_index >= 0 && entry < leg_flavors.size() ? leg_flavors[entry] : 0;
+    }
+    int union_root = state_machine[table];
+    int count = state_machine[table + 1];
+    int prop_offset = state_machine[table + 2];
+    // log w_d, or -SCALE_MAX for a diagram the flavours rule out
+    auto log_weight = [&](int entry) {
+        int lines = state_machine[entry + 1];
+        FVal<T> result = 0.0;
+        for (int l = 0; l < lines; ++l) {
+            int word = state_machine[entry + 2 + 2 * l];
+            int legs = state_machine[entry + 3 + 2 * l];
+            for (int pair = legs; pair != 0; pair >>= 8) {
+                int leg1 = (pair & 0xF) - 1, leg2 = ((pair >> 4) & 0xF) - 1;
+                if (leg1 >= 0 && leg2 >= 0 && leg_flavor[leg1] != 0 &&
+                    leg_flavor[leg2] != 0 && leg_flavor[leg1] != leg_flavor[leg2]) {
+                    return FVal<T>(-SCALE_MAX);
+                }
+            }
+            int index = word >> DRAW_MASK_BITS;
+            FVal<T> mass = 0.0, width = 0.0;
+            if (index > 0) {
+                mass = parameters[prop_offset + 2 * (index - 1)];
+                width = parameters[prop_offset + 2 * (index - 1) + 1];
+            }
+            FVal<T> invariant =
+                line_invariant<T>(momenta, word & ((1 << DRAW_MASK_BITS) - 1));
+            FVal<T> off_shell = invariant - mass * mass;
+            FVal<T> denominator =
+                off_shell * off_shell + mass * mass * width * width;
+            // the floors only keep an exactly on-shell massless line finite
+            result += log(max(fabs(invariant) + mass * mass, FVal<T>(1e-300))) -
+                log(max(denominator, FVal<T>(1e-300)));
+        }
+        return result;
+    };
+    FVal<T> log_max = -SCALE_MAX;
+    for (int d = 0, entry = table + 3; d < count; ++d) {
+        log_max = max(log_max, log_weight(entry));
+        entry += 2 + 2 * state_machine[entry + 1];
+    }
+    if (!(log_max > -SCALE_MAX)) {
+        return union_root;
+    }
+    FVal<T> total = 0.0;
+    for (int d = 0, entry = table + 3; d < count; ++d) {
+        FVal<T> lw = log_weight(entry);
+        if (lw > -SCALE_MAX) {
+            total += exp(lw - log_max);
+        }
+        entry += 2 + 2 * state_machine[entry + 1];
+    }
+    FVal<T> target = u * total, below = 0.0;
+    int chosen = -1, last = -1;
+    FVal<T> chosen_weight = 0.0;
+    for (int d = 0, entry = table + 3; d < count; ++d) {
+        FVal<T> lw = log_weight(entry);
+        if (lw > -SCALE_MAX) {
+            FVal<T> weight = exp(lw - log_max);
+            last = entry;
+            if (chosen < 0 && target < below + weight) {
+                chosen = entry;
+                chosen_weight = weight;
+                break;
+            }
+            below += weight;
+        }
+        entry += 2 + 2 * state_machine[entry + 1];
+    }
+    if (chosen < 0) {
+        // u * total rounded up to total: the last allowed diagram
+        chosen = last;
+        u = 0.0;
+    } else {
+        u = min(max((target - below) / chosen_weight, FVal<T>(0.0)), FVal<T>(0.999999999));
+    }
+    return state_machine[chosen];
+}
+
 template <typename T>
 KERNELSPEC void kernel_mlm_clustering(
     FIn<T, 2> momenta,
@@ -1584,10 +1722,13 @@ KERNELSPEC void kernel_mlm_clustering(
         pdf_rw_beam,
         pdf_rw_x_prev,
     };
+    // The history's own random number, rescaled below when part of it went
+    // into drawing the diagram.
+    FVal<T> u = random;
     auto walk = [&](auto& outputs, int start) {
         return mlm_clustering_walk<T>(
             momenta,
-            random,
+            u,
             state_machine,
             external_masses,
             parameters,
@@ -1611,12 +1752,21 @@ KERNELSPEC void kernel_mlm_clustering(
         );
     };
     int start = start_state;
-    if (history_mode == HISTORY_MADEVENT && start != 0) {
+    // the root of the history over every diagram: 0 for the topology
+    // constructor, the class's own otherwise (named by its draw table)
+    int union_root = 0;
+    if ((flag_word >> MLM_SHIFT_DRAW_DIAGRAM) & 1) {
+        start = draw_diagram<T>(
+            momenta, parameters, state_machine, flavor_index, leg_flavors, start, u
+        );
+        union_root = state_machine[start_state];
+    }
+    if (history_mode == HISTORY_MADEVENT && start != union_root) {
         // setclscales clusters over every graph first and keeps that history
         // unless its jet count differs from the channel's graph.
         int diagram_jets = walk(views, start);
         MlmLocalOutputs<T> every;
-        if (walk(every, 0) == diagram_jets) {
+        if (walk(every, union_root) == diagram_jets) {
             int n_part = momenta.size();
             views.ren_scale = every.ren_scale;
             views.fact_scale1 = every.fact_scale1;

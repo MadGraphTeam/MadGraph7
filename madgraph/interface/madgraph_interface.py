@@ -929,10 +929,13 @@ class HelpToCmd(cmd.HelpCmd):
         logger.info("Launch on FKS Born building-block standalone output (output standalone_fortran --fks):",'$MG:BOLD')
         logger.info(" o Example: launch PROC_FKS_sm_0 --energy=500",'$MG:color:GREEN')
         logger.info(" > Builds and runs 'check_fks', printing the Born, spin-correlated Born")
-        logger.info("   and color/charge-linked Borns for one phase-space point.")
+        logger.info("   and color/charge-linked Borns with each point's momenta.")
         logger.info(" > You will be asked whether you want to edit the param_card, unless")
         logger.info("   the -f option is specified.")
         logger.info(" > --energy=E   sqrt(s) of the phase-space point (default: built-in)")
+        logger.info(" > --points=N   number of successive deterministic points (default: 1)")
+        logger.info(" > --seed=IJ,KL RANMAR seed pair (default: 1802,9373)")
+        logger.info(" > --flavor=N   select physical Born flavour row N (default: 0, all)")
         logger.info(" > --timings=N --nb_run=Y   time N Born re-evaluations over Y runs")
         logger.info(" > If the output was made with --limits, also builds and runs the")
         logger.info("   soft/collinear limit test (test_soft_col_limits) and reports whether")
@@ -1025,7 +1028,7 @@ class HelpToCmd(cmd.HelpCmd):
         logger.info("      --jamp_orbit=[True|False]: [madevent|standalone_fortran|mg7] look for the shared color-factor sub-expressions by whole orbits of the color basis symmetry.")
         logger.info("      --t_strategy: [madevent] allows to change ordering strategy for t-channel.")
         logger.info("      --hel_recycling=False: [madevent|standalone|mg7] forbids helicity recycling optimization (the plain matrix element)")
-        logger.info("      --hel_recycling=True: [standalone_fortran|standalone|mg7] build each wavefunction once per helicity copy instead of once per helicity row, and skip the amplitudes that vanish at a helicity (on by default for standalone|mg7, off by default for standalone_fortran). C++: CPU/SIMD backends only: a cuda/hip build of the same output is the plain matrix element (the recycled build keeps every amplitude of every helicity of an event, MB per event, where a GPU thread holds one helicity). A CPU build also takes the plain matrix element when the recycled tables exceed HRMAXMB MB per SIMD page (make or environment variable, default 10, 0 for no limit): the recycled build moves a fixed amount of memory per event, which wider SIMD does not make cheaper. The default is tuned for every core of a node busy with one thread each: with two threads per core (SMT) a smaller limit (a few MB) can be faster, with few busy cores a larger one. A warm-up at generation time measures the good helicities and the vanishing amplitudes; an mg7 launch measures them again at its param_card (each scan point, and the cards of a MadtRex reweighting) and rebuilds only when they change. Anywhere else (a standalone output whose param_card is edited, a parameter set through UMAMI) the build checks at run time that the amplitudes it skips still vanish, and uses the plain matrix element, with a warning, when one does not.")
+        logger.info("      --hel_recycling=True: [standalone_fortran|standalone|mg7] build each wavefunction once per helicity copy instead of once per helicity row, and skip the amplitudes that vanish at a helicity (on by default for standalone|mg7, off by default for standalone_fortran). C++: CPU/SIMD backends only: a cuda/hip build of the same output is the plain matrix element (the recycled build keeps every amplitude of every helicity of an event, MB per event, where a GPU thread holds one helicity). A CPU build also takes the plain matrix element when the recycled tables exceed HRMAXMB MB per SIMD page (make or environment variable, default 10, 0 for no limit): the recycled build moves a fixed amount of memory per event, which wider SIMD does not make cheaper. The default is tuned for every core of a node busy with one thread each: with two threads per core (SMT) a smaller limit (a few MB) can be faster, with few busy cores a larger one. An mg7 output keeps the plain matrix element until its first launch; the launch measures the good helicities and the vanishing amplitudes at its param_card (each scan point, and the cards of a MadtRex reweighting) and rebuilds only when they change. Anywhere else (a standalone output whose param_card is edited, a parameter set through UMAMI) the build checks at run time that the amplitudes it skips still vanish, and uses the plain matrix element, with a warning, when one does not.")
         logger.info("      --hel_recycling_chunk=<n>: [standalone_fortran|standalone|mg7] statements per function when the recycled block is cut up (default 1500 Fortran, 200 C++; 0 keeps it in one piece).")
         logger.info("      --hel_recycling_jamp=rows|fold|expanded: [standalone|mg7] how the recycled build makes the color flows: rows (default) stores every amplitude per helicity row and runs the plain color code once per row, as the fortran recycler does; fold adds each amplitude into per-row shared sub-expressions; expanded into every color flow.")
         logger.info("      --hel_recycling_tables=False: [standalone|mg7] write the recycled amplitudes as straight-line code instead of tables (default True; straight-line code stops fitting in the caches on large processes).")
@@ -8349,6 +8352,7 @@ This implies that with decay chains:
                         myleglist.append(fks_tag.MultiTagLeg({'ids':mylegids,
                                                           'state':state,
                                                           'polarization': polarization,
+                                                          'flavor': flavor,
                                                           'onium': {},
                                                           'is_tagged':is_tagged}))
             elif is_onium:
@@ -9720,6 +9724,25 @@ This implies that with decay chains:
             logger.warning('main164 of Pythia8 could not be compiled for HepMC%d, ' % other +
                 'so that Pythia8 will only write HepMC%d events:\n%s' % (native, error))
 
+    # Ninja's Automake rules install its Fortran module files
+    # (ninjago_module.mod, quadninjago_module.mod, mninja.mod, ninjavholo.mod)
+    # as headers but have no rule that makes them: they only appear as a side
+    # effect of compiling the .F90 sources. installNinja.sh runs a plain
+    # `make`, which is serial unless the caller's MAKEFLAGS carries -jN. Then
+    # make reaches the headers before the objects that write them and stops
+    # with "No rule to make target 'quadninjago_module.mod'".
+    SERIAL_MAKE_HEPTOOLS = ('ninja',)
+
+    @staticmethod
+    def environment_without_parallel_make(environ=None):
+        """Copy of the environment without the make flags a parent make or
+        shell passes down (-jN, jobserver), so that a build which relies on
+        serial order runs serially."""
+        environ = dict(os.environ if environ is None else environ)
+        for key in ('MAKEFLAGS', 'MFLAGS', 'GNUMAKEFLAGS'):
+            environ.pop(key, None)
+        return environ
+
     def advanced_install(self, tool_to_install,
                                HepToolsInstaller_web_address=None,
                                additional_options=[]):
@@ -9797,6 +9820,11 @@ This implies that with decay chains:
         prefix, config_file = self.heptools_install_target(
                                        self.options['heptools_install_dir'])
 
+        # None inherits the environment unchanged.
+        installer_env = None
+        if tool in self.SERIAL_MAKE_HEPTOOLS:
+            installer_env = self.environment_without_parallel_make()
+
         # Special rules for certain tools
         if tool in ['madanalysis5', 'rivet']:
             add_options.append('--mg5_path=%s'%MG5DIR)
@@ -9871,7 +9899,8 @@ This implies that with decay chains:
             return_code = misc.call([sys.executable, pjoin(MG5DIR,'HEPTools',
              'HEPToolsInstallers','HEPToolInstaller.py'), tool,
              '--prefix=%s' % prefix]
-                        + lhapdf_option + compiler_options + add_options)
+                        + lhapdf_option + compiler_options + add_options,
+                        env=installer_env)
         else:
             logger.info('Now installing %s. Be patient...'%tool)
             # Make sure each option in add_options appears only once
@@ -9883,7 +9912,7 @@ This implies that with decay chains:
                         (['--force'] if '--force' in add_options else [])
             return_code = misc.call([sys.executable, pjoin(MG5DIR,'HEPTools',
               'HEPToolsInstallers', 'HEPToolInstaller.py'), tool,'--prefix=%s'%
-              prefix] + compiler_options + add_options)
+              prefix] + compiler_options + add_options, env=installer_env)
         if return_code in [0,11]:
             if tool_to_install not in self.install_plugin:
                 logger.info("%s successfully installed in %s."%(
@@ -11204,7 +11233,6 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
             os.environ['LHAPDF_DATA_PATH'] = os.pathsep.join(search)
         if lhapdf.config:
             os.environ['MADGRAPH_LHAPDF_CONFIG'] = lhapdf.config
-
     def do_launch(self, line):
         """Main commands: Ask for editing the parameter and then
         Execute the code (madevent/standalone/...)
@@ -11224,8 +11252,8 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         if args[0] == 'amcatnlo_fks_sa':
             # the FKS Born building-block check: ExtLauncher.run() first offers
             # to edit the param_card (skipped under -f), then launch_program()
-            # builds and runs the lightweight check_fks (honouring --energy /
-            # --timings / --nb_run).
+            # builds and runs the lightweight check_fks (honouring --energy,
+            # --points, --seed, --timings and --nb_run).
             ext_program = launch_ext.FKSSALauncher(self, args[1],
                                             options=self.options, **options)
             ext_program.run()
@@ -13546,6 +13574,35 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         self.options[args[0]] = banner_module.ConfigFile.format_variable(args[1], bool, args[0])
         aloha.t_channel_width = not self.options[args[0]]
 
+    def warn_reachable_zero_width_poles(self):
+        """Warn when zerowidth_external dropped the width of an internal
+        propagator that can go on shell (e.g. W- > d u~ in u d~ > w+ w+ d u~):
+        without a cut removing that pole the cross section is not finite.
+        The masses are evaluated with the default parameters of the model."""
+        try:
+            reader = model_reader.ModelReader(self._curr_model)
+            reader.set_parameters_and_couplings()
+            values = reader.get('parameter_dict')
+        except Exception as error:
+            logger.debug('zerowidth_external: no pole check (%s)', error)
+            return
+        def mass_value(name):
+            if str(name).upper() == 'ZERO':
+                return 0.
+            value = values[name]
+            return abs(value) if isinstance(value, complex) else value
+        report = []
+        for me in self._curr_matrix_elements.get_matrix_elements():
+            poles = me.get_reachable_zero_width_poles(mass_value)
+            report.extend('  ' + pole for pole in poles)
+        if report:
+            logger.warning("zerowidth_external: the width of these internal "
+                "propagators was dropped although they can go on shell; "
+                "the cross section is finite only if a cut removes the "
+                "pole region (e.g. mmjj, mmll), otherwise set "
+                "\"zerowidth_external\" to False before the output:\n%s"
+                % '\n'.join(report))
+
     def help_set2_zerowidth_external(self):
         logger.info("zerowidth_external <value>",'$MG:color:GREEN')
         logger.info(" > (default: True) [generation/output-time option for tree-level output]")
@@ -15204,6 +15261,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                             "set to zero in their internal propagators [new]\n if "
                             "you want to keep them set \"zerowidth_external\" to "
                             "False", '$MG:BOLD')
+                self.warn_reachable_zero_width_poles()
 
         calls = 0
 
@@ -16553,6 +16611,12 @@ _launch_parser.add_option("", "--nb_run", default=1, type='int',
                             help="[standalone_fortran] Number of timing repetitions for statistics (used with --timings); 0 = good-helicity check (print matrix-element values instead of a timing table)")
 _launch_parser.add_option("", "--energy", default=0, type='float',
                             help="[FKS standalone] sqrt(s) of the phase-space point (0=built-in default)")
+_launch_parser.add_option("", "--points", default=1, type='int',
+                            help="[FKS standalone] Number of deterministic phase-space points")
+_launch_parser.add_option("", "--seed", default='1802,9373', type='str',
+                            help="[FKS standalone] RANMAR seed pair IJ,KL")
+_launch_parser.add_option("", "--flavor", default=0, type='int',
+                            help="[FKS standalone] Physical Born flavor row (0=all)")
 
 #===============================================================================
 # Interface for customize question.

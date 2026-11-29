@@ -19,3 +19,7 @@ pyamplicol/dependencies/python-runtime-lock.toml linguist-generated
 pyamplicol/tests/fixtures/** linguist-generated
 pyamplicol/src/pyamplicol/assets/selftest/** linguist-generated
 pyamplicol/src/pyamplicol/assets/models/json/** linguist-generated
+
+# Every PR adds its entry at the top of the current version's section, so two
+# branches always conflict there: keep the lines of both sides instead.
+UpdateNotes.txt merge=union

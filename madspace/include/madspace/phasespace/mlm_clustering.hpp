@@ -91,16 +91,36 @@ enum class ClusteringHistory {
     // The smallest-measure history over the union of every diagram, with the
     // properties of each line taken from the first diagram that has it.
     all_diagrams = 0,
-    // Pick one diagram per event, with probability proportional to its
-    // single-diagram weight |A_i|^2, and cluster along that diagram alone: its
-    // own line flavours, vertices and merging jets. What an integration
-    // channel is to madevent's reclustering, without its first-event
-    // bookkeeping.
+    // Pick one diagram per event (see ClusteringDiagramWeight) and cluster
+    // along that diagram alone: its own line flavours, vertices and merging
+    // jets. What an integration channel is to madevent's reclustering,
+    // without its first-event bookkeeping.
     diagram = 1,
     // setclscales of Template/LO/SubProcesses/reweight.f: keep the history
     // over every diagram unless it calls a different number of legs merging
     // jets than the picked diagram does, and fall back to that diagram then.
     madevent = 2,
+};
+
+// How the per-diagram histories (diagram, madevent) pick the diagram of an
+// event. madevent reclusters along the diagram of the event's integration
+// channel, which its single-diagram enhancement draws with the weight of
+// sde_strategy: |A_i|^2 (1) or the propagator denominators (2).
+enum class ClusteringDiagramWeight {
+    // The single-diagram weight |A_i|^2, which only the matrix element knows:
+    // the integrand draws the diagram after a first evaluation and rescales
+    // it to the scales of that history (build_from_start_state). Needs one
+    // matrix element with Feynman diagrams.
+    amplitude = 0,
+    // The product over the diagram's propagators at the momenta of the event
+    // of (|p^2| + m^2) / ((p^2 - m^2)^2 + m^2 Gamma^2): the Breit-Wigner of the
+    // channel weight of sde_strategy = "denominators"
+    // (PropagatorChannelWeights) near a pole, one power of 1/|p^2| for a
+    // massless line (see draw_diagram in kernels/mlm.hpp). The clustering
+    // draws the diagram itself, before the matrix element, which then needs no
+    // diagram weights of any kind: the only choice for the planar diagrams of
+    // an [amplicol] colour flow.
+    propagator = 1,
 };
 
 // An internal line of a clustering diagram: the external legs on one side of it
@@ -123,8 +143,11 @@ struct ClusteringClass {
 class MLMClustering : public FunctionGenerator {
 public:
     // The history over the diagrams of the class of each event's flavour,
-    // flavor_classes[flavour index], always as under ClusteringHistory::all_diagrams.
-    // The diagram_index output numbers the diagrams within a class.
+    // flavor_classes[flavour index]. A clustering_history other than
+    // all_diagrams picks one diagram of the class per event by its propagator
+    // denominators (ClusteringDiagramWeight::propagator): a class carries no
+    // single-diagram weights. The diagram_index output numbers the diagrams
+    // within a class.
     MLMClustering(
         std::vector<ClusteringClass> classes,
         std::vector<me_int_t> flavor_classes,
@@ -142,7 +165,8 @@ public:
         AlphasScheme alphas_scheme = AlphasScheme::per_vertex,
         bool pdf_reweighting = true,
         ClusteringMeasure clustering_measure = ClusteringMeasure::fxfx,
-        bool clustering_mean_pdf_ladder = true
+        bool clustering_mean_pdf_ladder = true,
+        ClusteringHistory clustering_history = ClusteringHistory::all_diagrams
     );
 
     MLMClustering(
@@ -191,7 +215,10 @@ public:
         // without it clustering_mean takes both densities at the softest
         // clustering scale, which is what moves its merged rates near qcut
         // away from madevent's.
-        bool clustering_mean_pdf_ladder = true
+        bool clustering_mean_pdf_ladder = true,
+        // How a clustering_history other than all_diagrams picks the diagram
+        // of an event.
+        ClusteringDiagramWeight diagram_weight = ClusteringDiagramWeight::amplitude
     );
 
     // The same outputs as the function itself, for a history restricted to
@@ -260,6 +287,24 @@ public:
     ScaleScheme scale_scheme() const { return _scale_scheme; }
     ClusteringMeasure clustering_measure() const { return _clustering_measure; }
     ClusteringHistory clustering_history() const { return _clustering_history; }
+    ClusteringDiagramWeight diagram_weight() const { return _diagram_weight; }
+    // Whether the function draws the diagram of a per-diagram history itself
+    // (ClusteringDiagramWeight::propagator). The scales are then a function of
+    // the momenta alone, as for the history over every diagram; otherwise the
+    // diagram comes from the matrix element, through build_from_start_state.
+    bool picks_diagram() const {
+        return _clustering_history != ClusteringHistory::all_diagrams &&
+            _diagram_weight == ClusteringDiagramWeight::propagator;
+    }
+    // The masses and widths of the propagators the diagram draw weighs, in
+    // the parameters after the Breit-Wigner lines; empty unless picks_diagram.
+    const std::vector<double>& propagator_masses() const { return _prop_masses; }
+    const std::vector<double>& propagator_widths() const { return _prop_widths; }
+    // Offset of the diagram-draw table of each clustering class (of the
+    // single union for a clustering built from topologies) in
+    // cluster_state_machine; empty unless picks_diagram. Its layout is
+    // described at kernel_mlm_clustering in kernels/mlm.hpp.
+    const std::vector<me_int_t>& pick_tables() const { return _pick_tables; }
     // Offset of each diagram's own state machine in cluster_state_machine,
     // indexed by diagram index, or 0 for a diagram that has none. Empty under
     // ClusteringHistory::all_diagrams.
@@ -277,13 +322,16 @@ private:
     NamedVector<Value> build_function_impl(
         FunctionBuilder& fb, const NamedVector<Value>& args
     ) const override;
+    // draw_diagram: start at the class's draw table instead of start_state,
+    // with the run's clustering_history (picks_diagram).
     NamedVector<Value> build_kernel(
         FunctionBuilder& fb,
         Value momenta,
         Value start_state,
         me_int_t history_mode,
         Value flavor_index,
-        const std::vector<me_int_t>& leg_flavors
+        const std::vector<me_int_t>& leg_flavors,
+        bool draw_diagram
     ) const;
 
     std::shared_ptr<std::vector<me_int_t>> _cluster_state_machine =
@@ -302,6 +350,10 @@ private:
     bool _clustering_mean_pdf_ladder;
     ClusteringMeasure _clustering_measure;
     ClusteringHistory _clustering_history;
+    ClusteringDiagramWeight _diagram_weight = ClusteringDiagramWeight::amplitude;
+    std::vector<double> _prop_masses;
+    std::vector<double> _prop_widths;
+    std::vector<me_int_t> _pick_tables;
     std::vector<int> _pdf_absolute_pdgs;
     bool _has_same_flavor = false;
     int _beam_flags;
