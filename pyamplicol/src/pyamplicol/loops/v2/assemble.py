@@ -2091,56 +2091,275 @@ class RequestModel(NamedTuple):
     alpha_s_parameter: str | None
 
 
-def request_massive_b_guard(compiled: Any, request: SliceRequest, fixed: Any):
-    """The ``cms-five-flavour-massive-b`` guard of ``request`` on ``compiled``
-    (``model_domain.massive_b_guard``), or None: its admitted pairs are the
-    Born orders of the process within the request's Born bounds times its
-    loop orders, in its squared-order selection (as ``LoopSlice.generate``
-    forms its sectors), and the tree orders those of the process within its
-    loop bounds; both are formed only for an eligible model."""
+def program_content_rules(program: Any, process: str, veto: Iterable[int]) -> tuple:
+    """The counterterm rules a CT program (``ct_closure.CountertermProgram``)
+    of ``process`` evaluates: its recursion's rules that the request admits
+    (``CountertermRecursion.admission``; inert and residual ones are not in
+    it) and whose vertex can enter a tree of the program
+    (``ct_closure.InsertionReachability``, the reachability the program
+    itself uses to tell inert rules), and its root sites' rules."""
 
-    from pyamplicol.loops.model_domain import massive_b_guard
+    from pyamplicol.processes.model import build_model_process_ir
+
+    from .ct_closure import InsertionReachability
+
+    recursion = program.recursion
+    lowered = recursion.model.lowered
+    reachability = InsertionReachability.build(
+        lowered.tree_model(),
+        build_model_process_ir(process, lowered.compiled.ir, color_accuracy="full"),
+        recursion.coupling_order_limits(),
+        ignored_particle_ids=vetoed_particle_ids(tuple(veto)),
+    )
+    found = {
+        id(rule): rule
+        for name, rule in recursion.rules.items()
+        if recursion.admission.get(name) and reachability.admits(rule)
+    }
+    found.update((id(site.rule), site.rule) for site in program.root_sites)
+    return tuple(found.values())
+
+
+class CountertermContent(NamedTuple):
+    """The counterterm content of one request (``request_counterterm_content``):
+    the CT program (``ct_closure.CountertermProgram``; None on the site
+    route, which closes the rules at sites), the external field insertions
+    with the rules they come from (the source's and the alpha(0) terms of
+    tagged photons), and the model, fixed parameters, process and veto it
+    was built with."""
+
+    compiled: Any
+    fixed: Mapping[str, Any]
+    program: Any
+    insertions: tuple[FieldInsertion, ...]
+    source_field_rules: tuple[Any, ...]
+    alpha0_rules: tuple[Any, ...]
+    process: str = ""
+    veto: tuple[int, ...] = ()
+
+    def rules(self) -> tuple[Any, ...]:
+        """The counterterm rules the content evaluates
+        (``program_content_rules``)."""
+
+        if self.program is None:
+            return ()
+        return program_content_rules(self.program, self.process, self.veto)
+
+    def field_rules(self) -> tuple[Any, ...]:
+        """The external field rules of the content's insertions."""
+
+        return tuple({id(i.rule): i.rule for i in self.insertions}.values())
+
+
+def request_counterterm_content(
+    compiled: Any,
+    request: SliceRequest,
+    prepared: Any,
+    continuation: Any,
+    fixed: Mapping[str, Any],
+    *,
+    process: Any,
+    data: Mapping[str, Any],
+    selection: LoopOrderSelection,
+    born_orders: Iterable[Orders],
+    legs: Sequence[Any],
+    photons: Any,
+    program: bool = True,
+) -> CountertermContent:
+    """The counterterm content of ``request``: what ``LoopSlice.generate``
+    builds and the executor evaluates, the one function generation and the
+    dry run (``request_domain_content``) build it with. ``compiled`` is the
+    request's tree model (in 't Hooft-Feynman gauge for an electroweak
+    request), ``prepared`` / ``continuation`` / ``fixed`` its model
+    preparation (``prepare_request_model``), ``process`` its model process IR,
+    ``data`` the prepared native model, ``born_orders`` the exact Born
+    amplitude orders, ``legs`` the external legs (incoming fields) and
+    ``photons`` the tagged on-shell photons (``ew_policy.ExternalPhotons``,
+    or None). ``program`` (the recursion form) builds the CT program
+    (``ct_closure.CountertermProgram``) with the request's options; the field
+    insertions are the source's field rules and, for tagged photons, the
+    alpha(0) field-like term on the tagged legs only (MS-PHOTON)."""
+
+    from pyamplicol.loops.wavefunction import prepare_external_field_rules
+
+    from .ct_closure import CountertermProgram
+
+    born_orders = tuple(born_orders)
+    built = None
+    if program:
+        built = CountertermProgram.build(
+            compiled,
+            prepared,
+            request.process,
+            data,
+            selection,
+            born_orders,
+            veto=request.particle_veto,
+            allow_anomalous_veto=request.allow_anomalous_veto,
+            fixed_parameters=fixed,
+            declaration=request.colour_declaration,
+            continuation=continuation,
+            # What determines ``prepared`` besides the arguments above.
+            scope=(
+                tuple(sorted(request.born_orders.items())),
+                tuple(sorted(request.loop_order_bounds.items())),
+                request.compatibility,
+            ),
+            u1_grades=request.accuracy != "full",
+        )
+    source_field_rules = prepare_external_field_rules(prepared.counterterms.source)
+    field_rules = source_field_rules
+    alpha0_rules: tuple[Any, ...] = ()
+    if photons is not None and photons.conversion is not None:
+        # alpha(0)'s field-like term on each tagged photon (EWI-6b).
+        alpha0_rules = _alpha0_field_rules(
+            prepared.counterterms.source, photons, process
+        )
+        field_rules = (*field_rules, *alpha0_rules)
+    insertions = external_field_insertions(
+        legs,
+        field_rules,
+        data,
+        selection,
+        born_orders,
+        forbidden=request.particle_veto,
+    )
+    if alpha0_rules:
+        # The conversion is per tagged leg, not per species: an untagged
+        # photon of the same species takes none (MS-PHOTON).
+        ours = {id(rule) for rule in alpha0_rules}
+        tagged = set(photons.legs)
+        insertions = tuple(
+            insertion
+            for insertion in insertions
+            if id(insertion.rule) not in ours or insertion.leg + 1 in tagged
+        )
+    return CountertermContent(
+        compiled,
+        dict(fixed),
+        built,
+        tuple(insertions),
+        tuple(source_field_rules),
+        alpha0_rules,
+        request.process,
+        tuple(request.particle_veto),
+    )
+
+
+def request_domain_content(
+    compiled: Any,
+    request: SliceRequest,
+    prepared: Any,
+    continuation: Any,
+    fixed: Mapping[str, Any],
+) -> CountertermContent:
+    """``request_counterterm_content`` of ``request`` before any tree or
+    family generation (the dry run's and the model preparation's): its
+    inputs formed as ``LoopSlice.generate`` forms them (the electroweak
+    gauge and tagged photons, ``ew_policy``; the Born amplitude orders of
+    the Born DAG, ``artifact.born_amplitude_orders``, the same
+    ``blocks.loop_born_dag`` / ``_born_roots`` as the slice's tree blocks;
+    the legs of the field-level table). The CT program is built on the tree
+    model before the slice's choice of full tree kernels
+    (``blocks.with_ward_kernels``), which changes kernels, not rules."""
+
+    from pyamplicol.processes.model import build_model_process_ir
 
     from .artifact import born_amplitude_orders
 
-    def pairs():
-        if request.contribution == "loop-induced":
-            return ()
-        born, _dag = born_amplitude_orders(
-            compiled, request.process, dict(request.born_orders), request.particle_veto
+    structure = prepared.structure
+    data = json.loads(structure.native.to_json())
+    selection = LoopOrderSelection(
+        frozenset(request.corrections),
+        frozenset(add_orders(tuple(o.items())) for o in request.exact_loop_orders),
+    )
+    process = build_model_process_ir(
+        request.process, compiled.ir, color_accuracy="full"
+    )
+    photons = None
+    if ew_policy.electroweak(compiled, request, structure.perturbative_species_orders):
+        photons = ew_policy.external_photon_scheme(
+            compiled, request, process, fixed, structure.perturbative_species_orders
         )
-        sectors: dict[Orders, set[tuple[Orders, Orders]]] = defaultdict(set)
-        for a in born:
-            for b in request.exact_loop_orders:
-                loop = add_orders(tuple(b.items()))
-                sectors[add_orders(a, loop)].add((a, loop))
-        if request.squared_orders:
-            sectors = defaultdict(
-                set, selected_sectors(sectors, request.squared_orders, request.process)
-            )
-        return tuple(pair for found in sectors.values() for pair in sorted(found))
+        compiled = ew_policy.feynman_gauge_model(compiled, request)
+    born, _dag = born_amplitude_orders(
+        compiled, request.process, dict(request.born_orders), request.particle_veto
+    )
+    return request_counterterm_content(
+        compiled,
+        request,
+        prepared,
+        continuation,
+        fixed,
+        process=process,
+        data=data,
+        selection=selection,
+        born_orders=born,
+        legs=_field_level_table(data, process, selection, request).legs,
+        photons=photons,
+    )
 
-    def trees():
-        orders, _dag = born_amplitude_orders(
-            compiled,
-            request.process,
-            request.loop_order_bounds,
-            request.particle_veto,
-        )
-        return orders
 
+def content_domain_binding(compiled: Any, content: CountertermContent) -> Any:
+    """The ``model_domain.content_binding`` of ``content`` on ``compiled``'s
+    raw source."""
+
+    from pyamplicol.loops.model_domain import content_binding
+
+    return content_binding(
+        compiled.raw_loop_model, content.rules(), content.field_rules()
+    )
+
+
+def request_model_domain(
+    compiled: Any, request: SliceRequest, fixed: Mapping[str, Any], content: Any
+) -> Any:
+    """The complex-mass model domain of ``request``, decided on its own
+    counterterm content (``content()``, a ``CountertermContent``, built only
+    when the scheme is the complex-mass one and the model is in the
+    five-flavour family or binds a helper without a complex-mass
+    continuation): the ``cms-model-helper`` refusal raised, and the
+    ``cms-five-flavour-massive-b`` guard (``model_domain.massive_b_guard``)
+    returned, or None."""
+
+    from pyamplicol.loops.model_cms import scheme_metadata
+    from pyamplicol.loops.model_domain import (
+        in_five_flavour_family,
+        massive_b_guard,
+        require_complex_mass_helpers_used,
+        unsupported_helpers,
+    )
+
+    if scheme_metadata(compiled) is None:
+        return None
+    raw = compiled.raw_loop_model
+    helpers = bool(unsupported_helpers(raw))
+    if not helpers and not in_five_flavour_family(raw):
+        return None
+    found: list[Any] = []
+
+    def binding() -> Any:
+        if not found:
+            found.append(content_domain_binding(compiled, content()))
+        return found[0]
+
+    if helpers:
+        require_complex_mass_helpers_used(compiled, binding())
     return massive_b_guard(
         compiled,
+        binding,
         corrections=ew_policy.request_corrections(compiled, request),
-        pairs=pairs,
-        tree_orders=trees,
         fixed=fixed,
         where=f"{request.process!r} ",
     )
 
 
 def prepare_request_model(
-    compiled: Any, request: SliceRequest, *, memo: Any = None
+    compiled: Any,
+    request: SliceRequest,
+    *,
+    memo: Any = None,
+    content: list[Any] | None = None,
 ) -> RequestModel:
     """The model preparation of ``LoopSlice.generate``, before any tree,
     family or loop generation: the source-colour fixed parameters (LC and
@@ -2156,7 +2375,11 @@ def prepare_request_model(
     prepared here) shares the prepared request model between requests of
     the same recipe (every input of ``prepare_loop_request_model`` and of
     the colour continuation) and the lowered declarations between all;
-    the parameters and refusals of each request are decided for it."""
+    the parameters and refusals of each request are decided for it.
+    ``content`` (a list, None: not wanted) receives the request's
+    counterterm content (``request_counterterm_content``) when the
+    complex-mass model domain was decided on it with the returned
+    preparation."""
 
     from pyamplicol.loops.compiler import prepare_loop_request_model
 
@@ -2189,15 +2412,6 @@ def prepare_request_model(
     # The strong correction is identified by the gluon's vertices, not by
     # its order's name (``ew_policy.correction_orders``; genericity m1).
     strong = ew_policy.correction_orders(compiled, fixed).strong
-    # The complex-mass scheme on the five-flavour electroweak models
-    # (``model_domain``): a request whose admitted Born / loop pairs evaluate
-    # their electroweak counterterms with a massive b is refused; a massless
-    # b that stays adjustable is fixed to zero (refused typed at run time).
-    guard = request_massive_b_guard(compiled, request, fixed)
-    if guard is not None:
-        guard.require(fixed, compiled.parameter_defaults, compiled.raw_loop_model)
-        if guard.name in compiled.parameter_defaults and guard.name not in fixed:
-            fixed = {**fixed, guard.name: "0"}
     if strong is not None and strong in request.corrections:
         try:
             alpha_s_parameter = _external_parameter(
@@ -2226,10 +2440,10 @@ def prepare_request_model(
             prepared, declaration, scheme=declaration.scheme
         )
 
-    prepared, continuation = (
-        prepare()
-        if memo is None
-        else memo.request_model(
+    def prepared_model() -> tuple[Any, Any]:
+        if memo is None:
+            return prepare()
+        return memo.request_model(
             compiled,
             {
                 "born_order_bounds": sorted(request.born_orders.items()),
@@ -2242,15 +2456,8 @@ def prepare_request_model(
             },
             prepare,
         )
-    )
-    # A helper without a complex-mass continuation (B0F) that the request
-    # evaluates is refused under the scheme (``cms-model-helper``), here so
-    # that the dry run reports it.
-    from pyamplicol.loops.model_domain import require_complex_mass_helpers_used
 
-    require_complex_mass_helpers_used(
-        compiled, prepared, ew_policy.request_corrections(compiled, request)
-    )
+    prepared, continuation = prepared_model()
     # The gauge scope (WP3.2 EWI-4b, DESIGN §6.8), refused here so that the
     # dry run reports it: loops in which massive vectors can run (an
     # electroweak request, whose gauge ``LoopSlice.generate`` switches, or a
@@ -2270,6 +2477,32 @@ def prepare_request_model(
         request.corrections,
         prepared.structure.perturbative_species_orders,
     )
+    # The complex-mass model domain (``model_domain``), decided on the
+    # request's own counterterm content (``request_model_domain``), here so
+    # that the dry run reports it: a helper without a complex-mass
+    # continuation (B0F) that the content reaches is refused
+    # (``cms-model-helper``); on the five-flavour electroweak models a
+    # content that binds an affected electroweak counterterm parameter is
+    # refused with a massive b (``cms-five-flavour-massive-b``), and a
+    # massless b that stays adjustable is fixed to zero (refused typed at run
+    # time) and the model prepared again with it.
+    built: list[CountertermContent] = []
+
+    def domain_content() -> CountertermContent:
+        built.append(
+            request_domain_content(compiled, request, prepared, continuation, fixed)
+        )
+        return built[-1]
+
+    guard = request_model_domain(compiled, request, fixed, domain_content)
+    if guard is not None:
+        guard.require(fixed, compiled.parameter_defaults, compiled.raw_loop_model)
+        if guard.name in compiled.parameter_defaults and guard.name not in fixed:
+            fixed = {**fixed, guard.name: "0"}
+            prepared, continuation = prepared_model()
+            built.clear()
+    if content is not None:
+        content.extend(built[-1:])
     return RequestModel(
         prepared, continuation, fixed, scale_parameter, alpha_s_parameter
     )
@@ -2391,25 +2624,33 @@ class LoopSlice:
 
     @property
     def massive_b_guard(self) -> Any:
-        """The ``cms-five-flavour-massive-b`` guard of this slice's admitted
-        pairs (``model_domain.massive_b_guard``), or None."""
+        """The ``cms-five-flavour-massive-b`` guard of this slice
+        (``model_domain.massive_b_guard``), decided on the counterterm
+        content it evaluates (its CT program's admitted rules and root sites,
+        or its sites, and its field insertions), or None."""
 
         key = "massive-b-guard"
         if key not in self._cache:
-            from pyamplicol.loops.model_domain import massive_b_guard
+            from pyamplicol.loops.model_domain import content_binding, massive_b_guard
 
-            from .artifact import born_amplitude_orders
+            def binding() -> Any:
+                program = self.counterterm_program
+                if program is not None:
+                    rules = program_content_rules(
+                        program, self.request.process, self.request.particle_veto
+                    )
+                else:
+                    rules = tuple(site.rule for site in self.sites.sites)
+                return content_binding(
+                    self.compiled.raw_loop_model,
+                    rules,
+                    tuple({id(i.rule): i.rule for i in self.fields}.values()),
+                )
 
             self._cache[key] = massive_b_guard(
                 self.compiled,
+                binding,
                 corrections=ew_policy.request_corrections(self.compiled, self.request),
-                pairs=lambda: [pair for _s, pairs in self.sectors for pair in pairs],
-                tree_orders=lambda: born_amplitude_orders(
-                    self.compiled,
-                    self.request.process,
-                    self.request.loop_order_bounds,
-                    self.request.particle_veto,
-                )[0],
                 fixed=self.fixed_parameters,
                 where=f"{self.request.process!r} ",
             )
@@ -2580,7 +2821,6 @@ class LoopSlice:
     ) -> LoopSlice:
         """``generate`` with full collections deferred."""
 
-        from pyamplicol.loops.wavefunction import prepare_external_field_rules
         from pyamplicol.models.external import CompiledUFOModel
         from pyamplicol.processes.model import build_model_process_ir
 
@@ -2592,8 +2832,11 @@ class LoopSlice:
 
         request = resolve_request(compiled, request)
         with step("request-model", "Preparing the request's loop model"):
+            decided_content: list[CountertermContent] = []
             prepared, continuation, fixed, scale_parameter, alpha_s_parameter = (
-                prepare_request_model(compiled, request, memo=memo)
+                prepare_request_model(
+                    compiled, request, memo=memo, content=decided_content
+                )
             )
         # The Born and tree blocks run on ``compiled``, the tree model, with
         # its restriction simplification: a plan that fixes a parameter one of
@@ -2606,7 +2849,6 @@ class LoopSlice:
             )
 
             admit_loop_specialization_guards(guards, dict(fixed), scale_parameter)
-        declaration = request.colour_declaration
         structure = prepared.structure
         data = json.loads(structure.native.to_json())
         selection = LoopOrderSelection(
@@ -2808,6 +3050,37 @@ class LoopSlice:
         with step("schedules", "Building the loop schedules"):
             colour, plan = schedules()
         program = None
+        # The request's counterterm content (``request_counterterm_content``,
+        # the function the model domain was decided with): the model
+        # preparation's own when it was built on this model, these Born
+        # orders and these fixed parameters, else built here.
+        decided = decided_content[0] if decided_content else None
+        if (
+            decided is None
+            or decided.program is None
+            or decided.compiled is not compiled
+            or dict(decided.fixed) != dict(fixed)
+            or decided.program.recursion.born_orders
+            != tuple(sorted({add_orders(o) for o in blocks.born_orders}))
+        ):
+            decided = None
+
+        def content(build_program: bool) -> CountertermContent:
+            return request_counterterm_content(
+                compiled,
+                request,
+                prepared,
+                continuation,
+                fixed,
+                process=process,
+                data=data,
+                selection=selection,
+                born_orders=blocks.born_orders,
+                legs=table.legs,
+                photons=photons,
+                program=build_program,
+            )
+
         if request.counterterms == "recursion":
             # Production form of the counterterms (design §6.1): the tree
             # recursion over the CT-lowered model with exactly one insertion,
@@ -2816,31 +3089,13 @@ class LoopSlice:
             # (``tree_rows``) are built on first use, after the CT-lowered
             # model: native trees canonicalise their stages
             # (``_canonical_stage``), and the Python replay is an oracle.
-            from .ct_closure import CountertermProgram
-
             with step("counterterms", "Building the counterterm closure"):
-                program = CountertermProgram.build(
-                    compiled,
-                    prepared,
-                    request.process,
-                    data,
-                    selection,
-                    blocks.born_orders,
-                    veto=request.particle_veto,
-                    allow_anomalous_veto=request.allow_anomalous_veto,
-                    fixed_parameters=fixed,
-                    declaration=declaration,
-                    continuation=continuation,
-                    # What determines ``prepared`` besides the arguments above.
-                    scope=(
-                        tuple(sorted(request.born_orders.items())),
-                        tuple(sorted(request.loop_order_bounds.items())),
-                        request.compatibility,
-                    ),
-                    u1_grades=request.accuracy != "full",
-                )
+                built = content(decided is None)
+                program = built.program if decided is None else decided.program
             # Its root terms close on its blocks with their N_c grades too.
             require_nc_exact(program.blocks.blocks, request.accuracy, request.process)
+        else:
+            built = content(False)
         sites = (
             # The O6 oracle: every rule closed at sites, witness admission.
             generate_counterterm_sites(
@@ -2855,33 +3110,8 @@ class LoopSlice:
             if program is None
             else CountertermSites((), {}, (), 0)
         )
-        field_rules = prepare_external_field_rules(prepared.counterterms.source)
-        source_field_rules = field_rules
-        alpha0_rules: tuple[Any, ...] = ()
-        if photons is not None and photons.conversion is not None:
-            # alpha(0)'s field-like term on each tagged photon (EWI-6b).
-            alpha0_rules = _alpha0_field_rules(
-                prepared.counterterms.source, photons, process
-            )
-            field_rules = (*field_rules, *alpha0_rules)
-        insertions = external_field_insertions(
-            table.legs,
-            field_rules,
-            data,
-            selection,
-            blocks.born_orders,
-            forbidden=request.particle_veto,
-        )
-        if alpha0_rules:
-            # The conversion is per tagged leg, not per species: an untagged
-            # photon of the same species takes none (MS-PHOTON).
-            ours = {id(rule) for rule in alpha0_rules}
-            tagged = set(photons.legs)
-            insertions = tuple(
-                insertion
-                for insertion in insertions
-                if id(insertion.rule) not in ours or insertion.leg + 1 in tagged
-            )
+        source_field_rules = built.source_field_rules
+        insertions = built.insertions
         # LC and NLC: every source field factor an external leg takes and
         # every counterterm rule a site closes needs declared N_c data (the
         # recursion's rules are checked in ``counterterm_program_blocks``;

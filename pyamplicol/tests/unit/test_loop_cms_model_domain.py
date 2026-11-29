@@ -374,6 +374,20 @@ def test_b0f_is_refused_where_it_is_used_in_the_complex_mass_scheme(tmp_path):
     assert _blockers(real, process, handle) == ()
 
 
+@pytest.mark.parametrize("process", ["u d~ > e+ ve", "u u~ > e- e+"])
+def test_b0f_is_judged_on_the_selected_process(tmp_path, process):
+    """The reviewer's second reproduction: on the same fixture (B0F through
+    the top field counterterm alone), the complex-mass QCD dry runs of
+    u d~ > e+ ve and u u~ > e- e+ plan: neither process's counterterms
+    reach the top field counterterm (its value does not depend on B0F:
+    ``test_loop_cms_content_oracle.py``)."""
+
+    model = _b0f_model(tmp_path, "used")
+    handle = _handle(tmp_path, model)
+    card = _card(tmp_path, model, cms=True, process=process)
+    assert _blockers(card, process, handle) == ()
+
+
 @pytest.mark.parametrize("use", ["unused", "alias"])
 def test_b0f_unused_or_only_a_name_is_served(tmp_path, use):
     """A B0F that no evaluated expression reaches, or another function bound
@@ -438,28 +452,112 @@ def test_the_family_is_recognised_in_sources_and_derived_models(model, tmp_path)
     )
 
 
-def test_a_pair_evaluates_electroweak_counterterms_only_on_an_electroweak_tree():
-    """``electroweak_counterterm_pairs``: u d~ > t b~ (one tree, QED^2) with
-    QCD and QED corrections: the pair (QED^2, QED^4) does, the QCD
-    correction's pair (QED^2, QCD^2 QED^2) does not (no tree of order QCD^2);
-    u u~ > d d~ (trees QCD^2 and QED^2): (QED^2, QCD^2 QED^2) does (the QED
-    correction of the QCD^2 tree)."""
+COPIES = {
+    # (model, copy) -> the fixture of its UFO directory (None: shipped).
+    ("loop_qcd_qed_sm", "shipped"): None,
+    ("loop_qcd_qed_sm", "UFOmodeldb 60ee58bb"): "loop_qcd_qed_sm_ufodb_60ee58bb_ufo",
+    ("loop_qcd_qed_sm", "UFOmodeldb 6ca4b120"): "loop_qcd_qed_sm_ufodb_unpatched_ufo",
+    ("loop_qcd_qed_sm", "MG5_aMC download"): "loop_qcd_qed_sm_ufodb_unpatched_ufo",
+    ("loop_qcd_qed_sm_Gmu", "shipped"): None,
+    ("loop_qcd_qed_sm_Gmu", "UFOmodeldb 60ee58bb"): "loop_gmu_ufodb_60ee58bb_ufo",
+    ("loop_qcd_qed_sm_Gmu", "UFOmodeldb 6ca4b120"): "loop_gmu_ufodb_unpatched_ufo",
+    ("loop_qcd_qed_sm_Gmu", "MG5_aMC download"): "loop_gmu_ufodb_unpatched_ufo",
+}
+# MG5_aMC's online database differs from UFOmodeldb 6ca4b120 in one R2
+# coupling factor (``test_loop_v2_ufodb_models.py``).
+MG5_FACTOR = "(2+2*cw**2 +40*cw**4 -4*cw**6)"
+UFODB_FACTOR = "(1+2*cw**2 +40*cw**4 -4*cw**6)"
 
-    from pyamplicol.loops.model_domain import electroweak_counterterm_pairs
 
-    qed2, qed4, mixed = (("QED", 2),), (("QED", 4),), (("QCD", 2), ("QED", 2))
-    pairs = [(qed2, qed4), (qed2, mixed)]
-    assert electroweak_counterterm_pairs(pairs, [qed2], ["QCD", "QED"], "QCD") == (
-        (qed2, qed4),
+def _genuine_copy(request, tmp_path: Path, model: str, copy: str) -> Path:
+    fixture = COPIES[(model, copy)]
+    if fixture is None:
+        return UFO / model
+    path = Path(request.getfixturevalue(fixture))
+    if copy != "MG5_aMC download":
+        return path
+    target = tmp_path / f"{model}-mg5"
+    shutil.copytree(path, target, ignore=shutil.ignore_patterns("__pycache__", "*.pkl"))
+    couplings = target / "CT_couplings.py"
+    text = couplings.read_text(encoding="utf-8")
+    assert text.count(UFODB_FACTOR) == 1
+    couplings.write_text(text.replace(UFODB_FACTOR, MG5_FACTOR), encoding="utf-8")
+    return target
+
+
+def _with_scheme_record(raw, record):
+    """``raw`` with its complex-mass record replaced by ``record`` (None:
+    removed), every declaration unchanged."""
+
+    from pyamplicol.models.loop_import import RawLoopModel
+
+    payload = raw.to_dict()
+    if record is None:
+        payload["metadata"].pop("complex_mass_scheme")
+    else:
+        payload["metadata"]["complex_mass_scheme"] = record
+    return RawLoopModel.from_dict(payload)
+
+
+@pytest.mark.parametrize("model, copy", sorted(COPIES))
+def test_the_eight_genuine_copies_are_recognised_by_their_declarations(
+    request, tmp_path, model, copy
+):
+    """Each of the eight recorded copies is recognised, as its source and as
+    every complex-mass model derived from it, by fixed structural rules on
+    the declarations (``model_domain.TransformShape``): the fingerprint of
+    the derived model at physical and zero widths is the source's, and it
+    stays so whatever the derived model's stored transform record says
+    (removed, or claiming another restriction one: the reviewer's ``ee``).
+    On the stored-record rule a removed record left the pole masses in and
+    a claimed one dropped ``ee``'s value: neither was recognised."""
+
+    from pyamplicol.loops.model_cms import complex_mass_scheme
+    from pyamplicol.loops.model_domain import (
+        FIVE_FLAVOUR_FAMILY,
+        family_fingerprint,
+        in_five_flavour_family,
     )
-    assert (
-        electroweak_counterterm_pairs([(qed2, mixed)], [qed2], ["QCD", "QED"], "QCD")
-        == ()
+    from pyamplicol.models.loop_import import load_raw_loop_model
+
+    path = _genuine_copy(request, tmp_path, model, copy)
+    raw = load_raw_loop_model(str(path), restriction="with_b_mass")
+    source = family_fingerprint(raw)
+    assert source in FIVE_FLAVOUR_FAMILY
+    for widths in (WIDTHS, {key: "0" for key in WIDTHS}):
+        derived = complex_mass_scheme(raw, fixed_parameters=widths).derived
+        record = dict(derived.metadata["complex_mass_scheme"])
+        claimed = {**record, "ones": [*record["ones"], "ee"]}
+        for variant in (
+            derived,
+            _with_scheme_record(derived, None),
+            _with_scheme_record(derived, claimed),
+        ):
+            assert family_fingerprint(variant) == source, (copy, widths)
+            assert in_five_flavour_family(variant), (copy, widths)
+
+
+def test_the_affected_set_is_read_from_the_declarations():
+    """``affected_parameters``: the counterterm parameters the electroweak
+    counterterms of the G_mu model bind and no strong one does, from its
+    declarations alone: the b mass and field counterterms of the electroweak
+    corrections are in it, the strong ones (the top field counterterm of the
+    QCD correction, the strong coupling's) are not; loop_sm, which has no
+    electroweak counterterm, has none."""
+
+    from pyamplicol.loops.model_domain import affected_parameters
+    from pyamplicol.models.loop_import import load_raw_loop_model
+
+    raw = load_raw_loop_model(
+        str(UFO / "loop_qcd_qed_sm_Gmu"), restriction="with_b_mass"
     )
-    assert electroweak_counterterm_pairs(
-        [(qed2, mixed)], [qed2, (("QCD", 2),)], ["QCD", "QED"], "QCD"
-    ) == ((qed2, mixed),)
-    assert electroweak_counterterm_pairs(pairs, [qed2], ["QCD"], "QCD") == ()
+    affected = affected_parameters(raw, "QCD")
+    names = {r["name"] for r in raw.collections["counterterm_parameters"]}
+    assert affected <= names
+    assert {"dMB_bMass_UV_EW", "bWcft_UV_EW_L", "tMass_UV_EW"} <= affected
+    assert not {"tWcft_UV", "GWcft_UV_b", "bWcft_UV"} & affected
+    sm = load_raw_loop_model(str(UFO / "loop_sm"), restriction="default")
+    assert affected_parameters(sm, "QCD") == frozenset()
 
 
 def test_the_guard_reads_nothing_of_another_model(tmp_path):
@@ -500,8 +598,9 @@ def test_every_spelling_of_a_nonzero_bottom_mass_is_refused(spelling):
     from pyamplicol.loops.model_domain import MassiveBottomGuard
 
     raw = SimpleNamespace(name="loop_qcd_qed_sm_Gmu_cms")
-    pair = ((("QED", 2),), (("QED", 4),))
-    guard = MassiveBottomGuard(raw, "MB", [pair], ["QED"], "'u d~ > t b~' ")
+    guard = MassiveBottomGuard(
+        raw, "MB", ["dMB_bMass_UV_EW"], ["QED"], "'u d~ > t b~' "
+    )
     with pytest.raises(ComplexMassSchemeUnsupported) as refused:
         guard.require({"MB": spelling}, {})
     assert refused.value.key == KEY and spelling in str(refused.value)
@@ -534,12 +633,15 @@ def _ud_card(tmp_path, model, corrections, *, fixed=PHYSICAL, squared=None, name
 
 
 @pytest.mark.parametrize("model", FIVE_FLAVOUR)
-def test_massive_b_requests_on_the_shipped_models_by_their_pairs(tmp_path, model):
+def test_massive_b_requests_on_the_shipped_models_by_their_counterterms(
+    tmp_path, model
+):
     """The public route on the shipped models (with_b_mass, MB = 4.5) in the
     complex-mass scheme at the physical widths, u d~ > t b~: [QED] and the
-    unfiltered [QCD, QED] are refused by the dry run and generation; [QCD],
-    [QCD, QED] selecting only QCD^2 == 2, QED^2 == 4 (Born QED^2 x loop
-    QCD^2 QED^2: no electroweak counterterm) and [QED] at MB = 0 plan."""
+    unfiltered [QCD, QED] are refused by the dry run and generation (their
+    counterterms bind the affected set); [QCD], [QCD, QED] selecting only
+    QCD^2 == 2, QED^2 == 4 (Born QED^2 x loop QCD^2 QED^2: no electroweak
+    counterterm enters a tree of it) and [QED] at MB = 0 plan."""
 
     handle = _handle(tmp_path, model, "with_b_mass")
     process = "u d~ > t b~"
@@ -562,6 +664,29 @@ def test_massive_b_requests_on_the_shipped_models_by_their_pairs(tmp_path, model
     }
     for label, card in served.items():
         assert _blockers(card, process, handle) == (), label
+
+
+@pytest.mark.parametrize("corrections", ['"QED"', '"QCD", "QED"'])
+def test_the_reviewers_gluon_row_is_served(tmp_path, corrections):
+    """The reviewer's first reproduction: g g > g g with the electroweak
+    corrections on the shipped G_mu model (with_b_mass, MB = 4.5) in the
+    complex-mass scheme at the physical widths plans: no electroweak
+    counterterm enters a tree of it (its electroweak part is exactly zero;
+    the value does not move with the affected counterterms:
+    ``test_loop_cms_content_oracle.py``)."""
+
+    model = "loop_qcd_qed_sm_Gmu"
+    handle = _handle(tmp_path, model, "with_b_mass")
+    card = _card(
+        tmp_path,
+        model,
+        cms=True,
+        process="g g > g g",
+        corrections=corrections,
+        restriction="with_b_mass",
+        fixed=PHYSICAL,
+    )
+    assert _blockers(card, "g g > g g", handle) == ()
 
 
 def test_a_copy_differing_only_in_a_display_name_is_refused(tmp_path):

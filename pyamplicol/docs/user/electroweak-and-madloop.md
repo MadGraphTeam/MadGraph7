@@ -57,43 +57,46 @@ Born at a tenth of them), while MadLoop on the same model equals pyAmpliCol to
 7e-12 and the poles agree. pyAmpliCol therefore refuses
 (`cms-five-flavour-massive-b`) an evaluation in the complex-mass scheme on these
 models whose admitted Born / loop pairs take an electroweak counterterm, at a
-nonzero bottom mass. It decides each time from what is evaluated:
+nonzero bottom mass. It decides on what the request itself evaluates:
 
 - the model: `loop_qcd_qed_sm` or `loop_qcd_qed_sm_Gmu` as shipped, as published
   by UFOmodeldb (60ee58bb, 6ca4b120) or as downloaded by MG5_aMC, recognised by
   its executed declarations (a copy that differs only in a TeX name is the same
   model), in the source and in any complex-mass model made from it (a saved
-  model reused as `model.source`, the model inside an artifact);
-- the pairs: a pair takes an electroweak counterterm when its loop amplitude
-  order, less the one-loop increment of a requested correction other than the
-  strong one, is the order of a tree amplitude of the process. So `[QED]` and
-  an unrestricted `[QCD, QED]` are refused, while the strong correction of the
-  electroweak Born (`u d~ > t b~` with `[QCD, QED]` and
-  `squared_coupling_orders = ["QCD^2==2", "QED^2==4"]`, or `[QCD]` alone) is
-  served: it equals Recola's complex-mass value to 8e-15;
-- the bottom mass: the mass of the b at the values the evaluation uses (fixed,
-  given at load, set later, else the model's default or the card's value).
+  model reused as `model.source`), by fixed rules on its declarations: no
+  record stored with a model decides it;
+- the counterterms: the counterterm rules the request's counterterm program
+  evaluates (those its corrections admit whose vertex can enter one of its
+  trees) and its external field counterterms. The request is refused when
+  they bind an electroweak counterterm parameter of these models (one their
+  electroweak counterterms bind and no strong counterterm does). So the
+  electroweak corrections of `u d~ > t b~`, `u u~ > e+ e-`, `u u~ > t t~` or
+  `g g > b b~` are refused, while the strong corrections, the strong correction
+  of the electroweak Born (`u d~ > t b~` with `[QCD, QED]` and
+  `squared_coupling_orders = ["QCD^2==2", "QED^2==4"]`: it equals Recola's
+  complex-mass value to 8e-15) and `g g > g g` with `[QCD, QED]` (no
+  electroweak counterterm enters it; its electroweak part is zero) are served;
+- the bottom mass: the mass of the b at the values the request uses (fixed,
+  else the model's default or the card's value).
 
-It is checked by the dry run, by generation, when an artifact is loaded and
-when a parameter is set. Requests with a massless b stay served (the default
-cards; an `MB` left adjustable at zero, on a model compiled with
-`simplify = false`, is fixed to zero at generation). Instead, use the real
-on-shell scheme (validated with a massive b against Recola and MadLoop), fix
-`MB = "0"`, select the strong correction, or, once pyAmpliCol accepts them,
-UFOmodeldb's four- and three-flavour models (`loop_qcd_qed_sm_Gmu_4FS`, `_3FS`,
-`loop_qcd_qed_sm_4FS`). A copy of these two models with other executed
-declarations, the newer UFOmodeldb head included, is read as written, and its
-complex-mass counterterms with a massive b carry the same warning from the
-model's author.
+It is decided by the dry run and by generation, which build the request's
+counterterms with the same function. Requests with a massless b stay served
+(the default cards); an `MB` left adjustable at zero on a request that would be
+refused with a massive b (a model compiled with `simplify = false`) is fixed to
+zero at generation, and the artifact then refuses another value at load and
+when it is set, in every runtime. A served request keeps `MB` adjustable.
+Instead, use the real on-shell scheme (validated with a massive b against
+Recola and MadLoop), fix `MB = "0"`, select the strong correction, or, once
+pyAmpliCol accepts them, UFOmodeldb's four- and three-flavour models
+(`loop_qcd_qed_sm_Gmu_4FS`, `_3FS`, `loop_qcd_qed_sm_4FS`). A copy of these two
+models with other executed declarations, the newer UFOmodeldb head included, is
+read as written, and its complex-mass counterterms with a massive b carry the
+same warning from the model's author.
 
 **Behaviour change for existing artifacts.** An artifact generated before this
 check in that domain (complex-mass scheme, one of these models, electroweak
-counterterms, a massive b) served values 17 to 56 % off. The Python runtime now
-refuses to load it at a nonzero bottom mass (`cms-five-flavour-massive-b`),
-recognising the case from the model, scheme, sectors and corrections the
-artifact stores. Regenerate it with a massless b, select the strong correction,
-or use the real on-shell scheme. Known limitation: artifacts generated before
-this change are not re-examined by the native SDK readers; regenerate them.
+counterterms, a massive b) served values 17 to 56 % off. Such artifacts are
+refused by this release's artifact format check; regenerate them.
 
 A request with electroweak (`QED`) or joint (`QCD`, `QED`) corrections runs
 on them with no `[loop.model]` section and no compatibility setting:
@@ -249,8 +252,8 @@ key with its remedy:
 | `mass-scheme` | a `mass_scheme` that is neither `real-on-shell` nor `complex-mass` |
 | `complex-mass-scheme`, `cms-internal-mass`, `cms-yukawa-input`, `cms-external-width` | a complex-mass request outside the transform's assumptions (see [Configuration](configuration.md)) |
 | `cms-revived-coupling` | a complex-mass request on a model whose restriction simplification removed a coupling the transform revives (`simplify = false`, see [Configuration](configuration.md#what-restriction-simplification-specialises)) |
-| `cms-five-flavour-massive-b` | a complex-mass evaluation on these models whose admitted pairs take an electroweak counterterm at a nonzero bottom mass (17 to 56 % off Recola, see above): dry run, generation, artifact load (any producer), parameter changes |
-| `cms-model-helper` | a complex-mass request that evaluates a function without a complex-mass continuation (the `B0F` of UFOmodeldb's four- and three-flavour models); an unused one is not refused |
+| `cms-five-flavour-massive-b` | a complex-mass request on these models whose own counterterms bind an electroweak counterterm parameter at a nonzero bottom mass (17 to 56 % off Recola, see above): dry run and generation; an adjustable massless b is fixed to zero |
+| `cms-model-helper` | a complex-mass request whose own counterterms reach a function without a complex-mass continuation (the `B0F` of UFOmodeldb's four- and three-flavour models); one they do not reach is not refused |
 | `model-helper` | a model whose helper function (`function_library.py`) is not certified as its exact source (built at import, e.g. by concatenation) or uses syntax the scalar front end does not lower (a lambda, a comprehension); the message names the helper |
 | `complex-fixed-parameter` | a complex value in `[loop.preparation] fixed_parameters` |
 | `restriction-card-entries` | a restriction card that assigns one entry two values as the model import reads it (the G_mu `restrict_parallel_test.dat`: `SMINPUTS 1` twice; MG5_aMC rejects it too) |

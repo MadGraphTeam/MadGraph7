@@ -235,7 +235,7 @@ post_build_validation = false
     with pytest.raises(ValueError) as at_load:
         Runtime.load(output, process="p", model_parameters={"MB": "4.7"})
     assert getattr(at_load.value, "key", None) == KEY, at_load.value
-    assert "MB = 4.7" in str(at_load.value)
+    assert "parameter 'MB' = 4.7" in str(at_load.value)
     runtime = Runtime.load(output, process="p", model_parameters={"MB": "0"})
     with pytest.raises(ValueError) as later:
         runtime.set_model_parameters({"MB": "4.7"})
@@ -276,8 +276,9 @@ def test_a_saved_complex_mass_model_keeps_the_domain(tmp_path):
     complex-mass scheme with MB fixed to zero (served); stage 2 uses stage
     1's untouched model/compiled-model.json as model.source at the model's
     MB = 4.5: the dry run and generation are refused, typed (it generated
-    and evaluated, finite 0.002115620020103185). Stage 1's artifact refuses
-    MB = 4.7 at load and when set later, typed; MB = 0 is served."""
+    and evaluated, finite 0.002115620020103185). Stage 1's artifact, whose
+    request fixed MB = 0, refuses MB = 4.7 at load and when set later as a
+    fixed parameter; MB = 0 is served."""
 
     from pyamplicol import Runtime
     from pyamplicol.api import Generator, ProcessRequest, ProcessSet
@@ -318,55 +319,17 @@ def test_a_saved_complex_mass_model_keeps_the_domain(tmp_path):
     assert getattr(refused.value, "key", None) == KEY
     assert not (tmp_path / "second").exists()
 
+    # Stage 1's MB was fixed to zero by its request: every runtime refuses
+    # another value as it refuses any value of a fixed parameter (no load
+    # decision: generation decided on the content).
+    fixed = (
+        "parameter 'MB' was fixed to 0 at generation ([loop.preparation] "
+        "fixed_parameters); regenerate the artifact to change it"
+    )
     with pytest.raises(ValueError) as at_load:
         Runtime.load(first, process="p", model_parameters={"MB": "4.7"})
-    assert getattr(at_load.value, "key", None) == KEY, at_load.value
+    assert str(at_load.value) == fixed
     runtime = Runtime.load(first, process="p", model_parameters={"MB": "0"})
     with pytest.raises(ValueError) as later:
         runtime.set_model_parameters({"MB": "4.7"})
-    assert getattr(later.value, "key", None) == KEY, later.value
-
-
-def test_an_artifact_written_before_this_check_is_refused_at_load(
-    tmp_path, monkeypatch
-):
-    """An artifact written without this guard (as main wrote them: the guard
-    is switched off for its generation here) of e+ e- > m+ m- [QED] on
-    loop_qcd_qed_sm_Gmu (with_b_mass, MB = 4.5 adjustable) in the
-    complex-mass scheme: the runtime recognises the case from what the
-    artifact stores (its model, scheme, admitted pairs, corrections) and
-    refuses the load at its MB = 4.5, typed; MB = 0 given at load is served,
-    and setting MB = 4.5 later is refused."""
-
-    from pyamplicol import Runtime
-    from pyamplicol.api import Generator, ProcessRequest, ProcessSet
-    from pyamplicol.config import resolve_config
-    from pyamplicol.loops.v2 import assemble
-    from pyamplicol.models.loading import compile_model_source
-
-    compile_model_source(
-        "loop_qcd_qed_sm_Gmu",
-        restriction="with_b_mass",
-        cache_dir=tmp_path / "model-cache",
-    )
-    output = tmp_path / "legacy"
-    card = _ee_card(
-        tmp_path,
-        "legacy.toml",
-        "loop_qcd_qed_sm_Gmu",
-        output,
-        restriction="with_b_mass",
-        fixed=WIDTHS,
-    )
-    processes = ProcessSet((ProcessRequest.parse("e+ e- > m+ m-", name="p"),))
-    with monkeypatch.context() as patch:
-        patch.setattr(assemble, "request_massive_b_guard", lambda *a, **k: None)
-        Generator(resolve_config(card)).generate(processes, output)
-    with pytest.raises(ValueError) as at_load:
-        Runtime.load(output, process="p")
-    assert getattr(at_load.value, "key", None) == KEY, at_load.value
-    assert "MB = 4.5" in str(at_load.value)
-    runtime = Runtime.load(output, process="p", model_parameters={"MB": "0"})
-    with pytest.raises(ValueError) as later:
-        runtime.set_model_parameters({"MB": "4.5"})
-    assert getattr(later.value, "key", None) == KEY, later.value
+    assert str(later.value) == fixed
