@@ -591,23 +591,25 @@ class AskRun(cmd.ControlSwitch):
         if hasattr(self, 'allowed_shower'):
             return self.allowed_shower
         
+        # Pythia8 first: the shower to use, and the first one the switch
+        # cycles to from OFF
         self.allowed_shower = []
-        if 'PY6' in self.available_module:
-            self.allowed_shower.append('Pythia6')
         if 'PY8' in self.available_module:
             self.allowed_shower.append('Pythia8')
+        if 'PY6' in self.available_module:
+            self.allowed_shower.append('Pythia6')
         if self.allowed_shower:
             self.allowed_shower.append('OFF')
         return self.allowed_shower
     
     def set_default_shower(self):
         
-        if 'PY6' in self.available_module and\
-                   os.path.exists(pjoin(self.me_dir,'Cards','pythia_card.dat')):
-            self.switch['shower'] = 'Pythia6'
-        elif 'PY8' in self.available_module and\
+        if 'PY8' in self.available_module and\
                   os.path.exists(pjoin(self.me_dir,'Cards','pythia8_card.dat')):
             self.switch['shower'] = 'Pythia8'
+        elif 'PY6' in self.available_module and\
+                   os.path.exists(pjoin(self.me_dir,'Cards','pythia_card.dat')):
+            self.switch['shower'] = 'Pythia6'
         elif self.get_allowed_shower():
             self.switch['shower'] = 'OFF'
         else:
@@ -4535,6 +4537,17 @@ Beware that this can be dangerous for local multicore runs.""")
         """launch MadAnalysis5 at the parton level."""
         return self.run_madanalysis5(line,mode='parton')
 
+    @staticmethod
+    def default_mlm_qcut(xqcut):
+        """The Pythia8 matching scale qCut of an MLM shower without one in the
+        pythia8 card: max(xqcut + 20 GeV, 1.5 xqcut). The shower smears a
+        jet's scale, so the jets just above qCut also come from partons a bit
+        below it, which the matrix element only has down to xqcut. With qCut
+        = 1.5 xqcut, 45 GeV at xqcut = 30, the merged d01 of t t~ + 0,1 jet
+        was 5 % low just above qCut; at 2 xqcut it is continuous. The 20 GeV
+        gap matters at small xqcut, 1.5 xqcut above 40 GeV."""
+        return max(float(xqcut) + 20.0, 1.5 * float(xqcut))
+
     # alpha_s(MZ) of madevent's built-in PDF sets (Source/PDF/pdfwrap.f)
     BUILTIN_PDF_ALPHAS_MZ = {'cteq6_m': 0.118, 'cteq6_d': 0.118, 'cteq6_l': 0.118,
                              'cteq6l1': 0.130, 'nn23lo': 0.119, 'nn23lo1': 0.130,
@@ -4619,8 +4632,11 @@ Beware that this can be dangerous for local multicore runs.""")
         # The jet rates of an MLM shower (Main:InternalAnalysis) split per jet
         # sample (InternalAnalysis:jetSamples), for the DJR plots: a main164
         # that cannot do it is patched (misc.patch_pythia8_main164_djrs).
-        jet_sample_djrs = bool(PY8_Card['Main:InternalAnalysis']) and \
-                                  bool(PY8_Card['InternalAnalysis:jetSamples'])
+        # Also the jet rates the matching itself clustered
+        # (InternalAnalysis:matchingDJR), the same patch.
+        jet_sample_djrs = bool(PY8_Card['Main:InternalAnalysis']) and (
+                              bool(PY8_Card['InternalAnalysis:jetSamples']) or
+                              bool(PY8_Card['InternalAnalysis:matchingDJR']))
         executable = None
         if jet_sample_djrs:
             try:
@@ -4634,6 +4650,8 @@ Beware that this can be dangerous for local multicore runs.""")
         # a main164 that does not know the setting would refuse it
         if not misc.pythia8_main164_knows_jet_samples(executable):
             PY8_Card.vetoParamWriteOut('InternalAnalysis:jetSamples')
+        if not misc.pythia8_main164_knows_matching_djr(executable):
+            PY8_Card.vetoParamWriteOut('InternalAnalysis:matchingDJR')
         return executable
 
     def _get_pythia8_main164(self, hepmc_format, hepmc_version, jet_sample_djrs):
@@ -4764,7 +4782,8 @@ already exists and is not a fifo file."""%fifo_path)
             # MadGraphSet sets the corresponding value (in system mode)
             # only if it is not already user_set.
             if PY8_Card['JetMatching:qCut']==-1.0:
-                PY8_Card.MadGraphSet('JetMatching:qCut',1.5*self.run_card['xqcut'], force=True)
+                PY8_Card.MadGraphSet('JetMatching:qCut',
+                    MadEventCmd.default_mlm_qcut(self.run_card["xqcut"]), force=True)
             
             if PY8_Card['JetMatching:qCut']<(1.5*self.run_card['xqcut']):
                 logger.error(
@@ -4851,6 +4870,10 @@ already exists and is not a fifo file."""%fifo_path)
             # and per jet sample (the 0/1/2-jet contributions)
             if 'internalanalysis:jetsamples' not in PY8_Card.user_set:
                 PY8_Card.MadGraphSet('InternalAnalysis:jetSamples', True)
+            # from the event the MLM veto clustered, not from every hadron
+            # (the top decay products of t t~ + jets would fill them)
+            if 'internalanalysis:matchingdjr' not in PY8_Card.user_set:
+                PY8_Card.MadGraphSet('InternalAnalysis:matchingDJR', True)
             if PY8_Card['Main:InternalAnalysis'] and \
                     'internalanalysis:output' not in PY8_Card.user_set:
                 PY8_Card.MadGraphSet('InternalAnalysis:output', './djrs.dat')
@@ -5481,8 +5504,9 @@ tar -czf split_$1.tar.gz split_$1
                         if djr_HwU is None:
                             djr_HwU = new_djr_HwU
                         else:
-                            for i, hist in enumerate(djr_HwU):
-                                djr_HwU[i] = hist + new_djr_HwU[i]
+                            # by title and jet sample: a job without a kept
+                            # event of some jet sample has no histogram of it
+                            djr_HwU.add_matching(new_djr_HwU)
                         continue
                     xsecs = self.extract_cross_sections_from_DJR(djr_file)
                     if len(xsecs)>0:
@@ -5685,13 +5709,20 @@ tar -czf split_$1.tar.gz split_$1
 
             # From the djr file generated
             djr_output = pjoin(self.me_dir,'Events',self.run_name,'%s_djrs.dat'%tag)
-            if os.path.isfile(djr_output) and len(PY8_extracted_information['cross_sections'])==0:
+            # Only the XML of the former MG5aMC_PY8_interface holds merged
+            # cross-sections; the DJRs of main164 are HwU histograms, which
+            # the XML parser would raise on.
+            djr_is_xml = False
+            if os.path.isfile(djr_output):
+                with open(djr_output) as djr_stream:
+                    djr_is_xml = djr_stream.read(256).lstrip().startswith('<')
+            if djr_is_xml and len(PY8_extracted_information['cross_sections'])==0:
                 # When parallelization is enable we shouldn't have cannot look in the log in this way
                 if self.options['run_mode']==0 or (self.options['run_mode']==2 and self.options['nb_core']==1):
                     PY8_extracted_information['cross_sections'] = self.extract_cross_sections_from_DJR(djr_output)
                 else:
                     logger.warning('Pythia8 merged cross-sections could not be retrieved.\n'+
-                       'Try turning parallelization off by setting the option nb_core to 1.XXXXX')
+                       'Try turning parallelization off by setting the option nb_core to 1.')
                     PY8_extracted_information['cross_sections'] = {} 
                     
             cross_sections = PY8_extracted_information['cross_sections']

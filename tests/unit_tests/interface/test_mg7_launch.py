@@ -703,6 +703,42 @@ class MG7CmdTest(unittest.TestCase):
         obj.modified_card = set()
         return obj
 
+    def test_mlm_sample_showers_with_pythia8_by_default(self):
+        """An MLM merged sample double counts without the matched shower:
+        the launch question selects Pythia8 for it when Pythia8 is there.
+        Pythia8 also comes first among the showers."""
+        from madgraph.various.banner import RunCardMG7
+        path = os.path.join(self.me_dir, 'Cards', 'run_card.toml')
+        cwd = os.getcwd()
+        os.chdir(self.me_dir)
+        try:
+            selector_class, _ = self.launch.build_selector_cmd()
+        finally:
+            os.chdir(cwd)
+
+        def selector(card, modules):
+            card.write(path)
+            obj = selector_class.__new__(selector_class)
+            obj.me_dir = self.me_dir
+            obj.available_module = set(modules)
+            obj.switch = {}
+            return obj
+
+        def default_shower(card, modules):
+            obj = selector(card, modules)
+            obj.set_default_shower()
+            return obj.switch['shower']
+
+        card = RunCardMG7()
+        self.assertEqual(default_shower(card, {'PY8'}), 'OFF')
+        card.set('scale.dynamical_scale_choice', 'mlm')
+        card.set('merging.xqcut', 30.)
+        self.assertEqual(default_shower(card, {'PY8'}), 'Pythia8')
+        self.assertEqual(default_shower(card, {'PY6'}), 'OFF')
+        self.assertEqual(default_shower(card, set()), 'Not Avail.')
+        self.assertEqual(selector(card, {'PY6', 'PY8'}).get_allowed_shower(),
+                         ['Pythia8', 'Pythia6', 'OFF'])
+
     def test_set_histograms_off_removes_them_all(self):
         obj = self.histogram_selector()
         self.assertTrue(obj.run_card['histograms'])
@@ -792,10 +828,13 @@ class MG7CmdTest(unittest.TestCase):
         self.assertEqual(obj.run_card['scale.dynamical_scale_choice'], 'mlm')
         self.assertEqual(beam['scale_scheme'], 'madevent')
         self.assertEqual(beam['clustering_history'], 'madevent')
+        self.assertEqual(beam['clustering_diagram_weight'], 'auto')
         self.assertEqual(obj.run_card['merging']['xqcut'], 30.0)
         obj.do_set('mlm mg7')
         self.assertEqual(beam['scale_scheme'], 'clustering_mean')
         self.assertEqual(beam['clustering_measure'], 'fxfx')
+        self.assertEqual(beam['clustering_history'], 'madevent')
+        self.assertEqual(beam['clustering_diagram_weight'], 'propagator')
         obj.do_set('d 0.7')
         self.assertEqual(obj.run_card['merging.jet_radius'], 0.7)
         self.assertIn('run', obj.modified_card)
@@ -1209,6 +1248,57 @@ class TestPostProcessingIsQuiet(unittest.TestCase):
             pass
         self.logger.info('back to normal')
         self.assertIn('back to normal', self.captured.getvalue())
+
+
+@unittest.skipUnless(mg7_bootstrap.madspace_is_installed(),
+                     'madspace is not installed')
+class MG7StatusFileTest(unittest.TestCase):
+    """info.json is finished by the StatusFile destructor. It must run while
+    the run directory exists, and must never abort the process when the
+    directory is gone (an 'output' of the same session removed it)."""
+
+    def test_write_into_a_removed_directory(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            run = os.path.join(tmp, 'run_02')
+            os.mkdir(run)
+            code = (
+                "import gc, json, os, shutil, sys\n"
+                "from madgraph.mg7.bootstrap import ensure_madspace\n"
+                "ensure_madspace(interactive=False)\n"
+                "import madspace as ms\n"
+                "run = sys.argv[1]\n"
+                "status = ms.StatusFile(os.path.join(run, 'info.json'))\n"
+                "status.write(json.dumps({'status': 'running'}), True)\n"
+                "assert os.path.exists(os.path.join(run, 'info.json'))\n"
+                "shutil.rmtree(run)\n"
+                "status.write(json.dumps({'step': 2}), True)\n"
+                "del status\n"
+                "gc.collect()\n"
+                "print('survived')\n")
+            result = subprocess.run(
+                [sys.executable, '-c', code, run], capture_output=True,
+                text=True, cwd=os.path.dirname(os.path.dirname(madgraph.__file__)))
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn('survived', result.stdout)
+
+    def test_a_failed_run_releases_its_status_file(self):
+        from madgraph.mg7 import driver
+        process = mock.Mock(status_file='STATUS', event_generator='GEN',
+                            auto_temp_path=False)
+        process.survey.side_effect = RuntimeError('survey failed')
+        with mock.patch.object(driver, 'compute_auto_widths'), \
+                mock.patch.object(driver, 'MadgraphProcess', lambda: process):
+            with self.assertRaisesRegex(RuntimeError, 'survey failed'):
+                driver.run_single()
+        self.assertIsNone(process.status_file)
+        self.assertIsNone(process.event_generator)
+
+    def test_release_drops_the_status_file(self):
+        from madgraph.mg7 import driver
+        process = types.SimpleNamespace(status_file='STATUS', event_generator='GEN',
+                                        phasespaces=[], auto_temp_path=False)
+        driver._release_channel_generators(process)
+        self.assertIsNone(process.status_file)
 
 
 @unittest.skipUnless(mg7_bootstrap.madspace_is_installed(),
@@ -2535,6 +2625,26 @@ class MG7CkkwlMergingCutTest(unittest.TestCase):
         self.assertEqual(self.launch.mlm_clustering_history(card), 'diagram')
         card.set('scale.dynamical_scale_choice', 'ckkwl')
         self.assertEqual(self.launch.mlm_clustering_history(card), 'all_diagrams')
+
+    def test_the_history_diagram_weight(self):
+        """The propagators by default (set mlm mg7), for every matrix element;
+        auto (set mlm madevent): |A_i|^2 where the matrix element has
+        single-diagram weights (madmatrix), the propagators otherwise
+        ([amplicol]), which cannot be asked for |A_i|^2."""
+        card = bannermod.RunCardMG7()
+        weight = self.launch.mlm_diagram_weight
+        self.assertEqual(card['beam']['clustering_diagram_weight'], 'propagator')
+        self.assertEqual(weight(card), 'propagator')
+        self.assertEqual(weight(card, amplitudes=False), 'propagator')
+        card.set('beam.clustering_diagram_weight', 'auto')
+        self.assertEqual(weight(card), 'amplitude')
+        self.assertEqual(weight(card, amplitudes=False), 'propagator')
+        card.set('beam.clustering_diagram_weight', 'amplitude')
+        self.assertEqual(weight(card), 'amplitude')
+        with self.assertRaises(RuntimeError):
+            weight(card, amplitudes=False)
+        # a card without the key gets the card default
+        self.assertEqual(weight({'beam': {}}), 'propagator')
 
 
 @unittest.skipUnless(mg7_bootstrap.madspace_is_installed(),

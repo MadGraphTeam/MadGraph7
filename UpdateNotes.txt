@@ -65,6 +65,59 @@ ANNOUNCEMENT:
    DM: custom UFO propagators may depend on alpha_s in madmatrix (#425).
    FS: coloured banner and prompt (plain = True in mg7_configuration.txt or --plain to
        turn it off) (#155).
+0.4.0 (XX/XX/XX):
+   OM: MLM: mg7's own clustering is the default again (set mlm mg7): FxFx's scales and measure,
+       now reclustered as madevent does (clustering_history = "madevent") along a diagram drawn
+       from its propagators (clustering_diagram_weight = "propagator"), with one matrix-element
+       evaluation per event and the same for madmatrix and [amplicol]. Over all diagrams, as
+       before, the fxfx measure put the jet of about half of the q g > W q events into the core
+       process, where Pythia8 leaves it unmatched: the merged d01 of W + 0,1,2 jets dipped by
+       20 % just above qCut. Now (W + 0,1,2 jets, xqcut 20, Q_cut 30, 2 10^5 events) the
+       merged rate is 1.000 +- 0.003 of madevent's and d01 1.014 +- 0.008 between xqcut and
+       Q_cut, 1.001 +- 0.007 above (chi2 of d01, d12, d23: 27, 23, 12 for 25, 22, 19 bins).
+       set mlm madevent keeps madevent's scales and measure, with the diagram drawn from
+       |A_i|^2 for madmatrix (clustering_diagram_weight = "auto"). The MLM tutorial describes
+       both modes.
+   OM: MLM: clustering_history = "diagram" / "madevent" can draw the diagram of an event from
+       its propagators (hidden beam.clustering_diagram_weight = "propagator"): in proportion
+       to prod (|p^2|+m^2)/((p^2-m^2)^2+m^2 Gamma^2), the Breit-Wigner of sde_strategy =
+       "denominators" near a pole and 1/|p^2| for a massless line. The clustering draws it
+       before the matrix element, which needs no single-diagram weights, so [amplicol]
+       subprocesses (the planar diagrams of the event's leading-colour flow) now support
+       these histories instead of stopping. "auto", the default, keeps |A_i|^2 for madmatrix.
+       W + 0,1,2 jets (madevent measure and scales, xqcut 20, 10^6 events, Pythia8 with
+       Q_cut 30): the light partons of the 1-jet sample left out of the matching (pt_clust =
+       sqrt(s)) are 11.9 % with |A_i|^2 (madevent 12.0 %), 10.4 % drawn from the propagators
+       and none with the history over all diagrams. Against madevent, that history puts the
+       merged d01 at 0.972 between xqcut and Q_cut and 1.060 above (chi2 of d01, d12, d23:
+       313, 207, 142 for 26, 24, 22 bins); the propagator draw at 1.007 and 1.008 (42, 48,
+       28), |A_i|^2 at 0.996 and 0.993 (22, 30, 12). [amplicol] (pyamplicol 0.2.1) with the
+       draw: 10.3 % unmatched, sigma_ME 14696 +- 3 pb against 14700 +- 4 for madmatrix with
+       the same draw, jet rates alike (chi2 22, 28, 17 for 27, 25, 22 bins), against
+       madevent d01 1.000 and 1.007 (chi2 24, 42, 28); before, its history over all
+       diagrams put d01 at 0.970 and 1.073 (chi2 416, 242, 140). The draw leaves 10 % of the
+       2-jet partons unmatched against 18 % for |A_i|^2, whose single-diagram weights favour
+       the W next to an outgoing quark: d12 and d23 are 5-6 % below madevent above 80 and
+       50 GeV. t t~ + jets is unchanged.
+   OM: Bug fix: an MLM shower split over several Pythia8 jobs stopped with "list index
+       out of range" when one job kept no event of some jet sample (few events per job,
+       e.g. 2000 events on 18 cores): main164 then writes no histograms of that sample, and
+       the DJR histograms of the jobs were added by position. They are now added by jet
+       sample and observable. A shower on one core no longer reads main164's DJR histograms
+       as the XML of the former Pythia8 interface (ExpatError), and a split one no longer
+       warns that the merged cross-sections could not be retrieved. MG7's Pythia8 shower
+       no longer warns "Previous runs exists".
+   OM: Bug fix (mg7): MadGraph could abort at exit ("filesystem error: in rename",
+       Abort trap) after an 'output' re-created the process directory of an earlier
+       launch in the same session: the info.json of that launch was finished from a
+       C++ destructor after its run directory was gone. A launch now finishes its
+       info.json before it returns, also when it fails, and a status file that
+       cannot be written is skipped instead of terminating the process.
+   OM: mg7 lhe_npy events keep the mur/muf of the LHE <scales> tag (new mu_r, mu_f1,
+       mu_f2 columns), and npy_to_lhe writes them and the MLM pt_clust back. MadSpin
+       reads lhe_npy production events directly (with the header.lhe next to them),
+       and a gridpack that decays its events hands them to MadSpin that way, without
+       writing and parsing an LHE file in between.
    OM: FD gauge: for a propagator at rest (q_vec = 0, e.g. the s-channel line of a 2 > n
        process in the partonic CM frame) the Fortran, Python and C++ HELAS libraries took
        n = +-(1,0,0,+1) (Fortran SIGN(-1.d0,q0) is +sign(q0)), while MadMatrix, every external
