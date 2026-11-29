@@ -626,3 +626,132 @@ def test_an_adjustable_zero_bottom_mass_is_fixed_and_refused_in_both_runtimes(
         _native(loop_native, output, "ud_tb", point, {"MB": "4.5"})
     assert "MB" in str(native.value), native.value
     _native(loop_native, output, "ud_tb", point, {"MB": "0"})
+
+
+def _parity_module():
+    """The SDK parity file's C client and helpers (its C source, compiler
+    lookup, staged SDK and step runner)."""
+
+    import importlib.util
+
+    path = Path(__file__).resolve().parent / "test_loop_v2_sdk_parity.py"
+    spec = importlib.util.spec_from_file_location("_cms_sdk_parity", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_the_c_abi_updates_follow_the_python_runtime(tmp_path):
+    """The SDK's C ABI (open, then ``rusticol_virtual_update_parameters``)
+    on the two kinds of new artifact: the reviewer's row g g > g g
+    [QCD, QED] (shipped G_mu with_b_mass, MB = 4.5 adjustable) opens and,
+    after MB is updated to 4.7, equals the Python runtime after
+    ``set_model_parameters({"MB": "4.7"})``; u d~ > t b~ [QED] with MB
+    adjustable at zero (default card, ``simplify = false``) refuses the
+    update to MB = 4.5 and keeps its values."""
+
+    import subprocess
+
+    from pyamplicol.models.loading import compile_model_source
+
+    parity = _parity_module()
+    build = parity._staged_sdk()
+    client = tmp_path / "client"
+    source = tmp_path / "client.c"
+    source.write_text(parity.CLIENT)
+    subprocess.run(
+        [
+            parity._compiler("CC", "cc"),
+            "-std=c11",
+            "-O2",
+            f"-I{parity.SDK / 'include'}",
+            str(source),
+            f"-L{build}",
+            "-lrusticol_loop_sdk",
+            f"-Wl,-rpath,{build}",
+            "-o",
+            str(client),
+        ],
+        check=True,
+    )
+    steps_root = tmp_path / "steps"
+    steps_root.mkdir()
+
+    def python_values(runtime, point):
+        return parity._python_values(runtime, point, [float(s) for s in SCALES])
+
+    # The reviewer's row, served with MB adjustable.
+    compile_model_source(
+        "loop_qcd_qed_sm_Gmu",
+        restriction="with_b_mass",
+        cache_dir=tmp_path / "model-cache",
+    )
+    entries = [("gg_gg", "g g > g g")]
+    (tmp_path / "gg").mkdir()
+    card = _card(
+        tmp_path / "gg" / "card.toml",
+        "loop_qcd_qed_sm_Gmu",
+        entries,
+        ("QCD", "QED"),
+        fixed=PHYSICAL,
+        cache=tmp_path / "model-cache",
+    )
+    served = tmp_path / "gg-artifact"
+    assert _generate(card, entries, served) is None
+    runtime = _load(served, "gg_gg")
+    before = python_values(runtime, MASSLESS)
+    runtime.set_model_parameters({"MB": "4.7"})
+    after = python_values(runtime, MASSLESS)
+    steps = parity._run_client(
+        client,
+        served,
+        "gg_gg",
+        MASSLESS,
+        [float(s) for s in SCALES],
+        ["-", parity._overrides({"MB": "4.7"})],
+        steps_root,
+    )
+    assert steps[0][:2] == ["open", 0], steps[0]
+    assert steps[1][:2] == ["update", 0], steps[1]
+    for found, expected in ((steps[0][3], before), (steps[1][3], after)):
+        for a, b in zip(found, expected, strict=True):
+            _close(a, b)
+
+    # MB adjustable at zero on a row whose content binds the affected set.
+    compile_model_source(
+        "loop_qcd_qed_sm_Gmu",
+        restriction="default",
+        simplify=False,
+        cache_dir=tmp_path / "model-cache",
+    )
+    light = {name: "0" for name in ("MD", "MU", "MS", "MC", "Me", "MM", "MTA")}
+    entries = [("ud_tb", "u d~ > t b~")]
+    (tmp_path / "tb").mkdir()
+    card = _card(
+        tmp_path / "tb" / "card.toml",
+        "loop_qcd_qed_sm_Gmu",
+        entries,
+        ("QED",),
+        fixed={**PHYSICAL, **light},
+        restriction="default",
+        simplify=False,
+        cache=tmp_path / "model-cache",
+    )
+    fixed = tmp_path / "tb-artifact"
+    assert _generate(card, entries, fixed) is None
+    expected = python_values(_load(fixed, "ud_tb", MB="0"), TB_MASSLESS_B)
+    steps = parity._run_client(
+        client,
+        fixed,
+        "ud_tb",
+        TB_MASSLESS_B,
+        [float(s) for s in SCALES],
+        ["-", parity._overrides({"MB": "4.5"})],
+        steps_root,
+    )
+    assert steps[0][:2] == ["open", 0], steps[0]
+    assert steps[1][:2] == ["update", 1], steps[1]
+    assert "MB" in steps[1][2], steps[1]
+    for found in (steps[0][3], steps[1][3]):
+        for a, b in zip(found, expected, strict=True):
+            _close(a, b)
