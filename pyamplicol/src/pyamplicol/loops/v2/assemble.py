@@ -748,7 +748,6 @@ def _grow_canonical_symbols(count: int) -> None:
         LOOP_CANONICAL_NAMESPACE,
         claim,
         publish_size,
-        settle,
     )
 
     while len(_CANONICAL_SYMBOLS) < count:
@@ -763,7 +762,6 @@ def _grow_canonical_symbols(count: int) -> None:
         _check_canonical_block(block)
         _CANONICAL_SYMBOLS.extend(block)
         publish_size(LOOP_CANONICAL_NAMESPACE, len(_CANONICAL_SYMBOLS))
-        settle(block[0].get_name())
 
 
 # Block offsets whose relative order changes under every misalignment of the

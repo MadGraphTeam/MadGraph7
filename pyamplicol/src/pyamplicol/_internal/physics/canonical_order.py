@@ -108,55 +108,36 @@ def canonical_tensor_names(count: int) -> list[Any]:
 def _new_blocks() -> None:
     """The next block of canonical symbols; the first time, the block of
     canonical tensor heads right after it (one padding for both; about 0.7 s
-    once per process). Under the allocator's claim: ``reserve`` for the
+    once per process). Under the reservation's lock: ``reserve`` for the
     first, ``canonical_symbols`` past it; every name of a block first
     registered by its claim (``reservation.claim``)."""
 
-    from .reservation import CANONICAL_NAMESPACE as POOL
-    from .reservation import publish_size, settle
-
-    block = _claimed_block(CANONICAL_NAMESPACE, len(_POOL), [])
-    _POOL.extend(block)
-    publish_size(POOL, len(_POOL))
-    settle(block[0].get_name())
-    if not _TENSOR_POOL:
-        _new_tensor_block()
-
-
-def _new_tensor_block() -> None:
-    """The one block of canonical tensor heads (under the allocator's
-    claim; ``_new_blocks``, or a reservation resuming after it)."""
-
-    from .reservation import settle
-
-    block = _claimed_block(CANONICAL_TENSOR_NAMESPACE, 0, ["spenso::tensor"])
-    _TENSOR_POOL.extend(block)
-    settle(block[0].get_name())
-
-
-def _claimed_block(namespace: str, start: int, tags: list[str]) -> list[Any]:
-    """Claim and check one block of ``namespace`` from ``start``
-    (``reservation.claim``)."""
-
     from pyamplicol.api.errors import SymbolTableError
 
-    from .reservation import claim
+    from .reservation import CANONICAL_NAMESPACE as POOL
+    from .reservation import claim, publish_size
 
-    created = claim(
-        [f"{namespace}::c{start + k}" for k in range(_BLOCK)],
-        padding=f"{namespace}::pad{start}_",
-        attributes={"tags": tags},
-        padding_attributes={"tags": []},
-    )
-    _check_block(created)
-    for k in (0, _BLOCK - 1):
-        token = _token(start + k, tensor=bool(tags))
-        if created[k].to_canonical_string() != token:
-            raise SymbolTableError(
-                f"canonical symbol {created[k].to_canonical_string()} is not "
-                f"written {token}"
-            )
-    return created
+    def block(namespace: str, start: int, tags: list[str]) -> list[Any]:
+        created = claim(
+            [f"{namespace}::c{start + k}" for k in range(_BLOCK)],
+            padding=f"{namespace}::pad{start}_",
+            attributes={"tags": tags},
+            padding_attributes={"tags": []},
+        )
+        _check_block(created)
+        for k in (0, _BLOCK - 1):
+            token = _token(start + k, tensor=bool(tags))
+            if created[k].to_canonical_string() != token:
+                raise SymbolTableError(
+                    f"canonical symbol {created[k].to_canonical_string()} is not "
+                    f"written {token}"
+                )
+        return created
+
+    _POOL.extend(block(CANONICAL_NAMESPACE, len(_POOL), []))
+    publish_size(POOL, len(_POOL))
+    if not _TENSOR_POOL:
+        _TENSOR_POOL.extend(block(CANONICAL_TENSOR_NAMESPACE, 0, ["spenso::tensor"]))
 
 
 def _token(k: int, *, tensor: bool) -> str:

@@ -32,13 +32,17 @@ and every load's accounting holds the allocator's claim, ``_STATE["claim"]``:
 taken by one atomic test-and-set (``dict.setdefault``) as the first act,
 before any check, and released last. Only its holder writes ``published``,
 ``failed`` and the pools' sizes and caps, and ``published`` and ``failed``
-are never both set. Another thread waits for the claim; a call on the
-claiming thread itself (a signal handler, a Symbolica callback), at any
-instant of the claim, finds the claim held by its own thread and is refused
-with ``SymbolTableError`` at once, so the outer call never meets a half-done
-claim of its own. A child forked while a claim was held, in any thread, finds
-that claim held by its parent and refuses with ``SymbolTableForkError``. No
-at-fork hook is installed.
+are never both set. The claim is not interruptible: on the main thread,
+the only one Python signal handlers run in, the handlers are deferred for
+its duration (``_signals_deferred``) and run after its release, with the
+state final; an exception that leaves a claim is therefore always the
+claim's own, and its ``finally`` releases only its own token. Another
+thread waits for the claim; a synchronous Symbolica callback that calls
+pyAmpliCol on the claiming thread is refused with ``SymbolTableError`` at
+once. A child forked while a claim was held, in any thread, finds that
+claim held by its parent and refuses with ``SymbolTableForkError``. No
+at-fork hook is installed. Exceptions injected into the claiming thread
+from another thread (``PyThreadState_SetAsyncExc``) are out of scope.
 
 Beyond block 0 the allocators grow a pool lazily (``growing``), each block
 claimed the same way and published only whole. A load holds the claim
@@ -59,6 +63,7 @@ pyAmpliCol is claiming them is not supported.
 from __future__ import annotations
 
 import os
+import threading
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from os import PathLike
@@ -92,13 +97,8 @@ _R = TypeVar("_R")
 # verified. ``failed``: why the reservation failed in this process, as
 # (error type, message): raised again, as a fresh error, on every use.
 # ``capped``: per growing pool, why it cannot grow. ``sizes``: the published
-# size of each growing pool. ``partial``: per block (its first name) whose
-# claim was interrupted after it began registering, the table's size before
-# that claim and its padding: the next claim of that block resumes it
-# (``claim``); removed when the block is published (``settle``). Only the
-# claim's holder writes these.
+# size of each growing pool. Only the claim's holder writes the last four.
 _STATE: dict[str, Any] = {
-    "partial": {},
     "published": False,
     "failed": None,
     "capped": {},
@@ -204,16 +204,17 @@ def _reentry_type() -> type[Exception]:
 
 def _reentry_error(what: str, holder: tuple[int, int, str]) -> Exception:
     return _reentry_type()(
-        f"{what} was called on the thread that is {holder[2]} (from a signal "
-        "handler or a callback of Symbolica): that claim is in progress and "
-        "cannot be waited for on its own thread. Call it again after the "
-        "interrupted pyAmpliCol call returns"
+        f"{what} was called on the thread that is {holder[2]} (from a "
+        "callback of Symbolica): that claim is in progress and cannot be "
+        "waited for on its own thread. Call it again after the pyAmpliCol "
+        "call that runs the callback returns"
     )
 
 
 def refuse_reentry(what: str) -> None:
-    """Raise when this thread holds the claim (a call that interrupted it),
-    or when the claim was inherited from a parent process."""
+    """Raise when this thread holds the claim (a synchronous Symbolica
+    callback calling pyAmpliCol), or when the claim was inherited from a
+    parent process."""
 
     holder = _holder()
     if holder is None:
@@ -229,40 +230,85 @@ _refuse_reentry = refuse_reentry
 
 
 @contextmanager
-def _claimed(what: str) -> Iterator[None]:
-    """Hold the allocator's claim: this call's own token is made first; the
-    atomic test-and-set that takes the claim is the first statement inside
-    the ``try`` whose ``finally`` releases it, and that ``finally`` removes
-    the claim only when the stored token is this call's own, so an exception
-    that leaves the call at any instant (a ``KeyboardInterrupt``, one raised
-    by a signal handler) never leaves a claim without its call. The claim is
-    waited for when another thread of this process holds it, refused at
-    once when this thread holds it (re-entry) or when it was inherited from
-    the parent process (fork)."""
+def _signals_deferred() -> Iterator[None]:
+    """On the main thread (the only one Python signal handlers run in, and
+    so the only one whose claim a handler could interrupt or re-enter):
+    every signal handled by a Python callable (``KeyboardInterrupt``'s
+    ``default_int_handler`` included) is recorded instead of handled while
+    the body runs; afterwards the original handlers are restored (the same
+    objects) and each recorded signal is raised again, so its handler runs
+    with no claim held. Each original handler is saved before it is
+    swapped, so a signal handled while the swap is being installed or
+    removed runs its own handler with no claim held. Signals left to their
+    default or ignored are not touched. On any other thread: nothing."""
 
-    _hook("enter", what)
-    pid, thread = os.getpid(), get_ident()
-    token = (pid, thread, what, object())
-    waiting = _WAITING.setdefault(pid, Condition())
+    if threading.current_thread() is not threading.main_thread():
+        yield
+        return
+    import signal
+
+    recorded: list[int] = []
+
+    def record(number: int, _frame: Any) -> None:
+        recorded.append(number)
+
+    saved: dict[int, Any] = {}
     try:
-        while True:
-            holder = _STATE.setdefault("claim", token)
-            if holder is token:
-                break
-            if holder[0] != pid:
-                raise _forked_error(holder)
-            if holder[1] == thread:
-                raise _reentry_error(what, holder)
-            with waiting:
-                waiting.wait(0.05)
-        _hook("claimed", what)
+        for number in signal.valid_signals():
+            try:
+                handler = signal.getsignal(number)
+            except (OSError, ValueError):
+                continue
+            if callable(handler):
+                saved[number] = handler
+                signal.signal(number, record)
         yield
     finally:
-        if _STATE.get("claim") is token:
-            _STATE.pop("claim", None)
-            with waiting:
-                waiting.notify_all()
-            _hook("released", what)
+        for number, handler in saved.items():
+            signal.signal(number, handler)
+        for number in recorded:
+            signal.raise_signal(number)
+
+
+@contextmanager
+def _claimed(what: str) -> Iterator[None]:
+    """Hold the allocator's claim, with Python signal handlers deferred
+    (``_signals_deferred``: installed before the claim is taken, removed
+    after it is released): no handler runs while the claim is held, so the
+    claim is never interrupted. This call's own token is made first; the
+    atomic test-and-set is the first statement inside the ``try`` whose
+    ``finally`` releases, and that ``finally`` removes the claim only when
+    the stored token is this call's own. The claim is waited for when
+    another thread of this process holds it, refused at once when this
+    thread holds it (re-entry: a synchronous Symbolica callback) or when it
+    was inherited from the parent process (fork)."""
+
+    _hook("enter", what)
+    with _signals_deferred():
+        pid, thread = os.getpid(), get_ident()
+        token = (pid, thread, what, object())
+        waiting = _WAITING.setdefault(pid, Condition())
+        try:
+            while True:
+                holder = _STATE.setdefault("claim", token)
+                if holder is token:
+                    break
+                if holder[0] != pid:
+                    raise _forked_error(holder)
+                if holder[1] == thread:
+                    raise _reentry_error(what, holder)
+                with waiting:
+                    waiting.wait(0.05)
+            _hook("claimed", what)
+            yield
+        finally:
+            if _STATE.get("claim") is token:
+                _hook("releasing", what)
+                _STATE.pop("claim", None)
+                with waiting:
+                    waiting.notify_all()
+                _hook("released", what)
+    _hook("restored", what)
 
 
 def _fresh_failure() -> Exception:
@@ -289,52 +335,19 @@ def reserve() -> None:
             symbol_audit.at_reservation()
             _create_blocks()
         except BaseException as error:
-            if _interruption(error):
-                # From outside (a KeyboardInterrupt, an exception raised by a
-                # signal handler): nothing is marked failed; the next call
-                # resumes the interrupted claim (``claim``).
-                raise
             failure = _failure(error)
             _STATE["failed"] = (type(failure), str(failure))
-            if failure is error:
+            if failure is error or not isinstance(error, Exception):
                 raise
             raise failure from error
         _STATE["published"] = True
         _hook("published", "reserving the aligned blocks")
 
 
-def _interruption(error: BaseException) -> bool:
-    """Whether ``error`` left the claim from outside rather than as one of
-    its refusals: not an ``Exception`` (``KeyboardInterrupt``,
-    ``SystemExit``), a re-entering call's refusal, or raised inside a Python
-    signal handler that interrupted the claim (one of its frames runs the
-    code of an installed handler)."""
-
-    import signal
-
-    if not isinstance(error, Exception) or isinstance(error, _reentry_type()):
-        return True
-    handlers = set()
-    for number in signal.valid_signals():
-        try:
-            handler = signal.getsignal(number)
-        except (OSError, ValueError):
-            continue
-        code = getattr(handler, "__code__", None)
-        if code is not None:
-            handlers.add(code)
-    trace = error.__traceback__
-    while trace is not None:
-        if trace.tb_frame.f_code in handlers:
-            return True
-        trace = trace.tb_next
-    return False
-
-
 def _failure(error: BaseException) -> Exception:
     from pyamplicol.api.errors import SymbolTableError
 
-    if isinstance(error, SymbolTableError):
+    if isinstance(error, SymbolTableError) and not isinstance(error, _reentry_type()):
         return error
     return SymbolTableError(
         "pyAmpliCol could not reserve its aligned Symbolica symbol blocks in "
@@ -342,47 +355,21 @@ def _failure(error: BaseException) -> Exception:
         "Symbolica state or expression naming pyAmpliCol's canonical symbols "
         "or scalar predicates was loaded with Symbolica directly before "
         "pyAmpliCol reserved them, or another thread created Symbolica symbols "
-        "during the reservation. Load stored states through pyAmpliCol, or "
-        "call pyamplicol.reserve_symbols() first, before any other Symbolica "
-        "work, in a fresh process"
+        "during the reservation. Load stored states through pyAmpliCol, or call "
+        "pyamplicol.reserve_symbols() first, before any other Symbolica work, "
+        "in a fresh process"
     )
 
 
 def _create_blocks() -> None:
-    """The blocks not published yet, in their order (a call resuming an
-    interrupted reservation skips those already published)."""
-
-    from pyamplicol.loops.scalar_frontend import _PREDICATES, _create_predicates
+    from pyamplicol.loops.scalar_frontend import _create_predicates
     from pyamplicol.loops.v2.assemble import _grow_canonical_symbols
 
-    from . import canonical_order
+    from .canonical_order import _new_blocks
 
-    if not _PREDICATES:
-        _create_predicates()
+    _create_predicates()
     _grow_canonical_symbols(BLOCK)
-    if not canonical_order._POOL:
-        canonical_order._new_blocks()
-    elif not canonical_order._TENSOR_POOL:
-        canonical_order._new_tensor_block()
-
-
-def _lookup(names: Sequence[str]) -> list[Any]:
-    """The symbols ``names``, which exist (registered by an interrupted
-    claim this call resumes), without creating any."""
-
-    from symbolica import S
-
-    from . import symbols as registry
-
-    with registry._construction_lock():
-        return [S(name) for name in names]
-
-
-def settle(first: str) -> None:
-    """The block whose first name is ``first`` is published (its allocator,
-    holding the claim): nothing of it is left to resume."""
-
-    _STATE["partial"].pop(first, None)
+    _new_blocks()
 
 
 def _register(
@@ -464,51 +451,32 @@ def claim(
 
     what = f"{names[0]} ... {names[-1]}"
     table = Expression.get_all_symbol_names()
-    record = _STATE["partial"].get(names[0])
-    if record is not None:
-        # An earlier claim of this block was interrupted: resume it when
-        # everything defined since it began is its own (its padding, then a
-        # first part of its names), else refuse.
-        before, gap = record
-        planned = [f"{padding}{k}" for k in range(gap)] + list(names)
-        made = list(table[before:])
-        if len(made) > len(planned) or made != planned[: len(made)]:
-            raise _symbol_table_error(
-                f"the interrupted claim of {what} cannot resume: other symbols "
-                "were created in Symbolica's symbol table after it began. Run "
-                "this work in a fresh process"
-            )
-        done = len(made)
-    else:
-        before = len(table)
-        defined = set(table)
-        for name in names:
-            if name in defined:
-                raise _symbol_table_error(
-                    f"{name} existed in Symbolica's symbol table before pyAmpliCol "
-                    "claimed its aligned block (a stored state or expression loaded "
-                    "with Symbolica directly, or a symbol created by other code): "
-                    "pyAmpliCol does not take a reserved name it did not create, "
-                    "whatever its id or attributes. Load stored states through "
-                    "pyAmpliCol, or call pyamplicol.reserve_symbols() first, before "
-                    "any other Symbolica work, in a fresh process"
-                )
-        gap = -before % size
-        done = 0
-        _STATE["partial"][names[0]] = (before, gap)
+    before = len(table)
+    defined = set(table)
     _hook("precheck", what)
-    if done < gap:
-        _register([f"{padding}{k}" for k in range(done, gap)], padding_attributes)
+    for name in names:
+        if name in defined:
+            raise _symbol_table_error(
+                f"{name} existed in Symbolica's symbol table before pyAmpliCol "
+                "claimed its aligned block (a stored state or expression loaded "
+                "with Symbolica directly, or a symbol created by other code): "
+                "pyAmpliCol does not take a reserved name it did not create, "
+                "whatever its id or attributes. Load stored states through "
+                "pyAmpliCol, or call pyamplicol.reserve_symbols() first, before "
+                "any other Symbolica work, in a fresh process"
+            )
+    gap = -before % size
+    if gap:
+        _register([f"{padding}{k}" for k in range(gap)], padding_attributes)
     _hook("padding", what)
-    kept = max(0, done - gap)
     if attributes is None or isinstance(attributes, Mapping):
         options = [dict(attributes or {})] * len(names)
-        heads = _lookup(names[:kept]) + _register(names[kept:], attributes)
+        heads = _register(names, attributes)
     else:
         options = [dict(item) for item in attributes]
-        heads = _lookup(names[:kept]) + [
+        heads = [
             _register([name], item)[0]
-            for name, item in zip(names[kept:], options[kept:], strict=True)
+            for name, item in zip(names, options, strict=True)
         ]
     _hook("registered", what)
     table = Expression.get_all_symbol_names()
@@ -578,10 +546,6 @@ def growing(pool: str) -> Iterator[None]:
         except BaseException as error:
             from pyamplicol.api.errors import SymbolTableError
 
-            if _interruption(error):
-                # From outside: the pool is not capped; the next growth
-                # resumes the interrupted claim (``claim``).
-                raise
             message = (
                 str(error)
                 if isinstance(error, SymbolTableError)

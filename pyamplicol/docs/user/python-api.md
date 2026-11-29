@@ -2140,15 +2140,17 @@ symbols, loaded before the reservation, holds them at other ids, and the
 reservation then raises `SymbolTableError`: pyAmpliCol never takes over a
 reserved name it did not create itself, whatever its id or attributes. So
 does a symbol created by another thread's own Symbolica calls during the
-reservation. Nothing is computed on foreign or misplaced symbols. A signal
-handler (or a Symbolica callback) that runs on a thread while it reserves,
-grows a block of canonical symbols or loads a stored state must not call
-pyAmpliCol: such a call raises `SymbolTableError` at once, saying that work
-is in progress, and the interrupted call then completes. The handler should
-catch it, or defer the work until the interrupted call returns; left
-uncaught, it ends the interrupted reservation for the process. A process
-forked while another thread does that work raises `SymbolTableForkError` at
-its first reservation; fork before or after, or use the spawn start method.
+reservation. Nothing is computed on foreign or misplaced symbols. During
+the first use, which reserves the symbols once (about two seconds), during
+a later growth of a block of canonical symbols and during the load of a
+stored state, a signal handled in Python, Ctrl-C included, takes effect when
+that step ends; a signal left to its default action (a default SIGTERM ends
+the process) or ignored is not affected. A Symbolica callback that calls
+pyAmpliCol during such a step raises `SymbolTableError` at once. Exceptions
+injected into a thread from another thread (`PyThreadState_SetAsyncExc` and
+tools built on it) are out of scope. A process forked while another thread
+does such a step raises `SymbolTableForkError` at its first reservation;
+fork before or after, or use the spawn start method.
 A thread of the host that registers names in pyAmpliCol's private
 namespaces while pyAmpliCol is claiming them is not supported: pyAmpliCol
 verifies every attribute Symbolica lets it read, but not attached functions.
