@@ -22,6 +22,8 @@ import pytest
 
 from tools.loop_benchmark import mqcd
 
+MSM_MANIFEST = mqcd.ROOT / "tests" / "fixtures" / "loop" / "msm" / "manifest.json"
+
 pytestmark = pytest.mark.loop_fast
 
 # PLAN §4.2, verbatim row ids per block (§4.3: 76 core rows), plus the VV +
@@ -1366,6 +1368,35 @@ def test_ward_binary64_on_unbounded_normalisation_defers_to_double_double():
     assert not mqcd.rule_ward(_row(), 0, "double", finite, double_double=passing)[
         1
     ].passed
+
+
+def test_rule3_brackets_tenfold_unless_the_row_states_a_factor():
+    """Rule 3 holds the binary64 error to 10 E; a row's ``relaxed["3"]`` (at
+    least 10, at most 100: the owner's ruling of 2026-11-27) widens it, and
+    the check's note prints the factor used. M-SM's TT06 states 100 (its
+    QCD^2 QED^6 finite parts are about 20 times their estimates); an error
+    200 times the estimate still fails there."""
+
+    dd = _point("double-double", 2.0, (1.0, -3.0, 0.5))
+
+    def rule3(row, ratio):
+        estimate = 1e-12
+        b64 = _point("double", 2.0, (1.0 + ratio * estimate, -3.0, 0.5),
+                     (estimate, 0.0, 0.0))  # fmt: skip
+        found = mqcd.rule2_and_3(row, _reference({"m": (2, 1, -3, 0.5)}), 0, b64, dd)
+        return next(c for c in found if (c.rule, c.coefficient) == ("3", "finite"))
+
+    plain = rule3(_row(), 20)
+    assert not plain.passed and plain.note == "absolute error against 10 E"
+    assert rule3(_row(), 9).passed
+    tt06 = mqcd.rows(mqcd.load_manifest(MSM_MANIFEST))["TT06"]
+    assert tt06.relaxed["3"] == 100
+    relaxed = rule3(tt06, 20)
+    assert relaxed.passed and relaxed.note == "absolute error against 100 E"
+    assert not rule3(tt06, 200).passed
+    for factor in (5, 101, 1000):
+        with pytest.raises(ValueError, match="relaxed rule-3 factor"):
+            _row(relaxed={"3": factor})
 
 
 def test_rule2_born_bound_follows_the_smallest_pair_angle():

@@ -5411,7 +5411,8 @@
     "WTau"
    ],
    "relaxed": {
-    "4dd": 1e-13
+    "4dd": 1e-13,
+    "3": 100
    },
    "madloop_r2_called": [
     "R2_AAD",

@@ -162,12 +162,16 @@ def test_joint_requests_predict_every_sector(rows):
 def test_relaxed_tolerances_name_a_rule_and_stay_below_attention(rows):
     """Every relaxed tolerance names a rule the harness relaxes (rule 4 per
     carrier: ``"4"`` binary64, ``"4dd"`` double-double) and is at most
-    ~1e-5 (the user's ruling of 2026-10-29 ~10:20)."""
+    ~1e-5 (the user's ruling of 2026-10-29 ~10:20); a rule-3 entry is a
+    bracketing factor between 10 and 100 (the owner's ruling of 2026-11-27)."""
 
     for name, row in rows.items():
         for rule, tolerance in row.relaxed.items():
-            assert rule in ("2", "4", "4dd", "5", "6"), name
-            assert 0 < tolerance <= mqcd.ATTENTION, name
+            assert rule in ("2", "3", "4", "4dd", "5", "6"), name
+            if rule == "3":
+                assert mqcd.BRACKET <= tolerance <= mqcd.RULE3_CEILING, name
+            else:
+                assert 0 < tolerance <= mqcd.ATTENTION, name
 
 
 @pytest.mark.loop_fast
@@ -408,19 +412,19 @@ def test_photon_conversion_is_mg5s_formula():
     virtual = reference.virtual[0]["madloop"]
     electroweak = mqcd.sector_key({"QCD": 2, "QED": 4})
     laurent = virtual.get(electroweak, virtual.get(mqcd.TOTAL))
-    assert born == pytest.approx(r * madloop["born"], rel=1e-15)
+    assert born == pytest.approx(r * madloop["born"], rel=1e-15, abs=0.0)
     assert laurent[0] == pytest.approx(
-        r * (madloop["finite"] - 2 * finite * madloop["born"]), rel=1e-14
+        r * (madloop["finite"] - 2 * finite * madloop["born"]), rel=1e-14, abs=0.0
     )
     assert laurent[1] == pytest.approx(
-        r * (madloop["single_pole"] - 2 * pole * madloop["born"]), rel=1e-14
+        r * (madloop["single_pole"] - 2 * pole * madloop["born"]), rel=1e-14, abs=0.0
     )
     for part in parts[1:]:
         topup = json.loads((ROOT / part["path"]).read_text())
         values = topup["rows"][part["rows"][0]]["providers"]["madloop"]
         laurent = virtual[mqcd.sector_key(part["sector"])]
         for k, name in enumerate(mqcd.LAURENT):
-            assert laurent[k] == pytest.approx(r * values[name], rel=1e-15)
+            assert laurent[k] == pytest.approx(r * values[name], rel=1e-15, abs=0.0)
 
 
 @pytest.mark.loop_fast
