@@ -1392,8 +1392,9 @@ def test_ward_binary64_on_unbounded_normalisation_defers_only_on_its_own_evidenc
         "binary64: not asserted, normalisation on uncertified lanes; its estimate "
         "brackets the residual, small against the certified double-double scale"
     )
-    # The substituted lanes' own bound unbounded too (TT03): the estimate is
-    # the evidence; it brackets a small residual, so the row defers ...
+    # The substituted lanes' own bound unbounded too (TT03 point 0): the
+    # finite estimate and the finite independent scale are the evidence; the
+    # estimate brackets a small residual, so the row defers ...
     unbounded = verdict(_ward_point((0.0, 1e-16, 0.0), bound=(0.0, inf, 0.0)))
     assert unbounded.passed and not unbounded.asserted
     # ... and fails where it does not (the reviewer's other-coefficient probe).
@@ -1406,6 +1407,24 @@ def test_ward_binary64_on_unbounded_normalisation_defers_only_on_its_own_evidenc
     ).passed
     # Probe 2: no estimate.
     assert not verdict(_ward_point((1e-16, 0.0, 0.0), estimate=None)).passed
+    # The second review's probes: non-finite evidence never defers. An
+    # infinite estimate with a residual of 5e-10 (refused with E = 1e-15 too) ...
+    for estimate in ((inf, 1e-15, 1e-15), (1e-15, 1e-15, 1e-15)):
+        assert not verdict(_ward_point((5e-10, 0.0, 0.0), estimate=estimate)).passed
+    # ... and an infinite double-double bare coefficient, whose Ward row
+    # passes, with a binary64 residual of 1 (bracketed by E = 1).
+    bare = _ward_point((1.0,) * 3)
+    bare.components["bare"] = {
+        s: type(b)(coefficients=(inf, 1.0, 1.0))
+        for s, b in bare.components["bare"].items()
+    }
+    infinite = _ward_check(bare, _ward_point((0.0,) * 3), "double-double")
+    assert infinite["rows"][0]["virtual_passed"] is True
+    bracketed = _ward_point((1.0, 0.0, 0.0), estimate=(1.0, 1e-15, 1e-15))
+    assert not verdict(bracketed, decided=infinite).passed
+    # A non-finite binary64 residual fails the row outright.
+    nan = _ward_check(physical, _ward_point((math.nan, 0.0, 0.0)), "double")
+    assert not mqcd.rule_ward(_row(), 0, "double", nan, double_double=dd)[1].passed
     # Within 10 E, E outside the binary64 scope: small means at most 1e-9 S.
     assert not verdict(
         _ward_point((1e-8, 0.0, 0.0), estimate=(1e-8, 1e-15, 1e-15))
