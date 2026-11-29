@@ -644,6 +644,13 @@ _HELPER_POINTS = (
 )
 
 
+# The G_mu helpers the "principal" real-mass logarithm reading lowers as the
+# principal logarithm, with the index of their logarithm argument (the
+# sheet-shifted bodies of ``scalar_frontend._SHEET_SHIFTED_LOGARITHMS``,
+# named here independently of that recogniser).
+_PRINCIPAL_HELPERS = {"reglog": 0, "reglogp": 0, "reglogm": 0, "grreglog": 1}
+
+
 def _helper_cases():
     """(helper, arguments) of every G_mu function-library helper: unary ones
     at every point, the switch-taking ones (``cond``, ``recms``, ``crecms``,
@@ -669,10 +676,17 @@ def _helper_cases():
 def test_scalar_library_helpers_equal_the_ufo_function_library(gmu, gmu_ufo):
     """Every G_mu helper body as the scalar library lowers it (the bound
     body, a function of the native parameter program) evaluated natively
-    equals the UFO's own ``function_library`` (Python ``cmath``) in binary64
-    and an mpmath transliteration of it in double-double and at 40 digits,
-    in every quadrant and on both sides of the cut (the CMS reglog's
-    -2 pi i above the negative axis, grreglog's sheet switches)."""
+    equals the UFO's own ``function_library`` under the model's real-mass
+    logarithm reading (Python ``cmath``) in binary64 and an mpmath
+    transliteration of it in double-double and at 40 digits, in every
+    quadrant and on both sides of the cut. G_mu is a recorded copy, read
+    "principal": its sheet-shifted helpers (the reglog override, reglogp,
+    reglogm, grreglog) are the principal logarithm of their logarithm
+    argument (written out here, not taken from the recogniser), every other
+    helper is its body as written (grreglog's switch argument included). The
+    point -2 + 3i is where the two readings differ by 2 pi i, so the test
+    fails if the lowering took the shift again; the as-written reading of an
+    unrecognised copy is ``test_an_unrecognised_copy_reads_its_helpers_as_written``."""
 
     import mpmath
 
@@ -680,9 +694,35 @@ def test_scalar_library_helpers_equal_the_ufo_function_library(gmu, gmu_ufo):
     from pyamplicol.loops.native import load_loop_native
 
     library = gmu.program.library
+    assert library.real_mass_reading == "principal"
     backend = load_loop_native()
     functions = gmu_ufo[2]
     cases = _helper_cases()
+
+    def body_of(function):
+        """The arguments and the body the reading evaluates: the principal
+        logarithm of the logarithm argument for a sheet-shifted helper, the
+        UFO body as written for every other one."""
+
+        args = function.arguments
+        args = args if isinstance(args, tuple) else (args,)
+        if function.name in _PRINCIPAL_HELPERS:
+            z = args[_PRINCIPAL_HELPERS[function.name]]
+            return args, f"(0.0 if {z}==0.0 else cmath.log({z}))"
+        return args, function.expr
+
+    # The point discriminates: there the UFO bodies of reglog (the G_mu
+    # override) and reglogm are the principal logarithm less 2 pi i.
+    python_bodies = {f.name: f for f in functions.all_functions}
+    for name in ("reglog", "reglogm"):
+        args = python_bodies[name].arguments
+        args = args if isinstance(args, tuple) else (args,)
+        written = eval(
+            _compiled(f"lambda {','.join(args)}: {python_bodies[name].expr}", False),
+            {"cmath": cmath, "math": math},
+        )(complex(-2, 3))
+        principal = cmath.log(complex(-2, 3))
+        assert abs(written - (principal - 2j * math.pi)) <= 1e-15 * abs(principal), name
     width = max(len(arguments) for _name, arguments in cases)
     inputs = tuple(symbols.qualified(f"pyamplicol_test_ew::x{i}") for i in range(width))
     names = [f"x{i}" for i in range(width)]
@@ -697,10 +737,9 @@ def test_scalar_library_helpers_equal_the_ufo_function_library(gmu, gmu_ufo):
     with mpmath.workdps(60):
         exact = {}
         for function in functions.all_functions:
-            arguments = function.arguments
-            arguments = arguments if isinstance(arguments, tuple) else (arguments,)
+            arguments, body = body_of(function)
             exact[function.name] = eval(
-                _compiled(f"lambda {','.join(arguments)}: {function.expr}", True),
+                _compiled(f"lambda {','.join(arguments)}: {body}", True),
                 {
                     "cmath": _Library(mpmath.mp),
                     "math": _Library(mpmath.mp),
@@ -728,11 +767,9 @@ def test_scalar_library_helpers_equal_the_ufo_function_library(gmu, gmu_ufo):
             )
             re, im = evaluator.evaluate_batch(batch).to_decimal()[2 * row]
             if arithmetic == "double":
-                function = python[name]
-                args = function.arguments
-                args = args if isinstance(args, tuple) else (args,)
+                args, text = body_of(python[name])
                 body = eval(
-                    _compiled(f"lambda {','.join(args)}: {function.expr}", False),
+                    _compiled(f"lambda {','.join(args)}: {text}", False),
                     {"cmath": cmath, "math": math},
                 )
                 reference = complex(
@@ -749,11 +786,57 @@ def test_scalar_library_helpers_equal_the_ufo_function_library(gmu, gmu_ufo):
             assert error <= tolerance * scale, (arithmetic, name, arguments, re, im)
 
 
+def test_an_unrecognised_copy_reads_its_helpers_as_written(loop_gmu_ufo, tmp_path):
+    """The control of the reading: a copy of the G_mu UFO with one more
+    declaration (another model for the reading) reads "source", and its
+    reglog override and reglogm, lowered and evaluated natively at -2 + 3i,
+    are the UFO bodies as written, the principal logarithm less 2 pi i."""
+
+    import shutil
+
+    from pyamplicol._internal.physics.symbols import symbols
+    from pyamplicol.loops.native import load_loop_native
+    from pyamplicol.loops.scalar_frontend import (
+        ScalarFunctionLibrary,
+        real_mass_logarithms,
+    )
+    from pyamplicol.models.loop_import import load_raw_loop_model
+
+    copy = tmp_path / "gmu_copy"
+    shutil.copytree(loop_gmu_ufo, copy)
+    with (copy / "parameters.py").open("a") as handle:
+        handle.write(
+            "\npyamplicol_test_extra = Parameter(name = 'pyamplicol_test_extra',\n"
+            "    nature = 'internal', type = 'real', value = '1.0',\n"
+            "    texname = 'x')\n"
+        )
+    raw = load_raw_loop_model(str(copy), restriction="default")
+    assert real_mass_logarithms(raw) == "source"
+    library = ScalarFunctionLibrary(raw)
+    backend = load_loop_native()
+    inputs = (symbols.qualified("pyamplicol_test_ew::control"),)
+    names = ("reglog", "reglogm")
+    expressions = tuple(
+        library.lower(f"{name}(z)", locals={"z": inputs[0]}) for name in names
+    )
+    evaluator = backend.CoefficientEvaluator(
+        library.evaluator(expressions, inputs).save(), arithmetic="double"
+    )
+    batch = backend.NativeBatch.from_decimal([("-2", "3")], 1, 1, arithmetic="double")
+    values = evaluator.evaluate_batch(batch).to_decimal()
+    principal = cmath.log(complex(-2, 3))
+    for row, name in enumerate(names):
+        re, im = values[2 * row]
+        value = complex(float(re), float(im))
+        assert abs(value - (principal - 2j * math.pi)) <= 4e-16 * abs(principal), name
+
+
 def test_standard_helpers_keep_loop_sm_by_name(loop_sm_compiled_model, gmu):
     """The digest rule: loop_sm's cond, reglog and complexconjugate are the
     UFO-standard bodies (resolved by name, so its plans are unchanged); the
-    G_mu UFO rebinds reglog (CMS sheets), which stays a library function, and
-    its electroweak helpers are never resolved by name."""
+    G_mu UFO rebinds reglog (CMS sheets), which its real-mass reading lowers
+    as the UFO-standard principal logarithm, so it is resolved by name as
+    well, and its electroweak helpers are never resolved by name."""
 
     from pyamplicol.loops.scalar_frontend import ScalarFunctionLibrary
     from pyamplicol.loops.v2.ct_recursion import standard_helpers
@@ -766,7 +849,16 @@ def test_standard_helpers_keep_loop_sm_by_name(loop_sm_compiled_model, gmu):
         "reglog",
     ]
     library = gmu.program.library
-    assert sorted(standard_helpers(library).values()) == ["complexconjugate", "cond"]
+    # Under G_mu's "principal" real-mass reading its reglog override is
+    # lowered as the principal logarithm, the UFO-standard reglog body, so the
+    # digest rule now resolves it by name too (outside the complex-mass
+    # scheme, which keeps the override: test_loop_cms_reglog.py).
+    assert library.real_mass_reading == "principal"
+    assert sorted(standard_helpers(library).values()) == [
+        "complexconjugate",
+        "cond",
+        "reglog",
+    ]
     assert {"reglog", "regsqrt", "recms", "re", "grreglog"} <= set(library.helpers)
 
 
