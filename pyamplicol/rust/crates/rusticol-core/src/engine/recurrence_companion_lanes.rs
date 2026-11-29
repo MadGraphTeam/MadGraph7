@@ -418,7 +418,7 @@ impl RecurrencePersistedHelicitySelectorRuntime {
     }
 
     /// Lane tile of the whole-plan family: the lane's tile capped by the
-    /// companion's own 4 MiB cache tile, even beyond one point.
+    /// companion's own arena-budget tile (`companion_point_tile_size`).
     fn whole_plan_tile(&self, lane_tile: usize) -> usize {
         let tile = lane_tile.min(self.whole_plan_tile_cap).max(1);
         if tile > 1 { tile & !1 } else { tile }

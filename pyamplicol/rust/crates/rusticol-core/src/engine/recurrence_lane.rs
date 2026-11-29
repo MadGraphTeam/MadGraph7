@@ -38,6 +38,8 @@ use companion_lanes::{
     CompanionBatchStats, CompanionLaneScratch, CompanionRoute, UniformProfile,
     run_companion_points_into, run_companion_uniform_whole_plan,
 };
+#[cfg(test)]
+pub(super) use selector_only::COMPANION_TILE_LANES_FOR_TEST;
 pub(super) use selector_only::{RecurrenceSelectorOnlyRuntime, selector_only_unsupported};
 
 #[derive(Clone, Copy, Debug)]

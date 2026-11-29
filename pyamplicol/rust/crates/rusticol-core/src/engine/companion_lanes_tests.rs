@@ -409,3 +409,94 @@ fn crossed_companion_entries_match_the_main_route_when_artifacts_are_supplied() 
         checked * POINTS
     );
 }
+
+/// Mixed, uniform and union-entry values plus workspace bytes at one tile.
+type TileReference = (Vec<f64>, Vec<f64>, Option<Vec<f64>>, u64);
+
+/// Companion tile cap: results do not depend on the lane tile. Each process loads
+/// at tiles 8, the default cap and 512 (pre-cap rule); uniform batches must be
+/// bitwise, mixed batches and union entries within 1e-12 (bitwise recorded).
+#[test]
+fn companion_values_are_independent_of_the_tile_cap_when_artifacts_are_supplied() {
+    use super::COMPANION_TILE_LANES_FOR_TEST as OVERRIDE;
+    const LARGE: usize = 300;
+    let Some(roots) = std::env::var_os("RUSTICOL_S3_ARTIFACTS") else {
+        return;
+    };
+    let (mut checked, mut mixed_differ, mut mixed_total, mut smaller_workspace) = (0, 0, 0, 0);
+    for root in std::env::split_paths(&roots) {
+        let manifest: Value =
+            serde_json::from_slice(&std::fs::read(root.join("artifact.json")).unwrap()).unwrap();
+        for process in manifest["processes"].as_array().unwrap() {
+            let id = process["id"].as_str().unwrap();
+            let mut reference: Option<TileReference> = None;
+            for tile in [Some(8), None, Some(512)] {
+                OVERRIDE.with(|cell| cell.set(tile));
+                let loaded = NativeRuntime::load(root.to_str().unwrap(), Some(id), None);
+                OVERRIDE.with(|cell| cell.set(None));
+                let mut runtime = loaded.unwrap_or_else(|error| panic!("{id}: {error}"));
+                if !set_batching(&mut runtime, true) {
+                    break;
+                }
+                let n = runtime.runtime.external_count;
+                let momenta = template_momenta(n, LARGE, 23);
+                let helicities = mixed_helicities(&runtime, LARGE, checked);
+                let mixed = evaluate_points(&mut runtime, &momenta, &helicities);
+                let uniform = evaluate_points(&mut runtime, &momenta, &vec![helicities[0]; LARGE]);
+                let entries = runtime
+                    .flavour_union_pattern_resolved()
+                    .then(|| {
+                        let count = runtime.flavour_union_assignments().unwrap().len();
+                        (0..LARGE)
+                            .map(|point| ((point * 5) % count) as u32)
+                            .collect::<Vec<_>>()
+                    })
+                    .filter(|ids| !runtime.flavour_union_assignments_crossed(ids))
+                    .map(|ids| {
+                        evaluate_entries(&mut runtime, &momenta, &ids, &helicities).unwrap()
+                    });
+                let census = batching_census(&runtime).unwrap();
+                assert_eq!(census["helicity_batching"], "whole-plan", "{id}: {census}");
+                let workspace = census["workspace_bytes"].as_u64().unwrap_or(0);
+                let Some((ref_mixed, ref_uniform, ref_entries, ref_workspace)) = &reference else {
+                    reference = Some((mixed, uniform, entries, workspace));
+                    continue;
+                };
+                assert_eq!(
+                    bits(&uniform),
+                    bits(ref_uniform),
+                    "{id} tile {tile:?}: uniform"
+                );
+                for (point, (left, right)) in mixed.iter().zip(ref_mixed).enumerate() {
+                    assert!(
+                        close(*left, *right, scale(ref_mixed)),
+                        "{id} tile {tile:?} point {point}: {left} vs {right}"
+                    );
+                }
+                mixed_differ += differing(&mixed, ref_mixed);
+                mixed_total += LARGE;
+                if let (Some(entries), Some(ref_entries)) = (&entries, ref_entries) {
+                    for (point, (left, right)) in entries.iter().zip(ref_entries).enumerate() {
+                        assert!(
+                            close(*left, *right, scale(ref_entries)),
+                            "{id} tile {tile:?} entry {point}"
+                        );
+                    }
+                    mixed_differ += differing(entries, ref_entries);
+                    mixed_total += LARGE;
+                }
+                smaller_workspace += usize::from(tile.is_none() && *ref_workspace < workspace);
+            }
+            checked += usize::from(reference.is_some());
+        }
+    }
+    assert!(
+        checked > 0,
+        "no companion process in the supplied artifacts"
+    );
+    eprintln!(
+        "tile cap: {checked} companions at tiles 8/default/512; uniform bitwise; mixed differ \
+         bitwise at {mixed_differ}/{mixed_total} (all within 1e-12); default workspace above \
+         tile-8 workspace in {smaller_workspace}"
+    );
+}

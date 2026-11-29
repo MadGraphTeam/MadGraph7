@@ -481,9 +481,11 @@ impl RecurrenceSelectorOnlyRuntime {
 }
 
 /// Point tile of the companion from its own footprint: the requested tile,
-/// capped by the workspace target and a 4 MiB current+amplitude cache target.
+/// capped by the workspace target, a 2.5 MiB arena budget and 128 lanes.
 pub(super) fn companion_point_tile_size(plan: &DirectRecurrencePlan) -> RusticolResult<usize> {
-    const CACHE_TARGET_BYTES: usize = 4 * 1024 * 1024;
+    // Arena <= 2.5 MiB and <= 128 lanes (1 KiB planes): larger arenas or 2-4 KiB strides run 5-44% slower (S7).
+    const ARENA_TARGET_BYTES: usize = 5 * 512 * 1024;
+    const MAXIMUM_TILED_POINTS: usize = 128;
     const MINIMUM_TILED_POINTS: usize = 8;
     let components = usize::try_from(plan.current_arena_components())
         .ok()
@@ -515,12 +517,32 @@ pub(super) fn companion_point_tile_size(plan: &DirectRecurrencePlan) -> Rusticol
         usize::MAX,
         per_point_scalars,
     )? as usize;
-    let split_complex_bytes = split_complex_scalars.max(1) * std::mem::size_of::<f64>();
-    let cache_tile = (CACHE_TARGET_BYTES / split_complex_bytes).max(1);
+    let point_bytes = per_point_scalars * std::mem::size_of::<f64>();
+    let cache_tile = (ARENA_TARGET_BYTES / point_bytes).max(1);
     let cache_tile = 1usize << (usize::BITS - 1 - cache_tile.leading_zeros());
-    Ok(workspace_tile
-        .min(cache_tile.max(MINIMUM_TILED_POINTS))
-        .max(1))
+    let cache_tile = companion_tile_lanes_override()
+        .unwrap_or_else(|| cache_tile.clamp(MINIMUM_TILED_POINTS, MAXIMUM_TILED_POINTS));
+    Ok(workspace_tile.min(cache_tile).max(1))
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test-only stand-in for `RUSTICOL_COMPANION_TILE_LANES` (no process-wide env writes).
+    pub(in crate::engine) static COMPANION_TILE_LANES_FOR_TEST: std::cell::Cell<Option<usize>> =
+        const { std::cell::Cell::new(None) };
+}
+
+/// `RUSTICOL_COMPANION_TILE_LANES=<n>`: companion lane tile in place of the cache rule
+/// (still capped by the workspace target), read per runtime load for re-tuning.
+fn companion_tile_lanes_override() -> Option<usize> {
+    #[cfg(test)]
+    if let Some(lanes) = COMPANION_TILE_LANES_FOR_TEST.with(std::cell::Cell::get) {
+        return Some(lanes);
+    }
+    std::env::var("RUSTICOL_COMPANION_TILE_LANES")
+        .ok()
+        .and_then(|value| value.trim().parse::<usize>().ok())
+        .filter(|lanes| *lanes > 0)
 }
 
 #[cfg(test)]
