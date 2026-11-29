@@ -29,7 +29,12 @@ FILES = sorted(
     glob.glob(os.path.join(os.path.dirname(__file__), "test_data", "mcatnlo", "*.json"))
 )
 # the outputs of MADSPACE_FKS_OUTPUTS with the processes of the reference
-OUTPUTS = {"epem_jj": "epem_jj", "pp_epem": "pp_epem", "pp_ttx": "pp_ttx"}
+OUTPUTS = {
+    "epem_jj": "epem_jj",
+    "epem_jjj": "epem_jjj",
+    "pp_epem": "pp_epem",
+    "pp_ttx": "pp_ttx",
+}
 
 
 @pytest.fixture(scope="module")

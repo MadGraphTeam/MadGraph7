@@ -3210,6 +3210,46 @@ PYBIND11_MODULE(_madspace_py, m) {
             pydoc::doc("MCatNLOColorFlow::leading")
         );
 
+    py::classh<MCatNLOCounterterm, FunctionGenerator>(
+        m, "MCatNLOCounterterm", pydoc::doc("MCatNLOCounterterm")
+    )
+        .def(
+            py::init<
+                const std::vector<FKSConfiguration>&,
+                const nested_vector3<int>&,
+                const std::vector<double>&,
+                std::size_t,
+                const std::string&,
+                double,
+                double,
+                double,
+                double,
+                double,
+                double>(),
+            py::arg("configurations"),
+            py::arg("born_color_flows"),
+            py::arg("born_masses"),
+            py::arg("nlo_order_count"),
+            py::arg("shower"),
+            py::arg("soft_alpha") = 1.,
+            py::arg("soft_beta") = -0.1,
+            py::arg("azimuthal_alpha") = -1.,
+            py::arg("azimuthal_beta") = -0.1,
+            py::arg("delta_initial") = 1.,
+            py::arg("delta_final") = 1.,
+            pydoc::doc("MCatNLOCounterterm::MCatNLOCounterterm")
+        )
+        .def(
+            "configuration_count",
+            &MCatNLOCounterterm::configuration_count,
+            pydoc::doc("MCatNLOCounterterm::configuration_count")
+        )
+        .def(
+            "shower",
+            &MCatNLOCounterterm::shower,
+            pydoc::doc("MCatNLOCounterterm::shower")
+        );
+
     py::classh<FKSCrossSection, FunctionGenerator> fks_cross_section(
         m, "FKSCrossSection", pydoc::doc("FKSCrossSection")
     );

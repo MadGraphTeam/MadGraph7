@@ -31,10 +31,14 @@ madspace/tests/test_data/mcatnlo/<name>_<shower>.json:
         folds[] (index, x, histories[]: the MC subtraction of each FKS
         configuration in the order sigintF evaluates them, with k_fks,
         l_fks, ileg, father, kernel_index, partners, born_flow, gfun_raw,
-        connections[] (partner, dead_zone, E0sq, z, xi, xjac, py6pt_weight,
-        damping, xkern, xkernazi, xmcxsec), vars (the MC kinematics),
+        connections[] (partner, in_zone (lzone: the splitting is outside
+        the dead zone), E0sq, z, xi, xjac, py6pt_weight, damping, xkern,
+        xkernazi, xmcxsec), vars (the MC kinematics),
         mc_momenta, p_cm, p_born, born_weights, born_spin_weights,
-        dead_zones, z, damping, xmcxsec, shower_scale(_min, _max),
+        in_zones, z, damping, xmcxsec, types and charges (of i_fks, j_fks
+        and the mother, the PDG code of j_fks), iden_comp, g, gal (the QED
+        coupling), gfun_params (alsf, besf, alazi, beazi, deltaI, deltaO),
+        shower_scale(_min, _max),
         nFKSprocess, i_fks, j_fks, xi, y, probne, qMC, sevmc_H, sevmc_S,
         prefactors and subtractions[] (connection, iamp, qcd_power, z,
         xlum_mc_fact, xmcxsec, g22, wgt_S, wgt_H: the weights of the types
@@ -73,6 +77,9 @@ HADRONIC = dict(lpp1=1, lpp2=1, ebeam1=6500, ebeam2=6500, pdlabel="nn23nlo")
 PROCESSES = {
     # final-state emitters, a colour singlet decaying into a q q~ pair
     "epem_jj": ("e+ e- > u u~ [QCD]", {}),
+    # final-state gluon emitters, g > g g and g > q q~ (a small jet radius,
+    # since the first points of the grid setup have a nearly collinear Born)
+    "epem_jjj": ("e+ e- > u u~ g [QCD]", dict(jetradius=0.01)),
     # initial-state emitters
     "pp_epem": ("p p > e+ e- [QCD]", dict(HADRONIC, mll_sf=30)),
     # massive final-state emitters, gluons connected to two partners
@@ -335,7 +342,7 @@ def parse_dump(text):
             connections.append(
                 dict(
                     partner=int(fields[0]),
-                    dead_zone=bool(int(fields[1])),
+                    in_zone=bool(int(fields[1])),
                     E0sq=v[0],
                     z=v[1],
                     xi=v[2],
@@ -382,12 +389,28 @@ def parse_dump(text):
         elif key == "MCZ":
             v = floats(fields[2:])
             history.update(
-                dead_zones=[bool(int(c)) for c in fields[:2]], z=v[:2], damping=v[2:4]
+                in_zones=[bool(int(c)) for c in fields[:2]], z=v[:2], damping=v[2:4]
             )
         elif key == "MCXSEC":
             v = floats(fields)
             n = len(v) // 2
             history["xmcxsec"] = [v[:n], v[n:]]
+        elif key == "MCCOUP":
+            v = floats(fields[4:])
+            history.update(
+                types=dict(zip(("i", "j", "mother", "j_pdg"), ints(fields[:4]))),
+                charges=dict(zip(("i", "j", "mother"), v[:3])),
+                iden_comp=v[3],
+                g=v[4],
+                gal=v[5],
+            )
+        elif key == "MCPARAM":
+            history["gfun_params"] = dict(
+                zip(
+                    ("alsf", "besf", "alazi", "beazi", "deltaI", "deltaO"),
+                    floats(fields),
+                )
+            )
         elif key == "MCSCALES":
             v = floats(fields)
             n = len(v) // 3

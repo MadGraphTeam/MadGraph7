@@ -7,10 +7,12 @@ export_fks of MadGraph): per flow the color and anticolor of each Born leg
 (ICOLUP of MadFKS) and whether it is leading. mcatnlo_color_flow builds the
 MCatNLOColorFlow that picks the flow of an event among the leading ones with
 the color-flow weights of the Born (the color_flow_weights output of a
-MatrixElement), as get_born_flow of MadFKS.
+MatrixElement), as get_born_flow of MadFKS. mcatnlo_counterterm builds the
+MCatNLOCounterterm of the MC counterterms of the FKS configurations, as
+compute_MCsubtraction_kl of MadFKS.
 """
 
-from .._madspace_py import MCatNLOColorFlow
+from .._madspace_py import MCatNLOColorFlow, MCatNLOCounterterm
 
 
 def born_color_flows(data):
@@ -34,3 +36,30 @@ def mcatnlo_color_flow(data):
     """The MCatNLOColorFlow of the Born of fks_configurations.json (its
     parsed content data)."""
     return MCatNLOColorFlow(born_color_flows(data)[1])
+
+
+def mcatnlo_counterterm(born, data, shower, **g_functions):
+    """The MCatNLOCounterterm of the FKS configurations of fks_configurations.json
+    (its parsed content data), in their order (that of fks_index).
+
+    Args:
+        born: the PhaseSpaceMapping of the Born process, for its masses (see
+            fks_configurations of madspace.nlo.fks).
+        data: the content of fks_configurations.json.
+        shower: the parton_shower of the run card, "PYTHIA8" or "HERWIG7".
+        g_functions: the parameters of the G functions and the deltas of
+            MCatNLOCounterterm (soft_alpha, soft_beta, azimuthal_alpha,
+            azimuthal_beta, delta_initial, delta_final), the defaults those of
+            MadFKS.
+    """
+    from .fks import fks_configurations
+
+    flows, _ = born_color_flows(data)
+    return MCatNLOCounterterm(
+        fks_configurations(born, data),
+        flows,
+        list(born.external_masses()),
+        len(data["orders"]["nlo"]),
+        shower,
+        **g_functions,
+    )

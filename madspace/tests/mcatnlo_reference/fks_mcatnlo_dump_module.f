@@ -6,8 +6,9 @@ c - mc_dump_gfun, in compute_MCsubtraction_kl before the damping of the G
 c   replacement: MCGRAW (gfactsf, gfactcl, gfactazi of
 c   prepare_mc_kinematics).
 c - mc_dump_connection, at the end of xmcsubt_connection: MCCONN (the
-c   partner, the dead zone, E0^2 = p_father.p_partner of the Born, the
-c   shower variables z, xi and their Jacobian, the PYTHIA6PT weight, the
+c   partner, lzone (the splitting is outside the dead zone), E0^2 =
+c   p_father.p_partner of the Born, the shower variables z, xi and their
+c   Jacobian, the PYTHIA6PT weight, the
 c   damping at the shower scale, xkern(1:2) and xkernazi(1:2) with the G
 c   functions) and MCCXSEC (the MC term of the connection per split-order
 c   position, before 1/(xi^2 (1 - y)), probne and the prefactors).
@@ -21,10 +22,13 @@ c   then gfactsf after the damping, gfactcl, gfactazi), MCMOM (xp1, xp2,
 c   xk1, xk2, xk3, pp_rec), MCP and MCPB (the real momenta in the c.m.
 c   frame and the Born momenta it took), MCBORN (the Born amplitudes of
 c   get_mbar per split-order position, then their spin part), MCZ (the
-c   dead zones, z and damping of both connections), MCXSEC (the MC term
-c   per position and connection as compute_MCsubtraction_kl returns it)
-c   and MCSCALES (the dipole shower scales of the Born from the FKS
-c   mother: shower_scale_nbody, its minimum and maximum).
+c   lzone, z and damping of both connections), MCXSEC (the MC term
+c   per position and connection as compute_MCsubtraction_kl returns it),
+c   MCCOUP (the colour types of i_fks, j_fks and the mother, the PDG code
+c   of j_fks, their charges, iden_comp, g and the QED coupling gal(1)),
+c   MCPARAM (alpha and beta of G_soft and G_azi, deltaI, deltaO) and
+c   MCSCALES (the dipole shower scales of the Born from the FKS mother:
+c   shower_scale_nbody, its minimum and maximum).
       subroutine mc_dump_gfun
       implicit none
       integer mcd_unit,mcd_points,mcd_max
@@ -63,6 +67,19 @@ c   mother: shower_scale_nbody, its minimum and maximum).
      $     ,shower_scale_nbody_min,shower_scale_nbody_max
       implicit none
       include 'orders.inc'
+      include 'coupl.inc'
+      include 'fks_powers.inc'
+      double precision ch_i,ch_j,ch_m
+      integer i_type,j_type,m_type,j_pdg
+      common/cparticle_types/ch_i,ch_j,ch_m,
+     &     i_type,j_type,m_type,j_pdg
+      include 'nFKSconfigs.inc'
+      double precision iden_comp,iden_comp_FKS(fks_configs)
+      common /c_iden_comp/iden_comp,iden_comp_FKS
+      double precision alsf,besf
+      common/cgfunsfp/alsf,besf
+      double precision alazi,beazi
+      common/cgfunazi/alazi,beazi
       integer mcd_unit,mcd_points,mcd_max
       logical mcd_active
       common /mcnlo_dump/ mcd_unit,mcd_points,mcd_max,mcd_active
@@ -93,6 +110,11 @@ c   mother: shower_scale_nbody, its minimum and maximum).
      $     ,merge(1,0,lzone(1)),merge(1,0,lzone(2)),z,damping
       write(mcd_unit,'(a,99(1x,es24.16e3))') 'MCXSEC'
      $     ,amp_split_xmcxsec
+      write(mcd_unit,'(a,4(1x,i8),99(1x,es24.16e3))') 'MCCOUP'
+     $     ,i_type,j_type,m_type,j_pdg,ch_i,ch_j,ch_m,iden_comp,g
+     $     ,dble(gal(1))
+      write(mcd_unit,'(a,99(1x,es24.16e3))') 'MCPARAM',alsf,besf
+     $     ,alazi,beazi,deltaI,deltaO
       write(mcd_unit,'(a,99(1x,es24.16e3))') 'MCSCALES'
      $     ,(shower_scale_nbody(fksfather,k),k=1,nexternal-1)
      $     ,(shower_scale_nbody_min(fksfather,k),k=1,nexternal-1)

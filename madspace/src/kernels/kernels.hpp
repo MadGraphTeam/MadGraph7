@@ -17,6 +17,7 @@
 #include "nlo/fks_subtraction.hpp"
 #include "nlo/histograms.hpp"
 #include "nlo/luminosity.hpp"
+#include "nlo/mcatnlo.hpp"
 #include "nlo/scale.hpp"
 #include "nn.hpp"
 #include "observables.hpp"

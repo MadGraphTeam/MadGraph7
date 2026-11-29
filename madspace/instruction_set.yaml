@@ -4991,6 +4991,96 @@ ew_sudakov:
   desc: "The Sudakov approximation of the EW corrections of ewsudakov_wrapper.f and ewsudakov_functions.f, without the factor f_b / g^k of compute_ewsudakov. With a = alpha / (4 pi), L = a log^2(s / M_W^2), l = a log(s / M_W^2) and for every pair the invariant r of sdk_get_invariants (set to +-M_W^2 below it in size with rij_ge_mw), ell = log(|r| / s) and i pi = -i pi for r > 0, F = 2 l (ell + i pi) + a (ell^2 + 2 ell i pi) and G = 2 a ell log(M_W^2 / M_Z^2), the second terms only with s_to_rij. The coefficients C are the combinations of these with the factors of the tables, and the correction is 2 Re(sum_h C_h diagonal_h + sum_t C_t interference_t) + l sum_h sum_p par_p derivatives_hp + 2 Q sum_h lo2_h with Q = alpha_s / (2 pi) (q_1 log(mu_R^2 / m_t^2) + q_2 log(s / m_t^2))."
 
 ---
+title: MC@NLO
+
+mcatnlo_mc_counterterm:
+  inputs:
+    - name: p
+      type: [float, m, 4]
+      desc: "momenta of the real process of the configuration of the event, the two incoming first, in any frame"
+    - name: p_born
+      type: [float, n, 4]
+      desc: "momenta of the Born, in any frame"
+    - name: xi
+      type: [float]
+      desc: "xi of the FKS map of the event"
+    - name: y
+      type: [float]
+      desc: "y of the FKS map of the event"
+    - name: index
+      type: [int]
+      desc: "FKS configuration of the event"
+    - name: color_flow
+      type: [int]
+      desc: "Born color flow of the event"
+    - name: born
+      type: [float, o]
+      desc: "Born of the MC counterterms per NLO order, the share of the color flow and the identical-particle ratio included (born_weights of get_mbar)"
+    - name: born_spin
+      type: [float, o]
+      desc: "its azimuthal part (born_spin_weights of get_mbar)"
+    - name: scale_min
+      type: [float]
+      desc: "lower end of the damping of the shower scale"
+    - name: scale_max
+      type: [float]
+      desc: "upper end of the damping of the shower scale"
+    - name: fks_i
+      type: [int, single, c]
+      desc: "position of i in the real process of each configuration"
+    - name: fks_j
+      type: [int, single, c]
+      desc: "position of j in the real process of each configuration"
+    - name: types
+      type: [int, single, c, 4]
+      desc: "color of i, j and the mother (8 or +-3) and PDG code of j of each configuration"
+    - name: masses
+      type: [float, single, c]
+      desc: "mass of j of each configuration"
+    - name: born_colors
+      type: [int, single, f, n, 2]
+      desc: "color and anticolor of each Born leg in each color flow (ICOLUP)"
+    - name: born_pdgs
+      type: [int, single, n]
+      desc: "PDG codes of the Born"
+    - name: born_masses
+      type: [float, single, n]
+      desc: "masses of the Born"
+    - name: options
+      type: [float, single, 7]
+      desc: "the shower (0 PYTHIA8, 1 HERWIG7), alpha and beta of G_soft and of G_azi, deltaI and deltaO"
+  outputs:
+    - name: mc
+      type: [float, 2, o]
+      desc: "the MC counterterm of each color connection per NLO order without the coupling of the splitting, zero where no connection is inside the shower phase space"
+    - name: z
+      type: [float, 2]
+      desc: "momentum fraction of the shower of each connection, zero without it"
+    - name: partners
+      type: [int, 2]
+      desc: "the Born leg of each color partner of the mother, -1 for none"
+    - name: in_zone
+      type: [float, 2]
+      desc: "one where the connection is inside the shower phase space, zero in its dead zone"
+    - name: damping
+      type: [float, 2]
+      desc: "damping of each connection at the shower scale qMC"
+    - name: kernels
+      type: [float, 2, 2]
+      desc: "the splitting kernel and its azimuthal part of each connection with the G functions, without the coupling"
+    - name: shower
+      type: [float, 2]
+      desc: "evolution variable of the shower and the Jacobian d(z, xi_shower) / d(x, y), -1 and 0 outside of its phase space"
+    - name: g_factors
+      type: [float, 3]
+      desc: "G_soft after the damping, G_coll and G_azi"
+    - name: q_mc
+      type: [float]
+      desc: "relative transverse momentum qMC of the splitting"
+  vectorized: False
+  desc: "The MC counterterms of MC@NLO of compute_MCsubtraction_kl in montecarlocounter.f of MadFKS for a QCD splitting and the showers PYTHIA8 and HERWIG7, with the G functions and the damping of the shower scale. With the color partners of the mother in the color flow of the event (find_color_connectors), the shower variables z, xi_shower and their Jacobian, qMC and the dead zone of each connection, the kernel K and its azimuthal part K_azi of compute_splitting_kernels times G_soft (K_azi also times G_azi) give (K born + K_azi born_spin) D / (xi^2 (1 - y)) with the damping D = 1 - F((qMC - scale_min) / (scale_max - scale_min)), F(x) = x^2 / (x^2 + (1 - x)^2) between 0 and 1. See @ref MCatNLOCounterterm."
+
+---
 title: Invariants
 
 uniform_invariant:

@@ -24,4 +24,5 @@
 #include "nlo/jets.hpp"
 #include "nlo/luminosity.hpp"
 #include "nlo/mcatnlo_color_flow.hpp"
+#include "nlo/mcatnlo_counterterm.hpp"
 #include "nlo/scale.hpp"
