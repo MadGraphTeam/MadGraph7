@@ -7,6 +7,7 @@ import functools
 import hashlib
 import importlib
 import json
+import os
 import re
 import tomllib
 from collections.abc import Mapping
@@ -1262,23 +1263,63 @@ def package_file_class(relative: str) -> str | None:
     return None
 
 
+def logical_files(
+    root: Path, *, skip: frozenset[str] = frozenset()
+) -> list[tuple[str, Path]]:
+    """Every regular file below the directory ``root``, each under its
+    logical path (POSIX, relative to ``root``, as the code that reads it
+    names it) with the path to read it by, sorted by logical path.
+
+    Directory links are followed, so a linked directory gives the same
+    logical paths, and the same bytes, as an ordinary one; a directory that
+    is already an ancestor on the walk (a link cycle) is not entered again.
+    Directories named in ``skip`` are not entered."""
+
+    found: list[tuple[str, Path]] = []
+
+    def walk(
+        directory: Path, prefix: str, ancestors: frozenset[tuple[int, int]]
+    ) -> None:
+        status = directory.stat()
+        identity = (status.st_dev, status.st_ino)
+        if identity in ancestors:
+            return
+        ancestors = ancestors | {identity}
+        with os.scandir(directory) as entries:
+            listed = sorted(entries, key=lambda entry: entry.name)
+        for entry in listed:
+            path = directory / entry.name
+            relative = f"{prefix}{entry.name}"
+            try:
+                if entry.is_dir(follow_symlinks=True):
+                    if entry.name not in skip:
+                        walk(path, f"{relative}/", ancestors)
+                elif entry.is_file(follow_symlinks=True):
+                    found.append((relative, path))
+            except OSError:
+                continue  # a dangling link: nothing to read
+
+    walk(Path(root), "", frozenset())
+    return sorted(found)
+
+
 def first_party_sources_sha256(root: Path | None = None) -> str:
     """The SHA-256 of the code of the installed package (``root``, default:
     this package's directory): every regular file the rule above includes
     (``package_file_class`` is ``"code"``: the ``.py`` sources and the data
     the code reads to shape a result), in the order of its path relative to
     ``root`` (POSIX form), hashed as that path, a NUL byte, its bytes and a
-    NUL byte. Only relative paths enter, so the digest is the same wherever
-    the package is installed. About 0.1 s for the whole package."""
+    NUL byte. Files are found by their logical paths (``logical_files``:
+    directory links followed), and only relative paths enter, so the digest
+    is the same wherever and however the package is laid out, and an edit
+    behind a directory link changes it. About 0.1 s for the whole package."""
 
     base = (_PACKAGE_ROOT if root is None else Path(root)).resolve()
-    paths = []
-    for path in base.rglob("*"):
-        if not path.is_file():
-            continue
-        relative = path.relative_to(base).as_posix()
-        if package_file_class(relative) == "code":
-            paths.append((relative, path))
+    paths = [
+        (relative, path)
+        for relative, path in logical_files(base)
+        if package_file_class(relative) == "code"
+    ]
     digest = hashlib.sha256()
     for relative, path in sorted(paths):
         digest.update(relative.encode("utf-8") + b"\0")
@@ -1378,6 +1419,7 @@ __all__ = [
     "active_source_revision",
     "code_identity",
     "first_party_sources_sha256",
+    "logical_files",
     "package_file_class",
     "package_version",
     "verify_native_module",

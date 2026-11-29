@@ -42,10 +42,12 @@ _RECORDED: list[str] | None = None
 
 
 def _record_open(event: str, arguments: tuple[object, ...]) -> None:
+    # Classified by the path as opened (made absolute, never resolved): a
+    # file read through a directory link belongs to the model it is read in.
     if _RECORDED is not None and event == "open" and arguments:
         path = arguments[0]
         if isinstance(path, str | bytes | os.PathLike):
-            _RECORDED.append(os.path.realpath(os.fsdecode(path)))
+            _RECORDED.append(os.path.abspath(os.fsdecode(path)))
 
 
 sys.addaudithook(_record_open)
@@ -88,8 +90,35 @@ def _ufo_model(tmp_path: Path) -> Path:
     return root
 
 
+def _ufo_linked_model(tmp_path: Path) -> Path:
+    """The scalars UFO whose ``lam`` its ``parameters.py`` reads from
+    ``tables/lambda.txt`` (1.0), ``tables`` being a link to a directory
+    outside the model."""
+
+    root = _ufo_model(tmp_path)
+    shared = tmp_path / "shared-tables"
+    shared.mkdir()
+    (shared / "lambda.txt").write_text("1.0")
+    (root / "tables").symlink_to(shared, target_is_directory=True)
+    parameters = root / "parameters.py"
+    text = parameters.read_text()
+    assert text.count("value=1.0,") == 1
+    parameters.write_text(
+        text.replace(
+            "from .object_library", "from pathlib import Path\nfrom .object_library", 1
+        ).replace(
+            "value=1.0,",
+            "value=float("
+            '(Path(__file__).parent / "tables" / "lambda.txt").read_text()),',
+            1,
+        )
+    )
+    return root
+
+
 CASES = {
     "json-default": (_json_model, "default", "restrict_default.json"),
+    "ufo-linked": (_ufo_linked_model, "default", "restrict_default.dat"),
     "json-named": (_json_model, "alt", "restrict_alt.json"),
     "json-file": (_json_model, "FILE:restrict_alt.json", "restrict_alt.json"),
     "ufo-default": (_ufo_model, "default", "restrict_default.dat"),
@@ -117,9 +146,9 @@ def test_every_file_a_compile_reads_below_the_model_is_keyed(case, tmp_path):
     below = sorted(
         path
         for path in reads
-        if path.is_relative_to(model_root.resolve()) and "__pycache__" not in path.parts
+        if path.is_relative_to(model_root) and "__pycache__" not in path.parts
     )
-    assert model_root.resolve() / restriction_file in below
+    assert model_root / restriction_file in below
     key = _cache_key(source, restriction, cache_dir)
     assert key.is_file()  # the compile wrote this entry
     unkeyed = []
@@ -128,11 +157,46 @@ def test_every_file_a_compile_reads_below_the_model_is_keyed(case, tmp_path):
         path.write_bytes(original + b"\n")
         try:
             if _cache_key(source, restriction, cache_dir) == key:
-                unkeyed.append(path.relative_to(model_root.resolve()).as_posix())
+                unkeyed.append(path.relative_to(model_root).as_posix())
         finally:
             path.write_bytes(original)
     assert unkeyed == [], f"read by the compile but not in its cache key: {unkeyed}"
     assert _cache_key(source, restriction, cache_dir) == key
+
+
+def test_a_linked_model_subdirectory_has_the_digest_of_its_bytes(tmp_path):
+    """A UFO whose ``tables`` directory is a link has the source digest of
+    the same model with an ordinary ``tables`` directory of the same bytes
+    (the link's files enter under their logical paths)."""
+
+    linked = _ufo_linked_model(tmp_path / "linked")
+    flat = tmp_path / "flat" / "ufo-model"
+    shutil.copytree(linked, flat, symlinks=False)
+    assert not (flat / "tables").is_symlink()
+    assert loading._source_digest("ufo", linked) == loading._source_digest("ufo", flat)
+
+
+def test_an_edit_behind_a_directory_link_is_not_served_from_the_cache(tmp_path):
+    """A UFO reading ``tables/lambda.txt`` through a linked ``tables``
+    directory: after the table changes from 1.0 to 2.0, the warm model cache
+    gives what a cold compile gives (it gave the stale 1.0: the directory
+    digest did not enter the link)."""
+
+    source = _ufo_linked_model(tmp_path)
+
+    def lam(use_cache: bool = True) -> float:
+        compiled = loading.compile_model_source(
+            source,
+            restriction="none",
+            cache_dir=tmp_path / "cache",
+            use_cache=use_cache,
+        )
+        return compiled.parameter_defaults["lam"][0]
+
+    assert lam() == 1.0
+    (tmp_path / "shared-tables" / "lambda.txt").write_text("2.0")
+    assert lam() == 2.0
+    assert lam(use_cache=False) == 2.0
 
 
 @pytest.mark.parametrize("case", ["built-in-sm", "json-default", "ufo-default"])

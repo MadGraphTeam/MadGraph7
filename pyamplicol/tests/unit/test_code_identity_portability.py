@@ -361,3 +361,70 @@ def test_a_compiled_model_of_a_pre_floor_build_is_refused(tmp_path):
         CompiledModel.from_dict(json.loads(stale.read_text(encoding="utf-8")))
     with pytest.raises(ModelError, match="regenerate the model"):
         ModelSource.from_path(stale).compile()
+
+
+def _linked_data(package: Path, elsewhere: Path) -> Path:
+    """``package``'s ``models/loop_color_declarations`` moved to
+    ``elsewhere`` and linked back in its place: the same bytes, read through
+    a directory link (a layout an installer or a developer may produce)."""
+
+    data = package / "models" / "loop_color_declarations"
+    shutil.move(data, elsewhere)
+    data.symlink_to(elsewhere, target_is_directory=True)
+    return elsewhere
+
+
+def test_a_linked_data_directory_has_the_identity_of_its_bytes(tmp_path):
+    """The code-read data reached through a directory link enters the
+    identity under its logical path: the linked layout has the flat one's
+    identity (the earlier walk skipped the link: another identity, and an
+    edit behind the link went unseen), and an edit behind the link changes
+    it. A compiled model saved by the flat installation is read by the
+    linked one (it was refused, "dependency fingerprint mismatch")."""
+
+    flat = _runnable_install(tmp_path / "flat", "x86_64-unknown-linux-gnu")
+    linked = _runnable_install(tmp_path / "linked", "x86_64-unknown-linux-gnu")
+    shared = _linked_data(linked, tmp_path / "shared-declarations")
+    digest = versions.first_party_sources_sha256(flat)
+    assert versions.first_party_sources_sha256(linked) == digest
+
+    source = PACKAGE / "assets" / "models" / "json" / "scalars" / "scalars.json"
+    saved = tmp_path / "scalars.pyAmplicol-model.json"
+    environment = {
+        **os.environ,
+        "PYAMPLICOL_CACHE_DIR": str(tmp_path / "cache"),
+        "PYTHONDONTWRITEBYTECODE": "1",
+    }
+    for root, action in ((flat.parent, "write"), (linked.parent, "read")):
+        completed = subprocess.run(
+            [
+                sys.executable,
+                "-c",
+                _PORTABLE_MODEL,
+                str(root),
+                action,
+                str(source),
+                str(saved),
+            ],
+            env=environment,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert completed.returncode == 0, completed.stderr[-3000:]
+        assert completed.stdout.strip().endswith("READ scalars"), completed.stdout
+
+    declarations = shared / "loop_sm.json"
+    declarations.write_bytes(declarations.read_bytes() + b" ")
+    assert versions.first_party_sources_sha256(linked) != digest
+
+
+def test_a_directory_link_cycle_is_walked_once(tmp_path):
+    """A directory link back to an ancestor is not followed again: the walk
+    ends, and the files are found once under their first logical paths."""
+
+    package = _code_copy(tmp_path / "pyamplicol")
+    (package / "models" / "loop").symlink_to(package, target_is_directory=True)
+    digest = versions.first_party_sources_sha256(package)
+    (package / "models" / "loop").unlink()
+    assert versions.first_party_sources_sha256(package) == digest

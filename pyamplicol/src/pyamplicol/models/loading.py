@@ -1433,20 +1433,25 @@ def _source_digest(kind: str, source: str | Path) -> str:
         digest.update(source_digest().encode("ascii"))
         return digest.hexdigest()
     path = Path(source)
-    root = path.parent if path.is_file() else path
-    files = (
-        [path]
-        if path.is_file()
-        else sorted(
-            item
-            for item in path.rglob("*")
-            if item.is_file()
-            and item.suffix != ".pyc"
-            and "__pycache__" not in item.parts
+    if path.is_file():
+        files = [(path.name, path)]
+    else:
+        from .._internal.versions import logical_files
+
+        # Under their logical paths, directory links followed (a data
+        # directory a UFO reads through a link is keyed like an ordinary one).
+        files = sorted(
+            (
+                (relative, item)
+                for relative, item in logical_files(
+                    path, skip=frozenset({"__pycache__"})
+                )
+                if not relative.endswith(".pyc")
+            ),
+            # In the order of the path components, as before.
+            key=lambda found: tuple(found[0].split("/")),
         )
-    )
-    for item in files:
-        relative = item.name if path.is_file() else item.relative_to(root).as_posix()
+    for relative, item in files:
         digest.update(relative.encode("utf-8") + b"\0")
         digest.update(item.read_bytes())
         digest.update(b"\0")
