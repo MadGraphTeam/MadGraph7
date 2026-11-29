@@ -203,8 +203,9 @@ def mlm_diagram_weight(run_card, amplitudes=True):
     picks the diagram of an event: "amplitude" (|A_i|^2 of the matrix element)
     or "propagator" (the propagator denominators, drawn by the clustering).
     amplitudes: whether the matrix element has single-diagram weights, which
-    "auto" uses where it has them; [amplicol] has none."""
-    weight = run_card["beam"].get("clustering_diagram_weight", "auto")
+    "auto" uses where it has them; [amplicol] has none. A card without the
+    key gets the run card default, "propagator"."""
+    weight = run_card["beam"].get("clustering_diagram_weight", "propagator")
     if weight == "auto":
         return "amplitude" if amplitudes else "propagator"
     if weight == "amplitude" and not amplitudes:

@@ -29,7 +29,7 @@ import madgraph.interface.extended_cmd as extended_cmd
 import madgraph.interface.tutorials as tutorials
 from madgraph.interface.tutorials.session import (Step, Tutorial,
                                                   counts_line, output_name,
-                                                  run_line)
+                                                  run_line, run_order)
 
 P = 'MG7>'
 RUN = 'MY_GRIDPACK_RUN'
@@ -43,17 +43,6 @@ def _process_dir(interface):
     return done[0] if done else None
 
 
-def _run_order(path):
-    """Sort key of a run directory, newest last: its number (run_NN), then
-    when it was created. Not its modification time: the info.json of a run
-    can be written again once a later run has ended."""
-
-    stat = os.stat(path)
-    suffix = os.path.basename(path).rsplit('_', 1)[-1]
-    return (int(suffix) if suffix.isdigit() else -1,
-            getattr(stat, 'st_birthtime', stat.st_mtime))
-
-
 def _latest_run(interface):
     """The newest Events/<run> directory of the output, or None."""
 
@@ -61,7 +50,7 @@ def _latest_run(interface):
         events = os.path.join(_process_dir(interface), 'Events')
         runs = [os.path.join(events, name) for name in os.listdir(events)]
         runs = [d for d in runs if os.path.isdir(d)]
-        return max(runs, key=_run_order) if runs else None
+        return max(runs, key=run_order) if runs else None
     except Exception:
         return None
 
@@ -128,7 +117,7 @@ def _gridpack_events(interface=None):
     try:
         runs = [os.path.join(events, name) for name in os.listdir(events)]
         runs = [d for d in runs if os.path.isdir(d)]
-        for run in sorted(runs, key=_run_order, reverse=True):
+        for run in sorted(runs, key=run_order, reverse=True):
             found = _events_in(run)
             if found:
                 return _shown(found)
@@ -1174,8 +1163,8 @@ only need different seeds, as before.
   --keep_undecayed   keep the undecayed events.lhe.gz next to the decayed ones
 
 The decays themselves are fixed in the gridpack, like the cuts. To change
-them, make a new gridpack. MadSpin decays LHE events, so the npy output
-formats need `--no_madspin`.
+them, make a new gridpack. MadSpin writes LHE events: with the lhe_npy
+output too, the decayed events are LHE. compact_npy needs `--no_madspin`.
 
 Next comes **cluster mode**, which splits a whole run into jobs that run in
 parallel. Launch the same output again: the card question explains it and

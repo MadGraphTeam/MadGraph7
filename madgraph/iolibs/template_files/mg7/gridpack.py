@@ -250,13 +250,13 @@ def main() -> None:
         if not has_madspin():
             sys.exit("\033[1m\033[31mERROR\033[39m: this gridpack carries no "
                      "MadSpin (make it with [gridpack] include_madspin)\033[0m")
-        if args.output_format != "lhe":
-            # MadSpin reads and writes LHE; decaying npy events would need the
-            # conversion first, which a gridpack does not ship
-            sys.exit("\033[1m\033[31mERROR\033[39m: MadSpin decays LHE events: "
-                     f"--output_format {args.output_format} cannot be decayed. "
-                     "Use --output_format lhe, or --no_madspin for undecayed "
-                     "npy events.\033[0m")
+        if args.output_format == "compact_npy":
+            # MadSpin reads LHE or lhe_npy events; compact_npy events would
+            # need the LHE completion first, which a gridpack does not ship
+            sys.exit("\033[1m\033[31mERROR\033[39m: MadSpin decays LHE or "
+                     "lhe_npy events: --output_format compact_npy cannot be "
+                     "decayed. Use --output_format lhe or lhe_npy, or "
+                     "--no_madspin for undecayed compact_npy events.\033[0m")
     seed = resolve_seed(args.seed)
     # has to be set before the madspace CPU backend is first loaded
     ms.set_simd_mode(args.madspace_cpu_mode)
@@ -352,11 +352,14 @@ def main() -> None:
     event_generator.generate()
     output_format = args.output_format
     # MadSpin reads the lhe_npy events as they are: no LHE file is written and
-    # parsed in between. Not when the undecayed LHE events are kept, nor with
-    # [systematics] write_inputs, whose <mgrwt> blocks only the LHE output has.
-    madspin_npy = (args.madspin and output_format == "lhe"
-                   and not args.keep_undecayed
-                   and not _card_flag(run_card, "systematics", "write_inputs"))
+    # parsed in between. For LHE output, not when the undecayed LHE events are
+    # kept, nor with [systematics] write_inputs, whose <mgrwt> blocks only the
+    # LHE output has. The decayed events are LHE in every case, as MadSpin
+    # writes them (the lhe_npy default of the run card included).
+    madspin_npy = args.madspin and (
+        output_format == "lhe_npy"
+        or (output_format == "lhe" and not args.keep_undecayed
+            and not _card_flag(run_card, "systematics", "write_inputs")))
     if madspin_npy:
         output_format = "lhe_npy"
     events_path = os.path.join(run_path, "events.npy")

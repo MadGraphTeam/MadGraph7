@@ -3246,6 +3246,42 @@ class GridpackSubprocessGateTest(unittest.TestCase):
         finally:
             extended_cmd.question_gate = None
 
+    def test_commands_before_a_gated_closing_answer_run_first(self):
+        """`set ...; done`: the commands before the closing answer run (and
+        reach the history) before the gate judges it, so a gate waiting for
+        that very setting lets the question close, and a refusal keeps them."""
+
+        import madgraph.interface.extended_cmd as extended_cmd
+
+        class Question(extended_cmd.SmartQuestion):
+            def do_set(self, line):
+                self.settings.append(line)
+
+        class Mother(object):
+            def __init__(self):
+                self.history = []
+
+        mother = Mother()
+        question = Question('Q', allow_arg=['0', 'done'],
+                            mother_interface=mother)
+        question.settings = []
+        try:
+            extended_cmd.question_gate = lambda line: (
+                None if 'save_gridpack true' in question.settings
+                else 'set save_gridpack true first')
+            self.assertEqual(question.precmd('set nevents 10 ; done'),
+                             'tutorial_wait')
+            self.assertEqual(question.settings, ['nevents 10'])
+            self.assertEqual(question.precmd(
+                'set nevents 20; set save_gridpack true; Done'), 'Done')
+            self.assertEqual(question.settings, ['nevents 10', 'nevents 20',
+                                                 'save_gridpack true'])
+            self.assertEqual(mother.history,
+                             ['set nevents 10', 'set nevents 20',
+                              'set save_gridpack true', 'Done'])
+        finally:
+            extended_cmd.question_gate = None
+
     def test_parallel_jobs_advice_follows_the_machine(self):
         """The cluster card question advises as many parallel jobs as the
         run ever has at once, and the cores each one then gets."""
@@ -3485,6 +3521,12 @@ class TutorialRunFilesTest(unittest.TestCase):
         self.assertNotIn('install pythia8', settings.text(self.interface))
 
         self.interface.options = {'pythia8_path': None}
+        # at launch's switch question, where the shower is not available
+        import madgraph.interface.extended_cmd as extended_cmd
+        self.addCleanup(setattr, extended_cmd, 'active_question',
+                        extended_cmd.active_question)
+        extended_cmd.active_question = _CardQuestion(
+            switch={'shower': 'Not Avail.'})
         self.assertIn('Ctrl-C', settings.question_gate(self.interface, ''))
         self.assertIn('not installed', settings.question_hint(self.interface))
         self.assertNotIn('already selected',
@@ -3730,6 +3772,12 @@ class TutorialGatesTest(unittest.TestCase):
         self.question(switch={'shower': 'Not Avail.'},
                       run_card={'merging.xqcut': 30.0})
         self.assertIn('install pythia8', mlm._launch_gate(self.interface, ''))
+        # ... at launch's questions only: `install pythia8` asks whether to
+        # install LHAPDF too, and Enter must answer it
+        import madgraph.interface.extended_cmd as extended_cmd
+        extended_cmd.active_question = extended_cmd.SmartQuestion(
+            'install LHAPDF6?', allow_arg=['y', 'n'], default='y')
+        self.assertIsNone(mlm._launch_gate(self.interface, ''))
         # a relaunch at the DJR lessons is answered with where its plots are
         self.assertIn('That was a new run', mlm._relaunch_aside(
             self.interface, 'launch MY_MLM_RUN'))

@@ -272,10 +272,17 @@ class MG7GridpackMadSpinTest(unittest.TestCase):
         self.assertTrue(os.path.exists(pjoin(out, 'events.lhe.gz')))
         self.assertFalse(os.path.exists(pjoin(out, 'events_decayed.lhe.gz')))
         self.assertNotIn('MadSpin', log)
-        code, log = self._run_gridpack(gridpack, 'npy', 42, '--output_format',
-                                       'lhe_npy', expect_failure=True)
+        # lhe_npy (the run card default): MadSpin reads the npy events and
+        # writes the decayed ones as LHE; the undecayed ones are removed
+        out, log = self._run_gridpack(gridpack, 'npy', 42, '--output_format',
+                                      'lhe_npy')
+        self.assertTrue(os.path.exists(pjoin(out, 'events_decayed.lhe.gz')))
+        self.assertFalse(os.path.exists(pjoin(out, 'events.npy')))
+        self.assertFalse(os.path.exists(pjoin(out, 'header.lhe')))
+        code, log = self._run_gridpack(gridpack, 'compact', 43, '--output_format',
+                                       'compact_npy', expect_failure=True)
         self.assertNotEqual(code, 0)
-        self.assertIn('MadSpin decays LHE events', log)
+        self.assertIn('compact_npy cannot be decayed', log)
 
     def test_gridpack_madspin_cluster_mode(self):
         """local_parallel cluster mode: each generation job decays its own

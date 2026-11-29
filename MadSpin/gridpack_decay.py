@@ -174,6 +174,24 @@ def run_card(body, events, ms_dir, seed, nb_core=None, prepare=False):
     return '\n'.join(lines) + '\n'
 
 
+def decayed_name(events):
+    """The plain LHE file MadSpin writes the decayed ``events`` to: next to
+    them, ``.lhe`` -> ``_decayed.lhe`` in the file name only (a folder whose
+    name holds ``.lhe`` is left as it is), any ``.gz`` dropped, and
+    ``_decayed.lhe`` added to a name without ``.lhe`` (``events.npy``)."""
+
+    folder, name = os.path.split(events)
+    if name.endswith('.gz'):
+        name = name[:-len('.gz')]
+    if name.endswith('.npy'):
+        name = name[:-len('.npy')]
+    if '.lhe' in name:
+        name = name.replace('.lhe', '_decayed.lhe')
+    else:
+        name += '_decayed.lhe'
+    return os.path.join(folder, name)
+
+
 def madspin_seed(seed):
     """The seed of the MadSpin step of a gridpack run of seed ``seed`` (any
     integer, a gridpack seed is 64 bit): reproducible, in [1, 30081**2], and
@@ -344,11 +362,7 @@ def decay(ms_dir, events, seed, output=None, nb_core=None, work_dir=None):
         body = fsock.read()
     events = os.path.abspath(events)
     if output is None:
-        base = events[:-3] if events.endswith('.gz') else events
-        if base.endswith('.npy'):
-            base = base[:-len('.npy')]
-        output = base.replace('.lhe', '_decayed.lhe') + '.gz' \
-            if '.lhe' in os.path.basename(base) else base + '_decayed.lhe.gz'
+        output = decayed_name(events) + '.gz'
     output = os.path.abspath(output)
     work = tempfile.mkdtemp(prefix='madspin_',
                             dir=work_dir or os.path.dirname(output))

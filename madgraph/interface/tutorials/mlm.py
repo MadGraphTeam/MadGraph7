@@ -29,7 +29,8 @@ import madgraph.interface.extended_cmd as extended_cmd
 import madgraph.interface.tutorials as tutorials
 from madgraph.interface.tutorials.session import (Step, Tutorial,
                                                   counts_line, output_name,
-                                                  pythia8_available, run_line)
+                                                  pythia8_available, run_line,
+                                                  run_order)
 
 P = 'MG7>'
 RUN = 'MY_MLM_RUN'
@@ -57,13 +58,15 @@ def _shown(path):
 
 
 def _latest_run(interface):
-    """The newest Events/<run> directory of the output, or None."""
+    """The newest Events/<run> directory of the output, or None: by run
+    number, as the gridpack tutorial orders them (not by modification time,
+    which a later write into an older run changes)."""
 
     try:
         events = os.path.join(_process_dir(interface), 'Events')
         runs = [os.path.join(events, name) for name in os.listdir(events)]
         runs = [d for d in runs if os.path.isdir(d)]
-        return max(runs, key=os.path.getmtime) if runs else None
+        return max(runs, key=run_order) if runs else None
     except Exception:
         return None
 
@@ -154,11 +157,23 @@ NO_PYTHIA8 = ("**Pythia8 is not installed**, so this run cannot shower, and "
               "the launch, type `install pythia8`, then launch again.")
 
 
-def _launch_gate(interface, line):
-    """The run this lesson starts is the merged, showered one: Enter, done or
-    0 wait while Pythia8 is missing (the shower switch is then unavailable),
-    while the shower is off, and for an xqcut that does not merge."""
+def _launch_question():
+    """Whether the question asked right now is one of launch's: the switch
+    question (it has the shower switch) or the card question (a run card).
+    Not, for instance, the LHAPDF question of `install pythia8`."""
 
+    return _question_switch('shower') is not None or \
+        getattr(extended_cmd.active_question, 'run_card', None) is not None
+
+
+def _launch_gate(interface, line):
+    """The run this lesson starts is the merged, showered one: at launch's
+    questions, Enter, done or 0 wait while Pythia8 is missing (the shower
+    switch is then unavailable), while the shower is off, and for an xqcut
+    that does not merge. Any other question closes as usual."""
+
+    if not _launch_question():
+        return None
     if not pythia8_available(interface):
         return NO_PYTHIA8
     if _shower_off():

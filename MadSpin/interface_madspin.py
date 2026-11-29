@@ -52,6 +52,7 @@ import madgraph.various.lhe_parser as lhe_parser
 import madgraph.models.import_ufo as import_ufo
 import madgraph.models.check_param_card as check_param_card
 import MadSpin.decay as madspin
+import MadSpin.gridpack_decay as gridpack_decay
 import madmatrix.density as madmatrix_density
 
 logger = logging.getLogger('decay.stdout') # -> stdout
@@ -2698,7 +2699,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         except:
             pass
         misc.gzip(evt_path)
-        decayed_evt_file=evt_path.replace('.lhe', '_decayed.lhe')
+        decayed_evt_file = gridpack_decay.decayed_name(evt_path)
         # Ask the writer where it put the file rather than rebuilding the path
         # here: the two used to be spelled out separately and disagreed as soon
         # as ms_dir was set and curr_dir was not the ms_dir (see
@@ -2808,7 +2809,7 @@ class MadSpinInterface(extended_cmd.Cmd):
         except:
             pass
         misc.gzip(evt_path)
-        decayed_evt_file=evt_path.replace('.lhe', '_decayed.lhe')
+        decayed_evt_file = gridpack_decay.decayed_name(evt_path)
         # Same shared accessor as do_launch -- and this path is *only* reachable
         # with ms_dir set, so it was the one always exposed to the mismatch.
         misc.gzip(generate_all.decayed_events_path, stdout=decayed_evt_file)
@@ -3042,9 +3043,7 @@ class MadSpinInterface(extended_cmd.Cmd):
             
             output_lhe = lhe_parser.EventFile(name, 'w')
         else:
-            name = orig_lhe.name.replace('.lhe', '_decayed.lhe')
-            if not name.endswith('.gz'):
-                name = '%s.gz' % name
+            name = gridpack_decay.decayed_name(orig_lhe.name) + '.gz'
             output_lhe = lhe_parser.EventFile(name, 'w')
         try:
             self.banner.write(output_lhe, close_tag=False)
@@ -4765,13 +4764,9 @@ class MadSpinInterface(extended_cmd.Cmd):
         # now read in place, so orig_lhe.name may carry it, and appending
         # _decayed to that would ask EventFile to write a gzip stream here
         # instead of the plain file the gzip step below expects.
-        input_base = orig_lhe.name
-        if input_base.endswith('.gz'):
-            input_base = input_base[:-3]
-        if input_base.endswith('.npy'):
-            base_out = input_base[:-len('.npy')] + '_decayed.lhe'
-        else:
-            base_out = input_base.replace('.lhe', '_decayed.lhe')
+        # Only the file name changes: a folder with '.lhe' in its name (a
+        # gridpack run dir) stays.
+        base_out = gridpack_decay.decayed_name(orig_lhe.name)
         # the events the first pass read: what is decayed, and what a worker
         # needs one of
         nb_read = nb_event

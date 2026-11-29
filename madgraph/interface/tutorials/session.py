@@ -419,6 +419,17 @@ def output_name(interface, default):
     return default
 
 
+def run_order(path):
+    """Sort key of a run directory, newest last: its number (run_NN), then
+    when it was created. Not its modification time: the info.json of a run
+    can be written again once a later run has ended."""
+
+    stat = os.stat(path)
+    suffix = os.path.basename(path).rsplit('_', 1)[-1]
+    return (int(suffix) if suffix.isdigit() else -1,
+            getattr(stat, 'st_birthtime', stat.st_mtime))
+
+
 def last_run_info(interface=None):
     """The info.json of the most recent run in the output directory, or None.
 

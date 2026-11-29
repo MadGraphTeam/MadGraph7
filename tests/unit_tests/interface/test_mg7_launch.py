@@ -2643,6 +2643,8 @@ class MG7CkkwlMergingCutTest(unittest.TestCase):
         self.assertEqual(weight(card), 'amplitude')
         with self.assertRaises(RuntimeError):
             weight(card, amplitudes=False)
+        # a card without the key gets the card default
+        self.assertEqual(weight({'beam': {}}), 'propagator')
 
 
 @unittest.skipUnless(mg7_bootstrap.madspace_is_installed(),

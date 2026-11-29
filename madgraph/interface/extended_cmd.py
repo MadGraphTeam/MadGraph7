@@ -2485,14 +2485,25 @@ class SmartQuestion(BasicCmd):
         of a `;` list) a tutorial refuses (question_gate) is replaced by
         `tutorial_wait`, which does nothing: every postcmd then asks again,
         as after any other command. Ctrl-D (EOF) still closes the question.
+        In a `;` list the commands before the closing answer run first, one
+        by one, so that the gate judges what they set (`madspin=ON; done`).
         """
 
-        if self.closing_answer(line) is not None:
-            refusal = get_question_gate(self.closing_answer(line))
+        closing = self.closing_answer(line)
+        if closing is not None and callable(question_gate):
+            typed = (line or "").strip()
+            parts = [part.strip() for part in typed.split(';') if part.strip()]
+            if len(parts) > 1:
+                for part in parts[:-1]:
+                    record_answer_in_history(
+                        getattr(self, 'mother_interface', None), part)
+                    self.onecmd(part)
+                line = parts[-1]
+            refusal = get_question_gate(closing)
             if refusal:
                 logger_tuto.info(refusal, '$MG:BOLD')
                 logger_tuto.info('(Ctrl-D closes the question anyway.)')
-                self._waiting_on = (line or "").strip()
+                self._waiting_on = typed
                 return 'tutorial_wait'
         record_answer_in_history(getattr(self, 'mother_interface', None), line)
         return BasicCmd.precmd(self, line)

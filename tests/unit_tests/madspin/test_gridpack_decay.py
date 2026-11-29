@@ -141,6 +141,21 @@ class TestMadSpinSeed(unittest.TestCase):
                              gridpack_decay.madspin_seed(seed))
 
 
+class TestDecayedName(unittest.TestCase):
+
+    def test_only_the_file_name_changes(self):
+        name = gridpack_decay.decayed_name
+        self.assertEqual(name('/run/events.lhe.gz'), '/run/events_decayed.lhe')
+        self.assertEqual(name('/run/events.lhe'), '/run/events_decayed.lhe')
+        self.assertEqual(name('/run/events.npy'), '/run/events_decayed.lhe')
+        self.assertEqual(name('/run/events'), '/run/events_decayed.lhe')
+        # a folder holding '.lhe' in its name stays as it is
+        self.assertEqual(name('/my.lhe_runs/run_01/events.npy'),
+                         '/my.lhe_runs/run_01/events_decayed.lhe')
+        self.assertEqual(name('/my.lhe_runs/unweighted_events.lhe.gz'),
+                         '/my.lhe_runs/unweighted_events_decayed.lhe')
+
+
 class TestShadowMsDir(unittest.TestCase):
 
     def setUp(self):
