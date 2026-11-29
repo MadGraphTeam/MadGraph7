@@ -324,7 +324,7 @@ impl ExecutionRuntime {
         }
         let physics = self.physics.clone().ok_or_else(|| {
             RusticolError::invalid_argument(
-                "schema-v3 artifact is missing resolved physics metadata; regenerate it with pyAmpliCol 0.1.0 or newer",
+                "schema-v3 artifact is missing resolved physics metadata; regenerate the artifact with this pyAmpliCol",
             )
         })?;
         let selected_color_lane = if selected_color_ids.is_some_and(|ids| ids.len() == 1) {
@@ -543,7 +543,7 @@ impl ExecutionRuntime {
     ) -> RusticolResult<ResolvedValues<f64>> {
         let physics = self.physics.clone().ok_or_else(|| {
             RusticolError::invalid_argument(
-                "schema-v3 artifact is missing resolved physics metadata; regenerate it with pyAmpliCol 0.1.0 or newer",
+                "schema-v3 artifact is missing resolved physics metadata; regenerate the artifact with this pyAmpliCol",
             )
         })?;
         let replay_plan = self.cached_lc_resolved_replay_plan(&physics)?;
@@ -689,7 +689,7 @@ impl ExecutionRuntime {
         }
         let physics = self.physics.clone().ok_or_else(|| {
             RusticolError::invalid_argument(
-                "schema-v3 artifact is missing resolved physics metadata; regenerate it with pyAmpliCol 0.1.0 or newer",
+                "schema-v3 artifact is missing resolved physics metadata; regenerate the artifact with this pyAmpliCol",
             )
         })?;
         let replay_plan = self.cached_lc_resolved_replay_plan(&physics)?;
@@ -819,7 +819,7 @@ impl ExecutionRuntime {
     ) -> RusticolResult<bool> {
         let physics = self.physics.clone().ok_or_else(|| {
             RusticolError::invalid_argument(
-                "schema-v3 artifact is missing resolved physics metadata; regenerate it with pyAmpliCol 0.1.0 or newer",
+                "schema-v3 artifact is missing resolved physics metadata; regenerate the artifact with this pyAmpliCol",
             )
         })?;
         let replay_plan = self.cached_lc_resolved_replay_plan(&physics)?;
@@ -1003,7 +1003,7 @@ impl ExecutionRuntime {
         }
         let physics = self.physics.clone().ok_or_else(|| {
             RusticolError::invalid_argument(
-                "schema-v3 artifact is missing resolved physics metadata; regenerate it with pyAmpliCol 0.1.0 or newer",
+                "schema-v3 artifact is missing resolved physics metadata; regenerate the artifact with this pyAmpliCol",
             )
         })?;
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
@@ -1352,7 +1352,7 @@ impl ExecutionRuntime {
         let point_count = batch.point_count();
         let physics = self.physics.clone().ok_or_else(|| {
             RusticolError::invalid_argument(
-                "schema-v3 artifact is missing resolved physics metadata; regenerate it with pyAmpliCol 0.1.0 or newer",
+                "schema-v3 artifact is missing resolved physics metadata; regenerate the artifact with this pyAmpliCol",
             )
         })?;
         let Self {
@@ -1615,7 +1615,7 @@ impl ExecutionRuntime {
         let total_start = Instant::now();
         let physics = self.physics.clone().ok_or_else(|| {
             RusticolError::invalid_argument(
-                "schema-v3 artifact is missing resolved physics metadata; regenerate it with pyAmpliCol 0.1.0 or newer",
+                "schema-v3 artifact is missing resolved physics metadata; regenerate the artifact with this pyAmpliCol",
             )
         })?;
         let replay_plan = self.cached_lc_resolved_replay_plan(&physics)?;
@@ -1756,7 +1756,7 @@ impl ExecutionRuntime {
         }
         let physics = self.physics.clone().ok_or_else(|| {
             RusticolError::invalid_argument(
-                "schema-v3 artifact is missing resolved physics metadata; regenerate it with pyAmpliCol 0.1.0 or newer",
+                "schema-v3 artifact is missing resolved physics metadata; regenerate the artifact with this pyAmpliCol",
             )
         })?;
         let selected_color_lane = if selected_color_ids.is_some_and(|ids| ids.len() == 1) {
@@ -1806,7 +1806,7 @@ impl ExecutionRuntime {
     ) -> RusticolResult<(ResolvedValues<f64>, RuntimeProfile)> {
         let physics = self.physics.clone().ok_or_else(|| {
             RusticolError::invalid_argument(
-                "schema-v3 artifact is missing resolved physics metadata; regenerate it with pyAmpliCol 0.1.0 or newer",
+                "schema-v3 artifact is missing resolved physics metadata; regenerate the artifact with this pyAmpliCol",
             )
         })?;
         let replay_plan = self.cached_lc_resolved_replay_plan(&physics)?;
@@ -2831,7 +2831,7 @@ impl ExecutionRuntime {
     {
         let physics = self.physics.clone().ok_or_else(|| {
             RusticolError::invalid_argument(
-                "schema-v3 artifact is missing resolved physics metadata; regenerate it with pyAmpliCol 0.1.0 or newer",
+                "schema-v3 artifact is missing resolved physics metadata; regenerate the artifact with this pyAmpliCol",
             )
         })?;
         let replay_plan = self.cached_lc_resolved_replay_plan(&physics)?;
@@ -2945,7 +2945,7 @@ impl ExecutionRuntime {
         }
         let physics = self.physics.clone().ok_or_else(|| {
             RusticolError::invalid_argument(
-                "schema-v3 artifact is missing resolved physics metadata; regenerate it with pyAmpliCol 0.1.0 or newer",
+                "schema-v3 artifact is missing resolved physics metadata; regenerate the artifact with this pyAmpliCol",
             )
         })?;
         let total_start = Instant::now();

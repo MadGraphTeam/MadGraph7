@@ -11,6 +11,7 @@ import pytest
 import pyamplicol.generation.artifact_writer as artifact_writer
 import pyamplicol.generation.service as service_module
 import pyamplicol.models.loading as model_loading
+from pyamplicol._internal import versions as versions_module
 from pyamplicol._internal.versions import (
     COMPILED_COLOR_CONTRACTION_WALSH_C2K_CAPABILITY,
     COMPILED_COLOR_CONTRACTION_WALSH_CAPABILITY,
@@ -592,6 +593,8 @@ def test_childless_nested_helicity_selector_is_written_with_owned_payloads(
     )
     monkeypatch.setattr(model_loading, "package_version", lambda: "0.1.4")
     monkeypatch.setattr(artifact_writer, "package_version", lambda: "0.1.4")
+    # The reader of this build is the same release (the writer check).
+    monkeypatch.setattr(versions_module, "package_version", lambda: "0.1.4")
     monkeypatch.setattr(
         artifact_writer,
         "active_native_build_inputs_sha256",

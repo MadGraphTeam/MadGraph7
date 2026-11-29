@@ -6,6 +6,8 @@ from copy import deepcopy
 from decimal import Decimal
 from pathlib import Path
 
+from pyamplicol._internal import versions as _floor
+from pyamplicol._internal.versions import RUNTIME_PHYSICS_SCHEMA_VERSION
 from pyamplicol.artifacts import ArtifactBuilder, load_manifest
 from pyamplicol.generation.structural_source_proof import (
     ROLE as STRUCTURAL_SOURCE_PROOF_ROLE,
@@ -255,15 +257,15 @@ def _artifact_fixture(
     }
     producer = {
         "distribution": "pyamplicol",
-        "version": "0.1.0",
+        "version": _floor.package_version(),
         "versions": {
-            "python_api": 1,
-            "toml": 1,
-            "compiled_model": 1,
-            "process_artifact": 3,
-            "runtime_physics": 1,
+            "python_api": _floor.PYTHON_API_VERSION,
+            "toml": _floor.TOML_SCHEMA_VERSION,
+            "compiled_model": _floor.COMPILED_MODEL_SCHEMA_VERSION,
+            "process_artifact": _floor.PROCESS_ARTIFACT_SCHEMA_VERSION,
+            "runtime_physics": RUNTIME_PHYSICS_SCHEMA_VERSION,
             "symbolica_serialization": "test",
-            "c_abi": 1,
+            "c_abi": _floor.C_ABI_VERSION,
         },
         "target": {"triple": "test", "cpu_features": []},
         "git_revision": REVISION,
@@ -326,7 +328,7 @@ def _artifact_fixture(
             default_process_id="process",
             runtime={
                 "engine": "rusticol",
-                "engine_version": "0.1.0",
+                "engine_version": _floor.package_version(),
                 "evaluator_manifest_path": execution_path,
                 "api_bundle_path": None,
                 "required_runtime_capabilities": [

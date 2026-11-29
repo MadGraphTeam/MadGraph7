@@ -5,6 +5,7 @@ schema_version = 1
 source = "built-in-sm"
 simplify = true
 cache = true
+cache_dir = "cache-portable"
 loop_preparation_cache = true
 
 [process]

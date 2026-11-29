@@ -259,8 +259,9 @@ impl ProcessPhysics {
         if self.schema_version != RUNTIME_PHYSICS_SCHEMA_VERSION
             || self.kind != "pyamplicol-resolved-physics"
         {
+            let own = crate::artifact::rusticol_package_version();
             return Err(RusticolError::compatibility(format!(
-                "unsupported runtime physics kind {:?} schema {}; regenerate the artifact with pyAmpliCol 0.1 or newer",
+                "unsupported runtime physics kind {:?} schema {} (this pyAmpliCol reads runtime physics version {RUNTIME_PHYSICS_SCHEMA_VERSION}); this pyAmpliCol {own} does not read it: regenerate the artifact with pyAmpliCol {own}",
                 self.kind, self.schema_version
             )));
         }

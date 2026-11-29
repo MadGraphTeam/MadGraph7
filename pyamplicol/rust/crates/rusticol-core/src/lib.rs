@@ -119,7 +119,10 @@ pub const PYTHON_API_VERSION: u32 = 1;
 pub const TOML_SCHEMA_VERSION: u32 = 1;
 pub const COMPILED_MODEL_SCHEMA_VERSION: u32 = 9;
 pub const PROCESS_ARTIFACT_SCHEMA_VERSION: u32 = 3;
-pub const RUNTIME_PHYSICS_SCHEMA_VERSION: u32 = 1;
+/// The physics a runtime serves: raised whenever artifacts of earlier builds
+/// may hold values this build no longer serves (the format floor: every reader
+/// refuses another number, so nothing an earlier build wrote is evaluated).
+pub const RUNTIME_PHYSICS_SCHEMA_VERSION: u32 = 2;
 pub const C_ABI_VERSION: u32 = 1;
 // The whole-state import of a Python Evaluator.save()
 // (`evaluator::backend::whole_state_for_import`) also reads Symbolica's
