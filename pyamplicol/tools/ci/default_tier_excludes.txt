@@ -1,9 +1,10 @@
 # SPDX-License-Identifier: 0BSD
 # Files the default tier (tests.yml, loop-shard) leaves out: only files that
 # cannot run on a loop-shard runner, one glob per line, each with its reason.
-# tools/ci/check_selection_closure.py fails when a test is run by no
-# pull-request job, so every file listed here must run in another job (or be
-# one that check allows, with its reason).
+# The test-outcomes job (tools/ci/check_test_outcomes.py) fails when a test
+# is executed by no pull-request job, so every test of a file listed here
+# must run in another job or be named in tools/ci/test_outcomes_allowed.txt
+# with its reason.
 
 # They need the native C SDK (rusticol-config, the static library and its
 # headers), which only the release-runtime job builds; they run there in the

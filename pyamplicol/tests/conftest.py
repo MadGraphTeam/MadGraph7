@@ -415,3 +415,69 @@ def pytest_runtest_setup(item):
 
     if (reason := item.stash.get(_UNLICENSED, None)) is not None:
         pytest.fail(reason, pytrace=False)
+
+
+# ------------------------------------------------------------ outcome records
+# With PYAMPLICOL_TEST_OUTCOMES naming a file (the CI jobs), every test's
+# outcome is appended to it, one JSON object per line: {"nodeid", "outcome",
+# "reason"}, outcome one of passed, failed, error (setup, teardown or
+# collection), skipped, xfailed and xpassed; a module skipped at collection is
+# recorded under its own id. With PYAMPLICOL_TEST_COLLECTED naming a file, the
+# ids of the collected tests are written to it, one per line, after
+# collection. tools/ci/check_test_outcomes.py reads both.
+TEST_OUTCOMES = "PYAMPLICOL_TEST_OUTCOMES"
+TEST_COLLECTED = "PYAMPLICOL_TEST_COLLECTED"
+
+
+def _append(variable: str, line: str) -> None:
+    path = Path(os.environ[variable])
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8") as handle:
+        handle.write(line + "\n")
+
+
+def _record_outcome(nodeid: str, outcome: str, reason: str = "") -> None:
+    line = json.dumps({"nodeid": nodeid, "outcome": outcome, "reason": reason})
+    _append(TEST_OUTCOMES, line)
+
+
+def _skip_reason(report) -> str:
+    """A skip report's reason as ``pytest -rs`` prints it."""
+
+    longrepr = report.longrepr
+    if isinstance(longrepr, tuple) and len(longrepr) == 3:
+        return str(longrepr[2]).removeprefix("Skipped: ")
+    return str(longrepr)
+
+
+def pytest_runtest_logreport(report):
+    if not os.environ.get(TEST_OUTCOMES):
+        return
+    final = report.when == "call" or (report.when == "setup" and not report.passed)
+    if not (final or (report.when == "teardown" and report.failed)):
+        return
+    if hasattr(report, "wasxfail"):
+        outcome = "xfailed" if report.skipped else "xpassed"
+        reason = str(report.wasxfail)
+    elif report.skipped:
+        outcome, reason = "skipped", _skip_reason(report)
+    elif report.failed:
+        outcome, reason = ("failed" if report.when == "call" else "error"), ""
+    else:
+        outcome, reason = "passed", ""
+    _record_outcome(report.nodeid, outcome, reason)
+
+
+def pytest_collectreport(report):
+    if not os.environ.get(TEST_OUTCOMES):
+        return
+    if report.skipped:
+        _record_outcome(report.nodeid, "skipped", _skip_reason(report))
+    elif report.failed:
+        _record_outcome(report.nodeid, "error", "collection error")
+
+
+def pytest_collection_finish(session):
+    if os.environ.get(TEST_COLLECTED):
+        for item in session.items:
+            _append(TEST_COLLECTED, item.nodeid)
