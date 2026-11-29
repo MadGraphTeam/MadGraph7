@@ -419,11 +419,14 @@ def pytest_runtest_setup(item):
 
 # ------------------------------------------------------------ outcome records
 # With PYAMPLICOL_TEST_OUTCOMES naming a file (the CI jobs), every test's
-# outcome is appended to it, one JSON object per line: {"nodeid", "outcome",
-# "reason"}, outcome one of passed, failed, error (setup, teardown or
-# collection), skipped, xfailed and xpassed; a module skipped at collection is
-# recorded under its own id. With PYAMPLICOL_TEST_COLLECTED naming a file, the
-# ids of the collected tests are written to it, one per line, after
+# outcome is appended to it, one JSON object per line: {"nodeid", "phase",
+# "outcome", "reason"}, phase the one pytest reports (setup, call, teardown;
+# collect for a module) and outcome one of passed, failed, error (setup,
+# teardown or collection), skipped, xfailed and xpassed; a module skipped at
+# collection is recorded under its own id. Only a call-phase record means that
+# the test's body was entered: xfail(run=False), and a skip or xfail raised by
+# a fixture, are setup-phase outcomes. With PYAMPLICOL_TEST_COLLECTED naming a
+# file, the ids of the collected tests are written to it, one per line, after
 # collection. tools/ci/check_test_outcomes.py reads both.
 TEST_OUTCOMES = "PYAMPLICOL_TEST_OUTCOMES"
 TEST_COLLECTED = "PYAMPLICOL_TEST_COLLECTED"
@@ -446,9 +449,9 @@ def _append(variable: str, line: str) -> None:
         _CLOSE(handle)
 
 
-def _record_outcome(nodeid: str, outcome: str, reason: str = "") -> None:
-    line = _ENCODE({"nodeid": nodeid, "outcome": outcome, "reason": reason})
-    _append(TEST_OUTCOMES, line)
+def _record_outcome(nodeid: str, phase: str, outcome: str, reason: str) -> None:
+    record = {"nodeid": nodeid, "phase": phase, "outcome": outcome, "reason": reason}
+    _append(TEST_OUTCOMES, _ENCODE(record))
 
 
 def _skip_reason(report) -> str:
@@ -475,16 +478,16 @@ def pytest_runtest_logreport(report):
         outcome, reason = ("failed" if report.when == "call" else "error"), ""
     else:
         outcome, reason = "passed", ""
-    _record_outcome(report.nodeid, outcome, reason)
+    _record_outcome(report.nodeid, report.when, outcome, reason)
 
 
 def pytest_collectreport(report):
     if not _ENVIRON.get(TEST_OUTCOMES):
         return
     if report.skipped:
-        _record_outcome(report.nodeid, "skipped", _skip_reason(report))
+        _record_outcome(report.nodeid, "collect", "skipped", _skip_reason(report))
     elif report.failed:
-        _record_outcome(report.nodeid, "error", "collection error")
+        _record_outcome(report.nodeid, "collect", "error", "collection error")
 
 
 def pytest_collection_finish(session):

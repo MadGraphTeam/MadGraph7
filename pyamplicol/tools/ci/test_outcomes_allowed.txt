@@ -1,8 +1,9 @@
 # SPDX-License-Identifier: 0BSD
 # The tests no pull-request job executes, each with its reason
 # (tools/ci/check_test_outcomes.py): "<test id> | not-run | <reason>" for a
-# test in no job's list, "<test id> | skipped | <skip reason>" for a test
-# every job skips with exactly that reason. Anything else that does not run
+# test in no job's list, "<test id> | skipped | <recorded reason>" for a test
+# whose body no job entered (a skip, or an xfail in its setup), with exactly
+# that reason in every list that has it. Anything else that does not run
 # fails the test-outcomes job.
 tests/integration/test_compiled_vertex_orientation.py::test_32_digits[on-the-fly-full] | skipped | no 32-digit evaluation in this mode
 tests/integration/test_compiled_vertex_orientation.py::test_32_digits[on-the-fly-lc] | skipped | no 32-digit evaluation in this mode

@@ -875,9 +875,10 @@ jobs:
   # with their outcome (tests/conftest.py, PYAMPLICOL_TEST_OUTCOMES) and
   # uploads the list; this job collects the suite itself with every optional
   # dependency installed and fails unless every collected test is executed
-  # in some list or named in tools/ci/test_outcomes_allowed.txt with its
-  # reason (a skip only with the recorded skip reason). A required list that
-  # is missing (its job skipped, disabled or cancelled) fails it, so a fork
+  # (its body entered) in some list or named in
+  # tools/ci/test_outcomes_allowed.txt with its reason (a skip, or an xfail in
+  # setup, only with the recorded reason). A required list that is missing
+  # (its job skipped, disabled or cancelled) or empty fails it, so a fork
   # pull request, whose licensed jobs do not run, fails here too. Pushes to
   # main run fewer jobs (release-runtime is pull-request only): not judged.
   test-outcomes:

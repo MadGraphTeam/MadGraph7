@@ -3,19 +3,21 @@
 """Every collected test ran in some pull-request job, judged on outcomes.
 
 Each test job of ``.github/workflows/tests.yml`` records the tests it ran
-with their outcome (``tests/conftest.py``: ``PYAMPLICOL_TEST_OUTCOMES``, one
-JSON object per line) and uploads the list. The closing job collects the
-suite itself, with every optional dependency installed and the pull-request
-selection (``-m "not loop_nightly"``; ``deferred_direct_r2`` is deselected
-by the suite), and fails unless
+with their phase and outcome (``tests/conftest.py``:
+``PYAMPLICOL_TEST_OUTCOMES``, one JSON object per line) and uploads the list.
+The closing job collects the suite itself, with every optional dependency
+installed and the pull-request selection (``-m "not loop_nightly"``;
+``deferred_direct_r2`` is deselected by the suite), and fails unless
 
 * every required job list is present (a skipped, disabled or cancelled job
-  uploads none) and the collection is not empty;
-* every collected test id is in some list with an executed outcome (passed,
-  failed, error, xfailed, xpassed), or is named in the allowed file with its
-  reason: ``<id> | not-run | <reason>`` (in no list), or ``<id> | skipped |
-  <skip reason>`` (skipped with exactly that reason, in every list that has
-  it); a skipped test is a test that did not run;
+  uploads none) and ran a test, and the collection is not empty;
+* every collected test id is in some list with its body entered (a call-phase
+  passed, failed, xfailed or xpassed), or is named in the allowed file with
+  its reason: ``<id> | not-run | <reason>`` (in no list), or ``<id> | skipped
+  | <recorded reason>`` (its body entered in no list, with exactly that reason
+  in every list that has it). A skipped test is a test that did not run; so is
+  one that ended in its setup (``xfail(run=False)``, a skip, xfail or error
+  raised by a fixture);
 * every module the closing collection skips is none (it installs every
   optional dependency), and every allowed id is still collected.
 
@@ -36,8 +38,11 @@ from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
 
-EXECUTED = frozenset({"passed", "failed", "error", "xfailed", "xpassed"})
-OUTCOMES = EXECUTED | {"skipped"}
+EXECUTED = frozenset({"passed", "failed", "xfailed", "xpassed"})
+OUTCOMES = EXECUTED | {"error", "skipped"}
+PHASES = frozenset({"collect", "setup", "call", "teardown"})
+# A test's record in a job list: (phase, outcome, reason).
+Record = tuple[str, str, str]
 SELECTION = "not loop_nightly"
 
 
@@ -53,18 +58,20 @@ class Verdict:
         return not self.problems
 
 
-def read_list(path: Path) -> dict[str, set[tuple[str, str]]]:
-    """A job list: test id -> its (outcome, reason) records."""
+def read_list(path: Path) -> dict[str, set[Record]]:
+    """A job list: test id -> its (phase, outcome, reason) records."""
 
-    found: dict[str, set[tuple[str, str]]] = {}
+    found: dict[str, set[Record]] = {}
     for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
         if not line.strip():
             continue
         record = json.loads(line)
         if record["outcome"] not in OUTCOMES:
             raise ValueError(f"{path}:{number}: unknown outcome {record['outcome']!r}")
+        if record.get("phase") not in PHASES:
+            raise ValueError(f"{path}:{number}: unknown phase {record.get('phase')!r}")
         found.setdefault(record["nodeid"], set()).add(
-            (record["outcome"], record.get("reason", ""))
+            (record["phase"], record["outcome"], record.get("reason", ""))
         )
     return found
 
@@ -87,9 +94,13 @@ def read_allowed(path: Path) -> dict[str, tuple[str, str]]:
     return allowed
 
 
+def body_entered(records: Iterable[Record]) -> bool:
+    return any(phase == "call" and what in EXECUTED for phase, what, _ in records)
+
+
 def check(
     collected: Iterable[str],
-    lists: Mapping[str, Mapping[str, set[tuple[str, str]]] | None],
+    lists: Mapping[str, Mapping[str, set[Record]] | None],
     allowed: Mapping[str, tuple[str, str]],
     skipped_modules: Iterable[str] = (),
 ) -> Verdict:
@@ -106,26 +117,33 @@ def check(
             verdict.problems.append(
                 f"job list {name}: missing (the job did not run or upload)"
             )
+        elif not any(map(body_entered, found.values())):
+            verdict.problems.append(
+                f"job list {name}: no test ran in it (empty, or none of its tests "
+                "entered its body)"
+            )
     for module in skipped_modules:
         verdict.problems.append(f"the closing collection skips {module}")
-    records: dict[str, set[tuple[str, str]]] = {}
+    records: dict[str, set[Record]] = {}
     for found in lists.values():
         for nodeid, outcomes in (found or {}).items():
             records.setdefault(nodeid, set()).update(outcomes)
     for nodeid in collected:
         outcomes = records.get(nodeid, set())
-        if any(outcome in EXECUTED for outcome, _ in outcomes):
+        if body_entered(outcomes):
             verdict.executed += 1
             continue
         kind, reason = allowed.get(nodeid, (None, None))
         if outcomes:
-            reasons = sorted({why for _, why in outcomes})
+            reasons = sorted({why for _, _, why in outcomes})
             if kind == "skipped" and reasons == [reason]:
                 verdict.allowed[f"skipped: {reason}"] += 1
             else:
-                verdict.problems.append(
-                    f"{nodeid}: skipped ({'; '.join(reasons)}), never run"
+                ended = "; ".join(
+                    f"{what} in {phase}: {why}" if why else f"{what} in {phase}"
+                    for phase, what, why in sorted(outcomes)
                 )
+                verdict.problems.append(f"{nodeid}: body never run ({ended})")
         elif kind == "not-run":
             verdict.allowed[f"not run: {reason}"] += 1
         else:
