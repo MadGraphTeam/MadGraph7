@@ -61,6 +61,8 @@ from pathlib import Path
 
 import pytest
 
+from pyamplicol._internal.physics.reservation import load_state
+
 from .loop_nc_scan import run_bounded
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -189,13 +191,18 @@ def test_sentinel_entries_name_existing_generation_code():
     entry point cannot silently drop out of the sentinel."""
 
     import importlib
+    import inspect
 
     for suffix, qualname in sorted(portability.GENERATION_CODE):
         module = importlib.import_module(suffix.removesuffix(".py").replace("/", "."))
         target = module
         for part in qualname.split("."):
             target = getattr(target, part)
-        assert target.__code__.co_filename.replace(os.sep, "/").endswith(suffix)
+        # A decorated entry point (functools.wraps) is watched by the code of
+        # the function it wraps: the sentinel matches call frames by their
+        # code's file and qualified name.
+        code = inspect.unwrap(target).__code__
+        assert code.co_filename.replace(os.sep, "/").endswith(suffix)
     for suffix in portability.GENERATION_FILES:
         assert (ROOT / "src" / suffix).is_file(), suffix
 
@@ -593,6 +600,7 @@ def loop_artifact(loop_sm_compiled_model, loop_native, tmp_path_factory):
                 ProcessSet((ProcessRequest.parse(expression, name=name),)), output
             )
             generation = time.perf_counter() - start
+            before = _artifact_files(output)
             verdict = portability.check(
                 output,
                 name,
@@ -602,6 +610,16 @@ def loop_artifact(loop_sm_compiled_model, loop_native, tmp_path_factory):
                 generation_seconds=generation,
                 hold_permit=name != "gg",
             )
+            # Every file of the original and of the relocated copy (which
+            # copytree gives the original's modification times) after both
+            # were loaded and evaluated: a load that regenerates or rewrites
+            # anything shows here.
+            relocated = root / "check" / "relocated"
+            verdict["files_before_load"] = before
+            verdict["files_after_load"] = {
+                "original": _artifact_files(output),
+                "relocated": _artifact_files(next(relocated.glob("copy-*/*"))),
+            }
             # The records stay with the artifact (a retained --basetemp is
             # the seven-gluon evidence of DESIGN §12.1).
             (root / "verdict.json").write_text(
@@ -611,6 +629,24 @@ def loop_artifact(loop_sm_compiled_model, loop_native, tmp_path_factory):
         return cache[name]
 
     return get
+
+
+def _artifact_files(root: Path) -> dict[str, list]:
+    """Every file under ``root`` (relative path) with its size, modification
+    time (ns) and SHA-256."""
+
+    import hashlib
+
+    files = {}
+    for path in sorted(root.rglob("*")):
+        if path.is_file():
+            stat = path.stat()
+            files[path.relative_to(root).as_posix()] = [
+                stat.st_size,
+                stat.st_mtime_ns,
+                hashlib.sha256(path.read_bytes()).hexdigest(),
+            ]
+    return files
 
 
 def _loop_param(name: str):
@@ -642,13 +678,23 @@ def test_loop_v4_artifact_relocates_bitwise(loop_artifact, name):
 
 @pytest.mark.parametrize("name", LOOP_NAMES)
 def test_loop_v4_artifact_loads_without_regeneration(loop_artifact, name):
-    _, generation, verdict = loop_artifact(name)
+    """Loading the artifact and its relocated copy, each in a fresh
+    interpreter, enters no generation code (the sentinel counts every call of
+    the generation entry points and modules from before the first pyAmpliCol
+    import), adds, removes or rewrites no file of either copy, and both give
+    the same values bit for bit. No timing: the load's share of the generation
+    time depends on the host's load and on how fast generation is."""
+
+    _, _, verdict = loop_artifact(name)
     python = verdict["python"]
     assert {r["point_inputs"] for r in python.values()} == {"native-v2"}
     assert verdict["no_generation"], python
-    # Loading is a small fraction of generating (measured with native-v2:
-    # 3 % at gg -> gggg, 1.4 % at gg -> ggggg).
-    assert python["relocated"]["seconds"]["load"] < 0.25 * generation, python
+    assert all(r["generation_calls"] == 0 for r in python.values()), python
+    before = verdict["files_before_load"]
+    assert before, "the artifact has no files"
+    for label, after in verdict["files_after_load"].items():
+        assert after == before, (label, sorted(set(after) ^ set(before)))
+    assert verdict["relocated_bitwise"]["bitwise"], verdict["relocated_bitwise"]
 
 
 # Generates one process in a fresh interpreter from the UFO source with the
@@ -699,14 +745,14 @@ plan = plan.encode() if isinstance(plan, str) else plan
 digest = lambda data: hashlib.sha256(data).hexdigest()
 members = generated.native.members()
 # The parameter planes' values at one real row of their inputs (hex).
-from symbolica import Evaluator
 from pyamplicol import _rusticol
+from pyamplicol._internal.physics.reservation import load_state
 values = {}
 for prefix in ("", "scaleless-"):
     if prefix + "parameters.symjit" not in members:
         continue
     state = bytes(members[prefix + "parameters.bin"])
-    shape = Evaluator.load(state).get_instructions()
+    shape = load_state(state).get_instructions()
     row = [0.75 + 0.125 * k for k in range(shape.input_count)]
     flat = _rusticol._evaluate_symjit_plane_application_v2(
         bytes(members[prefix + "parameters.symjit"]), shape.input_count,
@@ -868,24 +914,23 @@ def test_loop_plane_applications_equal_their_exact_states(loop_artifact):
     instruction export writes as 0."""
 
     import numpy as np
-    import symbolica
 
     from pyamplicol import _rusticol
-    from pyamplicol._internal.physics.symbols import symbols
-    from pyamplicol.loops.scalar_frontend import _producer_predicate
     from pyamplicol.loops.v2.artifact import read_native_process, read_plan
 
-    for name in ("truth", "equal", "less", "less_equal", "real_part", "imaginary_part"):
-        symbols.qualified(
-            f"pyamplicol_scalar_v1::{name}", eval={"complex": _producer_predicate(name)}
-        )
     artifact, _, _ = loop_artifact("gg")
     (pacbin,) = artifact.glob("processes/*/loop-runtime.pacbin")
     trees = read_native_process(pacbin, read_plan(pacbin)).trees
     assert len(trees.planes) == len(trees.kernels) + 1
 
+    def load(state: bytes):
+        # Through the product's load (``reservation.load_state``): the
+        # state's predicates and canonical symbols exist, aligned, before
+        # the load reads them by name.
+        return load_state(state)
+
     def check(state: bytes, plane: bytes, rows) -> None:
-        evaluator = symbolica.Evaluator.load(state)
+        evaluator = load(state)
         exported = evaluator.get_instructions()
         inputs, outputs = exported.input_count, exported.output_count
         rows = np.ascontiguousarray(rows, dtype=np.complex128)
@@ -904,7 +949,7 @@ def test_loop_plane_applications_equal_their_exact_states(loop_artifact):
 
     rng = np.random.default_rng(20261024)
     parameters = trees.program["parameters"]
-    exported = symbolica.Evaluator.load(trees.parameters).get_instructions()
+    exported = load(trees.parameters).get_instructions()
     assert exported.sub_evaluators
     assert any(repr(value) == "0" for value in exported.constants)
     defaults = [float(Fraction(value)) for value in parameters["defaults"]]
@@ -913,7 +958,7 @@ def test_loop_plane_applications_equal_their_exact_states(loop_artifact):
     check(trees.parameters, trees.planes[-1], [defaults])
     check(trees.parameters, trees.planes[-1], rng.uniform(0.5, 1.5, (3, len(defaults))))
     for state, plane in zip(trees.kernels, trees.planes, strict=False):
-        width = symbolica.Evaluator.load(state).get_instructions().input_count
+        width = load(state).get_instructions().input_count
         rows = rng.uniform(0.5, 1.5, (3, width)) + 1j * rng.uniform(-1, 1, (3, width))
         check(state, plane, rows)
 
@@ -1255,18 +1300,11 @@ def test_ew_parameter_plane_equals_its_state_off_the_generation_values():
     behaviour: binary64 runs the stored plane unchecked."""
 
     import numpy as np
-    import symbolica
 
     from pyamplicol import _rusticol
     from pyamplicol._internal import selftest_virtual_ew as selftest
-    from pyamplicol._internal.physics.symbols import symbols
-    from pyamplicol.loops.scalar_frontend import _producer_predicate
     from pyamplicol.loops.v2.artifact import read_native_process, read_plan
 
-    for name in ("truth", "equal", "less", "less_equal", "real_part", "imaginary_part"):
-        symbols.qualified(
-            f"pyamplicol_scalar_v1::{name}", eval={"complex": _producer_predicate(name)}
-        )
     (pacbin,) = (selftest.fixture_root() / "artifact").glob(
         "processes/*/loop-runtime.pacbin"
     )
@@ -1294,7 +1332,11 @@ def test_ew_parameter_plane_equals_its_state_off_the_generation_values():
     ):
         assert set(change) <= set(names), change
         rows.append([{**base, **change}[name] for name in names])
-    evaluator = symbolica.Evaluator.load(trees.parameters)
+    # Through the product's load (``reservation.load_state``): the stored
+    # state's predicates (with their evaluations) and canonical symbols
+    # exist, aligned, before the load reads them by name. Loaded directly
+    # first, they would misalign this process's canonical blocks.
+    evaluator = load_state(trees.parameters)
     outputs = evaluator.get_instructions().output_count
     rows = np.ascontiguousarray(rows, dtype=np.complex128)
     expected = np.asarray(evaluator.evaluate_complex(rows), dtype=np.complex128)

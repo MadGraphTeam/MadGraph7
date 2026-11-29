@@ -139,7 +139,7 @@
           "const": 3
         },
         "runtime_physics": {
-          "const": 1
+          "const": 2
         },
         "symbolica_serialization": {
           "type": "string",

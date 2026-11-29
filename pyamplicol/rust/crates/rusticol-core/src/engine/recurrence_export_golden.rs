@@ -316,7 +316,8 @@ fn contribution_kinds() -> Vec<RecurrenceContributionIntrinsicKind> {
             Some(Kind::VectorWedgeVectorToAntisymmetricTensor)
         }
         Kind::VectorWedgeVectorToAntisymmetricTensor => Some(Kind::ColorOrderedThreeVector),
-        Kind::ColorOrderedThreeVector => None,
+        Kind::ColorOrderedThreeVector => Some(Kind::ColorOrderedThreeVectorFull),
+        Kind::ColorOrderedThreeVectorFull => None,
     };
     std::iter::successors(Some(Kind::WeylVectorToWeylPositive), |kind| next(*kind)).collect()
 }

@@ -494,6 +494,28 @@ def _write_packaged_prepared_model_asset(
     return output_metadata, output_bundle
 
 
+def model_compiler_digest(package_root: Path) -> str:
+    """The digest of the first-party sources that can change compiled model IR
+    (``pyamplicol.models.loading._model_compiler_digest``'s rule, read from the
+    source tree): every module of ``models``, of ``_internal/physics`` and
+    ``processes/core_syntax.py``."""
+
+    paths = sorted(
+        (
+            *(package_root / "models").glob("*.py"),
+            *(package_root / "_internal" / "physics").glob("*.py"),
+            package_root / "processes" / "core_syntax.py",
+        )
+    )
+    digest = hashlib.sha256()
+    for path in paths:
+        relative = path.relative_to(package_root).as_posix()
+        digest.update(relative.encode("utf-8") + b"\0")
+        digest.update(path.read_bytes())
+        digest.update(b"\0")
+    return digest.hexdigest()
+
+
 def _validate_bundle(
     bundle: Any,
     *,
@@ -602,6 +624,21 @@ def _validate_bundle(
         raise RuntimeError("prepared compiled-model schema is stale")
     if producer.get("model_compiler_version") != compiler_version:
         raise RuntimeError("prepared model compiler version is stale")
+    embedded_digest = producer.get("model_compiler_sha256")
+    if packaged_producer.get("model_compiler_sha256") != embedded_digest:
+        raise RuntimeError(
+            "packaged prepared-model metadata records model compiler "
+            f"{packaged_producer.get('model_compiler_sha256')!r}, its bundle was "
+            f"built by {embedded_digest!r}"
+        )
+    if mode == "release":
+        current_digest = model_compiler_digest(package_root)
+        if embedded_digest != current_digest:
+            raise RuntimeError(
+                f"packaged prepared model {identifier} was built by model "
+                f"compiler {embedded_digest!r}, not by the current sources "
+                f"({current_digest!r}); regenerate the packaged prepared models"
+            )
     if producer.get("pyamplicol") != packaged_package_version:
         raise RuntimeError(
             "prepared compiled-model package version disagrees with metadata"

@@ -363,7 +363,11 @@ libraries and executables outside the artifact in the same way.
 The following commands deliberately request `d d~ > g z g`, even though its
 stored representative uses another outgoing order. Rusticol resolves the
 unique representative and permutes momenta, particles, helicities, color
-flows, reductions, and resolved output metadata consistently.
+flows, reductions, and resolved output metadata consistently. A colour flow
+of the requested order is named by its canonical ID, the one a
+single-process artifact of that expression uses, and every selector takes
+it; the listing positions (per-point indices, resolved output order) stay the
+stored process's.
 
 ```console
 python artifacts/pp_zjj/API/python/check_standalone.py \
@@ -414,6 +418,28 @@ rusticol_runtime_process_group_relation(runtime, &numerator, &denominator, &conj
 
 Selections other than non-generated members report `1/1` and `0`. See
 [Process-group members](process-selection-and-permutations.md#process-group-members).
+
+The one-loop SDK (`rusticol_virtual_open` and the C++, Fortran, Rust and UMAMI
+wrappers built on it) resolves the same selectors with the same rules: a
+stable ID, an alias, a stored expression in another order within each side
+(with multiparticle labels the stored order is the expansion's canonical one,
+so `g u > g u` opens the stored `u G > u G`) and an exact process-group
+member of a `--flavor-blind` one-loop artifact (basis `exact-loop-flavor`;
+any other relation is refused with a selector error naming its basis). The
+caller's momenta, helicity IDs and per-point helicity rows, spin-source legs
+and resolved rows are in the order the caller named; the stored process is
+evaluated at the permuted momenta, and the values are the Python runtime's
+for the same selector bit for bit (the kinematics improvement runs in the
+caller's legs, as in Python). The helicity rows are those the Python
+runtime lists (`physics.helicities`); the correlated outputs are the colour
+histories and spin classes the Python runtime serves the mapped process
+(`available_color_correlations()`); a spin source is accepted only on the
+caller's legs of a class the handle serves (`spin_correlation_classes`),
+checked before the legs are mapped to the stored process.
+`rusticol_virtual_capabilities_json`
+reports `process_id`, `process`, `representative_process_id` and
+`external_permutation` (the caller's leg of each stored leg). A selector
+nothing matches is refused with a selector error.
 
 ## Custom kinematics
 
@@ -707,7 +733,8 @@ of the C ABI sequence `(point, helicity, color)`.
 
 ### Squared coupling-order partials
 
-Recurrence artifacts split totals by squared coupling order in one pass.
+Recurrence, compiled and on-the-fly artifacts split totals by squared
+coupling order (eager artifacts return a compatibility status).
 `rusticol_runtime_coupling_orders_json` describes the axes
 (`rusticol-amplitude-orders-v1`: coupling-order `names`, amplitude
 `components` and `squared` orders with their ordered component `pairs`),
@@ -828,7 +855,13 @@ Python API's `stability_checks=`: `rusticol_virtual_set_stability_checks`
 (C++ and Fortran `set_stability_checks`, the packaged Rust wrapper's
 `set_stability_checks`) takes a count of default rotations or rotation
 specifications, the reduction-direction check, its rescaled variant and the
-cross-backend check. Without checks (the default, or a rotation count of 0
+cross-backend check; `rusticol_virtual_set_stability_floor_weight` (C++ and
+Fortran `set_stability_floor_weight`) sets the weight of a loop-induced
+estimate's first-order floor term (1 the calibrated coverage, 0 the checks
+alone, NaN the process's default by its highest-point loop, the default
+before any call; kept by `rusticol_virtual_set_stability_checks`; the
+Python API's `VirtualStabilityChecks(floor_weight=)`); the estimate record
+in the diagnostics names the weight it used (`floor_weight`). Without checks (the default, or a rotation count of 0
 with the other checks off) nothing else runs and no estimate is formed. The
 SDK has no per-backend default set: the checks a caller sets are run as set
 on every backend (an explicit set is never changed, as in the Python API).
@@ -1105,6 +1138,27 @@ run card is not accepted there). All these symbols are
 additive: `rusticol_virtual_abi_version` stays 2 and `RUSTICOL_ABI_VERSION`
 1 (the project's rule: additive symbols keep the version; the packaged UMAMI
 header is unchanged).
+
+## Built-in SM artifacts from earlier releases
+
+The built-in Standard Model's tree values were corrected in November 2026.
+An artifact generated with an earlier built-in SM source keeps the values of
+that source. The Python `Runtime.load` compares the artifact's recorded
+built-in SM source digest with the installed one and warns ("was generated
+with another built-in SM source"). The C, C++, Fortran and Rust clients make
+no such check: they open the artifact and return its old values without a
+message.
+
+In 1.0.3, the values changed for processes with a Higgs propagator attached
+to a top-quark line: two top lines (`t t~ > t t~`, `t t > t t`,
+`t t~ > t t~ h`), or one top line with a Higgs to a W, Z or Higgs vertex
+(`t w- > t w- d d~`, `t a > t z u u~`). Their old values could be too small
+or too large; see
+[the 1.0.3 release notes](release-and-support.md#103-release).
+
+Regenerate such artifacts with the installed pyAmpliCol before using them
+from a native client. To check an existing one, load it once from Python
+(`Runtime.load`), which emits the warning.
 
 ## Common setup failures
 

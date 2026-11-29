@@ -40,7 +40,7 @@ pub mod v2 {
     use std::collections::BTreeMap;
     use std::sync::Arc;
     use std::time::Instant;
-    use symbolica::domains::float::{Complex, Real};
+    use symbolica::domains::float::{Complex, DoubleFloat, Float, Real};
     use symbolica::domains::rational::Rational;
 
     /// Default SIMD lanes per chunk (gate G0, DESIGN.md §5.4).
@@ -52,6 +52,9 @@ pub mod v2 {
     /// and currents) one lane chunk holds where it can
     /// ([`V2Options::input_budget`]).
     pub const DEFAULT_INPUT_BUDGET: usize = 8 << 30;
+    /// Default bytes of lane inputs the lane rescue holds at once where it can
+    /// ([`V2Options::rescue_budget`]).
+    pub const DEFAULT_RESCUE_BUDGET: usize = 2 << 30;
 
     /// The dressing schedule.
     #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -147,6 +150,13 @@ pub mod v2 {
         /// reduces at. `Off` (the default) and `Exact` compute nothing. The
         /// call paths set it only in the checked mode.
         pub refinement: RescueInputs,
+        /// Bytes of lane inputs the lane rescue holds at once where it can
+        /// ([`rescue_lane_bytes`]: their exact rationals and their values in
+        /// the rescue carrier, estimated): the lanes of one rescue carrier are
+        /// reduced in parts of whole families within it ([`rescue_parts`]),
+        /// in the order of a single call. Lanes that fit are reduced in one
+        /// call.
+        pub rescue_budget: usize,
     }
 
     impl Default for V2Options {
@@ -163,8 +173,27 @@ pub mod v2 {
                 term_scale: false,
                 rescue: RescueInputs::default(),
                 refinement: RescueInputs::Off,
+                rescue_budget: DEFAULT_RESCUE_BUDGET,
             }
         }
+    }
+
+    /// The place of one [`V2Backend::rescue`] call in its pass (the remaining
+    /// lanes of one carrier, reduced in one or more calls): what the backend
+    /// keeps over the lanes of a call it keeps over the calls of a pass, from
+    /// the `first` to the `last` (both for a pass of one call).
+    #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+    pub struct RescuePart {
+        pub first: bool,
+        pub last: bool,
+    }
+
+    impl RescuePart {
+        /// A pass of one call.
+        pub const WHOLE: Self = Self {
+            first: true,
+            last: true,
+        };
     }
 
     /// A carrier of the lane rescue ([`V2Backend::rescue`]), above the
@@ -336,6 +365,33 @@ pub mod v2 {
         pub coefficients: Vec<Complex<T>>,
     }
 
+    impl<T: Clone> FamilyLanes<T> {
+        /// Keep the lanes of the points `keep` keeps (in order).
+        fn retain_points(&mut self, keep: impl Fn(usize) -> bool) {
+            let lanes = self.keys.len();
+            if lanes == 0 {
+                return;
+            }
+            let kept: Vec<bool> = self.points.iter().map(|&point| keep(point)).collect();
+            fn retain<V: Clone>(values: &mut Vec<V>, kept: &[bool]) {
+                let stride = values.len() / kept.len();
+                let mut at = 0;
+                values.retain(|_| {
+                    let keep = kept[at / stride.max(1)];
+                    at += 1;
+                    keep
+                });
+            }
+            retain(&mut self.points, &kept);
+            retain(&mut self.keys, &kept);
+            retain(&mut self.shifts, &kept);
+            retain(&mut self.masses, &kept);
+            retain(&mut self.scales, &kept);
+            retain(&mut self.s_matrix, &kept);
+            retain(&mut self.coefficients, &kept);
+        }
+    }
+
     /// One reduction lane: its raw Laurent integrals in the columns of
     /// [`Poles`], or the reducer status of a failed lane.
     pub type LaneOutcome<T> = Result<Vec<Complex<T>>, String>;
@@ -425,16 +481,20 @@ pub mod v2 {
         /// Reduce `groups` in `carrier` (one of [`Self::rescue_carriers`]):
         /// the outcomes as [`Self::reduce`]'s, rounded to the carrier of
         /// `zero`, with their tracked uncertainty where the carrier's
-        /// reduction tracks its precision ([`RescueOutput`]).
+        /// reduction tracks its precision ([`RescueOutput`]). A pass over a
+        /// carrier's lanes may come in several calls (`part`): the state a
+        /// call starts afresh is reset by its first, its statistics dropped
+        /// by its last.
         fn rescue(
             &mut self,
             carrier: RescueCarrier,
             groups: &[ExactLanes],
+            part: RescuePart,
             poles: Poles,
             check: Option<ReductionCheck>,
             zero: &T,
         ) -> RusticolResult<RescueOutput<T>> {
-            let _ = (carrier, groups, poles, check, zero);
+            let _ = (carrier, groups, part, poles, check, zero);
             Err(RusticolError::internal(
                 "this reduction backend has no lane rescue",
             ))
@@ -494,8 +554,9 @@ pub mod v2 {
     }
 
     /// The rescue-precision kinematics of a reduction call's lanes, on
-    /// demand ([`V2Backend::reduce_refined`]).
-    pub trait RefinementSource<T> {
+    /// demand ([`V2Backend::reduce_refined`]); shared by the workers of a
+    /// parallel reduction, hence `Sync`.
+    pub trait RefinementSource<T>: Sync {
         /// The rescue carrier of the low parts.
         fn carrier(&self) -> RescueCarrier;
         /// The low parts of lane `row` of group `group` (one lane:
@@ -1499,6 +1560,32 @@ pub mod v2 {
         data: &LaneData<T, L>,
         failures: &mut [Vec<String>],
     ) -> FamilyLanes<T> {
+        lanes_with(
+            plan,
+            masses,
+            scales,
+            numerator,
+            data,
+            failures,
+            |failures, point| !failures[point].is_empty(),
+            |failures, point, failure| failures[point].push(failure),
+        )
+    }
+
+    /// [`lanes_of`] with the failures read and recorded through `state`:
+    /// `failed(state, point)` skips a point, `fail(state, point, failure)`
+    /// records a non-finite numerator.
+    #[allow(clippy::too_many_arguments)]
+    fn lanes_with<T: Carrier, S: ?Sized, const L: usize>(
+        plan: &LoopProgramV4,
+        masses: &[Complex<T>],
+        scales: &[Complex<T>],
+        numerator: &FamilyNumerator<T>,
+        data: &LaneData<T, L>,
+        state: &mut S,
+        failed: impl Fn(&S, usize) -> bool,
+        mut fail: impl FnMut(&mut S, usize, String),
+    ) -> FamilyLanes<T> {
         let family = &plan.families[numerator.family];
         let n = family.propagators();
         let masks = family.shift_masks();
@@ -1532,11 +1619,15 @@ pub mod v2 {
         let dependents = family_dependents(plan, family);
         for lane in 0..data.active {
             let point = data.points[lane];
-            if !failures[point].is_empty() {
+            if failed(state, point) {
                 continue;
             }
             if !finite[lane] {
-                failures[point].push(format!("family {}: non-finite numerator", numerator.family));
+                fail(
+                    state,
+                    point,
+                    format!("family {}: non-finite numerator", numerator.family),
+                );
                 continue;
             }
             for (k, &order) in family.orders.iter().enumerate() {
@@ -1581,6 +1672,68 @@ pub mod v2 {
             }
         }
         lanes
+    }
+
+    /// The reduction lanes of a bucket chunk's family numerators (the
+    /// groups with lanes, in numerator order): [`lanes_of`] of each in turn,
+    /// a point failed by one numerator skipped by the later ones. On several
+    /// threads the numerators scatter in parallel, each against the
+    /// failures at entry, and are merged in numerator order: a point a
+    /// numerator fails loses the later numerators' lanes and failures, as
+    /// in turn, so the groups and failures do not depend on the count.
+    fn scatter_lanes<T: Carrier, const L: usize>(
+        plan: &LoopProgramV4,
+        masses: &[Complex<T>],
+        scales: &[Complex<T>],
+        numerators: &[FamilyNumerator<T>],
+        data: &LaneData<T, L>,
+        failures: &mut [Vec<String>],
+    ) -> Vec<FamilyLanes<T>> {
+        if numerators.len() < 2 || rayon::current_num_threads() < 2 {
+            return numerators
+                .iter()
+                .map(|numerator| lanes_of(plan, masses, scales, numerator, data, failures))
+                .filter(|group| !group.keys.is_empty())
+                .collect();
+        }
+        let entry: &[Vec<String>] = failures;
+        // Per numerator its lanes and the failures it found (point, why).
+        type Scattered<T> = (FamilyLanes<T>, Vec<(usize, String)>);
+        let scattered: Vec<Scattered<T>> = numerators
+            .par_iter()
+            .map(|numerator| {
+                let mut new = Vec::new();
+                let group = lanes_with(
+                    plan,
+                    masses,
+                    scales,
+                    numerator,
+                    data,
+                    &mut new,
+                    |_, point| !entry[point].is_empty(),
+                    |new: &mut Vec<(usize, String)>, point, failure| new.push((point, failure)),
+                );
+                (group, new)
+            })
+            .collect();
+        // Points failed within this chunk, by the numerators merged so far.
+        let mut failed_here: Vec<usize> = Vec::new();
+        let mut groups = Vec::with_capacity(scattered.len());
+        for (mut group, new) in scattered {
+            if !failed_here.is_empty() {
+                group.retain_points(|point| !failed_here.contains(&point));
+            }
+            for (point, failure) in new {
+                if !failed_here.contains(&point) {
+                    failures[point].push(failure);
+                    failed_here.push(point);
+                }
+            }
+            if !group.keys.is_empty() {
+                groups.push(group);
+            }
+        }
+        groups
     }
 
     /// The dependent columns of a dressed-row family (lit-fold F1d,
@@ -1835,20 +1988,14 @@ pub mod v2 {
             report: &mut Report,
         ) -> RusticolResult<()> {
             let start = Instant::now();
-            let groups: Vec<FamilyLanes<T>> = numerators
-                .iter()
-                .map(|numerator| {
-                    lanes_of(
-                        self.plan,
-                        self.masses,
-                        self.scales,
-                        numerator,
-                        self.data,
-                        &mut self.sink.failures,
-                    )
-                })
-                .filter(|group| !group.keys.is_empty())
-                .collect();
+            let groups = scatter_lanes(
+                self.plan,
+                self.masses,
+                self.scales,
+                numerators,
+                self.data,
+                &mut self.sink.failures,
+            );
             report.time("scatter", start);
             report.count(
                 "reduction lanes",
@@ -2569,118 +2716,32 @@ pub mod v2 {
             zero.clone(),
             zero.one() / (zero.from_usize(16) * &pi * &pi * zero.from_usize(plan.average as usize)),
         );
-        let mut results = Vec::with_capacity(points);
-        let failed = |failures: Vec<String>, measures: Vec<LaneMeasure>| PointResult {
-            families: Vec::new(),
-            check: None,
-            bare: Vec::new(),
-            budget: None,
-            amplitudes: Vec::new(),
-            amplitude_check: None,
-            amplitude_budget: None,
-            amplitude_scale: Vec::new(),
-            failures,
-            measures,
-            rescued: Vec::new(),
-            rescued_moments: Vec::new(),
-            local_rescued: Vec::new(),
-            uncertified: Vec::new(),
-            uncertified_bounds: Vec::new(),
+        let started = Instant::now();
+        let lanes_total: usize = families.iter().map(Vec::len).sum::<usize>()
+            + checks.iter().map(Vec::len).sum::<usize>();
+        let assembly = Assembly {
+            plan,
+            zero: &zero,
+            factor: &factor,
+            width,
+            check: options.check.is_some(),
+            term_scale: options.term_scale,
+            raw_lanes: options.raw_lanes,
         };
-        if plan.amplitude {
-            // Amplitude-mode plans (decided once per call): the native
-            // amplitude sum per (loop order, column).
-            for point in 0..points {
-                if !failures[point].is_empty() {
-                    results.push(failed(
-                        std::mem::take(&mut failures[point]),
-                        std::mem::take(&mut measures[point]),
-                    ));
-                    continue;
-                }
-                let mut lanes = std::mem::take(&mut families[point]);
-                lanes.sort_by_key(|(key, _)| *key);
-                let tests = options.check.map(|_| {
-                    let mut tests = std::mem::take(&mut checks[point]);
-                    tests.sort_by_key(|(key, _)| *key);
-                    tests
-                });
-                let terms = options
-                    .term_scale
-                    .then(|| std::mem::take(&mut terms[point]));
-                let mut result =
-                    amplitude_result(plan, &zero, width, lanes, tests, terms, options.raw_lanes);
-                result.rescued = std::mem::take(&mut rescued[point]);
-                result.local_rescued = std::mem::take(&mut local[point]);
-                result.uncertified = std::mem::take(&mut uncertified[point]);
-                result.uncertified_bounds = std::mem::take(&mut uncertified_bounds[point]);
-                result.rescued_moments = std::mem::take(&mut rescued_moments[point]);
-                results.push(result);
-            }
-            report.count("points", points as u64);
-            return Ok((results, report));
-        }
-        for point in 0..points {
-            if !failures[point].is_empty() {
-                results.push(failed(
-                    std::mem::take(&mut failures[point]),
-                    std::mem::take(&mut measures[point]),
-                ));
-                continue;
-            }
-            let mut sums =
-                vec![vec![Complex::new(zero.clone(), zero.clone()); width]; plan.columns];
-            let mut lanes = std::mem::take(&mut families[point]);
-            lanes.sort_by_key(|(key, _)| *key);
-            for (key, value) in &lanes {
-                for (s, z) in sums[key.column].iter_mut().zip(value) {
-                    *s += z;
-                }
-            }
-            let two = zero.from_usize(2);
-            let bare = sums
-                .iter()
-                .map(|column| {
-                    column
-                        .iter()
-                        .map(|z| two.clone() * (factor.clone() * z).re)
-                        .collect()
-                })
-                .collect();
-            let (check, budget) = if options.check.is_some() {
-                let mut tests = std::mem::take(&mut checks[point]);
-                tests.sort_by_key(|(key, _)| *key);
-                let mut budget = vec![vec![zero.clone(); width]; plan.columns];
-                for ((key, direct), (other, test)) in lanes.iter().zip(&tests) {
-                    debug_assert_eq!(key, other);
-                    add_to_budget(
-                        &mut budget[key.column],
-                        &deviation(direct, test),
-                        plan.average,
-                    );
-                }
-                (Some(tests), Some(budget))
-            } else {
-                (None, None)
-            };
-            results.push(PointResult {
-                families: lanes,
-                check,
-                bare,
-                budget,
-                amplitudes: Vec::new(),
-                amplitude_check: None,
-                amplitude_budget: None,
-                amplitude_scale: Vec::new(),
-                failures: Vec::new(),
-                measures: Vec::new(),
-                rescued: std::mem::take(&mut rescued[point]),
-                rescued_moments: std::mem::take(&mut rescued_moments[point]),
-                local_rescued: std::mem::take(&mut local[point]),
-                uncertified: std::mem::take(&mut uncertified[point]),
-                uncertified_bounds: std::mem::take(&mut uncertified_bounds[point]),
-            });
-        }
+        let take = |point: usize| PointParts {
+            failures: std::mem::take(&mut failures[point]),
+            measures: std::mem::take(&mut measures[point]),
+            lanes: std::mem::take(&mut families[point]),
+            tests: std::mem::take(&mut checks[point]),
+            terms: std::mem::take(&mut terms[point]),
+            rescued: std::mem::take(&mut rescued[point]),
+            local_rescued: std::mem::take(&mut local[point]),
+            uncertified: std::mem::take(&mut uncertified[point]),
+            uncertified_bounds: std::mem::take(&mut uncertified_bounds[point]),
+            rescued_moments: std::mem::take(&mut rescued_moments[point]),
+        };
+        let results = assembly.points(points, lanes_total, ASSEMBLY_LANES_PER_TASK, take);
+        report.time(ASSEMBLY, started);
         report.count("points", points as u64);
         Ok((results, report))
     }
@@ -2897,12 +2958,87 @@ pub mod v2 {
         Option<Vec<f64>>,
     )>;
 
+    /// The estimated bytes of the inputs of one lane with `coefficients`
+    /// coefficients of a family of `n` propagators while its part of the
+    /// rescue runs: the complex numbers [`exact_lanes`] writes for it
+    /// (coefficients, shifts, masses, scale and invariants) as exact
+    /// rationals and in `carrier` (with MPFR's limbs), and the integers of the
+    /// rational shifts (a carrier's bits each) and invariants (twice those)
+    /// of a point improved in the carrier.
+    fn rescue_lane_bytes(coefficients: usize, n: usize, carrier: RescueCarrier) -> usize {
+        let limbs = 8 * (carrier.bits() as usize).div_ceil(64);
+        let real = match carrier {
+            RescueCarrier::DoubleDouble => std::mem::size_of::<DoubleFloat>(),
+            // MPFR's number, its limbs, its size word and the allocator's
+            // header.
+            RescueCarrier::Arbitrary(_) => std::mem::size_of::<Float>() + limbs + 24,
+        };
+        let numbers = coefficients + 5 * n + 1 + n * n;
+        numbers * 2 * (std::mem::size_of::<Rational>() + real) + 2 * limbs * (4 * n + 2 * n * n)
+    }
+
+    /// The parts of one carrier's rescue pass over the lanes `by_family` (per
+    /// family its lanes, those of a point consecutive): the (family, lanes)
+    /// groups of each part, in the order of a single call. A part takes
+    /// whole families while their estimated bytes ([`rescue_lane_bytes`])
+    /// stay within `budget`; a family larger than the budget is cut between
+    /// its points. The lanes of one point of a family are never cut (a
+    /// backend shares their kinematics and takes its rank from all of them):
+    /// where they alone exceed the budget they are a part of their own.
+    fn rescue_parts<T>(
+        plan: &LoopProgramV4,
+        by_family: BTreeMap<usize, Vec<usize>>,
+        lanes: &[&Pending<T>],
+        carrier: RescueCarrier,
+        budget: usize,
+    ) -> Vec<Vec<(usize, Vec<usize>)>> {
+        let mut parts: Vec<Vec<(usize, Vec<usize>)>> = Vec::new();
+        let mut part: Vec<(usize, Vec<usize>)> = Vec::new();
+        let mut held = 0usize;
+        for (family, members) in by_family {
+            let n = plan.families[family].propagators();
+            let bytes = |members: &[usize]| -> usize {
+                members
+                    .iter()
+                    .map(|&i| rescue_lane_bytes(lanes[i].coefficients.len(), n, carrier))
+                    .sum()
+            };
+            let whole = bytes(&members) <= budget;
+            let pieces: Vec<&[usize]> = match whole {
+                true => vec![&members],
+                false => members
+                    .chunk_by(|&i, &j| lanes[i].point == lanes[j].point)
+                    .collect(),
+            };
+            for (k, piece) in pieces.into_iter().enumerate() {
+                let bytes = bytes(piece);
+                let full = held.saturating_add(bytes) > budget || (!whole && k == 0);
+                if full && !part.is_empty() {
+                    parts.push(std::mem::take(&mut part));
+                    held = 0;
+                }
+                held = held.saturating_add(bytes);
+                match part.last_mut() {
+                    Some((last, group)) if *last == family => group.extend_from_slice(piece),
+                    _ => part.push((family, piece.to_vec())),
+                }
+            }
+        }
+        if !part.is_empty() {
+            parts.push(part);
+        }
+        parts
+    }
+
     /// The lane rescue's ladder: `lanes` reduced in each carrier of
-    /// `carriers` in turn, every carrier's remaining lanes in ONE backend
-    /// call grouped by family (lanes of a point consecutive); a lane is
-    /// served by the first carrier that serves it in both frames (`check`).
-    /// Per lane its outcome and each refusing carrier's status; the report
-    /// counts the served lanes per carrier and the lanes left.
+    /// `carriers` in turn, every carrier's remaining lanes grouped by family
+    /// (lanes of a point consecutive) in one backend call, or in several
+    /// ([`rescue_parts`]) where their inputs exceed the budget
+    /// ([`V2Options::rescue_budget`]), each dropped before the next are
+    /// formed; a lane is served by the first carrier that serves it in both
+    /// frames (`check`). Per lane its outcome and each refusing carrier's
+    /// status; the report counts the served lanes per carrier and the lanes
+    /// left.
     #[allow(clippy::too_many_arguments)]
     fn ladder<T: Carrier + Real>(
         plan: &LoopProgramV4,
@@ -2933,64 +3069,73 @@ pub mod v2 {
             for members in by_family.values_mut() {
                 members.sort_by_key(|&i| lanes[i].point);
             }
-            let mut groups = Vec::with_capacity(by_family.len());
-            for (&family, members) in &by_family {
-                groups.push(exact_lanes(
-                    plan,
-                    batch,
-                    options.rescue,
-                    carrier,
-                    family,
-                    members.iter().map(|&i| lanes[i]),
-                    improved,
-                )?);
-            }
-            let start = Instant::now();
-            let RescueOutput {
-                outcomes: (direct, retest),
-                tracked,
-                uncertified,
-            } = backend.rescue(carrier, &groups, options.poles, check, zero)?;
-            report.time(
-                match carrier {
-                    RescueCarrier::DoubleDouble => LANE_RESCUE_DD,
-                    RescueCarrier::Arbitrary(_) => LANE_RESCUE_ARB,
-                },
-                start,
-            );
+            let parts = rescue_parts(plan, by_family, lanes, carrier, options.rescue_budget);
+            let last = parts.len().saturating_sub(1);
             let mut next = Vec::new();
             let mut served = 0u64;
-            for (g, members) in by_family.values().enumerate() {
-                for (row, &i) in members.iter().enumerate() {
-                    let test = retest.as_ref().map(|c| &c[g][row]);
-                    let uncertainty = tracked
-                        .as_ref()
-                        .and_then(|t| t.get(g)?.get(row).cloned())
-                        .filter(|u| !u.is_empty());
-                    let reason = uncertified
-                        .iter()
-                        .find(|&&(ug, ur, _)| (ug, ur) == (g, row))
-                        .map(|&(_, _, reason)| reason);
-                    match (&direct[g][row], test) {
-                        (Ok(value), None) => {
-                            out[i] = Some((value.clone(), None, carrier, uncertainty));
-                            uncertain[i] = reason;
-                            served += 1;
-                        }
-                        (Ok(value), Some(Ok(test))) => {
-                            out[i] =
-                                Some((value.clone(), Some(test.clone()), carrier, uncertainty));
-                            uncertain[i] = reason;
-                            served += 1;
-                        }
-                        (Err(status), _) | (_, Some(Err(status))) => {
-                            let frame = if direct[g][row].is_ok() {
-                                "re-test "
-                            } else {
-                                ""
-                            };
-                            attempts[i].push(format!("{}: {frame}{status}", carrier.label()));
-                            next.push(i);
+            for (k, members) in parts.iter().enumerate() {
+                let part = RescuePart {
+                    first: k == 0,
+                    last: k == last,
+                };
+                let mut groups = Vec::with_capacity(members.len());
+                for (family, members) in members {
+                    groups.push(exact_lanes(
+                        plan,
+                        batch,
+                        options.rescue,
+                        carrier,
+                        *family,
+                        members.iter().map(|&i| lanes[i]),
+                        improved,
+                    )?);
+                }
+                let start = Instant::now();
+                let RescueOutput {
+                    outcomes: (direct, retest),
+                    tracked,
+                    uncertified,
+                } = backend.rescue(carrier, &groups, part, options.poles, check, zero)?;
+                report.time(
+                    match carrier {
+                        RescueCarrier::DoubleDouble => LANE_RESCUE_DD,
+                        RescueCarrier::Arbitrary(_) => LANE_RESCUE_ARB,
+                    },
+                    start,
+                );
+                drop(groups);
+                for (g, (_, members)) in members.iter().enumerate() {
+                    for (row, &i) in members.iter().enumerate() {
+                        let test = retest.as_ref().map(|c| &c[g][row]);
+                        let uncertainty = tracked
+                            .as_ref()
+                            .and_then(|t| t.get(g)?.get(row).cloned())
+                            .filter(|u| !u.is_empty());
+                        let reason = uncertified
+                            .iter()
+                            .find(|&&(ug, ur, _)| (ug, ur) == (g, row))
+                            .map(|&(_, _, reason)| reason);
+                        match (&direct[g][row], test) {
+                            (Ok(value), None) => {
+                                out[i] = Some((value.clone(), None, carrier, uncertainty));
+                                uncertain[i] = reason;
+                                served += 1;
+                            }
+                            (Ok(value), Some(Ok(test))) => {
+                                out[i] =
+                                    Some((value.clone(), Some(test.clone()), carrier, uncertainty));
+                                uncertain[i] = reason;
+                                served += 1;
+                            }
+                            (Err(status), _) | (_, Some(Err(status))) => {
+                                let frame = if direct[g][row].is_ok() {
+                                    "re-test "
+                                } else {
+                                    ""
+                                };
+                                attempts[i].push(format!("{}: {frame}{status}", carrier.label()));
+                                next.push(i);
+                            }
                         }
                     }
                 }
@@ -3157,6 +3302,182 @@ pub mod v2 {
     /// check ran, the term scale `Σ_f Σ_α |N_α| |I_α| / (16π²)` when asked
     /// (`terms`, [`V2Options::term_scale`]); the raw lanes kept only when
     /// asked (`raw_lanes`).
+    /// The stage of the per-point assembly at the end of an evaluation
+    /// (the lanes sorted, summed and budgeted into each point's result).
+    const ASSEMBLY: &str = "assembly";
+
+    /// Lanes (direct and re-test) whose per-point assembly outweighs one
+    /// parallel task on the executor's pool: below twice this many in a
+    /// call, its points are assembled one after another. Measured on the
+    /// production build (binary64, 8 threads): a lane costs about 20 ns to
+    /// sort, sum and budget, a fan-out over the pool about 20 us, so a task
+    /// pays from about a thousand lanes.
+    const ASSEMBLY_LANES_PER_TASK: usize = 1024;
+
+    /// One point's inputs to its result (`Assembly::point`), taken from the
+    /// call's per-point sinks.
+    struct PointParts<T> {
+        failures: Vec<String>,
+        measures: Vec<LaneMeasure>,
+        lanes: Vec<(LaneKey, Vec<Complex<T>>)>,
+        tests: Vec<(LaneKey, Vec<Complex<T>>)>,
+        terms: Vec<Vec<T>>,
+        rescued: Vec<(LaneKey, RescueCarrier)>,
+        local_rescued: Vec<(LaneKey, RescueCarrier, f64)>,
+        uncertified: Vec<(LaneKey, &'static str)>,
+        uncertified_bounds: Vec<(LaneKey, [f64; 3])>,
+        rescued_moments: Vec<(usize, usize, RescueCarrier)>,
+    }
+
+    /// The per-call settings of the per-point assembly at the end of
+    /// `evaluate_lanes`: a point's result depends on its own inputs only.
+    struct Assembly<'a, T> {
+        plan: &'a LoopProgramV4,
+        zero: &'a T,
+        factor: &'a Complex<T>,
+        width: usize,
+        check: bool,
+        term_scale: bool,
+        raw_lanes: bool,
+    }
+
+    impl<T: Real + Send + Sync> Assembly<'_, T> {
+        /// Every point's result, in point order, from `take(point)`. Points
+        /// are independent: on a pool of more than one thread, a call with
+        /// at least `2 * lanes_per_task` lanes (direct and re-test) assembles
+        /// them in parallel, about `lanes_per_task` lanes per task; else one
+        /// after another, as on one thread.
+        fn points(
+            &self,
+            points: usize,
+            lanes: usize,
+            lanes_per_task: usize,
+            mut take: impl FnMut(usize) -> PointParts<T>,
+        ) -> Vec<PointResult<T>> {
+            let lanes_per_task = lanes_per_task.max(1);
+            if points > 1 && rayon::current_num_threads() > 1 && lanes >= 2 * lanes_per_task {
+                let parts: Vec<PointParts<T>> = (0..points).map(take).collect();
+                let tasks = lanes / lanes_per_task;
+                return parts
+                    .into_par_iter()
+                    .with_min_len(points.div_ceil(tasks).max(1))
+                    .map(|part| self.point(part))
+                    .collect();
+            }
+            let mut results = Vec::with_capacity(points);
+            for point in 0..points {
+                results.push(self.point(take(point)));
+            }
+            results
+        }
+
+        /// One point's result: its failures, else (amplitude-mode plans) the
+        /// native amplitude sum per (loop order, column), else its lanes in
+        /// key order, the bare virtual per column and the re-test budget.
+        fn point(&self, part: PointParts<T>) -> PointResult<T> {
+            let PointParts {
+                failures,
+                measures,
+                mut lanes,
+                tests,
+                terms,
+                rescued,
+                local_rescued,
+                uncertified,
+                uncertified_bounds,
+                rescued_moments,
+            } = part;
+            let (plan, zero, width) = (self.plan, self.zero, self.width);
+            if !failures.is_empty() {
+                return PointResult {
+                    families: Vec::new(),
+                    check: None,
+                    bare: Vec::new(),
+                    budget: None,
+                    amplitudes: Vec::new(),
+                    amplitude_check: None,
+                    amplitude_budget: None,
+                    amplitude_scale: Vec::new(),
+                    failures,
+                    measures,
+                    rescued: Vec::new(),
+                    rescued_moments: Vec::new(),
+                    local_rescued: Vec::new(),
+                    uncertified: Vec::new(),
+                    uncertified_bounds: Vec::new(),
+                };
+            }
+            lanes.sort_by_key(|(key, _)| *key);
+            let tests = self.check.then(|| {
+                let mut tests = tests;
+                tests.sort_by_key(|(key, _)| *key);
+                tests
+            });
+            if plan.amplitude {
+                // Amplitude-mode plans: the native amplitude sum per (loop
+                // order, column).
+                let terms = self.term_scale.then_some(terms);
+                let mut result =
+                    amplitude_result(plan, zero, width, lanes, tests, terms, self.raw_lanes);
+                result.rescued = rescued;
+                result.local_rescued = local_rescued;
+                result.uncertified = uncertified;
+                result.uncertified_bounds = uncertified_bounds;
+                result.rescued_moments = rescued_moments;
+                return result;
+            }
+            let mut sums =
+                vec![vec![Complex::new(zero.clone(), zero.clone()); width]; plan.columns];
+            for (key, value) in &lanes {
+                for (s, z) in sums[key.column].iter_mut().zip(value) {
+                    *s += z;
+                }
+            }
+            let two = zero.from_usize(2);
+            let bare = sums
+                .iter()
+                .map(|column| {
+                    column
+                        .iter()
+                        .map(|z| two.clone() * (self.factor.clone() * z).re)
+                        .collect()
+                })
+                .collect();
+            let (check, budget) = match tests {
+                Some(tests) => {
+                    let mut budget = vec![vec![zero.clone(); width]; plan.columns];
+                    for ((key, direct), (other, test)) in lanes.iter().zip(&tests) {
+                        debug_assert_eq!(key, other);
+                        add_to_budget(
+                            &mut budget[key.column],
+                            &deviation(direct, test),
+                            plan.average,
+                        );
+                    }
+                    (Some(tests), Some(budget))
+                }
+                None => (None, None),
+            };
+            PointResult {
+                families: lanes,
+                check,
+                bare,
+                budget,
+                amplitudes: Vec::new(),
+                amplitude_check: None,
+                amplitude_budget: None,
+                amplitude_scale: Vec::new(),
+                failures: Vec::new(),
+                measures: Vec::new(),
+                rescued,
+                rescued_moments,
+                local_rescued,
+                uncertified,
+                uncertified_bounds,
+            }
+        }
+    }
+
     fn amplitude_result<T: Real>(
         plan: &LoopProgramV4,
         zero: &T,
@@ -3337,6 +3658,315 @@ pub mod v2 {
             assert_eq!(report.counts["reduction lanes"], 3);
         }
 
+        /// A received group: its family, points, keys and the bits of every
+        /// lane input.
+        type Received = (usize, Vec<usize>, Vec<LaneKey>, Vec<u64>);
+
+        /// Records every group it receives (points, keys and the bits of
+        /// every lane input) and serves each lane its first coefficient.
+        #[derive(Default)]
+        struct Recording {
+            groups: Vec<Received>,
+        }
+
+        impl V2Backend<f64> for Recording {
+            fn begin(&mut self) {}
+
+            fn reduce(
+                &mut self,
+                groups: &[FamilyLanes<f64>],
+                _poles: Poles,
+                _check: Option<ReductionCheck>,
+            ) -> RusticolResult<Reduced<f64>> {
+                let bits = |values: &[Complex<f64>]| {
+                    values
+                        .iter()
+                        .flat_map(|z| [z.re.to_bits(), z.im.to_bits()])
+                        .collect::<Vec<_>>()
+                };
+                let direct = groups
+                    .iter()
+                    .map(|group| {
+                        let mut inputs = bits(&group.coefficients);
+                        for values in [&group.shifts, &group.masses, &group.scales, &group.s_matrix]
+                        {
+                            inputs.extend(bits(values));
+                        }
+                        self.groups.push((
+                            group.family,
+                            group.points.clone(),
+                            group.keys.clone(),
+                            inputs,
+                        ));
+                        let monomials = group.coefficients.len() / group.keys.len().max(1);
+                        (0..group.keys.len())
+                            .map(|lane| -> LaneOutcome<f64> {
+                                let zero = Complex::new(0.0, 0.0);
+                                Ok(vec![group.coefficients[lane * monomials], zero, zero])
+                            })
+                            .collect()
+                    })
+                    .collect();
+                Ok((direct, None))
+            }
+        }
+
+        /// Six families in one bucket chunk (the scatter runs its numerators
+        /// in parallel on several threads), four points of which point 1 has
+        /// a non-finite Born (every numerator fails it; the first records
+        /// it): the backend's groups and the results are bitwise those of one
+        /// thread at 2, 4 and 8 threads.
+        #[test]
+        fn the_scatter_on_several_threads_is_bitwise_the_serial_one() {
+            let families = [FAMILY; 6].join(",");
+            let text = std::str::from_utf8(PLAN)
+                .unwrap()
+                .replace("FAMILY,FAMILY", &families);
+            let plan = Arc::new(LoopProgramV4::load(text.as_bytes()).unwrap());
+            let momentum = |e: i64| -> Vec<Rational> {
+                [e, 0, 0, e, e, 0, 0, -e].map(Rational::from).to_vec()
+            };
+            let batch = V2Batch {
+                momenta: (1..=4).map(momentum).collect(),
+                scales: vec![Rational::from(1); 4],
+                masses: vec![Rational::from(0)],
+                masses_imaginary: Vec::new(),
+                leg_masses: Vec::new(),
+                constants: vec![Complex::new(2.0, 0.0)],
+                block_rows: vec![Vec::new(); 4],
+                born: vec![
+                    vec![Complex::new(1.0, 1.0)],
+                    vec![Complex::new(f64::NAN, 0.0)],
+                    vec![Complex::new(3.0, -0.5)],
+                    vec![Complex::new(0.25, 2.0)],
+                ],
+            };
+            let run = |threads: usize| {
+                let executor = V2Executor::new(plan.clone(), DEFAULT_LANES, Some(threads)).unwrap();
+                let mut backend = Recording::default();
+                let (results, report) = executor
+                    .evaluate(&batch, &0.0, &mut backend, V2Options::default())
+                    .unwrap();
+                let results: Vec<_> = results
+                    .iter()
+                    .map(|result| {
+                        let lanes: Vec<_> = result
+                            .families
+                            .iter()
+                            .map(|(key, value)| {
+                                (
+                                    *key,
+                                    value
+                                        .iter()
+                                        .map(|z| (z.re.to_bits(), z.im.to_bits()))
+                                        .collect::<Vec<_>>(),
+                                )
+                            })
+                            .collect();
+                        (lanes, result.failures.clone())
+                    })
+                    .collect();
+                (backend.groups, results, report.counts["reduction lanes"])
+            };
+            let expected = run(1);
+            assert_eq!(expected.0.len(), 6, "one group per family");
+            assert!(
+                expected
+                    .0
+                    .iter()
+                    .all(|(_, points, ..)| !points.contains(&1))
+            );
+            assert_eq!(
+                expected.1[1].1.len(),
+                1,
+                "the first numerator fails point 1"
+            );
+            assert!(expected.1[1].1[0].contains("non-finite numerator"));
+            assert_eq!(expected.2, 18);
+            for threads in [2, 4, 8] {
+                assert_eq!(run(threads), expected, "{threads} threads");
+            }
+        }
+
+        /// The per-point assembly at the end of an evaluation (lanes sorted,
+        /// summed per column, re-test budget; amplitude sums in amplitude
+        /// mode) on several threads, one task per few lanes, is bitwise the
+        /// serial one: seven points of shuffled lanes over three columns
+        /// with values of very different sizes (the sums depend on their
+        /// order), a re-test in its own order, a failed point.
+        #[test]
+        fn the_point_assembly_on_several_threads_is_bitwise_the_serial_one() {
+            let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+            let mut next = move || {
+                seed ^= seed << 13;
+                seed ^= seed >> 7;
+                seed ^= seed << 17;
+                seed
+            };
+            let value = |r: u64| {
+                let size = 10f64.powi((r % 31) as i32 - 15);
+                let x = ((r >> 8) % 1_000_003) as f64 / 7.0 - 70_000.0;
+                Complex::new(x * size, (x - 3.25) * size / 3.0)
+            };
+            let points = 7;
+            let mut inputs = Vec::new();
+            for point in 0..points {
+                let count = 40 + (next() % 60) as usize;
+                let mut lanes = Vec::new();
+                for i in 0..count {
+                    let key = LaneKey {
+                        family: i / 3,
+                        order: (i / 2) % 2,
+                        column: i % 3,
+                    };
+                    lanes.push((key, (0..3).map(|_| value(next())).collect::<Vec<_>>()));
+                }
+                let mut tests = lanes.clone();
+                for (_, values) in &mut tests {
+                    for z in values.iter_mut() {
+                        *z += value(next()) * Complex::new(1e-9, 0.0);
+                    }
+                }
+                // Shuffled: the assembly sorts both by key.
+                for k in (1..lanes.len()).rev() {
+                    lanes.swap(k, (next() % (k as u64 + 1)) as usize);
+                    let j = (next() % (k as u64 + 1)) as usize;
+                    tests.swap(k, j);
+                }
+                let failures = if point == 4 {
+                    vec!["a failed point".to_string()]
+                } else {
+                    Vec::new()
+                };
+                inputs.push((failures, lanes, tests));
+            }
+            let bits = |z: &Complex<f64>| (z.re.to_bits(), z.im.to_bits());
+            let run = |threads: usize, amplitude: bool| {
+                let text = std::str::from_utf8(PLAN)
+                    .unwrap()
+                    .replace("FAMILY,FAMILY", &[FAMILY; 2].join(","));
+                let mut plan = LoopProgramV4::load(text.as_bytes()).unwrap();
+                plan.columns = 3;
+                plan.average = 6;
+                plan.amplitude = amplitude;
+                plan.order_count = 2;
+                let pool = rayon::ThreadPoolBuilder::new()
+                    .num_threads(threads)
+                    .build()
+                    .unwrap();
+                let zero = 0.0;
+                let pi = zero.pi();
+                let factor = Complex::new(0.0, 1.0 / (16.0 * pi * pi * plan.average as f64));
+                let assembly = Assembly {
+                    plan: &plan,
+                    zero: &zero,
+                    factor: &factor,
+                    width: 3,
+                    check: true,
+                    term_scale: false,
+                    raw_lanes: true,
+                };
+                let lanes: usize = inputs.iter().map(|(_, l, t)| l.len() + t.len()).sum();
+                let results = pool.install(|| {
+                    assembly.points(points, lanes, 1, |point| {
+                        let (failures, lanes, tests) = inputs[point].clone();
+                        PointParts {
+                            failures,
+                            measures: Vec::new(),
+                            lanes,
+                            tests,
+                            terms: Vec::new(),
+                            rescued: Vec::new(),
+                            local_rescued: Vec::new(),
+                            uncertified: Vec::new(),
+                            uncertified_bounds: Vec::new(),
+                            rescued_moments: Vec::new(),
+                        }
+                    })
+                });
+                results
+                    .iter()
+                    .map(|r| {
+                        let lanes = |lanes: &[(LaneKey, Vec<Complex<f64>>)]| {
+                            lanes
+                                .iter()
+                                .map(|(key, v)| (*key, v.iter().map(bits).collect::<Vec<_>>()))
+                                .collect::<Vec<_>>()
+                        };
+                        let reals = |rows: &[Vec<f64>]| {
+                            rows.iter()
+                                .map(|row| row.iter().map(|x| x.to_bits()).collect::<Vec<_>>())
+                                .collect::<Vec<_>>()
+                        };
+                        let slots = |rows: &[Vec<Complex<f64>>]| {
+                            rows.iter()
+                                .map(|row| row.iter().map(bits).collect::<Vec<_>>())
+                                .collect::<Vec<_>>()
+                        };
+                        (
+                            lanes(&r.families),
+                            r.check.as_deref().map(lanes),
+                            reals(&r.bare),
+                            r.budget.as_deref().map(reals),
+                            slots(&r.amplitudes),
+                            r.amplitude_check.as_deref().map(slots),
+                            r.amplitude_budget.as_deref().map(reals),
+                            r.failures.clone(),
+                        )
+                    })
+                    .collect::<Vec<_>>()
+            };
+            for amplitude in [false, true] {
+                let expected = run(1, amplitude);
+                assert_eq!(expected.len(), points);
+                assert_eq!(expected[4].7, ["a failed point"]);
+                assert!(expected[4].0.is_empty() && expected[0].0.len() >= 40);
+                assert_eq!(expected[0].2.len(), if amplitude { 0 } else { 3 });
+                for threads in [2, 4, 8] {
+                    assert_eq!(run(threads, amplitude), expected, "{threads} threads");
+                }
+            }
+        }
+
+        /// `retain_points` keeps the lanes of the kept points with all their
+        /// inputs.
+        #[test]
+        fn retained_lanes_keep_their_inputs() {
+            let c = |x: f64| Complex::new(x, -x);
+            let mut lanes = FamilyLanes {
+                family: 0,
+                propagators: 1,
+                rank: 0,
+                points: vec![0, 1, 1, 2],
+                keys: (0..4)
+                    .map(|column| LaneKey {
+                        family: 0,
+                        order: 0,
+                        column,
+                    })
+                    .collect(),
+                shifts: (0..16).map(|k| c(k as f64)).collect(),
+                masses: (0..4).map(|k| c(10.0 + k as f64)).collect(),
+                scales: (0..4).map(|k| c(20.0 + k as f64)).collect(),
+                s_matrix: (0..4).map(|k| c(30.0 + k as f64)).collect(),
+                coefficients: (0..8).map(|k| c(40.0 + k as f64)).collect(),
+            };
+            lanes.retain_points(|point| point != 1);
+            assert_eq!(lanes.points, [0, 2]);
+            assert_eq!(
+                lanes.keys.iter().map(|k| k.column).collect::<Vec<_>>(),
+                [0, 3]
+            );
+            assert_eq!(
+                lanes.shifts,
+                [0.0, 1.0, 2.0, 3.0, 12.0, 13.0, 14.0, 15.0].map(c)
+            );
+            assert_eq!(lanes.masses, [10.0, 13.0].map(c));
+            assert_eq!(lanes.scales, [20.0, 23.0].map(c));
+            assert_eq!(lanes.s_matrix, [30.0, 33.0].map(c));
+            assert_eq!(lanes.coefficients, [40.0, 41.0, 46.0, 47.0].map(c));
+        }
+
         /// Refuses every lane of point 0 in binary64; its lane rescue
         /// refuses in double-double when `refuse_dd`, and serves in
         /// arbitrary precision unless `refuse_all`, each lane's value its
@@ -3421,6 +4051,7 @@ pub mod v2 {
                 &mut self,
                 carrier: RescueCarrier,
                 groups: &[ExactLanes],
+                _part: RescuePart,
                 _poles: Poles,
                 _check: Option<ReductionCheck>,
                 zero: &f64,
@@ -3521,6 +4152,268 @@ pub mod v2 {
             };
             let (results, _) = run(&mut backend, RescueInputs::Off);
             assert_eq!(results[0].measures.len(), 1);
+        }
+
+        /// A rescue call: its carrier, its part and its (family, points) groups.
+        type RescueCall = (RescueCarrier, RescuePart, Vec<(usize, Vec<usize>)>);
+
+        /// Refuses every lane in both frames in binary64 and records the
+        /// rescue calls. A lane rescued in double-double is refused when its
+        /// point is odd (its re-test alone at point 3), in arbitrary
+        /// precision when its point is 5; the lanes of even points are
+        /// served uncertified.
+        #[derive(Default)]
+        struct Splitting {
+            rescues: Vec<RescueCall>,
+            /// The exact inputs of every lane, per carrier in call order.
+            inputs: Vec<(RescueCarrier, Vec<Rational>)>,
+        }
+
+        impl V2Backend<f64> for Splitting {
+            fn begin(&mut self) {}
+
+            fn reduce(
+                &mut self,
+                groups: &[FamilyLanes<f64>],
+                _poles: Poles,
+                _check: Option<ReductionCheck>,
+            ) -> RusticolResult<Reduced<f64>> {
+                let refused = || {
+                    groups
+                        .iter()
+                        .map(|g| g.keys.iter().map(|_| Err("Unstable".into())).collect())
+                        .collect()
+                };
+                Ok((refused(), Some(refused())))
+            }
+
+            fn rescue_carriers(&self, _zero: &f64) -> Vec<RescueCarrier> {
+                vec![RescueCarrier::DoubleDouble, RescueCarrier::Arbitrary(77)]
+            }
+
+            fn rescue(
+                &mut self,
+                carrier: RescueCarrier,
+                groups: &[ExactLanes],
+                part: RescuePart,
+                _poles: Poles,
+                check: Option<ReductionCheck>,
+                zero: &f64,
+            ) -> RusticolResult<RescueOutput<f64>> {
+                assert!(check.is_some());
+                let dd = carrier == RescueCarrier::DoubleDouble;
+                self.rescues.push((
+                    carrier,
+                    part,
+                    groups
+                        .iter()
+                        .map(|g| (g.family, g.points.clone()))
+                        .collect(),
+                ));
+                let mut uncertified = Vec::new();
+                let (mut direct, mut retest) = (Vec::new(), Vec::new());
+                for (g, group) in groups.iter().enumerate() {
+                    let (mut values, mut tests) = (Vec::new(), Vec::new());
+                    for (row, &point) in group.points.iter().enumerate() {
+                        let mut exact = group.coefficients[row].to_vec();
+                        exact.extend(group.shifts[8 * row..8 * row + 8].iter().cloned());
+                        exact.push(group.scales[row].clone());
+                        self.inputs.push((carrier, exact));
+                        let refused = if dd { point % 2 == 1 } else { point == 5 };
+                        let value = |factor: f64| -> LaneOutcome<f64> {
+                            let [re, im] = &group.coefficients[row];
+                            let z: Complex<f64> = Complex::new(cast(zero, re), cast(zero, im));
+                            let nil = Complex::new(0.0, 0.0);
+                            Ok(vec![Complex::new(z.re * factor, z.im), nil, nil])
+                        };
+                        let status = || Err(format!("{} refused", carrier.name()));
+                        values.push(match refused && point != 3 {
+                            true => status(),
+                            false => value(1.0),
+                        });
+                        tests.push(if refused { status() } else { value(1.25) });
+                        if point % 2 == 0 {
+                            uncertified.push((g, row, "zero within its bound"));
+                        }
+                    }
+                    direct.push(values);
+                    retest.push(tests);
+                }
+                let tracked = (!dd).then(|| {
+                    let lane = |&p: &usize| vec![1e-30 * (p + 1) as f64, 0.0, 0.0];
+                    groups
+                        .iter()
+                        .map(|g| g.points.iter().map(lane).collect())
+                        .collect()
+                });
+                Ok(RescueOutput {
+                    outcomes: (direct, Some(retest)),
+                    tracked,
+                    uncertified,
+                })
+            }
+        }
+
+        /// A rescue whose lanes exceed the budget is reduced in parts: every
+        /// result, status, record and count is the single call's, the backend
+        /// receives every lane once, with the same inputs in the same order,
+        /// and each carrier's pass has one first and one last part.
+        #[test]
+        fn a_rescue_in_parts_gives_the_single_calls_results() {
+            let text = std::str::from_utf8(PLAN).unwrap().replace("FAMILY", FAMILY);
+            let plan = LoopProgramV4::load(text.as_bytes()).unwrap();
+            let executor = V2Executor::new(Arc::new(plan), DEFAULT_LANES, Some(1)).unwrap();
+            let points = 6usize;
+            let momentum = |e: usize| -> Vec<Rational> {
+                let e = e as i64 + 1;
+                [e, 0, 0, e, e, 0, 0, -e].map(Rational::from).to_vec()
+            };
+            let batch = V2Batch {
+                momenta: (0..points).map(momentum).collect(),
+                scales: (0..points).map(|p| Rational::from(p as i64 + 1)).collect(),
+                masses: vec![Rational::from(0)],
+                masses_imaginary: Vec::new(),
+                leg_masses: Vec::new(),
+                constants: vec![Complex::new(2.0, 0.0)],
+                block_rows: vec![Vec::new(); points],
+                born: (0..points)
+                    .map(|p| vec![Complex::new(p as f64 + 0.5, 1.0)])
+                    .collect(),
+            };
+            let run = |rescue_budget: usize| {
+                let mut backend = Splitting::default();
+                let options = V2Options {
+                    check: Some(ReductionCheck::RESCALED),
+                    rescue: RescueInputs::Exact,
+                    rescue_budget,
+                    ..V2Options::default()
+                };
+                let (results, report) = executor
+                    .evaluate(&batch, &0.0, &mut backend, options)
+                    .unwrap();
+                let points: Vec<String> = results
+                    .iter()
+                    .map(|r| {
+                        format!(
+                            "{:?} {:?} {:?} {:?} {:?} {:?} {:?}",
+                            r.families,
+                            r.check,
+                            r.bare,
+                            r.budget,
+                            r.failures,
+                            r.rescued,
+                            r.uncertified
+                        )
+                    })
+                    .collect();
+                (backend, points, report.counts)
+            };
+            let (whole, results, counts) = run(V2Options::default().rescue_budget);
+            // One call per carrier over every remaining lane.
+            let (dd, arb) = (RescueCarrier::DoubleDouble, RescueCarrier::Arbitrary(77));
+            let all: Vec<usize> = (0..points).collect();
+            let odd = vec![1, 3, 5];
+            let single = |points: &[usize]| vec![(0, points.to_vec()), (1, points.to_vec())];
+            assert_eq!(
+                whole.rescues,
+                [
+                    (dd, RescuePart::WHOLE, single(&all)),
+                    (arb, RescuePart::WHOLE, single(&odd)),
+                ]
+            );
+            assert!(results[5].contains("re-test") && results[5].contains("arbitrary"));
+            assert!(results[0].contains("zero within its bound"));
+            assert_eq!(counts[LANES_RESCUED_DD], 6);
+            assert_eq!(counts[LANES_RESCUED_ARB], 4);
+            assert_eq!(counts[LANES_UNRESCUED], 2);
+            let lane = |carrier| rescue_lane_bytes(1, 2, carrier);
+            for budget in [0, 1, lane(dd), 4 * lane(dd), 5 * lane(dd), 2 * lane(arb)] {
+                let (split, again, recounts) = run(budget);
+                assert_eq!(again, results, "budget {budget}");
+                assert_eq!(recounts, counts, "budget {budget}");
+                assert_eq!(split.inputs, whole.inputs, "budget {budget}");
+                assert!(split.rescues.len() > whole.rescues.len(), "budget {budget}");
+                for carrier in [dd, arb] {
+                    let parts: Vec<_> = split.rescues.iter().filter(|r| r.0 == carrier).collect();
+                    let last = parts.len() - 1;
+                    for (k, (_, part, groups)) in parts.iter().enumerate() {
+                        assert_eq!((part.first, part.last), (k == 0, k == last));
+                        let lanes: usize = groups.iter().map(|g| g.1.len()).sum();
+                        assert!(
+                            lanes == 1 || lanes * lane(carrier) <= budget,
+                            "budget {budget}: a part of {lanes} lanes"
+                        );
+                    }
+                }
+            }
+        }
+
+        /// The parts are cut between families, or between the points of a
+        /// family larger than the budget, and hold the lanes of a single call
+        /// in its order.
+        #[test]
+        fn rescue_parts_never_cut_a_points_lanes() {
+            let text = std::str::from_utf8(PLAN).unwrap().replace("FAMILY", FAMILY);
+            let plan = LoopProgramV4::load(text.as_bytes()).unwrap();
+            let pending: Vec<Pending<f64>> = [
+                (0, 0),
+                (0, 0),
+                (0, 0),
+                (0, 1),
+                (1, 0),
+                (1, 1),
+                (1, 1),
+                (1, 2),
+            ]
+            .iter()
+            .enumerate()
+            .map(|(column, &(family, point))| Pending {
+                point,
+                key: LaneKey {
+                    family,
+                    order: 0,
+                    column,
+                },
+                direct: None,
+                check: None,
+                coefficients: vec![Complex::new(1.0, 0.0)],
+                measures: Vec::new(),
+            })
+            .collect();
+            let lanes: Vec<&Pending<f64>> = pending.iter().collect();
+            let by_family: BTreeMap<usize, Vec<usize>> =
+                BTreeMap::from([(0, vec![0, 1, 2, 3]), (1, vec![4, 5, 6, 7])]);
+            let carrier = RescueCarrier::DoubleDouble;
+            let cut = |budget| rescue_parts(&plan, by_family.clone(), &lanes, carrier, budget);
+            let lane = rescue_lane_bytes(1, 2, carrier);
+            let whole = vec![vec![(0, vec![0, 1, 2, 3]), (1, vec![4, 5, 6, 7])]];
+            assert_eq!(cut(8 * lane), whole);
+            assert_eq!(cut(usize::MAX), whole);
+            // Families stay whole where each fits.
+            let families = [vec![(0, vec![0, 1, 2, 3])], vec![(1, vec![4, 5, 6, 7])]];
+            assert_eq!(cut(8 * lane - 1), families);
+            assert_eq!(cut(4 * lane), families);
+            // A family larger than the budget is cut between its points, a
+            // point's lanes beyond it are a part of their own.
+            assert_eq!(
+                cut(3 * lane),
+                [
+                    vec![(0, vec![0, 1, 2])],
+                    vec![(0, vec![3])],
+                    vec![(1, vec![4, 5, 6])],
+                    vec![(1, vec![7])],
+                ]
+            );
+            let runs = [
+                vec![(0, vec![0, 1, 2])],
+                vec![(0, vec![3])],
+                vec![(1, vec![4])],
+                vec![(1, vec![5, 6])],
+                vec![(1, vec![7])],
+            ];
+            assert_eq!(cut(2 * lane), runs);
+            assert_eq!(cut(0), runs);
+            assert!(rescue_parts(&plan, BTreeMap::new(), &lanes, carrier, 0).is_empty());
         }
 
         /// Review m8: the rescue reduces at the point improved in the rescue
@@ -3688,11 +4581,12 @@ pub mod v2 {
                 &mut self,
                 carrier: RescueCarrier,
                 groups: &[ExactLanes],
+                part: RescuePart,
                 poles: Poles,
                 check: Option<ReductionCheck>,
                 zero: &f64,
             ) -> RusticolResult<RescueOutput<f64>> {
-                self.inner.rescue(carrier, groups, poles, check, zero)
+                self.inner.rescue(carrier, groups, part, poles, check, zero)
             }
         }
 

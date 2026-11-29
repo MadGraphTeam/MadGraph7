@@ -158,12 +158,211 @@ def shipped_loop_profile(raw: RawLoopModel) -> ShippedLoopProfile | None:
     return None
 
 
+# ------------------------------------------- real-mass logarithm reading
+#
+# A separate record of the source, not part of the [loop.model] declaration
+# (an explicit [loop.model] replaces that declaration and never drops this
+# reading): how the scalar library reads MG5_aMC's sheet-shifted logarithm
+# helpers (reglogm, reglogp, grreglog, the complex-mass override of reglog;
+# ``scalar_frontend.real_mass_logarithm``) at real masses.
+#
+# * "source": as the model writes them, shifts included (the default: a
+#   closed form can need the shift at real masses, e.g. the equal-mass B0
+#   below threshold written as 2 + (i beta / 2) reglogp(z^2));
+# * "principal": the principal logarithm outside the complex-mass scheme.
+#   This asserts that the model's real-mass closed forms take their
+#   continuous branch with the principal logarithm.
+#
+# A model declares the reading in its raw-source metadata
+# (``REAL_MASS_LOGARITHMS_KEY``, a top-level variable of its UFO package):
+# when the key exists its value must be exactly "principal" or "source";
+# anything else (None, a callable, a module, any non-string) is the typed
+# refusal ``real-mass-logarithms-declaration``. Without a declaration a model
+# has the "principal" reading exactly when its own contents certify it: the
+# sheet certificate (``real_mass_sheet_certificate``) of the model, computed
+# from its records every time, is one of ``REAL_MASS_PRINCIPAL_CERTIFICATES``.
+# No stored digest or metadata entry authorises the reading.
+#
+# The certificate's invariant (``real_mass_sheet_certificate``):
+#   equal certificate => identical executed strings (every record of every
+#   collection as written, the helper bindings and their scope) => identical
+#   lowering and identical helper rewrite set.
+# It is the fingerprint of the exact strings the scalar front end and the
+# helper rewriter consume, after the structural repairs, character for
+# character (``_internal.declaration_fingerprint``: no parse, no
+# normalisation, no equivalence between spellings), except exactly what a
+# restriction card or a numeric value override rewrites: the ``value`` and
+# ``value_source`` of an external parameter whose value text is a number,
+# which is what the scalar front end's own lowering of it says
+# (``scalar_frontend.external_number``: the one reader of such a text). Any
+# other difference from a recorded source, however equivalent it looks, is
+# another model, read as written.
+#
+# The derivations of a raw model and what they do to it:
+#   * metadata only (certificate unchanged): the loader's restriction (its card
+#     text), ``models.loop_declaration.with_loop_model_declaration``,
+#     ``models.loop_color_declaration.with_loop_color_declaration``,
+#     ``models.loop_preparation.with_loop_preparation``,
+#     ``models.loop_import.adapt_raw_ufo_model`` / ``with_module_declaration``,
+#     and the restriction, simplification and fixed-zero records of
+#     ``loops.model_restrictions.prepare_loop_restrictions``;
+#   * external numeric values (excluded above): ``prepare_loop_restrictions``'s
+#     card values, and ``load_raw_loop_model(value_overrides=...)`` of an
+#     external parameter with a number;
+#   * structural repairs (certified on the repaired form):
+#     ``loops.covariant_model.repair_source_declarations``;
+#   * the complex-mass derivation (``loops.model_cms``): always "source";
+#   * anything else, e.g. ``value_overrides`` of an internal expression: another
+#     model, read as written.
+#
+# The recorded certificates are those of H.-S. Shao's loop_qcd_qed_sm and
+# loop_qcd_qed_sm_Gmu in the copies of their shipped profiles (the shipped
+# copies, UFOmodeldb 60ee58bb and 6ca4b120, MG5_aMC's downloads), whose
+# counterterm closed forms were checked to need the principal logarithm at
+# every real-mass point (UFOmodeldb issue 2). A repaired upstream text has
+# another certificate and no reading.
+REAL_MASS_LOGARITHMS_KEY = "pyamplicol_real_mass_logarithms"
+REAL_MASS_LOGARITHM_READINGS = ("principal", "source")
+REAL_MASS_PRINCIPAL_CERTIFICATES = frozenset(
+    {
+        # loop_qcd_qed_sm: the shipped copy, UFOmodeldb 60ee58bb, UFOmodeldb
+        # 6ca4b120, MG5_aMC's download.
+        "862461f6e87d6c66136f992a8badfe8e8404cca729bae149df99284a4caee04f",
+        "7ad4ad88f5d344ed34de47ddb61f3aee51beadf4c6ee189e013367f5a3318bf9",
+        "b745b9fb71260bbb1b86870a553463c8ba21ae2a259065a9bc9a4a5b9088524c",
+        "8eda14be4aeeaeb7aa50b5bf723be0564f5346d05b9cb1db0cbd64d0570af265",
+        # loop_qcd_qed_sm_Gmu: the same four.
+        "c426649a38b370874c9ecf5be253ea59c92dcfcbca9dd12a15b98b5d49b77c4c",
+        "0e69054507ee63732f9c0c9a5eccb3f310d3279dec934d89b530cf04c0237091",
+        "f71a4334b2b6302c863c21d6d4e0548e595413bdeee253c7eadd10863e922e14",
+        "36138b6ef4af3ab0f2327b71b8dcd17c1f433fe8be61462043d54f5c0715ad56",
+    }
+)
+
+
+def _sheet_shifted_names(raw: RawLoopModel) -> frozenset[str]:
+    """The names bound to a sheet-shifted logarithm helper
+    (``scalar_frontend.real_mass_logarithm``)."""
+
+    from .scalar_frontend import helper_arguments, real_mass_logarithm
+
+    records = raw.collections.get("functions", ())
+    found = set()
+    for name, index in raw.metadata.get("function_bindings", {}).items():
+        if not isinstance(index, int) or not 0 <= index < len(records):
+            continue
+        fields = records[index]["fields"]
+        arguments, body = helper_arguments(fields), fields.get("expr")
+        if (
+            arguments is not None
+            and isinstance(body, str)
+            and real_mass_logarithm(arguments, body) is not None
+        ):
+            found.add(str(name))
+    return frozenset(found)
+
+
+def real_mass_sheet_certificate(raw: RawLoopModel) -> str | None:
+    """The certificate of ``raw``'s complete repaired declarations
+    (``_internal.declaration_fingerprint.sheet_certificate``, the invariant
+    above), or None for a model without a sheet-shifted helper."""
+
+    from pyamplicol._internal.declaration_fingerprint import digest
+
+    if not _sheet_shifted_names(raw):
+        return None
+    contents = {
+        "collections": _plain(raw.collections),
+        "bindings": _plain(raw.metadata.get("function_bindings", {})),
+        "binding_scope": _plain(raw.metadata.get("function_binding_scope")),
+    }
+    key = digest(contents)
+    if key not in _CERTIFICATES:
+        from pyamplicol._internal.declaration_fingerprint import sheet_certificate
+
+        from .covariant_model import repair_source_declarations
+        from .scalar_frontend import external_number
+
+        # The certified form is the repaired one (structural and idempotent:
+        # a loaded and a repaired copy of a source share one certificate).
+        repaired = repair_source_declarations(raw)
+        _CERTIFICATES[key] = sheet_certificate(
+            _plain(repaired.collections),  # type: ignore[arg-type]
+            contents["bindings"],  # type: ignore[arg-type]
+            contents["binding_scope"],
+            numeric=lambda text: external_number(text) is not None,
+        )
+    return _CERTIFICATES[key]
+
+
+# contents digest -> certificate (a pure function of the contents; computing
+# it repairs the model).
+_CERTIFICATES: dict[str, str | None] = {}
+
+
+def _plain(value: object) -> object:
+    """``value`` with mappings and sequences as JSON's (the records'
+    read-only views included)."""
+
+    if isinstance(value, dict) or hasattr(value, "items"):
+        return {str(k): _plain(v) for k, v in value.items()}  # type: ignore[union-attr]
+    if isinstance(value, (list, tuple)):
+        return [_plain(v) for v in value]
+    return value
+
+
+def declared_real_mass_logarithm_reading(raw: RawLoopModel) -> str | None:
+    """``raw``'s declared reading (``REAL_MASS_LOGARITHMS_KEY``), or None
+    without the key; a present key with another value than "principal" or
+    "source" is the typed refusal ``real-mass-logarithms-declaration``."""
+
+    if REAL_MASS_LOGARITHMS_KEY not in raw.metadata:
+        return None
+    declared = raw.metadata[REAL_MASS_LOGARITHMS_KEY]
+    if not isinstance(declared, str) or declared not in REAL_MASS_LOGARITHM_READINGS:
+        raise_real_mass_declaration(repr(declared))
+    return declared
+
+
+def raise_real_mass_declaration(value: str) -> None:
+    """The typed refusal of a declared reading that is neither reading."""
+
+    from pyamplicol.loops.v2.refusals import LoopRequestUnsupportedValue
+
+    raise LoopRequestUnsupportedValue(
+        "real-mass-logarithms-declaration",
+        f"the model declares {REAL_MASS_LOGARITHMS_KEY} = {value}; it must be "
+        "exactly one of "
+        + ", ".join(repr(reading) for reading in REAL_MASS_LOGARITHM_READINGS),
+    )
+
+
+def real_mass_logarithm_reading(raw: RawLoopModel) -> str:
+    """``raw``'s reading of the sheet-shifted logarithm helpers at real
+    masses (the record above): its declared one, else "principal" when its
+    sheet certificate is recorded, else "source"."""
+
+    declared = declared_real_mass_logarithm_reading(raw)
+    if declared is not None:
+        return declared
+    if real_mass_sheet_certificate(raw) in REAL_MASS_PRINCIPAL_CERTIFICATES:
+        return "principal"
+    return "source"
+
+
 __all__ = [
     "LOOP_QCD_QED_SM_GMU_SCHEME",
     "LOOP_QCD_QED_SM_SCHEME",
     "LOOP_SM_SCHEME",
+    "REAL_MASS_LOGARITHMS_KEY",
+    "REAL_MASS_LOGARITHM_READINGS",
+    "REAL_MASS_PRINCIPAL_CERTIFICATES",
     "SHIPPED_LOOP_PROFILES",
     "ShippedLoopProfile",
+    "declared_real_mass_logarithm_reading",
+    "raise_real_mass_declaration",
+    "real_mass_logarithm_reading",
+    "real_mass_sheet_certificate",
     "shipped_loop_profile",
     "source_declarations_digest",
 ]

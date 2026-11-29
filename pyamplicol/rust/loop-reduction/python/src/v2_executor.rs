@@ -380,6 +380,8 @@ impl Trees {
             .map_err(|failure| {
                 if rusticol_core::loop_v2::trees::is_nonfinite_counterterm(&failure) {
                     NonFiniteCountertermError::new_err(failure.to_string())
+                } else if rusticol_core::loop_v2::trees::is_counterterm_branch(&failure) {
+                    CountertermBranchError::new_err(failure.to_string())
                 } else {
                     error(failure)
                 }
@@ -669,6 +671,11 @@ struct Evaluation {
     dipoles: Option<Vec<Values>>,
     families: Vec<Lanes>,
     check: Option<Vec<Lanes>>,
+    /// Per point and numerator column that has lanes, `(column, lanes,
+    /// sums)`: the column's lane integrals summed per Laurent coefficient in
+    /// lane order (`families`' order, from zero), the sums the Python
+    /// assembly forms from `families` (`lane_sums`).
+    lane_sums: Vec<Vec<(usize, usize, Values)>>,
     bare: Vec<Vec<Values>>,
     budget: Vec<Option<Vec<Reals>>>,
     /// Amplitude-mode plans (loop-induced): per point and (loop order,
@@ -741,6 +748,36 @@ fn real_values<T: Exchanged + Real>(values: &[T], zero: &T, bits: u32) -> Values
     )
 }
 
+/// Per numerator column that has lanes, `(column, lanes, sums)`: the
+/// column's lane integrals summed per Laurent coefficient in the lanes'
+/// order, each sum starting from zero, so that the sums are exactly those of
+/// adding the exported lanes one after another (`Evaluation::lane_sums`);
+/// columns in ascending order. A lane whose coefficient count differs from
+/// its column's first lane adds its common coefficients only.
+fn lane_sums<T: Exchanged + Real>(
+    lanes: &[(rusticol_core::loop_execution::v2::LaneKey, Vec<Complex<T>>)],
+    bits: u32,
+) -> Vec<(usize, usize, Values)> {
+    let mut columns: BTreeMap<usize, (usize, Vec<Complex<T>>)> = BTreeMap::new();
+    for (key, value) in lanes {
+        let (count, sums) = columns.entry(key.column).or_insert_with(|| {
+            let sums = value
+                .iter()
+                .map(|z| Complex::new(z.re.zero(), z.re.zero()))
+                .collect();
+            (0, sums)
+        });
+        *count += 1;
+        for (s, z) in sums.iter_mut().zip(value) {
+            *s += z;
+        }
+    }
+    columns
+        .into_iter()
+        .map(|(column, (count, sums))| (column, count, T::export(&sums, bits)))
+        .collect()
+}
+
 fn export_evaluation<T: Exchanged + Real>(
     results: Vec<PointResult<T>>,
     report: Report,
@@ -803,6 +840,10 @@ fn export_evaluation<T: Exchanged + Real>(
         columns,
         dipoles: None,
         families: results.iter().map(|r| lanes(&r.families)).collect(),
+        lane_sums: results
+            .iter()
+            .map(|r| lane_sums(&r.families, bits))
+            .collect(),
         check: checked.then(|| {
             results
                 .iter()
@@ -1170,12 +1211,14 @@ where
                 "selection masks need the executor's tree program (native inputs)",
             ));
         }
-        let (results, report) = py
-            .detach(|| executor.evaluate(&batch, &zero, backend, options))
-            .map_err(error)?;
-        return Ok(export_evaluation(
-            results, report, bits, None, None, None, None,
-        ));
+        return py.detach(|| {
+            let (results, report) = executor
+                .evaluate(&batch, &zero, backend, options)
+                .map_err(error)?;
+            Ok(export_evaluation(
+                results, report, bits, None, None, None, None,
+            ))
+        });
     }
     let trees = trees.ok_or_else(|| error("the executor has no tree program"))?;
     // The counterterm pole outputs are formed unless finite-only (the
@@ -1263,15 +1306,18 @@ where
             born: Vec::new(),
         };
         let started = std::time::Instant::now();
-        let native = trees.fill_part(
-            executor,
-            &filling,
-            range,
-            &mut sub,
-            poles,
-            bounds.fill_points,
-            &zero,
-        )?;
+        let fill_points = bounds.fill_points;
+        let native = py.detach(|| {
+            trees.fill_part(
+                executor,
+                &filling,
+                range,
+                &mut sub,
+                poles,
+                fill_points,
+                &zero,
+            )
+        })?;
         tree_seconds += started.elapsed().as_secs_f64();
         for (stage, seconds) in &native.seconds {
             match tree_parts.iter_mut().find(|(name, _)| name == stage) {
@@ -1361,15 +1407,17 @@ where
             kept.restrict(result);
         }
     }
-    let mut evaluation = export_evaluation(
-        results,
-        report,
-        bits,
-        born,
-        loop_born,
-        counterterms,
-        columns,
-    );
+    let mut evaluation = py.detach(|| {
+        export_evaluation(
+            results,
+            report,
+            bits,
+            born,
+            loop_born,
+            counterterms,
+            columns,
+        )
+    });
     evaluation.dipoles = correlations;
     evaluation.counterterm_kets = kets;
     evaluation.amplitude_rows = kept.map(|kept| kept.rows);
@@ -1501,7 +1549,22 @@ where
         .lock()
         .map_err(|_| error("a poisoned tree runtime"))?;
     let values = Trees::values(inputs)?;
-    let (_runtime, bound) = Trees::bind(&trees.program, &mut guard, &values, scales, zero)?;
+    // The masses alone: no branch guard of the counterterms decides them
+    // (`TreeProgram::bind_masses`; the evaluation checks the guards).
+    if !guard
+        .as_ref()
+        .is_some_and(|runtime| runtime.is::<TreeRuntime<T>>())
+    {
+        *guard = Some(Box::new(trees.program.runtime(zero).map_err(error)?));
+    }
+    let runtime = guard
+        .as_mut()
+        .and_then(|runtime| runtime.downcast_mut::<TreeRuntime<T>>())
+        .expect("a runtime of this carrier");
+    let bound = trees
+        .program
+        .bind_masses(runtime, &values, scales, zero)
+        .map_err(error)?;
     Ok((
         bound.masses.iter().map(ToString::to_string).collect(),
         bound
@@ -2024,6 +2087,54 @@ impl V2Executor {
     #[getter]
     fn has_trees(&self) -> bool {
         self.trees.is_some()
+    }
+
+    /// Refuse a binding (`parameters`: the exact external values in the tree
+    /// program's order, as an evaluation's ``inputs["parameters"]``) at
+    /// which a branch guard of the lowered counterterms that does not read
+    /// the scale breaks (`TreeProgram::check_counterterm_binding`, refusal
+    /// `counterterm-parameter-branch`): `CountertermBranchError` with the
+    /// refusal's text; nothing without a tree program or guards.
+    fn check_counterterm_binding(&self, parameters: Vec<String>) -> PyResult<()> {
+        let _unlock = pyamplicol::unlock();
+        let Some(trees) = &self.trees else {
+            return Ok(());
+        };
+        let values = rationals(parameters)?;
+        trees
+            .program
+            .check_counterterm_binding(&values)
+            .map_err(|failure| {
+                if rusticol_core::loop_v2::trees::is_counterterm_branch(&failure) {
+                    CountertermBranchError::new_err(failure.to_string())
+                } else {
+                    error(failure)
+                }
+            })
+    }
+
+    /// Whether a branch guard of the lowered counterterms reads the
+    /// renormalisation scale (decided per point: a batch of mixed scales
+    /// then runs per scale, `runtime.virtual.isolate_scale_failures`).
+    #[getter]
+    fn counterterm_guards_read_scale(&self) -> bool {
+        self.trees
+            .as_ref()
+            .is_some_and(|trees| trees.program.counterterm_guards_read_scale())
+    }
+
+    /// The number of legs of the plan's highest-point loop (its families'
+    /// largest propagator count; the floor weight's default,
+    /// `v2_stability::default_floor_weight`).
+    #[getter]
+    fn largest_loop(&self) -> usize {
+        self.executor
+            .plan()
+            .families
+            .iter()
+            .map(|family| family.propagators())
+            .max()
+            .unwrap_or(0)
     }
 
     /// The native tree inputs of a batch (needs a tree program): per point
@@ -2683,6 +2794,64 @@ pyo3::create_exception!(
 
 pyo3::create_exception!(
     _loop_reduction,
+    CountertermBranchError,
+    pyo3::exceptions::PyValueError,
+    "A binding or a batch refused because a branch guard of the lowered \
+     counterterms vanishes, is singular or cannot be decided there \
+     (`rusticol_core::loop_v2::trees::guards`, refusal \
+     `counterterm-parameter-branch`): the counterterms were lowered on the \
+     other side of a UFO cond or reglog. A guard that reads the scale is \
+     decided per point, so the Python runtimes re-run a refused batch per \
+     scale (`runtime.virtual.isolate_scale_failures`). A `ValueError`; its \
+     argument is the refusal's text."
+);
+
+/// The refusal message of `place` (a binding, an evaluation, the card in
+/// use) against the broken branch guards `broken` of the counterterms of
+/// `model` (`rusticol_core::loop_v2::trees::guards::message`: its key, rule
+/// and remedy are the listed refusal's): per guard its expression, the
+/// external parameter it is (or None), the values it reads (name, text) and
+/// its decision ("zero", "singular" or "undecided"). One text for the
+/// generation's refusal and the runtimes'.
+#[pyfunction]
+fn counterterm_branch_message(
+    model: &str,
+    place: &str,
+    broken: Vec<(String, Option<String>, Vec<(String, String)>, String)>,
+) -> PyResult<String> {
+    let _unlock = pyamplicol::unlock();
+    use rusticol_core::loop_v2::trees::guards::{Decision, Violation, message};
+    let broken = broken
+        .into_iter()
+        .map(|(expression, parameter, values, decision)| {
+            let decision = match decision.as_str() {
+                "zero" => Decision::Zero,
+                "singular" => Decision::Singular,
+                "undecided" => Decision::Undecided,
+                other => return Err(error(format!("unknown guard decision {other:?}"))),
+            };
+            Ok(Violation {
+                expression,
+                parameter,
+                values,
+                decision,
+            })
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    Ok(message(model, place, &broken))
+}
+
+/// The listed refusal's rule and remedy as the runtimes write them
+/// (`rusticol_core::loop_v2::trees::guards::{RULE, REMEDY}`).
+#[pyfunction]
+fn counterterm_branch_rule() -> (&'static str, &'static str) {
+    let _unlock = pyamplicol::unlock();
+    use rusticol_core::loop_v2::trees::guards::{REMEDY, RULE};
+    (RULE, REMEDY)
+}
+
+pyo3::create_exception!(
+    _loop_reduction,
     NonFiniteCountertermError,
     pyo3::exceptions::PyValueError,
     "A batch the tree program's parameter binding refuses because a \
@@ -2766,7 +2935,8 @@ type V2ArtifactPoint = (Option<(Vec<f64>, Vec<Vec<f64>>)>, Vec<String>);
 /// runtime the SDKs use (`rusticol_loop_reduction::v2_runtime::V2Runtime`):
 /// no Python generation or assembly, binary64. `momenta` are per point the
 /// physical momenta of every leg (`4 × legs` exact decimal or fraction
-/// strings), `scales` mu_R² per point, `parameters` the caller's model
+/// strings, in the order of the selected `process`: a mapped process's
+/// stored process is evaluated at the permuted momenta), `scales` mu_R² per point, `parameters` the caller's model
 /// parameter values (exact strings), `poles` the pole selection ("all",
 /// "none", "uv" or "ir"; True and False are "all" and "none"; a
 /// loop-induced process serves "all" and "none"), `reduction` the backend
@@ -2833,6 +3003,19 @@ fn evaluate_v2_artifact(
             if let Some(values) = &parameters {
                 runtime.set_parameters(values.iter().map(|(k, v)| (k.as_str(), v.as_str())))?;
             }
+            // The caller's momenta are in the selected process's leg order;
+            // a mapped process's stored process takes them permuted.
+            let momenta: Vec<Vec<_>> = momenta
+                .iter()
+                .map(|point| {
+                    let legs: Vec<&[_]> = point.chunks(4).collect();
+                    runtime
+                        .to_stored(&legs)
+                        .into_iter()
+                        .flat_map(|leg| leg.iter().cloned())
+                        .collect()
+                })
+                .collect();
             runtime.evaluate(&momenta, &scales, poles)
         })
         .map_err(error)?;
@@ -2889,6 +3072,203 @@ fn square_amplitudes(
         )
     })
     .map_err(error)
+}
+
+/// The counterterm kets of [`induced_squares`]: the loop orders of the
+/// amplitude vectors (the executor's slots first), the ket components per
+/// row and, per kept component in layout order, `(component, basis element,
+/// Laurent index, loop order, 3^(N_c power))`.
+type KetLayout = (usize, usize, Vec<(usize, usize, usize, usize, f64)>);
+
+/// One loop-induced point of [`induced_squares`]: `(slots, kets, average)`:
+/// its slot values, its counterterm kets (or None) and its average.
+type InducedPoint = (Vec<Vec<[f64; 2]>>, Option<Vec<[f64; 2]>>, f64);
+
+/// |A|^2 of every binary64 point of a loop-induced batch from the
+/// executor's own outputs (`V2Executor.evaluate`'s `amplitudes` and
+/// `counterterm_kets`), in one call: per point `(slots, kets, average)`.
+/// Per (loop order, row) the amplitude vector is `0 + a_bare`, plus the
+/// counterterm ket `sum_j value_j * 3^nc_j` where the point has kets, each
+/// product `(re p - im 0, re 0 + im p)` and every sum in the order and with
+/// the zeros of the Python assembly (`loops.v2.induced`: `read_native`,
+/// `native_kets`, `add_amplitudes`), then squared on the colour metric by
+/// [`square_amplitudes`]'s routine over the squared loop orders `square`
+/// (each the vector order it reads, or None: zero). Bitwise the Python
+/// assembly's squares.
+#[pyfunction]
+#[pyo3(signature = (points, rows, basis, width, slots, kets, square, metric, sectors))]
+#[allow(clippy::too_many_arguments)]
+fn induced_squares(
+    py: Python<'_>,
+    points: Vec<InducedPoint>,
+    rows: usize,
+    basis: usize,
+    width: usize,
+    slots: usize,
+    kets: KetLayout,
+    square: Vec<Option<usize>>,
+    metric: Vec<[f64; 2]>,
+    sectors: Vec<Vec<(usize, usize)>>,
+) -> PyResult<Vec<Vec<Vec<f64>>>> {
+    let _unlock = pyamplicol::unlock();
+    let (orders, components, entries) = kets;
+    let metric: Vec<Complex<f64>> = metric
+        .iter()
+        .map(|[re, im]| Complex::new(*re, *im))
+        .collect();
+    py.detach(|| {
+        let zero = Complex::new(0.0, 0.0);
+        points
+            .iter()
+            .map(|(cells, values, average)| {
+                if cells.len() != slots * rows * basis {
+                    return Err(error(
+                        "amplitude slots per (loop order, row, basis element)",
+                    ));
+                }
+                // Per (loop order, row): the vector `0 + a_bare` (the executor's
+                // slots), then plus its counterterm ket.
+                let mut total: Vec<Option<Vec<Vec<Complex<f64>>>>> = vec![None; orders * rows];
+                for o in 0..slots {
+                    for r in 0..rows {
+                        let base = (o * rows + r) * basis;
+                        total[o * rows + r] = Some(
+                            cells[base..base + basis]
+                                .iter()
+                                .map(|cell| {
+                                    let n = if width == 1 { 1 } else { width.min(cell.len()) };
+                                    cell[..n]
+                                        .iter()
+                                        .map(|[re, im]| zero + Complex::new(*re, *im))
+                                        .collect()
+                                })
+                                .collect(),
+                        );
+                    }
+                }
+                if let Some(values) = values {
+                    if values.len() != rows * components {
+                        return Err(error("counterterm kets per (row, ket component)"));
+                    }
+                    let mut ket: Vec<Option<Vec<Vec<Complex<f64>>>>> = vec![None; orders * rows];
+                    for r in 0..rows {
+                        for &(j, t, k, o, power) in &entries {
+                            let [re, im] = values[r * components + j];
+                            let vector = ket[o * rows + r]
+                                .get_or_insert_with(|| vec![vec![zero; width]; basis]);
+                            let product =
+                                Complex::new(re * power - im * 0.0, re * 0.0 + im * power);
+                            vector[t][k] += product;
+                        }
+                    }
+                    for (slot, vector) in ket.into_iter().enumerate() {
+                        let Some(vector) = vector else { continue };
+                        let out = total[slot].get_or_insert_with(|| vec![vec![zero; width]; basis]);
+                        for (entries, cell) in out.iter_mut().zip(&vector) {
+                            let n = if width == 1 {
+                                1
+                            } else {
+                                entries.len().min(cell.len())
+                            };
+                            entries.truncate(n);
+                            for (a, b) in entries.iter_mut().zip(cell) {
+                                *a += *b;
+                            }
+                        }
+                    }
+                }
+                let mut amplitudes = Vec::with_capacity(square.len() * rows * basis);
+                for &order in &square {
+                    for r in 0..rows {
+                        match order.and_then(|o| total[o * rows + r].as_ref()) {
+                            Some(vector) => amplitudes.extend(
+                                vector[..basis]
+                                    .iter()
+                                    .map(|cell| cell[..width.min(cell.len())].to_vec()),
+                            ),
+                            None => amplitudes.extend((0..basis).map(|_| vec![zero; width])),
+                        }
+                    }
+                }
+                rusticol_core::loop_v2::interference::square_amplitudes(
+                    &amplitudes,
+                    square.len(),
+                    rows,
+                    basis,
+                    width,
+                    &metric,
+                    &sectors,
+                    average,
+                )
+                .map_err(error)
+            })
+            .collect()
+    })
+}
+
+/// The squares of one point's binary64 amplitude vectors on several
+/// (rows, metric) forms in one call (`loops.v2.induced_observables`'s
+/// resolved outputs): `amplitudes` per (squared loop order, row, basis
+/// element) over every row of the point, and per job the rows it reads
+/// (ascending indices) and its metric; each job is [`square_amplitudes`] of
+/// the same vectors restricted to its rows, bitwise.
+#[pyfunction]
+#[pyo3(signature = (amplitudes, orders, rows, basis, width, metrics, jobs, sectors, average))]
+#[allow(clippy::too_many_arguments)]
+fn square_row_forms(
+    py: Python<'_>,
+    amplitudes: Vec<Vec<[f64; 2]>>,
+    orders: usize,
+    rows: usize,
+    basis: usize,
+    width: usize,
+    metrics: Vec<Vec<[f64; 2]>>,
+    jobs: Vec<(Vec<usize>, usize)>,
+    sectors: Vec<Vec<(usize, usize)>>,
+    average: f64,
+) -> PyResult<Vec<Vec<Vec<f64>>>> {
+    let _unlock = pyamplicol::unlock();
+    let complex = |values: &[[f64; 2]]| {
+        values
+            .iter()
+            .map(|[re, im]| Complex::new(*re, *im))
+            .collect::<Vec<_>>()
+    };
+    if amplitudes.len() != orders * rows * basis {
+        return Err(error("amplitudes per (loop order, row, basis element)"));
+    }
+    let amplitudes: Vec<Vec<Complex<f64>>> = amplitudes.iter().map(|cell| complex(cell)).collect();
+    let metrics: Vec<Vec<Complex<f64>>> = metrics.iter().map(|m| complex(m)).collect();
+    py.detach(|| {
+        jobs.iter()
+            .map(|(kept, metric)| {
+                let metric = metrics
+                    .get(*metric)
+                    .ok_or_else(|| error("a job's metric outside the metrics"))?;
+                let mut restricted = Vec::with_capacity(orders * kept.len() * basis);
+                for o in 0..orders {
+                    for &r in kept {
+                        if r >= rows {
+                            return Err(error("a job's row outside the rows"));
+                        }
+                        let base = (o * rows + r) * basis;
+                        restricted.extend(amplitudes[base..base + basis].iter().cloned());
+                    }
+                }
+                rusticol_core::loop_v2::interference::square_amplitudes(
+                    &restricted,
+                    orders,
+                    kept.len(),
+                    basis,
+                    width,
+                    metric,
+                    &sectors,
+                    &average,
+                )
+                .map_err(error)
+            })
+            .collect()
+    })
 }
 
 /// The stored records of a Born-interfered process's resolved set
@@ -3089,6 +3469,8 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(selection_template, module)?)?;
     module.add_function(wrap_pyfunction!(resolved_subset, module)?)?;
     module.add_function(wrap_pyfunction!(square_amplitudes, module)?)?;
+    module.add_function(wrap_pyfunction!(induced_squares, module)?)?;
+    module.add_function(wrap_pyfunction!(square_row_forms, module)?)?;
     module.add_function(wrap_pyfunction!(compile_v2_plane, module)?)?;
     module.add(
         "PlaneMismatchError",
@@ -3098,6 +3480,12 @@ pub(super) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
         "NonFiniteCountertermError",
         module.py().get_type::<NonFiniteCountertermError>(),
     )?;
+    module.add(
+        "CountertermBranchError",
+        module.py().get_type::<CountertermBranchError>(),
+    )?;
+    module.add_function(wrap_pyfunction!(counterterm_branch_message, module)?)?;
+    module.add_function(wrap_pyfunction!(counterterm_branch_rule, module)?)?;
     module.add_function(wrap_pyfunction!(native_library_key_active, module)?)?;
     module.add_function(wrap_pyfunction!(admit_v2_artifact, module)?)?;
     module.add_function(wrap_pyfunction!(admit_v2_artifact_program, module)?)?;

@@ -44,6 +44,7 @@ from pyamplicol.api.virtual_results import (
     splits_poles,
 )
 from pyamplicol.config import PoleSelection, R2Strategy
+from pyamplicol.config.errors import SymbolTableError
 from pyamplicol.config.models import ON_FAILURE
 from pyamplicol.correlators import (
     ColorCorrelator,
@@ -314,14 +315,21 @@ def isolate_scale_failures(
     the batch runs again per exact mu_R^2, and the points of a failing scale
     fail alone with that reason, a numerical failure of their own (as the
     Python reference path fails them, ``scalar_bindings.SourceBindingFailure``);
-    the other points keep their results."""
+    the other points keep their results. So with a branch guard of the
+    lowered counterterms that a point's scale breaks (the binding refuses the
+    batch with the typed ``CountertermBranchError``, refusal
+    ``counterterm-parameter-branch``, ``loop_v2/trees_guards.rs``): those
+    points fail alone with the refusal as their reason."""
 
     from fractions import Fraction
 
     def scale_failure(error: ValueError) -> bool:
         from pyamplicol.loops.native import load_loop_native
 
-        return isinstance(error, load_loop_native().NonFiniteCountertermError)
+        native = load_loop_native()
+        return isinstance(
+            error, (native.NonFiniteCountertermError, native.CountertermBranchError)
+        )
 
     try:
         return run(list(range(len(scales))))
@@ -348,7 +356,15 @@ def isolate_scale_failures(
                     results[index] = found[local]
                 failures.update({indices[k]: reasons for k, reasons in failed.items()})
                 continue
-        reason = f"mu_r2 = {scales[indices[0]]}: {failure}"
+        from pyamplicol.loops.native import load_loop_native
+
+        # A branch guard's refusal names the scale itself (one text in
+        # every runtime); another failure is prefixed with it.
+        reason = (
+            str(failure)
+            if isinstance(failure, load_loop_native().CountertermBranchError)
+            else f"mu_r2 = {scales[indices[0]]}: {failure}"
+        )
         failures.update({index: [reason] for index in indices})
     return results, failures
 
@@ -358,6 +374,8 @@ def _invoke(
 ) -> Any:
     try:
         return operation(*args, **kwargs)
+    except SymbolTableError:
+        raise
     except Exception as error:
         for name, public in (
             ("VirtualArtifactError", ArtifactError),
@@ -481,6 +499,7 @@ def v2_public_estimate(
         # A requested check that did not run at the point, with its reason
         # (the cross-backend check where the other backend fails the point).
         not_run=tuple(getattr(estimate, "not_run", {}).items()),
+        floor_weight=getattr(estimate, "floor_weight", None),
     )
 
 
@@ -614,6 +633,10 @@ class V2ObservablesRuntime:
     # bound masses; None: the masses the slice's native column executors
     # bind from their Python inputs (``assemble._leg_masses``).
     kinematics_masses: Any = None
+    # The shell-consistency screen's masses (``kinematics.shell_check``'s
+    # provider; an artifact runtime's ``_shell_masses``, which builds no
+    # executor): None, the slice's (``_slice_masses``).
+    shell_masses: Any = None
 
     def __init__(
         self,
@@ -625,6 +648,9 @@ class V2ObservablesRuntime:
         executor: Literal["native", "python"] = "native",
         member: Any = None,
         mapping: str | None = None,
+        flows: Sequence[Any] | None = None,
+        flow_reference: bool | None = None,
+        flow_colours: Mapping[int, int] | None = None,
         lanes: int | None = None,
         threads: int | None = None,
     ) -> None:
@@ -636,6 +662,16 @@ class V2ObservablesRuntime:
         # How the member is served, for messages (the artifact's selector
         # knows it; ``_mapping_kind`` otherwise).
         self._mapping = mapping
+        # The leading-colour flows a selection names, on the member's labels
+        # when given (an artifact runtime's ``_public_flows``); None: the
+        # observables' own, read on the member's labels (``_member_flows``).
+        self._flows = None if flows is None else tuple(flows)
+        # Whether a mapped process's flow ordinals are refused (given with
+        # ``flows`` by an artifact runtime; None: read from the slice).
+        self._flow_reference = flow_reference
+        # A mapped process's legs' colour representations (an artifact
+        # runtime's): a flow ID in another valid spelling selects the flow.
+        self._flow_colours = None if flow_colours is None else dict(flow_colours)
         self._executor = executor
         self._native_options = {
             key: value
@@ -924,6 +960,7 @@ class V2ObservablesRuntime:
         precision: Any,
         setting: str | None,
         binary64: bool | None,
+        parameters: Mapping[str, str] | None = None,
     ) -> tuple[list[Any], list[Any]]:
         """One carrier's points of a call and their kinematics records
         (m-lit lit-psimprove, ``kinematics.LevelImprover``): the caller's
@@ -940,13 +977,78 @@ class V2ObservablesRuntime:
             precision.arithmetic
         ):
             return points, [None] * len(points)
-        provider = self.kinematics_masses or self._slice_masses
+        from functools import partial
+
+        # The call's one parameter snapshot (``parameters``).
+        provider = partial(
+            self.kinematics_masses or self._slice_masses, parameters=parameters
+        )
         legs = self._observables.slice.blocks.process.legs
         improver = LevelImprover(settings, initial_count(legs), provider)
         return improver.level(points, scales, precision)
 
+    def _shell(
+        self,
+        momenta: Any,
+        points: list[Any],
+        scales: list[str],
+        precision: Any,
+        reduction: VirtualReduction | None,
+        parameters: Mapping[str, str] | None = None,
+        native_key: tuple[Any, ...] | None = None,
+    ) -> Any:
+        """The shell-consistency screen (``kinematics.shell_check``) on one
+        carrier's points of a call (the caller's legs, after ``_improve``;
+        ``momenta`` as supplied) against the masses the call binds, at the
+        call's point target; None in the unchecked mode (nothing measured)."""
+
+        from pyamplicol.kinematics import input_roundoff, shell_check
+        from pyamplicol.loops.v2.reduction import default_target
+
+        if reduction is not None and reduction.unchecked:
+            return None
+        target = (
+            default_target()
+            if reduction is None or reduction.target is None
+            else reduction.target
+        )
+        from functools import partial
+
+        # The call's one parameter snapshot (``parameters``): the masses the
+        # evaluation binds at the parameters it evaluates with.
+        provider: Any = partial(
+            self.shell_masses or self._slice_masses, parameters=parameters
+        )
+        bind = None
+        if self._executor == "native" and native_key is not None:
+            # The masses the call's own column executor binds (``leg_masses``:
+            # its native tree program's binding, read in the carrier of the
+            # evaluation; the set is the one ``_run`` evaluates, built once).
+            bind = getattr(self._native_columns(native_key), "leg_masses", None)
+        if callable(bind):
+
+            def provider(
+                precision: Any, point: Any, scale: Any, count: int
+            ) -> list[Any]:
+                del count
+                return list(bind(point, scale, parameters, precision))
+
+        return shell_check(
+            points,
+            scales,
+            precision,
+            provider,
+            float(target),
+            input_roundoff(momenta),
+        )
+
     def _slice_masses(
-        self, precision: Any, point: Any, scale: Any, count: int
+        self,
+        precision: Any,
+        point: Any,
+        scale: Any,
+        count: int,
+        parameters: Mapping[str, str] | None = None,
     ) -> list[Any]:
         """The legs' squared masses the slice's native column executors
         bind (their Python inputs, ``assemble._leg_masses``), on the caller's
@@ -956,9 +1058,10 @@ class V2ObservablesRuntime:
 
         del point, count
         slice_ = self._observables.slice
-        with self._lock:
-            parameters = dict(self._parameters)
-        values = slice_._point_parameters(parameters, _fraction(scale), precision)
+        if parameters is None:
+            with self._lock:
+                parameters = dict(self._parameters)
+        values = slice_._point_parameters(dict(parameters), _fraction(scale), precision)
         masses = list(_leg_masses(slice_, values, precision.working_digits))
         member = self._member
         return masses if member is None else [masses[leg] for leg in member.legs]
@@ -1079,7 +1182,16 @@ class V2ObservablesRuntime:
         served: Mapping[int, VirtualReduction] | None = None,
         lane_rescue: tuple[tuple[str, int], ...] = (),
         added: bool = False,
+        shell: Any = None,
     ) -> VirtualLaneDiagnostic:
+        # The shell-consistency screen's measure and mark of the point
+        # (``kinematics.shell_check``), in every lane as it is built.
+        mass_shell = None if shell is None else shell.defects[index]
+        mark = (
+            ()
+            if shell is None or index not in shell.reasons
+            else (shell.reasons[index],)
+        )
         bits = {"double": 53, "double-double": 106}.get(arithmetic) or math.ceil(
             precision.digits * math.log2(10)
         )
@@ -1104,6 +1216,7 @@ class V2ObservablesRuntime:
                     ),
                 ),
                 reduction=reduction,
+                mass_shell=mass_shell,
             )
         best = None if reduction is None else reduction.best_effort
         if best is not None:
@@ -1114,13 +1227,16 @@ class V2ObservablesRuntime:
                 arithmetic,  # type: ignore[arg-type]
                 bits,
                 False,
-                f"v2 {executor} executor; {best_effort_detail(best)}",
+                f"v2 {executor} executor; {best_effort_detail(best)}"
+                + "".join(f"; accuracy not established: {r}" for r in mark),
                 failures=(
                     VirtualFailureDiagnostic(
                         index, None, None, None, "v2-evaluation", best.refusal
                     ),
                 ),
                 reduction=reduction,
+                mass_shell=mass_shell,
+                uncertified=mark,
             )
         from pyamplicol.api.virtual_results import (
             VirtualReductionRescue,
@@ -1146,6 +1262,7 @@ class V2ObservablesRuntime:
             # the reduction's own record of lanes served without accuracy
             # evidence: its values are returned, never certified.
             uncertified = (*uncertified, PYTHON_REFERENCE_UNCERTIFIED)
+        uncertified = (*uncertified, *mark)
         return VirtualLaneDiagnostic(
             "success",
             arithmetic,  # type: ignore[arg-type]
@@ -1162,6 +1279,7 @@ class V2ObservablesRuntime:
             + uncertified_detail(uncertified),
             reduction=reduction,
             lane_rescue=rescue,
+            mass_shell=mass_shell,
             reduction_rescue=own_rescue,
             uncertified=uncertified,
         )
@@ -1186,10 +1304,12 @@ class V2ObservablesRuntime:
         reductions: Mapping[str, VirtualReduction] | None = None,
         served: Mapping[int, VirtualReduction] | None = None,
         rescues: Sequence[Any] | None = None,
+        shell: Any = None,
     ) -> VirtualEvaluation:
         """``results``: one output per point; ``rescues``: per point its lane
         rescue when ``results`` are outputs taken from each point's mapping
-        (``plan_export.RescuedOutputs``; else read from the result)."""
+        (``plan_export.RescuedOutputs``; else read from the result);
+        ``shell``: the call's mass-shell measure (``kinematics.ShellCheck``)."""
 
         born_orders = self._default_born_orders()
         checked = checks is not None and checks.enabled
@@ -1215,6 +1335,7 @@ class V2ObservablesRuntime:
                         failures.get(index, ["failed"]),
                         reductions,
                         served,
+                        shell=shell,
                     )
                 )
                 continue
@@ -1264,6 +1385,7 @@ class V2ObservablesRuntime:
                     index,
                     reductions=reductions,
                     served=served,
+                    shell=shell,
                     lane_rescue=(
                         getattr(result, "lane_rescue", ())
                         if rescues is None
@@ -1299,20 +1421,83 @@ class V2ObservablesRuntime:
 
     def selection_catalogue(self) -> Any:
         """The helicity rows and leading-colour flows a selection names
-        (``loops.v2.selection.Catalogue``; no flows below leading colour)."""
+        (``loops.v2.selection.Catalogue``; no flows below leading colour).
+        A mapped process names its own: its rows in its resolved order
+        (``evaluate_resolved``) and its flows read on its labels
+        (``_member_flows``); ``_stored_rows`` reads its rows back on the
+        representative's legs, its flows keep their Born basis elements."""
 
         from pyamplicol.loops.v2 import selection
 
         with self._lock:
             if self._catalogue is None:
-                observables = self._observables
-                flows = getattr(observables, "flows", None)
-                if flows is None:
-                    flows = selection.slice_flows(observables.slice)
+                rows = tuple(self._observables.rows)
+                if self._member is not None:
+                    rows = tuple(sorted(self._member.row(row) for row in rows))
                 self._catalogue = selection.Catalogue(
-                    tuple(observables.rows), tuple(flows)
+                    rows,
+                    self._member_flows(),
+                    ordinals=not self._referenced_member(),
+                    colours=self._flow_colours,
                 )
             return self._catalogue
+
+    def _referenced_member(self) -> bool:
+        """Whether a mapped process's flow ordinals are refused (given by an
+        artifact runtime, ``V2VirtualRuntime._ordinals_refused``; a slice's
+        member with a reference colour order keeps the stored order): its
+        flows are then selected by ID only (``Catalogue.ordinals``)."""
+
+        member = self._member
+        if member is None or not member.alias:
+            return False
+        if self._flow_reference is not None:
+            return self._flow_reference
+        chosen = self._observables.slice.request.selection
+        return chosen is not None and chosen.color_order is not None
+
+    def _member_flows(self) -> tuple[Any, ...]:
+        """The leading-colour flows on the selected process's labels: the
+        given ones (``flows``), else the observables' (a slice's,
+        ``selection.slice_flows``), read on a permuted member's labels in the
+        tree engine's spelling and order (``selection.member_flows``)."""
+
+        from pyamplicol.loops.v2 import selection
+
+        if self._flows is not None:
+            return self._flows
+        observables = self._observables
+        flows = getattr(observables, "flows", None)
+        if flows is None:
+            flows = selection.slice_flows(observables.slice)
+        member = self._member
+        if member is None or not member.alias:
+            return tuple(flows)
+        slice_ = observables.slice
+        # The process legs' colour roles (``processes.ir.ProcessLegIR``) as
+        # outgoing representations.
+        roles = {"fundamental": 3, "antifundamental": -3, "adjoint": 8}
+        colours = {
+            int(leg.label): roles.get(str(leg.color_role), 1)
+            for leg in slice_.blocks.process.legs
+        }
+        chosen = slice_.request.selection
+        return selection.member_flows(
+            flows,
+            member.legs,
+            colours,
+            keep_order=chosen is not None and chosen.color_order is not None,
+        )
+
+    def _stored_rows(self, rows: frozenset[Any] | None) -> frozenset[Any] | None:
+        """A mapped process's selected helicity rows (its own legs) as the
+        representative's rows they relabel (``FlavourMember.row``)."""
+
+        member = self._member
+        if rows is None or member is None:
+            return rows
+        stored = {member.row(row): row for row in self._observables.rows}
+        return frozenset(stored[row] for row in rows)
 
     def evaluate(
         self,
@@ -1411,6 +1596,8 @@ class V2ObservablesRuntime:
                 stability_checks=options.pop("stability_checks", None),
             ),
         )
+        # The entry's parameter snapshot (``_snapshot``), if passed down.
+        given = options.pop("_parameters", None)
         v2_options(on_failure=on_failure, **options)
         points, scales = _inputs(momenta, mu_r2, self.external_count)
         if reductions is None and any(
@@ -1442,10 +1629,18 @@ class V2ObservablesRuntime:
                 for item in policy.levels
             }
 
+        # Every level from the caller's own representation (a float stays a
+        # binary64 for the shell screen's input roundoff, ``kinematics.
+        # input_roundoff``; the values are those of ``points``), and on ONE
+        # parameter snapshot taken at the policy's entry (every rung, every
+        # route: a concurrent set_model_parameters acts on later calls only).
+        supplied = list(momenta)
+        snapshot = self._snapshot(given)
+
         def level(indices: tuple[int, ...], rung: Any) -> VirtualEvaluation:
             chosen = None if reductions is None else reductions[rung]
             return self.evaluate(
-                [points[i] for i in indices],
+                [supplied[i] for i in indices],
                 mu_r2=[scales[i] for i in indices],
                 arithmetic=rung.arithmetic,
                 precision=rung.precision,
@@ -1464,21 +1659,22 @@ class V2ObservablesRuntime:
                 reductions=None if chosen is None else {rung.arithmetic: chosen},
                 kinematics_improvement=kinematics_improvement,
                 kinematics_improvement_binary64=kinematics_improvement_binary64,
+                _parameters=snapshot,
                 **options,
             )
 
         return rescue(policy, len(points), level, on_failure=on_failure)
 
-    def _refuse_member_selection(self) -> None:
-        member = self._member
-        if member is None:
-            return
-        kind = self._mapping or _mapping_kind(member)
-        raise CompatibilityError(
-            f"helicity and colour-flow selection of {kind} ({member.process!r}, "
-            f"served by {member.representative!r}) is not available; select on "
-            "its representative process"
-        )
+    def _snapshot(self, given: Mapping[str, str] | None = None) -> dict[str, str]:
+        """The call's one immutable parameter snapshot: the one taken at the
+        public entry (``given``: an artifact runtime's, or a rescue
+        policy's, passed down as the private option ``_parameters`` to every
+        level), else the runtime's current parameters."""
+
+        if given is not None:
+            return dict(given)
+        with self._lock:
+            return dict(self._parameters)
 
     def _require_selection(
         self,
@@ -1559,23 +1755,38 @@ class V2ObservablesRuntime:
 
         from pyamplicol.loops.v2 import selection as lc
 
+        # The entry's parameter snapshot (``_snapshot``), if passed down.
+        given = options.pop("_parameters", None)
         poles, checks = v2_options(on_failure=on_failure, **options)
         observables = self._observables
         self._require_selection(helicities, color_flows)
-        self._refuse_member_selection()
+        # A mapped process names its own rows and flows; the column reads
+        # the representative's rows and Born basis elements.
         rows, basis = self.selection_catalogue().resolve(helicities, color_flows)
-        column = lc.column(rows, basis)
+        column = lc.column(self._stored_rows(rows), basis)
         arithmetic, carrier = self._precision(arithmetic, precision)
         points, scales = _inputs(momenta, mu_r2, self.external_count)
+        # One immutable parameter snapshot for the call (the entry's, passed
+        # down, else taken here): the improvement, the screen and the
+        # evaluation all take it.
+        parameters = self._snapshot(given)
         points, kinematics = self._improve(
             points,
             scales,
             carrier,
             kinematics_improvement,
             kinematics_improvement_binary64,
+            parameters,
         )
-        with self._lock:
-            parameters = dict(self._parameters)
+        shell = self._shell(
+            momenta,
+            points,
+            scales,
+            carrier,
+            None if reductions is None else reductions[arithmetic],
+            parameters,
+            (lc.SELECTION, column),
+        )
         settings = {
             "parameters": parameters,
             "precision": carrier,
@@ -1583,10 +1794,12 @@ class V2ObservablesRuntime:
             "stability": checks.to_checks() if checks.enabled else None,
         }
 
+        member = self._member
+
         def python(point: Any, scale: Any, _spin: Any) -> Any:
             return observables._run(
                 [column],
-                point,
+                point if member is None else member.point(point),
                 scale,
                 settings["parameters"],
                 settings["precision"],
@@ -1623,6 +1836,7 @@ class V2ObservablesRuntime:
                 reductions,
                 served,
                 [getattr(result, "lane_rescue", ()) for result in per_point],
+                shell,
             ),
             kinematics,
         )
@@ -1653,19 +1867,25 @@ class V2ObservablesRuntime:
         their seed columns (one dressing per point and source assignment; one
         native batch per source assignment, ``_correlated_batches``)."""
 
+        # The entry's parameter snapshot (``_snapshot``), if passed down.
+        given = options.pop("_parameters", None)
         selection, checks = v2_options(on_failure=on_failure, **options)
         arithmetic, carrier = self._precision(arithmetic, precision)
         points, scales = _inputs(momenta, mu_r2, self.external_count)
+        # One immutable parameter snapshot for the call (the entry's, passed
+        # down, else taken here): the improvement, the screen and the
+        # evaluation all take it.
+        parameters = self._snapshot(given)
         points, kinematics = self._improve(
             points,
             scales,
             carrier,
             kinematics_improvement,
             kinematics_improvement_binary64,
+            parameters,
         )
+        shell = None
         groups, sources = self._spin_groups(requests, len(points))
-        with self._lock:
-            parameters = dict(self._parameters)
         settings = {
             "parameters": parameters,
             "precision": carrier,
@@ -1677,6 +1897,18 @@ class V2ObservablesRuntime:
         for outputs, spins, python, labels in self._correlated_batches(
             requests, groups, sources, len(points), settings
         ):
+            if shell is None:
+                # (The masses every column set's executor binds alike: the
+                # first batch's.)
+                shell = self._shell(
+                    momenta,
+                    points,
+                    scales,
+                    carrier,
+                    None if reductions is None else reductions[arithmetic],
+                    parameters,
+                    ("correlated", outputs),
+                )
             per_point, failures, served = self._run(
                 ("correlated", outputs),
                 python,
@@ -1705,6 +1937,7 @@ class V2ObservablesRuntime:
                         reductions,
                         served,
                         [getattr(results, "lane_rescue", ()) for results in per_point],
+                        shell,
                     ),
                     kinematics,
                 )
@@ -1812,18 +2045,25 @@ class V2ObservablesRuntime:
         ``color_resolution`` is a loop-induced process's colour axis
         (``V2InducedObservablesRuntime``)."""
 
+        # The entry's parameter snapshot (``_snapshot``), if passed down.
+        given = options.pop("_parameters", None)
         selection, checks = v2_options(on_failure=on_failure, **options)
         with_poles = computes_poles(selection)
         split = splits_poles(selection)
         observables = self._observables
         arithmetic, carrier = self._precision(arithmetic, precision)
         points, scales = _inputs(momenta, mu_r2, self.external_count)
+        # One immutable parameter snapshot for the call (the entry's, passed
+        # down, else taken here): the improvement, the screen and the
+        # evaluation all take it.
+        parameters = self._snapshot(given)
         points, kinematics = self._improve(
             points,
             scales,
             carrier,
             kinematics_improvement,
             kinematics_improvement_binary64,
+            parameters,
         )
         rows = observables.rows
         if self._member is not None:
@@ -1834,16 +2074,18 @@ class V2ObservablesRuntime:
         kept = basis = None
         if helicities or color_flows:
             self._require_selection(helicities, color_flows, resolved=True)
-            self._refuse_member_selection()
-            kept, basis = self.selection_catalogue().resolve(helicities, color_flows)
-            if kept is not None:
-                chosen = [k for k, row in enumerate(rows) if row in kept]
+            selected, basis = self.selection_catalogue().resolve(
+                helicities, color_flows
+            )
+            if selected is not None:
+                chosen = [k for k, row in enumerate(rows) if row in selected]
                 rows = tuple(rows[k] for k in chosen)
                 helicity_ids = tuple(helicity_ids[k] for k in chosen)
+            # The column set reads the representative's rows (a mapped
+            # process's are its own, ``_stored_rows``).
+            kept = self._stored_rows(selected)
             if basis is not None:
                 components = tuple(b for b in components if b in basis)
-        with self._lock:
-            parameters = dict(self._parameters)
         settings = {
             "parameters": parameters,
             "precision": carrier,
@@ -1857,8 +2099,18 @@ class V2ObservablesRuntime:
                 point, scale, resolution=resolution, **settings
             ).entries
 
+        key = self._resolved_key(resolution, kept, basis)
+        shell = self._shell(
+            momenta,
+            points,
+            scales,
+            carrier,
+            None if reductions is None else reductions[arithmetic],
+            parameters,
+            key,
+        )
         entries, failures, served = self._run(
-            self._resolved_key(resolution, kept, basis),
+            key,
             python,
             points,
             scales,
@@ -1895,6 +2147,7 @@ class V2ObservablesRuntime:
                         failures.get(index, ["failed"]),
                         reductions,
                         served,
+                        shell=shell,
                     )
                 )
                 continue
@@ -1936,6 +2189,7 @@ class V2ObservablesRuntime:
                     served=served,
                     lane_rescue=getattr(result, "lane_rescue", ()),
                     added=_rescaled_added(checks),
+                    shell=shell,
                 )
             )
             estimates.append(
@@ -2092,10 +2346,11 @@ class V2InducedObservablesRuntime(V2ObservablesRuntime):
                 self._catalogue = selection.Catalogue(tuple(rows), ())
             return self._catalogue
 
-    def _refuse_member_selection(self) -> None:
-        """A mapped process selects its own helicity rows
-        (``selection_catalogue``) and has no colour flows
-        (``_require_selection``)."""
+    def _stored_rows(self, rows: frozenset[Any] | None) -> frozenset[Any] | None:
+        """A loop-induced process's columns read a mapped process's own rows
+        (``InducedObservables.native_columns`` relabels them)."""
+
+        return rows
 
     def _require_selection(
         self,

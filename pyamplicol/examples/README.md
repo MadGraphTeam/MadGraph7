@@ -438,8 +438,9 @@ Steering:
   `--set evaluation.reduction=ninjars` or `--set check.points=4`.
 * **Points**: `evaluate` and `profile` draw flat (RAMBO on diet) phase-space points
   when no momenta file is given: `[evaluation.phase_space] points` (2),
-  `seed` (1; point i from seed + i) and `sqrt_s` (default: the artifact's
-  validation-point energy), with mu_r^2 = s per point; `--momenta FILE`
+  `seed` (1; point i from seed + i) and `sqrt_s` (default: the generation's
+  convention on the bound masses, max(1000, final threshold + 100) for
+  massless beams), with mu_r^2 = s per point; `--momenta FILE`
   evaluates given points instead. Example:
   `pyamplicol loop_generate.toml evaluate --output=./my_loop_output --set
   evaluation.phase_space.points=5 --set evaluation.phase_space.sqrt_s=2000`.
@@ -514,11 +515,13 @@ The walkthrough steps, in order:
    corrections and the Ward identity of every external gluon and photon; the
    loop-induced finiteness and Ward probes; the Goldstone-equivalence probe
    where it applies (otherwise its row reads "not applicable" with the
-   reason). A row double-double cannot decide (its residual above the
-   criterion while within ten times its own estimate) is re-run alone in
-   arbitrary precision at the digits derived from the shortfall
-   (`--arbitrary-digits` sets them); one still undecided there reads
-   "undecided" and fails the check (exit 1). The Ward rows of a request with
+   reason). Every row passes iff its residue R < K P, P its physical
+   reference, K `--tolerance` (default: the requested relative accuracy,
+   1e-5; a known-zero reference: R < K T, term-relative); a
+   row binary64 does not pass runs in double-double, and a Born-interfered
+   row double-double does not pass runs alone in arbitrary precision
+   (`--arbitrary-digits` sets the digits), whose verdict is the row's. The
+   Ward rows of a request with
    electroweak corrections and an on-shell zero-width external massive quark
    read "not applicable" (its Ward identity is not guaranteed there; Ward
    rows are not split by squared-order sector). See [the command-line guide](../docs/user/command-line-interface.md#check).

@@ -31,6 +31,7 @@ print(pyamplicol.__version__)
 | `group_processes` | Group the subprocesses of an artifact with equal matrix elements. |
 | `pyamplicol.api.check` | Pole and Ward checks of a one-loop request, regenerated in memory (`pyamplicol check`). |
 | `generate`, `load`, `benchmark` | One-shot convenience functions. |
+| `reserve_symbols` | Reserve pyAmpliCol's aligned Symbolica symbols now (optional; see [Symbolica symbols in one process](#symbolica-symbols-in-one-process)). |
 
 The shipped scripts under
 [`examples/python/`](https://github.com/MadGraphTeam/pyamplicol/tree/main/examples/python)
@@ -407,7 +408,14 @@ checks** (one rotation, the reduction-direction check and the rescaled
 check; importable as `pyamplicol.loops.v2.stability.RECOMMENDED_CHECKS`).
 Stability checks are off by default (no estimate is returned then); the
 reduction backends' own acceptance and refusal checks stay on unless
-`reduction_unchecked=True`. How these checks, the lane rescue and the
+`reduction_unchecked=True`. `VirtualStabilityChecks(..., floor_weight=)`
+(and `VirtualRescueLevel(..., floor_weight=)`) weighs the first-order term
+of a loop-induced estimate's rounding floor: unset, the process's default
+by the highest-point loop it reduces (1 up to pentagons, 2^-6 for
+hexagons, 2^-12 from heptagons, a typical one-digit overestimate on
+strongly cancelling processes); 1 the calibrated coverage; 0 the checks
+alone; each estimate reports the weight it used
+([configuration](configuration.md#runtime-options)). How these checks, the lane rescue and the
 rescue stack fit together, and how to turn each one off:
 [The stability machinery, end to end](#the-stability-machinery-end-to-end).
 
@@ -1344,10 +1352,12 @@ selections ([Native APIs](native-apis.md)).
 
 ## Split totals by squared coupling order
 
-Recurrence artifacts record the exact coupling orders of every amplitude
-contribution. `evaluate_orders` returns, in one pass, the unchanged total and
-one partial per squared coupling order, including the interference between
-different amplitude orders:
+Recurrence, compiled and on-the-fly artifacts know the exact coupling orders
+of every amplitude contribution (a compiled artifact records the order of
+every amplitude root; an on-the-fly artifact derives them from its query
+traces). `evaluate_orders` returns the unchanged total and one partial per
+squared coupling order, including the interference between different
+amplitude orders:
 
 ```python
 split = runtime.evaluate_orders(points)
@@ -1364,7 +1374,14 @@ sum (also structurally vanishing interference) and omit zero powers.
 `sum_orders()` adds the partials explicitly; it equals `total` up to rounding.
 The global `helicities` and `color_flows` selectors and `precision` behave as
 in `evaluate`; per-point selectors (`helicity_by_point`,
-`color_flow_by_point`) are not accepted. Compiled, eager and on-the-fly
+`color_flow_by_point`) are not accepted. Recurrence, compiled and on-the-fly
+artifacts serve the split at leading and full colour and at every precision
+they evaluate (on-the-fly: binary64); the C ABI
+(`rusticol_runtime_coupling_orders_json`,
+`rusticol_runtime_evaluate_orders_f64`) and the C++, Fortran and Rust clients
+serve the same artifacts in binary64. A compiled artifact written before
+compiled artifacts recorded their amplitude orders still evaluates, but its
+`evaluate_orders` raises `CompatibilityError` (regenerate it); eager
 artifacts raise `CompatibilityError`.
 
 ### Virtual and loop-induced results by squared order
@@ -2069,10 +2086,108 @@ except EvaluationError as error:
 Useful subclasses include configuration, model, generation, artifact,
 compatibility, dependency, and evaluation errors. Catch the narrowest type you
 can handle; catch `PyAmpliColError` at an application boundary.
+`NoTreeDiagramError`, a `GenerationError` with key `"no-tree-diagram"`, refuses
+a tree-level request that has no Feynman diagram at any coupling order (no Born
+amplitude in the model, or a request violating a conservation law). It is raised
+after process expansion and before any execution lane is built, so it reads the
+same in every execution mode and for the built-in SM and UFO models; its
+`processes` attribute lists the request expressions without a diagram and
+`coupling_orders` the requested limits (empty: none). Its message gives the
+conservation law a process violates; otherwise it says that the process may be
+loop-induced, which a one-loop request serves (`[noborn=QCD]`,
+`process.loop_coupling_orders`); a setting that also removes the request is
+mentioned as also excluding it. `RequestFilterError`, a `GenerationError` with
+key `"request-filter"`, refuses instead a request that has a Born but whose
+settings remove it: `process.max_quark_lines`, `process.max_coupling_orders`,
+or, under the default `minimal` coupling-order policy, the model's expansion
+orders for the orders the request leaves open. Its message names the settings
+and what each removed, and says which must be relaxed to serve the request: one
+of them, or several together when each alone keeps it empty; it never suggests a
+loop. `processes` lists the requests so emptied and `settings` those settings.
+Inside a multiparticle request, members without a diagram are skipped with a
+warning as before; the request is refused only when no member has one.
+`ProcessIdCollisionError`, a `GenerationError` with key
+`"process-id-collision"`, refuses before anything is written a generation or
+append that would give one public ID (a process ID or a process alias ID) to two
+processes of the artifact; the message names both, `process_ids` the shared IDs,
+and an appended-to artifact is left as it was.
 `NativePlatformError`, a `DependencyError`, means that this platform cannot
 load a native library at all (for example a glibc that lacks a version the
 library needs; see
 [Native libraries and glibc](installation.md#native-libraries-and-glibc)).
+`ResourceExhaustedError` means that this process can no longer map native
+code (its memory maps are exhausted): start a new process (see
+[Troubleshooting](troubleshooting.md#resourceexhaustederror-memory-maps-exhausted-in-this-process)).
+`SymbolTableError` means that this process's Symbolica symbol table cannot
+hold pyAmpliCol's aligned symbols; the message names the cause, and a new
+process is needed (see
+[Symbolica symbols in one process](#symbolica-symbols-in-one-process)).
+
+## Symbolica symbols in one process
+
+pyAmpliCol keeps some Symbolica symbols at fixed relative ids (the scalar
+predicates and its canonical symbols), so that generated records do not
+depend on what the process computed before. It reserves them once per
+process, at its first generation of a one-loop request, check, model
+compile or load of a stored Symbolica state: about 2.4 s and 340 MB, which
+those calls spend anyway. A binary64 runtime, and a tree generation or a
+plan on the built-in model, never reserve; a tree generation or a plan on a
+model with contact contracts (the scalar HEFT model) and the first
+evaluation above 16 digits do. Generations from
+several threads run in parallel. Code that also loads stored Symbolica
+states or expressions with Symbolica directly should call
+`pyamplicol.reserve_symbols()` first: a state that names pyAmpliCol's
+symbols, loaded before the reservation, holds them at other ids, and the
+reservation then raises `SymbolTableError`: pyAmpliCol never takes over a
+reserved name it did not create itself, whatever its id or attributes. So
+does a symbol created by another thread's own Symbolica calls during the
+reservation. Nothing is computed on foreign or misplaced symbols. The
+reservation, a later growth of a block of canonical symbols and the load of
+a stored state run on one helper thread of pyAmpliCol while the calling
+thread waits. pyAmpliCol never changes the process's signal handling. Ctrl-C,
+or any exception a signal handler raises, returns control at once: the step
+completes in the background (the reservation takes about two seconds) and
+leaves the reservation consistent; Symbolica symbols your own code creates
+directly in the meantime make it fail, as from another thread. Calling
+pyAmpliCol from inside a Python signal handler is not a supported use (as
+for any library that keeps locks), nor is calling it from inside a Python
+callback that Symbolica itself invokes (such a call during one of these
+steps raises `SymbolTableError`). A child forked in licensed mode gets its
+own helper thread, at fork time or, when that did not happen (a fork during
+pyAmpliCol's import, a Ctrl-C in the child's fork handlers), at its first
+pyAmpliCol call, and the same guarantees as its parent. Only a call made in
+the child before pyAmpliCol's own fork handler has run (from an at-fork
+handler registered before pyAmpliCol was imported), or while another call
+of the process is starting the helper, raises `SymbolTableError` saying the
+initialisation has not finished; it succeeds once the fork handlers have
+run, or that start has returned. A process forked while such a step is in
+progress raises `SymbolTableForkError` at its first reservation; fork before or after, or
+use the spawn start method. Exceptions injected into a thread from another
+thread (`PyThreadState_SetAsyncExc` and tools built on it) are out of scope.
+Using pyAmpliCol from several interpreters in one process is not supported.
+
+pyAmpliCol fixes its Symbolica mode when it is imported: a licence (or
+Symbolica's `set_license_key`) set after the import takes effect for
+pyAmpliCol after a restart, or when it is set before pyAmpliCol is imported.
+Without a licence, and with pyAmpliCol's key not in effect, Symbolica runs
+in restricted mode: one live process uses Symbolica at a time, on one
+thread. These steps then run on the calling thread: a Ctrl-C in the middle
+of one leaves part of a block registered, after which every later step
+raises `SymbolTableError` saying that the process must be restarted. A
+pyAmpliCol call from a second thread, or from a child forked after
+pyAmpliCol used Symbolica, raises `SymbolTableError` saying why, before
+Symbolica is touched. Any other second consumer of the permit is aborted by
+Symbolica, and pyAmpliCol cannot refuse it: another process started while
+the first lives (spawned, started by a fork server or by `exec`, or
+unrelated), or Symbolica work your own code did first on another thread
+(Symbolica does not tell which thread holds its permit). So in restricted
+mode pyAmpliCol must be the first and only user of Symbolica, in one live
+process, on one thread; the remedy is a licence, or to let the first process
+end.
+
+A thread of the host that registers names in pyAmpliCol's private
+namespaces while pyAmpliCol is claiming them is not supported: pyAmpliCol
+verifies every attribute Symbolica lets it read, but not attached functions.
 
 ## API design notes
 

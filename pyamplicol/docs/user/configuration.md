@@ -132,6 +132,53 @@ restriction = "default"
 UFO modules are Python code and execute during loading. See
 [Models and Processes](models-and-processes.md) before using an external model.
 
+### What restriction simplification specialises
+
+`simplify = true` (the default for UFO and JSON sources) turns every external
+parameter that is zero on the restriction card into the constant `ZERO` and
+removes every coupling whose value is zero at the card's values, with the
+vertices left without a coupling. The compile records what it removed.
+
+- **Safe:** evaluating at the card's values, and at any runtime binding that
+  leaves every removed coupling zero. A coupling that vanishes identically
+  once the remaining parameters are written in the external ones is gone for
+  every binding.
+- **Refused at a binding:** a removed coupling that is zero only at the card's
+  value of a runtime parameter (for example a factor `MT - 173` at `MT = 173`).
+  The artifact refuses any binding that changes that parameter, including a
+  `[loop.preparation] fixed_parameters` value.
+- **Refused at admission:** a transform that changes parameter values without
+  a binding. The complex-mass scheme sets `CMSParam = 1`, ties the Yukawa
+  inputs to the masses and turns masses with a width into complex pole masses.
+  Every removed coupling is decided again, exactly, under those substitutions.
+  It stays removed only if it is provably zero for every value of the runtime
+  parameters:
+  - its expression is written in the runtime parameters through the
+    transformed definitions;
+  - every number is read both as its shortest decimal and as the exact
+    binary64;
+  - it must expand to exactly 0, with no floating-point arithmetic.
+
+  Any other removed coupling makes generation and `--dry-run` refuse the
+  request with `cms-revived-coupling`, naming the couplings. That covers a
+  coupling that is non-zero after the transform, one that is zero only at the
+  current values of runtime parameters, and one that is zero only in binary64
+  or cannot be reduced (for example the square root of a non-square, or a
+  model function the expansion cannot evaluate).
+- **Scope (a behaviour change):** the refusal covers the whole model in that
+  scheme, including processes that never meet those couplings. On the shipped
+  models this is only `loop_sm` with the card `test`, which zeroes the Yukawa
+  inputs while the b and t masses are not zero. Every complex-mass process on
+  that card is now refused, including `u u~ > e+ e-`, which worked before
+  because it meets none of the 8 revived couplings. With `simplify = false` it
+  gives identical values. No shipped default card is affected.
+- **Remedy:** `simplify = false` for that model, or a restriction card under
+  which the couplings vanish in that scheme too.
+- **Older compiled and prepared models:** a model compiled or prepared from a
+  simplified UFO or JSON source by a pyAmpliCol that did not record every
+  removed coupling is refused for new generation. Compile or prepare it again
+  from its source. Artifacts already generated still load and evaluate.
+
 ## Model caches and the one-loop preparation cache
 
 `[model] cache = true` (the default; `--no-model-cache` turns it off) reuses
@@ -368,18 +415,34 @@ zero (the complex-mass scheme keeps its complex masses):
 - **Goldstone**, for an external massive vector of a 't Hooft-Feynman gauge
   request: the identity k.A(V) = eta M_V A(G) must hold.
 
-Each passes within ten times the probe's own estimate. Every probe runs in
-binary64 first. A probe whose binary64 run fails that test, or whose point
-the reduction backend refuses in binary64, runs again in double-double on the
-same point, and the double-double run decides it. A failure refuses the
-process (`loop-induced-probe`); `[generation] allow_failed_probes = true`
-(CLI `--allow-failed-probes`) stores it anyway, with the failure recorded.
-`allow_failed_probes` does nothing while the probes are off.
+Each is judged as `pyamplicol check` judges it, row by row and Laurent
+coefficient by coefficient: a row passes iff its residue R < K P, P its
+physical reference (the norm of its physical finite amplitude; for
+Goldstone the larger side of the identity), K `check.tolerance`, by default
+the requested relative accuracy (`evaluation.reduction_target`, default
+1e-5); a known-zero reference (the poles on both sides of the Goldstone
+identity) passes iff R < K T, T its term scale, labelled term-relative; a
+reference that may be noise is settled by double-double at the same point;
+a tolerance, not a certificate ([command-line guide](command-line-interface.md#check)).
+A row with no term at all is vacuous (skipped); a probe every row of which
+is vacuous has nothing to test (the amplitude vanishes identically): it is
+recorded with a warning and does not refuse the process. Every probe runs in binary64 first. A probe binary64 does not
+pass, or whose point the reduction backend refuses in binary64, runs again in
+double-double on the same point, and the double-double run decides it. A
+failure (R >= K S) refuses the process (`loop-induced-probe`);
+`[generation] allow_failed_probes = true` (CLI `--allow-failed-probes`)
+stores it anyway, with the failure recorded. A probe whose R or S cannot be
+computed (a non-finite value, or a point every carrier refuses), or whose
+only misses are helicity rows below numerical resolution (rule 6 of the
+[command-line guide](command-line-interface.md#check); their count is
+recorded as `below_resolution`), is recorded as inconclusive, never a pass,
+and logged as a warning; generation continues. `allow_failed_probes` does nothing while the probes are off.
 
 The outcome is recorded in the artifact's generation filters
-(`loop_induced_probes`): per probe the carrier that decided it, its ratio to
-its estimate, the reason for a double-double rerun and the time, plus the
-time of each stage. The probes reduce on NinjaRS (recorded). A `goldstone`
+(`loop_induced_probes`): K (`tolerance`), per probe the carrier that decided
+it, its verdict and largest R / S (`worst`), the reason for a double-double
+rerun and the time, plus the time of each stage and the inconclusive probes
+(`inconclusive`). The probes reduce on NinjaRS (recorded). A `goldstone`
 entry reads `status = "not-run"`, with the refusals, when no Goldstone side
 of the request could be generated. With the probes off the record reads
 `{"status": "off"}`: not run, never a pass. An exact colour zero records
@@ -428,9 +491,10 @@ artifact = "artifacts/loop_gg_zgg"   # omit to check the card's own request
 points = 3          # seeded phase-space points per process
 seed = 12345        # default: generation.validation.seed
 precision = "auto"  # binary64, then double-double where it fails; or one carrier
+# tolerance = 1e-5  # K of the rule R < K P; default: evaluation.reduction_target
 # model = "my_ufo"  # default: model.source (an artifact: the source it records)
 # sqrt_s = 2000.0   # a scattering's energy; default: the validation convention
-# arbitrary_digits = 50  # the auto ladder's arbitrary-precision rung; default: derived
+# arbitrary_digits = 50  # the auto ladder's arbitrary-precision rung; default: 64
 ```
 
 Generation also drops the helicity rows of a loop-induced process that are
@@ -470,7 +534,9 @@ analyze_process_groups = "none"      # or "numerical", run after generation
 is not a symmetry of the model couplings are reported with a warning.
 `flavor_blind_strict` generates those members instead of routing them.
 `consider_charge_conjugation` matters only with `flavor_blind` or numerical
-analysis. See
+analysis, and only for tree-level requests: one-loop flavour grouping
+generates charge-conjugate subprocesses separately (the dry run and the
+generation say so). See
 [Group equivalent subprocesses](command-line-interface.md#group-equivalent-subprocesses)
 for the CLI flags and the `group-processes` command, and
 [Process Grouping](process-grouping.md) for the full description.
@@ -512,6 +578,9 @@ quark lines. For one-loop requests, `lc` and `nlc` are the loop engine's
 formal-N_c projection (every U(1)-subtraction piece graded, each squared
 coupling-order sector truncated at its own leading degree; see the one-loop
 section below), and `strict-lc`, `strict-nlc` and `graded` are refused.
+One-loop `lc` and `nlc` are not implemented yet for QED or mixed QCD+QED
+corrections (`lc-electroweak-corrections`; full colour serves them, see
+[One-loop QCD+QED](electroweak-and-madloop.md)).
 For trees, `strict-lc` and
 `strict-nlc` are the formal 1/N_c expansion of the squared amplitude: every
 U(1)-subtraction piece counts as a power `1/N_c`, LC keeps the leading degree
@@ -714,6 +783,11 @@ Generation validation checks symbolic/numerical construction before
 publication. Structural artifact checks always run. The optional
 `post_build_validation` reopens the finished artifact and evaluates it again;
 it is disabled by default because its cost can dominate large process builds.
+For a one-loop request, it also keeps every generated subprocess in memory
+until the artifact is validated (its reference executor), so the memory of a
+multiprocess one-loop generation grows with the number of subprocesses when
+post-build validation is on; without it, a written subprocess is released
+before the next one is generated.
 Enable it when you explicitly want that additional runtime smoke:
 
 ```console
@@ -928,7 +1002,45 @@ The keys read, every one also settable on its own:
 | `stability_checks.rotation_count` | `set_stability_checks` (`rotation_count`) | `evaluate(stability_checks=VirtualStabilityChecks(count))` | `--stability-rotations` |
 | `stability_checks.reduction_direction` | `set_stability_checks` (`reduction_direction`) | `evaluate(stability_checks=VirtualStabilityChecks(..., True))` | `--stability-reduction-direction` |
 | `stability_checks.rescaled` | `set_stability_checks` (`rescaled`) | `evaluate(stability_checks=VirtualStabilityChecks(..., rescaled=True))` | `--stability-rescaled` |
+| `stability_checks.floor_weight` | `set_stability_floor_weight` | `evaluate(stability_checks=VirtualStabilityChecks(..., floor_weight=))` | `--stability-floor-weight` |
 | `threads` | `set_threads` | `Runtime.load(threads=)` | `--threads` |
+
+The **floor weight** (`stability_checks.floor_weight`, a finite
+non-negative number) weighs the first-order term of a loop-induced
+estimate's rounding floor, w x 2^14 u (N S' + S N'), with N the size of the
+computed amplitude and S the size of what cancelled in it, per side of
+|A|^2. The floor stands for the roundings no stability check samples. With
+w = 1 it has its calibrated coverage: on 95,857 binary64 reference points
+of both backends, every point the previous floor covered stays within ten
+times E and fewer than 1 in 10^4 exceed E. Unset, the default depends on
+the highest-point loop the process reduces, in whole floor units (w x
+2^14): 2^14 units (w = 1) up to pentagons, 2^8 (w = 2^-6) for hexagons, 4
+(w = 2^-12) for heptagons and above, not extrapolated beyond. Box and
+pentagon processes have misses below the calibrated count; the hexagon
+value rests on a small sample (2,662 reference points), and the heptagon
+value on projections of stored estimates (693 points), where the full floor
+overestimates the error by about four digits and 4 units leave a typical
+one-digit overestimate (g g > z z g g g). w = 0 leaves twice the checks
+plus the second-order term (16 u)^2 S S', which keeps an exact zero "zero
+within its estimate". A weight that is set applies to every process.
+
+The weight has one precedence, resolved per call: a rescue level's own
+`floor_weight` (`VirtualRescueLevel(..., floor_weight=)`), else the call's
+checks' (`evaluate(stability_checks=VirtualStabilityChecks(...,
+floor_weight=))`), else the runtime options' (`stability_checks.floor_weight`,
+the CLI flag), else the process's default. A layer that names no weight keeps
+the one below it (a call requesting one rotation without a weight keeps the
+runtime options' weight). A weight given without any check runs no check: an
+ordinary call forms no estimate, and the weight reaches the estimates the call
+forms with checks of its own (the best-effort pass, the profile's default set,
+the levels of a rescue policy). Empty checks per call
+(`VirtualStabilityChecks()`, no check and no weight) still select a plain call
+under a load-time rescue policy. In the SDKs the weight setter and the
+runtime-options TOML set the same runtime setting (the last call wins; NaN
+restores the default), which `rusticol_virtual_set_stability_checks` keeps. The weight changes no value
+and no other estimate (the fallback guard keeps deciding with 16 u S), and
+every estimate reports the weight it was formed with
+(`VirtualStabilityEstimate.floor_weight`).
 
 Rules, the same in every interface:
 
@@ -1017,8 +1129,72 @@ use (its affinity mask and its cgroup CPU quota,
   `rusticol_virtual_options_json` and `Runtime.inspect()["runtime_options"]`.
   0 and negative counts stay refused.
 
-- Values do not depend on the count: they are bitwise the same at 1, 2, 8 or
-  every core.
+- Results do not depend on the count: every value, every lane diagnostic,
+  every rescue and uncertified record, the statuses and the counts of the
+  executor report (rescued, refined and refused lanes; master requests and
+  evaluations, a failed master counted once per call) are bitwise the same at
+  1, 2, 8 or every core, checked and unchecked, in every carrier, at every
+  batch size, for both reductions. Work is cut from the call's own work in a
+  fixed order (never from the count) and merged in that order, never in
+  completion order. With one thread the serial code runs unchanged (no
+  slicing, no shared tables, no locks). Only the report's seconds change: they
+  are wall times (TIRust's own optional profile seconds are summed over the
+  workers).
+- What runs on the threads, in one call: the tree stage (the interaction
+  programs over the accumulators of each step at every point, the closures,
+  the interferences over points), the dressing of the families of a bucket
+  chunk, the scatter of the numerators into reduction lanes (over
+  numerators), and the reduction in both backends, in the reduction-direction
+  check frames, NinjaRS's cancellation rescue and the lane rescue. NinjaRS in
+  binary64: over slices of each (propagators, rank) bucket's lanes, each worker
+  with a fast engine of its own and one master table shared by the call;
+  NinjaRS in double-double and arbitrary precision (and their lane rescue):
+  over buckets only, each bucket on the reducer's own built templates (none is
+  built per worker), so these carriers run at about one-thread speed.
+  TIRust, in every carrier: over slices of kinematic rows, each row's whole
+  pipeline (gates, method choice, last resort, acceptance frame) in its
+  slice, every TIRust workspace lane-independent (a lane starts from the
+  plan's base variant whatever was reduced before it), the plans shared by
+  the workers. The
+  slices are about four per worker, the most expensive first. One 16-point
+  call on 8 cores (binary64, unchecked) runs about 5.5 times faster than on
+  one for `g g > g g g g` with either reduction, 3.5 for `g g > h g g` with
+  NinjaRS (2.3 with TIRust), 3.3 for `g g > z z` and `g g > g g g`, 2.2 for
+  `g g > t t~ g` and `u u~ > e+ e- g g`.
+- Very small calls (a few milliseconds, such as one point of a 2 → 2 or
+  2 → 3 process) do not gain from threads and can be up to about a third
+  slower on several threads than on one: use `threads = 1` for them.
+- Memory: pyAmpliCol's built templates, compiled evaluators and tables are
+  built once and shared by the workers. A NinjaRS worker keeps only its
+  settings and its master provider between calls (its buffers are released
+  after every call): during a call it holds about 15 MB on
+  `g g > g g g g`, and up to about 50 MB in a checked call that reaches
+  arbitrary precision (the reduction-direction checks and the lane rescue:
+  on 16 threads such a `g g > h g g` call peaks at about 3.3 GB, 0.8 GB
+  above the previous version's). With TIRust a worker's own engine is small
+  (its workspaces of the plans it meets, built when first needed: a few MB;
+  the plans themselves are shared); most of a worker's memory is
+  TIRust's own per-thread working state of its method choice (the
+  small-Gram expansions of the pentagons and hexagons its gates refuse),
+  built once per thread and per plan, not growing with the number of calls,
+  and released with the runtime. Measured per worker beyond the first on a
+  16-point call: about 120 MB for `g g > g g g g` in binary64 (about
+  200 MB after its checked, double-double and arbitrary-precision calls as
+  well), about 75 MB for `u u~ > e+ e- g g`, about 20 MB for
+  `g g > t t~ g`, and almost nothing for `g g > h g g` and `g g > z z`.
+  Size `threads` to the memory available where many runtimes share a
+  process.
+- What does not scale: NinjaRS in double-double and arbitrary precision
+  (above), tree programs with exact evaluators (double-double, arbitrary
+  precision, binary64 without the compiled kernels: one built evaluator, never
+  copied per worker, so those steps run on one thread), the Python part of the
+  result's assembly (labelling and summing every lane under the interpreter
+  lock; on small processes up to a third of a call at 8 threads), the tree
+  programs past a few threads (bound by the memory reads of the per-point
+  states), the dressing of small processes (few families per bucket chunk)
+  and, with TIRust, a row refused by its gates, whose method choice is one
+  serial computation (a call with few rows, e.g. one point of a large process,
+  scales less).
 - Each runtime keeps its own count: two runtimes with different counts in one
   process each use theirs.
 - The bound covers the work of one call at a time (a runtime's calls are
@@ -1427,6 +1603,41 @@ as given) and `kinematics-inexact` (the produced point misses exactness:
 the projection stopped at its rounding floor, or the finish refused after a
 MadLoop point; the point is used).
 
+**The shell-consistency screen.** A one-loop amplitude binds every invariant
+that one external leg fixes to that leg's bound squared mass, never to the p^2
+of the given momenta (its integrals see m^2, its numerators the momenta): at a
+point off those shells the value is no amplitude of consistent kinematics, and
+a stable reduction does not certify it. In the checked mode (the default;
+`reduction_unchecked` measures nothing, bit for bit and at no cost) every
+virtual evaluation (summed, correlated, resolved and selected outputs, every
+carrier) screens each external leg of the point it evaluates (the caller's
+momenta after the requested improvement) against the mass that call binds,
+leg by leg: a massive leg passes when |p^2 - m^2| <= t m^2 + 8 u
+(E^2 + |p|^2 + m^2), a massless one when |p^2| <= (t + 8 u)(E^2 + |p|^2),
+with t the call's point target (`reduction_target`, default 1e-5) and u the
+unit roundoff of the carrier each leg's components were supplied in, by
+their input contract (binary64's 2^-53 for a Python float; 0 for an exact
+spelling: an integer, a decimal text or `Decimal` at any number of digits;
+nothing is inferred from a text's spelling), or the evaluating carrier's when
+coarser; 8 u is the first-order rounding of a point whose energy is formed
+on its shell in that carrier (its components, its mass and the on-shell
+energy formed from them). A generator that boosts its momenta adds rounding
+of its own: at targets near the carrier's rounding (t = 1e-25 in
+double-double) a few of its points (20 of 2,000 native draws with three
+massless final legs) are marked; the allowance is not widened for them. A leg beyond it marks the point: its ORIGINAL value is served, its lane
+carries the typed reason in `VirtualLaneDiagnostic.uncertified` ("off the
+bound mass shell: external leg k, p^2 = ..., bound m^2 = ..., relative defect
+..., ... times the screen's allowance") and its accuracy is not established;
+a leg that cannot be measured (a non-finite component) marks it too. The mark
+accumulates with every other reason, never fails a lane, never raises, never
+escalates a rescue level by itself, and never hides a failure of the
+evaluation. Every lane records the per-leg relative defect
+(`VirtualLaneDiagnostic.mass_shell`: |p^2 - m^2| / m^2, massless
+|p^2| / (E^2 + |p|^2)). This is a shell-consistency screen, not an error
+bound on the amplitude. Points on their shells are served unchanged, bit for
+bit; a point supplied to 1e-10 is served as before at binary64 cost. The
+native SDKs do not run the screen yet (their diagnostics carry no such mark).
+
 What counts as a double-precision evaluation is the carrier: binary64
 evaluations are improved only with `kinematics_improvement_binary64 = true`
 (off by default, so binary64 results are bitwise unchanged); double-double
@@ -1779,6 +1990,45 @@ whose source declares no such gauge is refused) and need zero widths in
 their trees (see Widths below). Catani's QCD pole prediction needs the
 strong coupling parameter described above (`ir_poles` is absent otherwise;
 `poles = "ir"` still selects the computed virtual's poles).
+A `[QCD]` request (`loop_coupling_orders = ["QCD"]`) serves the loops of the
+model's QCD loop species (MadLoop's `[virt=QCD]` selection). Where the Born of a
+squared-order sector joins its quark lines in more than one way (`u d > u d h`
+at `QCD=0`: a Z or a W between the lines; `u s > d c g`: the gluon on either
+line), this is not the complete order-alpha_s correction of that sector. The
+dry run, generation, `check`, `inspect` and `Runtime.inspect()` (`notices`) say
+so. Completeness needs the electroweak particles in the loops as well: for the
+Standard Model, the joint `["QCD", "QED"]` correction of `loop_qcd_qed_sm` at
+full colour, selecting the squared order. That request has the admission
+conditions of an electroweak request, which a `[QCD]` request may not meet:
+zero widths in its trees (`electroweak-width`), no `particle_veto` of a species
+with unlabelled counterterms (`veto-unlabelled-counterterms`), and an
+external-photon convention it supports (`external-photon-scheme`; see
+`loop.external_photons`). For the `QCD^2 QED^6` sector of `u d > u d h`:
+
+```toml
+action = "generate"
+
+[model]
+source = "loop_qcd_qed_sm"
+restriction = "default"
+
+[process]
+entries = [{ expression = "u d > u d h", name = "vbf" }]
+loop_coupling_orders = ["QCD", "QED"]
+coupling_order_policy = "explicit"
+max_coupling_orders = { QCD = 0, QED = 3 }
+squared_coupling_orders = ["QCD^2==2", "QED^2==6"]
+
+[loop.preparation]
+fixed_parameters = { WT = "0", WZ = "0", WW = "0", WH = "0" }
+
+[color]
+accuracy = "full"
+
+[generation]
+output = "artifacts/vbf"
+```
+
 What the engine does not admit fails at generation with a typed error that
 names the rule, for example:
 
@@ -1942,6 +2192,38 @@ is the generic remedy of `cms-external-width`, in the real on-shell scheme of
 the external particles' own `coloured-width` / `electroweak-width`. The
 default `"model"` keeps the model's widths.
 
+Fixed parameters also define the kinematics. The external masses an amplitude
+binds are those of its own native binding (the tree program's, in the
+evaluation's carrier) at the effective fixed parameters: `fixed_parameters`,
+the widths `external_widths` fixes and the model preparation's constants, in
+place of the model's own values, its restriction applied; a derived mass such
+as loop_sm's W mass is the value that binding computes in binary64. Every
+point pyAmpliCol generates for a loop artifact takes them: its validation point,
+whose record states them (`processes/<id>/validation-momenta.json`,
+`"masses"`), the points of `pyamplicol check` and of the generation's own
+probes (check's starting momenta take the slice's exact evaluator of the
+same parameters, and are put on the slice's shells by check itself), and the
+flat phase-space points of `evaluate`, `profile` and the benchmark runner
+without a momenta file, which take the masses the LOADED runtime's executor
+binds (`evaluate --model-parameters` included: MT = 160 at evaluation
+draws tops of 160 GeV; the thresholds and the cuts' massless legs follow) in
+the requested leg order (a permuted selector or a process-group member);
+`model/parameters.json` states the bound values. `profile` and the benchmark
+runner evaluate at the artifact's own parameters and refuse
+`evaluation.model_parameters`. A card fixing `MT = "173"` on a restriction
+whose top mass is 174.3 thus gives points on the 173 shell. In the
+complex-mass scheme an external state is stable and its shell is its real
+mass parameter squared (the complex pole mass is only propagated). An
+external mass that runs with the renormalisation scale (none in the shipped
+models) has no shell before the point's scale is known: automatic point
+generation is refused for it (give the momenta). Loading an artifact whose
+stored validation point is off the masses it binds (generated by 1.0.3 or
+older with an external mass fixed to another value than the model's) is
+refused by the Python runtime (`Runtime.load`) with a request to regenerate
+it, and the standalone flat-point drawer refuses a loop validation record
+without bound masses; the native SDKs' open performs no such check (an old
+bundle must be regenerated by its owner).
+
 A resonant particle needs the complex-mass scheme, MG5_aMC's `set
 complex_mass_scheme True`:
 
@@ -1962,9 +2244,18 @@ scheme refuses, with listed keys: an external
 particle with a width (`cms-external-width`: external states are stable), a
 width-carrying particle whose mass is not an external parameter
 (`cms-internal-mass`, e.g. loop_sm's W), a fixed Yukawa input
-(`cms-yukawa-input`), a value of `mass_scheme` other than `"real-on-shell"` and
-`"complex-mass"` (`mass-scheme`), and a complex fixed parameter in either
-scheme (`complex-fixed-parameter`). Stored artifacts take the complex pole
+(`cms-yukawa-input`), a coupling that restriction simplification removed and
+the transform revives (`cms-revived-coupling`, see
+[What restriction simplification specialises](#what-restriction-simplification-specialises)), a value
+of `mass_scheme` other than `"real-on-shell"` and `"complex-mass"`
+(`mass-scheme`), a complex fixed parameter in either scheme
+(`complex-fixed-parameter`), a model binding a helper without a complex-mass
+continuation that the request's own counterterms reach (`cms-model-helper`:
+`B0F`), and, on the five-flavour electroweak models, counterterms of the
+request that bind an electroweak counterterm parameter at a nonzero bottom
+mass (`cms-five-flavour-massive-b`, decided at the dry run and generation, see
+[One-loop QCD+QED](electroweak-and-madloop.md); an adjustable massless b is
+then fixed to zero, and a run-time value other than zero is refused). Stored artifacts take the complex pole
 masses in their native point inputs (the loop propagators read M^2 - i M W; the
 binary64 fast-engine threshold reads |re| + |im| of it), so they keep native
 point inputs and relocate as any other artifact. A width changed at run time
@@ -2137,7 +2428,7 @@ runtime_threads = 1      # --runtime-threads: native threads of each runtime tim
 
 [evaluation.phase_space]
 seed = 1                 # --seed: point i from seed + i
-sqrt_s = 1000.0          # --sqrt-s (null: the artifact's validation-point energy)
+sqrt_s = 1000.0          # --sqrt-s (null: the generation's convention on the bound masses)
 # pt_min = 25.0          # --pt-min: cuts on the massless partons, photons and
 # delta_r_min = 0.7      # --delta-r-min: charged leptons (unset or 0: none)
 # cut_attempts = 100000  # attempts per point before the cuts are refused (unset: 100000)

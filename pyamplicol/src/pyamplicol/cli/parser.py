@@ -798,6 +798,19 @@ def _add_evaluation_options(
         ),
     )
     parser.add_argument(
+        "--stability-floor-weight",
+        dest="evaluation.stability_checks.floor_weight",
+        type=float,
+        default=argparse.SUPPRESS,
+        metavar="WEIGHT",
+        help=(
+            "v2 virtual loop-induced estimates: the weight of the rounding "
+            "floor's first-order term (1: calibrated coverage, 0: the checks "
+            "alone); default by the highest-point loop: 1 up to pentagons, "
+            "2^-6 hexagons, 2^-12 heptagons and above"
+        ),
+    )
+    parser.add_argument(
         "--verify-successful",
         dest="evaluation.stability.verify_successful",
         action=argparse.BooleanOptionalAction,
@@ -1293,9 +1306,20 @@ def build_parser() -> argparse.ArgumentParser:
         choices=("auto", "double", "double-double"),
         default=argparse.SUPPRESS,
         help=(
-            "auto (default): binary64 first, double-double only where binary64 "
-            "fails, is refused or is out of scope, arbitrary precision only "
-            "for a row double-double leaves undecided; or one carrier alone"
+            "auto (default): binary64 first, double-double only for a row "
+            "binary64 does not pass, arbitrary precision only for a row "
+            "double-double does not pass; or one carrier alone"
+        ),
+    )
+    check.add_argument(
+        "--tolerance",
+        dest="check.tolerance",
+        type=float,
+        default=argparse.SUPPRESS,
+        metavar="K",
+        help=(
+            "a check row passes iff its residue R < K times its scale S "
+            "(default: the requested relative accuracy, --reduction-target)"
         ),
     )
     check.add_argument(
@@ -1306,7 +1330,7 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="DIGITS",
         help=(
             "digits of the auto ladder's arbitrary-precision rung (default: "
-            "derived per row from the double-double shortfall)"
+            "twice double-double's, 64)"
         ),
     )
     check.add_argument(

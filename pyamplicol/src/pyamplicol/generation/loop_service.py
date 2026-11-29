@@ -14,7 +14,7 @@ import json
 import logging
 import os
 import time
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from contextlib import ExitStack, nullcontext
 from dataclasses import dataclass, field, replace
 from decimal import Decimal
@@ -22,10 +22,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
-from pyamplicol.api.errors import GenerationError, PyAmpliColError
+from pyamplicol._internal.physics.reservation import reserving
+from pyamplicol.api.errors import GenerationError, PyAmpliColError, RequestFilterError
 from pyamplicol.api.requests import ProcessSet
 from pyamplicol.api.results import GenerationPlan, GenerationResult
 from pyamplicol.config import ColorContraction
+from pyamplicol.config.errors import SymbolTableError
 from pyamplicol.loops.covariant_model import with_source_repairs
 from pyamplicol.loops.model_cms import (
     COMPLEX_MASS,
@@ -50,13 +52,17 @@ from pyamplicol.models.loop_preparation import (
 )
 from pyamplicol.reporting.logging import notice
 
-from .dag_algorithms import infer_minimal_coupling_order_limits
+from .dag_algorithms import (
+    infer_minimal_coupling_order_limits,
+    request_coupling_order_limits,
+)
 from .loop_artifact import (
     LoopV2ExecutionMetadata,
     LoopV2ProcessArtifact,
     loop_v2_capability,
 )
 from .progress import GenerationPhaseReporter, PhaseHandle
+from .singlet_exchange import require_representable_singlet_exchange
 from .validation import build_process_validation_point
 
 _LOGGER = logging.getLogger("pyamplicol.generation")
@@ -204,8 +210,8 @@ class _LoopContext:
     preparation: LoopPreparation
     color_declaration: Any = None
     limits: tuple[dict[str, int], ...] = ()
-    # ``process.max_coupling_orders`` by the declared names: the bounds of a
-    # loop-induced request's loop amplitudes (``loop_induced_orders``).
+    # ``process.max_coupling_orders`` by the declared names, the explicit part
+    # of every request's limits (``_request_limits``).
     explicit: dict[str, int] = field(default_factory=dict)
     # Per entry the loop orders of a loop-induced request that are exact
     # colour zeros (``_loop_induced_request``), None for a Born member.
@@ -219,18 +225,26 @@ def _prepare(
     *,
     planning,
     phase,
+    resolved=None,
 ):
     license_state = backend._detect_symbolica_license()
     backend._apply_symbolica_resource_policy(license_state)
-    resolved = (
-        backend._resolve_model_for_plan(source)
-        if planning
-        else backend._resolve_model(source)
-    )
+    if resolved is None:
+        resolved = (
+            backend._resolve_model_for_plan(source)
+            if planning
+            else backend._resolve_model(source)
+        )
     compiled = backend._artifact_model(resolved)
     if compiled.raw_loop_model is None:
         from pyamplicol.loops.v2.refusals import LoopRequestUnsupported
 
+        # A source whose loop declarations were refused at import reports
+        # that listed refusal, not a missing sidecar.
+        imported = compiled.capabilities.get("loop_model_import")
+        refused = imported.get("refusal") if isinstance(imported, Mapping) else None
+        if isinstance(refused, Mapping):
+            raise LoopRequestUnsupported(str(refused["key"]), str(refused["detail"]))
         raise LoopRequestUnsupported(
             "tree-only-model",
             "loop generation requires a compiled NLO UFO with its exact raw "
@@ -286,14 +300,25 @@ def _prepare(
     # MG5_aMC's complex-mass model of the source at the card of the fixed
     # parameters (``loops.model_cms``); its refusals are listed, so the dry
     # run reports them.
+    real_fixed = require_real_fixed_parameters(preparation.fixed_parameters)
     compiled = apply_mass_scheme(
         compiled,
         declaration.scheme.mass_scheme,
-        fixed_parameters=require_real_fixed_parameters(preparation.fixed_parameters),
+        fixed_parameters=real_fixed,
         cache_dir=run.model.cache_dir,
     )
     color_data = None
     projected = run.color.accuracy in ("lc", "nlc")
+    from pyamplicol.loops.v2.ew_policy import require_projectable_corrections
+
+    if projected:
+        # Corrections other than the model's strong one at LC/NLC: not
+        # implemented yet, whatever colour data the model carries
+        # (``lc-electroweak-corrections``; the shared request preparation,
+        # ``assemble.resolve_request``, applies the same rule).
+        require_projectable_corrections(
+            compiled, run.color.accuracy, corrections, real_fixed
+        )
     if projected or run.resolved_color.contraction != "direct":
         # LC and NLC take the shipped declaration of a model that carries
         # none (MQ-NC, ``models.loop_color_declarations``); a full-colour
@@ -309,7 +334,17 @@ def _prepare(
         if color_data is None and projected:
             # No declaration covers this source and scheme (the shipped
             # N_c data are scheme-gated, MQ-NC: the QCD+QED models' scheme
-            # resolves none).
+            # resolves none). A model declaring corrections other than its
+            # strong one is refused for that reason, also for its strong
+            # corrections alone.
+            require_projectable_corrections(
+                compiled,
+                run.color.accuracy,
+                corrections,
+                real_fixed,
+                declared=declaration.loop_coupling_orders,
+                colour_declared=False,
+            )
             from pyamplicol.loops.v2.refusals import LoopRequestUnsupported
 
             raise LoopRequestUnsupported(
@@ -331,21 +366,30 @@ def _prepare(
     from pyamplicol.models.external import CompiledUFOModel
 
     resolved = replace(resolved, compiled=compiled, model=CompiledUFOModel(compiled))
-    expanded = backend._expand_process_set(processes, resolved, phase)
+    expanded = backend._expand_process_set(
+        processes,
+        resolved,
+        phase,
+        member_filter=_quark_line_cut(run.process.max_quark_lines),
+    )
     backend._apply_symbolica_resource_policy(license_state, process_count=len(expanded))
     entry_limits = []
     explicit = _resolve_limits(names, run.process.max_coupling_orders)
     for entry in expanded:
-        limits = explicit
-        if run.process.coupling_order_policy == "minimal":
-            # The same model hierarchy, reachable Born closures and inclusive
-            # envelope as the tree service, before adding virtual corrections.
-            inferred = infer_minimal_coupling_order_limits(
-                entry.process_ir,
-                model=resolved.model,
-                max_coupling_orders=limits or None,
-            )
-            limits = names.mapping(inferred) if inferred else limits
+        # The same model hierarchy, reachable Born closures and inclusive
+        # envelope as the tree service, before adding virtual corrections.
+        limits = _request_limits(
+            entry.process_ir,
+            resolved.model,
+            explicit,
+            names,
+            str(run.process.coupling_order_policy),
+            born=True,
+        )
+        # The Born of a virtual request has the colour of its tree.
+        require_representable_singlet_exchange(
+            entry.process_ir, model=resolved.model, max_coupling_orders=limits or None
+        )
         entry_limits.append(dict(limits))
     return _LoopContext(
         resolved,
@@ -359,6 +403,75 @@ def _prepare(
     )
 
 
+def quark_lines(process_ir: Any) -> int:
+    """The external quark lines of a concrete process as
+    ``process.max_quark_lines`` counts them, on every route: its colour
+    triplet-antitriplet pairs with every leg outgoing
+    (``color_endpoints.pair_count``, the tree DAG compiler's cut)."""
+
+    return int(process_ir.color_endpoints.pair_count)
+
+
+def _quark_line_cut(
+    limit: int | None,
+) -> Callable[[Any, Sequence[Any]], tuple[int, ...]] | None:
+    """``process.max_quark_lines`` on the one-loop route, as on the tree
+    route: the member filter of the shared expansion
+    (``_expand_process_set(member_filter=...)``, applied before a request's
+    aliases are resolved) that keeps the concrete processes with at most
+    ``limit`` external quark lines (``quark_lines``); they keep the names of
+    the whole expansion. A request every concrete process of which it drops
+    is refused (``RequestFilterError``), before anything is generated."""
+
+    if limit is None:
+        return None
+
+    def kept(request: Any, expanded: Sequence[Any]) -> tuple[int, ...]:
+        lines = [quark_lines(process) for process in expanded]
+        indices = tuple(index for index, count in enumerate(lines) if count <= limit)
+        if not indices:
+            fewest = min(lines)
+            raise RequestFilterError(
+                f"request filter: process.max_quark_lines = {limit} removes "
+                f"every concrete process of {request.expression!r} (each has at "
+                f"least {fewest} quark lines), so there is nothing to generate; "
+                f"process.max_quark_lines >= {fewest} keeps them",
+                processes=(request.expression,),
+                settings=("process.max_quark_lines",),
+            )
+        if len(indices) < len(expanded):
+            notice(
+                _LOGGER,
+                "processes",
+                "process.max_quark_lines = %d drops %d of %d concrete processes of %s",
+                limit,
+                len(expanded) - len(indices),
+                len(expanded),
+                request.name,
+            )
+        return indices
+
+    return kept
+
+
+# process.consider_charge_conjugation with one-loop flavour grouping
+# (process.flavor_blind): the one-loop grouping relates exact species
+# substitutions and side permutations only, so charge-conjugate subprocesses
+# are generated on their own; the dry run and the generation say so.
+CHARGE_CONJUGATION_NOTE = (
+    "at one loop, charge-conjugate subprocesses are generated separately: "
+    "process.consider_charge_conjugation has no effect on one-loop flavour "
+    "grouping (process.flavor_blind) yet; their values are unaffected"
+)
+
+
+def _charge_conjugation_unused(run: Any) -> bool:
+    """Whether the request asks for charge-conjugate grouping, which the
+    one-loop flavour grouping does not apply (``CHARGE_CONJUGATION_NOTE``)."""
+
+    return bool(run.process.flavor_blind and run.process.consider_charge_conjugation)
+
+
 def _with_stable_externals(backend, processes, resolved, compiled, preparation):
     """``preparation`` with the width parameters of every external particle
     of ``processes`` fixed to zero (``loops.external_widths``), logged."""
@@ -366,8 +479,11 @@ def _with_stable_externals(backend, processes, resolved, compiled, preparation):
     from pyamplicol.loops.external_widths import stable_external_widths
 
     pdgs: set[int] = set()
+    limit = backend._run_config.process.max_quark_lines
     for request in processes.requests:
         for process_ir in backend._expand_request(request, resolved):
+            if limit is not None and quark_lines(process_ir) > limit:
+                continue
             pdgs.update(int(pdg) for pdg in process_ir.initial_pdgs)
             pdgs.update(int(pdg) for pdg in process_ir.final_pdgs)
     widths = stable_external_widths(compiled, pdgs, preparation.fixed_parameters)
@@ -409,6 +525,42 @@ def _resolve_orders(names, values, what: str) -> tuple[str, ...]:
         raise GenerationError(str(error)) from error
 
 
+def _request_limits(
+    process_ir,
+    model,
+    explicit: Mapping[str, int],
+    names,
+    policy: str,
+    *,
+    born: bool,
+) -> dict[str, int]:
+    """A loop request's coupling-order limits keyed by the declared names
+    (``dag_algorithms.request_coupling_order_limits``: explicit, else the
+    capped default): the Born limits (``born``: the minimal envelope within
+    the bounds, or the bounds when no Born is within them) or the bounds
+    alone (a loop-induced request, whose loop orders are inferred within
+    them)."""
+
+    limits = request_coupling_order_limits(
+        explicit,
+        model,
+        policy=policy,
+        infer=(
+            (
+                lambda bounds: infer_minimal_coupling_order_limits(
+                    process_ir, model=model, max_coupling_orders=bounds or None
+                )
+            )
+            if born
+            else None
+        ),
+    )
+    if policy == "minimal":
+        return names.mapping(limits)
+    # The explicit limits as requested (their order kept).
+    return {names.declared_name(name): value for name, value in limits.items()}
+
+
 def _resolve_limits(names, limits: Mapping[str, int]) -> dict[str, int]:
     """``process.max_coupling_orders`` keyed by the declared names."""
 
@@ -425,8 +577,12 @@ def _resolve_limits(names, limits: Mapping[str, int]) -> dict[str, int]:
 
 
 def _plan_result(backend, processes, blockers, *, context=None, coverage=()):
+    # A plan-wide refusal (``blockers``) lists no process anywhere: generation
+    # then generates none.
     return GenerationPlan(
-        concrete_processes=tuple(e.request for e in context.expanded)
+        concrete_processes=()
+        if blockers
+        else tuple(e.request for e in context.expanded)
         if context
         else processes.requests,
         estimated_coverage={
@@ -447,10 +603,10 @@ def _plan_result(backend, processes, blockers, *, context=None, coverage=()):
             "correlations": False,
             "resolved": True,
             "api_bundle": True,
-            "process_count": len(coverage),
+            "process_count": 0 if blockers else len(coverage),
             "exact_flavor_grouping_requested": backend._run_config.process.flavor_blind,
             "flavor_transport_checked": False,
-            "processes": tuple(coverage),
+            "processes": () if blockers else tuple(coverage),
             "model_declaration": context.declaration.to_dict() if context else None,
             "model_preparation": context.preparation.to_dict() if context else None,
             "source_compatibility_diagnostics": (),
@@ -462,6 +618,7 @@ def _plan_result(backend, processes, blockers, *, context=None, coverage=()):
     )
 
 
+@reserving
 def plan_loop_generation(backend, processes, *, model=None):
     """The v2 dry run (``_plan_v2``): request and model-preparation checks
     without loop generation or numerator JIT."""
@@ -520,6 +677,7 @@ def _flavor_grouping_outcome(backend, correlators, *, reused=False):
     }
 
 
+@reserving
 def generate_loop_artifact(
     backend,
     processes,
@@ -611,6 +769,7 @@ def _v2_selection(backend, compiled, process: str, label: str):
         if chosen.reference_color_order
         else None
     )
+    lc.require_reference_order(compiled, process, order)
     flows = None
     if (
         chosen.max_color_sectors is not None
@@ -901,6 +1060,9 @@ def _v2_request(backend, context, index, born_dags=None, member=None):
         accuracy=accuracy,
         colour_declaration=context.color_declaration if accuracy != "full" else None,
         selection=selection,
+        colour_selectors=(
+            _card_colour_selectors(backend) if _leading_colour(run) else None
+        ),
     )
     if set(context.corrections) - {correction_orders(compiled, fixed).strong}:
         # An electroweak correction ([U8], ``ew_policy.require_zero_widths``):
@@ -910,6 +1072,24 @@ def _v2_request(backend, context, index, born_dags=None, member=None):
     if born_dags is not None:
         born_dags.append(dag)
     return request
+
+
+def _card_colour_selectors(backend: Any) -> dict[str, Any] | None:
+    """The card's leading-colour selectors as the user gave them (only those
+    set; None when it sets none), recorded with the request
+    (``SliceRequest.colour_selectors``)."""
+
+    chosen = backend._process_selection
+    out: dict[str, Any] = {}
+    if chosen.reference_color_order:
+        out["reference_color_order"] = [int(x) for x in chosen.reference_color_order]
+    if chosen.max_color_sectors is not None:
+        out["max_color_sectors"] = int(chosen.max_color_sectors)
+    if chosen.selected_color_sector_ids:
+        out["selected_color_sector_ids"] = [
+            int(x) for x in chosen.selected_color_sector_ids
+        ]
+    return out or None
 
 
 def _slice_request(backend, context, member, loop_orders, **fields):
@@ -1095,7 +1275,9 @@ def _loop_induced_request(backend, context, index, member, memo):
 
     Full colour only (``loop-induced-colour-accuracy``, Q8). The loop orders
     are inferred (``loop_induced_orders``) from the field-level loop family
-    recursion within ``process.max_coupling_orders``
+    recursion within the request's bounds (``_request_limits``: the
+    explicit limits, else the model's expansion orders under the minimal
+    policy)
     (``assemble.reachable_loop_orders``): the orders with a loop amplitude
     and those every loop of which has a single coloured attachment (an
     exact colour zero, Tr T^a = 0: ``h > g a``; the request is one when all
@@ -1131,9 +1313,18 @@ def _loop_induced_request(backend, context, index, member, memo):
             f"limits {dict(sorted(member.limits.items()))} and requests "
             f"color.accuracy = {accuracy!r}",
         )
-    bounds = dict(context.explicit)
     # The request before its loop orders are known: bounded by the explicit
-    # limits only, its preparation keeps every vertex the bounds admit.
+    # limits, else the capped default (the model's expansion orders under the
+    # minimal policy, as its Born limits), its preparation keeps every vertex
+    # the bounds admit.
+    bounds = _request_limits(
+        context.expanded[index].process_ir,
+        context.resolved.model,
+        context.explicit,
+        _order_names(compiled),
+        str(run.process.coupling_order_policy),
+        born=False,
+    )
     base = _slice_request(
         backend,
         context,
@@ -1319,6 +1510,121 @@ def _born_members(backend, context, memo=None):
     )
 
 
+def _check_requests(
+    context: _LoopContext,
+    requests: Sequence[Any],
+    dags: Sequence[Any] | None = None,
+    memo: Any = None,
+) -> list[Any]:
+    """The refusals of every slice request of ``context`` that need only the
+    model and the Born DAG, before any process is generated: its model
+    preparation (``prepare_request_model``, ``memo`` shares it with the
+    generation) and ``_plan_policy_checks``. The dry run and generation
+    both run them, so they refuse the same requests at the same stage."""
+
+    from pyamplicol.loops.v2.assemble import prepare_request_model
+
+    compiled = context.resolved.compiled
+    models = []
+    for index, request in enumerate(requests):
+        prepared = prepare_request_model(compiled, request, memo=memo)
+        _plan_policy_checks(
+            compiled, request, prepared, None if dags is None else dags[index]
+        )
+        models.append(prepared)
+    return models
+
+
+def _subset_notices(
+    context: _LoopContext, requests: Sequence[Any], dags: Sequence[Any] | None = None
+) -> list[str | None]:
+    """Per expanded process, what its QCD-only request leaves out
+    (``loops.v2.qcd_subset``; None where nothing is said), logged once as a
+    user notice: by generation and by the dry run."""
+
+    from pyamplicol.loops.v2.qcd_subset import request_notice
+
+    notices = [
+        request_notice(
+            context.resolved.compiled,
+            request,
+            entry.request.expression,
+            None if dags is None else dags[index],
+        )
+        for index, (entry, request) in enumerate(
+            zip(context.expanded, requests, strict=True)
+        )
+    ]
+    for text in notices:
+        if text is not None:
+            notice(_LOGGER, "loops", "%s", text)
+    return notices
+
+
+def _planned_members(
+    context: _LoopContext, requests: Sequence[Any], models: Sequence[Any]
+) -> dict[int, str]:
+    """The dry run's exact flavour grouping (``process.flavor_blind``): for
+    each expanded process a generation serves through an earlier generated
+    one, that representative's name (by index). The same admission as the
+    generation's (``_v2_member``: ``observables.admit_member`` on what it
+    reads of the representative's slice, the request recipe, the permutation
+    invariance of its leg-keyed fields); a dry run declares no correlators,
+    so every declared correlation is closed under a permutation."""
+
+    from pyamplicol.loops.v2.artifact import request_record
+    from pyamplicol.loops.v2.assemble import resolve_request
+    from pyamplicol.loops.v2.observables import MemberAdmission, admit_member
+    from pyamplicol.processes.model import build_model_process_ir
+
+    def recipe(record: Mapping[str, Any]) -> dict[str, Any]:
+        return {
+            key: value
+            for key, value in record.items()
+            if key not in ("process", "correlators")
+        }
+
+    compiled = context.resolved.compiled
+    representatives: list[tuple[str, Any, Any]] = []
+    served: dict[int, str] = {}
+    for index, (entry, request, model) in enumerate(
+        zip(context.expanded, requests, models, strict=True)
+    ):
+        if not entry.aliases:
+            wanted = recipe(request_record(request))
+            for name, record, view in representatives:
+                if recipe(record) != wanted:
+                    continue
+                try:
+                    member = admit_member(view, entry.request.expression)
+                except (ValueError, NotImplementedError):
+                    continue
+                if not (member.alias or member.species):
+                    continue
+                if member.alias and not _permutation_invariant(request, member.legs):
+                    continue
+                served[index] = name
+                break
+            if index in served:
+                continue
+        resolved = resolve_request(compiled, request)
+        # What ``admit_member`` reads of the representative's slice, from the
+        # dry run's model preparation of its request.
+        view = MemberAdmission(
+            build_model_process_ir(
+                resolved.process, compiled.ir, color_accuracy="full"
+            ),
+            compiled.ir,
+            model.prepared.structure,
+            model.prepared.counterterms,
+            tuple(rule.name for rule in model.prepared.structure.native.vertex_rules),
+            tuple(resolved.corrections),
+            model.continuation,
+        )
+        representatives.append((entry.request.name, request_record(request), view))
+    return served
+
+
 def _plan_policy_checks(compiled, request, model, dag):
     """The dry run's checks of an electroweak request that need only the
     model and the Born DAG (``LoopSlice.generate`` makes them again on the
@@ -1367,7 +1673,6 @@ def _plan_v2(backend, processes, blockers, *, model=None):
     (``preparation_cache.store_for``): a dry run fills it when the compiled
     model is available (it never compiles one)."""
     from pyamplicol.loops.preparation_cache import PreparationMemo, store_for
-    from pyamplicol.loops.v2.assemble import prepare_request_model
     from pyamplicol.loops.v2.native_trees import NATIVE_EXPORT_REFUSALS
     from pyamplicol.loops.v2.refusals import (
         LOOP_ADMISSION_REFUSALS,
@@ -1379,12 +1684,25 @@ def _plan_v2(backend, processes, blockers, *, model=None):
 
     blockers = blockers + _v2_blockers(backend)
     context, coverage, skipped = None, [], ()
+    resolved = None
+    if not blockers:
+        source = model or backend._configured_model_source()
+        try:
+            resolved = backend._resolve_model_for_plan(source)
+        except PyAmpliColError as e:
+            # A listed refusal of the model source is the plan's blocker; a
+            # model the dry run cannot load (one it would have to compile)
+            # fails the plan with its reason, as the tree dry run does.
+            if getattr(e, "key", None) is None:
+                raise
+            blockers = (str(keyed_error(e)),)
     if not blockers:
         try:
             context = _prepare(
                 backend,
                 processes,
-                model or backend._configured_model_source(),
+                source,
+                resolved=resolved,
                 planning=True,
                 phase=PhaseHandle(
                     "loop-generation-plan", backend._progress, len(processes.requests)
@@ -1392,13 +1710,19 @@ def _plan_v2(backend, processes, blockers, *, model=None):
             )
             memo = PreparationMemo(store_for(backend._run_config.model))
             context, requests, dags, skipped = _born_members(backend, context, memo)
-            for entry, request, dag, zero in zip(
-                context.expanded, requests, dags, context.colour_zero, strict=True
+            # Every request's refusals before any record: the dry run lists
+            # every member, or none with the refusal (as generation refuses
+            # before generating any process).
+            models = _check_requests(context, requests, dags, memo)
+            notices = _subset_notices(context, requests, dags)
+            served = (
+                _planned_members(context, requests, models)
+                if backend._run_config.process.flavor_blind
+                else {}
+            )
+            for index, (entry, request, zero) in enumerate(
+                zip(context.expanded, requests, context.colour_zero, strict=True)
             ):
-                prepared = prepare_request_model(
-                    context.resolved.compiled, request, memo=memo
-                )
-                _plan_policy_checks(context.resolved.compiled, request, prepared, dag)
                 record = (
                     _loop_induced_coverage(backend, context, entry, request, zero)
                     if request.contribution == "loop-induced"
@@ -1425,11 +1749,18 @@ def _plan_v2(backend, processes, blockers, *, model=None):
                 )
                 # The process's runtime: from its request's contribution.
                 record["runtime_capability"] = loop_v2_capability(request.contribution)
+                if notices[index] is not None:
+                    record["notices"] = [notices[index]]
+                if index in served:
+                    # Served through an earlier generated process (exact
+                    # flavour grouping), not generated on its own.
+                    record["served_by"] = served[index]
                 coverage.append(record)
             _LOGGER.debug("loop preparation: %s", json.dumps(memo.report()))
         except (ValueError, TypeError, RuntimeError, ImportError, PyAmpliColError) as e:
-            # A listed key first (``refusals.keyed_error``).
-            blockers = (str(keyed_error(e)),)
+            # A listed key first (``refusals.keyed_error``); no process is
+            # listed with a refusal, which generation raises before any.
+            blockers, coverage = (str(keyed_error(e)),), []
     # Plain texts (a ``ListedBlocker`` is a ``str`` that also carries its key).
     result = _plan_result(
         backend,
@@ -1446,6 +1777,15 @@ def _plan_v2(backend, processes, blockers, *, model=None):
         resolved=True,
         correlations=True,
         exact_flavor_grouping=backend._run_config.process.flavor_blind,
+        # Of ``process_count``: the processes generated and stored, and those
+        # served through one of them (``served_by``, exact flavour grouping).
+        stored_process_count=sum("served_by" not in row for row in coverage),
+        served_process_count=sum("served_by" in row for row in coverage),
+        **(
+            {"charge_conjugate_grouping": CHARGE_CONJUGATION_NOTE}
+            if _charge_conjugation_unused(backend._run_config)
+            else {}
+        ),
         api_bundle=False,
         # The runtimes the planned artifact requires (its manifest's union,
         # sorted), and the one runtime when every process shares it (None for
@@ -1467,7 +1807,7 @@ def _plan_v2(backend, processes, blockers, *, model=None):
             f"{refusal.key}: {refusal.feature}" for refusal in LOOP_INTERNAL_REFUSALS
         ),
         # Members of multiparticle requests without a Born (m-sm Q2 (a)).
-        skipped_members=tuple(skipped),
+        skipped_members=() if result.unsupported_features else tuple(skipped),
         process_request_refusals=tuple(
             f"{refusal.key}: {refusal.feature}; instead: {refusal.remedy}"
             for refusal in PROCESS_REQUEST_REFUSALS
@@ -1574,12 +1914,40 @@ def _skipped_members_hook(skipped):
     return hook
 
 
-def _v2_member(generated, request, expression):
+@dataclass(frozen=True)
+class _Representative:
+    """What flavour grouping reads of a written representative
+    (``_v2_member``): its request record, its member admission record
+    (``observables.MemberAdmission``) and its declared colour histories and
+    spin classes. ``_generate_v2`` keeps this instead of the generated
+    process, whose slice it releases once the process is written."""
+
+    request: Mapping[str, Any]
+    admission: Any
+    histories: tuple[Any, ...]
+    spin_classes: tuple[Any, ...]
+
+    @classmethod
+    def of(cls, process) -> _Representative:
+        from pyamplicol.loops.v2.observables import MemberAdmission
+
+        observables = process.observables
+        return cls(
+            process.request,
+            MemberAdmission.of(process.slice),
+            tuple(observables.histories),
+            tuple(observables.spin_classes),
+        )
+
+
+def _v2_member(representatives, request, expression):
     """A member of an already generated process (``observables.
     admit_member``: an exact species substitution proved on the
     representative's retained source plan, a permutation within each side,
-    or both), or None. The member's request must equal the representative's
-    but for the process; a permuted member's leg-keyed request fields must
+    or both), or None. ``representatives`` maps each written
+    representative to its ``_Representative`` record. The member's request
+    must equal the representative's but for the process; a permuted
+    member's leg-keyed request fields must
     be invariant under its permutation (``_permutation_invariant``) and the
     representative must store the image of every declared colour history and
     spin class (``_correlations_closed``): otherwise the member is generated
@@ -1595,11 +1963,11 @@ def _v2_member(generated, request, expression):
         }
 
     wanted = recipe(request_record(request))
-    for name, process in generated.items():
-        if recipe(process.request) != wanted:
+    for name, representative in representatives.items():
+        if recipe(representative.request) != wanted:
             continue
         try:
-            member = admit_member(process.slice, expression)
+            member = admit_member(representative.admission, expression)
         except (ValueError, NotImplementedError):
             continue
         if not (member.alias or member.species):
@@ -1607,7 +1975,7 @@ def _v2_member(generated, request, expression):
             continue
         if member.alias and not (
             _permutation_invariant(request, member.legs)
-            and _correlations_closed(process.observables, member)
+            and _correlations_closed(representative, member)
         ):
             continue
         return name, member
@@ -1615,10 +1983,11 @@ def _v2_member(generated, request, expression):
 
 
 def _correlations_closed(observables, member) -> bool:
-    """Whether the representative stores the image of every declared colour
-    history and spin class read on the member's labels (``loops.v2.mapping``
-    ``mapped_histories`` / ``mapped_spin_classes``), so that folding the
-    member loses none of its declared correlations."""
+    """Whether the representative (its observables or its ``_Representative``
+    record: their ``histories`` and ``spin_classes``) stores the image of
+    every declared colour history and spin class read on the member's labels
+    (``loops.v2.mapping`` ``mapped_histories`` / ``mapped_spin_classes``), so
+    that folding the member loses none of its declared correlations."""
     from pyamplicol.loops.v2.mapping import mapped_histories, mapped_spin_classes
 
     histories = observables.histories
@@ -1677,6 +2046,17 @@ def _generate_v2(backend, processes, output, *, model, mode, correlators):
     of lowered programs (``preparation_cache.store_for``, unless off) serves
     them across generations. Its state is logged, never written into the
     artifact.
+
+    A written process is released before the next one is generated: only
+    its artifact record (and, with ``process.flavor_blind``, the small
+    ``_Representative`` record its members are admitted on) stays, so the
+    peak memory is the largest subprocess's, not their sum. With
+    ``generation.validation.post_build_validation`` every process is kept
+    for the staged validation (its reference executor), and the memory then
+    grows with the number of subprocesses. The bounded model caches the
+    subprocesses share are the generation's own (``ct_closure.
+    lowered_model_scope``, ``dag_input.model_rows_scope``): a concurrent
+    generation never reads or evicts them, and they are dropped with it.
     """
     from pyamplicol.artifacts.process_groups import (
         grouping_process,
@@ -1686,6 +2066,8 @@ def _generate_v2(backend, processes, output, *, model, mode, correlators):
     from pyamplicol.loops.preparation_cache import PreparationMemo, store_for
     from pyamplicol.loops.v2.artifact import generate_process, write_plan
     from pyamplicol.loops.v2.blocks import born_dag_scope
+    from pyamplicol.loops.v2.ct_closure import lowered_model_scope
+    from pyamplicol.loops.v2.dag_input import model_rows_scope
 
     from .process_grouping import (
         GroupingBasis,
@@ -1705,14 +2087,28 @@ def _generate_v2(backend, processes, output, *, model, mode, correlators):
     )
     started = time.perf_counter()
     grouping = backend._run_config.process.flavor_blind
+    if _charge_conjugation_unused(backend._run_config):
+        notice(_LOGGER, "grouping", "%s", CHARGE_CONJUGATION_NOTE)
     memo = PreparationMemo(store_for(backend._run_config.model))
     stack = ExitStack()
     try:
+        if mode == "append":
+            # The writer's settings check of an append, before any process
+            # is generated (a v2 one-loop artifact carries no API bundle).
+            from .artifact_writer import check_append_settings
+
+            check_append_settings(output, backend._configuration, api_bundle=False)
         with reporter.phase(
             "loop-model",
             "Preparing the loop model and the requests",
             total=len(processes.requests),
         ) as phase:
+            # The model caches the subprocesses share (the lowered
+            # counterterm models and their vertex rows, bounded) are this
+            # generation's own: no concurrent generation reads or evicts
+            # them, and they are dropped with it, as the memo is.
+            stack.enter_context(lowered_model_scope())
+            stack.enter_context(model_rows_scope())
             context = _prepare(
                 backend,
                 processes,
@@ -1730,12 +2126,20 @@ def _generate_v2(backend, processes, output, *, model, mode, correlators):
                     backend, context, memo
                 )
             del _released
+            # Every request's refusals before the first process is generated.
+            with step("checks", "Checking the requests"):
+                _check_requests(context, requests, memo=memo)
+                _subset_notices(context, requests)
             phase.summary = _plural(len(context.expanded), "process")
         native = load_loop_native()
         compiled = context.resolved.compiled
         validation = backend._generation_config.validation
+        validate = validation.post_build_validation
         with TemporaryDirectory(prefix="pyamplicol-loop-v2-") as temporary:
-            artifacts, generated, members = [], {}, {}
+            # ``generated`` keeps the written processes only for the staged
+            # validation (its reference executors); flavour grouping reads
+            # their ``_Representative`` records.
+            artifacts, generated, members, representatives = [], {}, {}, {}
             with reporter.phase(
                 "loop-compile",
                 "Generating the loop processes",
@@ -1745,7 +2149,7 @@ def _generate_v2(backend, processes, output, *, model, mode, correlators):
                     request = requests[index]
                     name = entry.request.name
                     found = (
-                        _v2_member(generated, request, entry.request.expression)
+                        _v2_member(representatives, request, entry.request.expression)
                         if grouping and not entry.aliases
                         else None
                     )
@@ -1806,7 +2210,10 @@ def _generate_v2(backend, processes, output, *, model, mode, correlators):
                             probes = _loop_induced_probes(
                                 backend, context, process, native, candidates, memo
                             )
-                        generated[name] = process
+                        if grouping:
+                            representatives[name] = _Representative.of(process)
+                        if validate:
+                            generated[name] = process
                         path = Path(temporary) / f"{name}.pacbin"
                         with step("write", "Writing the loop plan") as writing:
                             write_plan(
@@ -1844,11 +2251,20 @@ def _generate_v2(backend, processes, output, *, model, mode, correlators):
                                     # lit-eft; None otherwise, not recorded).
                                     reductions=process.reductions(),
                                 ),
+                                # On shell at the masses the amplitude binds
+                                # (the slice's fixed parameters), which the
+                                # record states (``cli.flat_points``).
                                 validation_point=build_process_validation_point(
                                     entry.process_ir,
                                     context.resolved.model,
                                     process_id=name,
                                     seed=validation.seed + index,
+                                    fixed_parameters=process.slice.fixed_parameters,
+                                    scale_parameter=process.slice.scale_parameter,
+                                    record_masses=True,
+                                    masses=_native_external_masses(
+                                        process, native, entry
+                                    ),
                                 ),
                                 generation_filters={
                                     "loop_engine": "v2",
@@ -1932,11 +2348,16 @@ def _generate_v2(backend, processes, output, *, model, mode, correlators):
                                 state_legs=tuple(legs),
                                 helicities=tuple(map(tuple, process.helicities())),
                                 point_inputs=process.point_inputs,
+                                fixed_parameters=process.slice.fixed_parameters,
                             )
                         )
                         process_handle.summary = (
                             f"{len(process.exported.families):,} families"
                         )
+                        # The written process (its slice and plans) is
+                        # released before the next one is generated, unless
+                        # the staged validation keeps it.
+                        del process, candidates
                     phase.update(index + 1, message=name)
                 phase.summary = _plural(len(artifacts), "process") + " generated"
             # The preparation memo and store state (log only: the artifact
@@ -2004,7 +2425,6 @@ def _generate_v2(backend, processes, output, *, model, mode, correlators):
                         for representative, admitted in members.items()
                     },
                 )
-            validate = validation.post_build_validation
             with reporter.phase(
                 "artifact-writing",
                 "Writing and validating virtual artifact"
@@ -2039,6 +2459,8 @@ def _generate_v2(backend, processes, output, *, model, mode, correlators):
         reporter.timings["total"] = time.perf_counter() - started
     except BaseException as error:
         reporter.finish_generation(success=False, message=str(error))
+        if isinstance(error, SymbolTableError):
+            raise
         if isinstance(error, (KeyboardInterrupt, SystemExit, PyAmpliColError)):
             raise
         from pyamplicol.loops.v2.refusals import keyed_error
@@ -2083,6 +2505,7 @@ def check_loop_requests(
     kinematics_improvement=None,
     kinematics_improvement_binary64=None,
     reduction_target=None,
+    tolerance=None,
 ):
     """``pyamplicol check`` (``loops.v2.checks``): every process the request
     serves, regenerated IN MEMORY through this service's own preparation
@@ -2097,7 +2520,9 @@ def check_loop_requests(
     carriers of ``induced.probe_carriers(precision)`` (None: binary64, then
     double-double where binary64 fails, is refused or is out of scope, then
     the arbitrary-precision rung for a row double-double leaves undecided,
-    at ``arbitrary_digits`` digits, None: derived per row, ``checks.Rung``).
+    at ``arbitrary_digits`` digits, None: ``checks.rung_digits``), every row
+    judged with tolerance K = ``tolerance`` (None: the reduction target in
+    effect, ``checks.tolerance``).
     ``stored`` (an artifact's manifest, ``artifacts.manifest.
     ArtifactManifest``) guards an artifact input: the prepared model must be
     the stored one (its manifest record: name, source kind, content hash,
@@ -2107,6 +2532,7 @@ def check_loop_requests(
 
     from pyamplicol.loops.native import load_loop_native
     from pyamplicol.loops.preparation_cache import PreparationMemo, store_for
+    from pyamplicol.loops.v2.assemble import request_binding
     from pyamplicol.loops.v2.blocks import born_dag_scope
     from pyamplicol.loops.v2.checks import (
         CheckInterrupted,
@@ -2141,8 +2567,10 @@ def check_loop_requests(
         if reduction_target is not None
         else getattr(evaluation, "reduction_target", None)
     )
+    from pyamplicol.loops.v2.checks import tolerating
+
     checked = []
-    with born_dag_scope(), targeting(target):
+    with born_dag_scope(), targeting(target), tolerating(tolerance):
         context = _prepare(
             backend,
             processes,
@@ -2159,12 +2587,17 @@ def check_loop_requests(
         pairs = list(zip(context.expanded, requests, strict=True))
         for position, (entry, request) in enumerate(pairs):
             name = entry.request.name
+            # The effective binding of the slice the check generates (the
+            # request's fixed parameters and its preparation's constants).
+            fixed, scale_parameter = request_binding(compiled, request, memo=memo)
             momenta = _validation_momenta(
                 context,
                 entry,
                 seed=seed,
                 count=points,
                 unavailable=f"check momenta unavailable for {name}",
+                fixed=fixed,
+                scale_parameter=scale_parameter,
                 sqrt_s=sqrt_s,
                 cuts=cuts,
             )
@@ -2261,19 +2694,86 @@ def _loop_induced_candidates(context, entry, process, validation, index):
         seed=validation.seed + index,
         count=max(validation.samples, 1),
         unavailable="loop-induced probe momenta unavailable",
+        fixed=slice_.fixed_parameters,
+        scale_parameter=slice_.scale_parameter,
+        masses=_native_external_masses(process, None, entry),
     )
 
 
+def _native_external_masses(process, native, entry):
+    """The mass of every external leg (``entry``'s order, initial states
+    first) as the generated process's own native executor binds it in
+    binary64 (``NativeExecutor.leg_masses``: the tree program's binding, the
+    amplitude's; a derived mass in that carrier), rounded once to its root:
+    the masses of the generated kinematics. None for a process without
+    native point inputs (the shared evaluator, ``validation.
+    bound_external_masses``, then decides). An external mass that runs with
+    the renormalisation scale is refused (``assemble.RunningExternalMass``:
+    the validation point is then unavailable with its reason)."""
+
+    from decimal import Decimal, localcontext
+
+    from pyamplicol.loops.native import load_loop_native
+    from pyamplicol.loops.v2.assemble import (
+        Precision,
+        RunningExternalMass,
+        scale_dependent_legs,
+    )
+
+    stored = getattr(process, "native", None)
+    if stored is None:
+        return None
+    slice_ = process.slice
+    pdgs = [*entry.process_ir.initial_pdgs, *entry.process_ir.final_pdgs]
+    if scale_dependent_legs(slice_.compiled, pdgs, slice_.scale_parameter):
+        return None
+    executor = stored.executor(native or load_loop_native())
+    legs = sorted(executor.slice.blocks.process.legs, key=lambda leg: int(leg.label))
+    if [int(leg.pdg) for leg in legs] != [int(pdg) for pdg in pdgs]:
+        return None
+    zero = [[0, 0, 0, 0] for _ in legs]
+    try:
+        squares = executor.leg_masses(zero, "1", {}, Precision.double(), 1)
+    except (ArithmeticError, RunningExternalMass, ValueError):
+        return None
+    out = []
+    for square in squares:
+        if square is None:
+            return None
+        with localcontext() as context:
+            context.prec = 60
+            out.append(
+                float((Decimal(square.numerator) / Decimal(square.denominator)).sqrt())
+            )
+    return tuple(out)
+
+
 def _validation_momenta(
-    context, entry, *, seed, count, unavailable, sqrt_s=None, cuts=None
+    context,
+    entry,
+    *,
+    seed,
+    count,
+    unavailable,
+    fixed=None,
+    scale_parameter=None,
+    sqrt_s=None,
+    cuts=None,
+    masses=None,
 ):
     """``count`` phase-space points of the generation's validation convention
     (``build_process_validation_point`` at seeds ``seed``, ``seed + 1``,
     ...; ``sqrt_s`` replaces a scattering's energy; within ``cuts``, by
-    rejection, point by point): the four-vectors, or ``GenerationError``
-    "``unavailable``: <why>"."""
+    rejection, point by point), on shell at the masses the amplitude binds
+    (``validation.bound_external_masses`` at the parameters the generation
+    fixes, ``fixed``: the effective slice binding, a slice's
+    ``fixed_parameters`` or ``assemble.request_binding``'s; None: none, the
+    model's own masses; ``scale_parameter`` the slice's, whose
+    scale-dependent external masses are refused): the four-vectors, or
+    ``GenerationError`` "``unavailable``: <why>"."""
 
     from .phase_space_cuts import CutsError, draw_accepted, is_cut_particle
+    from .validation import bound_external_masses
 
     def draw(point_seed):
         record = build_process_validation_point(
@@ -2282,6 +2782,9 @@ def _validation_momenta(
             process_id=entry.request.name,
             seed=point_seed,
             sqrt_s=sqrt_s,
+            fixed_parameters=fixed,
+            scale_parameter=scale_parameter,
+            masses=masses,
         )
         if not record.available:
             raise GenerationError(f"{unavailable}: {record.error}")
@@ -2296,15 +2799,24 @@ def _validation_momenta(
                 "need the beams of a scattering, not a decay"
             )
         return [draw(point_seed) for point_seed in seeds]
-    model = context.resolved.model
     particles = {
         int(particle.pdg_code): particle
         for particle in context.resolved.compiled.ir.particles
     }
+    if masses is None:
+        try:
+            masses = bound_external_masses(
+                entry.process_ir,
+                context.resolved.model,
+                fixed,
+                scale_parameter=scale_parameter,
+            )
+        except ValueError as error:
+            raise GenerationError(f"{unavailable}: {error}") from error
     legs = [
         initial + leg
         for leg, pdg in enumerate(entry.process_ir.final_pdgs)
-        if model.mass(int(pdg)) == 0.0
+        if masses[initial + leg] == 0.0
         and is_cut_particle(
             spin=int(particles[int(pdg)].spin),
             color=int(particles[int(pdg)].color),
@@ -2391,9 +2903,11 @@ def _loop_induced_probes(backend, context, process, native, candidates, memo=Non
     With ``generation.loop_induced_probes`` they run
     (``induced.generation_probes``: binary64, double-double where a binary64
     probe fails or is refused) on the generation's validation points of the
-    process (``_loop_induced_candidates``), and a failure refuses the
-    process (``loop-induced-probe``) unless
-    ``generation.allow_failed_probes``. The written plan never depends on
+    process (``_loop_induced_candidates``), judged as ``pyamplicol check``
+    judges them (R < K S, K = ``_probe_tolerance``). A decisive failure
+    refuses the process (``loop-induced-probe``) unless
+    ``generation.allow_failed_probes``; an inconclusive probe is recorded
+    and logged as a warning, and generation continues. The written plan never depends on
     them (it is the generated process's, formed before)."""
 
     if candidates is None:
@@ -2410,14 +2924,38 @@ def _loop_induced_probes(backend, context, process, native, candidates, memo=Non
         return {"status": "off"}
     from pyamplicol.loops.v2.induced import generation_probes
 
-    return generation_probes(
+    run = backend._run_config
+    record = generation_probes(
         process.slice,
         context.resolved.compiled,
         native,
         candidates,
         allow_failure=generation.allow_failed_probes,
         memo=memo,
+        tolerance=_probe_tolerance(run),
     )
+    for line in record.get("inconclusive", ()):
+        _LOGGER.warning(
+            "%s: generation-time %s (recorded as inconclusive, not a pass; "
+            "generation continues)",
+            process.slice.request.process,
+            line,
+        )
+    for line in record.get("vacuous", ()):
+        _LOGGER.warning("%s: generation-time %s", process.slice.request.process, line)
+    return record
+
+
+def _probe_tolerance(run) -> float | None:
+    """K of the generation-time probes: the run's ``check.tolerance``, else
+    its requested relative accuracy (``evaluation.reduction_target``), else
+    None (``loops.v2.checks.tolerance``: the default target)."""
+
+    check = getattr(run, "check", None)
+    found = getattr(check, "tolerance", None)
+    if found is not None:
+        return found
+    return getattr(getattr(run, "evaluation", None), "reduction_target", None)
 
 
 def _validate_v2_artifact(backend, output, context, generated, members):
@@ -2472,7 +3010,13 @@ def _validate_v2_artifact(backend, output, context, generated, members):
             raise GenerationError("v2 validation loaded incompatible artifact metadata")
         if not validation.enabled:
             continue
-        points, scales = _v2_validation_points(context, entry, validation, index)
+        points, scales = _v2_validation_points(
+            context,
+            entry,
+            validation,
+            index,
+            generated[representative],
+        )
         if permutation is not None:
             # The target's points in the alias's leg order.
             points = [
@@ -2594,6 +3138,8 @@ def _revalidate_v2_point(
             correlations=("born", *histories),
             precision=Precision.arbitrary(DOUBLE_DOUBLE_DIGITS),
         )
+    except SymbolTableError:
+        raise
     except Exception as error:
         raise GenerationError(
             f"{miss}; its re-validation at {DOUBLE_DOUBLE_DIGITS} digits could "
@@ -2697,8 +3243,16 @@ def _compare_v2(
     return largest
 
 
-def _v2_validation_points(context, entry, validation, index):
+def _v2_validation_points(context, entry, validation, index, process):
+    """The post-build validation's points of ``entry`` (``_validation_momenta``
+    on shell at the masses the generated ``process`` binds: its native
+    binding, ``_native_external_masses``) and their scales (each point's
+    initial invariant)."""
+
     from pyamplicol.loops.v2.induced import initial_invariant
+
+    slice_ = process.slice
+    masses = _native_external_masses(process, None, entry)
 
     points, scales = [], []
     for vectors in _validation_momenta(
@@ -2707,6 +3261,9 @@ def _v2_validation_points(context, entry, validation, index):
         seed=validation.seed + index,
         count=validation.samples,
         unavailable="virtual validation momenta unavailable",
+        fixed=slice_.fixed_parameters,
+        scale_parameter=slice_.scale_parameter,
+        masses=masses,
     ):
         point = [[repr(float(x)) for x in vector] for vector in vectors]
         initial = len(entry.process_ir.initial_pdgs)

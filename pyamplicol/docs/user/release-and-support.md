@@ -46,7 +46,204 @@ Version 1.0.1 uses published Symbolica 3.0.0, SymJIT 2.26.4 and
 ufo-model-loader 1.0.0, as recorded in the dependency lockfiles. No local
 dependency source patches or unpublished wheels are needed.
 
-## Changes after 1.0.3
+## 1.0.3 release
+
+The 1.0.3 tag was moved to the main that combines the
+multi-threaded runtime, the check verdicts and the changes below; "the earlier
+1.0.3 tag" is its first position.
+
+**The one-loop runtime uses its threads.** Until now the reduction, most of
+a one-loop call's time, ran on one thread whatever `threads` allowed: 8
+threads gained x1.0 to x1.1 on loop-induced processes with NinjaRS and at most
+x2.9 elsewhere. Both reductions now run in parallel on the runtime's own pool
+(NinjaRS in binary64 over slices of lanes, TIRust in every carrier over
+slices of kinematic rows; the check frames, the cancellation rescue and the
+lane rescue included), and so do the tree programs (with a faster state
+layout), the tree interferences and the scatter of numerators into lanes;
+more of the result's assembly is native, and NinjaRS's master-integral cache
+looks rows up faster (also on one thread). One 16-point call on 8 cores
+(binary64, unchecked) is about 5.5 times faster than on one on
+`g g > g g g g` with either reduction, 3.5 on `g g > h g g` with NinjaRS (2.3
+with TIRust), 3.3 on `g g > z z` and `g g > g g g`, 2.2 on `g g > t t~ g` and
+`u u~ > e+ e- g g` ([Configuration](configuration.md#threads): what runs in
+parallel and what does not scale).
+
+Compatibility: results do not depend on the thread count, bit for bit (every
+value, diagnostic, rescue and uncertified record, checked and unchecked, every
+carrier and batch size, both reductions). One thread gives the values it gave
+before this change, bit for bit, with one exception: TIRust's workspaces are
+now lane-independent (a lane starts from the plan's base variant instead of
+the variant the lane before it selected), so where a TIRust result depended on
+the lanes reduced before it in the same workspace, it is now the value the lane
+has in a fresh workspace. Such a dependence needs nearly degenerate rows: on
+the earlier 1.0.3 tag a checked double-double rank-1 box evaluated after an
+exactly dependent box differs from its fresh-workspace value by about 1.4e-9
+relative; no value of the shipped and profiled processes changes. Also on one
+thread: a failed master integral counts once per reduction call (no longer once
+per failing row); a reduction call that fails leaves no master integral cached
+(the next call starts as after a clear) and no template it built; a binary64
+NinjaRS reducer given a vanishing reason before its first routed lane now
+applies it to that lane (before, the reason reached only an exact engine that
+already existed). For direct Rust users of the reduction crate, the new
+`MasterCache::begin_call` opens a grouped call and returns its handle: inside
+it a failed row is evaluated and counted once, and an ordinary `evaluate` asks
+the provider again for a failed row, as before. On a cache shared by several
+engines, a failure is remembered only by the grouped call open when it is
+recorded: a late failure from an ended call no longer clears or replaces the
+open call's failed rows. A reduction call that fails returns the outcome of the
+serial call (the error or panic of its first failing step) at any thread count.
+For direct Rust users, the refinement callback (`GroupRefinementSource`) can be
+asked for a lane concurrently, speculatively and more than once: the outcome
+equals the serial one when a lane's answer or panic is the same whenever it is
+asked (a callback that panics only once, next to a failure in a later bucket,
+can make a parallel call return the other failure); a caller that needs ordered
+effects can use one thread. The one-core cost is unchanged or lower with
+NinjaRS and up to about 1.5 % higher with TIRust from lane independence alone
+(with the faster assembly, lower overall).
+
+Limits: NinjaRS in double-double and arbitrary precision stays at about
+one-thread speed (parallel over buckets only, on one set of built templates),
+and so do tree programs with exact (double-double, arbitrary-precision, or
+binary64 without the compiled kernels) evaluators (one built evaluator, never
+copied per worker); the Python assembly of the result runs under the
+interpreter lock; the dressing of a small process has few families to share
+out; a TIRust row refused by its gates has its method choice as one serial
+computation; very small calls (a few milliseconds) do not gain from threads and
+can be slower on several than on one. Memory: with TIRust each extra worker
+holds TIRust's own per-thread method-choice state (about 120 MB on
+`g g > g g g g`, a few MB to 75 MB on smaller processes), bounded by the plans
+and not growing with the calls; with NinjaRS a checked call that reaches
+arbitrary precision holds up to about 50 MB per extra worker during the call.
+
+**TIRust, NinjaRS and oneloopmaster re-pinned.** TIRust moves to its main
+(`c20d0be2`), which carries the lane-independent workspaces above
+(huashengshao/TIRust#63) and, since `1c130a81`, decides degenerate
+kinematics at the inputs' rounding, leaves rank-0 triangles at degenerate
+invariants to MPFR (#61), gates triangles near a vanishing Källén function
+by their Passarino-Veltman error growth, with a fixed-precision floor that
+refuses them in binary64 and double-double whatever the gate (#64), and
+sends a triangle refused that way to a higher precision instead of its
+affine-relation variants, which could serve it O(1) off as a success (#72).
+It holds a relation's constant denominator identity to the inputs' rounding,
+so a nearly dependent triangle with a small relation constant no longer
+takes the relation (#76), and keeps exactly dependent triangles on their
+relation at a stability threshold of 0 (#77). pyAmpliCol re-reduces a lane
+TIRust refuses in binary64 in double-double, then 500 digits (the lane
+rescue, in the checked and the unchecked mode alike); on the tested
+processes and points, with the lane rescue enabled, no point that was served
+before was observed to fail. With the lane rescue off (`lane_rescue=False`),
+the floor also refuses such triangles at the unchecked reduction's gate-0
+last resort, so an unchecked evaluation can fail where the earlier pin
+served it (on `u u~ > t t~ g g`, 6 of 16 flat points, which the earlier pin
+served within 4.2e-6 of double-double); with the rescue on (the default)
+they are served from double-double. A refused point whose best-effort
+evaluation fails only in the rows of its uncertainty's checks keeps its
+unchecked value, as best-effort without an uncertainty. TIRust-reduced
+values move where a lane changes route: in the regression suite by at most
+3.5e-11 relative, and by 2.6e-9 on one `u u~ > e+ e- g g` point whose own
+binary64 error is 7e-9. On recorded stability points no point below 10.5
+digits loses more than half a digit, and some `d d~ > d d~ z z` and
+`g g > g g g` points gain a digit. A 16-point call with TIRust costs up to
+about 7 % more on one core where NinjaRS is the default reduction
+(`g g > g g g`, `g g > t t~ g`, `u u~ > e+ e- g g`) and up to about 2.7 %
+elsewhere. oneloopmaster moves to `cdbc912` (#21: a cancellation-free series
+of the native binary64 and double-double C0 at small external momenta, the
+revision TIRust pins), and NinjaRS with it: NinjaRS-reduced values (the
+default for Born-interfered processes) are unchanged bit for bit except
+where that series acts (one `g g > t t~ g` point of the regression suite,
+its resolved entries by at most 9e-14 relative and its checked stability
+estimate by 1e-7 of itself). All three then move to oneloopmaster `a4b16f70`
+(#25: a scalar box with a massless line soft between two on-shell massive
+lines at a vanishing channel returned NaN or an unrelated value, one of which
+the 512-bit tier served as a success; #23: the small-momentum C0 series at
+extreme mass ratios); NinjaRS and TIRust change only their oneloop pin. No
+value, diagnostic or executor counter moves in the regression suite (at 1
+and 8 threads) or on 7,100 evaluations of recorded stability points, and the
+instructions a one-core TIRust call retires are unchanged (within 0.3 % per
+16-point call on `g g > g g g`, `g g > t t~ g` and `u u~ > e+ e- g g`): the
+fixed box needs kinematics none of these points reach.
+
+Dependencies: TIRust `c9c4d126` (main: `c20d0be2` with oneloopmaster
+`a4b16f70`), NinjaRS `41e21234` (main: `1f3d9d0e` with oneloopmaster
+`a4b16f70`), oneloopmaster `a4b16f70`; the other pins are unchanged.
+
+**Check verdicts: one rule, R < K P, for every check row.** Every verdict of
+`pyamplicol check` and of the generation-time loop-induced probes is one
+relative test per independently required row (a point, a squared-order
+sector or loop order and helicity row, a leg and factor, a Laurent
+coefficient): the row passes when its residue R is below K times its physical
+reference P, the size of the physical quantities whose difference or
+vanishing the identity tests. K is `check.tolerance` (`--tolerance`), by
+default the requested accuracy `evaluation.reduction_target` (1e-5). A
+known-zero reference is judged against the row's term scale T
+(term-relative); a row with no contributing term is vacuous (skipped and
+counted); a row whose P may be noise is evaluated at the next carrier at the
+same point, where P either reproduces, collapses with the carriers' noise
+(then judged term-relative) or leaves the row inconclusive (exit code 4,
+never a pass); a loop-induced row below the numerical resolution of its
+helicities is deferred to the next carrier. Carriers per row: binary64, then
+double-double for the rows binary64 does not decide, then (Born-interfered)
+arbitrary precision. The error estimate is still reported but decides
+nothing; "undecided" is no longer produced. The generation-time probes read
+the same K, the campaign manifest and the stored-process harness judge with
+the same rule and record it, and non-finite, refused or missing operands are
+inconclusive instead of raising. Behaviour changes: g g > Z generates (its
+forbidden helicity rows are below numerical resolution: inconclusive with a
+warning, `check` exits 4); g g > h a and g g > h settle in double-double;
+c c~ > h h has nothing to test (vacuous, with a warning); the
+`loop_gg_epemmpmm` example passes `check`. Evaluation values are unchanged.
+
+**Fixed parameters now define the masses of the generated points.** In 1.0.2
+and the earlier 1.0.3 tag (every one-loop artifact), a card's `[loop.preparation]
+fixed_parameters` were bound by the amplitude but ignored by the kinematics:
+the artifact's validation point, the points of `check` and of the
+generation's probes and, in the earlier 1.0.3 tag, the flat phase-space points of `evaluate`
+and `profile` (which took their masses from the validation point) were drawn
+on the model's own masses, and `model/parameters.json` stated the model's
+values. Where a fixed parameter changes an external mass, every such point was
+off the shells the amplitude binds and its value was returned as `success`
+although it is no amplitude: `g g > t t~ h` with `MT = ymt = 173`, `MH = 125`
+on `loop_qcd_qed_sm_Gmu` / `with_b_mass_no_width` (174.3 / 120) was profiled
+with tops 1.5 % and the Higgs 7.8 % off shell in p^2, its double pole up to
+0.2 off -2 C_A (alpha_s / 2 pi) Born and the two reduction backends up to an
+order apart (on shell: Catani's pole to 1e-10, the backends to 1e-24,
+MadLoop and Recola agree). `check` was not affected (it re-shells its points
+on the masses it binds). Now one evaluator gives the bound external masses
+(from the exact parameter texts, on the effective binding, a derived mass
+rounded once) to every generated point; the flat points of `evaluate` follow
+the parameters given at evaluation (`--model-parameters`), `profile`, the
+benchmark runner and the Python profiling functions (`benchmarking.
+profile_virtual`, `profile_points`) refuse such parameters, and draw on the
+masses the runtime they load binds, in the selected process's leg order; a
+`profile --samples-output` file now also records the `selector` the profile
+loaded and its legs' PDG codes (`external_pdgs`), with which its samples
+are replayed (its `process`, the representative's id, does not give the leg
+order of a selector that permutes the final state); the validation record states the
+bound masses and `model/parameters.json` the bound values. In the checked
+mode a shell-consistency screen marks a point off the bound shells beyond the
+call's target as `uncertified` (its value still served; [Configuration](configuration.md#kinematics-improvement-of-the-input-points),
+"The shell-consistency screen"); the unchecked mode is unchanged.
+
+Compatibility: the values at given points (the same supplied momenta and
+parameters) are those of the earlier 1.0.3 tag; the screen adds a diagnostic only. Newly
+generated stored validation points are bit for bit those of the earlier 1.0.3 tag when every
+external mass is an input parameter of the model and none is moved by a
+fixed parameter; an external mass that is DERIVED (loop_sm's W) is now the
+amplitude's own binary64 binding, which can differ from the former value in
+its last bits (u d~ > w+ on loop_sm defaults: beam energy 40.209501222878089
+became 40.209501222878082, MW 80.419002445756178 became 80.419002445756163);
+no shipped example and none of the profiling campaign's processes has a
+derived external mass. The flat phase-space SAMPLE drawn for a given seed changes
+at rounding level for every process with a massive external leg (the masses
+are now the exact bound ones, no longer re-derived from the stored point:
+173.00000000000003 became 173): a profile's points before and after this
+change are not the same bits, so the shards of one profiled row must all be
+drawn by the same version. **Artifacts with an external mass fixed to another
+value than the model's must be regenerated**: the Python runtime refuses to
+load one (its stored validation point is measured against the masses it
+binds) and the standalone flat-point drawer refuses its record; the native
+SDKs' open does not check (a known gap, to follow), and stream files of the
+stored benchmark tool keep their own momenta and parameters.
 
 **NinjaRS no longer loses a lane's digits silently.** At ordinary phase-space
 points a few NinjaRS reduction lanes lost most of their binary64 digits to
@@ -88,7 +285,7 @@ keep their value and status `"success"`, but are marked: Python
 whose re-reduced value is consistent with zero within the re-reduction's own
 bound is served that way by the reduction itself, without the lane rescue (a
 configuration that vanishes identically needs no Symbolica state, as in
-1.0.3); given up: a lane that loses more than about 100 bits and is in truth
+the earlier 1.0.3 tag); given up: a lane that loses more than about 100 bits and is in truth
 not zero comes back ~0 uncertified instead of being recovered at arbitrary
 precision; a rescue policy (never met on an uncertified result) escalates
 such a point to a higher carrier or returns it uncertified with the reason
@@ -103,7 +300,7 @@ reduction rescued (`VirtualLaneDiagnostic.reduction_rescue`; `profile`'s
 
 **The switch.** The unchecked reduction (`evaluation.reduction_unchecked`,
 `--reduction-unchecked`, the default of `profile --runtime`) has no trigger
-and no rescue: its values are those of 1.0.3 bit for bit (1,322 of 1,322
+and no rescue: its values are those of the earlier 1.0.3 tag bit for bit (1,322 of 1,322
 points compared), at the same cost.
 
 Measured (checked, binary64, default target, against double-double
@@ -126,9 +323,7 @@ Fixed: the UMAMI one-loop provider aborted a whole bulk call when one row was
 returned best-effort.
 
 Dependencies: NinjaRS `e1d94412` (main after alphal00p/ninjars#23); the other
-pins and the Python dependencies are those of 1.0.3.
-
-## 1.0.3 release
+pins and the Python dependencies are those of the earlier 1.0.3 tag.
 
 **Changed default: a refused point no longer interrupts a run.** A one-loop
 evaluation now returns, by default (`on_failure="best-effort"`; CLI
@@ -270,6 +465,80 @@ orders, QCD^3 and QCD QED^2) failed with `Could not create evaluator: function
 value_N(..) is not in a parameter map`, so nothing was stored and no value was
 wrong; such requests now store.
 
+**Built-in SM: a Higgs propagator attached to a top-quark line.** Earlier
+versions of the built-in Standard Model had the top Yukawa vertex in one
+orientation only, so the tree recursion could not build every diagram with a
+Higgs propagator attached to a top-quark line. The top is the only fermion
+of the built-in SM with a Yukawa coupling; its line ends on external tops or,
+through W vertices, on b quarks.
+
+- **Affected processes:** every built-in SM process with a tree diagram in
+  which an internal Higgs is attached to a top line. The Higgs's other end
+  can be a second top line (`t t~ > t t~`, `t t > t t`, `t t~ > t t~ h`), or
+  a W, Z or Higgs vertex on a process with a single top line
+  (`t w- > t w- d d~`, `t a > t z u u~`).
+- **Which values were wrong:** whether such a diagram was dropped depended on
+  the order in which the recursion built it. Some of these processes were
+  right (`t t~ > h h`, `t t~ > z z`). The others were wrong in either
+  direction, without a message:
+  - `t t~ > t t~` at `{ QCD = 0, QED = 2 }` gave 0.633 instead of 1.563;
+  - `t w- > t w- d d~` was 48 % too large at a test point;
+  - `t a > t z u u~` was too small.
+- **Fix:** the built-in SM now has the fermion pair fusing into the Higgs and
+  the Higgs absorbed in either orientation, and equals the UFO `sm` and
+  MadGraph for these processes. Processes with no internal Higgs on a top
+  line are unchanged.
+
+Artifacts of affected processes generated by earlier releases or
+development builds keep their old values: regenerate them. When in doubt,
+regenerate every built-in SM artifact with a top-quark line. The Python
+`Runtime.load` warns that such an artifact "was generated with another
+built-in SM source" and still loads it with its old values, for
+reproducibility. The C, C++, Fortran and Rust clients print no warning: they
+load and evaluate it silently with the old values (see
+[Native APIs](native-apis.md#built-in-sm-artifacts-from-earlier-releases)).
+
+**Built-in SM + HEFT: an internal Higgs at the effective gluon vertex.**
+
+- Gluons fusing into an internal Higgs that decays into colour singlets
+  (`g g > z z`, `g g > h h`) were refused by the compiled and eager modes;
+  they are now served in every mode and equal MadGraph's `heft`.
+- A colour singlet exchanged between a pure-gluon part of a tree and a quark
+  line (`g g > t t~`, `t g > t g g` with `HIG >= 1`, and the default orders
+  of `t g > t g g`, which admitted two effective vertices) was served with
+  wrong values and no message:
+  - the compiled and eager modes projected its colour, an open line times a
+    closed gluon trace, onto the open-line flows (the squared Higgs term of
+    `g g > t t~` was 14/9 of MadGraph's);
+  - the recurrence and on-the-fly modes dropped it.
+
+  These trees are now served at LC, NLC and full colour, equal to MadGraph,
+  as "lines-and-traces" colour sectors (open lines times closed gluon
+  traces, or closed traces alone, `g g > g g` at `HIG = 2`): by the
+  recurrence and on-the-fly modes for every shape, by the compiled mode for
+  closed traces of two gluons (one beside open lines, up to two without one;
+  the other shapes are refused there with a typed error naming them). The
+  eager mode, which is being deprecated, refuses these requests where it
+  does not serve them; recurrence, on-the-fly and compiled serve them. The
+  colour-correlated builder refuses closed traces, typed, for now.
+- Compiled NLC of three gluons alone (`g g > h g`, `z z > g g g`): the entry
+  between the two orientations of the trace was `-N_c` instead of `-2 N_c`;
+  those NLC values were low (12.5 % for `z z > g g g`) and are corrected.
+- A Higgs that the effective vertex joins, through gluons of quark lines, to
+  another quark line (`d d~ > t t~ g`; with no external gluon,
+  `u u~ > d d~ t t~`, where the compiled value was half MadGraph's) was
+  dropped by the compiled and eager modes, giving a wrong value without a
+  message. These modes now refuse
+  it, and the recurrence and on-the-fly modes serve it, equal to MadGraph.
+- The default (minimal) coupling-order policy now works within each order's
+  UFO `expansion_order`, as MadGraph does: an amplitude carries at most that
+  power of the order unless the request names a higher limit. Of the shipped
+  and packaged models only the HEFT order `HIG` (expansion order 1) declares
+  one; a default `t g > t g g` on `built-in-sm-heft` is now its QCD tree.
+- Artifacts of such requests generated by earlier releases keep their wrong
+  values: regenerate them. The model itself is unchanged, so neither the
+  Python reader nor the native clients warn about them.
+
 **Command-line output: tables only, progress everywhere, Ctrl-C safe.**
 Every command prints its tables and short status lines only (the table
 titles keep what changes the numbers' meaning: leading colour, finite only,
@@ -289,7 +558,7 @@ worker processes (default 10; `benchmark.n_core`) with an estimated time to
 completion.
 
 Version `1.0.3` uses the Python dependencies of 1.0.2 (Symbolica 3.0.3
-from PyPI, SymJIT 2.28.3, ufo-model-loader 1.0.1). The native code builds
+from PyPI, SymJIT 2.28.5, ufo-model-loader 1.0.1). The native code builds
 Symbolica from symbolica-dev/symbolica's `community` branch (`d0424f9e`),
 NinjaRS and oneloopmaster at newer commits of their `main` branches (their
 sources pinned on that revision), and TIRust
@@ -355,7 +624,7 @@ settings
 Version `1.0.2` uses Python Symbolica 3.0.3 from PyPI (or a Symbolica
 Community build of symbolica-dev's `community` branch with
 symbolica-dev/symbolica#163), and the native code builds Symbolica from that
-branch and pull request at a pinned revision. It also uses SymJIT 2.28.3,
+branch and pull request at a pinned revision. It also uses SymJIT 2.28.5,
 ufo-model-loader 1.0.1, and NinjaRS and oneloopmaster from their `main`
 branches for the one-loop reduction. Tree and one-loop process artifacts
 load only in the version that wrote them, and the model compiler version is

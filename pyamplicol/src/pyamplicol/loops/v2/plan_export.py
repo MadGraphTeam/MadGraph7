@@ -94,6 +94,21 @@ def _fraction_text(value: Any) -> str:
     return f"{value.numerator}/{value.denominator}"
 
 
+def _distinct_labels(exported: Any) -> bool:
+    """Whether every native lane (family, order, column) has its own label
+    (``NativeExecutor.reduce``'s ``label``): distinct family, loop-order and
+    column labels; formed once per exported plan."""
+
+    found = exported.__dict__.get("_distinct_labels")
+    if found is None:
+        found = all(
+            len(set(labels)) == len(labels)
+            for labels in (exported.families, exported.orders, exported.columns)
+        )
+        exported.__dict__["_distinct_labels"] = found
+    return found
+
+
 def _double_pairs(values: Iterable[Sequence[Any]]) -> list[complex]:
     """A native lane's [re, im] pairs as binary64 complex numbers."""
 
@@ -1914,7 +1929,13 @@ def point_estimate(
     cross-backend check's budget (``stability.cross_check``), the term
     scale of the floor and the per-family deviations."""
 
-    from .stability import ROTATION, StabilityEstimate, cross_check, native_estimate
+    from .stability import (
+        ROTATION,
+        StabilityEstimate,
+        cross_check,
+        native_estimate,
+        resolved_floor_weight,
+    )
 
     # Binary64 Born-interfered points: the Rust implementation the native
     # SDKs share (bitwise this assembly, the oracle).
@@ -1928,11 +1949,14 @@ def point_estimate(
         budgets[stability.reduction] = reference.retest_budget
     not_run = cross_check(reference, budgets) if stability.cross_backend else {}
     components = reference.result.components
+    weight = resolved_floor_weight(stability, reference.largest_loop)
     return StabilityEstimate.from_checks(
         components["virtual"] if "virtual" in components else components["bare"],
         budgets,
         scale=reference.stability_scale(),
         roundoff=roundoff,
+        floor=reference.stability_floor(weight),
+        floor_weight=weight,
         families=reference.family_deviations,
         not_run=not_run,
     )
@@ -2470,7 +2494,20 @@ class NativeExecutor:
                 if exact or self.contraction == "direct"
                 else self.exported.fourier,
             )
+        if not hasattr(self.slice, "families"):
+            # A native process's view: its plan's highest-point loop (the
+            # floor weight's default, ``stability.default_floor_weight``).
+            self.slice.largest_loop = found.largest_loop
         return found
+
+    def tree_executor(self) -> Any:
+        """A native executor built already that has a tree program (native
+        inputs), of any carrier, else None (nothing is built)."""
+
+        for found in tuple(self._native.values()):
+            if found.has_trees:
+                return found
+        return None
 
     @property
     def scaleless(self) -> NativeExecutor | None:
@@ -3368,6 +3405,16 @@ class NativeExecutor:
             )
         failed: dict[int, list[str]] = {}
         scope = _Numbers(precision)
+        # binary64 in the "all" and "none" modes: the lanes are formed on
+        # first read and the bare sums are the executor's own lane sums
+        # (``_PointEvaluation.set_native_lanes``), when every lane has its
+        # own label (distinct family, order and column labels).
+        pending = (
+            twin is None
+            and not splits(mode)
+            and output.get("lane_sums") is not None
+            and _distinct_labels(exported)
+        )
         for index, (evaluation, lanes, checks, failures) in enumerate(
             zip(
                 evaluations,
@@ -3476,9 +3523,28 @@ class NativeExecutor:
                         exported.trees.born_orders,
                         lambda x, numbers=numbers: numbers.real(Decimal(str(x))),
                     )
-                evaluation.set_lanes(
-                    read(lanes), read(checks), scaleless, scaleless_check
-                )
+                if pending and numbers.double:
+                    evaluation.set_native_lanes(
+                        lanes,
+                        checks,
+                        label,
+                        {
+                            exported.columns[column]: [
+                                complex(re, im) for re, im in sums
+                            ]
+                            for column, _count, sums in output["lane_sums"][index]
+                        },
+                        exported,
+                    )
+                else:
+                    evaluation.set_lanes(
+                        read(lanes), read(checks), scaleless, scaleless_check
+                    )
+        if exported.amplitude is not None:
+            # binary64 loop-induced points: |A|^2 in one native call.
+            induced.native_squares(
+                [e for i, e in enumerate(evaluations) if i not in failed], exported
+            )
         return failed
 
     def _wants_catani(self, evaluation: Any) -> bool:

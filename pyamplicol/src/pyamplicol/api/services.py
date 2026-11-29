@@ -3,10 +3,12 @@ from __future__ import annotations
 
 import importlib
 import inspect
+import math
 import os
 import time
 import weakref
 from collections.abc import Callable, Iterable, Mapping, Sequence
+from dataclasses import replace
 from decimal import Decimal
 from fractions import Fraction
 from pathlib import Path
@@ -15,6 +17,8 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 import pyamplicol as _pyamplicol
 from pyamplicol import _collector
+from pyamplicol._internal.physics.reservation import reserving
+from pyamplicol._internal.process_limits import translates_resource_exhaustion
 from pyamplicol.config import (
     Action,
     BenchmarkConfig,
@@ -108,20 +112,24 @@ def install_backend_factories(
 
 def _discover(attribute: str, modules: Sequence[str]) -> Any:
     failures: list[str] = []
+    failed_import: ImportError | None = None
     for module_name in modules:
         try:
             module = importlib.import_module(module_name)
         except ImportError as exc:
             failures.append(f"{module_name}: {exc}")
+            failed_import = exc
             continue
         factory = getattr(module, attribute, None)
         if factory is not None:
             return factory
         failures.append(f"{module_name}: missing {attribute}")
     detail = "; ".join(failures)
+    # Chained to the last failed import: its cause (a library that could not
+    # be mapped, say) stays visible to callers and to the error translation.
     raise DependencyError(
         f"no pyAmpliCol backend provides {attribute}; backend discovery tried {detail}"
-    )
+    ) from failed_import
 
 
 def _get_generator_factory() -> GeneratorFactory:
@@ -204,18 +212,154 @@ def _get_benchmark_factory() -> BenchmarkFactory:
 
 def _process_set(
     processes: ProcessSet | ProcessRequest | str | Iterable[ProcessRequest | str],
+    *,
+    reserved: Mapping[str, str] | None = None,
+    blocked: Iterable[str] = (),
+    identity: Callable[[str], str] | None = None,
 ) -> ProcessSet:
-    if isinstance(processes, ProcessSet):
-        return processes
-    if isinstance(processes, ProcessRequest):
-        return ProcessSet((processes,))
-    if isinstance(processes, str):
-        return ProcessSet((ProcessRequest.parse(processes),))
-    requests = tuple(
-        entry if isinstance(entry, ProcessRequest) else ProcessRequest.parse(entry)
-        for entry in processes
+    """The request set of a call; automatic names are unique among its
+    expressions and against ``reserved`` (``name -> process identity`` of
+    the processes already in an artifact appended to, ``identity`` giving an
+    expression's) and ``blocked`` (the artifact's process aliases)."""
+
+    from dataclasses import replace
+
+    from pyamplicol.api.requests import (
+        _with_unique_default_names,
+        parse_process_requests,
     )
-    return ProcessSet(requests)
+
+    blocked = tuple(blocked)
+    if isinstance(processes, ProcessRequest):
+        processes = ProcessSet((processes,))
+    if isinstance(processes, ProcessSet):
+        if not reserved and not blocked:
+            return processes
+        # The automatic names of the set against the appended artifact's; an
+        # alias follows its renamed target.
+        requests = _with_unique_default_names(
+            processes.requests,
+            tuple(request.automatic_name for request in processes.requests),
+            reserved,
+            (*blocked, *(alias.name for alias in processes.aliases)),
+            identity,
+        )
+        renamed = {
+            old.name: new.name
+            for old, new in zip(processes.requests, requests, strict=True)
+            if old.name != new.name
+        }
+        if not renamed:
+            return processes
+        return ProcessSet(
+            requests,
+            tuple(
+                replace(alias, process_name=renamed[alias.process_name])
+                if alias.process_name in renamed
+                else alias
+                for alias in processes.aliases
+            ),
+        )
+    if isinstance(processes, str):
+        processes = (processes,)
+    return ProcessSet(
+        parse_process_requests(
+            processes, reserved=reserved, blocked=blocked, identity=identity
+        )
+    )
+
+
+def _process_identity(pdgs: Sequence[object], initial_count: int) -> str:
+    """A process by its particles: the incoming and the outgoing PDG codes,
+    in order (the arrow is part of it)."""
+
+    codes = [str(int(cast(int, pdg))) for pdg in pdgs]
+    return " ".join(codes[:initial_count]) + " > " + " ".join(codes[initial_count:])
+
+
+def _appended_process_names(destination: Path) -> dict[str, str]:
+    """``public id -> process identity`` (``_process_identity``) of the
+    artifact an append extends: its stored processes and the process-group
+    members it serves through them (empty when there is none or it cannot
+    be read: the writer then reports it)."""
+
+    from pyamplicol.artifacts.manifest import load_manifest
+    from pyamplicol.artifacts.process_groups import read_process_groups
+
+    try:
+        manifest = load_manifest(destination)
+        groups = read_process_groups(destination)
+    except Exception:  # the writer reports an unreadable artifact
+        return {}
+    names = {
+        str(record["id"]): _process_identity(
+            cast(Sequence[object], record.get("external_pdgs", ())),
+            len(str(record.get("expression", "")).partition(">")[0].split()),
+        )
+        for record in manifest.processes
+    }
+    for representative, group in (groups.groups if groups else {}).items():
+        for member in group.members:
+            if not member.generated and member.process_id != representative:
+                names.setdefault(
+                    member.process_id,
+                    _process_identity(member.pdgs, member.initial_count),
+                )
+    return names
+
+
+def _appended_process_identity(destination: Path) -> Callable[[str], str]:
+    """The identity of the process an expression names, by the particles
+    of the appended artifact's own model (any accepted spelling: letter
+    case, the model's names), as ``_appended_process_names`` gives the
+    artifact's; an expression it cannot resolve (a multiparticle label) is
+    its own text, which no identity equals."""
+
+    from pyamplicol.models.loading import load_compiled_model
+    from pyamplicol.processes.model import ModelParticleCatalog
+
+    try:
+        model = load_compiled_model(destination / "model" / "compiled-model.json")
+        catalog = ModelParticleCatalog(
+            model.ir.name, model.ir.particles, model.ir.parameters
+        )
+    except Exception:  # the writer reports an unreadable artifact
+        catalog = None
+
+    def identity(expression: str) -> str:
+        initial, arrow, final = expression.partition(">")
+        if catalog is None or not arrow or ">" in final:
+            return expression
+        try:
+            pdgs = [
+                catalog.resolve(token).pdg_code
+                for token in (*initial.split(), *final.split())
+            ]
+        except Exception:  # not one concrete process
+            return expression
+        return _process_identity(pdgs, len(initial.split()))
+
+    return identity
+
+
+def _appended_alias_names(destination: Path) -> tuple[str, ...]:
+    """The process alias IDs of the artifact an append extends (public
+    process IDs no appended process may take)."""
+
+    from pyamplicol.artifacts.manifest import load_manifest
+
+    try:
+        manifest = load_manifest(destination)
+    except Exception:  # the writer reports an unreadable artifact
+        return ()
+    names: list[str] = []
+    for record in manifest.processes:
+        aliases = record.get("aliases", ())
+        if isinstance(aliases, Iterable) and not isinstance(aliases, str | bytes):
+            names.extend(
+                str(alias["id"]) for alias in aliases if isinstance(alias, Mapping)
+            )
+    return tuple(names)
 
 
 def _validate_progress(progress: ProgressSink | None) -> None:
@@ -408,18 +552,39 @@ class Generator:
         """Resolve concrete processes and coverage without writing an artifact.
         A process string may use MG5_aMC syntax (``"u u~ > d d~ [QCD]"``,
         ``processes.mg5_syntax``): its settings merge into the generator's
-        configuration."""
+        configuration. The known, benign dependency log events of the model
+        preparation it runs are captured as in :meth:`generate`
+        (``_internal.symbolica_log``), so that nothing but the caller's
+        output reaches standard output (``generate --dry-run --json``), and
+        reported once each on the ``pyamplicol.generation`` logger (standard
+        error at the CLI's default level)."""
+
+        import logging
+
+        from pyamplicol._internal.symbolica_log import capture
 
         processes = self._translate(processes)
         process_set = _process_set(processes)
         self._resolve_generation_resources()
-        result = self._implementation().plan(process_set, model=model)
+        with capture("plan") as captured:
+            result = self._implementation().plan(process_set, model=model)
+        if captured.where == "plan":
+            # This call owned the capture (an enclosing one reports its own).
+            for warning in captured.warnings():
+                logging.getLogger("pyamplicol.generation").warning(
+                    "dry run: %s x %d (known, benign; %s): %s",
+                    warning.source,  # type: ignore[attr-defined]
+                    warning.count,  # type: ignore[attr-defined]
+                    warning.kind,  # type: ignore[attr-defined]
+                    warning.message,  # type: ignore[attr-defined]
+                )
         if not isinstance(result, GenerationPlan):
             raise GenerationError(
                 "generator backend returned an invalid GenerationPlan"
             )
         return result
 
+    @translates_resource_exhaustion
     def generate(
         self,
         processes: ProcessSet | ProcessRequest | str | Iterable[ProcessRequest | str],
@@ -473,8 +638,14 @@ class Generator:
 
         started = time.perf_counter()
         processes = self._translate(processes)
-        process_set = _process_set(processes)
         destination = Path(os.fspath(output)).expanduser().resolve(strict=False)
+        appending = mode == "append" and destination.is_dir()
+        process_set = _process_set(
+            processes,
+            reserved=_appended_process_names(destination) if appending else None,
+            blocked=_appended_alias_names(destination) if appending else (),
+            identity=_appended_process_identity(destination) if appending else None,
+        )
         if destination.exists() and not destination.is_dir():
             raise GenerationError(
                 f"artifact destination is not a directory: {destination}"
@@ -543,6 +714,8 @@ class Runtime:
     # The call options of the runtime options (``Runtime.load(options=)``);
     # none by default.
     _call_defaults: Mapping[str, object] = MappingProxyType({})
+    # The load-time rescue policy (``Runtime.load(stability=)``), if any.
+    _load_policy: VirtualRescuePolicy | None = None
 
     def __init__(self, backend: RuntimeBackend) -> None:
         # Python 3.11 runtime Protocol checks invoke properties. Match the
@@ -569,6 +742,7 @@ class Runtime:
         self._call_defaults = MappingProxyType({})
 
     @classmethod
+    @translates_resource_exhaustion
     def load(
         cls,
         artifact: os.PathLike[str] | str,
@@ -664,7 +838,10 @@ class Runtime:
             if threads is None:
                 threads = given.get("threads")
             calls = {name: given[name] for name in CALL_OPTIONS if name in given}
-            if stability is not None and calls.get("stability_checks") is not None:
+            card = cast(VirtualStabilityChecks | None, calls.get("stability_checks"))
+            if stability is not None and card is not None and card.enabled:
+                # (A floor weight alone is no check: the policy's levels that
+                # set none take it per call, ``rescue.resolve``.)
                 raise ConfigurationError(
                     "the runtime options' stability_checks and a load-time "
                     "stability policy are exclusive"
@@ -729,6 +906,9 @@ class Runtime:
                 and not (name == "stability_checks" and value is None)
             }
         )
+        # The load-time rescue policy (``_v2_options``: empty per-call checks
+        # keep selecting a plain call under it).
+        runtime._load_policy = stability
         return runtime
 
     @property
@@ -1083,6 +1263,7 @@ class Runtime:
                 reduction_unchecked,
                 lane_rescue,
                 rescue=stability is not None,
+                rescuable=True,
             )
         )
         options.update(
@@ -1195,17 +1376,44 @@ class Runtime:
         lane_rescue: bool | None = None,
         *,
         rescue: bool = False,
+        rescuable: bool = False,
     ) -> dict[str, object]:
         """Pole-selection, stability-check, reduction-backend, target
         accuracy, unchecked-reduction and lane-rescue options, forwarded only
         when set. A pole selection or stability checks the call does not
         name are the runtime options' (``Runtime.load(options=)``), the
-        checks only for a call naming no stability policy (``rescue``)."""
+        checks only for a call naming no stability policy (``rescue``). The
+        floor weight is one setting with one precedence, resolved here and
+        in ``rescue.resolve`` per call: a rescue level's own weight, else the
+        call's checks', else the runtime options', else the process's default
+        (``stability.default_floor_weight``); a layer that names no weight
+        keeps the one below it."""
         options: dict[str, object] = {}
         if poles is None:
             poles = cast(Any, self._call_defaults.get("poles"))
+        if checks is not None and not isinstance(checks, VirtualStabilityChecks):
+            raise TypeError("stability_checks requires VirtualStabilityChecks")
+        card = cast(Any, self._call_defaults.get("stability_checks"))
+        weight = None if card is None else card.floor_weight
         if checks is None and not rescue:
-            checks = cast(Any, self._call_defaults.get("stability_checks"))
+            checks = card
+        elif checks is None and weight is not None:
+            # A rescue call: the policy owns the checks, the runtime options
+            # still give its levels their weight (``rescue.rescue_policy``).
+            checks = VirtualStabilityChecks(floor_weight=weight)
+        elif checks is not None and checks.floor_weight is None and weight is not None:
+            if checks.enabled:
+                checks = replace(checks, floor_weight=weight)
+            elif not rescue:
+                # Empty checks (no check, no weight) keep their meaning, a
+                # plain call that runs no rescue policy (as before the
+                # weight existed): the runtime options' weight goes along
+                # separately, for the estimates the call still forms (its
+                # best-effort pass), after the policy is decided.
+                if rescuable and self._load_policy is not None:
+                    options["inherited_floor_weight"] = weight
+                else:
+                    checks = replace(checks, floor_weight=weight)
         if poles is not None:
             options["poles"] = pole_selection(poles)
         if checks is not None:
@@ -2165,8 +2373,15 @@ class BenchmarkRunner:
         per-stage split of the timed calls (trees, dressing, scatter,
         reduction, rest) from the native executor's own stage report."""
 
-        from pyamplicol.benchmarking import is_virtual_target, profile_virtual
+        from pyamplicol.benchmarking import (
+            is_virtual_target,
+            profile_virtual,
+            require_artifact_parameters,
+        )
 
+        # Model parameters are not applied by a profile: refused, never
+        # silently ignored (the CLI's check, here for every caller).
+        require_artifact_parameters(self._config)
         if is_virtual_target(target):
             return profile_virtual(
                 target,
@@ -2206,6 +2421,7 @@ def generate(
 load = Runtime.load
 
 
+@reserving
 def check(
     target: os.PathLike[str] | str | RunConfig | ConfigResolution,
     *,
@@ -2217,6 +2433,7 @@ def check(
     progress: ProgressSink | None = None,
     sqrt_s: float | None = None,
     arbitrary_digits: int | None = None,
+    tolerance: float | None = None,
     cuts: PhaseSpaceCuts | None = None,
     kinematics_improvement: str | None = None,
     kinematics_improvement_binary64: bool | None = None,
@@ -2241,6 +2458,7 @@ def check(
             progress=progress,
             sqrt_s=sqrt_s,
             arbitrary_digits=arbitrary_digits,
+            tolerance=tolerance,
             cuts=cuts,
             kinematics_improvement=kinematics_improvement,
             kinematics_improvement_binary64=kinematics_improvement_binary64,
@@ -2261,6 +2479,7 @@ def _check(
     progress: ProgressSink | None = None,
     sqrt_s: float | None = None,
     arbitrary_digits: int | None = None,
+    tolerance: float | None = None,
     cuts: PhaseSpaceCuts | None = None,
     kinematics_improvement: str | None = None,
     kinematics_improvement_binary64: bool | None = None,
@@ -2280,13 +2499,18 @@ def _check(
     ``generation.validation.seed``): Born-interfered poles against Catani's
     operator and Ward identities, loop-induced finiteness and Ward probes,
     Goldstone-equivalence probes where they apply (``loops.v2.checks``).
-    ``precision`` "auto" runs binary64 first, double-double only where
-    binary64 fails, is refused or is out of scope, and arbitrary precision
-    only for a row double-double leaves undecided (its residual above the
-    criterion while within ten times its own estimate), at the digit count
-    derived from the shortfall or ``arbitrary_digits`` (None takes
-    ``check.arbitrary_digits``; it needs "auto"); a row still undecided
-    there fails the check ("undecided", exit code 1). ``model`` replaces the
+    Every row passes iff its residue R < K S, S the row's own scale
+    (``loops.v2.checks.threshold``; a tolerance, not a certificate), K =
+    ``tolerance`` (None takes ``check.tolerance``; both None: the run's
+    requested relative accuracy, ``reduction_target`` or
+    ``evaluation.reduction_target``, else the native policy's default
+    target); a row whose R or S cannot be computed is inconclusive (exit
+    code 4, never a pass). ``precision`` "auto" runs binary64 first,
+    double-double only for a row binary64 does not pass, and arbitrary
+    precision only for a row double-double does not pass, at
+    ``arbitrary_digits`` digits (None takes ``check.arbitrary_digits``;
+    both None: twice double-double's; it needs "auto"); the verdict is the
+    first passing carrier's, else the last one's. ``model`` replaces the
     configuration's model source (a ``ModelSource``, or a source as
     ``model.source`` takes it, with the configuration's restriction; None
     takes the configuration's ``check.model``, if set): e.g. an artifact
@@ -2352,9 +2576,10 @@ def _check(
     else:
         if not run.process.entries:
             raise GenerationError("check requires the process entries of a request")
-        requests = tuple(
-            ProcessRequest.parse(entry.expression, name=entry.name)
-            for entry in run.process.entries
+        from pyamplicol.api.requests import parse_process_requests
+
+        requests = parse_process_requests(
+            (entry.expression, entry.name) for entry in run.process.entries
         )
     count = run.check.points if points is None else int(points)
     if count < 1:
@@ -2385,6 +2610,12 @@ def _check(
                 "check.arbitrary_digits sets the arbitrary-precision rung of the "
                 f"auto ladder; precision {str(carrier)!r} runs its carrier alone"
             )
+    if tolerance is None:
+        tolerance = run.check.tolerance
+    elif isinstance(tolerance, bool) or not (
+        isinstance(tolerance, (int, float)) and 0 < tolerance < math.inf
+    ):
+        raise ValueError("check tolerance must be a finite positive number")
     energy = run.check.sqrt_s if sqrt_s is None else float(sqrt_s)
     recorded = run.evaluation.phase_space.cuts
     cuts = recorded if cuts is None else cuts.over(recorded)
@@ -2432,6 +2663,7 @@ def _check(
                     stored=stored,
                     sqrt_s=energy,
                     arbitrary_digits=digits,
+                    tolerance=tolerance,
                     cuts=cuts,
                     kinematics_improvement=kinematics_improvement,
                     kinematics_improvement_binary64=kinematics_improvement_binary64,
@@ -2455,7 +2687,27 @@ def _check(
         "complex-mass scheme",
         round(time.perf_counter() - started, 3),
         interrupted=interrupted,
+        tolerance=_check_tolerance(tolerance, reduction_target, run),
     )
+
+
+def _check_tolerance(tolerance: Any, reduction_target: Any, run: Any) -> float:
+    """The K a check judged with (``loops.v2.checks.tolerance``): the given
+    tolerance, else the requested relative accuracy, else the default
+    target."""
+
+    if tolerance is not None:
+        return float(tolerance)
+    target = (
+        reduction_target
+        if reduction_target is not None
+        else run.evaluation.reduction_target
+    )
+    if target is not None:
+        return float(target)
+    from pyamplicol.loops.v2.reduction import default_target
+
+    return default_target()
 
 
 class _CheckProgress:
@@ -2581,6 +2833,23 @@ def benchmark(
     return BenchmarkRunner(config=config, progress=progress).run(target, points=points)
 
 
+def reserve_symbols() -> None:
+    """Reserve pyAmpliCol's aligned Symbolica symbol blocks in this process
+    now (the scalar predicates and the first block of each canonical symbol
+    pool), as its first generation, check, model compile or stored-state
+    load otherwise does. Once per process: about 2.4 s and 340 MB, which any
+    loop generation, check or UFO compile spends anyway; later calls return
+    at once. Call it first in a process that also loads stored Symbolica
+    states or expressions with Symbolica directly: one loaded before the
+    reservation can hold those names at other ids, and the reservation then
+    raises ``SymbolTableError``. A binary64 runtime, tree generation and
+    planning never need it."""
+
+    from pyamplicol._internal.physics.reservation import reserve
+
+    reserve()
+
+
 __all__ = [
     "BenchmarkRunner",
     "Generator",
@@ -2590,4 +2859,5 @@ __all__ = [
     "generate",
     "install_backend_factories",
     "load",
+    "reserve_symbols",
 ]

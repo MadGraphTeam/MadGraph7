@@ -612,22 +612,43 @@ class CoefficientLowering:
             for name, value in _numeric_constants(compiled.raw_loop_model).items()
             if name not in identities
         }
+        library = ScalarFunctionLibrary(compiled.raw_loop_model)
         # A formal-N_c continuation's colour invariants (CA -> N_c, ...)
-        # replace their numeric values (design §6.7).
-        self._fixed = [
-            (E(f"UFO::{{}}::{name}"), value)
-            for name, value in sorted(identities.items())
-        ] + [
-            (E(f"UFO::{{}}::{name}"), _number(value))
-            for name, value in sorted({**constants, **fixed_parameters}.items())
-        ]
+        # replace their numeric values (design §6.7). A fixed parameter's
+        # decimal value is lowered exactly, as the scalar bindings lower it
+        # (``scalar_bindings.prepare_scalar_bindings``): Symbolica would
+        # parse "173.3" as a binary64 float, which caps the coefficient's
+        # precision and which the N_c grading refuses.
+        fixed = {
+            name: value
+            for name, value in fixed_parameters.items()
+            if name not in identities
+        }
+        self._fixed = (
+            [
+                (E(f"UFO::{{}}::{name}"), value)
+                for name, value in sorted(identities.items())
+            ]
+            + [
+                (E(f"UFO::{{}}::{name}"), _number(value))
+                for name, value in sorted(constants.items())
+                if name not in fixed
+            ]
+            + [
+                (E(f"UFO::{{}}::{name}"), _exact_parameter(library, value))
+                for name, value in sorted(fixed.items())
+            ]
+        )
         self._substitution = dict(self._fixed)
         self._zero = E("0")
         self._log, self._conj = symbols.qualified("symbolica::log", "symbolica::conj")
-        self._standard = standard_helpers(
-            ScalarFunctionLibrary(compiled.raw_loop_model)
-        )
+        self._standard = standard_helpers(library)
         self.assumptions: set[str] = set()
+        # The rule being lowered (``lower_model_counterterms``) and, per rule,
+        # the assumptions its coefficients made: a request checks those of
+        # the rules its counterterm program reads (``ct_assumptions``).
+        self.context: Any = None
+        self.by_context: dict[Any, set[str]] = defaultdict(set)
         # Reference parameters: name -> (coupling or CT scalar, epsilon
         # power, "re" | "im"), and the scalar program they belong to.
         self.references: dict[str, tuple[str, int, str]] = {}
@@ -1038,7 +1059,11 @@ class CoefficientLowering:
                     f"{value} vanishes: its constant factor {factor} is {decision}"
                 )
         if varying:
-            self.assumptions.add(reduce(mul, varying).to_canonical_string())
+            text = reduce(mul, varying).to_canonical_string()
+            self.assumptions.add(text)
+            context = getattr(self, "context", None)
+            if context is not None:
+                self.by_context[context].add(text)
         return False
 
 
@@ -1240,6 +1265,20 @@ def _number(value: Any) -> Any:
     return E(str(real)) + E(str(imaginary)) * Expression.I
 
 
+def _exact_parameter(library: Any, value: Any) -> Any:
+    """A fixed parameter's value (a decimal, or a (real, imaginary) pair of
+    decimals) as an exact Symbolica number: the scalar frontend's lowering of
+    ``complex(real, imaginary)``, the scalar bindings' own conversion of fixed
+    parameters (``scalar_bindings.prepare_scalar_bindings``)."""
+
+    from decimal import Decimal
+
+    real, imaginary = value if isinstance(value, tuple) else (value, "0")
+    return library.lower(
+        f"complex({Decimal(str(real))},{Decimal(str(imaginary))})"
+    ).value
+
+
 # ------------------------------------------------------------------------ model
 
 
@@ -1308,6 +1347,9 @@ class CountertermModel:
         default=None, repr=False
     )
     anomalous_veto: Mapping[RuleKey, frozenset[Cell]] = field(default_factory=dict)
+    # Per lowered rule, the assumptions its coefficients made (a subset of
+    # ``assumptions``; ``request_assumptions``).
+    rule_assumptions: Mapping[RuleKey, tuple[str, ...]] = field(default_factory=dict)
     allow_anomalous_veto: bool = False
     coefficients: Mapping[str, tuple[str, int, str]] = field(default_factory=dict)
     coefficient_plan: Any = field(default=None, compare=False, repr=False)
@@ -1354,30 +1396,62 @@ class CountertermModel:
             self._bound[inputs, digits] = found
         return found
 
-    def check_parameters(self, values: Mapping[str, Any]) -> None:
-        """Fail if runtime model parameter ``values`` break an assumption.
+    def check_parameters(
+        self,
+        values: Mapping[str, Any],
+        *,
+        where: str = "the parameter set",
+        only: Iterable[str] | None = None,
+        skip: Iterable[str] = (),
+    ) -> None:
+        """Refuse runtime model parameter ``values`` at which a branch guard
+        of the lowered counterterms breaks (``ct_assumptions``, refusal
+        ``counterterm-parameter-branch``): per guard (each base of each
+        assumption, ``ct_assumptions.bases``) the expression, the values it
+        reads and its decision; ``where`` says whose values they are.
 
         Parameters absent from ``values`` take the compiled defaults. Every
-        assumption must be decided with the parameters substituted
-        (``decide_constant``): one that vanishes, is singular (e.g. a mass
-        in a denominator set to 0) or cannot be decided is refused. A
-        derived (internal) parameter an assumption reads (a derived mass)
-        takes its resolved definition at these values.
+        guard must be decided with the parameters substituted
+        (``decide_constant``): one that vanishes, is singular or cannot be
+        decided is refused. A derived (internal) parameter a guard reads (a
+        derived mass) takes its resolved definition at these values. ``only``
+        restricts the check to those assumptions (a request's,
+        ``request_assumptions``); a guard that reads a parameter of ``skip``
+        (the renormalisation scale, decided per point by the runtimes) is
+        not decided here.
         """
+
+        from . import ct_assumptions
+
+        selected = self.assumptions if only is None else tuple(only)
+        if not selected:
+            return
+        broken = self._broken_guards(values, selected, frozenset(skip))
+        if broken:
+            model = getattr(self.lowered.compiled, "name", None)
+            raise ct_assumptions.refusal(
+                broken, where, model=None if model is None else str(model)
+            )
+
+    def _broken_guards(
+        self, values: Mapping[str, Any], selected: Iterable[str], skip: frozenset[str]
+    ) -> list[Any]:
+        """The guards (bases of the assumptions ``selected``) that ``values``
+        (over the compiled defaults) break, as ``ct_assumptions.Broken``: in
+        the order of the assumptions, each guard once."""
 
         from symbolica import E, Expression, Replacement
 
         from pyamplicol._internal.physics.symbols import symbols
 
+        from . import ct_assumptions
         from .ct_sites import resolved_internal_parameters
 
-        if not self.assumptions:
-            return
         compiled = self.lowered.compiled
         defaults = {
             name: complex(*pair) for name, pair in compiled.parameter_defaults.items()
         }
-        defaults.update(values)
+        defaults.update({name: complex(value) for name, value in values.items()})
         numbers = {
             name: E(repr(complex(value).real))
             + E(repr(complex(value).imag)) * Expression.I
@@ -1388,60 +1462,111 @@ class CountertermModel:
             for name, number in numbers.items()
         ]
         payload = "UFO::{}::"
+        records = tuple(getattr(getattr(compiled, "ir", None), "parameters", ()))
+        internal = {record.name for record in records if record.nature == "internal"}
+        external = {record.name for record in records if record.nature == "external"}
 
-        def resolved(expression: Any) -> Any:
-            # The model parameters left (internal ones, e.g. a derived mass):
-            # their resolved definitions at these values.
-            left = {
-                name[len(payload) :]
-                for name in (
-                    s.to_canonical_string() for s in expression.get_all_symbols(False)
-                )
-                if name.startswith(payload)
-            }
+        def symbol(name: str) -> Any:
+            model_symbols = symbols.model(compiled.name)
+            return E(model_symbols.symbol(name).to_canonical_string())
+
+        def in_externals(expression: Any) -> Any:
+            # Its internal parameters (a derived mass) resolved: in the
+            # model's external parameters alone, payload symbols.
+            left = [
+                name
+                for name in ct_assumptions.parameters_of([expression])
+                if name in internal
+            ]
             if not left:
                 return expression
-            model_symbols = symbols.model(compiled.name)
-
-            def symbol(name: str) -> Any:
-                return E(model_symbols.symbol(name).to_canonical_string())
-
-            on_values = [
-                Replacement(symbol(name), number) for name, number in numbers.items()
+            to_model = [
+                Replacement(E(f"{payload}{name}"), symbol(name))
+                for name in ct_assumptions.parameters_of([expression])
             ]
-            return expression.replace_multiple(
+            resolved = resolved_internal_parameters(
+                compiled, expression.replace_multiple(to_model)
+            )
+            return resolved.replace_multiple(
                 [
-                    Replacement(
-                        E(f"{payload}{record.name}"),
-                        resolved_internal_parameters(
-                            compiled, symbol(record.name)
-                        ).replace_multiple(on_values),
-                    )
-                    for record in compiled.ir.parameters
-                    if record.nature == "internal" and record.name in left
+                    Replacement(symbol(name), E(f"{payload}{name}"))
+                    for name in ct_assumptions.parameters_of([resolved])
                 ]
             )
 
-        for assumption in self.assumptions:
-            expression = resolved(E(assumption).replace_multiple(replacements))
-            expression = _decided_conditionals(expression).expand()
-            decision = (
-                "undecided"  # a symbol no parameter value replaces
-                if _has_parameters(expression)
-                else decide_constant(expression)
+        broken: list[Any] = []
+        seen: set[str] = set()
+        for assumption in selected:
+            for base in ct_assumptions.bases(E(assumption)):
+                text = base.to_canonical_string()
+                if text in seen:
+                    continue
+                seen.add(text)
+                resolved = in_externals(base)
+                reads = ct_assumptions.parameters_of([resolved])
+                if skip.intersection(reads):
+                    continue
+                expression = _decided_conditionals(
+                    resolved.replace_multiple(replacements)
+                ).expand()
+                decision = (
+                    "undecided"  # a symbol no parameter value replaces
+                    if _has_parameters(expression)
+                    else decide_constant(expression)
+                )
+                if decision == "non-zero":
+                    continue
+                name = ct_assumptions.display(base)
+                broken.append(
+                    (
+                        name,
+                        name if name in external else None,
+                        [
+                            (parameter, ct_assumptions.value_text(defaults[parameter]))
+                            for parameter in reads
+                            if parameter in defaults
+                        ],
+                        decision,
+                    )
+                )
+        return broken
+
+    def request_assumptions(self, read: Iterable[str]) -> tuple[str, ...]:
+        """The assumptions of the rules whose lowered terms a request's
+        counterterm program reads: ``read`` are the runtime names of its
+        model-parameter records, a lowered vertex term's
+        ``derived_coupling_<id>`` (its coupling is a rule's lowered coupling,
+        ``lowered.couplings``) or a clone line's ``<clone>_X<k>``
+        (``lowered.insertions``). A request that reads none of a rule's terms
+        does not depend on that rule's assumptions."""
+
+        lowered = self.lowered
+        by_coupling: dict[str, set[RuleKey]] = defaultdict(set)
+        by_clone: dict[str, set[RuleKey]] = defaultdict(set)
+        for key, structures in self.structures.items():
+            for structure in structures:
+                name = lowered.couplings.get(structure)
+                if name is not None:
+                    by_coupling[str(name)].add(key)
+                clone = lowered.insertions.get(structure)
+                if clone is not None:
+                    by_clone[str(clone)].add(key)
+        terms = {
+            f"derived_coupling_{term.id}": str(term.coupling)
+            for term in lowered.compiled.ir.vertex_terms
+        }
+        keys: set[RuleKey] = set()
+        for name in read:
+            coupling = terms.get(name)
+            if coupling is not None:
+                keys |= by_coupling.get(coupling, set())
+            if "_X" in name:
+                keys |= by_clone.get(name.rsplit("_X", 1)[0], set())
+        return tuple(
+            sorted(
+                {text for key in keys for text in self.rule_assumptions.get(key, ())}
             )
-            if decision == "zero":
-                raise ValueError(
-                    f"model parameters make {assumption} vanish, which the lowered "
-                    "counterterm couplings assume non-zero"
-                )
-            if decision == "singular":
-                raise ValueError(
-                    f"model parameters make {assumption} singular, which the "
-                    "lowered counterterm couplings assume finite and non-zero"
-                )
-            if decision != "non-zero":
-                raise ValueError(f"cannot decide counterterm assumption {assumption}")
+        )
 
 
 def lower_model_counterterms(
@@ -1598,6 +1723,7 @@ def lower_model_counterterms(
             continue
         rows: dict[CountertermStructure, Any] = {}
         cells: dict[Cell, tuple[str, dict[int, Any]]] = {}
+        coefficients.context = key
         try:
             if rule.whole_rule_continuation is not None:
                 rows = whole_rule_rows(rule, coefficients)
@@ -1610,15 +1736,15 @@ def lower_model_counterterms(
             ):
                 if entry_cell(entry) in cells:
                     continue
-                value = scaled_by_colour(
-                    coefficients(entry, structure.power), factor
-                )
+                value = scaled_by_colour(coefficients(entry, structure.power), factor)
                 rows[structure] = (
                     rows[structure] + value if structure in rows else value
                 )
         except (CountertermCouplingError, NotImplementedError) as error:
             residual[key] = str(error)
             continue
+        finally:
+            coefficients.context = None
         if cells:
             unlowered[key] = cells
             weights[key] = len(
@@ -1770,7 +1896,7 @@ def lower_model_counterterms(
                 k: cells for k, cells in unlowered.items() if k in values and cells
             }
             continue
-        return CountertermModel(
+        model = CountertermModel(
             lowered=replace(lowered, refused=refused),
             multiplicities=multiplicities,
             switches=switches,
@@ -1788,7 +1914,13 @@ def lower_model_counterterms(
             allow_anomalous_veto=allow_anomalous_veto,
             coefficients={name: coefficients.references[name] for name in sorted(read)},
             coefficient_plan=plan if read else None,
+            rule_assumptions={
+                key: tuple(sorted(found))
+                for key, found in sorted(coefficients.by_context.items(), key=repr)
+                if found
+            },
         )
+        return model
 
 
 def _referenced_scalars(
@@ -2711,15 +2843,21 @@ class _CellSettlement:
         (``rule_terms``), as ``lower_model_counterterms`` forms a rule's rows."""
 
         rows: dict[CountertermStructure, Any] = {}
-        for entry, structure, factor in rule_rows(
-            rule, self.coefficients.is_zero, self.vocabulary.colour_terms
-        ):
-            if entry_cell(entry) != cell:
-                continue
-            value = scaled_by_colour(
-                self.coefficients(entry, structure.power), factor
-            )
-            rows[structure] = rows[structure] + value if structure in rows else value
+        previous, self.coefficients.context = self.coefficients.context, rule_key(rule)
+        try:
+            for entry, structure, factor in rule_rows(
+                rule, self.coefficients.is_zero, self.vocabulary.colour_terms
+            ):
+                if entry_cell(entry) != cell:
+                    continue
+                value = scaled_by_colour(
+                    self.coefficients(entry, structure.power), factor
+                )
+                rows[structure] = (
+                    rows[structure] + value if structure in rows else value
+                )
+        finally:
+            self.coefficients.context = previous
         if self.multi_trace:
             rows = _without_u1_terms(rows, self.nc)
         if self.nc is not None:

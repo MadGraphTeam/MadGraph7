@@ -113,6 +113,16 @@ _EXTERNAL_INPUTS: dict[str, tuple[tuple[str, ...], tuple[Path, ...]]] = {
         ("PYAMPLICOL_EW_NLO_UFO_REFERENCE",),
         _under(_WORKSPACE, f"{_UFODB}/loop_qcd_qed_sm"),
     ),
+    # UFOmodeldb 60ee58bb (the b-flavour R2 split alone), a recorded copy of
+    # the five-flavour models (``loops.model_domain.FIVE_FLAVOUR_FAMILY``).
+    "loop_gmu_ufodb_60ee58bb_ufo": (
+        ("PYAMPLICOL_EW_UFO_60EE58BB_REFERENCE",),
+        _under(_WORKSPACE, "reference/models/ufodb-60ee58bb/loop_qcd_qed_sm_Gmu_py3"),
+    ),
+    "loop_qcd_qed_sm_ufodb_60ee58bb_ufo": (
+        ("PYAMPLICOL_EW_NLO_UFO_60EE58BB_REFERENCE",),
+        _under(_WORKSPACE, "reference/models/ufodb-60ee58bb/loop_qcd_qed_sm"),
+    ),
     # Controls: UFOmodeldb 6ca4b120 without the issue-1 model patch.
     "loop_gmu_ufodb_unpatched_ufo": (
         ("PYAMPLICOL_EW_UFO_UNPATCHED_REFERENCE",),
@@ -496,9 +506,10 @@ def _upstream_only_module(error: BaseException) -> str | None:
             return f"{package}.{error.name}"
         return None
     name = getattr(error, "name", None) or ""
-    if name in _UPSTREAM_ONLY_PACKAGES:
-        # `from tools.loop_benchmark import stored_checks` names the package,
-        # not the missing submodule: test the submodule instead.
+    if name in ("tools", *_UPSTREAM_ONLY_PACKAGES):
+        # `from tools.loop_benchmark import stored_checks` (or `from tools
+        # import loop_v2_ward`) names the package, not the missing submodule:
+        # test the submodule instead.
         missing = getattr(error, "name_from", None)
         if missing is None:
             match = re.match(r"cannot import name '([\w.]+)'", str(error))

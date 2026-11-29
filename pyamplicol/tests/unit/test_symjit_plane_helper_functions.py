@@ -16,6 +16,7 @@ import numpy as np
 import pytest
 
 from pyamplicol import _rusticol
+from pyamplicol._internal.physics.reservation import load_state
 from pyamplicol._internal.physics.symbols import symbols
 from pyamplicol.evaluators.symbolica_helpers import _symbolica_instruction_program_repr
 from pyamplicol.loops.scalar_frontend import _producer_predicate
@@ -164,7 +165,7 @@ def test_untaken_branches_define_no_shared_values() -> None:
     equal Symbolica on either side of the condition, at the parameter
     program's level 0 and at level 2, with the plane check given only the
     taken side."""
-    from symbolica import Evaluator, Expression, FunctionDefinition, S
+    from symbolica import Expression, FunctionDefinition, S
 
     from pyamplicol.loops.native import load_loop_native
 
@@ -194,7 +195,7 @@ def test_untaken_branches_define_no_shared_values() -> None:
     rows = np.array(
         [[1, 2, 3, 5], [0, 2, 3, 5], [0, 1.5, -2, 0.25]], dtype=np.complex128
     )
-    expected = np.asarray(Evaluator.load(state).evaluate_complex(rows))
+    expected = np.asarray(load_state(state).evaluate_complex(rows))
     assert expected[1].tolist() == [3, 25, 27]
     program = _symbolica_instruction_program_repr(evaluator.get_instructions())
     assert "if_else" in program and "join" in program

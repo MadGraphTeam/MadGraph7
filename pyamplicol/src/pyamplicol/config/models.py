@@ -1543,6 +1543,12 @@ class EvaluationStabilityChecksConfig:
     # The reduction-direction check at rescaled inputs (master integrals
     # evaluated again); requires reduction_direction.
     rescaled: bool = field(default=False, metadata=_setting("bool"))
+    # The weight of a loop-induced estimate's first-order floor term
+    # (``VirtualStabilityChecks.floor_weight``; None: the process's default,
+    # by its highest-point loop).
+    floor_weight: float | None = field(
+        default=None, metadata=_setting("float", nullable=True)
+    )
 
     def __post_init__(self) -> None:
         object.__setattr__(
@@ -1550,6 +1556,17 @@ class EvaluationStabilityChecksConfig:
             "rotations",
             _tuple_of_strings(self.rotations, "evaluation.stability_checks.rotations"),
         )
+        if self.floor_weight is not None:
+            from pyamplicol.loops.v2.stability import checked_floor_weight
+
+            try:
+                weight = checked_floor_weight(self.floor_weight)
+            except (TypeError, ValueError):
+                raise ConfigurationError(
+                    "evaluation.stability_checks.floor_weight must be a finite "
+                    "non-negative number"
+                ) from None
+            object.__setattr__(self, "floor_weight", weight)
         _integer(
             self.rotation_count, "evaluation.stability_checks.rotation_count", minimum=0
         )
@@ -1561,7 +1578,10 @@ class EvaluationStabilityChecksConfig:
         self.to_checks()
 
     def to_checks(self) -> VirtualStabilityChecks | None:
-        """The requested checks, or None when none is requested."""
+        """The requested checks, or None when neither a check nor a floor
+        weight is requested: a floor weight alone gives checks that run
+        nothing but carry the weight to every estimate the evaluation forms
+        (the best-effort pass's recommended checks, a rescue's levels)."""
         from pyamplicol.api.virtual_results import VirtualStabilityChecks
 
         if self.rotations and self.rotation_count:
@@ -1573,10 +1593,11 @@ class EvaluationStabilityChecksConfig:
                 self.rotations or self.rotation_count,
                 self.reduction_direction,
                 self.rescaled,
+                floor_weight=self.floor_weight,
             )
         except (TypeError, ValueError, ZeroDivisionError) as error:
             raise ConfigurationError(f"evaluation.stability_checks: {error}") from error
-        return checks if checks.enabled else None
+        return checks if checks.enabled or self.floor_weight is not None else None
 
 
 @dataclass(frozen=True, slots=True)
@@ -1585,9 +1606,10 @@ class EvaluationPhaseSpaceConfig:
     ``evaluation.momenta`` file is given (``cli.flat_points``): ``points``
     of them from ``seed`` (point i from seed + i), flat (RAMBO on diet) in the
     centre-of-mass frame of a 2 -> n scattering at ``sqrt_s`` (None: the
-    artifact's own validation point's energy) or in the rest frame of a
-    decaying particle (1 -> n, at its mass), with the external masses of
-    the artifact's validation point, within ``cuts`` (also ``check``'s)."""
+    generation's convention on the bound masses,
+    ``generation.validation.default_sqrt_s``) or in the rest frame of a
+    decaying particle (1 -> n, at its mass), with the external masses the
+    loaded runtime binds, within ``cuts`` (also ``check``'s)."""
 
     points: int = field(default=2, metadata=_setting("int"))
     seed: int = field(default=1, metadata=_setting("int"))
@@ -2039,7 +2061,11 @@ class CheckConfig:
     ``generation.validation._build_particles``) and the digit count of the
     auto ladder's arbitrary-precision rung (``arbitrary_digits``: None
     derives it per row from the double-double shortfall, ``loops.v2.checks.
-    rung_digits``; it needs ``precision`` auto)."""
+    rung_digits``; it needs ``precision`` auto) and the tolerance K of every
+    check row (``tolerance``: a row passes iff R < K S, ``loops.v2.checks.
+    threshold``; None takes the run's requested relative accuracy
+    ``evaluation.reduction_target``, whose default is the native policy's
+    target; the generation-time probes read it too)."""
 
     points: int = field(default=3, metadata=_setting("int"))
     seed: int | None = field(default=None, metadata=_setting("int", nullable=True))
@@ -2054,9 +2080,20 @@ class CheckConfig:
     arbitrary_digits: int | None = field(
         default=None, metadata=_setting("int", nullable=True)
     )
+    tolerance: float | None = field(
+        default=None, metadata=_setting("float", nullable=True)
+    )
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "points", _integer(self.points, "check.points"))
+        if self.tolerance is not None:
+            object.__setattr__(
+                self,
+                "tolerance",
+                _finite_float(
+                    self.tolerance, "check.tolerance", minimum=0.0, exclusive=True
+                ),
+            )
         object.__setattr__(
             self,
             "arbitrary_digits",

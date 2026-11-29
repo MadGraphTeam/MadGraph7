@@ -460,10 +460,11 @@ reductions, recording those adjustments in the effective configuration.
 There is no runtime colour-accuracy or single-flow selector for either
 correlated method. Generate separate outputs to compare accuracies.
 
-The underlying amplitude output remains complete and full-colour. Ordinary
-`Runtime.evaluate` on it therefore evaluates that underlying full-colour
-process; use `evaluate_correlated(..., color_correlation="born")` for the
-Born result at the requested correlated accuracy. See
+The underlying amplitudes remain complete and full-colour. Ordinary
+`Runtime.evaluate` on the artifact contracts them at the requested accuracy,
+as an ordinary artifact of that accuracy does (at LC its colour flows are the
+ordinary LC artifact's, also under a `process.reference_color_order`), and
+equals `evaluate_correlated(..., color_correlation="born")`. See
 [the colour-accuracy convention](correlator-conventions.md#colour-accuracy)
 for the inherited LC/NLC prescription and its retained-order checks.
 
@@ -477,13 +478,81 @@ evaluates the retained exact stage evaluators. Both share amplitudes and unchang
 requests and contract the generation-time colour matrices directly; neither
 uses FFT or physical-helicity reductions for the correlated result.
 
+A colour sector can have amplitudes at some helicities only. When a pairing
+of the quark lines is joined only by colour-neutral exchanges (`u u~ > d d~`
+or `u d > u d` at `QCD=0`, `u c~ > d s~ d d~` at every order), that pairing
+has diagrams only at the helicities that keep each of its massless lines at
+one chirality, and for a W only at the left-handed ones. Such a (helicity,
+colour sector) amplitude is an exact zero, decided when the amplitudes are
+built: the artifact lists it as a zero group of the correlation catalogue
+(`correlators.json` schema version 2, written only when a process has one,
+which earlier releases refuse to read), and both executors contract it as an
+exact zero. Where a chirality decision rests on a coupling that is zero only
+at the generation values of adjustable parameters, it is recorded as a
+specialisation guard: a parameter binding that would revive the dropped
+chirality is refused. A spin correlation on a leg whose own helicity decides
+which colour sectors vanish is refused at generation.
+
 FFT, recurrence, on-the-fly execution, replay-based reductions, nonidentity
 process aliases/permutations, partial helicity/colour generation, and append
-mode are not supported by this correlation path. Existing artifacts without
+mode are not supported by this correlation path (a
+`process.reference_color_order` is accepted: it only relabels the complete
+colour plan). Existing artifacts without
 the explicit declaration cannot be upgraded merely by setting vectors.
 Ordinary generation and `Runtime.evaluate(...)` are unchanged; setting spin
 vectors affects only `evaluate_correlated(...)` and inherited requests in
 `evaluate_correlated_many(...)`.
+
+## Served processes
+
+Correlated generation builds the compiled mode's amplitudes over the complete
+colour plan and every helicity (inclusive generation). On the built-in SM +
+HEFT the following shapes of a colour singlet that the effective vertex
+exchanges between gluons and the rest of a tree are validated:
+
+- a closed gluon trace beside open lines: `g g > t t~` (`QCD <= 2`,
+  `QED <= 1`, `HIG <= 1`), `g g > u u~ d d~` through `g g > H > Z Z`
+  (`QCD = 0`, `QED <= 3`, `HIG <= 1`);
+- two or more traces, beside a line or without one: `g g > t t~ g g`
+  (`QCD = 0`, `QED <= 2`, `HIG <= 2`), `g g > g g` (`QCD = 0`, `QED = 0`,
+  `HIG <= 2`);
+- a trace of three gluons: `t g > t g g` (`QCD <= 1`, `QED <= 1`, `HIG <= 1`);
+- a colour singlet that the effective vertex joins, through gluons, to two
+  quark lines, closing a cycle of complete lines: `d~ d > t~ t g` (`HIG <= 1`,
+  with `QCD <= 1`, `QED <= 1` or every other tree), `g g > t t~ u u~`
+  (`QCD <= 2`, `QED <= 1`, `HIG <= 1`).
+
+For each of them every colour dipole equals MadGraph's colour-flow amplitudes
+contracted with explicit SU(3) matrices at full colour, and the LC and NLC
+Borns equal the ordinary compiled and recurrence artifacts of that accuracy.
+
+Partial coverage is refused by design: a colour correlator interferes every
+colour sector and sums every helicity, so a partial plan has no correct
+correlator. With colour or spin correlations, `process.max_color_sectors`,
+`process.selected_color_sector_ids` or `process.selected_source_helicities`
+raises a plain `GenerationError` at generation, not a
+`SingletExchangeColourError`. An explicitly set cap is refused even when it
+covers every sector. Generate the correlations in an inclusive artifact:
+
+```python
+from pyamplicol.api.errors import GenerationError
+
+try:
+    Generator(config).generate(
+        "g g > t t~ g g", output, model=ModelSource.built_in_sm_heft(),
+        correlators=correlators,
+    )
+except GenerationError as error:
+    # "correlated generation requires complete colour and helicity coverage;
+    #  remove process.max_color_sectors"
+    print(error)
+```
+
+`max_coupling_orders` with `HIG = 0` removes the effective vertex's trees, so
+the request yields correlators only if other Born diagrams survive its other
+bounds. `d~ d > t~ t g` at `QCD <= 1`, `QED <= 1` and `g g > t t~ u u~` at
+`QCD <= 2`, `QED <= 1` have none and raise `RequestFilterError` (a
+`GenerationError`).
 
 ## References
 

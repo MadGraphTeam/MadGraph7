@@ -3,7 +3,7 @@
 end to end, on a known catastrophic point of g g > g g g (leading colour):
 the checked mode (the default) rescues it, the unchecked mode
 (``reduction_unchecked``, ``profile --runtime``'s optimistic baseline) is
-bit for bit the reduction without the rescue (pyAmpliCol v1.0.3's value).
+bit for bit the reduction without the rescue (``UNRESCUED``).
 
 The guard against a silent change of NinjaRS's own default of the rescue
 (``FastOptions::cancellation_rescue``): pyAmpliCol sets it explicitly in both
@@ -50,8 +50,11 @@ POINT = [
 MU_R2 = "8315.251344"
 # The finite part in double-double arithmetic (the reference).
 REFERENCE = -0.005366654929561328715628165898277900206149235833991228
-# The binary64 finite part without the rescue (v1.0.3, and the unchecked mode).
-UNRESCUED = 409.6791465718536
+# The binary64 finite part without the rescue (the unchecked mode). This is a
+# noise value, not a physics value: the point loses every digit (compare
+# REFERENCE), so the number moves with any rounding-level change of the
+# kernels, e.g. 409.6791465718536 before the complete three-gluon vertex.
+UNRESCUED = 164.31301351799223
 
 
 @pytest.fixture(scope="module")
