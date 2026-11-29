@@ -42,18 +42,17 @@ def subset_sectors(
     from .artifact import born_amplitude_orders
     from .assemble import exchange_partitions, selected_sectors
     from .blocks import _born_roots
-    from .ew_policy import correction_orders
+    from .ew_policy import correction_orders, request_corrections
     from .families import add_orders
     from .poles import dressed_orders, separated_exchange
 
     raw = getattr(compiled, "raw_loop_model", None)
     if raw is None or getattr(request, "contribution", "virtual") == "loop-induced":
         return ()
-    corrections = tuple(request.corrections or ())
     strong = correction_orders(compiled, request.fixed_parameters).strong
     if (
         strong is None
-        or set(corrections) != {strong}
+        or set(request_corrections(compiled, request)) != {strong}
         or not _other_coupling(request.exact_loop_orders, strong)
     ):
         return ()
@@ -78,7 +77,7 @@ def subset_sectors(
         _species_orders_from_rules(
             (pdgs, order) for pdgs, orders in source_rules(raw) for order in orders
         ),
-        frozenset(corrections),
+        frozenset({strong}),
         charged,
         len(process.legs),
     )
@@ -147,7 +146,11 @@ def request_notice(
     sectors = subset_sectors(compiled, request, dag)
     if not sectors:
         return None
-    return notice_text(process, sectors, request.corrections[0])
+    from .ew_policy import correction_orders
+
+    strong = correction_orders(compiled, request.fixed_parameters).strong
+    assert strong is not None  # ``subset_sectors`` names sectors only then
+    return notice_text(process, sectors, strong)
 
 
 def stored_model(root: Path) -> Any:
