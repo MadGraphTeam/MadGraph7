@@ -16,7 +16,7 @@ use super::v2_reduce::{
 use crate::Complex;
 use rusticol_core::loop_execution::v2::{
     BackendStatistics, ExactLanes, FamilyLanes, LaneOutcome, LocalRescue, MeasuredLane, Reduced,
-    RefinementSource, RescueCarrier, RescueOutput, TrackedPrecision, V2Backend,
+    RefinementSource, RescueCarrier, RescueOutput, RescuePart, TrackedPrecision, V2Backend,
     tracked_uncertainty,
 };
 use rusticol_core::loop_v2::dress::{Carrier, cast, exact_value};
@@ -461,6 +461,7 @@ impl<T: TypedBatch> V2Backend<T> for V2Backends {
         &mut self,
         carrier: RescueCarrier,
         groups: &[ExactLanes],
+        part: RescuePart,
         poles: Poles,
         check: Option<ReductionCheck>,
         zero: &T,
@@ -469,11 +470,13 @@ impl<T: TypedBatch> V2Backend<T> for V2Backends {
         let backend = &mut self.rescue_store().0[index].1;
         match carrier {
             RescueCarrier::DoubleDouble => {
-                reduce_exact(backend, groups, poles, check, &DoubleFloat::from(0.0), zero)
+                let high = DoubleFloat::from(0.0);
+                reduce_exact(backend, groups, part, poles, check, &high, zero)
             }
             RescueCarrier::Arbitrary(_) => reduce_exact(
                 backend,
                 groups,
+                part,
                 poles,
                 check,
                 &Float::with_val(carrier.bits(), 0),
@@ -522,9 +525,13 @@ fn rounded<U: Carrier, T: Carrier>(value: &Complex<U>, zero: &T) -> Option<Compl
 
 /// Reduce exact lanes on `backend` in the carrier of `high`, the outcomes
 /// rounded to the carrier of `zero` (a non-finite value refuses its lane).
+/// The calls of one pass (`part`) share what the lanes of one call share: the
+/// backend begins at the first, and its statistics are dropped (TIRust's
+/// then forget its tensor store) after the last.
 fn reduce_exact<U: TypedBatch, T: TypedBatch>(
     backend: &mut V2Backends,
     groups: &[ExactLanes],
+    part: RescuePart,
     poles: Poles,
     check: Option<ReductionCheck>,
     high: &U,
@@ -553,9 +560,14 @@ where
             coefficients: g.coefficients.iter().map(complex).collect(),
         })
         .collect();
-    V2Backend::<U>::begin(backend);
+    if part.first {
+        V2Backend::<U>::begin(backend);
+    }
     let (direct, retest) = V2Backend::<U>::reduce(backend, &lanes, poles, check)?;
-    let _ = V2Backend::<U>::take_statistics(backend);
+    drop(lanes);
+    if part.last {
+        let _ = V2Backend::<U>::take_statistics(backend);
+    }
     let _ = V2Backend::<U>::take_lane_measures(backend);
     // The tracked uncertainty of every served direct value, where the
     // carrier's reduction tracks its precision (NinjaRS's arbitrary
@@ -1127,8 +1139,17 @@ mod rescue_settings_tests {
             coefficients: vec![[q(1), q(0)]],
         };
         let high = Float::with_val(carrier.bits(), 0);
-        let out = reduce_exact(&mut ninja, &[tadpole], Poles::All, None, &high, &0.0_f64)
-            .expect("the tadpole reduces");
+        let part = RescuePart::WHOLE;
+        let out = reduce_exact(
+            &mut ninja,
+            &[tadpole],
+            part,
+            Poles::All,
+            None,
+            &high,
+            &0.0_f64,
+        )
+        .expect("the tadpole reduces");
         let value = match &out.outcomes.0[0][0] {
             Ok(value) => value[0],
             Err(status) => panic!("refused: {status}"),
@@ -1141,6 +1162,130 @@ mod rescue_settings_tests {
         let bits = carrier.bits() as i32;
         assert!(u > size * 2f64.powi(53 - bits - 16), "{u} vs {size}");
         assert!(u < size * 2f64.powi(53 - bits + 16), "{u} vs {size}");
+    }
+
+    /// Massive boxes of one point's kinematics for a rescue, one lane per
+    /// family `families`.
+    fn boxes(families: std::ops::Range<usize>) -> Vec<ExactLanes> {
+        use rusticol_core::loop_execution::v2::LaneKey;
+        use symbolica::domains::rational::Rational;
+        let shifts: [[i64; 4]; 4] = [[0, 0, 0, 0], [3, 1, 0, 1], [5, 1, 2, 1], [2, 0, 1, 2]];
+        let square = |a: &[i64; 4], b: &[i64; 4]| {
+            let d: [i64; 4] = std::array::from_fn(|mu| a[mu] - b[mu]);
+            Rational::from(d[0] * d[0] - d[1] * d[1] - d[2] * d[2] - d[3] * d[3])
+        };
+        let q = |n: i64| Rational::from(n);
+        families
+            .map(|family| ExactLanes {
+                family,
+                propagators: 4,
+                rank: 0,
+                points: vec![0],
+                keys: vec![LaneKey {
+                    family,
+                    order: 0,
+                    column: 0,
+                }],
+                shifts: shifts.iter().flatten().map(|&x| q(x)).collect(),
+                masses: vec![[q(9), q(0)]; 4],
+                scales: vec![q(1)],
+                s_matrix: shifts
+                    .iter()
+                    .flat_map(|a| shifts.iter().map(move |b| square(a, b)))
+                    .collect(),
+                coefficients: vec![[q(family as i64 + 1), q(0)]],
+            })
+            .collect()
+    }
+
+    /// A pass in two parts gives the values of the single call, on NinjaRS
+    /// and TIRust, in double-double and arbitrary precision.
+    #[test]
+    fn a_pass_in_parts_gives_the_single_calls_values() {
+        let first = RescuePart {
+            first: true,
+            last: false,
+        };
+        let last = RescuePart {
+            first: false,
+            last: true,
+        };
+        let run = |backend: &mut V2Backends, carrier: RescueCarrier| {
+            let mut rescue = |groups: &[ExactLanes], part| {
+                let out = V2Backend::<f64>::rescue(
+                    backend,
+                    carrier,
+                    groups,
+                    part,
+                    Poles::All,
+                    Some(ReductionCheck::RESCALED),
+                    &0.0,
+                )
+                .expect("the boxes reduce");
+                let (direct, check) = out.outcomes;
+                (direct, check.expect("a check"), out.tracked)
+            };
+            let whole = rescue(&boxes(0..5), RescuePart::WHOLE);
+            assert!(whole.0.iter().flatten().all(Result::is_ok), "{:?}", whole.0);
+            let (mut direct, mut check, tracked) = rescue(&boxes(0..2), first);
+            let (more, checks, rest) = rescue(&boxes(2..5), last);
+            direct.extend(more);
+            check.extend(checks);
+            let tracked = tracked.zip(rest).map(|(mut a, b)| {
+                a.extend(b);
+                a
+            });
+            assert_eq!((direct, check, tracked), whole);
+        };
+        for carrier in [RescueCarrier::DoubleDouble, RescueCarrier::Arbitrary(60)] {
+            let reducer = V2Reducer::new("double", None, "fast", true).expect("NinjaRS");
+            let backend = V2ReductionBackend::new(reducer, PoleSelection::BOTH);
+            run(&mut V2Backends::NinjaRs(backend), carrier);
+            #[cfg(feature = "tir")]
+            {
+                let options = crate::v2_tir::TirOptions::for_target(1e-5);
+                let mut tir = V2Backends::tirust_with([(4, 0)], 53, options).expect("TIRust");
+                run(&mut tir, carrier);
+            }
+        }
+    }
+
+    /// What TIRust's tensor store shares over the lanes of one call it shares
+    /// over the calls of a pass, and forgets at its end.
+    #[cfg(feature = "tir")]
+    #[test]
+    fn the_tensor_store_is_kept_over_a_pass() {
+        let options = crate::v2_tir::TirOptions {
+            store: true,
+            ..crate::v2_tir::TirOptions::for_target(1e-5)
+        };
+        let part = |first, last| RescuePart { first, last };
+        // The store's (masters reused, masters computed) after two calls.
+        let counts = |second: RescuePart| {
+            let mut tir = V2Backends::tirust_with([(4, 0)], 53, options).expect("TIRust");
+            for (families, part) in [(0..2, part(true, false)), (2..5, second)] {
+                reduce_exact(
+                    &mut tir,
+                    &boxes(families),
+                    part,
+                    Poles::All,
+                    None,
+                    &0.0_f64,
+                    &0.0_f64,
+                )
+                .expect("the boxes reduce");
+            }
+            let counts = V2Backend::<f64>::take_statistics(&mut tir).counts;
+            let count = |name: &str| counts.iter().find(|(n, _)| *n == name).map(|&(_, v)| v);
+            (
+                count("TIR store masters reused"),
+                count("TIR store masters computed"),
+            )
+        };
+        let (_, single) = counts(part(false, false));
+        let (_, afresh) = counts(part(true, false));
+        assert_eq!(single.map(|n| 2 * n), afresh);
+        assert!(single.is_some_and(|n| n > 0));
     }
 
     /// A retry (lane rescue) reducer takes the call's target and checks
