@@ -225,7 +225,7 @@ def test_plan_v3_builds_columnar_input_without_schema_or_evaluator_compilation(
     assert result.lowering_input_sha256 == captured[0].digest
     assert result.eager_runtime_path.read_bytes() == _RUNTIME_BYTES
     assert result.referenced_kernel_ids
-    assert result.physics["schema_version"] == 1
+    assert result.physics["schema_version"] == RUNTIME_PHYSICS_SCHEMA_VERSION
     assert result.physics["kind"] == "pyamplicol-resolved-physics"
     assert result.physics["process_id"] == _PROCESS_ID
     assert result.physics["process"] == compiled.dag.process.process
