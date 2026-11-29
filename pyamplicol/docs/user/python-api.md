@@ -2151,25 +2151,36 @@ directly in the meantime make it fail, as from another thread. Calling
 pyAmpliCol from inside a Python signal handler is not a supported use (as
 for any library that keeps locks), nor is calling it from inside a Python
 callback that Symbolica itself invokes (such a call during one of these
-steps raises `SymbolTableError`). In Symbolica's restricted mode (no
-licence, and pyAmpliCol's key not in effect), which allows one thread per
-process, these steps run on the calling thread instead: a Ctrl-C in the
-middle of one leaves part of a block registered, after which every later
-step raises `SymbolTableError` saying that the process must be restarted,
-and a pyAmpliCol call from a second thread, or from a child forked after
-pyAmpliCol used Symbolica, raises `SymbolTableError` saying why, before
-Symbolica is touched (use a licence, keep pyAmpliCol on one thread, or use
-the spawn start method). In restricted mode pyAmpliCol must be the first and
-only user of Symbolica in the process, on one thread: Symbolica does not
-tell which thread holds its permit, so Symbolica work your own code did
-first on another thread cannot be refused and aborts the process. A child
-forked (in licensed mode) gets its own helper thread at fork time and the
-same guarantees as its parent, unless it was forked during one of these
-steps. Exceptions injected into a thread from another thread
-(`PyThreadState_SetAsyncExc` and tools built on it) are out of scope. A
-process forked while such a step is in progress raises
+steps raises `SymbolTableError`). A child forked in licensed mode gets its
+own helper thread at fork time and the same guarantees as its parent; a call
+made in the child before that (from an at-fork handler registered before
+pyAmpliCol was imported) raises `SymbolTableError` saying the child's
+initialisation has not finished, and succeeds once the fork handlers have
+run. A process forked while such a step is in progress raises
 `SymbolTableForkError` at its first reservation; fork before or after, or
-use the spawn start method.
+use the spawn start method. Exceptions injected into a thread from another
+thread (`PyThreadState_SetAsyncExc` and tools built on it) are out of scope.
+Using pyAmpliCol from several interpreters in one process is not supported.
+
+pyAmpliCol fixes its Symbolica mode when it is imported: a licence (or
+Symbolica's `set_license_key`) set after the import takes effect for
+pyAmpliCol after a restart, or when it is set before pyAmpliCol is imported.
+Without a licence, and with pyAmpliCol's key not in effect, Symbolica runs
+in restricted mode: one live process uses Symbolica at a time, on one
+thread. These steps then run on the calling thread: a Ctrl-C in the middle
+of one leaves part of a block registered, after which every later step
+raises `SymbolTableError` saying that the process must be restarted. A
+pyAmpliCol call from a second thread, or from a child forked after
+pyAmpliCol used Symbolica, raises `SymbolTableError` saying why, before
+Symbolica is touched. Any other second consumer of the permit is aborted by
+Symbolica, and pyAmpliCol cannot refuse it: another process started while
+the first lives (spawned, started by a fork server or by `exec`, or
+unrelated), or Symbolica work your own code did first on another thread
+(Symbolica does not tell which thread holds its permit). So in restricted
+mode pyAmpliCol must be the first and only user of Symbolica, in one live
+process, on one thread; the remedy is a licence, or to let the first process
+end.
+
 A thread of the host that registers names in pyAmpliCol's private
 namespaces while pyAmpliCol is claiming them is not supported: pyAmpliCol
 verifies every attribute Symbolica lets it read, but not attached functions.

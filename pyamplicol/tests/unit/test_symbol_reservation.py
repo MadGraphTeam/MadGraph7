@@ -3724,4 +3724,284 @@ def test_in_restricted_mode_a_forked_child_is_refused_typed_before_symbolica(
         assert child[label].startswith("SymbolTableError: "), child
         assert "forked child" in child[label], child
         assert "single permit to the parent process" in child[label], child
+        assert "spawn" not in child[label], child
     assert parent == {"child_exit": 0, "parent": "served"}, parent
+
+
+# ---------------------------------------------------------------------------
+# Licensed mode never runs a claim inline before its helper start has been
+# attempted in the process (r12 review, item 1).
+
+_EARLY_HOOK = """
+import json, os, signal, sys, threading
+
+case = sys.argv[1]
+early = {}
+
+
+def table_size():
+    from symbolica import Expression
+
+    return len(Expression.get_all_symbol_names())
+
+
+def application_hook():
+    # An application's at-fork handler, registered before pyAmpliCol's
+    # allocator is imported: it runs first in the child.
+    from pyamplicol import Generator, ModelSource, reserve_symbols
+    from pyamplicol._internal.physics import reservation as r
+    from pyamplicol.loops.v2 import assemble
+
+    call = {
+        "reserve": reserve_symbols,
+        "growth": lambda: assemble._canonical_symbols(r.BLOCK + 1),
+        "plan": lambda: Generator().plan(
+            "g g > H g g", model=ModelSource.built_in_sm_heft()
+        ),
+    }[case]
+    before = table_size()
+    try:
+        call()
+        early["outcome"] = "served"
+    except BaseException as error:
+        early["outcome"] = type(error).__name__
+        early["message"] = str(error)
+    early["table_unchanged"] = table_size() == before
+    early["failed"] = r._STATE["failed"] is not None
+    early["owner"] = r._STATE["owner"] is not None
+
+
+os.register_at_fork(after_in_child=application_hook)
+from pyamplicol import Generator, ModelSource, reserve_symbols
+from pyamplicol._internal.physics import reservation as r
+from pyamplicol.loops.v2 import assemble
+
+if case == "growth":
+    reserve_symbols()  # the parent published block 0
+run = {
+    "reserve": reserve_symbols,
+    "growth": lambda: assemble._canonical_symbols(r.BLOCK + 1),
+    "plan": lambda: Generator().plan(
+        "g g > H g g", model=ModelSource.built_in_sm_heft()
+    ),
+}[case]
+
+
+def attempt(function):
+    try:
+        function()
+    except BaseException as error:
+        return type(error).__name__
+    return "served"
+
+
+pid = os.fork()
+if pid == 0:
+    try:
+        seen = {"early": early}
+        signal.signal(signal.SIGINT, signal.default_int_handler)
+        if case in ("reserve", "growth"):
+            # The ordinary call in the child, with a real Ctrl-C after the
+            # claim's first registration: it runs on the child's helper.
+            fired = []
+
+            def fire(what):
+                if not fired:
+                    fired.append(what)
+                    os.kill(os.getpid(), signal.SIGINT)
+
+            r._HOOKS["registered"] = fire
+            seen["first"] = attempt(run)
+            r._HOOKS.clear()
+        seen["retry"] = attempt(run)
+        box = {}
+        thread = threading.Thread(target=lambda: box.update(value=attempt(run)))
+        thread.start()
+        thread.join(120)
+        seen["other_thread"] = box.get("value", "hung")
+        seen["published"] = r.published()
+        seen["failed"] = r._STATE["failed"] is not None
+        print(json.dumps(seen), flush=True)
+    finally:
+        os._exit(0)
+_done, status = os.waitpid(pid, 0)
+sys.exit(os.waitstatus_to_exitcode(status))
+"""
+
+
+@pytest.mark.parametrize("case", ["reserve", "growth", "plan"])
+def test_a_call_from_an_earlier_at_fork_handler_is_refused_transiently(case):
+    """The r12 review's sequence: an application registers an at-fork
+    handler before importing pyAmpliCol's allocator, and the handler calls
+    the public reservation (on r12 it ran inline and a Ctrl-C there left a
+    partial block, so the child had to restart), a growth or a public HEFT
+    plan in an idle fork. That call is refused, typed and transiently
+    (``SymbolTableNotReady``, saying the child's initialisation has not
+    finished): nothing registered, nothing failed. The child's ordinary
+    call then runs on its own helper: a real Ctrl-C after the claim's first
+    registration returns at once, and the retries on this thread and on
+    another are served."""
+
+    run = subprocess.run(
+        [sys.executable, "-c", _EARLY_HOOK, case],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=900,
+    )
+    assert run.returncode == 0, run.stderr[-4000:]
+    seen = json.loads(run.stdout.strip().splitlines()[-1])
+    early = seen["early"]
+    assert early["outcome"] == "SymbolTableNotReady", seen
+    assert "initialisation" in early["message"], seen
+    assert early["table_unchanged"] is True, seen
+    assert early["failed"] is False and early["owner"] is False, seen
+    if case in ("reserve", "growth"):
+        assert seen["first"] == "KeyboardInterrupt", seen
+    assert seen["retry"] == "served", seen
+    assert seen["other_thread"] == "served", seen
+    assert seen["published"] is True and seen["failed"] is False, seen
+
+
+_NOT_READY = """
+import json, os, sys, tempfile
+
+from symbolica import Expression, S
+
+from pyamplicol import Generator, ModelSource, reserve_symbols
+from pyamplicol._internal.physics import canonical_order, symbols
+from pyamplicol._internal.physics import reservation as r
+from pyamplicol.loops.scalar_frontend import scalar_predicates
+from pyamplicol.loops.v2 import assemble
+from pyamplicol.models import compiler_symbolica, tensors
+
+case = sys.argv[1]
+folder = tempfile.mkdtemp()
+saved = os.path.join(folder, "x.dat")
+S("not_ready_case::x").save(saved)
+pid = os.getpid()
+if case == "absent":
+    del r._HELPERS[pid]  # no helper entry, no recorded start attempt
+else:
+    r._HELPERS[pid] = r._Helper(pid)  # a start in progress
+before = len(Expression.get_all_symbol_names())
+seen = {}
+for label, call in (
+    ("reserve_symbols", reserve_symbols),
+    ("grow", lambda: r.grow(r.LOOP_CANONICAL_NAMESPACE, r.BLOCK + 1)),
+    ("load_expression", lambda: r.load_expression(saved)),
+    ("scalar_predicates", scalar_predicates),
+    ("loop canonical symbols", lambda: assemble._canonical_symbols(1)),
+    ("canonical symbols", lambda: canonical_order.canonical_symbols(1)),
+    ("canonical tensor heads", lambda: canonical_order.canonical_tensor_names(1)),
+    ("registry", lambda: symbols.symbols.qualified("not_ready_case::y")),
+    ("model compiler", compiler_symbolica._ensure_symbolica),
+    ("tensors", tensors._ensure_symbolica),
+    ("heft plan", lambda: Generator().plan(
+        "g g > H g g", model=ModelSource.built_in_sm_heft()
+    )),
+):
+    try:
+        call()
+        seen[label] = "served"
+    except Exception as error:
+        seen[label] = type(error).__name__
+seen["table_unchanged"] = len(Expression.get_all_symbol_names()) == before
+seen["published"] = r.published()
+seen["failed"] = r._STATE["failed"] is not None
+print(json.dumps(seen))
+"""
+
+
+@pytest.mark.parametrize("case", ["absent", "starting"])
+def test_without_an_attempted_helper_start_every_allocator_entry_refuses(case):
+    """The invariant itself, in licensed mode: with no helper entry and no
+    recorded start attempt for the current process id (or a start still in
+    progress), every allocator entry (the reservation, a growth, a load, the
+    predicates, the three pools, the registry, the model compiler's and the
+    tensor normalisation's Symbolica set-up, a public HEFT plan) refuses
+    with ``SymbolTableNotReady`` and none registers a symbol; nothing is
+    published or failed."""
+
+    seen = _probe(_NOT_READY, case, timeout=600)
+    states = ("table_unchanged", "published", "failed")
+    entries = [key for key in seen if key not in states]
+    assert len(entries) == 11, seen
+    assert all(seen[key] == "SymbolTableNotReady" for key in entries), seen
+    assert seen["table_unchanged"] is True, seen
+    assert seen["published"] is False and seen["failed"] is False, seen
+
+
+# The mode is fixed when pyAmpliCol is imported (r12 review, item 3).
+_LATE_LICENCE = """
+import json, os, threading
+
+import symbolica
+
+symbolica.set_library_key = lambda key: None  # restricted mode at the import
+from pyamplicol import reserve_symbols
+from pyamplicol._internal.physics import reservation as r
+
+seen = {"licensed_at_import": r._LICENSED[os.getpid()]}
+symbolica.set_license_key(os.environ["PYAMPLICOL_LATE_LICENCE"])
+seen["is_licensed_now"] = symbolica.is_licensed()
+reserve_symbols()
+seen["main"] = "served"
+box = {}
+
+
+def other():
+    try:
+        reserve_symbols()
+        box["value"] = "served"
+    except Exception as error:
+        box["value"] = f"{type(error).__name__}: {error}"
+
+
+thread = threading.Thread(target=other)
+thread.start()
+thread.join(120)
+seen["second_thread"] = box.get("value", "hung")
+print(json.dumps(seen))
+"""
+
+
+def test_a_licence_activated_after_the_import_is_named_in_the_refusal(tmp_path):
+    """The r12 review's sequence: pyAmpliCol imported in restricted mode,
+    then Symbolica's ``set_license_key`` succeeds and ``is_licensed()``
+    answers true. The mode stays fixed (no switch in a live process): the
+    first thread is served, a second thread is refused, and the refusal says
+    a licence was activated after pyAmpliCol was imported and that the
+    process must be restarted (or the key set before the import)."""
+
+    key = os.environ.get("SYMBOLICA_LICENSE")
+    if not key:
+        pytest.skip("needs a Symbolica licence key to activate late")
+    env = _unlicensed(tmp_path)
+    env["PYAMPLICOL_LATE_LICENCE"] = key
+    seen = _probe(_LATE_LICENCE, timeout=600, env=env)
+    assert seen["licensed_at_import"] is False and seen["is_licensed_now"] is True
+    assert seen["main"] == "served", seen
+    message = seen["second_thread"]
+    assert message.startswith("SymbolTableError: "), seen
+    assert "activated in this process after pyAmpliCol was imported" in message
+    assert "restart the process" in message, seen
+
+
+def test_restricted_mode_text_never_recommends_the_spawn_start_method():
+    """Restricted mode is one live process per permit (r12 review, item 2):
+    neither the guide's restricted-mode paragraph nor the restricted-mode
+    refusals recommend the spawn start method (it is aborted by Symbolica
+    while the first process lives); the remedy is a licence, or to let the
+    first process end."""
+
+    import inspect
+
+    from pyamplicol._internal.physics import reservation
+
+    guide = (ROOT / "docs" / "user" / "python-api.md").read_text(encoding="utf-8")
+    start = guide.index("pyAmpliCol fixes its Symbolica mode when it is imported")
+    paragraph = guide[start : guide.index("\n\n", start)]
+    assert "one live process uses Symbolica at a time" in paragraph
+    assert "spawn start method" not in paragraph
+    assert "spawn" not in inspect.getsource(reservation.refuse_other_thread)
