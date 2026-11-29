@@ -5,6 +5,11 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: multicore runs (run_mode 2) on a machine that exposes GPUs (NVIDIA_VISIBLE_DEVICES,
+       ROCR_VISIBLE_DEVICES or MG5_GPU_VISIBLE_DEVICES set, as on a Slurm GPU node) no longer
+       fail at the first python job, for example the compilation of aMC@NLO, with
+       "compile_dir() got an unexpected keyword argument 'env'". The GPU assignment is now only
+       passed to executable jobs.
    OM: [madnis] enable = "auto" now trains a subprocess only when training is estimated to
        be cheaper than the event-generation time it saves. Both are estimated from the
        survey: the spread of the weights, the time per point, the number of channels and the

@@ -754,14 +754,16 @@ class MultiCore(Cluster):
                     if self.stoprequest.isSet():
                         break
                     tag, exe, arg, opt = args
-                    if 'env' not in opt and env2:
-                        opt['env'] = env2
-                    if 'env' in opt and env2:
-                        for key in env2:
-                            if key not in opt['env']:
-                                opt['env'][key] = env2[key]
                     # check for executable case
                     if isinstance(exe,str):
+                        # The GPU assignment is an environment of the child
+                        # process. For a python function opt holds its keyword
+                        # arguments (by default the shared python_opts={}):
+                        # an 'env' key there breaks the call.
+                        if env2:
+                            env = dict(env2)
+                            env.update(opt.get('env') or {})
+                            opt['env'] = env
                         if os.path.exists(exe) and not exe.startswith('/'):
                             exe = './' + exe
                         if isinstance(opt['stdout'],str):
