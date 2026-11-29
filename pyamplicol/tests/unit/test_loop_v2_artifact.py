@@ -1699,25 +1699,32 @@ def test_inspect_summarizes_v2_loop_artifacts(full_colour):
 def test_legacy_loop_artifacts_are_refused_with_the_reason(saved_loop_fixture):
     """An artifact of the removed legacy engine (``rusticol.loop-runtime.v3``)
     is refused, typed, by the manifest reader, ``Runtime.load`` and
-    ``inspect``: v2 is the only one-loop engine."""
+    ``inspect``: it was written by an earlier release (1.0.1), which the
+    writer check of both readers refuses first, with the regenerate sentence
+    (the format floor); the artifact writer's capability check names the
+    removed engine."""
 
     from pyamplicol import Runtime
     from pyamplicol.api.errors import CompatibilityError
     from pyamplicol.artifacts import inspect_artifact, load_manifest
 
     legacy = saved_loop_fixture("sdk-mixed-source")
-    reason = (
-        r"legacy-engine virtual processes \(rusticol\.loop-runtime\.v3\): the "
-        r"legacy one-loop engine was removed; v2 .* is the only one-loop "
-        r"engine; regenerate the artifact"
+    written = (
+        r"this artifact was written by pyAmpliCol 1\.0\.1 .*: regenerate the "
+        r"artifact with pyAmpliCol"
     )
     for load in (
         lambda: load_manifest(legacy, verify_payloads=False),
         lambda: Runtime.load(legacy),
         lambda: inspect_artifact(legacy),
     ):
-        with pytest.raises(CompatibilityError, match=reason):
+        with pytest.raises(CompatibilityError, match=written):
             load()
+    reason = (
+        r"legacy-engine virtual processes \(rusticol\.loop-runtime\.v3\): the "
+        r"legacy one-loop engine was removed; v2 .* is the only one-loop "
+        r"engine; regenerate the artifact"
+    )
     # The artifact writer's own capability check (behind the manifest reader).
     from pyamplicol.generation.artifact_writer import _required_runtime_capabilities
 
