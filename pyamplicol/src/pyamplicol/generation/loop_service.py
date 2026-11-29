@@ -1531,6 +1531,32 @@ def _check_requests(
     return models
 
 
+def _subset_notices(
+    context: _LoopContext, requests: Sequence[Any], dags: Sequence[Any] | None = None
+) -> list[str | None]:
+    """Per expanded process, what its QCD-only request leaves out
+    (``loops.v2.qcd_subset``; None where nothing is said), logged once as a
+    user notice: by generation and by the dry run."""
+
+    from pyamplicol.loops.v2.qcd_subset import request_notice
+
+    notices = [
+        request_notice(
+            context.resolved.compiled,
+            request,
+            entry.request.expression,
+            None if dags is None else dags[index],
+        )
+        for index, (entry, request) in enumerate(
+            zip(context.expanded, requests, strict=True)
+        )
+    ]
+    for text in notices:
+        if text is not None:
+            notice(_LOGGER, "loops", "%s", text)
+    return notices
+
+
 def _planned_members(
     context: _LoopContext, requests: Sequence[Any], models: Sequence[Any]
 ) -> dict[int, str]:
@@ -1684,6 +1710,7 @@ def _plan_v2(backend, processes, blockers, *, model=None):
             # every member, or none with the refusal (as generation refuses
             # before generating any process).
             models = _check_requests(context, requests, dags, memo)
+            notices = _subset_notices(context, requests, dags)
             served = (
                 _planned_members(context, requests, models)
                 if backend._run_config.process.flavor_blind
@@ -1718,6 +1745,8 @@ def _plan_v2(backend, processes, blockers, *, model=None):
                 )
                 # The process's runtime: from its request's contribution.
                 record["runtime_capability"] = loop_v2_capability(request.contribution)
+                if notices[index] is not None:
+                    record["notices"] = [notices[index]]
                 if index in served:
                     # Served through an earlier generated process (exact
                     # flavour grouping), not generated on its own.
@@ -2096,6 +2125,7 @@ def _generate_v2(backend, processes, output, *, model, mode, correlators):
             # Every request's refusals before the first process is generated.
             with step("checks", "Checking the requests"):
                 _check_requests(context, requests, memo=memo)
+                _subset_notices(context, requests)
             phase.summary = _plural(len(context.expanded), "process")
         native = load_loop_native()
         compiled = context.resolved.compiled

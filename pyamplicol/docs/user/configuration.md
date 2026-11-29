@@ -1990,6 +1990,17 @@ whose source declares no such gauge is refused) and need zero widths in
 their trees (see Widths below). Catani's QCD pole prediction needs the
 strong coupling parameter described above (`ir_poles` is absent otherwise;
 `poles = "ir"` still selects the computed virtual's poles).
+A `[QCD]` request (`loop_coupling_orders = ["QCD"]`) selects the loops of
+gluons and quarks only, like MadLoop's `[virt=QCD]`. Where the Born of a
+squared-order sector joins its quark lines in more than one way (`u d > u d h`
+at `QCD=0`: a Z or a W between the lines; `u s > d c g`: the gluon on either
+line), this is not the complete order-alpha_s correction of that sector. The
+dry run, generation, `check`, `inspect` and `Runtime.inspect()` (`notices`) say
+so. The complete correction of a Standard Model sector is served by model
+`loop_qcd_qed_sm` with `loop_coupling_orders = ["QCD", "QED"]` at full colour,
+selecting the squared order with `process.squared_coupling_orders` (for `u d >
+u d h`: `["QCD^2==2", "QED^2==6"]`).
+
 What the engine does not admit fails at generation with a typed error that
 names the rule, for example:
 
