@@ -102,8 +102,8 @@ def _target_layer(target: str) -> dict[str, bytes]:
 def _staged_wheel_files(tmp_path: Path) -> set[str]:
     """The files the wheel build stages into the package besides the SDK and
     the native module, produced by the build backend's own staging steps on
-    an overlay of this checkout: the examples, the profiling campaign's
-    runtime, the native module's stub and the runtime schemas."""
+    an overlay of this checkout: the examples, the native module's stub and
+    the runtime schemas (MadGraph7's copy has no profiling campaign)."""
 
     backend, _sdk = _backend()
     overlay = tmp_path / "overlay"
@@ -111,29 +111,14 @@ def _staged_wheel_files(tmp_path: Path) -> set[str]:
     package.mkdir(parents=True)
     shutil.copytree(ROOT / "examples", overlay / "examples")
     shutil.copytree(
-        PACKAGE / "_profiling_campaign",
-        package / "_profiling_campaign",
+        ROOT / "schemas",
+        overlay / "schemas",
         ignore=shutil.ignore_patterns("__pycache__"),
     )
-    for relative in (
-        "tools/performance_report",
-        "tools/developer/legacy_oracle",
-        "schemas",
-    ):
-        shutil.copytree(
-            ROOT / relative,
-            overlay / relative,
-            ignore=shutil.ignore_patterns("__pycache__"),
-        )
-    for relative in (
-        "tools/ci/memory_watchdog.py",
-        "tools/developer/legacy_amplicol.py",
-        "rust/crates/rusticol-python/stubs/pyamplicol/_rusticol.pyi",
-    ):
-        (overlay / relative).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(ROOT / relative, overlay / relative)
+    stub = "rust/crates/rusticol-python/stubs/pyamplicol/_rusticol.pyi"
+    (overlay / stub).parent.mkdir(parents=True, exist_ok=True)
+    shutil.copy2(ROOT / stub, overlay / stub)
     backend._stage_packaged_examples(overlay)
-    backend._stage_packaged_profiling_campaign(overlay)
     backend._stage_python_stub(overlay)
     backend._stage_runtime_resources(overlay)
     return {
