@@ -73,13 +73,15 @@ def canonical_symbols(count: int) -> list[Any]:
     if len(_POOL) >= count:
         return _POOL[:count]
     from .reservation import CANONICAL_NAMESPACE as POOL
-    from .reservation import growing, reserve
+    from .reservation import grow, reserve
+
+    def blocks() -> None:
+        while len(_POOL) < count:
+            _new_blocks()
 
     reserve()
     if len(_POOL) < count:
-        with growing(POOL):
-            while len(_POOL) < count:
-                _new_blocks()
+        grow(POOL, blocks)
     return _POOL[:count]
 
 

@@ -727,21 +727,20 @@ def _canonical_symbols(count: int) -> list[Any]:
         return _CANONICAL_SYMBOLS[:count]
     from pyamplicol._internal.physics.reservation import (
         LOOP_CANONICAL_NAMESPACE,
-        growing,
+        grow,
         reserve,
     )
 
     reserve()
     if len(_CANONICAL_SYMBOLS) < count:
-        with growing(LOOP_CANONICAL_NAMESPACE):
-            _grow_canonical_symbols(count)
+        grow(LOOP_CANONICAL_NAMESPACE, lambda: _grow_canonical_symbols(count))
     return _CANONICAL_SYMBOLS[:count]
 
 
 def _grow_canonical_symbols(count: int) -> None:
     """Claim, check and publish (append whole) blocks of the pool until it
     holds ``count`` symbols, under the reservation's lock (``reserve`` for
-    block 0, ``growing`` past it): every name of a block first registered by
+    block 0, ``grow`` past it): every name of a block first registered by
     its claim (``reservation.claim``)."""
 
     from pyamplicol._internal.physics.reservation import (

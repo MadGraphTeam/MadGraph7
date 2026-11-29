@@ -1377,8 +1377,9 @@ from pyamplicol.api.errors import SymbolTableError
 
 
 def handler(signum, frame):
-    # A user's handler, run on the thread that is reserving.
-    seen["busy"] = reservation._STATE.get("claim") is not None
+    # A user's handler, run on the main thread while it waits for the
+    # reservation (which runs on the helper thread).
+    seen["busy"] = reservation._STATE["owner"] is not None
     for name, call in (
         ("reserve_symbols", pyamplicol.reserve_symbols),
         ("load", lambda: reservation.load_expression(c53)),
@@ -1388,6 +1389,7 @@ def handler(signum, frame):
             seen[name] = "served"
         except SymbolTableError as error:
             seen[name] = f"{type(error).__name__}: {error}"
+    seen["published_in_handler"] = reservation.published()
 
 
 signal.signal(signal.SIGALRM, handler)
@@ -1400,18 +1402,22 @@ print(json.dumps(seen))
 """
 
 
-def test_a_signal_during_the_reservation_is_handled_after_it(tmp_path):
-    """A real SIGALRM fires while the main thread reserves; its handler calls
+def test_a_signal_during_the_reservation_runs_at_once_and_its_calls_are_served(
+    tmp_path,
+):
+    """A real SIGALRM fires 0.3 s into the reservation; its handler calls
     ``reserve_symbols`` and loads a saved ``c53`` (on r5 the first reported
     success before publication and the outer reservation then failed for
-    good). The handler runs only after the reservation released its claim,
-    with the blocks published: both calls are served, and the same load is
-    served again afterwards."""
+    good). The handler runs at once, on the main thread, while the helper
+    thread holds the claim; its two calls wait for the claim and are served,
+    with the blocks published; the outer reservation is served and the same
+    load is served again afterwards."""
 
     seen = _probe(_ALARM, tmp_path, timeout=600)
-    assert seen["busy"] is False, seen
+    assert seen["busy"] is True, seen
     assert seen["reserve_symbols"] == "served", seen
     assert seen["load"] == "served", seen
+    assert seen["published_in_handler"] is True, seen
     assert seen["published"] is True, seen
     # The same stored expression, loaded through the product's loader after
     # the reservation: equal to what the producer saved.
@@ -1609,7 +1615,7 @@ print(json.dumps(seen))
 
 
 @pytest.mark.parametrize(
-    "when", ["enter", "claimed", "published", "releasing", "released", "restored"]
+    "when", ["enter", "claimed", "published", "releasing", "released", "returned"]
 )
 def test_a_signal_handler_running_the_same_heft_plan_never_breaks_the_outer(
     tmp_path, when
@@ -1618,12 +1624,12 @@ def test_a_signal_handler_running_the_same_heft_plan_never_breaks_the_outer(
     whose handler runs the same plan (on r6 the handler was served and the
     outer plan refused its own ``truth`` predicate, leaving the process both
     published and failed; ``main`` served both). The signal arrives just
-    before the reservation takes its claim, as its first act, at its
-    publication, during its release, after it, or after the handlers are
-    restored. The handler runs with no claim held (deferred until the
-    release when the claim is held) and its plan is served, the outer plan
-    is served, the process is published and never failed, and a later plan
-    is served."""
+    before the plan hands the reservation over, when the helper has taken
+    the claim, at its publication, during its release, after it, or when the
+    outer call has its result. The handler runs at once on the planning
+    thread; its plan waits for the claim and is served, the outer plan is
+    served, the process is published and never failed, and a later plan is
+    served."""
 
     seen = _probe(_HEFT_SIGNAL, when, timeout=600)
     assert seen == {
@@ -1636,7 +1642,7 @@ def test_a_signal_handler_running_the_same_heft_plan_never_breaks_the_outer(
 
 
 _HOOKS_X_ACTORS = """
-import json, os, signal, subprocess, sys
+import json, os, signal, subprocess, sys, threading, time
 from pathlib import Path
 
 from symbolica import Expression, S
@@ -1646,6 +1652,8 @@ from pyamplicol.api.errors import SymbolTableError
 from pyamplicol.loops.v2 import assemble
 
 phase, hook, actor, folder = sys.argv[1], sys.argv[2], sys.argv[3], Path(sys.argv[4])
+# Ctrl-C raises KeyboardInterrupt (also when the test runner ignores SIGINT).
+signal.signal(signal.SIGINT, signal.default_int_handler)
 c53 = folder / "c53.dat"
 subprocess.run(
     [sys.executable, "-c",
@@ -1664,14 +1672,20 @@ else:
     block_first = "pyamplicol_v2_canonical::c0"
     target = "pyamplicol_v2_canonical::c17"
     run = reservation.reserve
-seen = {}
+seen = {"handler_threads": []}
 fired = []
 
 
+def owner_is_here():
+    owner = reservation._STATE["owner"]
+    return owner is not None and owner[1] == threading.get_ident()
+
+
 def handler(signum, frame):
-    # The application's handler: it records whether a claim was held while
-    # it ran (it must never be), then does its work.
-    seen["claim_in_handler"] = "claim" in reservation._STATE
+    # The application's handler: on the main thread, never the claim's
+    # owner; then its work.
+    seen["handler_threads"].append(threading.current_thread().name)
+    seen["owner_in_handler"] = owner_is_here()
     if actor == "plan":
         try:
             from pyamplicol import Generator, ModelSource
@@ -1693,7 +1707,8 @@ def handler(signum, frame):
 
 
 def stop(signum, frame):
-    seen["claim_in_handler"] = "claim" in reservation._STATE
+    seen["handler_threads"].append(threading.current_thread().name)
+    seen["owner_in_handler"] = owner_is_here()
     raise RuntimeError("raised by the application's signal handler")
 
 
@@ -1702,15 +1717,15 @@ def act(what):
     relevant = what == claim_what or what.startswith(block_first + " ")
     if fired or not relevant:
         return
-    fired.append(what)
-    seen["held"] = reservation._STATE.get("claim") is not None
+    fired.append(time.monotonic())
+    seen["hook_thread"] = threading.current_thread().name
     if actor in ("handler", "plan", "partial"):
         os.kill(os.getpid(), signal.SIGUSR1)
     elif actor == "sigint":
         os.kill(os.getpid(), signal.SIGINT)  # a real Ctrl-C
     else:
         try:
-            S(target, is_real=True)  # another thread's symbol, a wrong attribute
+            S(target, is_real=True)  # other code's symbol, a wrong attribute
             seen["foreign"] = "registered"
         except Exception as error:
             seen["foreign"] = type(error).__name__
@@ -1729,16 +1744,12 @@ except SymbolTableError as error:
     seen["outcome"] = f"refused: {error}"
 except (KeyboardInterrupt, RuntimeError) as error:
     seen["outcome"] = f"interrupted: {type(error).__name__}"
-reservation._HOOKS.clear()
-seen["claim_left"] = "claim" in reservation._STATE
-seen["failed_after"] = reservation._STATE["failed"] is not None
-seen["published_after"] = reservation.published()
-seen["pool_after"] = len(assemble._CANONICAL_SYMBOLS)
+if fired:
+    # From the signal's sending to the interrupted call's end.
+    seen["latency"] = time.monotonic() - fired[0]
 if actor != "mismatch":
     # Both retries: a fresh call on this thread, then one from a second
     # thread (bounded: waiting for ever fails the test).
-    import threading
-
     try:
         run()
         seen["retry_same"] = "served"
@@ -1757,6 +1768,8 @@ if actor != "mismatch":
     thread.start()
     thread.join(120)
     seen["retry_thread"] = other.get("outcome", "hung")
+reservation._HOOKS.clear()
+seen["owner_left"] = reservation._STATE["owner"] is not None
 seen["published"] = reservation.published()
 seen["failed"] = reservation._STATE["failed"] is not None
 seen["capped"] = sorted(reservation._STATE["capped"])
@@ -1783,12 +1796,11 @@ _HOOK_POINTS = (
     "published",
     "releasing",
     "released",
-    "restored",
+    "returned",
 )
-# Hooks outside the deferral of signal handlers (before the swap is
-# installed, after it is removed): a signal there is handled at once, with
-# no claim held.
-_OUTSIDE = ("enter", "restored")
+# Hooks on the calling thread (before the claim is handed over, after its
+# result came back); every other one runs on the helper thread.
+_CALLER = ("enter", "returned")
 
 
 @pytest.mark.parametrize("actor", ["handler", "plan", "partial", "sigint", "mismatch"])
@@ -1798,34 +1810,37 @@ def test_every_step_of_a_claim_against_signals_and_a_foreign_symbol(
     tmp_path, phase, hook, actor
 ):
     """At every step of a claim (block 0 at the reservation, block 1 at a
-    growth), including during its release and after the handlers are
-    restored, on the claiming (main) thread: a real SIGUSR1 whose handler
-    calls ``reserve_symbols`` and loads a stored expression, or runs a public
-    HEFT plan; a real SIGUSR1 handled by a ``functools.partial`` that raises;
-    a real SIGINT; or a symbol of other code registered under the claim's
-    next name with a wrong attribute (``is_real``).
+    growth), from before it is handed over to after its result came back: a
+    real SIGUSR1 whose handler calls ``reserve_symbols`` and loads a stored
+    expression, or runs a public HEFT plan; a real SIGUSR1 handled by a
+    ``functools.partial`` that raises; a real SIGINT; or a symbol of other
+    code registered under the claim's next name with a wrong attribute
+    (``is_real``).
 
-    With a signal, the handler runs only with no claim held (deferred until
-    the release when the claim is held), its calls are served, no claim is
-    left, nothing is failed or capped, the interrupted call returns normally
-    or raises what the handler raised (after publication whenever the
-    signal came while the claim was held), and both a retry on the same
-    thread and one from a second thread (bounded) are served, leaving the
-    blocks published, owned and aligned. With the foreign symbol the outcome
-    is one of exactly two: the block published, owned, aligned and carrying
-    its own attributes, or a typed refusal with nothing of the block
-    published (a growth's pool capped, never block 0 lost). ``published`` and
-    ``failed`` are never both set."""
+    With a signal, the handler runs on the main thread, which never owns the
+    claim (the claim runs on the helper); its calls wait for the claim and
+    are served, and the interrupted call returns normally or raises what the
+    handler raised, at once (within 0.5 s of the signal, while a raised
+    claim completes on the helper). Both a retry on the same thread and one
+    from a second thread (bounded) are then served; no owner is left,
+    nothing is failed or capped, and the blocks are published, owned and
+    aligned. With the foreign symbol the outcome is one of exactly two: the
+    block published, owned, aligned and carrying its own attributes, or a
+    typed refusal with nothing of the block published (a growth's pool
+    capped, never block 0 lost). ``published`` and ``failed`` are never both
+    set."""
 
     seen = _probe(_HOOKS_X_ACTORS, phase, hook, actor, tmp_path, timeout=900)
     assert not (seen["published"] and seen["failed"]), seen
+    assert seen["owner_left"] is False, seen
     published_size = 1 << 17 if phase == "growth" else 1 << 16
+    expected_thread = "MainThread" if hook in _CALLER else "pyamplicol-symbol-claims"
+    assert seen["hook_thread"] == expected_thread, seen
     if actor != "mismatch":
-        assert seen["claim_left"] is False and seen["failed_after"] is False, seen
+        assert seen["handler_threads"] in ([], ["MainThread"]), seen
         if actor != "sigint":
-            assert seen["claim_in_handler"] is False, seen
-        if actor in ("handler", "plan"):
-            assert seen["outcome"] == "published", seen
+            assert seen["handler_threads"] == ["MainThread"], seen
+            assert seen["owner_in_handler"] is False, seen
         expected = {
             "handler": "published",
             "plan": "published",
@@ -1833,10 +1848,8 @@ def test_every_step_of_a_claim_against_signals_and_a_foreign_symbol(
             "sigint": "interrupted: KeyboardInterrupt",
         }[actor]
         assert seen["outcome"] == expected, seen
-        if hook not in _OUTSIDE:
-            # Raised (or returned) only after the claim published its block.
-            assert seen["pool_after"] == published_size, seen
-            assert seen["published_after"] is True, seen
+        if actor in ("partial", "sigint"):
+            assert seen["latency"] < 0.5, seen
         if actor == "handler":
             assert seen["reserve"] == "served" and seen["load"] == "served", seen
         if actor == "plan":
@@ -1994,6 +2007,7 @@ from pyamplicol import Generator, ModelSource
 from pyamplicol._internal.physics import reservation
 
 mode = sys.argv[1]
+signal.signal(signal.SIGINT, signal.default_int_handler)
 
 
 def plan():
@@ -2009,13 +2023,13 @@ fired = []
 
 
 def schedule(frame, event, argument):
-    # The instant the claim's test-and-set returns (the review's schedule).
+    # The instant the claim has been handed to the helper (the review's
+    # schedule, moved to where the calling thread now gives the claim away).
     if (
         not fired
-        and frame.f_code.co_name == "_claimed"
+        and frame.f_code is reservation._Helper.run.__code__
         and event == "c_return"
-        and getattr(argument, "__name__", "") == "setdefault"
-        and getattr(argument, "__self__", None) is reservation._STATE
+        and getattr(argument, "__name__", "") == "put"
     ):
         fired.append(frame.f_lineno)
         sys.setprofile(None)
@@ -2034,15 +2048,15 @@ sys.setprofile(schedule)
 seen = {"first": try_plan()}
 sys.setprofile(None)
 seen["fired"] = bool(fired)
-seen["claim_left"] = "claim" in reservation._STATE
-seen["published"] = reservation.published()
-seen["failed"] = reservation._STATE["failed"] is not None
 seen["retry"] = try_plan()
 other = {}
 worker = threading.Thread(target=lambda: other.update(outcome=try_plan()), daemon=True)
 worker.start()
 worker.join(120)
 seen["worker"] = other.get("outcome", "hung")
+seen["owner_left"] = reservation._STATE["owner"] is not None
+seen["published"] = reservation.published()
+seen["failed"] = reservation._STATE["failed"] is not None
 print(json.dumps(seen))
 """
 
@@ -2055,31 +2069,32 @@ def test_an_interrupted_heft_plan_leaves_no_claim_and_both_retries_are_served(
 ):
     """The r7 review's reproducer through the public API: a real SIGINT, or a
     SIGUSR1 whose handler runs the same plan, arrives exactly when the
-    reservation's test-and-set returns (on r7 the claim then stayed without
-    its call: a retry on the same thread was refused and a second thread
-    waited for ever; ``main`` served both). The signal is handled only after
-    the claim is released, with the blocks published: the plan then raises
-    ``KeyboardInterrupt``, or is served after the handler's own plan. No
-    claim is left, nothing is failed, and both a retry on the same thread
-    and one from a second thread are served (bounded wait)."""
+    calling thread has handed the reservation to the helper (on r7, at the
+    instant its claim was taken, the claim then stayed without its call: a
+    retry on the same thread was refused and a second thread waited for
+    ever; ``main`` served both). The plan raises ``KeyboardInterrupt`` at
+    once while the reservation completes on the helper, or is served after
+    the handler's own plan. Both a retry on the same thread and one from a
+    second thread are served (bounded wait); no owner is left, the blocks
+    are published and nothing is failed."""
 
     seen = _probe(_INTERRUPTED_PLAN, mode, timeout=600)
     assert seen == {
         "first": first,
         "fired": True,
-        "claim_left": False,
-        "published": True,
-        "failed": False,
         "retry": "served",
         "worker": "served",
+        "owner_left": False,
+        "published": True,
+        "failed": False,
     }, seen
 
 
 # ---------------------------------------------------------------------------
-# The claim is not interruptible (r8 review).
+# An interruption ends the caller's wait, never the claim (r8 review).
 
 _R8_REVIEW = """
-import functools, json, signal, sys, threading
+import functools, json, os, signal, sys, threading, time
 
 from symbolica import Expression, S
 
@@ -2124,59 +2139,73 @@ def truth_at_zero():
     return [value.real, value.imag]
 
 
-if case == "release":
-    # 1: a real SIGINT between the release's check of the token and its
-    # removal, in a successful public HEFT plan.
-    def probe(frame, event, function):
-        if (
-            frame.f_code is r._claimed.__wrapped__.__code__
-            and event == "c_return"
-            and getattr(function, "__name__", None) == "get"
-            and getattr(function, "__self__", None) is r._STATE
-        ):
-            sys.setprofile(None)
-            seen["fired"] = True
-            signal.raise_signal(signal.SIGINT)
+def claim_ended():
+    # Waits without calling pyAmpliCol (bounded).
+    deadline = time.monotonic() + 120
+    while (r._STATE["owner"] is not None or not (
+        r._STATE["published"] or r._STATE["failed"]
+    )) and time.monotonic() < deadline:
+        time.sleep(0.01)
 
-    r._HOOKS["published"] = lambda what: sys.setprofile(probe)
+
+if case == "release":
+    # 1: a real SIGINT while the claim of a successful public HEFT plan is
+    # being released (on the helper).
+    def fire(what):
+        r._HOOKS.pop("releasing")
+        seen["fired"] = True
+        os.kill(os.getpid(), signal.SIGINT)
+
+    r._HOOKS["releasing"] = fire
     seen["outer"] = attempt(plan)
-    r._HOOKS.clear()
-    seen["claim_left"] = "claim" in r._STATE
-    seen["published"] = r.published()
     seen["retry"] = attempt(plan)
     seen["other_thread"] = in_thread(lambda: assemble._canonical_symbols(r.BLOCK + 1))
-elif case in ("partial", "between", "between-real", "between-ordinary"):
+    seen["owner_left"] = r._STATE["owner"] is not None
+    seen["published"] = r.published()
+elif case == "partial" or case.startswith(("between", "during")):
     # 3: a SIGUSR1 handled by a functools.partial that raises; 2: a real
     # SIGINT just after the predicates' padding, then a name registered by
-    # other code.
+    # other code, directly with Symbolica: after the claim ended
+    # ("between"), or while it still runs on the helper ("during", the
+    # helper held at the padding until the other code ran).
     number = signal.SIGUSR1 if case == "partial" else signal.SIGINT
     if case == "partial":
         def boom(*_):
             raise RuntimeError("stop from the application")
 
         signal.signal(number, functools.partial(boom))
+    other_ran = threading.Event()
 
     def fire(what):
         r._HOOKS.pop("padding")
-        signal.raise_signal(number)
+        os.kill(os.getpid(), number)
+        if case.startswith("during"):
+            other_ran.wait(60)
 
     r._HOOKS["padding"] = fire
     seen["first"] = attempt(reserve_symbols)
-    seen["claim_left"] = "claim" in r._STATE
-    seen["failed"] = r._STATE["failed"] is not None
-    seen["published"] = r.published()
+    kind = case.partition("-")[2]
     other = {
-        "between": lambda: S(
+        "": lambda: S(
             "pyamplicol_scalar_v1::truth", eval={"complex": lambda a: complex(17)}
         ),
-        "between-real": lambda: S("pyamplicol_scalar_v1::truth", is_real=True),
-        "between-ordinary": lambda: S("review_case::ordinary"),
-    }.get(case)
-    if other is not None:
+        "real": lambda: S("pyamplicol_scalar_v1::truth", is_real=True),
+        "ordinary": lambda: S("review_case::ordinary"),
+    }[kind]
+    if case.startswith("between"):
+        claim_ended()
+    if case != "partial":
         seen["other_code"] = attempt(other)
+    other_ran.set()
     seen["retry"] = attempt(reserve_symbols)
     seen["other_thread"] = in_thread(reserve_symbols)
-    seen["truth(0)"] = truth_at_zero()
+    seen["owner_left"] = r._STATE["owner"] is not None
+    seen["failed"] = r._STATE["failed"] is not None
+    seen["published"] = r.published()
+    try:
+        seen["truth(0)"] = truth_at_zero()
+    except Exception as error:
+        seen["truth(0)"] = type(error).__name__
 elif case == "unwind":
     # A growth interrupted by a real SIGINT while a second thread waits for it.
     reserve_symbols()
@@ -2194,7 +2223,7 @@ elif case == "unwind":
         waiter["thread"] = threading.Thread(target=wait_for_it, daemon=True)
         waiter["thread"].start()
         started.wait()
-        signal.raise_signal(signal.SIGINT)
+        os.kill(os.getpid(), signal.SIGINT)
 
     r._HOOKS["registered"] = fire
     seen["first"] = attempt(grow)
@@ -2208,22 +2237,21 @@ print(json.dumps(seen))
 
 
 def test_a_sigint_during_the_release_of_a_served_plan_leaves_nothing_behind():
-    """The r8 review's case 1: a real SIGINT between the release's check of
-    the token and its removal, in a public HEFT plan that is otherwise
-    served (on r8 the finished call's token stayed: the next plan raised
-    ``SymbolTableReentry`` and a growth on another thread waited). The
-    signal is handled after the release: the plan raises
-    ``KeyboardInterrupt`` with the blocks published, no claim is left, and
-    the next plan and a growth on another thread are served."""
+    """The r8 review's case 1: a real SIGINT while the claim of an otherwise
+    served public HEFT plan is being released (on r8 the finished call's
+    token stayed: the next plan raised ``SymbolTableReentry`` and a growth on
+    another thread waited). The plan raises ``KeyboardInterrupt``; the next
+    plan and a growth on another thread are served, no owner is left and
+    the blocks are published."""
 
     seen = _probe(_R8_REVIEW, "release", timeout=600)
     assert seen == {
         "fired": True,
         "outer": "KeyboardInterrupt",
-        "claim_left": False,
-        "published": True,
         "retry": "served",
         "other_thread": "served",
+        "owner_left": False,
+        "published": True,
     }, seen
 
 
@@ -2239,24 +2267,46 @@ def test_a_name_registered_after_an_interrupted_call_never_becomes_ours(
     case, other_code
 ):
     """The r8 review's case 2: a real SIGINT just after the predicates'
-    padding, then other code registers ``pyamplicol_scalar_v1::truth`` with
-    another evaluator (on r8 the retry published it and the producer
-    evaluated truth(0) as 17), with ``is_real``, or an unrelated name. The
-    signal is handled after the reservation published its own predicates,
-    so the other code's ``truth`` is refused by Symbolica (another
-    evaluator or attribute than pyAmpliCol's), the retries are served, and
-    truth(0) is 0."""
+    padding; once the reservation, which continues on the helper, has ended,
+    other code registers ``pyamplicol_scalar_v1::truth`` with another
+    evaluator (on r8 the retry published it and the producer evaluated
+    truth(0) as 17), with ``is_real``, or an unrelated name. The reservation
+    published its own predicates, so the other code's ``truth`` is refused by
+    Symbolica (another evaluator or attribute than pyAmpliCol's), the
+    retries are served, and truth(0) is 0."""
 
     seen = _probe(_R8_REVIEW, case, timeout=600)
     assert seen == {
         "first": "KeyboardInterrupt",
-        "claim_left": False,
-        "failed": False,
-        "published": True,
         "other_code": other_code,
         "retry": "served",
         "other_thread": "served",
+        "owner_left": False,
+        "failed": False,
+        "published": True,
         "truth(0)": [0.0, 0.0],
+    }, seen
+
+
+@pytest.mark.parametrize("case", ["during", "during-real", "during-ordinary"])
+def test_a_name_registered_while_the_claim_continues_is_refused_typed(case):
+    """The same, but the other code registers its name directly with
+    Symbolica while the interrupted reservation still runs on the helper
+    (held at the padding until it has): that is another thread's symbol
+    during the claim (the module's documented limit). The reservation is
+    refused, typed, the retries raise ``SymbolTableError``, nothing is
+    published and the other code's ``truth`` is never pyAmpliCol's."""
+
+    seen = _probe(_R8_REVIEW, case, timeout=600)
+    assert seen == {
+        "first": "KeyboardInterrupt",
+        "other_code": "served",
+        "retry": "SymbolTableError",
+        "other_thread": "SymbolTableError",
+        "owner_left": False,
+        "failed": True,
+        "published": False,
+        "truth(0)": "SymbolTableError",
     }, seen
 
 
@@ -2264,27 +2314,27 @@ def test_a_partial_signal_handler_that_raises_never_poisons_the_reservation():
     """The r8 review's case 3: a real SIGUSR1 handled by a
     ``functools.partial`` whose function raises (on r8 the error was taken
     for the reservation's own and every retry raised the cached
-    ``SymbolTableError``). The handler runs after the release: the call
-    raises the application's ``RuntimeError`` with the blocks published,
+    ``SymbolTableError``). The call raises the application's
+    ``RuntimeError`` at once, the reservation completes on the helper,
     nothing is failed, and the retries are served."""
 
     seen = _probe(_R8_REVIEW, "partial", timeout=600)
     assert seen == {
         "first": "RuntimeError",
-        "claim_left": False,
-        "failed": False,
-        "published": True,
         "retry": "served",
         "other_thread": "served",
+        "owner_left": False,
+        "failed": False,
+        "published": True,
         "truth(0)": [0.0, 0.0],
     }, seen
 
 
 def test_a_growth_interrupted_while_another_thread_waits_completes_for_both():
     """A growth interrupted by a real SIGINT while a second thread waits for
-    its claim (the r8 review's control): the growth completes before the
-    signal is handled, the waiting thread is served, the retry is served and
-    no pool is capped."""
+    its claim (the r8 review's control): the growth completes on the helper,
+    the waiting thread is served, the retry is served and no pool is
+    capped."""
 
     seen = _probe(_R8_REVIEW, "unwind", timeout=600)
     assert seen == {
@@ -2349,101 +2399,645 @@ def test_a_predicate_registered_by_other_code_is_never_published(case):
         assert "pyamplicol_scalar_v1::truth existed" in seen["retry"], seen
 
 
-_HANDLERS_RESTORED = """
-import functools, json, signal, threading
+# ---------------------------------------------------------------------------
+# The process's signal handling is never touched (r9 review).
 
-from symbolica import S
+_R9_REVIEW = """
+import ctypes, functools, json, os, signal, sys, threading, time
 
+from pyamplicol import Generator, ModelSource, reserve_symbols
 from pyamplicol._internal.physics import reservation as r
-from pyamplicol.api.errors import SymbolTableError
+from pyamplicol.api.errors import SymbolTableError, SymbolTableForkError
+from pyamplicol.loops.v2 import assemble
+
+case = sys.argv[1]
+parent = os.getpid()
+seen = {}
+libc = ctypes.CDLL(None, use_errno=True)
 
 
-def application(*_):
-    pass
-
-
-signal.signal(signal.SIGUSR1, functools.partial(application))
-signal.signal(signal.SIGUSR2, application)
-signal.signal(signal.SIGINT, signal.default_int_handler)
+class Action(ctypes.Structure):
+    # glibc's struct sigaction on Linux.
+    _fields_ = [
+        ("handler", ctypes.c_void_p),
+        ("mask", ctypes.c_ulong * 16),
+        ("flags", ctypes.c_int),
+        ("restorer", ctypes.c_void_p),
+    ]
 
 
 def table():
+    # Every signal's Python handler (the object itself) and its kernel
+    # disposition (handler address and flags: SA_RESTART among them).
     out = {}
     for number in signal.valid_signals():
         try:
-            out[number] = signal.getsignal(number)
+            handler = signal.getsignal(number)
         except (OSError, ValueError):
-            pass
+            continue
+        action = Action()
+        if libc.sigaction(int(number), None, ctypes.byref(action)) != 0:
+            continue
+        out[int(number)] = (handler, action.handler, action.flags)
     return out
 
 
-def same(before):
-    after = table()
+def same(before, after):
     return sorted(before) == sorted(after) and all(
-        after[number] is before[number] for number in before
+        after[n][0] is before[n][0] and after[n][1:] == before[n][1:] for n in before
     )
 
 
-seen = {}
-before = table()
-seen["deferring_during_claim"] = []
+def plan():
+    return Generator().plan("g g > H g g", model=ModelSource.built_in_sm_heft())
 
 
-def look(what):
-    seen["deferring_during_claim"].append(
-        signal.getsignal(signal.SIGUSR1) is not before[signal.SIGUSR1]
-    )
+def attempt(function):
+    try:
+        function()
+    except BaseException as error:
+        return type(error).__name__
+    return "served"
 
 
-r._HOOKS["claimed"] = look
-r.reserve()  # succeeds
-r._HOOKS.clear()
-seen["after_success"] = same(before)
-
-
-def raise_inside(what):
-    r._HOOKS.clear()
-    raise RuntimeError("raised inside a claim")
-
-
-r._HOOKS["claimed"] = raise_inside
-try:
-    with r._claimed("a test claim"):
+if case == "dispositions":
+    def application(*_):
         pass
-except RuntimeError:
-    pass
-seen["after_raise"] = same(before)
-# A failing claim: a growth refused because its pool is capped.
-r._STATE["capped"]["pyamplicol_v2_canonical"] = "capped by the test"
-try:
-    from pyamplicol.loops.v2 import assemble
 
-    assemble._canonical_symbols((1 << 16) + 1)
-except SymbolTableError:
-    seen["refused"] = True
-seen["after_failure"] = same(before)
-# A claim on another thread leaves the handlers alone.
-thread = threading.Thread(target=lambda: r.load_expression(S("x").save()))
-thread.start()
-thread.join(60)
-seen["after_thread"] = same(before)
+    signal.signal(signal.SIGUSR1, functools.partial(application))
+    signal.signal(signal.SIGUSR2, application)
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    signal.siginterrupt(signal.SIGUSR1, False)  # SA_RESTART set
+    before = table()
+    seen["restart_set"] = bool(before[signal.SIGUSR1][2] & 0x10000000)
+    during = {}
+
+    def look(point, what):
+        during.setdefault(point, same(before, table()))
+
+    for point in ("claimed", "registered", "releasing"):
+        r._HOOKS[point] = functools.partial(look, point)
+    r.reserve()  # succeeds
+    r._HOOKS.clear()
+    seen["during"] = during
+    seen["after_success"] = same(before, table())
+
+    def raises():
+        raise RuntimeError("raised inside a claim")
+
+    seen["raised"] = attempt(lambda: r._claim("a test claim", raises))
+    seen["after_raise"] = same(before, table())
+    r._STATE["capped"]["pyamplicol_v2_canonical"] = "capped by the test"
+    seen["refused"] = attempt(lambda: assemble._canonical_symbols((1 << 16) + 1))
+    seen["after_refusal"] = same(before, table())
+elif case == "two":
+    # Two signals sent during one claim, each to a Python handler: each
+    # handled once, in order; the first raises.
+    order = []
+
+    def first(number, frame):
+        order.append(int(number))
+        raise RuntimeError("the application's handler raised")
+
+    def second(number, frame):
+        order.append(int(number))
+
+    signal.signal(signal.SIGUSR1, first)
+    signal.signal(signal.SIGUSR2, second)
+
+    def send(what):
+        r._HOOKS.clear()
+        os.kill(os.getpid(), signal.SIGUSR1)
+        os.kill(os.getpid(), signal.SIGUSR2)
+
+    r._HOOKS["registered"] = send
+    seen["first"] = attempt(reserve_symbols)
+    deadline = time.monotonic() + 5
+    while len(order) < 2 and time.monotonic() < deadline:
+        time.sleep(0.01)
+    seen["order"] = order
+    seen["retry"] = attempt(reserve_symbols)
+    seen["published"] = r.published()
+elif case == "asyncio":
+    import asyncio
+
+    async def go():
+        loop = asyncio.get_running_loop()
+        callbacks = []
+        loop.add_signal_handler(signal.SIGUSR1, lambda: callbacks.append("usr1"))
+        sent = []
+
+        def send(what):
+            if len(sent) < 2:
+                sent.append(what)
+                os.kill(os.getpid(), signal.SIGUSR1)
+                time.sleep(0.2)  # two separate deliveries
+
+        r._HOOKS["claimed"] = send
+        reserve_symbols()  # its claim: one signal
+        assemble._canonical_symbols((1 << 16) + 1)  # a growth: the second
+        r._HOOKS.clear()
+        await asyncio.sleep(0.3)
+        loop.remove_signal_handler(signal.SIGUSR1)
+        return {"sent": len(sent), "callbacks": callbacks}
+
+    seen.update(asyncio.run(go()))
+elif case in ("fork-worker", "fork-handler"):
+    # A child forked while the helper holds the reservation's claim: from
+    # another thread, or from a signal handler on the waiting main thread.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    children = []
+
+    def child_checks():
+        code = 0
+        if signal.getsignal(signal.SIGINT) is signal.default_int_handler:
+            code += 1
+        try:
+            signal.raise_signal(signal.SIGINT)
+        except KeyboardInterrupt:
+            code += 2
+        try:
+            reserve_symbols()
+        except SymbolTableForkError:
+            code += 4
+        return code
+
+    def fork():
+        pid = os.fork()
+        if pid == 0:
+            os._exit(child_checks())
+        children.append(pid)
+
+    if case == "fork-worker":
+        r._HOOKS["registered"] = lambda what: (
+            r._HOOKS.clear(), threading.Thread(target=fork).start()
+        )
+    else:
+        def handler(number, frame):
+            pid = os.fork()
+            if pid == 0:
+                return  # the child returns into the main thread's wait
+            children.append(pid)
+
+        signal.signal(signal.SIGUSR1, handler)
+        r._HOOKS["registered"] = lambda what: (
+            r._HOOKS.clear(), os.kill(os.getpid(), signal.SIGUSR1)
+        )
+    try:
+        reserve_symbols()
+        outcome = "served"
+    except BaseException as error:
+        outcome = type(error).__name__
+    if os.getpid() != parent:
+        # The child forked by the handler: its wait for the parent's claim.
+        os._exit(8 if outcome == "SymbolTableForkError" else 9)
+    seen["parent"] = outcome
+    deadline = time.monotonic() + 60
+    while not children and time.monotonic() < deadline:
+        time.sleep(0.01)
+    statuses = []
+    for pid in children:
+        for _ in range(1200):
+            done, status = os.waitpid(pid, os.WNOHANG)
+            if done:
+                statuses.append(os.waitstatus_to_exitcode(status))
+                break
+            time.sleep(0.05)
+        else:
+            os.kill(pid, 9)
+            statuses.append("hung")
+    seen["children"] = statuses
+    seen["published"] = r.published()
+elif case == "no-signal-calls":
+    # The functions that change a process's signal handling, recorded while
+    # a reservation, a growth, a load, a refused claim and an interrupted
+    # claim run.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
+    calls = []
+    for name in ("signal", "siginterrupt", "set_wakeup_fd", "pthread_sigmask"):
+        original = getattr(signal, name)
+
+        def recording(*args, _name=name, _original=original):
+            calls.append(_name)
+            return _original(*args)
+
+        setattr(signal, name, recording)
+    import tempfile
+
+    from symbolica import S
+
+    seen["reserve"] = attempt(reserve_symbols)
+    seen["growth"] = attempt(lambda: assemble._canonical_symbols((1 << 16) + 1))
+    with tempfile.TemporaryDirectory() as folder:
+        path = os.path.join(folder, "x.dat")
+        S("review_case::x").save(path)
+        seen["load"] = attempt(lambda: r.load_expression(path))
+    r._STATE["capped"]["pyamplicol_v2_canonical"] = "capped by the test"
+    seen["refused"] = attempt(lambda: assemble._canonical_symbols((1 << 17) + 1))
+    r._HOOKS["claimed"] = lambda what: (
+        r._HOOKS.clear(), os.kill(os.getpid(), signal.SIGINT)
+    )
+    seen["interrupted"] = attempt(
+        lambda: r._claim("a test claim", lambda: time.sleep(0.2))
+    )
+    seen["calls"] = calls
 print(json.dumps(seen))
 """
 
 
-def test_the_original_signal_handlers_are_restored_exactly():
-    """While the main thread holds a claim its Python signal handlers are
-    swapped for a recording one; after a claim that succeeds, one that
-    raises inside, and one that is refused (a capped growth), every handler
-    is the same object as before (a ``functools.partial``, a function,
-    ``default_int_handler``); a claim on another thread touches none."""
+def test_the_signal_dispositions_are_identical_before_during_and_after_a_claim():
+    """The r9 review's case: the claim swapped the Python handlers (and so
+    cleared ``SA_RESTART``, set by ``siginterrupt(..., False)``). Every
+    signal's Python handler (the same object: a ``functools.partial``, a
+    function, ``default_int_handler``) and its kernel disposition (handler
+    address and flags) are identical before, during (when the helper has
+    taken the claim, after a registration, during the release) and after a
+    claim that succeeds, one that raises inside and one that is refused (a
+    capped growth)."""
 
-    seen = _probe(_HANDLERS_RESTORED, timeout=600)
+    seen = _probe(_R9_REVIEW, "dispositions", timeout=600)
     assert seen == {
-        "deferring_during_claim": [True],
+        "restart_set": True,
+        "during": {"claimed": True, "registered": True, "releasing": True},
         "after_success": True,
+        "raised": "RuntimeError",
         "after_raise": True,
-        "refused": True,
-        "after_failure": True,
-        "after_thread": True,
+        "refused": "SymbolTableError",
+        "after_refusal": True,
     }, seen
+
+
+def test_two_signals_during_a_claim_are_each_handled_once_in_order():
+    """The r9 review's case: two signals sent during one claim, SIGUSR1 (its
+    handler raises) then SIGUSR2 (on r9 one was lost or handled twice). Each
+    handler runs once, in that order; the call raises the first handler's
+    ``RuntimeError`` at once; the retry is served and the blocks are
+    published."""
+
+    seen = _probe(_R9_REVIEW, "two", timeout=600)
+    assert seen == {
+        "first": "RuntimeError",
+        "order": [10, 12],
+        "retry": "served",
+        "published": True,
+    }, seen
+
+
+def test_an_asyncio_signal_callback_runs_once_per_signal_sent_during_claims():
+    """The r9 review's case: an asyncio loop's ``add_signal_handler``
+    (set_wakeup_fd and a C-level no-op handler) and one SIGUSR1 sent during
+    the reservation's claim and one during a growth's (on r9 the callback
+    ran twice per signal): the callback runs exactly twice."""
+
+    seen = _probe(_R9_REVIEW, "asyncio", timeout=600)
+    assert seen == {"sent": 2, "callbacks": ["usr1", "usr1"]}, seen
+
+
+@pytest.mark.parametrize("case", ["fork-worker", "fork-handler"])
+def test_a_child_forked_during_a_claim_keeps_the_parents_dispositions(case):
+    """The r9 review's case: a child forked while a claim runs inherited the
+    recording handler. A child forked from another thread while the helper
+    holds the reservation's claim has the parent's ``SIGINT`` handler
+    (``default_int_handler``), a Ctrl-C raises ``KeyboardInterrupt`` in it,
+    and its pyAmpliCol call raises ``SymbolTableForkError`` (exit 7). In a
+    child forked by a signal handler running on the waiting main thread, the
+    handler returns into the wait for its parent's claim, which raises
+    ``SymbolTableForkError`` instead of waiting for ever (exit 8). The
+    parent is served and published."""
+
+    seen = _probe(_R9_REVIEW, case, timeout=600)
+    children = [7] if case == "fork-worker" else [8]
+    assert seen == {"parent": "served", "children": children, "published": True}, seen
+
+
+def test_a_claim_calls_no_function_that_changes_signal_handling():
+    """At run time: ``signal.signal``, ``siginterrupt``, ``set_wakeup_fd``
+    and ``pthread_sigmask``, recorded while a reservation, a growth, a load,
+    a refused growth and a claim interrupted by a real SIGINT run: none is
+    called."""
+
+    seen = _probe(_R9_REVIEW, "no-signal-calls", timeout=600)
+    assert seen == {
+        "reserve": "served",
+        "growth": "served",
+        "load": "served",
+        "refused": "SymbolTableError",
+        "interrupted": "KeyboardInterrupt",
+        "calls": [],
+    }, seen
+
+
+# The package's only changes of signal handling: worker processes' mains
+# that ignore SIGINT (the parent handles it), never in the parent process.
+_SIGNAL_SITES = {
+    ("loop_profile.py", "_runtime_worker"),
+    ("loop_profile.py", "_stability_worker"),
+    ("reporting/progress.py", "_renderer_main"),
+}
+
+
+def test_the_package_never_changes_signal_handling_outside_its_worker_processes():
+    """A walk of the package's source for calls of ``signal.signal``,
+    ``signal.siginterrupt`` and ``signal.set_wakeup_fd`` (also imported by
+    name): only the three worker-process mains that ignore SIGINT call one;
+    the reservation and every module it imports call none."""
+
+    import ast
+
+    names = {"signal", "siginterrupt", "set_wakeup_fd"}
+    package = ROOT / "src" / "pyamplicol"
+    found = set()
+    for path in sorted(package.rglob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        imported = {
+            alias.asname or alias.name
+            for node in ast.walk(tree)
+            if isinstance(node, ast.ImportFrom) and node.module == "signal"
+            for alias in node.names
+            if alias.name in names
+        }
+        functions = [
+            node
+            for node in ast.walk(tree)
+            if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))
+        ]
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call):
+                continue
+            function = node.func
+            if not (
+                (
+                    isinstance(function, ast.Attribute)
+                    and function.attr in names
+                    and isinstance(function.value, ast.Name)
+                    and function.value.id == "signal"
+                )
+                or (isinstance(function, ast.Name) and function.id in imported)
+            ):
+                continue
+            enclosing = [
+                f.name
+                for f in functions
+                if f.lineno <= node.lineno <= (f.end_lineno or f.lineno)
+            ]
+            found.add(
+                (
+                    path.relative_to(package).as_posix(),
+                    enclosing[-1] if enclosing else "",
+                )
+            )
+    assert found == _SIGNAL_SITES, sorted(found)
+
+
+# ---------------------------------------------------------------------------
+# Where a claim runs: on the helper, or inline in Symbolica's restricted mode.
+
+_MODES = """
+import json, os, signal, sys, threading
+
+mode, hook, actor = sys.argv[1], sys.argv[2], sys.argv[3]
+import symbolica
+
+if mode == "restricted":
+    # pyAmpliCol's key is not registered (as when its registration fails,
+    # for example an expired key): with no licence, Symbolica is restricted.
+    symbolica.set_library_key = lambda key: None
+import pyamplicol
+from symbolica import S
+
+from pyamplicol._internal.physics import reservation as r
+from pyamplicol.api.errors import SymbolTableError
+from pyamplicol.loops.v2 import assemble
+
+seen = {}
+if mode == "restricted":
+    # This thread takes Symbolica's one restricted thread permit first.
+    S("mode_case::first")
+
+
+def attempt(function):
+    try:
+        function()
+    except BaseException as error:
+        return f"{type(error).__name__}: {error}"
+    return "served"
+
+
+fired = []
+
+
+def handler(number, frame):
+    # A handler on the claiming (main) thread that calls pyAmpliCol.
+    seen["handler"] = attempt(pyamplicol.reserve_symbols).split(":")[0]
+
+
+def act(what):
+    if fired:
+        return
+    fired.append(what)
+    seen["size_at_hook"] = len(symbolica.Expression.get_all_symbol_names())
+    signal.raise_signal(signal.SIGINT if actor == "sigint" else signal.SIGUSR1)
+
+
+signal.signal(signal.SIGINT, signal.default_int_handler)
+signal.signal(signal.SIGUSR1, handler)
+before = len(symbolica.Expression.get_all_symbol_names())
+if hook != "none":
+    r._HOOKS[hook] = act
+seen["first"] = attempt(pyamplicol.reserve_symbols)
+r._HOOKS.clear()
+seen["registered_before_hook"] = seen.get("size_at_hook", before) > before
+seen["retry"] = attempt(pyamplicol.reserve_symbols)
+if mode == "licensed" or seen["retry"] == "served":
+    seen["growth"] = attempt(lambda: assemble._canonical_symbols((1 << 16) + 1))
+pid = os.getpid()
+seen["licensed"] = r._LICENSED.get(pid)
+seen["threads"] = sorted(t.name for t in threading.enumerate())
+seen["owner_left"] = r._STATE["owner"] is not None
+probe = {}
+
+
+def try_lock():
+    # From another thread: the lock is re-entrant for its owner.
+    lock = r._LOCKS.get(pid)
+    probe["free"] = lock is None or lock.acquire(blocking=False)
+    if lock is not None and probe["free"]:
+        lock.release()
+
+
+prober = threading.Thread(target=try_lock)
+prober.start()
+prober.join(60)
+seen["lock_held"] = not probe.get("free", False)
+seen["published"] = r.published()
+seen["failed"] = r._STATE["failed"] is not None
+if seen["published"]:
+    pool = assemble._CANONICAL_SYMBOLS
+    try:
+        for block in (pool[s : s + (1 << 16)] for s in range(0, len(pool), 1 << 16)):
+            r.check_aligned_ids(block)
+        seen["aligned"] = True
+    except SymbolTableError:
+        seen["aligned"] = False
+print(json.dumps(seen))
+"""
+
+# Symbolica's restricted mode in a subprocess: no licence, a private lock
+# directory for its thread permit (as ``test_spenso_restricted_mode`` and
+# ``tools/loop_artifact_portability.RestrictedPermit`` set it up).
+_RESTRICTED_SIGNS = (
+    "restricted Symbolica",
+    "Cannot start another restricted Symbolica thread",
+)
+
+
+def _unlicensed(tmp_path: Path) -> dict[str, str]:
+    lock = tmp_path / "symbolica-locks"
+    lock.mkdir(exist_ok=True)
+    lock.chmod(0o700)
+    env = dict(os.environ)
+    env.pop("SYMBOLICA_LICENSE", None)
+    env.pop("SYMBOLICA_MASTER_LICENSE", None)
+    env["SYMBOLICA_HIDE_BANNER"] = "1"
+    env["SYMBOLICA_LOCK_DIR"] = str(lock)
+    return env
+
+
+def test_in_restricted_mode_claims_run_inline_on_the_calling_thread(tmp_path):
+    """Symbolica without a licence and without pyAmpliCol's key admits one
+    thread (a second one aborts the process: the control below). The mode
+    is decided once, before the first claim: claims run inline, no helper
+    thread is started, and the main thread, which took Symbolica's permit
+    first, reserves and grows the blocks, published and aligned."""
+
+    env = _unlicensed(tmp_path)
+    control = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import threading, symbolica\n"
+            "symbolica.S('mode_case::first')\n"
+            "t = threading.Thread(target=lambda: symbolica.S('mode_case::second'))\n"
+            "t.start(); t.join()\n",
+        ],
+        cwd=ROOT,
+        capture_output=True,
+        text=True,
+        timeout=300,
+        env=env,
+    )
+    assert control.returncode != 0, control
+    assert any(sign in control.stdout + control.stderr for sign in _RESTRICTED_SIGNS)
+
+    seen = _probe(_MODES, "restricted", "none", "none", timeout=900, env=env)
+    assert seen == {
+        "first": "served",
+        "registered_before_hook": False,
+        "retry": "served",
+        "growth": "served",
+        "licensed": False,
+        "threads": ["MainThread"],
+        "owner_left": False,
+        "lock_held": False,
+        "published": True,
+        "failed": False,
+        "aligned": True,
+    }, seen
+
+
+def test_with_the_package_key_and_the_permit_held_elsewhere_claims_run_on_the_helper(
+    tmp_path,
+):
+    """No licence, and another process holds this user's restricted thread
+    permit (``RestrictedPermit``: any unlocked Symbolica use aborts). The
+    package key unlocks Symbolica for the package's frames on every thread,
+    so the claims run on the helper thread and never need the permit: the
+    reservation and a growth are served, published and aligned, and no
+    process aborts."""
+
+    import importlib.util
+
+    spec = importlib.util.spec_from_file_location(
+        "loop_artifact_portability", ROOT / "tools" / "loop_artifact_portability.py"
+    )
+    assert spec is not None and spec.loader is not None
+    portability = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(portability)
+    env = _unlicensed(tmp_path)
+    with portability.RestrictedPermit(lock_dir=env["SYMBOLICA_LOCK_DIR"]) as permit:
+        assert permit.record["verified"], permit.record
+        seen = _probe(_MODES, "licensed", "none", "none", timeout=900, env=env)
+    assert seen == {
+        "first": "served",
+        "registered_before_hook": False,
+        "retry": "served",
+        "growth": "served",
+        "licensed": True,
+        "threads": ["MainThread", "pyamplicol-symbol-claims"],
+        "owner_left": False,
+        "lock_held": False,
+        "published": True,
+        "failed": False,
+        "aligned": True,
+    }, seen
+
+
+@pytest.mark.parametrize("actor", ["sigint", "handler"])
+@pytest.mark.parametrize("hook", _HOOK_POINTS)
+def test_an_inline_claim_interrupted_at_any_step_is_clean_or_refused_typed(
+    tmp_path, hook, actor
+):
+    """In restricted mode (claims inline on the main thread), at every step
+    of the reservation (the first claim at each hook): a real SIGINT, or a
+    SIGUSR1 whose handler calls ``reserve_symbols`` on the claiming thread.
+
+    While the claim is owned, the handler's call is refused with
+    ``SymbolTableError`` (re-entry) and the reservation continues, published;
+    outside it the handler's call is served. A Ctrl-C before the reservation
+    registered anything, or after its publication, leaves a clean state: the
+    retries are served. In between (a partial block) the reservation fails
+    and every retry is refused, typed, saying that it was interrupted and
+    the process must be restarted. Never a hang, never an owner or a held
+    lock left, never a block published unaligned."""
+
+    seen = _probe(
+        _MODES, "restricted", hook, actor, timeout=900, env=_unlicensed(tmp_path)
+    )
+    assert seen["owner_left"] is False and seen["lock_held"] is False, seen
+    assert seen["threads"] == ["MainThread"] and seen["licensed"] is False, seen
+    assert not (seen["published"] and seen["failed"]), seen
+    if seen["published"]:
+        assert seen["aligned"] is True, seen
+    if actor == "handler":
+        # Refused while the claim is owned; outside it the handler's own
+        # call is served (before: it reserves; after: published).
+        owned = hook in (
+            "claimed",
+            "precheck",
+            "padding",
+            "registered",
+            "verified",
+            "published",
+        )
+        assert seen["handler"] == ("SymbolTableReentry" if owned else "served"), seen
+        assert seen["first"] == seen["retry"] == "served", seen
+        assert seen["published"] is True, seen
+        return
+    assert seen["first"].startswith("KeyboardInterrupt"), seen
+    partial = seen["registered_before_hook"] and hook not in (
+        "published",
+        "releasing",
+        "released",
+        "returned",
+    )
+    # The steps that interrupt a partial block, for the first claim (the
+    # predicates; its padding is registered before the "padding" hook).
+    assert partial == (hook in ("padding", "registered", "verified")), seen
+    if partial:
+        assert seen["retry"].startswith("SymbolTableError: "), seen
+        assert "was interrupted (KeyboardInterrupt)" in seen["retry"], seen
+        assert "Restart the process" in seen["retry"], seen
+        assert seen["published"] is False and seen["failed"] is True, seen
+    else:
+        assert seen["retry"] == "served" and seen["growth"] == "served", seen
+        assert seen["published"] is True and seen["failed"] is False, seen

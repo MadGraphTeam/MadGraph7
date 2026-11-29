@@ -2140,17 +2140,25 @@ symbols, loaded before the reservation, holds them at other ids, and the
 reservation then raises `SymbolTableError`: pyAmpliCol never takes over a
 reserved name it did not create itself, whatever its id or attributes. So
 does a symbol created by another thread's own Symbolica calls during the
-reservation. Nothing is computed on foreign or misplaced symbols. During
-the first use, which reserves the symbols once (about two seconds), during
-a later growth of a block of canonical symbols and during the load of a
-stored state, a signal handled in Python, Ctrl-C included, takes effect when
-that step ends; a signal left to its default action (a default SIGTERM ends
-the process) or ignored is not affected. A Symbolica callback that calls
-pyAmpliCol during such a step raises `SymbolTableError` at once. Exceptions
+reservation. Nothing is computed on foreign or misplaced symbols. The
+reservation, a later growth of a block of canonical symbols and the load of
+a stored state run on one helper thread of pyAmpliCol while the calling
+thread waits; pyAmpliCol does not change the process's signal handling. A
+signal handler runs at once, and a pyAmpliCol call it makes waits for that
+step and is served. Ctrl-C ends the wait at once while the step completes
+in the background (the reservation takes about two seconds); Symbolica
+symbols your own code creates directly in the meantime make it fail, as
+from another thread. A Symbolica callback that calls pyAmpliCol during such
+a step raises `SymbolTableError` at once. In Symbolica's restricted mode (no
+licence, and pyAmpliCol's key not in effect), which admits one thread, these
+steps run on the calling thread instead: a signal handler's pyAmpliCol call
+during one raises `SymbolTableError`, and a Ctrl-C in the middle of one
+leaves part of a block registered, after which every later step raises
+`SymbolTableError` saying that the process must be restarted. Exceptions
 injected into a thread from another thread (`PyThreadState_SetAsyncExc` and
-tools built on it) are out of scope. A process forked while another thread
-does such a step raises `SymbolTableForkError` at its first reservation;
-fork before or after, or use the spawn start method.
+tools built on it) are out of scope. A process forked while such a step is
+in progress raises `SymbolTableForkError` at its first reservation; fork
+before or after, or use the spawn start method.
 A thread of the host that registers names in pyAmpliCol's private
 namespaces while pyAmpliCol is claiming them is not supported: pyAmpliCol
 verifies every attribute Symbolica lets it read, but not attached functions.

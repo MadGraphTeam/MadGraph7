@@ -28,23 +28,38 @@ the built-in model never create a symbol in Python's Symbolica and never
 reserve.
 
 One critical section, one state. Every claim (the reservation, a growth)
-and every load's accounting holds the allocator's claim, ``_STATE["claim"]``:
-taken by one atomic test-and-set (``dict.setdefault``) as the first act,
-before any check, and released last. Only its holder writes ``published``,
-``failed`` and the pools' sizes and caps, and ``published`` and ``failed``
-are never both set. The claim is not interruptible: on the main thread,
-the only one Python signal handlers run in, the handlers are deferred for
-its duration (``_signals_deferred``) and run after its release, with the
-state final; an exception that leaves a claim is therefore always the
-claim's own, and its ``finally`` releases only its own token. Another
-thread waits for the claim; a synchronous Symbolica callback that calls
-pyAmpliCol on the claiming thread is refused with ``SymbolTableError`` at
-once. A child forked while a claim was held, in any thread, finds that
-claim held by its parent and refuses with ``SymbolTableForkError``. No
-at-fork hook is installed. Exceptions injected into the claiming thread
-from another thread (``PyThreadState_SetAsyncExc``) are out of scope.
+and every load's accounting runs holding this process's claim lock
+(``_locked``), released whenever the claim acquired it, a
+``KeyboardInterrupt`` at any instruction included. Beside the lock, and
+written only while it is held: the owner of the claim in progress,
+``_STATE["owner"]`` (process id, thread, what), for the re-entry and fork
+refusals, and ``published``, ``failed`` and the pools' sizes and caps;
+``published`` and ``failed`` are never both set.
 
-Beyond block 0 the allocators grow a pool lazily (``growing``), each block
+Where a claim runs. On one helper thread per process (``_Helper``, a
+bounded-start daemon, ``_internal.threads``): the calling thread hands the
+claim over, with a copy of its context, and waits in slices. A signal
+handler running on the waiting thread runs at once; a ``KeyboardInterrupt``
+ends the wait at once while the claim completes on the helper, and a
+pyAmpliCol call made by a handler queues behind it and is served. No
+signal handler, disposition or flag is touched. A synchronous Symbolica
+callback that calls pyAmpliCol during a claim runs on the helper, finds the
+claim owned by its own thread and is refused with ``SymbolTableError``. On
+the calling thread itself (inline) when no helper may run: Symbolica in
+restricted mode (no licence and no package key in effect: Symbolica admits
+one thread, and a second one aborts the process; decided once per process
+by ``symbolica.is_licensed()`` asked from this module), a helper that could
+not start, or an interpreter that is finalising. Inline, a signal handler
+calling pyAmpliCol during the claim is refused like a callback, and an
+interruption in the middle of a claim's registrations leaves a partial
+block: that claim fails, and every later one refuses, typed, saying the
+reservation was interrupted and the process must be restarted. A child
+forked while a claim was in progress, in any thread, finds that claim owned
+by its parent and refuses with ``SymbolTableForkError``; a thread waiting
+for a claim in a forked child (a handler that forked) does too. No at-fork
+hook is installed.
+
+Beyond block 0 the allocators grow a pool lazily (``grow``), each block
 claimed the same way and published only whole. A load holds the claim
 around its accounting, so it is charged only with the names it registered:
 one that registers a name the allocator would create past a pool's
@@ -62,13 +77,14 @@ pyAmpliCol is claiming them is not supported.
 
 from __future__ import annotations
 
+import contextvars
 import os
-import threading
-from collections.abc import Callable, Iterator, Mapping, Sequence
-from contextlib import contextmanager
+import sys
+from collections.abc import Callable, Mapping, Sequence
 from os import PathLike
-from threading import Condition, get_ident
-from typing import Any, TypeVar
+from queue import SimpleQueue
+from threading import Lock, RLock, Thread, get_ident
+from typing import Any, Generic, TypeVar
 
 BLOCK = 1 << 16
 PREDICATE_NAMESPACE = "pyamplicol_scalar_v1"
@@ -90,23 +106,28 @@ GROWING_POOLS = (LOOP_CANONICAL_NAMESPACE, CANONICAL_NAMESPACE)
 _INDEX_DIGITS = 18
 _R = TypeVar("_R")
 
-# ``claim`` (present only while held): the (process id, thread, what)
-# holding the allocator's claim; taken by ``dict.setdefault`` (one atomic
-# step) and removed by its holder.
+# ``owner``: the (process id, thread, what) of the claim in progress, else
+# None; written by the claim right after it takes the claim lock, cleared
+# first when it ends, before the lock is released.
 # ``published``: block 0 of every pool and the predicates exist, owned and
 # verified. ``failed``: why the reservation failed in this process, as
 # (error type, message): raised again, as a fresh error, on every use.
 # ``capped``: per growing pool, why it cannot grow. ``sizes``: the published
-# size of each growing pool. Only the claim's holder writes the last four.
+# size of each growing pool. All five are written only under the claim lock.
 _STATE: dict[str, Any] = {
+    "owner": None,
     "published": False,
     "failed": None,
     "capped": {},
     "sizes": {},
 }
-# One condition per process id, for the threads waiting for the claim: a
-# child process never waits on its parent's.
-_WAITING: dict[int, Condition] = {}
+# Per process id (a child never uses its parent's): the claim lock, the
+# helper, and whether a helper may run.
+_LOCKS: dict[int, Any] = {}
+_HELPERS: dict[int, _Helper] = {}
+_LICENSED: dict[int, bool] = {}
+# How long a waiter waits before it checks again (seconds).
+_SLICE = 0.05
 # Test hooks at the steps of a claim (``_hook``): point -> callable(what).
 _HOOKS: dict[str, Callable[[str], None]] = {}
 
@@ -124,12 +145,12 @@ def published() -> bool:
 
 
 def _holder() -> tuple[int, int, str] | None:
-    holder: tuple[int, int, str] | None = _STATE.get("claim")
+    holder: tuple[int, int, str] | None = _STATE["owner"]
     return holder
 
 
 def reserving_here() -> bool:
-    """Whether this thread of this process holds the allocator's claim."""
+    """Whether this thread of this process runs the claim in progress."""
 
     holder = _holder()
     return holder is not None and holder[:2] == (os.getpid(), get_ident())
@@ -205,16 +226,17 @@ def _reentry_type() -> type[Exception]:
 def _reentry_error(what: str, holder: tuple[int, int, str]) -> Exception:
     return _reentry_type()(
         f"{what} was called on the thread that is {holder[2]} (from a "
-        "callback of Symbolica): that claim is in progress and cannot be "
-        "waited for on its own thread. Call it again after the pyAmpliCol "
-        "call that runs the callback returns"
+        "callback of Symbolica, or a signal handler when Symbolica runs in "
+        "restricted mode): that claim is in progress and cannot be waited "
+        "for on its own thread. Call it again after the interrupted "
+        "pyAmpliCol call returns"
     )
 
 
 def refuse_reentry(what: str) -> None:
-    """Raise when this thread holds the claim (a synchronous Symbolica
-    callback calling pyAmpliCol), or when the claim was inherited from a
-    parent process."""
+    """Raise when this thread runs the claim in progress (a call that
+    interrupted it), or when the claim was inherited from a parent
+    process."""
 
     holder = _holder()
     if holder is None:
@@ -229,86 +251,170 @@ def refuse_reentry(what: str) -> None:
 _refuse_reentry = refuse_reentry
 
 
-@contextmanager
-def _signals_deferred() -> Iterator[None]:
-    """On the main thread (the only one Python signal handlers run in, and
-    so the only one whose claim a handler could interrupt or re-enter):
-    every signal handled by a Python callable (``KeyboardInterrupt``'s
-    ``default_int_handler`` included) is recorded instead of handled while
-    the body runs; afterwards the original handlers are restored (the same
-    objects) and each recorded signal is raised again, so its handler runs
-    with no claim held. Each original handler is saved before it is
-    swapped, so a signal handled while the swap is being installed or
-    removed runs its own handler with no claim held. Signals left to their
-    default or ignored are not touched. On any other thread: nothing."""
+def _locked(what: str, body: Callable[[], _R]) -> _R:
+    """Run ``body`` on this thread holding this process's claim lock, with
+    ``owner`` set (module docstring). The lock is acquired inside the
+    ``try`` and the ``finally`` releases it whenever this call acquired it:
+    there, ``owner`` is cleared first when it is this call's own (a test and
+    a store, no call: nothing runs between them), and the first call is the
+    release, which the lock (an ``RLock``) refuses unless this thread
+    acquired it. A ``with`` statement is not enough: CPython 3.14 enters it
+    through an ordinary call, after which a signal handler can raise before
+    the block's protection begins. The lock is waited for in slices, so a
+    claim inherited from a parent process (a signal handler that forked) is
+    refused instead of waited for ever. Re-entry on the owning thread is
+    refused before this (``refuse_reentry``); a signal handler that calls
+    pyAmpliCol between the acquisition and ``owner`` runs its own claim
+    whole (the lock is re-entrant)."""
 
-    if threading.current_thread() is not threading.main_thread():
-        yield
-        return
-    import signal
-
-    recorded: list[int] = []
-
-    def record(number: int, _frame: Any) -> None:
-        recorded.append(number)
-
-    saved: dict[int, Any] = {}
+    pid = os.getpid()
+    lock = _LOCKS.setdefault(pid, RLock())
+    token = (pid, get_ident(), what)
     try:
-        for number in signal.valid_signals():
-            try:
-                handler = signal.getsignal(number)
-            except (OSError, ValueError):
-                continue
-            if callable(handler):
-                saved[number] = handler
-                signal.signal(number, record)
-        yield
+        while not lock.acquire(timeout=_SLICE):
+            holder = _holder()
+            if holder is not None and holder[0] != pid:
+                raise _forked_error(holder)
+            if os.getpid() != pid:
+                raise _forked_error((pid, 0, what))
+        holder = _holder()
+        if holder is not None and holder[0] != pid:
+            raise _forked_error(holder)
+        _STATE["owner"] = token
+        _hook("claimed", what)
+        result = body()
     finally:
-        for number, handler in saved.items():
-            signal.signal(number, handler)
-        for number in recorded:
-            signal.raise_signal(number)
+        owned = _STATE["owner"] is token
+        if owned:
+            _STATE["owner"] = None
+        try:
+            if owned:
+                _hook("releasing", what)
+        finally:
+            # Not contextlib.suppress: entering a ``with`` is itself a call
+            # after which a handler could raise before the release.
+            try:  # noqa: SIM105
+                lock.release()
+            except RuntimeError:
+                pass  # this call did not acquire the lock
+    _hook("released", what)
+    return result
 
 
-@contextmanager
-def _claimed(what: str) -> Iterator[None]:
-    """Hold the allocator's claim, with Python signal handlers deferred
-    (``_signals_deferred``: installed before the claim is taken, removed
-    after it is released): no handler runs while the claim is held, so the
-    claim is never interrupted. This call's own token is made first; the
-    atomic test-and-set is the first statement inside the ``try`` whose
-    ``finally`` releases, and that ``finally`` removes the claim only when
-    the stored token is this call's own. The claim is waited for when
-    another thread of this process holds it, refused at once when this
-    thread holds it (re-entry: a synchronous Symbolica callback) or when it
-    was inherited from the parent process (fork)."""
+class _Job(Generic[_R]):
+    """One claim handed to the helper: run in the caller's copied context;
+    its result or exception. ``done``: a lock created held, released once by
+    the helper when the claim has ended (not an ``Event``: its ``set`` takes
+    a lock that a waiter interrupted inside ``Event.wait`` could leave held,
+    and the helper would wait for it for ever; a release never waits)."""
+
+    def __init__(self, what: str, body: Callable[[], _R]) -> None:
+        self.what = what
+        self.body: Callable[[], _R] | None = body
+        self.context = contextvars.copy_context()
+        self.done = Lock()
+        self.done.acquire()
+        self.result: _R | None = None
+        self.error: BaseException | None = None
+
+    def run(self) -> None:
+        try:
+            assert self.body is not None
+            self.result = self.context.run(_locked, self.what, self.body)
+        except BaseException as error:
+            self.error = error
+        finally:
+            self.body = None
+            self.done.release()
+
+
+class _Helper:
+    """The thread that runs this process's claims (module docstring); its
+    queue is a ``SimpleQueue``, whose ``put`` a signal handler may call."""
+
+    def __init__(self, pid: int) -> None:
+        self.pid = pid
+        self.jobs: SimpleQueue[_Job[Any]] = SimpleQueue()
+        self.thread: Thread | None = None
+
+    def serve(self) -> None:
+        while True:
+            job = self.jobs.get()
+            job.run()
+            del job
+
+    def run(self, what: str, body: Callable[[], _R]) -> _R:
+        """Hand the claim over and wait for it in slices; a
+        ``KeyboardInterrupt`` (or any exception of a signal handler) ends
+        the wait, never the claim."""
+
+        job = _Job(what, body)
+        thread = self.thread
+        assert thread is not None
+        self.jobs.put(job)
+        while not job.done.acquire(timeout=_SLICE):
+            if os.getpid() != self.pid:
+                raise _forked_error((self.pid, 0, what))
+            if not thread.is_alive():
+                raise _symbol_table_error(
+                    f"pyAmpliCol's symbol-table helper thread stopped before {what} "
+                    "ended (the interpreter is shutting down)"
+                )
+        error, job.error = job.error, None
+        if error is not None:
+            raise error
+        return job.result  # type: ignore[return-value]
+
+
+def _helper() -> _Helper | None:
+    """This process's helper, started on first use; None when claims run
+    inline (module docstring): restricted mode, a helper that could not
+    start or is still starting, an interpreter that is finalising, or a
+    call on the helper itself."""
+
+    pid = os.getpid()
+    if sys.is_finalizing():
+        return None
+    licensed = _LICENSED.get(pid)
+    if licensed is None:
+        # Asked from this module, a frame of the package: true when a
+        # licence or pyAmpliCol's library key unlocks Symbolica here.
+        try:
+            from symbolica import is_licensed
+
+            licensed = bool(is_licensed())
+        except Exception:
+            licensed = False
+        licensed = _LICENSED.setdefault(pid, licensed)
+    if not licensed:
+        return None
+    helper = _HELPERS.get(pid)
+    if helper is None:
+        candidate = _Helper(pid)
+        helper = _HELPERS.setdefault(pid, candidate)
+        if helper is candidate:
+            from ..threads import start_auxiliary
+
+            candidate.thread = start_auxiliary(
+                candidate.serve, name="pyamplicol-symbol-claims"
+            )
+    thread = helper.thread
+    if thread is None or thread.ident == get_ident():
+        return None
+    return helper
+
+
+def _claim(what: str, body: Callable[[], _R]) -> _R:
+    """Run ``body`` as one claim (module docstring), on the helper or
+    inline; refused at once on the thread that runs the claim in progress,
+    or when the claim was inherited from a parent process."""
 
     _hook("enter", what)
-    with _signals_deferred():
-        pid, thread = os.getpid(), get_ident()
-        token = (pid, thread, what, object())
-        waiting = _WAITING.setdefault(pid, Condition())
-        try:
-            while True:
-                holder = _STATE.setdefault("claim", token)
-                if holder is token:
-                    break
-                if holder[0] != pid:
-                    raise _forked_error(holder)
-                if holder[1] == thread:
-                    raise _reentry_error(what, holder)
-                with waiting:
-                    waiting.wait(0.05)
-            _hook("claimed", what)
-            yield
-        finally:
-            if _STATE.get("claim") is token:
-                _hook("releasing", what)
-                _STATE.pop("claim", None)
-                with waiting:
-                    waiting.notify_all()
-                _hook("released", what)
-    _hook("restored", what)
+    refuse_reentry(what)
+    helper = _helper()
+    result = _locked(what, body) if helper is None else helper.run(what, body)
+    _hook("returned", what)
+    return result
 
 
 def _fresh_failure() -> Exception:
@@ -316,32 +422,45 @@ def _fresh_failure() -> Exception:
     return kind(message)
 
 
+def _table_size() -> int:
+    from symbolica import Expression
+
+    return len(Expression.get_all_symbol_names())
+
+
 def reserve() -> None:
     """Claim, verify and publish the scalar predicates and block 0 of every
     canonical pool, once per process (module docstring); a no-op once they
-    are published, refused on the thread that holds the claim."""
+    are published, refused on the thread that runs a claim."""
 
     refuse_reentry("pyAmpliCol's reservation of its aligned symbol blocks")
     if _STATE["published"]:
         return
-    with _claimed("reserving the aligned blocks"):
-        if _STATE["published"]:
-            return
-        if _STATE["failed"] is not None:
-            raise _fresh_failure() from None
-        try:
-            from .. import symbol_audit
+    _claim("reserving the aligned blocks", _reserve_claimed)
 
-            symbol_audit.at_reservation()
-            _create_blocks()
-        except BaseException as error:
-            failure = _failure(error)
-            _STATE["failed"] = (type(failure), str(failure))
-            if failure is error or not isinstance(error, Exception):
-                raise
-            raise failure from error
-        _STATE["published"] = True
-        _hook("published", "reserving the aligned blocks")
+
+def _reserve_claimed() -> None:
+    if _STATE["published"]:
+        return
+    if _STATE["failed"] is not None:
+        raise _fresh_failure() from None
+    before = _table_size()
+    try:
+        from .. import symbol_audit
+
+        symbol_audit.at_reservation()
+        _create_blocks()
+    except BaseException as error:
+        if not isinstance(error, Exception) and _table_size() == before:
+            # Interrupted before it registered anything: nothing to refuse.
+            raise
+        failure = _failure(error)
+        _STATE["failed"] = (type(failure), str(failure))
+        if failure is error or not isinstance(error, Exception):
+            raise
+        raise failure from error
+    _STATE["published"] = True
+    _hook("published", "reserving the aligned blocks")
 
 
 def _failure(error: BaseException) -> Exception:
@@ -349,6 +468,13 @@ def _failure(error: BaseException) -> Exception:
 
     if isinstance(error, SymbolTableError) and not isinstance(error, _reentry_type()):
         return error
+    if not isinstance(error, Exception):
+        return SymbolTableError(
+            "pyAmpliCol's reservation of its aligned Symbolica symbol blocks "
+            f"was interrupted ({type(error).__name__}) after it had registered "
+            "part of them: those symbols cannot be removed, so no aligned block "
+            "can be completed in this process. Restart the process"
+        )
     return SymbolTableError(
         "pyAmpliCol could not reserve its aligned Symbolica symbol blocks in "
         f"this process ({type(error).__name__}: {error}). Either a stored "
@@ -444,7 +570,7 @@ def claim(
     ``size`` ids and the names, which must hold the consecutive ids from
     there, above the table's size before the claim, each with exactly the
     attributes and tags asked for. The caller holds the allocator's claim
-    (``reserve`` or ``growing``). ``attributes``: one mapping for every name,
+    (``reserve`` or ``grow``). ``attributes``: one mapping for every name,
     or one per name."""
 
     from symbolica import Expression
@@ -524,26 +650,30 @@ def check_aligned_ids(block: list[Any], size: int = BLOCK) -> None:
         )
 
 
-@contextmanager
-def growing(pool: str) -> Iterator[None]:
-    """The section in which an allocator claims the next block of ``pool``,
-    holding the allocator's claim: refused with ``SymbolTableError`` when
-    the pool is capped; any failure inside caps it (the names it created
-    cannot be removed) and comes out as ``SymbolTableError``."""
+def grow(pool: str, blocks: Callable[[], None]) -> None:
+    """Run ``blocks``, an allocator's claim of the next blocks of ``pool``,
+    as one claim (``_claim``): refused with ``SymbolTableError`` when the
+    pool is capped; any failure inside caps it (the names it created cannot
+    be removed) and comes out as ``SymbolTableError``, except an
+    interruption before anything was registered."""
 
     reserve()
     what = f"growing the {pool} pool"
     refuse_reentry(f"the growth of the {pool} canonical symbols")
-    with _claimed(what):
+
+    def claimed() -> None:
         reason = _STATE["capped"].get(pool)
         if reason is not None:
             raise _symbol_table_error(
                 f"pyAmpliCol cannot create more {pool} canonical symbols in this "
                 f"process: {reason}. Run this work in a fresh process"
             )
+        before = _table_size()
         try:
-            yield
+            blocks()
         except BaseException as error:
+            if not isinstance(error, Exception) and _table_size() == before:
+                raise
             from pyamplicol.api.errors import SymbolTableError
 
             message = (
@@ -552,7 +682,11 @@ def growing(pool: str) -> Iterator[None]:
                 else f"{type(error).__name__}: {error}"
             )
             _STATE["capped"].setdefault(
-                pool, f"growing it failed ({message}), at ids no block can hold"
+                pool,
+                f"growing it failed ({message}), at ids no block can hold"
+                if isinstance(error, Exception)
+                else f"growing it was interrupted ({type(error).__name__}) after "
+                "it had registered part of a block, at ids no block can hold",
             )
             if isinstance(error, SymbolTableError) or not isinstance(error, Exception):
                 raise
@@ -560,6 +694,8 @@ def growing(pool: str) -> Iterator[None]:
                 f"pyAmpliCol could not grow its {pool} canonical symbols: {message}"
             ) from error
         _hook("published", what)
+
+    _claim(what, claimed)
 
 
 def publish_size(pool: str, size: int) -> None:
@@ -592,16 +728,17 @@ def _after_load(before: int, what: str) -> None:
 
 
 def _guarded_load(what: str, load: Callable[[], _R]) -> _R:
-    from symbolica import Expression
-
     reserve()
     refuse_reentry(f"loading {what}")
-    with _claimed(f"loading {what}"):
-        before = len(Expression.get_all_symbol_names())
+
+    def claimed() -> _R:
+        before = _table_size()
         try:
             return load()
         finally:
             _after_load(before, what)
+
+    return _claim(f"loading {what}", claimed)
 
 
 def load_state(state: bytes) -> Any:
@@ -642,7 +779,7 @@ __all__ = [
     "PREDICATE_NAMES",
     "check_aligned_ids",
     "claim",
-    "growing",
+    "grow",
     "is_reserved_name",
     "load_expression",
     "load_state",
