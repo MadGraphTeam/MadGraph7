@@ -2603,7 +2603,7 @@ mod tests {
     #[test]
     fn process_physics_maps_the_canonical_python_metadata_fields() {
         let mut physics = CoreProcessPhysics {
-            schema_version: 1,
+            schema_version: rusticol_core::RUNTIME_PHYSICS_SCHEMA_VERSION,
             kind: "pyamplicol-resolved-physics".to_string(),
             process_id: "p0".to_string(),
             process: "d d~ > z".to_string(),

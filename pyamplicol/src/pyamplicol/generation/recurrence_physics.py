@@ -25,6 +25,7 @@ from .._internal.versions import (
     RECURRENCE_DIRECT_TEMPLATE_ABI,
     RECURRENCE_PLAN_ABI,
     RECURRENCE_RUNTIME_LAYOUT_ABI,
+    RUNTIME_PHYSICS_SCHEMA_VERSION,
 )
 from ..color import (
     ColorContractionPlan,
@@ -278,7 +279,7 @@ def build_recurrence_physics(
     )
     public_parameters = _public_model_parameters(catalog)
     return {
-        "schema_version": 1,
+        "schema_version": RUNTIME_PHYSICS_SCHEMA_VERSION,
         "kind": "pyamplicol-resolved-physics",
         "process_id": process_id,
         "process": process.process,

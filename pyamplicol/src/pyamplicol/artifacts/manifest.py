@@ -16,12 +16,18 @@ from types import MappingProxyType
 from typing import Any, Literal, cast
 
 from pyamplicol._internal.versions import (
+    C_ABI_VERSION,
+    COMPILED_MODEL_SCHEMA_VERSION,
     KNOWN_EVALUATOR_RUNTIME_CAPABILITIES,
     LEGACY_LOOP_ARTIFACT_REMOVED,
+    PROCESS_ARTIFACT_SCHEMA_VERSION,
+    PYTHON_API_VERSION,
     RETIRED_LOOP_RUNTIME_CAPABILITY,
+    RUNTIME_PHYSICS_SCHEMA_VERSION,
     SYMBOLICA_ASM_RUNTIME_CAPABILITY,
     SYMBOLICA_CPP_RUNTIME_CAPABILITY,
     SYMBOLICA_LEGACY_JIT_RUNTIME_CAPABILITY,
+    TOML_SCHEMA_VERSION,
     verify_native_module,
 )
 from pyamplicol.api.errors import ArtifactError, CompatibilityError
@@ -34,7 +40,8 @@ from .security import (
 )
 
 MANIFEST_NAME = "artifact.json"
-SCHEMA_VERSION = 3
+# The process-artifact schema: the one definition (``_internal.versions``).
+SCHEMA_VERSION = PROCESS_ARTIFACT_SCHEMA_VERSION
 ARTIFACT_IDENTITY_EXTENSION = "artifact_identity"
 ARTIFACT_IDENTITY_KIND = "pyamplicol-runtime-payload-identity"
 ARTIFACT_IDENTITY_SCHEMA_VERSION = 1
@@ -231,6 +238,82 @@ def _target(value: object, context: str) -> Mapping[str, object]:
     )
 
 
+def regenerate_message(producer: Mapping[str, object], what: str) -> str:
+    """The refusal of an artifact this build does not read: names the
+    version and source revision that wrote it (its ``producer``) and says to
+    regenerate it with this version; the Rust reader's sentence is the same
+    (``rusticol_core::artifact::regenerate_refusal``)."""
+
+    from pyamplicol._internal.versions import package_version
+
+    own = package_version()
+    revision = producer.get("git_revision") or "unrecorded"
+    return (
+        f"this artifact was written by pyAmpliCol {producer.get('version')} "
+        f"(source revision {revision}) with {what}; this pyAmpliCol {own} does "
+        f"not read it: regenerate the artifact with pyAmpliCol {own}"
+    )
+
+
+# The format numbers of an artifact's writer, each read by equality (another
+# one, older or newer, is an artifact this build does not read; the format
+# floor is ``runtime_physics``): the same table, labels and order as the Rust
+# reader's ``rusticol_core::artifact::validate_writer``.
+WRITER_VERSIONS: tuple[tuple[str, str, int], ...] = (
+    ("python_api", "python API", PYTHON_API_VERSION),
+    ("toml", "TOML", TOML_SCHEMA_VERSION),
+    ("compiled_model", "compiled model", COMPILED_MODEL_SCHEMA_VERSION),
+    ("process_artifact", "process artifact", PROCESS_ARTIFACT_SCHEMA_VERSION),
+    ("runtime_physics", "runtime physics", RUNTIME_PHYSICS_SCHEMA_VERSION),
+    ("c_abi", "C ABI", C_ABI_VERSION),
+)
+_CANDIDATE_SUFFIX = re.compile(r"^(?P<base>.*\.dev.*)\+candidate\.[0-9a-f]{12}$")
+
+
+def _canonical_distribution_version(version: str) -> str:
+    """``rusticol_core``'s ``canonical_distribution_version``: a
+    development build's candidate suffix names a native build, not a
+    format."""
+
+    canonical = version.replace("-dev.", ".dev")
+    match = _CANDIDATE_SUFFIX.fullmatch(canonical)
+    return match["base"] if match else canonical
+
+
+def require_readable_writer(producer: object, runtime: object) -> None:
+    """Refuse an artifact this build does not read, with the regenerate
+    sentence (``regenerate_message``), exactly where the Rust reader does
+    (``validate_writer``): a producer or runtime engine version other than
+    this package's, then each format number of ``WRITER_VERSIONS`` that is
+    not this build's. Values of the wrong type are left to the structural
+    checks."""
+
+    from pyamplicol._internal.versions import package_version
+
+    if not isinstance(producer, Mapping):
+        return
+    own = _canonical_distribution_version(package_version())
+    engine = runtime.get("engine_version") if isinstance(runtime, Mapping) else None
+    for found in (producer.get("version"), engine):
+        if isinstance(found, str) and _canonical_distribution_version(found) != own:
+            raise CompatibilityError(
+                regenerate_message(producer, f"runtime engine version {engine}")
+            )
+    versions = producer.get("versions")
+    if not isinstance(versions, Mapping):
+        return
+    for name, label, required in WRITER_VERSIONS:
+        found = versions.get(name)
+        if isinstance(found, int) and not isinstance(found, bool) and found != required:
+            raise CompatibilityError(
+                regenerate_message(
+                    producer,
+                    f"{label} version {found} (this pyAmpliCol reads version "
+                    f"{required})",
+                )
+            )
+
+
 def _producer(value: object) -> Mapping[str, object]:
     raw = _mapping(value, "producer")
     _keys(
@@ -256,10 +339,6 @@ def _producer(value: object) -> Mapping[str, object]:
         name: _integer(versions.get(name), f"producer.versions.{name}", minimum=1)
         for name in version_fields - {"symbolica_serialization"}
     }
-    if normalized_versions["process_artifact"] != 3:
-        raise ArtifactError("producer.versions.process_artifact must be 3")
-    if normalized_versions["runtime_physics"] != 1:
-        raise ArtifactError("producer.versions.runtime_physics must be 1")
     normalized_versions["symbolica_serialization"] = _string(
         versions.get("symbolica_serialization"),
         "producer.versions.symbolica_serialization",
@@ -668,9 +747,14 @@ class ArtifactManifest:
         raw = _mapping(value, "artifact manifest")
         schema = raw.get("schema_version")
         if schema in (1, 2):
+            from pyamplicol._internal.versions import package_version
+
+            own = package_version()
             raise CompatibilityError(
-                f"process-artifact schema v{schema} is unsupported; regenerate "
-                "the process with pyAmpliCol 0.1.0 or newer"
+                f"process-artifact schema v{schema} is unsupported (this "
+                f"pyAmpliCol reads schema v{SCHEMA_VERSION}); this pyAmpliCol "
+                f"{own} does not read it: regenerate the artifact with "
+                f"pyAmpliCol {own}"
             )
         if schema != SCHEMA_VERSION:
             raise CompatibilityError(
@@ -700,6 +784,7 @@ class ArtifactManifest:
             },
             optional={"default_process_id"},
         )
+        require_readable_writer(raw.get("producer"), raw.get("runtime"))
         kind = raw.get("kind")
         if kind not in ("pyamplicol-process", "pyamplicol-process-set"):
             raise ArtifactError(f"unsupported artifact kind {kind!r}")
@@ -1022,5 +1107,6 @@ __all__ = [
     "canonical_manifest_bytes",
     "compute_artifact_id",
     "load_manifest",
+    "regenerate_message",
     "validate_payloads",
 ]

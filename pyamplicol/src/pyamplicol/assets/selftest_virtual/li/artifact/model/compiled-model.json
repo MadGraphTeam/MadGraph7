@@ -123759,7 +123759,7 @@
   "producer": {
     "compiled_model_schema_version": 9,
     "contact_decomposition_policy": "ufo-four-point-contact-decomposition-v2",
-    "model_compiler_sha256": "ec44b06f12e041b6e0c0a38fef9db3097cde0f01516f59d85f66ddc8abb55ecf",
+    "model_compiler_sha256": "7bf1fb5f45b73349f3448b626882ae9ec32983c41323ba83d17a735421a8ba37",
     "model_compiler_version": 17,
     "model_environment_policy": "sanitize-historical-scalar-options-v1",
     "pyamplicol": "1.0.3",
@@ -158810,6 +158810,568 @@
     "name": "loop_sm",
     "schema_version": 1
   },
+  "removed_couplings": [
+    {
+      "expression": "UFO::{}::I1x31",
+      "name": "GC_1013",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::I1x32",
+      "name": "GC_1014",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::I1x33",
+      "name": "GC_1015",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::I2x12",
+      "name": "GC_1016",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::I2x13",
+      "name": "GC_1017",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::I2x22",
+      "name": "GC_1018",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::I2x23",
+      "name": "GC_1019",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::I2x32",
+      "name": "GC_1020",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::I3x21",
+      "name": "GC_1022",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::I3x22",
+      "name": "GC_1023",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::I3x23",
+      "name": "GC_1024",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::I3x31",
+      "name": "GC_1025",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::I3x32",
+      "name": "GC_1026",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::I4x13",
+      "name": "GC_1028",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::I4x23",
+      "name": "GC_1029",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::I4x33",
+      "name": "GC_1030",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*-1*UFO::{}::yb",
+      "name": "GC_1082",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*UFO::{}::yc",
+      "name": "GC_1085",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::ye",
+      "name": "GC_1086",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::ye",
+      "name": "GC_1087",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*-1*UFO::{}::ye",
+      "name": "GC_1088",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "-1*UFO::{}::ym",
+      "name": "GC_1090",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "UFO::{}::ym",
+      "name": "GC_1091",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*-1*UFO::{}::ym",
+      "name": "GC_1092",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*(\ud835\udc56)*UFO::{}::CKM12*UFO::{}::ee*UFO::{}::sw^(-1)",
+      "name": "GC_13",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*(\ud835\udc56)*UFO::{}::CKM13*UFO::{}::ee*UFO::{}::sw^(-1)",
+      "name": "GC_14",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*(\ud835\udc56)*UFO::{}::CKM21*UFO::{}::ee*UFO::{}::sw^(-1)",
+      "name": "GC_15",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*(\ud835\udc56)*UFO::{}::CKM23*UFO::{}::ee*UFO::{}::sw^(-1)",
+      "name": "GC_17",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*(\ud835\udc56)*UFO::{}::CKM31*UFO::{}::ee*UFO::{}::sw^(-1)",
+      "name": "GC_18",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*(\ud835\udc56)*UFO::{}::CKM32*UFO::{}::ee*UFO::{}::sw^(-1)",
+      "name": "GC_19",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(-\ud835\udc56)*(1/2)^(1/2)*UFO::{}::yb",
+      "name": "GC_33",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(-\ud835\udc56)*(1/2)^(1/2)*UFO::{}::yc",
+      "name": "GC_34",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(-\ud835\udc56)*(1/2)^(1/2)*UFO::{}::ye",
+      "name": "GC_35",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(-\ud835\udc56)*(1/2)^(1/2)*UFO::{}::ym",
+      "name": "GC_36",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*(\ud835\udc56)*UFO::{}::ee*UFO::{}::sw^(-1)*conj(UFO::{}::CKM12)",
+      "name": "GC_40",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*(\ud835\udc56)*UFO::{}::ee*UFO::{}::sw^(-1)*conj(UFO::{}::CKM13)",
+      "name": "GC_41",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*(\ud835\udc56)*UFO::{}::ee*UFO::{}::sw^(-1)*conj(UFO::{}::CKM21)",
+      "name": "GC_42",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*(\ud835\udc56)*UFO::{}::ee*UFO::{}::sw^(-1)*conj(UFO::{}::CKM23)",
+      "name": "GC_44",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*(\ud835\udc56)*UFO::{}::ee*UFO::{}::sw^(-1)*conj(UFO::{}::CKM31)",
+      "name": "GC_45",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    },
+    {
+      "expression": "(1/2)^(1/2)*(\ud835\udc56)*UFO::{}::ee*UFO::{}::sw^(-1)*conj(UFO::{}::CKM32)",
+      "name": "GC_46",
+      "orders": [
+        [
+          "QED",
+          1
+        ]
+      ],
+      "value": [
+        0.0,
+        0.0
+      ]
+    }
+  ],
   "schema_version": 9,
   "source": {
     "digest": "868e58e58cd653fc5a81147b55c21437979c33b972099a3799470fc9acb86e27",
@@ -158822,5 +159384,6 @@
       "simplify": true
     },
     "source_name": "loop_sm"
-  }
+  },
+  "specialization_record": "guards-and-removed-couplings"
 }

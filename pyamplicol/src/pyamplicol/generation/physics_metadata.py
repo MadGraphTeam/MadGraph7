@@ -8,6 +8,7 @@ from collections.abc import Mapping, Sequence
 from itertools import product
 from typing import Any
 
+from .._internal.versions import RUNTIME_PHYSICS_SCHEMA_VERSION
 from ..color.nc_expansion import nc_degree_color_id
 from ..models.base import Model
 from .born_orders import (
@@ -140,7 +141,7 @@ def build_resolved_physics_payload(
     )
     is_lc = dag.process.color_accuracy == "lc"
     return {
-        "schema_version": 1,
+        "schema_version": RUNTIME_PHYSICS_SCHEMA_VERSION,
         "kind": "pyamplicol-resolved-physics",
         "process_id": process_id,
         "process": dag.process.process,

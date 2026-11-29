@@ -16,6 +16,7 @@ from typing import BinaryIO, Literal
 from .manifest import (
     ARTIFACT_IDENTITY_EXTENSION,
     MANIFEST_NAME,
+    SCHEMA_VERSION,
     PayloadRecord,
     artifact_identity_extension,
     canonical_manifest_bytes,
@@ -350,7 +351,7 @@ class ArtifactBuilder:
             )
         manifest_extensions[ARTIFACT_IDENTITY_EXTENSION] = expected_identity
         manifest: dict[str, object] = {
-            "schema_version": 3,
+            "schema_version": SCHEMA_VERSION,
             "kind": kind,
             "artifact_id": "0" * 64,
             "created_utc": datetime.now(UTC).isoformat().replace("+00:00", "Z"),

@@ -10,6 +10,8 @@ from types import SimpleNamespace
 
 import pytest
 
+from pyamplicol._internal import versions as _floor
+from pyamplicol._internal.versions import RUNTIME_PHYSICS_SCHEMA_VERSION
 from pyamplicol.artifacts import ArtifactBuilder, load_manifest
 from pyamplicol.generation.evaluator_container import (
     PacbinMemberKind,
@@ -200,15 +202,15 @@ def _write_on_the_fly_contract_artifact(
             kind="pyamplicol-process",
             producer={
                 "distribution": "pyamplicol",
-                "version": "0.1.0",
+                "version": _floor.package_version(),
                 "versions": {
-                    "python_api": 1,
-                    "toml": 1,
-                    "compiled_model": 1,
-                    "process_artifact": 3,
-                    "runtime_physics": 1,
+                    "python_api": _floor.PYTHON_API_VERSION,
+                    "toml": _floor.TOML_SCHEMA_VERSION,
+                    "compiled_model": _floor.COMPILED_MODEL_SCHEMA_VERSION,
+                    "process_artifact": _floor.PROCESS_ARTIFACT_SCHEMA_VERSION,
+                    "runtime_physics": RUNTIME_PHYSICS_SCHEMA_VERSION,
                     "symbolica_serialization": "fixture",
-                    "c_abi": 1,
+                    "c_abi": _floor.C_ABI_VERSION,
                 },
                 "target": target,
             },
@@ -238,7 +240,7 @@ def _write_on_the_fly_contract_artifact(
             default_process_id=gate.PROCESS_ID,
             runtime={
                 "engine": "rusticol",
-                "engine_version": "0.1.0",
+                "engine_version": _floor.package_version(),
                 "evaluator_manifest_path": "processes/evaluators.json",
                 "api_bundle_path": None,
                 "required_runtime_capabilities": capabilities,

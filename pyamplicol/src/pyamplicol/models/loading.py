@@ -457,11 +457,18 @@ def compiler_fingerprint() -> dict[str, object]:
 
 def _compiler_code_identity() -> dict[str, object]:
     """``compiler_fingerprint`` without the package version: what a compile's
-    result depends on (the model-compiler sources, Symbolica and the
-    contracts). The version check of a source checkout (``package_version``
-    verifies the staged native runtime) is about a fifth of a second."""
+    result depends on: the code (``_internal.versions.code_identity``: every
+    first-party source and the native build, the one identity of the model,
+    counterterm-lowering and loop-preparation caches), Symbolica and the
+    contracts. ``model_compiler_sha256`` (the model-compiler modules) stays
+    as the provenance the prepared-pack freshness gate reads. The version
+    check of a source checkout (``package_version`` verifies the staged
+    native runtime) is about a fifth of a second."""
+
+    from pyamplicol._internal.versions import code_identity
 
     return {
+        **code_identity(),
         "ufo_model_loader": _distribution_version("ufo-model-loader", "missing"),
         "symbolica": _distribution_version("symbolica", "missing"),
         "compiled_model_schema_version": COMPILED_MODEL_SCHEMA_VERSION,
@@ -1429,20 +1436,25 @@ def _source_digest(kind: str, source: str | Path) -> str:
         digest.update(source_digest().encode("ascii"))
         return digest.hexdigest()
     path = Path(source)
-    root = path.parent if path.is_file() else path
-    files = (
-        [path]
-        if path.is_file()
-        else sorted(
-            item
-            for item in path.rglob("*")
-            if item.is_file()
-            and item.suffix != ".pyc"
-            and "__pycache__" not in item.parts
+    if path.is_file():
+        files = [(path.name, path)]
+    else:
+        from .._internal.versions import logical_files
+
+        # Under their logical paths, directory links followed (a data
+        # directory a UFO reads through a link is keyed like an ordinary one).
+        files = sorted(
+            (
+                (relative, item)
+                for relative, item in logical_files(
+                    path, skip=frozenset({"__pycache__"})
+                )
+                if not relative.endswith(".pyc")
+            ),
+            # In the order of the path components, as before.
+            key=lambda found: tuple(found[0].split("/")),
         )
-    )
-    for item in files:
-        relative = item.name if path.is_file() else item.relative_to(root).as_posix()
+    for relative, item in files:
         digest.update(relative.encode("utf-8") + b"\0")
         digest.update(item.read_bytes())
         digest.update(b"\0")
@@ -1463,6 +1475,12 @@ def _compilation_cache_identity(
             {
                 "source_digest": source_digest,
                 "options": options.canonical_payload(),
+                # The bytes of the restriction the loader reads (a name is
+                # resolved to a file beside the model, which the source
+                # digest of a JSON model does not cover).
+                "restriction_input": _restriction_input(
+                    source_kind, source, options.restriction
+                ),
                 "producer": fingerprint,
             },
             separators=(",", ":"),
@@ -1475,6 +1493,49 @@ def _compilation_cache_identity(
         fingerprint,
         active_cache / f"{cache_key}.pyAmplicol-model.json",
     )
+
+
+def _restriction_file(source: Path, restriction: str) -> Path | None:
+    """The restriction file the loader reads to compile ``source`` with the
+    public ``restriction`` (``_loader_restriction_name``, then the lookup of
+    ``ufo_model_loader.commands.load_model``): ``restrict_<name>.dat`` in a
+    UFO directory, ``restrict_<name>.json`` beside a JSON model; for the
+    default, ``restrict_default.dat``, or ``restrict_default.json`` and then
+    the legacy ``<stem>_default.json``; ``None`` for no restriction (full,
+    none). A file that does not exist is returned as the first candidate."""
+
+    name = _loader_restriction_name(source, restriction)
+    if name is not None and name.lower() in {"full", "none"}:
+        return None
+    if source.is_dir():
+        return source / f"restrict_{name or 'default'}.dat"
+    if name is not None:
+        return source.parent / f"restrict_{name}.json"
+    candidates = (
+        source.parent / "restrict_default.json",
+        source.parent / f"{source.stem}_default.json",
+    )
+    return next((path for path in candidates if path.is_file()), candidates[0])
+
+
+def _restriction_input(
+    source_kind: str, source: str | Path, restriction: str
+) -> dict[str, object] | None:
+    """What the model cache keys of the restriction a compile reads: the
+    file's name and SHA-256 (``"absent"`` when it does not exist), ``None``
+    for a source no restriction applies to (the built-in SM) or no
+    restriction."""
+
+    if source_kind not in {"json", "ufo"}:
+        return None
+    path = _restriction_file(Path(source), restriction)
+    if path is None:
+        return None
+    try:
+        digest = hashlib.sha256(path.read_bytes()).hexdigest()
+    except FileNotFoundError:
+        digest = "absent"
+    return {"file": path.name, "sha256": digest}
 
 
 def _sequence_or_empty(value: object) -> tuple[object, ...]:
