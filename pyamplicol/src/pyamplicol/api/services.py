@@ -552,12 +552,32 @@ class Generator:
         """Resolve concrete processes and coverage without writing an artifact.
         A process string may use MG5_aMC syntax (``"u u~ > d d~ [QCD]"``,
         ``processes.mg5_syntax``): its settings merge into the generator's
-        configuration."""
+        configuration. The known, benign dependency log events of the model
+        preparation it runs are captured as in :meth:`generate`
+        (``_internal.symbolica_log``), so that nothing but the caller's
+        output reaches standard output (``generate --dry-run --json``), and
+        reported once each on the ``pyamplicol.generation`` logger (standard
+        error at the CLI's default level)."""
+
+        import logging
+
+        from pyamplicol._internal.symbolica_log import capture
 
         processes = self._translate(processes)
         process_set = _process_set(processes)
         self._resolve_generation_resources()
-        result = self._implementation().plan(process_set, model=model)
+        with capture("plan") as captured:
+            result = self._implementation().plan(process_set, model=model)
+        if captured.where == "plan":
+            # This call owned the capture (an enclosing one reports its own).
+            for warning in captured.warnings():
+                logging.getLogger("pyamplicol.generation").warning(
+                    "dry run: %s x %d (known, benign; %s): %s",
+                    warning.source,  # type: ignore[attr-defined]
+                    warning.count,  # type: ignore[attr-defined]
+                    warning.kind,  # type: ignore[attr-defined]
+                    warning.message,  # type: ignore[attr-defined]
+                )
         if not isinstance(result, GenerationPlan):
             raise GenerationError(
                 "generator backend returned an invalid GenerationPlan"

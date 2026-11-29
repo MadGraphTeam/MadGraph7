@@ -2607,6 +2607,9 @@ def _parameter_program(
             jit_compile=False,
         )
     scale = index.get(slice_.scale_parameter)
+    guards = _counterterm_guards(
+        slice_, inputs, index, scale, externals, helpers, derived_value
+    )
     record = {
         "names": names,
         "defaults": defaults,
@@ -2643,10 +2646,208 @@ def _parameter_program(
     if photon_record is not None:
         # Likewise: an older native would leave the photons at alpha.
         record["photons"] = photon_record
+    if guards is not None:
+        # Likewise: an older native would serve a point on the other branch.
+        record["counterterm_guards"] = guards
     keys: list[Any] = [None] * len(outputs)
     for key, index in output_of.items():
         keys[index] = key
     return record, saved_evaluator(evaluator), tuple(keys)
+
+
+def _counterterm_guards(
+    slice_: Any,
+    inputs: Sequence[Any],
+    index: Mapping[str, int],
+    scale: int | None,
+    externals: Sequence[Any],
+    helpers: Mapping[Any, Any],
+    derived_value: Any,
+) -> dict[str, Any] | None:
+    """The branch guards of the lowered counterterms the request reads
+    (``ct_assumptions``; ``rusticol_core::loop_v2::trees::guards``), or None
+    without any: per base of each assumption of the request
+    (``CountertermModel.request_assumptions``) its expression in the model's
+    parameters, the external parameter it is (if it is one), the inputs it
+    reads and its saved exact evaluator, one output on the parameter
+    program's inputs, built as the program's outputs are (derived parameters
+    by their resolved definitions, the scalar library's helper functions),
+    except that the renormalisation scale's input is the point's mu_R^2 (the
+    value a caller gives), its parameter sqrt(mu_R^2). A guard Symbolica
+    cannot build an evaluator of cannot be decided at run time: refused
+    (``counterterm-parameter-branch``)."""
+
+    import base64
+
+    from symbolica import E, Expression, FunctionDefinition, Replacement
+
+    from pyamplicol._internal.physics.symbols import symbols
+    from pyamplicol.evaluators.symbolica_helpers import saved_evaluator
+
+    from . import ct_assumptions
+    from .refusals import LoopRequestUnsupportedValue
+
+    program = getattr(slice_, "counterterm_program", None)
+    texts = getattr(getattr(program, "recursion", None), "request_assumptions", None)
+    if not texts:
+        return None
+    compiled = slice_.compiled
+    model_symbols = symbols.model(compiled.name)
+    namespace = model_symbols.symbol("X").to_canonical_string()[:-1]
+    internal = {
+        record.name for record in compiled.ir.parameters if record.nature == "internal"
+    }
+    on_inputs = list(externals)
+    functions = [
+        (head, tuple(arguments), body)
+        for head, (arguments, body) in sorted(
+            helpers.items(), key=lambda item: item[0].to_canonical_string()
+        )
+    ]
+    found: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    # Per guard base, its index in ``found`` (``products``).
+    position: dict[str, int] = {}
+    for text in texts:
+        for base in ct_assumptions.bases(E(text.replace("UFO::{}::", namespace))):
+            key = base.to_canonical_string()
+            if key in seen:
+                continue
+            seen.add(key)
+            position[key] = len(found)
+            shown = ct_assumptions.display(base)
+            read = ct_assumptions.parameters_of([base])
+            try:
+                guard = base.replace_multiple(
+                    on_inputs
+                    + [
+                        Replacement(
+                            E(model_symbols.symbol(name).to_canonical_string()),
+                            derived_value(name),
+                        )
+                        for name in read
+                        if name in internal
+                    ]
+                )
+                # The rational form (the scale's input its parameter), decided
+                # natively in rational arithmetic, with no Symbolica state.
+                rational = _rational_form(guard, inputs)
+                if scale is not None:
+                    # The evaluator's scale input is mu_R^2: its parameter is
+                    # the root.
+                    guard = guard.replace(inputs[scale], inputs[scale] ** E("1/2"))
+                reads = sorted(
+                    i for i, symbol in enumerate(inputs) if guard.contains(symbol)
+                )
+                canonical, parameters, definitions = _parameter_stage(
+                    SimpleNamespace(
+                        output_expressions=[guard],
+                        parameter_symbols=list(inputs),
+                        symbolica_functions=functions,
+                    )
+                )
+                evaluator = Expression.evaluator_multiple(
+                    canonical,
+                    parameters,
+                    functions=[
+                        FunctionDefinition(
+                            head, list(arguments), body, inlining="never"
+                        )
+                        for head, arguments, body in definitions
+                    ],
+                    jit_compile=False,
+                )
+            except (NativeExportUnsupported, ValueError, TypeError) as error:
+                raise LoopRequestUnsupportedValue(
+                    ct_assumptions.REFUSAL_KEY,
+                    f"the counterterms of the model {str(compiled.name)!r} were "
+                    f"lowered with {shown} nonzero (the nonzero branch of a UFO cond "
+                    "or reglog), but that condition cannot be decided at run time "
+                    f"(no evaluator of it on the parameter program's inputs: {error}); "
+                    "fix the parameters it reads at generation "
+                    "([loop.preparation] fixed_parameters)",
+                ) from error
+            parameter = shown if shown in index and shown not in internal else None
+            entry: dict[str, Any] = {
+                "expression": shown,
+                "parameter": parameter,
+                "reads": reads,
+                "saved": base64.b64encode(saved_evaluator(evaluator)).decode(),
+            }
+            if rational is not None:
+                entry["rational"] = rational
+            found.append(entry)
+    if not found:
+        return None
+    # Each condition as the program computes it: the product of its guards'
+    # bases to their powers (``MB^2*MU_R^-2`` of ``reglog(MB**2/MU_R**2)``).
+    # A binary64 or double-double evaluation needs each power of a guard
+    # that does not read the scale, and their product, in the carrier's
+    # normal range, else the program's own arithmetic underflows (or
+    # overflows) to the other branch or to a non-finite value: refused
+    # there as undecided at the evaluation's precision
+    # (``rusticol_core::loop_v2::trees::guards``).
+    from symbolica import AtomType
+
+    products: list[list[list[Any]]] = []
+    for text in texts:
+        product = []
+        expression = E(text.replace("UFO::{}::", namespace))
+        factors = (
+            list(expression) if expression.get_type() == AtomType.Mul else [expression]
+        )
+        for factor in factors:
+            base, exponent = (
+                tuple(factor) if factor.get_type() == AtomType.Pow else (factor, E("1"))
+            )
+            index_ = position.get(base.to_canonical_string())
+            if index_ is None or exponent.get_type() != AtomType.Num:
+                continue
+            if scale is not None and scale in found[index_]["reads"]:
+                continue
+            product.append([index_, str(exponent)])
+        if product and product not in products:
+            products.append(product)
+    record: dict[str, Any] = {"model": str(compiled.name), "guards": found}
+    if products:
+        record["products"] = products
+    return record
+
+
+def _rational_form(expression: Any, inputs: Sequence[Any]) -> list[Any] | None:
+    """``expression`` (on the parameter program's inputs) as a rational
+    function of them, where it is one: per term of its numerator and of its
+    denominator the integer coefficient (text) and the (input, power) pairs;
+    None where it reads anything else (a function, a fractional power, the
+    imaginary unit)."""
+
+    try:
+        function = expression.to_rational_polynomial()
+    except (ValueError, TypeError):
+        return None
+    position = {symbol.to_canonical_string(): i for i, symbol in enumerate(inputs)}
+    form = []
+    for polynomial in (function.numerator(), function.denominator()):
+        indices = []
+        for variable in polynomial.get_variables():
+            index = position.get(variable.to_canonical_string())
+            if index is None:
+                return None
+            indices.append(index)
+        form.append(
+            [
+                [
+                    str(coefficient),
+                    [
+                        [indices[k], int(power)]
+                        for k, power in enumerate(powers)
+                        if power
+                    ],
+                ]
+                for powers, coefficient in polynomial.coefficient_list()
+            ]
+        )
+    return form
 
 
 def _scale_outputs(

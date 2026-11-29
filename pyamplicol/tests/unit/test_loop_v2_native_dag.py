@@ -26,6 +26,7 @@ native interaction program (``dag_input.NATIVE_PROGRAM``) against
 
 from __future__ import annotations
 
+import dataclasses
 import hashlib
 import itertools
 import os
@@ -1892,7 +1893,18 @@ def _generation_digests(compiled, request, native_module, on):
         digests["S2"] = snapshot.root_closure_digest(slice_)
         exported = export_plan(slice_, forward=False, trees=True, born_squared=True)
         decodes.append(dag_input.decode_count())
-        digests["P"] = snapshot.programs_digest(exported.trees)
+        # Without the branch guards of the lowered counterterms, as the pinned
+        # controls (``test_loop_v2_fail_closed``): the tree engine's stage
+        # forms none, so its program differs by that record alone.
+        program = dict(exported.trees.program)
+        program["parameters"] = {
+            key: value
+            for key, value in program["parameters"].items()
+            if key != "counterterm_guards"
+        }
+        digests["P"] = snapshot.programs_digest(
+            dataclasses.replace(exported.trees, program=program)
+        )
         digests["S8 trees"] = hashlib.sha256(exported.json().encode()).hexdigest()
     return slice_, digests, [b - a for a, b in itertools.pairwise(decodes)]
 

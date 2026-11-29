@@ -2195,7 +2195,11 @@ def _program_input(
 
 
 def native_tree_rows(
-    dag: NativeDag, compiled: Any, *, slot_orders: Sequence[str] = ()
+    dag: NativeDag,
+    compiled: Any,
+    *,
+    slot_orders: Sequence[str] = (),
+    check_read: Callable[[Sequence[str]], None] | None = None,
 ) -> tuple[NativeTreeRows, Any]:
     """The export's view of ``TreeRows(dag, compiled)`` and the DAG's native
     interaction program (``V2Program``), for a loop-request DAG whose
@@ -2329,6 +2333,19 @@ def native_tree_rows(
             ),
             model,
             amplitude_stage={"roots": []},
+        )
+    if check_read is not None:
+        # The request's model-parameter records, before their values are
+        # serialised: a card that breaks an assumption of the counterterms
+        # they read is refused here, naming the parameters
+        # (``ct_assumptions``), not as a non-finite default.
+        check_read(
+            sorted(
+                {
+                    str(record.get("runtime_name") or record.get("name"))
+                    for record in parameters
+                }
+            )
         )
     records = sorted(_canonical(parameters), key=lambda r: r["parameter_index"])
     definitions = {
@@ -2514,15 +2531,23 @@ def native_interaction_program(
 _EMISSION = ("counterterm-program-emission",)
 
 
-def emit_counterterm_program(dag: NativeDag, compiled: Any, slots: Sequence[Any]) -> None:
+def emit_counterterm_program(
+    dag: NativeDag,
+    compiled: Any,
+    slots: Sequence[Any],
+    *,
+    check_read: Callable[[Sequence[str]], None] | None = None,
+) -> None:
     """Emit the counterterm program of ``dag`` (a native CT DAG whose columns
     exist) with the slot table ``slots`` (``native_trees.counterterm_slots``)
     and keep it on the handle (``_EMISSION``): its tree rows view,
     interaction program (without steps), saved kernels and steps section,
-    as ``native_counterterm_trees`` returns them."""
+    as ``native_counterterm_trees`` returns them. ``check_read`` receives
+    the runtime names of the program's model-parameter records before their
+    values are serialised (``native_tree_rows``)."""
 
     rows, native = native_tree_rows(
-        dag, compiled, slot_orders=[slot[0] for slot in slots]
+        dag, compiled, slot_orders=[slot[0] for slot in slots], check_read=check_read
     )
     # The columns are released once the program is built and the kernels'
     # representatives read: the program holds what the kernels and the step
@@ -2567,11 +2592,14 @@ def native_counterterm_trees(
             saved,
             steps,
         )
+    from .ct_closure import check_request_assumptions
+
     released = dag.released
     rows, native = native_tree_rows(
         dag,
         program.recursion.model.lowered.compiled,
         slot_orders=[slot[0] for slot in slots],
+        check_read=lambda read: check_request_assumptions(program.recursion, read),
     )
     interactions, saved, steps = native_interaction_program(
         rows, native, slots, section=section

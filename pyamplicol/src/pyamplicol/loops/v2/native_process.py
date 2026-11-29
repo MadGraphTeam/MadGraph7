@@ -233,6 +233,14 @@ class AdmittedPlan:
             self.taken = True
         return self._program
 
+    @property
+    def program(self) -> Any:
+        """The admitted program (None once released), not marked taken: for
+        an executor that is dropped before the call that reads it returns
+        (``NativeProcess.counterterm_checker``)."""
+
+        return self._program
+
     def release(self) -> None:
         self._program = None
 
@@ -593,6 +601,21 @@ class NativeProcess:
             scaleless=companion,
             program=None if self.admitted is None else self.admitted.get,
             **options,
+        )
+
+    def counterterm_checker(self, native: Any) -> Any:
+        """A native executor of the process on its tree program, for one
+        ``V2Executor.check_counterterm_binding`` call; the caller drops it
+        (the runtime holds no executor for a binding's check). It reads the
+        plan program the admission loaded without taking it
+        (``AdmittedPlan.program``), else loads the plan for the call."""
+
+        from .native_trees import executor_program
+
+        admitted = None if self.admitted is None else self.admitted.program
+        plan = admitted if admitted is not None else executor_program(self.plan)
+        return native.V2Executor(
+            plan, "double", trees=self.trees.executor_argument(), lanes=1, threads=1
         )
 
 
