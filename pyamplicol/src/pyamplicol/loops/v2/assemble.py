@@ -2300,19 +2300,25 @@ def request_domain_content(
     )
 
 
-def content_domain_binding(compiled: Any, content: CountertermContent) -> Any:
+def content_domain_binding(
+    compiled: Any, content: CountertermContent, declarations: Any = None
+) -> Any:
     """The ``model_domain.content_binding`` of ``content`` on ``compiled``'s
-    raw source."""
+    raw source (``declarations``: its ``Declarations``, None: formed)."""
 
     from pyamplicol.loops.model_domain import content_binding
 
     return content_binding(
-        compiled.raw_loop_model, content.rules(), content.field_rules()
+        compiled.raw_loop_model, content.rules(), content.field_rules(), declarations
     )
 
 
 def request_model_domain(
-    compiled: Any, request: SliceRequest, fixed: Mapping[str, Any], content: Any
+    compiled: Any,
+    request: SliceRequest,
+    fixed: Mapping[str, Any],
+    content: Any,
+    facts: Any = None,
 ) -> Any:
     """The complex-mass model domain of ``request``, decided on its own
     counterterm content (``content()``, a ``CountertermContent``, built only
@@ -2320,11 +2326,12 @@ def request_model_domain(
     five-flavour family or binds a helper without a complex-mass
     continuation): the ``cms-model-helper`` refusal raised, and the
     ``cms-five-flavour-massive-b`` guard (``model_domain.massive_b_guard``)
-    returned, or None."""
+    returned, or None. ``facts`` (a ``model_domain.ModelFacts`` of the raw
+    model, None: formed here) holds what the raw model alone decides."""
 
     from pyamplicol.loops.model_cms import scheme_metadata
     from pyamplicol.loops.model_domain import (
-        in_five_flavour_family,
+        ModelFacts,
         massive_b_guard,
         require_complex_mass_helpers_used,
         unsupported_helpers,
@@ -2334,13 +2341,16 @@ def request_model_domain(
         return None
     raw = compiled.raw_loop_model
     helpers = bool(unsupported_helpers(raw))
-    if not helpers and not in_five_flavour_family(raw):
+    facts = ModelFacts(raw) if facts is None else facts
+    if not helpers and not facts.family:
         return None
     found: list[Any] = []
 
     def binding() -> Any:
         if not found:
-            found.append(content_domain_binding(compiled, content()))
+            found.append(
+                content_domain_binding(compiled, content(), facts.declarations)
+            )
         return found[0]
 
     if helpers:
@@ -2351,6 +2361,7 @@ def request_model_domain(
         corrections=ew_policy.request_corrections(compiled, request),
         fixed=fixed,
         where=f"{request.process!r} ",
+        facts=facts,
     )
 
 
@@ -2497,7 +2508,8 @@ def prepare_request_model(
             )
             return built[-1]
 
-        guard = request_model_domain(compiled, request, fixed, domain_content)
+        facts = None if memo is None else memo.model_facts(compiled.raw_loop_model)
+        guard = request_model_domain(compiled, request, fixed, domain_content, facts)
         if guard is None:
             return None, built
         guard.require(fixed, compiled.parameter_defaults, compiled.raw_loop_model)

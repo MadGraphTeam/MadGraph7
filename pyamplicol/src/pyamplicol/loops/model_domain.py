@@ -38,6 +38,7 @@ import hashlib
 import json
 import tokenize
 from collections.abc import Callable, Iterable, Mapping
+from functools import cached_property
 from typing import Any, NamedTuple
 
 # The display-only fields of a UFO record: the lowering never reads them.
@@ -443,6 +444,7 @@ def massive_b_guard(
     corrections: Iterable[str],
     fixed: Mapping[str, Any] | None = None,
     where: str = "",
+    facts: ModelFacts | None = None,
 ) -> MassiveBottomGuard | None:
     """The ``cms-five-flavour-massive-b`` guard of a request on ``compiled``
     from its own counterterm content, or None when it is outside the domain,
@@ -453,14 +455,17 @@ def massive_b_guard(
     (``affected_parameters``) that the content binds (``binding()``, a
     ``content_binding``, formed only here). A request of the strong
     correction alone binds none by the affected set's construction (its
-    content is the strong counterterms), so its content is not formed."""
+    content is the strong counterterms), so its content is not formed.
+    ``facts`` (a ``ModelFacts`` of ``compiled``'s raw model, None: formed
+    here) holds what the raw model alone decides."""
 
     from .model_cms import scheme_metadata
 
     if scheme_metadata(compiled) is None:
         return None
     raw = getattr(compiled, "raw_loop_model", None)
-    if not in_five_flavour_family(raw):
+    facts = ModelFacts(raw) if facts is None else facts
+    if not facts.family:
         return None
     from .v2.ew_policy import correction_orders
 
@@ -485,7 +490,7 @@ def massive_b_guard(
         # at the card): nothing to refuse and nothing to fix.
         return None
     bound = binding()
-    found = bound.names & affected_parameters(raw, strong)
+    found = bound.names & facts.affected(strong)
     if not found:
         return None
     return MassiveBottomGuard(raw, name, found, corrections, where)
@@ -605,15 +610,18 @@ class ContentBinding(NamedTuple):
 
 
 def content_binding(
-    raw: Any, rules: Iterable[Any], fields: Iterable[Any]
+    raw: Any,
+    rules: Iterable[Any],
+    fields: Iterable[Any],
+    declarations: Declarations | None = None,
 ) -> ContentBinding:
     """The binding of a counterterm content on ``raw`` (the request model's
     raw source): ``rules`` are the counterterm rules it evaluates (each
     entry's source coupling), ``fields`` the external field insertions'
     rules (their source coefficient texts, else their lowered coefficient's
-    model symbols)."""
+    model symbols). ``declarations``: ``raw``'s, None: formed here."""
 
-    declarations = Declarations(raw)
+    declarations = Declarations(raw) if declarations is None else declarations
     seeds: set[str] = set()
     for rule in rules:
         for entry in rule.entries:
@@ -659,7 +667,9 @@ def _species_orders(raw: Any) -> dict[int, set[str]]:
     return found
 
 
-def affected_parameters(raw: Any, strong: str | None) -> frozenset[str]:
+def affected_parameters(
+    raw: Any, strong: str | None, declarations: Declarations | None = None
+) -> frozenset[str]:
     """The counterterm parameters of ``raw`` that its electroweak
     counterterms bind and no strong one does, decided from the declarations
     alone (the same for every request): a counterterm coupling is
@@ -669,9 +679,9 @@ def affected_parameters(raw: Any, strong: str | None) -> frozenset[str]:
     (``ct_recursion.admitted_alternatives``); a field counterterm is
     electroweak (strong) when its key holds an order other than ``strong``
     (``strong``). The binding is closed over the definitions
-    (``Declarations``)."""
+    (``Declarations``; ``raw``'s ``declarations``, None: formed here)."""
 
-    declarations = Declarations(raw)
+    declarations = Declarations(raw) if declarations is None else declarations
     species = _species_orders(raw)
     particles = raw.collections.get("particles", ())
     orders = [str(r["name"]) for r in raw.collections.get("coupling_orders", ())]
@@ -720,6 +730,32 @@ def affected_parameters(raw: Any, strong: str | None) -> frozenset[str]:
                 strong_seeds |= texts
     bound = declarations.closure(electroweak) - declarations.closure(strong_seeds)
     return frozenset(bound & declarations.counterterm_parameters)
+
+
+class ModelFacts:
+    """What the raw model ``raw`` alone decides of the complex-mass model
+    domain, each formed on first use and kept: the family recognition, the
+    declarations and the affected sets. A generation's decisions share one
+    per raw model object (``preparation_cache.PreparationMemo.model_facts``)."""
+
+    def __init__(self, raw: Any):
+        self.raw = raw
+        self._affected: dict[str | None, frozenset[str]] = {}
+
+    @cached_property
+    def family(self) -> bool:
+        return in_five_flavour_family(self.raw)
+
+    @cached_property
+    def declarations(self) -> Declarations:
+        return Declarations(self.raw)
+
+    def affected(self, strong: str | None) -> frozenset[str]:
+        if strong not in self._affected:
+            self._affected[strong] = affected_parameters(
+                self.raw, strong, self.declarations
+            )
+        return self._affected[strong]
 
 
 def _mapping_items(value: Any) -> list[tuple[Any, Any]]:
@@ -805,6 +841,7 @@ __all__ = [
     "ContentBinding",
     "Declarations",
     "MassiveBottomGuard",
+    "ModelFacts",
     "TransformShape",
     "affected_parameters",
     "bottom_mass_name",

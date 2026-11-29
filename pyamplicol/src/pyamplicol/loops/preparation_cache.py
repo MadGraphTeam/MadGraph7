@@ -157,6 +157,7 @@ class PreparationMemo:
         self._raws: dict[int, Any] = {}
         self._sources: dict[tuple[int, bool], Any] = {}
         self._requests: dict[tuple[Any, ...], tuple[Any, Any]] = {}
+        self._facts: dict[int, Any] = {}
         # (id(compiled), process) -> [(compiled, request, decision)]
         self._domains: dict[tuple[int, str], list[tuple[Any, Any, Any]]] = {}
         self.counts: Counter[str] = Counter()
@@ -287,6 +288,17 @@ class PreparationMemo:
         return prepared, continuation
 
     # -- the complex-mass model domain --------------------------------------
+
+    def model_facts(self, raw: Any) -> Any:
+        """The ``model_domain.ModelFacts`` of the raw model object ``raw``,
+        shared by the generation's decisions."""
+
+        from .model_domain import ModelFacts
+
+        key = self._raw_key(raw)
+        if key not in self._facts:
+            self._facts[key] = ModelFacts(raw)
+        return self._facts[key]
 
     def domain(self, compiled: Any, request: Any, decide: Any) -> Any:
         """``decide()`` (the complex-mass model domain of ``request``,
