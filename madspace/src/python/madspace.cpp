@@ -5001,6 +5001,110 @@ PYBIND11_MODULE(_madspace_py, m) {
             pydoc::doc("FKSChannelIntegrand::born_particle_count")
         );
 
+    py::classh<MCatNLOChannelIntegrand, FunctionGenerator>(
+        m, "MCatNLOChannelIntegrand", pydoc::doc("MCatNLOChannelIntegrand")
+    )
+        .def(
+            py::init<
+                const FKSKinematics&,
+                const FKSSplittingKernels&,
+                const FKSSubtraction&,
+                const FKSSoftVirtual&,
+                const FKSCouplingOrders&,
+                const MCatNLOShowerScale&,
+                const MCatNLOColorFlow&,
+                const MCatNLOSpinVector&,
+                const MCatNLOBorn&,
+                const MCatNLOCounterterm&,
+                const MCatNLOSubtraction&,
+                const NLOCuts&,
+                const NLOScale&,
+                const RunningCoupling&,
+                const NLOLuminosity&,
+                const nested_vector2<me_int_t>&,
+                const std::vector<me_int_t>&,
+                const nested_vector2<me_int_t>&,
+                const MatrixElement&,
+                const std::vector<MatrixElement>&,
+                const std::optional<MatrixElement>&,
+                const std::vector<me_int_t>&,
+                const std::vector<me_int_t>&,
+                const std::vector<int>&,
+                std::size_t,
+                std::size_t,
+                double,
+                double>(),
+            py::arg("kinematics"),
+            py::arg("kernels"),
+            py::arg("subtraction"),
+            py::arg("soft_virtual"),
+            py::arg("orders"),
+            py::arg("shower_scale"),
+            py::arg("color_flow"),
+            py::arg("spin_vector"),
+            py::arg("mc_born"),
+            py::arg("counterterm"),
+            py::arg("split"),
+            py::arg("cuts"),
+            py::arg("scale"),
+            py::arg("running_coupling"),
+            py::arg("luminosity"),
+            py::arg("real_flavors"),
+            py::arg("born_flavors"),
+            py::arg("real_born_flavors"),
+            py::arg("born"),
+            py::arg("reals"),
+            py::arg("loop"),
+            py::arg("real_indices"),
+            py::arg("spin_legs"),
+            py::arg("color_representations"),
+            py::arg("channel"),
+            py::arg("nbody_configuration"),
+            py::arg("g_ew"),
+            py::arg("alpha"),
+            pydoc::doc("MCatNLOChannelIntegrand::MCatNLOChannelIntegrand")
+        )
+        .def(
+            "configuration_count",
+            &MCatNLOChannelIntegrand::configuration_count,
+            pydoc::doc("MCatNLOChannelIntegrand::configuration_count")
+        )
+        .def(
+            "real_flavor_count",
+            &MCatNLOChannelIntegrand::real_flavor_count,
+            pydoc::doc("MCatNLOChannelIntegrand::real_flavor_count")
+        )
+        .def(
+            "born_flavor_count",
+            &MCatNLOChannelIntegrand::born_flavor_count,
+            pydoc::doc("MCatNLOChannelIntegrand::born_flavor_count")
+        )
+        .def(
+            "born_order_count",
+            &MCatNLOChannelIntegrand::born_order_count,
+            pydoc::doc("MCatNLOChannelIntegrand::born_order_count")
+        )
+        .def(
+            "nlo_order_count",
+            &MCatNLOChannelIntegrand::nlo_order_count,
+            pydoc::doc("MCatNLOChannelIntegrand::nlo_order_count")
+        )
+        .def(
+            "born_particle_count",
+            &MCatNLOChannelIntegrand::born_particle_count,
+            pydoc::doc("MCatNLOChannelIntegrand::born_particle_count")
+        )
+        .def(
+            "nbody_configuration",
+            &MCatNLOChannelIntegrand::nbody_configuration,
+            pydoc::doc("MCatNLOChannelIntegrand::nbody_configuration")
+        )
+        .def_static(
+            "line_types",
+            &MCatNLOChannelIntegrand::line_types,
+            pydoc::doc("MCatNLOChannelIntegrand::line_types")
+        );
+
     py::classh<NLOIterationState, IterationState>(
         m, "NLOIterationState", pydoc::doc("NLOIterationState")
     )

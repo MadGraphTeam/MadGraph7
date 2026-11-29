@@ -17,7 +17,9 @@ MCatNLOShowerScale of the shower scales of the S events from the Born
 configurations of a process, as compute_shower_scale_nbody of MadFKS, and
 mcatnlo_subtraction the MCatNLOSubtraction that splits the real emission,
 the FKS counterterms and the MC counterterms of a history into its S and H
-parts, as compute_native_NLOPS_weights of MadFKS.
+parts, as compute_native_NLOPS_weights of MadFKS. mcatnlo_luminosity gives
+the luminosity of every flavor that MCatNLOChannelIntegrand takes, with the
+tables of the flavors of the S and H events.
 """
 
 from .._madspace_py import (
@@ -163,3 +165,52 @@ def mcatnlo_shower_scale(
         collider_energy,
         **options,
     )
+
+
+def mcatnlo_luminosity(data, pdf_grid=None, pdf_grid2=None, beams=(1, 1)):
+    """The luminosity of MCatNLOChannelIntegrand for the FKS configurations of
+    fks_configurations.json (its parsed content data), with the tables of its
+    flavors: one NLOLuminosity of every flavor at once (all_groups, a group
+    per flavor of the Born or of a real matrix element, the Born first), per
+    configuration the groups of its real flavors, the groups of the flavors
+    of the Born and per configuration the flavor of the Born under each of
+    its real flavors (fks_born_flavor_indices of madspace.nlo.fks), the
+    flavors of its S events.
+
+    Args:
+        data: the content of fks_configurations.json.
+        pdf_grid, pdf_grid2, beams: those of nlo_luminosity.
+
+    Returns:
+        luminosity, real_flavors, born_flavors, real_born_flavors.
+
+    Raises:
+        ValueError: as nlo_luminosity and fks_born_flavor_indices.
+    """
+    from . import nlo_luminosity
+    from .fks import fks_born_flavor_indices
+
+    groups, positions = [], {}
+
+    def group(flavor):
+        key = tuple(flavor)
+        if key not in positions:
+            positions[key] = len(groups)
+            groups.append([list(flavor)])
+        return positions[key]
+
+    born_flavors = [group(flavor) for flavor in data["born_flavors"]]
+    real_flavors = [
+        [group(flavor) for flavor in data["real_flavors"][c["real_me"] - 1]]
+        for c in data["configurations"]
+    ]
+    luminosity = nlo_luminosity(
+        groups,
+        beams=beams,
+        pdf_grid=pdf_grid,
+        pdf_grid2=pdf_grid2,
+        nincoming=int(data.get("nincoming", 2)),
+        sum_flavors=True,
+        all_groups=True,
+    )
+    return luminosity, real_flavors, born_flavors, fks_born_flavor_indices(data)

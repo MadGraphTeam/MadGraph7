@@ -1,0 +1,290 @@
+#pragma once
+
+#include <optional>
+#include <vector>
+
+#include "madspace/nlo/common.hpp"
+#include "madspace/nlo/cuts.hpp"
+#include "madspace/nlo/fks_limits.hpp"
+#include "madspace/nlo/fks_mapping.hpp"
+#include "madspace/nlo/fks_subtraction.hpp"
+#include "madspace/nlo/luminosity.hpp"
+#include "madspace/nlo/mcatnlo_born.hpp"
+#include "madspace/nlo/mcatnlo_color_flow.hpp"
+#include "madspace/nlo/mcatnlo_counterterm.hpp"
+#include "madspace/nlo/mcatnlo_scale.hpp"
+#include "madspace/nlo/mcatnlo_subtraction.hpp"
+#include "madspace/nlo/scale.hpp"
+#include "madspace/phasespace/base.hpp"
+#include "madspace/phasespace/matrix_element.hpp"
+#include "madspace/phasespace/pdf.hpp"
+
+namespace madspace {
+
+/**
+ * The MC@NLO integrand of one Born channel [2], as sigintF of
+ * driver_mintMC.f gives it for one point with the explicit sum over the FKS
+ * configurations (FKSExplicitSum) and the MC counterterms at the sampled Born
+ * color flow (MCSubtractionAtFixedFlow), without folding and without the
+ * repartition of the H events.
+ *
+ * A point is a Born and the variables of the radiation, the random numbers of
+ * @ref FKSKinematics, which every FKS configuration radiates from. At the
+ * Born the integrand draws a color flow (@ref MCatNLOColorFlow) and takes the
+ * range of the shower scale (@ref MCatNLOShowerScale). Per configuration the
+ * real emission and its counterterms (@ref FKSSubtraction with the MC@NLO
+ * counterterms), the MC counterterms (@ref MCatNLOSpinVector,
+ * @ref MCatNLOBorn, @ref MCatNLOCounterterm) and their split into the S and
+ * H events (@ref MCatNLOSubtraction) follow, and the n-body part (the Born,
+ * @ref FKSSoftVirtual and the virtual) once at the n-body configuration of
+ * MadFKS. The MC counterterms, the G replacement and the FKS counterterms
+ * count only where the soft counter-event of the configuration passes the
+ * cuts (passcuts_nbody), the probability @f$P@f$ of no emission is one
+ * elsewhere, and the real emission counts where the event passes them
+ * (passcuts_n1body). The n-body part takes the cuts of the soft counter-event
+ * of the n-body configuration and is spread over the random numbers of the
+ * radiation as MadFKS spreads it (compute_prefactors_nbody), by the Jacobian
+ * of that counter-event over its volume @f$\xi_\mathrm{max} \hat{s} /
+ * (16 \pi^2)@f$ and over the cutoffs @f$(1 - \xi_\mathrm{tiny}) (1 -
+ * y_\mathrm{tiny})@f$ of the sampling, so that its S events cancel with the
+ * counterterms of the soft limit point by point (MadFKS divides by the
+ * cutoffs for a final-state emitter only).
+ *
+ * Each contribution is a weight line of MadFKS: its coefficients per NLO
+ * order times @f$g_s^p@f$ at its own kinematics, the luminosity of each of
+ * its flavors, the Jacobian of its kinematics, the flux and the channel
+ * weight (see @ref FKSWeights). The real emission and the MC counterterms
+ * take the scales and the coupling of the event, the MC counterterms the
+ * luminosity at the momentum fractions of their connection and the factor
+ * @f$1 / p_c@f$ of the drawn flow, the soft and soft-collinear counterterms
+ * and the n-body part those of the Born and the collinear counterterm those
+ * of its counter-event.
+ *
+ * The H event of a configuration and a real flavor sums its lines with that
+ * flavor. The S event of a flavor of the Born sums the n-body part of that
+ * flavor and the S lines of every configuration whose real flavor has it as
+ * its underlying Born, as sum_identical_contributions of fks_singular.f. The
+ * absolute weight is the sum of the absolute values of these events (the
+ * integrand of fill_mint_function_NLOPS), the weight their sum, which equals
+ * the fixed-order integrand where the MC counterterms cancel.
+ *
+ * The matrix elements come through @ref MatrixElement as in
+ * @ref FKSChannelIntegrand, at @f$\alpha_s = 1 / (4 \pi)@f$ and the
+ * electroweak coupling of the model, the Born also with the weights of its
+ * color flows and once more with the spin vector of the MC counterterms.
+ * The virtual takes the virtual trick of @ref FKSChannelIntegrand.
+ *
+ * `batch` is the leading batch dimension, `n` the number of particles of the
+ * Born, `k` that of FKS configurations, `r` the largest number of real
+ * flavors of a configuration, `f` that of the flavors of the Born, `b` the
+ * number of Born orders and `o` that of NLO orders.
+ *
+ * **Arguments**
+ * - `random` – `float`, shape `(batch, d)` – the random numbers of
+ *   @ref FKSKinematics.
+ * - `flow_random` – `float`, shape `(batch,)` – the random number of the
+ *   draw of the color flow.
+ * - `scale_random` – `float`, shape `(batch,)` – that of the hard shower
+ *   scale.
+ * - `virtual_mask` – `float`, shape `(batch,)` – nonzero for the points that
+ *   take the virtual.
+ * - `virtual_ratio` – `float`, shape `(batch, o)` – @f$r_o@f$ of the virtual
+ *   trick.
+ * - `virtual_fraction` – `float`, shape `(batch,)` – its fraction.
+ *
+ * **Returns**
+ * - `weight` – `float`, shape `(batch,)` – the sum of the S and H events.
+ * - `abs_weight` – `float`, shape `(batch,)` – the sum of their absolute
+ *   values.
+ * - `s_weights` – `float`, shape `(batch, f)` – the S event of each flavor of
+ *   the Born.
+ * - `h_weights` – `float`, shape `(batch, k, r)` – the H event of each
+ *   configuration and real flavor, zero beyond its flavors.
+ * - `nbody_weights` – `float`, shape `(batch, f)` – the n-body part of the S
+ *   events.
+ * - `s_configuration_weights` – `float`, shape `(batch, k, r)` – the S lines
+ *   of each configuration and real flavor.
+ * - `lines` – `float`, shape `(batch, k, 10, r)` – the lines of each
+ *   configuration and real flavor, by the types of the weight lines of
+ *   MadFKS of line_types(): 1 (the real of the H event), 11 (that of the S
+ *   event), 12 and 13 (the MC counterterms of the S and H events, summed over
+ *   the connections), 4, 5 and 6 (the soft, collinear and soft-collinear
+ *   counterterms of the S event) and 8, 9 and 10 (those of the H event).
+ * - `nbody_lines` – `float`, shape `(batch, 3, f)` – the n-body lines of each
+ *   flavor of the Born: types 2 (the Born), 3 (the soft-virtual part) and 14
+ *   (the virtual with the virtual trick).
+ * - `probne` – `float`, shape `(batch, k)` – @f$P@f$ of each configuration.
+ * - `color_flow` – `int`, shape `(batch,)` – the drawn color flow of the Born.
+ * - `color_flow_factor` – `float`, shape `(batch,)` – its probability, zero
+ *   where the Born is not evaluated.
+ * - `reference_scale`, `scale_min`, `scale_max`, `scale_hard` – `float`,
+ *   shape `(batch,)` – those of @ref MCatNLOShowerScale.
+ * - `virtual_residual` – `float`, shape `(batch,)` – the part of the weight
+ *   from the evaluated virtual (see @ref FKSChannelIntegrand).
+ * - `virtual` – `float`, shape `(batch, o)` – the virtual where it is
+ *   evaluated, zero elsewhere.
+ * - `born` – `float`, shape `(batch, b)` – the Born of the n-body part where
+ *   it is evaluated.
+ * - `evaluated` – `float`, shape `(batch,)` – one where the virtual is
+ *   evaluated.
+ * - `momenta` – `float`, shape `(batch, k, n + 1, 4)`, `x1`, `x2` – `float`,
+ *   shape `(batch, k)` – the event of each configuration.
+ * - `born_momenta` – `float`, shape `(batch, n, 4)`, `born_x1`, `born_x2` –
+ *   `float`, shape `(batch,)` – the Born.
+ *
+ * **References**
+ * - [1] T. Heimel, O. Mattelaer, R. Winterhalder, "MadSpace",
+ *   https://arxiv.org/abs/2602.06895
+ * - [2] S. Frixione, B. R. Webber, "Matching NLO QCD computations and parton
+ *   shower simulations", https://arxiv.org/abs/hep-ph/0204244
+ * - [3] J. Alwall et al., "The automated computation of tree-level and
+ *   next-to-leading order differential cross sections, and their matching
+ *   to parton shower simulations", https://arxiv.org/abs/1405.0301
+ */
+class MCatNLOChannelIntegrand : public FunctionGenerator {
+public:
+    /**
+     * @param kinematics       The kinematics of the channel, a Born shared by
+     *                         all configurations.
+     * @param kernels          The splitting kernels, for @f$k_\perp@f$.
+     * @param subtraction      The real emission and its counterterms, with
+     *                         the MC@NLO counterterms.
+     * @param soft_virtual     The n-body part without the Born and the
+     *                         virtual.
+     * @param orders           The coupling orders, for the powers of
+     *                         @f$g_s@f$.
+     * @param shower_scale     The shower scales of the Born.
+     * @param color_flow       The draw of the Born color flow.
+     * @param spin_vector      The spin vector of the MC counterterms.
+     * @param mc_born          The Born of the MC counterterms.
+     * @param counterterm      The MC counterterms.
+     * @param split            The split into the S and H events.
+     * @param cuts             The generation cuts of the real processes,
+     *                         with `fks_index` for the layout.
+     * @param scale            The scales, of the real processes.
+     * @param running_coupling @f$\alpha_s@f$ at the renormalization scale.
+     * @param luminosity       The luminosity of every flavor that the
+     *                         integrand takes, with `all_groups`, one group
+     *                         per flavor.
+     * @param real_flavors     Per configuration its real flavors, groups of
+     *                         @p luminosity.
+     * @param born_flavors     The flavors of the Born, groups of
+     *                         @p luminosity.
+     * @param real_born_flavors Per configuration the flavor of the Born under
+     *                         each of its real flavors, a position in
+     *                         @p born_flavors.
+     * @param born             The Born library: inputs `momenta_in`,
+     *                         `alpha_s_in`, `g_ew_in`, `spin_legs_in`,
+     *                         `spin_vectors_in`, outputs `squared_orders_out`,
+     *                         `diagram_amp2_out`, `spin_correlated_out`,
+     *                         `color_flow_weights_out` and
+     *                         `color_correlated_out` with at least two
+     *                         colored legs.
+     * @param reals            The real libraries, as for
+     *                         @ref FKSChannelIntegrand.
+     * @param loop             The loop library, without it the virtual is
+     *                         zero.
+     * @param real_indices     Per configuration its real matrix element.
+     * @param spin_legs        Per configuration the Born leg of a gluon or
+     *                         photon mother, -1 for the others.
+     * @param color_representations Per Born leg its color representation.
+     * @param channel          The Born diagram of the channel.
+     * @param nbody_configuration The configuration of the n-body part.
+     * @param g_ew             The electroweak coupling of the libraries.
+     * @param alpha            The QED coupling of the counterterms.
+     * @throws std::invalid_argument if the pieces do not fit together, the
+     *         subtraction has no MC@NLO counterterms, the scales take the
+     *         scale of the user, the luminosity is not that of every group at
+     *         once or takes dressed leptons, or a table has another length than
+     *         the configurations or points to no flavor.
+     */
+    MCatNLOChannelIntegrand(
+        const FKSKinematics& kinematics,
+        const FKSSplittingKernels& kernels,
+        const FKSSubtraction& subtraction,
+        const FKSSoftVirtual& soft_virtual,
+        const FKSCouplingOrders& orders,
+        const MCatNLOShowerScale& shower_scale,
+        const MCatNLOColorFlow& color_flow,
+        const MCatNLOSpinVector& spin_vector,
+        const MCatNLOBorn& mc_born,
+        const MCatNLOCounterterm& counterterm,
+        const MCatNLOSubtraction& split,
+        const NLOCuts& cuts,
+        const NLOScale& scale,
+        const RunningCoupling& running_coupling,
+        const NLOLuminosity& luminosity,
+        const nested_vector2<me_int_t>& real_flavors,
+        const std::vector<me_int_t>& born_flavors,
+        const nested_vector2<me_int_t>& real_born_flavors,
+        const MatrixElement& born,
+        const std::vector<MatrixElement>& reals,
+        const std::optional<MatrixElement>& loop,
+        const std::vector<me_int_t>& real_indices,
+        const std::vector<me_int_t>& spin_legs,
+        const std::vector<int>& color_representations,
+        std::size_t channel,
+        std::size_t nbody_configuration,
+        double g_ew,
+        double alpha
+    );
+    /// Number of FKS configurations.
+    std::size_t configuration_count() const { return _real_indices.size(); }
+    /// Largest number of real flavors of a configuration.
+    std::size_t real_flavor_count() const { return _real_flavor_count; }
+    /// Number of flavors of the Born.
+    std::size_t born_flavor_count() const { return _born_flavors.size(); }
+    /// Number of Born orders.
+    std::size_t born_order_count() const { return _born_orders; }
+    /// Number of NLO orders.
+    std::size_t nlo_order_count() const { return _nlo_orders; }
+    /// Number of particles of the Born.
+    std::size_t born_particle_count() const { return _born_particles; }
+    /// The configuration of the n-body part.
+    std::size_t nbody_configuration() const { return _nbody_configuration; }
+    /// The types of the weight lines of MadFKS of the output `lines`.
+    static const std::vector<int>& line_types() {
+        static const std::vector<int> types{1, 11, 12, 13, 4, 5, 6, 8, 9, 10};
+        return types;
+    }
+
+private:
+    NamedVector<Value> build_function_impl(
+        FunctionBuilder& fb, const NamedVector<Value>& args
+    ) const override;
+
+    FKSKinematics _kinematics;
+    FKSSplittingKernels _kernels;
+    FKSSubtraction _subtraction;
+    FKSSoftVirtual _soft_virtual;
+    MCatNLOShowerScale _shower_scale;
+    MCatNLOColorFlow _color_flow;
+    MCatNLOSpinVector _spin_vector;
+    MCatNLOBorn _mc_born;
+    MCatNLOCounterterm _counterterm;
+    MCatNLOSubtraction _split;
+    NLOCuts _cuts;
+    NLOScale _scale, _born_scale;
+    RunningCoupling _running_coupling;
+    NLOLuminosity _luminosity;
+    // per real flavor r its group per configuration and one where the
+    // configuration has it
+    nested_vector2<me_int_t> _flavor_groups;
+    nested_vector2<double> _flavor_present;
+    std::vector<me_int_t> _born_flavors;
+    nested_vector2<me_int_t> _real_born_flavors;
+    MatrixElement _born;
+    std::vector<MatrixElement> _reals;
+    std::optional<MatrixElement> _loop;
+    std::vector<me_int_t> _real_indices;
+    std::vector<me_int_t> _spin_legs;
+    std::vector<double> _has_spin_leg;
+    ColorMatrix _color;
+    std::size_t _channel, _nbody_configuration;
+    double _g_ew, _alpha;
+    std::vector<me_int_t> _born_power, _nlo_power;
+    std::size_t _born_orders, _nlo_orders, _born_particles, _real_flavor_count;
+    std::size_t _incoming;
+};
+
+} // namespace madspace

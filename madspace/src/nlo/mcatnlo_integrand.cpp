@@ -1,0 +1,1076 @@
+#include "madspace/nlo/mcatnlo_integrand.hpp"
+
+#include <algorithm>
+#include <format>
+#include <limits>
+#include <map>
+#include <numbers>
+#include <stdexcept>
+#include <utility>
+
+using namespace madspace;
+
+namespace {
+
+using Input = MatrixElement::MatrixElementInput;
+using Output = MatrixElement::MatrixElementOutput;
+
+const char* WHO = "MCatNLOChannelIntegrand";
+
+// the lower ends of xi_hat and of (1 - y) / 2 of the sampling of the
+// radiation (FKS_STINY and FKS_CTINY of the kernels, genps_fks.f)
+constexpr double FKS_SAMPLING_STINY = 1e-6;
+constexpr double FKS_SAMPLING_CTINY = 5e-7;
+
+bool has_output(const MatrixElement& element, Output output) {
+    auto& outputs = element.outputs();
+    return std::find(outputs.begin(), outputs.end(), output) != outputs.end();
+}
+
+void check_library(
+    const MatrixElement& element,
+    const std::vector<Input>& inputs,
+    const std::vector<Output>& outputs,
+    const std::string& what
+) {
+    bool fits = element.inputs() == inputs;
+    for (auto output : outputs) {
+        fits = fits && has_output(element, output);
+    }
+    if (!fits) {
+        throw std::invalid_argument(
+            std::format(
+                "{}: the {} library does not have the inputs and outputs of the "
+                "integrand",
+                WHO,
+                what
+            )
+        );
+    }
+}
+
+// the powers of g_s of the orders, zero without a QCD split order
+std::vector<me_int_t>
+qcd_powers(const FKSCouplingOrders& orders, const nested_vector2<int>& order_powers) {
+    auto split = std::find(
+        orders.split_orders.begin(), orders.split_orders.end(), std::string("QCD")
+    );
+    std::vector<me_int_t> powers;
+    for (const auto& order : order_powers) {
+        powers.push_back(
+            split == orders.split_orders.end()
+                ? 0
+                : order.at(split - orders.split_orders.begin())
+        );
+    }
+    return powers;
+}
+
+std::size_t largest_size(const nested_vector2<me_int_t>& table) {
+    std::size_t size = 0;
+    for (auto& row : table) {
+        size = std::max(size, row.size());
+    }
+    return size;
+}
+
+NamedVector<Type> integrand_args(const FKSKinematics& kinematics, std::size_t o) {
+    return {
+        {"random", kinematics.arg_types().at("random")},
+        {"flow_random", batch_float},
+        {"scale_random", batch_float},
+        {"virtual_mask", batch_float},
+        {"virtual_ratio", batch_float_array(static_cast<int>(o))},
+        {"virtual_fraction", batch_float},
+    };
+}
+
+NamedVector<Type> integrand_returns(
+    const FKSKinematics& kinematics,
+    std::size_t k,
+    std::size_t r,
+    std::size_t f,
+    std::size_t b,
+    std::size_t o
+) {
+    int ik = static_cast<int>(k), ir = static_cast<int>(r), jf = static_cast<int>(f);
+    auto kinematic_types = kinematics.return_types();
+    auto momenta = kinematic_types.at("momenta").shape;
+    std::vector<int> per_configuration{ik, momenta.at(0), momenta.at(1)};
+    return {
+        {"weight", batch_float},
+        {"abs_weight", batch_float},
+        {"s_weights", batch_float_array(jf)},
+        {"h_weights", Type(DataType::dt_float64, batch_size, {ik, ir})},
+        {"nbody_weights", batch_float_array(jf)},
+        {"s_configuration_weights", Type(DataType::dt_float64, batch_size, {ik, ir})},
+        {"lines",
+         Type(
+             DataType::dt_float64,
+             batch_size,
+             {ik, static_cast<int>(MCatNLOChannelIntegrand::line_types().size()), ir}
+         )},
+        {"nbody_lines", Type(DataType::dt_float64, batch_size, {3, jf})},
+        {"probne", batch_float_array(ik)},
+        {"color_flow", batch_int},
+        {"color_flow_factor", batch_float},
+        {"reference_scale", batch_float},
+        {"scale_min", batch_float},
+        {"scale_max", batch_float},
+        {"scale_hard", batch_float},
+        {"virtual_residual", batch_float},
+        {"virtual", batch_float_array(static_cast<int>(o))},
+        {"born", batch_float_array(static_cast<int>(b))},
+        {"evaluated", batch_float},
+        {"momenta", Type(DataType::dt_float64, batch_size, per_configuration)},
+        {"x1", batch_float_array(ik)},
+        {"x2", batch_float_array(ik)},
+        {"born_momenta", kinematic_types.at("born_momenta")},
+        {"born_x1", batch_float},
+        {"born_x2", batch_float},
+    };
+}
+
+} // namespace
+
+MCatNLOChannelIntegrand::MCatNLOChannelIntegrand(
+    const FKSKinematics& kinematics,
+    const FKSSplittingKernels& kernels,
+    const FKSSubtraction& subtraction,
+    const FKSSoftVirtual& soft_virtual,
+    const FKSCouplingOrders& orders,
+    const MCatNLOShowerScale& shower_scale,
+    const MCatNLOColorFlow& color_flow,
+    const MCatNLOSpinVector& spin_vector,
+    const MCatNLOBorn& mc_born,
+    const MCatNLOCounterterm& counterterm,
+    const MCatNLOSubtraction& split,
+    const NLOCuts& cuts,
+    const NLOScale& scale,
+    const RunningCoupling& running_coupling,
+    const NLOLuminosity& luminosity,
+    const nested_vector2<me_int_t>& real_flavors,
+    const std::vector<me_int_t>& born_flavors,
+    const nested_vector2<me_int_t>& real_born_flavors,
+    const MatrixElement& born,
+    const std::vector<MatrixElement>& reals,
+    const std::optional<MatrixElement>& loop,
+    const std::vector<me_int_t>& real_indices,
+    const std::vector<me_int_t>& spin_legs,
+    const std::vector<int>& color_representations,
+    std::size_t channel,
+    std::size_t nbody_configuration,
+    double g_ew,
+    double alpha
+) :
+    FunctionGenerator(
+        WHO,
+        integrand_args(kinematics, orders.nlo_count()),
+        integrand_returns(
+            kinematics,
+            real_indices.size(),
+            largest_size(real_flavors),
+            born_flavors.size(),
+            orders.born_count(),
+            orders.nlo_count()
+        )
+    ),
+    _kinematics(kinematics),
+    _kernels(kernels),
+    _subtraction(subtraction),
+    _soft_virtual(soft_virtual),
+    _shower_scale(shower_scale),
+    _color_flow(color_flow),
+    _spin_vector(spin_vector),
+    _mc_born(mc_born),
+    _counterterm(counterterm),
+    _split(split),
+    _cuts(cuts),
+    _scale(scale.with_particle_count(subtraction.particle_count())),
+    _born_scale(scale.with_particle_count(subtraction.particle_count() - 1)),
+    _running_coupling(running_coupling),
+    _luminosity(luminosity),
+    _born_flavors(born_flavors),
+    _real_born_flavors(real_born_flavors),
+    _born(born),
+    _reals(reals),
+    _loop(loop),
+    _real_indices(real_indices),
+    _spin_legs(spin_legs),
+    _color(color_representations, WHO),
+    _channel(channel),
+    _nbody_configuration(nbody_configuration),
+    _g_ew(g_ew),
+    _alpha(alpha),
+    _born_power(qcd_powers(orders, orders.born)),
+    _nlo_power(qcd_powers(orders, orders.nlo)),
+    _born_orders(orders.born_count()),
+    _nlo_orders(orders.nlo_count()),
+    _born_particles(born.particle_count()),
+    _real_flavor_count(largest_size(real_flavors)),
+    _incoming(cuts.incoming()) {
+    std::size_t count = real_indices.size();
+    if (count == 0 || spin_legs.size() != count || real_flavors.size() != count ||
+        real_born_flavors.size() != count ||
+        subtraction.configuration_count() != count ||
+        counterterm.configuration_count() != count) {
+        throw std::invalid_argument(
+            std::format(
+                "{}: a real matrix element, a spin leg, real flavors and their Borns "
+                "per configuration of the subtraction and the MC counterterms",
+                WHO
+            )
+        );
+    }
+    if (!subtraction.mcatnlo()) {
+        throw std::invalid_argument(
+            std::format("{}: the subtraction needs the MC@NLO counterterms", WHO)
+        );
+    }
+    if (nbody_configuration >= count) {
+        throw std::invalid_argument(
+            std::format("{}: no configuration {}", WHO, nbody_configuration)
+        );
+    }
+    if (subtraction.particle_count() != _born_particles + 1 ||
+        soft_virtual.particle_count() != _born_particles ||
+        soft_virtual.born_order_count() != _born_orders ||
+        soft_virtual.nlo_order_count() != _nlo_orders ||
+        cuts.particle_count() != _born_particles + 1 || cuts.unresolved() != 1) {
+        throw std::invalid_argument(
+            std::format(
+                "{}: the subtraction, the n-body part, the cuts and the Born need the "
+                "same particles and orders, the cuts one unresolved parton",
+                WHO
+            )
+        );
+    }
+    if (scale.user()) {
+        throw std::invalid_argument(
+            std::format("{}: the scale of the user is not supported", WHO)
+        );
+    }
+    if (scale.incoming() != _incoming) {
+        throw std::invalid_argument(
+            std::format("{}: the scales need the incoming particles of the cuts", WHO)
+        );
+    }
+    if (!luminosity.all_groups() || luminosity.lepton()) {
+        throw std::invalid_argument(
+            std::format(
+                "{}: the luminosity is that of every group at once, without dressed "
+                "leptons",
+                WHO
+            )
+        );
+    }
+    std::size_t groups = luminosity.group_count();
+    auto check_group = [&](me_int_t group) {
+        if (group < 0 || std::cmp_greater_equal(group, groups)) {
+            throw std::invalid_argument(
+                std::format("{}: no flavor group {}", WHO, group)
+            );
+        }
+    };
+    for (auto group : born_flavors) {
+        check_group(group);
+    }
+    _flavor_groups.assign(_real_flavor_count, std::vector<me_int_t>(count, 0));
+    _flavor_present.assign(_real_flavor_count, std::vector<double>(count, 0.));
+    for (std::size_t c = 0; c < count; ++c) {
+        if (real_flavors.at(c).size() != real_born_flavors.at(c).size() ||
+            real_flavors.at(c).empty()) {
+            throw std::invalid_argument(
+                std::format(
+                    "{}: configuration {} needs real flavors and a Born flavor for "
+                    "each",
+                    WHO,
+                    c
+                )
+            );
+        }
+        for (std::size_t r = 0; r < real_flavors.at(c).size(); ++r) {
+            check_group(real_flavors.at(c).at(r));
+            auto underlying = real_born_flavors.at(c).at(r);
+            if (underlying < 0 ||
+                std::cmp_greater_equal(underlying, born_flavors.size())) {
+                throw std::invalid_argument(
+                    std::format("{}: no flavor {} of the Born", WHO, underlying)
+                );
+            }
+            _flavor_groups.at(r).at(c) = real_flavors.at(c).at(r);
+            _flavor_present.at(r).at(c) = 1.;
+        }
+    }
+    for (auto index : real_indices) {
+        if (index < 0 || std::cmp_greater_equal(index, reals.size())) {
+            throw std::invalid_argument(
+                std::format("{}: no real matrix element {}", WHO, index)
+            );
+        }
+    }
+    for (auto leg : spin_legs) {
+        if (leg < -1 || std::cmp_greater_equal(leg, _born_particles)) {
+            throw std::invalid_argument(std::format("{}: no Born leg {}", WHO, leg));
+        }
+        _has_spin_leg.push_back(leg >= 0 ? 1. : 0.);
+    }
+    if (color_representations.size() != _born_particles) {
+        throw std::invalid_argument(
+            std::format("{}: a color representation per Born leg", WHO)
+        );
+    }
+    std::vector<Output> born_outputs{
+        MatrixElement::squared_orders_out,
+        MatrixElement::diagram_amp2_out,
+        MatrixElement::spin_correlated_out,
+        MatrixElement::color_flow_weights_out,
+    };
+    if (_color.has_color()) {
+        born_outputs.push_back(MatrixElement::color_correlated_out);
+    }
+    check_library(
+        born,
+        {MatrixElement::momenta_in,
+         MatrixElement::alpha_s_in,
+         MatrixElement::g_ew_in,
+         MatrixElement::spin_legs_in,
+         MatrixElement::spin_vectors_in},
+        born_outputs,
+        "Born"
+    );
+    if (born.squared_order_count() != _born_orders) {
+        throw std::invalid_argument(
+            std::format("{}: the Born library has other Born orders", WHO)
+        );
+    }
+    if (_color.has_color() && born.color_pair_count() != _color.pair_count()) {
+        throw std::invalid_argument(
+            std::format(
+                "{}: the Born library has another number of color pairs than the "
+                "colored legs",
+                WHO
+            )
+        );
+    }
+    if (born.color_flow_count() != color_flow.leading().size()) {
+        throw std::invalid_argument(
+            std::format(
+                "{}: the Born library has another number of color flows than the "
+                "draw",
+                WHO
+            )
+        );
+    }
+    if (channel >= born.diagram_count()) {
+        throw std::invalid_argument(
+            std::format("{}: no Born diagram {}", WHO, channel)
+        );
+    }
+    if (reals.empty()) {
+        throw std::invalid_argument(std::format("{}: no real matrix elements", WHO));
+    }
+    for (auto& real : reals) {
+        check_library(
+            real,
+            {MatrixElement::momenta_in,
+             MatrixElement::alpha_s_in,
+             MatrixElement::g_ew_in},
+            {MatrixElement::squared_orders_out},
+            "real"
+        );
+        if (real.squared_order_count() != _nlo_orders ||
+            real.particle_count() != _born_particles + 1) {
+            throw std::invalid_argument(
+                std::format(
+                    "{}: the reals have the NLO orders and one particle more than the "
+                    "Born",
+                    WHO
+                )
+            );
+        }
+    }
+    if (loop) {
+        check_library(
+            *loop,
+            {MatrixElement::momenta_in,
+             MatrixElement::alpha_s_in,
+             MatrixElement::g_ew_in,
+             MatrixElement::scale_in},
+            {MatrixElement::loop_out},
+            "loop"
+        );
+        if (loop->squared_order_count() != _nlo_orders ||
+            loop->particle_count() != _born_particles) {
+            throw std::invalid_argument(
+                std::format(
+                    "{}: the loop has the NLO orders and the particles of the Born", WHO
+                )
+            );
+        }
+    }
+    auto kinematic_args = kinematics.arg_types().keys();
+    if (kinematic_args.size() != 2) {
+        throw std::invalid_argument(
+            std::format(
+                "{}: the kinematics take the random numbers and fks_index alone, "
+                "without dressed leptons",
+                WHO
+            )
+        );
+    }
+}
+
+NamedVector<Value> MCatNLOChannelIntegrand::build_function_impl(
+    FunctionBuilder& fb, const NamedVector<Value>& args
+) const {
+    std::size_t count = configuration_count();
+    int b = static_cast<int>(_born_orders);
+    int o = static_cast<int>(_nlo_orders);
+    int n = static_cast<int>(_born_particles);
+    Value point_random = args.at("random");
+    Value points = fb.batch_size({point_random});
+
+    // every point once per configuration, the rows of configuration c in
+    // block c
+    ValueVec copies, indices;
+    for (std::size_t c = 0; c < count; ++c) {
+        copies.push_back(point_random);
+        indices.push_back(fb.full({static_cast<me_int_t>(c), points}));
+    }
+    auto random_rows = fb.batch_cat(copies);
+    Value random = random_rows.at(0), blocks = random_rows.at(1);
+    Value fks_index = fb.batch_cat(indices).at(0);
+    auto repeat = [&](Value value) {
+        return fb.batch_cat(ValueVec(count, value)).at(0);
+    };
+    auto split = [&](Value value) { return fb.batch_split(value, blocks); };
+    Value batch_size = fb.batch_size({random});
+    auto full = [&](double value) { return fb.full({value, batch_size}); };
+    // a block of a subset of the rows, zero for the others
+    auto scatter = [&](Value indices, Value source, const std::vector<int>& shape) {
+        ValueVec full_args{0., batch_size};
+        for (int size : shape) {
+            full_args.push_back(static_cast<me_int_t>(size));
+        }
+        return fb.batch_scatter(indices, fb.full(full_args), source);
+    };
+
+    // the kinematics, k_perp of the collinear counter-event and the cuts
+    std::map<std::string, Value> values;
+    auto kinematics = _kinematics.build_function(fb, {random, fks_index});
+    auto kinematics_keys = kinematics.keys();
+    for (auto [value, name] : zip(kinematics, kinematics_keys)) {
+        values[name] = value;
+    }
+    Value k_perp =
+        _kernels
+            .build_function(
+                fb,
+                {values.at("collinear_momenta"),
+                 values.at("p_i_hat"),
+                 values.at("born_momenta"),
+                 fks_index}
+            )
+            .at("k_perp");
+    auto passes = [&](const std::string& momenta) {
+        return _cuts.build_function(fb, {values.at(momenta), fks_index}).at("mask");
+    };
+    Value event_cut = passes("momenta");
+    // the soft counter-event only where it exists, at xi = 0, the Born cut of
+    // the configuration (passcuts_nbody)
+    Value soft_cut =
+        fb.mul(passes("soft_momenta"), fb.cut_one(values.at("soft_xi"), 0., 0.));
+    Value collinear_cut = passes("collinear_momenta");
+    Value born_cut = fb.max(fb.max(event_cut, soft_cut), collinear_cut);
+
+    // the reals where the event has a weight and passes the cuts
+    Value real_points = fb.nonzero(fb.mul(values.at("weight"), event_cut));
+    Value real_index =
+        fb.gather_int(fb.batch_gather(real_points, fks_index), _real_indices);
+    Value real_momenta = fb.batch_gather(real_points, values.at("momenta"));
+    ValueVec real_split =
+        fb.batch_split_by_index(real_index, static_cast<me_int_t>(_reals.size()));
+    ValueVec merged;
+    for (std::size_t r = 0; r < _reals.size(); ++r) {
+        Value indices = real_split.at(r);
+        Value momenta = fb.batch_gather(indices, real_momenta);
+        Value real_batch = fb.batch_size({momenta});
+        merged.push_back(
+            _reals.at(r)
+                .build_function(
+                    fb,
+                    {momenta,
+                     fb.full({NLO_UNIT_ALPHA_S, real_batch}),
+                     fb.full({_g_ew, real_batch})}
+                )
+                .at("squared_orders")
+        );
+        merged.push_back(indices);
+    }
+    Value matrix_element = scatter(real_points, fb.batch_merge_by_index(merged), {o});
+
+    // the Born where it has a weight and one of the kinematics passes the
+    // cuts, with the spin correlation at k_perp of the mother and the weights
+    // of the color flows
+    Value born_points = fb.nonzero(fb.mul(values.at("born_weight"), born_cut));
+    Value born_momenta = fb.batch_gather(born_points, values.at("born_momenta"));
+    Value born_batch = fb.batch_size({born_momenta});
+    auto born_call = [&](Value points, Value momenta, Value batch, Value vectors) {
+        Value legs = fb.stack(
+            {fb.gather_int(fb.batch_gather(points, fks_index), _spin_legs),
+             fb.full({static_cast<me_int_t>(-1), batch})}
+        );
+        Value spin_vectors = fb.stack(
+            {fb.batch_gather(points, vectors),
+             fb.full({0., batch, static_cast<me_int_t>(4)})}
+        );
+        return _born.build_function(
+            fb,
+            {momenta,
+             fb.full({NLO_UNIT_ALPHA_S, batch}),
+             fb.full({_g_ew, batch}),
+             legs,
+             spin_vectors}
+        );
+    };
+    auto born_values = born_call(born_points, born_momenta, born_batch, k_perp);
+    Value born = scatter(born_points, born_values.at("squared_orders"), {b});
+    Value amp2 = scatter(
+        born_points,
+        born_values.at("diagram_amp2"),
+        {static_cast<int>(_born.diagram_count())}
+    );
+    Value flow_weights = scatter(
+        born_points,
+        born_values.at("color_flow_weights"),
+        {static_cast<int>(_born.color_flow_count())}
+    );
+    Value color = fb.full({0., batch_size, b, n, n});
+    if (_color.has_color()) {
+        color = scatter(
+            born_points,
+            _color.build(
+                fb, born_values.at("squared_orders"), born_values.at("color_correlated")
+            ),
+            {b, n, n}
+        );
+    }
+    Value spin = scatter(born_points, born_values.at("spin_correlated"), {b});
+    // B / 2 for the mothers without a spin correlation
+    Value has_spin_leg = fb.gather(fks_index, _has_spin_leg);
+    Value no_spin_leg = fb.sub(full(1.), has_spin_leg);
+    ValueVec spin_columns = fb.unstack(spin), born_columns = fb.unstack(born);
+    ValueVec spin_correlated;
+    for (std::size_t k = 0; k < spin_columns.size(); ++k) {
+        spin_correlated.push_back(fb.add(
+            fb.mul(has_spin_leg, spin_columns.at(k)),
+            fb.mul(no_spin_leg, fb.mul(full(0.5), born_columns.at(k)))
+        ));
+    }
+    // the channel weight, zero where the Born is not evaluated
+    Value channel_weight = fb.div(
+        fb.unstack(amp2).at(_channel), fb.max(fb.reduce_sum(amp2), full(1e-300))
+    );
+
+    // the color flow of the Born, the same in every block of a point
+    auto flow =
+        _color_flow.build_function(fb, {repeat(args.at("flow_random")), flow_weights});
+    Value color_flow = flow.at("color_flow");
+    Value flow_factor = flow.at("color_flow_factor");
+    Value has_flow = fb.cut_one(flow_factor, std::numeric_limits<double>::min(), 2.);
+    Value inverse_flow = fb.div(has_flow, fb.max(flow_factor, full(1e-300)));
+
+    // the shower scales of the Born
+    auto shower = _shower_scale.build_function(
+        fb,
+        {values.at("born_momenta"),
+         fb.full({static_cast<me_int_t>(_channel), batch_size}),
+         repeat(args.at("scale_random"))}
+    );
+
+    // the scales and couplings of the event, the Born and the collinear
+    // counter-event
+    auto born_scales = _born_scale.build_function(fb, {values.at("born_momenta")});
+    auto collinear_scales = _scale.build_function(fb, {values.at("collinear_momenta")});
+    auto event_scales = _scale.build_function(fb, {values.at("momenta")});
+    auto coupling = [&](const NamedVector<Value>& scales) {
+        return _running_coupling.build_function(fb, {scales.at("ren_scale")}).at(0);
+    };
+    Value event_alpha_s = coupling(event_scales);
+    Value born_alpha_s = coupling(born_scales);
+    Value collinear_alpha_s = coupling(collinear_scales);
+
+    // the subtraction at g_s = 1 with the factorization scales of the
+    // collinear counter-event for the remnants
+    values["matrix_element"] = matrix_element;
+    values["born"] = born;
+    values["color_correlated"] = color;
+    values["spin_correlated"] = fb.stack(spin_correlated);
+    values["alpha_s"] = full(NLO_UNIT_ALPHA_S);
+    values["alpha"] = full(_alpha);
+    values["ren_scale"] = born_scales.at("ren_scale");
+    values["fact_scale1"] = collinear_scales.at("fact_scale1");
+    values["fact_scale2"] = collinear_scales.at("fact_scale2");
+    values["fks_index"] = fks_index;
+    ValueVec subtraction_args;
+    for (const auto& name : _subtraction.arg_types().keys()) {
+        subtraction_args.push_back(values.at(name));
+    }
+    auto subtraction = _subtraction.build_function(fb, subtraction_args);
+
+    // the MC counterterms where the soft counter-event passes the cuts and the
+    // Born has a color flow: the spin vector, the Born of the counterterms
+    // with B(v), the counterterms
+    Value gate = fb.mul(soft_cut, has_flow);
+    Value spin_vector =
+        _spin_vector
+            .build_function(
+                fb,
+                {values.at("momenta"),
+                 values.at("born_momenta"),
+                 values.at("p_i_hat"),
+                 values.at("xi"),
+                 values.at("y"),
+                 k_perp,
+                 fks_index}
+            )
+            .at("spin_vector");
+    Value mc_spin_points =
+        fb.nonzero(fb.mul(fb.mul(values.at("born_weight"), gate), has_spin_leg));
+    Value mc_spin_momenta = fb.batch_gather(mc_spin_points, values.at("born_momenta"));
+    Value mc_spin_batch = fb.batch_size({mc_spin_momenta});
+    Value mc_spin = scatter(
+        mc_spin_points,
+        born_call(mc_spin_points, mc_spin_momenta, mc_spin_batch, spin_vector)
+            .at("spin_correlated"),
+        {b}
+    );
+    auto mc_born = _mc_born.build_function(fb, {born, mc_spin, flow_factor, fks_index});
+    Value mc_points = fb.nonzero(fb.mul(values.at("weight"), gate));
+    auto at_mc = [&](Value value) { return fb.batch_gather(mc_points, value); };
+    auto mc = _counterterm.build_function(
+        fb,
+        {at_mc(values.at("momenta")),
+         at_mc(values.at("born_momenta")),
+         at_mc(values.at("xi")),
+         at_mc(values.at("y")),
+         at_mc(fks_index),
+         at_mc(color_flow),
+         at_mc(mc_born.at("born")),
+         at_mc(mc_born.at("born_spin")),
+         at_mc(shower.at("scale_min")),
+         at_mc(shower.at("scale_max"))}
+    );
+    Value mc_counterterm = scatter(mc_points, mc.at("mc_counterterm"), {2, o});
+    Value mc_z = scatter(mc_points, mc.at("z"), {2});
+    Value g_factors = scatter(mc_points, mc.at("g_factors"), {3});
+    Value q_mc = scatter(mc_points, mc.at("q_mc"), {});
+
+    // the split into the S and H events
+    auto parts = _split.build_function(
+        fb,
+        {values.at("momenta"),
+         values.at("weight"),
+         values.at("xi"),
+         values.at("born_x1"),
+         values.at("born_x2"),
+         subtraction.at("real"),
+         subtraction.at("soft"),
+         subtraction.at("collinear"),
+         subtraction.at("soft_collinear"),
+         subtraction.at("soft_mc"),
+         subtraction.at("collinear_mc"),
+         subtraction.at("soft_collinear_mc"),
+         mc_counterterm,
+         mc_z,
+         g_factors,
+         q_mc,
+         fks_index}
+    );
+    // P = 1 where the Born fails the cuts, the real all in the H event
+    Value no_gate = fb.sub(full(1.), gate);
+    auto gated = [&](Value value, Value mask) {
+        ValueVec columns;
+        for (Value column : fb.unstack(value)) {
+            columns.push_back(fb.mul(column, mask));
+        }
+        return fb.stack(columns);
+    };
+    auto plus = [&](Value first, Value second) {
+        ValueVec columns;
+        for (auto [x, y] : zip(fb.unstack(first), fb.unstack(second))) {
+            columns.push_back(fb.add(x, y));
+        }
+        return fb.stack(columns);
+    };
+    Value probne = fb.add(fb.mul(parts.at("probne"), gate), no_gate);
+    Value real_h = plus(parts.at("real_h"), gated(parts.at("real_s"), no_gate));
+    Value real_s = gated(parts.at("real_s"), gate);
+
+    // the luminosity of every flavor group at each kinematics
+    auto luminosity = [&](Value x1, Value x2, const NamedVector<Value>& scales) {
+        return _luminosity
+            .build_function(
+                fb, {x1, x2, scales.at("fact_scale1"), scales.at("fact_scale2")}
+            )
+            .at(0);
+    };
+    Value event_lum = luminosity(values.at("x1"), values.at("x2"), event_scales);
+    Value soft_lum =
+        luminosity(values.at("soft_x1"), values.at("soft_x2"), born_scales);
+    Value collinear_lum = luminosity(
+        values.at("collinear_x1"), values.at("collinear_x2"), collinear_scales
+    );
+    Value soft_collinear_lum = luminosity(
+        values.at("soft_collinear_x1"), values.at("soft_collinear_x2"), born_scales
+    );
+    Value born_lum =
+        luminosity(values.at("born_x1"), values.at("born_x2"), born_scales);
+    ValueVec mc_x1 = fb.unstack(parts.at("mc_x1")),
+             mc_x2 = fb.unstack(parts.at("mc_x2"));
+    ValueVec mc_lum{
+        luminosity(mc_x1.at(0), mc_x2.at(0), event_scales),
+        luminosity(mc_x1.at(1), mc_x2.at(1), event_scales),
+    };
+    // per real flavor of the configuration of the row its luminosity
+    auto real_flavors = [&](Value lum) {
+        ValueVec per_flavor;
+        for (std::size_t r = 0; r < _real_flavor_count; ++r) {
+            Value group = fb.gather_int(fks_index, _flavor_groups.at(r));
+            per_flavor.push_back(fb.mul(
+                fb.gather(group, lum), fb.gather(fks_index, _flavor_present.at(r))
+            ));
+        }
+        return per_flavor;
+    };
+
+    // the weights of the lines at unit luminosity
+    auto weight =
+        [&](Value coefficients,
+            Value det,
+            Value momenta,
+            Value alpha_s,
+            Value factor,
+            const std::vector<me_int_t>& powers) {
+            return fb.fks_contribution_weight(
+                coefficients,
+                det,
+                momenta,
+                alpha_s,
+                full(1.),
+                factor,
+                powers,
+                static_cast<me_int_t>(_incoming)
+            );
+        };
+    // the real emission where the event passes the cuts, the counterterms
+    // where the soft counter-event does
+    Value event_factor = fb.mul(channel_weight, event_cut);
+    Value counter_factor = fb.mul(channel_weight, gate);
+    Value mc_factor = fb.mul(counter_factor, inverse_flow);
+    struct Line {
+        Value weight;
+        Value luminosity;
+    };
+    auto event_line = [&](Value coefficients) {
+        return Line{
+            weight(
+                coefficients,
+                values.at("weight"),
+                values.at("momenta"),
+                event_alpha_s,
+                event_factor,
+                _nlo_power
+            ),
+            event_lum
+        };
+    };
+    auto counter_line =
+        [&](
+            Value coefficients, const std::string& kinematics, Value alpha_s, Value lum
+        ) {
+            return Line{
+                weight(
+                    coefficients,
+                    values.at(kinematics + "det"),
+                    values.at(kinematics + "momenta"),
+                    alpha_s,
+                    counter_factor,
+                    _nlo_power
+                ),
+                lum
+            };
+        };
+    // the MC counterterm of each connection at the event, with the
+    // luminosity of its momentum fractions and the factor of the flow
+    ValueVec mc_columns = fb.unstack(parts.at("mc_counterterm"));
+    std::vector<Line> mc_lines;
+    for (std::size_t c = 0; c < 2; ++c) {
+        mc_lines.push_back(
+            Line{
+                weight(
+                    mc_columns.at(c),
+                    values.at("weight"),
+                    values.at("momenta"),
+                    event_alpha_s,
+                    mc_factor,
+                    _nlo_power
+                ),
+                mc_lum.at(c)
+            }
+        );
+    }
+    std::vector<Line> s_lines{
+        event_line(real_s),
+        counter_line(parts.at("soft_s"), "soft_", born_alpha_s, soft_lum),
+        counter_line(
+            parts.at("collinear_s"), "collinear_", collinear_alpha_s, collinear_lum
+        ),
+        counter_line(
+            parts.at("soft_collinear_s"),
+            "soft_collinear_",
+            born_alpha_s,
+            soft_collinear_lum
+        ),
+        mc_lines.at(0),
+        mc_lines.at(1),
+    };
+    std::vector<Line> h_lines{
+        event_line(real_h),
+        counter_line(parts.at("soft_h"), "soft_", born_alpha_s, soft_lum),
+        counter_line(
+            parts.at("collinear_h"), "collinear_", collinear_alpha_s, collinear_lum
+        ),
+        counter_line(
+            parts.at("soft_collinear_h"),
+            "soft_collinear_",
+            born_alpha_s,
+            soft_collinear_lum
+        ),
+    };
+    // the H event takes minus the MC counterterms
+    for (auto& line : mc_lines) {
+        h_lines.push_back(Line{fb.mul(line.weight, full(-1.)), line.luminosity});
+    }
+    // per real flavor of the row the sum of the lines
+    auto event = [&](const std::vector<Line>& lines) {
+        ValueVec flavors(_real_flavor_count, full(0.));
+        for (const auto& line : lines) {
+            ValueVec lums = real_flavors(line.luminosity);
+            for (std::size_t r = 0; r < _real_flavor_count; ++r) {
+                flavors.at(r) = fb.add(flavors.at(r), fb.mul(line.weight, lums.at(r)));
+            }
+        }
+        return fb.stack(flavors);
+    };
+    ValueVec s_blocks = split(event(s_lines));
+    ValueVec h_blocks = split(event(h_lines));
+    // the lines per real flavor in the order of LINE_TYPES, the MC
+    // counterterms summed over the connections
+    auto line_flavors = [&](const Line& line) {
+        ValueVec lums = real_flavors(line.luminosity), columns;
+        for (std::size_t r = 0; r < _real_flavor_count; ++r) {
+            columns.push_back(fb.mul(line.weight, lums.at(r)));
+        }
+        return fb.stack(columns);
+    };
+    Value mc_s = fb.add(line_flavors(mc_lines.at(0)), line_flavors(mc_lines.at(1)));
+    Value lines = fb.stack(
+        {line_flavors(h_lines.at(0)),
+         line_flavors(s_lines.at(0)),
+         mc_s,
+         fb.sub(
+             fb.full({0., batch_size, static_cast<me_int_t>(_real_flavor_count)}), mc_s
+         ),
+         line_flavors(s_lines.at(1)),
+         line_flavors(s_lines.at(2)),
+         line_flavors(s_lines.at(3)),
+         line_flavors(h_lines.at(1)),
+         line_flavors(h_lines.at(2)),
+         line_flavors(h_lines.at(3))}
+    );
+
+    // the n-body part at the n-body configuration: the Born, the soft-virtual
+    // part and the virtual with the virtual trick, where its soft
+    // counter-event passes the cuts
+    std::size_t nb = _nbody_configuration;
+    auto nbody_of = [&](Value value) { return split(value).at(nb); };
+    Value nbody_momenta = nbody_of(values.at("born_momenta"));
+    Value nbody_weight = nbody_of(values.at("born_weight"));
+    Value nbody_cut = nbody_of(soft_cut);
+    Value nbody_born = nbody_of(born);
+    Value nbody_color = nbody_of(color);
+    Value nbody_alpha_s = nbody_of(born_alpha_s);
+    Value nbody_channel = nbody_of(channel_weight);
+    Value nbody_lum = nbody_of(born_lum);
+    Value nbody_ren = nbody_of(born_scales.at("ren_scale"));
+    auto point_full = [&](double value) { return fb.full({value, points}); };
+    Value evaluated_points =
+        fb.nonzero(fb.mul(fb.mul(nbody_cut, nbody_weight), args.at("virtual_mask")));
+    Value loop_momenta = fb.batch_gather(evaluated_points, nbody_momenta);
+    Value loop_batch = fb.batch_size({loop_momenta});
+    auto point_scatter =
+        [&](Value indices, Value source, const std::vector<int>& shape) {
+            ValueVec full_args{0., points};
+            for (int size : shape) {
+                full_args.push_back(static_cast<me_int_t>(size));
+            }
+            return fb.batch_scatter(indices, fb.full(full_args), source);
+        };
+    Value evaluated = point_scatter(evaluated_points, fb.full({1., loop_batch}), {});
+    Value virtual_value = fb.full({0., points, static_cast<me_int_t>(o)});
+    if (_loop) {
+        auto loop = _loop->build_function(
+            fb,
+            {loop_momenta,
+             fb.full({NLO_UNIT_ALPHA_S, loop_batch}),
+             fb.full({_g_ew, loop_batch}),
+             fb.batch_gather(evaluated_points, nbody_ren)}
+        );
+        ValueVec finite;
+        for (Value loop_parts : fb.unstack(loop.at("loop"))) {
+            finite.push_back(fb.unstack(loop_parts).at(0));
+        }
+        virtual_value = point_scatter(evaluated_points, fb.stack(finite), {o});
+    }
+    auto soft_virtual = _soft_virtual.build_function(
+        fb,
+        {nbody_momenta,
+         nbody_born,
+         nbody_color,
+         point_full(NLO_UNIT_ALPHA_S),
+         point_full(_alpha),
+         nbody_ren,
+         nbody_of(born_scales.at("fact_scale1")),
+         nbody_of(born_scales.at("fact_scale2"))}
+    );
+    auto [used, approximations] = virtual_trick(
+        fb,
+        virtual_value,
+        nbody_born,
+        args.at("virtual_ratio"),
+        args.at("virtual_fraction"),
+        evaluated
+    );
+    // spread over the radiation as MadFKS does: by the soft counter-event of
+    // the n-body configuration over its volume xi_max s_hat / (16 pi^2),
+    // normalized by the cutoffs of the sampling of xi and y, so that it
+    // integrates to one over the random numbers of the radiation
+    Value nbody_soft_det = nbody_of(values.at("soft_det"));
+    Value s_born = fb.square(fb.obs_sqrt_s(nbody_momenta));
+    Value volume = fb.mul(
+        fb.mul(nbody_of(values.at("soft_xi_max")), s_born),
+        point_full(
+            (1. - FKS_SAMPLING_STINY) * (1. - FKS_SAMPLING_CTINY) /
+            (16. * std::numbers::pi * std::numbers::pi)
+        )
+    );
+    Value spread = fb.div(
+        nbody_soft_det,
+        fb.max(
+            fb.mul(nbody_weight, volume), point_full(std::numeric_limits<double>::min())
+        )
+    );
+    Value nbody_factor = fb.mul(fb.mul(nbody_channel, nbody_cut), spread);
+    auto nbody_part = [&](const ValueVec& virtual_columns) {
+        auto nbody_weight_of =
+            [&](Value coefficients, const std::vector<me_int_t>& powers) {
+                return fb.fks_contribution_weight(
+                    coefficients,
+                    nbody_weight,
+                    nbody_momenta,
+                    nbody_alpha_s,
+                    point_full(1.),
+                    nbody_factor,
+                    powers,
+                    static_cast<me_int_t>(_incoming)
+                );
+            };
+        Value nlo = nbody_weight_of(
+            plus(soft_virtual.at("soft_virtual"), fb.stack(virtual_columns)), _nlo_power
+        );
+        return fb.add(nbody_weight_of(nbody_born, _born_power), nlo);
+    };
+    Value nbody_with = nbody_part(used);
+    Value nbody_without = nbody_part(approximations);
+    Value born_lums = fb.select(nbody_lum, _born_flavors);
+    // the n-body lines: the Born, the soft-virtual part and the virtual
+    auto nbody_line = [&](Value coefficients, const std::vector<me_int_t>& powers) {
+        return fb.fks_contribution_weight(
+            coefficients,
+            nbody_weight,
+            nbody_momenta,
+            nbody_alpha_s,
+            point_full(1.),
+            nbody_factor,
+            powers,
+            static_cast<me_int_t>(_incoming)
+        );
+    };
+    ValueVec nbody_parts{
+        nbody_line(nbody_born, _born_power),
+        nbody_line(soft_virtual.at("soft_virtual"), _nlo_power),
+        nbody_line(fb.stack(used), _nlo_power),
+    };
+    ValueVec nbody_flavors, nbody_residuals, nbody_lines;
+    for (Value lum : fb.unstack(born_lums)) {
+        nbody_flavors.push_back(fb.mul(nbody_with, lum));
+        nbody_residuals.push_back(fb.mul(fb.sub(nbody_with, nbody_without), lum));
+    }
+    for (Value part : nbody_parts) {
+        ValueVec columns;
+        for (Value lum : fb.unstack(born_lums)) {
+            columns.push_back(fb.mul(part, lum));
+        }
+        nbody_lines.push_back(fb.stack(columns));
+    }
+
+    // the S events per flavor of the Born, the H events per configuration and
+    // real flavor
+    ValueVec s_flavors = nbody_flavors;
+    for (std::size_t c = 0; c < count; ++c) {
+        ValueVec columns = fb.unstack(s_blocks.at(c));
+        for (std::size_t r = 0; r < _real_born_flavors.at(c).size(); ++r) {
+            auto f = _real_born_flavors.at(c).at(r);
+            s_flavors.at(f) = fb.add(s_flavors.at(f), columns.at(r));
+        }
+    }
+    Value s_weights = fb.stack(s_flavors);
+    Value weight_sum = fb.reduce_sum(s_weights);
+    Value abs_sum = fb.reduce_sum(fb.abs(s_weights));
+    for (Value block : h_blocks) {
+        weight_sum = fb.add(weight_sum, fb.reduce_sum(block));
+        abs_sum = fb.add(abs_sum, fb.reduce_sum(fb.abs(block)));
+    }
+    Value residual = fb.reduce_sum(fb.stack(nbody_residuals));
+
+    // per configuration its value, the Born and the drawn flow of the point
+    auto per_configuration = [&](Value value) { return fb.stack(split(value)); };
+    NamedVector<Value> out;
+    out.push_back("weight", weight_sum);
+    out.push_back("abs_weight", abs_sum);
+    out.push_back("s_weights", s_weights);
+    out.push_back("h_weights", fb.stack(h_blocks));
+    out.push_back("nbody_weights", fb.stack(nbody_flavors));
+    out.push_back("s_configuration_weights", fb.stack(s_blocks));
+    out.push_back("lines", per_configuration(lines));
+    out.push_back("nbody_lines", fb.stack(nbody_lines));
+    out.push_back("probne", per_configuration(probne));
+    out.push_back("color_flow", nbody_of(color_flow));
+    out.push_back("color_flow_factor", nbody_of(flow_factor));
+    for (auto name : {"reference_scale", "scale_min", "scale_max", "scale_hard"}) {
+        out.push_back(name, nbody_of(shower.at(name)));
+    }
+    out.push_back("virtual_residual", residual);
+    out.push_back("virtual", virtual_value);
+    out.push_back("born", nbody_born);
+    out.push_back("evaluated", evaluated);
+    out.push_back("momenta", per_configuration(values.at("momenta")));
+    out.push_back("x1", per_configuration(values.at("x1")));
+    out.push_back("x2", per_configuration(values.at("x2")));
+    out.push_back("born_momenta", nbody_momenta);
+    out.push_back("born_x1", nbody_of(values.at("born_x1")));
+    out.push_back("born_x2", nbody_of(values.at("born_x2")));
+    return out;
+}

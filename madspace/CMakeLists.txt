@@ -283,6 +283,7 @@ add_library(
     src/nlo/mcatnlo_born.cpp
     src/nlo/mcatnlo_color_flow.cpp
     src/nlo/mcatnlo_counterterm.cpp
+    src/nlo/mcatnlo_integrand.cpp
     src/nlo/mcatnlo_scale.cpp
     src/nlo/mcatnlo_subtraction.cpp
     src/phasespace/phasespace.cpp
@@ -372,6 +373,7 @@ add_library(
     include/madspace/nlo/mcatnlo_born.hpp
     include/madspace/nlo/mcatnlo_color_flow.hpp
     include/madspace/nlo/mcatnlo_counterterm.hpp
+    include/madspace/nlo/mcatnlo_integrand.hpp
     include/madspace/nlo/mcatnlo_scale.hpp
     include/madspace/nlo/mcatnlo_subtraction.hpp
     include/madspace/phasespace/phasespace.hpp

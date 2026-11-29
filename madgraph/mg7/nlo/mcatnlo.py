@@ -1,0 +1,310 @@
+"""The MC@NLO integrand of madspace on an aMC@NLO output: per subprocess (a P*
+directory) and Born channel of MadFKS the MCatNLOChannelIntegrand of
+madspace, with the matrix elements of the Fortran provider (nlo/provider.py)
+as UMAMI libraries (nlo/libraries.py) and the PDFs, alpha_s, scales and cuts
+of the run card, as sigintF of driver_mintMC.f evaluates a point: the
+explicit sum over the FKS configurations (FKSExplicitSum), the MC
+counterterms at the sampled color flow of the Born (MCSubtractionAtFixedFlow),
+the S event of each flavor of the Born and the H event of each configuration
+and real flavor.
+
+A point is a Born of the channel and the variables of the radiation, which
+every FKS configuration shares. The Born mapping is that of the channel
+without the floor on sqrt(s_hat) of the final-state emitters (one Born for
+all configurations, as MadFKS checks with FKSExplicitSum), with the bound of
+the cuts on s_hat as the lower bound of the real emission of the incoming
+emitters and as the shift of the sampling of s_hat.
+
+Covered: QCD corrections of hadron or lepton beams, Pythia8 and Herwig7
+(Herwig7 without a massive outgoing emitter, as MadFKS). Not covered yet:
+dressed leptons, elastic photons, QED corrections, extra counterterms, tagged
+photons, the scale of the user, the Sudakov approximation of the EW
+corrections, the resonance-local recoil and MC@NLO-Delta.
+"""
+
+import math
+import os
+
+from madgraph.mg7.nlo.core import (
+    born_cuts,
+    born_topology,
+    check_dressed,
+    integer,
+    madspace,
+    real,
+    run_cuts,
+    scale_parameters,
+)
+from madgraph.mg7.nlo.provider import FortranProvider
+
+SHOWERS = ("PYTHIA8", "HERWIG7")
+
+
+class MCatNLOSubprocessIntegrand:
+    """The MC@NLO integrand of one subprocess (a P* directory) of an aMC@NLO
+    output, per Born channel of MadFKS.
+
+    Args:
+        directory: the P* directory.
+        run_card: the run card by lower-case names (read_run_card of
+            nlo.core), with parton_shower the shower.
+        param_card: the param card as read_param_card of nlo.core gives it.
+        couplings: the Couplings of the run (nlo.core).
+        context: the context of the libraries.
+        n_f, n_l: the light quarks and massless leptons of the model.
+        color_flows: the color flows of the Born and whether each is
+            leading, those of fks_configurations.json by default
+            (born_color_flows of madspace.nlo.mcatnlo).
+        configurations: the content of fks_configurations.json in place of
+            that of the subprocess, with the same FKS configurations and
+            matrix elements, for its flavors.
+
+    Raises:
+        NotImplementedError: for what the module does not cover.
+    """
+
+    def __init__(
+        self,
+        directory,
+        run_card,
+        param_card,
+        couplings,
+        context,
+        n_f,
+        n_l,
+        color_flows=None,
+        configurations=None,
+    ):
+        ms = madspace()
+        from madspace.nlo import nlo_scale
+        from madspace.nlo.fks import (
+            fks_configuration_mapping,
+            fks_configurations,
+            fks_coupling_orders,
+            fks_cuts,
+            fks_soft_virtual,
+            fks_splitting_kernels,
+            fks_subtraction,
+        )
+        from madspace.nlo.mcatnlo import (
+            born_color_flows,
+            mcatnlo_born,
+            mcatnlo_luminosity,
+            mcatnlo_shower_scale,
+            mcatnlo_spin_vector,
+            mcatnlo_subtraction,
+        )
+
+        self.name = os.path.basename(os.path.normpath(directory))
+        self.context = context
+        self.shower = str(run_card["parton_shower"]).upper()
+        if self.shower not in SHOWERS:
+            raise NotImplementedError(
+                f"nlo.mcatnlo: the shower {self.shower}, not one of {SHOWERS}"
+            )
+        check_dressed(directory, run_card)
+        beams = (integer(run_card["lpp1"]), integer(run_card["lpp2"]))
+        if abs(beams[0]) not in (0, 1) or abs(beams[1]) not in (0, 1):
+            raise NotImplementedError(
+                f"nlo.mcatnlo: beams {beams}, only hadrons or leptons without "
+                "densities"
+            )
+        scales = scale_parameters(run_card)
+        if scales["dynamical_scale_choice"] in (0, 10):
+            raise NotImplementedError("nlo.mcatnlo: the scale of the user")
+        self.provider = FortranProvider(directory)
+        self.configurations = data = configurations or self.provider.fks_configurations
+        self.incoming = data["nincoming"]
+        refused = None
+        if self.incoming != 2:
+            refused = "decays"
+        elif any(list(c["splitting_type"]) != ["QCD"] for c in data["configurations"]):
+            refused = "QCD corrections only"
+        elif self.provider.tagged_factors() is not None:
+            refused = "tagged photons"
+        elif self.provider.ew_sudakov_info() is not None:
+            refused = "the Sudakov approximation"
+        if refused is not None:
+            self.provider.close()
+            raise NotImplementedError(f"nlo.mcatnlo: {refused}")
+        _, self.alpha, _ = self.provider.couplings()
+        born_pdgs = data["born_pdgs"]
+        masses = [
+            float(param_card["mass"].get(str(abs(pdg)), 0.0)) for pdg in born_pdgs
+        ]
+        self.energy = energy = 2 * math.sqrt(
+            real(run_card["ebeam1"]) * real(run_card["ebeam2"])
+        )
+        leptonic = beams == (0, 0)
+        self.beams = beams
+        # one Born for all configurations: the bound of the cuts on s_hat is
+        # the lower bound of the incoming emitters and the shift of s_hat
+        cuts = born_cuts(born_pdgs, run_card)
+        floor = 0.0
+        if cuts is not None and not leptonic:
+            floor = ms.fks_sqrt_s_hat_min(cuts, masses[self.incoming :])
+        channels = self.provider.channels()
+        mappings = [
+            ms.PhaseSpaceMapping(
+                born_topology(masses, self.incoming, channel),
+                energy,
+                leptonic=leptonic,
+                s_hat_shift=floor**2 if floor > 0 else None,
+            )
+            for channel in channels
+        ]
+        self.born_mapping = born = mappings[0]
+        self.mappings = [
+            fks_configuration_mapping(mapping, data, s_hat_min=floor**2)
+            for mapping in mappings
+        ]
+        self.kinematics = [ms.FKSKinematics(mapping) for mapping in self.mappings]
+        self.dimension = self.kinematics[0].arg_types()["random"].shape[0]
+        self.kernels = fks_splitting_kernels(born, data)
+        self.subtraction = fks_subtraction(born, data, mcatnlo=True, n_f=n_f)
+        self.soft_virtual = fks_soft_virtual(born, data, n_l=n_l, n_f=n_f)
+        self.orders = fks_coupling_orders(data)
+        self.cuts = fks_cuts(born, data, **run_cuts(run_card))
+        self.scale = nlo_scale(len(born_pdgs) + 1, self.incoming, **scales)
+        self.running_coupling = couplings.running
+        (
+            self.luminosity,
+            self.real_flavors,
+            self.born_flavors,
+            self.real_born_flavors,
+        ) = mcatnlo_luminosity(
+            data, pdf_grid=None if leptonic else couplings.pdf, beams=beams
+        )
+        flows, leading = color_flows or born_color_flows(data)
+        self.color_flow = ms.MCatNLOColorFlow([bool(flag) for flag in leading])
+        self.spin_vector = mcatnlo_spin_vector(born, data)
+        self.mc_born = mcatnlo_born(born, data)
+        self.counterterm = ms.MCatNLOCounterterm(
+            fks_configurations(born, data),
+            flows,
+            list(born.external_masses()),
+            len(data["orders"]["nlo"]),
+            self.shower,
+        )
+        self.split = mcatnlo_subtraction(born, data)
+        mass_block = {int(pdg): float(m) for pdg, m in param_card["mass"].items()}
+        self.shower_scale = mcatnlo_shower_scale(
+            born_pdgs,
+            channels,
+            mass_block,
+            leptonic,
+            real(run_card["ebeam1"]) + real(run_card["ebeam2"]),
+            shower_scale_factor=real(run_card.get("shower_scale_factor", 1.0)),
+            max_jet_flavor=integer(run_card["maxjetflavor"]),
+            bw_cutoff=real(run_card.get("bwcutoff", 15.0)),
+        )
+        # the n-body part at the first configuration with a soft singularity,
+        # as proc_map(group, 1) of driver_mintMC.f
+        self.nbody_configuration = next(
+            k
+            for k, c in enumerate(data["configurations"])
+            if c["real_pdgs"][c["i_fks"] - 1] in (21, 22)
+        )
+        self.channel_count = len(channels)
+        self.configuration_count = len(data["configurations"])
+        self.nlo_count = len(data["orders"]["nlo"])
+        self.born_count = len(data["orders"]["born"])
+        self.born_pdgs = born_pdgs
+
+    def channel_dimension(self, index):
+        return self.dimension
+
+    def channel_name(self, index):
+        return f"{self.name} channel {index + 1}"
+
+    def libraries(self, context):
+        """The MatrixElementApi of the matrix elements of the provider as
+        UMAMI libraries in the context (ProviderLibraries of
+        nlo/libraries.py, added once)."""
+        from madgraph.mg7.nlo.libraries import ProviderLibraries
+
+        if getattr(self, "_libraries", None) is None:
+            self._libraries = ProviderLibraries(self.provider, self.name)
+            self._apis = self._libraries.add_to(context)
+        return self._apis
+
+    def channel_integrand(self, channel, context):
+        """The MCatNLOChannelIntegrand of a channel, with the matrix elements
+        of the provider as UMAMI libraries in the context. The libraries
+        evaluate at the e of the model, so that the blocks are those of the
+        provider."""
+        return madspace().MCatNLOChannelIntegrand(
+            **self.channel_arguments(channel, context)
+        )
+
+    def channel_arguments(self, channel, context):
+        """The arguments of the MCatNLOChannelIntegrand of a channel by name,
+        as channel_integrand takes them."""
+        ms = madspace()
+        element = ms.MatrixElement
+        apis = self.libraries(context)
+        born_outputs = [
+            element.squared_orders_out,
+            element.diagram_amp2_out,
+            element.spin_correlated_out,
+            element.color_flow_weights_out,
+        ]
+        if self._libraries.has_color:
+            born_outputs.append(element.color_correlated_out)
+        born = element(
+            apis["born_mcatnlo"],
+            [
+                element.momenta_in,
+                element.alpha_s_in,
+                element.g_ew_in,
+                element.spin_legs_in,
+                element.spin_vectors_in,
+            ],
+            born_outputs,
+        )
+        reals = [
+            element(
+                api,
+                [element.momenta_in, element.alpha_s_in, element.g_ew_in],
+                [element.squared_orders_out],
+            )
+            for api in apis["reals"]
+        ]
+        loop = element(
+            apis["loop"],
+            [element.momenta_in, element.alpha_s_in, element.g_ew_in, element.scale_in],
+            [element.loop_out],
+        )
+        return dict(
+            kinematics=self.kinematics[channel],
+            kernels=self.kernels,
+            subtraction=self.subtraction,
+            soft_virtual=self.soft_virtual,
+            orders=self.orders,
+            shower_scale=self.shower_scale,
+            color_flow=self.color_flow,
+            spin_vector=self.spin_vector,
+            mc_born=self.mc_born,
+            counterterm=self.counterterm,
+            split=self.split,
+            cuts=self.cuts,
+            scale=self.scale,
+            running_coupling=self.running_coupling,
+            luminosity=self.luminosity,
+            real_flavors=self.real_flavors,
+            born_flavors=self.born_flavors,
+            real_born_flavors=self.real_born_flavors,
+            born=born,
+            reals=reals,
+            loop=loop,
+            real_indices=self._libraries.real_indices(),
+            spin_legs=self._libraries.spin_legs(),
+            color_representations=apis["born"].color_representations(),
+            channel=channel,
+            nbody_configuration=self.nbody_configuration,
+            g_ew=self._libraries.e,
+            alpha=self.alpha,
+        )
+
+    def close(self):
+        self.provider.close()

@@ -35,6 +35,8 @@ on the side of the caller.
   (color_flow_weights, one per colour flow of the color count), jamp2 of the
   Born as FortranProvider.color_flows gives it, with which MC@NLO picks the
   colour flow of the Born among the leading ones. It takes g_ew = e only.
+- born_mcatnlo: the born with color_flow_weights as well, the Born of the
+  MC@NLO integrand.
 - ew_sudakov: with --ewsudakov, the blocks of the Sudakov approximation of
   the EW corrections per helicity combination of the Born (the provisional
   ew_sudakov outputs of umami.h): the base amplitude squared at the LO1 and
@@ -239,14 +241,27 @@ class ProviderLibraries:
             particle_count=n,
             name=f"reference scale at the Born of {self.name}",
         )
-        # the weights of the colour flows of the Born, for MC@NLO
+        # the weights of the colour flows of the Born, for MC@NLO, alone and
+        # with the outputs of the Born
+        color_count = provider.color_flow_count()
         self.color_flows = PythonFunction(
             self._color_flows,
             ["momenta", "alpha_s", "g_ew"],
             ["color_flow_weights"],
             particle_count=n,
-            color_count=provider.color_flow_count(),
+            color_count=color_count,
             name=f"colour flows of {self.name}",
+        )
+        self.born_mcatnlo = PythonFunction(
+            self._born_mcatnlo,
+            ["momenta", "alpha_s", "g_ew", "spin_legs", "spin_vectors"],
+            [*born_outputs, "color_flow_weights"],
+            particle_count=n,
+            diagram_count=provider.channel_count,
+            squared_order_count=self.born_orders,
+            color_representations=self.color_representations,
+            color_count=color_count,
+            name=f"born of {self.name} with colour flows",
         )
         # the blocks of the Sudakov approximation of the EW corrections
         self.ew_sudakov = None
@@ -304,8 +319,9 @@ class ProviderLibraries:
         list by real matrix element), loop, extras (a list by extra
         counterterm), scale, born_plain (the Born without the spin inputs and
         output), born_scale (the reference scale at the Born), color_flows
-        (the weights of the colour flows of the Born) and ew_sudakov (None
-        without --ewsudakov)."""
+        (the weights of the colour flows of the Born), born_mcatnlo (the
+        Born with them, for MC@NLO) and ew_sudakov (None without
+        --ewsudakov)."""
         return dict(
             born=context.add_matrix_element(self.born),
             reals=[context.add_matrix_element(real) for real in self.reals],
@@ -315,6 +331,7 @@ class ProviderLibraries:
             born_plain=context.add_matrix_element(self.born_plain),
             born_scale=context.add_matrix_element(self.born_scale),
             color_flows=context.add_matrix_element(self.color_flows),
+            born_mcatnlo=context.add_matrix_element(self.born_mcatnlo),
             ew_sudakov=(
                 None
                 if self.ew_sudakov is None
@@ -477,6 +494,10 @@ class ProviderLibraries:
         with self.lock:
             weights = provider.color_flows(momenta)
         return np.ascontiguousarray(weights)
+
+    def _born_mcatnlo(self, momenta, alpha_s, g_ew, legs, vectors):
+        values = self._born(momenta, alpha_s, g_ew, legs, vectors)
+        return (*values, self._color_flows(momenta, alpha_s, g_ew))
 
     def _ew_sudakov(self, momenta, alpha_s, g_ew):
         provider = self.provider
