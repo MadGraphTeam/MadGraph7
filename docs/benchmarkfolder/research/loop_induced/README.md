@@ -1,8 +1,8 @@
 # Loop-induced processes with bound states
 
 MadLoop's one-loop amplitude squared |M|^2 of processes whose lowest order is
-one loop (`[sqrvirt=QCD]`), with S-wave bound states and at most one P-wave
-bound state: the loop amplitudes of every constituent helicity configuration
+one loop (`[sqrvirt=QCD]`), with S-wave bound states and at most two P-wave
+bound states: the loop amplitudes of every constituent helicity configuration
 are projected on the bound states and then squared (`docs/onia_loop.md`,
 "Loop-induced processes"). TIRust pin 6ba4b53.
 
@@ -12,7 +12,9 @@ are projected on the bound states and then squared (`docs/onia_loop.md`,
   constituents (ordinary integrals, also for COLLIER). Results in
   `data/li_results.json`.
 - `pw_fd.py`: a P wave against finite differences of the S-wave
-  amplitudes of the same constituents. Results in `data/pw_fd_results.txt`.
+  amplitudes of the same constituents, and two P waves against those of
+  one-P-wave amplitudes (finite part and 1/eps). Results in
+  `data/pw_fd_results.txt` and `data/pw2_fd_results.txt`.
 - `helac_psiY.py`: g g > Jpsi Upsilon against HELAC-Onia (at
   `/shared/external/madfks_onia/HELAC-Onia-2.8.9`). Results in
   `data/helac_psiY.json`.
@@ -79,6 +81,49 @@ QED=1 leaves out the photon exchange.
   apply; polynomials in q (degree 2 to 4) give the threshold value to
   1e-5..1e-4.
 
+## Two P waves: chib0 > hc a and chib2 > hc a
+
+`chib0(1|3P01) > hc(1|1P11) a QED=1 / t t~ [sqrvirt=QCD]` (62 loop
+diagrams; C parity: + > (-)(-)) and chib2 > hc a. The b b~ singlet couples
+to two gluons, which make the c c~ pair with the photon.
+
+- **The infrared pole.** Unlike S waves and a single P wave, the amplitude
+  has a 1/eps pole: a soft gluon between the two pairs couples to their
+  colour dipoles (the dipole-dipole exchange of He, Kniehl and Wang,
+  arXiv:1809.07993, the two-P-wave virtual of `../two_pwave`) and leaves
+  the tree level of the pairs in S-wave octets, b b~[3S1(8)] > c c~[1S0(8)]
+  a, which NRQCD absorbs into the colour-octet contributions. Per projected
+  amplitude A = a1/eps + a0: |M|^2 has ANS(1) = |a0|^2, ANS(2) = 2 Re(a1
+  a0*) and ANS(3) = |a1|^2; for chib0 > hc a, 1/eps -0.188 and 1/eps^2
+  0.0248 of |M|^2 (ANS(3) >= ANS(2)^2/(4 ANS(1)), as for one pole), for
+  chib2 > hc a -0.066 and 0.026.
+- chib0 > hc a: |M|^2 = 3.9407220493274e-09 at rest and boosted (1.2e-14),
+  in both loop directions and QP (3e-14), finite part and poles alike
+  (`li_check.py`); the helicity configurations add up (2e-16). chib2 > hc
+  a: |M|^2 = 3.4912752481671e-09, rest and boosted to 7e-14, QP to 3e-14.
+- **Finite differences** (`pw_fd.py`): the projected amplitudes, finite
+  part and 1/eps part, against the derivative of the one-P-wave amplitudes
+  of the same constituents, with the other pair still a P wave: of
+  chib0 > etac a and chib2 > etac a in the relative momentum of the c c~
+  pair (K=2, the spin singlet 1P1 against 1S0), and of Upsilon > hc a in
+  that of the b b~ pair (K=1, 3P0 and 3P2 against 3S1). Colour-weighted
+  amplitudes, FD vs dual:
+
+| Case | K | h (GeV) | finite part | 1/eps |
+|---|---|---|---|---|
+| chib0 > hc a | 2 | 3e-4 / 1e-4 / 3e-5 | 1.2e-8 / 1.4e-9 / 1.7e-10 | 1.1e-8 / 1.2e-9 / 1.8e-10 |
+| chib0 > hc a | 1 | 1e-4 / 3e-5 | 2.5e-8 / 5.6e-7 | 4.9e-8 / 6.2e-7 |
+| chib2 > hc a | 2 | 3e-4 / 1e-4 / 3e-5 | 1.4e-8 / 1.8e-9 / 2.5e-9 | 1.8e-8 / 2.0e-9 / 2.0e-10 |
+| chib2 > hc a | 1 | 1e-4 / 3e-5 | 5.5e-8 / 5.0e-7 | 1.1e-7 / 5.7e-7 |
+
+  At h = 1e-3 GeV (K=2) and 3e-4 GeV (K=1) TIRust refuses some integrals of
+  a doubled line of the one-P-wave output (return code 410); below 1e-4 GeV
+  the rounding of the b b~ differences grows. The one-P-wave amplitudes
+  with a relative momentum q have a pole too (of order q, the dipole of
+  the differentiated pair with the two constituents of the other one).
+- The relative-momentum scan of `li_check.py` is left out: with the pole,
+  |M|^2(q) is not analytic at q = 0.
+
 ## g g > Jpsi Upsilon
 
 `g g > Jpsi(1|3S11) Upsilon(1|3S11) QED=0 / t t~ [sqrvirt=QCD]`, 1239 loop
@@ -134,7 +179,11 @@ The threshold value itself is the one HELAC-Onia computes at q = 0.
 
 ## Running it
 
-- `LI_WORK=DIR python3 -I li_check.py ups_etac_a gg_jpsi_ups` (outputs in DIR).
+- `LI_WORK=DIR python3 -I li_check.py ups_etac_a gg_jpsi_ups chib0_jpsi_a
+  chib0_hc_a` (outputs in DIR).
+- `python3 -I pw_fd.py PWAVE_OUT SWAVE_OUT K H...`, the outputs built with
+  `tools/onia_loop_check.py` (`output_process`, `build_driver`; TIRust with
+  raised propagator powers).
 - HELAC-Onia: built in a scratch copy (the HELAC-Onia tree unchanged):
   - LoopTools from `vendor/looptools/LoopTools`, as its `install_LT`
     (`./configure --prefix=...; make; make install`, lib64 renamed lib). On

@@ -1015,9 +1015,10 @@ def pwave_coef_construction_calls(calls, npwave=1, loop_induced=False):
        D2WL' = U(D2WL,C0) + U(DWL,C2) + U(DWL2,C1) + U(WL,C3);
     the closed loops are merged by PW_CREATE_LOOP_COEFS2.
 
-    A loop-induced process (loop_induced, one P-wave state) reduces every
-    loop amplitude: PW_LI_CREATE_LOOP_COEFS keeps the derivative and the
-    value of each closed loop apart (onia_loop.f, ONIA_LI_PW_PASS)."""
+    A loop-induced process (loop_induced) reduces every loop amplitude:
+    PW_LI_CREATE_LOOP_COEFS keeps the derivative and the value of each
+    closed loop apart, PW2_LI_CREATE_LOOP_COEFS (two P-wave states) its four
+    components (onia_loop.f, ONIA_LI_PW_PASS)."""
 
     result = []
     for entry in calls:
@@ -1053,8 +1054,9 @@ def _pwave_coef_statements(statements, npwave=1, loop_induced=False):
                 u % ('WL', 'COEFS2', 'TWL'), add % 'DWL2',
                 u % ('WL', 'COEFS0', 'WL({b})')]).format(**d))
         elif create and npwave == 2:
-            result.append('CALL {pre}PW_CREATE_LOOP_COEFS2(WL({a}),DWL({a}),DWL2({a}),'
-                          'D2WL({a}),{rest})'.format(**create.groupdict()))
+            name = 'PW2_LI_CREATE_LOOP_COEFS' if loop_induced else 'PW_CREATE_LOOP_COEFS2'
+            result.append(('CALL {pre}' + name + '(WL({a}),DWL({a}),DWL2({a}),'
+                           'D2WL({a}),{rest})').format(**create.groupdict()))
         elif update:
             d = update.groupdict()
             d['rout'] = int(d['r']) + int(d['v'])

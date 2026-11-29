@@ -2070,13 +2070,6 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
     def check_onia_loop_output(self, matrix_element):
         """Refuse the loop outputs of processes with bound states that the
         onia layer (onia_loop.f) does not handle."""
-        if not matrix_element.get('processes')[0].get('has_born') and \
-           loop_onia.npwave(matrix_element) > 1:
-            # one P-wave state: the value and the derivative of every loop
-            # amplitude are reduced (ONIA_LI_PW_PASS); two would need the
-            # four dual components of each
-            raise loop_onia.OniaLoopError('Loop-induced processes with two P-wave bound '
-                                          'states are not supported yet.')
         process = matrix_element.get('processes')[0]
         if process.get('has_born') and not len(matrix_element.get('born_color_basis')):
             # e.g. Upsilon > etac a [virt=QCD]: the one-gluon diagrams between

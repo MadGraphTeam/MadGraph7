@@ -5139,18 +5139,21 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
 
     def test_quarkonium_loop_induced_standalone(self):
         """Loop-induced processes with bound states: Upsilon > etac a and,
-        with a P wave, chib0 > Jpsi a [sqrvirt=QCD] (QED=1: the one-gluon
-        diagrams between the two colour singlets vanish, and the photon
-        exchange of QED=3 is left out). MadLoop projects the loop amplitudes
-        of all constituent helicities on the bound states before squaring
-        them (onia_loop.f, ONIA_LI_ADD; for the P wave the derivative and the
-        value of every loop amplitude, ONIA_LI_PW_PASS):
+        with P waves, chib0 > Jpsi a and chib0 > hc a [sqrvirt=QCD] (QED=1:
+        the one-gluon diagrams between the two colour singlets vanish, and
+        the photon exchange of QED=3 is left out). MadLoop projects the loop
+        amplitudes of all constituent helicities on the bound states before
+        squaring them (onia_loop.f, ONIA_LI_ADD; for a P wave the derivative
+        and the value of every loop amplitude, for two P waves their four
+        components, ONIA_LI_PW_PASS):
         - |M|^2 at rest and boosted, in the stability test and in quadruple
           precision, the reference values of
           docs/benchmarkfolder/research/loop_induced (where COLLIER's limit
           q -> 0 of the relative momentum confirms the S wave to 1.3e-9, and
-          finite differences of the S-wave amplitudes the P wave to 3e-8);
-        - no poles;
+          finite differences of the S-wave amplitudes the P wave to 3e-8,
+          of the one-P-wave amplitudes the two P waves to 3e-8);
+        - no poles, but with two P waves those of the dipole-dipole exchange
+          (their reference values);
         - the physical helicity configurations add up to the summed result;
         - '[virt=QCD]' of the same process is refused at output (its Born
           vanishes by colour, and so would its virtual)."""
@@ -5164,10 +5167,13 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
             self.skipTest('TIRust is not installed (install tirust)')
 
         process = 'Upsilon(1|3S11) > etac(1|1S01) a QED=1 / t t~'
-        cases = [(process, 'onia_li', 1.211931708153667e-07, []),
+        raised = ['set tirust %s --no_save' % self.raised_power_tirust()]
+        cases = [(process, 'onia_li', 1.211931708153667e-07, [], None),
                  ('chib0(1|3P01) > Jpsi(1|3S11) a QED=1 / t t~', 'onia_li_pw',
-                  4.099733365998590e-08, ['set tirust %s --no_save' % self.raised_power_tirust()])]
-        for proc, name, reference, extra in cases:
+                  4.099733365998590e-08, raised, None),
+                 ('chib0(1|3P01) > hc(1|1P11) a QED=1 / t t~', 'onia_li_pw2',
+                  3.940722049327402e-09, raised, (-7.420591987608681e-10, 9.755937801814010e-11))]
+        for proc, name, reference, extra, poles in cases:
             outdir = onia_loop_check.output_process(
                 'loop_sm_onia-c_mass', proc + ' [sqrvirt=QCD]', pjoin(self.tmpdir, name),
                 extra=extra, regenerate=True)
@@ -5183,8 +5189,12 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
                     self.assertEqual(r['ret_code'] // 100, code, (proc, mode, r['ret_code']))
                     self.assertEqual(r['born'], 0.)
                     self.assertLess(abs(r['finite'] / reference - 1.), 1e-12, (proc, mode))
-                    self.assertLess(abs(r['single']) + abs(r['double']), 1e-12 * r['finite'],
-                                    (proc, mode))
+                    if poles is None:
+                        self.assertLess(abs(r['single']) + abs(r['double']),
+                                        1e-12 * r['finite'], (proc, mode))
+                    else:
+                        self.assertLess(abs(r['single'] / poles[0] - 1.), 1e-12, (proc, mode))
+                        self.assertLess(abs(r['double'] / poles[1] - 1.), 1e-12, (proc, mode))
             onia_loop_check.set_reduction(outdir, [9])
             hel = onia_loop_check.run_points_hel(pdir, points[:1], mu=masses[0])[0]
             self.assertLess(abs(sum(c['finite'] for c in hel['configs']) / hel['helavg'] /

@@ -606,8 +606,15 @@ C   Copy back to the coefficients computed in DP in the QP containers
 ## if(Onia and OniaPwave and LoopInduced) {
 C A loop-induced process with a P-wave bound state: for this direction the
 C reduction of the derivative of the loop amplitudes (pass 1) and, on the
-C first direction, of their value (pass 2), in quadruple precision
+C first direction, of their value (pass 2), in quadruple precision; with two P-wave states, for
+C this pair of directions, their mixed derivative (pass 1), and on the
+C pair of each pass their derivatives d/d eps1 (2) and d/d eps2 (3) and
+C their value (4)
+## if(OniaPwave2) {
+  DO ONIA_PASS=1,4
+## } else {
   DO ONIA_PASS=1,2
+## }
   IF (.NOT.%(proc_prefix)sMP_ONIA_LI_PW_PASS(H,ONIA_ILZ,ONIA_PASS,AMPL)) CYCLE
 ## }
 

@@ -65,8 +65,8 @@ This is what the MC over helicities of MadFKS uses.
 
 Supported: `[virt=QCD]` with S-wave bound states in the final state, and at
 most two P-wave bound states, the decays of bound states (below), and
-loop-induced processes with S-wave bound states and at most one P-wave bound
-state (`[sqrvirt=QCD]`, below). A P-wave output needs a TIRust installation with
+loop-induced processes with S-wave bound states and at most two P-wave bound
+states (`[sqrvirt=QCD]`, below). A P-wave output needs a TIRust installation with
 raised propagator powers (`raised_powers` in its metadata; `install tirust
 --update`), and must be output alone or with other P-wave processes: its
 HELAS library is in dual numbers.
@@ -142,7 +142,6 @@ Refused with an explanatory error:
 - a bound state in the initial state other than a decaying one alone in
   the initial state (2 > N);
 - the FKS modes `[QCD]` and `[real=QCD]` (developed on the `onia_fks` branch);
-- loop-induced processes (`[sqrvirt=QCD]`) with two P-wave bound states;
 - a `[virt=QCD]` process whose tree-level amplitude the colour projection
   removes (its virtual would vanish): it is loop-induced, `[sqrvirt=QCD]`;
 - `[virt=QED]`;
@@ -153,7 +152,7 @@ Refused with an explanatory error:
 ## Loop-induced processes
 
 A process whose lowest order is the one-loop amplitude, with S-wave bound
-states and at most one P-wave bound state, produced or decaying (checked on
+states and at most two P-wave bound states, produced or decaying (checked on
 colour singlets; the projection is that of the virtual for octets too):
 
 ```text
@@ -186,6 +185,34 @@ no Born, ANS(0) = 0), averaged and summed as at tree level.
   mixed component of the dual product of the spin projector and the
   amplitudes, sum [PR0 L1 + PR1 L0] (ONIA_LI_ADD_PW), squared as for S
   waves. The doubled lines need TIRust with raised propagator powers.
+- **Two P waves.** For each pair of directions IDIR = (L_z1, L_z2), four
+  passes (ONIA_LI_PW_PASS): the mixed derivative L3 of the loop amplitudes
+  (the loop numerators D2WL; a line doubled, with DWL2 eps1, DWL eps2 and
+  WL eps1.eps2; a line tripled and two lines doubled, with WL eps1 eps2:
+  the integral families of the two-P-wave virtual, ONIA_PW_DOUBLED), on one
+  pair per L_z1 the derivative L1 along eps1 (DWL, a line doubled with WL
+  eps1), on one pair per L_z2 the derivative L2 along eps2, and on one pair
+  the value L0. PW2_LI_CREATE_LOOP_COEFS keeps the four components of each closed
+  loop apart, and each pass builds its loop coefficients and polynomials
+  from them. The projected amplitudes are sum [PR_0 L3 + PR_2 L1 + PR_1 L2 +
+  PR_3 L0], with PR_c the components of the product of the two dual
+  projectors (ONIA_LI_ADD_PW). Only the pairs and passes with a non-zero
+  projector are computed (at most 9 + 3 + 3 + 1 reductions per helicity
+  configuration).
+- **Infrared pole of two P waves.** With two P-wave bound states the
+  loop-induced amplitude is not finite: a soft gluon between the two pairs
+  couples to their colour dipoles (the dipole-dipole exchange of He, Kniehl
+  and Wang, arXiv:1809.07993) and leaves the tree-level amplitude of the two
+  pairs in S-wave colour octets (b b~[3S1(8)] > c c~[1S0(8)] a for chib0 >
+  hc a), which NRQCD absorbs into the colour-octet contributions. Each
+  projected amplitude is A = a1/eps + a0, and SLOOPMATRIX returns the plain
+  one-loop result: ANS(1) = |a0|^2, the MS-bar subtracted |M|^2 at the NRQCD
+  scale mu_R, ANS(2) = 2 Re(a1 a0*) and ANS(3) = |a1|^2 (summed and
+  averaged as |M|^2). At an NRQCD scale mu_L the subtracted |M|^2 is
+  |a0 - a1 L|^2 = ANS(1) - L ANS(2) + L^2 ANS(3), L = ln(mu_R^2/mu_L^2).
+  SLOOPMATRIX says so once (INFO) instead of the warning of non-vanishing
+  poles; ONIA_IR_POLES does not predict this pole (it returns zero for
+  loop-induced processes).
 - **Threshold.** After the colour projection a loop-induced amplitude has no
   Coulomb singularity at one loop (a gluon between the two constituents of
   a pair would be a second loop): single colour-stripped loop amplitudes do
@@ -235,6 +262,18 @@ no Born, ANS(0) = 0), averaged and summed as at tree level.
     DP, 3e-16 QP) and the frames hold without them too, so only the finite
     differences test them. |M|^2 goes to the threshold value linearly in the
     relative momentum (-0.155 q/GeV).
+  - chib0 > hc a (two P waves; QED=1, 62 loop diagrams; the acceptance
+    test): |M|^2 = 3.9407220493274e-09, 1/eps -0.188 and 1/eps^2 0.0248 of
+    it, at rest and boosted to 1.2e-14, both loop directions and QP to
+    3e-14 (finite part and poles); the helicity configurations add up
+    (2e-16). Its projected amplitudes, finite part and 1/eps part, agree
+    with finite differences of the one-P-wave amplitudes of chib0 > etac a
+    (in the relative momentum of the c c~ pair) to 1.7e-10 at h = 3e-5 GeV,
+    and of Upsilon > hc a (that of the b b~ pair) to 2.5e-8 at 1e-4 GeV
+    (`pw_fd.py`; at h = 1e-3 and 3e-4 GeV TIRust refuses some integrals of
+    a doubled line of the one-P-wave outputs). chib2 > hc a (3P2):
+    3.4912752481671e-09, rest and boosted to 7e-14, QP to 3e-14, finite
+    differences to 1.8e-9 (c c~) and 5.5e-8 (b b~).
 
 ## Decays
 

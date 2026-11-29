@@ -6,7 +6,8 @@ points at sqrt(s) = ENERGY (productions):
 - the default mode (stability test) and the two loop directions (CTModeRun
   1, 2) in double precision, and quadruple precision (CTModeRun 4);
 - the poles: a lowest-order loop amplitude is finite (MadLoop's 1/eps and
-  1/eps^2 coefficients relative to |M|^2);
+  1/eps^2 coefficients relative to |M|^2), but with two P-wave bound states
+  (the dipole-dipole exchange);
 - the physical helicity configurations of SLOOPMATRIXHEL add up to
   ONIA_HELAVG times the summed result;
 - a reduction-independent check of the threshold integrals: with a
@@ -44,8 +45,15 @@ CASES = {
     # a doubled line, which only TIRust provides (no COLLIER in the scan)
     'chib0_jpsi_a': ('chib0(1|3P01) > Jpsi(1|3S11) a QED=1 / t t~', 'loop_sm_onia-c_mass',
                      True, [0, 1], None),
+    # two P waves: the mixed derivative, with lines tripled and two lines
+    # doubled; its amplitude has the infrared pole of the dipole-dipole
+    # exchange (README.md), so that the relative-momentum scan (q ln q near
+    # q = 0) is left out
+    'chib0_hc_a': ('chib0(1|3P01) > hc(1|1P11) a QED=1 / t t~', 'loop_sm_onia-c_mass',
+                   True, [0, 1], None),
 }
-PWAVE = ('chib0_jpsi_a',)
+PWAVE = ('chib0_jpsi_a', 'chib0_hc_a')
+NORELMOM = ('chib0_hc_a',)
 # the relative momenta (GeV): the q -> 0 fit (cubic in q^2) is good to 1e-9
 # from 0.03 to 0.3 GeV; from 0.2 to 0.6 GeV its truncation leaves 2e-6
 QS = [0.3, 0.2, 0.15, 0.1, 0.07, 0.05, 0.03]
@@ -99,7 +107,7 @@ def run_case(name):
     # the relative momentum: TIRust and COLLIER at q != 0, fitted in q^2
     direction = [0.48, 0.36, 0.8]
     scan = {}
-    for lib in ((9,) if name in PWAVE else (9, 7)):
+    for lib in (() if name in NORELMOM else (9,) if name in PWAVE else (9, 7)):
         olc.set_reduction(d, [lib], {'CTModeRun': 1})
         vals = []
         for q in QS:

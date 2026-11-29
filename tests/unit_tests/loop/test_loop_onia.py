@@ -134,14 +134,13 @@ class TestLoopOniaGeneration(unittest.TestCase):
         return mes.get_matrix_elements()[0]
 
     def test_refused_processes(self):
-        """Only [virt=QCD] with S-wave bound states and at most two P-wave
-        bound states, and [sqrvirt=QCD] (loop-induced) with at most one
-        P-wave bound state, are accepted."""
+        """Only [virt=QCD] and [sqrvirt=QCD] (loop-induced) with S-wave
+        bound states and at most two P-wave bound states are accepted."""
         refused = ['g g > etac(1|1S01) [QCD]',
                    'g g > etac(1|1S01) [real=QCD]',
-                   'g g > chic0(1|3P01) chic0(1|3P01) [sqrvirt=QCD]',
                    'g g > etac(1|1S01) [virt=QED]',
-                   'e+ e- > chic0(1|3P01) chic2(1|3P21) hc(1|1P11) [virt=QCD]']
+                   'e+ e- > chic0(1|3P01) chic2(1|3P21) hc(1|1P11) [virt=QCD]',
+                   'e+ e- > chic0(1|3P01) chic2(1|3P21) hc(1|1P11) [sqrvirt=QCD]']
         for process in refused:
             self.assertRaises(madgraph.InvalidCmd, lambda p=process: self.cmd.exec_cmd(
                               'generate %s' % p, printcmd=False, errorhandling=False))
@@ -527,6 +526,21 @@ class TestPwaveCoefficientCalls(unittest.TestCase):
             u % ('WL', 'COEFS0', 'WL(1,0,1,1)')])
         self.assertEqual(out[1], 'CALL ML5_0_PW_CREATE_LOOP_COEFS2(WL(1,0,1,2),DWL(1,0,1,2),'
                                  'DWL2(1,0,1,2),D2WL(1,0,1,2),2,4,1,2,1,92,H)')
+
+    def test_two_pwave_loop_induced_calls(self):
+        """A loop-induced process with two P-wave states: the closed loops keep
+        their four components apart (PW2_LI_CREATE_LOOP_COEFS, without the
+        colour and helicity arguments of amplitude reduction), in both
+        precisions."""
+        calls = ['CALL ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,2),2,4,1,2,1)']
+        out = loop_onia.pwave_coef_construction_calls(calls, npwave=2, loop_induced=True)
+        self.assertEqual(out, ['CALL ML5_0_PW2_LI_CREATE_LOOP_COEFS(WL(1,0,1,2),'
+                               'DWL(1,0,1,2),DWL2(1,0,1,2),D2WL(1,0,1,2),2,4,1,2,1)'])
+        out = loop_onia.pwave_dual_names(loop_onia.pwave_coef_construction_calls(
+            ['CALL MP_ML5_0_CREATE_LOOP_COEFS(WL(1,0,1,2),2,4,1,2,1)'], npwave=2,
+            loop_induced=True), mp=True)
+        self.assertEqual(out, ['CALL MP_ML5_0_PW2_LI_CREATE_LOOP_COEFS(WL(1,0,1,2),'
+                               'DWL(1,0,1,2),DWL2(1,0,1,2),D2WL(1,0,1,2),2,4,1,2,1)'])
 
     def test_mp_calls(self):
         """The quadruple-precision calls: MP_ updaters, MPPW names."""

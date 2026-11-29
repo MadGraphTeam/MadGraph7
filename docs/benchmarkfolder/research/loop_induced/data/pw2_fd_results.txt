@@ -1,0 +1,36 @@
+# pw_fd.py (research/loop_induced) on onia_loop after bd294d9474 (two P waves in loop-induced processes, uncommitted at the time), TIRust pin 6ba4b53, loop_sm_onia-c_mass (m_b 4.7, m_c 1.55), QED=1 / t t~, the decaying state at rest
+# two P waves against finite differences of one-P-wave amplitudes: K=2 (hc) against chib0(1|3P01) > etac(1|1S01) a, K=1 (chib0) against Upsilon(1|3S11) > hc(1|1P11) a
+# (h = 1e-3 GeV for K=2 and 3e-4 GeV for K=1: TIRust refuses some integrals of a doubled line of the one-P-wave output, return code 410; not listed)
+#### chib0_hc_a (K=2, companion chib0 > etac a)
+P-wave state 2 (J=1, S=0): |M|^2 from its projected amplitudes and CF 3.940722049327362e-09, MadLoop 3.940722049327361e-09 (2.2e-16)
+  1/eps of |M|^2 from the projected amplitudes -7.420591987608682e-10, MadLoop -7.420591987608681e-10 (2.2e-16)
+h = 3.0e-04 GeV: colour-weighted amplitudes |W_FD - W_dual|/|W_dual| 1.22e-08; |M|^2 FD / dual - 1 -1.17e-08
+    1/eps: colour-weighted amplitudes 1.07e-08; |M|^2 FD / dual - 1 -4.08e-09
+h = 1.0e-04 GeV: colour-weighted amplitudes |W_FD - W_dual|/|W_dual| 1.35e-09; |M|^2 FD / dual - 1 -1.23e-09
+    1/eps: colour-weighted amplitudes 1.20e-09; |M|^2 FD / dual - 1 -3.87e-10
+h = 3.0e-05 GeV: colour-weighted amplitudes |W_FD - W_dual|/|W_dual| 1.67e-10; |M|^2 FD / dual - 1 -6.67e-11
+    1/eps: colour-weighted amplitudes 1.79e-10; |M|^2 FD / dual - 1 -2.26e-11
+#### chib0_hc_a (K=1, companion Upsilon > hc a)
+P-wave state 1 (J=0, S=1): |M|^2 from its projected amplitudes and CF 3.940722049327362e-09, MadLoop 3.940722049327361e-09 (2.2e-16)
+  1/eps of |M|^2 from the projected amplitudes -7.420591987608682e-10, MadLoop -7.420591987608681e-10 (2.2e-16)
+h = 1.0e-04 GeV: colour-weighted amplitudes |W_FD - W_dual|/|W_dual| 2.47e-08; |M|^2 FD / dual - 1 -9.42e-10
+    1/eps: colour-weighted amplitudes 4.87e-08; |M|^2 FD / dual - 1 -4.62e-10
+h = 3.0e-05 GeV: colour-weighted amplitudes |W_FD - W_dual|/|W_dual| 5.63e-07; |M|^2 FD / dual - 1 +1.62e-12
+    1/eps: colour-weighted amplitudes 6.21e-07; |M|^2 FD / dual - 1 -6.91e-11
+#### chib2_hc_a (K=1, companion Upsilon > hc a)
+P-wave state 1 (J=2, S=1): |M|^2 from its projected amplitudes and CF 3.491275248167022e-09, MadLoop 3.491275248167019e-09 (8.9e-16)
+  1/eps of |M|^2 from the projected amplitudes -2.316306075557021e-10, MadLoop -2.316306075557019e-10 (8.9e-16)
+h = 1.0e-04 GeV: colour-weighted amplitudes |W_FD - W_dual|/|W_dual| 5.52e-08; |M|^2 FD / dual - 1 +2.13e-08
+    1/eps: colour-weighted amplitudes 1.10e-07; |M|^2 FD / dual - 1 +2.53e-07
+h = 3.0e-05 GeV: colour-weighted amplitudes |W_FD - W_dual|/|W_dual| 5.02e-07; |M|^2 FD / dual - 1 +1.87e-08
+    1/eps: colour-weighted amplitudes 5.68e-07; |M|^2 FD / dual - 1 -1.93e-07
+#### chib2_hc_a (K=2, companion chib2 > etac a)
+P-wave state 2 (J=1, S=0): |M|^2 from its projected amplitudes and CF 3.491275248167022e-09, MadLoop 3.491275248167019e-09 (8.9e-16)
+  1/eps of |M|^2 from the projected amplitudes -2.316306075557021e-10, MadLoop -2.316306075557019e-10 (8.9e-16)
+h = 3.0e-04 GeV: colour-weighted amplitudes |W_FD - W_dual|/|W_dual| 1.39e-08; |M|^2 FD / dual - 1 -9.64e-09
+    1/eps: colour-weighted amplitudes 1.78e-08; |M|^2 FD / dual - 1 +1.74e-09
+h = 1.0e-04 GeV: colour-weighted amplitudes |W_FD - W_dual|/|W_dual| 1.75e-09; |M|^2 FD / dual - 1 -1.27e-09
+    1/eps: colour-weighted amplitudes 1.98e-09; |M|^2 FD / dual - 1 -6.18e-10
+h = 3.0e-05 GeV: colour-weighted amplitudes |W_FD - W_dual|/|W_dual| 2.47e-09; |M|^2 FD / dual - 1 +9.37e-10
+    1/eps: colour-weighted amplitudes 2.04e-10; |M|^2 FD / dual - 1 +4.52e-09
+# chib2_hc_a frames (pw2 checks): rest 3.491275248167105e-09, boosted / rest - 1 7.3e-14 and -3.0e-14, QP / DP - 1 4.2e-15 and -2.8e-14; 1/eps -0.066 and 1/eps^2 0.026 of |M|^2
