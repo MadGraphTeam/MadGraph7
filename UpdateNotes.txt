@@ -198,6 +198,13 @@ ANNOUNCEMENT:
        stepped at qCut: for t t~ + 0,1 jet with NNPDF4.0 LO (0.118), d01 was 10 % high just
        below qCut and 13 % low just above it, for madevent and mg7 events alike. It is now
        4 % high and 5 % low, and the matched cross section 5 % higher (fewer events vetoed).
+   RW: Bug fix (photon isolation): with isoEM, passcuts_photons of cuts.f (LO and NLO) and
+       analysis_HwU_general.f compared the E_T of the photons and charged leptons in the cone
+       of a photon with chi at the distance of the previous one (the photon itself, where chi
+       vanishes, for the first), so that any of them inside R0 made the photon not isolated.
+       The LO of p p > e+ e- a with aMC@NLO at 13 TeV (ptgmin 20, ptl 10, mll_sf 30) was 6.15
+       instead of 6.62 pb. With tagged photons the NLO QED corrections were not infrared safe,
+       e.g. 33.62 instead of 33.72 pb for u u~ > !a! !a! [QED] at 13 TeV with ptgmin 20.
    OM: output warns when zerowidth_external (on by default) drops the width of an internal
        propagator that can go on shell inside phase space, e.g. the final-state W- > d u~ of
        p p > w+ w+ j j QCD=0 (the W+ being external, every internal W loses its width): the
