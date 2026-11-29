@@ -10,7 +10,10 @@ helicity sums, resolved output and the other APIs that need the main schedule
 are refused. Flavour-union templates get a pattern-resolved companion: their
 members (assignments or member loads, one helicity per point) must equal the
 member's own unions-off program at 1e-12, in selector-only mode and in default
-mode with ``generation.pattern_resolved_companion``.
+mode with ``generation.pattern_resolved_companion``. With
+``process.flavor_union_crossing`` the crossed members run on the companion at
+``q[r] = sigma_r p[permutation[r]]`` and must equal their unions-off programs at
+the member helicity ``lambda[permutation[r]] = rho_r lambda_template[r]`` (T15b).
 
 ``p p > j j j`` runs only with ``PYAMPLICOL_RUN_SELECTOR_ONLY=pp3j``.
 """
@@ -48,6 +51,7 @@ from tests.integration.test_runtime_selector_api_parity import native_sdk  # noq
 
 _SELECTOR_ONLY = "rusticol.recurrence-selector-only-fc.v1"
 _PATTERN_RESOLVED = "rusticol.recurrence-pattern-resolved-companion.v1"
+_COMPANION_CROSSING = "rusticol.recurrence-companion-crossing.v1"
 _CASES = {"pp2j": "p p > j j", "pp3j": "p p > j j j"}
 _OPT_IN = {"pp3j"}
 _OPT_IN_ENV = "PYAMPLICOL_RUN_SELECTOR_ONLY"
@@ -63,6 +67,7 @@ def _config(
     qed: int = 0,
     contraction: str = "auto",
     companion: bool = False,
+    crossing: bool = False,
 ) -> RunConfig:
     return RunConfig(
         action="generate",
@@ -71,6 +76,7 @@ def _config(
             flavor_scheme=4,
             flavor_blind_strict=True,
             flavor_unions=unions,
+            flavor_union_crossing=crossing,
             # A QED limit alone keeps the minimal (pure-QCD) orders.
             coupling_order_policy="explicit" if qed else "minimal",
             max_coupling_orders={"QED": qed},
@@ -121,6 +127,18 @@ def artifacts(
         Generator(
             _config(unions=True, selector_only=False, emit_api=True, companion=True)
         ).generate(processes, paths["companion-u1"])
+        # Crossed unions (one template per all-outgoing content) on both lanes.
+        for name, selector_only in (("selector-x1", True), ("companion-x1", False)):
+            paths[name] = root / name
+            Generator(
+                _config(
+                    unions=True,
+                    selector_only=selector_only,
+                    emit_api=True,
+                    companion=not selector_only,
+                    crossing=True,
+                )
+            ).generate(processes, paths[name])
         yield paths
     finally:
         shutil.rmtree(root, ignore_errors=True)
@@ -723,6 +741,194 @@ def test_union_members_on_the_companion_equal_their_unions_off_programs(
         f"{kind}: {len(templates)} templates, multi-pattern {multi_pattern}, "
         f"factor != 1 {factor_not_one}, partial patterns {partial_patterns}"
     )
+
+
+def _crossing(entry: dict[str, object]) -> tuple[list[int], list[int], list[int]]:
+    return tuple(  # type: ignore[return-value]
+        [int(value) for value in entry[field]]  # type: ignore[attr-defined]
+        for field in ("permutation", "momentum_signs", "helicity_signs")
+    )
+
+
+def _signed(point: Point, permutation: Sequence[int], sigma: Sequence[int]) -> Point:
+    """Member momenta in template slots: ``q[r] = sigma_r p[permutation[r]]``."""
+
+    return tuple(
+        tuple(sign * x for x in point[leg])  # type: ignore[misc]
+        for leg, sign in zip(permutation, sigma, strict=True)
+    )
+
+
+def _crossed_helicity(
+    reference: Runtime,
+    values: Sequence[int],
+    permutation: Sequence[int],
+    rho: Sequence[int],
+) -> str:
+    """The member helicity id of a template helicity (lambda[pi_r] = rho_r lambda_r)."""
+
+    own = [0] * len(values)
+    for slot, value in enumerate(values):
+        own[permutation[slot]] = rho[slot] * value
+    ids = {tuple(h.values): h.id for h in reference.physics.helicities}
+    return ids[tuple(own)]
+
+
+@pytest.mark.parametrize("kind", ("selector-x1", "companion-x1"))
+def test_crossed_members_on_the_companion_equal_their_unions_off_programs(
+    artifacts: dict[str, Path], kind: str
+) -> None:
+    """T15b: every crossed member, every template helicity mapped through rho and
+    pi, through evaluate_assignments at sigma * p: 1e-12 against the member's own
+    unions-off program (on the default lane also helicity sums and per-helicity
+    rows); then one batch mixing crossed and uncrossed members, helicities and
+    crossings against those references."""
+
+    artifact, reference_artifact = artifacts[kind], artifacts["default-u0"]
+    generator = random.Random(20261129)
+    count = 6
+    crossed_members = multi_pattern = factor_not_one = zero_values = 0
+    worst = 0.0
+    templates = _union_templates(artifact)
+    for template_id in templates:
+        template = Runtime.load(artifact, process=template_id)
+        entries = template.flavour_union_assignments
+        crossed = [i for i, e in enumerate(entries) if int(e.get("crossing", 0))]
+        capabilities = _execution(artifact, template_id)[
+            "required_runtime_capabilities"
+        ]
+        assert (_COMPANION_CROSSING in capabilities) == bool(crossed), template_id
+        # (template points, expected per member helicity id, scale, reference)
+        references: dict[int, tuple[list[Point], list[dict[str, float]], float]] = {}
+        for index, entry in enumerate(entries):
+            expression = str(entry["expression"])
+            permutation, sigma, rho = _crossing(entry)
+            points = _points(expression, count)
+            reference = Runtime.load(reference_artifact, process=expression)
+            expected = _main_by_helicity(reference, points)
+            scale = max(abs(v) for row in expected for v in row.values())
+            assert scale > 0.0, expression
+            references[index] = (
+                [_signed(p, permutation, sigma) for p in points],
+                [
+                    {
+                        h.id: row[
+                            _crossed_helicity(reference, h.values, permutation, rho)
+                        ]
+                        for h in template.physics.helicities
+                    }
+                    for row in expected
+                ],
+                scale,
+            )
+            if index not in crossed:
+                continue
+            crossed_members += 1
+            multi_pattern += len(entry["patterns"]) >= 2
+            factor = entry["factor"]
+            factor_not_one += factor["numerator"] != factor["denominator"]
+            template_points, wanted_rows, _ = references[index]
+            for helicity in template.physics.helicity_ids:
+                routed = [
+                    row[0]
+                    for row in template.evaluate_assignments(
+                        template_points,
+                        [[index]] * count,
+                        helicity_by_point=[helicity] * count,
+                    )
+                ]
+                wanted = [row[helicity] for row in wanted_rows]
+                zero_values += sum(abs(v) <= 1.0e-12 * scale for v in wanted)
+                worst = max(
+                    worst,
+                    *(abs(a - b) / scale for a, b in zip(routed, wanted, strict=True)),
+                )
+                assert routed == pytest.approx(
+                    wanted, rel=1.0e-12, abs=1.0e-12 * scale
+                ), (kind, expression, helicity)
+            if kind == "companion-x1":
+                # default lane: helicity sums and per-helicity rows take the main
+                # contracted route (J1), which J2 does not deploy
+                ids = list(template.physics.helicity_ids)
+                tolerance = 1.0e-12 * scale * len(ids)
+                summed = template.evaluate_assignments(
+                    template_points, [[index]] * count
+                )
+                per_helicity = template.evaluate_assignments(
+                    template_points, [[index]] * count, output="helicity"
+                )
+                for (total,), (values,), row in zip(
+                    summed, per_helicity, wanted_rows, strict=True
+                ):
+                    assert total == pytest.approx(
+                        sum(row.values()), rel=1.0e-12, abs=tolerance
+                    ), (kind, expression)
+                    assert list(values) == pytest.approx(
+                        [row[h] for h in ids], rel=1.0e-12, abs=1.0e-12 * scale
+                    ), (kind, expression)
+        if not crossed:
+            continue
+        # One batch: crossed and uncrossed members, helicities and crossings mixed.
+        indices = list(references)
+        helicities = list(template.physics.helicity_ids)
+        chosen = [generator.choice(indices) for _ in range(6 * count)]
+        slots = [generator.randrange(count) for _ in chosen]
+        picked = [generator.choice(helicities) for _ in chosen]
+        mixed = template.evaluate_assignments(
+            [references[i][0][s] for i, s in zip(chosen, slots, strict=True)],
+            [[i] for i in chosen],
+            helicity_by_point=picked,
+        )
+        for (row,), index, slot, helicity in zip(
+            mixed, chosen, slots, picked, strict=True
+        ):
+            _, wanted_rows, scale = references[index]
+            assert row == pytest.approx(
+                wanted_rows[slot][helicity], rel=1.0e-12, abs=1.0e-12 * scale
+            ), (kind, index, helicity)
+    # pp>jj crosses qq~ <-> gg-initial members with other averaging factors.
+    assert crossed_members and factor_not_one and zero_values
+    print(
+        f"{kind}: {crossed_members} crossed members, multi-pattern {multi_pattern}, "
+        f"factor != 1 {factor_not_one}, zero values {zero_values}, "
+        f"worst {worst:.3e} of scale"
+    )
+
+
+def test_crossed_members_refuse_wrong_signs_and_helicity_sums(
+    artifacts: dict[str, Path],
+) -> None:
+    """T12: unsigned momenta for a crossed member fail the sign check before any
+    lane; helicity sums stay refused on the selector-only lane; a crossed member
+    has no process of its own."""
+
+    artifact = artifacts["selector-x1"]
+    for template_id in _union_templates(artifact):
+        template = Runtime.load(artifact, process=template_id)
+        entries = template.flavour_union_assignments
+        crossed = [i for i, e in enumerate(entries) if int(e.get("crossing", 0))]
+        if not crossed:
+            continue
+        index = crossed[0]
+        entry = entries[index]
+        permutation, sigma, _ = _crossing(entry)
+        points = _points(str(entry["expression"]), 2)
+        helicity = [template.physics.helicity_ids[0]] * 2
+        with pytest.raises(
+            Exception, match="crossed slots of an assignment are negated"
+        ):
+            template.evaluate_assignments(
+                [_to_template(p, permutation) for p in points],
+                [[index]] * 2,
+                helicity_by_point=helicity,
+            )
+        signed = [_signed(p, permutation, sigma) for p in points]
+        with pytest.raises(CompatibilityError, match="helicity-summed union"):
+            template.evaluate_assignments(signed, [[index]] * 2)
+        with pytest.raises(Exception, match="crossed flavour-union member"):
+            Runtime.load(artifact, process=str(entry["process_id"]))
+        return
+    pytest.fail("no crossed member")
 
 
 # C probe: union assignments, one (assignment, helicity) per point, raw doubles out.

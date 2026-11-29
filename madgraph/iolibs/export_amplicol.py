@@ -616,8 +616,8 @@ def _export_amplicol_processes(dir_path, proc_defs, model, multiparticles=None,
     those of the pyamplicol installation, see bootstrap.ensure_pyamplicol;
     ``flavor_unions`` generates the LC and full-colour artifacts with flavour-union
     templates (option amplicol_flavor_unions); ``flavor_union_crossing`` also joins
-    crossed flavours in the LC artifact (option amplicol_flavor_union_crossing,
-    which needs the unions);
+    crossed flavours in the LC artifact, and in the full-colour one when it is
+    selector-only (option amplicol_flavor_union_crossing, which needs the unions);
     ``selector_only_full_colour`` generates the full-colour artifact with only its
     one-helicity-per-point programs (option amplicol_selector_only_full_colour).
     The keyword defaults of the crossing and selector-only options are off; the MG

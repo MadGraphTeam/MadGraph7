@@ -26,7 +26,8 @@ def test_target_routes_need_the_assignment_key() -> None:
         "channels": [{"processes": [{"members": [member]}]}],
     }
     (route,) = _target_routes([document])
-    assert route[5:] == (1, "d_g_to_d_g")
+    # uncrossed: no (sigma, rho)
+    assert route[5:] == (1, "d_g_to_d_g", None)
     del member["runtime"]["assignment_key"]
     with pytest.raises(ValueError, match="without its process id"):
         _target_routes([document])

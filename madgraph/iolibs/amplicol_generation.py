@@ -153,7 +153,8 @@ def generate_artifact(pyamplicol, artifact, accuracy, process, model,
         # one pattern-resolved template per quark-flavour union
         options['flavor_unions'] = True
     if flavor_union_crossing:
-        # unions by all-outgoing content (pyamplicol: lc only, needs flavor_unions)
+        # unions by all-outgoing content (needs flavor_unions; full colour also
+        # selector_only_full_colour)
         options['flavor_union_crossing'] = True
     config = {
         'schema_version': 1,
@@ -260,10 +261,11 @@ def generate(job):
     for process in job['processes']:
         path = process['path']
         flavor_unions = job.get('flavor_unions', True)
-        # crossing for lc only until full-colour crossing exists
-        crossing = {'lc': job.get('flavor_union_crossing', False), 'full': False}
         # the reweight step evaluates full colour one helicity per point only
         selector = {'lc': False, 'full': job.get('selector_only_full_colour', False)}
+        # full colour crosses only on the pattern-resolved companion (selector-only)
+        crossed = bool(job.get('flavor_union_crossing', False))
+        crossing = {'lc': crossed, 'full': crossed and bool(selector['full'])}
         if concurrent:
             full = ArtifactProcess(os.path.join(path, 'full'), 'full', process,
                                    job['model']['cache'], budget // 2,

@@ -496,6 +496,20 @@ def _helicity_value(data: bytes) -> bytes:
     return reseal_reweight_data(bytes(patched))
 
 
+def _renamed(data: bytes, tag: str, new: bytes) -> bytes:
+    """A section of the table renamed (as an older reader sees a newer section)."""
+
+    from pyamplicol.artifacts.umami_reweight_data import (
+        reseal_reweight_data,
+        section_table,
+    )
+
+    patched = bytearray(data)
+    start = patched.index(tag.encode(), 0, section_table(data)["PROV"][0])
+    patched[start : start + 4] = new
+    return reseal_reweight_data(bytes(patched))
+
+
 def _pool_end(data: bytes) -> int:
     from pyamplicol.artifacts.umami_reweight_data import section_table
 
@@ -556,6 +570,9 @@ CORRUPTIONS = {
     ),
     "ordering of an unwritten evaluation": (
         lambda d: _calls(d, _uncovered), True, "invalid switch ordering"
+    ),
+    "unknown section": (
+        lambda d: _renamed(d, "SHEL", b"XHEL"), True, "regenerate the output"
     ),
 }
 

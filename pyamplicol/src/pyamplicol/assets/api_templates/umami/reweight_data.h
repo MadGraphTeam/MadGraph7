@@ -84,10 +84,12 @@ _Static_assert(sizeof(ReweightSwitchTarget) == 32 &&
 _Static_assert(sizeof(ReweightSwitchFlows) == 8, "SFLW layout");
 _Static_assert(REWEIGHT_PARTICLE_COUNT <= 64, "at most 64 particles");
 
+/* FTHS and STSG (signs of crossed targets) are optional: written only when used. */
 enum {
     RW_PROV, RW_STRS, RW_I32P, RW_F64T, RW_PROC, RW_CHAN, RW_FLAV, RW_SEVL, RW_SCAL,
-    RW_SORD, RW_STGT, RW_SFLW, RW_SFID, RW_SHEL, RW_SECTIONS
+    RW_SORD, RW_STGT, RW_SFLW, RW_SFID, RW_SHEL, RW_FTHS, RW_STSG, RW_SECTIONS
 };
+#define RW_FIRST_OPTIONAL RW_FTHS
 static uint32_t const rw_tags[RW_SECTIONS] = {
     REWEIGHT_TAG('P', 'R', 'O', 'V'), REWEIGHT_TAG('S', 'T', 'R', 'S'),
     REWEIGHT_TAG('I', '3', '2', 'P'), REWEIGHT_TAG('F', '6', '4', 'T'),
@@ -96,8 +98,10 @@ static uint32_t const rw_tags[RW_SECTIONS] = {
     REWEIGHT_TAG('S', 'C', 'A', 'L'), REWEIGHT_TAG('S', 'O', 'R', 'D'),
     REWEIGHT_TAG('S', 'T', 'G', 'T'), REWEIGHT_TAG('S', 'F', 'L', 'W'),
     REWEIGHT_TAG('S', 'F', 'I', 'D'), REWEIGHT_TAG('S', 'H', 'E', 'L'),
+    REWEIGHT_TAG('F', 'T', 'H', 'S'), REWEIGHT_TAG('S', 'T', 'S', 'G'),
 };
-static uint32_t const rw_sizes[RW_SECTIONS] = {56, 1, 4, 8, 20, 8, 56, 24, 24, 16, 32, 8, 4, 4};
+static uint32_t const rw_sizes[RW_SECTIONS] = {56, 1, 4, 8, 20, 8, 56, 24, 24, 16, 32, 8, 4, 4,
+                                               4, 8};
 
 static pthread_mutex_t rw_lock = PTHREAD_MUTEX_INITIALIZER;
 static size_t rw_users;
@@ -218,7 +222,19 @@ static bool rw_validate(RwdView *view) {
             e->target_factor >= constants)
             return rw_fail(view, "invalid flavour record");
     }
-    if (!has_switch) return true;
+    uint32_t const *fths = view->at[RW_FTHS];
+    if (fths != NULL && view->count[RW_FTHS] != view->count[RW_FLAV])
+        return rw_fail(view, "flavour helicity sign count mismatch");
+    /* a crossed target (sigma) has its rho and an uncrossed one none */
+    for (uint64_t f = 0; f < view->count[RW_FLAV]; ++f) {
+        uint32_t rho = fths == NULL ? REWEIGHT_NULL : fths[f];
+        if (!rw_signs(view, rho) ||
+            (rho == REWEIGHT_NULL) != (flavours[f].target_signs == REWEIGHT_NULL))
+            return rw_fail(view, "invalid flavour helicity signs");
+    }
+    if (!has_switch)
+        return view->at[RW_STSG] == NULL ? true
+                                         : rw_fail(view, "switch target signs without a switch");
     uint64_t evaluations = view->count[RW_SEVL];
     RwdEvaluation const *sevl = view->at[RW_SEVL];
     for (uint64_t e = 0; e < evaluations; ++e)
@@ -302,6 +318,15 @@ static bool rw_validate(RwdView *view) {
     }
     free(checked);
     if (!valid) return rw_fail(view, "invalid switch target");
+    if (view->at[RW_STSG] != NULL) {
+        uint32_t const *stsg = view->at[RW_STSG];
+        if (view->count[RW_STSG] != switch_targets)
+            return rw_fail(view, "switch target sign count mismatch");
+        for (uint64_t t = 0; t < switch_targets; ++t)
+            if (!rw_signs(view, stsg[2 * t]) || !rw_signs(view, stsg[2 * t + 1]) ||
+                (stsg[2 * t] == REWEIGHT_NULL) != (stsg[2 * t + 1] == REWEIGHT_NULL))
+                return rw_fail(view, "invalid switch target signs");
+    }
     if (view->count[RW_SHEL] != REWEIGHT_EXPORTED_HELICITY_COUNT * n)
         return rw_fail(view, "switch helicity count mismatch");
     return true;
@@ -346,7 +371,9 @@ static bool rw_check(RwdView *view) {
         memcpy(&entry, rw_data + REWEIGHT_HEADER_SIZE + s * sizeof(entry), sizeof(entry));
         int k = 0;
         while (k < RW_SECTIONS && rw_tags[k] != entry.tag) ++k;
-        if (k == RW_SECTIONS || seen[k]) return rw_fail(view, "unknown or repeated section");
+        if (k == RW_SECTIONS || seen[k])
+            return rw_fail(view, "unknown or repeated section (a newer writer?): regenerate "
+                           "the output with this pyamplicol");
         if (entry.elem_size != rw_sizes[k] || entry.offset % 8 != 0 ||
             entry.offset > rw_size || entry.count > (rw_size - entry.offset) / rw_sizes[k])
             return rw_fail(view, "malformed section");
@@ -354,7 +381,7 @@ static bool rw_check(RwdView *view) {
         view->at[k] = rw_data + entry.offset;
         view->count[k] = entry.count;
     }
-    for (int k = 0; k < RW_SECTIONS; ++k)
+    for (int k = 0; k < RW_FIRST_OPTIONAL; ++k)
         if (!seen[k]) return rw_fail(view, "a section is missing");
     return true;
 }
@@ -412,7 +439,9 @@ static bool rw_materialise(RwdView const *view) {
             rw_ints(e->target_helicity), e->reference_assignment,
             rw_text(e->assignment_key), target_permutation, rw_ints(e->target_signs),
             constants[e->target_factor], e->target_assignment,
-            rw_text(e->target_assignment_key), e->switch_arrangement};
+            rw_text(e->target_assignment_key), e->switch_arrangement,
+            view->at[RW_FTHS] == NULL ? NULL
+                : rw_ints(((uint32_t const *)view->at[RW_FTHS])[f])};
     }
     RwdChannel const *chan = view->at[RW_CHAN];
     for (size_t c = 0; c < view->count[RW_CHAN]; ++c)
@@ -441,7 +470,8 @@ static bool rw_materialise(RwdView const *view) {
     rw_switch = (ReweightSwitch){
         view->count[RW_SEVL], rw_evaluations, view->count[RW_SCAL], rw_calls,
         view->count[RW_SORD], view->at[RW_SORD], view->count[RW_STGT], view->at[RW_STGT],
-        view->at[RW_SFLW], view->at[RW_SFID], view->at[RW_SHEL], constants};
+        view->at[RW_SFLW], view->at[RW_SFID], view->at[RW_SHEL], constants,
+        view->at[RW_STSG]};
     reweight_provider.flavor_switch = &rw_switch;
     return true;
 }

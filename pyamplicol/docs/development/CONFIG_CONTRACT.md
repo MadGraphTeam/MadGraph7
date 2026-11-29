@@ -47,13 +47,17 @@ overrides in order, then recorded license/resource clamping.
   development). MadGraph7 turns it on for its `[amplicol]` outputs (option
   `amplicol_flavor_unions`).
 - `flavor_union_crossing: bool = false` (requires `flavor_unions` and
-  `color.accuracy = "lc"`, and refuses selected source helicities and colour
-  sectors; in development). Unions of quark and gluon
+  `color.accuracy = "lc"`, or `"full"` with `generation.selector_only_full_colour`
+  or `generation.pattern_resolved_companion`, and refuses selected source
+  helicities and colour sectors; in development). Unions of quark and gluon
   processes are keyed by all-outgoing content, so one template serves every
-  crossing (process-groups schema 2). At its default the key is omitted from
-  serialized configs, so existing config TOML bytes are unchanged. MadGraph7
-  turns it on for its leading-colour artifact with the option
-  `amplicol_flavor_union_crossing` (on by default).
+  crossing (process-groups schema 2). Full-colour crossed members run on the
+  template's pattern-resolved companion, which requires the runtime capability
+  `rusticol.recurrence-companion-crossing.v1`. At its default the key is omitted
+  from serialized configs, so existing config TOML bytes are unchanged. MadGraph7
+  turns it on with the option `amplicol_flavor_union_crossing` (on by default):
+  for its leading-colour artifact, and for its full-colour one when
+  `amplicol_selector_only_full_colour` is on.
 - `consider_charge_conjugation: bool = true`
 - `only_unit_multiplier: bool = false`
 - `analyze_process_groups: none | numerical = none`

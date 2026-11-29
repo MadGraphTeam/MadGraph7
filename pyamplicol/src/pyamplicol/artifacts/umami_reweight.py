@@ -15,6 +15,9 @@ A flavour-union reference evaluates its members as assignments of their
 template's runtime (one native call per template and slot permutation in the
 switch). A crossed member (process.flavor_union_crossing) reads sign-flipped
 momenta with helicities flipped by rho; a call of the switch shares one crossing.
+Crossed full-colour targets do the same on the target side: their flavour rows
+and switch targets carry sigma and rho (rho read back from the target's
+helicity export).
 With rusticol.flavour-union-relabelling.v2 a call spans template sides: it is
 keyed by the all-outgoing flavour per event slot (``SWITCH_CROSS_SIDE``). A
 template whose calls would derive more than ``MAX_RELABELLED_ASSIGNMENTS`` ids
@@ -1002,7 +1005,8 @@ def _switch_rows(
     """The rows of the flavour switch; target_route maps a target (its
     evaluation, its pdg ids in event slots) to its target process index, its
     legs in event slots (None: the evaluation's), factor, flavour-union
-    assignment (-1: none) and that assignment's process id."""
+    assignment (-1: none), that assignment's process id and its crossing
+    (sigma, rho) per target runtime slot (None: uncrossed)."""
     evaluations = []
     for i, evaluation in enumerate(catalogue["evaluations"]):
         legs = _ints(evaluation["legs"])
@@ -1048,12 +1052,12 @@ def _switch_rows(
     count = len(table.evaluation)
     targets = SwitchTargets(
         array("i"), array("i"), [None] * count, [None] * count, [None] * count,
-        array("d"), array("i"), [None] * count,
+        array("d"), array("i"), [None] * count, [None] * count, [None] * count,
     )
     for i in range(count):
         evaluation = table.evaluation[i]
         colors, flows = sets[table.color_set[i]]
-        index, legs, factor, assignment, key = target_route(
+        index, legs, factor, assignment, key, crossing = target_route(
             evaluation, table.pdgs_of(i)
         )
         targets.evaluation.append(evaluation)
@@ -1064,6 +1068,8 @@ def _switch_rows(
         targets.factor.append(float(factor))
         targets.assignment.append(assignment)
         targets.assignment_key[i] = _text(key)
+        if crossing is not None:
+            targets.signs[i], targets.helicity_signs[i] = map(share, crossing)
     # only the reference processes of the targets need their flow ids
     used = {evaluations[e].process for e in set(targets.evaluation)}
     flows = [
@@ -1077,16 +1083,65 @@ def _switch_rows(
     )
 
 
+def _target_crossing(
+    document: Mapping[str, Any], runtime: Mapping[str, Any], cache: dict | None = None
+) -> tuple[tuple[int, ...], tuple[int, ...]] | None:
+    """(sigma, rho) per runtime slot of a crossed target member, None when
+    uncrossed. rho is read back from its exported helicities (the UMAMI writer
+    applies rho there and drops it): exported[permutation[r]] = rho_r * lambda_r."""
+    sigma = _signs(runtime.get("momentum_signs"), "invalid target momentum signs")
+    if sigma is None:
+        return None
+    key = (
+        _integer(runtime["process_index"]),
+        _ints(runtime["permutation"]),
+        sigma,
+        repr(runtime["helicity_export"]),
+    )
+    if cache is not None and key in cache:
+        return cache[key]
+    process = document["runtime_processes"][key[0]]
+    permutation = key[1]
+    rho: list[int | None] = [None if s == -1 else 1 for s in sigma]
+    exported = helicity_export(document, runtime)
+    consistent = True
+    for index, identifier in enumerate(process["helicity_ids"]):
+        values = _helicity_values(identifier)
+        vector = document["helicities"][_integer(exported[index])]
+        for r, leg in enumerate(permutation):
+            if values[r] == 0 or abs(vector[leg]) != abs(values[r]):
+                consistent &= vector[leg] == values[r]
+                continue
+            flip = 1 if vector[leg] == values[r] else -1
+            if rho[r] is None:
+                rho[r] = flip
+            consistent &= rho[r] == flip
+    if not consistent or None in rho:
+        raise ValueError(
+            f"crossed target {runtime.get('assignment_key')!r}: its exported "
+            "helicities give no consistent helicity signs"
+        )
+    result = sigma, tuple(int(v) for v in rho)  # type: ignore[arg-type]
+    if cache is not None:
+        cache[key] = result
+    return result
+
+
 def _target_routes(
     targets: Sequence[Mapping[str, Any]],
 ) -> list[
-    tuple[tuple[int, ...], Mapping[str, Any], Any, list[int], float, int, str | None]
+    tuple[
+        tuple[int, ...], Mapping[str, Any], Any, list[int], float, int, str | None,
+        tuple[tuple[int, ...], tuple[int, ...]] | None,
+    ]
 ]:
     """Every physical flavour of the target artifact: (its pdgs, its runtime
     process, artifact id, runtime slot -> own leg, factor, flavour-union
-    assignment or -1, its process id), from the members of its UMAMI entries."""
+    assignment or -1, its process id, its crossing (sigma, rho) or None), from
+    the members of its UMAMI entries."""
     routes, seen = [], set()
     for document in targets:
+        crossings: dict = {}
         processes = document["runtime_processes"]
         for channel in document["channels"]:
             for entry in channel["processes"]:
@@ -1111,6 +1166,7 @@ def _target_routes(
                         float(runtime["factor"]),
                         assignment,
                         key,
+                        _target_crossing(document, runtime, crossings),
                     ))
     return routes
 
@@ -1139,8 +1195,9 @@ def _route_index(routes, incoming: int) -> dict:
 
 def _route(index, event_pdgs: Sequence[int], incoming: int):
     """The target route of a flavour given in event slots: (process, artifact
-    id, runtime slot -> event slot, factor, assignment, assignment key). Identical
-    outgoing particles and, for two beams, the beam order are interchangeable."""
+    id, runtime slot -> event slot, factor, assignment, assignment key, crossing).
+    Identical outgoing particles and, for two beams, the beam order are
+    interchangeable; a beam swap keeps both legs initial, so sigma is unchanged."""
     incoming = _integer(incoming)
     event_pdgs = [int(p) for p in event_pdgs]
     final = tuple(sorted(event_pdgs[incoming:]))
@@ -1149,13 +1206,15 @@ def _route(index, event_pdgs: Sequence[int], incoming: int):
         route = index.get((initial[::-1] if swapped else initial, final))
         if route is None:
             continue
-        pdgs, process, artifact_id, permutation, factor, assignment, key = route
+        pdgs, process, artifact_id, permutation, factor, assignment, key, crossing = (
+            route
+        )
         to_event = [1 - leg if swapped else leg for leg in range(incoming)]
         to_event += [
             incoming + j for j in _first_unused(event_pdgs[incoming:], pdgs[incoming:])
         ]
         legs = [to_event[leg] for leg in permutation]
-        return process, artifact_id, legs, factor, assignment, key
+        return process, artifact_id, legs, factor, assignment, key, crossing
     raise ValueError(f"no process of the target artifact has the flavour {event_pdgs}")
 
 
@@ -1225,18 +1284,24 @@ def reweight_tables(
             positions[id(target)] = table
         return positions[id(target)]
 
-    # per (target process, legs): the target helicity of each exported one (-1: none)
-    routed: dict[tuple[int, tuple[int, ...]], list[int]] = {}
+    # per (target process, legs, rho): the target helicity of each exported one
+    # (-1: none); a crossed target's slot r has rho_r times the event slot's helicity
+    routed: dict[tuple, list[int]] = {}
 
-    def routed_helicities(target, legs: tuple[int, ...]) -> list[int]:
-        key = (id(target), legs)
+    def routed_helicities(
+        target, legs: tuple[int, ...], rho: tuple[int, ...] | None = None
+    ) -> list[int]:
+        key = (id(target), legs, rho)
         if key not in routed:
             values = {
                 _helicity_values(identifier): index
                 for index, identifier in enumerate(target["helicity_ids"])
             }
+            signs = rho or (1,) * len(legs)
             routed[key] = [
-                values.get(tuple(vector[slot] for slot in legs), -1)
+                values.get(
+                    tuple(s * vector[j] for s, j in zip(signs, legs, strict=True)), -1
+                )
                 for vector in reference["helicities"]
             ]
         return routed[key]
@@ -1277,6 +1342,7 @@ def reweight_tables(
                 reference_signs = tuple(signs)
             target_permutation, target_factor = None, 1.0
             target_assignment, target_key = -1, None
+            target_signs = target_rho = None
             match = target_lookup.get(tuple(process["pdgs"]))
             if assignment is None and (match is not None or not union_targets):
                 if match is None:
@@ -1300,13 +1366,21 @@ def reweight_tables(
                 pdgs = reference["pdg_ids"][entry["matrix_elements"][0]["pdg_ids"]]
                 route = _route(route_index(), pdgs, incoming)
                 target, target_id, legs, target_factor = route[:4]
-                target_assignment, target_key = route[4:]
+                target_assignment, target_key, crossing = route[4:]
                 target_permutation = _ints(legs)
-                key = (id(target), target_permutation, export)
+                if crossing is not None:
+                    target_signs, target_rho = crossing
+                key = (id(target), target_permutation, target_rho, export)
                 if key not in target_exports:
-                    table = routed_helicities(target, target_permutation)
+                    table = routed_helicities(target, target_permutation, target_rho)
                     for exported in export:
                         target_helicity[exported] = table[exported]
+                    if target_rho is not None and any(table[e] < 0 for e in export):
+                        # a crossed target has every helicity of its flavour
+                        raise ValueError(
+                            f"crossed target {target_key!r} misses a helicity of "
+                            f"flavour {f} of channel {c}"
+                        )
                     target_exports[key] = tuple(target_helicity)
                 target_helicity = target_exports[key]
             index = target_index(target, target_id)
@@ -1326,8 +1400,8 @@ def reweight_tables(
                 reference_helicity, target_helicity,
                 -1 if assignment is None else _integer(assignment),
                 _text(runtime.get("assignment_key")),
-                target_permutation, None, target_factor, target_assignment,
-                _text(target_key), switch_arrangement,
+                target_permutation, target_signs, target_factor, target_assignment,
+                _text(target_key), switch_arrangement, target_rho,
             ))
         channels.append(flavours)
 
@@ -1347,8 +1421,8 @@ def reweight_tables(
                     f"no process of the target artifact matches {process['id']!r}"
                 )
             if match[0]["id"] in templates:
-                return target_index(*match), None, 1.0, 0, match[0]["id"]
-            return target_index(*match), None, 1.0, -1, None
+                return target_index(*match), None, 1.0, 0, match[0]["id"], None
+            return target_index(*match), None, 1.0, -1, None, None
         return None
 
     def target_route(evaluation_index, pdgs):
@@ -1357,10 +1431,10 @@ def reweight_tables(
         route = own_routes[evaluation_index]
         if route is not None:
             return route
-        process, target_id, legs, factor, assignment, key = _route(
+        process, target_id, legs, factor, assignment, key, crossing = _route(
             route_index(), pdgs, incoming
         )
-        return target_index(process, target_id), legs, factor, assignment, key
+        return target_index(process, target_id), legs, factor, assignment, key, crossing
 
     switch = None if catalogue is None else _switch_rows(reference, catalogue, target_route)
     if len(set(target_ids)) > 1:
@@ -1444,16 +1518,6 @@ def write_reweight_provider(
     targets = load_umami_metadata(Path(target_artifact))
     if any(d["provider"]["color_accuracy"] != "lc" for d in references):
         raise ValueError("the reference artifact must have leading-colour accuracy")
-    # the target side stays unsigned until full-colour crossing
-    if any(
-        "momentum_signs" in runtime
-        for document in targets
-        for runtime in _runtime_records(document)
-    ):
-        raise ValueError(
-            "reweight targets with crossed flavour-union members are not supported "
-            "(process.flavor_union_crossing)"
-        )
     reference_path = os.path.relpath(Path(reference_artifact).resolve(), output.resolve())
     target_path = os.path.relpath(Path(target_artifact).resolve(), output.resolve())
     templates = importlib.resources.files("pyamplicol.assets.api_templates") / "umami"

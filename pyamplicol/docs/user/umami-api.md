@@ -259,7 +259,10 @@ A provider's metadata contains:
   written with `schema_version` 6. Older artifacts have 4, or 5 when they
   carry such records, and a reader refuses `momentum_signs` under 4. Reweight
   providers take such an artifact as their leading-colour reference (the
-  flavour switch too), not as their target.
+  flavour switch too) and as their target: a crossed target row reads
+  `momentum_signs` times its momenta, and its helicity signs, read back from
+  `helicity_export`, map the event helicities to the target's. The data file then
+  has the optional sections `FTHS` and `STSG` with these signs.
 - `grouping` and `runtime_processes`: the assumptions and available coverage
   needed to interpret those contributions correctly.
 

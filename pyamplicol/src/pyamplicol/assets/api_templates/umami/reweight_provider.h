@@ -37,6 +37,9 @@ typedef struct {
     const char *target_assignment_key;
     /* Arrangement of the switch's non-partons in the entry (0 if it has one). */
     int switch_arrangement;
+    /* Crossed target: helicity signs rho of its runtime slots (NULL: all +1), checked
+     * against the core at load; target_helicity already has them applied. */
+    const int32_t *target_helicity_signs;
 } ReweightFlavour;
 
 typedef struct {
@@ -122,6 +125,9 @@ typedef struct {
     const int32_t *helicities;
     /* the weights of the orderings and factors of the targets */
     const double *constants;
+    /* NULL, or per target two refs: its momentum signs (target runtime[j] =
+     * signs[j] * input[legs[j]]) and helicity signs rho (REWEIGHT_NULL: uncrossed) */
+    const uint32_t *target_signs;
 } ReweightSwitch;
 
 typedef struct {

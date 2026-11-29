@@ -7,7 +7,9 @@ maps and validates it at ``umami_initialize``. Layout (little-endian, sections a
 ``{u32 tag, elem_size; u64 offset, count, reserved}``, then the sections. A ref
 is an element offset into the int32 pool ``I32P``, a str a byte offset into
 ``STRS``; ``0xFFFFFFFF`` is NULL for both. The record layouts are the
-``RWD_*`` structs of ``reweight_data.h``.
+``RWD_*`` structs of ``reweight_data.h``. The sections ``FTHS`` and ``STSG`` (the
+helicity signs of crossed flavour targets and the signs of crossed switch targets)
+are written only when a target is crossed, so other files keep their bytes.
 """
 
 from __future__ import annotations
@@ -63,6 +65,8 @@ class FlavourRow:
     target_assignment: int
     target_assignment_key: str | None
     switch_arrangement: int
+    # crossed target: rho per target runtime slot (target_signs is its sigma)
+    target_helicity_signs: tuple[int, ...] | None = None
 
 
 @dataclass(frozen=True)
@@ -101,7 +105,9 @@ class SwitchOrderings:
 
 @dataclass(frozen=True)
 class SwitchTargets:
-    """The targets by column; legs None: the evaluation's legs."""
+    """The targets by column; legs None: the evaluation's legs; signs None (or a
+    None entry): uncrossed, target runtime[j] = signs[j] * input[legs[j]] with the
+    helicity rho = helicity_signs[j] at slot j."""
 
     evaluation: array
     target_process: array
@@ -111,6 +117,8 @@ class SwitchTargets:
     factor: array
     assignment: array
     assignment_key: list[str | None]
+    signs: list[tuple[int, ...] | None] | None = None
+    helicity_signs: list[tuple[int, ...] | None] | None = None
 
 
 @dataclass(frozen=True)
@@ -165,8 +173,12 @@ _RECORDS = {
     b"SFLW": struct.Struct("<II"),
     b"SFID": struct.Struct("<I"),
     b"SHEL": struct.Struct("<i"),
+    b"FTHS": struct.Struct("<I"),
+    b"STSG": struct.Struct("<II"),
 }
 _ORDER = tuple(_RECORDS)
+# present only when a target is crossed
+_OPTIONAL = frozenset({b"FTHS", b"STSG"})
 
 
 def _producer() -> str:
@@ -355,6 +367,10 @@ def _encode(tables: ReweightTables) -> tuple[bytes, list]:
             for f in flavours
         ),
     )
+    if any(f.target_helicity_signs is not None for f in flavours):
+        sections[b"FTHS"] = _little(
+            array("I", (pools.ref(f.target_helicity_signs) for f in flavours))
+        )
     if switch is None:
         for tag in (b"SEVL", b"SCAL", b"SORD", b"STGT", b"SFLW", b"SFID", b"SHEL"):
             sections[tag] = b""
@@ -422,6 +438,14 @@ def _encode(tables: ReweightTables) -> tuple[bytes, list]:
             ),
             len(t.evaluation),
         )
+        if any(v is not None for v in (t.signs or ())):
+            sections[b"STSG"] = _interleave(
+                (
+                    array("I", map(pools.ref, t.signs or ())),
+                    array("I", map(pools.ref, t.helicity_signs or ())),
+                ),
+                len(t.evaluation),
+            )
         ids, rows = [], []
         for flow_ids in switch.flows:
             rows.append((len(ids), len(flow_ids)))
@@ -434,9 +458,10 @@ def _encode(tables: ReweightTables) -> tuple[bytes, list]:
     sections[b"STRS"] = bytes(pools.strings)
     sections[b"I32P"] = _little(pools.ints)
     sections[b"F64T"] = _little(pools.doubles)
-    position = HEADER_SIZE + _ENTRY.size * len(_ORDER)
+    order = [tag for tag in _ORDER if tag in sections]
+    position = HEADER_SIZE + _ENTRY.size * len(order)
     entries, data_chunks = [], []
-    for tag in _ORDER:
+    for tag in order:
         data = memoryview(sections[tag]).cast("B")
         size = _RECORDS[tag].size
         if len(data) % size:
@@ -460,7 +485,7 @@ def _encode(tables: ReweightTables) -> tuple[bytes, list]:
             FORMAT_VERSION,
             HEADER_SIZE,
             ENDIAN_TAG,
-            len(_ORDER),
+            len(order),
             position,
             crc,
             0,
@@ -546,11 +571,14 @@ class _Reader:
             tag = tag.to_bytes(4, "little")
             record = _RECORDS.get(tag)
             if record is None or tag in self.sections:
-                raise ValueError(f"reweight data: unknown or repeated section {tag!r}")
+                raise ValueError(
+                    f"reweight data: unknown or repeated section {tag!r} (a newer "
+                    "writer?): regenerate the output with this pyamplicol"
+                )
             if size != record.size or offset % 8 or offset + size * count > file_size:
                 raise ValueError(f"reweight data: section {tag!r} is malformed")
             self.sections[tag] = (offset, count)
-        if set(self.sections) != set(_RECORDS):
+        if set(self.sections) | _OPTIONAL != set(_RECORDS):
             raise ValueError("reweight data: sections are missing")
 
     def count(self, tag: bytes) -> int:
@@ -647,6 +675,10 @@ def decode_reweight_data(data: bytes) -> ReweightTables:
         for key, pdgs, name, power, hel in r.rows(b"PROC")
     ]
     flavours = r.rows(b"FLAV")
+    # crossed targets' helicity signs, per flavour row (optional)
+    fths = r.column(b"FTHS", "I") if b"FTHS" in r.sections else None
+    if fths is not None and len(fths) != len(flavours):
+        raise ValueError("reweight data: flavour helicity sign count mismatch")
     channel_rows = r.rows(b"CHAN")
     if len(channel_rows) != n_chan:
         raise ValueError("reweight data: channel count mismatch")
@@ -655,7 +687,7 @@ def decode_reweight_data(data: bytes) -> ReweightTables:
         if first + count > len(flavours):
             raise ValueError("reweight data: channel out of range")
         rows = []
-        for (
+        for position, (
             rp,
             tp,
             perm,
@@ -670,7 +702,7 @@ def decode_reweight_data(data: bytes) -> ReweightTables:
             tkey,
             factor,
             arrangement,
-        ) in flavours[first : first + count]:
+        ) in enumerate(flavours[first : first + count], start=first):
             if rp >= n_ref or tp >= n_tgt:
                 raise ValueError("reweight data: flavour process out of range")
             if (rass >= 0 and key == NULL) or (tass >= 0 and tkey == NULL):
@@ -693,9 +725,17 @@ def decode_reweight_data(data: bytes) -> ReweightTables:
                     tass,
                     text(tkey),
                     arrangement,
+                    None if fths is None else ints(fths[position], n, -1, 2),
                 )
             )
-            for signs in (rows[-1].reference_signs, rows[-1].target_signs):
+            # a crossed target (sigma) has its rho and an uncrossed one none
+            if (rows[-1].target_helicity_signs is None) != (tsigns == NULL):
+                raise ValueError("reweight data: invalid flavour helicity signs")
+            for signs in (
+                rows[-1].reference_signs,
+                rows[-1].target_signs,
+                rows[-1].target_helicity_signs,
+            ):
                 if signs is not None and 0 in signs:
                     raise ValueError("reweight data: signs must be -1 or 1")
         channels.append(rows)
@@ -769,8 +809,20 @@ def decode_reweight_data(data: bytes) -> ReweightTables:
             flows.append(tuple(text(i, True) for i in sfid[first : first + count]))
         stgt = r.column(b"STGT", "I")
         w = [stgt[k::8] for k in range(8)]
+        stsg = r.column(b"STSG", "I") if b"STSG" in r.sections else None
+        if stsg is not None and len(stsg) != 2 * n_targets:
+            raise ValueError("reweight data: switch target sign count mismatch")
         targets = SwitchTargets(
-            array("q"), array("q"), [], [], [], array("d"), array("q"), []
+            array("q"),
+            array("q"),
+            [],
+            [],
+            [],
+            array("d"),
+            array("q"),
+            [],
+            None if stsg is None else [],
+            None if stsg is None else [],
         )
         for k in range(n_targets):
             evaluation, process = w[0][k], w[1][k]
@@ -788,6 +840,17 @@ def decode_reweight_data(data: bytes) -> ReweightTables:
             targets.factor.append(double(w[6][k]))
             targets.assignment.append(assignment)
             targets.assignment_key.append(text(w[7][k]))
+            if stsg is not None:
+                signs = ints(stsg[2 * k], n, -1, 2)
+                helicity = ints(stsg[2 * k + 1], n, -1, 2)
+                if (
+                    0 in (signs or ())
+                    or 0 in (helicity or ())
+                    or (signs is None) != (helicity is None)
+                ):
+                    raise ValueError("reweight data: invalid switch target signs")
+                targets.signs.append(signs)  # type: ignore[union-attr]
+                targets.helicity_signs.append(helicity)  # type: ignore[union-attr]
         helicities = tuple(r.column(b"SHEL", "i"))
         if len(helicities) != exported * n:
             raise ValueError("reweight data: switch helicity count mismatch")

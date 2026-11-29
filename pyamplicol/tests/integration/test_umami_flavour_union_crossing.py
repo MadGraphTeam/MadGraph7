@@ -234,19 +234,27 @@ def test_crossed_metadata_has_momentum_signs_and_keeps_templates_together(built)
             else:
                 assert "momentum_signs" not in record
     assert seen == set(crossed)
-    # a crossing artifact is a reweight reference, never a target (FC crossing)
     write_reweight_provider(
         built["artifacts"]["crossing"],
         built["artifacts"]["flavour"],
         built["root"] / "reweight",
         switch_lines=2,
     )
-    with pytest.raises(ValueError, match="reweight targets with crossed"):
-        write_reweight_provider(
-            built["artifacts"]["flavour"],
-            built["artifacts"]["crossing"],
-            built["root"] / "reweight-target",
-        )
+    # as a target, a crossed member's row carries its sigma and rho
+    from pyamplicol.artifacts.umami_reweight_data import decode_reweight_data
+
+    output = built["root"] / "reweight-target"
+    write_reweight_provider(
+        built["artifacts"]["flavour"], built["artifacts"]["crossing"], output
+    )
+    tables = decode_reweight_data(next(output.glob("reweight_*.rwd")).read_bytes())
+    signed = [row for rows in tables.channels for row in rows if row.target_signs]
+    # a flavour routes to one member of its (initial, sorted final) key
+    assert signed and {row.target_assignment_key for row in signed} <= set(crossed)
+    for row in signed:
+        member = crossed[row.target_assignment_key]
+        assert row.target_signs == member.crossing_momentum_signs
+        assert row.target_helicity_signs == member.crossing_helicity_signs
 
 
 def test_cross_side_switch_requests_equal_their_evaluations(built):

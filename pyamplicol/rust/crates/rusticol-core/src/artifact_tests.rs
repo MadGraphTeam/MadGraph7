@@ -41,6 +41,35 @@ fn c2k_walsh_color_contraction_is_a_known_artifact_capability() {
 }
 
 #[test]
+fn companion_crossing_is_a_known_artifact_capability() {
+    // Full-colour crossed union members (J2) are declared in the artifact's runtime.
+    let capabilities = [
+        crate::engine::RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY.to_string(),
+        crate::engine::RECURRENCE_PATTERN_RESOLVED_COMPANION_RUNTIME_CAPABILITY.to_string(),
+    ];
+    let validated = validate_runtime_capabilities(&capabilities, "test capabilities")
+        .expect("companion-crossing capability");
+
+    assert_eq!(validated, BTreeSet::from(capabilities));
+}
+
+#[test]
+fn a_runtime_without_the_companion_crossing_capability_refuses_it() {
+    // T12: a runtime that does not list a capability (as before J2 for v1) refuses
+    // the artifact at load, not at evaluation time.
+    let capabilities = [
+        "rusticol.recurrence-companion-crossing.v2".to_string(),
+        crate::engine::RECURRENCE_PATTERN_RESOLVED_COMPANION_RUNTIME_CAPABILITY.to_string(),
+    ];
+    let error = validate_runtime_capabilities(&capabilities, "test capabilities")
+        .expect_err("an unknown companion-crossing capability must be refused");
+
+    let message = error.to_string();
+    assert!(message.contains("unsupported capabilities"), "{message}");
+    assert!(message.contains("companion-crossing.v2"), "{message}");
+}
+
+#[test]
 fn compiled_plane_arena_is_a_known_artifact_capability() {
     let capability = crate::engine::COMPILED_PLANE_ARENA_RUNTIME_CAPABILITY.to_string();
     let validated =

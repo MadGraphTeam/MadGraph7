@@ -68,6 +68,7 @@ from .._internal.versions import (
     PYTHON_API_VERSION,
     RECURRENCE_BUILDER_INPUT_ABI,
     RECURRENCE_COLOR_RUNTIME_CAPABILITY,
+    RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY,
     RECURRENCE_CONTRACTED_COLOR_RUNTIME_CAPABILITY,
     RECURRENCE_DIRECT_ARENA_RUNTIME_CAPABILITY,
     RECURRENCE_DIRECT_BACKEND_ABI,
@@ -116,7 +117,12 @@ from .loop_artifact import (
     LoopV2ProcessArtifact,
     loop_process_payloads,
 )
-from .process_grouping import PROCESS_GROUPS_PATH, PROCESS_GROUPS_ROLE, ProcessGroupMap
+from .process_grouping import (
+    PROCESS_GROUPS_PATH,
+    PROCESS_GROUPS_ROLE,
+    GroupingBasis,
+    ProcessGroupMap,
+)
 from .recurrence_schedule_sharing import (
     RECURRENCE_PROCESS_BINDING_ABI,
     RECURRENCE_SCHEDULE_INDEX_PATH,
@@ -345,6 +351,9 @@ class RecurrenceProcessArtifact:
     # Selector-only full colour: no main schedule (its fields are None); the
     # companion carries the process.
     selector_only: bool = False
+    # Full-colour union template whose crossed members run on its pattern-resolved
+    # companion (requires the companion-crossing runtime capability).
+    companion_crossing: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -1320,6 +1329,7 @@ def write_schema_v3_artifact(
             },
             evaluator_payload_container=evaluator_payload_container,
             target=target,
+            process_groups=process_groups,
         )
         # Written after the recurrence bootstrap froze its payload inventory:
         # the map is rewritten in place later and is not part of that image.
@@ -2264,6 +2274,7 @@ def _write_recurrence_bootstraps(
     runtime: Mapping[str, object],
     evaluator_payload_container: Mapping[str, object] | None,
     target: Mapping[str, object],
+    process_groups: ProcessGroupMap | None = None,
 ) -> None:
     """Publish authenticated native recurrence load images.
 
@@ -2282,6 +2293,14 @@ def _write_recurrence_bootstraps(
     if not processes:
         return
     if len(processes) != 1 or len(process_records) != 1:
+        return
+    # The v1 image loads no flavour-union assignments: a union template keeps the
+    # generic loader.
+    if process_groups is not None and any(
+        member.basis is GroupingBasis.FLAVOUR_UNION
+        for group in process_groups.groups.values()
+        for member in group.members
+    ):
         return
     # The v1 image needs a main plan and no pattern-resolved companion.
     if any(
@@ -5408,6 +5427,13 @@ def _recurrence_process_runtime_capabilities(
         and companion.pattern_resolution is not None
     ):
         capabilities.add(RECURRENCE_PATTERN_RESOLVED_COMPANION_RUNTIME_CAPABILITY)
+        if process.companion_crossing:
+            capabilities.add(RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY)
+    elif process.companion_crossing:
+        raise ValueError(
+            f"recurrence process {process.process_id!r} has crossed members but no "
+            "pattern-resolved companion"
+        )
     if _uses_symmetric_group_fft_color_contraction(process):
         capabilities.add(SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY)
     return tuple(sorted(capabilities))

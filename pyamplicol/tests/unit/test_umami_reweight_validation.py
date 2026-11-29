@@ -11,6 +11,7 @@ import pytest
 
 from pyamplicol.artifacts.umami_reweight import (
     SwitchTargetTable,
+    _target_crossing,
     load_umami_metadata,
     reweight_tables,
     switch_catalogue,
@@ -241,14 +242,39 @@ def test_metadata_schema_versions(tmp_path, version, signs, message):
             load_umami_metadata(artifact)
 
 
-def test_reweight_refuses_crossed_targets(tmp_path):
-    crossed = _document()
-    crossed["schema_version"] = 5
-    crossed["channels"][0]["processes"][0]["runtime"]["momentum_signs"] = [-1, 1, 1, -1]
-    full = _write(tmp_path / "full", crossed)
-    lc = _write(tmp_path / "lc", _document())
-    with pytest.raises(ValueError, match="reweight targets with crossed"):
-        write_reweight_provider(lc, full, tmp_path / "out")
+def test_crossed_target_signs_come_from_its_exported_helicities():
+    """A crossed target member's rho is read back from its helicity export, where
+    the UMAMI writer applied it: exported[permutation[r]] = rho_r * lambda_r."""
+    sigma, rho = (1, -1, -1, 1), (1, -1, 1, 1)
+    permutation = (0, 2, 1, 3)
+    values = ((1, -1, 1, 1), (-1, 1, -1, 1))
+    exported = []
+    for helicity in values:
+        vector = [0] * 4
+        for r, leg in enumerate(permutation):
+            vector[leg] = rho[r] * helicity[r]
+        exported.append(vector)
+    document = {
+        "schema_version": 6,
+        "runtime_processes": [
+            {"helicity_ids": ["h:" + ",".join(f"{v:+d}" for v in h) for h in values]}
+        ],
+        "helicities": exported,
+        "helicity_exports": [[0, 1]],
+    }
+    runtime = {
+        "process_index": 0,
+        "permutation": list(permutation),
+        "momentum_signs": list(sigma),
+        "helicity_export": 0,
+        "assignment_key": "x",
+    }
+    assert _target_crossing(document, runtime) == (sigma, rho)
+    assert _target_crossing(document, {**runtime, "momentum_signs": None}) is None
+    # a flipped helicity on an uncrossed slot is inconsistent
+    document["helicities"][1] = [-v for v in exported[1]]
+    with pytest.raises(ValueError, match="no consistent helicity signs"):
+        _target_crossing(document, runtime)
 
 
 def _crossed_reference(signs):
@@ -371,7 +397,7 @@ def test_switch_evaluations_of_crossed_members_carry_their_signs():
     from pyamplicol.artifacts.umami_reweight import _switch_rows
 
     reference["helicities"] = [[1, 1, 1, 1]]
-    rows = _switch_rows(reference, catalogue, lambda *_: (0, None, 1.0, -1, None))
+    rows = _switch_rows(reference, catalogue, lambda *_: (0, None, 1.0, -1, None, None))
     index = catalogue["evaluations"].index(crossed[0])
     assert rows.evaluations[index].signs == (1, -1, -1, 1)
     assert rows.evaluations[index].helicity_signs == (1, -1, 1, 1)

@@ -5933,6 +5933,16 @@ class GenerationBackend:
                 or self._generation_config.selector_only_full_colour
             )
         )
+        # Crossed contracted-colour members run only on the pattern-resolved companion.
+        companion_crossing = expanded.process_ir.color_accuracy != "lc" and any(
+            member.crossed for member in expanded.group_members
+        )
+        if companion_crossing and not union_companion:
+            raise GenerationError(
+                f"flavour-union template {process_name!r} has crossed "
+                f"{expanded.process_ir.color_accuracy} members but no "
+                "pattern-resolved companion"
+            )
         selector_plan_enabled = self._recurrence_helicity_selector_plan_enabled() and (
             not expanded.flavour_union_template or union_companion
         )
@@ -7167,6 +7177,7 @@ class GenerationBackend:
             recurrence_process_executor_pack=process_executor_pack,
             helicity_selector_companion=companion_artifact,
             process_digest=process_digest,
+            companion_crossing=companion_crossing,
         )
         profile["artifact-record-assembly"] = (
             time.perf_counter() - artifact_record_started
@@ -7386,6 +7397,7 @@ class GenerationBackend:
             ),
             process_digest=process_digest,
             selector_only=True,
+            companion_crossing=any(member.crossed for member in expanded.group_members),
         )
         profile["artifact-record-assembly"] = (
             time.perf_counter() - artifact_record_started

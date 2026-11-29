@@ -678,10 +678,12 @@ standalone check's `--process`, the `inspect` process selector) and is
 evaluated only through its template's flavour-union assignments.
 
 Generation emits crossed members with `process.flavor_union_crossing = true`
-(`--flavor-union-crossing`, on top of `flavor_unions`; leading colour for
-now; the UMAMI bundle and reweight providers with it as leading-colour
-reference, flavour switch included, evaluate crossed members, while a reweight
-target with crossed members is refused). Processes whose legs are all
+(`--flavor-union-crossing`, on top of `flavor_unions`; leading colour, or full
+colour with `generation.selector_only_full_colour` or
+`generation.pattern_resolved_companion`, where crossed members run on the
+template's pattern-resolved companion; the UMAMI bundle and reweight providers
+evaluate crossed members both as leading-colour reference, flavour switch
+included, and as full-colour target). Processes whose legs are all
 massless quarks and gluons are then joined by their all-outgoing content, so
 `p p > j j` and `p p > j j j` need 3 programs and `p p > j j j j` and
 `p p > j j j j j` 4 (the all-gluon process included). Each union's template is

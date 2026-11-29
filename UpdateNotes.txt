@@ -15,9 +15,10 @@ ANNOUNCEMENT:
        (q g > q g with g g > q q~; MG option amplicol_flavor_union_crossing, on by
        default): fewer leading-colour programs, e.g. 4 instead of 10 for p p > j j j j
        and 5 instead of 14 for 6j, so a shorter leading-colour generation and a lower
-       run memory (the full-colour artifact is unchanged and still sets the total
-       generation time). The CPU time per weighted event is not higher: 5-8% lower
-       at 4j and 6j, within noise to 4% lower at 5j (with and without MLM merging).
+       run memory (the full-colour artifact follows it with selector-only full colour,
+       see below). With the full-colour artifact uncrossed, the CPU time per weighted
+       event is not higher: 5-8% lower at 4j and 6j, within noise to 4% lower at 5j
+       (with and without MLM merging).
        The events are statistically equivalent to those without it.
        'set amplicol_flavor_union_crossing False' before 'output' turns it off.
    TH: [amplicol] the full-colour artifact keeps only the programs that evaluate one
@@ -27,8 +28,11 @@ ANNOUNCEMENT:
        0.7 instead of 4.1 GiB peak memory at 6j) and the same matrix elements up to
        rounding. The CPU time per weighted event is the same within noise at 4j and 5j
        and 1-5% lower at 6j; the peak memory of a run is 2-27% lower.
+       With amplicol_flavor_union_crossing (on by default) its unions then also join
+       crossed flavours, e.g. 4 full-colour programs instead of 10 for p p > j j j j
+       and 4 instead of 11 for 5j.
        'set amplicol_selector_only_full_colour False' before 'output' keeps the
-       helicity-summed programs.
+       helicity-summed programs and the uncrossed full-colour unions.
    HS: Bug fix (gamma-UPC): in collisions of two different nuclei (A /= B), the Woods-Saxon
        thickness of beam B (TAhat_WoodsSaxon with IMETH=2) was interpolated on the grid of beam
        A, which made the probability of no hadronic interaction, and so the photon-photon

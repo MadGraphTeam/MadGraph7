@@ -205,13 +205,25 @@ class TestConcurrentArtifacts(unittest.TestCase):
             ('reweight',)])
 
     def test_crossing_reaches_only_the_leading_colour_artifact(self):
-        # full colour keeps its side-aware unions on both paths
+        # without selector-only, full colour keeps its side-aware unions on both paths
         self.assertEqual(self.run_generate(True, crossing=True), [
             ('child', 'full', 2, True, False), ('lc', 3, True, True), ('wait',),
             ('reweight',)])
         self.assertEqual(self.run_generate(False, crossing=True),
                          [('lc', None, True, True), ('full', None, True, False),
                           ('reweight',)])
+
+    def test_selector_only_full_colour_crosses_too(self):
+        # crossed full-colour members run on the selector-only companion
+        self.assertEqual(self.run_generate(True, crossing=True, selector=True), [
+            ('child', 'full', 2, True, True), ('lc', 3, True, True), ('wait',),
+            ('reweight',)])
+        self.assertEqual(self.run_generate(False, crossing=True, selector=True),
+                         [('lc', None, True, True), ('full', None, True, True),
+                          ('reweight',)])
+        self.assertEqual(self.run_generate(True, crossing=False, selector=True), [
+            ('child', 'full', 2, True, False), ('lc', 3, True, False), ('wait',),
+            ('reweight',)])
 
     def test_selector_only_reaches_only_the_full_colour_artifact(self):
         for licensed in (True, False):

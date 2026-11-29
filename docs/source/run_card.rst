@@ -566,10 +566,12 @@ joins, in the leading-colour artifact, the flavours whose legs agree once all of
 outgoing, for example ``q g > q g`` with ``g g > q q~``. ``p p > j j j`` then needs 3
 leading-colour programs instead of 7, ``p p > j j j j`` 4 instead of 10 and six jets 5
 instead of 14, which shortens the leading-colour generation and lowers the memory use of a
-run. The full-colour artifact keeps its side-aware unions, and it sets the total
-generation time of an output. The event generation is also no slower: the CPU time per
-weighted event is 5-8% lower at four and six jets and within noise to 4% lower at five,
-with and without MLM merging (per point, the leading-colour matrix element takes 6-18%
+run. With ``amplicol_selector_only_full_colour`` (on by default) the full-colour artifact
+joins them too (see below); without it, the full-colour artifact keeps its side-aware
+unions and sets the total generation time of an output. With the full-colour artifact
+uncrossed, the event generation is also no slower: the CPU time per weighted event is
+5-8% lower at four and six jets and within noise to 4% lower at five, with and without
+MLM merging (per point, the leading-colour matrix element takes 6-18%
 less, and the ratio step, full colour over leading colour with the flavour switch, about
 6-17% less). The matrix elements agree with those of the uncrossed unions to rounding, but
 a crossed flavour samples its helicities and colour flows in another order, so the events
@@ -592,6 +594,14 @@ tests at ``p p > j j j`` and ``p p > j j j j``, an unmerged VEGAS run with the s
 gave the same events, but an event close to the unweighting threshold can change in rare
 cases. ``set amplicol_selector_only_full_colour False`` before ``output`` keeps the
 helicity-summed programs.
+
+With ``amplicol_selector_only_full_colour`` on, the full-colour artifact also follows
+``amplicol_flavor_union_crossing`` (on by default) and joins the crossed flavours, as the
+leading-colour one does: ``p p > j j j`` needs 3 full-colour programs instead of 7, four
+jets 4 instead of 10, five jets 4 instead of 11 and six jets 5 instead of 14. The ratios agree with those of the uncrossed full-colour artifact to about
+4e-12 relative (median 0, in replays of 3400 events at four jets and 1100-1300 at five
+jets, with and without MLM merging), with the same switched flavours, helicities and
+colour flows.
 
 ``color_accuracy`` (``"full"``)
     ``"full"`` corrects the events to full colour in the second pass. ``"lc"`` keeps the
