@@ -32,12 +32,13 @@ without the bare self-energies (g g > t t~ g g, leg 1, epsilon_1 -> i p_1:
   the Python reference lane (``assemble._PointEvaluation(loop_sources=...)``,
   ``TreeRows`` in Decimal), which the native one must reproduce; the native
   executor dresses and reduces both.
-* **Kernels.** The transverse Yang-Mills kernels drop terms proportional to
-  an input current's p.J, exact only for conserved currents, so a Ward slice
-  is generated on the model's full tree kernels (``ward_slice``;
-  ``blocks.KERNEL_VARIANT_BY_BLOCK_CLASS["ward"]``); the executor refuses
-  the Ward mode on a slice with other kernels (``require_full_kernels``),
-  and on a stored process, whose record does not carry its kernel variant.
+* **Kernels.** An epsilon -> p source does not conserve the gluon currents it
+  feeds, so the Ward mode needs the full tree kernels (the complete
+  Yang-Mills vertex; ``blocks.KERNEL_VARIANT_BY_BLOCK_CLASS["ward"]``). Every
+  model lowers only those (``ward_slice`` generates on them), and a stored
+  process records them (its variant is ``full``); the executor refuses the
+  Ward mode on a slice or a stored process that does not record them
+  (``require_full_kernels``).
 
 A Ward value is the leg j (c = 1), a (leg, c) pair with c a complex number
 (a number, a decimal string or a (real, imaginary) pair) or a (leg, vector)
@@ -213,8 +214,8 @@ def require_full_kernels(slice_: Any) -> None:
     blocks = getattr(slice_, "blocks", None)
     if getattr(blocks, "kernel_variant", None) != "full":
         raise ValueError(
-            "the Ward mode needs the full tree kernels (the transverse "
-            "Yang-Mills kernel assumes conserved currents): generate the slice "
+            "the Ward mode needs the full tree kernels (an epsilon -> p "
+            "source does not conserve the gluon currents): generate the slice "
             "with ward.ward_slice; a stored process serves it only when stored "
             "from such a slice"
         )

@@ -43,8 +43,6 @@ from .compiler_gauge import close_goldstone_flags, compile_goldstone_partner_rec
 from .compiler_kernels import (
     _canonical_product_text,
     _fuse_oriented_kernels,
-    _is_compile_time_zero_parameter,
-    _is_single_structure_constant,
     _lc_color_normalization_power,
     _oriented_component_expressions,
     _remap_kernel_symbols,
@@ -108,15 +106,12 @@ _U1_PROJECTED_TRILINEAR_COLOR_PROJECTIONS = frozenset({"adjoint-symmetric-invari
 def compile_ufo_model_ir(
     model: Mapping[str, object],
     *,
-    tree_kernel_variant: TreeKernelVariant = "transverse",
+    tree_kernel_variant: TreeKernelVariant = "full",
     u1_projected_vertices: frozenset[str] = frozenset(),
     gauge: ModelGauge = "unitary",
 ) -> CompiledModelIR:
-    """Compile one UFO payload; ``tree_kernel_variant`` selects YM lowering.
-
-    The variant changes only the component expressions of oriented kernels
-    proven eligible for the transverse massless Yang-Mills replacement. Kernel
-    kinds, particles and every other record are identical in both variants.
+    """Compile one UFO payload. Every vertex keeps its complete Feynman rule
+    (``contracts.TreeKernelVariant``: one value, "full").
 
     ``gauge`` is the gauge of the massive vectors (``contracts.ModelGauge``):
     it decides the Goldstone partner records (``compiler_gauge``) and is
@@ -260,7 +255,6 @@ def compile_ufo_model_ir(
         parameter_records,
         propagators,
         model_symbols,
-        transverse_massless_yang_mills=tree_kernel_variant == "transverse",
     )
     contact_particles, contact_kernels = _compile_four_point_contact_kernels(
         terms,
@@ -1013,12 +1007,8 @@ def _compile_oriented_kernels(
     parameters: Sequence[CompiledParameterRecord],
     propagators: Sequence[CompiledPropagatorRecord],
     model_symbols: ModelSymbolRegistry,
-    *,
-    transverse_massless_yang_mills: bool,
 ) -> tuple[CompiledOrientedKernel, ...]:
     particle_by_name = {particle.name: particle for particle in particles}
-    parameter_by_name = {parameter.name: parameter for parameter in parameters}
-    propagator_by_name = {propagator.name: propagator for propagator in propagators}
     external_symbols = {
         parameter.name: model_symbols.symbol(parameter.name)
         for parameter in parameters
@@ -1026,7 +1016,7 @@ def _compile_oriented_kernels(
     }
     kernels: list[CompiledOrientedKernel] = []
     # The components of an oriented Lorentz structure, by (structure, spins,
-    # legs, transverse variant), with the kernel kind they were formed for:
+    # legs), with the kernel kind they were formed for:
     # the network runs on canonical symbols whose order does not depend on
     # the kind (``_execute_dense_network``), so another kernel's components
     # are these with the kernel symbols renamed (the vertex copies of
@@ -1064,22 +1054,12 @@ def _compile_oriented_kernels(
                         f"vertex {term.vertex} particle {result_source.name} refers to "
                         f"absent antiparticle {result_source.antiname}"
                     ) from exc
-                transverse = (
-                    transverse_massless_yang_mills
-                    and _term_supports_transverse_massless_yang_mills(
-                        term,
-                        particle_by_name,
-                        parameter_by_name,
-                        propagator_by_name,
-                    )
-                )
                 memo_key = (
                     term.lorentz_expression,
                     tuple(particle_by_name[name].spin for name in term.particles),
                     left_leg,
                     right_leg,
                     result_leg,
-                    transverse,
                 )
                 found = oriented_memo.get(memo_key)
                 if found is None:
@@ -1091,7 +1071,6 @@ def _compile_oriented_kernels(
                         result_leg=result_leg,
                         kind=len(kernels),
                         model_symbols=model_symbols,
-                        use_transverse_massless_yang_mills=transverse,
                     )
                     oriented_memo[memo_key] = (len(kernels), ordered_components)
                 else:
@@ -1138,38 +1117,6 @@ def _compile_oriented_kernels(
         kernels,
         model_name=model_symbols.model_name,
     )
-
-
-def _term_supports_transverse_massless_yang_mills(
-    term: CompiledVertexTerm,
-    particles: Mapping[str, CompiledParticleRecord],
-    parameters: Mapping[str, CompiledParameterRecord],
-    propagators: Mapping[str, CompiledPropagatorRecord],
-) -> bool:
-    """Prove the field/propagator contract needed by transverse YM lowering."""
-
-    if not _is_single_structure_constant(term.color_expression):
-        return False
-    for name in term.particles:
-        particle = particles[name]
-        propagator = (
-            None
-            if particle.propagator is None
-            else propagators.get(particle.propagator)
-        )
-        if not (
-            particle.spin == 3
-            and particle.color == 8
-            and particle.self_conjugate is True
-            and _is_compile_time_zero_parameter(particle.mass, parameters)
-            and particle.propagating
-            and particle.ghost_number == 0
-            and propagator is not None
-            and propagator.particle == particle.name
-            and not propagator.custom
-        ):
-            return False
-    return True
 
 
 def _compile_four_point_contact_kernels(

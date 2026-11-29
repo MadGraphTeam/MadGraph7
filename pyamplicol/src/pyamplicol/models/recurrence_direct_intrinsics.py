@@ -36,6 +36,9 @@ WEYL_PROPAGATOR_NEGATIVE_TEMPLATE = "rusticol.recurrence-intrinsic.weyl-propagat
 FEYNMAN_VECTOR_PROPAGATOR_TEMPLATE = (
     "rusticol.recurrence-intrinsic.vector-propagator-feynman.v1"
 )
+FULL_YANG_MILLS_THREE_VECTOR_TEMPLATE = (
+    "rusticol.recurrence-intrinsic.color-ordered-three-vector-full.v1"
+)
 
 
 @dataclass(frozen=True, slots=True)
@@ -91,25 +94,28 @@ class _IntrinsicWitness:
 
 
 _WITNESSES = (
+    # The complete Yang-Mills three-gluon current, the only form every tree
+    # lowering produces, in its three dot products:
+    # (l.r)(p - q) + (l.(p + 2 q)) r - (r.(2 p + q)) l (the transverse form
+    # plus the parent self-contractions (l.p) r - (r.q) l, which vanish only
+    # for conserved parent currents).
     _IntrinsicWitness(
-        runtime_template=(
-            "rusticol.recurrence-intrinsic.color-ordered-three-vector.v1"
-        ),
+        runtime_template=FULL_YANG_MILLS_THREE_VECTOR_TEMPLATE,
         expressions=(
             "(l0*r0-l1*r1-l2*r2-l3*r3)*(p0-q0)"
-            "+2*((l0*q0-l1*q1-l2*q2-l3*q3)*r0"
-            "-(r0*p0-r1*p1-r2*p2-r3*p3)*l0)",
+            "+(l0*(p0+2*q0)-l1*(p1+2*q1)-l2*(p2+2*q2)-l3*(p3+2*q3))*r0"
+            "-(r0*(2*p0+q0)-r1*(2*p1+q1)-r2*(2*p2+q2)-r3*(2*p3+q3))*l0",
             "(l0*r0-l1*r1-l2*r2-l3*r3)*(p1-q1)"
-            "+2*((l0*q0-l1*q1-l2*q2-l3*q3)*r1"
-            "-(r0*p0-r1*p1-r2*p2-r3*p3)*l1)",
+            "+(l0*(p0+2*q0)-l1*(p1+2*q1)-l2*(p2+2*q2)-l3*(p3+2*q3))*r1"
+            "-(r0*(2*p0+q0)-r1*(2*p1+q1)-r2*(2*p2+q2)-r3*(2*p3+q3))*l1",
             "(l0*r0-l1*r1-l2*r2-l3*r3)*(p2-q2)"
-            "+2*((l0*q0-l1*q1-l2*q2-l3*q3)*r2"
-            "-(r0*p0-r1*p1-r2*p2-r3*p3)*l2)",
+            "+(l0*(p0+2*q0)-l1*(p1+2*q1)-l2*(p2+2*q2)-l3*(p3+2*q3))*r2"
+            "-(r0*(2*p0+q0)-r1*(2*p1+q1)-r2*(2*p2+q2)-r3*(2*p3+q3))*l2",
             "(l0*r0-l1*r1-l2*r2-l3*r3)*(p3-q3)"
-            "+2*((l0*q0-l1*q1-l2*q2-l3*q3)*r3"
-            "-(r0*p0-r1*p1-r2*p2-r3*p3)*l3)",
+            "+(l0*(p0+2*q0)-l1*(p1+2*q1)-l2*(p2+2*q2)-l3*(p3+2*q3))*r3"
+            "-(r0*(2*p0+q0)-r1*(2*p1+q1)-r2*(2*p2+q2)-r3*(2*p3+q3))*l3",
         ),
-        anchor_monomial="l0*p0*r0",
+        anchor_monomial="l1*p1*r0",
         inverse_anchor_coefficient="-1",
         parent_component_counts=(4, 4),
         destination_component_count=4,
