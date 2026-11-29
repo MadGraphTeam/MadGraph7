@@ -92,19 +92,17 @@ public:
         check_umami_status(_functions.get_meta(UMAMI_META_DIAGRAM_COUNT, &count));
         return count;
     }
-    /// Number of squared coupling orders of the NLO outputs, one for a library
-    /// without them.
+    /// Number of local squared coupling orders.
     std::size_t squared_order_count() const {
         int count;
-        auto status = _functions.get_meta(UMAMI_META_SQUARED_ORDER_COUNT, &count);
-        if (status == UMAMI_ERROR_UNSUPPORTED_META) {
-            return 1;
+        check_umami_status(_functions.get_meta(UMAMI_META_SQUARED_ORDER_COUNT, &count));
+        if (count <= 0) {
+            throw_error("matrix element reported an invalid squared order count");
         }
-        check_umami_status(status);
         return count;
     }
-    /// Colour representation of each external leg (1, 3, -3 or 8, all taken
-    /// as outgoing), empty for a library without them.
+    /// Signed colour representation of each external leg (1, 3, -3 or 8) in
+    /// the physical leg order, empty for a library without them.
     std::vector<int> color_representations() const {
         std::vector<int> representations(particle_count());
         auto status = _functions.get_meta(

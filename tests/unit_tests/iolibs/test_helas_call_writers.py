@@ -41,6 +41,208 @@ import tests.parallel_tests.test_aloha as test_aloha
 #===============================================================================
 # HelasModelTestSetup
 #===============================================================================
+class LoopCutFlavorTest(unittest.TestCase):
+    """An open fermion loop is seeded by its physical external fermion."""
+
+    def test_initial_cut_flavor_comes_from_external_fermion(self):
+        from unittest.mock import Mock
+
+        def object_with(**values):
+            result = Mock()
+            result.get.side_effect = values.__getitem__
+            return result
+
+        cut = object_with(spin=2, is_loop=True, number=0, mothers=[])
+        external = object_with(spin=2, is_loop=False, number=1, mothers=[],
+                               number_external=1, state='incoming')
+        coupling = base_objects.FLV_Coupling()
+        coupling.set('flavors', {(1, 1, 0): 'GC_D', (2, 2, 0): 'GC_U'})
+        coupling.set('name', 'FLV_TEST')
+        wavefunction = object_with(mothers=[cut, external], spin=3,
+                                   number=5, coupling=[coupling])
+        wavefunction.get_aloha_info.return_value = (['FFV1'], ['L2'], 3)
+        amplitude = object_with(wavefunctions=[wavefunction], coupling=[coupling])
+
+        optimized = helas_call_writers.FortranUFOHelasCallWriterOptimized(
+            base_objects.Model())
+        source, leg, outgoing = optimized._loop_flavor_source(wavefunction)
+        self.assertIn('W(1', source)
+        self.assertIn('FLV_INDEX', source)
+        self.assertEqual((leg, outgoing), (1, 3))
+        default = helas_call_writers.FortranUFOHelasCallWriter(base_objects.Model())
+        resolved = default._resolve_nonoptimized_loop_couplings(amplitude)
+        self.assertIn('FLAVOR(1)', resolved[0][0])
+        self.assertIn('MP_GET_FLV_COUPLING_VALUE', resolved[0][1])
+
+        # Once propagated, the loop fermion's flavour is authoritative (it
+        # need not equal the external species after a charged-current vertex).
+        propagated = object_with(spin=2, is_loop=True, number=7,
+                                 mothers=[external])
+        wavefunction.get.side_effect = dict(mothers=[propagated, external]).__getitem__
+        self.assertEqual(optimized._loop_flavor_source(wavefunction),
+                         ('LOOP_FLAVOR(7)', 2, 3))
+
+    def test_forbidden_loop_flavor_does_not_exclude_external_flavor(self):
+        """The u->s internal transition is vetoed, while s->u is allowed."""
+        from unittest.mock import Mock, patch
+        from madgraph.loop.loop_exporters import LoopProcessExporterFortranSA
+
+        def object_with(**values):
+            result = Mock()
+            result.get.side_effect = values.__getitem__
+            return result
+
+        boson = object_with(spin=3, is_loop=True, pdg_code=24)
+        external = object_with(spin=2, is_loop=False, number=2, mothers=[],
+                               number_external=2, state='outgoing', pdg_code=-81)
+        coupling = base_objects.FLV_Coupling()
+        coupling.set('flavors', {(3, 2, 0): 'GC_US', (2, 3, 0): 'GC_SU'})
+        coupling.set('name', 'FLV_TEST')
+        wavefunction = object_with(mothers=[boson, external], spin=2,
+                                   pdg_code=81, number=5, coupling=[coupling])
+        wavefunction.get_aloha_info.return_value = (['FFV1'], ['L3'], 1)
+        amplitude = object_with(wavefunctions=[wavefunction], coupling=[coupling])
+        writer = helas_call_writers.FortranUFOHelasCallWriter(base_objects.Model())
+        writer.forbidden_loop_flavors = {81: (3,)}
+        dp, mp = writer._resolve_nonoptimized_loop_couplings(amplitude)[0]
+        self.assertIn('MERGE(', dp)
+        self.assertIn('GET_FLV_PARTNER(FLV_TEST,FLAVOR(2),.TRUE.).NE.3', dp)
+        self.assertNotIn('FLAVOR(2).NE.3', dp)
+        self.assertIn('CMPLX(0D0,KIND=16)', mp)
+
+        optimized = helas_call_writers.FortranUFOHelasCallWriterOptimized(base_objects.Model())
+        optimized.forbidden_loop_flavors = {81: (3,)}
+        # Exercise the optimized call substitution and the real MP conversion.
+        values = dict(mothers=[boson, external], spin=2, pdg_code=81,
+                      number=5, coupling=[coupling], is_loop=True)
+        wavefunction.get.side_effect = values.__getitem__
+        with patch.object(helas_call_writers.FortranUFOHelasCallWriter,
+                'get_wavefunction_call', return_value='CALL FOO(FLV_TEST)'):
+            call = optimized.get_wavefunction_call(wavefunction)
+        self.assertIn('MERGE(GET_FLV_COUPLING_VALUE(', call)
+        self.assertIn('.TRUE.).NE.3', call)
+        mp_calls = [call]
+        LoopProcessExporterFortranSA.turn_to_mp_calls(None, mp_calls)
+        self.assertIn('MP_GET_FLV_COUPLING_VALUE', mp_calls[0])
+        self.assertIn('CMPLX(0D0,KIND=16)', mp_calls[0])
+
+        # Scalar diagonal vertices have the same restriction on their internal
+        # fermion even though no FLV lookup is needed for the coupling.
+        wavefunction.get.side_effect = dict(mothers=[boson, external], spin=2,
+            pdg_code=81, number=5, coupling=['GC_DIAG']).__getitem__
+        amplitude.get.side_effect = dict(wavefunctions=[wavefunction],
+                                         coupling=['GC_DIAG']).__getitem__
+        dp, mp = writer._resolve_nonoptimized_loop_couplings(amplitude)[0]
+        self.assertIn('FLAVOR(2).NE.3', dp)
+        self.assertIn('MP__GC_DIAG', mp)
+
+        # Writer instances may be reused for a later unrestricted process.
+        model = base_objects.Model({'merged_particles': {81: [1, 2, 3, 4]}})
+        process = base_objects.Process({'model': model, 'forbidden_particles': [3]})
+        matrix = object_with(processes=[process])
+        LoopProcessExporterFortranSA.set_virtual_flavor_writer_state(writer, {}, matrix)
+        self.assertEqual(writer.forbidden_loop_flavors, {81: (3,)})
+        LoopProcessExporterFortranSA.reset_virtual_flavor_writer_state(writer)
+        self.assertEqual(writer.forbidden_loop_flavors, {})
+        process.set('forbidden_particles', [])
+        LoopProcessExporterFortranSA.set_virtual_flavor_writer_state(writer, {}, matrix)
+        self.assertNotIn('MERGE(', writer._resolve_nonoptimized_loop_couplings(amplitude)[0][0])
+
+    def test_shared_open_cut_uses_each_closing_fermion(self):
+        """Shared boson-first prefixes must follow distinct closing flavours."""
+        from unittest.mock import Mock, patch
+        from madgraph.loop import loop_helas_objects
+
+        def wf(number, spin=2, mothers=(), loop=True, coupling=('GC',),
+               outgoing=2, loop_leg=1, external=1):
+            values = dict(number=number, spin=spin, mothers=list(mothers),
+                          is_loop=loop, pdg_code=81 if spin == 2 else 21,
+                          coupling=list(coupling), number_external=external,
+                          state='incoming')
+            result = Mock()
+            result.get.side_effect = values.__getitem__
+            result.get_aloha_info.return_value = (
+                ['FFV1'], ['L%d' % loop_leg] if loop else [], outgoing)
+            result.get_loop_mother.return_value = next(
+                (m for m in mothers if m.get('is_loop')), None)
+            return result
+
+        charged = base_objects.FLV_Coupling()
+        charged.set('name', 'FLV_CC')
+        charged.set('flavors', {(1, 2, 0): 'GC_12', (2, 3, 0): 'GC_23'})
+        neutral = base_objects.FLV_Coupling()
+        neutral.set('name', 'FLV_Z')
+        neutral.set('flavors', {(1, 1, 0): 'GC_D', (2, 2, 0): 'GC_U'})
+        cut = wf(-1)
+        boson = wf(1, spin=3, loop=False)
+        external = wf(2, loop=False, external=2)
+        # This attached tree inherits a misleading number_external=1.
+        attached = wf(5, mothers=(external, boson), loop=False,
+                      coupling=(charged,), outgoing=1)
+        prefix = wf(3, mothers=(cut, boson), coupling=(neutral,))
+        middle = wf(4, spin=3, mothers=(prefix, external), outgoing=3)
+        final1 = wf(5, mothers=(middle, external), loop_leg=3)
+        penultimate = wf(6, mothers=(middle, attached), loop_leg=3)
+        final2 = wf(7, mothers=(penultimate, boson), coupling=(charged,),
+                    outgoing=1, loop_leg=2)
+
+        def lamp(final, number):
+            result = Mock()
+            amplitude = Mock()
+            amplitude.get.return_value = number
+            chain = ([cut, prefix, middle, final] if number == 1 else
+                     [cut, prefix, middle, penultimate, final])
+            values = dict(wavefunctions=chain,
+                          coupling=[c for w in chain[1:] for c in w.get('coupling')], loop_group_id=number,
+                          loopsymmetryfactor=1, multiplier=1,
+                          amplitudes=[amplitude])
+            result.get.side_effect = values.__getitem__
+            result.get_starting_loop_wavefunction.return_value = cut
+            result.get_final_loop_wavefunction.return_value = final
+            result.get_analytic_info.return_value = 2
+            result.get_lcut_size.return_value = 4
+            return result
+
+        lamps = [lamp(final1, 1), lamp(final2, 2)]
+        model = base_objects.Model({'merged_particles': {81: [1, 2, 3, 4]}})
+        default = helas_call_writers.FortranUFOHelasCallWriter(model)
+        first = default._resolve_nonoptimized_loop_couplings(lamps[0])[0]
+        second = default._resolve_nonoptimized_loop_couplings(lamps[1])[0]
+        self.assertIn('FLAVOR(2)', first[0])
+        self.assertIn('GET_FLV_PARTNER(FLV_CC,FLAVOR(2),.TRUE.)', second[0])
+        self.assertNotIn('FLAVOR(1)', second[0])
+        self.assertIn('MP_GET_FLV_COUPLING_VALUE', second[1])
+
+        diagrams = []
+        for number, loopamp in enumerate(lamps):
+            diagram = Mock()
+            # The second diagram owns no copy of its shared prefix.
+            diagram.get.side_effect = dict(number=number,
+                loop_wavefunctions=[prefix, middle, final1] if number == 0
+                                   else [penultimate, final2]).__getitem__
+            diagram.get_loop_amplitudes.return_value = [loopamp]
+            diagrams.append(diagram)
+        matrix = Mock(spec=loop_helas_objects.LoopHelasMatrixElement)
+        process = Mock()
+        process.get.return_value = True
+        matrix.get.side_effect = dict(processes=[process]).__getitem__
+        matrix.get_loop_diagrams.return_value = diagrams
+        optimized = helas_call_writers.FortranUFOHelasCallWriterOptimized(model)
+        with patch.object(optimized, '_flavor_mask_prefix', return_value=''), \
+             patch.object(optimized, 'get_wavefunction_call',
+                          side_effect=lambda w: 'STEP%d' % w.get('number')):
+            calls, unused = optimized.get_coef_construction_calls(matrix)
+        first_seed = calls.index('LOOP_FLAVOR(-1)=W(2)%%FLV_INDEX')
+        second_seed = calls.index('LOOP_FLAVOR(-1)='
+            'GET_FLV_PARTNER(FLV_CC,W(5)%%FLV_INDEX,.TRUE.)')
+        self.assertEqual(calls[first_seed + 1:first_seed + 4],
+                         ['STEP3', 'STEP4', 'STEP5'])
+        self.assertEqual(calls[second_seed + 1:second_seed + 5],
+                         ['STEP3', 'STEP4', 'STEP6', 'STEP7'])
+        self.assertIn('CREATE_LOOP_COEFS', calls[first_seed + 4])
+        self.assertIn('CREATE_LOOP_COEFS', calls[second_seed + 5])
+
+
 class HelasModelTestSetup(unittest.TestCase):
     """Test class for the HelasModel object"""
 
@@ -1004,6 +1206,36 @@ class UFOHELASCallWriterTest(unittest.TestCase):
                 {'number': 9, 'flavor_mask': 3, 'guard_amp_number': 130}, 'wf'),
             'IF (IAND(CURRENT_AMP_MASK(3), ISHFT(1_8, 1)) .NE. 0) ')
 
+    def test_UFO_fortran_direct_flavor_mask_uses_row_bits(self):
+        """Loop guards test virtual-row bits without amplitude-number maps."""
+
+        fortran_model = helas_call_writers.FortranUFOHelasCallWriter(
+            self.mybasemodel)
+        fortran_model.use_flavor_mask = True
+        fortran_model.use_direct_flavor_mask = True
+        fortran_model.me_n_flavors = 70
+        mask = ((1 << 0) | (1 << 63) | (1 << 64) | (1 << 69))
+
+        self.assertEqual(
+            fortran_model._flavor_mask_prefix(
+                {'number': 5, 'flavor_mask': mask}, 'amp'),
+            'IF ((ACTIVE_VIRTUAL_FLAVOR_INDEX.GE.1.AND.'
+            'ACTIVE_VIRTUAL_FLAVOR_INDEX.LE.64.AND.'
+            'BTEST(-9223372036854775807_8,'
+            'ACTIVE_VIRTUAL_FLAVOR_INDEX-1)).OR.'
+            '(ACTIVE_VIRTUAL_FLAVOR_INDEX.GE.65.AND.'
+            'ACTIVE_VIRTUAL_FLAVOR_INDEX.LE.70.AND.BTEST(33_8,'
+            'ACTIVE_VIRTUAL_FLAVOR_INDEX-65))) ')
+
+        fortran_model.me_n_flavors = 64
+        self.assertEqual(
+            fortran_model._flavor_mask_prefix(
+                {'number': 5, 'flavor_mask': 1 << 63}, 'amp'),
+            'IF ((ACTIVE_VIRTUAL_FLAVOR_INDEX.GE.1.AND.'
+            'ACTIVE_VIRTUAL_FLAVOR_INDEX.LE.64.AND.'
+            'BTEST((-9223372036854775807_8-1_8),'
+            'ACTIVE_VIRTUAL_FLAVOR_INDEX-1))) ')
+
     def test_UFO_cpp_flavor_mask_prefix_uses_index_bits(self):
         """C++ flavor-mask guard should check wf/amp index bits."""
 
@@ -1782,7 +2014,7 @@ class FDPropagatorComplexMassTest(unittest.TestCase):
 class ComplexMassCustomPropagatorTest(unittest.TestCase):
     """Complex-mass scheme: the mass argument is complex and carries the width,
     and there is no width argument. Every writer used to refuse any custom
-    propagator denominator there, including the axial gauge (P.PBar) P^2 of a
+    propagator denominator there, including the axial gauge q^2 (then (P.PBar) P^2) of a
     massless vector (check gauge). Now a propagator is written as it is unless
     its numerator or denominator uses the width, which is still refused."""
 
@@ -1812,10 +2044,11 @@ class ComplexMassCustomPropagatorTest(unittest.TestCase):
         return ['Fortran', 'CPP', 'Python', model_handling.MadMatrixALOHAWriter]
 
     def test_axial_gauge_denominator_is_written(self):
-        """the photon propagator of the axial gauge, (P.PBar) P^2: two TMPs"""
+        """the photon propagator of the axial gauge, [-g + q n' + n' q]/q^2:
+        the denominator is the single TMP q^2"""
         for language in self.languages():
             text = self.routine((('FFV1',), ['P0'], 3), language, 2)
-            self.assertRegex(text, r'denom = .*TMP\d+ ?\* ?d?TMP\d+', str(language))
+            self.assertRegex(text, r'denom = .*/ ?\( ?d?TMP\d+ ?\)', str(language))
 
     def test_width_in_the_propagator_is_refused(self):
         """1W, (-g + q q / (M^2 - i M W)): the width is in the numerator and in
@@ -1905,6 +2138,104 @@ class ComplexMassCustomPropagatorTest(unittest.TestCase):
             WriteALOHA.check_complex_mass_propagator(Stub())
         Stub.routine.expr = '( TMP0 * M3 * OM3 )'
         WriteALOHA.check_complex_mass_propagator(Stub())    # no width: fine
+
+
+class PartonShowerGaugePropagatorTest(unittest.TestCase):
+    """`set gauge axial`: the propagator of a massless vector is that of the
+    parton-shower gauge (Hagiwara:2020tbx),
+        [-g + (n q + q n)/(n.q)] / q^2,  n = (sgn(q0), -vec q/|vec q|),
+    with n light-like for any q: the gauge direction of the FD gauge
+    (define_gauge_dir), including its (sgn(q0), 0, 0, -sgn(q0)) at vec q = 0.
+    The off-shell currents of the two gauges are then the same, component by
+    component (it used n = (q0, -vec q), light-like on shell only)."""
+
+    @classmethod
+    def setUpClass(cls):
+        import madgraph.models.import_ufo as import_ufo
+        cls.model = import_ufo.import_model('sm', options={'apply_flavor_grouping': False})
+
+    def python_routines(self, request, gauge):
+        """{name: function} of the Python ALOHA routines of *request*"""
+        import aloha.create_aloha as create_aloha
+        saved = (aloha.complex_mass, aloha.unitary_gauge, aloha.loop_mode)
+        aloha.complex_mass, aloha.unitary_gauge = False, gauge
+        try:
+            aloha_model = create_aloha.AbstractALOHAModel.from_model(
+                self.model, explicit_combine=True)
+            aloha_model.add_Lorentz_object(self.model.get('lorentz'))
+            aloha_model.compute_subset(list(request))
+            namespace = {}
+            for routine in dict(aloha_model).values():
+                exec(routine.write(output_dir=None, mode='mg5', language='Python'),
+                     namespace)
+        finally:
+            aloha.complex_mass, aloha.unitary_gauge, aloha.loop_mode = saved
+        return namespace
+
+    def test_same_current_as_the_fd_gauge(self):
+        """The currents of a gluon and of a photon in the axial and FD gauges,
+        for a generic momentum, an s-channel one at rest (vec q = 0) and a
+        t-channel one with q0 = 0, every helicity"""
+        import aloha.template_files.wavefunctions as wf
+        request = [(('VVV1',), ['P0'], 1), (('FFV1',), ['P0'], 3)]
+        axial = self.python_routines(request, 2)
+        fd = self.python_routines(request, 3)
+        pa, pb = [500., 0., 0., 500.], [500., 0., 0., -500.]
+        p3 = [500., 300., 0., 400.]                      # pa - p3: q0 = 0
+        p4 = [400., -100., 200., (400.**2 - 100.**2 - 200.**2)**0.5]
+        configurations = [(pa, -1, pb, -1), (pa, -1, p3, +1), (p3, +1, p4, +1)]
+        for k1, s1, k2, s2 in configurations:
+            nonzero = set()
+            for h1 in (-1, 1):
+                for h2 in (-1, 1):
+                    # gluon current of two gluons, photon current of a pair
+                    currents = [('VVV1P0_1', wf.vxxxxx(k1, 0., h1, s1),
+                                 wf.vxxxxx(k2, 0., h2, s2))]
+                    if s1 == s2 == -1:     # f f~ > a*
+                        currents.append(('FFV1P0_3', wf.ixxxxx(k1, 0., h1, +1),
+                                         wf.oxxxxx(k2, 0., h2, -1)))
+                    else:                  # f > f a*
+                        currents.append(('FFV1P0_3', wf.ixxxxx(k1, 0., h1, -s1),
+                                         wf.oxxxxx(k2, 0., h2, s2)))
+                    for name, w1, w2 in currents:
+                        a = axial[name](w1, w2, 1., 0., 0.)
+                        f = fd[name](w1, w2, 1., 0., 0.)
+                        scale = max(abs(a.W[i]) for i in range(4))
+                        if scale == 0.:
+                            # helicity conservation of the massless fermions
+                            self.assertEqual([f.W[i] for i in range(4)], [0.] * 4)
+                            continue
+                        nonzero.add(name)
+                        for i in range(4):
+                            self.assertAlmostEqual(a.W[i] / scale, f.W[i] / scale,
+                                                   places=12, msg='%s %s' % (name, i))
+            self.assertEqual(nonzero, set(['VVV1P0_1', 'FFV1P0_3']))
+
+    def test_reference_vector_in_every_writer(self):
+        """Every writer builds n/(n.q) (PSN) from the outgoing momentum and
+        divides by q^2 only (no P.PBar)"""
+        import aloha.create_aloha as create_aloha
+        from madmatrix import model_handling
+        expected = {'Fortran': 'PSN3(3) = -PSN3(0)',
+                    'CPP': 'PSN3[3] = -PSN3[0];',
+                    'Python': 'PSN3[3] = -PSN3[0]',
+                    model_handling.MadMatrixALOHAWriter: '-P3[3] / psnQsafe, -PSN3[0] );'}
+        saved = (aloha.complex_mass, aloha.unitary_gauge, aloha.loop_mode)
+        aloha.complex_mass, aloha.unitary_gauge = False, 2
+        try:
+            aloha_model = create_aloha.AbstractALOHAModel.from_model(
+                self.model, explicit_combine=True)
+            aloha_model.add_Lorentz_object(self.model.get('lorentz'))
+            aloha_model.compute_subset([(('FFV1',), ['P0'], 3)])
+            routine = dict(aloha_model)[('FFV1P0', 3)]
+            for language, line in expected.items():
+                text = routine.write(output_dir=None, mode='no_include',
+                                     language=language)
+                text = text if isinstance(text, str) else '\n'.join(text)
+                self.assertIn(line, text, str(language))
+                self.assertNotIn('PB3', text, str(language))
+        finally:
+            aloha.complex_mass, aloha.unitary_gauge, aloha.loop_mode = saved
 
 
 class TestZeroWidthPdgs(unittest.TestCase):

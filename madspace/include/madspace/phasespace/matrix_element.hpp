@@ -30,6 +30,8 @@ namespace madspace {
  *   polarization `spin_correlated` replaces, -1 for an unused slot.
  * - `spin_vectors` – `float`, shape `(batch, 2, 4)` – the real vectors that
  *   replace them, in the frame of the momenta.
+ * - `g_strong` – `float`, shape `(batch,)` – the strong coupling g_s, in
+ *   place of `alpha_s`.
  * - `g_ew` – `float`, shape `(batch,)` – the electroweak coupling e of the
  *   outputs per squared coupling order, 1 for them without powers of e.
  *
@@ -41,9 +43,9 @@ namespace madspace {
  *   the sampled color, helicity and diagram.
  * - the custom outputs `cut`, `ren_scale`, `fact_scale1`, `fact_scale2`, `pdf`,
  *   `bias`, `matrix_element_ratio` – `float`, shape `(batch,)`.
- * - the NLO outputs per squared coupling order `o` (provisional UMAMI keys, see
- *   umami.h): `squared_orders` – `float`, shape `(batch, o)` – the matrix
- *   element per order; `color_correlated` – `float`, shape
+ * - the NLO outputs per squared coupling order `o` (see umami.h, all but
+ *   `squared_orders` provisional): `squared_orders` – `float`, shape
+ *   `(batch, o)` – the matrix element per order; `color_correlated` – `float`, shape
  *   `(batch, o, color_pair_count)` – the colour-correlated matrix element of
  *   every pair i < j of the coloured legs, flattened as in umami.h, without
  *   the diagonal; `spin_correlated` – `float`, shape
@@ -93,9 +95,10 @@ public:
         random_flavor_in,     ///< Random number for the flavour draw.
         /// x f(x, mu_F) of both incoming legs for the PDG ids -6..6 (6: gluon).
         parton_densities_in,
-        spin_legs_in,         ///< Legs of the spin correlation (provisional).
-        spin_vectors_in,      ///< Vectors of the spin correlation (provisional).
-        g_ew_in               ///< Electroweak coupling (provisional).
+        g_strong_in,    ///< Direct strong coupling.
+        g_ew_in,        ///< Electroweak coupling.
+        spin_legs_in,   ///< Legs of the spin correlation (provisional).
+        spin_vectors_in ///< Vectors of the spin correlation (provisional).
     };
 
     /// A quantity the matrix element can be asked to produce.
@@ -115,7 +118,7 @@ public:
         /// @ref WeightingStep.
         matrix_element_ratio_out,
         flavor_index_out,     ///< Selected flavour, -1 if unchanged.
-        squared_orders_out,   ///< Matrix element per squared order (provisional).
+        squared_orders_out,   ///< Real components per local squared coupling order.
         color_correlated_out, ///< Colour-correlated matrix element (provisional).
         spin_correlated_out,  ///< Spin-correlated matrix element (provisional).
         loop_out,             ///< One-loop matrix element (provisional).
@@ -157,7 +160,7 @@ public:
      * @param channel                If non-negative, `channel_in` is passed this
      *                               fixed value instead of being an input.
      * @param squared_order_count    Number of squared coupling orders of the
-     *                               NLO outputs.
+     *                               NLO outputs, zero without them.
      * @param color_pair_count       Number of pairs i < j of the coloured legs,
      *                               n_c (n_c - 1) / 2, the size of
      *                               `color_correlated_out` per order.
@@ -168,7 +171,8 @@ public:
      * @param color_flow_count       Number of color flows of
      *                               `color_flow_weights_out`.
      * @throws std::invalid_argument for `spin_vectors_in` with @p me_frame, as
-     *         the vectors would need the boost of the momenta, for
+     *         the vectors would need the boost of the momenta, for an output
+     *         per squared order without squared orders, for
      *         `color_correlated_out` without colour pairs, for the outputs
      *         of the EW Sudakov approximation without helicity combinations
      *         or `ew_sudakov_interference_out` without interferences, and for
@@ -184,7 +188,7 @@ public:
         const std::vector<me_int_t>& me_frame = {},
         std::size_t incoming_count = 2,
         me_int_t channel = -1,
-        std::size_t squared_order_count = 1,
+        std::size_t squared_order_count = 0,
         std::size_t color_pair_count = 0,
         std::size_t helicity_count = 0,
         std::size_t interference_count = 0,
@@ -192,7 +196,8 @@ public:
     );
     /**
      * Take @p matrix_element_index, @p particle_count, @p diagram_count (only
-     * with `diagram_amp2_out`, one otherwise), @p squared_order_count,
+     * with `diagram_amp2_out`, one otherwise), @p squared_order_count (only
+     * with an output per squared order),
      * @p color_pair_count (only with `color_correlated_out`, from the colour
      * representations of the legs), @p helicity_count (only with the outputs
      * of the EW Sudakov approximation), @p interference_count (only with
@@ -227,7 +232,7 @@ public:
             me_frame,
             incoming_count,
             channel,
-            matrix_element_api.squared_order_count(),
+            has_order_output(outputs) ? matrix_element_api.squared_order_count() : 0,
             std::find(outputs.begin(), outputs.end(), color_correlated_out) !=
                     outputs.end()
                 ? matrix_element_api.color_pair_count()
@@ -242,6 +247,13 @@ public:
                 ? matrix_element_api.color_count()
                 : 0
         ) {};
+    /// Whether the outputs ask for an output per squared coupling order.
+    static bool has_order_output(const std::vector<MatrixElementOutput>& outputs) {
+        return std::any_of(outputs.begin(), outputs.end(), [](auto output) {
+            return output == squared_orders_out || output == color_correlated_out ||
+                output == spin_correlated_out || output == loop_out;
+        });
+    }
     /// Whether the outputs ask for a block of the EW Sudakov approximation.
     static bool has_ew_sudakov_output(const std::vector<MatrixElementOutput>& outputs) {
         return std::any_of(outputs.begin(), outputs.end(), [](auto output) {
@@ -254,10 +266,10 @@ public:
     std::size_t matrix_element_index() const { return _matrix_element_index; }
     /// Number of Feynman diagrams.
     std::size_t diagram_count() const { return _diagram_count; }
+    /// Configured squared-order output extent.
+    std::size_t squared_order_count() const { return _squared_order_count; }
     /// Number of external particles.
     std::size_t particle_count() const { return _particle_count; }
-    /// Number of squared coupling orders of the NLO outputs.
-    std::size_t squared_order_count() const { return _squared_order_count; }
     /// Number of pairs of coloured legs of the colour-correlated output.
     std::size_t color_pair_count() const { return _color_pair_count; }
     /// Number of helicity combinations of the EW Sudakov outputs.

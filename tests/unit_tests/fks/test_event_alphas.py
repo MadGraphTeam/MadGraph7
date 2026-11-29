@@ -31,6 +31,7 @@ class TestEventAlphas(unittest.TestCase):
                 shutil.which('gfortran'), '-O2', '-std=legacy', '-fcheck=all',
                 '-ffixed-line-length-none', '-I', str(work),
                 str(TEMPLATE.parent / 'Source/extra_weights.f'),
+                str(TEMPLATE / 'mc_context_memory.f90'),
                 str(TEMPLATE / 'weight_lines.f'),
                 str(ROOT / 'tests/input_files/check_event_alphas.f90'),
                 str(work / 'routines.f'),

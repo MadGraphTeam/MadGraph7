@@ -618,6 +618,17 @@ class TestPythia8MLMConeRadius(unittest.TestCase):
         self.assertNotIn('JetMatching:scheme', warned)
         self.assertEqual(len(logs.output), 2, logs.output)
 
+    def test_automatic_qcut(self):
+        """qCut = max(xqcut + 20 GeV, 1.5 xqcut) without one in the
+        pythia8 card; a value the card sets is kept."""
+        run_card = self.madevent_run_card()
+        for xqcut, qcut in ((20.0, 40.0), (30.0, 50.0), (40.0, 60.0), (60.0, 90.0)):
+            run_card['xqcut'] = xqcut
+            self.assertEqual(self.setup_card(run_card)['JetMatching:qCut'], qcut)
+        run_card['xqcut'] = 30.0
+        card = self.setup_card(run_card, 'JetMatching:qCut = 47.0\n')
+        self.assertEqual(card['JetMatching:qCut'], 47.0)
+
     def test_shower_alphas_follows_the_matrix_element(self):
         """The shower radiates with the alpha_s(MZ) of the matrix element
         (with its tune's 0.1365, the merged d01 of t t~ + 0,1j steps by -20 %

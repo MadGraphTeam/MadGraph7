@@ -14,6 +14,8 @@ from ._madspace_py import (
 # input name: (data type, shape after the batch dimension); "n" is the particle count
 _INPUT_SHAPES = {
     "momenta": (DataType.float64, ("n", 4)),
+    "g_strong": (DataType.float64, ()),
+    "g_ew": (DataType.float64, ()),
     "alpha_s": (DataType.float64, ()),
     "flavor_index": (DataType.int32, ()),
     "random_color": (DataType.float64, ()),
@@ -32,7 +34,6 @@ _INPUT_SHAPES = {
     "parton_densities": (DataType.float64, (2, 13)),
     "spin_legs": (DataType.int32, (2,)),
     "spin_vectors": (DataType.float64, (2, 4)),
-    "g_ew": (DataType.float64, ()),
 }
 # output name: (data type, shape after the batch dimension); "n" is the particle
 # count, "d" the diagram count, "o" the squared-order count, "p" the number of

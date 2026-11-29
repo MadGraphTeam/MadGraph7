@@ -68,6 +68,7 @@ def main():
             "--enum-class-locations=PdfScheme:FKSSubtraction.PdfScheme",
             "--enum-class-locations=InitialMap:FKSRadiation.InitialMap",
             "--enum-class-locations=EWSudakovScheme:EWSudakovScheme",
+            "--enum-class-locations=ClusteringDiagramWeight:MLMClustering.ClusteringDiagramWeight",
             # Fail the build on unresolvable names/expressions (e.g. an enum
             # default value needing its own --enum-class-locations entry)
             # instead of silently emitting a stub with holes in it.

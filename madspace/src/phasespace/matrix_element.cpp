@@ -1,5 +1,6 @@
 #include "madspace/phasespace/matrix_element.hpp"
 
+#include <climits>
 #include <format>
 #include <utility>
 
@@ -62,6 +63,12 @@ MatrixElement::MatrixElement(
                 case alpha_s_in:
                     arg_types.push_back("alpha_s", batch_float);
                     break;
+                case g_strong_in:
+                    arg_types.push_back("g_strong", batch_float);
+                    break;
+                case g_ew_in:
+                    arg_types.push_back("g_ew", batch_float);
+                    break;
                 case random_color_in:
                     if (!sample_random_inputs) {
                         arg_types.push_back("random_color", batch_float);
@@ -122,9 +129,6 @@ MatrixElement::MatrixElement(
                 case spin_legs_in:
                     arg_types.push_back("spin_legs", batch_int_array(2));
                     break;
-                case g_ew_in:
-                    arg_types.push_back("g_ew", batch_float);
-                    break;
                 case spin_vectors_in:
                     arg_types.push_back("spin_vectors", batch_four_vec_array(2));
                     break;
@@ -138,11 +142,22 @@ MatrixElement::MatrixElement(
             return arg_types;
         }(),
         [&] {
+            auto order_count = [&] {
+                if (squared_order_count == 0 || squared_order_count > INT_MAX) {
+                    throw std::invalid_argument("invalid squared order count");
+                }
+                return static_cast<int>(squared_order_count);
+            };
             NamedVector<Type> ret_types;
             for (auto output : outputs) {
                 switch (output) {
                 case matrix_element_out:
                     ret_types.push_back("matrix_element", batch_float);
+                    break;
+                case squared_orders_out:
+                    ret_types.push_back(
+                        "squared_orders", batch_float_array(order_count())
+                    );
                     break;
                 case diagram_amp2_out:
                     ret_types.push_back(
@@ -182,35 +197,25 @@ MatrixElement::MatrixElement(
                 case flavor_index_out:
                     ret_types.push_back("flavor_index", batch_int);
                     break;
-                case squared_orders_out:
-                    ret_types.push_back(
-                        "squared_orders", batch_float_array(squared_order_count)
-                    );
-                    break;
                 case color_correlated_out:
                     ret_types.push_back(
                         "color_correlated",
                         Type(
                             DataType::dt_float64,
                             batch_size,
-                            {static_cast<int>(squared_order_count),
-                             static_cast<int>(color_pair_count)}
+                            {order_count(), static_cast<int>(color_pair_count)}
                         )
                     );
                     break;
                 case spin_correlated_out:
                     ret_types.push_back(
-                        "spin_correlated", batch_float_array(squared_order_count)
+                        "spin_correlated", batch_float_array(order_count())
                     );
                     break;
                 case loop_out:
                     ret_types.push_back(
                         "loop",
-                        Type(
-                            DataType::dt_float64,
-                            batch_size,
-                            {static_cast<int>(squared_order_count), 3}
-                        )
+                        Type(DataType::dt_float64, batch_size, {order_count(), 3})
                     );
                     break;
                 case ew_sudakov_diagonal_out:
@@ -258,8 +263,6 @@ MatrixElement::MatrixElement(
         }()
     ),
     _matrix_element_index(matrix_element_index),
-    _inputs(inputs),
-    _outputs(outputs),
     _particle_count(particle_count),
     _diagram_count(diagram_count),
     _squared_order_count(squared_order_count),
@@ -267,6 +270,8 @@ MatrixElement::MatrixElement(
     _helicity_count(helicity_count),
     _interference_count(interference_count),
     _color_flow_count(color_flow_count),
+    _inputs(inputs),
+    _outputs(outputs),
     _sample_random_inputs(sample_random_inputs),
     _channel(channel),
     _frame_mask(
@@ -307,9 +312,6 @@ MatrixElement::MatrixElement(
     auto has_output = [&](MatrixElementOutput output) {
         return std::find(outputs.begin(), outputs.end(), output) != outputs.end();
     };
-    if (squared_order_count == 0) {
-        throw std::invalid_argument("a matrix element has at least one squared order");
-    }
     if (has_output(color_correlated_out) && color_pair_count == 0) {
         throw std::invalid_argument(
             "the colour-correlated output needs at least two coloured legs"
@@ -372,6 +374,12 @@ NamedVector<Value> MatrixElement::build_function_impl(
         case alpha_s_in:
             input_key = UMAMI_IN_ALPHA_S;
             break;
+        case g_strong_in:
+            input_key = UMAMI_IN_G_STRONG;
+            break;
+        case g_ew_in:
+            input_key = UMAMI_IN_G_EW;
+            break;
         case flavor_in:
             input_key = UMAMI_IN_FLAVOR_INDEX;
             break;
@@ -423,9 +431,6 @@ NamedVector<Value> MatrixElement::build_function_impl(
         case spin_vectors_in:
             input_key = UMAMI_IN_SPIN_VECTORS;
             break;
-        case g_ew_in:
-            input_key = UMAMI_IN_G_EW;
-            break;
         }
         matrix_args.push_back(static_cast<me_int_t>(input_key));
         if (_sample_random_inputs && is_random_input(input)) {
@@ -460,6 +465,10 @@ NamedVector<Value> MatrixElement::build_function_impl(
         switch (output) {
         case matrix_element_out:
             output_key = UMAMI_OUT_MATRIX_ELEMENT;
+            break;
+        case squared_orders_out:
+            output_key = UMAMI_OUT_SQUARED_ORDERS;
+            size_arg = _squared_order_count;
             break;
         case diagram_amp2_out:
             output_key = UMAMI_OUT_DIAGRAM_AMP2;
@@ -497,10 +506,6 @@ NamedVector<Value> MatrixElement::build_function_impl(
             break;
         case flavor_index_out:
             output_key = UMAMI_OUT_FLAVOR_INDEX;
-            break;
-        case squared_orders_out:
-            output_key = UMAMI_OUT_SQUARED_ORDERS;
-            size_arg = _squared_order_count;
             break;
         case color_correlated_out:
             output_key = UMAMI_OUT_COLOR_CORRELATED;

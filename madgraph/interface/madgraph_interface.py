@@ -929,10 +929,13 @@ class HelpToCmd(cmd.HelpCmd):
         logger.info("Launch on FKS Born building-block standalone output (output standalone_fortran --fks):",'$MG:BOLD')
         logger.info(" o Example: launch PROC_FKS_sm_0 --energy=500",'$MG:color:GREEN')
         logger.info(" > Builds and runs 'check_fks', printing the Born, spin-correlated Born")
-        logger.info("   and color/charge-linked Borns for one phase-space point.")
+        logger.info("   and color/charge-linked Borns with each point's momenta.")
         logger.info(" > You will be asked whether you want to edit the param_card, unless")
         logger.info("   the -f option is specified.")
         logger.info(" > --energy=E   sqrt(s) of the phase-space point (default: built-in)")
+        logger.info(" > --points=N   number of successive deterministic points (default: 1)")
+        logger.info(" > --seed=IJ,KL RANMAR seed pair (default: 1802,9373)")
+        logger.info(" > --flavor=N   select physical Born flavour row N (default: 0, all)")
         logger.info(" > --timings=N --nb_run=Y   time N Born re-evaluations over Y runs")
         logger.info(" > If the output was made with --limits, also builds and runs the")
         logger.info("   soft/collinear limit test (test_soft_col_limits) and reports whether")
@@ -8349,6 +8352,7 @@ This implies that with decay chains:
                         myleglist.append(fks_tag.MultiTagLeg({'ids':mylegids,
                                                           'state':state,
                                                           'polarization': polarization,
+                                                          'flavor': flavor,
                                                           'onium': {},
                                                           'is_tagged':is_tagged}))
             elif is_onium:
@@ -9720,6 +9724,25 @@ This implies that with decay chains:
             logger.warning('main164 of Pythia8 could not be compiled for HepMC%d, ' % other +
                 'so that Pythia8 will only write HepMC%d events:\n%s' % (native, error))
 
+    # Ninja's Automake rules install its Fortran module files
+    # (ninjago_module.mod, quadninjago_module.mod, mninja.mod, ninjavholo.mod)
+    # as headers but have no rule that makes them: they only appear as a side
+    # effect of compiling the .F90 sources. installNinja.sh runs a plain
+    # `make`, which is serial unless the caller's MAKEFLAGS carries -jN. Then
+    # make reaches the headers before the objects that write them and stops
+    # with "No rule to make target 'quadninjago_module.mod'".
+    SERIAL_MAKE_HEPTOOLS = ('ninja',)
+
+    @staticmethod
+    def environment_without_parallel_make(environ=None):
+        """Copy of the environment without the make flags a parent make or
+        shell passes down (-jN, jobserver), so that a build which relies on
+        serial order runs serially."""
+        environ = dict(os.environ if environ is None else environ)
+        for key in ('MAKEFLAGS', 'MFLAGS', 'GNUMAKEFLAGS'):
+            environ.pop(key, None)
+        return environ
+
     def advanced_install(self, tool_to_install,
                                HepToolsInstaller_web_address=None,
                                additional_options=[]):
@@ -9797,6 +9820,11 @@ This implies that with decay chains:
         prefix, config_file = self.heptools_install_target(
                                        self.options['heptools_install_dir'])
 
+        # None inherits the environment unchanged.
+        installer_env = None
+        if tool in self.SERIAL_MAKE_HEPTOOLS:
+            installer_env = self.environment_without_parallel_make()
+
         # Special rules for certain tools
         if tool in ['madanalysis5', 'rivet']:
             add_options.append('--mg5_path=%s'%MG5DIR)
@@ -9871,7 +9899,8 @@ This implies that with decay chains:
             return_code = misc.call([sys.executable, pjoin(MG5DIR,'HEPTools',
              'HEPToolsInstallers','HEPToolInstaller.py'), tool,
              '--prefix=%s' % prefix]
-                        + lhapdf_option + compiler_options + add_options)
+                        + lhapdf_option + compiler_options + add_options,
+                        env=installer_env)
         else:
             logger.info('Now installing %s. Be patient...'%tool)
             # Make sure each option in add_options appears only once
@@ -9883,7 +9912,7 @@ This implies that with decay chains:
                         (['--force'] if '--force' in add_options else [])
             return_code = misc.call([sys.executable, pjoin(MG5DIR,'HEPTools',
               'HEPToolsInstallers', 'HEPToolInstaller.py'), tool,'--prefix=%s'%
-              prefix] + compiler_options + add_options)
+              prefix] + compiler_options + add_options, env=installer_env)
         if return_code in [0,11]:
             if tool_to_install not in self.install_plugin:
                 logger.info("%s successfully installed in %s."%(
@@ -11204,7 +11233,6 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
             os.environ['LHAPDF_DATA_PATH'] = os.pathsep.join(search)
         if lhapdf.config:
             os.environ['MADGRAPH_LHAPDF_CONFIG'] = lhapdf.config
-
     def do_launch(self, line):
         """Main commands: Ask for editing the parameter and then
         Execute the code (madevent/standalone/...)
@@ -11224,8 +11252,8 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         if args[0] == 'amcatnlo_fks_sa':
             # the FKS Born building-block check: ExtLauncher.run() first offers
             # to edit the param_card (skipped under -f), then launch_program()
-            # builds and runs the lightweight check_fks (honouring --energy /
-            # --timings / --nb_run).
+            # builds and runs the lightweight check_fks (honouring --energy,
+            # --points, --seed, --timings and --nb_run).
             ext_program = launch_ext.FKSSALauncher(self, args[1],
                                             options=self.options, **options)
             ext_program.run()
@@ -16583,6 +16611,12 @@ _launch_parser.add_option("", "--nb_run", default=1, type='int',
                             help="[standalone_fortran] Number of timing repetitions for statistics (used with --timings); 0 = good-helicity check (print matrix-element values instead of a timing table)")
 _launch_parser.add_option("", "--energy", default=0, type='float',
                             help="[FKS standalone] sqrt(s) of the phase-space point (0=built-in default)")
+_launch_parser.add_option("", "--points", default=1, type='int',
+                            help="[FKS standalone] Number of deterministic phase-space points")
+_launch_parser.add_option("", "--seed", default='1802,9373', type='str',
+                            help="[FKS standalone] RANMAR seed pair IJ,KL")
+_launch_parser.add_option("", "--flavor", default=0, type='int',
+                            help="[FKS standalone] Physical Born flavor row (0=all)")
 
 #===============================================================================
 # Interface for customize question.

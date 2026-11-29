@@ -29,8 +29,10 @@ extern "C" {
 /**
  * Minor version number of the UMAMI interface. Between minor versions, new keys for
  * errors, devices, metadata, inputs and outputs can be added.
+ * Version 1.5 extends the released 1.3 key layout. The unreleased NLO 1.4 draft
+ * used colliding key values; its generated libraries must be regenerated.
  */
-#define UMAMI_MINOR_VERSION 3
+#define UMAMI_MINOR_VERSION 5
 
 typedef enum {
     /** operation was executed successfully */
@@ -74,15 +76,32 @@ typedef enum {
     UMAMI_META_COLOR_COUNT,
     /** `double` array of length particle count: the external-leg masses (GeV) */
     UMAMI_META_MASSES,
-    /** `int` specifying the number of squared coupling orders of
-     * `UMAMI_OUT_SQUARED_ORDERS` and the other outputs per order (provisional,
-     * see the NLO keys below) */
+    /** `int` containing the ABI major version implemented by the library */
+    UMAMI_META_ABI_MAJOR_VERSION,
+    /** `int` containing the ABI minor version implemented by the library */
+    UMAMI_META_ABI_MINOR_VERSION,
+    /** implementation-owned null-terminated process fingerprint (`char const*`) */
+    UMAMI_META_PROCESS_FINGERPRINT,
+    /** `int` specifying the number of local squared-order components */
     UMAMI_META_SQUARED_ORDER_COUNT,
-    /** `int` array of length particle count: the colour representation of each
-     * external leg, 1, 3, -3 or 8, all legs taken as outgoing. The legs with a
-     * representation other than 1 are the coloured legs of
-     * `UMAMI_OUT_COLOR_CORRELATED` (provisional) */
+    /** int[orders * couplings], powers[order + orders * coupling] */
+    UMAMI_META_SQUARED_ORDER_POWERS,
+    /** const char*, comma-separated names in coupling-axis order */
+    UMAMI_META_COUPLING_NAMES,
+    /** int[particle count], signed colour representations in physical leg order */
     UMAMI_META_COLOR_REPRESENTATIONS,
+    /** double[particle count], electric charges in units of e, physical incoming convention */
+    UMAMI_META_CHARGES,
+    /** const char*, EW input scheme when specified by the model */
+    UMAMI_META_ALPHA_SCHEME,
+    /** const char*, regularization scheme, for loop providers */
+    UMAMI_META_LOOP_SCHEME,
+    /** int, number of tagged external photons */
+    UMAMI_META_TAGGED_PHOTONS,
+    /** bool[orders], components included in OUT_MATRIX_ELEMENT */
+    UMAMI_META_SQUARED_ORDER_SELECTED,
+    /* Provisional NLO key, a draft under discussion and not yet part of a
+     * released version: name, shape and value may change. */
     /** `int` specifying the number of interference amplitudes of the Sudakov
      * approximation of the EW corrections, of `UMAMI_OUT_EW_SUDAKOV_INTERFERENCE`
      * (provisional) */
@@ -129,6 +148,11 @@ typedef enum {
     /** parton densities x f(x, mu_F) of the two incoming legs for the PDG ids -6..6,
      * index 6 the gluon, type: `double`, shape: `(2, 13)` */
     UMAMI_IN_PARTON_DENSITIES,
+    /** direct value of the strong coupling G, type: `double`, shape: `()` */
+    UMAMI_IN_G_STRONG,
+    /** electric coupling, double (). Scales the explicit QED power of each
+     * squared order at fixed masses and mixing. Omit to retain the card coupling. */
+    UMAMI_IN_G_EW,
     /* Provisional NLO keys, a draft under discussion and not yet part of a
      * released version: names, shapes and values may change. */
     /** 0-based legs whose polarization `UMAMI_OUT_SPIN_CORRELATED` replaces by the
@@ -139,14 +163,10 @@ typedef enum {
      * `UMAMI_IN_SPIN_LEGS`, in the frame of the momenta, type: `double`, shape:
      * `(2, 4)` */
     UMAMI_IN_SPIN_VECTORS,
-    /** value for the electroweak coupling e, type: `double`, shape: `()`. The
-     * outputs per squared coupling order carry its power of e, so that 1 gives
-     * them without e. Without this input a library takes e of its parameters */
-    UMAMI_IN_G_EW,
 } UmamiInputKey;
 
 /** Number of values in `UmamiInputKey` */
-#define UMAMI_INPUT_KEY_COUNT (UMAMI_IN_G_EW + 1)
+#define UMAMI_INPUT_KEY_COUNT (UMAMI_IN_SPIN_VECTORS + 1)
 
 typedef enum {
     /** value of the matrix element, type: `double`, shape: `()` */
@@ -182,16 +202,16 @@ typedef enum {
     /** selected flavor index, -1 if the flavor is unchanged, type: `int`, shape:
      * `()` */
     UMAMI_OUT_FLAVOR_INDEX,
-    /* Provisional NLO keys, a draft under discussion and not yet part of a
-     * released version: names, shapes and values may change. The outputs per
-     * squared coupling order are summed over helicities and colours and
-     * averaged as `UMAMI_OUT_MATRIX_ELEMENT`, without factors of a subtraction
-     * scheme, at the couplings of `UMAMI_IN_ALPHA_S` and `UMAMI_IN_G_EW`. The
-     * dimensions after the batch are strided by the batch, the first one
-     * fastest. */
-    /** the matrix element per squared coupling order, whose sum is
-     * `UMAMI_OUT_MATRIX_ELEMENT`, type: `double`, shape: `(squared-order count)` */
+    /** all local squared-order components, type: `double`, shape:
+     * `(squared-order count)`. The order index is the outer (strided) dimension. */
     UMAMI_OUT_SQUARED_ORDERS,
+    /* Provisional NLO keys, a draft under discussion and not yet part of a
+     * released version: names, shapes and values may change. Like
+     * `UMAMI_OUT_SQUARED_ORDERS` the outputs per squared coupling order are
+     * summed over helicities and colours and averaged as
+     * `UMAMI_OUT_MATRIX_ELEMENT`, without factors of a subtraction scheme, at
+     * the couplings of `UMAMI_IN_ALPHA_S` and `UMAMI_IN_G_EW`. The dimensions
+     * after the batch are strided by the batch, the first one fastest. */
     /** the colour-correlated matrix element <T_i . T_j> per squared coupling order
      * and pair i < j of the coloured legs of `UMAMI_META_COLOR_REPRESENTATIONS`,
      * all legs taken as outgoing, without g_s^2 and without a factor 1/2. The

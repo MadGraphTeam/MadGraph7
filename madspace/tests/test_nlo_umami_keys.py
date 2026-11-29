@@ -166,7 +166,7 @@ def test_torch(context, inputs):
 
 
 def test_counts_by_argument(context, inputs):
-    """The constructor with the index takes the counts as arguments, one order
+    """The constructor with the index takes the counts as arguments, no orders
     by default."""
     api = context.add_matrix_element(toy_function())
     element = ms.MatrixElement(
@@ -187,18 +187,19 @@ def test_counts_by_argument(context, inputs):
     np.testing.assert_array_equal(np.asarray(color), reference["color_correlated"])
     np.testing.assert_array_equal(np.asarray(loop), reference["loop"])
     plain = ms.MatrixElement(api.index(), PARTICLES, ME_INPUTS, ME_OUTPUTS[:1])
-    assert plain.squared_order_count() == 1
+    assert plain.squared_order_count() == 0
 
 
-def test_one_order_without_metadata(context):
-    """A library without the count of squared orders has one, and no colour
-    representations."""
+def test_no_orders_without_metadata(context):
+    """A library without the count of squared orders has none to report, and
+    no colour representations."""
     api = context.add_matrix_element(
         ms.PythonFunction(
             lambda p: np.ones(len(p)), ["momenta"], ["matrix_element"], particle_count=4
         )
     )
-    assert api.squared_order_count() == 1
+    with pytest.raises(RuntimeError, match="unsupported metadata key"):
+        api.squared_order_count()
     assert api.color_representations() == []
     with pytest.raises(RuntimeError, match="colour representations"):
         api.color_pair_count()
@@ -222,7 +223,7 @@ def test_errors(context):
     api = context.add_matrix_element(toy_function())
     with pytest.raises(ValueError, match="boost of the momenta"):
         ms.MatrixElement(api, ME_INPUTS, ME_OUTPUTS, me_frame=[1, 2])
-    with pytest.raises(ValueError, match="at least one squared order"):
+    with pytest.raises(ValueError, match="invalid squared order count"):
         ms.MatrixElement(
             api.index(), PARTICLES, ME_INPUTS, ME_OUTPUTS, squared_order_count=0
         )
