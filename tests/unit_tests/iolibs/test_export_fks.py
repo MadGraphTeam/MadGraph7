@@ -1522,11 +1522,21 @@ class TestFKSOutput(unittest.TestCase):
                 with open(os.path.join(me_dir, 'Source', 'run_card.inc')) as inc:
                     return [l.split('=')[1].strip() for l in inc
                             if 'FRAME_ID' in l.upper()]
+            # the built-in NNPDF2.3: treatcards does not depend on an LHAPDF
+            # installation (none on the unit-test runners)
+            card_path = os.path.join(me_dir, 'Cards', 'run_card.dat')
+            with open(card_path) as card:
+                text = card.read()
+            text = re.sub(r'^(\s*)\S+(\s*=\s*pdlabel\b)', r'\g<1>nn23nlo\2', text,
+                          count=1, flags=re.M)
+            with open(card_path, 'w') as card:
+                card.write(text)
             out = treatcards()
             self.assertNotIn('Error', out)
+            self.assertTrue(os.path.exists(os.path.join(me_dir, 'Source',
+                                                        'run_card.inc')), out)
             self.assertEqual(frame_id(), ['8'])
             # a beam that radiates is refused on that path too
-            card_path = os.path.join(me_dir, 'Cards', 'run_card.dat')
             with open(card_path) as card:
                 text = card.read()
             text = re.sub(r'^(\s*)3(\s*=\s*me_frame)', r'\g<1>1, 3\2', text,
