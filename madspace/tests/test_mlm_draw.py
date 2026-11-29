@@ -200,13 +200,16 @@ def decode_table(clustering, table):
     """A diagram-draw table of the clustering's state machine, as draw_diagram
     in kernels/mlm.hpp lays it out: its union root, its distinct lines as
     (mask, mass, width, same-flavour word), its flavour masks as sets of
-    flavour indices, and per diagram its root, index, flavour mask position,
-    QCD vertex count less the largest and line positions."""
+    flavour indices, whether its diagrams differ in their QCD vertices, and
+    per diagram its root, index, flavour mask position, QCD vertex count less
+    the largest and line positions."""
     machine = list(clustering.cluster_state_machine)
     masses = list(clustering.propagator_masses)
     widths = list(clustering.propagator_widths)
-    union_root, count, _, line_count, words, mask_count = machine[table : table + 6]
-    at = table + 6
+    union_root, count, _, line_count, words, mask_count, couplings = machine[
+        table : table + 7
+    ]
+    at = table + 7
     lines = []
     for _ in range(line_count):
         word, legs = machine[at : at + 2]
@@ -234,6 +237,7 @@ def decode_table(clustering, table):
             }
         )
         at += 5 + length
+    assert couplings == any(d["coupling"] for d in diagrams)
     return {
         "union_root": union_root,
         "lines": lines,

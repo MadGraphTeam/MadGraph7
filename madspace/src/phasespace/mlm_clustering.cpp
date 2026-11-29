@@ -941,10 +941,13 @@ me_int_t append_pick_table(
         entries.push_back(std::move(entry));
     }
     bool qcd_known = true;
-    int most_qcd = 0;
-    for (auto& entry : entries) {
+    int most_qcd = 0, least_qcd = 0;
+    for (std::size_t i = 0; auto& entry : entries) {
         qcd_known = qcd_known && entry.qcd_vertices >= 0;
-        most_qcd = std::max(most_qcd, entry.qcd_vertices);
+        most_qcd = i == 0 ? entry.qcd_vertices : std::max(most_qcd, entry.qcd_vertices);
+        least_qcd =
+            i == 0 ? entry.qcd_vertices : std::min(least_qcd, entry.qcd_vertices);
+        ++i;
     }
     me_int_t offset = static_cast<me_int_t>(machine.size());
     machine.push_back(union_root);
@@ -954,6 +957,8 @@ me_int_t append_pick_table(
     machine.push_back(static_cast<me_int_t>(line_positions.size()));
     machine.push_back(mask_positions.empty() ? 0 : flavor_words);
     machine.push_back(static_cast<me_int_t>(mask_positions.size()));
+    // whether the diagrams differ in their QCD vertices
+    machine.push_back(qcd_known && most_qcd != least_qcd);
     machine.insert(machine.end(), line_words.begin(), line_words.end());
     machine.insert(machine.end(), mask_words.begin(), mask_words.end());
     for (auto& entry : entries) {

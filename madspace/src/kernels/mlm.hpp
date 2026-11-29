@@ -339,7 +339,8 @@ constexpr int DRAW_TABLE_PARAMETERS = 2;
 constexpr int DRAW_TABLE_LINE_COUNT = 3;
 constexpr int DRAW_TABLE_FLAVOR_WORDS = 4;
 constexpr int DRAW_TABLE_FLAVOR_MASKS = 5;
-constexpr int DRAW_TABLE_HEAD = 6;
+constexpr int DRAW_TABLE_COUPLINGS = 6;
+constexpr int DRAW_TABLE_HEAD = 7;
 constexpr int DRAW_DIAGRAM_ROOT = 0;
 constexpr int DRAW_DIAGRAM_INDEX = 1;
 constexpr int DRAW_DIAGRAM_FLAVORS = 2;
@@ -1642,6 +1643,7 @@ KERNELSPEC FVal<T> draw_line_weight(
 //     union root, diagram count D, offset of the draw's parameters (the log
 //     of the QCD vertex weight, then the propagator (mass, width) pairs),
 //     distinct line count N, flavour mask words F, flavour mask count M,
+//     whether any n_QCD - n_max below is not zero,
 //     then N times (mask | index << DRAW_MASK_BITS, same-flavour legs), then
 //     M times F words of a flavour mask, then D times: root, diagram index,
 //     position of its flavour mask among the M (-1: every flavour),
@@ -1686,6 +1688,7 @@ KERNELSPEC int draw_diagram(
         flavor_bit = flavor_index % DRAW_FLAVOR_BITS;
     }
     FVal<T> log_qcd_vertex = parameters[prop_offset];
+    bool couplings = state_machine[table + DRAW_TABLE_COUPLINGS] != 0;
     FVal<T> line_cache[DRAW_LINE_CACHE];
     for (int l = 0; l < line_count && l < DRAW_LINE_CACHE; ++l) {
         line_cache[l] = draw_line_weight<T>(
@@ -1699,12 +1702,14 @@ KERNELSPEC int draw_diagram(
     }
     // log w_d, or -SCALE_MAX for a diagram the flavours rule out
     auto log_weight = [&](int entry) {
-        int flavors = state_machine[entry + DRAW_DIAGRAM_FLAVORS];
-        if (flavors >= 0 && flavor_word >= 0 &&
-            !((state_machine[masks_at + flavors * flavor_words + flavor_word] >>
-               flavor_bit) &
-              1)) {
-            return FVal<T>(-SCALE_MAX);
+        if (flavor_word >= 0) {
+            int flavors = state_machine[entry + DRAW_DIAGRAM_FLAVORS];
+            if (flavors >= 0 &&
+                !((state_machine[masks_at + flavors * flavor_words + flavor_word] >>
+                   flavor_bit) &
+                  1)) {
+                return FVal<T>(-SCALE_MAX);
+            }
         }
         int lines = state_machine[entry + DRAW_DIAGRAM_LINE_COUNT];
         FVal<T> result = 0.0;
@@ -1725,11 +1730,10 @@ KERNELSPEC int draw_diagram(
             }
             result += line_weight;
         }
-        // last, and only where it is not zero, so that a table of a single
-        // coupling order sums its lines alone
-        int coupling = state_machine[entry + DRAW_DIAGRAM_COUPLING];
-        if (coupling != 0) {
-            result += coupling * log_qcd_vertex;
+        // last, and only in a table of several coupling orders, which a table
+        // of one sums its lines alone
+        if (couplings) {
+            result += state_machine[entry + DRAW_DIAGRAM_COUPLING] * log_qcd_vertex;
         }
         return result;
     };
