@@ -5,6 +5,11 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: models with running parameters (running.py): when the running library is not installed
+       (Template/Running, from "install RunningCoupling"), every output now stops with the
+       message to install it. The NLO output gave a FileNotFoundError, and the standalone,
+       MadLoop and reweighting outputs went on with empty directories in place of the
+       library sources.
    OM: [madnis] enable = "auto" now trains a subprocess only when training is estimated to
        be cheaper than the event-generation time it saves. Both are estimated from the
        survey: the spread of the weights, the time per point, the number of channels and the

@@ -25,6 +25,7 @@ import re
 import shutil
 import sys
 import tempfile
+from unittest import mock
 root_path = os.path.split(os.path.dirname(os.path.realpath( __file__ )))[0]
 sys.path.append(os.path.join(root_path, os.path.pardir, os.path.pardir))
 
@@ -51,7 +52,7 @@ import tests.unit_tests.iolibs.test_file_writers as test_file_writers
 import tests.unit_tests.iolibs.test_helas_call_writers as \
                                             test_helas_call_writers
 
-from madgraph import MG5DIR
+from madgraph import MG5DIR, InvalidCmd
 
 _file_path = os.path.dirname(os.path.realpath(__file__))
 _input_file_path = os.path.join(_file_path, os.path.pardir, os.path.pardir,
@@ -11354,8 +11355,25 @@ class RunningModelLibraryTest(unittest.TestCase):
     alpha_s routines must be inside it, and the extra-scale setup in the
     common block the f2py setters write."""
 
+    def stub_running_dir(self):
+        """Template/Running is downloaded ("install RunningCoupling", not in
+        the repository) and absent in the unit-test CI: stand in for it with
+        marked files, so that the copies are checked whether or not it is
+        installed here."""
+        stub = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, stub)
+        for name in export_v4.UFO_model_to_mg4.running_sources + ['makefile']:
+            with open(pjoin(stub, name), 'w') as fsock:
+                fsock.write('c stub %s\n' % name)
+        patcher = mock.patch.object(export_v4, 'running_template_dir',
+                                    return_value=stub)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return stub
+
     def export(self, export_format):
         import madgraph.models.import_ufo as import_ufo
+        self.stub_running_dir()
         model = import_ufo.import_model(
             pjoin(MG5DIR, 'tests', 'input_files', 'SMEFTatNLO_running-4f'))
         tmpdir = tempfile.mkdtemp()
@@ -11369,16 +11387,35 @@ class RunningModelLibraryTest(unittest.TestCase):
         mg4_model.build()
         return mg4_model, model_dir
 
+    def test_missing_running_library(self):
+        """without Template/Running: the "install RunningCoupling" error,
+        not a FileNotFoundError or empty directories named *.f"""
+        empty = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, empty)
+        with mock.patch.object(export_v4, 'MG5DIR', empty):
+            with self.assertRaisesRegex(InvalidCmd,
+                                        'install RunningCoupling'):
+                export_v4.running_template_dir()
+        os.makedirs(pjoin(empty, 'Template', 'Running'))
+        with mock.patch.object(export_v4, 'MG5DIR', empty):
+            self.assertEqual(export_v4.running_template_dir(),
+                             pjoin(empty, 'Template', 'Running'))
+
     def test_running_in_shared_model_library(self):
         for export_format in ['standalone_rw', 'madloop']:
             mg4_model, model_dir = self.export(export_format)
             self.assertTrue(mg4_model.running_in_model_library())
             makeinc = open(pjoin(model_dir, 'makeinc.inc')).read()
             for name in mg4_model.running_sources + ['alfas_functions.f']:
-                self.assertTrue(os.path.exists(pjoin(model_dir, name)), name)
+                # isfile: a failed copy leaves an empty directory of that name
+                self.assertTrue(os.path.isfile(pjoin(model_dir, name)), name)
                 self.assertIn(name.replace('.f', '.o'), makeinc)
+            for name in mg4_model.running_sources:
+                self.assertEqual(open(pjoin(model_dir, name)).read(),
+                                 'c stub %s\n' % name)
             # the Source makefile of both formats builds librunning too
-            self.assertTrue(os.path.isdir(pjoin(model_dir, '..', 'RUNNING')))
+            self.assertTrue(os.path.isfile(
+                pjoin(model_dir, '..', 'RUNNING', 'makefile')))
             cuts = open(pjoin(model_dir, '..', 'cuts.inc')).read()
             self.assertIn('common/model_setup_running/', cuts)
             # MU_R and muprime are both read (block loop) with

@@ -279,10 +279,7 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
         self.write_pdf_opendata()
         
         if model["running_elements"]:
-            if not os.path.exists(pjoin(MG5DIR, 'Template',"Running")):
-                raise Exception("Library for the running have not been installed. To install them please run \"install RunningCoupling\"")
-                
-            misc.copytree(pjoin(MG5DIR, 'Template',"Running"), 
+            misc.copytree(export_v4.running_template_dir(), 
                             pjoin(self.dir_path,'Source','RUNNING'))
         
         
@@ -5718,7 +5715,7 @@ class ProcessOptimizedExporterFortranFKS(loop_exporters.LoopProcessOptimizedExpo
 
 
         if model["running_elements"]:
-            shutil.copytree(pjoin(MG5DIR, 'Template',"Running"), 
+            shutil.copytree(export_v4.running_template_dir(), 
                             pjoin(self.dir_path,'Source','RUNNING'))
         
         # Return to original PWD
