@@ -423,45 +423,78 @@ def test_a_dry_run_prepares_a_generation_ahead(seeded, monkeypatch, tmp_path):
 
 @pytest.mark.loop_physics
 def test_probe_slices_share_the_preparation(seeded, monkeypatch, tmp_path):
-    """With ``generation.loop_induced_probes`` the probe slice of g g > h
-    (zero widths already: the production recipe) reuses the slice's
-    prepared request model; the probe and Goldstone slices receive the
-    generation's memo (``ward.ward_slice`` / ``goldstone.goldstone_slice``,
-    which a QCD request on loop_sm does not reach)."""
+    """With ``generation.loop_induced_probes`` the probes of g g > h and
+    g g > h g (zero widths already: the production recipe) run on the
+    generation's own slices: every slice is on the full tree kernels, so no
+    Ward slice is built, nothing is prepared a second time and one slice is
+    generated per process. With a top width the probe zeroes it: its Ward
+    slice is then a slice of its own, which receives the generation's memo
+    (``ward.ward_slice``), as the Goldstone slices do
+    (``goldstone.goldstone_slice``, which a QCD request on loop_sm does not
+    reach)."""
 
-    from pyamplicol.loops.v2 import goldstone, ward
+    from pyamplicol.api import Generator
+    from pyamplicol.config import resolve_config
+    from pyamplicol.loops.v2 import goldstone, induced, ward
+    from pyamplicol.loops.v2.assemble import LoopSlice
 
     root = _root(seeded, tmp_path / "cache")
     monkeypatch.setenv("PYAMPLICOL_CACHE_DIR", str(root))
     spy = _Memos(monkeypatch)
     received = []
+    probed = []
+    generated = []
     original = ward.ward_slice
+    probe_request = induced.probe_request
+    generate = LoopSlice.generate
 
     def ward_slice(*args, **options):
         received.append(options.get("memo"))
         return original(*args, **options)
 
-    monkeypatch.setattr(ward, "ward_slice", ward_slice)
-    work = tmp_path / "probes"
-    work.mkdir()
-    card = work / "card.toml"
-    card.write_text(
-        _card(work / "artifact", "induced").replace(
-            "[generation]\n", "[generation]\nloop_induced_probes = true\n"
-        )
-    )
-    from pyamplicol.api import Generator
-    from pyamplicol.config import resolve_config
+    def recorded_request(slice_):
+        probed.append(slice_)
+        return probe_request(slice_)
 
-    Generator(resolve_config(card)).generate(_processes("induced"), work / "artifact")
+    def recorded_generate(*args, **options):
+        generated.append(generate(*args, **options))
+        return generated[-1]
+
+    monkeypatch.setattr(ward, "ward_slice", ward_slice)
+    monkeypatch.setattr(induced, "probe_request", recorded_request)
+    monkeypatch.setattr(LoopSlice, "generate", staticmethod(recorded_generate))
+
+    def run(name, change=lambda text: text):
+        work = tmp_path / name
+        work.mkdir()
+        card = work / "card.toml"
+        card.write_text(
+            change(
+                _card(work / "artifact", "induced").replace(
+                    "[generation]\n", "[generation]\nloop_induced_probes = true\n"
+                )
+            )
+        )
+        Generator(resolve_config(card)).generate(
+            _processes("induced"), work / "artifact"
+        )
+
+    run("probes")
     (memo,) = spy.memos
-    assert received and all(item is memo for item in received)
-    # Two slices and their probe slices: the probes' recipes are the
-    # slices' (zero widths, real masses), so they reuse them.
-    assert memo.counts["requests"] == 3
-    # The check of every request before the first process found each slice's
-    # recipe again (two hits).
-    assert memo.counts["request_hits"] == 3 + len(received)
+    # Both processes are probed, each on the one slice generated for it.
+    assert len(probed) == 2
+    assert [id(item) for item in probed] == [id(item) for item in generated]
+    assert received == []
+    # The requests prepared and the hits of the check of every request before
+    # the first process: a second preparation for a probe adds to them.
+    assert (memo.counts["requests"], memo.counts["request_hits"]) == (3, 3)
+
+    # A probe slice of its own (the top width zeroed) shares the memo.
+    run("width", lambda text: text.replace('WT = "0"', 'WT = "1.4915"'))
+    _, memo = spy.memos
+    assert len(probed) == 4
+    assert len(received) == 2 and all(item is memo for item in received)
+    assert (memo.counts["requests"], memo.counts["request_hits"]) == (5, 3)
     # The Goldstone side hands the memo to its Ward slice.
     seen = []
     monkeypatch.setattr(
