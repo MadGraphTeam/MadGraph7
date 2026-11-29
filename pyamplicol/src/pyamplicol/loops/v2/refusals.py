@@ -768,6 +768,20 @@ LOOP_CONFIGURATION_REFUSALS = (
         "none",
     ),
     LoopAdmissionRefusal(
+        "real-mass-logarithms-declaration",
+        "a loop model whose metadata declares pyamplicol_real_mass_logarithms "
+        'with a value other than "principal" or "source" (None included)',
+        "the declaration says how the scalar library reads MG5_aMC's "
+        "sheet-shifted logarithm helpers at real masses "
+        "(loops.shipped_profiles); a present key that is neither reading is "
+        "never read as the default",
+        'declare exactly "principal" or "source", or remove the key '
+        "(the model is then read as written, or by the recorded source "
+        "digests)",
+        "m-final MF-RELEASE",
+        "none",
+    ),
+    LoopAdmissionRefusal(
         "tree-only-model",
         "a loop request on a compiled model without its NLO UFO sidecar (a tree model)",
         "v2 reads loop content, counterterms and declarations from the exact "
@@ -976,6 +990,7 @@ class LoopRequestUnsupported(GenerationError):
     def __init__(self, key: str, message: str) -> None:
         super().__init__(refusal_text(key, message))
         self.key = key
+        self.detail = message
 
 
 class LoopRequestUnsupportedValue(LoopRequestUnsupported, ValueError):

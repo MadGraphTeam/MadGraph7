@@ -239,6 +239,12 @@ def _prepare(
     if compiled.raw_loop_model is None:
         from pyamplicol.loops.v2.refusals import LoopRequestUnsupported
 
+        # A source whose loop declarations were refused at import reports
+        # that listed refusal, not a missing sidecar.
+        imported = compiled.capabilities.get("loop_model_import")
+        refused = imported.get("refusal") if isinstance(imported, Mapping) else None
+        if isinstance(refused, Mapping):
+            raise LoopRequestUnsupported(str(refused["key"]), str(refused["detail"]))
         raise LoopRequestUnsupported(
             "tree-only-model",
             "loop generation requires a compiled NLO UFO with its exact raw "

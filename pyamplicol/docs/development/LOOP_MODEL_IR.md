@@ -1341,6 +1341,88 @@ Reproducible workspace evidence is retained in
 the original provider outputs and source model; no branch is fitted to an
 interference result and no integral implementation is modified.
 
+**Real-mass logarithm sheets.** MG5_aMC's NLOCT helpers `reglogm`, `reglogp`
+and `grreglog`, and the complex-mass override of `reglog` that both
+electroweak UFOs bind, add -/+2 pi i to the principal logarithm in an open
+quadrant. Whether a real-mass closed form needs that shift depends on how it
+writes its arguments. The equal-mass B0 below threshold written as
+2 + (i beta / 2) reglogp(z^2) needs it near s = 3 m^2. The counterterm closed
+forms of `loop_qcd_qed_sm` and `loop_qcd_qed_sm_Gmu` do not: there the
+shifts fire for m1^2 + m2^2 < p^2 < (m1 + m2)^2 and make the counterterms jump
+and be wrong (UFOmodeldb issue 2). An example is the (W, b) parts of the top
+mass and field counterterms for sqrt(MW^2 + MB^2) < MT < MW + MB.
+
+The scalar library therefore reads these helpers as the principal logarithm
+(MadLoop's REGLOG, `scalar_frontend.real_mass_logarithm`) only for a model
+with the "principal" reading (`loops.shipped_profiles`), and only outside the
+complex-mass scheme. Every lane lowers its helpers through this library, so
+the reading reaches all of them. The reading is a separate record of the
+source, not part of `[loop.model]`, so an explicit `[loop.model]` keeps it.
+Without a declaration the model's own contents decide it every time. The
+sheet certificate (`real_mass_sheet_certificate`) must be one of
+`REAL_MASS_PRINCIPAL_CERTIFICATES`, and no stored digest or metadata entry can
+authorise the reading. The certificate is the fingerprint of the exact
+strings the scalar front end executes and the helper rewriter decides on:
+every record of every collection exactly as written, the helper binding map
+and its scope, taken on the structurally repaired form
+(`repair_source_declarations`, idempotent), as canonical JSON
+(`_internal/declaration_fingerprint.py`). Nothing is parsed or normalised, so
+the invariant is direct: an equal certificate means identical executed
+strings, hence identical lowering and an identical helper rewrite set. An
+equivalent spelling, such as `2.0000000000000000000000001` for `2.0` (the same
+binary64, another exact number) or a helper body in redundant parentheses, is
+another model and is read as written. The fingerprint is canonical JSON, so it
+is the same on every interpreter; CI's compatibility matrix checks it on
+CPython 3.11, 3.12, 3.13 and 3.14 (`tests/unit/test_declaration_fingerprint.py`,
+on the shipped models' repaired declarations in
+`tests/fixtures/loop/real_mass_sheet`). The certificate excludes exactly what
+a restriction card or a numeric value override rewrites: the `value` and
+`value_source` of an external parameter whose value text is
+a number. A value text is a number exactly when the scalar front end's own
+lowering of it, with no name in scope, gives a finite exact (complex) rational
+constant (`loops.scalar_frontend.external_number`); the fingerprint module
+reads no value text itself, it is handed that decision. So every spelling the
+interpreter's parser takes (`8_2.0`, `0x52`, `(82.0)`, `complex(82,0,)`,
+`0j`, a trailing CR or CRLF, a comment) is the number it lowers to, and a text
+the lowering refuses or that needs a name (`１２`, `082`, `MW`) is none; the
+lowering reads CR and CRLF as LF, so every interpreter decides alike.
+
+Every derivation of a raw model is listed in `loops/shipped_profiles.py`.
+Metadata-only derivations keep the certificate: declarations, preparation,
+the restriction card text, and the fixed-zero and simplification records.
+Restriction values and numeric `value_overrides` of external parameters, in
+any of those representations, are excluded, so they keep it too. The repairs are certified on the repaired
+form. The complex-mass derivation is always read as written. Anything else
+is another model and is read as written, for example a `value_overrides` of
+an internal expression, in any spelling. All 18 shipped cards keep the
+certificate, loaded, restricted with simplification off and on, and
+repaired. The recorded certificates, one per copy, are those of the shipped
+copies of the two models, UFOmodeldb 60ee58bb and 6ca4b120, and MG5_aMC's
+downloads. When upstream repairs the model text, the certificate changes and
+the reading no longer applies.
+
+A user model declares the reading with a top-level attribute of its UFO
+package, read from the loaded package object at capture (`getattr`, in the
+directory loader, `capture_raw_loop_model` and model compilation alike):
+`pyamplicol_real_mass_logarithms = "principal"` asserts that the model's
+real-mass closed forms take their continuous branch with the principal
+logarithm, and `"source"` evaluates the helpers as written, which is also the
+default without the attribute. When the attribute exists its value must be
+exactly one of these two strings. Anything else (`None`, any non-string, a
+callable or a module, however it was assigned) is the typed refusal
+`real-mass-logarithms-declaration`. It is raised at import, and it is the
+reason a loop request on the model reports. A lowered program is handed over
+(`ScalarFunctionLibrary.rebind`) only to a model with the same reading. For these models every
+counterterm is bit-identical to the source reading wherever no shift fires,
+which is every point outside the windows and every physical card. At
+g g > t t~ with QED corrections, MT = 82 and MB = 4.7 (G_mu), the virtual
+then equals Recola2 and OpenLoops to 1e-14. MadLoop's REGLOGM, REGLOGP and
+GRREGLOG keep the shifts, so MadLoop differs inside the windows, except in
+the G_mu charge counterterm, whose shift comes from `reglog`. In the
+complex-mass scheme the model's helpers are evaluated as shipped; whether
+the same windows need the principal sheet there is an open upstream question
+(`tests/unit/test_loop_real_mass_log_sheet.py`).
+
 The separate `neutral_scalar_vector_counterterm_validations` helper binds exact
 source keys for the neutral `G0-A/Z` two-point structures `P(2,1)` and `P(2,2)`.
 The local oracle in `tools/loop_reference/scalar_vector_oracle.py` compares each
