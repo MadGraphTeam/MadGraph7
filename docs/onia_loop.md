@@ -358,7 +358,8 @@ output standalone etac_aa
 
 The tree level is that of the onia decays (`onia_decay`): the incoming
 constituents with momentum P/2 each, their spin projector
-`ONIA_PROJ_IN` (ubar(p1) Gamma' v(p2), an incoming polarisation), for a P wave
+`ONIA_PROJ_IN` (ubar(p1) Gamma' v(p2), an incoming polarisation; in
+`onia_loop.f` `ONIA_LOOP_PROJ_IN`), for a P wave
 the incoming polarisation vectors as directions of the relative momentum, and
 the decay LDME `<O_H>` of `Block ldme_decay` of the onia card (for a colour
 singlet 2 Nc |R(0)|^2/(4 pi) for an S wave, 2 Nc 3 |R'(0)|^2/(4 pi) for a P

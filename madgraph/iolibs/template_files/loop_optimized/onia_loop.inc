@@ -7,7 +7,7 @@ C  constituents of a bound state of momentum K and mass M = m1+m2 at zero
 C  relative momentum, p_i = (m_i/M) K. The amplitudes are projected onto
 C  the bound states as at tree level (arXiv:2510.26773): the colour
 C  projector is in the colour factors, the spin projector is the sum over
-C  the constituent helicities h weighted by PROJ(h,J_z) (ONIA_PROJ).
+C  the constituent helicities h weighted by PROJ(h,J_z) (ONIA_LOOP_PROJ).
 C  The projected interference with the Born is MadLoop's ordinary one
 C  with the Born amplitudes A(h) replaced by the effective Born
 C     W(h) = F sum_{J_z} conj(PROJ(h,J_z)) B(J_z),
@@ -579,7 +579,7 @@ C     (G-1)/B2 = G^2/(G+1), exact for a tiny velocity
 ## }
 
 ## if(not OniaPwave){
-      SUBROUTINE %(proc_prefix)sONIA_PROJ(P1,M1,NHEL1,P2,M2,NHEL2,P3,M3,NHEL3,SPIN,PROJ)
+      SUBROUTINE %(proc_prefix)sONIA_LOOP_PROJ(P1,M1,NHEL1,P2,M2,NHEL2,P3,M3,NHEL3,SPIN,PROJ)
 C     The spin projector of a bound state (as ONIA_PROJ of the tree-level
 C     output): the weight of the constituent helicities NHEL1 (particle,
 C     momentum P1) and NHEL2 (antiparticle, P2) in the state of spin SPIN
@@ -610,7 +610,7 @@ C     and polarisation NHEL3 (momentum P3, mass M3).
       PROJ = 0.5D0/SQRT(2D0*M1*M2)*TMP
       END
 
-      SUBROUTINE %(proc_prefix)sMP_ONIA_PROJ(P1,M1,NHEL1,P2,M2,NHEL2,P3,M3,NHEL3,SPIN,PROJ)
+      SUBROUTINE %(proc_prefix)sMP_ONIA_LOOP_PROJ(P1,M1,NHEL1,P2,M2,NHEL2,P3,M3,NHEL3,SPIN,PROJ)
 C     The spin projector of a bound state, in quadruple precision
       USE ALOHA_OBJECT
       IMPLICIT NONE
@@ -640,7 +640,7 @@ C     The spin projector of a bound state, in quadruple precision
 
 ## if(OniaInitial){
 
-      SUBROUTINE %(proc_prefix)sONIA_PROJ_IN(P1,M1,NHEL1,P2,M2,NHEL2,P3,M3,NHEL3,SPIN,PROJ)
+      SUBROUTINE %(proc_prefix)sONIA_LOOP_PROJ_IN(P1,M1,NHEL1,P2,M2,NHEL2,P3,M3,NHEL3,SPIN,PROJ)
 C     The spin projector of a decaying (initial-state) bound state,
 C     as ONIA_PROJ_IN of the tree-level output. The amplitude
 C     carries u(p1) and vbar(p2) of the incoming constituents; the
@@ -677,7 +677,7 @@ C     incoming polarisation for spin 1.
 
 ## if(OniaInitial){
 
-      SUBROUTINE %(proc_prefix)sMP_ONIA_PROJ_IN(P1,M1,NHEL1,P2,M2,NHEL2,P3,M3,NHEL3,SPIN,PROJ)
+      SUBROUTINE %(proc_prefix)sMP_ONIA_LOOP_PROJ_IN(P1,M1,NHEL1,P2,M2,NHEL2,P3,M3,NHEL3,SPIN,PROJ)
 C     The spin projector of a decaying (initial-state) bound state
 C     in quadruple precision, as ONIA_PROJ_IN of the tree-level output. The amplitude
 C     carries u(p1) and vbar(p2) of the incoming constituents; the
@@ -818,13 +818,13 @@ C     The spin projectors of the constituent helicity configurations
             KQ(0:3)=P(0:3,Q1)+P(0:3,Q2)
 ## if(OniaInitial){
             IF (ONIA_IN(K).EQ.1) THEN
-            CALL %(proc_prefix)sONIA_PROJ_IN(P(0,Q1),CMASS(Q1),ONIA_HELC(Q1,H),
+            CALL %(proc_prefix)sONIA_LOOP_PROJ_IN(P(0,Q1),CMASS(Q1),ONIA_HELC(Q1,H),
      &       P(0,Q2),CMASS(Q2),ONIA_HELC(Q2,H),KQ,
      &       SQRT(MAX(KQ(0)**2-KQ(1)**2-KQ(2)**2-KQ(3)**2,0D0)),
      &       ONIA_JZ(K,T),ONIA_S(K),PRK)
             ELSE
 ## }
-            CALL %(proc_prefix)sONIA_PROJ(P(0,Q1),CMASS(Q1),ONIA_HELC(Q1,H),
+            CALL %(proc_prefix)sONIA_LOOP_PROJ(P(0,Q1),CMASS(Q1),ONIA_HELC(Q1,H),
      &       P(0,Q2),CMASS(Q2),ONIA_HELC(Q2,H),KQ,
      &       SQRT(MAX(KQ(0)**2-KQ(1)**2-KQ(2)**2-KQ(3)**2,0D0)),
      &       ONIA_JZ(K,T),ONIA_S(K),PRK)
@@ -959,13 +959,13 @@ C       the average over its 2J+1 states in ONIA_IDEN (as at tree level)
             KQ(0:3)=P(0:3,Q1)+P(0:3,Q2)
 ## if(OniaInitial){
             IF (ONIA_IN(K).EQ.1) THEN
-            CALL %(proc_prefix)sMP_ONIA_PROJ_IN(P(0,Q1),CMASS(Q1),ONIA_HELC(Q1,H),
+            CALL %(proc_prefix)sMP_ONIA_LOOP_PROJ_IN(P(0,Q1),CMASS(Q1),ONIA_HELC(Q1,H),
      &       P(0,Q2),CMASS(Q2),ONIA_HELC(Q2,H),KQ,
      &       SQRT(MAX(KQ(0)**2-KQ(1)**2-KQ(2)**2-KQ(3)**2,0.0E0_16)),
      &       ONIA_JZ(K,T),ONIA_S(K),PRK)
             ELSE
 ## }
-            CALL %(proc_prefix)sMP_ONIA_PROJ(P(0,Q1),CMASS(Q1),ONIA_HELC(Q1,H),
+            CALL %(proc_prefix)sMP_ONIA_LOOP_PROJ(P(0,Q1),CMASS(Q1),ONIA_HELC(Q1,H),
      &       P(0,Q2),CMASS(Q2),ONIA_HELC(Q2,H),KQ,
      &       SQRT(MAX(KQ(0)**2-KQ(1)**2-KQ(2)**2-KQ(3)**2,0.0E0_16)),
      &       ONIA_JZ(K,T),ONIA_S(K),PRK)
@@ -1096,13 +1096,13 @@ C     The spin projectors of the constituent helicity configurations
             KQ(0:3)=P(0:3,Q1)+P(0:3,Q2)
 ## if(OniaInitial){
             IF (ONIA_IN(K).EQ.1) THEN
-            CALL %(proc_prefix)sONIA_PROJ_IN(P(0,Q1),CMASS(Q1),ONIA_HELC(Q1,H),
+            CALL %(proc_prefix)sONIA_LOOP_PROJ_IN(P(0,Q1),CMASS(Q1),ONIA_HELC(Q1,H),
      &       P(0,Q2),CMASS(Q2),ONIA_HELC(Q2,H),KQ,
      &       SQRT(MAX(KQ(0)**2-KQ(1)**2-KQ(2)**2-KQ(3)**2,0D0)),
      &       ONIA_JZ(K,T),ONIA_S(K),PRK)
             ELSE
 ## }
-            CALL %(proc_prefix)sONIA_PROJ(P(0,Q1),CMASS(Q1),ONIA_HELC(Q1,H),
+            CALL %(proc_prefix)sONIA_LOOP_PROJ(P(0,Q1),CMASS(Q1),ONIA_HELC(Q1,H),
      &       P(0,Q2),CMASS(Q2),ONIA_HELC(Q2,H),KQ,
      &       SQRT(MAX(KQ(0)**2-KQ(1)**2-KQ(2)**2-KQ(3)**2,0D0)),
      &       ONIA_JZ(K,T),ONIA_S(K),PRK)
@@ -1173,13 +1173,13 @@ C     The spin projectors of the constituent helicity configurations
             KQ(0:3)=P(0:3,Q1)+P(0:3,Q2)
 ## if(OniaInitial){
             IF (ONIA_IN(K).EQ.1) THEN
-            CALL %(proc_prefix)sMP_ONIA_PROJ_IN(P(0,Q1),CMASS(Q1),ONIA_HELC(Q1,H),
+            CALL %(proc_prefix)sMP_ONIA_LOOP_PROJ_IN(P(0,Q1),CMASS(Q1),ONIA_HELC(Q1,H),
      &       P(0,Q2),CMASS(Q2),ONIA_HELC(Q2,H),KQ,
      &       SQRT(MAX(KQ(0)**2-KQ(1)**2-KQ(2)**2-KQ(3)**2,0.0E0_16)),
      &       ONIA_JZ(K,T),ONIA_S(K),PRK)
             ELSE
 ## }
-            CALL %(proc_prefix)sMP_ONIA_PROJ(P(0,Q1),CMASS(Q1),ONIA_HELC(Q1,H),
+            CALL %(proc_prefix)sMP_ONIA_LOOP_PROJ(P(0,Q1),CMASS(Q1),ONIA_HELC(Q1,H),
      &       P(0,Q2),CMASS(Q2),ONIA_HELC(Q2,H),KQ,
      &       SQRT(MAX(KQ(0)**2-KQ(1)**2-KQ(2)**2-KQ(3)**2,0.0E0_16)),
      &       ONIA_JZ(K,T),ONIA_S(K),PRK)
