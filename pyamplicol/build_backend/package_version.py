@@ -77,10 +77,14 @@ def canonical_package_version(root: Path) -> str:
             f"{locked_version!r}"
         )
     cargo_base = re.split(r"[-+]", cargo_version, maxsplit=1)[0]
-    if python_version.rpartition(".")[0] != cargo_base:
+    mg_version, _, number = python_version.rpartition(".")
+    # N >= 1 without a leading zero (same rule as sync_version.release_number):
+    # <MG>.0 is the same PEP 440 version as <MG>, which PyPI may already hold.
+    if mg_version != cargo_base or re.fullmatch(r"[1-9][0-9]*", number) is None:
         raise RuntimeError(
             "package version mismatch: pyproject.toml declares "
-            f"{python_version!r}, which is not <Cargo version {cargo_base!r}>.<N>"
+            f"{python_version!r}, which is not <Cargo version {cargo_base!r}>.<N> "
+            "with N >= 1"
         )
     return python_version
 

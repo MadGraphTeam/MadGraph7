@@ -9,16 +9,27 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 
+/// The `version = "..."` of the `[project]` table. Only the key `version`
+/// itself matches: other keys of the table (`version-file`, ...) are skipped.
 fn project_version(text: &str) -> Option<&str> {
     let mut in_project = false;
     for line in text.lines() {
         let line = line.trim();
         if line.starts_with('[') {
             in_project = line == "[project]";
-        } else if in_project && let Some(value) = line.strip_prefix("version") {
-            let value = value.trim_start().strip_prefix('=')?.trim();
-            return value.strip_prefix('"')?.strip_suffix('"');
+            continue;
         }
+        if !in_project {
+            continue;
+        }
+        let Some((key, value)) = line.split_once('=') else {
+            continue;
+        };
+        if key.trim() != "version" {
+            continue;
+        }
+        let (version, _) = value.trim().strip_prefix('"')?.split_once('"')?;
+        return (!version.is_empty()).then_some(version);
     }
     None
 }
@@ -31,11 +42,24 @@ fn main() {
     let manifest = PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR"));
     let pyproject = manifest.join("../../../pyproject.toml");
     println!("cargo:rerun-if-changed={}", pyproject.display());
-    if let Some(version) = fs::read_to_string(&pyproject)
-        .ok()
-        .as_deref()
-        .and_then(project_version)
-    {
-        println!("cargo:rustc-env=PYAMPLICOL_PACKAGE_VERSION={version}");
+    match fs::read_to_string(&pyproject) {
+        Ok(text) => match project_version(&text) {
+            Some(version) => {
+                println!("cargo:rustc-env=PYAMPLICOL_PACKAGE_VERSION={version}");
+            }
+            None => println!(
+                "cargo:warning=no [project] version in {}; Rusticol reports and \
+                 admits the Cargo version {} instead of the pyamplicol one",
+                pyproject.display(),
+                env::var("CARGO_PKG_VERSION").unwrap_or_default(),
+            ),
+        },
+        // Crate built outside the pyamplicol tree (no pyproject.toml).
+        Err(error) => println!(
+            "cargo:warning=cannot read {}: {error}; Rusticol reports and admits \
+             the Cargo version {} instead of the pyamplicol one",
+            pyproject.display(),
+            env::var("CARGO_PKG_VERSION").unwrap_or_default(),
+        ),
     }
 }

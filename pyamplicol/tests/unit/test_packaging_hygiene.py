@@ -59,6 +59,26 @@ def test_package_version_contract_rejects_cargo_drift(tmp_path: Path) -> None:
         package_version.canonical_package_version(root)
 
 
+@pytest.mark.parametrize("suffix", ["0", "01", "dev1", "1a"])
+def test_package_version_contract_rejects_invalid_release_number(
+    tmp_path: Path, suffix: str
+) -> None:
+    root = _copy_version_contract(tmp_path)
+    for relative in ("pyproject.toml", "dependencies/release-lock.toml"):
+        path = root / relative
+        path.write_text(
+            path.read_text(encoding="utf-8").replace(
+                f'version = "{RELEASE_VERSION}"',
+                f'version = "{MG_VERSION}.{suffix}"',
+                1,
+            ),
+            encoding="utf-8",
+        )
+
+    with pytest.raises(RuntimeError, match="with N >= 1"):
+        package_version.canonical_package_version(root)
+
+
 def test_release_number_parsing() -> None:
     assert sync_version.release_number("1.0.0.1", "1.0.0") == 1
     assert sync_version.release_number("1.0.0.12", "1.0.0") == 12

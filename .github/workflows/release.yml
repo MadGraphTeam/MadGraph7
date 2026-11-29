@@ -76,9 +76,16 @@ jobs:
             echo "::error::MadGraph release v$mg is still a draft; publish it before pyamplicol-v$VERSION."
             exit 1
           fi
-          # Keep the MadGraph release as the repository's "latest" one.
-          gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --latest=false \
-            || echo "::warning::could not unmark $GITHUB_REF_NAME as the latest release"
+          # Keep the MadGraph release as the repository's "latest" one. Publishing
+          # made this release latest, and unmarking it (--latest=false) does not
+          # hand the flag back, so mark v<MG> explicitly.
+          gh release edit "v$mg" --repo "$GITHUB_REPOSITORY" --latest \
+            || echo "::warning::could not mark v$mg as the latest release"
+          latest=$(gh release list --repo "$GITHUB_REPOSITORY" --json tagName,isLatest \
+            -q '.[] | select(.isLatest) | .tagName') || latest=
+          if [ "$latest" != "v$mg" ]; then
+            echo "::warning::the latest release is '$latest', not v$mg"
+          fi
 
   # The release gate: main's CI for the exact commit being released must have
   # finished and be green. Waits if it is still running, so publishing a release
@@ -239,7 +246,13 @@ jobs:
           if any("candidate" in path.name or "dev0" in path.name for path in files):
               raise SystemExit("candidate artifacts cannot be published")
           version = "${{ needs.check_version.outputs.kind == 'madgraph' && format('{0}.1', needs.check_version.outputs.version) || needs.check_version.outputs.version }}"
-          stale = [path.name for path in files if f"pyamplicol-{version}" not in path.name]
+          # Whole-version match: 0.3.0.1 must not accept pyamplicol-0.3.0.12 files.
+          stale = [
+              path.name
+              for path in files
+              if not path.name.startswith(f"pyamplicol-{version}-")
+              and path.name != f"pyamplicol-{version}.tar.gz"
+          ]
           if stale:
               raise SystemExit(f"not pyamplicol {version}: {', '.join(stale)}")
       - name: Publish to PyPI
@@ -249,7 +262,12 @@ jobs:
   # its prepared-model archive, which source installs of this version fetch.
   pyamplicol_assets:
     needs: [check_version, publish_pypi_pyamplicol]
-    if: needs.check_version.outputs.kind == 'pyamplicol'
+    # always(): publish_pypi is skipped on a standalone release, and without a
+    # status function the implicit success() would skip this job too, since it
+    # looks at every upstream job, not just the direct needs.
+    if: >-
+      always() && needs.check_version.outputs.kind == 'pyamplicol'
+      && needs.publish_pypi_pyamplicol.result == 'success'
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/setup-python@v6
