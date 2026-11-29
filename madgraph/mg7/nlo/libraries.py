@@ -12,8 +12,8 @@ on the side of the caller.
   colour-correlated Born <T_i . T_j> B of every pair i < j of the coloured
   Born legs, flattened as in umami.h (color_correlated), and the
   spin-correlated Born (spin_correlated) with the polarization of the leg of
-  spin_legs replaced by its vector. It reports the colour representations of
-  the Born legs, all taken as outgoing.
+  spin_legs replaced by its vector. It reports the signed colour
+  representations of the Born legs in the physical leg order.
 - real r: the real of the real matrix element r (real_me - 1 of the FKS
   configurations) per NLO order (squared_orders).
 - loop: the virtual per NLO order (loop), its finite part and the
@@ -519,20 +519,17 @@ class ProviderLibraries:
 
 
 def born_color_representations(provider):
-    """The colour representation of each Born leg (1, 3, -3 or 8), all taken
-    as outgoing, from the real legs of the first configuration that emits a
-    gluon or a photon, which leaves its mother with the representation of
-    j_fks. The configurations give the representations of the particles, so
-    those of the incoming legs change sign."""
+    """The signed colour representation of each Born leg (1, 3, -3 or 8) in
+    the physical leg order, as UMAMI_META_COLOR_REPRESENTATIONS gives it, from
+    the real legs of the first configuration that emits a gluon or a photon,
+    which leaves its mother with the representation of j_fks. The
+    configurations give the representations of the particles."""
     for configuration in provider.configurations:
         i_fks = configuration["i_fks"]
         if configuration["real_pdgs"][i_fks - 1] in (21, 22):
             colors = list(configuration["real_colors"])
             del colors[i_fks - 1]
-            return [
-                -c if leg < provider.incoming and abs(c) == 3 else c
-                for leg, c in enumerate(colors)
-            ]
+            return colors
     raise ValueError("no FKS configuration that emits a gluon or a photon")
 
 

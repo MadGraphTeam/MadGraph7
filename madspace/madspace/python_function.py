@@ -109,10 +109,10 @@ class PythonFunction:
             as metadata.
         squared_order_count: The number of squared coupling orders of the NLO
             outputs, also reported as metadata.
-        color_representations: The colour representation of each leg (1, 3,
-            -3 or 8, all taken as outgoing), whose legs other than 1 are the
-            coloured legs of ``color_correlated``. Needs ``particle_count`` and
-            is reported as metadata.
+        color_representations: The signed colour representation of each leg
+            (1, 3, -3 or 8) in the physical leg order, whose legs other than 1
+            are the coloured legs of ``color_correlated``. Needs
+            ``particle_count`` and is reported as metadata.
         helicity_count: The number of helicity combinations of the outputs of
             the EW Sudakov approximation, also reported as metadata.
         interference_count: The number of interference amplitudes of

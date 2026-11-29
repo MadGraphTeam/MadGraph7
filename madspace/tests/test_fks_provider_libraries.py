@@ -453,14 +453,12 @@ def test_refusals(context):
 
 
 def test_color_representations():
-    """The colour representations of the Born legs, all taken as outgoing."""
+    """The signed colour representations of the Born legs in the physical leg
+    order, 3 for a quark and -3 for an antiquark, incoming or outgoing."""
     with fks_setup("pp_ttx") as run:
         for integrand in run.integrands:
             libraries = ProviderLibraries(integrand.provider, integrand.name)
             pdgs = integrand.provider.fks_configurations["born_pdgs"]
-            expected = []
-            for leg, pdg in enumerate(pdgs):
-                outgoing = -pdg if leg < 2 else pdg
-                expected.append(8 if pdg == 21 else 3 if 0 < outgoing <= 6 else -3)
+            expected = [8 if pdg == 21 else 3 if 0 < pdg <= 6 else -3 for pdg in pdgs]
             assert libraries.color_representations == expected
             assert libraries.has_color
