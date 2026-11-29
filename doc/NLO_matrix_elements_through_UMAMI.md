@@ -89,7 +89,7 @@ NLO needs four new outputs, besides the existing `OUT_DIAGRAM_AMP2`. A correlati
 | tree (0, 1) | `OUT_SPIN_CORRELATED` | `(orders)` | one spin leg and vector | collinear limits of gluons and photons, MC@NLO | NLO |
 | one loop (0, 0) | `OUT_LOOP` | `(orders, 3)` | `IN_SCALE`, the renormalization scale | the virtual | NLO |
 | one loop | `OUT_LOOP_STATUS`, `OUT_LOOP_ACCURACY` | `()` | none | stability of the virtual | reserved |
-| tree, colour flows | `OUT_COLOR_FLOW_WEIGHTS` | `(flows)` | none | colour partners of MC@NLO | reserved |
+| tree, colour flows | `OUT_COLOR_FLOW_WEIGHTS` | `(colour count)` | none | colour flow of the Born of MC@NLO | MC@NLO |
 | tree, EW Sudakov | `OUT_EW_SUDAKOV_DIAGONAL`, `OUT_EW_SUDAKOV_LO2` | `(h)` | none | the Sudakov approximation of the EW virtual | NLO EW |
 | tree, EW Sudakov | `OUT_EW_SUDAKOV_DERIVATIVES` | `(h, 6)` | none | its parameter renormalization | NLO EW |
 | tree, EW Sudakov | `OUT_EW_SUDAKOV_INTERFERENCE` | `(h, t, 2)` | none | its non-diagonal terms | NLO EW |
@@ -138,6 +138,14 @@ The Sudakov approximation of the EW corrections (Denner and Pozzorini, as comput
 The caller takes the logarithms, the coefficients of the helicity combinations and interferences (ewsudakov\_functions.f) and the parameter renormalization from the process and the parameters, and the strong coupling and the scale of the LO2 part from its own scales. The blocks carry the couplings of `IN_ALPHA_S` and `IN_G_EW` as the others.
 
 These keys follow the algorithm of MadGraph (Goldstone amplitudes, reshuffling, the parameters of numder) and fix it in the interface. Complex helicity amplitudes of every partner process would be more general but need many more calls. The prototype of madspace has the four outputs as provisional keys, served by the Fortran provider, and runs EW Sudakov through its C++ integrand with them.
+
+## Colour flows
+
+MC@NLO picks the colour flow c of the Born of each event among the leading flows with the probability w\_c / sum of the leading w (get\_born\_flow of MadFKS with MCSubtractionAtFixedFlow) and takes that probability as the share of the Born in the flow in its MC counterterms. One output gives the weights (open question 7).
+
+- `OUT_COLOR_FLOW_WEIGHTS`, double `(colour count)`, the squared colour-flow amplitude |J\_c|^2 of each colour flow at leading colour (jamp2 of MadGraph), summed over helicities and coupling orders and averaged as `OUT_MATRIX_ELEMENT`, at the couplings of `IN_ALPHA_S` and `IN_G_EW`. The colour count is `META_COLOR_COUNT`, the flows are in the order of the colour flows of the process, that of `OUT_COLOR_INDEX`.
+
+The flows themselves (the colour and anticolour of each leg) and which of them are leading (those with a Born diagram at leading colour, ICOLAMP of MadGraph) are data of the process. The NLO exporter writes them next to the FKS configurations (born\_color\_flows of fks\_configurations.json), as the LO exporter writes the colour flows of a subprocess, and the caller keeps the leading ones. One weight per flow, summed over the orders, is what MadFKS takes. Weights per order would only matter for a Born whose orders have different colour structures, where the share of each flow then depends on the couplings. The prototype of madspace has the output as a provisional key, served by the Fortran provider (jamp2 of sborn at g\_s = 1), and at the Born points of its MC@NLO reference of MadFKS (e+ e- > u u~, p p > e+ e-, p p > t t~) the weights agree with those of MadFKS to 2e-16 after normalization.
 
 ## The MadLoop shim
 
@@ -208,7 +216,7 @@ What it showed:
 - FKS takes the Born, amp2 and both correlations in one call per Born kinematics, so one Born library call per event suffices.
 - The scale and PDF variations need no key beyond these.
 
-Since then the prototype takes `IN_G_EW` (the libraries at the e of the model), the Borns of the extra counterterms (one Born library per extra counterterm, which the integrand calls at the Born momenta of the configurations with it, R11) and the scale of the user (a scale library with the scale outputs UMAMI has, through `CustomFunction` at the kinematics of the real process). Not covered yet: the status and accuracy of the loop. The EW Sudakov blocks come through the four provisional outputs of [EW Sudakov](#ew-sudakov) (open question 8). QED corrections and tagged photons work. Among the 13 processes are p p > e+ e- \[QED\] and p p > a a with tagged photons, whose factors per order the integrand applies and whose conversion of the virtual comes with the loop library, as BinothLHA adds it.
+Since then the prototype takes `IN_G_EW` (the libraries at the e of the model), the Borns of the extra counterterms (one Born library per extra counterterm, which the integrand calls at the Born momenta of the configurations with it, R11) and the scale of the user (a scale library with the scale outputs UMAMI has, through `CustomFunction` at the kinematics of the real process). Not covered yet: the status and accuracy of the loop. The EW Sudakov blocks come through the four provisional outputs of [EW Sudakov](#ew-sudakov) (open question 8), the weights of the colour flows of MC@NLO through the provisional output of [Colour flows](#colour-flows) (open question 7). QED corrections and tagged photons work. Among the 13 processes are p p > e+ e- \[QED\] and p p > a a with tagged photons, whose factors per order the integrand applies and whose conversion of the virtual comes with the loop library, as BinothLHA adds it.
 
 ## Open questions for the meeting
 
@@ -218,7 +226,7 @@ Since then the prototype takes `IN_G_EW` (the libraries at the e of the model), 
 4. **Who provides what.** The Born blocks in pyAmpliCol or MadMatrix first, and where the split orders come from for mixed QCD-EW Borns.
 5. **The loop.** The MadLoop shim first, or the one loop of pyAmpliCol?
 6. **Flavours.** One flavour index across the Born, real and loop libraries of a subprocess, or a translation in the caller?
-7. **Colour flows.** `OUT_COLOR_FLOW_WEIGHTS` summed or per order, and whether the colour choice of LO takes the same weights.
+7. **Colour flows.** The proposal is `OUT_COLOR_FLOW_WEIGHTS` summed over the orders, written out in [Colour flows](#colour-flows) and in the prototype as a provisional key. Open: whether the colour choice of LO takes the same weights. MadEvent picks the colour of LO with the same jamp2, but only among the flows of the diagram of the channel, MC@NLO among the flows of any Born diagram.
 8. **EW Sudakov.** The proposal is the first of the three ways, keys for the blocks of the Born that the `EWSudakov` of madspace (compute\_ewsudakov of MadFKS) takes, written out in [EW Sudakov](#ew-sudakov) and in the prototype as provisional keys. The other ways were complex helicity amplitudes of every partner process with the derivatives from calls at shifted parameters, more general but with many more calls, and the correction itself per mode computed in the library, which would put the Sudakov logic into every provider. Open: whether the keys are acceptable as they are, and whether pyAmpliCol or MadMatrix can give the Goldstone and interference amplitudes. The interference output is `(h, t, 2)` rather than the `(t, 2)` of the first draft, since the interferences are those of the base amplitude of each helicity combination. The status and accuracy of the loop are not designed yet either.
 9. **MadLoop setup.** How the shim finds the resources of moved or gridpack trees, and which settings are cheap per call (the scale) and which only per handle (the scheme).
 10. **Colour accuracy.** A library at leading colour, as pyAmpliCol by default, fills the same pairs, with zeros for the pairs that no colour line joins, which ones depending on the process. The caller needs to know it, for the leading-colour Casimirs of the diagonal (C\_F becomes N\_c / 2). A sparse output of only the non-zero pairs, linear rather than quadratic in n\_c, can come later as a key of its own for high multiplicities.
