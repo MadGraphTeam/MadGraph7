@@ -1990,6 +1990,45 @@ whose source declares no such gauge is refused) and need zero widths in
 their trees (see Widths below). Catani's QCD pole prediction needs the
 strong coupling parameter described above (`ir_poles` is absent otherwise;
 `poles = "ir"` still selects the computed virtual's poles).
+A `[QCD]` request (`loop_coupling_orders = ["QCD"]`) serves the loops of the
+model's QCD loop species (MadLoop's `[virt=QCD]` selection). Where the Born of a
+squared-order sector joins its quark lines in more than one way (`u d > u d h`
+at `QCD=0`: a Z or a W between the lines; `u s > d c g`: the gluon on either
+line), this is not the complete order-alpha_s correction of that sector. The
+dry run, generation, `check`, `inspect` and `Runtime.inspect()` (`notices`) say
+so. Completeness needs the electroweak particles in the loops as well: for the
+Standard Model, the joint `["QCD", "QED"]` correction of `loop_qcd_qed_sm` at
+full colour, selecting the squared order. That request has the admission
+conditions of an electroweak request, which a `[QCD]` request may not meet:
+zero widths in its trees (`electroweak-width`), no `particle_veto` of a species
+with unlabelled counterterms (`veto-unlabelled-counterterms`), and an
+external-photon convention it supports (`external-photon-scheme`; see
+`loop.external_photons`). For the `QCD^2 QED^6` sector of `u d > u d h`:
+
+```toml
+action = "generate"
+
+[model]
+source = "loop_qcd_qed_sm"
+restriction = "default"
+
+[process]
+entries = [{ expression = "u d > u d h", name = "vbf" }]
+loop_coupling_orders = ["QCD", "QED"]
+coupling_order_policy = "explicit"
+max_coupling_orders = { QCD = 0, QED = 3 }
+squared_coupling_orders = ["QCD^2==2", "QED^2==6"]
+
+[loop.preparation]
+fixed_parameters = { WT = "0", WZ = "0", WW = "0", WH = "0" }
+
+[color]
+accuracy = "full"
+
+[generation]
+output = "artifacts/vbf"
+```
+
 What the engine does not admit fails at generation with a typed error that
 names the rule, for example:
 

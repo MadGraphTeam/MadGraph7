@@ -592,7 +592,8 @@ def test_members_without_any_amplitude_and_explicit_bounds(tmp_path):
     plan = _plan(tmp_path / "vbf", (("p", "u u~ > d d~ h"),))
     assert plan.unsupported_features == ()
     (record,) = plan.estimated_coverage["processes"]
-    assert set(record) == BORN_RECORD_KEYS
+    # A Z or a W between the quark lines: the [QCD] notice (``qcd_subset``).
+    assert set(record) == BORN_RECORD_KEYS | {"notices"}
 
 
 @pytest.mark.loop_physics

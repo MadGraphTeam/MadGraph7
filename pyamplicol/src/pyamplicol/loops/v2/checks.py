@@ -748,6 +748,8 @@ class ProcessCheck:
     rows: tuple[CheckRow, ...]
     seconds: float
     status: str = ""
+    # What the request leaves out (``qcd_subset``): information, no verdict.
+    notices: tuple[str, ...] = ()
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "status", status_of(row.verdict for row in self.rows))
@@ -1752,6 +1754,7 @@ def check_request(
         _complex_mass,
         probe_request_of,
     )
+    from .qcd_subset import request_notice
     from .reduction import running
     from .ward import ward_slice
 
@@ -1760,6 +1763,8 @@ def check_request(
     rows: list[CheckRow] = []
     zeroed: Any = ()
     target: Any = None
+    notice = request_notice(compiled, request, expression)
+    notices = () if notice is None else (notice,)
     try:
         with running(PROBE_REDUCTION):
             status("regenerating the probe slice in memory")
@@ -1797,6 +1802,7 @@ def check_request(
                 PROBE_REDUCTION,
                 (*rows, interrupted_row()),
                 round(time.perf_counter() - start, 3),
+                notices=notices,
             )
         ) from None
     finally:
@@ -1810,6 +1816,7 @@ def check_request(
         PROBE_REDUCTION,
         tuple(rows),
         round(time.perf_counter() - start, 3),
+        notices=notices,
     )
 
 
