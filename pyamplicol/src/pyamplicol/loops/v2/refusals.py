@@ -661,6 +661,18 @@ LOOP_ADMISSION_REFUSALS = (
         "WP3.2 EWI-7 ([U2])",
         "none (the [U2] rule)",
     ),
+    LoopAdmissionRefusal(
+        "directed-histories-on-pruned-slice",
+        "directed colour histories declared on an LC/NLC slice already pruned "
+        "for the inclusive virtual alone (a caller of LoopSlice.generate with "
+        "its default pruning, then ObservableSlice.of)",
+        "the inclusive prune may drop skeletons a directed history's seed "
+        "tables keep live, so its value would be wrong",
+        "ObservableSlice.generate (it prunes with the histories' own seed "
+        "tables), or LoopSlice.generate(prune=False) before ObservableSlice.of",
+        "MQ-NC (a guard)",
+        "none (an internal call order; the public route never reaches it)",
+    ),
 )
 
 # Configuration-level refusals (m-sm MS-MODEL): settings of the run card
@@ -765,6 +777,20 @@ LOOP_CONFIGURATION_REFUSALS = (
         "a veto removes internal lines and loops; an external leg cannot be removed",
         "veto internal particles only",
         "m-sm MS-MODEL",
+        "none",
+    ),
+    LoopAdmissionRefusal(
+        "real-mass-logarithms-declaration",
+        "a loop model whose metadata declares pyamplicol_real_mass_logarithms "
+        'with a value other than "principal" or "source" (None included)',
+        "the declaration says how the scalar library reads MG5_aMC's "
+        "sheet-shifted logarithm helpers at real masses "
+        "(loops.shipped_profiles); a present key that is neither reading is "
+        "never read as the default",
+        'declare exactly "principal" or "source", or remove the key '
+        "(the model is then read as written, or by the recorded source "
+        "digests)",
+        "m-final MF-RELEASE",
         "none",
     ),
     LoopAdmissionRefusal(
@@ -976,6 +1002,7 @@ class LoopRequestUnsupported(GenerationError):
     def __init__(self, key: str, message: str) -> None:
         super().__init__(refusal_text(key, message))
         self.key = key
+        self.detail = message
 
 
 class LoopRequestUnsupportedValue(LoopRequestUnsupported, ValueError):

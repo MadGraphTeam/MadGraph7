@@ -522,7 +522,9 @@ points = 2
 # evaluation.phase_space.seed: Point i is drawn from seed + i. Default 1.
 seed = 1
 # evaluation.phase_space.sqrt_s: Centre-of-mass energy of a 2 -> n scattering.
-# Default null: the artifact's validation-point energy.
+# Default null: the generation's convention on the bound masses (massless
+# beams: max(1000, final threshold + 100); massive beams: twice the larger of
+# the initial and final thresholds).
 sqrt_s = 1000.0
 # evaluation.phase_space.pt_min: Least transverse momentum of every massless
 # parton, photon and charged lepton of the final state (by rejection; also

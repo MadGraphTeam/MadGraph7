@@ -178,6 +178,9 @@ def test_refusals_are_listed_typed_and_name_their_rule():
         "feynman-gauge",
         "antiparticle-metadata",
         "anomalous-veto",
+        # Directed histories on an inclusively pruned slice
+        # (``test_loop_v2_observables.py``).
+        "directed-histories-on-pruned-slice",
     ]
     with pytest.raises(ValueError, match="unknown loop admission refusal"):
         LoopRequestUnsupported("lc-downgrade", "a projection")
