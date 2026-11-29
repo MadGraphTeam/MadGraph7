@@ -392,6 +392,12 @@ class NativeProcess:
             "trees": _trees_record(trees),
             "scaleless": None,
         }
+        refusals = slice_.parameter_refusals
+        if refusals:
+            # The typed run-time refusals of preparation-fixed parameters
+            # (``model_cms.parameter_refusals``), absent where there are none
+            # (every other record keeps its bytes).
+            record["parameter_refusals"] = refusals
         if exported.amplitude is not None:
             # A loop-induced process's amplitude record (absent for a
             # Born-interfered one, whose records keep their bytes).
@@ -641,6 +647,7 @@ class _ProcessView:
         self.preparation_fixed = frozenset(
             record.get("preparation_fixed_parameters", ())
         )
+        self.parameter_refusals = dict(record.get("parameter_refusals", {}))
         # The last caller mapping checked and its values (one per batch).
         self._checked: tuple[Any, dict[str, str]] | None = None
         self.request = SimpleNamespace(
@@ -710,6 +717,7 @@ class _ProcessView:
                 self.scale_parameter,
                 fixed,
                 self.preparation_fixed,
+                self.parameter_refusals,
             )
             values.update(fixed)
             self._checked = (key, values)

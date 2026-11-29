@@ -9292,6 +9292,14 @@ class GenerationBackend:
                     from ..models.source_refusals import refuse_python2_source
 
                     refuse_python2_source(Path(source_input))
+                    # So is a restriction card that assigns one entry two
+                    # values (``restriction-card-entries``), read as text.
+                    from ..models.source_refusals import refuse_source_card
+
+                    refuse_source_card(
+                        Path(source_input),
+                        None if source.restriction is None else str(source.restriction),
+                    )
                     raise ModelError(
                         "dry-run does not compile external model sources; call "
                         "ModelSource.compile() first and pass the returned "
@@ -9414,6 +9422,10 @@ class GenerationBackend:
                         require_supported=not self._loop_execution_enabled,
                     )
                 )
+        except ModelError:
+            # A listed model-source refusal (``models.source_refusals``) is a
+            # ModelError already: it keeps its key.
+            raise
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
             raise ModelError(str(exc)) from exc
         self._require_model_support(compiled)

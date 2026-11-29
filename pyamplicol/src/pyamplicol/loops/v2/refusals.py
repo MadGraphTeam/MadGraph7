@@ -201,6 +201,12 @@ counts (second genericity audit, ``genericity-audit-2/REPORT.md``):
   (``cms-revived-coupling``). Fixed parameters are real in both schemes
   (``complex-fixed-parameter``). Each is decided by the model's records and
   the card: widths, parameter natures and SLHA blocks, the external legs.
+  The scheme's model domain (``loops.model_domain``): a request that
+  evaluates a helper without a complex-mass continuation
+  (``cms-model-helper``), and, on the five-flavour electroweak models, an
+  evaluation whose admitted pairs take their electroweak counterterms at a
+  nonzero bottom mass (``cms-five-flavour-massive-b``, at the dry run,
+  generation, load and run time) are refused.
 * ``counterterm-parameter-branch``: the counterterm lowering takes each UFO
   ``cond`` and ``reglog`` of adjustable parameters on its nonzero side and
   records the condition (``ct_assumptions``); a card, a binding or a point at
@@ -479,6 +485,52 @@ LOOP_ADMISSION_REFUSALS = (
         '"complex-mass"',
         "none (a guard)",
         "none",
+    ),
+    LoopAdmissionRefusal(
+        "cms-five-flavour-massive-b",
+        "under the complex-mass scheme, on the five-flavour electroweak models "
+        "loop_qcd_qed_sm and loop_qcd_qed_sm_Gmu (their recorded copies, "
+        "recognised by their executed declarations in the source and in any "
+        "complex-mass model derived from it: model_domain), a request whose own "
+        "counterterm content (the counterterm rules its counterterm program "
+        "evaluates and its external field counterterms) binds an electroweak "
+        "counterterm parameter (one the models' electroweak counterterms bind "
+        "and no strong one does) at a nonzero bottom mass (fixed, else the "
+        "model's value): refused at the dry run and at generation; nothing is "
+        "decided at the load of an artifact. An adjustable massless b is fixed "
+        "to zero, and the runtimes refuse another value. A request that binds "
+        "none (u d~ > t b~ selecting QCD^2 == 2, QED^2 == 4) is served",
+        "the models' author states that their electroweak counterterms are not "
+        "valid with a massive b in the complex-mass scheme (UFOmodeldb issue "
+        "2); measured against Recola 2.3.0 in its complex-mass scheme, "
+        "u d~ > t b~ at MB = 4.5 has its electroweak finite part off by 17 to "
+        "56 % (5 % of the Born) at the physical widths, linearly in the widths, "
+        "and MadLoop on the same model equals pyAmpliCol; its QCD corrections "
+        "equal Recola's to 8e-15",
+        "a massless b (the default restriction card, or the bottom mass fixed to "
+        "zero), the QCD corrections alone, the real on-shell scheme with these "
+        "models (validated with a massive b), or a four- or three-flavour model "
+        "(UFOmodeldb's loop_qcd_qed_sm_Gmu_4FS / _3FS, loop_qcd_qed_sm_4FS) once "
+        "pyAmpliCol accepts them",
+        "after the tag: accepting the 4FS / 3FS models (B0F by the trajectory method)",
+        "the four- and three-flavour models",
+    ),
+    LoopAdmissionRefusal(
+        "cms-model-helper",
+        "under the complex-mass scheme, a request that evaluates (by the "
+        "lowering's own dependencies of what it evaluates) a function whose "
+        "complex-mass continuation pyAmpliCol does not implement: the function "
+        "the model declares as B0F (model_cms.CMS_UNSUPPORTED_HELPERS), the "
+        "finite part of B0 of UFOmodeldb's four- and three-flavour models, "
+        "whatever name binds it; an unused one, or another function bound "
+        "under that name, is not refused",
+        "the helper's closed form is valid at real masses only; at complex "
+        "masses it needs a continuation along a path (MG5_aMC's B0F follows "
+        "its trajectory), which a closed-form stand-in does not reproduce",
+        'the real on-shell scheme (mass_scheme = "real-on-shell") with the '
+        "widths fixed to zero",
+        "after the tag: B0F by the trajectory method",
+        "a native B0F helper",
     ),
     LoopAdmissionRefusal(
         "lorentz-slot-arity",
@@ -819,6 +871,22 @@ LOOP_CONFIGURATION_REFUSALS = (
         'declare exactly "principal" or "source", or remove the key '
         "(the model is then read as written, or by the recorded source "
         "digests)",
+        "m-final MF-RELEASE",
+        "none",
+    ),
+    LoopAdmissionRefusal(
+        "model-helper",
+        "a loop model that binds a helper function (function_library.py) "
+        "whose body is not certified as its exact source (e.g. built at import "
+        "by string concatenation) or uses syntax the scalar front end does not "
+        "lower (lambda, comprehensions, generator expressions, ...)",
+        "the counterterms are evaluated from the helpers' exact source "
+        "expressions, lowered to the scalar library "
+        "(loops.scalar_frontend.ScalarFunctionLibrary); a body it cannot "
+        "certify or lower has no value",
+        "a helper body written as one literal Python expression of numbers, "
+        "parameters, arithmetic, conditional expressions and the cmath / math "
+        "functions; or a model without the helper",
         "m-final MF-RELEASE",
         "none",
     ),

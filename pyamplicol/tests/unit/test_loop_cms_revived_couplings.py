@@ -503,8 +503,9 @@ def test_every_shipped_loop_card_but_test_transforms(tmp_path) -> None:
     """Every restriction card of the shipped loop models (widths fixed to
     zero, so that loop_sm's internal W mass is admitted) passes the
     complex-mass transform with its removed couplings evaluated again, but
-    loop_sm's card "test". The G_mu UFO's card "parallel_test" does not load
-    (its SLHA card assigns SMINPUTS 1 twice), with or without this record."""
+    loop_sm's card "test". The G_mu UFO's card "parallel_test" is refused
+    typed (restriction-card-entries: it assigns SMINPUTS 1 twice), with or
+    without this record."""
 
     from pyamplicol.loops.model_cms import (
         ComplexMassSchemeUnsupported,
@@ -518,10 +519,13 @@ def test_every_shipped_loop_card_but_test_transforms(tmp_path) -> None:
         for card in sorted((assets / name).glob("restrict_*.dat")):
             restriction = card.stem.removeprefix("restrict_")
             if (name, restriction) == ("loop_qcd_qed_sm_Gmu", "parallel_test"):
-                with pytest.raises(Exception, match="already define"):
+                from pyamplicol.models.source_refusals import ModelSourceUnsupported
+
+                with pytest.raises(ModelSourceUnsupported) as card_refused:
                     compile_model_source(
                         name, restriction=restriction, cache_dir=tmp_path
                     )
+                assert card_refused.value.key == "restriction-card-entries"
                 continue
             compiled = compile_model_source(
                 name,
