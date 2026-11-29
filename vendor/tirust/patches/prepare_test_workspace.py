@@ -33,7 +33,7 @@ native-f64-abc = ["iregi-masters/native-f64-abc"]
 iregi-masters = {{ path = {q(source / "crates/iregi-masters")} }}
 madloop-pole-kernels = {{ path = {q(source / "madloop-pole-kernels")} }}
 symbolica = {{ version = "3.0.1", default-features = false, features = ["integer-gmp", "float-mpfr", "native_code_generation", "bincode", "serde", "tracing_max_level_info"] }}
-oneloop = {{ git = "https://github.com/alphal00p/oneloopmaster.git", rev = "a4b16f70f113202b491761a7c3da0b8f1e09ac60", default-features = false, features = ["generated-evaluators", "rust-codegen"] }}
+oneloop = {{ git = "https://github.com/alphal00p/oneloopmaster.git", rev = "870387c945f255b3b3536d8d6d753c1bdf53110e", default-features = false, features = ["generated-evaluators", "rust-codegen"] }}
 thiserror = "2"
 serde = {{ version = "1", features = ["derive"] }}
 [dev-dependencies]

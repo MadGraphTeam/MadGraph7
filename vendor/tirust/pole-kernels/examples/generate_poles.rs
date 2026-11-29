@@ -6,7 +6,7 @@ use oneloop::{A0, B0, C0, D0, OneLoopExpressions, ScalarIntegral};
 use std::path::PathBuf;
 use symbolica::atom::Atom;
 
-const SOURCE_REVISION: &str = "a4b16f70f113202b491761a7c3da0b8f1e09ac60";
+const SOURCE_REVISION: &str = "870387c945f255b3b3536d8d6d753c1bdf53110e";
 const LAURENT_TAGS: [i32; 2] = [-1, -2];
 
 fn generate(directory: PathBuf) -> Result<(), String> {

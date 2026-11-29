@@ -1,7 +1,7 @@
-oneloopmaster_revision=a4b16f70f113202b491761a7c3da0b8f1e09ac60
+oneloopmaster_revision=870387c945f255b3b3536d8d6d753c1bdf53110e
 laurent_tags=-1,-2
 finite_roots=0
 A0: inputs=2 outputs=2 root_instructions=2 helpers=2 branches=0 bytes=813
 B0: inputs=4 outputs=2 root_instructions=2 helpers=2 branches=0 bytes=1324
 C0: inputs=7 outputs=2 root_instructions=2 helpers=17 branches=20 bytes=112313
-D0: inputs=11 outputs=2 root_instructions=2 helpers=24 branches=58 bytes=685130
+D0: inputs=11 outputs=2 root_instructions=2 helpers=24 branches=59 bytes=686574

@@ -233,121 +233,19 @@ fn helper_5<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, ctx: &Context<T>) -
 fn helper_6<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = mul(a7, ctx.constant(3));
     let v1 = add(a0, &v0);
-    let v87 = if truth(&v1) {
+    let v143 = if truth(&v1) {
         (*(ctx.constant(0))).clone()
     } else {
         let v2 = mul(a9, ctx.constant(3));
         let v3 = add(a3, &v2);
-        let v86 = if truth(&v3) {
+        let v142 = if truth(&v3) {
             (*(ctx.constant(0))).clone()
         } else {
-            let v4 = mul(a5, ctx.constant(3));
-            let v5 = conj(a7);
-            let v6 = mul(a7, &v5);
-            let v7 = conj(a9);
-            let v8 = mul(&v2, &v7);
-            let v9 = add(&v6, &v8);
-            let v10 = helper_0(&v9, ctx);
-            let v11 = mul(ctx.constant(3), &v10);
-            let v12 = add(ctx.constant(1), &v11);
-            let v13 = mul(ctx.constant(6), &v12);
-            let v14 = if truth(&v13) {
-                (*(a7)).clone()
-            } else {
-                (*(a9)).clone()
-            };
-            let v15 = if truth(&v13) {
-                (*(a9)).clone()
-            } else {
-                (*(a7)).clone()
-            };
-            let v16 = add(&v4, &v14);
-            let v17 = add(&v16, &v15);
-            let v18 = helper_2(&v14, ctx);
-            let v19 = powi(&v18, -1, false);
-            let v20 = helper_2(&v15, ctx);
-            let v21 = powi(&v20, -1, false);
-            let v22 = mul(&v19, &v21);
-            let v23 = mul(&v17, &v22);
-            let v24 = conj(&v23);
-            let v25 = mul(ctx.constant(3), &v24);
-            let v26 = add(&v23, &v25);
-            let v27 = mul(ctx.constant(5), &v26);
-            let v58 = if truth(&v27) {
-                let v28 = add(ctx.constant(7), &v23);
-                let v29 = sqrt(&v28);
-                let v30 = add(ctx.constant(8), &v23);
-                let v31 = sqrt(&v30);
-                let v32 = mul(&v29, &v31);
-                let v33 = add(&v23, &v32);
-                let v34 = mul(ctx.constant(6), &v33);
-                (*(&v34)).clone()
-            } else {
-                let v35 = mul(&v17, &v17);
-                let v36 = mul(&v18, &v18);
-                let v37 = powi(&v36, -1, false);
-                let v38 = mul(&v20, &v20);
-                let v39 = powi(&v38, -1, false);
-                let v40 = mul(&v35, &v37);
-                let v41 = mul(&v40, &v39);
-                let v42 = add(ctx.constant(2), &v41);
-                let v43 = helper_0(&v42, ctx);
-                let v44 = mul(ctx.constant(3), &v43);
-                let v45 = add(ctx.constant(1), &v44);
-                let v46 = mul(ctx.constant(6), &v45);
-                let v57 = if truth(&v46) {
-                    let v47 = mul(ctx.constant(3), &v42);
-                    let v48 = sqrt(&v47);
-                    let v49 = mul(ctx.constant(4), &v48);
-                    let v50 = add(&v23, &v49);
-                    let v51 = mul(ctx.constant(6), &v50);
-                    (*(&v51)).clone()
-                } else {
-                    let v52 = sqrt(&v42);
-                    let v53 = helper_0(&v23, ctx);
-                    let v54 = mul(&v52, &v53);
-                    let v55 = add(&v23, &v54);
-                    let v56 = mul(ctx.constant(6), &v55);
-                    (*(&v56)).clone()
-                };
-                (*(&v57)).clone()
-            };
-            let v59 = add(ctx.constant(1), &v58);
-            let v60 = powi(&v59, -1, false);
-            let v61 = mul(a8, ctx.constant(3));
-            let v62 = add(a4, &v61);
-            let v63 = powi(&v62, -1, false);
-            let v64 = conj(&v58);
-            let v65 = add(&v58, &v64);
-            let v66 = mul(ctx.constant(6), &v65);
-            let v67 = helper_0(&v66, ctx);
-            let v68 = mul(ctx.constant(3), &v67);
-            let v69 = add(ctx.constant(1), &v68);
-            let v70 = mul(ctx.constant(3), &v69);
-            let v71 = add(ctx.constant(1), &v70);
-            let v72 = mul(&v58, &v71);
-            let v73 = mul(ctx.constant(3), &v64);
-            let v74 = add(&v58, &v73);
-            let v75 = mul(ctx.constant(5), &v74);
-            let v77 = if truth(&v75) {
-                let v76 = helper_0(&v75, ctx);
-                (*(&v76)).clone()
-            } else {
-                (*(ctx.constant(3))).clone()
-            };
-            let v78 = mul(ctx.constant(6), &v69);
-            let v79 = mul(&v77, &v78);
-            let v80 = helper_5(&v72, &v79, &v78, ctx);
-            let v81 = mul(ctx.constant(3), &v22);
-            let v82 = mul(&v81, &v58);
-            let v83 = mul(&v82, &v60);
-            let v84 = mul(&v83, &v63);
-            let v85 = mul(&v84, &v80);
-            (*(&v85)).clone()
+            branch_0(a7, a9, &v2, a5, a8, a4, ctx)
         };
-        (*(&v86)).clone()
+        (*(&v142)).clone()
     };
-    (*(&v87)).clone()
+    (*(&v143)).clone()
 }
 
 fn helper_7<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, ctx: &Context<T>) -> C<T> {
@@ -543,9 +441,9 @@ fn helper_13<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
                 };
                 let v24 = add(&v0, &v23);
                 let v336 = if truth(&v24) {
-                    branch_0(&v22, a5, a3, &v5, &v23, a8, a1, a4, a9, a10, ctx)
+                    branch_1(&v22, a5, a3, &v5, &v23, a8, a1, a4, a9, a10, ctx)
                 } else {
-                    branch_1(&v22, a5, a3, &v5, a1, a4, a8, a9, a10, &v2, ctx)
+                    branch_2(&v22, a5, a3, &v5, a1, a4, a8, a9, a10, &v2, ctx)
                 };
                 (*(&v336)).clone()
             } else {
@@ -634,7 +532,7 @@ fn helper_13<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
             };
             (*(&v406)).clone()
         } else {
-            branch_2(&v10, &v8, &v7, a10, a9, &v9, a8, &v2, ctx)
+            branch_3(&v10, &v8, &v7, a10, a9, &v9, a8, &v2, ctx)
         };
         (*(&v525)).clone()
     };
@@ -771,7 +669,7 @@ fn helper_14<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
         };
         (*(&v97)).clone()
     } else {
-        branch_4(a3, &v4, &v3, &v9, a4, a0, a7, &v8, a9, &v10, &v2, a2, a1, ctx)
+        branch_5(a3, &v4, &v3, &v9, a4, a0, a7, &v8, a9, &v10, &v2, a2, a1, ctx)
     };
     (*(&v437)).clone()
 }
@@ -796,11 +694,11 @@ fn helper_15<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
         let v907 = if truth(a1) {
             (*(ctx.constant(0))).clone()
         } else {
-            branch_8(a0, &v11, &v14, &v12, a5, a2, &v2, a9, a4, a10, &v7, &v0, &v6, a1, &v10, &v13, a3, &v5, &v8, &v9, ctx)
+            branch_9(a0, &v11, &v14, &v12, a5, a2, &v2, a9, a4, a10, &v7, &v0, &v6, a1, &v10, &v13, a3, &v5, &v8, &v9, ctx)
         };
         (*(&v907)).clone()
     } else {
-        branch_8(a0, &v11, &v14, &v12, a5, a2, &v2, a9, a4, a10, &v7, &v0, &v6, a1, &v10, &v13, a3, &v5, &v8, &v9, ctx)
+        branch_9(a0, &v11, &v14, &v12, a5, a2, &v2, a9, a4, a10, &v7, &v0, &v6, a1, &v10, &v13, a3, &v5, &v8, &v9, ctx)
     };
     (*(&v1800)).clone()
 }
@@ -917,14 +815,14 @@ fn helper_16<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
                 };
                 (*(&v85)).clone()
             } else {
-                branch_9(a3, a4, a5, &v3, &v2, &v1, &v5, a10, &v6, &v0, ctx)
+                branch_10(a3, a4, a5, &v3, &v2, &v1, &v5, a10, &v6, &v0, ctx)
             };
             (*(&v243)).clone()
         } else {
             let v542 = if truth(a2) {
-                branch_10(a3, a4, a5, &v4, &v1, &v2, &v6, ctx)
+                branch_11(a3, a4, a5, &v4, &v1, &v2, &v6, ctx)
             } else {
-                branch_11(a3, a4, a5, a10, &v6, &v0, &v3, &v2, &v1, ctx)
+                branch_12(a3, a4, a5, a10, &v6, &v0, &v3, &v2, &v1, ctx)
             };
             (*(&v542)).clone()
         };
@@ -932,16 +830,16 @@ fn helper_16<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     } else {
         let v1087 = if truth(a1) {
             let v842 = if truth(a2) {
-                branch_12(a3, a4, a5, &v5, &v2, &v1, &v3, a10, &v0, &v4, ctx)
+                branch_13(a3, a4, a5, &v5, &v2, &v1, &v3, a10, &v0, &v4, ctx)
             } else {
-                branch_13(a3, a4, a5, &v5, &v1, &v2, &v3, a10, &v0, ctx)
+                branch_14(a3, a4, a5, &v5, &v1, &v2, &v3, a10, &v0, ctx)
             };
             (*(&v842)).clone()
         } else {
             let v1086 = if truth(a2) {
-                branch_14(a3, a4, a5, a10, &v4, &v0, &v3, &v2, &v1, ctx)
+                branch_15(a3, a4, a5, a10, &v4, &v0, &v3, &v2, &v1, ctx)
             } else {
-                branch_15(a3, a4, a5, a10, &v3, &v0, &v2, &v1, ctx)
+                branch_16(a3, a4, a5, a10, &v3, &v0, &v2, &v1, ctx)
             };
             (*(&v1086)).clone()
         };
@@ -964,7 +862,7 @@ fn helper_17<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     let v42 = if truth(&v1) {
         (*(ctx.constant(1))).clone()
     } else {
-        branch_16(a8, a6, a9, a7, a2, a3, a1, a0, ctx)
+        branch_17(a8, a6, a9, a7, a2, a3, a1, a0, ctx)
     };
     let v94 = if truth(&v42) {
         (*(a6)).clone()
@@ -1120,9 +1018,9 @@ fn helper_17<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
             (*(&v145)).clone()
         };
         let v2969 = if truth(&v146) {
-            branch_25(&v42, a8, a0, a2, a1, a3, a4, a5, a7, a9, &v94, &v146, a10, ctx)
+            branch_26(&v42, a8, a0, a2, a1, a3, a4, a5, a7, a9, &v94, &v146, a10, ctx)
         } else {
-            branch_26(&v42, a8, a0, a2, a1, a3, a4, a5, a7, a9, &v146, &v94, a10, ctx)
+            branch_27(&v42, a8, a0, a2, a1, a3, a4, a5, a7, a9, &v146, &v94, a10, ctx)
         };
         (*(&v2969)).clone()
     } else {
@@ -1203,9 +1101,9 @@ fn helper_17<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
             (*(&v3020)).clone()
         };
         let v5844 = if truth(&v3021) {
-            branch_35(&v42, a8, a0, a2, a1, a3, a4, a5, a7, a9, &v94, &v3021, a10, ctx)
-        } else {
             branch_36(&v42, a8, a0, a2, a1, a3, a4, a5, a7, a9, &v94, &v3021, a10, ctx)
+        } else {
+            branch_37(&v42, a8, a0, a2, a1, a3, a4, a5, a7, a9, &v94, &v3021, a10, ctx)
         };
         (*(&v5844)).clone()
     };
@@ -1234,7 +1132,7 @@ fn helper_19<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     let v74 = if truth(a0) {
         (*(ctx.constant(0))).clone()
     } else {
-        branch_37(a8, a1, a5, a4, a9, a3, ctx)
+        branch_38(a8, a1, a5, a4, a9, a3, ctx)
     };
     (*(&v74)).clone()
 }
@@ -1306,11 +1204,11 @@ fn helper_21<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
         let v81 = if truth(a1) {
             (*(ctx.constant(0))).clone()
         } else {
-            branch_38(a0, &v6, &v11, &v9, a5, a2, &v1, a9, a4, &v4, a1, &v5, &v10, a3, ctx)
+            branch_39(a0, &v6, &v11, &v9, a5, a2, &v1, a9, a4, &v4, a1, &v5, &v10, a3, ctx)
         };
         (*(&v81)).clone()
     } else {
-        branch_38(a0, &v6, &v11, &v9, a5, a2, &v1, a9, a4, &v4, a1, &v5, &v10, a3, ctx)
+        branch_39(a0, &v6, &v11, &v9, a5, a2, &v1, a9, a4, &v4, a1, &v5, &v10, a3, ctx)
     };
     (*(&v151)).clone()
 }
@@ -1440,7 +1338,7 @@ fn helper_23<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     let v42 = if truth(&v1) {
         (*(ctx.constant(1))).clone()
     } else {
-        branch_16(a8, a6, a9, a7, a2, a3, a1, a0, ctx)
+        branch_17(a8, a6, a9, a7, a2, a3, a1, a0, ctx)
     };
     let v94 = if truth(&v42) {
         (*(a6)).clone()
@@ -1596,9 +1494,9 @@ fn helper_23<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
             (*(&v145)).clone()
         };
         let v2969 = if truth(&v146) {
-            branch_46(&v42, a8, a0, a2, a1, a3, a4, a5, a7, a9, &v94, &v146, a10, ctx)
+            branch_47(&v42, a8, a0, a2, a1, a3, a4, a5, a7, a9, &v94, &v146, a10, ctx)
         } else {
-            branch_47(&v42, a8, a0, a2, a1, a3, a4, a5, a7, a9, &v146, &v94, a10, ctx)
+            branch_48(&v42, a8, a0, a2, a1, a3, a4, a5, a7, a9, &v146, &v94, a10, ctx)
         };
         (*(&v2969)).clone()
     } else {
@@ -1679,16 +1577,194 @@ fn helper_23<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
             (*(&v3020)).clone()
         };
         let v5844 = if truth(&v3021) {
-            branch_56(&v42, a8, a0, a2, a1, a3, a4, a5, a7, a9, &v94, &v3021, a10, ctx)
-        } else {
             branch_57(&v42, a8, a0, a2, a1, a3, a4, a5, a7, a9, &v94, &v3021, a10, ctx)
+        } else {
+            branch_58(&v42, a8, a0, a2, a1, a3, a4, a5, a7, a9, &v94, &v3021, a10, ctx)
         };
         (*(&v5844)).clone()
     };
     (*(&v5845)).clone()
 }
 
-fn branch_0<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_0<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, ctx: &Context<T>) -> C<T> {
+    let v0 = conj(a0);
+    let v1 = mul(a0, &v0);
+    let v2 = conj(a1);
+    let v3 = mul(a2, &v2);
+    let v4 = add(&v1, &v3);
+    let v5 = helper_0(&v4, ctx);
+    let v6 = mul(ctx.constant(3), &v5);
+    let v7 = add(ctx.constant(1), &v6);
+    let v8 = mul(ctx.constant(6), &v7);
+    let v9 = if truth(&v8) {
+    (*(a0)).clone()
+    } else {
+    (*(a1)).clone()
+    };
+    let v10 = if truth(&v8) {
+    (*(a1)).clone()
+    } else {
+    (*(a0)).clone()
+    };
+    let v11 = mul(ctx.constant(2), &v9);
+    let v12 = mul(&v11, &v10);
+    let v13 = mul(a3, ctx.constant(3));
+    let v14 = add(&v9, &v10);
+    let v15 = add(&v14, &v13);
+    let v16 = mul(&v15, &v15);
+    let v17 = add(&v12, &v16);
+    let v18 = if truth(&v17) {
+    let v19 = helper_2(&v9, ctx);
+    let v20 = powi(&v19, -1, false);
+    let v21 = helper_2(&v10, ctx);
+    let v22 = powi(&v21, -1, false);
+    let v23 = mul(&v15, &v20);
+    let v24 = mul(&v23, &v22);
+    let v25 = conj(&v24);
+    let v26 = mul(ctx.constant(3), &v25);
+    let v27 = add(&v24, &v26);
+    let v28 = mul(ctx.constant(5), &v27);
+    let v29 = if truth(&v28) {
+    let v30 = add(ctx.constant(7), &v24);
+    let v31 = sqrt(&v30);
+    let v32 = add(ctx.constant(8), &v24);
+    let v33 = sqrt(&v32);
+    let v34 = mul(&v31, &v33);
+    let v35 = add(&v24, &v34);
+    let v36 = mul(ctx.constant(6), &v35);
+    (*(&v36)).clone()
+    } else {
+    let v37 = mul(&v19, &v19);
+    let v38 = powi(&v37, -1, false);
+    let v39 = mul(&v21, &v21);
+    let v40 = powi(&v39, -1, false);
+    let v41 = mul(&v16, &v38);
+    let v42 = mul(&v41, &v40);
+    let v43 = add(ctx.constant(2), &v42);
+    let v44 = helper_0(&v43, ctx);
+    let v45 = mul(ctx.constant(3), &v44);
+    let v46 = add(ctx.constant(1), &v45);
+    let v47 = mul(ctx.constant(6), &v46);
+    let v48 = if truth(&v47) {
+    let v49 = mul(ctx.constant(3), &v43);
+    let v50 = sqrt(&v49);
+    let v51 = mul(ctx.constant(4), &v50);
+    let v52 = add(&v24, &v51);
+    let v53 = mul(ctx.constant(6), &v52);
+    (*(&v53)).clone()
+    } else {
+    let v54 = sqrt(&v43);
+    let v55 = helper_0(&v24, ctx);
+    let v56 = mul(&v54, &v55);
+    let v57 = add(&v24, &v56);
+    let v58 = mul(ctx.constant(6), &v57);
+    (*(&v58)).clone()
+    };
+    (*(&v48)).clone()
+    };
+    (*(&v29)).clone()
+    } else {
+    let v59 = helper_2(&v9, ctx);
+    let v60 = powi(&v59, -1, false);
+    let v61 = helper_2(&v10, ctx);
+    let v62 = powi(&v61, -1, false);
+    let v63 = mul(&v15, &v60);
+    let v64 = mul(&v63, &v62);
+    let v65 = conj(&v64);
+    let v66 = add(&v64, &v65);
+    let v67 = mul(ctx.constant(6), &v66);
+    let v68 = helper_0(&v67, ctx);
+    let v69 = mul(ctx.constant(3), &v68);
+    let v70 = add(ctx.constant(1), &v69);
+    let v71 = mul(ctx.constant(6), &v70);
+    let v72 = if truth(&v71) {
+    let v73 = mul(ctx.constant(3), &v65);
+    let v74 = add(&v64, &v73);
+    let v75 = mul(ctx.constant(5), &v74);
+    let v76 = if truth(&v75) {
+    let v77 = add(ctx.constant(7), &v64);
+    let v78 = sqrt(&v77);
+    let v79 = add(ctx.constant(8), &v64);
+    let v80 = sqrt(&v79);
+    let v81 = mul(&v78, &v80);
+    let v82 = add(&v64, &v81);
+    let v83 = mul(ctx.constant(6), &v82);
+    (*(&v83)).clone()
+    } else {
+    let v84 = mul(&v59, &v59);
+    let v85 = powi(&v84, -1, false);
+    let v86 = mul(&v61, &v61);
+    let v87 = powi(&v86, -1, false);
+    let v88 = mul(&v16, &v85);
+    let v89 = mul(&v88, &v87);
+    let v90 = add(ctx.constant(2), &v89);
+    let v91 = helper_0(&v90, ctx);
+    let v92 = mul(ctx.constant(3), &v91);
+    let v93 = add(ctx.constant(1), &v92);
+    let v94 = mul(ctx.constant(6), &v93);
+    let v95 = if truth(&v94) {
+    let v96 = mul(ctx.constant(3), &v90);
+    let v97 = sqrt(&v96);
+    let v98 = mul(ctx.constant(4), &v97);
+    let v99 = add(&v64, &v98);
+    let v100 = mul(ctx.constant(6), &v99);
+    (*(&v100)).clone()
+    } else {
+    let v101 = sqrt(&v90);
+    let v102 = helper_0(&v64, ctx);
+    let v103 = mul(&v101, &v102);
+    let v104 = add(&v64, &v103);
+    let v105 = mul(ctx.constant(6), &v104);
+    (*(&v105)).clone()
+    };
+    (*(&v95)).clone()
+    };
+    (*(&v76)).clone()
+    } else {
+    (*(ctx.constant(1))).clone()
+    };
+    (*(&v72)).clone()
+    };
+    let v106 = add(ctx.constant(1), &v18);
+    let v107 = powi(&v106, -1, false);
+    let v108 = mul(a4, ctx.constant(3));
+    let v109 = add(a5, &v108);
+    let v110 = powi(&v109, -1, false);
+    let v111 = helper_2(&v9, ctx);
+    let v112 = powi(&v111, -1, false);
+    let v113 = helper_2(&v10, ctx);
+    let v114 = powi(&v113, -1, false);
+    let v115 = conj(&v18);
+    let v116 = add(&v18, &v115);
+    let v117 = mul(ctx.constant(6), &v116);
+    let v118 = helper_0(&v117, ctx);
+    let v119 = mul(ctx.constant(3), &v118);
+    let v120 = add(ctx.constant(1), &v119);
+    let v121 = mul(ctx.constant(3), &v120);
+    let v122 = add(ctx.constant(1), &v121);
+    let v123 = mul(&v18, &v122);
+    let v124 = mul(ctx.constant(3), &v115);
+    let v125 = add(&v18, &v124);
+    let v126 = mul(ctx.constant(5), &v125);
+    let v127 = if truth(&v126) {
+    let v128 = helper_0(&v126, ctx);
+    (*(&v128)).clone()
+    } else {
+    (*(ctx.constant(3))).clone()
+    };
+    let v129 = mul(ctx.constant(6), &v120);
+    let v130 = mul(&v127, &v129);
+    let v131 = helper_5(&v123, &v130, &v129, ctx);
+    let v132 = mul(ctx.constant(3), &v18);
+    let v133 = mul(&v132, &v107);
+    let v134 = mul(&v133, &v110);
+    let v135 = mul(&v134, &v112);
+    let v136 = mul(&v135, &v114);
+    let v137 = mul(&v136, &v131);
+    (*(&v137)).clone()
+}
+
+fn branch_1<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -1921,7 +1997,7 @@ fn branch_0<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T
     (*(&v4)).clone()
 }
 
-fn branch_1<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_2<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -2119,7 +2195,7 @@ fn branch_1<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T
     (*(&v2)).clone()
 }
 
-fn branch_2<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_3<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     let v1 = powi(a1, -1, false);
     let v2 = powi(a2, -1, false);
@@ -2281,7 +2357,7 @@ fn branch_2<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T
     (*(&v0)).clone()
 }
 
-fn branch_3<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_4<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     let v1 = powi(a1, -1, false);
     let v2 = conj(a2);
@@ -2492,7 +2568,7 @@ fn branch_3<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T
     (*(&v0)).clone()
 }
 
-fn branch_4<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, a12: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_5<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, a12: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = add(a0, a1);
     let v1 = if truth(&v0) {
     let v2 = if truth(a2) {
@@ -2725,14 +2801,14 @@ fn branch_4<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T
     let v179 = mul(&v178, &v174);
     (*(&v179)).clone()
     } else {
-    branch_3(a3, a4, a12, a6, &v92, a11, a8, &v93, a10, ctx)
+    branch_4(a3, a4, a12, a6, &v92, a11, a8, &v93, a10, ctx)
     };
     (*(&v94)).clone()
     };
     (*(&v1)).clone()
 }
 
-fn branch_5<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_6<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = abs(a0);
     let v1 = mul(ctx.constant(3), &v0);
     let v2 = abs(a1);
@@ -2991,7 +3067,7 @@ fn branch_5<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T
     (*(&v10)).clone()
 }
 
-fn branch_6<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_7<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     let v1 = powi(a1, -1, false);
     let v2 = powi(a2, -1, false);
@@ -3206,7 +3282,7 @@ fn branch_6<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T
     (*(&v0)).clone()
 }
 
-fn branch_7<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_8<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     let v1 = powi(a1, -1, false);
     let v2 = powi(a2, -1, false);
@@ -3402,10 +3478,10 @@ fn branch_7<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T
     (*(&v0)).clone()
 }
 
-fn branch_8<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, a12: &C<T>, a13: &C<T>, a14: &C<T>, a15: &C<T>, a16: &C<T>, a17: &C<T>, a18: &C<T>, a19: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_9<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, a12: &C<T>, a13: &C<T>, a14: &C<T>, a15: &C<T>, a16: &C<T>, a17: &C<T>, a18: &C<T>, a19: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     let v1 = if truth(a1) {
-    branch_5(a2, a3, a4, a5, a6, a7, a0, a8, a9, ctx)
+    branch_6(a2, a3, a4, a5, a6, a7, a0, a8, a9, ctx)
     } else {
     let v2 = powi(a8, -1, false);
     let v3 = powi(a10, -1, false);
@@ -3514,7 +3590,7 @@ fn branch_8<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T
     } else {
     let v87 = if truth(a13) {
     let v88 = if truth(a14) {
-    branch_5(a15, a3, a4, a16, a6, a7, a13, a8, a9, ctx)
+    branch_6(a15, a3, a4, a16, a6, a7, a13, a8, a9, ctx)
     } else {
     let v89 = powi(a8, -1, false);
     let v90 = powi(a10, -1, false);
@@ -3622,9 +3698,9 @@ fn branch_8<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T
     (*(&v88)).clone()
     } else {
     let v174 = if truth(a1) {
-    branch_6(a14, a8, a10, a18, a19, a9, a11, a7, ctx)
+    branch_7(a14, a8, a10, a18, a19, a9, a11, a7, ctx)
     } else {
-    branch_7(a14, a8, a10, a9, a7, a11, a19, ctx)
+    branch_8(a14, a8, a10, a9, a7, a11, a19, ctx)
     };
     (*(&v174)).clone()
     };
@@ -3633,7 +3709,7 @@ fn branch_8<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T
     (*(&v0)).clone()
 }
 
-fn branch_9<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_10<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     let v1 = powi(a1, -1, false);
     let v2 = powi(a2, -1, false);
@@ -3862,7 +3938,7 @@ fn branch_9<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T
     (*(&v0)).clone()
 }
 
-fn branch_10<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_11<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     let v1 = powi(a1, -1, false);
     let v2 = powi(a2, -1, false);
@@ -4060,7 +4136,7 @@ fn branch_10<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v0)).clone()
 }
 
-fn branch_11<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_12<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     let v1 = powi(a1, -1, false);
     let v2 = powi(a2, -1, false);
@@ -4292,7 +4368,7 @@ fn branch_11<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v0)).clone()
 }
 
-fn branch_12<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_13<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     let v1 = powi(a1, -1, false);
     let v2 = powi(a2, -1, false);
@@ -4521,7 +4597,7 @@ fn branch_12<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v0)).clone()
 }
 
-fn branch_13<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_14<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     let v1 = powi(a1, -1, false);
     let v2 = powi(a2, -1, false);
@@ -4722,7 +4798,7 @@ fn branch_13<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v0)).clone()
 }
 
-fn branch_14<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_15<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     let v1 = powi(a1, -1, false);
     let v2 = powi(a2, -1, false);
@@ -4954,7 +5030,7 @@ fn branch_14<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v0)).clone()
 }
 
-fn branch_15<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_16<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     let v1 = powi(a1, -1, false);
     let v2 = powi(a2, -1, false);
@@ -5125,7 +5201,7 @@ fn branch_15<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v0)).clone()
 }
 
-fn branch_16<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_17<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = mul(a0, ctx.constant(3));
     let v1 = mul(a1, ctx.constant(3));
     let v2 = if truth(a2) {
@@ -5281,7 +5357,7 @@ fn branch_16<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v10)).clone()
 }
 
-fn branch_17<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_18<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -5742,7 +5818,7 @@ fn branch_17<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_18<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_19<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -6203,7 +6279,7 @@ fn branch_18<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_19<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_20<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -6664,7 +6740,7 @@ fn branch_19<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_20<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_21<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -7125,7 +7201,7 @@ fn branch_20<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_21<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_22<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -7586,7 +7662,7 @@ fn branch_21<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_22<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_23<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -8047,7 +8123,7 @@ fn branch_22<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_23<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_24<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -8508,7 +8584,7 @@ fn branch_23<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_24<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_25<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -8969,253 +9045,6 @@ fn branch_24<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_25<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, a12: &C<T>, ctx: &Context<T>) -> C<T> {
-    let v0 = if truth(a0) {
-    (*(a1)).clone()
-    } else {
-    let v1 = abs(a2);
-    let v2 = abs(a3);
-    let v3 = mul(ctx.constant(3), &v2);
-    let v4 = add(&v1, &v3);
-    let v5 = helper_0(&v4, ctx);
-    let v6 = mul(ctx.constant(3), &v5);
-    let v7 = add(ctx.constant(1), &v6);
-    let v8 = mul(ctx.constant(6), &v7);
-    let v9 = if truth(&v8) {
-    (*(&v1)).clone()
-    } else {
-    (*(&v2)).clone()
-    };
-    let v10 = mul(ctx.constant(3), &v9);
-    let v11 = abs(a4);
-    let v12 = abs(a5);
-    let v13 = mul(ctx.constant(3), &v12);
-    let v14 = add(&v11, &v13);
-    let v15 = helper_0(&v14, ctx);
-    let v16 = mul(ctx.constant(3), &v15);
-    let v17 = add(ctx.constant(1), &v16);
-    let v18 = mul(ctx.constant(6), &v17);
-    let v19 = if truth(&v18) {
-    (*(&v11)).clone()
-    } else {
-    (*(&v12)).clone()
-    };
-    let v20 = add(&v10, &v19);
-    let v21 = helper_0(&v20, ctx);
-    let v22 = mul(ctx.constant(3), &v21);
-    let v23 = add(ctx.constant(1), &v22);
-    let v24 = abs(a6);
-    let v25 = abs(a7);
-    let v26 = mul(ctx.constant(3), &v25);
-    let v27 = add(&v24, &v26);
-    let v28 = helper_0(&v27, ctx);
-    let v29 = mul(ctx.constant(3), &v28);
-    let v30 = add(ctx.constant(1), &v29);
-    let v31 = mul(ctx.constant(6), &v30);
-    let v32 = if truth(&v31) {
-    (*(&v24)).clone()
-    } else {
-    (*(&v25)).clone()
-    };
-    let v33 = add(&v10, &v32);
-    let v34 = helper_0(&v33, ctx);
-    let v35 = mul(ctx.constant(3), &v34);
-    let v36 = add(ctx.constant(1), &v35);
-    let v37 = mul(ctx.constant(13), &v23);
-    let v38 = mul(&v37, &v36);
-    let v39 = if truth(&v38) {
-    (*(a8)).clone()
-    } else {
-    let v40 = mul(ctx.constant(3), &v19);
-    let v41 = add(&v9, &v40);
-    let v42 = helper_0(&v41, ctx);
-    let v43 = mul(ctx.constant(3), &v42);
-    let v44 = add(ctx.constant(1), &v43);
-    let v45 = add(&v32, &v40);
-    let v46 = helper_0(&v45, ctx);
-    let v47 = mul(ctx.constant(3), &v46);
-    let v48 = add(ctx.constant(1), &v47);
-    let v49 = mul(ctx.constant(13), &v44);
-    let v50 = mul(&v49, &v48);
-    let v51 = if truth(&v50) {
-    (*(a9)).clone()
-    } else {
-    (*(a1)).clone()
-    };
-    (*(&v51)).clone()
-    };
-    (*(&v39)).clone()
-    };
-    let v52 = if truth(&v0) {
-    let v53 = if truth(a0) {
-    (*(a9)).clone()
-    } else {
-    let v54 = abs(a2);
-    let v55 = abs(a3);
-    let v56 = mul(ctx.constant(3), &v55);
-    let v57 = add(&v54, &v56);
-    let v58 = helper_0(&v57, ctx);
-    let v59 = mul(ctx.constant(3), &v58);
-    let v60 = add(ctx.constant(1), &v59);
-    let v61 = mul(ctx.constant(6), &v60);
-    let v62 = if truth(&v61) {
-    (*(&v54)).clone()
-    } else {
-    (*(&v55)).clone()
-    };
-    let v63 = mul(ctx.constant(3), &v62);
-    let v64 = abs(a4);
-    let v65 = abs(a5);
-    let v66 = mul(ctx.constant(3), &v65);
-    let v67 = add(&v64, &v66);
-    let v68 = helper_0(&v67, ctx);
-    let v69 = mul(ctx.constant(3), &v68);
-    let v70 = add(ctx.constant(1), &v69);
-    let v71 = mul(ctx.constant(6), &v70);
-    let v72 = if truth(&v71) {
-    (*(&v64)).clone()
-    } else {
-    (*(&v65)).clone()
-    };
-    let v73 = add(&v63, &v72);
-    let v74 = helper_0(&v73, ctx);
-    let v75 = mul(ctx.constant(3), &v74);
-    let v76 = add(ctx.constant(1), &v75);
-    let v77 = abs(a6);
-    let v78 = abs(a7);
-    let v79 = mul(ctx.constant(3), &v78);
-    let v80 = add(&v77, &v79);
-    let v81 = helper_0(&v80, ctx);
-    let v82 = mul(ctx.constant(3), &v81);
-    let v83 = add(ctx.constant(1), &v82);
-    let v84 = mul(ctx.constant(6), &v83);
-    let v85 = if truth(&v84) {
-    (*(&v77)).clone()
-    } else {
-    (*(&v78)).clone()
-    };
-    let v86 = add(&v63, &v85);
-    let v87 = helper_0(&v86, ctx);
-    let v88 = mul(ctx.constant(3), &v87);
-    let v89 = add(ctx.constant(1), &v88);
-    let v90 = mul(ctx.constant(13), &v76);
-    let v91 = mul(&v90, &v89);
-    let v92 = if truth(&v91) {
-    (*(a9)).clone()
-    } else {
-    let v93 = mul(ctx.constant(3), &v72);
-    let v94 = add(&v62, &v93);
-    let v95 = helper_0(&v94, ctx);
-    let v96 = mul(ctx.constant(3), &v95);
-    let v97 = add(ctx.constant(1), &v96);
-    let v98 = add(&v85, &v93);
-    let v99 = helper_0(&v98, ctx);
-    let v100 = mul(ctx.constant(3), &v99);
-    let v101 = add(ctx.constant(1), &v100);
-    let v102 = mul(ctx.constant(13), &v97);
-    let v103 = mul(&v102, &v101);
-    let v104 = if truth(&v103) {
-    (*(a1)).clone()
-    } else {
-    (*(a9)).clone()
-    };
-    (*(&v104)).clone()
-    };
-    (*(&v92)).clone()
-    };
-    let v105 = if truth(&v53) {
-    branch_17(a0, a2, a3, a4, a5, a6, a7, a10, a11, &v0, &v53, a12, ctx)
-    } else {
-    branch_18(a0, a2, a3, a4, a5, a6, a7, &v53, a10, a11, &v0, a12, ctx)
-    };
-    (*(&v105)).clone()
-    } else {
-    let v106 = if truth(a0) {
-    (*(a9)).clone()
-    } else {
-    let v107 = abs(a2);
-    let v108 = abs(a3);
-    let v109 = mul(ctx.constant(3), &v108);
-    let v110 = add(&v107, &v109);
-    let v111 = helper_0(&v110, ctx);
-    let v112 = mul(ctx.constant(3), &v111);
-    let v113 = add(ctx.constant(1), &v112);
-    let v114 = mul(ctx.constant(6), &v113);
-    let v115 = if truth(&v114) {
-    (*(&v107)).clone()
-    } else {
-    (*(&v108)).clone()
-    };
-    let v116 = mul(ctx.constant(3), &v115);
-    let v117 = abs(a4);
-    let v118 = abs(a5);
-    let v119 = mul(ctx.constant(3), &v118);
-    let v120 = add(&v117, &v119);
-    let v121 = helper_0(&v120, ctx);
-    let v122 = mul(ctx.constant(3), &v121);
-    let v123 = add(ctx.constant(1), &v122);
-    let v124 = mul(ctx.constant(6), &v123);
-    let v125 = if truth(&v124) {
-    (*(&v117)).clone()
-    } else {
-    (*(&v118)).clone()
-    };
-    let v126 = add(&v116, &v125);
-    let v127 = helper_0(&v126, ctx);
-    let v128 = mul(ctx.constant(3), &v127);
-    let v129 = add(ctx.constant(1), &v128);
-    let v130 = abs(a6);
-    let v131 = abs(a7);
-    let v132 = mul(ctx.constant(3), &v131);
-    let v133 = add(&v130, &v132);
-    let v134 = helper_0(&v133, ctx);
-    let v135 = mul(ctx.constant(3), &v134);
-    let v136 = add(ctx.constant(1), &v135);
-    let v137 = mul(ctx.constant(6), &v136);
-    let v138 = if truth(&v137) {
-    (*(&v130)).clone()
-    } else {
-    (*(&v131)).clone()
-    };
-    let v139 = add(&v116, &v138);
-    let v140 = helper_0(&v139, ctx);
-    let v141 = mul(ctx.constant(3), &v140);
-    let v142 = add(ctx.constant(1), &v141);
-    let v143 = mul(ctx.constant(13), &v129);
-    let v144 = mul(&v143, &v142);
-    let v145 = if truth(&v144) {
-    (*(a9)).clone()
-    } else {
-    let v146 = mul(ctx.constant(3), &v125);
-    let v147 = add(&v115, &v146);
-    let v148 = helper_0(&v147, ctx);
-    let v149 = mul(ctx.constant(3), &v148);
-    let v150 = add(ctx.constant(1), &v149);
-    let v151 = add(&v138, &v146);
-    let v152 = helper_0(&v151, ctx);
-    let v153 = mul(ctx.constant(3), &v152);
-    let v154 = add(ctx.constant(1), &v153);
-    let v155 = mul(ctx.constant(13), &v150);
-    let v156 = mul(&v155, &v154);
-    let v157 = if truth(&v156) {
-    (*(a1)).clone()
-    } else {
-    (*(a9)).clone()
-    };
-    (*(&v157)).clone()
-    };
-    (*(&v145)).clone()
-    };
-    let v158 = if truth(&v106) {
-    branch_19(a0, a2, a3, a4, a5, a6, a7, &v0, &v106, a10, a11, a12, ctx)
-    } else {
-    branch_20(a0, a2, a3, a4, a5, a6, a7, &v0, &v106, a10, a11, a12, ctx)
-    };
-    (*(&v158)).clone()
-    };
-    (*(&v52)).clone()
-}
-
 fn branch_26<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, a12: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
@@ -9371,9 +9200,9 @@ fn branch_26<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v92)).clone()
     };
     let v105 = if truth(&v53) {
-    branch_21(a0, a2, a3, a4, a5, a6, a7, a10, &v0, &v53, a11, a12, ctx)
+    branch_18(a0, a2, a3, a4, a5, a6, a7, a10, a11, &v0, &v53, a12, ctx)
     } else {
-    branch_22(a0, a2, a3, a4, a5, a6, a7, &v53, a11, a10, &v0, a12, ctx)
+    branch_19(a0, a2, a3, a4, a5, a6, a7, &v53, a10, a11, &v0, a12, ctx)
     };
     (*(&v105)).clone()
     } else {
@@ -9454,16 +9283,263 @@ fn branch_26<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v145)).clone()
     };
     let v158 = if truth(&v106) {
-    branch_23(a0, a2, a3, a4, a5, a6, a7, a10, &v0, &v106, a11, a12, ctx)
+    branch_20(a0, a2, a3, a4, a5, a6, a7, &v0, &v106, a10, a11, a12, ctx)
     } else {
-    branch_24(a0, a2, a3, a4, a5, a6, a7, a10, &v0, &v106, a11, a12, ctx)
+    branch_21(a0, a2, a3, a4, a5, a6, a7, &v0, &v106, a10, a11, a12, ctx)
     };
     (*(&v158)).clone()
     };
     (*(&v52)).clone()
 }
 
-fn branch_27<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_27<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, a12: &C<T>, ctx: &Context<T>) -> C<T> {
+    let v0 = if truth(a0) {
+    (*(a1)).clone()
+    } else {
+    let v1 = abs(a2);
+    let v2 = abs(a3);
+    let v3 = mul(ctx.constant(3), &v2);
+    let v4 = add(&v1, &v3);
+    let v5 = helper_0(&v4, ctx);
+    let v6 = mul(ctx.constant(3), &v5);
+    let v7 = add(ctx.constant(1), &v6);
+    let v8 = mul(ctx.constant(6), &v7);
+    let v9 = if truth(&v8) {
+    (*(&v1)).clone()
+    } else {
+    (*(&v2)).clone()
+    };
+    let v10 = mul(ctx.constant(3), &v9);
+    let v11 = abs(a4);
+    let v12 = abs(a5);
+    let v13 = mul(ctx.constant(3), &v12);
+    let v14 = add(&v11, &v13);
+    let v15 = helper_0(&v14, ctx);
+    let v16 = mul(ctx.constant(3), &v15);
+    let v17 = add(ctx.constant(1), &v16);
+    let v18 = mul(ctx.constant(6), &v17);
+    let v19 = if truth(&v18) {
+    (*(&v11)).clone()
+    } else {
+    (*(&v12)).clone()
+    };
+    let v20 = add(&v10, &v19);
+    let v21 = helper_0(&v20, ctx);
+    let v22 = mul(ctx.constant(3), &v21);
+    let v23 = add(ctx.constant(1), &v22);
+    let v24 = abs(a6);
+    let v25 = abs(a7);
+    let v26 = mul(ctx.constant(3), &v25);
+    let v27 = add(&v24, &v26);
+    let v28 = helper_0(&v27, ctx);
+    let v29 = mul(ctx.constant(3), &v28);
+    let v30 = add(ctx.constant(1), &v29);
+    let v31 = mul(ctx.constant(6), &v30);
+    let v32 = if truth(&v31) {
+    (*(&v24)).clone()
+    } else {
+    (*(&v25)).clone()
+    };
+    let v33 = add(&v10, &v32);
+    let v34 = helper_0(&v33, ctx);
+    let v35 = mul(ctx.constant(3), &v34);
+    let v36 = add(ctx.constant(1), &v35);
+    let v37 = mul(ctx.constant(13), &v23);
+    let v38 = mul(&v37, &v36);
+    let v39 = if truth(&v38) {
+    (*(a8)).clone()
+    } else {
+    let v40 = mul(ctx.constant(3), &v19);
+    let v41 = add(&v9, &v40);
+    let v42 = helper_0(&v41, ctx);
+    let v43 = mul(ctx.constant(3), &v42);
+    let v44 = add(ctx.constant(1), &v43);
+    let v45 = add(&v32, &v40);
+    let v46 = helper_0(&v45, ctx);
+    let v47 = mul(ctx.constant(3), &v46);
+    let v48 = add(ctx.constant(1), &v47);
+    let v49 = mul(ctx.constant(13), &v44);
+    let v50 = mul(&v49, &v48);
+    let v51 = if truth(&v50) {
+    (*(a9)).clone()
+    } else {
+    (*(a1)).clone()
+    };
+    (*(&v51)).clone()
+    };
+    (*(&v39)).clone()
+    };
+    let v52 = if truth(&v0) {
+    let v53 = if truth(a0) {
+    (*(a9)).clone()
+    } else {
+    let v54 = abs(a2);
+    let v55 = abs(a3);
+    let v56 = mul(ctx.constant(3), &v55);
+    let v57 = add(&v54, &v56);
+    let v58 = helper_0(&v57, ctx);
+    let v59 = mul(ctx.constant(3), &v58);
+    let v60 = add(ctx.constant(1), &v59);
+    let v61 = mul(ctx.constant(6), &v60);
+    let v62 = if truth(&v61) {
+    (*(&v54)).clone()
+    } else {
+    (*(&v55)).clone()
+    };
+    let v63 = mul(ctx.constant(3), &v62);
+    let v64 = abs(a4);
+    let v65 = abs(a5);
+    let v66 = mul(ctx.constant(3), &v65);
+    let v67 = add(&v64, &v66);
+    let v68 = helper_0(&v67, ctx);
+    let v69 = mul(ctx.constant(3), &v68);
+    let v70 = add(ctx.constant(1), &v69);
+    let v71 = mul(ctx.constant(6), &v70);
+    let v72 = if truth(&v71) {
+    (*(&v64)).clone()
+    } else {
+    (*(&v65)).clone()
+    };
+    let v73 = add(&v63, &v72);
+    let v74 = helper_0(&v73, ctx);
+    let v75 = mul(ctx.constant(3), &v74);
+    let v76 = add(ctx.constant(1), &v75);
+    let v77 = abs(a6);
+    let v78 = abs(a7);
+    let v79 = mul(ctx.constant(3), &v78);
+    let v80 = add(&v77, &v79);
+    let v81 = helper_0(&v80, ctx);
+    let v82 = mul(ctx.constant(3), &v81);
+    let v83 = add(ctx.constant(1), &v82);
+    let v84 = mul(ctx.constant(6), &v83);
+    let v85 = if truth(&v84) {
+    (*(&v77)).clone()
+    } else {
+    (*(&v78)).clone()
+    };
+    let v86 = add(&v63, &v85);
+    let v87 = helper_0(&v86, ctx);
+    let v88 = mul(ctx.constant(3), &v87);
+    let v89 = add(ctx.constant(1), &v88);
+    let v90 = mul(ctx.constant(13), &v76);
+    let v91 = mul(&v90, &v89);
+    let v92 = if truth(&v91) {
+    (*(a9)).clone()
+    } else {
+    let v93 = mul(ctx.constant(3), &v72);
+    let v94 = add(&v62, &v93);
+    let v95 = helper_0(&v94, ctx);
+    let v96 = mul(ctx.constant(3), &v95);
+    let v97 = add(ctx.constant(1), &v96);
+    let v98 = add(&v85, &v93);
+    let v99 = helper_0(&v98, ctx);
+    let v100 = mul(ctx.constant(3), &v99);
+    let v101 = add(ctx.constant(1), &v100);
+    let v102 = mul(ctx.constant(13), &v97);
+    let v103 = mul(&v102, &v101);
+    let v104 = if truth(&v103) {
+    (*(a1)).clone()
+    } else {
+    (*(a9)).clone()
+    };
+    (*(&v104)).clone()
+    };
+    (*(&v92)).clone()
+    };
+    let v105 = if truth(&v53) {
+    branch_22(a0, a2, a3, a4, a5, a6, a7, a10, &v0, &v53, a11, a12, ctx)
+    } else {
+    branch_23(a0, a2, a3, a4, a5, a6, a7, &v53, a11, a10, &v0, a12, ctx)
+    };
+    (*(&v105)).clone()
+    } else {
+    let v106 = if truth(a0) {
+    (*(a9)).clone()
+    } else {
+    let v107 = abs(a2);
+    let v108 = abs(a3);
+    let v109 = mul(ctx.constant(3), &v108);
+    let v110 = add(&v107, &v109);
+    let v111 = helper_0(&v110, ctx);
+    let v112 = mul(ctx.constant(3), &v111);
+    let v113 = add(ctx.constant(1), &v112);
+    let v114 = mul(ctx.constant(6), &v113);
+    let v115 = if truth(&v114) {
+    (*(&v107)).clone()
+    } else {
+    (*(&v108)).clone()
+    };
+    let v116 = mul(ctx.constant(3), &v115);
+    let v117 = abs(a4);
+    let v118 = abs(a5);
+    let v119 = mul(ctx.constant(3), &v118);
+    let v120 = add(&v117, &v119);
+    let v121 = helper_0(&v120, ctx);
+    let v122 = mul(ctx.constant(3), &v121);
+    let v123 = add(ctx.constant(1), &v122);
+    let v124 = mul(ctx.constant(6), &v123);
+    let v125 = if truth(&v124) {
+    (*(&v117)).clone()
+    } else {
+    (*(&v118)).clone()
+    };
+    let v126 = add(&v116, &v125);
+    let v127 = helper_0(&v126, ctx);
+    let v128 = mul(ctx.constant(3), &v127);
+    let v129 = add(ctx.constant(1), &v128);
+    let v130 = abs(a6);
+    let v131 = abs(a7);
+    let v132 = mul(ctx.constant(3), &v131);
+    let v133 = add(&v130, &v132);
+    let v134 = helper_0(&v133, ctx);
+    let v135 = mul(ctx.constant(3), &v134);
+    let v136 = add(ctx.constant(1), &v135);
+    let v137 = mul(ctx.constant(6), &v136);
+    let v138 = if truth(&v137) {
+    (*(&v130)).clone()
+    } else {
+    (*(&v131)).clone()
+    };
+    let v139 = add(&v116, &v138);
+    let v140 = helper_0(&v139, ctx);
+    let v141 = mul(ctx.constant(3), &v140);
+    let v142 = add(ctx.constant(1), &v141);
+    let v143 = mul(ctx.constant(13), &v129);
+    let v144 = mul(&v143, &v142);
+    let v145 = if truth(&v144) {
+    (*(a9)).clone()
+    } else {
+    let v146 = mul(ctx.constant(3), &v125);
+    let v147 = add(&v115, &v146);
+    let v148 = helper_0(&v147, ctx);
+    let v149 = mul(ctx.constant(3), &v148);
+    let v150 = add(ctx.constant(1), &v149);
+    let v151 = add(&v138, &v146);
+    let v152 = helper_0(&v151, ctx);
+    let v153 = mul(ctx.constant(3), &v152);
+    let v154 = add(ctx.constant(1), &v153);
+    let v155 = mul(ctx.constant(13), &v150);
+    let v156 = mul(&v155, &v154);
+    let v157 = if truth(&v156) {
+    (*(a1)).clone()
+    } else {
+    (*(a9)).clone()
+    };
+    (*(&v157)).clone()
+    };
+    (*(&v145)).clone()
+    };
+    let v158 = if truth(&v106) {
+    branch_24(a0, a2, a3, a4, a5, a6, a7, a10, &v0, &v106, a11, a12, ctx)
+    } else {
+    branch_25(a0, a2, a3, a4, a5, a6, a7, a10, &v0, &v106, a11, a12, ctx)
+    };
+    (*(&v158)).clone()
+    };
+    (*(&v52)).clone()
+}
+
+fn branch_28<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -9924,7 +10000,7 @@ fn branch_27<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_28<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_29<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -10385,7 +10461,7 @@ fn branch_28<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_29<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_30<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -10846,7 +10922,7 @@ fn branch_29<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_30<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_31<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -11307,7 +11383,7 @@ fn branch_30<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_31<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_32<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -11768,7 +11844,7 @@ fn branch_31<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_32<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_33<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -12229,7 +12305,7 @@ fn branch_32<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_33<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_34<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -12690,7 +12766,7 @@ fn branch_33<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_34<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_35<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -13151,253 +13227,6 @@ fn branch_34<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_35<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, a12: &C<T>, ctx: &Context<T>) -> C<T> {
-    let v0 = if truth(a0) {
-    (*(a1)).clone()
-    } else {
-    let v1 = abs(a2);
-    let v2 = abs(a3);
-    let v3 = mul(ctx.constant(3), &v2);
-    let v4 = add(&v1, &v3);
-    let v5 = helper_0(&v4, ctx);
-    let v6 = mul(ctx.constant(3), &v5);
-    let v7 = add(ctx.constant(1), &v6);
-    let v8 = mul(ctx.constant(6), &v7);
-    let v9 = if truth(&v8) {
-    (*(&v1)).clone()
-    } else {
-    (*(&v2)).clone()
-    };
-    let v10 = mul(ctx.constant(3), &v9);
-    let v11 = abs(a4);
-    let v12 = abs(a5);
-    let v13 = mul(ctx.constant(3), &v12);
-    let v14 = add(&v11, &v13);
-    let v15 = helper_0(&v14, ctx);
-    let v16 = mul(ctx.constant(3), &v15);
-    let v17 = add(ctx.constant(1), &v16);
-    let v18 = mul(ctx.constant(6), &v17);
-    let v19 = if truth(&v18) {
-    (*(&v11)).clone()
-    } else {
-    (*(&v12)).clone()
-    };
-    let v20 = add(&v10, &v19);
-    let v21 = helper_0(&v20, ctx);
-    let v22 = mul(ctx.constant(3), &v21);
-    let v23 = add(ctx.constant(1), &v22);
-    let v24 = abs(a6);
-    let v25 = abs(a7);
-    let v26 = mul(ctx.constant(3), &v25);
-    let v27 = add(&v24, &v26);
-    let v28 = helper_0(&v27, ctx);
-    let v29 = mul(ctx.constant(3), &v28);
-    let v30 = add(ctx.constant(1), &v29);
-    let v31 = mul(ctx.constant(6), &v30);
-    let v32 = if truth(&v31) {
-    (*(&v24)).clone()
-    } else {
-    (*(&v25)).clone()
-    };
-    let v33 = add(&v10, &v32);
-    let v34 = helper_0(&v33, ctx);
-    let v35 = mul(ctx.constant(3), &v34);
-    let v36 = add(ctx.constant(1), &v35);
-    let v37 = mul(ctx.constant(13), &v23);
-    let v38 = mul(&v37, &v36);
-    let v39 = if truth(&v38) {
-    (*(a8)).clone()
-    } else {
-    let v40 = mul(ctx.constant(3), &v19);
-    let v41 = add(&v9, &v40);
-    let v42 = helper_0(&v41, ctx);
-    let v43 = mul(ctx.constant(3), &v42);
-    let v44 = add(ctx.constant(1), &v43);
-    let v45 = add(&v32, &v40);
-    let v46 = helper_0(&v45, ctx);
-    let v47 = mul(ctx.constant(3), &v46);
-    let v48 = add(ctx.constant(1), &v47);
-    let v49 = mul(ctx.constant(13), &v44);
-    let v50 = mul(&v49, &v48);
-    let v51 = if truth(&v50) {
-    (*(a9)).clone()
-    } else {
-    (*(a1)).clone()
-    };
-    (*(&v51)).clone()
-    };
-    (*(&v39)).clone()
-    };
-    let v52 = if truth(&v0) {
-    let v53 = if truth(a0) {
-    (*(a9)).clone()
-    } else {
-    let v54 = abs(a2);
-    let v55 = abs(a3);
-    let v56 = mul(ctx.constant(3), &v55);
-    let v57 = add(&v54, &v56);
-    let v58 = helper_0(&v57, ctx);
-    let v59 = mul(ctx.constant(3), &v58);
-    let v60 = add(ctx.constant(1), &v59);
-    let v61 = mul(ctx.constant(6), &v60);
-    let v62 = if truth(&v61) {
-    (*(&v54)).clone()
-    } else {
-    (*(&v55)).clone()
-    };
-    let v63 = mul(ctx.constant(3), &v62);
-    let v64 = abs(a4);
-    let v65 = abs(a5);
-    let v66 = mul(ctx.constant(3), &v65);
-    let v67 = add(&v64, &v66);
-    let v68 = helper_0(&v67, ctx);
-    let v69 = mul(ctx.constant(3), &v68);
-    let v70 = add(ctx.constant(1), &v69);
-    let v71 = mul(ctx.constant(6), &v70);
-    let v72 = if truth(&v71) {
-    (*(&v64)).clone()
-    } else {
-    (*(&v65)).clone()
-    };
-    let v73 = add(&v63, &v72);
-    let v74 = helper_0(&v73, ctx);
-    let v75 = mul(ctx.constant(3), &v74);
-    let v76 = add(ctx.constant(1), &v75);
-    let v77 = abs(a6);
-    let v78 = abs(a7);
-    let v79 = mul(ctx.constant(3), &v78);
-    let v80 = add(&v77, &v79);
-    let v81 = helper_0(&v80, ctx);
-    let v82 = mul(ctx.constant(3), &v81);
-    let v83 = add(ctx.constant(1), &v82);
-    let v84 = mul(ctx.constant(6), &v83);
-    let v85 = if truth(&v84) {
-    (*(&v77)).clone()
-    } else {
-    (*(&v78)).clone()
-    };
-    let v86 = add(&v63, &v85);
-    let v87 = helper_0(&v86, ctx);
-    let v88 = mul(ctx.constant(3), &v87);
-    let v89 = add(ctx.constant(1), &v88);
-    let v90 = mul(ctx.constant(13), &v76);
-    let v91 = mul(&v90, &v89);
-    let v92 = if truth(&v91) {
-    (*(a9)).clone()
-    } else {
-    let v93 = mul(ctx.constant(3), &v72);
-    let v94 = add(&v62, &v93);
-    let v95 = helper_0(&v94, ctx);
-    let v96 = mul(ctx.constant(3), &v95);
-    let v97 = add(ctx.constant(1), &v96);
-    let v98 = add(&v85, &v93);
-    let v99 = helper_0(&v98, ctx);
-    let v100 = mul(ctx.constant(3), &v99);
-    let v101 = add(ctx.constant(1), &v100);
-    let v102 = mul(ctx.constant(13), &v97);
-    let v103 = mul(&v102, &v101);
-    let v104 = if truth(&v103) {
-    (*(a1)).clone()
-    } else {
-    (*(a9)).clone()
-    };
-    (*(&v104)).clone()
-    };
-    (*(&v92)).clone()
-    };
-    let v105 = if truth(&v53) {
-    branch_27(a0, a2, a3, a4, a5, a6, a7, a10, a11, &v0, &v53, a12, ctx)
-    } else {
-    branch_28(a0, a2, a3, a4, a5, a6, a7, &v53, a10, a11, &v0, a12, ctx)
-    };
-    (*(&v105)).clone()
-    } else {
-    let v106 = if truth(a0) {
-    (*(a9)).clone()
-    } else {
-    let v107 = abs(a2);
-    let v108 = abs(a3);
-    let v109 = mul(ctx.constant(3), &v108);
-    let v110 = add(&v107, &v109);
-    let v111 = helper_0(&v110, ctx);
-    let v112 = mul(ctx.constant(3), &v111);
-    let v113 = add(ctx.constant(1), &v112);
-    let v114 = mul(ctx.constant(6), &v113);
-    let v115 = if truth(&v114) {
-    (*(&v107)).clone()
-    } else {
-    (*(&v108)).clone()
-    };
-    let v116 = mul(ctx.constant(3), &v115);
-    let v117 = abs(a4);
-    let v118 = abs(a5);
-    let v119 = mul(ctx.constant(3), &v118);
-    let v120 = add(&v117, &v119);
-    let v121 = helper_0(&v120, ctx);
-    let v122 = mul(ctx.constant(3), &v121);
-    let v123 = add(ctx.constant(1), &v122);
-    let v124 = mul(ctx.constant(6), &v123);
-    let v125 = if truth(&v124) {
-    (*(&v117)).clone()
-    } else {
-    (*(&v118)).clone()
-    };
-    let v126 = add(&v116, &v125);
-    let v127 = helper_0(&v126, ctx);
-    let v128 = mul(ctx.constant(3), &v127);
-    let v129 = add(ctx.constant(1), &v128);
-    let v130 = abs(a6);
-    let v131 = abs(a7);
-    let v132 = mul(ctx.constant(3), &v131);
-    let v133 = add(&v130, &v132);
-    let v134 = helper_0(&v133, ctx);
-    let v135 = mul(ctx.constant(3), &v134);
-    let v136 = add(ctx.constant(1), &v135);
-    let v137 = mul(ctx.constant(6), &v136);
-    let v138 = if truth(&v137) {
-    (*(&v130)).clone()
-    } else {
-    (*(&v131)).clone()
-    };
-    let v139 = add(&v116, &v138);
-    let v140 = helper_0(&v139, ctx);
-    let v141 = mul(ctx.constant(3), &v140);
-    let v142 = add(ctx.constant(1), &v141);
-    let v143 = mul(ctx.constant(13), &v129);
-    let v144 = mul(&v143, &v142);
-    let v145 = if truth(&v144) {
-    (*(a9)).clone()
-    } else {
-    let v146 = mul(ctx.constant(3), &v125);
-    let v147 = add(&v115, &v146);
-    let v148 = helper_0(&v147, ctx);
-    let v149 = mul(ctx.constant(3), &v148);
-    let v150 = add(ctx.constant(1), &v149);
-    let v151 = add(&v138, &v146);
-    let v152 = helper_0(&v151, ctx);
-    let v153 = mul(ctx.constant(3), &v152);
-    let v154 = add(ctx.constant(1), &v153);
-    let v155 = mul(ctx.constant(13), &v150);
-    let v156 = mul(&v155, &v154);
-    let v157 = if truth(&v156) {
-    (*(a1)).clone()
-    } else {
-    (*(a9)).clone()
-    };
-    (*(&v157)).clone()
-    };
-    (*(&v145)).clone()
-    };
-    let v158 = if truth(&v106) {
-    branch_29(a0, a2, a3, a4, a5, a6, a7, a10, a11, &v0, &v106, a12, ctx)
-    } else {
-    branch_30(a0, a2, a3, a4, a5, a6, a7, &v0, &v106, a10, a11, a12, ctx)
-    };
-    (*(&v158)).clone()
-    };
-    (*(&v52)).clone()
-}
-
 fn branch_36<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, a12: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
@@ -13553,9 +13382,9 @@ fn branch_36<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v92)).clone()
     };
     let v105 = if truth(&v53) {
-    branch_31(a0, a2, a3, a4, a5, a6, a7, a10, a11, &v0, &v53, a12, ctx)
+    branch_28(a0, a2, a3, a4, a5, a6, a7, a10, a11, &v0, &v53, a12, ctx)
     } else {
-    branch_32(a0, a2, a3, a4, a5, a6, a7, &v53, a10, a11, &v0, a12, ctx)
+    branch_29(a0, a2, a3, a4, a5, a6, a7, &v53, a10, a11, &v0, a12, ctx)
     };
     (*(&v105)).clone()
     } else {
@@ -13636,16 +13465,263 @@ fn branch_36<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v145)).clone()
     };
     let v158 = if truth(&v106) {
-    branch_33(a0, a2, a3, a4, a5, a6, a7, a10, a11, &v0, &v106, a12, ctx)
+    branch_30(a0, a2, a3, a4, a5, a6, a7, a10, a11, &v0, &v106, a12, ctx)
     } else {
-    branch_34(a0, a2, a3, a4, a5, a6, a7, a10, a11, &v0, &v106, a12, ctx)
+    branch_31(a0, a2, a3, a4, a5, a6, a7, &v0, &v106, a10, a11, a12, ctx)
     };
     (*(&v158)).clone()
     };
     (*(&v52)).clone()
 }
 
-fn branch_37<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_37<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, a12: &C<T>, ctx: &Context<T>) -> C<T> {
+    let v0 = if truth(a0) {
+    (*(a1)).clone()
+    } else {
+    let v1 = abs(a2);
+    let v2 = abs(a3);
+    let v3 = mul(ctx.constant(3), &v2);
+    let v4 = add(&v1, &v3);
+    let v5 = helper_0(&v4, ctx);
+    let v6 = mul(ctx.constant(3), &v5);
+    let v7 = add(ctx.constant(1), &v6);
+    let v8 = mul(ctx.constant(6), &v7);
+    let v9 = if truth(&v8) {
+    (*(&v1)).clone()
+    } else {
+    (*(&v2)).clone()
+    };
+    let v10 = mul(ctx.constant(3), &v9);
+    let v11 = abs(a4);
+    let v12 = abs(a5);
+    let v13 = mul(ctx.constant(3), &v12);
+    let v14 = add(&v11, &v13);
+    let v15 = helper_0(&v14, ctx);
+    let v16 = mul(ctx.constant(3), &v15);
+    let v17 = add(ctx.constant(1), &v16);
+    let v18 = mul(ctx.constant(6), &v17);
+    let v19 = if truth(&v18) {
+    (*(&v11)).clone()
+    } else {
+    (*(&v12)).clone()
+    };
+    let v20 = add(&v10, &v19);
+    let v21 = helper_0(&v20, ctx);
+    let v22 = mul(ctx.constant(3), &v21);
+    let v23 = add(ctx.constant(1), &v22);
+    let v24 = abs(a6);
+    let v25 = abs(a7);
+    let v26 = mul(ctx.constant(3), &v25);
+    let v27 = add(&v24, &v26);
+    let v28 = helper_0(&v27, ctx);
+    let v29 = mul(ctx.constant(3), &v28);
+    let v30 = add(ctx.constant(1), &v29);
+    let v31 = mul(ctx.constant(6), &v30);
+    let v32 = if truth(&v31) {
+    (*(&v24)).clone()
+    } else {
+    (*(&v25)).clone()
+    };
+    let v33 = add(&v10, &v32);
+    let v34 = helper_0(&v33, ctx);
+    let v35 = mul(ctx.constant(3), &v34);
+    let v36 = add(ctx.constant(1), &v35);
+    let v37 = mul(ctx.constant(13), &v23);
+    let v38 = mul(&v37, &v36);
+    let v39 = if truth(&v38) {
+    (*(a8)).clone()
+    } else {
+    let v40 = mul(ctx.constant(3), &v19);
+    let v41 = add(&v9, &v40);
+    let v42 = helper_0(&v41, ctx);
+    let v43 = mul(ctx.constant(3), &v42);
+    let v44 = add(ctx.constant(1), &v43);
+    let v45 = add(&v32, &v40);
+    let v46 = helper_0(&v45, ctx);
+    let v47 = mul(ctx.constant(3), &v46);
+    let v48 = add(ctx.constant(1), &v47);
+    let v49 = mul(ctx.constant(13), &v44);
+    let v50 = mul(&v49, &v48);
+    let v51 = if truth(&v50) {
+    (*(a9)).clone()
+    } else {
+    (*(a1)).clone()
+    };
+    (*(&v51)).clone()
+    };
+    (*(&v39)).clone()
+    };
+    let v52 = if truth(&v0) {
+    let v53 = if truth(a0) {
+    (*(a9)).clone()
+    } else {
+    let v54 = abs(a2);
+    let v55 = abs(a3);
+    let v56 = mul(ctx.constant(3), &v55);
+    let v57 = add(&v54, &v56);
+    let v58 = helper_0(&v57, ctx);
+    let v59 = mul(ctx.constant(3), &v58);
+    let v60 = add(ctx.constant(1), &v59);
+    let v61 = mul(ctx.constant(6), &v60);
+    let v62 = if truth(&v61) {
+    (*(&v54)).clone()
+    } else {
+    (*(&v55)).clone()
+    };
+    let v63 = mul(ctx.constant(3), &v62);
+    let v64 = abs(a4);
+    let v65 = abs(a5);
+    let v66 = mul(ctx.constant(3), &v65);
+    let v67 = add(&v64, &v66);
+    let v68 = helper_0(&v67, ctx);
+    let v69 = mul(ctx.constant(3), &v68);
+    let v70 = add(ctx.constant(1), &v69);
+    let v71 = mul(ctx.constant(6), &v70);
+    let v72 = if truth(&v71) {
+    (*(&v64)).clone()
+    } else {
+    (*(&v65)).clone()
+    };
+    let v73 = add(&v63, &v72);
+    let v74 = helper_0(&v73, ctx);
+    let v75 = mul(ctx.constant(3), &v74);
+    let v76 = add(ctx.constant(1), &v75);
+    let v77 = abs(a6);
+    let v78 = abs(a7);
+    let v79 = mul(ctx.constant(3), &v78);
+    let v80 = add(&v77, &v79);
+    let v81 = helper_0(&v80, ctx);
+    let v82 = mul(ctx.constant(3), &v81);
+    let v83 = add(ctx.constant(1), &v82);
+    let v84 = mul(ctx.constant(6), &v83);
+    let v85 = if truth(&v84) {
+    (*(&v77)).clone()
+    } else {
+    (*(&v78)).clone()
+    };
+    let v86 = add(&v63, &v85);
+    let v87 = helper_0(&v86, ctx);
+    let v88 = mul(ctx.constant(3), &v87);
+    let v89 = add(ctx.constant(1), &v88);
+    let v90 = mul(ctx.constant(13), &v76);
+    let v91 = mul(&v90, &v89);
+    let v92 = if truth(&v91) {
+    (*(a9)).clone()
+    } else {
+    let v93 = mul(ctx.constant(3), &v72);
+    let v94 = add(&v62, &v93);
+    let v95 = helper_0(&v94, ctx);
+    let v96 = mul(ctx.constant(3), &v95);
+    let v97 = add(ctx.constant(1), &v96);
+    let v98 = add(&v85, &v93);
+    let v99 = helper_0(&v98, ctx);
+    let v100 = mul(ctx.constant(3), &v99);
+    let v101 = add(ctx.constant(1), &v100);
+    let v102 = mul(ctx.constant(13), &v97);
+    let v103 = mul(&v102, &v101);
+    let v104 = if truth(&v103) {
+    (*(a1)).clone()
+    } else {
+    (*(a9)).clone()
+    };
+    (*(&v104)).clone()
+    };
+    (*(&v92)).clone()
+    };
+    let v105 = if truth(&v53) {
+    branch_32(a0, a2, a3, a4, a5, a6, a7, a10, a11, &v0, &v53, a12, ctx)
+    } else {
+    branch_33(a0, a2, a3, a4, a5, a6, a7, &v53, a10, a11, &v0, a12, ctx)
+    };
+    (*(&v105)).clone()
+    } else {
+    let v106 = if truth(a0) {
+    (*(a9)).clone()
+    } else {
+    let v107 = abs(a2);
+    let v108 = abs(a3);
+    let v109 = mul(ctx.constant(3), &v108);
+    let v110 = add(&v107, &v109);
+    let v111 = helper_0(&v110, ctx);
+    let v112 = mul(ctx.constant(3), &v111);
+    let v113 = add(ctx.constant(1), &v112);
+    let v114 = mul(ctx.constant(6), &v113);
+    let v115 = if truth(&v114) {
+    (*(&v107)).clone()
+    } else {
+    (*(&v108)).clone()
+    };
+    let v116 = mul(ctx.constant(3), &v115);
+    let v117 = abs(a4);
+    let v118 = abs(a5);
+    let v119 = mul(ctx.constant(3), &v118);
+    let v120 = add(&v117, &v119);
+    let v121 = helper_0(&v120, ctx);
+    let v122 = mul(ctx.constant(3), &v121);
+    let v123 = add(ctx.constant(1), &v122);
+    let v124 = mul(ctx.constant(6), &v123);
+    let v125 = if truth(&v124) {
+    (*(&v117)).clone()
+    } else {
+    (*(&v118)).clone()
+    };
+    let v126 = add(&v116, &v125);
+    let v127 = helper_0(&v126, ctx);
+    let v128 = mul(ctx.constant(3), &v127);
+    let v129 = add(ctx.constant(1), &v128);
+    let v130 = abs(a6);
+    let v131 = abs(a7);
+    let v132 = mul(ctx.constant(3), &v131);
+    let v133 = add(&v130, &v132);
+    let v134 = helper_0(&v133, ctx);
+    let v135 = mul(ctx.constant(3), &v134);
+    let v136 = add(ctx.constant(1), &v135);
+    let v137 = mul(ctx.constant(6), &v136);
+    let v138 = if truth(&v137) {
+    (*(&v130)).clone()
+    } else {
+    (*(&v131)).clone()
+    };
+    let v139 = add(&v116, &v138);
+    let v140 = helper_0(&v139, ctx);
+    let v141 = mul(ctx.constant(3), &v140);
+    let v142 = add(ctx.constant(1), &v141);
+    let v143 = mul(ctx.constant(13), &v129);
+    let v144 = mul(&v143, &v142);
+    let v145 = if truth(&v144) {
+    (*(a9)).clone()
+    } else {
+    let v146 = mul(ctx.constant(3), &v125);
+    let v147 = add(&v115, &v146);
+    let v148 = helper_0(&v147, ctx);
+    let v149 = mul(ctx.constant(3), &v148);
+    let v150 = add(ctx.constant(1), &v149);
+    let v151 = add(&v138, &v146);
+    let v152 = helper_0(&v151, ctx);
+    let v153 = mul(ctx.constant(3), &v152);
+    let v154 = add(ctx.constant(1), &v153);
+    let v155 = mul(ctx.constant(13), &v150);
+    let v156 = mul(&v155, &v154);
+    let v157 = if truth(&v156) {
+    (*(a1)).clone()
+    } else {
+    (*(a9)).clone()
+    };
+    (*(&v157)).clone()
+    };
+    (*(&v145)).clone()
+    };
+    let v158 = if truth(&v106) {
+    branch_34(a0, a2, a3, a4, a5, a6, a7, a10, a11, &v0, &v106, a12, ctx)
+    } else {
+    branch_35(a0, a2, a3, a4, a5, a6, a7, a10, a11, &v0, &v106, a12, ctx)
+    };
+    (*(&v158)).clone()
+    };
+    (*(&v52)).clone()
+}
+
+fn branch_38<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = mul(a0, ctx.constant(3));
     let v1 = add(a1, &v0);
     let v2 = mul(a2, ctx.constant(3));
@@ -13783,7 +13859,7 @@ fn branch_37<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v8)).clone()
 }
 
-fn branch_38<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, a12: &C<T>, a13: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_39<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, a12: &C<T>, a13: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     let v1 = if truth(a1) {
     let v2 = abs(a2);
@@ -13916,7 +13992,7 @@ fn branch_38<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v0)).clone()
 }
 
-fn branch_39<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_40<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -14377,7 +14453,7 @@ fn branch_39<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_40<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_41<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -14838,7 +14914,7 @@ fn branch_40<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_41<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_42<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -15299,7 +15375,7 @@ fn branch_41<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_42<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_43<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -15760,7 +15836,7 @@ fn branch_42<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_43<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_44<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -16221,7 +16297,7 @@ fn branch_43<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_44<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_45<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -16682,7 +16758,7 @@ fn branch_44<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_45<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_46<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -17143,253 +17219,6 @@ fn branch_45<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_46<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, a12: &C<T>, ctx: &Context<T>) -> C<T> {
-    let v0 = if truth(a0) {
-    (*(a1)).clone()
-    } else {
-    let v1 = abs(a2);
-    let v2 = abs(a3);
-    let v3 = mul(ctx.constant(3), &v2);
-    let v4 = add(&v1, &v3);
-    let v5 = helper_0(&v4, ctx);
-    let v6 = mul(ctx.constant(3), &v5);
-    let v7 = add(ctx.constant(1), &v6);
-    let v8 = mul(ctx.constant(6), &v7);
-    let v9 = if truth(&v8) {
-    (*(&v1)).clone()
-    } else {
-    (*(&v2)).clone()
-    };
-    let v10 = mul(ctx.constant(3), &v9);
-    let v11 = abs(a4);
-    let v12 = abs(a5);
-    let v13 = mul(ctx.constant(3), &v12);
-    let v14 = add(&v11, &v13);
-    let v15 = helper_0(&v14, ctx);
-    let v16 = mul(ctx.constant(3), &v15);
-    let v17 = add(ctx.constant(1), &v16);
-    let v18 = mul(ctx.constant(6), &v17);
-    let v19 = if truth(&v18) {
-    (*(&v11)).clone()
-    } else {
-    (*(&v12)).clone()
-    };
-    let v20 = add(&v10, &v19);
-    let v21 = helper_0(&v20, ctx);
-    let v22 = mul(ctx.constant(3), &v21);
-    let v23 = add(ctx.constant(1), &v22);
-    let v24 = abs(a6);
-    let v25 = abs(a7);
-    let v26 = mul(ctx.constant(3), &v25);
-    let v27 = add(&v24, &v26);
-    let v28 = helper_0(&v27, ctx);
-    let v29 = mul(ctx.constant(3), &v28);
-    let v30 = add(ctx.constant(1), &v29);
-    let v31 = mul(ctx.constant(6), &v30);
-    let v32 = if truth(&v31) {
-    (*(&v24)).clone()
-    } else {
-    (*(&v25)).clone()
-    };
-    let v33 = add(&v10, &v32);
-    let v34 = helper_0(&v33, ctx);
-    let v35 = mul(ctx.constant(3), &v34);
-    let v36 = add(ctx.constant(1), &v35);
-    let v37 = mul(ctx.constant(13), &v23);
-    let v38 = mul(&v37, &v36);
-    let v39 = if truth(&v38) {
-    (*(a8)).clone()
-    } else {
-    let v40 = mul(ctx.constant(3), &v19);
-    let v41 = add(&v9, &v40);
-    let v42 = helper_0(&v41, ctx);
-    let v43 = mul(ctx.constant(3), &v42);
-    let v44 = add(ctx.constant(1), &v43);
-    let v45 = add(&v32, &v40);
-    let v46 = helper_0(&v45, ctx);
-    let v47 = mul(ctx.constant(3), &v46);
-    let v48 = add(ctx.constant(1), &v47);
-    let v49 = mul(ctx.constant(13), &v44);
-    let v50 = mul(&v49, &v48);
-    let v51 = if truth(&v50) {
-    (*(a9)).clone()
-    } else {
-    (*(a1)).clone()
-    };
-    (*(&v51)).clone()
-    };
-    (*(&v39)).clone()
-    };
-    let v52 = if truth(&v0) {
-    let v53 = if truth(a0) {
-    (*(a9)).clone()
-    } else {
-    let v54 = abs(a2);
-    let v55 = abs(a3);
-    let v56 = mul(ctx.constant(3), &v55);
-    let v57 = add(&v54, &v56);
-    let v58 = helper_0(&v57, ctx);
-    let v59 = mul(ctx.constant(3), &v58);
-    let v60 = add(ctx.constant(1), &v59);
-    let v61 = mul(ctx.constant(6), &v60);
-    let v62 = if truth(&v61) {
-    (*(&v54)).clone()
-    } else {
-    (*(&v55)).clone()
-    };
-    let v63 = mul(ctx.constant(3), &v62);
-    let v64 = abs(a4);
-    let v65 = abs(a5);
-    let v66 = mul(ctx.constant(3), &v65);
-    let v67 = add(&v64, &v66);
-    let v68 = helper_0(&v67, ctx);
-    let v69 = mul(ctx.constant(3), &v68);
-    let v70 = add(ctx.constant(1), &v69);
-    let v71 = mul(ctx.constant(6), &v70);
-    let v72 = if truth(&v71) {
-    (*(&v64)).clone()
-    } else {
-    (*(&v65)).clone()
-    };
-    let v73 = add(&v63, &v72);
-    let v74 = helper_0(&v73, ctx);
-    let v75 = mul(ctx.constant(3), &v74);
-    let v76 = add(ctx.constant(1), &v75);
-    let v77 = abs(a6);
-    let v78 = abs(a7);
-    let v79 = mul(ctx.constant(3), &v78);
-    let v80 = add(&v77, &v79);
-    let v81 = helper_0(&v80, ctx);
-    let v82 = mul(ctx.constant(3), &v81);
-    let v83 = add(ctx.constant(1), &v82);
-    let v84 = mul(ctx.constant(6), &v83);
-    let v85 = if truth(&v84) {
-    (*(&v77)).clone()
-    } else {
-    (*(&v78)).clone()
-    };
-    let v86 = add(&v63, &v85);
-    let v87 = helper_0(&v86, ctx);
-    let v88 = mul(ctx.constant(3), &v87);
-    let v89 = add(ctx.constant(1), &v88);
-    let v90 = mul(ctx.constant(13), &v76);
-    let v91 = mul(&v90, &v89);
-    let v92 = if truth(&v91) {
-    (*(a9)).clone()
-    } else {
-    let v93 = mul(ctx.constant(3), &v72);
-    let v94 = add(&v62, &v93);
-    let v95 = helper_0(&v94, ctx);
-    let v96 = mul(ctx.constant(3), &v95);
-    let v97 = add(ctx.constant(1), &v96);
-    let v98 = add(&v85, &v93);
-    let v99 = helper_0(&v98, ctx);
-    let v100 = mul(ctx.constant(3), &v99);
-    let v101 = add(ctx.constant(1), &v100);
-    let v102 = mul(ctx.constant(13), &v97);
-    let v103 = mul(&v102, &v101);
-    let v104 = if truth(&v103) {
-    (*(a1)).clone()
-    } else {
-    (*(a9)).clone()
-    };
-    (*(&v104)).clone()
-    };
-    (*(&v92)).clone()
-    };
-    let v105 = if truth(&v53) {
-    branch_17(a0, a2, a3, a4, a5, a6, a7, a10, a11, &v0, &v53, a12, ctx)
-    } else {
-    branch_39(a0, a2, a3, a4, a5, a6, a7, &v53, a10, a11, &v0, a12, ctx)
-    };
-    (*(&v105)).clone()
-    } else {
-    let v106 = if truth(a0) {
-    (*(a9)).clone()
-    } else {
-    let v107 = abs(a2);
-    let v108 = abs(a3);
-    let v109 = mul(ctx.constant(3), &v108);
-    let v110 = add(&v107, &v109);
-    let v111 = helper_0(&v110, ctx);
-    let v112 = mul(ctx.constant(3), &v111);
-    let v113 = add(ctx.constant(1), &v112);
-    let v114 = mul(ctx.constant(6), &v113);
-    let v115 = if truth(&v114) {
-    (*(&v107)).clone()
-    } else {
-    (*(&v108)).clone()
-    };
-    let v116 = mul(ctx.constant(3), &v115);
-    let v117 = abs(a4);
-    let v118 = abs(a5);
-    let v119 = mul(ctx.constant(3), &v118);
-    let v120 = add(&v117, &v119);
-    let v121 = helper_0(&v120, ctx);
-    let v122 = mul(ctx.constant(3), &v121);
-    let v123 = add(ctx.constant(1), &v122);
-    let v124 = mul(ctx.constant(6), &v123);
-    let v125 = if truth(&v124) {
-    (*(&v117)).clone()
-    } else {
-    (*(&v118)).clone()
-    };
-    let v126 = add(&v116, &v125);
-    let v127 = helper_0(&v126, ctx);
-    let v128 = mul(ctx.constant(3), &v127);
-    let v129 = add(ctx.constant(1), &v128);
-    let v130 = abs(a6);
-    let v131 = abs(a7);
-    let v132 = mul(ctx.constant(3), &v131);
-    let v133 = add(&v130, &v132);
-    let v134 = helper_0(&v133, ctx);
-    let v135 = mul(ctx.constant(3), &v134);
-    let v136 = add(ctx.constant(1), &v135);
-    let v137 = mul(ctx.constant(6), &v136);
-    let v138 = if truth(&v137) {
-    (*(&v130)).clone()
-    } else {
-    (*(&v131)).clone()
-    };
-    let v139 = add(&v116, &v138);
-    let v140 = helper_0(&v139, ctx);
-    let v141 = mul(ctx.constant(3), &v140);
-    let v142 = add(ctx.constant(1), &v141);
-    let v143 = mul(ctx.constant(13), &v129);
-    let v144 = mul(&v143, &v142);
-    let v145 = if truth(&v144) {
-    (*(a9)).clone()
-    } else {
-    let v146 = mul(ctx.constant(3), &v125);
-    let v147 = add(&v115, &v146);
-    let v148 = helper_0(&v147, ctx);
-    let v149 = mul(ctx.constant(3), &v148);
-    let v150 = add(ctx.constant(1), &v149);
-    let v151 = add(&v138, &v146);
-    let v152 = helper_0(&v151, ctx);
-    let v153 = mul(ctx.constant(3), &v152);
-    let v154 = add(ctx.constant(1), &v153);
-    let v155 = mul(ctx.constant(13), &v150);
-    let v156 = mul(&v155, &v154);
-    let v157 = if truth(&v156) {
-    (*(a1)).clone()
-    } else {
-    (*(a9)).clone()
-    };
-    (*(&v157)).clone()
-    };
-    (*(&v145)).clone()
-    };
-    let v158 = if truth(&v106) {
-    branch_40(a0, a2, a3, a4, a5, a6, a7, &v0, &v106, a10, a11, a12, ctx)
-    } else {
-    branch_41(a0, a2, a3, a4, a5, a6, a7, &v0, &v106, a10, a11, a12, ctx)
-    };
-    (*(&v158)).clone()
-    };
-    (*(&v52)).clone()
-}
-
 fn branch_47<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, a12: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
@@ -17545,9 +17374,9 @@ fn branch_47<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v92)).clone()
     };
     let v105 = if truth(&v53) {
-    branch_42(a0, a2, a3, a4, a5, a6, a7, a10, &v0, &v53, a11, a12, ctx)
+    branch_18(a0, a2, a3, a4, a5, a6, a7, a10, a11, &v0, &v53, a12, ctx)
     } else {
-    branch_43(a0, a2, a3, a4, a5, a6, a7, &v53, a11, a10, &v0, a12, ctx)
+    branch_40(a0, a2, a3, a4, a5, a6, a7, &v53, a10, a11, &v0, a12, ctx)
     };
     (*(&v105)).clone()
     } else {
@@ -17628,16 +17457,263 @@ fn branch_47<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v145)).clone()
     };
     let v158 = if truth(&v106) {
-    branch_44(a0, a2, a3, a4, a5, a6, a7, a10, &v0, &v106, a11, a12, ctx)
+    branch_41(a0, a2, a3, a4, a5, a6, a7, &v0, &v106, a10, a11, a12, ctx)
     } else {
-    branch_45(a0, a2, a3, a4, a5, a6, a7, a10, &v0, &v106, a11, a12, ctx)
+    branch_42(a0, a2, a3, a4, a5, a6, a7, &v0, &v106, a10, a11, a12, ctx)
     };
     (*(&v158)).clone()
     };
     (*(&v52)).clone()
 }
 
-fn branch_48<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_48<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, a12: &C<T>, ctx: &Context<T>) -> C<T> {
+    let v0 = if truth(a0) {
+    (*(a1)).clone()
+    } else {
+    let v1 = abs(a2);
+    let v2 = abs(a3);
+    let v3 = mul(ctx.constant(3), &v2);
+    let v4 = add(&v1, &v3);
+    let v5 = helper_0(&v4, ctx);
+    let v6 = mul(ctx.constant(3), &v5);
+    let v7 = add(ctx.constant(1), &v6);
+    let v8 = mul(ctx.constant(6), &v7);
+    let v9 = if truth(&v8) {
+    (*(&v1)).clone()
+    } else {
+    (*(&v2)).clone()
+    };
+    let v10 = mul(ctx.constant(3), &v9);
+    let v11 = abs(a4);
+    let v12 = abs(a5);
+    let v13 = mul(ctx.constant(3), &v12);
+    let v14 = add(&v11, &v13);
+    let v15 = helper_0(&v14, ctx);
+    let v16 = mul(ctx.constant(3), &v15);
+    let v17 = add(ctx.constant(1), &v16);
+    let v18 = mul(ctx.constant(6), &v17);
+    let v19 = if truth(&v18) {
+    (*(&v11)).clone()
+    } else {
+    (*(&v12)).clone()
+    };
+    let v20 = add(&v10, &v19);
+    let v21 = helper_0(&v20, ctx);
+    let v22 = mul(ctx.constant(3), &v21);
+    let v23 = add(ctx.constant(1), &v22);
+    let v24 = abs(a6);
+    let v25 = abs(a7);
+    let v26 = mul(ctx.constant(3), &v25);
+    let v27 = add(&v24, &v26);
+    let v28 = helper_0(&v27, ctx);
+    let v29 = mul(ctx.constant(3), &v28);
+    let v30 = add(ctx.constant(1), &v29);
+    let v31 = mul(ctx.constant(6), &v30);
+    let v32 = if truth(&v31) {
+    (*(&v24)).clone()
+    } else {
+    (*(&v25)).clone()
+    };
+    let v33 = add(&v10, &v32);
+    let v34 = helper_0(&v33, ctx);
+    let v35 = mul(ctx.constant(3), &v34);
+    let v36 = add(ctx.constant(1), &v35);
+    let v37 = mul(ctx.constant(13), &v23);
+    let v38 = mul(&v37, &v36);
+    let v39 = if truth(&v38) {
+    (*(a8)).clone()
+    } else {
+    let v40 = mul(ctx.constant(3), &v19);
+    let v41 = add(&v9, &v40);
+    let v42 = helper_0(&v41, ctx);
+    let v43 = mul(ctx.constant(3), &v42);
+    let v44 = add(ctx.constant(1), &v43);
+    let v45 = add(&v32, &v40);
+    let v46 = helper_0(&v45, ctx);
+    let v47 = mul(ctx.constant(3), &v46);
+    let v48 = add(ctx.constant(1), &v47);
+    let v49 = mul(ctx.constant(13), &v44);
+    let v50 = mul(&v49, &v48);
+    let v51 = if truth(&v50) {
+    (*(a9)).clone()
+    } else {
+    (*(a1)).clone()
+    };
+    (*(&v51)).clone()
+    };
+    (*(&v39)).clone()
+    };
+    let v52 = if truth(&v0) {
+    let v53 = if truth(a0) {
+    (*(a9)).clone()
+    } else {
+    let v54 = abs(a2);
+    let v55 = abs(a3);
+    let v56 = mul(ctx.constant(3), &v55);
+    let v57 = add(&v54, &v56);
+    let v58 = helper_0(&v57, ctx);
+    let v59 = mul(ctx.constant(3), &v58);
+    let v60 = add(ctx.constant(1), &v59);
+    let v61 = mul(ctx.constant(6), &v60);
+    let v62 = if truth(&v61) {
+    (*(&v54)).clone()
+    } else {
+    (*(&v55)).clone()
+    };
+    let v63 = mul(ctx.constant(3), &v62);
+    let v64 = abs(a4);
+    let v65 = abs(a5);
+    let v66 = mul(ctx.constant(3), &v65);
+    let v67 = add(&v64, &v66);
+    let v68 = helper_0(&v67, ctx);
+    let v69 = mul(ctx.constant(3), &v68);
+    let v70 = add(ctx.constant(1), &v69);
+    let v71 = mul(ctx.constant(6), &v70);
+    let v72 = if truth(&v71) {
+    (*(&v64)).clone()
+    } else {
+    (*(&v65)).clone()
+    };
+    let v73 = add(&v63, &v72);
+    let v74 = helper_0(&v73, ctx);
+    let v75 = mul(ctx.constant(3), &v74);
+    let v76 = add(ctx.constant(1), &v75);
+    let v77 = abs(a6);
+    let v78 = abs(a7);
+    let v79 = mul(ctx.constant(3), &v78);
+    let v80 = add(&v77, &v79);
+    let v81 = helper_0(&v80, ctx);
+    let v82 = mul(ctx.constant(3), &v81);
+    let v83 = add(ctx.constant(1), &v82);
+    let v84 = mul(ctx.constant(6), &v83);
+    let v85 = if truth(&v84) {
+    (*(&v77)).clone()
+    } else {
+    (*(&v78)).clone()
+    };
+    let v86 = add(&v63, &v85);
+    let v87 = helper_0(&v86, ctx);
+    let v88 = mul(ctx.constant(3), &v87);
+    let v89 = add(ctx.constant(1), &v88);
+    let v90 = mul(ctx.constant(13), &v76);
+    let v91 = mul(&v90, &v89);
+    let v92 = if truth(&v91) {
+    (*(a9)).clone()
+    } else {
+    let v93 = mul(ctx.constant(3), &v72);
+    let v94 = add(&v62, &v93);
+    let v95 = helper_0(&v94, ctx);
+    let v96 = mul(ctx.constant(3), &v95);
+    let v97 = add(ctx.constant(1), &v96);
+    let v98 = add(&v85, &v93);
+    let v99 = helper_0(&v98, ctx);
+    let v100 = mul(ctx.constant(3), &v99);
+    let v101 = add(ctx.constant(1), &v100);
+    let v102 = mul(ctx.constant(13), &v97);
+    let v103 = mul(&v102, &v101);
+    let v104 = if truth(&v103) {
+    (*(a1)).clone()
+    } else {
+    (*(a9)).clone()
+    };
+    (*(&v104)).clone()
+    };
+    (*(&v92)).clone()
+    };
+    let v105 = if truth(&v53) {
+    branch_43(a0, a2, a3, a4, a5, a6, a7, a10, &v0, &v53, a11, a12, ctx)
+    } else {
+    branch_44(a0, a2, a3, a4, a5, a6, a7, &v53, a11, a10, &v0, a12, ctx)
+    };
+    (*(&v105)).clone()
+    } else {
+    let v106 = if truth(a0) {
+    (*(a9)).clone()
+    } else {
+    let v107 = abs(a2);
+    let v108 = abs(a3);
+    let v109 = mul(ctx.constant(3), &v108);
+    let v110 = add(&v107, &v109);
+    let v111 = helper_0(&v110, ctx);
+    let v112 = mul(ctx.constant(3), &v111);
+    let v113 = add(ctx.constant(1), &v112);
+    let v114 = mul(ctx.constant(6), &v113);
+    let v115 = if truth(&v114) {
+    (*(&v107)).clone()
+    } else {
+    (*(&v108)).clone()
+    };
+    let v116 = mul(ctx.constant(3), &v115);
+    let v117 = abs(a4);
+    let v118 = abs(a5);
+    let v119 = mul(ctx.constant(3), &v118);
+    let v120 = add(&v117, &v119);
+    let v121 = helper_0(&v120, ctx);
+    let v122 = mul(ctx.constant(3), &v121);
+    let v123 = add(ctx.constant(1), &v122);
+    let v124 = mul(ctx.constant(6), &v123);
+    let v125 = if truth(&v124) {
+    (*(&v117)).clone()
+    } else {
+    (*(&v118)).clone()
+    };
+    let v126 = add(&v116, &v125);
+    let v127 = helper_0(&v126, ctx);
+    let v128 = mul(ctx.constant(3), &v127);
+    let v129 = add(ctx.constant(1), &v128);
+    let v130 = abs(a6);
+    let v131 = abs(a7);
+    let v132 = mul(ctx.constant(3), &v131);
+    let v133 = add(&v130, &v132);
+    let v134 = helper_0(&v133, ctx);
+    let v135 = mul(ctx.constant(3), &v134);
+    let v136 = add(ctx.constant(1), &v135);
+    let v137 = mul(ctx.constant(6), &v136);
+    let v138 = if truth(&v137) {
+    (*(&v130)).clone()
+    } else {
+    (*(&v131)).clone()
+    };
+    let v139 = add(&v116, &v138);
+    let v140 = helper_0(&v139, ctx);
+    let v141 = mul(ctx.constant(3), &v140);
+    let v142 = add(ctx.constant(1), &v141);
+    let v143 = mul(ctx.constant(13), &v129);
+    let v144 = mul(&v143, &v142);
+    let v145 = if truth(&v144) {
+    (*(a9)).clone()
+    } else {
+    let v146 = mul(ctx.constant(3), &v125);
+    let v147 = add(&v115, &v146);
+    let v148 = helper_0(&v147, ctx);
+    let v149 = mul(ctx.constant(3), &v148);
+    let v150 = add(ctx.constant(1), &v149);
+    let v151 = add(&v138, &v146);
+    let v152 = helper_0(&v151, ctx);
+    let v153 = mul(ctx.constant(3), &v152);
+    let v154 = add(ctx.constant(1), &v153);
+    let v155 = mul(ctx.constant(13), &v150);
+    let v156 = mul(&v155, &v154);
+    let v157 = if truth(&v156) {
+    (*(a1)).clone()
+    } else {
+    (*(a9)).clone()
+    };
+    (*(&v157)).clone()
+    };
+    (*(&v145)).clone()
+    };
+    let v158 = if truth(&v106) {
+    branch_45(a0, a2, a3, a4, a5, a6, a7, a10, &v0, &v106, a11, a12, ctx)
+    } else {
+    branch_46(a0, a2, a3, a4, a5, a6, a7, a10, &v0, &v106, a11, a12, ctx)
+    };
+    (*(&v158)).clone()
+    };
+    (*(&v52)).clone()
+}
+
+fn branch_49<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -18098,7 +18174,7 @@ fn branch_48<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_49<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_50<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -18559,7 +18635,7 @@ fn branch_49<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_50<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_51<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -19020,7 +19096,7 @@ fn branch_50<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_51<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_52<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -19481,7 +19557,7 @@ fn branch_51<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_52<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_53<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -19942,7 +20018,7 @@ fn branch_52<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_53<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_54<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -20403,7 +20479,7 @@ fn branch_53<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_54<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_55<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -20864,7 +20940,7 @@ fn branch_54<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_55<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
+fn branch_56<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
     } else {
@@ -21325,253 +21401,6 @@ fn branch_55<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v312)).clone()
 }
 
-fn branch_56<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, a12: &C<T>, ctx: &Context<T>) -> C<T> {
-    let v0 = if truth(a0) {
-    (*(a1)).clone()
-    } else {
-    let v1 = abs(a2);
-    let v2 = abs(a3);
-    let v3 = mul(ctx.constant(3), &v2);
-    let v4 = add(&v1, &v3);
-    let v5 = helper_0(&v4, ctx);
-    let v6 = mul(ctx.constant(3), &v5);
-    let v7 = add(ctx.constant(1), &v6);
-    let v8 = mul(ctx.constant(6), &v7);
-    let v9 = if truth(&v8) {
-    (*(&v1)).clone()
-    } else {
-    (*(&v2)).clone()
-    };
-    let v10 = mul(ctx.constant(3), &v9);
-    let v11 = abs(a4);
-    let v12 = abs(a5);
-    let v13 = mul(ctx.constant(3), &v12);
-    let v14 = add(&v11, &v13);
-    let v15 = helper_0(&v14, ctx);
-    let v16 = mul(ctx.constant(3), &v15);
-    let v17 = add(ctx.constant(1), &v16);
-    let v18 = mul(ctx.constant(6), &v17);
-    let v19 = if truth(&v18) {
-    (*(&v11)).clone()
-    } else {
-    (*(&v12)).clone()
-    };
-    let v20 = add(&v10, &v19);
-    let v21 = helper_0(&v20, ctx);
-    let v22 = mul(ctx.constant(3), &v21);
-    let v23 = add(ctx.constant(1), &v22);
-    let v24 = abs(a6);
-    let v25 = abs(a7);
-    let v26 = mul(ctx.constant(3), &v25);
-    let v27 = add(&v24, &v26);
-    let v28 = helper_0(&v27, ctx);
-    let v29 = mul(ctx.constant(3), &v28);
-    let v30 = add(ctx.constant(1), &v29);
-    let v31 = mul(ctx.constant(6), &v30);
-    let v32 = if truth(&v31) {
-    (*(&v24)).clone()
-    } else {
-    (*(&v25)).clone()
-    };
-    let v33 = add(&v10, &v32);
-    let v34 = helper_0(&v33, ctx);
-    let v35 = mul(ctx.constant(3), &v34);
-    let v36 = add(ctx.constant(1), &v35);
-    let v37 = mul(ctx.constant(13), &v23);
-    let v38 = mul(&v37, &v36);
-    let v39 = if truth(&v38) {
-    (*(a8)).clone()
-    } else {
-    let v40 = mul(ctx.constant(3), &v19);
-    let v41 = add(&v9, &v40);
-    let v42 = helper_0(&v41, ctx);
-    let v43 = mul(ctx.constant(3), &v42);
-    let v44 = add(ctx.constant(1), &v43);
-    let v45 = add(&v32, &v40);
-    let v46 = helper_0(&v45, ctx);
-    let v47 = mul(ctx.constant(3), &v46);
-    let v48 = add(ctx.constant(1), &v47);
-    let v49 = mul(ctx.constant(13), &v44);
-    let v50 = mul(&v49, &v48);
-    let v51 = if truth(&v50) {
-    (*(a9)).clone()
-    } else {
-    (*(a1)).clone()
-    };
-    (*(&v51)).clone()
-    };
-    (*(&v39)).clone()
-    };
-    let v52 = if truth(&v0) {
-    let v53 = if truth(a0) {
-    (*(a9)).clone()
-    } else {
-    let v54 = abs(a2);
-    let v55 = abs(a3);
-    let v56 = mul(ctx.constant(3), &v55);
-    let v57 = add(&v54, &v56);
-    let v58 = helper_0(&v57, ctx);
-    let v59 = mul(ctx.constant(3), &v58);
-    let v60 = add(ctx.constant(1), &v59);
-    let v61 = mul(ctx.constant(6), &v60);
-    let v62 = if truth(&v61) {
-    (*(&v54)).clone()
-    } else {
-    (*(&v55)).clone()
-    };
-    let v63 = mul(ctx.constant(3), &v62);
-    let v64 = abs(a4);
-    let v65 = abs(a5);
-    let v66 = mul(ctx.constant(3), &v65);
-    let v67 = add(&v64, &v66);
-    let v68 = helper_0(&v67, ctx);
-    let v69 = mul(ctx.constant(3), &v68);
-    let v70 = add(ctx.constant(1), &v69);
-    let v71 = mul(ctx.constant(6), &v70);
-    let v72 = if truth(&v71) {
-    (*(&v64)).clone()
-    } else {
-    (*(&v65)).clone()
-    };
-    let v73 = add(&v63, &v72);
-    let v74 = helper_0(&v73, ctx);
-    let v75 = mul(ctx.constant(3), &v74);
-    let v76 = add(ctx.constant(1), &v75);
-    let v77 = abs(a6);
-    let v78 = abs(a7);
-    let v79 = mul(ctx.constant(3), &v78);
-    let v80 = add(&v77, &v79);
-    let v81 = helper_0(&v80, ctx);
-    let v82 = mul(ctx.constant(3), &v81);
-    let v83 = add(ctx.constant(1), &v82);
-    let v84 = mul(ctx.constant(6), &v83);
-    let v85 = if truth(&v84) {
-    (*(&v77)).clone()
-    } else {
-    (*(&v78)).clone()
-    };
-    let v86 = add(&v63, &v85);
-    let v87 = helper_0(&v86, ctx);
-    let v88 = mul(ctx.constant(3), &v87);
-    let v89 = add(ctx.constant(1), &v88);
-    let v90 = mul(ctx.constant(13), &v76);
-    let v91 = mul(&v90, &v89);
-    let v92 = if truth(&v91) {
-    (*(a9)).clone()
-    } else {
-    let v93 = mul(ctx.constant(3), &v72);
-    let v94 = add(&v62, &v93);
-    let v95 = helper_0(&v94, ctx);
-    let v96 = mul(ctx.constant(3), &v95);
-    let v97 = add(ctx.constant(1), &v96);
-    let v98 = add(&v85, &v93);
-    let v99 = helper_0(&v98, ctx);
-    let v100 = mul(ctx.constant(3), &v99);
-    let v101 = add(ctx.constant(1), &v100);
-    let v102 = mul(ctx.constant(13), &v97);
-    let v103 = mul(&v102, &v101);
-    let v104 = if truth(&v103) {
-    (*(a1)).clone()
-    } else {
-    (*(a9)).clone()
-    };
-    (*(&v104)).clone()
-    };
-    (*(&v92)).clone()
-    };
-    let v105 = if truth(&v53) {
-    branch_48(a0, a2, a3, a4, a5, a6, a7, a10, a11, &v0, &v53, a12, ctx)
-    } else {
-    branch_49(a0, a2, a3, a4, a5, a6, a7, &v53, a10, a11, &v0, a12, ctx)
-    };
-    (*(&v105)).clone()
-    } else {
-    let v106 = if truth(a0) {
-    (*(a9)).clone()
-    } else {
-    let v107 = abs(a2);
-    let v108 = abs(a3);
-    let v109 = mul(ctx.constant(3), &v108);
-    let v110 = add(&v107, &v109);
-    let v111 = helper_0(&v110, ctx);
-    let v112 = mul(ctx.constant(3), &v111);
-    let v113 = add(ctx.constant(1), &v112);
-    let v114 = mul(ctx.constant(6), &v113);
-    let v115 = if truth(&v114) {
-    (*(&v107)).clone()
-    } else {
-    (*(&v108)).clone()
-    };
-    let v116 = mul(ctx.constant(3), &v115);
-    let v117 = abs(a4);
-    let v118 = abs(a5);
-    let v119 = mul(ctx.constant(3), &v118);
-    let v120 = add(&v117, &v119);
-    let v121 = helper_0(&v120, ctx);
-    let v122 = mul(ctx.constant(3), &v121);
-    let v123 = add(ctx.constant(1), &v122);
-    let v124 = mul(ctx.constant(6), &v123);
-    let v125 = if truth(&v124) {
-    (*(&v117)).clone()
-    } else {
-    (*(&v118)).clone()
-    };
-    let v126 = add(&v116, &v125);
-    let v127 = helper_0(&v126, ctx);
-    let v128 = mul(ctx.constant(3), &v127);
-    let v129 = add(ctx.constant(1), &v128);
-    let v130 = abs(a6);
-    let v131 = abs(a7);
-    let v132 = mul(ctx.constant(3), &v131);
-    let v133 = add(&v130, &v132);
-    let v134 = helper_0(&v133, ctx);
-    let v135 = mul(ctx.constant(3), &v134);
-    let v136 = add(ctx.constant(1), &v135);
-    let v137 = mul(ctx.constant(6), &v136);
-    let v138 = if truth(&v137) {
-    (*(&v130)).clone()
-    } else {
-    (*(&v131)).clone()
-    };
-    let v139 = add(&v116, &v138);
-    let v140 = helper_0(&v139, ctx);
-    let v141 = mul(ctx.constant(3), &v140);
-    let v142 = add(ctx.constant(1), &v141);
-    let v143 = mul(ctx.constant(13), &v129);
-    let v144 = mul(&v143, &v142);
-    let v145 = if truth(&v144) {
-    (*(a9)).clone()
-    } else {
-    let v146 = mul(ctx.constant(3), &v125);
-    let v147 = add(&v115, &v146);
-    let v148 = helper_0(&v147, ctx);
-    let v149 = mul(ctx.constant(3), &v148);
-    let v150 = add(ctx.constant(1), &v149);
-    let v151 = add(&v138, &v146);
-    let v152 = helper_0(&v151, ctx);
-    let v153 = mul(ctx.constant(3), &v152);
-    let v154 = add(ctx.constant(1), &v153);
-    let v155 = mul(ctx.constant(13), &v150);
-    let v156 = mul(&v155, &v154);
-    let v157 = if truth(&v156) {
-    (*(a1)).clone()
-    } else {
-    (*(a9)).clone()
-    };
-    (*(&v157)).clone()
-    };
-    (*(&v145)).clone()
-    };
-    let v158 = if truth(&v106) {
-    branch_50(a0, a2, a3, a4, a5, a6, a7, a10, a11, &v0, &v106, a12, ctx)
-    } else {
-    branch_51(a0, a2, a3, a4, a5, a6, a7, &v0, &v106, a10, a11, a12, ctx)
-    };
-    (*(&v158)).clone()
-    };
-    (*(&v52)).clone()
-}
-
 fn branch_57<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, a12: &C<T>, ctx: &Context<T>) -> C<T> {
     let v0 = if truth(a0) {
     (*(a1)).clone()
@@ -21727,9 +21556,9 @@ fn branch_57<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v92)).clone()
     };
     let v105 = if truth(&v53) {
-    branch_52(a0, a2, a3, a4, a5, a6, a7, a10, a11, &v0, &v53, a12, ctx)
+    branch_49(a0, a2, a3, a4, a5, a6, a7, a10, a11, &v0, &v53, a12, ctx)
     } else {
-    branch_53(a0, a2, a3, a4, a5, a6, a7, &v53, a10, a11, &v0, a12, ctx)
+    branch_50(a0, a2, a3, a4, a5, a6, a7, &v53, a10, a11, &v0, a12, ctx)
     };
     (*(&v105)).clone()
     } else {
@@ -21810,9 +21639,256 @@ fn branch_57<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<
     (*(&v145)).clone()
     };
     let v158 = if truth(&v106) {
-    branch_54(a0, a2, a3, a4, a5, a6, a7, a10, a11, &v0, &v106, a12, ctx)
+    branch_51(a0, a2, a3, a4, a5, a6, a7, a10, a11, &v0, &v106, a12, ctx)
     } else {
+    branch_52(a0, a2, a3, a4, a5, a6, a7, &v0, &v106, a10, a11, a12, ctx)
+    };
+    (*(&v158)).clone()
+    };
+    (*(&v52)).clone()
+}
+
+fn branch_58<T: NativeFloat>(a0: &C<T>, a1: &C<T>, a2: &C<T>, a3: &C<T>, a4: &C<T>, a5: &C<T>, a6: &C<T>, a7: &C<T>, a8: &C<T>, a9: &C<T>, a10: &C<T>, a11: &C<T>, a12: &C<T>, ctx: &Context<T>) -> C<T> {
+    let v0 = if truth(a0) {
+    (*(a1)).clone()
+    } else {
+    let v1 = abs(a2);
+    let v2 = abs(a3);
+    let v3 = mul(ctx.constant(3), &v2);
+    let v4 = add(&v1, &v3);
+    let v5 = helper_0(&v4, ctx);
+    let v6 = mul(ctx.constant(3), &v5);
+    let v7 = add(ctx.constant(1), &v6);
+    let v8 = mul(ctx.constant(6), &v7);
+    let v9 = if truth(&v8) {
+    (*(&v1)).clone()
+    } else {
+    (*(&v2)).clone()
+    };
+    let v10 = mul(ctx.constant(3), &v9);
+    let v11 = abs(a4);
+    let v12 = abs(a5);
+    let v13 = mul(ctx.constant(3), &v12);
+    let v14 = add(&v11, &v13);
+    let v15 = helper_0(&v14, ctx);
+    let v16 = mul(ctx.constant(3), &v15);
+    let v17 = add(ctx.constant(1), &v16);
+    let v18 = mul(ctx.constant(6), &v17);
+    let v19 = if truth(&v18) {
+    (*(&v11)).clone()
+    } else {
+    (*(&v12)).clone()
+    };
+    let v20 = add(&v10, &v19);
+    let v21 = helper_0(&v20, ctx);
+    let v22 = mul(ctx.constant(3), &v21);
+    let v23 = add(ctx.constant(1), &v22);
+    let v24 = abs(a6);
+    let v25 = abs(a7);
+    let v26 = mul(ctx.constant(3), &v25);
+    let v27 = add(&v24, &v26);
+    let v28 = helper_0(&v27, ctx);
+    let v29 = mul(ctx.constant(3), &v28);
+    let v30 = add(ctx.constant(1), &v29);
+    let v31 = mul(ctx.constant(6), &v30);
+    let v32 = if truth(&v31) {
+    (*(&v24)).clone()
+    } else {
+    (*(&v25)).clone()
+    };
+    let v33 = add(&v10, &v32);
+    let v34 = helper_0(&v33, ctx);
+    let v35 = mul(ctx.constant(3), &v34);
+    let v36 = add(ctx.constant(1), &v35);
+    let v37 = mul(ctx.constant(13), &v23);
+    let v38 = mul(&v37, &v36);
+    let v39 = if truth(&v38) {
+    (*(a8)).clone()
+    } else {
+    let v40 = mul(ctx.constant(3), &v19);
+    let v41 = add(&v9, &v40);
+    let v42 = helper_0(&v41, ctx);
+    let v43 = mul(ctx.constant(3), &v42);
+    let v44 = add(ctx.constant(1), &v43);
+    let v45 = add(&v32, &v40);
+    let v46 = helper_0(&v45, ctx);
+    let v47 = mul(ctx.constant(3), &v46);
+    let v48 = add(ctx.constant(1), &v47);
+    let v49 = mul(ctx.constant(13), &v44);
+    let v50 = mul(&v49, &v48);
+    let v51 = if truth(&v50) {
+    (*(a9)).clone()
+    } else {
+    (*(a1)).clone()
+    };
+    (*(&v51)).clone()
+    };
+    (*(&v39)).clone()
+    };
+    let v52 = if truth(&v0) {
+    let v53 = if truth(a0) {
+    (*(a9)).clone()
+    } else {
+    let v54 = abs(a2);
+    let v55 = abs(a3);
+    let v56 = mul(ctx.constant(3), &v55);
+    let v57 = add(&v54, &v56);
+    let v58 = helper_0(&v57, ctx);
+    let v59 = mul(ctx.constant(3), &v58);
+    let v60 = add(ctx.constant(1), &v59);
+    let v61 = mul(ctx.constant(6), &v60);
+    let v62 = if truth(&v61) {
+    (*(&v54)).clone()
+    } else {
+    (*(&v55)).clone()
+    };
+    let v63 = mul(ctx.constant(3), &v62);
+    let v64 = abs(a4);
+    let v65 = abs(a5);
+    let v66 = mul(ctx.constant(3), &v65);
+    let v67 = add(&v64, &v66);
+    let v68 = helper_0(&v67, ctx);
+    let v69 = mul(ctx.constant(3), &v68);
+    let v70 = add(ctx.constant(1), &v69);
+    let v71 = mul(ctx.constant(6), &v70);
+    let v72 = if truth(&v71) {
+    (*(&v64)).clone()
+    } else {
+    (*(&v65)).clone()
+    };
+    let v73 = add(&v63, &v72);
+    let v74 = helper_0(&v73, ctx);
+    let v75 = mul(ctx.constant(3), &v74);
+    let v76 = add(ctx.constant(1), &v75);
+    let v77 = abs(a6);
+    let v78 = abs(a7);
+    let v79 = mul(ctx.constant(3), &v78);
+    let v80 = add(&v77, &v79);
+    let v81 = helper_0(&v80, ctx);
+    let v82 = mul(ctx.constant(3), &v81);
+    let v83 = add(ctx.constant(1), &v82);
+    let v84 = mul(ctx.constant(6), &v83);
+    let v85 = if truth(&v84) {
+    (*(&v77)).clone()
+    } else {
+    (*(&v78)).clone()
+    };
+    let v86 = add(&v63, &v85);
+    let v87 = helper_0(&v86, ctx);
+    let v88 = mul(ctx.constant(3), &v87);
+    let v89 = add(ctx.constant(1), &v88);
+    let v90 = mul(ctx.constant(13), &v76);
+    let v91 = mul(&v90, &v89);
+    let v92 = if truth(&v91) {
+    (*(a9)).clone()
+    } else {
+    let v93 = mul(ctx.constant(3), &v72);
+    let v94 = add(&v62, &v93);
+    let v95 = helper_0(&v94, ctx);
+    let v96 = mul(ctx.constant(3), &v95);
+    let v97 = add(ctx.constant(1), &v96);
+    let v98 = add(&v85, &v93);
+    let v99 = helper_0(&v98, ctx);
+    let v100 = mul(ctx.constant(3), &v99);
+    let v101 = add(ctx.constant(1), &v100);
+    let v102 = mul(ctx.constant(13), &v97);
+    let v103 = mul(&v102, &v101);
+    let v104 = if truth(&v103) {
+    (*(a1)).clone()
+    } else {
+    (*(a9)).clone()
+    };
+    (*(&v104)).clone()
+    };
+    (*(&v92)).clone()
+    };
+    let v105 = if truth(&v53) {
+    branch_53(a0, a2, a3, a4, a5, a6, a7, a10, a11, &v0, &v53, a12, ctx)
+    } else {
+    branch_54(a0, a2, a3, a4, a5, a6, a7, &v53, a10, a11, &v0, a12, ctx)
+    };
+    (*(&v105)).clone()
+    } else {
+    let v106 = if truth(a0) {
+    (*(a9)).clone()
+    } else {
+    let v107 = abs(a2);
+    let v108 = abs(a3);
+    let v109 = mul(ctx.constant(3), &v108);
+    let v110 = add(&v107, &v109);
+    let v111 = helper_0(&v110, ctx);
+    let v112 = mul(ctx.constant(3), &v111);
+    let v113 = add(ctx.constant(1), &v112);
+    let v114 = mul(ctx.constant(6), &v113);
+    let v115 = if truth(&v114) {
+    (*(&v107)).clone()
+    } else {
+    (*(&v108)).clone()
+    };
+    let v116 = mul(ctx.constant(3), &v115);
+    let v117 = abs(a4);
+    let v118 = abs(a5);
+    let v119 = mul(ctx.constant(3), &v118);
+    let v120 = add(&v117, &v119);
+    let v121 = helper_0(&v120, ctx);
+    let v122 = mul(ctx.constant(3), &v121);
+    let v123 = add(ctx.constant(1), &v122);
+    let v124 = mul(ctx.constant(6), &v123);
+    let v125 = if truth(&v124) {
+    (*(&v117)).clone()
+    } else {
+    (*(&v118)).clone()
+    };
+    let v126 = add(&v116, &v125);
+    let v127 = helper_0(&v126, ctx);
+    let v128 = mul(ctx.constant(3), &v127);
+    let v129 = add(ctx.constant(1), &v128);
+    let v130 = abs(a6);
+    let v131 = abs(a7);
+    let v132 = mul(ctx.constant(3), &v131);
+    let v133 = add(&v130, &v132);
+    let v134 = helper_0(&v133, ctx);
+    let v135 = mul(ctx.constant(3), &v134);
+    let v136 = add(ctx.constant(1), &v135);
+    let v137 = mul(ctx.constant(6), &v136);
+    let v138 = if truth(&v137) {
+    (*(&v130)).clone()
+    } else {
+    (*(&v131)).clone()
+    };
+    let v139 = add(&v116, &v138);
+    let v140 = helper_0(&v139, ctx);
+    let v141 = mul(ctx.constant(3), &v140);
+    let v142 = add(ctx.constant(1), &v141);
+    let v143 = mul(ctx.constant(13), &v129);
+    let v144 = mul(&v143, &v142);
+    let v145 = if truth(&v144) {
+    (*(a9)).clone()
+    } else {
+    let v146 = mul(ctx.constant(3), &v125);
+    let v147 = add(&v115, &v146);
+    let v148 = helper_0(&v147, ctx);
+    let v149 = mul(ctx.constant(3), &v148);
+    let v150 = add(ctx.constant(1), &v149);
+    let v151 = add(&v138, &v146);
+    let v152 = helper_0(&v151, ctx);
+    let v153 = mul(ctx.constant(3), &v152);
+    let v154 = add(ctx.constant(1), &v153);
+    let v155 = mul(ctx.constant(13), &v150);
+    let v156 = mul(&v155, &v154);
+    let v157 = if truth(&v156) {
+    (*(a1)).clone()
+    } else {
+    (*(a9)).clone()
+    };
+    (*(&v157)).clone()
+    };
+    (*(&v145)).clone()
+    };
+    let v158 = if truth(&v106) {
     branch_55(a0, a2, a3, a4, a5, a6, a7, a10, a11, &v0, &v106, a12, ctx)
+    } else {
+    branch_56(a0, a2, a3, a4, a5, a6, a7, a10, a11, &v0, &v106, a12, ctx)
     };
     (*(&v158)).clone()
     };

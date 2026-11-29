@@ -7,13 +7,17 @@ origin separation belongs to TIRust's tensor executor; these scalar outputs are
 the total poles, including the cancellation in a scaleless bubble.
 
 The committed Rust kernels are generated from oneloopmaster revision
-`a4b16f70f113202b491761a7c3da0b8f1e09ac60`, the revision TIRust `654045f` uses,
+`870387c945f255b3b3536d8d6d753c1bdf53110e`, the revision TIRust `6f470e1` uses,
 with Symbolica community `d0424f9e414d3007889f8a98b404a1b1a91b37a7`. Against the
-generation from `cdbc912ab7b8327a23fe5fc08ddb0c58b9d55a21` (TIRust `6ba4b53`), only
-the D0 kernel changes: oneloopmaster#25 keeps a soft three-mass box's labelling in
-its series (huashengshao/TIRust#81), which adds one branch. The A0, B0 and C0
-kernels and the constants are byte-identical to that generation and to the
-earlier ones from `07fc754f656c4744c9464f7c0f47d00b708b37e6` and
+generation from `a4b16f70f113202b491761a7c3da0b8f1e09ac60` (TIRust `654045f`), only
+the D0 kernel changes: the box charts at pseudo-thresholds of
+alphal00p/oneloopmaster#27, alphal00p/oneloopmaster#30 and
+alphal00p/oneloopmaster#31 add one branch (58 to 59). Against
+`cdbc912ab7b8327a23fe5fc08ddb0c58b9d55a21` (TIRust `6ba4b53`), alphal00p/oneloopmaster#25
+had added one, keeping a soft three-mass box's labelling in its series
+(huashengshao/TIRust#81). The A0, B0 and C0 kernels and the constants are
+byte-identical to those generations and to the earlier ones from
+`07fc754f656c4744c9464f7c0f47d00b708b37e6` and
 `bd703d09a78f7849a6b86a07096e6f222fc01193`. The generator requests only the Laurent
 tags `[-1, -2]` through the public `OneLoopExpressions::evaluator` and
 `RustEmitter` APIs. The kernels use oneloopmaster's public native numeric runtime.
