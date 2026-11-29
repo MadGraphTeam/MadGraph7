@@ -1106,8 +1106,10 @@ gives the fewest channels, but trains to lower unweighting efficiencies.</p></li
 </ul>
 </dd>
 <dt><code class="docutils literal notranslate"><span class="pre">channel_reduction_with_vegas</span></code> (<code class="docutils literal notranslate"><span class="pre">false</span></code>)</dt><dd><p><code class="docutils literal notranslate"><span class="pre">ew_channel_reduction</span></code> is meant for MadNIS, which trains poorly with many channels.
-By default it is skipped when the run is certain to use VEGAS: <code class="docutils literal notranslate"><span class="pre">madnis.enable</span> <span class="pre">=</span>
-<span class="pre">false</span></code>, or <code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code> for a 2 -&gt; 2 process. <code class="docutils literal notranslate"><span class="pre">true</span></code> applies it then as well.</p>
+By default it is skipped when the run is taken to use VEGAS: <code class="docutils literal notranslate"><span class="pre">madnis.enable</span> <span class="pre">=</span>
+<span class="pre">false</span></code>, or <code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code> unless a gridpack is built for three or more outgoing
+particles (auto mostly keeps VEGAS; a run it decides to train after the survey trains
+on the unreduced channels). <code class="docutils literal notranslate"><span class="pre">true</span></code> applies it then as well.</p>
 </dd>
 <dt><code class="docutils literal notranslate"><span class="pre">invariant_power</span></code> (<code class="docutils literal notranslate"><span class="pre">0.7</span></code>)</dt><dd><p>Exponent <span class="math notranslate nohighlight">\(p\)</span> of the <span class="math notranslate nohighlight">\(1/s^p\)</span> sampling of time-like invariants.</p>
 </dd>
@@ -1371,9 +1373,18 @@ restores them. The settings above, <code class="docutils literal notranslate"><s
 <p><a class="reference external" href="https://arxiv.org/abs/2212.06172">MadNIS</a> trains neural networks to improve the phase-space
 sampling. It needs PyTorch. <code class="docutils literal notranslate"><span class="pre">enable</span></code> can be <code class="docutils literal notranslate"><span class="pre">true</span></code>, <code class="docutils literal notranslate"><span class="pre">false</span></code> or <code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code>. In auto
 mode, MG7 surveys first and then decides for each subprocess. Processes with two outgoing
-particles never use MadNIS. Three outgoing particles use it if the survey is noisy, if more
-than a million events are requested or if a gridpack is built. Four or more outgoing
-particles always use it. Auto mode also sizes the networks and picks the learning rate.
+particles never use MadNIS, and a gridpack always does. Otherwise MG7 compares two
+estimates. The first is the training time, from the number of channels, the network
+settings and the CPU threads (on a GPU, from the time per survey point). The second is
+the event-generation time training would save, from the spread of the survey weights,
+the time per survey point and the subprocess’s share of the events. A subprocess trains
+only if the time saved is larger. The training estimate is a third of what was measured,
+so that MadNIS starts somewhat early rather than late. Training takes tens of seconds to
+a few minutes per subprocess on a CPU, so it rarely pays off below a million events.
+<code class="docutils literal notranslate"><span class="pre">p</span> <span class="pre">p</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span> <span class="pre">j</span> <span class="pre">j</span></code> at 10k events, for example, takes about 10 s with VEGAS alone
+against about 6 min with MadNIS. The log reports the two estimates. Set
+<code class="docutils literal notranslate"><span class="pre">enable</span> <span class="pre">=</span> <span class="pre">true</span></code> to train anyway. Auto mode also sizes the networks and picks the
+learning rate.
 The parameters marked <code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code> below are chosen this way, and setting one yourself
 overrides this.</p>
 <p>Start tuning with <code class="docutils literal notranslate"><span class="pre">train_batches</span></code> and <code class="docutils literal notranslate"><span class="pre">batch_size_per_channel</span></code>. Next try <code class="docutils literal notranslate"><span class="pre">lr</span></code> and the
