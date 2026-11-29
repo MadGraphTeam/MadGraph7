@@ -1000,14 +1000,26 @@ mod tests {
                 "{}",
                 refused.message()
             );
-            assert!(refused.message().contains("or evaluate at a higher precision"));
+            assert!(
+                refused
+                    .message()
+                    .contains("or evaluate at a higher precision")
+            );
         }
-        guards.check_points(&names, &values, &scales, Some(1), 160).unwrap();
+        guards
+            .check_points(&names, &values, &scales, Some(1), 160)
+            .unwrap();
         let card = [Rational::from((47, 10)), Rational::from(0)];
-        guards.check_points(&names, &card, &scales, Some(1), 53).unwrap();
+        guards
+            .check_points(&names, &card, &scales, Some(1), 53)
+            .unwrap();
         // Overflow likewise.
         let huge = [Rational::from(10).pow(200), Rational::from(0)];
-        assert!(guards.check_points(&names, &huge, &scales, Some(1), 53).is_err());
+        assert!(
+            guards
+                .check_points(&names, &huge, &scales, Some(1), 53)
+                .is_err()
+        );
     }
 
     #[test]
@@ -1025,7 +1037,11 @@ mod tests {
         );
         let zero = [Rational::from(0), Rational::from(0)];
         let refused = guards.refused_scales(&names, &zero, &scales, Some(1), 53);
-        assert!(refused.iter().all(|r| r.as_deref().is_some_and(|t| t.contains("makes x0 vanish"))));
+        assert!(
+            refused
+                .iter()
+                .all(|r| r.as_deref().is_some_and(|t| t.contains("makes x0 vanish")))
+        );
     }
 
     #[test]

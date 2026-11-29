@@ -2816,13 +2816,9 @@ impl TreeProgram {
     ) -> Vec<Option<String>> {
         let program = &self.parameters;
         match &program.guards {
-            Some(guards) if values.len() == program.names.len() => guards.refused_scales(
-                &program.names,
-                values,
-                scales,
-                program.scale,
-                precision,
-            ),
+            Some(guards) if values.len() == program.names.len() => {
+                guards.refused_scales(&program.names, values, scales, program.scale, precision)
+            }
             _ => vec![None; scales.len()],
         }
     }

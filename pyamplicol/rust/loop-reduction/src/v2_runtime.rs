@@ -2007,7 +2007,9 @@ impl V2Runtime {
                 .process
                 .trees
                 .counterterm_scale_refusals(&values, scales, bits);
-            let kept: Vec<usize> = (0..momenta.len()).filter(|&i| refused[i].is_none()).collect();
+            let kept: Vec<usize> = (0..momenta.len())
+                .filter(|&i| refused[i].is_none())
+                .collect();
             let saved = std::mem::take(&mut self.uncertified);
             let whole = if kept.is_empty() {
                 Ok(Vec::new())
