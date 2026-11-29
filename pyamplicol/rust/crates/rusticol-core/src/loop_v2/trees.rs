@@ -3360,8 +3360,8 @@ impl TreeProgram {
     /// run gives the block rows, the counterterm kets and the external-field
     /// insertions' Born ket, and `loop_born` the Born interference of the
     /// physical bra with the loop-side ket. The vectors need the full tree
-    /// kernels (the caller's slice generation; the transverse Yang-Mills
-    /// kernel assumes conserved currents). Observable columns are refused
+    /// kernels (the complete Yang-Mills vertex, the only one a model lowers:
+    /// the currents they feed are not conserved). Observable columns are refused
     /// with loop-side sources (they run the inclusive outputs).
     ///
     /// The batch is filled `fill_points` points at a time
