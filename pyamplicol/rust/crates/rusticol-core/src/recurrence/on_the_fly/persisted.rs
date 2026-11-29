@@ -1487,6 +1487,18 @@ impl<R: OnTheFlyPreparedExecutorResolver> PersistedHelicityFamilyExecutorV1<R> {
         }
     }
 
+    /// Active workspace's descriptor identity (current arena address, stride) and retained count.
+    #[cfg(test)]
+    fn active_workspace_identity(&self) -> Option<(usize, u32, usize)> {
+        self.family.as_ref().map(|family| {
+            (
+                family.workspace.current_re.as_ptr().addr(),
+                family.workspace.point_stride,
+                1 + family.alternates.len(),
+            )
+        })
+    }
+
     /// Bytes of the retained workspaces (current, amplitude and momentum arenas).
     pub(crate) fn workspace_bytes(&self) -> u64 {
         self.family.as_ref().map_or(0, |family| {
@@ -1906,17 +1918,26 @@ impl<R: OnTheFlyPreparedExecutorResolver> PersistedHelicityFamilyExecutorV1<R> {
             return Ok(None);
         };
         let reference_helicity_id = *reference_helicity_id;
+        let class = point_count
+            .checked_next_power_of_two()
+            .unwrap_or(point_count)
+            .min(maximum_capacity)
+            .max(point_count);
+        // Classes below the aligned stride share one workspace (same stride, so the
+        // SymJIT descriptor identity no longer flips between W2/W4/W8).
         let target_capacity = if point_count == 1 {
             1
         } else {
-            point_count
-                .checked_next_power_of_two()
-                .unwrap_or(point_count)
+            class
+                .max(checked_aligned_point_stride(point_count)?)
                 .min(maximum_capacity)
                 .max(point_count)
         };
+        let oversized_limit = class
+            .saturating_mul(WHOLE_PLAN_WORKSPACE_OVERSIZE)
+            .max(target_capacity);
         if self.family.as_ref().is_some_and(|family| family.whole_plan) {
-            self.arrange_whole_plan_workspace(point_count, target_capacity)?;
+            self.arrange_whole_plan_workspace(point_count, target_capacity, oversized_limit)?;
             self.bind_counters.warm_hits += 1;
             self.active_cache_hit = true;
             return Ok(Some(true));
@@ -1991,12 +2012,13 @@ impl<R: OnTheFlyPreparedExecutorResolver> PersistedHelicityFamilyExecutorV1<R> {
     }
 
     /// Make the whole-plan family's active workspace fit `point_count`: one
-    /// point runs packed when capable, more points on a tiled workspace at most
-    /// 4x their capacity class (retained workspaces are swapped in first).
+    /// point runs packed when capable, more points on a tiled workspace of at
+    /// most `oversized_limit` lanes (retained workspaces are swapped in first).
     fn arrange_whole_plan_workspace(
         &mut self,
         point_count: u32,
         target_capacity: u32,
+        oversized_limit: u32,
     ) -> RusticolResult<()> {
         let layout = self
             .layout
@@ -2008,7 +2030,6 @@ impl<R: OnTheFlyPreparedExecutorResolver> PersistedHelicityFamilyExecutorV1<R> {
             .ok_or_else(|| integrity("persisted whole-plan family disappeared"))?;
         let packed_singleton = point_count == 1 && family.packed_singleton_capable;
         // A tile far larger than the call strides its points over many pages (G5).
-        let oversized_limit = target_capacity.saturating_mul(WHOLE_PLAN_WORKSPACE_OVERSIZE);
         let fits = |workspace: &PersistedHelicityWorkspaceV1| {
             workspace.logical_point_capacity >= point_count
                 && !(packed_singleton && workspace.point_stride != 1)
@@ -2034,7 +2055,10 @@ impl<R: OnTheFlyPreparedExecutorResolver> PersistedHelicityFamilyExecutorV1<R> {
             target_capacity,
             family.packed_singleton_capable,
         )?;
-        self.invalidate_exposed_row_tables()?;
+        // Only a dropped workspace can leave stale tables; retained ones stay alive.
+        if family.alternates.len() >= WHOLE_PLAN_WORKSPACE_ALTERNATES {
+            self.invalidate_exposed_row_tables()?;
+        }
         let family = self
             .family
             .as_mut()
@@ -3268,6 +3292,126 @@ mod tests {
         assert_eq!((counters.cold_whole_plan, counters.resizes), (1, 1));
     }
 
+    fn fresh_probe_executor() -> PersistedHelicityFamilyExecutorV1<ProbeResolver> {
+        let mut executor = PersistedHelicityFamilyExecutorV1::new(probe_resolver(true));
+        executor.set_parameter_planes(&[4.0], &[-2.0]).unwrap();
+        executor
+    }
+
+    type WholePlanCallTrace = (usize, u32, Vec<u64>, Vec<u64>);
+
+    fn run_whole_plan_call(
+        executor: &mut PersistedHelicityFamilyExecutorV1<ProbeResolver>,
+        point_count: usize,
+        maximum_capacity: u32,
+    ) -> WholePlanCallTrace {
+        let plan = all_flow_plan();
+        let dispatch = all_flow_dispatch_listing(&plan, false);
+        let input = point_input(point_count);
+        let lanes = (0..point_count)
+            .map(|point| ((point * 7 + point_count) % 2) as u32)
+            .collect::<Vec<_>>();
+        executor
+            .prepare_whole_plan(
+                &plan,
+                &dispatch,
+                4,
+                &[true, true],
+                point_count as u32,
+                maximum_capacity,
+            )
+            .unwrap()
+            .unwrap();
+        let (address, stride, _) = executor.active_workspace_identity().unwrap();
+        let tile = executor
+            .execute_tile_lanes_unprofiled(&input, &lanes, point_count as u32)
+            .unwrap();
+        let bits = |values: &[f64]| values.iter().map(|value| value.to_bits()).collect();
+        (
+            address,
+            stride,
+            bits(&tile.destination_re(0).unwrap()[..point_count]),
+            bits(&tile.destination_im(0).unwrap()[..point_count]),
+        )
+    }
+
+    /// A call's workspace identity and values do not depend on the calls before it:
+    /// after warm-up every tiled call runs on one workspace, with no invalidation.
+    #[test]
+    fn whole_plan_call_sequence_does_not_change_workspace_or_values() {
+        let sequences: [&[usize]; 4] = [
+            &[1, 2, 5, 2, 1, 3, 4],
+            &[3, 2, 5, 3, 1],
+            &[8, 1, 2, 7, 1, 6],
+            &[2, 1, 2, 1, 8, 4],
+        ];
+        let alone =
+            |point_count: usize| run_whole_plan_call(&mut fresh_probe_executor(), point_count, 8);
+        for sequence in sequences {
+            let mut executor = fresh_probe_executor();
+            let mut tiled = None;
+            let mut warm = None;
+            for pass in 0..3 {
+                for &point_count in sequence {
+                    let (address, stride, re, im) =
+                        run_whole_plan_call(&mut executor, point_count, 8);
+                    let reference = alone(point_count);
+                    assert_eq!(
+                        (stride, &re, &im),
+                        (reference.1, &reference.2, &reference.3)
+                    );
+                    if point_count > 1 {
+                        assert_eq!(stride, 8, "every tiled call keeps the aligned stride");
+                        assert_eq!(*tiled.get_or_insert(address), address, "{sequence:?}");
+                    } else {
+                        assert_eq!(stride, 1);
+                    }
+                }
+                let (_, _, retained) = executor.active_workspace_identity().unwrap();
+                assert!(
+                    retained <= 2,
+                    "packed + one tiled workspace, got {retained}"
+                );
+                let state = (
+                    executor.bind_counters().resizes,
+                    executor.resolver().invalidations.get(),
+                );
+                assert_eq!(state.1, 0, "no workspace was dropped: {sequence:?}");
+                if pass > 0 {
+                    assert_eq!(Some(state), warm, "steady state is reached after one pass");
+                }
+                warm = Some(state);
+            }
+        }
+    }
+
+    /// Workspace creation invalidates exposed row tables only when it drops an
+    /// alternate (an address a later workspace may reuse).
+    #[test]
+    fn whole_plan_resize_invalidates_only_when_a_workspace_is_dropped() {
+        let mut executor = fresh_probe_executor();
+        for (point_count, retained, invalidations) in [
+            (1usize, 1usize, 0u32),
+            (2, 2, 0),
+            (16, 3, 0),
+            (64, 3, 1),
+            (1, 3, 2),
+            (16, 3, 2),
+        ] {
+            let (_, _, re, im) = run_whole_plan_call(&mut executor, point_count, 64);
+            let (_, _, alone_re, alone_im) =
+                run_whole_plan_call(&mut fresh_probe_executor(), point_count, 64);
+            assert_eq!((re, im), (alone_re, alone_im));
+            assert_eq!(executor.active_workspace_identity().unwrap().2, retained);
+            assert_eq!(
+                executor.resolver().invalidations.get(),
+                invalidations,
+                "after a {point_count}-point call"
+            );
+        }
+        assert_eq!(executor.bind_counters().resizes, 4);
+    }
+
     #[test]
     fn whole_plan_binds_once_across_helicities() {
         let plan = all_flow_plan();
@@ -3310,8 +3454,8 @@ mod tests {
         assert_eq!(strides[2], 1);
         assert_eq!(strides[5], 1);
         assert!(strides[1] >= 4 && strides[4] >= 8);
-        // Tiled growth is power-of-two: 1 (packed), 4, 8.
-        assert_eq!(counters.resizes, 2);
+        // Sub-stride classes share the aligned tile: 1 (packed), then 8 only.
+        assert_eq!(counters.resizes, 1);
         assert!(executor.workspace_bytes() > 0);
         // A per-helicity prepare replaces the whole-plan family (cold), and back.
         assert!(!executor.prepare(&plan, &dispatch, 0, 4, 1).unwrap());
