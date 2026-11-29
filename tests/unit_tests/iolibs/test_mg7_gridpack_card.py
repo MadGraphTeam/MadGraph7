@@ -19,7 +19,8 @@ def _run_card(**sections):
     removes one)."""
     import madgraph.various.banner as banner_mod
     card = banner_mod.RunCardMG7()
-    data = {key: dict(card[key]) for key in ("run", "generation", "gridpack", "amplicol")}
+    data = {key: dict(card[key])
+            for key in ("run", "output", "generation", "gridpack", "amplicol")}
     data["generation"]["max_overweight_truncation"] = 0.001
     for key, value in sections.items():
         if value is None:

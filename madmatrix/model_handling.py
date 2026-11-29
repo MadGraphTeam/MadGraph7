@@ -1177,6 +1177,17 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
                             denominator = self.running_denominator_in_denom_precision()
                         mydict['denom'] = self.denominator_in_denom_precision(
                                                denominator)
+                        if mydict['denom'] == denominator and not aloha.loop_mode and \
+                                re.search(r'\b(?:TMP|FCT)\d+\b', denominator) and \
+                                not self._arithmetic_only.match(self._fp_constant.sub(
+                                    ' ', self._tmp_ref.sub(' ', denominator))):
+                            # the TMPs are at vertex precision: a denominator
+                            # which also holds masses, widths or cI (the P1L
+                            # polarised propagator, with its i M W term) is
+                            # rebuilt from the momenta in denominator precision,
+                            # otherwise FPTYPE=v divides a cxtype_denom_sv by a
+                            # cxtype_amp_sv, which does not compile
+                            mydict['denom'] = self.running_denominator_in_denom_precision()
                         out.write('    %s = %s;\n' % (mydict['declnamedenom'], prop('( %s )' % mydict['denom'])))
                 else:
                     if arith_doubleexpansion:

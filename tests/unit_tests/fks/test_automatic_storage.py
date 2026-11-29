@@ -162,6 +162,9 @@ end function
 double precision function get_virtual_a0Gmu_conv(i,j,k,born)
 error stop 'unexpected conversion'
 end function
+integer function ml_get_ret_code_library()
+ml_get_ret_code_library=0
+end function
 ''')
             self.compile_and_run(work, work / 'params.f90', work / 'virtual.f',
                                  work / 'driver.f90')

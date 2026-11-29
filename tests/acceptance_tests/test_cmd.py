@@ -1993,7 +1993,7 @@ class TestCmdShell2(unittest.TestCase,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               cwd=proc_dir)
         self.assertEqual(0, make.returncode, make.stdout.decode(errors='replace')[-3000:])
-        lib = glob.glob(pjoin(self.out_dir, 'lib', 'libmadmatrix_P*_scalar.so'))[0]
+        lib = glob.glob(pjoin(self.out_dir, 'lib', 'libmadmatrix_*P[0-9]*_scalar_d.so'))[0]
         card = pjoin(self.out_dir, 'Cards', 'param_card.dat')
         helper = pjoin(self.out_dir, 'umami_two_to_one.py')
         with open(helper, 'w') as fsock:
@@ -2030,7 +2030,7 @@ class TestCmdShell2(unittest.TestCase,
 
                 first = evaluate(point((0, 0, 1)))
                 print(json.dumps({
-                    'good': lib.madmatrix_good_helicity_count(),
+                    'good': lib.madmatrix_good_helicity_count(handle),
                     'me': [first] + [evaluate(point(a, b)) for a, b in
                                      (((1, 0, 0), 0.), ((0, 1, 0), 0.), ((0, 0, 1), 0.6))]}))
                 '''))
@@ -2065,7 +2065,7 @@ class TestCmdShell2(unittest.TestCase,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               cwd=proc_dir)
         self.assertEqual(0, make.returncode, make.stdout.decode(errors='replace')[-3000:])
-        lib = glob.glob(pjoin(self.out_dir, 'lib', 'libmadmatrix_P*_scalar.so'))[0]
+        lib = glob.glob(pjoin(self.out_dir, 'lib', 'libmadmatrix_*P[0-9]*_scalar_d.so'))[0]
         card = pjoin(self.out_dir, 'Cards', 'param_card.dat')
         helper = pjoin(self.out_dir, 'umami_below_threshold.py')
         with open(helper, 'w') as fsock:
@@ -2103,7 +2103,7 @@ class TestCmdShell2(unittest.TestCase,
                     return me[0]
 
                 evaluate(point(float(sys.argv[3])))
-                print(json.dumps({'good': lib.madmatrix_good_helicity_count(),
+                print(json.dumps({'good': lib.madmatrix_good_helicity_count(handle),
                                   'me': evaluate(point(0.6))}))
                 '''))
         runs = []
@@ -3186,8 +3186,12 @@ int main(int argc, char** argv){
         propagators, and the unitary propagator wrote 1/M^2 into a real OM.
         u u~ > w+ w- has a Z propagator (a complex mass, and OM in the unitary
         gauge) and the two drivers evaluate the same RAMBO point (massless
-        initial state). The default mixed-precision build puts the backends
-        ~1e-7 apart; in double precision they agree to 1e-15."""
+        initial state). In double precision (FPTYPE=d) they agree to 1e-15.
+        The default mixed-precision build (FPTYPE=v) has to compile too; in
+        the unitary gauge it is only as good as single precision (~1e-5 on
+        u u~ > w+ w-, the same without the complex-mass scheme): the error is
+        in the p^mu p^nu / M^2 cancellation of the numerator, not in the
+        denominators it keeps in double."""
 
         import aloha
         saved = (aloha.complex_mass, aloha.unitary_gauge)
@@ -3199,7 +3203,8 @@ int main(int argc, char** argv){
         devnull = open(os.devnull, 'w')
         self.addCleanup(devnull.close)
 
-        def get_value(output_format, check_exe):
+        def get_value(output_format, check_exe, builds=((),)):
+            """the matrix elements of each build (extra make arguments)"""
             if os.path.isdir(self.out_dir):
                 shutil.rmtree(self.out_dir)
             self.do('output %s %s -f' % (output_format, self.out_dir))
@@ -3212,14 +3217,20 @@ int main(int argc, char** argv){
             proc_root = pjoin(self.out_dir, 'SubProcesses')
             proc_dir = pjoin(proc_root, [d for d in sorted(os.listdir(proc_root))
                                          if d.startswith('P')][0])
-            self.assertEqual(subprocess.call(target, stdout=devnull, stderr=devnull,
-                                             cwd=proc_dir), 0,
-                             '%s does not compile in the complex-mass scheme' % output_format)
-            out = subprocess.check_output('%s 1000' % check_exe, shell=True,
-                                          cwd=proc_dir).decode()
-            found = me_re.findall(out)
-            self.assertTrue(found, '%s produced no matrix element' % output_format)
-            return [float(v) for v in found]
+            values = []
+            for make_args in builds:
+                subprocess.call(['make', 'clean'], stdout=devnull, stderr=devnull,
+                                cwd=proc_dir)
+                self.assertEqual(subprocess.call(target + list(make_args), stdout=devnull,
+                                                 stderr=devnull, cwd=proc_dir), 0,
+                                 '%s %s does not compile in the complex-mass scheme'
+                                 % (output_format, ' '.join(make_args)))
+                out = subprocess.check_output('%s 1000' % check_exe, shell=True,
+                                              cwd=proc_dir).decode()
+                found = me_re.findall(out)
+                self.assertTrue(found, '%s produced no matrix element' % output_format)
+                values.append([float(v) for v in found])
+            return values
 
         self.do('set auto_gauge False')
         self.do('set complex_mass_scheme True')
@@ -3232,10 +3243,12 @@ int main(int argc, char** argv){
                 self.do('set gauge %s' % gauge)
                 self.do('import model sm')
                 self.do('generate %s' % process)
-                fortran = get_value('standalone_fortran', './check')
-                madmatrix = get_value('standalone', './check_sa.exe')
+                fortran, = get_value('standalone_fortran', './check')
+                double, default = get_value('standalone', './check_sa.exe',
+                                            builds=(('FPTYPE=d',), ()))
                 self.assertGreater(max(abs(v) for v in fortran), 1e-6, process)
-                self._assert_me_lists_close(madmatrix, fortran, rtol=1e-6)
+                self._assert_me_lists_close(double, fortran, rtol=1e-10)
+                self._assert_me_lists_close(default, fortran, rtol=1e-4)
         finally:
             self.do('set complex_mass_scheme False')
             self.do('set gauge unitary')
