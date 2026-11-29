@@ -518,7 +518,11 @@ class AmplicolSubprocess(MadgraphSubprocess):
             return 0.0 if name == "ZERO" else float(get(abs(pdg)))
 
         classes, keys, flavor_classes = [], {}, []
-        for flavor in self.meta["flavors"]:
+        # The base class builds the scale before __init__ drops the flavours
+        # lc_flavors leaves out: a class per flavour the integrand samples,
+        # in its order, so that its flavour index picks the right class.
+        flavors = lc_flavors(self.meta, lc_flavor_mode(self.process.run_card))["flavors"]
+        for flavor in flavors:
             pdgs = tuple(flavor["options"][0])
             flow = None
             if self.meta["color_flows"]:
@@ -554,6 +558,7 @@ class AmplicolSubprocess(MadgraphSubprocess):
                     ],
                 ))
             flavor_classes.append(keys[key])
+        self.mlm_flavor_count = len(flavor_classes)
         return ms.MLMClustering(
             classes,
             flavor_classes,
@@ -717,6 +722,13 @@ class AmplicolSubprocess(MadgraphSubprocess):
         )
 
     def build_integrands(self, *args, **kwargs) -> list:
+        flavor_count = getattr(self, "mlm_flavor_count", None)
+        if flavor_count is not None and flavor_count != len(self.meta["flavors"]):
+            # the MLM clustering maps the integrand's flavour index to a class
+            raise RuntimeError(
+                f"the MLM clustering has {flavor_count} flavours, the [amplicol] "
+                f"integrand {len(self.meta['flavors'])}"
+            )
         integrands = super().build_integrands(*args, **kwargs)
         for integrand in integrands:
             if len(self.meta["flavors"]) > 1:

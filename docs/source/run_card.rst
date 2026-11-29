@@ -578,8 +578,9 @@ elements from AmpliCol instead of Feynman diagrams. They are integrated at leadi
 one colour ordering at a time, over colour-ordered phase-space mappings. A second pass
 then re- or unweights the events to full colour with the ratio of the full-colour to the
 leading-colour matrix element, summed over the colour orderings, at the helicity of the
-event. These subprocesses run on CPUs only, and MG7 does not turn MLM merging on by itself
-for an output that has them.
+event. These subprocesses run on CPUs only. Several jet multiplicities turn MLM merging on
+as for the other subprocesses; the clustering follows the planar diagrams of each event's
+leading-colour flow.
 
 ``color_accuracy`` (``"full"``)
     ``"full"`` corrects the events to full colour in the second pass. ``"lc"`` keeps the

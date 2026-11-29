@@ -7789,12 +7789,19 @@ class RunCardMG7(RunCard):
         #                 (|p^2| + m^2) / ((p^2 - m^2)^2 + m^2 Gamma^2): the
         #                 Breit-Wigner of sde_strategy = "denominators" near a
         #                 pole, 1/|p^2| for a massless line, as such a line
-        #                 contributes to |A_i|^2. The clustering draws it from
-        #                 the momenta, before the matrix element, which then
-        #                 needs no diagram weights: it works for [amplicol]
-        #                 (the planar diagrams of the event's colour flow) and
-        #                 costs no extra evaluation.
-        #   "auto":       "amplitude" for madmatrix, "propagator" for [amplicol].
+        #                 contributes to |A_i|^2, times alpha_s / alpha for
+        #                 each QCD vertex the diagram has more than another
+        #                 (its couplings in |A_i|^2), among the diagrams that
+        #                 exist for the event's flavours. The clustering draws
+        #                 it from the momenta, before the matrix element, which
+        #                 then needs no diagram weights: it works for
+        #                 [amplicol] (the planar diagrams of the event's colour
+        #                 flow) and costs no extra evaluation. The colour of
+        #                 a madmatrix event is still drawn by |A_i|^2 (as
+        #                 madevent's sde_strategy 1), apart from the history.
+        #   "auto":       "amplitude" for madmatrix, "propagator" for [amplicol],
+        #                 and "propagator" throughout an output that has
+        #                 [amplicol] subprocesses.
         self.add_toml_param('beam', 'clustering_diagram_weight', "auto",
             allowed=['auto', 'amplitude', 'propagator'],
             comment="how clustering_history diagram / madevent picks an event's diagram",
@@ -10277,10 +10284,13 @@ class RunCardMG7(RunCard):
     # setclscales' hard-coded 2 GeV floor. jet_radius, max_jet_flavor and
     # mlm_shower_start are not here: madevent has them as run_card
     # parameters too (d, maxjetflavor, mlm_shower_start).
+    # clustering_diagram_weight "auto" is |A_i|^2 (madevent's sde_strategy 1)
+    # wherever the matrix element has it; "amplitude" would stop [amplicol].
     _MLM_MADEVENT = collections.OrderedDict([
         ('beam.scale_scheme', 'madevent'),
         ('beam.clustering_measure', 'madevent'),
         ('beam.clustering_history', 'madevent'),
+        ('beam.clustering_diagram_weight', 'auto'),
         ('beam.jet_scale_scheme', 'production'),
         ('beam.parton_line_scheme', 'goodjet'),
         ('beam.alphas_reweighting', 'per_vertex'),

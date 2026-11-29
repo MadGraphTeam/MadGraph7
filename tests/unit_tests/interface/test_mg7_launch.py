@@ -2552,6 +2552,14 @@ class MG7CkkwlMergingCutTest(unittest.TestCase):
         self.assertEqual(weight(card), 'amplitude')
         with self.assertRaises(RuntimeError):
             weight(card, amplitudes=False)
+        # an output with [amplicol] subprocesses: auto draws every history
+        # from the propagators, so that one merged sample picks them alike;
+        # an explicit choice stays as it is
+        self.assertEqual(weight(card, amplicol_output=True), 'amplitude')
+        card.set('beam.clustering_diagram_weight', 'auto')
+        self.assertEqual(weight(card, amplicol_output=True), 'propagator')
+        self.assertEqual(
+            weight(card, amplitudes=False, amplicol_output=True), 'propagator')
 
 
 @unittest.skipUnless(mg7_bootstrap.madspace_is_installed(),

@@ -733,16 +733,99 @@ int same_flavor_legs(
     return word;
 }
 
+// The number of QCD vertices of a diagram given by its lines, or -1 when they
+// do not make a tree of 3-point vertices (or carry no pdg ids). A vertex is QCD
+// when its three lines carry colour, as find_clusterings decides, a line of
+// pdg id 0 counted as coloured. Each internal line is taken by its side
+// without beam 1 (a t-channel line by its beam 2 side): the vertex below it
+// joins the largest lines and legs inside that side, and the vertex of beam 1
+// those of every other leg.
+int diagram_qcd_vertices(
+    const std::vector<std::pair<int, LineMeta>>& lines,
+    std::size_t n_ext,
+    const std::vector<LineMeta>& leg_meta,
+    const std::unordered_map<int, int>& pdg_color_types,
+    bool have_pdg_ids
+) {
+    if (!have_pdg_ids) {
+        return -1;
+    }
+    int full = (1 << n_ext) - 1;
+    auto size = [](int mask) { return std::popcount(static_cast<unsigned int>(mask)); };
+    std::map<int, int> line_pdgs;
+    for (auto& [mask, meta] : lines) {
+        int side = (mask & 1) ? full ^ mask : mask;
+        if (size(side) >= 2 && size(full ^ side) >= 2) {
+            line_pdgs.emplace(side, meta.pdg_id);
+        }
+    }
+    // what a vertex can join: the internal lines and the legs but beam 1
+    std::vector<int> parts;
+    for (auto& [side, pdg_id] : line_pdgs) {
+        parts.push_back(side);
+    }
+    for (std::size_t leg = 1; leg < n_ext; ++leg) {
+        parts.push_back(1 << leg);
+    }
+    std::stable_sort(parts.begin(), parts.end(), [&](int a, int b) {
+        return size(a) > size(b);
+    });
+    auto colored = [&](int part) {
+        int pdg_id = size(part) == 1 ? leg_meta.at(part).pdg_id : line_pdgs.at(part);
+        return pdg_id == 0 || is_colored_pdg(pdg_id, pdg_color_types);
+    };
+    std::vector<int> parents;
+    for (auto& [side, pdg_id] : line_pdgs) {
+        parents.push_back(side);
+    }
+    int qcd = 0;
+    for (int parent : parents) {
+        int covered = 0, children = 0;
+        bool all_colored = colored(parent);
+        // the lines and legs just below: the largest inside, as the lines of a
+        // tree are nested or disjoint
+        for (int part : parts) {
+            if (part != parent && (part & ~parent) == 0 && (part & covered) == 0) {
+                covered |= part;
+                ++children;
+                all_colored = all_colored && colored(part);
+            }
+        }
+        if (covered != parent || children != 2) {
+            return -1;
+        }
+        qcd += all_colored;
+    }
+    // beam 1's vertex
+    int covered = 0, children = 0;
+    int beam_pdg = leg_meta.at(1).pdg_id;
+    bool all_colored = beam_pdg == 0 || is_colored_pdg(beam_pdg, pdg_color_types);
+    for (int part : parts) {
+        if ((part & covered) == 0) {
+            covered |= part;
+            ++children;
+            all_colored = all_colored && colored(part);
+        }
+    }
+    if (covered != (full ^ 1) || children != 2) {
+        return -1;
+    }
+    return qcd + all_colored;
+}
+
 // The table kernel_mlm_clustering draws the diagram of an event from under
-// ClusteringDiagramWeight::propagator (draw_diagram in kernels/mlm.hpp),
-// appended to the machine; returns its offset. Layout: the root of the history
-// over every diagram, the diagram count, the offset of the propagator masses
-// and widths in the kernel parameters, the count of distinct propagators and
-// two words for each: mask | index << 12 (index into those masses and widths,
-// one based, zero for a massless line without width) and its
-// same_flavor_legs; then per diagram its root, its propagator count and the
-// position of each of its propagators in that list, in the diagram's order. A
-// propagator is listed once: a t-channel line by its beam 2 side.
+// ClusteringDiagramWeight::propagator, appended to the machine as draw_diagram
+// in kernels/mlm.hpp lays it out; returns its offset. The distinct propagators
+// come once each: mask | index << 12 (index into prop_masses and prop_widths,
+// one based, zero for a massless line without width) and their
+// same_flavor_legs, a t-channel line by its beam 2 side. diagram_flavors gives
+// per diagram index the flavour indices it exists for; a diagram that lists
+// fewer than all of them gets a flavour mask. Each diagram then has its root,
+// its index, the position of its flavour mask (-1: every flavour), its number
+// of QCD vertices less the largest of the table (0 throughout when one is not
+// known), and the positions of its propagators, in the diagram's order.
+// needs_flavors is set when the table can rule a diagram out by the flavours
+// of the event.
 me_int_t append_pick_table(
     std::vector<me_int_t>& machine,
     me_int_t union_root,
@@ -750,24 +833,71 @@ me_int_t append_pick_table(
     const std::vector<std::pair<std::size_t, me_int_t>>& diagram_roots,
     std::size_t n_ext,
     const std::vector<LineMeta>& leg_meta,
+    const std::unordered_map<int, int>& pdg_color_types,
+    bool have_pdg_ids,
+    const std::map<std::size_t, std::vector<me_int_t>>& diagram_flavors,
     std::vector<double>& prop_masses,
     std::vector<double>& prop_widths,
-    std::map<std::pair<double, double>, int>& prop_indices
+    std::map<std::pair<double, double>, int>& prop_indices,
+    bool& needs_flavors
 ) {
+    // as kernels/mlm.hpp DRAW_FLAVOR_BITS
+    constexpr me_int_t flavor_bits = 31;
     std::map<std::size_t, me_int_t> roots(diagram_roots.begin(), diagram_roots.end());
     int full = (1 << n_ext) - 1;
-    std::vector<me_int_t> body;
-    me_int_t count = 0;
+    std::set<me_int_t> all_flavors;
+    for (auto& [diag_index, flavors] : diagram_flavors) {
+        all_flavors.insert(flavors.begin(), flavors.end());
+    }
+    me_int_t flavor_words =
+        all_flavors.empty() ? 0 : *all_flavors.rbegin() / flavor_bits + 1;
+    struct Entry {
+        me_int_t root;
+        me_int_t index;
+        me_int_t flavors;
+        int qcd_vertices;
+        std::vector<me_int_t> positions;
+    };
+    std::vector<Entry> entries;
     std::set<std::size_t> listed;
-    // the distinct propagators, two words each, and their positions
-    std::vector<me_int_t> line_words;
+    // the distinct propagators, two words each, and their positions; the same
+    // for the distinct flavour masks
+    std::vector<me_int_t> line_words, mask_words;
     std::map<std::pair<me_int_t, me_int_t>, me_int_t> line_positions;
+    std::map<std::vector<me_int_t>, me_int_t> mask_positions;
     for (auto& [diag_index, lines] : diagram_lines) {
         auto root = roots.find(diag_index);
         if (root == roots.end() || !listed.insert(diag_index).second) {
             continue;
         }
-        std::vector<me_int_t> positions;
+        Entry entry{
+            .root = root->second,
+            .index = static_cast<me_int_t>(diag_index),
+            .flavors = -1,
+            .qcd_vertices = diagram_qcd_vertices(
+                lines, n_ext, leg_meta, pdg_color_types, have_pdg_ids
+            ),
+            .positions = {},
+        };
+        auto flavors = diagram_flavors.find(diag_index);
+        if (flavors != diagram_flavors.end()) {
+            std::set<me_int_t> active(flavors->second.begin(), flavors->second.end());
+            if (active != all_flavors) {
+                std::vector<me_int_t> words(flavor_words, 0);
+                for (me_int_t flavor : active) {
+                    words.at(flavor / flavor_bits) |= 1 << (flavor % flavor_bits);
+                }
+                auto position = mask_positions.find(words);
+                if (position == mask_positions.end()) {
+                    auto next = static_cast<me_int_t>(mask_positions.size());
+                    position = mask_positions.emplace(words, next).first;
+                    mask_words.insert(mask_words.end(), words.begin(), words.end());
+                }
+                entry.flavors = position->second;
+                needs_flavors = true;
+            }
+        }
+        auto& positions = entry.positions;
         std::set<int> seen;
         for (auto& [mask, meta] : lines) {
             if (!meta.known || (mask & 1) || std::popcount(static_cast<unsigned int>(mask)) < 2 ||
@@ -796,6 +926,9 @@ me_int_t append_pick_table(
                     same_flavor_legs(mask, meta.pdg_id, n_ext, leg_meta)
                 )
             };
+            if (line.second != 0) {
+                needs_flavors = true;
+            }
             auto position = line_positions.find(line);
             if (position == line_positions.end()) {
                 auto next = static_cast<me_int_t>(line_positions.size());
@@ -805,19 +938,32 @@ me_int_t append_pick_table(
             }
             positions.push_back(position->second);
         }
-        body.push_back(root->second);
-        body.push_back(static_cast<me_int_t>(positions.size()));
-        body.insert(body.end(), positions.begin(), positions.end());
-        ++count;
+        entries.push_back(std::move(entry));
+    }
+    bool qcd_known = true;
+    int most_qcd = 0;
+    for (auto& entry : entries) {
+        qcd_known = qcd_known && entry.qcd_vertices >= 0;
+        most_qcd = std::max(most_qcd, entry.qcd_vertices);
     }
     me_int_t offset = static_cast<me_int_t>(machine.size());
     machine.push_back(union_root);
-    machine.push_back(count);
+    machine.push_back(static_cast<me_int_t>(entries.size()));
     // the parameter offset, filled in once every Breit-Wigner line is known
     machine.push_back(-1);
     machine.push_back(static_cast<me_int_t>(line_positions.size()));
+    machine.push_back(mask_positions.empty() ? 0 : flavor_words);
+    machine.push_back(static_cast<me_int_t>(mask_positions.size()));
     machine.insert(machine.end(), line_words.begin(), line_words.end());
-    machine.insert(machine.end(), body.begin(), body.end());
+    machine.insert(machine.end(), mask_words.begin(), mask_words.end());
+    for (auto& entry : entries) {
+        machine.push_back(entry.root);
+        machine.push_back(entry.index);
+        machine.push_back(entry.flavors);
+        machine.push_back(qcd_known ? entry.qcd_vertices - most_qcd : 0);
+        machine.push_back(static_cast<me_int_t>(entry.positions.size()));
+        machine.insert(machine.end(), entry.positions.begin(), entry.positions.end());
+    }
     return offset;
 }
 
@@ -935,7 +1081,9 @@ MLMClustering::MLMClustering(
     ClusteringMeasure clustering_measure,
     ClusteringHistory clustering_history,
     bool clustering_mean_pdf_ladder,
-    ClusteringDiagramWeight diagram_weight
+    ClusteringDiagramWeight diagram_weight,
+    nested_vector3<me_int_t> active_flavors,
+    double qcd_vertex_weight
 ) :
     FunctionGenerator(
         "MLMClustering",
@@ -952,6 +1100,7 @@ MLMClustering::MLMClustering(
     _clustering_measure(clustering_measure),
     _clustering_history(clustering_history),
     _diagram_weight(diagram_weight),
+    _qcd_vertex_weight(qcd_vertex_weight),
     _beam_flags(0),
     _jet_leg_mask(0),
     _xqcut(xqcut),
@@ -967,6 +1116,36 @@ MLMClustering::MLMClustering(
                 "expected {} external pdg ids, got {}", n_ext, external_pdg_ids.size()
             )
         );
+    }
+    if (!(qcd_vertex_weight > 0.)) {
+        throw std::invalid_argument("qcd_vertex_weight must be positive");
+    }
+    // the flavours each diagram index exists for, from its first entry
+    std::map<std::size_t, std::vector<me_int_t>> diagram_flavors;
+    if (!active_flavors.empty()) {
+        if (active_flavors.size() != permutations.size()) {
+            throw std::invalid_argument(
+                "active_flavors needs one entry per topology, as permutations"
+            );
+        }
+        for (auto [topo_flavors, topo_permutations, topo_indices] :
+             zip(active_flavors, permutations, diagram_indices)) {
+            if (topo_flavors.size() != topo_permutations.size()) {
+                throw std::invalid_argument(
+                    "active_flavors needs one entry per permutation"
+                );
+            }
+            for (auto [flavors, diag_index] : zip(topo_flavors, topo_indices)) {
+                for (me_int_t flavor : flavors) {
+                    if (flavor < 0) {
+                        throw std::invalid_argument(
+                            "active_flavors holds flavour indices, not below 0"
+                        );
+                    }
+                }
+                diagram_flavors.emplace(diag_index, flavors);
+            }
+        }
     }
     std::tie(_beam_flags, _jet_leg_mask) =
         leg_flags(external_pdg_ids, n_ext, pdg_color_types, max_jet_flavor);
@@ -1195,9 +1374,13 @@ MLMClustering::MLMClustering(
             diagram_roots,
             n_ext,
             mask_meta,
+            pdg_color_types,
+            have_pdg_ids,
+            diagram_flavors,
             _prop_masses,
             _prop_widths,
-            prop_indices
+            prop_indices,
+            _draw_needs_flavors
         ));
         (*_cluster_state_machine).at(_pick_tables.back() + 2) =
             mlm_param_bw + 2 * static_cast<me_int_t>(_bw_masses.size());
@@ -1222,7 +1405,8 @@ MLMClustering::MLMClustering(
     bool pdf_reweighting,
     ClusteringMeasure clustering_measure,
     bool clustering_mean_pdf_ladder,
-    ClusteringHistory clustering_history
+    ClusteringHistory clustering_history,
+    double qcd_vertex_weight
 ) :
     FunctionGenerator(
         "MLMClustering",
@@ -1241,6 +1425,7 @@ MLMClustering::MLMClustering(
     _clustering_history(clustering_history),
     // a class has no single-diagram weights
     _diagram_weight(ClusteringDiagramWeight::propagator),
+    _qcd_vertex_weight(qcd_vertex_weight),
     _beam_flags(0),
     _jet_leg_mask(0),
     _flavor_classes(std::move(flavor_classes)),
@@ -1250,6 +1435,9 @@ MLMClustering::MLMClustering(
     _hadronic(hadronic) {
     std::size_t n_ext = _external_masses.size();
     check_external_count(n_ext);
+    if (!(qcd_vertex_weight > 0.)) {
+        throw std::invalid_argument("qcd_vertex_weight must be positive");
+    }
     if (n_ext < 3 || classes.empty()) {
         throw std::invalid_argument(
             "MLM clustering needs three or more external particles and a class"
@@ -1332,6 +1520,24 @@ MLMClustering::MLMClustering(
                 set_mask_meta(mask_meta, line.mask, meta);
                 line_pdgs[{diag, line.mask}].push_back(line.pdg_id);
             }
+            // a t-channel line comes from both beams: the clusterings reach it
+            // from either, and the diagram draw weighs it by its beam 2 side
+            std::set<int> diagram_masks;
+            for (auto& line : lines) {
+                diagram_masks.insert(line.mask);
+            }
+            for (int mask : diagram_masks) {
+                if ((mask & 3) != 0 && !diagram_masks.contains(full_mask ^ mask)) {
+                    throw std::invalid_argument(
+                        std::format(
+                            "the t-channel clustering line {} is listed from one "
+                            "beam only: list it as {} too",
+                            mask,
+                            full_mask ^ mask
+                        )
+                    );
+                }
+            }
             ++diag;
         }
 
@@ -1402,9 +1608,13 @@ MLMClustering::MLMClustering(
         auto relative = append_state_layout(diagram_layout, diagram_states.states);
         std::vector<double> weighed;
         for (auto [diag_index, root] : diagram_states.roots) {
+            auto& lines = diagram_lines.at(diag_index).second;
             weighed.push_back(static_cast<double>(diag_index));
             weighed.push_back(static_cast<double>(relative.at(root)));
-            for (auto& [mask, meta] : diagram_lines.at(diag_index).second) {
+            weighed.push_back(
+                diagram_qcd_vertices(lines, n_ext, mask_meta, pdg_color_types, true)
+            );
+            for (auto& [mask, meta] : lines) {
                 weighed.push_back(mask);
                 weighed.push_back(meta.mass);
                 weighed.push_back(meta.width);
@@ -1421,6 +1631,7 @@ MLMClustering::MLMClustering(
             for (auto [diag_index, root] : diagram_states.roots) {
                 diagram_roots.push_back({diag_index, offsets.at(root)});
             }
+            // a class holds the diagrams of one flavour: no flavour masks
             auto offset = append_pick_table(
                 *_cluster_state_machine,
                 found->second,
@@ -1428,9 +1639,13 @@ MLMClustering::MLMClustering(
                 diagram_roots,
                 n_ext,
                 mask_meta,
+                pdg_color_types,
+                true,
+                {},
                 _prop_masses,
                 _prop_widths,
-                prop_indices
+                prop_indices,
+                _draw_needs_flavors
             );
             table = compiled_tables.emplace(std::move(table_key), offset).first;
         }
@@ -1498,6 +1713,12 @@ NamedVector<Value> MLMClustering::build_along_diagram(
             "than all_diagrams"
         );
     }
+    if (!_class_start_states.empty()) {
+        throw std::logic_error(
+            "a clustering built from classes picks the diagram of each event "
+            "itself: it has no history along a given diagram"
+        );
+    }
     return build_from_start_state(
         fb, momenta, fb.gather_int(diagram, _diagram_start_states)
     );
@@ -1514,6 +1735,14 @@ NamedVector<Value> MLMClustering::build_from_start_state(
         throw std::logic_error(
             "a clustering along one diagram needs a clustering_history other "
             "than all_diagrams"
+        );
+    }
+    if (!_class_start_states.empty()) {
+        // build_kernel would start each class at its own union, and the
+        // madevent rule would fall back to the union at offset 0
+        throw std::logic_error(
+            "a clustering built from classes picks the diagram of each event "
+            "itself: it has no history from a given start state"
         );
     }
     return build_kernel(
@@ -1570,7 +1799,9 @@ NamedVector<Value> MLMClustering::build_kernel(
     }
     // Without the flavours of the event a single row of zeros, which leaves
     // every clustering allowed: the history over the union of all diagrams.
-    if (!flavor_index || leg_flavors.empty()) {
+    // The diagram draw then leaves its flavour masks alone.
+    bool flavors_known = flavor_index && !leg_flavors.empty();
+    if (!flavors_known) {
         flavor_index = fb.full({static_cast<me_int_t>(0), fb.batch_size({momenta})});
     }
     std::vector<me_int_t> flavor_table = leg_flavors.empty()
@@ -1585,14 +1816,17 @@ NamedVector<Value> MLMClustering::build_kernel(
         (_pdf_reweighting ? (_clustering_mean_pdf_ladder ? 2 : 1) : 0) << 8 |
         static_cast<me_int_t>(_clustering_measure) << 10 | history_mode << 12 |
         static_cast<me_int_t>(_hadronic) << 14 |
-        static_cast<me_int_t>(draw_diagram) << 16;
+        static_cast<me_int_t>(draw_diagram) << 16 |
+        static_cast<me_int_t>(draw_diagram && flavors_known) << 17;
     std::vector<double> parameters{_bw_cutoff, _jet_radius, _cm_energy, _xqcut};
     for (auto [mass, width] : zip(_bw_masses, _bw_widths)) {
         parameters.push_back(mass);
         parameters.push_back(width);
     }
-    // the propagators the draw weighs, where its table says they start
+    // the draw's parameters, where its table says they start: the weight of
+    // a QCD vertex, then the propagators it weighs
     if (draw_diagram) {
+        parameters.push_back(std::log(_qcd_vertex_weight));
         for (auto [mass, width] : zip(_prop_masses, _prop_widths)) {
             parameters.push_back(mass);
             parameters.push_back(width);

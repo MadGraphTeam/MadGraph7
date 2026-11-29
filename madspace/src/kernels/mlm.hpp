@@ -316,8 +316,13 @@ constexpr int MLM_SHIFT_HADRONIC = 14;
 // One bit: start_state is a diagram-draw table (MLMClustering::picks_diagram),
 // see kernel_mlm_clustering.
 constexpr int MLM_SHIFT_DRAW_DIAGRAM = 16;
+// One bit: flavor_index is the event's flavour, which the diagram draw may
+// rule diagrams out by (draw_diagram); without it every diagram takes part.
+constexpr int MLM_SHIFT_DRAW_FLAVORS = 17;
 // Layout of the parameters input, the Breit-Wigner (mass, width) pairs last,
-// followed by those of the propagators a diagram draw weighs.
+// followed by those of the diagram draw: the log of the weight of a QCD vertex
+// against an electroweak one, then the (mass, width) of each propagator it
+// weighs.
 constexpr int MLM_PARAM_BW_CUTOFF = 0;
 constexpr int MLM_PARAM_JET_RADIUS = 1;
 constexpr int MLM_PARAM_CM_ENERGY = 2;
@@ -326,6 +331,23 @@ constexpr int MLM_PARAM_BW = 4;
 // A diagram-draw propagator word: the line's mask in the low bits, the one
 // based index of its (mass, width) above (zero: massless, no width).
 constexpr int DRAW_MASK_BITS = 12;
+// The words of a diagram-draw table (MLMClustering append_pick_table, laid
+// out at draw_diagram): its header, then the head of each of its diagrams.
+constexpr int DRAW_TABLE_UNION_ROOT = 0;
+constexpr int DRAW_TABLE_COUNT = 1;
+constexpr int DRAW_TABLE_PARAMETERS = 2;
+constexpr int DRAW_TABLE_LINE_COUNT = 3;
+constexpr int DRAW_TABLE_FLAVOR_WORDS = 4;
+constexpr int DRAW_TABLE_FLAVOR_MASKS = 5;
+constexpr int DRAW_TABLE_HEAD = 6;
+constexpr int DRAW_DIAGRAM_ROOT = 0;
+constexpr int DRAW_DIAGRAM_INDEX = 1;
+constexpr int DRAW_DIAGRAM_FLAVORS = 2;
+constexpr int DRAW_DIAGRAM_COUPLING = 3;
+constexpr int DRAW_DIAGRAM_LINE_COUNT = 4;
+constexpr int DRAW_DIAGRAM_HEAD = 5;
+// Flavour indices per word of a flavour mask (the sign bit left alone).
+constexpr int DRAW_FLAVOR_BITS = 31;
 
 // The outputs of the kernel, as the walk writes them.
 template <typename T>
@@ -1585,8 +1607,9 @@ KERNELSPEC FVal<T> draw_line_weight(
     int index = word >> DRAW_MASK_BITS;
     FVal<T> mass = 0.0, width = 0.0;
     if (index > 0) {
-        mass = parameters[prop_offset + 2 * (index - 1)];
-        width = parameters[prop_offset + 2 * (index - 1) + 1];
+        // after the log of the QCD vertex weight
+        mass = parameters[prop_offset + 1 + 2 * (index - 1)];
+        width = parameters[prop_offset + 2 + 2 * (index - 1)];
     }
     FVal<T> invariant = line_invariant<T>(momenta, word & ((1 << DRAW_MASK_BITS) - 1));
     FVal<T> off_shell = invariant - mass * mass;
@@ -1605,19 +1628,29 @@ KERNELSPEC FVal<T> draw_line_weight(
 // massless line: as a collinear splitting, or a quark line whose numerator
 // p-slash takes one power back, contributes to |A_i|^2. With 1/p^4 per line
 // the s-channel diagram of q g > W q takes 7 % of the events against 17 %
-// for |A_i|^2; with this weight 17 %. Only diagrams that exist for the
-// event's flavours take part: a line joining two external fermions through a
-// g, a, Z or h needs them to share their flavour. Returns the root of the
-// drawn diagram's history, or the table's union root when no diagram is left;
-// u is rescaled to a fresh uniform number for the walk. The table, as
+// for |A_i|^2; with this weight 17 %. A diagram whose vertices are QCD in
+// n_QCD places against the n_max of the most QCD diagram of the table is
+// weighed with (alpha_s / alpha)^(n_QCD - n_max) on top, the ratio of its
+// couplings in |A_i|^2: a photon exchanged in place of a gluon costs two
+// powers. Only diagrams that exist for the event's flavours take part: one
+// the matrix element has for other flavours only (its flavour mask, known
+// with flavour_known), or one where a line joins two external fermions
+// through a g, a, Z or h that do not share their flavour. Returns the offset
+// of the drawn diagram in the table, or -1 when no diagram is left; u is
+// rescaled to a fresh uniform number for the walk. The table, as
 // MLMClustering builds it (append_pick_table):
-//     union root, diagram count D, offset of the propagator (mass, width)
-//     pairs in parameters, distinct line count N, then N times
-//     (mask | index << DRAW_MASK_BITS, same-flavour legs), then D times:
-//     root, line count L, L times the line's position among the N
-// where index is one based (zero: massless, no width) and the same-flavour
-// word holds up to two pairs of 4-bit (leg + 1) fields. Diagrams share most
-// of their lines, so each distinct line is weighed once per event.
+//     union root, diagram count D, offset of the draw's parameters (the log
+//     of the QCD vertex weight, then the propagator (mass, width) pairs),
+//     distinct line count N, flavour mask words F, flavour mask count M,
+//     then N times (mask | index << DRAW_MASK_BITS, same-flavour legs), then
+//     M times F words of a flavour mask, then D times: root, diagram index,
+//     position of its flavour mask among the M (-1: every flavour),
+//     n_QCD - n_max, line count L, L times the line's position among the N
+// where index is one based (zero: massless, no width), the same-flavour word
+// holds up to two pairs of 4-bit (leg + 1) fields and a flavour mask has bit
+// f % DRAW_FLAVOR_BITS of word f / DRAW_FLAVOR_BITS set for each flavour
+// index f the diagram exists for. Diagrams share most of their lines, so each
+// distinct line is weighed once per event.
 template <typename T>
 KERNELSPEC int draw_diagram(
     FIn<T, 2> momenta,
@@ -1625,6 +1658,7 @@ KERNELSPEC int draw_diagram(
     IIn<T, 1> state_machine,
     IIn<T, 0> flavor_index,
     IIn<T, 1> leg_flavors,
+    bool flavor_known,
     int table,
     FVal<T>& u
 ) {
@@ -1635,12 +1669,23 @@ KERNELSPEC int draw_diagram(
         leg_flavor[i] =
             flavor_index >= 0 && entry < leg_flavors.size() ? leg_flavors[entry] : 0;
     }
-    int union_root = state_machine[table];
-    int count = state_machine[table + 1];
-    int prop_offset = state_machine[table + 2];
-    int line_count = state_machine[table + 3];
-    int lines_at = table + 4;
-    int diagrams_at = lines_at + 2 * line_count;
+    int count = state_machine[table + DRAW_TABLE_COUNT];
+    int prop_offset = state_machine[table + DRAW_TABLE_PARAMETERS];
+    int line_count = state_machine[table + DRAW_TABLE_LINE_COUNT];
+    int flavor_words = state_machine[table + DRAW_TABLE_FLAVOR_WORDS];
+    int mask_count = state_machine[table + DRAW_TABLE_FLAVOR_MASKS];
+    int lines_at = table + DRAW_TABLE_HEAD;
+    int masks_at = lines_at + 2 * line_count;
+    int diagrams_at = masks_at + flavor_words * mask_count;
+    // the word and bit of the event's flavour in a flavour mask (-1: unknown,
+    // or past the masks, which then rule nothing out)
+    int flavor_word = -1, flavor_bit = 0;
+    if (flavor_known && flavor_index >= 0 &&
+        flavor_index < flavor_words * DRAW_FLAVOR_BITS) {
+        flavor_word = flavor_index / DRAW_FLAVOR_BITS;
+        flavor_bit = flavor_index % DRAW_FLAVOR_BITS;
+    }
+    FVal<T> log_qcd_vertex = parameters[prop_offset];
     FVal<T> line_cache[DRAW_LINE_CACHE];
     for (int l = 0; l < line_count && l < DRAW_LINE_CACHE; ++l) {
         line_cache[l] = draw_line_weight<T>(
@@ -1654,10 +1699,17 @@ KERNELSPEC int draw_diagram(
     }
     // log w_d, or -SCALE_MAX for a diagram the flavours rule out
     auto log_weight = [&](int entry) {
-        int lines = state_machine[entry + 1];
+        int flavors = state_machine[entry + DRAW_DIAGRAM_FLAVORS];
+        if (flavors >= 0 && flavor_word >= 0 &&
+            !((state_machine[masks_at + flavors * flavor_words + flavor_word] >>
+               flavor_bit) &
+              1)) {
+            return FVal<T>(-SCALE_MAX);
+        }
+        int lines = state_machine[entry + DRAW_DIAGRAM_LINE_COUNT];
         FVal<T> result = 0.0;
         for (int l = 0; l < lines; ++l) {
-            int line = state_machine[entry + 2 + l];
+            int line = state_machine[entry + DRAW_DIAGRAM_HEAD + l];
             FVal<T> line_weight = line < DRAW_LINE_CACHE
                 ? line_cache[line]
                 : draw_line_weight<T>(
@@ -1673,6 +1725,12 @@ KERNELSPEC int draw_diagram(
             }
             result += line_weight;
         }
+        // last, and only where it is not zero, so that a table of a single
+        // coupling order sums its lines alone
+        int coupling = state_machine[entry + DRAW_DIAGRAM_COUPLING];
+        if (coupling != 0) {
+            result += coupling * log_qcd_vertex;
+        }
         return result;
     };
     // log w_d of the first diagrams, then their weight w_d / w_max (-1: ruled out)
@@ -1684,10 +1742,10 @@ KERNELSPEC int draw_diagram(
             diagram_cache[d] = lw;
         }
         log_max = max(log_max, lw);
-        entry += 2 + state_machine[entry + 1];
+        entry += DRAW_DIAGRAM_HEAD + state_machine[entry + DRAW_DIAGRAM_LINE_COUNT];
     }
     if (!(log_max > -SCALE_MAX)) {
-        return union_root;
+        return -1;
     }
     FVal<T> total = 0.0;
     for (int d = 0, entry = diagrams_at; d < count; ++d) {
@@ -1700,7 +1758,7 @@ KERNELSPEC int draw_diagram(
         if (d < DRAW_DIAGRAM_CACHE) {
             diagram_cache[d] = weight;
         }
-        entry += 2 + state_machine[entry + 1];
+        entry += DRAW_DIAGRAM_HEAD + state_machine[entry + DRAW_DIAGRAM_LINE_COUNT];
     }
     FVal<T> target = u * total, below = 0.0;
     int chosen = -1, last = -1;
@@ -1724,7 +1782,7 @@ KERNELSPEC int draw_diagram(
             }
             below += weight;
         }
-        entry += 2 + state_machine[entry + 1];
+        entry += DRAW_DIAGRAM_HEAD + state_machine[entry + DRAW_DIAGRAM_LINE_COUNT];
     }
     if (chosen < 0) {
         // u * total rounded up to total: the last allowed diagram
@@ -1733,7 +1791,7 @@ KERNELSPEC int draw_diagram(
     } else {
         u = min(max((target - below) / chosen_weight, FVal<T>(0.0)), FVal<T>(0.999999999));
     }
-    return state_machine[chosen];
+    return chosen;
 }
 
 template <typename T>
@@ -1822,11 +1880,27 @@ KERNELSPEC void kernel_mlm_clustering(
     // the root of the history over every diagram: 0 for the topology
     // constructor, the class's own otherwise (named by its draw table)
     int union_root = 0;
-    if ((flag_word >> MLM_SHIFT_DRAW_DIAGRAM) & 1) {
-        start = draw_diagram<T>(
-            momenta, parameters, state_machine, flavor_index, leg_flavors, start, u
+    bool draw = (flag_word >> MLM_SHIFT_DRAW_DIAGRAM) & 1;
+    // the drawn diagram, -1 when the draw found none and fell back to the union
+    int drawn_diagram = -1;
+    if (draw) {
+        int table = start;
+        union_root = state_machine[table + DRAW_TABLE_UNION_ROOT];
+        int entry = draw_diagram<T>(
+            momenta,
+            parameters,
+            state_machine,
+            flavor_index,
+            leg_flavors,
+            (flag_word >> MLM_SHIFT_DRAW_FLAVORS) & 1,
+            table,
+            u
         );
-        union_root = state_machine[start_state];
+        start = union_root;
+        if (entry >= 0) {
+            start = state_machine[entry + DRAW_DIAGRAM_ROOT];
+            drawn_diagram = state_machine[entry + DRAW_DIAGRAM_INDEX];
+        }
     }
     if (history_mode == HISTORY_MADEVENT && start != union_root) {
         // setclscales clusters over every graph first and keeps that history
@@ -1861,6 +1935,11 @@ KERNELSPEC void kernel_mlm_clustering(
         }
     } else {
         walk(views, start);
+    }
+    if (draw) {
+        // the diagram the draw picked, also where madevent's rule kept the
+        // history over every diagram (whose own pick is bookkeeping)
+        views.diagram_index = drawn_diagram;
     }
 }
 

@@ -138,7 +138,8 @@ def test_madevent_history_falls_back_to_the_drawn_diagram():
     for point in EVENT_POINTS:
         event = ug_event(*point)
         momenta = np.repeat(event[None], EVENTS, axis=0)
-        quark_scale = run(clustering, momenta)[3][:, 2]
+        outputs = run(clustering, momenta)
+        quark_scale = outputs[3][:, 2]
         union_scale = run(union, momenta[:1])[3][0, 2]
         assert union_scale < CM_ENERGY
         unmatched = quark_scale == CM_ENERGY
@@ -146,6 +147,9 @@ def test_madevent_history_falls_back_to_the_drawn_diagram():
         expected = s_channel_share(event)
         error = np.sqrt(expected * (1 - expected) / EVENTS)
         assert abs(np.mean(unmatched) - expected) < 5 * error + 1e-3
+        # the diagram output is the drawn one, also where the history over
+        # every diagram was kept
+        np.testing.assert_array_equal(outputs[4] == 0, unmatched)
 
 
 def test_a_line_between_two_flavours_rules_its_diagram_out():
@@ -178,11 +182,83 @@ def test_a_line_between_two_flavours_rules_its_diagram_out():
     other = np.asarray(draw(momenta, np.ones(4000, dtype=np.int32))[4])
     assert set(np.unique(same)) == {0, 1}
     assert set(np.unique(other)) == {0}
+    assert clustering.has_flavor_dependent_clusterings
+    # with no diagram left the history is the union's and no diagram is drawn
+    t_only = ms.MLMClustering(
+        [ms.ClusteringClass(pdgs, [t_gluon])],
+        [0, 0],
+        [0.0] * 4,
+        cm_energy=CM_ENERGY,
+        clustering_history=ms.MLMClustering.ClusteringHistory.diagram,
+    )
+    draw = ms.MLMClusteringWithFlavors(t_only, leg_flavors)
+    none_left = np.asarray(draw(momenta[:10], np.ones(10, dtype=np.int32))[4])
+    assert set(np.unique(none_left)) == {-1}
+
+
+def decode_table(clustering, table):
+    """A diagram-draw table of the clustering's state machine, as draw_diagram
+    in kernels/mlm.hpp lays it out: its union root, its distinct lines as
+    (mask, mass, width, same-flavour word), its flavour masks as sets of
+    flavour indices, and per diagram its root, index, flavour mask position,
+    QCD vertex count less the largest and line positions."""
+    machine = list(clustering.cluster_state_machine)
+    masses = list(clustering.propagator_masses)
+    widths = list(clustering.propagator_widths)
+    union_root, count, _, line_count, words, mask_count = machine[table : table + 6]
+    at = table + 6
+    lines = []
+    for _ in range(line_count):
+        word, legs = machine[at : at + 2]
+        index = word >> 12
+        mass, width = (masses[index - 1], widths[index - 1]) if index else (0.0, 0.0)
+        lines.append((word & 0xFFF, mass, width, legs))
+        at += 2
+    flavor_masks = []
+    for _ in range(mask_count):
+        bits = machine[at : at + words]
+        flavor_masks.append(
+            {31 * w + b for w, word in enumerate(bits) for b in range(31) if word >> b & 1}
+        )
+        at += words
+    diagrams = []
+    for _ in range(count):
+        root, index, flavors, coupling, length = machine[at : at + 5]
+        diagrams.append(
+            {
+                "root": root,
+                "index": index,
+                "flavors": flavors,
+                "coupling": coupling,
+                "lines": machine[at + 5 : at + 5 + length],
+            }
+        )
+        at += 5 + length
+    return {
+        "union_root": union_root,
+        "lines": lines,
+        "flavor_masks": flavor_masks,
+        "diagrams": diagrams,
+        "end": at,
+    }
+
+
+def drawn_lines(table):
+    """Per diagram index, its lines as a set and its coupling and flavour mask."""
+    return {
+        diagram["index"]: (
+            frozenset(table["lines"][p] for p in diagram["lines"]),
+            diagram["coupling"],
+            diagram["flavors"],
+        )
+        for diagram in table["diagrams"]
+    }
 
 
 def test_the_topology_constructor_draws_alike(process):
     """The propagator draw of a clustering built from topologies runs from the
-    same table as one built from classes of the same diagrams."""
+    same table as one built from classes of the same diagrams: each diagram,
+    numbered alike by both, with the same propagators, couplings and flavours."""
     name, diagrams, pdg_ids = process
     for history in ("diagram", "madevent"):
         topologies = make_clustering(
@@ -199,7 +275,11 @@ def test_the_topology_constructor_draws_alike(process):
             clustering_history=getattr(ms.MLMClustering.ClusteringHistory, history),
         )
         assert topologies.picks_diagram and classes.picks_diagram
-        assert list(topologies.propagator_masses) == list(classes.propagator_masses)
+        (topology_table,) = topologies.pick_tables
+        (class_table,) = classes.pick_tables
+        from_topologies = drawn_lines(decode_table(topologies, topology_table))
+        from_classes = drawn_lines(decode_table(classes, class_table))
+        assert from_topologies == from_classes
         momenta = sample_momenta(diagrams, batch_size=50)
         for out in run(topologies, momenta)[:4] + run(classes, momenta)[:4]:
             assert np.all(np.isfinite(out)) and np.all(out > 0)
@@ -227,44 +307,171 @@ def test_every_diagram_of_the_table_has_its_history(process):
         clustering_history=ms.MLMClustering.ClusteringHistory.diagram,
         diagram_weight=ms.MLMClustering.ClusteringDiagramWeight.propagator,
     )
-    machine = list(clustering.cluster_state_machine)
-    (table,) = clustering.pick_tables
-    assert machine[table] == 0
-    count = machine[table + 1]
-    line_count = machine[table + 3]
-    lines = machine[table + 4 : table + 4 + 2 * line_count]
-    pairs = list(zip(lines[::2], lines[1::2]))
-    assert len(set(pairs)) == line_count
-    roots = set()
+    (offset,) = clustering.pick_tables
+    table = decode_table(clustering, offset)
+    assert table["union_root"] == 0
+    assert len(set(table["lines"])) == len(table["lines"])
+    assert table["flavor_masks"] == []
     used = set()
-    entry = table + 4 + 2 * line_count
-    for _ in range(count):
-        roots.add(machine[entry])
-        positions = machine[entry + 2 : entry + 2 + machine[entry + 1]]
-        # n - 3 propagators, none twice
-        assert len(positions) == len(pdg_ids) - 3
-        assert len({pairs[p][0] & 0xFFF for p in positions}) == len(positions)
-        used.update(positions)
-        entry += 2 + machine[entry + 1]
-    assert entry == len(machine)
-    assert used == set(range(line_count))
-    starts = {s for s in clustering.diagram_start_states if s}
-    assert roots == starts
+    starts = list(clustering.diagram_start_states)
+    for diagram in table["diagrams"]:
+        # n - 3 propagators, none twice, and the diagram's own history
+        assert len(diagram["lines"]) == len(pdg_ids) - 3
+        assert len({table["lines"][p][0] for p in diagram["lines"]}) == len(
+            diagram["lines"]
+        )
+        assert starts[diagram["index"]] == diagram["root"]
+        # every vertex of g g > t t~ g g is a QCD one, and every flavour has it
+        assert diagram["coupling"] == 0 and diagram["flavors"] == -1
+        used.update(diagram["lines"])
+    assert table["end"] == len(clustering.cluster_state_machine)
+    assert used == set(range(len(table["lines"])))
+    assert {d["root"] for d in table["diagrams"]} == {s for s in starts if s}
 
 
 def test_shared_lines_are_listed_once():
     """The s- and t-channel diagrams of u g > W+ d share the W line: the table
     lists three distinct propagators, the t-channel quark by its beam 2 side."""
     clustering = ug_clustering("diagram")
-    machine = list(clustering.cluster_state_machine)
-    (table,) = clustering.pick_tables
-    assert machine[table + 1] == 2
-    assert machine[table + 3] == 3
-    masks = [machine[table + 4 + 2 * i] & 0xFFF for i in range(3)]
-    entry = table + 4 + 2 * 3
-    drawn = []
-    for _ in range(2):
-        positions = machine[entry + 2 : entry + 2 + machine[entry + 1]]
-        drawn.append([masks[p] for p in positions])
-        entry += 2 + machine[entry + 1]
+    (offset,) = clustering.pick_tables
+    table = decode_table(clustering, offset)
+    assert len(table["diagrams"]) == 2 and len(table["lines"]) == 3
+    drawn = [[table["lines"][p][0] for p in d["lines"]] for d in table["diagrams"]]
     assert drawn == [[0b01100, 0b11100], [0b01100, 0b10010]]
+    assert [d["index"] for d in table["diagrams"]] == [0, 1]
+    assert [d["coupling"] for d in table["diagrams"]] == [0, 0]
+
+
+def test_a_diagram_the_flavour_lacks_is_not_drawn(process):
+    """A diagram the matrix element has for some flavours only (its active
+    flavours) is drawn for those alone, as |A_i|^2 vanishes for the others:
+    here diagram 0 exists for flavour 0 only, every other one for flavour 1."""
+    name, diagrams, pdg_ids = process
+    first = True
+    active_flavors = []
+    for d in diagrams:
+        active_flavors.append([])
+        for _ in d["permutations"]:
+            active_flavors[-1].append([0] if first else [1])
+            first = False
+    clustering = make_clustering(
+        diagrams,
+        external_pdg_ids=pdg_ids,
+        clustering_history=ms.MLMClustering.ClusteringHistory.diagram,
+        diagram_weight=ms.MLMClustering.ClusteringDiagramWeight.propagator,
+        active_flavors=active_flavors,
+    )
+    assert clustering.has_flavor_dependent_clusterings
+    (offset,) = clustering.pick_tables
+    table = decode_table(clustering, offset)
+    assert sorted(map(sorted, table["flavor_masks"])) == [[0], [1]]
+    momenta = sample_momenta(diagrams, batch_size=200)
+    flavors = [abs(pid) for pid in pdg_ids] * 2
+    draw = ms.MLMClusteringWithFlavors(clustering, flavors)
+    flavor_0 = np.asarray(draw(momenta, np.zeros(200, dtype=np.int32))[4])
+    flavor_1 = np.asarray(draw(momenta, np.ones(200, dtype=np.int32))[4])
+    assert set(np.unique(flavor_0)) == {0}
+    assert 0 not in set(np.unique(flavor_1))
+    # before the flavour is known every diagram takes part
+    assert len(np.unique(run(clustering, momenta)[4])) > 1
+
+
+def uu_class(pdgs, bosons):
+    """u u~ > u u~ through the s- and t-channel exchange of each boson."""
+    full = (1 << 4) - 1
+    diagrams = []
+    for boson in bosons:
+        diagrams.append([ms.ClusteringLine(0b1100, boson, 0.0, 0.0)])
+        diagrams.append(
+            [
+                ms.ClusteringLine(0b1010, boson, 0.0, 0.0),
+                ms.ClusteringLine(full ^ 0b1010, boson, 0.0, 0.0),
+            ]
+        )
+    return ms.ClusteringClass(pdgs, diagrams)
+
+
+def test_a_photon_exchange_weighs_less_than_a_gluon_one():
+    """A photon exchanged in place of a gluon trades two QCD vertices for two
+    electroweak ones: its diagram is drawn qcd_vertex_weight^2 less often."""
+    pdgs = [2, -2, 2, -2]
+    half = 250.0
+    p3, p4 = two_body(2 * half, 0.0, 0.0, 0.5, 0.3)
+    event = np.array([[half, 0, 0, half], [half, 0, 0, -half], p3, p4], dtype=float)
+    momenta = np.repeat(event[None], EVENTS, axis=0)
+    for weight in (2.0, ms.MLMClustering(
+        [uu_class(pdgs, [21])], [0], [0.0] * 4, cm_energy=CM_ENERGY
+    ).qcd_vertex_weight):
+        clustering = ms.MLMClustering(
+            [uu_class(pdgs, [21, 22])],
+            [0],
+            [0.0] * 4,
+            cm_energy=CM_ENERGY,
+            clustering_history=ms.MLMClustering.ClusteringHistory.diagram,
+            qcd_vertex_weight=weight,
+        )
+        (offset,) = clustering.pick_tables
+        table = decode_table(clustering, offset)
+        assert [d["coupling"] for d in table["diagrams"]] == [0, 0, -2, -2]
+        diagram = run(clustering, momenta)[4]
+        expected = 1 / (1 + weight**2)
+        error = np.sqrt(expected * (1 - expected) / EVENTS)
+        assert abs(np.mean(diagram >= 2) - expected) < 5 * error + 1e-3
+    # one coupling order: the couplings change nothing
+    gluons = ms.MLMClustering(
+        [uu_class(pdgs, [21])],
+        [0],
+        [0.0] * 4,
+        cm_energy=CM_ENERGY,
+        clustering_history=ms.MLMClustering.ClusteringHistory.diagram,
+        qcd_vertex_weight=2.0,
+    )
+    (offset,) = gluons.pick_tables
+    assert [d["coupling"] for d in decode_table(gluons, offset)["diagrams"]] == [0, 0]
+
+
+def test_a_class_has_no_history_along_a_given_diagram():
+    """A clustering built from classes draws the diagram of each event itself:
+    asking it for the history along a given diagram is an error."""
+    clustering = ug_clustering("diagram")
+    momenta = np.repeat(ug_event(*EVENT_POINTS[0])[None], 4, axis=0)
+    with pytest.raises(RuntimeError, match="picks the diagram"):
+        along = ms.MLMClusteringAlongDiagram(clustering)
+        along(momenta, np.array([0, 1, 0, 1], dtype=np.int32))
+
+
+def test_classes_of_one_union_but_two_draws_depend_on_the_flavour():
+    """Two classes whose unions agree but whose t-channel diagrams differ (a
+    500 GeV boson on the lepton pair in the second) share their history over
+    every diagram but not their draw: the clustering needs the flavours."""
+    heavy = ms.ClusteringLine(0b01100, 24, 500.0, 10.0)
+    t_heavy = [heavy] + T_CHANNEL[1:]
+    clustering = ms.MLMClustering(
+        [
+            ms.ClusteringClass(UG_PDGS, [S_CHANNEL, T_CHANNEL]),
+            ms.ClusteringClass(UG_PDGS, [S_CHANNEL, t_heavy]),
+        ],
+        [0, 1],
+        [0.0] * 5,
+        cm_energy=CM_ENERGY,
+        clustering_history=ms.MLMClustering.ClusteringHistory.diagram,
+    )
+    starts = list(clustering.class_start_states)
+    tables = list(clustering.pick_tables)
+    assert starts[0] == starts[1] and tables[0] != tables[1]
+    assert clustering.has_flavor_dependent_clusterings
+    assert not ug_clustering("diagram").has_flavor_dependent_clusterings
+
+
+def test_a_t_channel_line_needs_both_beams():
+    """A class listing a t-channel line from beam 1 only is refused: the draw
+    weighs it by its beam 2 side and the clusterings reach it from either."""
+    one_side = [W_LINE, ms.ClusteringLine(FULL ^ 0b10010, 1, 0.0, 0.0)]
+    with pytest.raises(ValueError, match="one beam only"):
+        ms.MLMClustering(
+            [ms.ClusteringClass(UG_PDGS, [S_CHANNEL, one_side])],
+            [0],
+            [0.0] * 5,
+            cm_energy=CM_ENERGY,
+            clustering_history=ms.MLMClustering.ClusteringHistory.diagram,
+        )

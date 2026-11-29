@@ -2978,10 +2978,10 @@ mlm_clustering:
       desc:
     - name: parameters
       type: [float, single, k]
-      desc: "bw_cutoff, jet_radius, cm_energy and xqcut, then the mass and width of every Breit-Wigner line, then of every propagator a diagram draw weighs"
+      desc: "bw_cutoff, jet_radius, cm_energy and xqcut, then the mass and width of every Breit-Wigner line, then for a diagram draw the log of its QCD vertex weight and the mass and width of every propagator it weighs"
     - name: flags
       type: [int, single]
-      desc: "two bits each: jet_scale_scheme, scale_scheme, parton_line_scheme, alphas_scheme, pdf_reweighting, clustering_measure, history_mode, hadronic, then one bit draw_diagram (MLM_SHIFT_* in kernels/mlm.hpp)"
+      desc: "two bits each: jet_scale_scheme, scale_scheme, parton_line_scheme, alphas_scheme, pdf_reweighting, clustering_measure, history_mode, hadronic, then one bit draw_diagram and one bit for a draw that knows the event's flavour (MLM_SHIFT_* in kernels/mlm.hpp)"
     - name: beam_flags
       type: [int]
       desc: per event, as the clustering class of its flavour can change it
@@ -3009,7 +3009,7 @@ mlm_clustering:
       desc:
     - name: diagram_index
       type: [int]
-      desc:
+      desc: with the draw_diagram flag the drawn diagram, -1 when the draw found none
     - name: xqcut_weight
       type: [float]
       desc:

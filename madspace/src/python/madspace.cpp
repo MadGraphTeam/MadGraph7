@@ -2389,7 +2389,9 @@ PYBIND11_MODULE(_madspace_py, m) {
                ClusteringMeasure,
                ClusteringHistory,
                bool,
-               ClusteringDiagramWeight>(),
+               ClusteringDiagramWeight,
+               nested_vector3<me_int_t>,
+               double>(),
            py::arg("topologies"),
            py::arg("permutations"),
            py::arg("diagram_indices"),
@@ -2409,7 +2411,9 @@ PYBIND11_MODULE(_madspace_py, m) {
            py::arg("clustering_measure") = ClusteringMeasure::fxfx,
            py::arg("clustering_history") = ClusteringHistory::all_diagrams,
            py::arg("clustering_mean_pdf_ladder") = true,
-           py::arg("diagram_weight") = ClusteringDiagramWeight::amplitude
+           py::arg("diagram_weight") = ClusteringDiagramWeight::amplitude,
+           py::arg("active_flavors") = nested_vector3<me_int_t>{},
+           py::arg("qcd_vertex_weight") = default_qcd_vertex_weight
     )
         .def(
             py::init<
@@ -2430,7 +2434,8 @@ PYBIND11_MODULE(_madspace_py, m) {
                 bool,
                 ClusteringMeasure,
                 bool,
-                ClusteringHistory>(),
+                ClusteringHistory,
+                double>(),
             py::arg("classes"),
             py::arg("flavor_classes"),
             py::arg("external_masses"),
@@ -2448,9 +2453,14 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::arg("pdf_reweighting") = true,
             py::arg("clustering_measure") = ClusteringMeasure::fxfx,
             py::arg("clustering_mean_pdf_ladder") = true,
-            py::arg("clustering_history") = ClusteringHistory::all_diagrams
+            py::arg("clustering_history") = ClusteringHistory::all_diagrams,
+            py::arg("qcd_vertex_weight") = default_qcd_vertex_weight
         )
         .def_property_readonly("class_start_states", &MLMClustering::class_start_states)
+        .def_property_readonly(
+            "has_flavor_dependent_clusterings",
+            &MLMClustering::has_flavor_dependent_clusterings
+        )
         .def_property_readonly("flavor_classes", &MLMClustering::flavor_classes)
         .def_property(
             "global_name", &MLMClustering::global_name, &MLMClustering::set_global_name
@@ -2463,13 +2473,10 @@ PYBIND11_MODULE(_madspace_py, m) {
         .def_property_readonly("clustering_history", &MLMClustering::clustering_history)
         .def_property_readonly("diagram_weight", &MLMClustering::diagram_weight)
         .def_property_readonly("picks_diagram", &MLMClustering::picks_diagram)
+        .def_property_readonly("qcd_vertex_weight", &MLMClustering::qcd_vertex_weight)
         .def_property_readonly("pick_tables", &MLMClustering::pick_tables)
-        .def_property_readonly(
-            "propagator_masses", &MLMClustering::propagator_masses
-        )
-        .def_property_readonly(
-            "propagator_widths", &MLMClustering::propagator_widths
-        )
+        .def_property_readonly("propagator_masses", &MLMClustering::propagator_masses)
+        .def_property_readonly("propagator_widths", &MLMClustering::propagator_widths)
         .def_property_readonly(
             "diagram_start_states", &MLMClustering::diagram_start_states
         )

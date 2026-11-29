@@ -123,6 +123,11 @@ enum class ClusteringDiagramWeight {
     propagator = 1,
 };
 
+// The weight ClusteringDiagramWeight::propagator gives a QCD vertex against an
+// electroweak one, the ratio of their couplings in |A_i|^2: alpha_s(m_Z) /
+// alpha, alpha in the G_mu scheme of the sm model's default parameters.
+constexpr double default_qcd_vertex_weight = 0.118 * 132.507;
+
 // An internal line of a clustering diagram: the external legs on one side of it
 // as a bit mask, beam 1 (bit 0) never among them for a final-state line. A
 // t-channel line is listed twice, once from each beam.
@@ -147,7 +152,7 @@ public:
     // all_diagrams picks one diagram of the class per event by its propagator
     // denominators (ClusteringDiagramWeight::propagator): a class carries no
     // single-diagram weights. The diagram_index output numbers the diagrams
-    // within a class.
+    // within a class. A t-channel line has to be listed from both beams.
     MLMClustering(
         std::vector<ClusteringClass> classes,
         std::vector<me_int_t> flavor_classes,
@@ -166,7 +171,10 @@ public:
         bool pdf_reweighting = true,
         ClusteringMeasure clustering_measure = ClusteringMeasure::fxfx,
         bool clustering_mean_pdf_ladder = true,
-        ClusteringHistory clustering_history = ClusteringHistory::all_diagrams
+        ClusteringHistory clustering_history = ClusteringHistory::all_diagrams,
+        // How much more the diagram draw weighs a QCD vertex than an
+        // electroweak one (default_qcd_vertex_weight).
+        double qcd_vertex_weight = default_qcd_vertex_weight
     );
 
     MLMClustering(
@@ -218,13 +226,21 @@ public:
         bool clustering_mean_pdf_ladder = true,
         // How a clustering_history other than all_diagrams picks the diagram
         // of an event.
-        ClusteringDiagramWeight diagram_weight = ClusteringDiagramWeight::amplitude
+        ClusteringDiagramWeight diagram_weight = ClusteringDiagramWeight::amplitude,
+        // Per diagram, shaped as permutations, the flavour indices of the
+        // event it exists for, as the matrix element's active flavours: the
+        // propagator draw leaves it out for the others. Empty: every flavour.
+        nested_vector3<me_int_t> active_flavors = {},
+        // How much more the diagram draw weighs a QCD vertex than an
+        // electroweak one (default_qcd_vertex_weight).
+        double qcd_vertex_weight = default_qcd_vertex_weight
     );
 
     // The same outputs as the function itself, for a history restricted to
     // the given diagram index (as the matrix element numbers diagrams). A
     // diagram no topology was supplied for falls back to the history over
-    // every diagram.
+    // every diagram. Not for a clustering built from classes, which picks its
+    // diagrams itself.
     NamedVector<Value>
     build_along_diagram(FunctionBuilder& fb, Value momenta, Value diagram) const;
     // The same from an offset into cluster_state_machine, as
@@ -248,16 +264,18 @@ public:
         Value flavor_index,
         const std::vector<me_int_t>& leg_flavors
     ) const;
-    // Whether any clustering of the compiled state machines depends on the
-    // flavours of the event. Without one, the flavours change nothing. Classes
-    // with one offset share the state machine and the leg flags.
+    // Whether any clustering of the compiled state machines, or the diagram
+    // draw, depends on the flavours of the event. Without one, the flavours
+    // change nothing. Classes with one offset share the state machine and the
+    // leg flags, but not always the draw table.
     bool has_flavor_dependent_clusterings() const {
-        return _has_same_flavor ||
-            std::adjacent_find(
-                _class_start_states.begin(),
-                _class_start_states.end(),
-                std::not_equal_to<>()
-            ) != _class_start_states.end();
+        auto differ = [](const std::vector<me_int_t>& per_class) {
+            return std::adjacent_find(
+                       per_class.begin(), per_class.end(), std::not_equal_to<>()
+                   ) != per_class.end();
+        };
+        return _has_same_flavor || _draw_needs_flavors || differ(_class_start_states) ||
+            differ(_pick_tables);
     }
     // Per clustering class, its offset in cluster_state_machine; empty for a
     // clustering built from topologies. Identical classes share one offset.
@@ -296,8 +314,10 @@ public:
         return _clustering_history != ClusteringHistory::all_diagrams &&
             _diagram_weight == ClusteringDiagramWeight::propagator;
     }
+    double qcd_vertex_weight() const { return _qcd_vertex_weight; }
     // The masses and widths of the propagators the diagram draw weighs, in
-    // the parameters after the Breit-Wigner lines; empty unless picks_diagram.
+    // the parameters after the Breit-Wigner lines and the log of
+    // qcd_vertex_weight; empty unless picks_diagram.
     const std::vector<double>& propagator_masses() const { return _prop_masses; }
     const std::vector<double>& propagator_widths() const { return _prop_widths; }
     // Offset of the diagram-draw table of each clustering class (of the
@@ -354,6 +374,9 @@ private:
     std::vector<double> _prop_masses;
     std::vector<double> _prop_widths;
     std::vector<me_int_t> _pick_tables;
+    // a draw table rules diagrams out by the event's flavours
+    bool _draw_needs_flavors = false;
+    double _qcd_vertex_weight = default_qcd_vertex_weight;
     std::vector<int> _pdf_absolute_pdgs;
     bool _has_same_flavor = false;
     int _beam_flags;

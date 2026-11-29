@@ -11,7 +11,12 @@ ANNOUNCEMENT:
        "denominators" near a pole and 1/|p^2| for a massless line. The clustering draws it
        before the matrix element, which needs no single-diagram weights, so [amplicol]
        subprocesses (the planar diagrams of the event's leading-colour flow) now support
-       these histories instead of stopping. "auto", the default, keeps |A_i|^2 for madmatrix.
+       these histories instead of stopping. "auto", the default, keeps |A_i|^2 for madmatrix,
+       and draws from the propagators throughout an output that has [amplicol] subprocesses.
+       The draw keeps to the diagrams that exist for the event's flavours (the active
+       flavours of a madmatrix diagram) and weighs a diagram up by alpha_s/alpha for each QCD
+       vertex it has more than another (its couplings in |A_i|^2). A madmatrix event keeps
+       its colour from the matrix element's own |A_i|^2 draw (madevent's sde_strategy 1).
        W + 0,1,2 jets (madevent measure and scales, xqcut 20, 10^6 events, Pythia8 with
        Q_cut 30): the light partons of the 1-jet sample left out of the matching (pt_clust =
        sqrt(s)) are 11.9 % with |A_i|^2 (madevent 12.0 %), 10.4 % drawn from the propagators

@@ -13,7 +13,7 @@ import tempfile
 import threading
 import time
 
-from madgraph.mg7.common import backend_of, fptype_of, interference_helicities_summed, lhe_helicities, lhe_weight_info, logger, me_parameters, mlm_pdf_ladder, ms, new_run_path, resolve_auto_backend, resolve_seed, resolve_verbosity
+from madgraph.mg7.common import backend_of, fptype_of, interference_helicities_summed, lhe_helicities, lhe_weight_info, logger, me_parameters, mlm_clustering_history, mlm_pdf_ladder, ms, new_run_path, resolve_auto_backend, resolve_seed, resolve_verbosity
 from madgraph.various import misc
 from madgraph.various.banner import RunCardMG7
 from madgraph.models.check_param_card import ParamCard
@@ -1927,6 +1927,18 @@ class MadgraphProcess:
         me_offsets = None
         if selection:
             _, me_offsets, self.amplicol_positions = self.me_layout()
+        # Over the whole output, not the selection: with [amplicol]
+        # subprocesses, "auto" draws the diagram of every per-diagram MLM
+        # history from the propagators (common.mlm_diagram_weight).
+        self.amplicol_output = any(is_amplicol(data) for data in self.subprocess_data)
+        if (self.amplicol_output and self.mlm_clustering
+                and mlm_clustering_history(self.run_card) != "all_diagrams"
+                and self.run_card["beam"].get("clustering_diagram_weight", "auto") == "auto"
+                and not all(is_amplicol(data) for data in self.subprocess_data)):
+            logger.info(
+                "clustering_diagram_weight = auto: the output has [amplicol] "
+                "subprocesses, so every subprocess draws the diagram of its MLM "
+                "history from the propagators")
         self.subprocesses = []
         for subproc_id in self.selected_subprocess_ids:
             meta = metas[subproc_id]
