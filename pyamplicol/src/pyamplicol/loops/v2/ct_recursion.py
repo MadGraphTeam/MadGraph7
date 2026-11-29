@@ -1402,18 +1402,23 @@ class CountertermModel:
         *,
         where: str = "the parameter set",
         only: Iterable[str] | None = None,
+        skip: Iterable[str] = (),
     ) -> None:
-        """Refuse runtime model parameter ``values`` that break an assumption
-        (``ct_assumptions``, ``counterterm-parameter-branch``), naming the
-        parameters; ``where`` says whose values they are in the message.
+        """Refuse runtime model parameter ``values`` at which a branch guard
+        of the lowered counterterms breaks (``ct_assumptions``, refusal
+        ``counterterm-parameter-branch``): per guard (each base of each
+        assumption, ``ct_assumptions.bases``) the expression, the values it
+        reads and its decision; ``where`` says whose values they are.
 
         Parameters absent from ``values`` take the compiled defaults. Every
-        assumption must be decided with the parameters substituted
-        (``decide_constant``): one that vanishes, is singular (e.g. a mass
-        in a denominator set to 0) or cannot be decided is refused. A
-        derived (internal) parameter an assumption reads (a derived mass)
-        takes its resolved definition at these values. ``only`` restricts the
-        check to those assumptions (a request's, ``request_assumptions``).
+        guard must be decided with the parameters substituted
+        (``decide_constant``): one that vanishes, is singular or cannot be
+        decided is refused. A derived (internal) parameter a guard reads (a
+        derived mass) takes its resolved definition at these values. ``only``
+        restricts the check to those assumptions (a request's,
+        ``request_assumptions``); a guard that reads a parameter of ``skip``
+        (the renormalisation scale, decided per point by the runtimes) is
+        not decided here.
         """
 
         from . import ct_assumptions
@@ -1421,25 +1426,25 @@ class CountertermModel:
         selected = self.assumptions if only is None else tuple(only)
         if not selected:
             return
-        zeros, other = self._broken_assumptions(values, selected)
-        if zeros or other:
+        broken = self._broken_guards(values, selected, frozenset(skip))
+        if broken:
             model = getattr(self.lowered.compiled, "name", None)
             raise ct_assumptions.refusal(
-                zeros, where, model=None if model is None else str(model), other=other
+                broken, where, model=None if model is None else str(model)
             )
 
-    def _broken_assumptions(
-        self, values: Mapping[str, Any], selected: Iterable[str]
-    ) -> tuple[list[str], list[tuple[str, str]]]:
-        """The assumptions ``values`` (over the compiled defaults) break: the
-        parameters they set to zero (sorted), and (assumption, decision) of
-        each broken one none of whose parameters is zero ("zero",
-        "singular" or "undecided")."""
+    def _broken_guards(
+        self, values: Mapping[str, Any], selected: Iterable[str], skip: frozenset[str]
+    ) -> list[Any]:
+        """The guards (bases of the assumptions ``selected``) that ``values``
+        (over the compiled defaults) break, as ``ct_assumptions.Broken``: in
+        the order of the assumptions, each guard once."""
 
         from symbolica import E, Expression, Replacement
 
         from pyamplicol._internal.physics.symbols import symbols
 
+        from . import ct_assumptions
         from .ct_sites import resolved_internal_parameters
 
         compiled = self.lowered.compiled
@@ -1457,65 +1462,74 @@ class CountertermModel:
             for name, number in numbers.items()
         ]
         payload = "UFO::{}::"
+        records = tuple(getattr(getattr(compiled, "ir", None), "parameters", ()))
+        internal = {record.name for record in records if record.nature == "internal"}
+        external = {record.name for record in records if record.nature == "external"}
 
-        def resolved(expression: Any) -> Any:
-            # The model parameters left (internal ones, e.g. a derived mass):
-            # their resolved definitions at these values.
-            left = {
-                name[len(payload) :]
-                for name in (
-                    s.to_canonical_string() for s in expression.get_all_symbols(False)
-                )
-                if name.startswith(payload)
-            }
+        def symbol(name: str) -> Any:
+            model_symbols = symbols.model(compiled.name)
+            return E(model_symbols.symbol(name).to_canonical_string())
+
+        def in_externals(expression: Any) -> Any:
+            # Its internal parameters (a derived mass) resolved: in the
+            # model's external parameters alone, payload symbols.
+            left = [
+                name
+                for name in ct_assumptions.parameters_of([expression])
+                if name in internal
+            ]
             if not left:
                 return expression
-            model_symbols = symbols.model(compiled.name)
-
-            def symbol(name: str) -> Any:
-                return E(model_symbols.symbol(name).to_canonical_string())
-
-            on_values = [
-                Replacement(symbol(name), number) for name, number in numbers.items()
+            to_model = [
+                Replacement(E(f"{payload}{name}"), symbol(name))
+                for name in ct_assumptions.parameters_of([expression])
             ]
-            return expression.replace_multiple(
+            resolved = resolved_internal_parameters(
+                compiled, expression.replace_multiple(to_model)
+            )
+            return resolved.replace_multiple(
                 [
-                    Replacement(
-                        E(f"{payload}{record.name}"),
-                        resolved_internal_parameters(
-                            compiled, symbol(record.name)
-                        ).replace_multiple(on_values),
-                    )
-                    for record in compiled.ir.parameters
-                    if record.nature == "internal" and record.name in left
+                    Replacement(symbol(name), E(f"{payload}{name}"))
+                    for name in ct_assumptions.parameters_of([resolved])
                 ]
             )
 
-        zeros: set[str] = set()
-        other: list[tuple[str, str]] = []
+        broken: list[Any] = []
+        seen: set[str] = set()
         for assumption in selected:
-            expression = resolved(E(assumption).replace_multiple(replacements))
-            expression = _decided_conditionals(expression).expand()
-            decision = (
-                "undecided"  # a symbol no parameter value replaces
-                if _has_parameters(expression)
-                else decide_constant(expression)
-            )
-            if decision == "non-zero":
-                continue
-            names = sorted(
-                {
-                    symbol.get_name().rsplit("::", 1)[-1]
-                    for symbol in E(assumption).get_all_symbols(False)
-                    if "::" in symbol.get_name()
-                }
-            )
-            found = [name for name in names if defaults.get(name) == 0]
-            if found:
-                zeros.update(found)
-            else:
-                other.append((assumption, decision))
-        return sorted(zeros), other
+            for base in ct_assumptions.bases(E(assumption)):
+                text = base.to_canonical_string()
+                if text in seen:
+                    continue
+                seen.add(text)
+                resolved = in_externals(base)
+                reads = ct_assumptions.parameters_of([resolved])
+                if skip.intersection(reads):
+                    continue
+                expression = _decided_conditionals(
+                    resolved.replace_multiple(replacements)
+                ).expand()
+                decision = (
+                    "undecided"  # a symbol no parameter value replaces
+                    if _has_parameters(expression)
+                    else decide_constant(expression)
+                )
+                if decision == "non-zero":
+                    continue
+                name = ct_assumptions.display(base)
+                broken.append(
+                    (
+                        name,
+                        name if name in external else None,
+                        [
+                            (parameter, ct_assumptions.value_text(defaults[parameter]))
+                            for parameter in reads
+                            if parameter in defaults
+                        ],
+                        decision,
+                    )
+                )
+        return broken
 
     def request_assumptions(self, read: Iterable[str]) -> tuple[str, ...]:
         """The assumptions of the rules whose lowered terms a request's
@@ -1553,59 +1567,6 @@ class CountertermModel:
                 {text for key in keys for text in self.rule_assumptions.get(key, ())}
             )
         )
-
-    def stored_assumptions(
-        self, selected: Iterable[str] | None = None
-    ) -> list[dict[str, Any]]:
-        """The assumptions (all, or ``selected``) as a stored process records
-        them (its assembly record's ``counterterm_assumptions``,
-        ``ct_assumptions``): per assumption its text, its expression tree in
-        the external parameters (internal ones resolved; None where it calls
-        a function the tree does not evaluate) and the external parameters it
-        reads."""
-
-        found = getattr(self, "_stored", None)
-        if found is None:
-            found = {record["expression"]: record for record in self._stored_records()}
-            object.__setattr__(self, "_stored", found)
-        texts = self.assumptions if selected is None else tuple(selected)
-        return [dict(found[text]) for text in texts]
-
-    def _stored_records(self) -> list[dict[str, Any]]:
-        from symbolica import E
-
-        from pyamplicol._internal.physics.symbols import symbols
-
-        from . import ct_assumptions
-        from .ct_sites import resolved_internal_parameters
-
-        compiled = self.lowered.compiled
-        model_symbols = symbols.model(compiled.name)
-        internal = {
-            record.name
-            for record in compiled.ir.parameters
-            if record.nature == "internal"
-        }
-        payload = "UFO::{}::"
-        out = []
-        for assumption in self.assumptions:
-            text = assumption.replace(
-                payload, model_symbols.symbol("X").to_canonical_string()[:-1]
-            )
-            expression = E(text)
-            if any(
-                s.get_name().rsplit("::", 1)[-1] in internal
-                for s in expression.get_all_symbols(False)
-            ):
-                expression = resolved_internal_parameters(compiled, expression)
-            tree = ct_assumptions.assumption_tree(expression.expand())
-            names = sorted(
-                s.get_name().rsplit("::", 1)[-1]
-                for s in expression.get_all_symbols(False)
-                if "::" in s.get_name()
-            )
-            out.append({"expression": assumption, "tree": tree, "parameters": names})
-        return out
 
 
 def lower_model_counterterms(

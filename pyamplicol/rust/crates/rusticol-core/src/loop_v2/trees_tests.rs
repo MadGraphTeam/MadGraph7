@@ -217,6 +217,7 @@ fn scale_dependent_shared_outputs_are_the_recorded_born_constant_and_mass_ones()
         scale: Some(0),
         scale_outputs,
         photons: None,
+        guards: None,
     };
     let named = |indices: &[usize]| -> Option<Vec<(usize, String)>> {
         Some(

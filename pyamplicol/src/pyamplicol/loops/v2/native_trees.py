@@ -2608,6 +2608,9 @@ def _parameter_program(
             jit_compile=False,
         )
     scale = index.get(slice_.scale_parameter)
+    guards = _counterterm_guards(
+        slice_, inputs, index, scale, externals, helpers, derived_value
+    )
     record = {
         "names": names,
         "defaults": defaults,
@@ -2644,10 +2647,132 @@ def _parameter_program(
     if photon_record is not None:
         # Likewise: an older native would leave the photons at alpha.
         record["photons"] = photon_record
+    if guards is not None:
+        # Likewise: an older native would serve a point on the other branch.
+        record["counterterm_guards"] = guards
     keys: list[Any] = [None] * len(outputs)
     for key, index in output_of.items():
         keys[index] = key
     return record, saved_evaluator(evaluator), tuple(keys)
+
+
+def _counterterm_guards(
+    slice_: Any,
+    inputs: Sequence[Any],
+    index: Mapping[str, int],
+    scale: int | None,
+    externals: Sequence[Any],
+    helpers: Mapping[Any, Any],
+    derived_value: Any,
+) -> dict[str, Any] | None:
+    """The branch guards of the lowered counterterms the request reads
+    (``ct_assumptions``; ``rusticol_core::loop_v2::trees::guards``), or None
+    without any: per base of each assumption of the request
+    (``CountertermModel.request_assumptions``) its expression in the model's
+    parameters, the external parameter it is (if it is one), the inputs it
+    reads and its saved exact evaluator, one output on the parameter
+    program's inputs, built as the program's outputs are (derived parameters
+    by their resolved definitions, the scalar library's helper functions),
+    except that the renormalisation scale's input is the point's mu_R^2 (the
+    value a caller gives), its parameter sqrt(mu_R^2). A guard Symbolica
+    cannot build an evaluator of cannot be decided at run time: refused
+    (``counterterm-parameter-branch``)."""
+
+    import base64
+
+    from symbolica import E, Expression, FunctionDefinition, Replacement
+
+    from pyamplicol._internal.physics.symbols import symbols
+    from pyamplicol.evaluators.symbolica_helpers import saved_evaluator
+
+    from . import ct_assumptions
+    from .refusals import LoopRequestUnsupportedValue
+
+    program = getattr(slice_, "counterterm_program", None)
+    texts = getattr(getattr(program, "recursion", None), "request_assumptions", None)
+    if not texts:
+        return None
+    compiled = slice_.compiled
+    model_symbols = symbols.model(compiled.name)
+    namespace = model_symbols.symbol("X").to_canonical_string()[:-1]
+    internal = {
+        record.name for record in compiled.ir.parameters if record.nature == "internal"
+    }
+    on_inputs = list(externals)
+    functions = [
+        (head, tuple(arguments), body)
+        for head, (arguments, body) in sorted(
+            helpers.items(), key=lambda item: item[0].to_canonical_string()
+        )
+    ]
+    found: list[dict[str, Any]] = []
+    seen: set[str] = set()
+    for text in texts:
+        for base in ct_assumptions.bases(E(text.replace("UFO::{}::", namespace))):
+            key = base.to_canonical_string()
+            if key in seen:
+                continue
+            seen.add(key)
+            shown = ct_assumptions.display(base)
+            read = ct_assumptions.parameters_of([base])
+            try:
+                guard = base.replace_multiple(
+                    on_inputs
+                    + [
+                        Replacement(
+                            E(model_symbols.symbol(name).to_canonical_string()),
+                            derived_value(name),
+                        )
+                        for name in read
+                        if name in internal
+                    ]
+                )
+                if scale is not None:
+                    # The scale's input is mu_R^2: its parameter is the root.
+                    guard = guard.replace(inputs[scale], inputs[scale] ** E("1/2"))
+                reads = sorted(
+                    i for i, symbol in enumerate(inputs) if guard.contains(symbol)
+                )
+                canonical, parameters, definitions = _parameter_stage(
+                    SimpleNamespace(
+                        output_expressions=[guard],
+                        parameter_symbols=list(inputs),
+                        symbolica_functions=functions,
+                    )
+                )
+                evaluator = Expression.evaluator_multiple(
+                    canonical,
+                    parameters,
+                    functions=[
+                        FunctionDefinition(
+                            head, list(arguments), body, inlining="never"
+                        )
+                        for head, arguments, body in definitions
+                    ],
+                    jit_compile=False,
+                )
+            except (NativeExportUnsupported, ValueError, TypeError) as error:
+                raise LoopRequestUnsupportedValue(
+                    ct_assumptions.REFUSAL_KEY,
+                    f"the counterterms of the model {str(compiled.name)!r} were "
+                    f"lowered with {shown} nonzero (the nonzero branch of a UFO cond "
+                    "or reglog), but that condition cannot be decided at run time "
+                    f"(no evaluator of it on the parameter program's inputs: {error}); "
+                    "fix the parameters it reads at generation "
+                    "([loop.preparation] fixed_parameters)",
+                ) from error
+            parameter = shown if shown in index and shown not in internal else None
+            found.append(
+                {
+                    "expression": shown,
+                    "parameter": parameter,
+                    "reads": reads,
+                    "saved": base64.b64encode(saved_evaluator(evaluator)).decode(),
+                }
+            )
+    if not found:
+        return None
+    return {"model": str(compiled.name), "guards": found}
 
 
 def _scale_outputs(

@@ -448,6 +448,47 @@ pub fn summarise(measures: &[LaneMeasure]) -> (Option<f64>, Option<f64>) {
     )
 }
 
+/// A point of an evaluation that a branch guard of the lowered
+/// counterterms refused (`TreeProgram::bind`, refusal
+/// `counterterm-parameter-branch`): a failed point whose reason is the
+/// refusal ([`V2Runtime::partitioned`]).
+pub(crate) trait RefusedPoint {
+    fn refused(reason: &str) -> Self;
+}
+
+impl<X> RefusedPoint for Result<X, PointFailure> {
+    fn refused(reason: &str) -> Self {
+        Err(PointFailure::from(vec![reason.to_owned()]))
+    }
+}
+
+impl<X, A> RefusedPoint for (Result<X, PointFailure>, Option<A>) {
+    fn refused(reason: &str) -> Self {
+        (Result::refused(reason), None)
+    }
+}
+
+impl<X, A, B> RefusedPoint for (Result<X, PointFailure>, Option<A>, Option<B>) {
+    fn refused(reason: &str) -> Self {
+        (Result::refused(reason), None, None)
+    }
+}
+
+/// `points`, or every one of `count` points refused when the batch's
+/// binding refused them for a branch guard (one scale's: a batch of mixed
+/// scales whose guards read the scale runs per scale).
+fn refusing<P: RefusedPoint>(
+    points: RusticolResult<Vec<P>>,
+    count: usize,
+) -> RusticolResult<Vec<P>> {
+    match points {
+        Err(error) if rusticol_core::loop_v2::trees::is_counterterm_branch(&error) => {
+            Ok((0..count).map(|_| P::refused(error.message())).collect())
+        }
+        other => other,
+    }
+}
+
 impl From<Vec<String>> for PointFailure {
     fn from(reasons: Vec<String>) -> Self {
         Self {
@@ -850,7 +891,7 @@ impl Runner {
             .ok_or_else(|| invalid("a tree runtime of another carrier"))?;
         let bound = self
             .trees
-            .bind(runtime, values, std::slice::from_ref(scale), zero)?;
+            .bind_masses(runtime, values, std::slice::from_ref(scale), zero)?;
         Ok(bound.leg_masses)
     }
 
@@ -1683,8 +1724,38 @@ impl V2Runtime {
             self.specialization_guards
                 .check_with(|parameter| guard_bound(bound.get(parameter.name), parameter.exact))?;
         }
+        self.check_counterterm_binding(&checked)?;
         self.parameters.extend(checked);
         Ok(())
+    }
+
+    /// Refuse an update whose merged binding (the defaults, the fixed
+    /// values, the current bindings, then `checked`) breaks a branch guard
+    /// of the lowered counterterms that does not read the scale
+    /// (`TreeProgram::check_counterterm_binding`, refusal
+    /// `counterterm-parameter-branch`: the Python runtime's words).
+    fn check_counterterm_binding(&self, checked: &[(String, Rational)]) -> RusticolResult<()> {
+        let trees = &self.process.trees;
+        let update: BTreeMap<&str, &Rational> = checked
+            .iter()
+            .map(|(name, value)| (name.as_str(), value))
+            .collect();
+        let values = trees
+            .parameter_names()
+            .iter()
+            .zip(trees.parameter_defaults())
+            .map(|(name, default)| {
+                if let Some(value) = self.record.fixed_parameters.get(name) {
+                    return parse_rational(value).map_err(|e| invalid(e.message()));
+                }
+                Ok(update
+                    .get(name.as_str())
+                    .map(|value| (*value).clone())
+                    .or_else(|| self.parameters.get(name).cloned())
+                    .unwrap_or_else(|| default.clone()))
+            })
+            .collect::<RusticolResult<Vec<_>>>()?;
+        trees.check_counterterm_binding(&values)
     }
 
     /// Admit the artifact's specialisation guards: a guarded parameter must
@@ -1903,7 +1974,7 @@ impl V2Runtime {
 
     /// The input checks of a batch and its evaluation, per exact `mu_R²`
     /// where the model needs it (`partitions`).
-    fn partitioned<P>(
+    fn partitioned<P: RefusedPoint>(
         &mut self,
         momenta: &[Vec<Rational>],
         scales: &[Rational],
@@ -1915,8 +1986,12 @@ impl V2Runtime {
         if momenta.is_empty() {
             return Ok(Vec::new());
         }
-        if scales.iter().all(|scale| *scale == scales[0]) || !self.partitions(mode)? {
-            return batch(self, momenta, scales);
+        // A branch guard of the lowered counterterms that reads the scale is
+        // decided per point: a batch of mixed scales runs per scale, so the
+        // points of a refused scale fail alone (`refusing`).
+        let guarded = self.process.trees.counterterm_guards_read_scale();
+        if scales.iter().all(|scale| *scale == scales[0]) || !(guarded || self.partitions(mode)?) {
+            return refusing(batch(self, momenta, scales), momenta.len());
         }
         // Exact partition by mu_R² (first-seen order); every part is a batch
         // of one scale.
@@ -1936,7 +2011,7 @@ impl V2Runtime {
             let part_momenta: Vec<Vec<Rational>> =
                 indices.iter().map(|&i| momenta[i].clone()).collect();
             let part_scales = vec![scale.clone(); indices.len()];
-            let points = batch(self, &part_momenta, &part_scales)?;
+            let points = refusing(batch(self, &part_momenta, &part_scales), indices.len())?;
             let part = std::mem::take(&mut self.uncertified);
             for (&index, reasons) in indices.iter().zip(part) {
                 if uncertified.len() <= index {

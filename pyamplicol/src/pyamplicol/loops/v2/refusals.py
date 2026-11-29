@@ -202,11 +202,12 @@ counts (second genericity audit, ``genericity-audit-2/REPORT.md``):
   (``complex-fixed-parameter``). Each is decided by the model's records and
   the card: widths, parameter natures and SLHA blocks, the external legs.
 * ``counterterm-parameter-branch``: the counterterm lowering takes each UFO
-  ``cond`` and ``reglog`` of an adjustable parameter on its nonzero side and
-  records the assumption (``ct_assumptions``); a card or a binding that sets
-  such a parameter to zero is refused with the parameters named, at
-  generation, in the Python counterterm path and in the Python runtime of a
-  stored process (the record's ``counterterm_assumptions``).
+  ``cond`` and ``reglog`` of adjustable parameters on its nonzero side and
+  records the condition (``ct_assumptions``); a card, a binding or a point at
+  which such a condition vanishes (or is singular, or cannot be decided) is
+  refused, naming the expression and the values: at generation, and in every
+  runtime of a stored process by the native core's guards of the parameter
+  program (``rusticol_core::loop_v2::trees::guards``).
 """
 
 from __future__ import annotations
@@ -669,20 +670,22 @@ LOOP_ADMISSION_REFUSALS = (
     ),
     LoopAdmissionRefusal(
         "counterterm-parameter-branch",
-        "an adjustable model parameter at zero (on the card in use or as a "
-        "runtime binding) where the lowered counterterms took it nonzero: a "
-        "UFO cond or reglog of it in a counterterm coefficient "
-        "(ct_assumptions; e.g. the quark masses of loop_sm without restriction "
-        "simplification)",
+        "an expression in adjustable model parameters at zero (on the card in "
+        "use, as a runtime binding or at a point's scale) where the lowered "
+        "counterterms took it nonzero: the condition of a UFO cond or reglog in "
+        "a counterterm coefficient (ct_assumptions; e.g. the quark masses of "
+        "loop_sm without restriction simplification)",
+        # Word for word the native core's (``rusticol_core::loop_v2::trees::
+        # guards::{RULE, REMEDY}``), whose refusals the runtimes raise.
         "the counterterm lowering resolves each cond and reglog once, on the "
-        "nonzero side of an adjustable parameter; the model's counterterms "
-        "differ between a zero and a nonzero value (the massless counterterm "
-        "is not the massless limit of the massive one), so the lowered "
-        "counterterms hold only while the parameter stays nonzero",
+        "nonzero side of the adjustable parameters it depends on; the model's "
+        "counterterms differ between a zero and a nonzero value (the massless "
+        "counterterm is not the massless limit of the massive one), so the "
+        "lowered counterterms hold only while that expression stays nonzero",
         "fix the parameter at generation (loop.preparation.fixed_parameters, "
-        'e.g. MB = "0"; the lowering then takes the zero side), give it a '
-        "nonzero value, or keep model.simplify = true so that the restriction "
-        "card fixes it",
+        'e.g. MB = "0"; the lowering then takes the zero side), give the '
+        "parameters values at which the expression is nonzero, or keep "
+        "model.simplify = true so that the restriction card fixes them",
         "fix/unsimplified-guard-assumptions",
         "none: a counterterm that changes form at a parameter value is not "
         "one expression across it",

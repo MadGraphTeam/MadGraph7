@@ -390,20 +390,6 @@ class NativeProcess:
             from . import induced
 
             record["amplitude"] = induced.amplitude_record(slice_, exported)
-        program = getattr(slice_, "counterterm_program", None)
-        assumptions = []
-        if program is not None:
-            model = program.recursion.model
-            # The request's (``ct_closure._check_assumptions``); every one of
-            # the model where the program was not emitted natively.
-            texts = getattr(program.recursion, "request_assumptions", None)
-            assumptions = model.stored_assumptions(texts)
-        if assumptions:
-            # The lowered counterterms' parameter assumptions (``ct_assumptions``):
-            # the Python runtime refuses a binding that sets one of their
-            # parameters to zero (``counterterm-parameter-branch``). Absent
-            # where the lowering assumed nothing.
-            record["counterterm_assumptions"] = assumptions
         regulators = slice_.pole_regulators
         if regulators is not None:
             # The model's pole regulators (``poles.pole_regulators``): the

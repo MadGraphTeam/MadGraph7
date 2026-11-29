@@ -1993,21 +1993,12 @@ class V2VirtualRuntime:
         record = self._native_process.record
         self._fixed = dict(record["fixed_parameters"])
         self._prepared_fixed = frozenset(record.get("preparation_fixed_parameters", ()))
-        # The lowered counterterms' parameter assumptions (``ct_assumptions``)
-        # with the defaults of the parameters they read: a binding that sets
-        # one to zero is refused (``_checked_parameters``).
-        self._assumptions = tuple(record.get("counterterm_assumptions", ()))
-        self._assumption_model = str(compiled.name)
-        read = {
-            str(name)
-            for item in self._assumptions
-            for name in item.get("parameters", ())
-        }
-        self._assumption_defaults = {
-            name: complex(*compiled.parameter_defaults[name])
-            for name in sorted(read)
-            if name in compiled.parameter_defaults
-        }
+        # The branch guards of the lowered counterterms (``ct_assumptions``),
+        # stored with the parameter program: the native core decides them at
+        # every binding (``_check_counterterm_binding``) and every evaluation.
+        self._guarded = (
+            "counterterm_guards" in self._native_process.trees.program["parameters"]
+        )
         self._scale_parameter = record["scale_parameter"]
         if self._specialization_guards:
             from pyamplicol.models.specialization_guards import (
@@ -2036,7 +2027,10 @@ class V2VirtualRuntime:
         self._executor = self._native_process.executor(
             native, externals=self._externals, **self._thread_options()
         )
-        self._parameters = self._checked_parameters(model_parameters)
+        with self._lock:
+            parameters = self._checked_parameters(model_parameters)
+            self._check_counterterm_binding(parameters)
+            self._parameters = parameters
         self._load_seconds = time.perf_counter() - started
         self._admission = admission
         self._manifest = manifest
@@ -3779,27 +3773,41 @@ class V2VirtualRuntime:
             )
             if refusal is not None:
                 raise ValueError(refusal)
-        if self._assumptions:
-            from .ct_assumptions import refusal as branch_refusal
-            from .ct_assumptions import violations
-
-            # The card's defaults, the generation's fixed values, the current
-            # bindings, then this one (``counterterm-parameter-branch``).
-            values = dict(self._assumption_defaults)
-            for layer in (self._fixed, getattr(self, "_parameters", {}), checked):
-                values.update(
-                    {name: complex(float(value)) for name, value in layer.items()}
-                )
-            names = violations(self._assumptions, values)
-            if names:
-                raise branch_refusal(
-                    names, "this binding", model=self._assumption_model
-                )
         return checked
 
+    def _check_counterterm_binding(self, binding: Mapping[str, str]) -> None:
+        """Refuse a binding (``binding``: the merged caller's values) at
+        which a branch guard of the lowered counterterms that does not read
+        the scale breaks, as the native core decides it at every binding of
+        every runtime (``V2Executor.check_counterterm_binding``, refusal
+        ``counterterm-parameter-branch``): the exact values an evaluation's
+        batch binds (``native_trees.batch_parameters``: the fixed values,
+        then the caller's, else the defaults)."""
+
+        if not self._guarded:
+            return
+        from types import SimpleNamespace
+
+        from pyamplicol.loops.native import load_loop_native
+
+        from .ct_assumptions import from_native
+        from .native_trees import batch_parameters
+
+        values = batch_parameters(
+            self._native_process.trees,
+            [SimpleNamespace(parameters={**binding, **self._fixed})],
+        )
+        try:
+            self._executor.native("double").check_counterterm_binding(values)
+        except load_loop_native().CountertermBranchError as error:
+            raise from_native(str(error)) from None
+
     def set_model_parameters(self, mapping: ModelParameters) -> None:
-        parameters = self._checked_parameters(mapping)
+        # Validated and committed under one lock, on the merged binding: two
+        # concurrent updates cannot each pass a guard their union breaks.
         with self._lock:
+            parameters = self._checked_parameters(mapping)
+            self._check_counterterm_binding({**self._parameters, **parameters})
             self._parameters.update(parameters)
             if self._observables is not None:
                 self._observables.set_model_parameters(parameters)

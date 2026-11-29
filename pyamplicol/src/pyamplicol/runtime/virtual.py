@@ -314,14 +314,21 @@ def isolate_scale_failures(
     the batch runs again per exact mu_R^2, and the points of a failing scale
     fail alone with that reason, a numerical failure of their own (as the
     Python reference path fails them, ``scalar_bindings.SourceBindingFailure``);
-    the other points keep their results."""
+    the other points keep their results. So with a branch guard of the
+    lowered counterterms that a point's scale breaks (the binding refuses the
+    batch with the typed ``CountertermBranchError``, refusal
+    ``counterterm-parameter-branch``, ``loop_v2/trees_guards.rs``): those
+    points fail alone with the refusal as their reason."""
 
     from fractions import Fraction
 
     def scale_failure(error: ValueError) -> bool:
         from pyamplicol.loops.native import load_loop_native
 
-        return isinstance(error, load_loop_native().NonFiniteCountertermError)
+        native = load_loop_native()
+        return isinstance(
+            error, (native.NonFiniteCountertermError, native.CountertermBranchError)
+        )
 
     try:
         return run(list(range(len(scales))))
@@ -348,7 +355,15 @@ def isolate_scale_failures(
                     results[index] = found[local]
                 failures.update({indices[k]: reasons for k, reasons in failed.items()})
                 continue
-        reason = f"mu_r2 = {scales[indices[0]]}: {failure}"
+        from pyamplicol.loops.native import load_loop_native
+
+        # A branch guard's refusal names the scale itself (one text in
+        # every runtime); another failure is prefixed with it.
+        reason = (
+            str(failure)
+            if isinstance(failure, load_loop_native().CountertermBranchError)
+            else f"mu_r2 = {scales[indices[0]]}: {failure}"
+        )
         failures.update({index: [reason] for index in indices})
     return results, failures
 

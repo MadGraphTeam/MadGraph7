@@ -1178,14 +1178,22 @@ def lowered_counterterm_model(
 def check_request_assumptions(recursion: Any, read: Sequence[str]) -> None:
     """The counterterm assumptions of a request (``ct_assumptions``): those
     of the rules whose lowered terms its program reads (``read``: the
-    runtime names of its model-parameter records), checked against the card
-    in use and kept on the request's recursion (``request_assumptions``, the
-    stored process's record)."""
+    runtime names of its model-parameter records), kept on the request's
+    recursion (``request_assumptions``: the guards the native export stores
+    with the parameter program) and their guards checked against the card
+    in use, except those that read the renormalisation scale (the SLHA
+    ``LOOP 1`` parameter), which the runtimes decide at every point."""
+
+    from .assemble import _LHA_SCALE, _external_parameter
 
     model = recursion.model
     texts = model.request_assumptions(read)
     object.__setattr__(recursion, "request_assumptions", texts)
-    model.check_parameters({}, where="the card in use", only=texts)
+    try:
+        scale = {_external_parameter(model.lowered.compiled, None, _LHA_SCALE, {})}
+    except (ValueError, AttributeError):
+        scale = set()
+    model.check_parameters({}, where="the card in use", only=texts, skip=scale)
 
 
 def counterterm_program_blocks(

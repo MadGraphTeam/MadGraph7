@@ -1,38 +1,59 @@
 # SPDX-License-Identifier: 0BSD
-"""The lowered counterterms' parameter assumptions (``loops.v2.ct_assumptions``,
-listed refusal ``counterterm-parameter-branch``).
+"""The branch guards of the lowered counterterms (``loops.v2.ct_assumptions``,
+``rusticol_core::loop_v2::trees::guards``; listed refusal
+``counterterm-parameter-branch``).
 
 loop_sm writes the massive-quark pieces of its counterterms as UFO ``cond`` and
 ``reglog`` of the quark mass (``GWcft_UV_b = cond(MB, 0, ... reglog(MB**2 /
-MU_R**2))``). The counterterm lowering takes such a condition on the nonzero
-side of an adjustable parameter and records the assumption. Without
-restriction simplification (``model.simplify = false``) MB and MC stay
-adjustable while the shipped cards set them to zero, so the lowered couplings'
-defaults were a log of zero: generation raised a raw ``ValueError`` (``Out of
-range float values are not JSON compliant``) and a stored process bound at
-MB = 0 failed with "failed lanes must omit values".
+MU_R**2))``). The counterterm lowering takes such a condition on its nonzero
+side and records it. Without restriction simplification (``model.simplify =
+false``) MB and MC stay adjustable while the shipped cards set them to zero,
+so the lowered couplings' defaults were a log of zero: generation raised a
+raw ``ValueError`` (``Out of range float values are not JSON compliant``), and
+a stored process bound at MB = 0 served the finite part as NaN with the
+massive form's poles (the native runtimes, status success) or failed with
+"failed lanes must omit values" (the Python runtime).
 
-* Generation refuses such a card with the parameters named and the remedies
-  (``u s > d c g`` and ``u u~ > d d~`` on both cards); with the remedy
-  applied (the zero masses fixed) it generates, and one point equals the
-  simplified artifact's of the same card (1e-10 relative).
-* loop_qcd_qed_sm (no such conditions) generates unsimplified as before.
-* A stored process generated with MB adjustable and nonzero refuses a binding
-  of MB = 0 in the Python runtime with the same sentence and serves MB = 4.5.
+* Generation refuses such a card naming each guard that vanished and its
+  value, with the remedies (``u s > d c g`` and ``u u~ > d d~`` on both
+  cards); with the remedy applied (the zero masses fixed) it generates, and
+  one point equals the simplified artifact's of the same card (1e-10
+  relative). loop_qcd_qed_sm (no such conditions) generates unsimplified as
+  before.
+* The oracle (``test_every_entry_point_serves_the_branch_or_refuses``): a
+  family of loop_sm variants whose condition is a parameter, a difference of
+  two, a difference exact only in rational arithmetic, the scale, a function
+  of a parameter and a nested cond; at bindings and points on either side of
+  the zero, in binary64 and at 48 digits, the Python runtime and the C API
+  either serve the value of the branch-correct control artifact (the cond
+  replaced by that branch) or refuse with the key and one text; never the
+  other branch's value. The Rust SDK's control reads the same cases
+  (``sdk/tests/v4_counterterm_guards.rs``, ``test_the_rust_sdk_has_the_same_
+  verdicts``).
+* A binding is decided and committed on the merged values under the
+  runtime's lock: two concurrent updates cannot each pass a guard their
+  union breaks; so is a load-time binding.
 * ``pyamplicol generate --card ... --dry-run --json`` prints JSON only on
-  standard output, also on a model's first compile (a cold model cache).
+  standard output; from an empty cache it refuses, naming the CLI cure.
 """
 
 from __future__ import annotations
 
+import ctypes
 import json
 import math
+import os
+import shutil
+import subprocess
+import threading
 from pathlib import Path
 
 import pytest
 
 ZERO_WIDTHS = {"WT": "0", "WZ": "0", "WW": "0", "WH": "0"}
 TIGHT = 1e-10
+ROOT = Path(__file__).resolve().parents[2]
+KEY = "counterterm-parameter-branch"
 
 
 def _card(
@@ -45,6 +66,7 @@ def _card(
     simplify: bool = False,
     fixed: dict[str, str] | None = None,
     action: str = "generate",
+    scheme: str = "",
 ) -> Path:
     import tomli_w
 
@@ -65,7 +87,7 @@ def _card(
     }
     root.mkdir(parents=True, exist_ok=True)
     path = root / f"{name}.toml"
-    path.write_text(tomli_w.dumps(card))
+    path.write_text(tomli_w.dumps(card) + scheme)
     return path
 
 
@@ -111,33 +133,56 @@ def _values(artifact: Path, expression: str, parameters=None) -> list[float]:
 
 
 @pytest.mark.loop_fast
-def test_the_assumption_trees_and_the_refusal_sentence():
-    """A stored assumption tree is decided without Symbolica; the refusal
-    names the parameters and gives both remedies as runnable text."""
+def test_the_guards_and_the_refusal_text():
+    """An assumption's guards are its factors' bases; the refusal is the
+    native core's text (one definition), whose rule and remedy are the
+    listed refusal's, word for word, so the Python refusal of a native text
+    reads as it."""
 
+    from symbolica import E
+
+    from pyamplicol.loops.native import load_loop_native
     from pyamplicol.loops.v2 import ct_assumptions
-    from pyamplicol.loops.v2.refusals import LoopRequestUnsupported
+    from pyamplicol.loops.v2.refusals import (
+        LOOP_ADMISSION_REFUSALS,
+        LoopRequestUnsupported,
+    )
 
-    tree = [
-        "mul",
+    guards = ct_assumptions.bases(E("m::MB^2*m::MU_R^(-2)*(m::aEWM1-m::MB)"))
+    assert sorted(map(str, guards)) == sorted(["MB", "MU_R", "-MB+aEWM1"])
+    (listed,) = [r for r in LOOP_ADMISSION_REFUSALS if r.key == KEY]
+    assert (listed.rule, listed.remedy) == tuple(
+        load_loop_native().counterterm_branch_rule()
+    )
+    error = ct_assumptions.refusal(
         [
-            ["pow", ["sym", "MB"], ["num", 2.0, 0.0]],
-            ["pow", ["sym", "MU_R"], ["num", -2.0, 0.0]],
+            ("MB", "MB", [("MB", "0")], "zero"),
+            ("MC", "MC", [("MC", "0")], "zero"),
         ],
-    ]
-    record = {"expression": "MB^2*MU_R^-2", "tree": tree, "parameters": ["MB", "MU_R"]}
-    assert ct_assumptions.tree_decision(tree, {"MB": 4.7, "MU_R": 91.188}) == "non-zero"
-    assert ct_assumptions.tree_decision(tree, {"MB": 0.0, "MU_R": 91.188}) == "zero"
-    assert ct_assumptions.tree_decision(tree, {"MB": 4.7, "MU_R": 0.0}) == "singular"
-    assert ct_assumptions.violations([record], {"MB": 0.0, "MU_R": 91.188}) == ["MB"]
-    assert ct_assumptions.violations([record], {"MB": 4.5, "MU_R": 91.188}) == []
-    error = ct_assumptions.refusal(["MB", "MC"], "the card in use", model="loop_sm")
+        "the card in use",
+        model="loop_sm",
+    )
     assert isinstance(error, LoopRequestUnsupported) and isinstance(error, ValueError)
-    assert error.key == "counterterm-parameter-branch"
+    assert error.key == KEY
     text = str(error)
-    assert "the card in use sets MB = 0 and MC = 0" in text
+    assert (
+        "the card in use makes MB vanish (MB = 0) and makes MC vanish (MC = 0)" in text
+    )
     assert '[loop.preparation] fixed_parameters = { MB = "0", MC = "0" }' in text
     assert "or give them nonzero values" in text
+    assert str(ct_assumptions.from_native(text)) == text
+    # An expression of several parameters: named with its values, and no
+    # fixing to zero offered.
+    difference = str(
+        ct_assumptions.refusal(
+            [("-MB+aEWM1", None, [("MB", "5"), ("aEWM1", "5")], "zero")],
+            "this binding",
+            model="loop_sm",
+        )
+    )
+    assert "this binding makes -MB+aEWM1 vanish (MB = 5, aEWM1 = 5)" in difference
+    assert "give the parameters values at which -MB+aEWM1 is nonzero" in difference
+    assert "fixed_parameters = {" not in difference.split(". Rule: ")[0]
 
 
 # (expression, restriction): the parameters the card in use sets to zero.
@@ -155,9 +200,9 @@ def test_an_unsimplified_card_with_a_zero_mass_is_refused_and_the_remedy_works(
     tmp_path, expression, restriction
 ):
     """loop_sm without restriction simplification: the card's zero quark
-    masses are refused at generation with the parameters named; with them
-    fixed to zero the request generates, and its point equals the simplified
-    artifact's of the same card."""
+    masses are refused at generation, each guard named with its value; with
+    them fixed to zero the request generates, and its point equals the
+    simplified artifact's of the same card."""
 
     from pyamplicol.loops.v2.refusals import LoopRequestUnsupported
 
@@ -166,11 +211,12 @@ def test_an_unsimplified_card_with_a_zero_mass_is_refused_and_the_remedy_works(
     with pytest.raises(LoopRequestUnsupported) as raised:
         _generate(card, expression)
     error = raised.value
-    assert error.key == "counterterm-parameter-branch"
+    assert error.key == KEY
     text = str(error)
-    assert "the card in use sets " + " and ".join(f"{n} = 0" for n in zeros) in text
-    fixed = ", ".join(f'{name} = "0"' for name in zeros)
-    assert f"[loop.preparation] fixed_parameters = {{ {fixed} }}" in text
+    for name in zeros:
+        assert f"makes {name} vanish ({name} = 0)" in text
+        assert f'{name} = "0"' in text
+    assert "the card in use makes" in text and "fixed_parameters = {" in text
     assert "Out of range float values" not in text
     remedied = _generate(
         _card(
@@ -197,7 +243,9 @@ def test_an_unsimplified_card_with_a_zero_mass_is_refused_and_the_remedy_works(
 @pytest.mark.loop_physics
 def test_loop_qcd_qed_sm_generates_unsimplified(tmp_path):
     """loop_qcd_qed_sm writes no such condition: unsimplified generation works
-    as before."""
+    as before, and its stored process carries no guard."""
+
+    from pyamplicol.loops.v2.artifact import load_native_process
 
     artifact = _generate(
         _card(
@@ -210,14 +258,460 @@ def test_loop_qcd_qed_sm_generates_unsimplified(tmp_path):
         "u u~ > d d~",
     )
     assert all(math.isfinite(value) for value in _values(artifact, "u u~ > d d~"))
+    (stored,) = artifact.glob("processes/*/loop-runtime.pacbin")
+    trees = load_native_process(stored).trees
+    assert "counterterm_guards" not in trees.program["parameters"]
+
+
+# ------------------------------------------------------------- the oracle
+
+EXPRESSION = "u u~ > d d~"
+# The condition of loop_sm's GWcft_UV_b at epsilon^0 that every variant
+# replaces (one occurrence).
+SOURCE_COND = (
+    "cond(MB,0.0,-((G**2)/(2.0*48.0*cmath.pi**2))*4.0*TF*reglog(MB**2/MU_R**2))"
+)
+VARIANTS = {
+    # families: the condition's expression, the branches 7.0 (zero) and 0.1
+    "single": "cond(MB,7.0,0.1)",
+    "difference": "cond(aEWM1-MB,7.0,0.1)",
+    "exact": "cond(ymb+1-ymt,7.0,0.1)",
+    "scale": "cond(MU_R-100,7.0,0.1)",
+    "function": "cond(cmath.atan(MB-5),7.0,0.1)",
+    "nested": "cond(MB-5,7.0,cond(aEWM1-MB,0.2,0.1))",
+    # controls: the cond replaced by one branch
+    "zero": "7.0",
+    "inner": "0.2",
+    "regular": "0.1",
+}
+TINY = "5.000000000000000000000000000000000001"
+# (family, binding, mu_r2, digits or None, the branch-correct control)
+CASES = [
+    ("single", {"MB": "0"}, "8100", None, "zero"),
+    ("single", {"MB": "4.5"}, "8100", None, "regular"),
+    ("difference", {"MB": "5", "aEWM1": "5"}, "8100", None, "zero"),
+    ("difference", {"MB": "5", "aEWM1": TINY}, "8100", None, "regular"),
+    ("difference", {"MB": "5", "aEWM1": TINY}, "8100", 48, "regular"),
+    ("difference", {"MB": "5", "aEWM1": "8"}, "8100", None, "regular"),
+    (
+        "exact",
+        {"ymb": "9007199254740992", "ymt": "9007199254740993"},
+        "10000",
+        None,
+        "zero",
+    ),
+    (
+        "exact",
+        {"ymb": "9007199254740992", "ymt": "9007199254740993"},
+        "10000",
+        48,
+        "zero",
+    ),
+    (
+        "exact",
+        {"ymb": "9007199254740992", "ymt": "9007199254740994"},
+        "10000",
+        None,
+        "regular",
+    ),
+    (
+        "exact",
+        {"ymb": "9007199254740992", "ymt": "9007199254740994"},
+        "10000",
+        48,
+        "regular",
+    ),
+    ("scale", {}, "10000", None, "zero"),
+    ("scale", {}, "10000", 48, "zero"),
+    ("scale", {}, "8100", None, "regular"),
+    ("scale", {}, "8100", 48, "regular"),
+    ("function", {"MB": "5"}, "8100", None, "zero"),
+    ("function", {"MB": "5.000000000000000000000000000001"}, "8100", None, "regular"),
+    ("function", {"MB": "5.000000000000000000000000000001"}, "8100", 48, "regular"),
+    ("function", {"MB": "4.5"}, "8100", None, "regular"),
+    ("nested", {"MB": "5"}, "8100", None, "zero"),
+    ("nested", {"MB": "7", "aEWM1": "7"}, "8100", None, "inner"),
+    ("nested", {"MB": "4.5"}, "8100", None, "regular"),
+]
+
+
+def _variant(source: Path, root: Path, form: str) -> Path:
+    """A copy of loop_sm whose condition is ``form``."""
+
+    target = root / "loop_sm"
+    shutil.copytree(
+        source, target, ignore=shutil.ignore_patterns("*.pkl", "__pycache__")
+    )
+    path = target / "CT_parameters.py"
+    text = path.read_text()
+    assert text.count(SOURCE_COND) == 1
+    path.write_text(text.replace(SOURCE_COND, form))
+    return target
+
+
+@pytest.fixture(scope="module")
+def family(tmp_path_factory, loop_sm_ufo):
+    """Every variant and control generated (u u~ > d d~, default card, MC
+    fixed to zero, the variant's parameters adjustable)."""
+
+    from tests.unit.test_loop_v2_artifact import SCHEME
+
+    artifacts = {}
+    for name, form in VARIANTS.items():
+        root = tmp_path_factory.mktemp(f"variant-{name}")
+        model = _variant(Path(loop_sm_ufo), root, form)
+        card = _card(
+            root,
+            "out",
+            EXPRESSION,
+            model=str(model),
+            restriction="default",
+            fixed={"MC": "0"},
+            scheme="\n" + SCHEME,
+        )
+        artifacts[name] = _generate(card, EXPRESSION)
+    return artifacts
+
+
+def _python_verdict(artifact: Path, binding, mu_r2: str, digits, how="open"):
+    """The Python runtime's verdict: ("binding", text), ("point", text) or
+    ("served", [finite, single, double])."""
+
+    from pyamplicol import Runtime
+    from pyamplicol.loops.v2.refusals import LoopRequestUnsupported
+
+    try:
+        if how == "open":
+            runtime = Runtime.load(
+                artifact, process=EXPRESSION, model_parameters=binding
+            )
+        else:
+            runtime = Runtime.load(artifact, process=EXPRESSION)
+            runtime.set_model_parameters(binding)
+    except LoopRequestUnsupported as error:
+        assert error.key == KEY
+        return "binding", str(error)
+    options = {} if digits is None else {"precision": digits}
+    result = runtime.evaluate(
+        [_point(EXPRESSION)], mu_r2=[mu_r2], on_failure="return", **options
+    )
+    if not result.valid[0]:
+        details = [failure.detail for failure in result.diagnostics[0].failures]
+        refusals = [detail for detail in details if detail.startswith(f"{KEY}: ")]
+        assert refusals, details
+        return "point", refusals[0]
+    laurent = result.values[0][0]
+    return "served", [
+        float(laurent.finite),
+        float(laurent.single_pole),
+        float(laurent.double_pole),
+    ]
+
+
+def _c_api():
+    from tests.unit.test_loop_v2_sdk_extras import _sdk
+
+    sdk = _sdk()
+    sdk.rusticol_virtual_update_parameters.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_char_p,
+        ctypes.POINTER(ctypes.c_uint64),
+    ]
+    sdk.rusticol_virtual_set_arithmetic.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_char_p,
+        ctypes.c_uint32,
+    ]
+    return sdk
+
+
+def _c_verdict(sdk, artifact: Path, binding, mu_r2: str, digits, how="open"):
+    """The C API's verdict, as ``_python_verdict``."""
+
+    from tests.unit.test_loop_v2_sdk_extras import _error
+    from tests.unit.test_loop_v2_sdk_induced import _evaluate
+
+    values = json.dumps({name: [value, "0"] for name, value in binding.items()})
+    handle = ctypes.c_void_p()
+    opened = sdk.rusticol_virtual_open(
+        str(artifact).encode(),
+        None,
+        values.encode() if how == "open" else None,
+        None,
+        ctypes.byref(handle),
+    )
+    if opened != 0:
+        assert opened == 1 and not handle.value
+        return "binding", _error(sdk)
+    try:
+        if how == "update":
+            revision = ctypes.c_uint64()
+            status = sdk.rusticol_virtual_update_parameters(
+                handle, values.encode(), ctypes.byref(revision)
+            )
+            if status != 0:
+                assert status == 1
+                return "binding", _error(sdk)
+        if digits is not None:
+            assert (
+                sdk.rusticol_virtual_set_arithmetic(handle, b"arbitrary", digits) == 0
+            )
+        found = _evaluate(sdk, handle, [_point(EXPRESSION)], [float(mu_r2)])
+    finally:
+        sdk.rusticol_virtual_free(handle)
+    if found["statuses"] == [3]:  # failed: no values, the reasons recorded
+        reasons = found["diagnostics"]["failures"]["0"]
+        refusals = [r for r in reasons if r.startswith(f"{KEY}: ")]
+        assert refusals, reasons
+        return "point", refusals[0]
+    return "served", list(found["virtual"])
+
+
+@pytest.mark.loop_physics
+def test_every_entry_point_serves_the_branch_or_refuses(family, tmp_path):
+    """The oracle of the branch guards: every case of every variant is
+    served with the branch-correct control's value or refused with the key,
+    never with the other branch's value; the Python runtime and the C API
+    give one verdict and one text, at open and as an update. The cases and
+    the Python verdicts are written for the Rust SDK's control
+    (``PYAMPLICOL_V4_CT_GUARD_CASES``)."""
+
+    sdk = _c_api()
+    records = []
+    for name, binding, mu_r2, digits, branch in CASES:
+        label = f"{name} {binding} mu_r2={mu_r2} digits={digits}"
+        verdict, found = _python_verdict(family[name], binding, mu_r2, digits)
+        if verdict == "served":
+            kind, control = _python_verdict(family[branch], binding, mu_r2, digits)
+            assert kind == "served", (label, control)
+            assert found == pytest.approx(control, rel=TIGHT, abs=0.0), label
+            # Never the other branch's value (the controls differ).
+            for other in {"zero", "inner", "regular"} - {branch}:
+                kind, wrong = _python_verdict(family[other], binding, mu_r2, digits)
+                if kind == "served":
+                    assert found != pytest.approx(wrong, rel=1e-6, abs=0.0), label
+        else:
+            assert found.startswith(f"{KEY}: "), (label, found)
+        # The C API: the same verdict and the same text (or values).
+        for how in ("open", "update"):
+            if how == "update" and verdict != "binding":
+                continue
+            python = (verdict, found)
+            if how == "update":
+                python = _python_verdict(family[name], binding, mu_r2, digits, how)
+            c = _c_verdict(sdk, family[name], binding, mu_r2, digits, how)
+            assert c[0] == python[0], (label, how, c, python)
+            if c[0] == "served":
+                assert c[1] == pytest.approx(python[1], rel=TIGHT, abs=0.0), label
+            else:
+                assert c[1] == python[1], (label, how)
+        records.append(
+            {
+                "name": label,
+                "artifact": str(family[name]),
+                "momenta": [repr(c) for p in _point(EXPRESSION) for c in p],
+                "mu_r2": mu_r2,
+                "parameters": binding,
+                "binding": "open",
+                "arithmetic": "double" if digits is None else "arbitrary",
+                "digits": digits,
+                "verdict": verdict,
+                **({"virtual": found} if verdict == "served" else {"text": found}),
+            }
+        )
+    # The reviewer's rows: each side of the zero, both directions of the
+    # binary64 rounding.
+    verdicts = [r["verdict"] for r in records]
+    case = {
+        (n, tuple(sorted(b.items())), m, d): i
+        for i, (n, b, m, d, _c) in enumerate(CASES)
+    }
+
+    def verdict(name, binding, mu_r2, digits):
+        return verdicts[case[name, tuple(sorted(binding.items())), mu_r2, digits]]
+
+    exact = {"ymb": "9007199254740992", "ymt": "9007199254740993"}
+    assert verdict("exact", exact, "10000", None) != "served"
+    assert verdict("exact", exact, "10000", 48) != "served"
+    # -1 exactly, but binary64's own arithmetic rounds 1 - ymt to -2^53: the
+    # point is refused there and served at 48 digits.
+    apart = {"ymb": "9007199254740992", "ymt": "9007199254740994"}
+    assert verdict("exact", apart, "10000", None) == "point"
+    assert verdict("exact", apart, "10000", 48) == "served"
+    # Distinct decimals that round to one binary64 value: nonzero exactly,
+    # but the program evaluates its own condition on the carrier's values,
+    # so binary64 refuses the point and 48 digits serve it.
+    assert verdict("difference", {"MB": "5", "aEWM1": TINY}, "8100", None) == "point"
+    assert verdict("difference", {"MB": "5", "aEWM1": TINY}, "8100", 48) == "served"
+    assert verdict("scale", {}, "10000", None) == "point"
+    assert verdict("scale", {}, "8100", None) == "served"
+    assert verdict("function", {"MB": "5"}, "8100", None) != "served"
+    path = Path(
+        os.environ.get("PYAMPLICOL_V4_CT_GUARD_CASES_OUT", tmp_path / "cases.json")
+    )
+    path.write_text(json.dumps(records, indent=1))
+
+
+@pytest.mark.loop_physics
+def test_a_refused_point_fails_alone_in_its_batch(family):
+    """A batch of two scales on the scale variant: the point at mu_r2 =
+    10000 (MU_R - 100 vanishes) fails with the refusal as its reason, the
+    point at 8100 is served with its single-point value, in the Python
+    runtime (status "failed") and through the C API (status 3, the call
+    succeeding)."""
+
+    from pyamplicol import Runtime
+    from tests.unit.test_loop_v2_sdk_induced import _evaluate
+
+    point = _point(EXPRESSION)
+    runtime = Runtime.load(family["scale"], process=EXPRESSION)
+    result = runtime.evaluate(
+        [point, point], mu_r2=["10000", "8100"], on_failure="return"
+    )
+    assert list(result.valid) == [False, True]
+    assert result.statuses[0] == "failed"
+    assert result.diagnostics[0].failures[0].detail.startswith(f"{KEY}: ")
+    assert "makes -100+MU_R vanish (mu_r2 = 10000)" in (
+        result.diagnostics[0].failures[0].detail
+    )
+    alone = runtime.evaluate([point], mu_r2=["8100"])
+    assert float(result.values[1][0].finite) == float(alone.values[0][0].finite)
+    # The default policy: the refused point stays failed (no value).
+    default = runtime.evaluate([point, point], mu_r2=["10000", "8100"])
+    assert default.statuses[0] == "failed" and default.statuses[1] == "success"
+    sdk = _c_api()
+    handle = ctypes.c_void_p()
+    assert (
+        sdk.rusticol_virtual_open(
+            str(family["scale"]).encode(), None, None, None, ctypes.byref(handle)
+        )
+        == 0
+    )
+    try:
+        found = _evaluate(sdk, handle, [point, point], [10000.0, 8100.0])
+    finally:
+        sdk.rusticol_virtual_free(handle)
+    assert found["statuses"] == [3, 4]
+    (reason,) = found["diagnostics"]["failures"]["0"]
+    assert reason == result.diagnostics[0].failures[0].detail
+    assert found["virtual"][:1] == pytest.approx(
+        [float(alone.values[0][0].finite)], rel=TIGHT, abs=0.0
+    )
+
+
+@pytest.mark.loop_physics
+def test_concurrent_updates_are_decided_on_the_merged_binding(family):
+    """The difference variant (MB - aEWM1 must not vanish; MB = 4.7, aEWM1 =
+    132.507 on the card): two concurrent updates, MB = 7 and aEWM1 = 7, each
+    harmless alone, are validated and committed under the runtime's lock on
+    the merged binding, so one is served and the other refused (the
+    reviewer's schedule, the validation slowed so that both run inside it);
+    the same binding at load is refused."""
+
+    import time
+
+    from pyamplicol import Runtime
+    from pyamplicol.loops.v2.artifact import V2VirtualRuntime
+    from pyamplicol.loops.v2.refusals import LoopRequestUnsupported
+
+    runtime = Runtime.load(family["difference"], process=EXPRESSION)
+    original = V2VirtualRuntime._check_counterterm_binding
+
+    def slow(self, binding):
+        time.sleep(0.5)
+        return original(self, binding)
+
+    outcomes: dict[str, str] = {}
+
+    def update(name: str) -> None:
+        try:
+            runtime.set_model_parameters({name: "7"})
+            outcomes[name] = "set"
+        except LoopRequestUnsupported as error:
+            outcomes[name] = str(error)
+
+    V2VirtualRuntime._check_counterterm_binding = slow
+    try:
+        threads = [threading.Thread(target=update, args=(n,)) for n in ("MB", "aEWM1")]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join(timeout=120)
+    finally:
+        V2VirtualRuntime._check_counterterm_binding = original
+    assert sorted(v == "set" for v in outcomes.values()) == [False, True], outcomes
+    (refused,) = [v for v in outcomes.values() if v != "set"]
+    assert refused.startswith(f"{KEY}: ") and "(MB = 7, aEWM1 = 7)" in refused
+    served = runtime.evaluate([_point(EXPRESSION)], mu_r2=["8100"])
+    assert all(math.isfinite(float(c)) for c in served.values[0][0])
+    with pytest.raises(LoopRequestUnsupported, match=r"\(MB = 7, aEWM1 = 7\)"):
+        Runtime.load(
+            family["difference"],
+            process=EXPRESSION,
+            model_parameters={"MB": "7", "aEWM1": "7"},
+        )
+
+
+@pytest.mark.loop_nightly
+def test_the_rust_sdk_has_the_same_verdicts(family, tmp_path):
+    """The Rust SDK's control (``sdk/tests/v4_counterterm_guards.rs``) on the
+    oracle's cases with the Python runtime's verdicts: the same refusal text
+    at open, the same point refusal, the same values. It builds the SDK's
+    test in release into ``PYAMPLICOL_SDK_CARGO_TARGET_DIR`` (a private
+    target directory, as ``test_loop_v2_sdk_parity.test_the_rust_sdk_
+    follows_the_python_api``); it is not run without one."""
+
+    from tools.developer.build_loop_native import _CODEGEN_DEFAULTS
+
+    target = os.environ.get("PYAMPLICOL_SDK_CARGO_TARGET_DIR")
+    if not target:
+        pytest.skip(
+            "opt-in: set PYAMPLICOL_SDK_CARGO_TARGET_DIR to a private cargo "
+            "target directory to build and run the Rust SDK's control"
+        )
+    shared = os.environ.get("CARGO_TARGET_DIR")
+    if shared and Path(shared).resolve() == Path(target).resolve():
+        pytest.fail("PYAMPLICOL_SDK_CARGO_TARGET_DIR is the shared CARGO_TARGET_DIR")
+    cases = tmp_path / "cases.json"
+    os.environ["PYAMPLICOL_V4_CT_GUARD_CASES_OUT"] = str(cases)
+    try:
+        test_every_entry_point_serves_the_branch_or_refuses(family, tmp_path)
+    finally:
+        os.environ.pop("PYAMPLICOL_V4_CT_GUARD_CASES_OUT", None)
+    env = {k: v for k, v in os.environ.items() if k != "CARGO_TARGET_DIR"}
+    env = {**_CODEGEN_DEFAULTS, **env, "PYAMPLICOL_V4_CT_GUARD_CASES": str(cases)}
+    run = subprocess.run(
+        [
+            "cargo",
+            "test",
+            "--locked",
+            "--release",
+            "--target-dir",
+            target,
+            "-p",
+            "rusticol-loop-sdk",
+            "--test",
+            "v4_counterterm_guards",
+            "--",
+            "--ignored",
+        ],
+        cwd=ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        timeout=7200,
+        check=False,
+    )
+    assert run.returncode == 0, run.stdout[-4000:] + run.stderr[-4000:]
+    assert "test result: ok. 1 passed" in run.stdout, run.stdout[-4000:]
 
 
 @pytest.mark.loop_physics
 def test_a_runtime_binding_across_the_branch_is_refused(tmp_path):
     """Generated unsimplified on loop_sm's default card with MC fixed to zero
     (MB adjustable, 4.7 on the card): the stored process refuses MB = 0 in
-    the Python runtime with the sentence, at load and as an update, and
-    serves MB = 4.5."""
+    the Python runtime and through the C API with one text, at load and as
+    an update, and serves MB = 4.5 (equal through both)."""
 
     from pyamplicol import Runtime
     from pyamplicol.loops.v2.refusals import LoopRequestUnsupported
@@ -231,12 +725,23 @@ def test_a_runtime_binding_across_the_branch_is_refused(tmp_path):
     assert all(math.isfinite(value) for value in served)
     with pytest.raises(LoopRequestUnsupported) as raised:
         Runtime.load(artifact, process=expression, model_parameters={"MB": 0.0})
-    assert raised.value.key == "counterterm-parameter-branch"
-    assert "this binding sets MB = 0" in str(raised.value)
-    assert '[loop.preparation] fixed_parameters = { MB = "0" }' in str(raised.value)
+    assert raised.value.key == KEY
+    text = str(raised.value)
+    assert "this binding makes MB vanish (MB = 0)" in text
+    assert '[loop.preparation] fixed_parameters = { MB = "0" }' in text
     runtime = Runtime.load(artifact, process=expression)
-    with pytest.raises(LoopRequestUnsupported, match="this binding sets MB = 0"):
+    with pytest.raises(LoopRequestUnsupported) as again:
         runtime.set_model_parameters({"MB": 0.0})
+    assert str(again.value) == text
+    sdk = _c_api()
+    for how in ("open", "update"):
+        assert _c_verdict(sdk, artifact, {"MB": "0"}, "8315", None, how) == (
+            "binding",
+            text,
+        )
+    kind, values = _c_verdict(sdk, artifact, {"MB": "4.5"}, "8315", None)
+    assert kind == "served"
+    assert values == pytest.approx(served[1:], rel=TIGHT, abs=0.0)
 
 
 @pytest.mark.loop_physics
@@ -248,8 +753,6 @@ def test_the_dry_run_prints_json_only(tmp_path):
     Symbolica's known benign "Created infinity" event on every dry run, which
     reached standard output before the JSON."""
 
-    import os
-    import subprocess
     import sys
 
     card = _card(

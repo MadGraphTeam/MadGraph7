@@ -513,9 +513,7 @@ def _identity(generated, *, fourier: bool = True) -> tuple[str, str, str]:
     native = generated.native
     # Catani's stored QCD record (``dipoles.catani_record``, M-FINAL
     # MF-8G-3) postdates the pins.
-    # So does the lowered counterterms' parameter assumptions record
-    # (``ct_assumptions``, ``counterterm_assumptions``).
-    later = ("catani", "counterterm_assumptions")
+    later = ("catani",)
     if any(key in native.record for key in later):
         record = {
             key: value for key, value in native.record.items() if key not in later
@@ -540,8 +538,17 @@ def _identity(generated, *, fourier: bool = True) -> tuple[str, str, str]:
         ("", native.trees),
         ("scaleless-", None if companion is None else companion.trees),
     ):
-        if trees is not None and members.pop(f"{prefix}tree-program.bin", None):
-            members[f"{prefix}tree-program.json"] = trees.json().encode()
+        if trees is None:
+            continue
+        # So do the branch guards of the lowered counterterms the parameter
+        # program carries (``native_trees._counterterm_guards``).
+        guarded = "counterterm_guards" in trees.program["parameters"]
+        if members.pop(f"{prefix}tree-program.bin", None) or guarded:
+            program = json.loads(trees.json())
+            program["parameters"].pop("counterterm_guards", None)
+            members[f"{prefix}tree-program.json"] = json.dumps(
+                program, separators=(",", ":")
+            ).encode()
     # The stored dipole orbits (C4, MF-8G-1) postdate the pins.
     members.pop("dipoles.json", None)
     # A binary companion plan (MF-8G-1 item 5) enters as its decoded JSON.
