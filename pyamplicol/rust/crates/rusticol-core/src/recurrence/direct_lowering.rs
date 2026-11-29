@@ -374,51 +374,29 @@ pub(crate) fn order_contributions_for_runtime_fanout_by<T, Tie>(
 ) where
     Tie: Ord,
 {
-    let mut multiplicity = BTreeMap::<ContributionFanoutOrderKey, usize>::new();
-    for draft in drafts.iter() {
-        let (stage, executor_id, row, _) = parts(draft);
-        if executor_id != DIRECT_NONE_U32
-            && row.flags & DIRECT_CONTRIBUTION_FLAG_CERTIFIED_REUSE == 0
-        {
-            *multiplicity
-                .entry(contribution_fanout_order_key_parts(stage, executor_id, row))
-                .or_default() += 1;
-        }
-    }
-    drafts.sort_by_key(|draft| {
-        let (stage, executor_id, row, tie) = parts(draft);
-        let key = contribution_fanout_order_key_parts(stage, executor_id, row);
-        let certified_copy = row.flags & DIRECT_CONTRIBUTION_FLAG_CERTIFIED_REUSE != 0;
-        let reusable = executor_id != DIRECT_NONE_U32
-            && !certified_copy
-            && multiplicity.get(&key).copied().unwrap_or(0) > 1;
-        (
-            stage,
-            executor_id,
-            row.selector_domain_id,
-            !reusable,
-            (!certified_copy).then_some((
-                key.parent0_component_base,
-                key.parent1_component_base_or_sentinel,
-                key.parent0_momentum_form_id,
-                key.parent1_momentum_form_id_or_sentinel,
-                row.exact_factor_id,
-                tie,
-            )),
-        )
-    });
+    let multiplicity = contribution_fanout_multiplicity(drafts, &parts);
+    drafts.sort_by_key(|draft| contribution_fanout_sort_key(&multiplicity, parts(draft)));
 }
 
 /// `order_contributions_for_runtime_fanout_by` with each row's key computed
 /// once, for whole-program lowering at generation (the key looks up a map;
 /// launch-time persisted families keep the per-comparison sort). Both sorts
-/// are stable, so the permutation is the same.
+/// are stable and share their key, so the permutation is the same.
 fn order_contributions_for_runtime_fanout_cached_by<T, Tie>(
     drafts: &mut [T],
     parts: impl Fn(&T) -> (u32, u32, DirectContributionRow, Tie),
 ) where
     Tie: Ord,
 {
+    let multiplicity = contribution_fanout_multiplicity(drafts, &parts);
+    drafts.sort_by_cached_key(|draft| contribution_fanout_sort_key(&multiplicity, parts(draft)));
+}
+
+/// How many non-copy rows with an executor share each fanout key.
+fn contribution_fanout_multiplicity<T, Tie>(
+    drafts: &[T],
+    parts: &impl Fn(&T) -> (u32, u32, DirectContributionRow, Tie),
+) -> BTreeMap<ContributionFanoutOrderKey, usize> {
     let mut multiplicity = BTreeMap::<ContributionFanoutOrderKey, usize>::new();
     for draft in drafts.iter() {
         let (stage, executor_id, row, _) = parts(draft);
@@ -430,28 +408,36 @@ fn order_contributions_for_runtime_fanout_cached_by<T, Tie>(
                 .or_default() += 1;
         }
     }
-    drafts.sort_by_cached_key(|draft| {
-        let (stage, executor_id, row, tie) = parts(draft);
-        let key = contribution_fanout_order_key_parts(stage, executor_id, row);
-        let certified_copy = row.flags & DIRECT_CONTRIBUTION_FLAG_CERTIFIED_REUSE != 0;
-        let reusable = executor_id != DIRECT_NONE_U32
-            && !certified_copy
-            && multiplicity.get(&key).copied().unwrap_or(0) > 1;
-        (
-            stage,
-            executor_id,
-            row.selector_domain_id,
-            !reusable,
-            (!certified_copy).then_some((
-                key.parent0_component_base,
-                key.parent1_component_base_or_sentinel,
-                key.parent0_momentum_form_id,
-                key.parent1_momentum_form_id_or_sentinel,
-                row.exact_factor_id,
-                tie,
-            )),
-        )
-    });
+    multiplicity
+}
+
+type ContributionFanoutSortKey<Tie> = (u32, u32, u32, bool, Option<(u32, u32, u32, u32, u32, Tie)>);
+
+/// The sort key of one row (see `order_contributions_for_runtime_fanout_by`).
+#[inline(always)]
+fn contribution_fanout_sort_key<Tie>(
+    multiplicity: &BTreeMap<ContributionFanoutOrderKey, usize>,
+    (stage, executor_id, row, tie): (u32, u32, DirectContributionRow, Tie),
+) -> ContributionFanoutSortKey<Tie> {
+    let key = contribution_fanout_order_key_parts(stage, executor_id, row);
+    let certified_copy = row.flags & DIRECT_CONTRIBUTION_FLAG_CERTIFIED_REUSE != 0;
+    let reusable = executor_id != DIRECT_NONE_U32
+        && !certified_copy
+        && multiplicity.get(&key).copied().unwrap_or(0) > 1;
+    (
+        stage,
+        executor_id,
+        row.selector_domain_id,
+        !reusable,
+        (!certified_copy).then_some((
+            key.parent0_component_base,
+            key.parent1_component_base_or_sentinel,
+            key.parent0_momentum_form_id,
+            key.parent1_momentum_form_id_or_sentinel,
+            row.exact_factor_id,
+            tie,
+        )),
+    )
 }
 
 fn order_contributions_for_runtime_fanout(drafts: &mut [ContributionDraft]) {
