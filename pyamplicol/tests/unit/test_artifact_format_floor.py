@@ -28,6 +28,7 @@ from pyamplicol._internal.versions import (
 ASSETS = Path(__file__).resolve().parents[2] / "src" / "pyamplicol" / "assets"
 PORTABLE = ASSETS / "selftest" / "portable-64le" / "artifact"
 EW = ASSETS / "selftest_virtual" / "ew" / "artifact"
+LI = ASSETS / "selftest_virtual" / "li" / "artifact"
 OTHER = (RUNTIME_PHYSICS_SCHEMA_VERSION - 1, RUNTIME_PHYSICS_SCHEMA_VERSION + 1)
 
 
@@ -81,7 +82,7 @@ def test_the_python_reader_reads_this_build_s_artifacts():
 
     from pyamplicol.artifacts import load_manifest
 
-    for root in (PORTABLE, EW):
+    for root in (PORTABLE, EW, LI):
         manifest = load_manifest(root)
         assert (
             manifest.producer["versions"]["runtime_physics"]
@@ -90,12 +91,14 @@ def test_the_python_reader_reads_this_build_s_artifacts():
 
 
 @pytest.mark.parametrize("version", OTHER, ids=["older", "newer"])
-@pytest.mark.parametrize("source", [PORTABLE, EW], ids=["tree", "one-loop"])
+@pytest.mark.parametrize(
+    "source", [PORTABLE, EW, LI], ids=["tree", "one-loop", "loop-induced"]
+)
 def test_the_runtime_refuses_another_runtime_physics(tmp_path, source, version):
     """``Runtime.load`` (the Rust reader, shared by the C and loop SDK
-    readers) refuses a tree or a one-loop artifact of another runtime physics
-    version, typed, naming its writer: no runtime is formed, nothing is
-    evaluated. The unchanged artifact loads and evaluates."""
+    readers) refuses a tree, a one-loop or a loop-induced artifact of another
+    runtime physics version, typed, naming its writer: no runtime is formed,
+    nothing is evaluated. The unchanged artifact loads."""
 
     from pyamplicol import Runtime
     from pyamplicol.api.errors import CompatibilityError
@@ -106,6 +109,39 @@ def test_the_runtime_refuses_another_runtime_physics(tmp_path, source, version):
         Runtime.load(copy, mute_warnings=True)
     _assert_regenerate(str(refused.value), producer, version)
     assert Runtime.load(source, mute_warnings=True) is not None
+
+
+@pytest.mark.parametrize("version", OTHER, ids=["older", "newer"])
+@pytest.mark.parametrize("source", [EW, LI], ids=["one-loop", "loop-induced"])
+def test_the_loop_sdk_refuses_another_runtime_physics(tmp_path, source, version):
+    """The native loop SDK's C ABI (``rusticol_virtual_open``, the reader of
+    the C, C++, Fortran and Rust clients) refuses the same copies with the
+    same sentence and returns no handle; the unchanged artifact opens."""
+
+    import ctypes
+
+    from tests.unit.test_loop_v2_sdk_extras import _staged_sdk
+
+    sdk = ctypes.CDLL(str(_staged_sdk() / "librusticol_loop_sdk.so"))
+    sdk.rusticol_virtual_last_error_message.restype = ctypes.c_char_p
+    manifest = json.loads((source / "artifact.json").read_text())
+    process = manifest["processes"][0]["id"].encode()
+
+    def open_(root: Path) -> tuple[int, ctypes.c_void_p]:
+        handle = ctypes.c_void_p()
+        status = sdk.rusticol_virtual_open(
+            str(root).encode(), process, None, None, ctypes.byref(handle)
+        )
+        return status, handle
+
+    copy = _with_runtime_physics(source, tmp_path / "artifact", version)
+    status, handle = open_(copy)
+    assert status != 0 and not handle.value
+    message = (sdk.rusticol_virtual_last_error_message() or b"").decode()
+    _assert_regenerate(message, manifest["producer"], version)
+    status, handle = open_(source)
+    assert status == 0 and handle.value
+    sdk.rusticol_virtual_free(handle)
 
 
 @pytest.fixture(scope="module")
@@ -179,7 +215,7 @@ def test_a_pack_of_this_build_feeds_generation_and_another_is_refused(
     The same bundle without the number (written before the floor) or with
     another one is refused with the regenerate sentence when a generation is
     given it: the generation stops, typed, writes nothing, and never takes
-    another pack in its place. About two minutes (the pack's JIT kernels)."""
+    another pack in its place. About half a minute (the pack's JIT kernels)."""
 
     from pyamplicol import Generator, ModelSource, Runtime
     from pyamplicol.api.errors import ModelError
