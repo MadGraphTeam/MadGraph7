@@ -35,10 +35,10 @@ without the bare self-energies (g g > t t~ g g, leg 1, epsilon_1 -> i p_1:
 * **Kernels.** An epsilon -> p source does not conserve the gluon currents it
   feeds, so the Ward mode needs the full tree kernels (the complete
   Yang-Mills vertex; ``blocks.KERNEL_VARIANT_BY_BLOCK_CLASS["ward"]``). Every
-  model lowers only those (``ward_slice`` generates on them); the executor
-  refuses the Ward mode on a slice that does not record them
-  (``require_full_kernels``), and on a stored process, whose record does not
-  carry its kernel variant.
+  model lowers only those (``ward_slice`` generates on them), and a stored
+  process records them (its variant is ``full``); the executor refuses the
+  Ward mode on a slice or a stored process that does not record them
+  (``require_full_kernels``).
 
 A Ward value is the leg j (c = 1), a (leg, c) pair with c a complex number
 (a number, a decimal string or a (real, imaginary) pair) or a (leg, vector)
