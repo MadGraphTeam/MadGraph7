@@ -1306,8 +1306,13 @@ and the 80-bit switch on da7902b are in @stability-v16 and @ep.
   channels have a second gap the term does not cover: at 203 GeV the charm
   bubble on the gluon that carries the octet sits at its threshold,
   $p^2 = 4 m_c^2$, which double precision misses by $2 dot 10^(-13)$ after
-  the boost. That costs $4 dot 10^(-8)$, the same in both loop directions
-  (open items).
+  the boost. That costs $4 dot 10^(-8)$, the same in both loop directions.
+  Bound-state outputs now put such a loop invariant exactly on its threshold
+  $(m_i + m_j)^2$ when it lies within the rounding of its momentum components
+  (`TIRUST_SNAP_THRESHOLDS`): at six points at 203 GeV of $g g$ and
+  $u overline(u) -> c overline(c) thin [""^3 S_1^((8))] thin g$ the error falls
+  from $3$–$5 dot 10^(-8)$ at the threshold points to below $10^(-12)$, under
+  MadLoop's estimate (`research/estimate_gap`, `snap_check.py`).
 
   *Everything else* reproduces its record, as @tab:v16all shows: the P-wave
   poles are closer to the prediction than on 48958d1 and 370b632, and the

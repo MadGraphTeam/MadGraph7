@@ -100,6 +100,10 @@ C     Classify every entry through integer bits before any FP comparison.
           ENDDO
         ENDDO
       ENDIF
+## if(Onia){
+      CALL %(proc_prefix)sTIRUST_SNAP_THRESHOLDS(NLOOPLINE,SHIFTS,MASSES,
+     $ INVARIANTS)
+## }
       SCALE=MU_R**2
       NC=NCOEF_R(RANK)
       CACHE_ENABLED=TIRustGlobalCache.EQ.-1.OR.NLOOPLINE.LE.TIRustGlobalCache
@@ -361,6 +365,10 @@ C     Classify every entry through integer bits before any FP comparison.
           ENDDO
         ENDDO
       ENDIF
+## if(Onia){
+      CALL %(proc_prefix)sTIRUST_SNAP_THRESHOLDS(NLOOPLINE,SHIFTS,MASSES,
+     $ INVARIANTS)
+## }
       SCALE=MU_R**2
       NC=NCOEF_R(RANK)
       CACHE_ENABLED=TIRustGlobalCache.EQ.-1.OR.NLOOPLINE.LE.TIRustGlobalCache
@@ -383,6 +391,56 @@ C     Classify every entry through integer bits before any FP comparison.
       ENDDO
       STABLE=.TRUE.
       END
+## }
+## if(Onia){
+      SUBROUTINE %(proc_prefix)sTIRUST_SNAP_THRESHOLDS(NLOOPLINE,SHIFTS,
+     $ MASSES,INVARIANTS)
+C     Bound states: an invariant (q_i-q_j)^2 of the loop that lies within
+C     the rounding of its momentum components of the threshold
+C     (m_i+m_j)^2 of two massive lines is put exactly on it. The
+C     constituents of a bound state at P/2 make such thresholds exact (a
+C     heavy-quark bubble on the gluon that carries a 3S1[8] pair has
+C     p^2 = M^2 = 4 m^2), but the double-precision momenta miss them, by
+C     about 1000 units after a boost to 200 GeV, which the square-root
+C     behaviour at threshold turns into errors of 1e-7 that neither loop
+C     direction nor TIRust's check pass sees (the quadruple-precision
+C     pass has exact momenta). The tolerance is ONIA_SNAPK units of the
+C     rounding of the products of the components; complex and zero
+C     masses are left alone.
+      IMPLICIT NONE
+      INTEGER NLOOPLINE
+      %(real_dp_format)s SHIFTS(0:3,NLOOPLINE)
+      %(real_dp_format)s INVARIANTS(NLOOPLINE,NLOOPLINE)
+      %(complex_dp_format)s MASSES(NLOOPLINE)
+      %(real_dp_format)s ONIA_SNAPK
+      PARAMETER (ONIA_SNAPK=16D0)
+      INTEGER I,J,MU
+      %(real_dp_format)s MI,MJ,TH,TOL,D
+      DO J=2,NLOOPLINE
+        DO I=1,J-1
+          IF(DIMAG(MASSES(I)).NE.0D0.OR.DIMAG(MASSES(J)).NE.0D0) CYCLE
+          MI=DBLE(MASSES(I))
+          MJ=DBLE(MASSES(J))
+          IF(MI.LE.0D0.OR.MJ.LE.0D0) CYCLE
+          IF(MI.EQ.MJ) THEN
+            TH=4D0*MI
+          ELSE
+            TH=MI+MJ+2D0*SQRT(MI*MJ)
+          ENDIF
+          TOL=0D0
+          DO MU=0,3
+            D=ABS(SHIFTS(MU,I)-SHIFTS(MU,J))
+            TOL=TOL+D*(ABS(SHIFTS(MU,I))+ABS(SHIFTS(MU,J)))
+          ENDDO
+          TOL=ONIA_SNAPK*EPSILON(1D0)*TOL
+          IF(ABS(INVARIANTS(I,J)-TH).LE.TOL) THEN
+            INVARIANTS(I,J)=TH
+            INVARIANTS(J,I)=TH
+          ENDIF
+        ENDDO
+      ENDDO
+      END
+
 ## }
       SUBROUTINE %(proc_prefix)sTIRUSTLOOP(CTMODE,NLOOPLINE,RANK,PL,M2L,TIRCOEFS,STABLE)
       IMPLICIT NONE
