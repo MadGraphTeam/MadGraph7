@@ -1488,13 +1488,96 @@ def test_rule3_brackets_tenfold_unless_the_row_states_a_factor():
     assert not plain.passed and plain.note == "absolute error against 10 E"
     assert rule3(_row(), 9).passed
     tt06 = mqcd.rows(mqcd.load_manifest(MSM_MANIFEST))["TT06"]
-    assert tt06.relaxed["3"] == 100
+    assert tt06.relaxed == {"4dd": 1e-13, "3": 100}
     relaxed = rule3(tt06, 20)
     assert relaxed.passed and relaxed.note == "absolute error against 100 E"
     assert not rule3(tt06, 200).passed
     for factor in (5, 101, 1000):
         with pytest.raises(ValueError, match="relaxed rule-3 factor"):
             _row(relaxed={"3": factor})
+
+
+def test_rule2_relaxed_cells_cover_their_named_cells_only():
+    """A row's ``relaxed_cells`` give one rule a bound on the named cells
+    (squared order, coefficient, points) only. TT06 names rule 2's finite
+    part of QCD^2 QED^6 at points 0 and 3 (measured 1.41e-9 and 1.32e-9
+    against E = 6.87e-11 and 6.4e-11) with 1e-8; every other cell keeps rule
+    2, the Born included (the review's probe: the QCD^2 QED^4 Born at point
+    1 off by 5e-9 fails). A cell entry that names no point or no coefficient
+    is refused."""
+
+    tt06 = mqcd.rows(mqcd.load_manifest(MSM_MANIFEST))["TT06"]
+    (cell,) = tt06.relaxed_cells
+    assert (cell.rule, cell.sector, cell.coefficient, cell.points, cell.bound) == (
+        "2",
+        "QCD^2 QED^6",
+        "finite",
+        (0, 3),
+        1e-8,
+    )
+    reference = mqcd.load_reference(tt06)
+    born_sector = (("QCD", 2), ("QED", 4))
+    virtual_sector = (("QCD", 2), ("QED", 6))
+    born, finite = Decimal("1.5e-5"), Decimal("-2.589269166176405e-7")
+
+    def rule2(index, coefficient, error, estimate=6.87e-11):
+        """Rule 2's check of one cell with the binary64 value off by
+        ``error`` (relative) and the finite part's relative estimate."""
+
+        shift = Decimal(1) + Decimal(repr(error))
+        laurent = (finite, Decimal("1e-7"), Decimal("1e-8"))
+        b64_born = born * shift if coefficient == "born" else born
+        b64_laurent = (
+            finite * shift if coefficient == "finite" else finite,
+            *laurent[1:],
+        )
+        absolute = (estimate * abs(float(finite)), 1e-24, 1e-24)
+        dd = mqcd.Evaluated(
+            "double-double", {born_sector: born}, {virtual_sector: laurent}, None, None
+        )
+        b64 = mqcd.Evaluated(
+            "double",
+            {born_sector: b64_born},
+            {virtual_sector: b64_laurent},
+            None,
+            {virtual_sector: absolute},
+        )
+        (check,) = [
+            c
+            for c in mqcd.rule2_and_3(tt06, reference, index, b64, dd)
+            if c.rule == "2" and c.coefficient == coefficient
+        ]
+        return check
+
+    # The review's probe: the QCD^2 QED^4 Born at point 1 off by 5e-9.
+    probe = rule2(1, "born", 5e-9)
+    assert not probe.passed and probe.bound == mqcd.O1_STRICT
+    # The two measured cells pass, a 2e-8 error on them fails.
+    for index, error, estimate in ((0, 1.41e-9, 6.87e-11), (3, 1.32e-9, 6.4e-11)):
+        measured = rule2(index, "finite", error, estimate)
+        assert measured.passed and measured.bound == 1e-8
+        assert measured.note.endswith("relaxed cell 1e-08")
+        assert not rule2(index, "finite", 2e-8, estimate).passed
+    # Another point, and the Born at a named point, keep rule 2.
+    assert not rule2(1, "finite", 1.41e-9).passed
+    assert not rule2(0, "born", 1.41e-9).passed
+    # Validation: a cell names a point and a coefficient.
+    entry = {
+        "rule": "2",
+        "sector": "QCD^2 QED^6",
+        "coefficient": "finite",
+        "points": [0],
+        "bound": 1e-8,
+        "reason": "measured",
+    }
+    assert _row(relaxed_cells=[entry]).relaxed_cells[0].points == (0,)
+    for missing in ("points", "coefficient", "sector", "reason"):
+        broken = {k: v for k, v in entry.items() if k != missing}
+        with pytest.raises(ValueError, match="relaxed cell"):
+            _row(relaxed_cells=[broken])
+    for change in ({"rule": "3"}, {"bound": 1e-4}, {"points": []}):
+        with pytest.raises(ValueError, match="relaxed cell"):
+            _row(relaxed_cells=[{**entry, **change}])
 
 
 def test_rule2_born_relaxation_is_declared_by_its_row_alone(rows):
