@@ -2096,11 +2096,11 @@ impl V2Executor {
     /// `counterterm-parameter-branch`): `CountertermBranchError` with the
     /// refusal's text; nothing without a tree program or guards.
     fn check_counterterm_binding(&self, parameters: Vec<String>) -> PyResult<()> {
+        let _unlock = pyamplicol::unlock();
         let Some(trees) = &self.trees else {
             return Ok(());
         };
         let values = rationals(parameters)?;
-        let _unlock = pyamplicol::unlock();
         trees
             .program
             .check_counterterm_binding(&values)
@@ -2819,6 +2819,7 @@ fn counterterm_branch_message(
     place: &str,
     broken: Vec<(String, Option<String>, Vec<(String, String)>, String)>,
 ) -> PyResult<String> {
+    let _unlock = pyamplicol::unlock();
     use rusticol_core::loop_v2::trees::guards::{Decision, Violation, message};
     let broken = broken
         .into_iter()
@@ -2844,6 +2845,7 @@ fn counterterm_branch_message(
 /// (`rusticol_core::loop_v2::trees::guards::{RULE, REMEDY}`).
 #[pyfunction]
 fn counterterm_branch_rule() -> (&'static str, &'static str) {
+    let _unlock = pyamplicol::unlock();
     use rusticol_core::loop_v2::trees::guards::{REMEDY, RULE};
     (RULE, REMEDY)
 }

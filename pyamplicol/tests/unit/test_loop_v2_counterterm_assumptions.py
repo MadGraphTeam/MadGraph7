@@ -509,7 +509,7 @@ def test_every_entry_point_serves_the_branch_or_refuses(family, tmp_path):
             {
                 "name": label,
                 "artifact": str(family[name]),
-                "momenta": [repr(c) for p in _point(EXPRESSION) for c in p],
+                "momenta": [repr(float(c)) for p in _point(EXPRESSION) for c in p],
                 "mu_r2": mu_r2,
                 "parameters": binding,
                 "binding": "open",
@@ -723,6 +723,17 @@ def test_a_runtime_binding_across_the_branch_is_refused(tmp_path):
     )
     served = _values(artifact, expression, {"MB": 4.5})
     assert all(math.isfinite(value) for value in served)
+    # loop_sm's guards (masses, the scale) are rational functions of the
+    # inputs: decided in rational arithmetic, with no Symbolica state (a
+    # binary64 evaluation holds none, ``test_loop_v2_sdk_induced``'s
+    # unlicensed run).
+    from pyamplicol.loops.v2.artifact import load_native_process
+
+    (stored,) = artifact.glob("processes/*/loop-runtime.pacbin")
+    record = load_native_process(stored).trees.program["parameters"]
+    guards = record["counterterm_guards"]["guards"]
+    assert {g["expression"] for g in guards} >= {"MB", "MT"}
+    assert all("rational" in guard for guard in guards)
     with pytest.raises(LoopRequestUnsupported) as raised:
         Runtime.load(artifact, process=expression, model_parameters={"MB": 0.0})
     assert raised.value.key == KEY

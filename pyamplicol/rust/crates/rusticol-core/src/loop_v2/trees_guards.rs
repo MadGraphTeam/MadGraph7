@@ -18,17 +18,21 @@
 //! vanishes, is singular or cannot be decided is refused.
 //!
 //! A guard is decided from the inputs as given, never from inputs first
-//! rounded to the evaluation's carrier and taken as exact: its value is
-//! exact (Gaussian-rational arithmetic on the exact values) where it is a
-//! rational function of them, otherwise computed at two precisions from the
+//! rounded to the evaluation's carrier and taken as exact. A guard that is a
+//! rational function of the inputs (the usual: masses, differences, the
+//! scale's parameter sqrt(mu_R²)) is stored as one and decided in rational
+//! arithmetic, the scale's parameter an exact root, with no Symbolica state
+//! (a binary64 evaluation holds none). Any other guard (a function of the
+//! parameters) is computed by its saved evaluator at two precisions from the
 //! exact inputs and known when they agree to a quarter of it. A value that
 //! vanishes, is singular or is unknown is refused. At an evaluation the
 //! program computes its own outputs (and any condition it keeps) in the
 //! carrier, from the inputs as the carrier holds them and in its own order of
 //! operations, so the value must also stand out of that rounding: beyond
-//! 2^(10 - p) times its sensitivity to relative changes of its inputs for a
-//! carrier of p bits, else the point is undecided at the evaluation's
-//! precision (a higher precision serves it). [`TreeProgram::bind`] decides every
+//! 2^(10 - p) times its rounding bound (`sum |c| prod |x|^e`, or its
+//! sensitivity to relative changes of its inputs) for a carrier of p bits,
+//! else the point is undecided at the evaluation's precision (a higher
+//! precision serves it). [`TreeProgram::bind`] decides every
 //! guard at every evaluation (each distinct scale of a batch), and the
 //! runtimes decide the guards that do not read the scale at every binding
 //! ([`TreeProgram::check_counterterm_binding`]).
@@ -39,7 +43,7 @@
 use crate::{RusticolError, RusticolResult};
 use serde::Deserialize;
 use symbolica::domains::Ring;
-use symbolica::domains::float::{Complex, Float, FloatField, SingleFloat as _};
+use symbolica::domains::float::{Complex, Float, FloatField, Real as _, SingleFloat as _};
 use symbolica::domains::rational::Rational;
 use symbolica::evaluate::{EvaluationError, ExpressionEvaluator};
 
@@ -78,16 +82,32 @@ struct GuardFile {
     parameter: Option<String>,
     /// The parameter-program inputs it reads (the scale's: `mu_R²`).
     reads: Vec<usize>,
+    /// The expression as a rational function of the inputs, where it is one
+    /// (the scale's input standing for its parameter, sqrt(mu_R²)): per
+    /// term of its numerator and of its denominator the integer coefficient
+    /// and the (input, power) pairs. Decided in rational arithmetic, with no
+    /// Symbolica state (a binary64 evaluation holds none).
+    #[serde(default)]
+    rational: Option<(Vec<TermFile>, Vec<TermFile>)>,
     /// Its saved exact evaluator (`Evaluator.save()`, base64): one output on
-    /// the parameter program's inputs.
+    /// the parameter program's inputs (the scale's: `mu_R²`), which decides
+    /// a guard without a rational form.
     saved: String,
 }
+
+type TermFile = (String, Vec<(usize, u32)>);
+
+/// A polynomial of the inputs: (coefficient, (input, power) pairs) per term.
+type Polynomial = Vec<(Rational, Vec<(usize, u32)>)>;
 
 struct Guard {
     expression: String,
     parameter: Option<String>,
     reads: Vec<usize>,
-    evaluator: ExpressionEvaluator<Complex<Rational>>,
+    rational: Option<(Polynomial, Polynomial)>,
+    /// The saved evaluator, decoded at load (Symbolica state, under the
+    /// library key) only for a guard without a rational form, its reader.
+    evaluator: Option<ExpressionEvaluator<Complex<Rational>>>,
 }
 
 /// A guard's value at a binding or a point.
@@ -123,23 +143,41 @@ impl Guards {
             .guards
             .into_iter()
             .map(|guard| {
-                let bytes = base64::engine::general_purpose::STANDARD
-                    .decode(guard.saved.as_bytes())
-                    .map_err(|e| invalid(format!("a counterterm guard's evaluator: {e}")))?;
-                let evaluator = crate::engine::decode_exact_evaluator_state(&bytes)?;
-                if evaluator.get_input_len() != width || evaluator.get_output_len() != 1 {
-                    return Err(invalid(
-                        "a counterterm guard's evaluator does not read the parameter program's \
-                         inputs or has more than one output",
-                    ));
-                }
                 if guard.reads.iter().any(|&input| input >= width) {
                     return Err(invalid("a counterterm guard reads no input of the program"));
                 }
+                let polynomial = |terms: Vec<TermFile>| -> RusticolResult<Polynomial> {
+                    terms
+                        .into_iter()
+                        .map(|(coefficient, powers)| {
+                            if powers.iter().any(|&(input, _)| input >= width) {
+                                return Err(invalid(
+                                    "a counterterm guard's term reads no input of the program",
+                                ));
+                            }
+                            Ok((super::exact(&coefficient)?, powers))
+                        })
+                        .collect()
+                };
+                let rational = match guard.rational {
+                    Some((numerator, denominator)) => {
+                        Some((polynomial(numerator)?, polynomial(denominator)?))
+                    }
+                    None => None,
+                };
+                let evaluator = if rational.is_none() {
+                    let saved = base64::engine::general_purpose::STANDARD
+                        .decode(guard.saved.as_bytes())
+                        .map_err(|e| invalid(format!("a counterterm guard's evaluator: {e}")))?;
+                    Some(decode(&saved, width)?)
+                } else {
+                    None
+                };
                 Ok(Guard {
                     expression: guard.expression,
                     parameter: guard.parameter,
                     reads: guard.reads,
+                    rational,
                     evaluator,
                 })
             })
@@ -167,7 +205,6 @@ impl Guards {
         scale: Option<usize>,
         place: &str,
     ) -> RusticolResult<()> {
-        let _unlock = crate::licence::unlock();
         let inputs = complex_inputs(values, scale, None);
         let broken: Vec<Violation> = self
             .guards
@@ -190,7 +227,6 @@ impl Guards {
         scale: Option<usize>,
         precision: u32,
     ) -> RusticolResult<()> {
-        let _unlock = crate::licence::unlock();
         let mut seen: Vec<&Rational> = Vec::new();
         for mu in scales {
             if seen.contains(&mu) {
@@ -253,7 +289,7 @@ impl Guard {
         carrier: Option<u32>,
         scale: Option<usize>,
     ) -> Option<Violation> {
-        let decision = self.decide(inputs, carrier);
+        let decision = self.decide(inputs, scale, carrier);
         if decision == Decision::NonZero {
             return None;
         }
@@ -287,7 +323,16 @@ impl Guard {
     /// from exact perturbations), else it is undecided at the evaluation's
     /// precision (a higher precision serves the point). A binding
     /// (`carrier` none) is decided by the value alone.
-    fn decide(&self, inputs: &[Complex<Rational>], carrier: Option<u32>) -> Decision {
+    fn decide(
+        &self,
+        inputs: &[Complex<Rational>],
+        scale: Option<usize>,
+        carrier: Option<u32>,
+    ) -> Decision {
+        if let Some((numerator, denominator)) = &self.rational {
+            return decide_rational(numerator, denominator, inputs, scale, carrier);
+        }
+        let _unlock = crate::licence::unlock();
         let reference = carrier.map_or(BINDING_PRECISION, |bits| 2 * bits.max(53) + 64);
         let value = match self.value(inputs, reference) {
             Value::Known(value) => value,
@@ -330,7 +375,7 @@ impl Guard {
     /// when both are exactly zero.
     fn value(&self, inputs: &[Complex<Rational>], bits: u32) -> Value {
         let ring = FloatField::from_rep(Complex::new(Rational::zero(), Rational::zero()));
-        if let Ok(mut exact) = self.evaluator.clone().map_to_ring(&ring) {
+        if let Ok(mut exact) = self.decoded().clone().map_to_ring(&ring) {
             let mut out = vec![ring.zero()];
             match exact.try_evaluate_in_ring(inputs, &mut out, &ring) {
                 Ok(()) => return Value::Known(out.swap_remove(0)),
@@ -374,6 +419,14 @@ impl Guard {
         }
     }
 
+    /// The saved evaluator (decoded at load for a guard without a rational
+    /// form, the only one that reads it).
+    fn decoded(&self) -> &ExpressionEvaluator<Complex<Rational>> {
+        self.evaluator
+            .as_ref()
+            .expect("a guard without a rational form is decoded at load")
+    }
+
     /// The guard's value at `bits` bits of precision from the exact inputs
     /// (none where Symbolica cannot evaluate it there).
     fn float_value(&self, inputs: &[Complex<Rational>], bits: u32) -> Option<Complex<Float>> {
@@ -382,7 +435,7 @@ impl Guard {
             Complex::new(zero.from_rational(&value.re), zero.from_rational(&value.im))
         };
         std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-            let mut evaluator = self.evaluator.clone().map_coeff_with_prec(&cast, bits);
+            let mut evaluator = self.decoded().clone().map_coeff_with_prec(&cast, bits);
             let arguments: Vec<Complex<Float>> = inputs.iter().map(|value| cast(value)).collect();
             let mut out = vec![cast(&Complex::new(Rational::zero(), Rational::zero()))];
             evaluator.try_evaluate(&arguments, &mut out).ok()?;
@@ -390,6 +443,126 @@ impl Guard {
         }))
         .ok()
         .flatten()
+    }
+}
+
+/// The saved evaluator of a guard (Symbolica state: under the library key),
+/// one output on `width` inputs.
+fn decode(saved: &[u8], width: usize) -> RusticolResult<ExpressionEvaluator<Complex<Rational>>> {
+    let _unlock = crate::licence::unlock();
+    let evaluator = crate::engine::decode_exact_evaluator_state(saved)?;
+    if evaluator.get_input_len() != width || evaluator.get_output_len() != 1 {
+        return Err(invalid(
+            "a counterterm guard's evaluator does not read the parameter program's inputs or \
+             has more than one output",
+        ));
+    }
+    Ok(evaluator)
+}
+
+/// `a + b sqrt(s)` (rationals; `s` > 0, the point's mu_R²): a polynomial's
+/// value where the scale's parameter, sqrt(mu_R²), enters with odd powers.
+struct Surd {
+    a: Rational,
+    b: Rational,
+}
+
+impl Surd {
+    /// Exactly zero (`a + b r` with `r = sqrt(s)` > 0).
+    fn is_zero(&self, s: &Rational) -> bool {
+        if self.b.is_zero() {
+            self.a.is_zero()
+        } else if self.a.is_zero() || self.a.is_negative() == self.b.is_negative() {
+            false
+        } else {
+            self.a.clone() * &self.a == s.clone() * &self.b * &self.b
+        }
+    }
+}
+
+/// A polynomial's value at the inputs (the scale's entry its mu_R² `s`,
+/// its parameter sqrt(s)) and its rounding bound `sum |c| prod |x|^e` at
+/// `bits` bits (the bound of any evaluation order's rounding of it, up to
+/// the number of operations).
+fn polynomial_at(
+    polynomial: &Polynomial,
+    inputs: &[Complex<Rational>],
+    scale: Option<usize>,
+    bits: u32,
+) -> (Surd, Float) {
+    let s = scale.map_or_else(Rational::zero, |index| inputs[index].re.clone());
+    let zero = Float::new(bits);
+    let root = zero.from_rational(&s).sqrt();
+    let mut value = Surd {
+        a: Rational::zero(),
+        b: Rational::zero(),
+    };
+    let mut bound = zero.clone();
+    for (coefficient, powers) in polynomial {
+        let mut term = coefficient.clone();
+        let mut odd = false;
+        let mut size = zero.from_rational(&coefficient.abs());
+        for &(input, power) in powers {
+            if Some(input) == scale {
+                term = term * s.pow(u64::from(power / 2));
+                odd ^= power % 2 == 1;
+                for _ in 0..power {
+                    size = size * &root;
+                }
+            } else {
+                let x = &inputs[input].re;
+                term = term * x.pow(u64::from(power));
+                size = size * zero.from_rational(&x.abs().pow(u64::from(power)));
+            }
+        }
+        if odd {
+            value.b += term;
+        } else {
+            value.a += term;
+        }
+        bound = bound + size;
+    }
+    (value, bound)
+}
+
+/// A rational guard's decision (`Guard::decide`): exact zero tests of its
+/// numerator and denominator (the scale's parameter an exact root), and at
+/// an evaluation in a carrier of `carrier` bits each must stand out of that
+/// carrier's rounding: beyond 2^(MARGIN_BITS - carrier) times its rounding
+/// bound.
+fn decide_rational(
+    numerator: &Polynomial,
+    denominator: &Polynomial,
+    inputs: &[Complex<Rational>],
+    scale: Option<usize>,
+    carrier: Option<u32>,
+) -> Decision {
+    let bits = 2 * carrier.unwrap_or(BINDING_PRECISION).max(53) + 64;
+    let s = scale.map_or_else(Rational::zero, |index| inputs[index].re.clone());
+    let (top, top_bound) = polynomial_at(numerator, inputs, scale, bits);
+    let (bottom, bottom_bound) = polynomial_at(denominator, inputs, scale, bits);
+    if bottom.is_zero(&s) {
+        return Decision::Singular;
+    }
+    if top.is_zero(&s) {
+        return Decision::Zero;
+    }
+    let Some(carrier) = carrier else {
+        return Decision::NonZero;
+    };
+    let zero = Float::new(bits);
+    let root = zero.from_rational(&s).sqrt();
+    let headroom =
+        zero.from_rational(&Rational::from(2).pow(u64::from(carrier.max(53) - MARGIN_BITS)));
+    let stands = |value: &Surd, bound: &Float| {
+        let size = zero.from_rational(&value.a) + zero.from_rational(&value.b) * &root;
+        let size = if size < zero { -size } else { size };
+        size * &headroom > *bound
+    };
+    if stands(&top, &top_bound) && stands(&bottom, &bottom_bound) {
+        Decision::NonZero
+    } else {
+        Decision::Undecided
     }
 }
 

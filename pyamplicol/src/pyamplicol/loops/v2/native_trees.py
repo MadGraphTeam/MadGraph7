@@ -2727,8 +2727,12 @@ def _counterterm_guards(
                         if name in internal
                     ]
                 )
+                # The rational form (the scale's input its parameter), decided
+                # natively in rational arithmetic, with no Symbolica state.
+                rational = _rational_form(guard, inputs)
                 if scale is not None:
-                    # The scale's input is mu_R^2: its parameter is the root.
+                    # The evaluator's scale input is mu_R^2: its parameter is
+                    # the root.
                     guard = guard.replace(inputs[scale], inputs[scale] ** E("1/2"))
                 reads = sorted(
                     i for i, symbol in enumerate(inputs) if guard.contains(symbol)
@@ -2762,17 +2766,54 @@ def _counterterm_guards(
                     "([loop.preparation] fixed_parameters)",
                 ) from error
             parameter = shown if shown in index and shown not in internal else None
-            found.append(
-                {
-                    "expression": shown,
-                    "parameter": parameter,
-                    "reads": reads,
-                    "saved": base64.b64encode(saved_evaluator(evaluator)).decode(),
-                }
-            )
+            entry: dict[str, Any] = {
+                "expression": shown,
+                "parameter": parameter,
+                "reads": reads,
+                "saved": base64.b64encode(saved_evaluator(evaluator)).decode(),
+            }
+            if rational is not None:
+                entry["rational"] = rational
+            found.append(entry)
     if not found:
         return None
     return {"model": str(compiled.name), "guards": found}
+
+
+def _rational_form(expression: Any, inputs: Sequence[Any]) -> list[Any] | None:
+    """``expression`` (on the parameter program's inputs) as a rational
+    function of them, where it is one: per term of its numerator and of its
+    denominator the integer coefficient (text) and the (input, power) pairs;
+    None where it reads anything else (a function, a fractional power, the
+    imaginary unit)."""
+
+    try:
+        function = expression.to_rational_polynomial()
+    except (ValueError, TypeError):
+        return None
+    position = {symbol.to_canonical_string(): i for i, symbol in enumerate(inputs)}
+    form = []
+    for polynomial in (function.numerator(), function.denominator()):
+        indices = []
+        for variable in polynomial.get_variables():
+            index = position.get(variable.to_canonical_string())
+            if index is None:
+                return None
+            indices.append(index)
+        form.append(
+            [
+                [
+                    str(coefficient),
+                    [
+                        [indices[k], int(power)]
+                        for k, power in enumerate(powers)
+                        if power
+                    ],
+                ]
+                for powers, coefficient in polynomial.coefficient_list()
+            ]
+        )
+    return form
 
 
 def _scale_outputs(
