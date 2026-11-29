@@ -1,5 +1,5 @@
 {
- "revision": "c81d413118",
+ "revision": "d5d9eb6f83",
  "date": "2026-11-29",
  "host": "AMD EPYC 9754 (shared host)",
  "baseline": "5c5b573794",
@@ -627,6 +627,10 @@
   [
    "c81d413118",
    "MadLoop onia: the loop projectors are ONIA_LOOP_PROJ and ONIA_LOOP_PROJ_IN"
+  ],
+  [
+   "d5d9eb6f83",
+   "MadLoop onia: put loop invariants at two-particle thresholds exactly on them"
   ]
  ],
  "decisions": [
