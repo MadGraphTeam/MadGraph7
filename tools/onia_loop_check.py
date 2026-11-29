@@ -126,7 +126,7 @@ C     (the counterterm added).
 DRIVER_MAKEFILE = """\
 include makefile
 ml_points_driver: ml_points_driver.o $(PROCESS) $(LIBS)
-\t$(FC) $(FFLAGS) -o ml_points_driver ml_points_driver.o $(PROCESS) $(LINKLIBS)
+\t$(FC) $(FFLAGS) -o ml_points_driver ml_points_driver.o $(PROCESS) $(LINKLIBS) $(RPATH_LIBS)
 """
 
 
