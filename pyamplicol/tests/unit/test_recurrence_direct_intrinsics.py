@@ -538,13 +538,17 @@ def test_certifies_one_model_parameter_scale() -> None:
 
 
 def test_certifies_color_ordered_three_vector_with_momentum_operands() -> None:
+    # The complete Yang-Mills current: the parent self-contractions included.
     dot_lr = "(l0*r0-l1*r1-l2*r2-l3*r3)"
     dot_lq = "(l0*q0-l1*q1-l2*q2-l3*q3)"
     dot_rp = "(r0*p0-r1*p1-r2*p2-r3*p3)"
+    dot_lp = "(l0*p0-l1*p1-l2*p2-l3*p3)"
+    dot_rq = "(r0*q0-r1*q1-r2*q2-r3*q3)"
     expressions = tuple(
         _substitute_three_vector(
             f"3𝑖/2*({dot_lr}*(p{component}-q{component})"
-            f"+2*({dot_lq}*r{component}-{dot_rp}*l{component}))"
+            f"+2*({dot_lq}*r{component}-{dot_rp}*l{component})"
+            f"+{dot_lp}*r{component}-{dot_rq}*l{component})"
         )
         for component in range(4)
     )
@@ -560,10 +564,36 @@ def test_certifies_color_ordered_three_vector_with_momentum_operands() -> None:
     assert result is not None
     assert (
         result.runtime_template
-        == "rusticol.recurrence-intrinsic.color-ordered-three-vector.v1"
+        == "rusticol.recurrence-intrinsic.color-ordered-three-vector-full.v1"
     )
     assert result.constant_scale == 0.0 + 1.5j
     assert result.model_parameter_index is None
+
+
+def test_does_not_certify_the_transverse_three_vector() -> None:
+    # The transverse form (no parent self-contractions) is no lowering's any
+    # more: nothing binds it to an intrinsic.
+    dot_lr = "(l0*r0-l1*r1-l2*r2-l3*r3)"
+    dot_lq = "(l0*q0-l1*q1-l2*q2-l3*q3)"
+    dot_rp = "(r0*p0-r1*p1-r2*p2-r3*p3)"
+    expressions = tuple(
+        _substitute_three_vector(
+            f"3𝑖/2*({dot_lr}*(p{component}-q{component})"
+            f"+2*({dot_lq}*r{component}-{dot_rp}*l{component}))"
+        )
+        for component in range(4)
+    )
+
+    assert (
+        certify_recurrence_contribution_intrinsic(
+            exact_expressions=expressions,
+            input_contracts=_three_vector_contracts(),
+            parent_component_counts=(4, 4),
+            destination_component_count=4,
+            binding_coupling=None,
+        )
+        is None
+    )
 
 
 def test_substitutes_exact_binding_coupling_before_certification() -> None:
