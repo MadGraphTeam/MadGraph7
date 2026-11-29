@@ -438,8 +438,9 @@ Steering:
   `--set evaluation.reduction=ninjars` or `--set check.points=4`.
 * **Points**: `evaluate` and `profile` draw flat (RAMBO on diet) phase-space points
   when no momenta file is given: `[evaluation.phase_space] points` (2),
-  `seed` (1; point i from seed + i) and `sqrt_s` (default: the artifact's
-  validation-point energy), with mu_r^2 = s per point; `--momenta FILE`
+  `seed` (1; point i from seed + i) and `sqrt_s` (default: the generation's
+  convention on the bound masses, max(1000, final threshold + 100) for
+  massless beams), with mu_r^2 = s per point; `--momenta FILE`
   evaluates given points instead. Example:
   `pyamplicol loop_generate.toml evaluate --output=./my_loop_output --set
   evaluation.phase_space.points=5 --set evaluation.phase_space.sqrt_s=2000`.

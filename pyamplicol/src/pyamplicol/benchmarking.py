@@ -3025,12 +3025,12 @@ def profile_points(
     ``batch_size x (warmup_runs + max(minimum_samples, 1))`` of them, drawn
     by ``cli.flat_points`` with ``evaluation.phase_space``'s seed and energy
     (point i from seed + i; without a RunConfig: its defaults, seed 1 at the
-    validation point's energy). ``process_id`` selects the process (any
-    selector ``Runtime.load`` accepts); the points are drawn in its leg
-    order on the masses its loaded runtime binds (``_PointBatches``). A
-    configuration setting ``evaluation.model_parameters`` is refused. A
-    profile drawing its own points continues the sequence for its further
-    calls (``_PointBatches``)."""
+    generation's default energy on the bound masses). ``process_id`` selects
+    the process (any selector ``Runtime.load`` accepts); the points are drawn
+    in its leg order on the masses its loaded runtime binds
+    (``_PointBatches``). A configuration setting
+    ``evaluation.model_parameters`` is refused. A profile drawing its own
+    points continues the sequence for its further calls (``_PointBatches``)."""
 
     if isinstance(config, RunConfig):
         bench = config.benchmark
