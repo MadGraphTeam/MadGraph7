@@ -858,15 +858,17 @@ def _source_package(package_root: Path) -> Iterator[None]:
     def ours(name: str) -> bool:
         return name == "pyamplicol" or name.startswith("pyamplicol.")
 
-    hidden = {name: sys.modules.pop(name) for name in tuple(sys.modules) if ours(name)}
     package = ModuleType("pyamplicol")
     package.__package__ = "pyamplicol"
     package.__path__ = [str(package_root)]  # type: ignore[attr-defined]
     reservation = ModuleType("pyamplicol._internal.physics.reservation")
     reservation.reserving = lambda function: function  # type: ignore[attr-defined]
-    sys.modules[package.__name__] = package
-    sys.modules[reservation.__name__] = reservation
+    hidden = {name: module for name, module in sys.modules.items() if ours(name)}
     try:
+        for name in hidden:
+            del sys.modules[name]
+        sys.modules[package.__name__] = package
+        sys.modules[reservation.__name__] = reservation
         yield
     finally:
         for name in tuple(sys.modules):
