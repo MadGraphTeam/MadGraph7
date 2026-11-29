@@ -6462,9 +6462,13 @@ C             a decaying state: momentum -P and m_Q, m_Qbar exchanged
 
       SUBROUTINE %(proc_prefix)sONIA_NRQCD_CT(P_PHYS,MU_L,CT)
 C     A loop-induced process with two P-wave bound states: the MS-bar
-C     NRQCD counterterm of the dipole-dipole pole (the eight-quark
-C     operators of He, Kniehl, Wang, arXiv:1809.07993), for the physical
-C     momenta P_PHYS and the NRQCD scale MU_L. The counterterm amplitude of
+C     NRQCD counterterm of its infrared pole, that ONIA_IR_POLES predicts,
+C     for the physical momenta P_PHYS and the NRQCD scale MU_L: of the
+C     dipole-dipole exchange (the eight-quark operators of He, Kniehl,
+C     Wang, arXiv:1809.07993) and of the P -> S terms (the dipole of a pair
+C     with a coloured leg, or with the other state if it is an octet: with
+C     a colour-octet P-wave state, for example). Unlike the virtual's, it
+C     is the counterterm of the whole pole. The counterterm amplitude of
 C     each projected amplitude A = a1/eps + a0 is
 C       A_CT = -a1 [1/eps + ln(mu_R^2/mu_L^2)],
 C     a1 the pole predicted by ONIA_IR_POLES, so that A + A_CT = a0 - a1 L,
@@ -6616,14 +6620,24 @@ C     the P -> S transitions of the soft current of the P-wave state
 
 C ----------------------------------------------------------------------
 C  Two P-wave bound states: the loop matrix element with the MS-bar NRQCD
+## if(LoopInduced){
+C  counterterm of its infrared pole (ONIA_NRQCD_CT) added
+## } else {
 C  counterterm of the dipole-dipole exchange (ONIA_NRQCD_CT) added
+## }
 C ----------------------------------------------------------------------
 
       SUBROUTINE %(proc_prefix)sSLOOPMATRIX_NRQCD(P_PHYS,MU_L,ANS)
 C     SLOOPMATRIX(P_PHYS,ANS) with the NRQCD counterterm at the NRQCD scale
+## if(LoopInduced){
+C     MU_L added (ONIA_ADD_NRQCD_CT): the loop-induced |M|^2 without its
+C     infrared pole (the dipole-dipole exchange and the P -> S terms), in
+C     the MS-bar scheme of NRQCD at MU_L, whatever OniaNRQCDCounterterm
+## } else {
 C     MU_L added (ONIA_ADD_NRQCD_CT): the virtual (or the loop-induced
 C     |M|^2) without the pole of the dipole-dipole exchange, in the
 C     MS-bar scheme of NRQCD at MU_L, whatever OniaNRQCDCounterterm
+## }
       IMPLICIT NONE
       INTEGER NEXTERNAL_PHYS
       PARAMETER (NEXTERNAL_PHYS=%(onia_nexternal_phys)d)
@@ -6695,8 +6709,13 @@ C     SLOOPMATRIX_THRES_NRQCD); with SET, set to VALUE first
       END
 
       LOGICAL FUNCTION %(proc_prefix)sONIA_NRQCD_CT_INCLUDED()
+## if(LoopInduced){
+C     Whether SLOOPMATRIX adds the NRQCD counterterm of the infrared pole
+C     (OniaNRQCDCounterterm of MadLoopParams.dat)
+## } else {
 C     Whether SLOOPMATRIX adds the NRQCD counterterm of the dipole-dipole
 C     exchange (OniaNRQCDCounterterm of MadLoopParams.dat)
+## }
       IMPLICIT NONE
       INCLUDE 'MadLoopParams.inc'
       %(proc_prefix)sONIA_NRQCD_CT_INCLUDED=OniaNRQCDCounterterm

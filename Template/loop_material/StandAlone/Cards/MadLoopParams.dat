@@ -71,10 +71,12 @@
 !.FALSE.
 ! Default :: .FALSE.
 !     Outputs with two P-wave bound states only: .TRUE. adds to the result of
-!     SLOOPMATRIX the MS-bar NRQCD counterterm of the dipole-dipole exchange
-!     between them (ONIA_NRQCD_CT) at the NRQCD scale OniaNRQCDScale: the
-!     virtual (or the loop-induced |M|^2) without the dipole-dipole pole.
-!     .FALSE.: the plain QCD result. Other outputs ignore it.
+!     SLOOPMATRIX the MS-bar NRQCD counterterm ONIA_NRQCD_CT at the NRQCD
+!     scale OniaNRQCDScale: the virtual without the pole of the dipole-dipole
+!     exchange between them, or the loop-induced |M|^2 without its infrared
+!     pole (the dipole-dipole exchange and the P -> S terms, of a colour-octet
+!     P-wave state for example). .FALSE.: the plain QCD result. Other outputs
+!     ignore it.
 
 #OniaNRQCDScale
 !-1.0d0

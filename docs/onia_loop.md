@@ -144,7 +144,7 @@ the others at its first call):
 | Option | Default | Outputs | Effect |
 |---|---|---|---|
 | `#PWaveExtendedPrecision` | `.FALSE.` | one P-wave bound state, TIRust with extended inputs | the double-precision passes in extended (80-bit) precision ("Extended precision" in How it works) |
-| `#OniaNRQCDCounterterm` | `.FALSE.` | two P-wave bound states, virtual or loop-induced | SLOOPMATRIX (and SLOOPMATRIX_THRES, SLOOPMATRIXHEL, ...) adds the MS-bar NRQCD counterterm of the dipole-dipole exchange, `ONIA_NRQCD_CT` ("Two P-wave states" in How it works; "Infrared pole of two P waves" for loop-induced processes); `.FALSE.`: the plain QCD result |
+| `#OniaNRQCDCounterterm` | `.FALSE.` | two P-wave bound states, virtual or loop-induced | SLOOPMATRIX (and SLOOPMATRIX_THRES, SLOOPMATRIXHEL, ...) adds the MS-bar NRQCD counterterm `ONIA_NRQCD_CT`, of the dipole-dipole exchange for a virtual and of the whole infrared pole for a loop-induced process (the dipole-dipole exchange and the P -> S terms, of a colour-octet P-wave state for example) ("Two P-wave states" in How it works; "Infrared pole of two P waves" for loop-induced processes); `.FALSE.`: the plain QCD result |
 | `#OniaNRQCDScale` | `-1.0d0` | the same | the NRQCD scale mu_L of that counterterm and of the one `check_sa` prints: in GeV if positive, -OniaNRQCDScale x MU_R if negative (-1: mu_L = MU_R); not zero (MadLoop stops) |
 
 The card's comments say the same; `banner.MadLoopParam` knows the three
@@ -256,10 +256,11 @@ no Born, ANS(0) = 0), averaged and summed as at tree level.
   otherwise than by colour, e.g. chib0 > etac(1|1P18) g: a single gluon
   makes no 1P1 or 3P0 pair.
   `ONIA_NRQCD_CT(P_PHYS, MU_L, CT)` returns the MS-bar NRQCD counterterm at
-  the NRQCD scale MU_L, as for the virtual but at the amplitude level: A_CT
-  = -a1 [1/eps + L], L = ln(mu_R^2/mu_L^2), with the predicted a1, and CT
-  the change of |M|^2 in the units of ANS(1:3) (three entries, the virtual's
-  two), CT(1) = -L POLES(1) + L^2 POLES(2), CT(2) = -POLES(1), CT(3) =
+  the NRQCD scale MU_L, as for the virtual but at the amplitude level and of
+  the whole pole (the P -> S terms too, where the virtual's has only the
+  dipole-dipole term): A_CT = -a1 [1/eps + L], L = ln(mu_R^2/mu_L^2), with
+  the predicted a1, and CT the change of |M|^2 in the units of ANS(1:3)
+  (three entries, the virtual's two), CT(1) = -L POLES(1) + L^2 POLES(2), CT(2) = -POLES(1), CT(3) =
   -POLES(2): ANS + CT = |a0 - a1 L|^2, without poles. It uses a0 of the last
   SLOOPMATRIX evaluation, at the same point. For chib0 > hc a the poles
   left are 1e-15 of |M|^2, and at mu_L = M the subtracted |M|^2 is the same
@@ -776,7 +777,9 @@ to 6e-15.
 `SLOOPMATRIX` (`SLOOPMATRIX_THRES`) with the counterterm added
 (`ONIA_ADD_NRQCD_CT(P_PHYS, MU_L, ANS)`, which adds `ONIA_NRQCD_CT` at the same
 point to ANS(1:3,0), and to ANS(1:3,1) with one squared split order): the
-result in the MS-bar scheme of NRQCD at MU_L, without the dipole-dipole pole.
+result in the MS-bar scheme of NRQCD at MU_L, without the dipole-dipole pole
+(a loop-induced result without any pole: its counterterm has the P -> S terms
+too, "Infrared pole of two P waves").
 PREC_FOUND and RET_CODE are those of the loop matrix element. For
 `e+ e- > chic0 hc`, whose whole 1/eps is the dipole-dipole term, the 1/eps of
 the result is 1e-11 of that of the virtual (at 10.6 GeV).
@@ -797,7 +800,8 @@ own MU_L whatever OniaNRQCDCounterterm, which they suspend during their call.)
 counterterm at the NRQCD scale of OniaNRQCDScale and the result with it (with
 OniaNRQCDCounterterm the matrix element itself, and then also the result
 without it); at the default scale mu_L = MU_R the finite part of the
-counterterm is zero and the result keeps no dipole-dipole pole. The
+counterterm is zero and the result keeps no dipole-dipole pole (no pole at all
+for a loop-induced process). The
 loop-induced one also prints the poles of the matrix element. `result.dat` has
 the keys (after `2EPS`):
 

@@ -16,9 +16,10 @@ C
       INTEGER NPSPOINTS
       PARAMETER (NPSPOINTS = 10)
 ## if(OniaPwave2) {
-C Two P-wave bound states: the MS-bar NRQCD counterterm of the
-C dipole-dipole exchange printed below (ONIA_NRQCD_CT), at the NRQCD scale
-C OniaNRQCDScale of MadLoopParams.dat, and the sum with it
+C Two P-wave bound states: the MS-bar NRQCD counterterm of the infrared
+C pole (the dipole-dipole exchange and the P -> S terms) printed below
+C (ONIA_NRQCD_CT), at the NRQCD scale OniaNRQCDScale of MadLoopParams.dat,
+C and the sum with it
       REAL*8 ONIA_CT(3), ONIA_SUM(3), ONIA_MU_L, ONIA_NORM
       REAL*8 %(proc_prefix)sONIA_NRQCD_SCALE
       LOGICAL %(proc_prefix)sONIA_NRQCD_CT_INCLUDED, ONIA_INCLUDED
@@ -298,12 +299,15 @@ C      WRITE(*,*) "%(proc_prefix)sCOMPUTE_RES_FROM_JAMP", RES(1:3,0)
       write (*,*) "Matrix element finite = ", MATELEM(1,0), " GeV^",-(2*nexternal-8)
       write (*,*) "---------------------------------"
 ## if(OniaPwave2) {
-C Two P-wave bound states: the MS-bar NRQCD counterterm of the
-C dipole-dipole exchange (ONIA_NRQCD_CT) at the NRQCD scale OniaNRQCDScale
-C (MadLoopParams.dat), and the result with it (as SLOOPMATRIX_NRQCD); with
-C OniaNRQCDCounterterm the matrix element above includes it already
+C Two P-wave bound states: the MS-bar NRQCD counterterm of the infrared
+C pole (ONIA_NRQCD_CT: the dipole-dipole exchange, and the P -> S terms of
+C a pair linked to a coloured leg or to the other state if it is an octet)
+C at the NRQCD scale OniaNRQCDScale (MadLoopParams.dat), and the result
+C with it (as SLOOPMATRIX_NRQCD); with OniaNRQCDCounterterm the matrix
+C element above includes it already
       write (*,*) " Two P-wave bound states: the amplitude has the"
-      write (*,*) " infrared pole of the dipole-dipole exchange."
+      write (*,*) " infrared pole of the dipole-dipole exchange and,"
+      write (*,*) " with coloured legs or octet states, P -> S terms."
       write (*,*) "Matrix element 1eps   = ", MATELEM(2,0), " GeV^",-(2*nexternal-8)
       write (*,*) "Matrix element 2eps   = ", MATELEM(3,0), " GeV^",-(2*nexternal-8)
       write (*,*) "---------------------------------"
@@ -316,7 +320,7 @@ C OniaNRQCDCounterterm the matrix element above includes it already
       ELSE
         ONIA_SUM(1:3)=MATELEM(1:3,0)+ONIA_CT(1:3)
       ENDIF
-      write (*,*) "NRQCD counterterm of the dipole-dipole exchange, mu_L =", ONIA_MU_L
+      write (*,*) "NRQCD counterterm of the infrared pole, mu_L =", ONIA_MU_L
       IF (ONIA_INCLUDED) THEN
         write (*,*) " (included in the matrix element above:",
      &   " OniaNRQCDCounterterm of MadLoopParams.dat)"
@@ -353,8 +357,8 @@ C OniaNRQCDCounterterm the matrix element above includes it already
       write (69,'(a4,1x,1ES30.15E3)') '2EPS',MATELEM(3,0)
 ## if(OniaPwave2) {
 C     Two P-wave bound states: the NRQCD scale, the NRQCD counterterm of the
-C     dipole-dipole exchange (ONIA_NRQCD_CT) and the sum with it
-C     (not normalised, as FIN)
+C     infrared pole (ONIA_NRQCD_CT) and the sum with it (not normalised, as
+C     FIN)
       ONIA_NORM=1.0d0
       write (69,'(a,1x,1ES30.15E3)') 'NRQCD_MU_L',ONIA_MU_L
 C     (1 when the matrix element includes the counterterm, FIN = SUM_FIN)
