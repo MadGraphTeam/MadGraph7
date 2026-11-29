@@ -404,11 +404,11 @@ def build_prepared_kernel_catalog(model: Model) -> PreparedKernelCatalog:
 
 
 def model_tree_kernel_variant(model: Model) -> TreeKernelVariant:
-    """Variant of the compiled IR; non-UFO models lower transverse kernels."""
+    """Variant of the compiled IR: every model lowers the full kernels."""
 
     compiled = model.compiled if isinstance(model, CompiledUFOModel) else None
     if compiled is None:
-        return "transverse"
+        return "full"
     return cast(TreeKernelVariant, compiled.ir.tree_kernel_variant)
 
 

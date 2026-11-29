@@ -436,6 +436,66 @@
       }
     },
     {
+      "name": "vertex rusticol.recurrence-intrinsic.color-ordered-three-vector-full.v1 set",
+      "case": "instruction",
+      "instruction": {
+        "kind": "vertex",
+        "vertex": "rusticol.recurrence-intrinsic.color-ordered-three-vector-full.v1",
+        "current": 24,
+        "mode": "set",
+        "left": 0,
+        "right": 16,
+        "left_momentum": 4,
+        "right_momentum": 5,
+        "coupling": {
+          "re": 0.375,
+          "im": -1.21875
+        },
+        "factor": {
+          "re": -0.5,
+          "im": 0.3125
+        }
+      },
+      "expected": {
+        "currents": {
+          "24": "3ff8e11e790e079cc0338a0f19bbc25a403e4a925046ddf03ff976be5dfe420cc022f12254f17a704020c065b5a26a6cbfd2361b19475b60c0433ec23f078aadc030fc68816d0ebe401488ed995a33fc",
+          "25": "4020d7b02257a690c02fb93a29d29b57c01a5f18573c09f44011073c6d1c9b0ec038881b3b34f9b540232f4b7e5e48434017132b4389bdfac046b3169b600ce5403820b372473710c045a9eaff042f01",
+          "26": "c01d19edbc4772f6403537d1afa16062c0357426e8894e65c017431768112101c010ac1f7943590a401535e48d2bb978403010400d568413c01adc517216dcca4029e385197b9f12c0443f87d9490d88",
+          "27": "c00e489fb4e5e313c02ced5cc7fd53b04047b8a4abe6655fc01db5f3d8048f314017e7d649aed155c008a843e67834e43fa67dc15fe2c6a040072f8e3914a26a40392dccd53e9d00c02a30b8d9b88ba2"
+        }
+      }
+    },
+    {
+      "name": "vertex rusticol.recurrence-intrinsic.color-ordered-three-vector-full.v1 add",
+      "case": "instruction",
+      "instruction": {
+        "kind": "vertex",
+        "vertex": "rusticol.recurrence-intrinsic.color-ordered-three-vector-full.v1",
+        "current": 24,
+        "mode": "add",
+        "left": 0,
+        "right": 16,
+        "left_momentum": 4,
+        "right_momentum": 5,
+        "coupling": {
+          "re": 0.375,
+          "im": -1.21875
+        },
+        "factor": {
+          "re": -0.5,
+          "im": 0.3125
+        }
+      },
+      "expected": {
+        "currents": {
+          "24": "bf80545191e42100c03217d30810fa4a403ca894afde4a373ff976be5dfe420cc01f9cc344de94b240243b81fcb3e3953fe66782c8d1d9dcc043c969477e5085c03246410ef646e14015fb5bd83fc744",
+          "25": "40206a60d82cee42c02d5a0079fde835c01cd76d7710cdb6400c74d7078d7f77c0388daeb83803be4025239ece47b3c4401428602f988a65c0476ab939ee3f69403774fa9d32f4f8c0453a003b82ef7f",
+          "26": "c016240ab1be548a403669dd64a6a31ac034a729ac20780dc0151a3926fde34ec0164880efcdbbf6400ac5fcb77b77af4031634219292164c01ebb1e6d1f9ce6402617a58c54b379c044ca02e06f7b02",
+          "27": "c00fdce33a6b2954c02dc6d13986c3f84047d55d33beab55c021d5d71659c46a4011f022ea72cfd4c00bfb3bd909e2dd3ffc8879fe776715400b83a1e070ef5b40377f6313d129dcc02d547445860d06"
+        }
+      }
+    },
+    {
       "name": "propagator rusticol.recurrence-intrinsic.weyl-propagator-a.v1 form 4",
       "case": "instruction",
       "instruction": {

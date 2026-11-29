@@ -180,9 +180,27 @@ def _expr_three_vector_current(
     right: tuple[Any, ...],
     right_momentum: tuple[Any, ...],
 ) -> tuple[Any, ...]:
+    """The complete Yang-Mills three-gluon current, in three dot products
+
+        (J_l . J_r)(p_l - p_r) + (J_l . (p_l + 2 p_r)) J_r
+        - (J_r . (2 p_l + p_r)) J_l,
+
+    the expression the UFO compiler's kernel and the recurrence's native
+    intrinsic compute. It differs from the transverse (Berends-Giele) form by
+    (J_l . p_l) J_r - (J_r . p_r) J_l, which vanishes for conserved parent
+    currents (p . J = 0) only; a parent holding a coloured propagator with a
+    width, or an external gluon with a non-transverse source, is not.
+    """
+
     dot = _expr_minkowski_dot(left, right)
-    left_dot_right_momentum = _expr_minkowski_dot(left, right_momentum)
-    right_dot_left_momentum = _expr_minkowski_dot(right, left_momentum)
+    left_weight = tuple(
+        left_momentum[index] + 2 * right_momentum[index] for index in range(4)
+    )
+    right_weight = tuple(
+        2 * left_momentum[index] + right_momentum[index] for index in range(4)
+    )
+    left_dot_weight = _expr_minkowski_dot(left, left_weight)
+    right_dot_weight = _expr_minkowski_dot(right, right_weight)
     prefactor = _imaginary_inverse_sqrt_two(
         *left, *left_momentum, *right, *right_momentum
     )
@@ -190,11 +208,8 @@ def _expr_three_vector_current(
         prefactor
         * (
             dot * (left_momentum[index] - right_momentum[index])
-            + 2.0
-            * (
-                left_dot_right_momentum * right[index]
-                - right_dot_left_momentum * left[index]
-            )
+            + left_dot_weight * right[index]
+            - right_dot_weight * left[index]
         )
         for index in range(4)
     )

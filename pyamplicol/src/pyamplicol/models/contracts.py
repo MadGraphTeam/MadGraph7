@@ -53,14 +53,14 @@ U1_IDENTITY_PREFIX = "__pyamplicol_u1_identity_"
 U1_IDENTITY_SUFFIX = ":u1-identity"
 U1_PROJECTION_SUFFIX = "::u1-projection"
 
-# Tree kernels exist in two variants. ``transverse`` is the compile-time
-# default: proven massless Yang-Mills vertices drop the terms proportional to
-# each input current's self-contraction p_i.J_i, which is exact for conserved
-# Berends-Giele currents. ``full`` keeps the complete Feynman rule; it is needed
-# wherever an input current is not conserved (CT=1 currents, Ward or
-# non-transverse spin sources).
-TreeKernelVariant: TypeAlias = Literal["transverse", "full"]
-TREE_KERNEL_VARIANTS: tuple[TreeKernelVariant, ...] = ("transverse", "full")
+# Tree kernels keep the complete Feynman rule of every vertex. The massless
+# Yang-Mills three-gluon vertex is never reduced to its transverse form (which
+# drops the terms proportional to an input current's self-contraction p_i.J_i
+# and is exact only for conserved currents): a parent current holding a
+# coloured propagator with a width, a counterterm current, a Ward or a
+# non-transverse spin source is not conserved. One value remains.
+TreeKernelVariant: TypeAlias = Literal["full"]
+TREE_KERNEL_VARIANTS: tuple[TreeKernelVariant, ...] = ("full",)
 
 # The gauge of a compiled tree model's massive vectors. ``unitary`` is the
 # compile-time default: a massive vector propagates with
@@ -1135,7 +1135,7 @@ class CompiledModelIR:
     tensor_orderings: tuple[TensorOrderingIR, ...] = ()
     current_orderings: tuple[CompiledCurrentOrderingRecord, ...] = ()
     goldstone_partners: tuple[CompiledGoldstonePartnerRecord, ...] = ()
-    tree_kernel_variant: TreeKernelVariant = "transverse"
+    tree_kernel_variant: TreeKernelVariant = "full"
     gauge: ModelGauge = "unitary"
 
     def __post_init__(self) -> None:
@@ -1849,12 +1849,6 @@ class CompiledModelIR:
             ],
             "goldstone_partners": [item.to_dict() for item in self.goldstone_partners],
             "max_vertex_valence": self.max_vertex_valence,
-            # Written only off the default so transverse artifacts are unchanged.
-            **(
-                {}
-                if self.tree_kernel_variant == "transverse"
-                else {"tree_kernel_variant": self.tree_kernel_variant}
-            ),
             # Likewise only off the default: unitary-gauge IR is unchanged.
             **({} if self.gauge == "unitary" else {"gauge": self.gauge}),
         }
@@ -2131,7 +2125,7 @@ class CompiledModelIR:
             ),
             tree_kernel_variant=cast(
                 TreeKernelVariant,
-                str(payload.get("tree_kernel_variant", "transverse")),
+                str(payload.get("tree_kernel_variant", "full")),
             ),
             gauge=cast(ModelGauge, str(payload.get("gauge", "unitary"))),
         )

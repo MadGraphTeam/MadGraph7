@@ -88,13 +88,11 @@ Conventions a consumer relies on:
 * **Kernel variants.** ``KERNEL_VARIANT_BY_BLOCK_CLASS`` is the tree kernel
   variant a block class requires; a block records the variant of the model's
   compiled kernels (``compile_tree_kernel_variant``), which must satisfy it.
-  The transverse Yang-Mills kernels are exact only for conserved gluon
-  currents. A coloured particle whose propagator breaks the Ward identity of
-  the gluon currents it feeds (a width that is not zero, or a model-supplied
-  propagator; ``ward_breaking_fields``) makes them differ from the Feynman
-  rules, so trees that propagate one take the full kernels
-  (``with_ward_kernels``). The DAGs do not depend on the variant, so the
-  switch keeps them (``TreeBlocks.with_kernels``).
+  The tree kernels keep the complete Feynman rule of every vertex, so the
+  only variant is ``"full"``: a transverse Yang-Mills current would be exact
+  only for conserved gluon currents, and a coloured particle whose propagator
+  breaks their Ward identity (``ward_breaking_fields``), a counterterm, Ward
+  or spin source does not conserve them.
 * **Native DAG.** Under ``dag_input.NATIVE_DAG`` the loop-request DAG of the
   blocks is the native builder's (WP3.1 A4, ``dag_input.loop_request_blocks``):
   ``TreeBlocks.blocks_dag`` is then a ``dag_input.NativeDag`` handle, its
@@ -159,14 +157,12 @@ BlockClass = Literal["plain", "ward", "spin-source", "counterterm"]
 # False compiles the complete Born DAG, the oracle of the structural one.
 STRUCTURAL_BORN = True
 
-# The transverse massless Yang-Mills kernel drops only terms proportional to
-# an input current's self-contraction p.J, so it is exact for blocks built
-# from transverse on-shell sources ("plain"). Every other class has a
-# non-conserved input and needs the full Feynman rule (design §3.2 item 2).
+# Every block class lowers the full Feynman rule (the tree kernels keep it
+# for every vertex, ``contracts.TreeKernelVariant``).
 KERNEL_VARIANT_BY_BLOCK_CLASS: Mapping[BlockClass, TreeKernelVariant] = (
     MappingProxyType(
         {
-            "plain": "transverse",
+            "plain": "full",
             "ward": "full",
             "spin-source": "full",
             "counterterm": "full",
