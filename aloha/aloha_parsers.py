@@ -189,7 +189,7 @@ class UFOExpressionParser(object):
 
 class ALOHAExpressionParser(UFOExpressionParser):
 
-    aloha_object = ['P', 'PBar', 'PVec','Gamma','Gamma5','Sigma','Mass','PSlash',
+    aloha_object = ['P', 'PBar', 'PSN', 'PVec','Gamma','Gamma5','Sigma','Mass','PSlash',
                     'OverMass2','Width','Scalar','Spinor','Vector',
                     'Spin2','Spin32','C','Epsilon','Metric','Identity', 'IdentityL',
                     'ProjM','ProjP','Coup','Norm', 'EPSL', 'EPST1', 'EPST2', 'PT',

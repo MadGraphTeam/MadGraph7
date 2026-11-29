@@ -2014,7 +2014,7 @@ class FDPropagatorComplexMassTest(unittest.TestCase):
 class ComplexMassCustomPropagatorTest(unittest.TestCase):
     """Complex-mass scheme: the mass argument is complex and carries the width,
     and there is no width argument. Every writer used to refuse any custom
-    propagator denominator there, including the axial gauge (P.PBar) P^2 of a
+    propagator denominator there, including the axial gauge q^2 (then (P.PBar) P^2) of a
     massless vector (check gauge). Now a propagator is written as it is unless
     its numerator or denominator uses the width, which is still refused."""
 
@@ -2044,10 +2044,11 @@ class ComplexMassCustomPropagatorTest(unittest.TestCase):
         return ['Fortran', 'CPP', 'Python', model_handling.MadMatrixALOHAWriter]
 
     def test_axial_gauge_denominator_is_written(self):
-        """the photon propagator of the axial gauge, (P.PBar) P^2: two TMPs"""
+        """the photon propagator of the axial gauge, [-g + q n' + n' q]/q^2:
+        the denominator is the single TMP q^2"""
         for language in self.languages():
             text = self.routine((('FFV1',), ['P0'], 3), language, 2)
-            self.assertRegex(text, r'denom = .*TMP\d+ ?\* ?d?TMP\d+', str(language))
+            self.assertRegex(text, r'denom = .*/ ?\( ?d?TMP\d+ ?\)', str(language))
 
     def test_width_in_the_propagator_is_refused(self):
         """1W, (-g + q q / (M^2 - i M W)): the width is in the numerator and in
@@ -2137,6 +2138,104 @@ class ComplexMassCustomPropagatorTest(unittest.TestCase):
             WriteALOHA.check_complex_mass_propagator(Stub())
         Stub.routine.expr = '( TMP0 * M3 * OM3 )'
         WriteALOHA.check_complex_mass_propagator(Stub())    # no width: fine
+
+
+class PartonShowerGaugePropagatorTest(unittest.TestCase):
+    """`set gauge axial`: the propagator of a massless vector is that of the
+    parton-shower gauge (Hagiwara:2020tbx),
+        [-g + (n q + q n)/(n.q)] / q^2,  n = (sgn(q0), -vec q/|vec q|),
+    with n light-like for any q: the gauge direction of the FD gauge
+    (define_gauge_dir), including its (sgn(q0), 0, 0, -sgn(q0)) at vec q = 0.
+    The off-shell currents of the two gauges are then the same, component by
+    component (it used n = (q0, -vec q), light-like on shell only)."""
+
+    @classmethod
+    def setUpClass(cls):
+        import madgraph.models.import_ufo as import_ufo
+        cls.model = import_ufo.import_model('sm', options={'apply_flavor_grouping': False})
+
+    def python_routines(self, request, gauge):
+        """{name: function} of the Python ALOHA routines of *request*"""
+        import aloha.create_aloha as create_aloha
+        saved = (aloha.complex_mass, aloha.unitary_gauge, aloha.loop_mode)
+        aloha.complex_mass, aloha.unitary_gauge = False, gauge
+        try:
+            aloha_model = create_aloha.AbstractALOHAModel.from_model(
+                self.model, explicit_combine=True)
+            aloha_model.add_Lorentz_object(self.model.get('lorentz'))
+            aloha_model.compute_subset(list(request))
+            namespace = {}
+            for routine in dict(aloha_model).values():
+                exec(routine.write(output_dir=None, mode='mg5', language='Python'),
+                     namespace)
+        finally:
+            aloha.complex_mass, aloha.unitary_gauge, aloha.loop_mode = saved
+        return namespace
+
+    def test_same_current_as_the_fd_gauge(self):
+        """The currents of a gluon and of a photon in the axial and FD gauges,
+        for a generic momentum, an s-channel one at rest (vec q = 0) and a
+        t-channel one with q0 = 0, every helicity"""
+        import aloha.template_files.wavefunctions as wf
+        request = [(('VVV1',), ['P0'], 1), (('FFV1',), ['P0'], 3)]
+        axial = self.python_routines(request, 2)
+        fd = self.python_routines(request, 3)
+        pa, pb = [500., 0., 0., 500.], [500., 0., 0., -500.]
+        p3 = [500., 300., 0., 400.]                      # pa - p3: q0 = 0
+        p4 = [400., -100., 200., (400.**2 - 100.**2 - 200.**2)**0.5]
+        configurations = [(pa, -1, pb, -1), (pa, -1, p3, +1), (p3, +1, p4, +1)]
+        for k1, s1, k2, s2 in configurations:
+            nonzero = set()
+            for h1 in (-1, 1):
+                for h2 in (-1, 1):
+                    # gluon current of two gluons, photon current of a pair
+                    currents = [('VVV1P0_1', wf.vxxxxx(k1, 0., h1, s1),
+                                 wf.vxxxxx(k2, 0., h2, s2))]
+                    if s1 == s2 == -1:     # f f~ > a*
+                        currents.append(('FFV1P0_3', wf.ixxxxx(k1, 0., h1, +1),
+                                         wf.oxxxxx(k2, 0., h2, -1)))
+                    else:                  # f > f a*
+                        currents.append(('FFV1P0_3', wf.ixxxxx(k1, 0., h1, -s1),
+                                         wf.oxxxxx(k2, 0., h2, s2)))
+                    for name, w1, w2 in currents:
+                        a = axial[name](w1, w2, 1., 0., 0.)
+                        f = fd[name](w1, w2, 1., 0., 0.)
+                        scale = max(abs(a.W[i]) for i in range(4))
+                        if scale == 0.:
+                            # helicity conservation of the massless fermions
+                            self.assertEqual([f.W[i] for i in range(4)], [0.] * 4)
+                            continue
+                        nonzero.add(name)
+                        for i in range(4):
+                            self.assertAlmostEqual(a.W[i] / scale, f.W[i] / scale,
+                                                   places=12, msg='%s %s' % (name, i))
+            self.assertEqual(nonzero, set(['VVV1P0_1', 'FFV1P0_3']))
+
+    def test_reference_vector_in_every_writer(self):
+        """Every writer builds n/(n.q) (PSN) from the outgoing momentum and
+        divides by q^2 only (no P.PBar)"""
+        import aloha.create_aloha as create_aloha
+        from madmatrix import model_handling
+        expected = {'Fortran': 'PSN3(3) = -PSN3(0)',
+                    'CPP': 'PSN3[3] = -PSN3[0];',
+                    'Python': 'PSN3[3] = -PSN3[0]',
+                    model_handling.MadMatrixALOHAWriter: '-P3[3] / psnQsafe, -PSN3[0] );'}
+        saved = (aloha.complex_mass, aloha.unitary_gauge, aloha.loop_mode)
+        aloha.complex_mass, aloha.unitary_gauge = False, 2
+        try:
+            aloha_model = create_aloha.AbstractALOHAModel.from_model(
+                self.model, explicit_combine=True)
+            aloha_model.add_Lorentz_object(self.model.get('lorentz'))
+            aloha_model.compute_subset([(('FFV1',), ['P0'], 3)])
+            routine = dict(aloha_model)[('FFV1P0', 3)]
+            for language, line in expected.items():
+                text = routine.write(output_dir=None, mode='no_include',
+                                     language=language)
+                text = text if isinstance(text, str) else '\n'.join(text)
+                self.assertIn(line, text, str(language))
+                self.assertNotIn('PB3', text, str(language))
+        finally:
+            aloha.complex_mass, aloha.unitary_gauge, aloha.loop_mode = saved
 
 
 class TestZeroWidthPdgs(unittest.TestCase):

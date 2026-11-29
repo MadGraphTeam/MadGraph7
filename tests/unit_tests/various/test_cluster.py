@@ -14,11 +14,9 @@
 ################################################################################
 """Unit tests for madgraph.various.cluster"""
 
-import threading
 import os
-import sys
 import tempfile
-from unittest import mock
+import threading
 from pathlib import Path
 import subprocess
 import sys
@@ -90,6 +88,38 @@ class TestMultiCore(unittest.TestCase):
 
             with open(output) as stream:
                 self.assertEqual(stream.read(), 'GPU-test')
+
+    def test_gpu_env_python_function_job(self):
+        """with visible GPUs, a python function job gets no 'env' argument,
+        while an executable job still runs on one of the GPUs"""
+
+        tmpdir = tempfile.TemporaryDirectory()
+        self.addCleanup(tmpdir.cleanup)
+        out = Path(tmpdir.name) / 'gpu.txt'
+        called = []
+        def fct(*args, **opts):
+            called.append(opts)
+            return 0
+
+        env = {'NVIDIA_VISIBLE_DEVICES': '3,5'}
+        with mock.patch.dict(os.environ, env):
+            for var in ['MG5_GPU_VISIBLE_DEVICES', 'CUDA_VISIBLE_DEVICES',
+                        'ROCR_VISIBLE_DEVICES', 'HIP_VISIBLE_DEVICES']:
+                os.environ.pop(var, None)
+            mycluster = cluster.MultiCore(nb_core=1)
+            self.assertEqual(mycluster.gpus_list, ['3', '5'])
+            mycluster.submit(fct, ['x'])
+            mycluster.submit('/bin/sh',
+                             ['-c', 'echo $CUDA_VISIBLE_DEVICES > %s' % out])
+            mycluster.submit(fct, ['y'])
+            mycluster.wait('.', lambda idle, run, done: None)
+
+        # compare keyword names only: the values would print the environment
+        self.assertEqual([sorted(opts) for opts in called], [[], []])
+        self.assertEqual(out.read_text().strip(), '3')
+        # the shared default python_opts must stay empty
+        self.assertEqual(
+            sorted(cluster.MultiCore.submit.__defaults__[-1]), [])
 
 
 class TestExtraSubmitArgs(unittest.TestCase):

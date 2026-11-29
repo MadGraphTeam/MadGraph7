@@ -756,15 +756,14 @@ class MultiCore(Cluster):
                     tag, exe, arg, opt = args
                     # check for executable case
                     if isinstance(exe,str):
-                        # ``env`` is a subprocess option. Do not add it to the
-                        # keyword arguments of Python jobs submitted to this
-                        # pool (for example, the NLO ``compile_dir`` worker).
-                        if 'env' not in opt and env2:
-                            opt['env'] = env2
-                        if 'env' in opt and env2:
-                            for key in env2:
-                                if key not in opt['env']:
-                                    opt['env'][key] = env2[key]
+                        # The GPU assignment is an environment of the child
+                        # process. For a python function opt holds its keyword
+                        # arguments (by default the shared python_opts={}):
+                        # an 'env' key there breaks the call.
+                        if env2:
+                            env = dict(env2)
+                            env.update(opt.get('env') or {})
+                            opt['env'] = env
                         if os.path.exists(exe) and not exe.startswith('/'):
                             exe = './' + exe
                         if isinstance(opt['stdout'],str):

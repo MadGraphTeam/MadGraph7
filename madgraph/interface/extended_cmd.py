@@ -60,7 +60,14 @@ logger_plugin = logging.getLogger('tutorial_plugin') # for stdout
 #                      reading by definition.
 question_hint = None
 question_progress = None
+#   question_gate      callable(line) -> why a question may not close on `line`
+#                      (Enter, done, 0), or None to let it close.  A lesson
+#                      which needs a card setting before the run starts.
+question_gate = None
 suppress_timeout = False
+# the SmartQuestion being asked, innermost first: what a hook above reads the
+# live state of the question from (the run_card of a card question, say)
+active_question = None
 
 
 # Options MG7 used to have and does not support any more. Setting one must not
@@ -193,6 +200,19 @@ def get_question_progress(line):
     anything. None -- the usual answer -- prints nothing."""
 
     hook = question_progress
+    if not callable(hook):
+        return None
+    try:
+        return hook(line)
+    except Exception:
+        return None
+
+
+def get_question_gate(line):
+    """Why the question may not close on `line`, or None (the usual answer):
+    a broken gate never keeps anyone in a question."""
+
+    hook = question_gate
     if not callable(hook):
         return None
     try:
@@ -1798,8 +1818,13 @@ class Cmd(CheckCmd, HelpCmd, CompleteCmd, BasicCmd):
         try:
             return self.onecmd_orig(line, **opt)
         except BaseException as error: 
-            Cmd.safe_notify_failed_command(self, line)
-            return self.error_handling(error, line)
+            # the error first, then what the interface has to say about it
+            # (the tutorial's "that command did not run"): the reason belongs
+            # before the advice
+            try:
+                return self.error_handling(error, line)
+            finally:
+                Cmd.safe_notify_failed_command(self, line)
             
     
     def stop_on_keyboard_stop(self):
@@ -2382,6 +2407,35 @@ class NotValidInput(Exception): pass
 #===============================================================================
 # Question with auto-completion
 #===============================================================================
+_ANSI_ESCAPE = re.compile(r'\x1b\[[0-9;?]*[A-Za-z]')
+
+
+def _screen_rows(text, columns=0):
+    """The terminal rows `text` moves the cursor down: its newlines, plus one
+    per extra row a line longer than the terminal wraps onto (`columns` 0:
+    width unknown, newlines only)."""
+
+    if not text:
+        return 0
+    rows = text.count('\n')
+    if columns > 0:
+        for line in text.split('\n'):
+            width = len(_ANSI_ESCAPE.sub('', line).expandtabs())
+            if width > columns:
+                rows += (width - 1) // columns
+    return rows
+
+
+def _terminal_size():
+    """(rows, columns) of the terminal, (0, 0) when unknown."""
+
+    try:
+        rows, columns = os.popen('stty size', 'r').read().split()[:2]
+        return int(rows), int(columns)
+    except Exception:
+        return 0, 0
+
+
 class _StdoutLineCounter(object):
     """Buffers everything written to stdout while active, by patching
     ``write`` in place (this also catches logger output, not just print()).
@@ -2426,10 +2480,55 @@ class SmartQuestion(BasicCmd):
         reproduce the run: replaying it would answer every question with the
         default. Commands answered from a script are recorded by ask() for the
         same reason.
+
+        A closing answer (Enter, done, 0, auto, in any case, alone or last
+        of a `;` list) a tutorial refuses (question_gate) is replaced by
+        `tutorial_wait`, which does nothing: every postcmd then asks again,
+        as after any other command. Ctrl-D (EOF) still closes the question.
+        In a `;` list the commands before the closing answer run first, one
+        by one, so that the gate judges what they set (`madspin=ON; done`).
         """
 
+        closing = self.closing_answer(line)
+        if closing is not None and callable(question_gate):
+            typed = (line or "").strip()
+            parts = [part.strip() for part in typed.split(';') if part.strip()]
+            if len(parts) > 1:
+                for part in parts[:-1]:
+                    record_answer_in_history(
+                        getattr(self, 'mother_interface', None), part)
+                    self.onecmd(part)
+                line = parts[-1]
+            refusal = get_question_gate(closing)
+            if refusal:
+                logger_tuto.info(refusal, '$MG:BOLD')
+                logger_tuto.info('(Ctrl-D closes the question anyway.)')
+                self._waiting_on = typed
+                return 'tutorial_wait'
         record_answer_in_history(getattr(self, 'mother_interface', None), line)
         return BasicCmd.precmd(self, line)
+
+    # answers which close a question (compared in lower case)
+    CLOSING_ANSWERS = ('', 'done', '0', 'auto')
+
+    @classmethod
+    def closing_answer(cls, line):
+        """The closing answer `line` gives, lower-cased, or None. A `;` list
+        closes on its last command, as the switch question reads it."""
+
+        answer = (line or '').strip()
+        if ';' in answer:
+            answer = ([part for part in answer.split(';') if part.strip()]
+                      or [''])[-1].strip()
+        answer = answer.lower()
+        return answer if answer in cls.CLOSING_ANSWERS else None
+
+    def do_tutorial_wait(self, line):
+        # no docstring: kept out of `help`.  A closing answer the tutorial
+        # refused (see precmd); shown in the history as what was typed -- a
+        # space for Enter, since the redraw keeps no entry for an empty
+        # answer and would erase the refusal printed with it
+        self.lastcmd = getattr(self, '_waiting_on', '') or ' '
 
     def preloop(self):
         """Initializing before starting the main loop"""
@@ -2456,6 +2555,9 @@ class SmartQuestion(BasicCmd):
         self._prev_box_lines = 0  # line count of the box as currently on screen
         self._cmd_seq = 0        # bumped once per onecmd() call
         self._history_seq = -1   # _cmd_seq already appended to _answer_history
+        self._hint_text = ''     # tutorial hint as printed, redrawn under the box
+        self._progress_key = None # (_cmd_seq, line) whose progress was printed
+        self._drawn_text = None  # the question text as last drawn
 
         if 'case' in opt:
             self.casesensitive = opt['case']
@@ -2475,6 +2577,29 @@ class SmartQuestion(BasicCmd):
         if self._redraw is not None:
             self._redraw.tainted = True
 
+    def _keep_with_last_answer(self):
+        """File what was printed since the box was drawn -- a tutorial's
+        progress line, say -- under the answer just given.  Left where it is,
+        the next redraw would take it for output of the next answer and
+        rewrite it there, right after that answer: stale advice, and printed
+        twice once the box no longer fits the screen."""
+
+        if self._redraw is None:
+            return
+        captured = ''.join(self._redraw.captured)
+        self._redraw.captured = []
+        if not captured:
+            return
+        if not captured.endswith('\n'):
+            captured += '\n'
+        if self._answer_history:
+            self._answer_history[-1] += captured
+        else:
+            # no answer of it kept on screen: it goes with the box, erased
+            # by the next redraw and not written again
+            self._prev_box_lines += _screen_rows(captured,
+                                                 _terminal_size()[1])
+
     def display_question(self):
         """Print self.question. When overwrite_display is on and stdout is
         a tty, redraw it in place via ANSI cursor movement instead of
@@ -2487,16 +2612,27 @@ class SmartQuestion(BasicCmd):
             # postcmd() can call this twice for one input; only the first
             # call followed a real input() prompt.
             is_new_input = self._cmd_seq != self._history_seq
+            if (not is_new_input and not self._redraw.tainted
+                    and text == self._drawn_text and self._answer_history):
+                # the second call for one answer, and the box has not changed:
+                # what was printed since the first one (a tutorial's progress
+                # line, say) is already on screen, under the box.  Drawing the
+                # box again would only repeat it -- for good, once a box taller
+                # than the screen has pushed the first copy into the
+                # scrollback.  Keep it with the answer, so the next redraw
+                # erases it with the rest.
+                self._keep_with_last_answer()
+                return
             captured = ''.join(self._redraw.captured)
             self._redraw.captured = []
-            interstitial_lines = captured.count('\n')
+            # rows, not newlines: a line wider than the terminal wraps, and
+            # erasing too few rows leaves its start on screen
+            nb_rows, columns = _terminal_size()
+            rows = lambda block: _screen_rows(block, columns)
+            interstitial_lines = rows(captured)
             tainted = self._redraw.tainted
             self._redraw.tainted = False
-            try:
-                nb_rows = int(os.popen('stty size', 'r').read().split()[0])
-            except Exception:
-                nb_rows = 0
-            box_lines = text.count('\n') + 1
+            box_lines = rows(text + '\n') + rows(self._hint_text)
             margin = 2 # 1 free row + 1 so the next untracked echo line doesn't force a scroll
 
             old_history = self._answer_history
@@ -2513,21 +2649,22 @@ class SmartQuestion(BasicCmd):
                 updated_history = old_history[:-1] + [old_history[-1] + extra]
             else:
                 updated_history = list(old_history)
-            updated_total = sum(e.count('\n') for e in updated_history)
+            updated_total = sum(rows(e) for e in updated_history)
 
             if not tainted and (not nb_rows or box_lines + updated_total <= nb_rows - margin):
                 # everything fits: erase back past the box and its full history, rewrite both
-                n_up = self._prev_box_lines + sum(e.count('\n') for e in old_history) + interstitial_lines
+                n_up = self._prev_box_lines + sum(rows(e) for e in old_history) + interstitial_lines
                 if is_new_input:
-                    n_up += 1 # the '>answer' line, invisible to the hook
+                    # the '>answer' line, invisible to the hook
+                    n_up += rows('%s%s\n' % (self.prompt, self.lastcmd or ''))
                 sys.stdout.write('\x1b[%dA\x1b[0J' % n_up)
-                sys.stdout.write(text + '\n')
+                sys.stdout.write(text + '\n' + self._hint_text)
                 for entry in updated_history:
                     sys.stdout.write(entry)
                 self._answer_history = updated_history
             else:
                 # tainted, or doesn't fit: give up erasing, print fresh, keep what fits
-                sys.stdout.write(text + '\n')
+                sys.stdout.write(text + '\n' + self._hint_text)
                 if tainted:
                     kept = [new_block] if new_block is not None else []
                 elif nb_rows:
@@ -2535,7 +2672,7 @@ class SmartQuestion(BasicCmd):
                     kept = []
                     total = 0
                     for entry in reversed(updated_history):
-                        L = entry.count('\n')
+                        L = rows(entry)
                         if total + L <= budget:
                             kept.insert(0, entry)
                             total += L
@@ -2554,9 +2691,11 @@ class SmartQuestion(BasicCmd):
         else:
             sys.stdout.write(text + '\n')
             if self._redraw is not None:
-                self._prev_box_lines = text.count('\n') + 1
+                self._prev_box_lines = _screen_rows(text + '\n',
+                                                    _terminal_size()[1])
                 self._redraw.captured = []
         self._has_drawn = True
+        self._drawn_text = text
 
     def __call__(self, question, reprint_opt=True, **opts):
 
@@ -2566,13 +2705,22 @@ class SmartQuestion(BasicCmd):
         if self.overwrite_display and sys.stdout.isatty():
             self._redraw = _StdoutLineCounter()
             self._redraw.__enter__()
+        global active_question
+        outer_question, active_question = active_question, self
         try:
             if reprint_opt:
                 self.display_question()
                 logger_tuto.info(get_question_hint(), '$MG:BOLD')
                 logger_plugin.info("Need help here? type 'help'" , '$MG:BOLD')
+                if self._redraw is not None:
+                    # part of the box: redrawn with it, not moved below the answer
+                    self._hint_text = ''.join(self._redraw.captured)
+                    self._prev_box_lines += _screen_rows(
+                        self._hint_text, _terminal_size()[1])
+                    self._redraw.captured = []
             return self.cmdloop()
         finally:
+            active_question = outer_question
             if self._redraw is not None:
                 self._redraw.__exit__()
                 self._redraw = None
@@ -2654,10 +2802,15 @@ class SmartQuestion(BasicCmd):
             if not prev_timer:
                 self.question = pat.sub('',self.question)
             self.display_question()
-            # a lesson which has something to say about the answer just given
-            progress = get_question_progress(line)
+            # a lesson which has something to say about the answer just given;
+            # postcmd can reask twice for one answer, so say it once
+            progress = None
+            if (self._cmd_seq, line) != self._progress_key:
+                self._progress_key = (self._cmd_seq, line)
+                progress = get_question_progress(line)
             if progress:
                 logger_tuto.info(progress, '$MG:BOLD')
+                self._keep_with_last_answer()
 
         if self.mother_interface:
             answer = self.mother_interface.check_answer_in_input_file(self, 'EOF', 
