@@ -9,6 +9,7 @@ from fractions import Fraction
 
 import pytest
 
+from pyamplicol._internal.physics.reservation import load_state
 from pyamplicol.models.recurrence_direct_intrinsics import (
     _FINALIZATION_WITNESSES,
     RECURRENCE_INTRINSIC_SCALE_KIND,
@@ -80,7 +81,7 @@ def test_radical_intrinsic_matching_does_not_round_away_coefficient_changes(
 
 @pytest.mark.parametrize("precision", (32, 100))
 def test_intrinsic_certification_retains_high_precision_radical(precision: int) -> None:
-    from symbolica import E, Evaluator
+    from symbolica import E
 
     source = E("-1.0*sqrt(1/2)")
     exact_evaluator = source.evaluator([], jit_compile=False)
@@ -88,7 +89,7 @@ def test_intrinsic_certification_retains_high_precision_radical(precision: int) 
     _exact_binary64_coefficients(source)
     assert exact_evaluator.save() == serialized
     value, imaginary = (
-        Evaluator.load(serialized)
+        load_state(serialized)
         .evaluate_complex_with_prec((), precision)[0]
         .to_decimal_tuple()
     )

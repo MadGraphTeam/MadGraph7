@@ -16,6 +16,8 @@ from fractions import Fraction
 
 import pytest
 
+from pyamplicol._internal.physics.reservation import load_state
+
 pytestmark = pytest.mark.loop_fast
 
 
@@ -757,7 +759,7 @@ def test_symjit_and_exact_evaluators(compiled, catalogue):
     """Binary64 SymJIT, arbitrary precision and the exact saved state."""
 
     import numpy as np
-    from symbolica import E, Evaluator, Expression
+    from symbolica import E, Expression
 
     from pyamplicol.loops.v2.catalogue import compile_loop_kernel
 
@@ -782,7 +784,7 @@ def test_symjit_and_exact_evaluators(compiled, catalogue):
     }
     for label, kernel in selected.items():
         evaluator = compile_loop_kernel(kernel)
-        restored = Evaluator.load(evaluator.exact_state())
+        restored = load_state(evaluator.exact_state())
         pairs = [
             [
                 (

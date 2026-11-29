@@ -31,6 +31,7 @@ from pyamplicol.api.results import (
     ProcessPhysics,
 )
 from pyamplicol.config import BenchmarkConfig, RunConfig
+from pyamplicol.config.errors import SymbolTableError
 from pyamplicol.reporting import (
     ProgressEnd,
     ProgressSink,
@@ -707,6 +708,8 @@ class BenchmarkBackend:
                 self._progress.emit(
                     ProgressEnd(active_task_id, success=False, message=str(exc))
                 )
+            if isinstance(exc, SymbolTableError):
+                raise
             if isinstance(exc, EvaluationError):
                 raise
             if exc is chunk_guard_failure:

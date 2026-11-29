@@ -46,6 +46,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from pyamplicol._internal.physics.reservation import load_state
+
 ROOT = Path(__file__).resolve().parents[2]
 FIXTURES = ROOT / "tests" / "fixtures" / "loop"
 # The physical W and Z masses (the G_mu card) and the former real probes of
@@ -99,8 +101,6 @@ def test_plane_check_certifies_the_translation_in_any_input_order(loop_native):
     whose first probe exceeds the second, and accepted the other), and the
     plane application equals the exact evaluator at the point."""
 
-    from symbolica import Evaluator
-
     swapped = [
         t.replace("x", "#").replace("y", "x").replace("#", "y") for t in W_COUPLING
     ]
@@ -111,7 +111,7 @@ def test_plane_check_certifies_the_translation_in_any_input_order(loop_native):
         )
         assert (inputs, outputs) == (2, 3)
         rows = [[complex(x) for x in point]]
-        expected = np.asarray(Evaluator.load(state).evaluate_complex(rows))
+        expected = np.asarray(load_state(state).evaluate_complex(rows))
         got = _plane_values(plane, inputs, outputs, rows)
         assert np.allclose(got, expected, rtol=1e-14, atol=0), (got, expected)
         assert np.all(got.imag == 0) and np.all(np.isfinite(got))
@@ -122,7 +122,7 @@ def test_plane_check_certifies_the_translation_in_any_input_order(loop_native):
         state, 2, False, [list(FORMER_PROBES)]
     )
     rows = [[complex(x) for x in FORMER_PROBES]]
-    expected = np.asarray(Evaluator.load(state).evaluate_complex(rows))
+    expected = np.asarray(load_state(state).evaluate_complex(rows))
     got = _plane_values(plane, inputs, outputs, rows)
     assert np.allclose(got, expected, rtol=1e-14, atol=0), (got, expected)
     assert np.all(expected.imag != 0), expected
@@ -138,14 +138,12 @@ def test_plane_takes_the_exact_side_at_a_real_point_on_a_cut(loop_native):
     +i sqrt(2) and is accepted on the cut and off it (x = -2), at -O2 and
     level 0 (the parameter program's level)."""
 
-    from symbolica import Evaluator
-
     from pyamplicol.loops.v2 import native_trees
 
     state = _state(["x + y", "sqrt(-x)"])
     rows = [[-2.0, 1.0], [2.0, 1.0]]
     expected = np.asarray(
-        Evaluator.load(state).evaluate_complex([[complex(x) for x in r] for r in rows])
+        load_state(state).evaluate_complex([[complex(x) for x in r] for r in rows])
     )
     assert expected[1, 1] == pytest.approx(1.4142135623730951j)
     for level in (2, 0):
@@ -251,14 +249,14 @@ def test_counterterm_couplings_take_madloops_side_of_real_cuts(loop_native):
     from symbolica import E, Expression, S
 
     from pyamplicol._internal.physics.symbols import symbols
-    from pyamplicol.loops.scalar_frontend import _producer_predicate
+    from pyamplicol.loops.scalar_frontend import scalar_predicates
     from pyamplicol.loops.v2.ct_recursion import _RealArguments
 
+    # The product's aligned predicate block (``scalar_predicates``), never
+    # predicates of the test's own at ids of this process's history.
+    every = scalar_predicates()
     predicates = {
-        name: symbols.qualified(
-            f"pyamplicol_scalar_v1::{name}", eval={"complex": _producer_predicate(name)}
-        )
-        for name in ("equal", "real_part", "imaginary_part")
+        name: every[name] for name in ("equal", "real_part", "imaginary_part")
     }
     library = SimpleNamespace(
         predicates=predicates,
@@ -321,14 +319,14 @@ def test_cut_arguments_real_at_zero_widths_read_their_real_part_there(loop_nativ
     from symbolica import E, Expression, S
 
     from pyamplicol._internal.physics.symbols import symbols
-    from pyamplicol.loops.scalar_frontend import _producer_predicate
+    from pyamplicol.loops.scalar_frontend import scalar_predicates
     from pyamplicol.loops.v2.ct_recursion import _RealArguments
 
+    # The product's aligned predicate block (``scalar_predicates``), never
+    # predicates of the test's own at ids of this process's history.
+    every = scalar_predicates()
     predicates = {
-        name: symbols.qualified(
-            f"pyamplicol_scalar_v1::{name}", eval={"complex": _producer_predicate(name)}
-        )
-        for name in ("equal", "real_part", "imaginary_part")
+        name: every[name] for name in ("equal", "real_part", "imaginary_part")
     }
     library = SimpleNamespace(
         predicates=predicates,

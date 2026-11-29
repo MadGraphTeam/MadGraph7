@@ -77,6 +77,8 @@ from fractions import Fraction
 from itertools import permutations, product
 from typing import Any, Literal, NamedTuple, cast
 
+from pyamplicol._internal.physics import reservation as _reservation
+from pyamplicol._internal.physics.reservation import reserving
 from pyamplicol.color.connections import (
     ColorConnection,
     ConnectedColorTensor,
@@ -694,9 +696,11 @@ def _stage_evaluator(stage: Any, *, jit: bool = True) -> Any:
 
 
 # Canonical evaluator symbols (``_canonical_symbols``), allocated in blocks of
-# 2^16 whose first id is a multiple of 2^16.
-_CANONICAL_SYMBOLS: list[Any] = []
+# 2^16 whose first id is a multiple of 2^16: the pool of the allocator
+# (``reservation.LOOP_POOL``, the same object).
+_CANONICAL_SYMBOLS: list[Any] = _reservation.LOOP_POOL
 _CANONICAL_BLOCK = 1 << 16
+_check_canonical_block = _reservation.check_loop_block
 
 
 def _canonical_symbols(count: int) -> list[Any]:
@@ -715,55 +719,20 @@ def _canonical_symbols(count: int) -> list[Any]:
     then packed in four bytes as (k mod 256, k div 256 mod 256, block), so
     symbol k sorts by k's own bytes in every process history. (Two blocks
     order by their block numbers' low byte, which wraps only beyond 2^24
-    symbols.) Creating a block costs about 0.2 s. Each new block is checked
-    (``_check_canonical_block``): a misaligned block, or a Symbolica whose
+    symbols.) Block 0 is reserved with the other aligned blocks before any
+    load (``_internal.physics.reservation``); later blocks are grown by
+    ``reservation.grow`` under its claim. Each new block is checked
+    (``reservation.check_loop_block``): a misaligned block, or a Symbolica whose
     term order no longer follows those bytes, raises instead of silently
     making generation depend on the process history again."""
 
-    from symbolica import Expression
-
-    from pyamplicol._internal.physics.symbols import symbols
-
-    from ..scalar_frontend import scalar_predicates
-
+    _reservation.refuse_other_thread("pyAmpliCol's loop canonical symbols")
+    if len(_CANONICAL_SYMBOLS) >= count:
+        return _CANONICAL_SYMBOLS[:count]
+    _reservation.reserve()
     if len(_CANONICAL_SYMBOLS) < count:
-        # The scalar predicates precede every canonical block, in their own
-        # aligned block (``scalar_predicates``).
-        scalar_predicates()
-    while len(_CANONICAL_SYMBOLS) < count:
-        start = len(_CANONICAL_SYMBOLS)
-        padding = -len(Expression.get_all_symbol_names()) % _CANONICAL_BLOCK
-        for k in range(padding):
-            symbols.qualified(f"pyamplicol_v2_canonical::pad{start}_{k}")
-        block = [
-            symbols.qualified(f"pyamplicol_v2_canonical::c{start + k}")
-            for k in range(_CANONICAL_BLOCK)
-        ]
-        _check_canonical_block(block)
-        _CANONICAL_SYMBOLS.extend(block)
+        _reservation.grow(_reservation.LOOP_CANONICAL_NAMESPACE, count)
     return _CANONICAL_SYMBOLS[:count]
-
-
-# Block offsets whose relative order changes under every misalignment of the
-# block by 1 to 2^16 - 1 ids (both byte boundaries and the block's end).
-_ALIGNMENT_PROBE = (0, 1, 255, 256, 257, 511, 65280, 65535)
-
-
-def _check_canonical_block(block: list[Any]) -> None:
-    """Raise unless a sum of the probe symbols of a fresh canonical block
-    normalises in the order of their offsets' bytes (low byte first): the
-    order of an aligned block in every process history."""
-
-    from symbolica import Expression
-
-    probe = sum((block[k] for k in _ALIGNMENT_PROBE), Expression.num(0))
-    expected = sorted(_ALIGNMENT_PROBE, key=lambda k: (k % 256, k // 256))
-    if [str(term) for term in probe] != [str(block[k]) for k in expected]:
-        raise RuntimeError(
-            "canonical Symbolica symbols are not ordered by their block offset "
-            f"(got {probe}): the symbol ids are misaligned or Symbolica's term "
-            "order changed, so tree stages would depend on the process history"
-        )
 
 
 # A stage with function definitions is renamed on Symbolica's portable text
@@ -2405,6 +2374,7 @@ class LoopSlice:
     # -- generation ------------------------------------------------------------
 
     @classmethod
+    @reserving
     def generate(
         cls,
         compiled: Any,

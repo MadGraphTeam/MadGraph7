@@ -12,7 +12,6 @@ import ast
 import hashlib
 import io
 import json
-import math
 import tokenize
 from dataclasses import dataclass
 from fractions import Fraction
@@ -20,6 +19,10 @@ from graphlib import TopologicalSorter
 from types import MappingProxyType
 from typing import Any
 
+from .._internal.physics import reservation as _reservation
+from .._internal.physics.reservation import (  # noqa: F401 (re-exported)
+    _producer_predicate,
+)
 from .._internal.physics.symbols import symbols
 
 
@@ -27,36 +30,6 @@ from .._internal.physics.symbols import symbols
 class ScalarExpression:
     value: Any
     diagnostic: Any
-
-
-def _producer_predicate(mode: str):
-    """Only mark evaluator calls; native execution rebinds fixed typed callbacks.
-
-    The binary64 implementation also defines correct ordinary producer semantics.
-    Constant calls remain in the saved exact evaluator until carrier mapping.
-    """
-
-    def predicate(args):
-        if len(args) == 1 and mode in {"real_part", "imaginary_part"}:
-            return complex(args[0].real if mode == "real_part" else args[0].imag)
-        count = 1 if mode in {"truth", "real_part", "imaginary_part"} else 2
-        if len(args) != count or any(
-            not math.isfinite(x.real) or not math.isfinite(x.imag) for x in args
-        ):
-            return complex(float("nan"))
-        if mode in {"less", "less_equal"} and any(x.imag != 0 for x in args):
-            return complex(float("nan"))
-        if mode == "truth":
-            result = args[0] != 0
-        elif mode == "equal":
-            result = args[0] == args[1]
-        elif mode == "less":
-            result = args[0].real < args[1].real
-        else:
-            result = args[0].real <= args[1].real
-        return complex(result)
-
-    return predicate
 
 
 # ------------------------------------------- real-mass logarithm sheets
@@ -202,8 +175,8 @@ _PREDICATE_NAMES = (
     "real_part",
     "imaginary_part",
 )
-_PREDICATES: dict[str, Any] = {}
-_PREDICATE_BLOCK = 1 << 16
+# The predicate pool (``reservation.PREDICATES``, the same object).
+_PREDICATES = _reservation.PREDICATES
 
 
 def literal_fraction(token: str) -> Fraction:
@@ -295,9 +268,9 @@ def _constant_library() -> ScalarFunctionLibrary:
 
 def scalar_predicates() -> dict[str, Any]:
     """The native predicate heads ``pyamplicol_scalar_v1::<name>`` (their
-    producer evaluations attached), created once per interpreter as the first
-    ids of a block of 2^16 symbol ids, before any canonical evaluator symbol
-    (``loops.v2.assemble._canonical_symbols`` creates them first).
+    producer evaluations attached): the first ids of an aligned block of 2^16
+    symbol ids, reserved with the other aligned blocks before any load
+    (``_internal.physics.reservation``).
 
     They are the only non-built-in symbols the parameter program keeps after
     its canonical renaming (the native runtime binds them by name), and
@@ -306,36 +279,10 @@ def scalar_predicates() -> dict[str, Any]:
     from its UFO source, or early when it was read from the model cache),
     they made the stored parameter evaluator depend on how the model was
     obtained. Aligned like the canonical blocks, they order the same way in
-    every process history. Predicates that already exist (defined by an
-    earlier load) are taken as they are."""
+    every process history."""
 
-    if not _PREDICATES:
-        from symbolica import Expression
-
-        names = [f"pyamplicol_scalar_v1::{name}" for name in _PREDICATE_NAMES]
-        defined = Expression.get_all_symbol_names()
-        if not set(names) & set(defined):
-            padding = -len(defined) % _PREDICATE_BLOCK
-            if padding:
-                symbols.qualified(
-                    *(f"pyamplicol_scalar_v1::pad{k}" for k in range(padding)),
-                    tags=[],
-                )
-            if len(Expression.get_all_symbol_names()) % _PREDICATE_BLOCK:
-                raise RuntimeError(
-                    "the scalar predicates could not be aligned to a block of "
-                    "symbol ids: the parameter program would depend on the "
-                    "process history"
-                )
-        _PREDICATES.update(
-            (
-                name,
-                symbols.qualified(
-                    qualified, eval={"complex": _producer_predicate(name)}
-                ),
-            )
-            for name, qualified in zip(_PREDICATE_NAMES, names, strict=True)
-        )
+    _reservation.refuse_other_thread("pyAmpliCol's scalar predicates")
+    _reservation.reserve()
     return dict(_PREDICATES)
 
 
