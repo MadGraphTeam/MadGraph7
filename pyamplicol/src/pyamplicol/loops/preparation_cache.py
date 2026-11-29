@@ -32,8 +32,9 @@ later stages read again) is kept in ``<model cache>/loop-preparations/``,
 one JSON file per key. The key is a SHA-256 over the raw model's content as
 the generation sees it (records and metadata: restriction card, loop
 declaration, loop preparation, mass scheme), the simplification, the cache
-schema and the code identity (package version, a digest of the first-party
-sources that form the program, Symbolica and ufo-model-loader). An entry is
+schema and the code identity (package version, runtime physics version, a
+digest of the first-party sources that form the program, the model
+compiler's source digest, Symbolica and ufo-model-loader). An entry is
 written atomically (a unique temporary file in its directory, fsync,
 replace), carries its key, schema, identity and the digest of its payload,
 all checked on load; anything else (missing, truncated, corrupt, foreign or
@@ -52,7 +53,6 @@ Never a model, process or name key: the keys are the inputs themselves.
 
 from __future__ import annotations
 
-import ast
 import contextlib
 import functools
 import hashlib
@@ -77,13 +77,6 @@ CACHE_SUBDIRECTORY = "loop-preparations"
 CACHE_ENVIRONMENT = "PYAMPLICOL_LOOP_PREPARATION_CACHE"
 _TRUE = frozenset({"1", "true", "yes", "on"})
 _FALSE = frozenset({"0", "false", "no", "off"})
-# The modules whose code forms and reads a stored program; the code identity
-# hashes them and the first-party modules they import (``_program_sources``).
-_PROGRAM_MODULES = (
-    "pyamplicol.loops.model_restrictions",
-    "pyamplicol.loops.scalar_frontend",
-    "pyamplicol.loops.preparation_cache",
-)
 
 
 def preparation_cache_setting(value: Any, name: str) -> bool:
@@ -285,57 +278,6 @@ class PreparationMemo:
 # ---------------------------------------------------------------- the store
 
 
-def _module_path(name: str) -> Path | None:
-    """The source file of first-party module ``name`` (a package's
-    ``__init__.py``), or None when it is not a first-party source file."""
-
-    root = Path(__file__).resolve().parents[1]
-    if name != "pyamplicol" and not name.startswith("pyamplicol."):
-        return None
-    relative = Path(*name.split(".")[1:])
-    for candidate in (root / relative / "__init__.py", root / f"{relative}.py"):
-        if candidate.is_file():
-            return candidate
-    return None
-
-
-def _program_sources(modules: tuple[str, ...]) -> tuple[Path, ...]:
-    """The source files of ``modules`` (those that form and read a stored
-    program) and of every first-party module they import directly,
-    wherever the import stands (deferred imports in functions included):
-    the code a stored program depends on. (The full import closure reaches
-    most of the package through its ``__init__`` re-exports and costs
-    about 3.5 s to scan.)"""
-
-    found: set[Path] = set()
-    for name in modules:
-        path = _module_path(name)
-        if path is None:
-            continue
-        found.add(path)
-        package = name if path.name == "__init__.py" else name.rpartition(".")[0]
-        imported: list[str] = []
-        for node in ast.walk(ast.parse(path.read_text(encoding="utf-8"))):
-            if isinstance(node, ast.Import):
-                imported.extend(alias.name for alias in node.names)
-            elif isinstance(node, ast.ImportFrom):
-                if node.level:
-                    base = package.split(".")
-                    base = base[: len(base) - node.level + 1]
-                    stem = ".".join(base + ([node.module] if node.module else []))
-                else:
-                    stem = node.module or ""
-                imported.append(stem)
-                # ``from package import module`` names a module too.
-                imported.extend(f"{stem}.{alias.name}" for alias in node.names)
-        found.update(
-            source
-            for source in map(_module_path, imported)
-            if source is not None and source.name != "__init__.py"
-        )
-    return tuple(sorted(found))
-
-
 def _symbolica_identity() -> dict[str, Any]:
     """The loaded Symbolica build: its distribution and module versions and
     its extension module's size and modification time (a content digest of
@@ -360,23 +302,27 @@ def _symbolica_identity() -> dict[str, Any]:
 @functools.cache
 def code_identity() -> dict[str, Any]:
     """What a stored program depends on besides the raw model (formed once
-    per process): the cache schema, the package version, a SHA-256 of the
-    first-party sources that form it (``_program_sources``, paths relative
-    to the package), the Python version (``ast`` / ``tokenize`` read the
-    sources), Symbolica and ufo-model-loader."""
+    per process): the cache schema, the package version, the runtime physics
+    version (the format floor, ``RUNTIME_PHYSICS_SCHEMA_VERSION``: an entry
+    of another floor is another build's), the code
+    (``_internal.versions.code_identity``: every first-party source and the
+    native build, the one identity of the model, counterterm-lowering and
+    loop-preparation caches), the Python version (``ast`` / ``tokenize``
+    read the sources), Symbolica and ufo-model-loader. It is part of every
+    key and of every entry's header, checked on load."""
 
     import pyamplicol
+    from pyamplicol._internal.versions import (
+        RUNTIME_PHYSICS_SCHEMA_VERSION,
+    )
+    from pyamplicol._internal.versions import code_identity as code
     from pyamplicol.models.loading import _distribution_version
 
-    root = Path(__file__).resolve().parents[1]
-    digest = hashlib.sha256()
-    for path in _program_sources(_PROGRAM_MODULES):
-        digest.update(path.relative_to(root).as_posix().encode() + b"\0")
-        digest.update(path.read_bytes() + b"\0")
     return {
         "schema": SCHEMA_VERSION,
         "pyamplicol": pyamplicol.__version__,
-        "sources_sha256": digest.hexdigest(),
+        "runtime_physics": RUNTIME_PHYSICS_SCHEMA_VERSION,
+        **code(),
         "python": list(sys.version_info[:2]),
         "symbolica": _symbolica_identity(),
         "ufo_model_loader": _distribution_version("ufo-model-loader", "missing"),

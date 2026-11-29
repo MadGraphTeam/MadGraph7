@@ -780,6 +780,68 @@ def test_content_simplification_and_code_identity_invalidate(
 
 
 @pytest.mark.loop_physics
+def test_an_entry_of_another_build_is_a_miss(raw_model, monkeypatch, tmp_path):
+    """The format floor and the code reach the store (``code_identity``, in
+    every key and entry header): an entry written under main 57929476a's
+    identity (no runtime physics version, its own source digest) is a miss
+    and is lowered again; an entry of this build is a hit; one changed byte
+    in a module that forms the program (``scalar_frontend``) is a miss."""
+
+    from pathlib import Path
+
+    from pyamplicol._internal import versions
+    from pyamplicol.loops import preparation_cache as cache
+
+    directory = tmp_path / "loop-preparations"
+
+    def generation():
+        memo = cache.PreparationMemo(cache.PreparationStore(directory))
+        memo.restrictions(raw_model)
+        return memo.counts
+
+    identity = cache.code_identity()
+    assert identity["runtime_physics"] == versions.RUNTIME_PHYSICS_SCHEMA_VERSION
+    previous = {
+        "schema": identity["schema"],
+        "pyamplicol": identity["pyamplicol"],
+        "sources_sha256": "cbe99f126ab4597e8ab75bca92b62d9b0bc092691baa897e6dfe5a090bf8e906",
+        "python": identity["python"],
+        "symbolica": identity["symbolica"],
+        "ufo_model_loader": identity["ufo_model_loader"],
+    }
+    with monkeypatch.context() as patch:
+        patch.setattr(cache, "code_identity", lambda: previous)
+        assert generation()["lowerings"] == 1
+    counts = generation()
+    assert counts["lowerings"] == 1 and counts["program_saves"] == 1
+    counts = generation()
+    assert counts["program_loads"] == 1 and counts["lowerings"] == 0
+
+    changed = Path(cache.__file__).resolve().parent / "scalar_frontend.py"
+    original = Path.read_bytes
+
+    def read_bytes(self):
+        data = original(self)
+        if self.resolve() == changed:
+            return data[:-1] + bytes([data[-1] ^ 0x01])
+        return data
+
+    def clear():
+        versions._code_identity_values.cache_clear()
+        cache.code_identity.cache_clear()
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "read_bytes", read_bytes)
+        clear()
+        try:
+            counts = generation()
+        finally:
+            clear()
+    assert counts["lowerings"] == 1
+    assert generation()["program_loads"] == 1
+
+
+@pytest.mark.loop_physics
 @pytest.mark.parametrize(
     "damage", ["truncated", "garbage", "key", "schema", "identity", "payload"]
 )

@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import importlib
 import json
@@ -1157,6 +1158,75 @@ def package_version(default: str = "1.0.3") -> str:
         return default
 
 
+
+# The package directory whose code ``code_identity`` digests.
+_PACKAGE_ROOT = Path(__file__).resolve().parents[1]
+# Directories of the package that hold no code of it (shipped data: UFO
+# models, prepared packs, self-test artifacts, templates) or no source
+# (byte-compiled files).
+_NOT_CODE_DIRECTORIES = frozenset({"assets", "__pycache__"})
+
+
+def first_party_sources_sha256(root: Path | None = None) -> str:
+    """The SHA-256 of every first-party source file of the installed package
+    (``root``, default: this package's directory): each ``*.py`` file below
+    it, in the order of its path relative to ``root`` (POSIX form), hashed
+    as that path, a NUL byte, its bytes and a NUL byte.
+
+    Left out, so that the digest is the same wherever and however the same
+    sources are installed: everything that is not code of the package (the
+    shipped assets below ``assets/`` and their metadata, and any file that is
+    not a ``.py`` source: build records, native libraries, data), the
+    byte-compiled files (``__pycache__``), and the absolute location (only
+    relative paths enter). Tests, docs and tools are outside the package
+    directory and never enter. About 0.1 s for the whole package."""
+
+    base = (_PACKAGE_ROOT if root is None else Path(root)).resolve()
+    paths = sorted(
+        (path.relative_to(base).as_posix(), path)
+        for path in base.rglob("*.py")
+        if path.is_file()
+        and not _NOT_CODE_DIRECTORIES.intersection(path.relative_to(base).parts)
+    )
+    digest = hashlib.sha256()
+    for relative, path in paths:
+        digest.update(relative.encode("utf-8") + b"\0")
+        digest.update(path.read_bytes() + b"\0")
+    return digest.hexdigest()
+
+
+def _loaded_native_build_inputs_sha256() -> str:
+    """The build-input digest the loaded native module reports
+    (``pyamplicol._rusticol.native_build_inputs_sha256``), ``"unavailable"``
+    when no native module loads."""
+
+    try:
+        native = importlib.import_module("pyamplicol._rusticol")
+        reported = native.native_build_inputs_sha256()
+    except (ImportError, AttributeError, OSError):
+        return "unavailable"
+    return str(reported)
+
+
+@functools.cache
+def _code_identity_values() -> tuple[str, str]:
+    return first_party_sources_sha256(), _loaded_native_build_inputs_sha256()
+
+
+def code_identity() -> dict[str, str]:
+    """The identity of the code that formed a cached result: the digest of
+    every first-party source (``first_party_sources_sha256``) and the loaded
+    native module's build-input digest. The one definition the model cache,
+    the counterterm-lowering cache and the loop-preparation cache key their
+    entries on (``models.loading._compiler_code_identity``,
+    ``loops.preparation_cache.code_identity``): an entry formed by other
+    code, a development edit anywhere in the package or another native
+    build, is a miss. Formed once per process (``_code_identity_values``)."""
+
+    sources, native = _code_identity_values()
+    return {"sources_sha256": sources, "native_build_inputs_sha256": native}
+
+
 __all__ = [
     "COMPILED_COLOR_CONTRACTION_WALSH_C2K_CAPABILITY",
     "COMPILED_COLOR_CONTRACTION_WALSH_CAPABILITY",
@@ -1210,6 +1280,8 @@ __all__ = [
     "active_native_source_identity",
     "active_source_checkout",
     "active_source_revision",
+    "code_identity",
+    "first_party_sources_sha256",
     "package_version",
     "verify_native_module",
 ]

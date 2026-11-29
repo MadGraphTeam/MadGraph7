@@ -455,11 +455,18 @@ def compiler_fingerprint() -> dict[str, object]:
 
 def _compiler_code_identity() -> dict[str, object]:
     """``compiler_fingerprint`` without the package version: what a compile's
-    result depends on (the model-compiler sources, Symbolica and the
-    contracts). The version check of a source checkout (``package_version``
-    verifies the staged native runtime) is about a fifth of a second."""
+    result depends on: the code (``_internal.versions.code_identity``: every
+    first-party source and the native build, the one identity of the model,
+    counterterm-lowering and loop-preparation caches), Symbolica and the
+    contracts. ``model_compiler_sha256`` (the model-compiler modules) stays
+    as the provenance the prepared-pack freshness gate reads. The version
+    check of a source checkout (``package_version`` verifies the staged
+    native runtime) is about a fifth of a second."""
+
+    from pyamplicol._internal.versions import code_identity
 
     return {
+        **code_identity(),
         "ufo_model_loader": _distribution_version("ufo-model-loader", "missing"),
         "symbolica": _distribution_version("symbolica", "missing"),
         "compiled_model_schema_version": COMPILED_MODEL_SCHEMA_VERSION,
