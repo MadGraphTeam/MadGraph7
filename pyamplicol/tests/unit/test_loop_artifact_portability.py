@@ -598,6 +598,7 @@ def loop_artifact(loop_sm_compiled_model, loop_native, tmp_path_factory):
                 ProcessSet((ProcessRequest.parse(expression, name=name),)), output
             )
             generation = time.perf_counter() - start
+            before = _artifact_files(output)
             verdict = portability.check(
                 output,
                 name,
@@ -607,6 +608,16 @@ def loop_artifact(loop_sm_compiled_model, loop_native, tmp_path_factory):
                 generation_seconds=generation,
                 hold_permit=name != "gg",
             )
+            # Every file of the original and of the relocated copy (which
+            # copytree gives the original's modification times) after both
+            # were loaded and evaluated: a load that regenerates or rewrites
+            # anything shows here.
+            relocated = root / "check" / "relocated"
+            verdict["files_before_load"] = before
+            verdict["files_after_load"] = {
+                "original": _artifact_files(output),
+                "relocated": _artifact_files(next(relocated.glob("copy-*/*"))),
+            }
             # The records stay with the artifact (a retained --basetemp is
             # the seven-gluon evidence of DESIGN §12.1).
             (root / "verdict.json").write_text(
@@ -616,6 +627,24 @@ def loop_artifact(loop_sm_compiled_model, loop_native, tmp_path_factory):
         return cache[name]
 
     return get
+
+
+def _artifact_files(root: Path) -> dict[str, list]:
+    """Every file under ``root`` (relative path) with its size, modification
+    time (ns) and SHA-256."""
+
+    import hashlib
+
+    files = {}
+    for path in sorted(root.rglob("*")):
+        if path.is_file():
+            stat = path.stat()
+            files[path.relative_to(root).as_posix()] = [
+                stat.st_size,
+                stat.st_mtime_ns,
+                hashlib.sha256(path.read_bytes()).hexdigest(),
+            ]
+    return files
 
 
 def _loop_param(name: str):
@@ -647,13 +676,23 @@ def test_loop_v4_artifact_relocates_bitwise(loop_artifact, name):
 
 @pytest.mark.parametrize("name", LOOP_NAMES)
 def test_loop_v4_artifact_loads_without_regeneration(loop_artifact, name):
-    _, generation, verdict = loop_artifact(name)
+    """Loading the artifact and its relocated copy, each in a fresh
+    interpreter, enters no generation code (the sentinel counts every call of
+    the generation entry points and modules from before the first pyAmpliCol
+    import), adds, removes or rewrites no file of either copy, and both give
+    the same values bit for bit. No timing: the load's share of the generation
+    time depends on the host's load and on how fast generation is."""
+
+    _, _, verdict = loop_artifact(name)
     python = verdict["python"]
     assert {r["point_inputs"] for r in python.values()} == {"native-v2"}
     assert verdict["no_generation"], python
-    # Loading is a small fraction of generating (measured with native-v2:
-    # 3 % at gg -> gggg, 1.4 % at gg -> ggggg).
-    assert python["relocated"]["seconds"]["load"] < 0.25 * generation, python
+    assert all(r["generation_calls"] == 0 for r in python.values()), python
+    before = verdict["files_before_load"]
+    assert before, "the artifact has no files"
+    for label, after in verdict["files_after_load"].items():
+        assert after == before, (label, sorted(set(after) ^ set(before)))
+    assert verdict["relocated_bitwise"]["bitwise"], verdict["relocated_bitwise"]
 
 
 # Generates one process in a fresh interpreter from the UFO source with the
