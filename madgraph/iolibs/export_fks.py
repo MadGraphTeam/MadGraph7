@@ -5326,10 +5326,25 @@ Parameters              %(params)s\n\
         # - i_fks = nexternal, pdg type = -21 and color =8
         # - j_fks = the last colored particle
             bornproc = fksborn.born_me.get('processes')[0]
-            pdgs = [l.get('id') for l in bornproc.get('legs')] + [-21]
-            colors = [l.get('color') for l in bornproc.get('legs')] + [8]
-            charges = [l.get('charge') for l in bornproc.get('legs')] + [0.]
-            tags = [l.get('is_tagged') for l in bornproc.get('legs')] + [False]
+            blegs = bornproc.get('legs')
+            if fks_onia.has_onia(blegs):
+                # bound states: the physical legs, as nexternal counts them
+                # (an onium once, with its Fock PDG, physical colour and the
+                # charge of its two constituents), e.g. J/psi > a a a [QCD],
+                # whose virtual is the only NLO contribution
+                model = bornproc.get('model')
+                second = dict(fks_onia.onium_pairs(blegs))
+                plegs = [(pos, l) for pos, l in enumerate(blegs) if pos not in second.values()]
+                pdgs = fks_onia.physical_pdgs(blegs) + [-21]
+                colors = [fks_onia.physical_colour(l, model) for _, l in plegs] + [8]
+                charges = [l.get('charge') + (blegs[second[pos]].get('charge') if pos in second else 0.)
+                           for pos, l in plegs] + [0.]
+                tags = [l.get('is_tagged') for _, l in plegs] + [False]
+            else:
+                pdgs = [l.get('id') for l in blegs] + [-21]
+                colors = [l.get('color') for l in blegs] + [8]
+                charges = [l.get('charge') for l in blegs] + [0.]
+                tags = [l.get('is_tagged') for l in blegs] + [False]
 
             fks_i = len(colors)
             # fist look for a colored legs (set j to 1 otherwise)
@@ -5349,6 +5364,12 @@ Parameters              %(params)s\n\
             # keep in mind that colors include the fake extra particle
             if len(colors) == 4:
                 fks_j = 2
+            elif fks_onia.has_onia(blegs):
+                # an exclusive process with bound states (no FKS configuration,
+                # Born + virtual only): j in the final state, as for any
+                # process with fixed shat, e.g. the eta_c of
+                # e+ e- > J/psi eta_c, not the charged incoming e-
+                fks_j = max(n for n, (_, l) in enumerate(plegs, 1) if l.get('state'))
 
             replace_dict['fks_i_values'] = str(fks_i)
             replace_dict['fks_j_values'] = str(fks_j)

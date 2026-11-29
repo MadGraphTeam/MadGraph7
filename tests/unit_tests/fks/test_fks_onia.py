@@ -843,6 +843,57 @@ class TestFKSOniaGeneration(unittest.TestCase):
         jamps = text.split('SUBROUTINE ONIA_SOFT_JAMPS1_1')[1].split('      END')[0]
         self.assertNotIn('JAMP(1) =', jamps)
 
+    def test_no_real_emission_fks_info(self):
+        """Exclusive processes with no FKS configuration (colour-singlet S
+        waves and colourless particles emit no gluon at this order; the
+        IR-finite virtual is the only NLO contribution, run as Born + virtual):
+        the fake configuration of fks_info.inc counts the physical legs, as
+        nexternal does (an onium once, with its Fock PDG and its total charge),
+        plus the fake antigluon, and its j is in the final state (not the
+        charged incoming e-, refused with the fixed shat of lepton beams)."""
+        import re
+        import shutil
+        import tempfile
+        import madgraph.fks.fks_helas_objects as fks_helas
+        import madgraph.iolibs.export_fks as export_fks
+        import madgraph.iolibs.file_writers as writers
+        import madgraph.iolibs.helas_call_writers as helas_call_writers
+        # [QCD] with a loop model: with [real=QCD] the process has no correction
+        cmd = MGCmd.MasterCmd()
+        cmd.no_notification()
+        cmd.exec_cmd('set automatic_html_opening False --no_save')
+        cmd.exec_cmd('import model loop_sm_onia-c_mass')
+        for process, j, types, pdgs, charges in [
+                ('Jpsi(1|3S11) > a a a [QCD]', '4', ['1'] * 4, ['443', '22', '22', '22'], [0.] * 4),
+                ('e+ e- > Jpsi(1|3S11) etac(1|1S01) / z h QED=2 QCD=2 [QCD]', '4', ['1'] * 4,
+                 ['-11', '11', '443', '441'], [1., -1., 0., 0.])]:
+            cmd.exec_cmd('generate %s' % process)
+            multi = fks_helas.FKSHelasMultiProcess(cmd._fks_multi_proc)
+            fme = multi.get('matrix_elements')[0]
+            self.assertEqual(fme.get_fks_info_list(), [], process)
+            model = fme.born_me.get('processes')[0].get('model')
+            tmp = tempfile.mkdtemp()
+            try:
+                path = os.path.join(tmp, 'fks_info.inc')
+                writer = writers.FortranWriter(path)
+                export_fks.ProcessExporterFortranFKS().write_fks_info_file(
+                    writer, fme, helas_call_writers.FortranUFOHelasCallWriter(model))
+                writer.close()
+                with open(path) as fsock:
+                    text = re.sub(r'\n\s+\$', ' ', fsock.read())
+            finally:
+                shutil.rmtree(tmp)
+
+            def data(name):
+                m = re.search(r'DATA \(?%s\b[^/]*/([^/]*)/' % name, text)
+                return [x.strip() for x in m.group(1).split(',')]
+            self.assertEqual(data('FKS_I_D'), ['5'], process)
+            self.assertEqual(data('FKS_J_D'), [j], process)
+            self.assertEqual(data('PARTICLE_TYPE_D'), types + ['8'], process)
+            self.assertEqual(data('PDG_TYPE_D'), pdgs + ['-21'], process)
+            self.assertEqual([float(x.lower().replace('d', 'e')) for x in data('PARTICLE_CHARGE_D')],
+                             charges + [0.], process)
+
     def test_colour_forbidden_born(self):
         """q q~ > chi_c0[1] has an empty projected colour basis: zero colour
         flows (not a colourless process) and zero colour links, while g g >

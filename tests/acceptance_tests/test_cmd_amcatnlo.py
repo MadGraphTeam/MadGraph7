@@ -1539,6 +1539,36 @@ class TestOniaFixedOrder(unittest.TestCase):
         analytic = 4 * math.pi / 9 * alpha_s ** 2 * ldme / m ** 2 * (1 + alpha_s / math.pi * coef)
         self.check(width, err, analytic, 0.)
 
+    def test_onia_fo_exclusive_etac_aa_madloop(self):
+        """eta_c > a a at NLO, an exclusive decay with no FKS configuration
+        (a colour-singlet S wave with photons emits no gluon at this order):
+        Born + virtual through the fake configuration of fks_info.inc, in
+        physical legs. Gamma_NLO/Gamma_LO = 1 + C_F (pi^2 - 20)/4 alpha_s/pi
+        exactly (no mu dependence: the LO width has no alpha_s). Needs
+        TIRust."""
+        tirust = self.tirust_libdir()
+        if not tirust:
+            self.skipTest('TIRust is not installed (install tirust, or set TIRUST_LIB)')
+        nlo, nlo_err = self.run_fo('etac(1|1S01) > a a [QCD]', 3.0,
+                                   ['lpp1 0', 'lpp2 0', 'req_acc_FO 0.0005'],
+                                   model='loop_sm_onia-c_mass',
+                                   pre=['set tirust %s --no_save' % tirust])
+        log = open(glob.glob(pjoin(self.path, 'SubProcesses', 'P0*', 'all_G1', 'log.txt'))[0]).read()
+        alpha_s = float(log.split('alpha_s=')[1].split()[0])
+        # the LO width of the same output
+        open(pjoin(self.tmpdir, 'cmd_lo'), 'w').write(
+            'set automatic_html_opening False --no_save\nset notification_center False --no_save\n'
+            'launch %s LO\n' % self.path)
+        interface = MGCmd.MasterCmd()
+        interface.no_notification()
+        interface.exec_cmd('import command %s' % pjoin(self.tmpdir, 'cmd_lo'))
+        summary, = [open(f).read() for f in glob.glob(pjoin(self.path, 'Events', 'run_*_LO', 'summary.txt'))]
+        lo = float(summary.split('decay width:')[1].split(' +-')[0])
+        lo_err = float(summary.split('decay width:')[1].split(' +-')[1].split()[0])
+        coef = (nlo / lo - 1) * math.pi / alpha_s
+        coef_err = nlo / lo * math.hypot(nlo_err / nlo, lo_err / lo) * math.pi / alpha_s
+        self.check(coef, coef_err, 4. / 3 * (math.pi ** 2 - 20) / 4, 0.)
+
     def test_onia_fo_jpsi_octet_2to2_real(self):
         """p p > J/psi[3S1(8)] j, real emission and integrated counterterms of
         a colour-octet onium (soft partner with a sector of its own, massive

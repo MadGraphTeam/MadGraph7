@@ -264,6 +264,12 @@ ANNOUNCEMENT:
          (NHelForMCoverHels of FKS_params.dat; a bound state's J_z is one of the
          helicities). The same for P-wave quarkonia (one or two): their dual-number
          HELAS library is linked under its own names (Source/DHELAS_LD<n>);
+       - exclusive processes, whose real emission vanishes: with colour-singlet S
+         waves and colourless particles only (e.g. "generate Jpsi(1|3S11) > a a a
+         [QCD]", "etac(1|1S01) > a a [QCD]", "e+ e- > Jpsi(1|3S11) etac(1|1S01)
+         [QCD]") there is no FKS configuration and the run is Born + IR-finite
+         virtual (MadLoop); with a P wave or a colour octet (e.g. e+ e- > J/psi
+         chi_c0, chi_c0 > a a) the real is generated and vanishes by colour;
        - a Born that vanishes identically (colour or C parity, e.g. q g >
          J/psi q, or Landau-Yang) without a P-wave soft current has no virtual
          and no Born channels: its finite real emission is integrated in the
