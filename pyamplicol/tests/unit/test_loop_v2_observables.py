@@ -625,7 +625,16 @@ def test_asymmetric_ward_identity(generate, name):
     assert_ward_identity(generate, name, "double")
 
 
-def assert_ward_identity(generate, name: str, carrier: str) -> None:
+def _reduction(unchecked: bool):
+    """The Python reference executor's reduction mode: unchecked (an oracle
+    evaluation measured to need it), else the checked default."""
+
+    return reduction.running(None, None, True) if unchecked else nullcontext()
+
+
+def assert_ward_identity(
+    generate, name: str, carrier: str, unchecked_oracle: bool = False
+) -> None:
     """O10: with epsilon_j -> c p_j on the loop side only (blocks, counterterm
     currents, field insertions; full kernels), c = 1 and c = i, the
     renormalised interference with the physical Born (bare + UV + R2)
@@ -659,7 +668,11 @@ def assert_ward_identity(generate, name: str, carrier: str) -> None:
     would fail here. Non-gauge control (binary64, the first leg, both
     executors): a literal complex vector on the loop side gives a virtual of
     order of the physical scale, with R2, ``uv_local`` and the fields each
-    above 1e-2 of it, so all parts do see the loop-side source."""
+    above 1e-2 of it, so all parts do see the loop-side source.
+
+    ``unchecked_oracle``: the Python executor's Ward-substituted evaluations
+    run with its unchecked reduction (the physical point and every native
+    evaluation stay checked)."""
 
     from pyamplicol.loops.v2.fields import FIELD_COMPONENT
     from pyamplicol.loops.v2.observables import NativeObservables
@@ -706,9 +719,10 @@ def assert_ward_identity(generate, name: str, carrier: str) -> None:
         exact = None if carrier == "double" else 1e-45
         out = []
         if python:
-            (result,) = observables.evaluate(
-                point, scale, ward=ward, parameters=PARAMETERS, precision=precision
-            ).values()
+            with _reduction(unchecked=unchecked_oracle):
+                (result,) = observables.evaluate(
+                    point, scale, ward=ward, parameters=PARAMETERS, precision=precision
+                ).values()
             out.append((result, exact))
         natives = (
             [(Precision.double(), None)]
@@ -1156,8 +1170,17 @@ def _by_helicity(entries) -> dict:
     return {tuple(h for _leg, h in row): value for (row, _b), value in entries.items()}
 
 
+# The evaluations of the Python reference executor measured to need its
+# unchecked reduction: (record, carrier) -> point indices. The executor is an
+# oracle with no lane rescue; on g g > g g point 1 in binary64 its checked
+# reduction's rotated-frame re-test estimates 0.87 for values right to
+# 1.3e-15. Its other evaluations run checked; a configuration with such a
+# point also runs the stored columns of a loaded artifact, checked.
+UNCHECKED_RESOLVED_ORACLE = {("gg_gg", "double"): frozenset({1})}
+
+
 def assert_helicity_resolved_legacy(
-    generate, name: str, carrier: str, points=None
+    generate, name: str, carrier: str, points=None, stored=None
 ) -> None:
     """O1: per Born helicity row, the Born and the virtual summed over colour
     components equal the 200-bit legacy resolved outputs, in binary64 (both
@@ -1174,39 +1197,46 @@ def assert_helicity_resolved_legacy(
     every row runs natively in DoubleFloat within 1e-24. The legacy colour
     anchors are
     diagram colour tensors, v2's are Born basis elements, so the colour axis
-    is compared through its sum (design §1.6 decision 3, open)."""
+    is compared through its sum (design §1.6 decision 3, open).
+
+    The Python executor runs unchecked only at the points of
+    ``UNCHECKED_RESOLVED_ORACLE``; there the stored columns of a loaded
+    artifact (``stored(name, process)``: its ``StoredObservableSlice`` and
+    member, the public path) run beside it, checked, over every point."""
 
     record = _legacy(name)
     observables, runners = _legacy_runners(generate, record)
     executors = ("native", "python") if carrier == "double" else ("python",)
+    unchecked = UNCHECKED_RESOLVED_ORACLE.get((name, carrier), frozenset())
+    if points is not None:
+        unchecked = unchecked & set(points)
+    if unchecked:
+        assert stored is not None, "an unchecked oracle needs the stored columns"
+        executors = ("stored", *executors)
     for process, runner in runners:
         resolved_record = record["results"]["arbitrary-200"][process]["resolved"]
         legacy_rows = [tuple(row) for row in resolved_record["helicities"]]
         ill = False
         for executor in executors:
             generated: dict[int, set] = {}
-            # In binary64 the native executor (the route a loaded runtime
-            # takes) is what the product serves, with its checked reduction;
-            # the Python reference executor beside it is an oracle with no
-            # lane rescue, whose checked reduction (and its rotated-frame
-            # re-test) refuses lanes the native executor rescues (g g > g g,
-            # point 1: an estimate of 0.87 for values right to 1.3e-15), so
-            # it runs unchecked there.
-            oracle = executor == "python" and carrier == "double"
-            with reduction.running(None, None, True) if oracle else nullcontext():
-                for row, index, value in _resolved_values(
-                    observables, record, runner, executor, CARRIERS[carrier], points
-                ):
-                    generated.setdefault(index, set()).add(row)
-                    born, virtual = _o1_bounds(
-                        value,
-                        carrier,
-                        _resolved_estimate(value, resolved_record, row, index),
-                    )
-                    ill = ill or virtual > born
-                    _assert_resolved_row(
-                        value, resolved_record, row, index, born, virtual
-                    )
+            for row, index, value in _resolved_values(
+                observables,
+                record,
+                runner,
+                executor,
+                CARRIERS[carrier],
+                points,
+                unchecked=unchecked,
+                stored=None if executor != "stored" else stored(name, process),
+            ):
+                generated.setdefault(index, set()).add(row)
+                born, virtual = _o1_bounds(
+                    value,
+                    carrier,
+                    _resolved_estimate(value, resolved_record, row, index),
+                )
+                ill = ill or virtual > born
+                _assert_resolved_row(value, resolved_record, row, index, born, virtual)
             for index in generated:
                 rows = generated[index]
                 # Every row v2 generates is a legacy row; a legacy row v2 does
@@ -1214,7 +1244,7 @@ def assert_helicity_resolved_legacy(
                 assert rows <= set(legacy_rows)
                 for row in set(legacy_rows) - rows:
                     assert _structural_zero(resolved_record, row, index), row
-            if executor == "native":
+            if executor in ("native", "stored"):
                 assert set(generated) == set(range(len(record["points"])))
         if ill:
             for row, index, value in _resolved_values(
@@ -1225,21 +1255,39 @@ def assert_helicity_resolved_legacy(
                 )
 
 
-def _resolved_values(observables, record, runner, executor, precision, points=None):
+def _resolved_values(
+    observables,
+    record,
+    runner,
+    executor,
+    precision,
+    points=None,
+    *,
+    unchecked=frozenset(),
+    stored=None,
+):
     """(helicity row, point index, result) of every helicity-resolved value
-    of one runner in one executor (natively in one batch over all points);
-    binary64 runs carry ``_binary64_checks``. ``points`` limits the Python
-    executor (None: every point)."""
+    of one runner in one executor (natively in one batch over all points;
+    "stored": the stored columns ``stored`` of a loaded artifact, its
+    ``StoredObservableSlice`` and member); binary64 runs carry
+    ``_binary64_checks``. ``points`` limits the Python executor (None: every
+    point), which runs the points ``unchecked`` with its unchecked
+    reduction."""
 
     from pyamplicol.loops.v2.observables import NativeObservables
 
     all_points, scales = record["points"], record["scales_squared"]
     checks = _binary64_checks() if precision == Precision.double() else None
     options = {"parameters": PARAMETERS, "precision": precision, "stability": checks}
-    if executor == "native":
-        evaluated = NativeObservables.resolved(
-            observables, "helicity", member=getattr(runner, "member", None)
-        ).evaluate(all_points, scales, **options)
+    if executor in ("native", "stored"):
+        if executor == "stored":
+            loaded, member = stored
+            columns = loaded.native_columns("resolved", "helicity", member=member)
+        else:
+            columns = NativeObservables.resolved(
+                observables, "helicity", member=getattr(runner, "member", None)
+            )
+        evaluated = columns.evaluate(all_points, scales, **options)
         for index, entries in enumerate(evaluated):
             for row, value in _by_helicity(entries).items():
                 yield row, index, value
@@ -1247,9 +1295,10 @@ def _resolved_values(observables, record, runner, executor, precision, points=No
     for index, (point, scale) in enumerate(zip(all_points, scales, strict=True)):
         if points is not None and index not in points:
             continue
-        entries = runner.evaluate_resolved(
-            point, scale, resolution="helicity", **options
-        ).entries
+        with _reduction(unchecked=index in unchecked):
+            entries = runner.evaluate_resolved(
+                point, scale, resolution="helicity", **options
+            ).entries
         for row, value in _by_helicity(entries).items():
             yield row, index, value
 

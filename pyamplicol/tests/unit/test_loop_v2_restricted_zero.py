@@ -270,8 +270,8 @@ def test_the_reproducer_generates_with_catani_poles(gmu_models, loop_native):
     evaluated with 32 digits (measured equal to the printed digits; binary64
     misses them by 2e-11 and 1.2e-12 of the largest coefficient, its
     conditioning at this point: the finite part moves by 2e-10), as the
-    native executor serves them; the Python reference executor, unchecked,
-    agrees to the same tolerance."""
+    native executor serves them from native inputs; the Python reference
+    executor, unchecked, agrees to the same tolerance."""
 
     from pyamplicol.loops.v2 import reduction
     from pyamplicol.loops.v2.assemble import LoopSlice, Precision
@@ -281,9 +281,10 @@ def test_the_reproducer_generates_with_catani_poles(gmu_models, loop_native):
     slice_ = LoopSlice.generate(compiled, _request(compiled, *REPRODUCER), loop_native)
     parameters = {"aS": "0.118", "MT": "173", "ymt": "173"}
     precision = Precision.arbitrary(32)
-    # What the product serves: the native executor (the route a loaded
-    # runtime takes), with its checked reduction.
-    (served,) = NativeExecutor(slice_).evaluate(
+    # What the product serves: the native executor on its public input path
+    # (native inputs, the route a loaded runtime takes; Catani's prediction
+    # formed natively), with its checked reduction.
+    (served,) = NativeExecutor(slice_, inputs="native", catani=True).evaluate(
         [POINT], ["1000000"], parameters=parameters, precision=precision
     )
     # The Python reference executor is an oracle with no lane rescue: its
