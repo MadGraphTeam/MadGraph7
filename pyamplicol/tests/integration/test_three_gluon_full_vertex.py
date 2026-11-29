@@ -307,15 +307,18 @@ _MODEL_NAMES = ("built-in-sm", "built-in-sm-heft", "ufo-sm", "ufo-loop_sm")
 
 @pytest.mark.parametrize("mode", _MODES)
 @pytest.mark.parametrize("name", _MODEL_NAMES)
-def test_no_model_and_no_mode_lowers_the_transverse_vertex(
+def test_the_spin_source_value_is_that_of_the_complete_vertex_in_every_model(
     tmp_path, mode, name, _models
 ):
     # The spin-source value tells the two forms apart: with the source
     # (1, 0, 0, 0) on leg 1 the transverse vertex gives 22.31, the complete
-    # one 16.74; a transverse vector is the same in both. Every model, every
-    # mode: the complete form. The UFO models' couplings may differ from the
-    # built-in ones, so they are compared through the ratio to the transverse
-    # vector, which the coupling cancels from.
+    # one 16.74; a transverse vector is the same in both. Every model gives
+    # the complete form. The four requested modes all reach the spin
+    # correlator through one effective path, the compiled correlator, so this
+    # test checks that path four times and not four different lowerings (the
+    # value tests above check each mode's own lowering). The UFO models'
+    # couplings may differ from the built-in ones, so they are compared through
+    # the ratio to the transverse vector, which the coupling cancels from.
     if name not in _models:
         pytest.skip(f"{name}: MadGraph's models are unavailable")
     compiled_source, prepared_source, _pack = _models[name]

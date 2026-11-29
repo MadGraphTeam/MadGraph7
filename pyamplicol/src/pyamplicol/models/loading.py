@@ -1818,9 +1818,9 @@ def lower_counterterm_vertices(
     has no option for. Terms whose coupling the model's restriction makes
     vanish are dropped (absent from ``couplings`` of the result).
 
-    The tree kernels are compiled in the ``"full"`` variant by default: a
-    CT = 1 current is not conserved, so the transverse Yang-Mills shortcut,
-    exact only for conserved inputs, does not apply to it (design §3.2).
+    The tree kernels are compiled in the ``"full"`` variant, the only one: the
+    complete Yang-Mills vertex, which a CT = 1 current (not conserved) needs
+    (design §3.2).
 
     ``multi_trace`` admits the colours whose currents carry closed traces
     (``ct_color_flow``): only loop-request blocks carry those, so a model

@@ -1019,11 +1019,12 @@ def with_ward_kernels(
     compiled: Any,
     fixed_parameters: Mapping[str, Any] = MappingProxyType({}),
 ) -> tuple[TreeBlocks, Any]:
-    """``(blocks, compiled)``, with the full tree kernels when a tree current
+    """``(blocks, compiled)``, on the full tree kernels when a tree current
     propagates a coloured particle that breaks the Ward identity of the gluon
-    currents (``ward_breaking_fields``): the transverse Yang-Mills kernels,
-    exact only for conserved inputs (design §3.2 item 2), are then not the
-    Feynman rules. ``compiled`` is the compiled model of ``blocks``."""
+    currents (``ward_breaking_fields``; design §3.2 item 2). Every model
+    lowers only the full kernels (the complete Yang-Mills vertex), so blocks
+    already on them are returned unchanged. ``compiled`` is the compiled
+    model of ``blocks``."""
 
     if blocks.kernel_variant == "full" or not ward_breaking_fields(
         (blocks.blocks_dag, blocks.born_dag), compiled, fixed_parameters

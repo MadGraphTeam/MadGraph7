@@ -19,8 +19,9 @@ max(1e-12 of the scale, E) and within 10 E; the Born 1e-12 / 1e-24).
   kernels are physically the production slice's; native inputs = Python
   inputs on the non-gauge control (a literal vector on the loop side, where
   nothing vanishes) in double-double, and the Python-input Ward evaluation
-  meets the criterion; the refusals (transverse kernels, a stored process,
-  a quark leg, a rotation estimate).
+  meets the criterion; the refusals (a wrong count of Ward values, a quark
+  leg, a rotation estimate); every slice, a stored production process
+  included, is on the full kernels and serves the mode.
 * Nightly: the ladder ``tools/loop_v2_ward.py`` campaigns of
   ``tools/loop_benchmark`` processes up to seven legs (g g > g g g, quark
   lines with every gluon leg in turn, massive tops, g g > g g g g,
