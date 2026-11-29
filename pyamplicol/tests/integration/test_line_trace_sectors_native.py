@@ -195,7 +195,8 @@ def test_full_colour_matches_madgraph_heft_with_split_orders(
 
 @_NIGHTLY
 def test_the_three_gluon_traces_of_t_g_to_t_g_g_match_madgraph(generate) -> None:
-    """Closed traces of two and of three gluons (``H g g`` and ``H g g g``)."""
+    """Closed traces of two and of three gluons (``H g g`` and ``H g g g``):
+    every mode but the eager one equals MadGraph; the eager mode refuses."""
 
     orders = {"QCD": 3, "QED": 1, "HIG": 1}
     reference = json.loads(
@@ -203,8 +204,8 @@ def test_the_three_gluon_traces_of_t_g_to_t_g_g_match_madgraph(generate) -> None
     )
     entry = next(p for p in reference["processes"] if p["process"] == "t g > t g g")
     for mode in _MODES:
-        if mode in _DAG_MODES:
-            # The compiled colour engine refuses traces of three gluons.
+        if mode == "eager":
+            # The eager mode refuses traces of three gluons.
             with pytest.raises(SingletExchangeColourError, match="three or more"):
                 generate("t g > t g g", mode, "full", orders)
             continue
@@ -306,35 +307,46 @@ def test_rebinding_follows_madgraph_heft(generate, tag: str, parameters, mode: s
 def test_two_closed_traces_beside_the_top_line(generate) -> None:
     """``g g > t t~ g g`` through two Higgs bosons alone: two closed traces
     beside the open line; only the three pairings of the gluons are non-zero
-    at leading colour, and every lane agrees at full and leading colour."""
+    at leading colour, and the recurrence, on-the-fly and compiled lanes agree
+    at leading, next-to-leading and full colour (full: MadGraph), flow by
+    flow at leading colour. The eager mode refuses, typed."""
 
     orders = {"QCD": 0, "QED": 2, "HIG": 2}
     reference = _references("line-trace-two-traces")["g g > t t~ g g QCD=0 QED=2 HIG=2"]
     points = reference["points"]
-    for accuracy in ("full", "lc"):
-        for mode in _DAG_MODES:
-            # Two closed traces beside an open line: the compiled colour
-            # engine of this version refuses, typed.
-            with pytest.raises(SingletExchangeColourError, match="two or more"):
-                generate("g g > t t~ g g", mode, accuracy, orders)
-        values = {
-            mode: _real(
-                Runtime.load(
-                    generate("g g > t t~ g g", mode, accuracy, orders)
-                ).evaluate(points)
-            )
-            for mode in _MODES
-            if mode not in _DAG_MODES
+    served = ("recurrence", "on-the-fly", "compiled")
+    for accuracy in ("full", "nlc", "lc"):
+        # Two closed traces beside an open line (and, in other groupings,
+        # traces of four gluons): the eager mode refuses.
+        with pytest.raises(SingletExchangeColourError, match="refused in the eager"):
+            generate("g g > t t~ g g", "eager", accuracy, orders)
+        runtimes = {
+            mode: Runtime.load(generate("g g > t t~ g g", mode, accuracy, orders))
+            for mode in served
         }
-        for value, target in zip(
-            values["on-the-fly"], values["recurrence"], strict=True
-        ):
-            assert value == pytest.approx(target, rel=1e-12, abs=0.0)
+        values = {
+            mode: _real(runtime.evaluate(points)) for mode, runtime in runtimes.items()
+        }
+        for mode in ("on-the-fly", "compiled"):
+            for value, target in zip(values[mode], values["recurrence"], strict=True):
+                assert value == pytest.approx(target, rel=1e-12, abs=0.0), mode
         if accuracy == "full":
             for value, expected in zip(
                 values["recurrence"], reference["total"], strict=True
             ):
                 assert value == pytest.approx(expected, rel=1e-12, abs=0.0)
+        if accuracy == "lc":
+            flows = [flow.id for flow in runtimes["recurrence"].physics.color_flows]
+            assert {
+                flow.id for flow in runtimes["compiled"].physics.color_flows
+            } == set(flows)
+            for flow in flows:
+                for value, target in zip(
+                    _real(runtimes["compiled"].evaluate(points, color_flows=[flow])),
+                    _real(runtimes["recurrence"].evaluate(points, color_flows=[flow])),
+                    strict=True,
+                ):
+                    assert value == pytest.approx(target, rel=1e-12, abs=1e-300), flow
     runtime = Runtime.load(generate("g g > t t~ g g", "recurrence", "lc", orders))
     nonzero = {
         flow.id
@@ -342,6 +354,54 @@ def test_two_closed_traces_beside_the_top_line(generate) -> None:
         if any(runtime.evaluate(points, color_flows=[flow.id]))
     }
     assert nonzero == {"flow:3,4|1,2|5,6", "flow:3,4|1,5|2,6", "flow:3,4|1,6|2,5"}
+
+
+@_NIGHTLY
+def test_two_closed_traces_beside_the_top_line_compiled_subsets(
+    generate, tmp_path: Path
+) -> None:
+    """The compiled mode serves a cap and each single sector of the
+    two-trace pairings: the kept flows have their complete values and the
+    selection sums them."""
+
+    orders = {"QCD": 0, "QED": 2, "HIG": 2}
+    process = "g g > t t~ g g"
+    reference = _references("line-trace-two-traces")["g g > t t~ g g QCD=0 QED=2 HIG=2"]
+    points = reference["points"]
+    complete = Runtime.load(generate(process, "compiled", "lc", orders))
+    flows = [flow.id for flow in complete.physics.color_flows]
+    values = {
+        flow: _real(complete.evaluate(points, color_flows=[flow])) for flow in flows
+    }
+    # The pairings are the plan's sectors 42, 43 and 44 (of 45).
+    pairings = ("flow:3,4|1,2|5,6", "flow:3,4|1,5|2,6", "flow:3,4|1,6|2,5")
+    selections: list[dict[str, object]] = [
+        {"selected_color_sector_ids": [sector]} for sector in (42, 43, 44)
+    ]
+    selections.append({"max_color_sectors": 43})
+    for index, selection in enumerate(selections):
+        path = tmp_path / f"s{index}"
+        Generator(_config("compiled", "lc", orders, **selection)).generate(
+            process, path, model=ModelSource.built_in_sm_heft()
+        )
+        subset = Runtime.load(path)
+        kept = [flow.id for flow in subset.physics.color_flows]
+        expected = [
+            math.fsum(values[flow][i] for flow in kept) for i in range(len(points))
+        ]
+        for value, target in zip(_real(subset.evaluate(points)), expected, strict=True):
+            assert value == pytest.approx(target, rel=1e-12, abs=1e-300), selection
+        for flow in kept:
+            for value, target in zip(
+                _real(subset.evaluate(points, color_flows=[flow])),
+                values[flow],
+                strict=True,
+            ):
+                assert value == pytest.approx(target, rel=1e-12, abs=1e-300), flow
+        if "selected_color_sector_ids" in selection:
+            assert kept == [pairings[index]]
+        else:
+            assert pairings[0] in kept and len(kept) == 43
 
 
 # Traces alone (no quark line): Higgs exchanges between gluon pairs, alone and
@@ -369,8 +429,8 @@ def test_closed_traces_without_open_lines_match_madgraph(
     reference raises MadGraph's ``HIG`` expansion order to 99 and decouples
     the pseudoscalar ``h1`` (``MASS:9000006=1e9``)."""
 
-    if mode in _DAG_MODES and process == "g g > g g g":
-        # A closed trace of three gluons: the compiled colour engine refuses.
+    if mode == "eager" and process == "g g > g g g":
+        # A closed trace of three gluons: the eager mode refuses.
         with pytest.raises(SingletExchangeColourError, match="three or more"):
             generate(process, mode, "full", orders)
         return
@@ -564,10 +624,13 @@ def test_the_sector_cap_counts_the_lines_and_traces_sectors(
 
 def test_the_plan_of_six_gluons_beside_a_top_line_takes_seconds(monkeypatch) -> None:
     """``g g > t t~ g g g g`` (QCD <= 6, QED <= 1, HIG <= 1) has 57 candidate
-    closed-trace groups and 202 disjoint groupings of them; both lanes plan
-    its 2,119 LC sectors (720 open-line words, then for each grouping the
-    open-line words of the remaining gluons times the cyclic words of each
-    trace) without enumerating the subsets of the candidates."""
+    closed-trace groups and 202 disjoint groupings of them, of which a tree
+    closes only the 57 single traces (each trace needs its own HIG vertex);
+    both lanes plan its 1,764 LC sectors (720 open-line words, then for each
+    grouping the open-line words of the remaining gluons times the cyclic
+    words of the trace) without enumerating the subsets of the candidates.
+    The eager dry run refuses it as its generation does (traces of three or
+    more gluons)."""
 
     import time
 
@@ -586,6 +649,13 @@ def test_the_plan_of_six_gluons_beside_a_top_line_takes_seconds(monkeypatch) -> 
         seen.clear()
         started = time.perf_counter()
         with _plan_model(mode) as model:
+            if mode == "eager":
+                with pytest.raises(SingletExchangeColourError, match="three or more"):
+                    Generator(_config(mode, "lc", orders)).plan(
+                        "g g > t t~ g g g g", model=model
+                    )
+                assert time.perf_counter() - started < 300.0, mode
+                continue
             (record,) = (
                 Generator(_config(mode, "lc", orders))
                 .plan("g g > t t~ g g g g", model=model)
@@ -593,13 +663,14 @@ def test_the_plan_of_six_gluons_beside_a_top_line_takes_seconds(monkeypatch) -> 
             )
         assert time.perf_counter() - started < 300.0, mode
         (groupings,) = set(seen)
-        assert len(groupings) == 202, mode
+        assert len(groupings) == 57, mode
+        assert all(len(grouping) == 1 for grouping in groupings), mode
         expected = math.factorial(6) + sum(
             math.factorial(6 - sum(len(trace) for trace in grouping))
             * math.prod(math.factorial(len(trace) - 1) for trace in grouping)
             for grouping in groupings
         )
-        assert record["color_sector_count"] == expected == 2119, mode
+        assert record["color_sector_count"] == expected == 1764, mode
         assert record["color_coverage"] == "complete", mode
 
 
@@ -612,13 +683,13 @@ def test_two_open_lines_beside_a_closed_trace_match_madgraph(
     sectors that permute whole open strings around the same closed trace
     alias one colour tensor (one owner in the contraction, the structural-zero
     certificate and the helicity-selector companion). Full colour and NLC
-    (which keeps every power of N_c here) equal MadGraph heft in recurrence
-    and on-the-fly; the compiled and eager modes refuse it, typed."""
+    (which keeps every power of N_c here) equal MadGraph heft in recurrence,
+    on-the-fly and compiled; the eager mode refuses it, typed."""
 
     orders = {"QCD": 2, "QED": 1, "HIG": 1}
-    if mode in _DAG_MODES:
+    if mode == "eager":
         # A colour singlet joining the two quark lines through a vertex with
-        # gluons alone: the compiled colour engine refuses, typed.
+        # gluons alone: the eager mode refuses, typed.
         with pytest.raises(SingletExchangeColourError, match="two quark lines"):
             generate("g g > t t~ u u~", mode, accuracy, orders)
         return
@@ -662,6 +733,364 @@ def test_lines_and_traces_artifacts_declare_their_capability(generate, mode: str
         assert value == pytest.approx(target, rel=1e-12, abs=0.0)
 
 
+_CLOSED_TRACE_CLASSES = (
+    pytest.param("g g > t t~", {"QCD": 0, "QED": 1, "HIG": 1}, id="trace-beside-line"),
+    pytest.param("g g > g g", {"QCD": 0, "QED": 0, "HIG": 2}, id="two-traces"),
+    pytest.param(
+        "g g > t t~ g g",
+        {"QCD": 0, "QED": 2, "HIG": 2},
+        id="two-traces-beside-line",
+        marks=_NIGHTLY,
+    ),
+    pytest.param(
+        "g g > g g g g",
+        {"QCD": 0, "QED": 1, "HIG": 3},
+        id="three-traces",
+        marks=_NIGHTLY,
+    ),
+    pytest.param("g g > g g g", {"QCD": 1, "QED": 0, "HIG": 2}, id="three-gluon-trace"),
+    pytest.param(
+        "g g > u u~ d d~",
+        {"QCD": 0, "QED": 3, "HIG": 1},
+        id="trace-beside-two-lines",
+        marks=_NIGHTLY,
+    ),
+    pytest.param(
+        "d~ d > t~ t g", {"QCD": 99, "QED": 99, "HIG": 1}, id="singlet-between-lines"
+    ),
+    pytest.param(
+        "u u~ > d d~ t t~",
+        {"QCD": 2, "QED": 1, "HIG": 1},
+        id="virtual-gluons-into-the-vertex",
+        marks=_NIGHTLY,
+    ),
+)
+
+
+@pytest.mark.parametrize("mode", _MODES)
+@pytest.mark.parametrize(("process", "orders"), _CLOSED_TRACE_CLASSES)
+def test_the_dry_run_lists_what_generation_serves(
+    tmp_path: Path, process: str, orders, mode: str
+) -> None:
+    """For every closed-trace class and every mode the dry run and generation
+    agree: what generation serves the dry run lists, what it refuses the dry
+    run refuses with the same typed error and reason, before any work."""
+
+    from dataclasses import replace
+
+    config = _config(mode, "lc", orders)
+    try:
+        with _plan_model(mode) as model:
+            Generator(replace(config, model=ModelConfig())).plan(process, model=model)
+    except SingletExchangeColourError as error:
+        planned: str | None = str(error)
+    else:
+        planned = None
+    output = tmp_path / "artifact"
+    if planned is None:
+        Generator(config).generate(
+            process, output, model=ModelSource.built_in_sm_heft()
+        )
+        assert Runtime.load(output).physics.color_flows
+        return
+    with pytest.raises(SingletExchangeColourError) as refused:
+        Generator(config).generate(
+            process, output, model=ModelSource.built_in_sm_heft()
+        )
+    assert str(refused.value).endswith(planned)
+    assert not output.exists()
+
+
+def test_a_trace_beside_two_lines_in_the_compiled_mode(generate) -> None:
+    """``g g > u u~ d d~`` at QCD 0 (the gluons fuse into a Higgs that decays
+    through Z or W pairs into both quark lines): the compiled mode equals the
+    recurrence lane flow by flow at leading colour and at next-to-leading
+    colour, and MadGraph at full colour; the eager mode refuses, typed."""
+
+    orders = {"QCD": 0, "QED": 3, "HIG": 1}
+    process = "g g > u u~ d d~"
+    (reference,) = _references("lines-beside-trace").values()
+    points = reference["points"]
+    compiled = Runtime.load(generate(process, "compiled", "lc", orders))
+    recurrence = Runtime.load(generate(process, "recurrence", "lc", orders))
+    flows = [flow.id for flow in recurrence.physics.color_flows]
+    assert {flow.id for flow in compiled.physics.color_flows} == set(flows)
+    for flow in flows:
+        for value, target in zip(
+            _real(compiled.evaluate(points, color_flows=[flow])),
+            _real(recurrence.evaluate(points, color_flows=[flow])),
+            strict=True,
+        ):
+            assert value == pytest.approx(target, rel=1e-12, abs=1e-300), flow
+    for accuracy in ("nlc", "full"):
+        values = _real(
+            Runtime.load(generate(process, "compiled", accuracy, orders)).evaluate(
+                points
+            )
+        )
+        targets = _real(
+            Runtime.load(generate(process, "recurrence", accuracy, orders)).evaluate(
+                points
+            )
+        )
+        for value, target in zip(values, targets, strict=True):
+            assert value == pytest.approx(target, rel=1e-12, abs=0.0), accuracy
+        if accuracy == "full":
+            for value, total in zip(values, reference["total"], strict=True):
+                assert value == pytest.approx(total, rel=1e-12, abs=0.0)
+    for accuracy in ("lc", "full"):
+        with pytest.raises(
+            SingletExchangeColourError, match="beside two or more open colour lines"
+        ):
+            generate(process, "eager", accuracy, orders)
+
+
+# --- the compiled lines-and-traces classes under crossing ----------------------
+#
+# Each class with a quark line, with that line's ends both final, one initial
+# and one final, and both initial, and with identical flavours: a closed
+# trace beside two open lines (the pairing whose open-line blocks the
+# closure traverses in another order than the sector's word lost its trees
+# at leading colour), two closed traces beside one line, and a trace of three
+# gluons; also three open lines beside a trace and two traces beside two
+# lines. The compiled mode equals the recurrence lane flow by flow at leading
+# colour and inclusively at next-to-leading and full colour.
+
+_CROSSING_MASSES = {"t": 173.0, "t~": 173.0, "b": 4.7, "b~": 4.7, "h": 125.0}
+
+
+def _crossing_points(process: str) -> list[list[list[float]]]:
+    from pyamplicol.generation.phase_space import massive_rambo_final_state
+
+    masses = [
+        _CROSSING_MASSES.get(leg, 0.0) for leg in process.replace(">", "").split()
+    ]
+    energy, (m1, m2) = 1310.0, masses[:2]
+    p = math.sqrt((energy**2 - (m1 + m2) ** 2) * (energy**2 - (m1 - m2) ** 2))
+    p /= 2 * energy
+    return [
+        [
+            [math.hypot(p, m1), 0.0, 0.0, p],
+            [math.hypot(p, m2), 0.0, 0.0, -p],
+            *(
+                list(momentum)
+                for momentum in massive_rambo_final_state(
+                    len(masses) - 2, sqrt_s=energy, masses=masses[2:], seed=seed
+                )
+            ),
+        ]
+        for seed in (2747, 5193)
+    ]
+
+
+def _assert_flows_equal(compiled: Runtime, recurrence: Runtime, points) -> None:
+    flows = [flow.id for flow in recurrence.physics.color_flows]
+    assert {flow.id for flow in compiled.physics.color_flows} == set(flows)
+    scale = max(abs(value) for value in _real(recurrence.evaluate(points)))
+    for flow in flows:
+        for value, target in zip(
+            _real(compiled.evaluate(points, color_flows=[flow])),
+            _real(recurrence.evaluate(points, color_flows=[flow])),
+            strict=True,
+        ):
+            assert abs(value - target) <= 1e-12 * scale, flow
+
+
+_TRACE_BESIDE_TWO_LINES = {"QCD": 0, "QED": 3, "HIG": 1}
+_CROSSINGS = (
+    pytest.param("u u > u g g u", _TRACE_BESIDE_TWO_LINES, id="lines-initial-final"),
+    pytest.param(
+        "u d > u d g g",
+        _TRACE_BESIDE_TWO_LINES,
+        id="lines-initial-final-distinct",
+        marks=_NIGHTLY,
+    ),
+    pytest.param(
+        "g t > g t t t~",
+        _TRACE_BESIDE_TWO_LINES,
+        id="lines-massive-crossed",
+        marks=_NIGHTLY,
+    ),
+    pytest.param(
+        "g g > u u~ u u~",
+        _TRACE_BESIDE_TWO_LINES,
+        id="lines-final-identical",
+        marks=_NIGHTLY,
+    ),
+    pytest.param(
+        "u u~ > d d~ g g",
+        _TRACE_BESIDE_TWO_LINES,
+        id="lines-annihilation",
+        marks=_NIGHTLY,
+    ),
+    pytest.param(
+        "u u > u g g u",
+        {"QCD": 2, "QED": 3, "HIG": 1},
+        id="lines-initial-final-with-qcd",
+        marks=_NIGHTLY,
+    ),
+    pytest.param(
+        "g g > u u~ d d~ s s~",
+        {"QCD": 0, "QED": 5, "HIG": 1},
+        id="three-lines-final",
+        marks=_NIGHTLY,
+    ),
+    pytest.param(
+        "u d > u d s s~ g g",
+        {"QCD": 0, "QED": 5, "HIG": 1},
+        id="three-lines-initial-final",
+        marks=_NIGHTLY,
+    ),
+    pytest.param(
+        "g g > u u~ d d~ g g",
+        {"QCD": 2, "QED": 3, "HIG": 2},
+        id="two-traces-beside-two-lines",
+        marks=_NIGHTLY,
+    ),
+    pytest.param(
+        "g t > g t g g", {"QCD": 0, "QED": 2, "HIG": 2}, id="two-traces-initial-final"
+    ),
+    pytest.param(
+        "t t~ > g g g g",
+        {"QCD": 0, "QED": 2, "HIG": 2},
+        id="two-traces-both-initial",
+        marks=_NIGHTLY,
+    ),
+    pytest.param(
+        "g g > t t~ g",
+        {"QCD": 3, "QED": 1, "HIG": 1},
+        id="three-gluon-trace-final",
+        marks=_NIGHTLY,
+    ),
+    pytest.param(
+        "t t~ > g g g",
+        {"QCD": 3, "QED": 1, "HIG": 1},
+        id="three-gluon-trace-both-initial",
+        marks=_NIGHTLY,
+    ),
+)
+
+
+@pytest.mark.parametrize(("process", "orders"), _CROSSINGS)
+def test_compiled_crossings_equal_the_recurrence_lane_flow_by_flow(
+    generate, process: str, orders
+) -> None:
+    points = _crossing_points(process)
+    _assert_flows_equal(
+        Runtime.load(generate(process, "compiled", "lc", orders)),
+        Runtime.load(generate(process, "recurrence", "lc", orders)),
+        points,
+    )
+    for accuracy in ("nlc", "full"):
+        values = _real(
+            Runtime.load(generate(process, "compiled", accuracy, orders)).evaluate(
+                points
+            )
+        )
+        targets = _real(
+            Runtime.load(generate(process, "recurrence", accuracy, orders)).evaluate(
+                points
+            )
+        )
+        for value, target in zip(values, targets, strict=True):
+            assert value == pytest.approx(target, rel=1e-12, abs=0.0), accuracy
+
+
+@pytest.mark.parametrize("mode", ["compiled", "eager", "recurrence"])
+def test_closed_traces_beside_colourless_fermions_take_no_pairing_sign(
+    generate, mode: str
+) -> None:
+    """``g g > g g ta+ ta-`` (QCD 2, QED 2, HIG 2): the tau pair switches on
+    the Wick ordering of external fermions, and the traces-only sectors have
+    no open colour line, so no pairing sign: the HIG^3 QCD^2 QED^3
+    interference keeps MadGraph's sign at full colour (and the inclusive
+    value at next-to-leading colour equals the recurrence lane's)."""
+
+    orders = {"QCD": 2, "QED": 2, "HIG": 2}
+    process = "g g > g g ta+ ta-"
+    (reference,) = _references("line-trace-tau").values()
+    runtime = Runtime.load(generate(process, mode, "full", orders))
+    _assert_matches_madgraph(runtime, reference, orders, mode)
+    if mode == "recurrence":
+        return
+    points = reference["points"]
+    for value, target in zip(
+        _real(Runtime.load(generate(process, mode, "nlc", orders)).evaluate(points)),
+        _real(
+            Runtime.load(generate(process, "recurrence", "nlc", orders)).evaluate(
+                points
+            )
+        ),
+        strict=True,
+    ):
+        assert value == pytest.approx(target, rel=1e-12, abs=0.0)
+
+
+_GROUPING_REQUESTS = (
+    pytest.param(
+        "g g > u u~ d d~ g g", {"QCD": 2, "QED": 3, "HIG": 1}, id="two-pairs-hig1"
+    ),
+    pytest.param(
+        "g g > u u~ d d~ g g", {"QCD": 2, "QED": 3, "HIG": 2}, id="two-pairs-hig2"
+    ),
+    pytest.param(
+        "t t~ > g g g g", {"QCD": 0, "QED": 1, "HIG": 3}, id="trace-on-a-chain"
+    ),
+    pytest.param("t t~ > g g g g", {"QCD": 0, "QED": 2, "HIG": 2}, id="two-traces"),
+    pytest.param("g g > t t~ g g", {"QCD": 2, "QED": 1, "HIG": 1}, id="one-hig"),
+)
+
+
+@pytest.mark.parametrize("mode", ["compiled", "recurrence"])
+@pytest.mark.parametrize(("process", "orders"), _GROUPING_REQUESTS)
+def test_only_groupings_proved_rootless_leave_the_plan(
+    monkeypatch, process: str, orders, mode: str
+) -> None:
+    """The plan keeps every grouping of candidate closed traces except those
+    with more traces than the coupling-order limits allow scalar-HEFT
+    vertices (each trace needs its own ``H g g``-like vertex, HIG 1 each):
+    under HIG <= 1 ``g g > u u~ d d~ g g`` (QCD 2, QED 3) plans no two traces
+    beside its two lines, which no tree reaches (the compiled dry run refused
+    them while generation served the request). A trace may close through a
+    gluon between two Higgs attachments: ``t t~ > g g g g`` at QCD 0, QED 1,
+    HIG 3 (``t t~ > H*``, ``H* > g3 g*``, ``g* > g4 H*``, ``H* > g5 g6``) keeps
+    its two-trace grouping. The dry run and generation plan alike."""
+
+    import pyamplicol.generation.service as service
+    import pyamplicol.generation.singlet_exchange as singlet_exchange
+
+    seen: list[tuple[object, ...]] = []
+    original = service.closed_trace_groupings
+
+    def recorded(process_ir, *, model, max_coupling_orders):
+        result = original(
+            process_ir, model=model, max_coupling_orders=max_coupling_orders
+        )
+        seen.append((process_ir, model, max_coupling_orders, result))
+        return result
+
+    monkeypatch.setattr(service, "closed_trace_groupings", recorded)
+    config = _config(mode, "lc", orders)
+    with _plan_model(mode) as model:
+        Generator(config).plan(process, model=model)
+    assert seen
+    for process_ir, model, limits, groupings in seen:
+        analysis = singlet_exchange._analyse(
+            process_ir, model=model, max_coupling_orders=limits
+        )
+        candidates = singlet_exchange.disjoint_groupings(analysis.trace_groups)
+        assert groupings == tuple(
+            grouping for grouping in candidates if len(grouping) <= orders["HIG"]
+        )
+        if process == "t t~ > g g g g" and orders["HIG"] >= 2:
+            # Each pairing of the four gluons into two traces closes in a
+            # tree (the first pair on a gluon between two Higgs attachments).
+            for pairing in (((3, 4), (5, 6)), ((3, 5), (4, 6)), ((3, 6), (4, 5))):
+                assert pairing in groupings, pairing
+        if process == "t t~ > g g g g" and orders == {"QCD": 0, "QED": 1, "HIG": 3}:
+            assert len(groupings) == 10
+
+
 # --- four-Higgs contacts whose Higgs legs end in closed gluon traces --------
 #
 # ``h g > g g g g g`` (QCD 0, QED 2, HIG 3) joins three two-gluon traces
@@ -671,12 +1100,15 @@ def test_lines_and_traces_artifacts_declare_their_capability(generate, mode: str
 # its result in both input orders, and the selection of one owner per contact
 # saw two different colour states. The closed factors commute, so a state
 # lists them in one canonical order: each of the contact's leg assignments is
-# counted once (it weighted the contact 5/3 in every flow before).
+# counted once (it weighted the contact 5/3 in every flow before). The
+# compiled mode builds the contact by a partial and a final merge, each leg
+# assignment once (it dropped one in seven pairings before, weight 2/3).
 # References: MadGraph colour-flow amplitudes with a unit-weight contact
 # (``fixtures/tree/madgraph-heft-four-higgs-contact.json``).
 
 _CONTACT_MODES = (
     "recurrence",
+    "compiled",
     pytest.param("on-the-fly", marks=_NIGHTLY),
 )
 
@@ -743,8 +1175,10 @@ def test_identical_gluons_permute_the_flows_of_three_traces(
     ("process", "mode"),
     [
         pytest.param("t t~ > g g g g h", "recurrence"),
+        pytest.param("t t~ > g g g g h", "compiled"),
         pytest.param("t t~ > g g g g h", "on-the-fly", marks=_NIGHTLY),
         pytest.param("h g > g g g g g", "recurrence", marks=_NIGHTLY),
+        pytest.param("h g > g g g g g", "compiled", marks=_NIGHTLY),
         pytest.param("h g > g g g g g", "on-the-fly", marks=_NIGHTLY),
     ],
 )
@@ -764,9 +1198,11 @@ def test_four_higgs_contacts_on_closed_traces_match_madgraph_at_full_colour(
 
 # Four-Higgs contacts without closed traces (one, two and three internal Higgs
 # legs, and Higgs legs ending in gluon pairs without a trace beside them): the
-# values of the released version, at full colour, in both modes. The states
-# of these processes hold no closed trace, so the canonical order of closed
-# factors does not reach them.
+# values of the released version, at full colour, in every mode tested (one
+# value for all modes, or one per mode where the modes differ). The
+# states of these processes hold no closed trace, so the canonical order of
+# closed factors (and the compiled contact's leg assignments between closed
+# traces) does not reach them.
 _CONTACT_CONTROLS = (
     pytest.param(
         "heft",
@@ -786,10 +1222,33 @@ _CONTACT_CONTROLS = (
         (4.896353187796367e-17, 4.8297018433821835e-17, 7.192569596381225e-17),
         id="z-z-to-z-z-z-z-h",
     ),
+    # Regression values of the current engine, per mode. They differ between
+    # modes and from MadGraph by up to 1e-6: the three-gluon kernel drops
+    # terms that vanish only for a conserved parent current, and a gluon
+    # current holding a top propagator with a width is not conserved; which
+    # currents are parents depends on the closing leg, hence on the mode. The
+    # dedicated fix of that kernel replaces them by MadGraph's value in every
+    # mode.
     pytest.param(
         "sm",
         "t t~ > t t~ t t~ h",
-        (3.001149509279482e-14, 7.077229434161161e-14, 8.513556363213747e-14),
+        {
+            "recurrence": (
+                3.001149509279482e-14,
+                7.077229434161161e-14,
+                8.513556363213747e-14,
+            ),
+            "compiled": (
+                3.00114969167641e-14,
+                7.077226278088781e-14,
+                8.513556091234433e-14,
+            ),
+            "on-the-fly": (
+                3.001149509279482e-14,
+                7.077229434161166e-14,
+                8.513556363213753e-14,
+            ),
+        },
         id="t-t-to-t-t-t-t-h",
         marks=_NIGHTLY,
     ),
@@ -840,6 +1299,8 @@ def test_four_higgs_contacts_without_closed_traces_keep_their_values(
         ),
     )
     runtime = Runtime.load(tmp_path / "artifact")
+    if isinstance(released, dict):
+        released = released[mode]
     _assert_rows_close(
         _real(runtime.evaluate(_control_points(process))), released, process
     )

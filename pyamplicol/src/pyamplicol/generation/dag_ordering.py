@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from ..api.errors import GenerationError
@@ -436,17 +437,46 @@ def _sector_intermediate_order_words(
     representatives.  This retains the distinct cyclic classes needed by
     three or more open lines without creating duplicate physical sectors.
 
-    Non-LC recursion keeps one sector-private traversal.  For open lines this
-    is the authenticated canonical closure traversal, so intermediate currents
-    and the final sink use the same orientation without changing the public
+    Non-LC recursion keeps one sector-private traversal.  For open lines (also
+    those beside the closed traces of a lines-and-traces sector) this is the
+    authenticated canonical closure traversal, so intermediate currents and
+    the final sink use the same orientation without changing the public
     physical colour word.
     """
 
     physical_words = sector.color_words
+    if (
+        sector.kind == "lines-and-traces"
+        and len(sector.open_color_lines) > 1
+        and process is not None
+        and process.color_accuracy == "lc"
+    ):
+        # A leading-colour lines-and-traces sector is built on its own, with
+        # no block-order aliases: one traversal of its open lines does not
+        # hold every tree (three lines beside a trace lost and doubled trees).
+        # Its open lines take the compatible traversals of open-line sectors;
+        # the closed traces follow.
+        open_lines = replace(sector, kind="open-lines", closed_traces=())
+        return (
+            *_sector_intermediate_order_words(
+                open_lines, include_compatible_traversals=True, process=process
+            ),
+            *sector.closed_traces,
+        )
     if not include_compatible_traversals:
-        if sector.kind == "open-lines" and process is not None:
+        if (
+            sector.kind in {"open-lines", "lines-and-traces"}
+            and sector.open_color_lines
+            and process is not None
+        ):
+            # The open lines of a lines-and-traces sector (its first word; the
+            # closed traces follow) close on the same canonical traversal.
             canonical_word = sector.canonical_closure_traversal_word(process)
-            return (canonical_word,) if canonical_word else physical_words
+            return (
+                (canonical_word, *physical_words[1:])
+                if canonical_word
+                else physical_words
+            )
         return physical_words or sector.admissible_traversal_words
     if sector.kind != "open-lines" or not physical_words or not physical_words[0]:
         return physical_words or sector.admissible_traversal_words
