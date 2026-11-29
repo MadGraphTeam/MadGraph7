@@ -937,22 +937,29 @@ class BuiltinSMLoweringMixin:
         left_dot_slot = mink(f"{dummy_prefix}_left_dot")
         right_dot_slot = mink(f"{dummy_prefix}_right_dot")
         prefactor = _exact_imaginary_inverse_sqrt_two()
+        two = Expression.num(2.0)
 
+        # The complete Yang-Mills current in three dot products
+        # (``_expr_three_vector_current``):
+        # (l.r)(p_l - p_r) + (l.(p_l + 2 p_r)) r - (r.(2 p_l + p_r)) l.
         return prefactor * (
             metric(left_slot, right_slot).to_expression()
             * (
                 left_momentum(output_slot).to_expression()
                 - right_momentum(output_slot).to_expression()
             )
-            + Expression.num(2.0)
+            + metric(left_slot, left_dot_slot).to_expression()
             * (
-                metric(left_slot, left_dot_slot).to_expression()
-                * right_momentum(left_dot_slot).to_expression()
-                * metric(right_slot, output_slot).to_expression()
-                - metric(right_slot, right_dot_slot).to_expression()
-                * left_momentum(right_dot_slot).to_expression()
-                * metric(left_slot, output_slot).to_expression()
+                left_momentum(left_dot_slot).to_expression()
+                + two * right_momentum(left_dot_slot).to_expression()
             )
+            * metric(right_slot, output_slot).to_expression()
+            - metric(right_slot, right_dot_slot).to_expression()
+            * (
+                two * left_momentum(right_dot_slot).to_expression()
+                + right_momentum(right_dot_slot).to_expression()
+            )
+            * metric(left_slot, output_slot).to_expression()
         )
 
     def gluon_propagator_tensor_data(

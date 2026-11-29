@@ -2585,9 +2585,9 @@ class LoopSlice:
                     model, request, (blocks.born_dag, blocks.blocks_dag), fixed
                 )
             # Trees that propagate a coloured particle with a width (or a
-            # model-supplied propagator) take the full tree kernels: the
-            # transverse Yang-Mills ones are then not the Feynman rules
-            # (design §3.2 item 2, §6.1). Everything below uses that model.
+            # model-supplied propagator) need the full tree kernels, the only
+            # ones every model lowers (design §3.2 item 2, §6.1). Everything
+            # below uses that model.
             # LC and NLC need N_c-exact tree blocks: refused before any family
             # or export (``refusals``, listed; every block set the slice uses
             # passes here).

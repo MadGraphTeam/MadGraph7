@@ -456,11 +456,10 @@ def test_lowered_model_compile_is_cached_by_content(
     entry.write_text("{", encoding="utf-8")
     assert compile_ir() == cold and calls == ["full"]
     assert compile_ir() == cold and calls == ["full"]
-    assert compile_ir("transverse").tree_kernel_variant == "transverse"
     fewer = {**payload, "vertex_rules": payload["vertex_rules"][:-1]}
     assert len(compile_ir(data=fewer).vertex_terms) < len(cold.vertex_terms)
-    assert calls == ["full", "transverse", "full"]
-    assert len(list(tmp_path.glob(f"*{COUNTERTERM_IR_CACHE_SUFFIX}"))) == 3
+    assert calls == ["full", "full"]
+    assert len(list(tmp_path.glob(f"*{COUNTERTERM_IR_CACHE_SUFFIX}"))) == 2
 
 
 @pytest.mark.loop_fast

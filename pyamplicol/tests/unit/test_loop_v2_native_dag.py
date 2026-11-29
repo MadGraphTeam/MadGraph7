@@ -53,7 +53,7 @@ from pyamplicol.loops.v2.blocks import (
 from . import test_dag_equivalence_contract_classes as contract_classes
 from .test_loop_v2_ct_two_point import two_point_model  # noqa: F401 (fixture)
 
-VARIANTS = ("transverse", "full")
+VARIANTS = ("full",)
 
 
 def _flag(on):
@@ -171,7 +171,7 @@ def test_python_dag_round_trips_through_the_columns(models):
     handle = dag_input.NativeDag.from_dag(python, model)
     assert handle.columns() == data
     assert handle.decode() == python
-    assert handle.blocks("transverse") == _blocks(python, model, "transverse")
+    assert handle.blocks("full") == _blocks(python, model, "full")
 
 
 @pytest.mark.loop_fast

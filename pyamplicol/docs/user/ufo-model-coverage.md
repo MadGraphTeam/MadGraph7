@@ -197,7 +197,7 @@ carry a `ValueError` message instead of a code; they are marked below.
 | Widths | supported | fixed-width Breit-Wigner denominators only; zero widths are fine; complex masses are rejected. |
 | Mass class | conditional | fixed by the restriction used at generation; runtime cards change values within that form, and setting a massive particle's mass to zero at runtime is not guarded. |
 | Custom propagators | conditional | numerator and denominator must both be defined, use only the accepted tensors and registered functions, and lower exactly to the particle's component count; no gauge conversion is applied. |
-| Disabled shortcuts | conditional | a custom propagator switches off the Weyl projection, transverse Yang-Mills lowering, Fierz auxiliary currents, reflection certificates and Goldstone removal for that particle. |
+| Disabled shortcuts | conditional | a custom propagator switches off the Weyl projection, Fierz auxiliary currents, reflection certificates and Goldstone removal for that particle. |
 | Custom propagator coverage | conditional | plumbed through all execution modes but not exercised end to end by the test suite. |
 | Ghost propagators | ignored | none; ghosts never propagate in tree amplitudes. |
 | Non-propagating particles | conditional | excluded from external states but not from internal lines. |

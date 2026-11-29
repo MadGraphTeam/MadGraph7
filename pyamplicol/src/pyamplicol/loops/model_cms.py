@@ -971,7 +971,7 @@ def complex_mass_model(
     )
     ir, _entry = _counterterm_ir(
         payload,
-        tree_kernel_variant="transverse",
+        tree_kernel_variant="full",
         u1_projected_vertices=frozenset(),
         cache_dir=cache_dir,
         gauge=compiled.ir.gauge,

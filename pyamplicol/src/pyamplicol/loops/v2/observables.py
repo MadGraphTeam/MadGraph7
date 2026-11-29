@@ -25,9 +25,9 @@ colour-basis elements on the Born (bra) side.
   wavefunction of their legs in the Born and in every block (the tree runtime's
   source slots, crossing phase applied once, nothing else); each source leg
   keeps one helicity row. Spin sources need the full tree kernels (blocks with
-  a non-transverse source, ``blocks.KERNEL_VARIANT_BY_BLOCK_CLASS``), so a slice
-  declaring spin classes is generated on ``compile_tree_kernel_variant(...,
-  "full")``.
+  a non-transverse source, ``blocks.KERNEL_VARIANT_BY_BLOCK_CLASS``), the only
+  ones every model lowers; a slice declaring spin classes is generated on
+  ``compile_tree_kernel_variant(..., "full")``.
 * **Asymmetric Ward mode** (§8.4, oracle O10). The Born bra keeps physical
   polarisations; blocks, counterterm currents and the field insertions' Born
   amplitudes (the loop side) read epsilon_j -> c p_j for one vector leg j and
