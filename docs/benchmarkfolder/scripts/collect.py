@@ -5,6 +5,10 @@
         --timing DIR_WITH_TIMING_JSONS --reducers REDUCERS.json \\
         --git REVISION
 
+Each option writes its data/*.json only; meta.json is always rewritten
+(--git, --date). --loop-induced research/loop_induced/data and --decays
+research/onium_decay/data read the results of those research folders.
+
 validation: the output of tools/onia_loop_validate.py (all cases);
 validation-extra: runs of tools/onia_loop_validate.py with an unpinned TIRust
           build (--tirust, --tirust-label), listed after the pinned row of the
@@ -114,6 +118,19 @@ STATUS_LINES = [
     'tested; for unequal constituent masses ($B_c$) the virtual has no self-like pole, as eq. (B.2) '
     'says; `ONIA_IR_POLES` now has none either (it kept the self term and LDME '
     'counterterm of arXiv:2402.19221, off by up to 90% for a $B_c$ octet).',
+    '*Decays of bound states* (@decays): S and P waves, singlets and octets, and a P wave into '
+    'a P wave. The textbook corrections of $eta_c$, $J\\/psi$, $chi_(c 0)$, $chi_(c 2)$ at rest '
+    'and boosted; He and Huang\'s $H -> l^+ l^- gamma$ widths, LO to every digit (their photon '
+    'cut read as $m_(12) < m_H - E_"cut"$) and NLO within their rounding with one $alpha_s$ per '
+    'state; the octets equal to their time-reversed productions to $10^(-12)$; the poles as '
+    'predicted, with the $P -> S$ and dipole-dipole terms of P-wave decays.',
+    '*Loop-induced processes* (@li, `[sqrvirt=QCD]`): S waves, a P wave and two P waves, at rest '
+    'and boosted, in both loop directions and in quadruple precision to $10^(-12)$; '
+    '$g g -> J\\/psi thin Upsilon$ agrees with HELAC-Onia within MadLoop\'s estimate (quadruple '
+    'precision to $10^(-12)$); the P waves agree with finite differences to $10^(-8)$ at the best '
+    'step; with two '
+    'P waves the dipole-dipole pole, and the $P -> S$ terms of octets, are as predicted to '
+    '$10^(-10)$, and `ONIA_NRQCD_CT` (added by `SLOOPMATRIX` with an option) cancels them.',
     '*Every example on TIRust da7902b* with the bridge patch v16 (@v16all): every point the '
     'old pin refused is served and stable, and the other results reproduce their records. '
     'With $b$ and $t$ excluded from the loops (now the setup of @tab:mg255), the 2.5.5 comparison '
@@ -148,8 +165,9 @@ OPEN_ITEMS = [
     'quadruple precision (every point right). da7902b serves them too: the $J\\/psi$, $Upsilon$ '
     'ones are rescued in quadruple precision, the $eta_c$, $eta_b$ ones are within $10^(-5)$ in '
     'double precision (@v16all).',
-    '*Loop-induced processes* with bound states; the FKS integration on `onia_fks` '
-    '(its `BinothLHA` can call this virtual).',
+    '*FKS integration* on `onia_fks` (its `BinothLHA` can call this virtual, decays '
+    'included). The bound-state loop outputs have no Python (f2py) wrapper: `check_sa` and the '
+    'points driver of `tools/onia_loop_check.py` only.',
     '*80-bit switch:* the bridge patch v2 (inputs as hi + lo words, check pass at the input '
     'precision) into MadGraph, then the TIRust pin with it (@ep).',
     '*Two P-wave bound states:* two dotted propagators are pinned (`6ba4b53` serves '
@@ -959,6 +977,193 @@ def summarize_psi_chic(folder, pattern='psi_chic_%d.json'):
     return rows
 
 
+# Typst math labels of the loop-induced and decay cases
+LI_LABELS = {
+    'ups_etac_a': r'Upsilon -> eta_c thin gamma',
+    'gg_jpsi_ups': r'g g -> J\/psi thin Upsilon',
+    'chib0_jpsi_a': r'chi_(b 0) -> J\/psi thin gamma',
+    'chib1_jpsi_a': r'chi_(b 1) -> J\/psi thin gamma',
+    'chib2_jpsi_a': r'chi_(b 2) -> J\/psi thin gamma',
+    'ups_chic0_a': r'Upsilon -> chi_(c 0) thin gamma',
+    'ups_chic2_a': r'Upsilon -> chi_(c 2) thin gamma',
+    'chib0_hc_a': r'chi_(b 0) -> h_c thin gamma',
+    'chib2_hc_a': r'chi_(b 2) -> h_c thin gamma',
+    'chib0_etac8_g': r'chi_(b 0) -> c overline(c) thin [""^1 P_1^((8))] thin g',
+    'hb_jpsi8_g': r'h_b -> c overline(c) thin [""^3 P_0^((8))] thin g',
+    'ups8_etac8_g': r'b overline(b) thin [""^3 P_0^((8))] -> c overline(c) thin [""^1 P_1^((8))] thin g',
+    'gg_hc_hb': r'g g -> h_c thin h_b',
+}
+DECAY_LABELS = {
+    '1s08_gg': r'c overline(c) thin [""^1 S_0^((8))] -> g g',
+    '3s18_uu': r'c overline(c) thin [""^3 S_1^((8))] -> u overline(u)',
+    '3p08_gg': r'c overline(c) thin [""^3 P_0^((8))] -> g g',
+    '3p28_gg': r'c overline(c) thin [""^3 P_2^((8))] -> g g',
+    '1s08_uug': r'c overline(c) thin [""^1 S_0^((8))] -> u overline(u) g',
+    '3s18_ggg': r'c overline(c) thin [""^3 S_1^((8))] -> g g g',
+    '3p18_uug': r'c overline(c) thin [""^3 P_1^((8))] -> u overline(u) g',
+    'ups3p08_3p08c_aa': r'b overline(b) thin [""^3 P_0^((8))] -> c overline(c) thin [""^3 P_0^((8))] thin gamma gamma',
+    'ups3p08_chic0_ag': r'b overline(b) thin [""^3 P_0^((8))] -> chi_(c 0) thin gamma g',
+    'chib0_chic0_gg': r'chi_(b 0) -> chi_(c 0) thin g g',
+    'etac': 'eta_c', 'chic0': 'chi_(c 0)', 'chic1': 'chi_(c 1)', 'chic2': 'chi_(c 2)',
+}
+
+
+def _rel(a, b):
+    return abs(a / b - 1.) if b else abs(a)
+
+
+def _parse_fd(path):
+    """The blocks of research/loop_induced/pw_fd.py's output: per case and
+    differentiated pair K, the step h and the colour-weighted deviation of
+    the finite-difference amplitudes from the dual ones (and of their 1/eps
+    part, for two P waves)."""
+    import re
+    blocks = []
+    for line in open(path):
+        m = re.match(r'#### (\w+) \(K=(\d)(?:, companion (.*))?\)', line)
+        if m:
+            blocks.append(dict(name=m.group(1), label=LI_LABELS[m.group(1)], K=int(m.group(2)),
+                               companion=m.group(3), h=[], finite=[], single=[]))
+            continue
+        m = re.match(r'h = (\S+) GeV: colour-weighted amplitudes \|W_FD - W_dual\|/\|W_dual\| (\S+);',
+                     line)
+        if m and blocks:
+            blocks[-1]['h'].append(float(m.group(1)))
+            blocks[-1]['finite'].append(float(m.group(2)))
+            continue
+        m = re.match(r'\s+1/eps: colour-weighted amplitudes (\S+);', line)
+        if m and blocks:
+            blocks[-1]['single'].append(float(m.group(1)))
+    return blocks
+
+
+def summarize_loop_induced(folder):
+    """Loop-induced processes (research/loop_induced/data): li_check.py's
+    frames, loop directions, quadruple precision, poles and helicity sums;
+    g g > Jpsi Upsilon against HELAC-Onia; the P waves against finite
+    differences (pw_fd.py); the predicted poles of two P waves."""
+    import re
+    li = json.load(open(os.path.join(folder, 'li_results.json')))
+    cases = []
+    for name in ('ups_etac_a', 'chib0_jpsi_a', 'chib0_hc_a', 'gg_jpsi_ups'):
+        c = li[name]
+        d = c['default']
+        n = len(d) // 2
+        rest, moved = d[:n], d[n:]
+        row = dict(name=name, label=LI_LABELS[name], process=c['process'], finite=rest[0]['finite'],
+                   frames=max(_rel(m['finite'], r['finite']) for r, m in zip(rest, moved)),
+                   directions=max(_rel(c['mode%d' % m][k]['finite'], rest[k]['finite'])
+                                  for m in (1, 2) for k in range(n)),
+                   qp=max(_rel(c['mode4'][k]['finite'], rest[k]['finite']) for k in range(n)),
+                   codes=sorted({r['ret_code'] for r in d}),
+                   helicities=_rel(sum(c['hel']['configs']) / c['hel']['helavg'], c['hel']['sum']))
+        every = d + [r for m in (1, 2, 4) for r in c['mode%d' % m]]
+        if 'predicted_single' in d[0]:
+            row.update(single=rest[0]['single'] / rest[0]['finite'],
+                       double=rest[0]['double'] / rest[0]['finite'],
+                       pole_prediction=max(max(_rel(r['single'], r['predicted_single']),
+                                               _rel(r['double'], r['predicted_double']))
+                                           for r in every))
+        else:
+            row.update(poles=max((abs(r['single']) + abs(r['double'])) / abs(r['finite'])
+                                 for r in every))
+        cases.append(row)
+    helac = []
+    for name, p in json.load(open(os.path.join(folder, 'helac_psiY.json')))['points'].items():
+        helac.append(dict(name=name, sqrt_s=p['sqrt_s'], code=p['ret_code'], accuracy=p['accuracy'],
+                          deviation=p['madloop'] / p['helac_mg0'] - 1.,
+                          qp=(p['madloop_qp'] / p['helac_mg0'] - 1.) if 'madloop_qp' in p else None,
+                          gluon_mass=p['helac_mg1e10'] / p['helac_mg0'] - 1.))
+    helac.sort(key=lambda r: (r['sqrt_s'], r['name']))
+    poles = {}
+    pat = re.compile(r'mode\s+(-?\d+)\s+(rest|moved)?\s*\|M\|\^2 (\S+) 1/eps (\S+) pred (\S+) '
+                     r'\((\S+)\)\s*\|?\s*1/eps\^2 (\S+) pred (\S+) \((\S+)\) code (\d+)')
+    name = None
+    for line in open(os.path.join(folder, 'pw2_poles_predicted.txt')):
+        m = re.match(r'== (\w+)', line)
+        if m:
+            name = m.group(1)
+            continue
+        m = pat.search(line)
+        if not m or name is None:
+            continue
+        mode, frame = int(m.group(1)), m.group(2) or 'rest'
+        msq, single, double = float(m.group(3)), float(m.group(4)), float(m.group(7))
+        row = poles.setdefault(name, dict(name=name, label=LI_LABELS[name], finite=msq,
+                                          single=single / msq, double=double / msq, codes=[]))
+        key = 'qp' if mode == 4 else 'dp_%s' % frame
+        dev = row.setdefault(key, [0., 0.])
+        row[key] = [max(dev[0], abs(float(m.group(6)))), max(dev[1], abs(float(m.group(9))))]
+        if int(m.group(10)) not in row['codes']:
+            row['codes'].append(int(m.group(10)))
+    return dict(cases=cases, helac=helac, poles=list(poles.values()),
+                fd1=_parse_fd(os.path.join(folder, 'pw_fd_results.txt')),
+                fd2=_parse_fd(os.path.join(folder, 'pw2_fd_results.txt')))
+
+
+def summarize_decays(folder):
+    """One-loop decays of bound states (research/onium_decay/data): the
+    He-Huang widths of H -> l+ l- gamma (hh.py, the m12 cut), the
+    colour-octet decays against the time-reversed productions (octet.py),
+    and the P-wave decays into a P-wave state (ppwave.py)."""
+    alpha = json.load(open(os.path.join(folder, 'hh_alpha_fit.json')))
+    hh = [dict(state=e['state'], label=DECAY_LABELS[e['state']], lepton=e['lepton'],
+               cut=float(e['cut']), LO=e['LO'], LO_HH=e['LO_HH'], NLO=e['LO'] + alpha[e['state']]['alpha_s'] * e['C'],
+               NLO_HH=e['NLO_HH'], NLO_nf4=e['NLO_nf4'], K=e['K'], max_pole=e['max_pole'],
+               points=sum(e['codes'].values()), stable=e['codes'].get('213', 0))
+          for e in json.load(open(os.path.join(folder, 'hh_summary_mhcut.json')))]
+    fits = [dict(state=s, label=DECAY_LABELS[s], alpha_s=a['alpha_s'], nf4=a['nf4'],
+                 max_res=a['max_res']) for s, a in alpha.items()]
+    oc = json.load(open(os.path.join(folder, 'octet_results.json')))
+    two_body, three_body = [], []
+    for name, r in oc.items():
+        if name.startswith('_'):
+            continue
+        if 'production' in r:
+            dec, prod = r['decay'], r['production']
+            every = dec + prod
+            two_body.append(dict(
+                name=name, label=DECAY_LABELS[name], finite=dec[0]['finite_norm'],
+                vs_production=max(_rel(a['finite_norm'], b['finite_norm']) for a, b in zip(dec, prod)),
+                frames=_rel(dec[1]['finite_norm'], dec[0]['finite_norm']),
+                poles=max(max(_rel(a['single_norm'], a['predicted_single_norm']),
+                              _rel(a['double_norm'], a['predicted_double_norm'])) for a in every),
+                born_vs_tree=_rel(dec[0]['born'], r['tree_born']),
+                single=dec[0]['single_norm'], double=dec[0]['double_norm']))
+        else:
+            pts = r['points']
+            three_body.append(dict(
+                name=name, label=DECAY_LABELS[name], finite=pts[0]['finite_norm'],
+                single=pts[0]['single_norm'], double=pts[0]['double_norm'],
+                poles=max(max(_rel(a['single_norm'], a['predicted_single_norm']),
+                              _rel(a['double_norm'], a['predicted_double_norm'])) for a in pts),
+                accuracy=max(a['accuracy'] for a in pts)))
+    pp = json.load(open(os.path.join(folder, 'ppwave_results.json')))
+    pp_rows = []
+    for name in ('ups3p08_3p08c_aa', 'ups3p08_chic0_ag', 'chib0_chic0_gg'):
+        r = pp[name]
+        d = r['default']
+        n = len(d) // 2
+        rest, moved = d[:n], d[n:]
+        diff = lambda a: abs(a['single_norm'] - a['predicted_single_norm'])
+        row = dict(name=name, label=DECAY_LABELS[name], process=r['process'],
+                   born_vs_tree=max(_rel(a['born'], t) for a, t in zip(rest, r['tree_born'])),
+                   single=[a['single_norm'] for a in rest], double=[a['double_norm'] for a in rest],
+                   dp_rest=[diff(a) for a in rest], dp_moved=[diff(a) for a in moved],
+                   terms=[[t['T1'], t['T2'][0], t['T2'][1], t['T3']] for t in r['terms']],
+                   finite=[a['finite_norm'] for a in rest],
+                   frames=max(_rel(m['finite_norm'], a['finite_norm']) for a, m in zip(rest, moved)),
+                   directions=max(_rel(r['mode1'][k]['finite_norm'], r['mode2'][k]['finite_norm'])
+                                  for k in range(n)),
+                   accuracy=max(a['accuracy'] for a in d))
+        if 'mode4' in r:
+            row.update(qp=[diff(a) for a in r['mode4']],
+                       qp_finite=max(_rel(a['finite_norm'], q['finite_norm'])
+                                     for a, q in zip(rest, r['mode4'])))
+        pp_rows.append(row)
+    return dict(hh=hh, fits=fits, two_body=two_body, three_body=three_body, ppwave=pp_rows)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--validation')
@@ -969,6 +1174,8 @@ def main():
     parser.add_argument('--pwave', help='data/raw/pwave')
     parser.add_argument('--two-pwave', help='data/raw/two_pwave')
     parser.add_argument('--v16all', help='data/raw/v16all (the examples on TIRust da7902b + v16)')
+    parser.add_argument('--loop-induced', help='research/loop_induced/data')
+    parser.add_argument('--decays', help='research/onium_decay/data')
     parser.add_argument('--git', default='')
     parser.add_argument('--date', default='')
     args = parser.parse_args()
@@ -1018,6 +1225,12 @@ def main():
     if args.v16all:
         with open(os.path.join(DATA, 'v16all.json'), 'w') as f:
             json.dump(summarize_v16all(args.v16all), f, indent=1)
+    if args.loop_induced:
+        with open(os.path.join(DATA, 'loop_induced.json'), 'w') as f:
+            json.dump(summarize_loop_induced(args.loop_induced), f, indent=1)
+    if args.decays:
+        with open(os.path.join(DATA, 'decays.json'), 'w') as f:
+            json.dump(summarize_decays(args.decays), f, indent=1)
     meta = dict(
         revision=args.git, date=args.date, host='AMD EPYC 9754 (shared host)',
         baseline=BASELINE, commits=commits(BASELINE), decisions=DECISIONS,

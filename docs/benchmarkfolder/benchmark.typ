@@ -13,6 +13,8 @@
 #let pw = json("data/pwave.json")
 #let stab = json("data/stability.json")
 #let two = json("data/two_pwave.json")
+#let li = json("data/loop_induced.json")
+#let dk = json("data/decays.json")
 
 #show: report-style.with(
   title: "MadLoop for quarkonium at one loop — validation, reducers and performance",
@@ -43,8 +45,10 @@ is absent in dimensional regularisation (it is part of the long-distance
 matrix element). The bound states are those of the tree-level implementation
 (arXiv:2510.26773, arXiv:2607.26739) and the model is `loop_sm_onia`, the
 `loop_sm` UFO model with the Fock states of `sm_onia`. A process may also have
-one P-wave bound state (@pwave), and the S-wave onium + jet virtuals are compared
-with those of the MG5 2.5.5 onia outputs (@mg255).
+one P-wave bound state (@pwave) or two (@twopw), and the S-wave onium + jet
+virtuals are compared with those of the MG5 2.5.5 onia outputs (@mg255). A bound
+state may also decay (@decays), and processes whose lowest order is one loop
+are computed with bound states too (@li).
 
 #let analytic = val.filter(c => c.reference != none and c.at("status", default: "ok") == "ok")
 // The target: 1e-8, the precision of the published value (e+ e- K factors),
@@ -886,6 +890,245 @@ The numbers:
   da7902b's within their accuracy estimates.
 ]
 
+= Decays of bound states <decays>
+
+MadLoop computes the one-loop virtual of the decay of an S- or P-wave bound
+state, colour singlet or octet, alone in the initial state
+(`generate etac(1|1S01) > a a [virt=QCD]`; `docs/onia_loop.md`, "Decays").
+Its tree level is that of the onia decays: the incoming constituents carry
+$P\/2$ each, with an incoming spin projector, for a P wave the incoming
+polarisation vectors as directions of the relative momentum, and the decay
+LDME of `Block ldme_decay`. The momenta are on shell with the bound-state
+mass $m_1 + m_2$.
+- *Poles.* `ONIA_IR_POLES` takes the decaying state as incoming: a singlet
+  has no colour links, an octet is a massive adjoint particle, and the
+  $P -> S$ term of a decaying P wave is that of the production with momentum
+  $-P$.
+- *Rest frame and quadruple precision.* A decay is right at rest and
+  boosted, in double and quadruple precision; the QP point improvement puts
+  the decaying state exactly on its mass shell. A P-wave state almost at
+  rest ($0 < |p| < 10^(-6) E$, as after a boost in FKS) is put exactly at
+  rest: there the P-wave derivative lost $epsilon_"mach" E\/|p|$ in
+  cancellations ($chi_(c 0) -> g g$: 15% at $|p| = 10^(-15) E$).
+- *Acceptance test* (`test_quarkonium_decay_loop_standalone`): the textbook
+  corrections $1 - (20 - pi^2)\/3 dot alpha_s\/pi$ ($eta_c -> gamma gamma$),
+  $1 - 16\/3 dot alpha_s\/pi$ ($J\/psi -> e^+ e^-$, $chi_(c 2) -> gamma gamma$)
+  and $1 + (pi^2\/3 - 28\/9) alpha_s\/pi$ ($chi_(c 0) -> gamma gamma$), at
+  rest and boosted, with vanishing poles; the octets against their
+  productions; the poles of $eta_c -> g g$, $J\/psi -> g g g$,
+  $chi_(c 0) -> g g$ and $chi_(c 1) -> u overline(u) g$ against
+  `ONIA_IR_POLES`.
+
+== $H -> l^+ l^- gamma$ against He and Huang <hh>
+
+He and Huang (arXiv:2608.23439) give the NLO QCD widths of $eta_c$ and
+$chi_(c J) -> l^+ l^- gamma$, $l = e, mu$, with photon-energy cuts of 100,
+300 and 500 MeV. With their inputs ($alpha = 1\/137$, $m_Q = m_H\/2$ with the
+PDG masses, $|R_S (0)|^2 = 0.810$ GeV#super[3], $|R'_P (0)|^2 = 0.075$
+GeV#super[5], $mu_R = m_H$, photon exchange only), MadLoop's $|M|^2$ is
+integrated over the lepton-pair mass $m_(12)$ and the lepton angle
+(`research/onium_decay/hh.py`, Gauss–Legendre, 384 points per channel). Every
+point is stable in double precision, and the poles are at most
+#sci(calc.max(..dk.hh.map(r => r.max_pole))) of the Born. The virtual is
+linear in $alpha_s$: NLO = LO $(1 + K alpha_s\/pi)$.
+- *The cut.* Their tables follow from $m_(12) < m_H - E_"cut"$ (@tab:hh). With
+  $E_gamma > E_"cut"$ in the rest frame of $H$ ($m_(12)^2 < m_H^2 - 2 m_H E_"cut"$,
+  their text), their 300 and 500 MeV entries are up to 7% higher, already at LO.
+  The $eta_c$ LO also equals their eq. (14a), integrated on the same grid.
+- *NLO.* Their $alpha_s$ is not stated. One $alpha_s$ per state reproduces
+  all their NLO entries within their rounding (the largest residual is
+  #fixed(calc.max(..dk.fits.map(f => f.max_res)), 2) half-units of their last
+  digit), and it is the one-loop running from $alpha_s (m_Z) = 0.118$ with
+  four flavours (in brackets):
+  #dk.fits.map(f => [#eval(f.label, mode: "math") #fixed(f.alpha_s, 4) (#fixed(f.nf4, 4))]).join(", ").
+  The $chi_(c 0)$ and $chi_(c 1)$ corrections are small, so their $alpha_s$
+  is loosely determined.
+
+#figure(caption: [$H -> l^+ l^- gamma$ (widths in eV) with the photon cut as $m_(12) < m_H - E_"cut"$: MadLoop's LO and He and Huang's, the NLO with the fitted $alpha_s$ of the state and theirs, the NLO with $alpha_s$ run at one loop with four flavours, and the coefficient $K$ of NLO = LO $(1 + K alpha_s\/pi)$. For comparison, $eta_c -> gamma gamma$ has $K = -(20 - pi^2)\/3 = -3.377$.])[
+  #tstyle(table(columns: 9,
+    stroke: tstroke, fill: thead-fill, align: (left, center, right, right, right, right, right, right, right),
+    [State], [$l$], [$E_"cut"$ (MeV)], [LO], [LO HH], [NLO], [NLO HH], [NLO, running], [$K$],
+    ..dk.hh.map(r => (lbl(r), eval(r.lepton, mode: "math"), str(int(calc.round(r.cut * 1000))),
+      sig(r.LO), str(r.LO_HH), sig(r.NLO), str(r.NLO_HH), sig(r.NLO_nf4), dec(r.K, 3))).flatten()))
+] <tab:hh>
+
+== Colour octets and a P wave into a P wave <octdecay>
+
+#figure(caption: [Colour-octet $1 -> 2$ decays at rest and boosted against the time-reversed $2 -> 1$ productions (`research/onium_decay/octet.py`, $mu = M = 3.1$ GeV): the finite part per Born $alpha_s\/2pi$, and the largest relative deviation of the decay from the production, of the boosted from the rest-frame decay, of the poles from `ONIA_IR_POLES` and of the Born from the tree-level decay output.])[
+  #tstyle(table(columns: 6,
+    stroke: tstroke, fill: thead-fill, align: (left, right, right, right, right, right),
+    [Decay], [finite part], [vs production], [boosted vs rest], [poles vs prediction], [Born vs tree],
+    ..dk.two_body.map(r => (lbl(r), dec(r.finite, 9), sci(r.vs_production), sci(r.frames),
+      sci(r.poles), sci(r.born_vs_tree))).flatten()))
+] <tab:octdecay>
+
+The $1 -> 3$ octet decays, boosted, have the poles of `ONIA_IR_POLES`:
+#dk.three_body.map(r => [#lbl(r) to #sci(r.poles)]).join(", "). The last one
+has the $P -> S$ terms of a decaying octet, to the S-wave singlet and octet
+states.
+
+At leading order in $v$ a P-wave pair does not couple to a single gluon or
+photon, so a P wave decays into a P wave with two bosons in the final state;
+the $1 -> 2$ decays vanish at tree level (MadLoop's Born and the tree-level
+output give $10^(-40)$). The two-state layer (@twopw) takes the decaying state
+as for one P wave; in the dipole-dipole exchange its dipole charge changes
+sign, and an incoming–outgoing pair has no $i pi$ term
+(`research/onium_decay/ppwave.py`, $m_b = 4.7$, $m_c = 1.55$ GeV,
+$mu = M = 9.4$ GeV, two points at rest and boosted).
+
+#figure(caption: [P waves into P waves: the 1/ε coefficient per Born $alpha_s\/2pi$ at the two points at rest; its terms in `ONIA_IR_POLES`: T1 the colour-linked Borns, T2 the $P -> S$ terms of the decaying and of the produced state, T3 the dipole-dipole exchange; and the computed minus the predicted coefficient, at rest and boosted in double precision and at rest in quadruple precision. The Born equals the tree-level decay output to #sci(calc.max(..dk.ppwave.map(r => r.born_vs_tree))) in every case.])[
+  #tstyle(table(columns: 8,
+    stroke: tstroke, fill: thead-fill, align: (left, right, right, right, right, right, right, right),
+    [Decay, point], [1/ε], [T1], [T2], [T3], [DP rest], [DP boosted], [QP],
+    ..dk.ppwave.map(r => range(r.single.len()).map(k => (
+      [#lbl(r), #(k + 1)], dec(r.single.at(k), 3), dec(r.terms.at(k).at(0), 2),
+      [#dec(r.terms.at(k).at(1), 2), #dec(r.terms.at(k).at(2), 2)], dec(r.terms.at(k).at(3), 2),
+      sci(r.dp_rest.at(k)), sci(r.dp_moved.at(k)),
+      if "qp" in r { sci(r.qp.at(k)) } else [—]))).flatten().flatten()))
+] <tab:ppdecay>
+
+- *The terms.* In the $""^3 P_0^((8)) -> ""^3 P_0^((8))$ decay the $P -> S$
+  terms vanish for equal masses (only the $T$ structure links the two
+  octets), and the dipole-dipole term is most of the pole. In
+  $chi_(b 0) -> chi_(c 0) thin g g$ a wrong sign of T3 would be off by 45 at
+  the second point, and one of the decaying state's $P -> S$ term by 17.
+- *The finite part.* #dk.ppwave.map(r => [#lbl(r): rest and boosted agree to
+  #sci(r.frames), the loop directions to #sci(r.directions)#if "qp_finite" in r [, double and
+  quadruple precision to #sci(r.qp_finite)]]).join("; "), within MadLoop's
+  accuracy estimates (up to #sci(calc.max(..dk.ppwave.map(r => r.accuracy)))).
+
+= Loop-induced processes <li>
+
+A process whose lowest order is one loop, generated with `[sqrvirt=QCD]`,
+may have S-wave bound states and at most two P-wave bound states, produced or
+decaying (`docs/onia_loop.md`, "Loop-induced processes";
+`research/loop_induced`). MadLoop projects the loop amplitudes of every
+constituent helicity configuration on the bound states and then squares
+them: for a P wave the derivative and the value of every loop amplitude, for
+two P waves their four components. The colour projection removes tree-level
+diagrams that MadGraph keeps (the one-gluon diagrams of
+$Upsilon -> eta_c thin gamma$), and the coupling orders leave out a genuine
+tree level (QED=1 here: no photon exchange). `[virt=QCD]` of a process whose
+Born vanishes by colour is refused at output, pointing to `[sqrvirt=QCD]`, and
+`[sqrvirt=QCD]` of a process with a Born warns.
+
+#figure(caption: [Loop-induced processes (`research/loop_induced/li_check.py`; two points at rest and boosted, $m_b = 4.7$, $m_c = 1.55$ GeV; $g g -> J\/psi thin Upsilon$ at $sqrt(s) = 20$ GeV): $|M|^2$, the largest relative deviation of the boosted from the rest-frame result, of the two loop directions (`CTModeRun` 1, 2) and of quadruple precision (4) from the default, the poles per $|M|^2$ (with two P waves, the deviation of the computed poles from the prediction), the sum of the physical helicity configurations against the summed result, and the return codes.])[
+  #tstyle(table(columns: 8,
+    stroke: tstroke, fill: thead-fill, align: (left, right, right, right, right, right, right, center),
+    [Process], [$|M|^2$], [boosted], [directions], [QP], [poles], [helicities], [code],
+    ..li.cases.map(r => (lbl(r), sci(r.finite, d: 6), sci(r.frames), sci(r.directions), sci(r.qp),
+      if "pole_prediction" in r [#sci(r.pole_prediction) (pred.)] else { sci(r.poles) },
+      sci(r.helicities), r.codes.map(str).join(", "))).flatten()))
+] <tab:li>
+
+- *A P wave.* In $chi_(b 0) -> J\/psi thin gamma$ the integrals of a doubled
+  line are 44% of $|M|^2$. The photon's Ward identity ($3 dot 10^(-14)$ in
+  double precision) holds with and without them, and so do the frames, so
+  neither tests them; the finite differences of @tab:lifd do.
+- *Relative momentum.* For $Upsilon -> eta_c thin gamma$, $|M|^2$ of
+  constituents with a relative momentum $q$ is analytic in $q^2$: TIRust and
+  COLLIER agree at $q != 0$ to $10^(-9)$, and a cubic fit in $q^2$ gives the
+  threshold value to $4 dot 10^(-10)$. For $g g -> J\/psi thin Upsilon$ it is
+  not: below 5 MeV it goes to zero like $0.12 thin q ln(q\/0.8 "GeV")$
+  (TIRust and COLLIER agree to $10^(-6)$), so a polynomial fit misses the
+  threshold value by 1.1%. For a P wave the approach is linear in $q$, and
+  with two P waves the pole makes it non-analytic.
+
+== $g g -> J\/psi thin Upsilon$ against HELAC-Onia <helac>
+
+HELAC-Onia 2.8.9 has the loop-induced colour-singlet $g g -> psi thin Upsilon$
+(`addon/pp_psiY_SPS`, analytic helicity coefficients with LoopTools
+integrals). With its inputs ($m_c = 1.548$, $m_b = 4.73015$ GeV,
+$|R_(J\/psi)(0)|^2 = 1.01$ GeV#super[3], $|R_Upsilon (0)|^2 = 9$ GeV#super[3],
+$alpha_s = 0.2$; MadLoop's $|M|^2$ rescaled to it, the amplitude being
+$cal(O)(g_s^6)$), MadLoop agrees with it within its own accuracy estimate at
+every point (@tab:helac). HELAC-Onia regulates the gluon with a mass,
+$m_g^2 = 10^(-10)$ GeV#super[2] by default, which shifts $|M|^2$ by
+$-9.7 dot 10^(-5)$ at its `PS.input` point; the comparison takes a massless
+gluon (LoopTools' massless integrals).
+
+#figure(caption: [$g g -> J\/psi thin Upsilon$: MadLoop ÷ HELAC-Onia ($m_g = 0$) − 1 in double precision, MadLoop's accuracy estimate and return code, quadruple precision ÷ HELAC-Onia − 1 where run, and HELAC-Onia's own shift with its default gluon mass. At 200 GeV double precision is short of the QP value by its estimate (below MadLoop's default threshold of $10^(-3)$, so not rescued); at 500 GeV the stability test rescues the points in quadruple precision (code 323).])[
+  #tstyle(table(columns: 6,
+    stroke: tstroke, fill: thead-fill, align: (right, right, right, center, right, right),
+    [$sqrt(s)$ (GeV)], [MadLoop − 1], [estimate], [code], [QP − 1], [$m_g^2 = 10^(-10)$],
+    ..li.helac.map(r => (sig(r.sqrt_s), sci(r.deviation), if r.accuracy > 0 { sci(r.accuracy) } else [—],
+      str(r.code), if r.qp == none [—] else { sci(r.qp) }, sci(r.gluon_mass))).flatten()))
+] <tab:helac>
+
+== P waves against finite differences <lifd>
+
+As for the virtuals of @pwave, the P waves are checked against finite
+differences of amplitudes without them (`research/loop_induced/pw_fd.py`):
+one P wave against the derivative of the S-wave amplitudes of the same
+constituents (the pair with a relative momentum $plus.minus h$ along three
+axes of its rest frame, combined with the Clebsch–Gordan coefficients), two
+P waves against that of the one-P-wave amplitudes, the other pair still a P
+wave ($K$ the pair differentiated). The comparison is colour-weighted: single
+colour-stripped loop amplitudes of the S wave grow like $1\/h$ (Coulomb-like
+terms whose colour the singlet projection removes).
+
+#figure(caption: [The projected P-wave amplitudes against finite differences: the colour-weighted relative deviation at each step $h$, of the finite part and, with two P waves, of the 1/ε part. The $h^2$ truncation dominates at the largest steps, the rounding at the smallest. At $h = 10^(-3)$ GeV ($K = 2$) and $3 dot 10^(-4)$ GeV ($K = 1$) TIRust refuses some integrals of a doubled line of the one-P-wave outputs (code 410), so those steps are left out.])[
+  #tstyle(table(columns: 5,
+    stroke: tstroke, fill: thead-fill, align: (left, center, right, right, right),
+    [Process], [$K$], [$h$ (GeV)], [finite part], [1/ε],
+    ..(li.fd1 + li.fd2).map(r => (lbl(r), str(r.K), r.h.map(x => sci(x, d: 0)).join(" / "),
+      r.finite.map(x => sci(x)).join(" / "),
+      if r.single.len() == 0 [—] else { r.single.map(x => sci(x)).join(" / ") })).flatten()))
+] <tab:lifd>
+
+== The pole of two P waves <lipoles>
+
+With two P waves the loop-induced amplitude is not finite: a soft gluon
+between the two pairs couples to their colour dipoles (the dipole-dipole
+exchange of @twopw) and leaves the tree level of the pairs in S-wave octets
+($b overline(b) thin [""^3 S_1^((8))] -> c overline(c) thin [""^1 S_0^((8))] thin gamma$
+for $chi_(b 0) -> h_c thin gamma$), which NRQCD absorbs into the colour-octet
+contributions. Each projected amplitude is $A = a_1\/epsilon + a_0$: $|M|^2$
+has ANS(1) $= |a_0|^2$, ANS(2) $= 2 op("Re")(a_1 a_0^*)$ and
+ANS(3) $= |a_1|^2$. `ONIA_IR_POLES` predicts $a_1$ at the amplitude level from
+the tree amplitudes of the process with the pairs in S-wave states: the
+dipole-dipole terms, and the $P -> S$ terms of a pair linked to a coloured
+leg or to the other state if it is an octet. Three of the processes of
+@tab:lipoles have colour-octet P-wave states: their tree amplitudes vanish
+otherwise than by colour (a single gluon makes no $""^1 P_1$ or $""^3 P_0$
+pair; the Born of their `[virt=QCD]` outputs is $10^(-36)$–$10^(-41)$ of
+$|M|^2$).
+
+#figure(caption: [Two P waves: $|M|^2$, its 1/ε and 1/ε² coefficients per $|M|^2$, and the largest relative deviation of the computed coefficients (1/ε, 1/ε²) from `ONIA_IR_POLES`, at two points at rest and boosted in double precision and at rest in quadruple precision. $g g -> h_c thin h_b$: one point at $sqrt(s) = 20$ GeV, `CTModeRun` 1; in quadruple precision its poles are as predicted to $8 dot 10^(-15)$.])[
+  #tstyle(table(columns: 7,
+    stroke: tstroke, fill: thead-fill, align: (left, right, right, right, right, right, right),
+    [Process], [$|M|^2$], [1/ε], [1/ε²], [DP rest], [DP boosted], [QP],
+    ..li.poles.map(r => (lbl(r), sci(r.finite, d: 4), sci(r.single, d: 3), sci(r.double, d: 3),
+      [#sci(r.dp_rest.at(0)), #sci(r.dp_rest.at(1))],
+      if "dp_moved" in r [#sci(r.dp_moved.at(0)), #sci(r.dp_moved.at(1))] else [—],
+      if "qp" in r [#sci(r.qp.at(0)), #sci(r.qp.at(1))] else [—])).flatten()))
+] <tab:lipoles>
+
+The pole is thus the dipole-dipole exchange with the normalisation of the
+virtual: an independent check of MadLoop's 1/ε parts of the doubled, tripled
+and two doubled lines.
+
+#box-note[
+  - *The NRQCD counterterm.* `ONIA_NRQCD_CT(P_PHYS, MU_L, CT)` returns the
+    MS-bar counterterm at the NRQCD scale $mu_L$, $A_"CT" = -a_1 [1\/epsilon + L]$,
+    $L = ln(mu_R^2\/mu_L^2)$, of the whole predicted pole (the $P -> S$ terms
+    too, where the virtual's has only the dipole-dipole term), as the change
+    of $|M|^2$: ANS + CT $= |a_0 - a_1 L|^2$, without poles. For
+    $chi_(b 0) -> h_c thin gamma$ the poles of ANS + CT are $10^(-15)$ of
+    $|M|^2$, and at $mu_L = M$ the subtracted $|M|^2$ is the same to
+    $10^(-14)$ for $mu_R = M\/2$ to $4 M$ at fixed $alpha_s$ (MadLoop's
+    standalone `MU_R` does not run it), while ANS(1) changes by 24–49%.
+  - *Its use.* `SLOOPMATRIX_NRQCD` and `SLOOPMATRIX_THRES_NRQCD` return
+    ANS + CT, and so does `SLOOPMATRIX` with `#OniaNRQCDCounterterm` of
+    `MadLoopParams.dat` (at `#OniaNRQCDScale`); `check_sa` prints the
+    counterterm and the sum and writes them to `result.dat` (`NRQCD_MU_L`,
+    `NRQCD_INCLUDED`, `CT_*`, `SUM_*`). The acceptance tests check that the
+    option adds the counterterm to $10^(-16)$ of $|M|^2$, also through
+    `check_sa`, for $chi_(b 0) -> h_c thin gamma$,
+    $h_b -> c overline(c) thin [""^3 P_0^((8))] thin g$ and the virtual
+    $e^+ e^- -> chi_(c 0) thin h_c$.
+]
+
 = Reduction libraries at threshold <reducers>
 
 #let caught = rgb("#f8d4cc")
@@ -1560,7 +1803,16 @@ contracted in the basis of the colour flows (`54a0c4cac1`).
 - The examples on TIRust da7902b (@v16all; `data/raw/v16all/`, 2026-11-27, outputs generated at `86b1b68571` with `set tirust LIB`, `LIB` the installation of @twopw16): the same commands as above with `LIB` in place of the earlier builds: `tools/onia_loop_validate.py --libs 9 --tirust LIB` (`validate.json`); the 2.5.5 points with `research/mg255_swave/ml_side.py`'s `CASES_1E4` and its settings, then again in `CTModeRun` 4 (`mg255_<case>.json`: `dp`, `qp` and the reference `ref`), and the same with its `CASES`, $b$, $t$ excluded (`mg255excl_<case>.json`); `research/mg255_swave/pol_jpsi.py OUTDIR LIB -1,4` (`pol.json`); `research/pwave_fd/pw_check.py` with `TIRUST_LIB=LIB` (`ENERGY` 10 for the $e^+ e^-$ cases, 20 for $g g -> chi_(c 0) g$ and the quark ones); `psi_chic.py --tirust LIB` and `--exact --modes=-1,4,5`; `qp_floor.py`; `research/two_pwave/qp_check.py` and `appendix_b.py table2` with the specifications of the records; `research/pwave_fd/unequal_mass.py OUTDIR OUT 20:2 30:2 --modes 1,2`.
 - Stability profiles (`data/raw/stability/`): `research/stability/stability.py WORK data/raw/stability CASE:SETUP ...` (cases and setups in the script; `TIRUST_LIB48958`, `TIRUST_LIB370`, `TIRUST_LIB08`, `TIRUST_LIB56`, `TIRUST_LIBEP`, `TIRUST_LIB16` for the scratch TIRust builds, the last the da7902b installation of @twopw16 for the cases `...16` and `...16ep`, run on 2026-11-27 with `NWORKERS=24`; the cases `...6ba` run on the configured TIRust, the pin `6ba4b53` in HEPTools, on 2026-11-27 at `018f772126` with `NWORKERS=24`, three runs at once; the last, for the 80-bit cases `...ep`, is TIRust d17085a built by `research/pwave_fd/build.sh` with the vendor part of `madloop-tirust-gate-relation-tiers-low-words-extended-inputs-v2.patch` and the metadata key `raised_power_extended_inputs` of its installer; 5025e12 is built by `research/pwave_fd/build.sh` with `BRIDGE_PATCH=madloop-tirust-gate-and-relation-tiers.patch` and `ONELOOP_REV=cdbc912ab7b8…`), then `scripts/stability_plot.py data/raw/stability figures/stability.svg`, which also writes `figures/stability_octets.svg`, `figures/stability_v16.svg`, `figures/stability_v16_octets.svg`, `figures/stability_pin.svg` and `figures/stability_pin_octets.svg`. The tail check on the pin: `research/pwave_stability/tail.py jpsig A data/raw/stability/jpsig6ba_A.json 1e-6 16 OUTDIR`, `OUTDIR` the profile's output.
 - The 80-bit switch (@ep): `research/pwave_stability/ep_switch.py OUTDIR ESTIM.json NWORKERS MODE ...` at the 24 points (data in `research/pwave_stability/data/ep_switch_*`), and `research/pwave_stability/cost.py CASE SETUP OFF_OUTDIR ON_OUTDIR NPOINTS 4 production+ep 8` for the cost; on TIRust da7902b with the bridge patch v16 the same, with outputs generated at `86b1b68571` (`ep_switch_*_da7902b_v16.json`, `cost_*_production_ep_v16.json`).
-- This report: `python3 scripts/collect.py ... --validation-extra data/raw/validate_tirust08cca00.json data/raw/validate_tirustda7902b.json --two-pwave data/raw/two_pwave --v16all data/raw/v16all --mg255 research/mg255_swave/data --pwave data/raw/pwave; typst compile benchmark.typ benchmark.pdf`.
+- Decays (@decays; `research/onium_decay/data`, TIRust pin `6ba4b53`): `hh.py generate <state> <lepton>`, then
+  `HH_CUT_MODE=mH-m12 hh.py run <state> <lepton> 24` (the m12 cut; without it the
+  $E_gamma$ cut), `octet.py` and `ppwave.py` (README there), on `onia_loop` at
+  `85c29a2be0` to `0204039a8b`.
+- Loop-induced processes (@li; `research/loop_induced/data`, TIRust pin `6ba4b53`):
+  `LI_WORK=DIR li_check.py ups_etac_a gg_jpsi_ups chib0_jpsi_a chib0_hc_a`, `pw_fd.py`
+  (finite differences), `helac_psiY.py` (HELAC-Onia 2.8.9 built in a scratch copy,
+  README there) and the pole predictions that `li_check.py` prints
+  (`pw2_poles_predicted.txt`, at `c031ffb7a7`).
+- This report: `python3 scripts/collect.py ... --validation-extra data/raw/validate_tirust08cca00.json data/raw/validate_tirustda7902b.json --two-pwave data/raw/two_pwave --v16all data/raw/v16all --mg255 research/mg255_swave/data --pwave data/raw/pwave --decays research/onium_decay/data --loop-induced research/loop_induced/data; typst compile benchmark.typ benchmark.pdf`.
 - References: Petrelli, Cacciari, Greco, Maltoni, Mangano, hep-ph/9707223;
   Hagiwara, Sumino, Yokoya, 0804.1014; Sang, Chen, 0910.4071; Gong, Wang,
   0712.4220; Catani, Dittmaier, Trócsányi, hep-ph/0011222; quarkonium in
