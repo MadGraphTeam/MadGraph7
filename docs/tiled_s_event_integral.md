@@ -142,9 +142,10 @@ radiation maps cannot move: about 48% in top pair and 58% in W+bb.
 ### Together with Born spreading
 
 Three seeds (271828, 314159, 161803) per process and setting, 20,000
-unshowered events, folding 111 and otherwise default cards (ptj > 10 GeV,
-mll > 30 GeV); means over the seeds. Negative weights are percentages of
-events; CPU is the total of MINT0, MINT1 and event generation.
+unshowered events, folding 111 and otherwise default cards (NNPDF4.0 NLO,
+its nf=4 set for W+bb; ptj > 10 GeV, mll > 30 GeV); means over the seeds.
+Negative weights are percentages of events; CPU is the total of MINT0,
+MINT1 and event generation.
 
 | Process | Setting | Negative, all | Negative, S events | CPU | Unweighting efficiency |
 |---|---|---:|---:|---:|---:|
@@ -160,18 +161,57 @@ events; CPU is the total of MINT0, MINT1 and event generation.
 | | Born spreading | 21.25% | 20.32% | 416 s | 0.050 |
 | | sector learning | 20.49% | 18.98% | 281 s | 0.058 |
 | | both | 21.20% | 20.18% | 285 s | 0.059 |
+| t-channel single top, 5FS | neither | 28.90% | 7.31% | 64 s | 0.131 |
+| | Born spreading | 27.82% | 2.04% | 69 s | 0.119 |
+| | sector learning | 27.48% | 2.46% | 63 s | 0.126 |
+| | both | 27.59% | 2.79% | 63 s | 0.125 |
+| W+bb, 4FS | neither | 17.05% | 9.99% | 456 s | 0.035 |
+| | Born spreading | 15.08% | 5.63% | 579 s | 0.027 |
+| | sector learning | 14.96% | 5.56% | 571 s | 0.028 |
+| | both | 14.83% | 5.65% | 674 s | 0.035 |
 
-(One top-pair seed has a rare large weight in every setting, which raises
-its S-event fractions to about 3%.) The two methods remove the same
-negative S weight and their gains do not add up: with both, the result is
-that of sector learning, slightly worse for W+jet. Once each outer sector is
-evaluated at its mapped tile, the remaining negative S weight is no longer
-organised in the Born's own radiation coordinates, where the
-Born-spreading table acts: in a W+jet job the validated table reduces the
-negative S mass from 28.7% to 13.7% of the absolute integral without maps,
-but only from 11.6% to 11.0% with them, and it stays coarse (2×1 cells,
-largest factor 1.5). A joint method would have to give each outer sector
-its own share of the Born, spread in that sector's mapped coordinates.
+The standard errors of the fractions among all events are 0.03 to 0.25
+points, and up to 0.6 points for top pair, where one seed has a rare large
+weight in every setting, which also raises its S-event fractions to about
+3%. W+bb CPU varies by up to a factor of 3.5 between the seeds of one
+setting, mostly in MINT1, so its means are rough.
+
+The two methods remove largely the same negative S weight, and their gains
+do not add up: in none of the five processes does the combination do
+better than the better of the two alone. In Drell–Yan Born spreading alone
+is best (3.16 ± 0.03% against 3.47 ± 0.13% with both), in W+jet sector
+learning alone (20.49 ± 0.15% against 21.20 ± 0.09%); in top pair, single
+top and W+bb the three settings agree within their errors. In single top,
+both methods lower the S share of the events from 64% to 61% while two
+thirds of the H events are negative, so the fraction among all events
+falls by only about one point.
+
+Once each outer sector is evaluated at its mapped tile, the remaining
+negative S weight is no longer organised in the Born's own radiation
+coordinates, where the Born-spreading table acts. The negative S mass of
+the last MINT0 iteration of seed 161803 (summed over the jobs, without the
+virtual residual, each table fitted to the earlier iterations), relative to
+that without either method:
+
+| Process | Born-spreading table | maps | maps and table |
+|---|---:|---:|---:|
+| Drell–Yan | 1.4% | 20.5% | 7.2% |
+| Top pair | 2.9% | 11.3% | 4.1% |
+| W+jet | 46.9% | 48.4% | 45.0% |
+| t-channel single top, 5FS | 27.4% | 49.2% | 30.4% |
+| W+bb, 4FS | 28.3% | 28.1% | 26.0% |
+
+The "maps" column is from the runs with both methods, before their table is
+applied. On top of the maps, the table removes 7% of what is left in W+jet
+and W+bb, where the validated tables stay coarse (mostly at most 8 cells
+with largest factors below 3, against 32 to 512 cells with factors up to
+100 without maps), and 38 to 65% in the other three, which still leaves
+more than the table alone. In top pair and W+bb the S-event fractions agree
+although these numbers differ: they exclude the virtual residual, which
+neither method moves and which the study above found to carry about half of
+the remaining negative S weight in these two processes. A joint method
+would have to give each outer sector its own share of the Born, spread in
+that sector's mapped coordinates.
 
 ## Code
 

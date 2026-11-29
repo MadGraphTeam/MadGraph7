@@ -35,7 +35,8 @@ ANNOUNCEMENT:
        1760 s (the unweighting efficiency is somewhat lower with spreading).
        It now also runs together with FKSSectorLearning (Cards/FKS_params.dat),
        which no longer requires born_spreading = False. Their gains do not add
-       up: with both, the negative weights are those of sector learning alone
+       up: for Drell-Yan, top pair, W+jet, single top and W+bb, both together
+       give no fewer negative weights than the better of the two alone
        (docs/tiled_s_event_integral.md).
    OM: [madnis] enable = "auto" now trains a subprocess only when training is estimated to
        be cheaper than the event-generation time it saves. Both are estimated from the
