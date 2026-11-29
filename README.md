@@ -8,9 +8,9 @@ include vectorization and GPU support for matrix element evaluation and phase-sp
 sampling, machine-learning-accelerated phase-space integration and sampling through
 MadNIS, and more accurate handling of spin correlations in MadSpin.
 
-## Alpha release
+## Beta release
 
-This is an **alpha release**, meant for testing and feedback, **not for production**.
+This is a **beta release**, meant for testing and feedback, **not for production**.
 The MadGraph7 workflow currently covers leading-order event generation. The LO
 workflow from MG5_aMC@NLO is still reachable through the `output madevent` mode.
 The NLO workflow is also available (with only minor updates).
@@ -34,7 +34,9 @@ cd MG7_v0_2_0
 ./bin/madgraph
 ```
 
-Python 3.12 or higher and a C++ compiler are required. The `madspace` library is
+Python 3.12 or higher with `pip`, and a C++ compiler, are required. `pip` is what
+installs madspace, pre-compiled or from source, so if MadGraph runs from a virtual
+environment, activate it first. The `madspace` library is
 installed automatically the first time you launch a run. To build it yourself instead,
 run `install madspace` from the MadGraph7 prompt.
 
