@@ -139,6 +139,40 @@ MINT0 CPU increased. That study also found that part of the remaining
 negative S weight comes from the Born-based virtual-residual lane, which the
 radiation maps cannot move: about 48% in top pair and 58% in W+bb.
 
+### Together with Born spreading
+
+Three seeds (271828, 314159, 161803) per process and setting, 20,000
+unshowered events, folding 111 and otherwise default cards (ptj > 10 GeV,
+mll > 30 GeV); means over the seeds. Negative weights are percentages of
+events; CPU is the total of MINT0, MINT1 and event generation.
+
+| Process | Setting | Negative, all | Negative, S events | CPU | Unweighting efficiency |
+|---|---|---:|---:|---:|---:|
+| Drell–Yan | neither | 6.92% | 4.90% | 49 s | 0.338 |
+| | Born spreading | 3.16% | 0.06% | 54 s | 0.216 |
+| | sector learning | 3.43% | 0.27% | 53 s | 0.294 |
+| | both | 3.47% | 0.25% | 55 s | 0.271 |
+| Top pair | neither | 21.65% | 6.11% | 105 s | 0.307 |
+| | Born spreading | 19.37% | 1.59% | 110 s | 0.273 |
+| | sector learning | 19.89% | 1.49% | 112 s | 0.274 |
+| | both | 19.41% | 1.56% | 113 s | 0.289 |
+| W+jet | neither | 27.17% | 29.26% | 340 s | 0.051 |
+| | Born spreading | 21.25% | 20.32% | 416 s | 0.050 |
+| | sector learning | 20.49% | 18.98% | 281 s | 0.058 |
+| | both | 21.20% | 20.18% | 285 s | 0.059 |
+
+(One top-pair seed has a rare large weight in every setting, which raises
+its S-event fractions to about 3%.) The two methods remove the same
+negative S weight and their gains do not add up: with both, the result is
+that of sector learning, slightly worse for W+jet. Once each outer sector is
+evaluated at its mapped tile, the remaining negative S weight is no longer
+organised in the Born's own radiation coordinates, where the
+Born-spreading table acts: in a W+jet job the validated table reduces the
+negative S mass from 28.7% to 13.7% of the absolute integral without maps,
+but only from 11.6% to 11.0% with them, and it stays coarse (2×1 cells,
+largest factor 1.5). A joint method would have to give each outer sector
+its own share of the Born, spread in that sector's mapped coordinates.
+
 ## Code
 
 `Template/NLO/SubProcesses/sector_learning.f90` holds the learning state,

@@ -33,6 +33,10 @@ ANNOUNCEMENT:
        With 500k events (spreading off / new), p p > e+ ve j [QCD] has 27.5% / 21.0%
        negative events for 5868 / 5848 s, p p > t t~ [QCD] 21.5% / 19.2% for 1557 /
        1760 s (the unweighting efficiency is somewhat lower with spreading).
+       It now also runs together with FKSSectorLearning (Cards/FKS_params.dat),
+       which no longer requires born_spreading = False. Their gains do not add
+       up: with both, the negative weights are those of sector learning alone
+       (docs/tiled_s_event_integral.md).
    OM: [madnis] enable = "auto" now trains a subprocess only when training is estimated to
        be cheaper than the event-generation time it saves. Both are estimated from the
        survey: the spread of the weights, the time per point, the number of channels and the
