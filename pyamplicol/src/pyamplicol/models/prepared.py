@@ -8,6 +8,7 @@ runtime respectively.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
@@ -15,11 +16,11 @@ import os
 import stat
 import tempfile
 import zipfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Literal, TypeAlias, cast
+from typing import TYPE_CHECKING, BinaryIO, Literal, TypeAlias, cast
 
 if TYPE_CHECKING:
     from .recurrence_direct_template import RecurrenceDirectTemplateCatalogV1
@@ -1768,6 +1769,55 @@ class PreparedModelBundle:
                 f"prepared payload {normalized!r} has a SHA-256 mismatch"
             )
         return data
+
+    @contextlib.contextmanager
+    def verified_payload_streams(self) -> Iterator[Callable[[str], BinaryIO]]:
+        """Open the archive at ``path`` once and yield a function giving a
+        stream of one referenced payload of it. The pack is bound by content,
+        not by pathname: the archive actually opened must carry this build's
+        format floor (``_require_runtime_physics`` on its own manifest), and
+        each payload is read in full and compared with the SHA-256 this
+        bundle recorded when it was loaded before its stream is handed out
+        (both reads on the same open archive). A file replaced at the path
+        since the load (another build's pack, another pack) is refused,
+        typed, before any of its bytes are used."""
+
+        try:
+            archive = zipfile.ZipFile(self.path, "r")
+        except (OSError, zipfile.BadZipFile) as error:
+            raise PreparedModelBundleError(
+                f"could not reopen prepared-model bundle {self.path}: {error}"
+            ) from error
+        with archive:
+            _require_runtime_physics(
+                _load_json_member(archive, PREPARED_MODEL_MANIFEST_PATH, "manifest")
+            )
+
+            def stream(member_path: str) -> BinaryIO:
+                normalized = _normalized_member_path(member_path, "member_path")
+                if normalized not in self._referenced_payload_path_set:
+                    raise PreparedModelBundleError(
+                        f"{normalized!r} is not referenced by the prepared kernel pack"
+                    )
+                digest = hashlib.sha256()
+                try:
+                    with archive.open(normalized, "r") as source:
+                        for chunk in iter(lambda: source.read(1 << 20), b""):
+                            digest.update(chunk)
+                    if digest.hexdigest() != self._member_digests[normalized]:
+                        raise PreparedModelBundleError(
+                            f"prepared payload {normalized!r} of {self.path} is not "
+                            "the one this model was loaded with (SHA-256 mismatch): "
+                            "the bundle was replaced since it was loaded; load it "
+                            "again"
+                        )
+                    return cast("BinaryIO", archive.open(normalized, "r"))
+                except (OSError, KeyError, zipfile.BadZipFile) as error:
+                    raise PreparedModelBundleError(
+                        f"could not read prepared payload {normalized!r}: {error}"
+                    ) from error
+
+            yield stream
 
     def copy_referenced_payloads(self, destination: Path) -> tuple[Path, ...]:
         """Atomically copy all referenced backend payloads below *destination*."""

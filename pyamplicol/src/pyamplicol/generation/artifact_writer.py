@@ -11,7 +11,6 @@ import math
 import os
 import re
 import time
-import zipfile
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from decimal import Decimal
@@ -1750,12 +1749,15 @@ def _write_eager_kernel_pack(
         for record in (*selected, *selected_variants)
         for path in record.referenced_payload_paths
     }
-    with zipfile.ZipFile(bundle.path, "r") as archive:
+    # The payloads of the archive actually opened, verified against what the
+    # bundle recorded when it was loaded (``verified_payload_streams``): a
+    # pack replaced at its path since is refused before a byte is copied.
+    with bundle.verified_payload_streams() as payload_stream:
         for member_path in sorted(referenced_payloads):
-            with archive.open(member_path, "r") as stream:
+            with payload_stream(member_path) as stream:
                 evaluator_payloads.add_stream(
                     f"{_EAGER_KERNEL_PAYLOAD_ROOT}/{member_path}",
-                    cast("BinaryIO", stream),
+                    stream,
                     process_id=None,
                     media_type=_media_type(Path(member_path)),
                 )
