@@ -176,6 +176,9 @@ def _assert_recola_qcd(served, model, fixed, label):
         assert pole2 == pytest.approx(double, rel=1e-12, abs=0.0), label
 
 
+# Nightly: the unsimplified model's counterterm program peaks at 11.7 GiB alone,
+# over the 12 GiB limit of CI's default tier after the file's other tests.
+@pytest.mark.loop_nightly
 def test_a_nonzero_bottom_mass_at_run_time_is_refused_typed(tmp_path):
     """The public route: e+ e- > m+ m- with the QED corrections in the
     complex-mass scheme on loop_qcd_qed_sm_Gmu's default card compiled
