@@ -212,9 +212,12 @@ A Higgs between the effective gluon vertex and the rest of a tree:
   fusing into the Higgs that a top pair absorbs, `u u~ > d d~ t t~`,
   `u d > u d t t~`) is served by the recurrence and on-the-fly modes, equal to
   MadGraph's `heft` with its split orders, also after a run-time change of
-  `ymt`. The compiled and eager modes do not
-  build these trees and refuse the request. Earlier versions gave their
-  value without these trees.
+  `ymt`, and by the compiled mode at LC, NLC and full colour (the singlet
+  closes a cycle of complete colour lines of its own). The eager mode, which
+  is being deprecated, and the Born of a loop request do not build these
+  trees and refuse the request with a typed `SingletExchangeColourError`
+  naming the modes that serve it. Earlier versions gave their value without
+  these trees.
 - A colourless pair that the Higgs turns into gluons (`z z > g g`,
   `h h > g g g`, `ta+ ta- > g g`) is served in every mode; the compiled and
   eager modes refused it before ("no model-supported tree-level amplitudes").

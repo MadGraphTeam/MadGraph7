@@ -367,14 +367,14 @@ def test_a_singlet_between_two_quark_lines_through_the_effective_vertex(
     generate, mode: str
 ) -> None:
     """``d d~ > t t~ g``: a gluon of the d line and the external gluon fuse
-    into a Higgs that the top line absorbs. The recurrence and on-the-fly
-    modes equal MadGraph's heft, split orders included; the compiled and eager
-    modes, which do not build these trees, refuse the request."""
+    into a Higgs that the top line absorbs. The recurrence, on-the-fly and
+    compiled modes equal MadGraph's heft, split orders included; the eager
+    mode, which does not build these trees, refuses the request."""
 
     process, orders = "d~ d > t~ t g", {"QCD": 99, "QED": 99, "HIG": 1}
-    if mode in ("compiled", "eager"):
+    if mode == "eager":
         with pytest.raises(
-            SingletExchangeColourError, match="recurrence or on-the-fly"
+            SingletExchangeColourError, match="compiled, recurrence or on-the-fly"
         ):
             generate(process, mode, "full", orders)
         return
@@ -388,7 +388,7 @@ def test_a_singlet_between_two_quark_lines_through_the_effective_vertex(
     values = _real(runtime.evaluate(reference["points"]))
     for value, row in zip(values, reference["partials"], strict=True):
         assert abs(value - math.fsum(row)) <= 1e-12 * _scale(row)
-    if mode != "recurrence":
+    if mode not in ("recurrence", "compiled"):
         return
     split = runtime.evaluate_orders(reference["points"])
     for index, order in enumerate(reference["squared_orders"]):
@@ -449,15 +449,47 @@ def test_a_closed_trace_beside_two_quark_lines_without_gluon_couplings(
 
 
 @pytest.mark.parametrize("mode", ("compiled", "eager"))
-def test_virtual_gluons_into_the_effective_vertex_refuse_in_the_dag_modes(
+def test_virtual_gluons_into_the_effective_vertex_in_the_dag_modes(
     generate, mode: str
 ) -> None:
     """``u u~ > d d~ t t~`` with no external gluon: a gluon of the u line and
     one of the d line fuse into the Higgs that the top line absorbs. The
-    compiled and eager modes gave half the value; they refuse."""
+    compiled mode equals the recurrence lane at full colour; the eager mode,
+    which gave half the value, refuses."""
 
-    with pytest.raises(SingletExchangeColourError, match="recurrence or on-the-fly"):
-        generate("u u~ > d d~ t t~", mode, "full", {"QCD": 2, "QED": 1, "HIG": 1})
+    process, orders = "u u~ > d d~ t t~", {"QCD": 2, "QED": 1, "HIG": 1}
+    if mode == "eager":
+        with pytest.raises(
+            SingletExchangeColourError, match="compiled, recurrence or on-the-fly"
+        ):
+            generate(process, mode, "full", orders)
+        return
+    recurrence = Runtime.load(generate(process, "recurrence", "full", orders))
+    compiled = Runtime.load(generate(process, mode, "full", orders))
+    masses = {6: 173.0}
+    legs = recurrence.physics.external_particles
+    m = [masses.get(abs(leg.pdg_id), 0.0) for leg in legs]
+    from pyamplicol.generation.phase_space import massive_rambo_final_state
+
+    points = [
+        [
+            [500.0, 0.0, 0.0, 500.0],
+            [500.0, 0.0, 0.0, -500.0],
+            *(
+                list(vector)
+                for vector in massive_rambo_final_state(
+                    len(m) - 2, sqrt_s=1000.0, masses=m[2:], seed=seed
+                )
+            ),
+        ]
+        for seed in (3, 4)
+    ]
+    for value, target in zip(
+        _real(compiled.evaluate(points)),
+        _real(recurrence.evaluate(points)),
+        strict=True,
+    ):
+        assert value == pytest.approx(target, rel=1e-10, abs=0.0)
 
 
 @pytest.mark.parametrize("mode", _MODES)
