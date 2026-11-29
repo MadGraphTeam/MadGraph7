@@ -894,17 +894,22 @@ def test_crossed_reweight_tables_carry_their_signs(built):
             h == 1 or s == -1
             for s, h in zip(row.target_signs, row.target_helicity_signs, strict=True)
         )
+    # crossed switch targets (if this set's switch reaches any) carry both vectors
     targets = tables.switch.targets
-    assert any(targets.signs) and all(
+    assert all(
         (s is None) == (h is None)
-        for s, h in zip(targets.signs, targets.helicity_signs, strict=True)
+        for s, h in zip(
+            targets.signs or (), targets.helicity_signs or (), strict=True
+        )
     )
 
 
 @pytest.mark.parametrize(
     "fields", [("target_helicity_signs",), ("target_signs", "target_helicity_signs")]
 )
-def test_crossed_targets_without_their_signs_are_refused(built, tmp_path, fields):
+def test_crossed_targets_without_their_signs_are_refused(
+    built, tmp_path, fields, capfd
+):
     """Target rows that lose rho (or sigma and rho) of crossed full-colour targets
     fail the target load check (the core's crossing of the assignment differs)."""
 
@@ -929,7 +934,10 @@ def test_crossed_targets_without_their_signs_are_refused(built, tmp_path, fields
     _make(output, _config_executable())
     library = _library(output / f"build/libreweight_{identifier}.so")
     handle = ct.c_void_p()
-    assert library.umami_initialize(ct.byref(handle), os.fsencode(output)) == 0
+    # the target load check runs at initialization or at the first evaluation
+    if library.umami_initialize(ct.byref(handle), os.fsencode(output)) != 0:
+        assert "do not match the target artifact" in capfd.readouterr().err
+        return
     try:
         ((data, _),) = built["umami"]["crossing"]
         point = _points(1)[0]

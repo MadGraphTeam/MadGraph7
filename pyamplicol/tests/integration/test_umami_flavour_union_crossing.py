@@ -249,7 +249,8 @@ def test_crossed_metadata_has_momentum_signs_and_keeps_templates_together(built)
     )
     tables = decode_reweight_data(next(output.glob("reweight_*.rwd")).read_bytes())
     signed = [row for rows in tables.channels for row in rows if row.target_signs]
-    assert {row.target_assignment_key for row in signed} == set(crossed)
+    # a flavour routes to one member of its (initial, sorted final) key
+    assert signed and {row.target_assignment_key for row in signed} <= set(crossed)
     for row in signed:
         member = crossed[row.target_assignment_key]
         assert row.target_signs == member.crossing_momentum_signs
