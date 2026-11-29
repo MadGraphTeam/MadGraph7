@@ -10,7 +10,10 @@ from types import SimpleNamespace
 
 import pytest
 
-from pyamplicol._internal.versions import EAGER_DIRECT_ARENA_RUNTIME_CAPABILITY
+from pyamplicol._internal.versions import (
+    EAGER_DIRECT_ARENA_RUNTIME_CAPABILITY,
+    RUNTIME_PHYSICS_SCHEMA_VERSION,
+)
 from pyamplicol.api.errors import ArtifactError, CompatibilityError, EvaluationError
 from pyamplicol.artifacts import ArtifactBuilder, load_manifest
 from pyamplicol.generation.eager_lowering import EAGER_RUNTIME_KIND
@@ -423,10 +426,7 @@ def _physics() -> dict[str, object]:
 
 
 def _momenta(*energies: int) -> list[list[tuple[int, int, int, int]]]:
-    return [
-        [(energy, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0)]
-        for energy in energies
-    ]
+    return [[(energy, 0, 0, 0), (0, 0, 0, 0), (0, 0, 0, 0)] for energy in energies]
 
 
 def _producer() -> dict[str, object]:
@@ -438,7 +438,7 @@ def _producer() -> dict[str, object]:
             "toml": 1,
             "compiled_model": 9,
             "process_artifact": 3,
-            "runtime_physics": 1,
+            "runtime_physics": RUNTIME_PHYSICS_SCHEMA_VERSION,
             "symbolica_serialization": "test",
             "c_abi": 1,
         },

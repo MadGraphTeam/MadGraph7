@@ -6,6 +6,7 @@ from copy import deepcopy
 from decimal import Decimal
 from pathlib import Path
 
+from pyamplicol._internal.versions import RUNTIME_PHYSICS_SCHEMA_VERSION
 from pyamplicol.artifacts import ArtifactBuilder, load_manifest
 from pyamplicol.generation.structural_source_proof import (
     ROLE as STRUCTURAL_SOURCE_PROOF_ROLE,
@@ -261,7 +262,7 @@ def _artifact_fixture(
             "toml": 1,
             "compiled_model": 1,
             "process_artifact": 3,
-            "runtime_physics": 1,
+            "runtime_physics": RUNTIME_PHYSICS_SCHEMA_VERSION,
             "symbolica_serialization": "test",
             "c_abi": 1,
         },

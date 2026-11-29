@@ -10,6 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 
+from pyamplicol._internal.versions import RUNTIME_PHYSICS_SCHEMA_VERSION
 from pyamplicol.artifacts import ArtifactBuilder, load_manifest
 from pyamplicol.generation.evaluator_container import (
     PacbinMemberKind,
@@ -206,7 +207,7 @@ def _write_on_the_fly_contract_artifact(
                     "toml": 1,
                     "compiled_model": 1,
                     "process_artifact": 3,
-                    "runtime_physics": 1,
+                    "runtime_physics": RUNTIME_PHYSICS_SCHEMA_VERSION,
                     "symbolica_serialization": "fixture",
                     "c_abi": 1,
                 },

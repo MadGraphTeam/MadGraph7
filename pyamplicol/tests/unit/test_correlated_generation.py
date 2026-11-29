@@ -10,6 +10,7 @@ import pytest
 
 import pyamplicol.generation.correlated as correlated
 import pyamplicol.generation.service as service
+from pyamplicol._internal.versions import RUNTIME_PHYSICS_SCHEMA_VERSION
 from pyamplicol.api import ProcessAlias, ProcessRequest, ProcessSet
 from pyamplicol.api.errors import GenerationError
 from pyamplicol.artifacts import ArtifactBuilder, load_manifest
@@ -432,7 +433,7 @@ def test_sidecar_and_extension_are_ordinary_manifest_payloads(tmp_path) -> None:
                     "toml": 1,
                     "compiled_model": 1,
                     "process_artifact": 3,
-                    "runtime_physics": 1,
+                    "runtime_physics": RUNTIME_PHYSICS_SCHEMA_VERSION,
                     "symbolica_serialization": "test",
                     "c_abi": 1,
                 },

@@ -14,6 +14,7 @@ from pyamplicol._internal.versions import (
     EAGER_LC_TOPOLOGY_REPLAY_RUNTIME_CAPABILITY,
     EVALUATOR_RUNTIME_CAPABILITIES,
     KNOWN_EVALUATOR_RUNTIME_CAPABILITIES,
+    RUNTIME_PHYSICS_SCHEMA_VERSION,
 )
 from pyamplicol.api.requests import ModelSource
 from pyamplicol.artifacts import ArtifactBuilder, load_manifest
@@ -232,7 +233,7 @@ def _v3_process(
         external_pdgs=external_pdgs,
         aliases=(),
         physics={
-            "schema_version": 1,
+            "schema_version": RUNTIME_PHYSICS_SCHEMA_VERSION,
             "kind": "pyamplicol-resolved-physics",
             "process_id": process_id,
         },
@@ -622,7 +623,7 @@ def test_append_rejects_legacy_eager_plan_v2_before_pack_rewrite(
                     "toml": 1,
                     "compiled_model": 9,
                     "process_artifact": 3,
-                    "runtime_physics": 1,
+                    "runtime_physics": RUNTIME_PHYSICS_SCHEMA_VERSION,
                     "symbolica_serialization": "test",
                     "c_abi": 1,
                 },

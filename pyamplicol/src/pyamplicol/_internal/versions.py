@@ -17,7 +17,12 @@ PYTHON_API_VERSION = 1
 TOML_SCHEMA_VERSION = 1
 COMPILED_MODEL_SCHEMA_VERSION = 9
 PROCESS_ARTIFACT_SCHEMA_VERSION = 3
-RUNTIME_PHYSICS_SCHEMA_VERSION = 1
+# The physics a runtime serves: raised whenever artifacts of earlier builds
+# may hold values this build no longer serves (the format floor: every
+# reader refuses another number, so nothing an earlier build wrote is
+# evaluated; ``rusticol_core::RUNTIME_PHYSICS_SCHEMA_VERSION`` is its Rust
+# twin).
+RUNTIME_PHYSICS_SCHEMA_VERSION = 2
 C_ABI_VERSION = 1
 
 # These are project-owned wire-format identifiers. Dependency source revisions

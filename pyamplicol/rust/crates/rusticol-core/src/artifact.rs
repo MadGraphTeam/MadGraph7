@@ -1659,9 +1659,10 @@ fn validate_recurrence_bootstrap_metadata(
         ("C ABI", versions.c_abi, C_ABI_VERSION),
     ] {
         if found != expected {
-            return Err(RusticolError::compatibility(format!(
-                "recurrence bootstrap {name} version {found} is incompatible with {expected}"
-            )));
+            return Err(regenerate_refusal(
+                producer,
+                &format!("{name} version {found} (this pyAmpliCol reads version {expected})"),
+            ));
         }
     }
     if let Some(revision) = &producer.git_revision
@@ -2883,6 +2884,21 @@ fn locate_manifest(requested: &Path) -> RusticolResult<(PathBuf, PathBuf)> {
     }
 }
 
+/// The refusal of an artifact this build does not read (the format floor,
+/// `RUNTIME_PHYSICS_SCHEMA_VERSION`, and every other version it checks):
+/// names the version and source revision that wrote it and says to
+/// regenerate it with this version. The Python reader's sentence is the same
+/// (`pyamplicol.artifacts.manifest.regenerate_message`).
+pub(crate) fn regenerate_refusal(producer: &Producer, what: &str) -> RusticolError {
+    let revision = producer.git_revision.as_deref().unwrap_or("unrecorded");
+    let own = rusticol_package_version();
+    RusticolError::compatibility(format!(
+        "this artifact was written by pyAmpliCol {} (source revision {revision}) with {what}; \
+         this pyAmpliCol {own} does not read it: regenerate the artifact with pyAmpliCol {own}",
+        producer.version
+    ))
+}
+
 fn validate_manifest(manifest: &ArtifactManifest) -> RusticolResult<()> {
     validate_sha256(&manifest.artifact_id, "artifact_id")?;
     validate_datetime(&manifest.created_utc)?;
@@ -2896,12 +2912,10 @@ fn validate_manifest(manifest: &ArtifactManifest) -> RusticolResult<()> {
     if !compatible_distribution_version(&manifest.producer.version)
         || !compatible_distribution_version(&manifest.runtime.engine_version)
     {
-        return Err(RusticolError::compatibility(format!(
-            "artifact producer/runtime version {}/{} is incompatible with Rusticol {}",
-            manifest.producer.version,
-            manifest.runtime.engine_version,
-            rusticol_package_version()
-        )));
+        return Err(regenerate_refusal(
+            &manifest.producer,
+            &format!("runtime engine version {}", manifest.runtime.engine_version),
+        ));
     }
     let versions = &manifest.producer.versions;
     let expected = [
@@ -2926,9 +2940,10 @@ fn validate_manifest(manifest: &ArtifactManifest) -> RusticolResult<()> {
     ];
     for (name, found, required) in expected {
         if found != required {
-            return Err(RusticolError::compatibility(format!(
-                "artifact {name} version {found} is incompatible with required version {required}; regenerate the artifact"
-            )));
+            return Err(regenerate_refusal(
+                &manifest.producer,
+                &format!("{name} version {found} (this pyAmpliCol reads version {required})"),
+            ));
         }
     }
     if manifest.runtime.engine != "rusticol" {

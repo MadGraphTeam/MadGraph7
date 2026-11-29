@@ -12,6 +12,7 @@ import pyamplicol.artifacts.manifest as manifest_module
 import pyamplicol.generation.artifact_writer as generation_artifact_writer
 from pyamplicol import ArtifactError, CompatibilityError
 from pyamplicol._internal.versions import (
+    RUNTIME_PHYSICS_SCHEMA_VERSION,
     SYMBOLICA_CPP_RUNTIME_CAPABILITY,
     SYMBOLICA_LEGACY_JIT_RUNTIME_CAPABILITY,
 )
@@ -48,7 +49,7 @@ def _producer(
             "toml": 1,
             "compiled_model": 1,
             "process_artifact": 3,
-            "runtime_physics": 1,
+            "runtime_physics": RUNTIME_PHYSICS_SCHEMA_VERSION,
             "symbolica_serialization": "test",
             "c_abi": 1,
         },
@@ -77,9 +78,7 @@ def _configuration() -> dict[str, object]:
 def _process(
     identifier: str = "dd_to_z",
     *,
-    runtime_capabilities: tuple[str, ...] = (
-        "symjit.application.complex-f64.v1",
-    ),
+    runtime_capabilities: tuple[str, ...] = ("symjit.application.complex-f64.v1",),
 ) -> dict[str, object]:
     return {
         "id": identifier,
@@ -94,9 +93,7 @@ def _process(
 
 def _runtime(
     *,
-    runtime_capabilities: tuple[str, ...] = (
-        "symjit.application.complex-f64.v1",
-    ),
+    runtime_capabilities: tuple[str, ...] = ("symjit.application.complex-f64.v1",),
 ) -> dict[str, object]:
     return {
         "engine": "rusticol",
@@ -113,9 +110,7 @@ def _build(
     mode: str = "error",
     triple: str = "test-target",
     cpu_features: tuple[str, ...] = (),
-    runtime_capabilities: tuple[str, ...] = (
-        "symjit.application.complex-f64.v1",
-    ),
+    runtime_capabilities: tuple[str, ...] = ("symjit.application.complex-f64.v1",),
     evaluator_state_target: dict[str, object] | None = None,
 ) -> None:
     with ArtifactBuilder(path, mode=mode) as builder:  # type: ignore[arg-type]
@@ -139,9 +134,7 @@ def _build(
             producer=_producer(triple=triple, cpu_features=cpu_features),
             model=_model(),
             configuration=_configuration(),
-            processes=[
-                _process(runtime_capabilities=runtime_capabilities)
-            ],
+            processes=[_process(runtime_capabilities=runtime_capabilities)],
             default_process_id="dd_to_z",
             runtime=_runtime(runtime_capabilities=runtime_capabilities),
         )
@@ -203,7 +196,7 @@ def test_builder_streams_files_and_registers_staged_payloads(
         )
         builder.add_stream(
             "physics/process.json",
-            io.BytesIO(b'{}\n'),
+            io.BytesIO(b"{}\n"),
             role="runtime-physics",
             media_type="application/json",
             process_id="dd_to_z",
@@ -693,18 +686,27 @@ def test_evaluator_container_append_migrates_loose_and_reuses_old_members(
     assert "processes/old/application.symjit" not in declared
     assert "processes/old/state.evaluator.bin" not in declared
     with PacbinReader.open(destination / "evaluators.pacbin") as container:
-        assert container.read_member(
-            "processes/old/application.symjit",
-            length=len(b"replacement-application"),
-        ) == b"replacement-application"
-        assert container.read_member(
-            "processes/old/state.evaluator.bin",
-            length=len(b"old-state"),
-        ) == b"old-state"
-        assert container.read_member(
-            "processes/new/state.evaluator.bin",
-            length=len(b"added-state"),
-        ) == b"added-state"
+        assert (
+            container.read_member(
+                "processes/old/application.symjit",
+                length=len(b"replacement-application"),
+            )
+            == b"replacement-application"
+        )
+        assert (
+            container.read_member(
+                "processes/old/state.evaluator.bin",
+                length=len(b"old-state"),
+            )
+            == b"old-state"
+        )
+        assert (
+            container.read_member(
+                "processes/new/state.evaluator.bin",
+                length=len(b"added-state"),
+            )
+            == b"added-state"
+        )
 
     second = tmp_path / "second.symjit"
     second.write_bytes(b"second-application")
@@ -835,14 +837,20 @@ def test_evaluator_container_snapshots_registered_files(tmp_path: Path) -> None:
         )
 
     with PacbinReader.open(destination / "evaluators.pacbin") as container:
-        assert container.read_member(
-            "processes/first/application.symjit",
-            length=len(b"first-application"),
-        ) == b"first-application"
-        assert container.read_member(
-            "processes/second/application.symjit",
-            length=len(b"second-application"),
-        ) == b"second-application"
+        assert (
+            container.read_member(
+                "processes/first/application.symjit",
+                length=len(b"first-application"),
+            )
+            == b"first-application"
+        )
+        assert (
+            container.read_member(
+                "processes/second/application.symjit",
+                length=len(b"second-application"),
+            )
+            == b"second-application"
+        )
 
 
 def test_manifest_rejects_unknown_nested_fields(tmp_path: Path) -> None:

@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from pyamplicol._internal import versions
+from pyamplicol._internal.versions import RUNTIME_PHYSICS_SCHEMA_VERSION
 from pyamplicol.api.errors import ArtifactError
 from pyamplicol.artifacts import inspection, load_manifest
 from pyamplicol.artifacts.writer import ArtifactBuilder
@@ -71,7 +72,7 @@ def test_recurrence_bootstrap_publishes_exact_authenticated_runtime_inputs(
             "toml": 1,
             "compiled_model": 1,
             "process_artifact": 3,
-            "runtime_physics": 1,
+            "runtime_physics": RUNTIME_PHYSICS_SCHEMA_VERSION,
             "symbolica_serialization": "1",
             "c_abi": 1,
         },
@@ -688,7 +689,7 @@ def test_recurrence_selector_publication_emits_only_v2_plan_sidecars(
         external_pdgs=(1, -1, 23, 21),
         aliases=(),
         physics={
-            "schema_version": 1,
+            "schema_version": RUNTIME_PHYSICS_SCHEMA_VERSION,
             "kind": "pyamplicol-resolved-physics",
             "process_id": process_id,
         },

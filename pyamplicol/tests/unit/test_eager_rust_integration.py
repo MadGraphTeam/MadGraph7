@@ -14,6 +14,7 @@ import pytest
 import pyamplicol.generation.artifact_writer as artifact_writer
 import pyamplicol.generation.runtime_schema as runtime_schema
 import pyamplicol.generation.service as generation_service
+from pyamplicol._internal.versions import RUNTIME_PHYSICS_SCHEMA_VERSION
 from pyamplicol.api.errors import GenerationError
 from pyamplicol.api.requests import ModelSource, ProcessRequest
 from pyamplicol.artifacts import ArtifactBuilder
@@ -521,7 +522,7 @@ def _writer_process(
         external_pdgs=(1, -1, 23, 21),
         aliases=(),
         physics={
-            "schema_version": 1,
+            "schema_version": RUNTIME_PHYSICS_SCHEMA_VERSION,
             "kind": "pyamplicol-resolved-physics",
             "process_id": _PROCESS_ID,
         },

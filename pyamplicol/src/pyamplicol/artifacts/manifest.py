@@ -16,12 +16,18 @@ from types import MappingProxyType
 from typing import Any, Literal, cast
 
 from pyamplicol._internal.versions import (
+    C_ABI_VERSION,
+    COMPILED_MODEL_SCHEMA_VERSION,
     KNOWN_EVALUATOR_RUNTIME_CAPABILITIES,
     LEGACY_LOOP_ARTIFACT_REMOVED,
+    PROCESS_ARTIFACT_SCHEMA_VERSION,
+    PYTHON_API_VERSION,
     RETIRED_LOOP_RUNTIME_CAPABILITY,
+    RUNTIME_PHYSICS_SCHEMA_VERSION,
     SYMBOLICA_ASM_RUNTIME_CAPABILITY,
     SYMBOLICA_CPP_RUNTIME_CAPABILITY,
     SYMBOLICA_LEGACY_JIT_RUNTIME_CAPABILITY,
+    TOML_SCHEMA_VERSION,
     verify_native_module,
 )
 from pyamplicol.api.errors import ArtifactError, CompatibilityError
@@ -34,7 +40,8 @@ from .security import (
 )
 
 MANIFEST_NAME = "artifact.json"
-SCHEMA_VERSION = 3
+# The process-artifact schema: the one definition (``_internal.versions``).
+SCHEMA_VERSION = PROCESS_ARTIFACT_SCHEMA_VERSION
 ARTIFACT_IDENTITY_EXTENSION = "artifact_identity"
 ARTIFACT_IDENTITY_KIND = "pyamplicol-runtime-payload-identity"
 ARTIFACT_IDENTITY_SCHEMA_VERSION = 1
@@ -231,6 +238,23 @@ def _target(value: object, context: str) -> Mapping[str, object]:
     )
 
 
+def regenerate_message(producer: Mapping[str, object], what: str) -> str:
+    """The refusal of an artifact this build does not read: names the
+    version and source revision that wrote it (its ``producer``) and says to
+    regenerate it with this version; the Rust reader's sentence is the same
+    (``rusticol_core::artifact::regenerate_refusal``)."""
+
+    from pyamplicol._internal.versions import package_version
+
+    own = package_version()
+    revision = producer.get("git_revision") or "unrecorded"
+    return (
+        f"this artifact was written by pyAmpliCol {producer.get('version')} "
+        f"(source revision {revision}) with {what}; this pyAmpliCol {own} does "
+        f"not read it: regenerate the artifact with pyAmpliCol {own}"
+    )
+
+
 def _producer(value: object) -> Mapping[str, object]:
     raw = _mapping(value, "producer")
     _keys(
@@ -256,10 +280,27 @@ def _producer(value: object) -> Mapping[str, object]:
         name: _integer(versions.get(name), f"producer.versions.{name}", minimum=1)
         for name in version_fields - {"symbolica_serialization"}
     }
-    if normalized_versions["process_artifact"] != 3:
-        raise ArtifactError("producer.versions.process_artifact must be 3")
-    if normalized_versions["runtime_physics"] != 1:
-        raise ArtifactError("producer.versions.runtime_physics must be 1")
+    # Every format number this build reads (the Rust reader's
+    # ``validate_manifest`` checks the same, with the same sentence): another
+    # one, older or newer, is an artifact this build does not read (the format
+    # floor, ``RUNTIME_PHYSICS_SCHEMA_VERSION``).
+    for name, label, required in (
+        ("python_api", "python API", PYTHON_API_VERSION),
+        ("toml", "TOML", TOML_SCHEMA_VERSION),
+        ("compiled_model", "compiled model", COMPILED_MODEL_SCHEMA_VERSION),
+        ("process_artifact", "process artifact", PROCESS_ARTIFACT_SCHEMA_VERSION),
+        ("runtime_physics", "runtime physics", RUNTIME_PHYSICS_SCHEMA_VERSION),
+        ("c_abi", "C ABI", C_ABI_VERSION),
+    ):
+        found = normalized_versions[name]
+        if found != required:
+            raise CompatibilityError(
+                regenerate_message(
+                    raw,
+                    f"{label} version {found} (this pyAmpliCol reads version "
+                    f"{required})",
+                )
+            )
     normalized_versions["symbolica_serialization"] = _string(
         versions.get("symbolica_serialization"),
         "producer.versions.symbolica_serialization",
@@ -1022,5 +1063,6 @@ __all__ = [
     "canonical_manifest_bytes",
     "compute_artifact_id",
     "load_manifest",
+    "regenerate_message",
     "validate_payloads",
 ]
