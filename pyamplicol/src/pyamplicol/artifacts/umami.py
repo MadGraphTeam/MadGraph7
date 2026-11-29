@@ -319,6 +319,46 @@ def _picker(indices):
     return itemgetter(*indices)
 
 
+def _product_columns(vectors):
+    """The sorted value set of each slot if the distinct helicity ``vectors``
+    are their Cartesian product, else None: a slot map then acts on the set
+    through its columns alone."""
+    vectors = [tuple(v) for v in vectors]
+    if not vectors or len(set(map(len, vectors))) != 1:
+        return None
+    if len(set(vectors)) != len(vectors):
+        return None
+    columns = [tuple(sorted(set(column))) for column in zip(*vectors, strict=True)]
+    return columns if math.prod(map(len, columns)) == len(vectors) else None
+
+
+class _HelicityDomains:
+    """The helicity domains of a source by candidate order (see _identical_orbit),
+    each sorted once: for a product set by the columns it picks."""
+
+    def __init__(self, helicities, interned=None):
+        self.values = [h["values"] for h in helicities]
+        self.columns = _product_columns(self.values)
+        self.interned = interned
+        self.cache: dict[tuple, tuple] = {}
+
+    def __call__(self, candidate):
+        columns = self.columns
+        key = (
+            tuple(candidate)
+            if columns is None
+            else tuple([columns[slot] for slot in candidate])
+        )
+        domain = self.cache.get(key)
+        if domain is None:
+            domain = tuple(sorted(map(_picker(candidate), self.values)))
+            # one object per distinct domain (orbit keys are held to the end)
+            if self.interned is not None:
+                domain = self.interned.setdefault(domain, domain)
+            self.cache[key] = domain
+        return domain
+
+
 def _replay_keeps_signs(
     permutation: Sequence[int],
     pattern_pairs: Sequence[Sequence[Sequence[int]]],
@@ -366,6 +406,7 @@ def _safe_replay(process: UmamiProcessInput) -> dict[str, tuple[str, tuple[int, 
     sectors = {int(s["id"]): s for s in process.color_sectors}
     sector_flow_ids = {_flow_id(_word(s)) for s in sectors.values()}
     helicities = {tuple(h["values"]) for h in _records(physics.get("helicities"))}
+    columns = _product_columns(helicities)
     for partition in _records(certificate.get("partitions")):
         if (partition.get("proof") or {}).get("status") != "proven":
             continue
@@ -392,7 +433,11 @@ def _safe_replay(process: UmamiProcessInput) -> dict[str, tuple[str, tuple[int, 
                 perm[i] != i for i, p in enumerate(external) if p["role"] == "initial"
             ):
                 continue
-            if set(map(_picker(perm), helicities)) != helicities:
+            if (
+                any(columns[p] != columns[i] for i, p in enumerate(perm))
+                if columns is not None
+                else set(map(_picker(perm), helicities)) != helicities
+            ):
                 continue
             word = _word(sector)
             target_ids = [_flow_id(word)]
@@ -657,6 +702,16 @@ def _intern(table: _InternTable, value: Any) -> int:
     return index
 
 
+def _intern_rows(table: _InternTable, rows: list) -> int:
+    """_intern of a list of flat rows of scalars (its key, as _frozen gives it)."""
+    key = tuple(map(tuple, rows))
+    index = table.positions.get(key)
+    if index is None:
+        index = table.positions[key] = len(table)
+        table.append(rows)
+    return index
+
+
 def _intern_vector(table: _InternTable, values: list) -> int:
     """_intern of a flat list (its key is the tuple, as _frozen gives it)."""
     key = tuple(values)
@@ -667,15 +722,24 @@ def _intern_vector(table: _InternTable, values: list) -> int:
     return index
 
 
-def _intern_mappings(data, mappings, helicities) -> int:
+def _mapping_columns(mappings):
+    """The (representative id, coefficient, structural zero) columns of ``mappings``."""
+    return (
+        [m["representative_id"] for m in mappings],
+        [m["coefficient"] for m in mappings],
+        [m["structural_zero"] for m in mappings],
+    )
+
+
+def _intern_mappings(data, mappings, helicities, columns=None) -> int:
     """The index in ``data["helicity_mappings"]`` of ``mappings`` with their
     helicities replaced by ``helicities`` (built only when new): one column per
-    field, representative ids by index into ``data["helicity_ids"]`` (schema 6)."""
+    field, representative ids by index into ``data["helicity_ids"]`` (schema 6).
+    ``columns``: their _mapping_columns, if known."""
     table = data["helicity_mappings"]
-    key = tuple(
-        (h, m["representative_id"], m["coefficient"], m["structural_zero"])
-        for m, h in zip(mappings, helicities, strict=True)
-    )
+    if len(helicities) != len(mappings):
+        raise ValueError("UMAMI helicity mappings and helicities differ in length")
+    key = tuple(zip(helicities, *(columns or _mapping_columns(mappings)), strict=True))
     index = table.positions.get(key)
     if index is None:
         index = table.positions[key] = len(table)
@@ -691,7 +755,7 @@ def _intern_mappings(data, mappings, helicities) -> int:
 
 
 def _identical_orbit(
-    order, flow, pdgs, incoming, helicities, word_size, domains=None
+    order, flow, pdgs, incoming, helicities, word_size, domains=None, domain_of=None
 ):
     """An oriented physical colour tensor modulo identical outgoing labels.
 
@@ -716,12 +780,8 @@ def _identical_orbit(
             tuple(directed_edges),
         )
 
-    def helicity_domain(candidate):
-        values = _picker(candidate)
-        domain = tuple(sorted(values(h["values"]) for h in helicities))
-        # one object per distinct domain (orbit keys are held to the end)
-        return domain if domains is None else domains.setdefault(domain, domain)
-
+    # ``domain_of``: the source's _HelicityDomains, shared by its colours
+    helicity_domain = domain_of or _HelicityDomains(helicities, domains)
     starts = [0]
     if flow is not None and word_size:
         # Undo incoming crossing to identify oriented open-line starts from
@@ -780,10 +840,11 @@ def _exported_helicities(data, relabel, helicity_groups, mappings, cache):
             list(positions),
             [[positions[tuple(v)] for v in g] for g in helicity_groups.values()],
             [positions[tuple(m["helicity"])] for m in mappings],
+            _mapping_columns(mappings),
         )
     key = tuple(relabel)
     if key not in cache:
-        vectors, group_positions, mapping_positions = cache[None]
+        vectors, group_positions, mapping_positions, columns = cache[None]
         table = data["helicities"]
         inverse = [0] * len(relabel)
         for slot, target in enumerate(relabel):
@@ -798,8 +859,10 @@ def _exported_helicities(data, relabel, helicity_groups, mappings, cache):
             indices.append(index)
         groups = [[indices[k] for k in group] for group in group_positions]
         cache[key] = (
-            _intern(data["helicity_groups"], groups),
-            _intern_mappings(data, mappings, [indices[k] for k in mapping_positions]),
+            _intern_rows(data["helicity_groups"], groups),
+            _intern_mappings(
+                data, mappings, [indices[k] for k in mapping_positions], columns
+            ),
         )
     return cache[key]
 
@@ -815,7 +878,9 @@ def _exported_entry(
         data, relabel, helicity_groups, mappings, cache
     )
     color_index = (
-        None if flow is None else _intern(data["color_flows"], _relabelled(flow, relabel))
+        None
+        if flow is None
+        else _intern_rows(data["color_flows"], _relabelled(flow, relabel))
     )
     entry_runtime = _relabelled_runtime(runtime, relabel)
     if color_index is not None:
@@ -1301,6 +1366,7 @@ def _build_provider(
                 }
             )
         replay = _safe_replay(process)
+        domain_of = _HelicityDomains(helicities, helicity_domains)
         sectors_by_word = {_word(sector): sector for sector in process.color_sectors}
         roles = _roles(pdgs, incoming, particles)
         resonances = [
@@ -1382,7 +1448,9 @@ def _build_provider(
                     physical_color = _flow_id(
                         [int(external[slot]["label"]) for slot in word_slots]
                     )
-            color_index = None if flow is None else _intern(data["color_flows"], flow)
+            color_index = (
+                None if flow is None else _intern_rows(data["color_flows"], flow)
+            )
             if flow is not None:
                 coloured_slots = [slot for slot in order if roles[slot] != 1]
                 blocks = _line_blocks(coloured_slots, roles) if coloured_slots else None
@@ -1479,7 +1547,7 @@ def _build_provider(
                 incoming,
                 helicities,
                 len(word),
-                helicity_domains,
+                domain_of=domain_of,
             )
 
             orbit = (source_id, orbit_key)

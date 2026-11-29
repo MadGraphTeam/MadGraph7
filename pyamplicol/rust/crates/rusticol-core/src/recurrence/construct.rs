@@ -4688,124 +4688,218 @@ fn insert_minimal_orders(frontier: &mut Vec<Box<[u32]>>, orders: Vec<u32>) {
     frontier.push(orders.into_boxed_slice());
 }
 
+type StructuralDemandMap = BTreeMap<TransientSupportKey, BTreeSet<StructuralState>>;
+
 #[derive(Debug)]
 struct StructuralDemandIndex {
-    demanded: BTreeMap<TransientSupportKey, BTreeSet<StructuralState>>,
+    demanded: Rc<StructuralDemandMap>,
 }
 
-impl StructuralDemandIndex {
+/// The structural-demand grammar of one template: closure roots per LC sector
+/// and the backward closure over the forward-feasible decompositions.
+struct StructuralDemandGrammar<'a, 'c> {
+    process: &'a OwnedRecurrenceProcessInput,
+    template: &'a OwnedRecurrenceTemplateInput,
+    catalog: &'a TemplateCatalog<'c>,
+    prepared_transitions: &'a PreparedTransitionCatalog,
+    feasibility: &'a StructuralFeasibilityIndex,
+    coupling_limits: &'a [Option<u32>],
+    full_support: TransientSupportKey,
+    dirac_weyl: DiracWeylClosureGuard,
+    // the parents of the structural transitions by result, in catalog order
+    parents_by_result: BTreeMap<StructuralState, Vec<[StructuralState; 2]>>,
+    order_reachability: Option<StructuralOrderReachability<'a>>,
+    // demand per closure slot (a sector's demand depends on nothing else)
+    by_slot: BTreeMap<u32, Rc<StructuralDemandMap>>,
+    by_slots: BTreeMap<Vec<u32>, Rc<StructuralDemandMap>>,
+}
+
+impl<'a, 'c> StructuralDemandGrammar<'a, 'c> {
     fn new(
-        process: &OwnedRecurrenceProcessInput,
-        template: &OwnedRecurrenceTemplateInput,
-        catalog: &TemplateCatalog<'_>,
-        prepared_transitions: &PreparedTransitionCatalog,
-        feasibility: &StructuralFeasibilityIndex,
-        materialized_sectors: &BTreeSet<u32>,
-        coupling_limits: &[Option<u32>],
+        process: &'a OwnedRecurrenceProcessInput,
+        template: &'a OwnedRecurrenceTemplateInput,
+        catalog: &'a TemplateCatalog<'c>,
+        prepared_transitions: &'a PreparedTransitionCatalog,
+        feasibility: &'a StructuralFeasibilityIndex,
+        coupling_limits: &'a [Option<u32>],
     ) -> RusticolResult<Self> {
         if process.external_legs.len() != feasibility.source_count {
             return Err(invalid(
                 "structural-demand source domain disagrees with forward feasibility",
             ));
         }
-        let transitions = prepared_transitions.structural_transitions();
         let full_support = TransientSupportKey::full(feasibility.source_count)?;
         let dirac_weyl = DiracWeylClosureGuard::of_template(template, catalog)?;
-        let mut order_reachability = None::<StructuralOrderReachability<'_>>;
-        let mut demanded = BTreeMap::<TransientSupportKey, BTreeSet<StructuralState>>::new();
-        for sector_id in materialized_sectors.iter().copied() {
-            let sector = process
-                .physical_lc_sectors
-                .get(sector_id as usize)
-                .copied()
-                .ok_or_else(|| invalid("structural-demand LC sector is absent"))?;
-            let anchor_support = TransientSupportKey::singleton(
-                feasibility.source_count,
-                sector.closure_source_slot,
-            )?;
-            let complement_support =
-                full_support.without_source_slot(sector.closure_source_slot)?;
-            let anchor_states = feasibility
-                .feasible_states(&anchor_support)
-                .ok_or_else(|| invalid("structural-demand closure anchor is infeasible"))?;
-            let complement_states = feasibility
-                .feasible_states(&complement_support)
-                .ok_or_else(|| invalid("structural-demand closure complement is infeasible"))?;
-            let mut sector_has_root = false;
-            for anchor in anchor_states.iter().copied() {
-                for complement in complement_states.iter().copied() {
-                    let mut state_pair_closes = false;
-                    for closure in &template.closures {
-                        let closure_states = catalog.u32_sequence(
-                            closure.input_state_sequence_id,
-                            "structural-demand closure input states",
-                        )?;
-                        if closure_states.len() != 2 {
-                            return Err(invalid(
-                                "direct recurrence requires binary prepared closures",
-                            ));
-                        }
-                        let ordered = if closure_states
-                            == [complement.state_template_id, anchor.state_template_id]
-                        {
-                            Some([complement, anchor])
-                        } else if closure_states
-                            == [anchor.state_template_id, complement.state_template_id]
-                            && anchor.state_template_id != complement.state_template_id
-                        {
-                            Some([anchor, complement])
-                        } else {
-                            None
-                        };
-                        let Some(ordered) = ordered else {
-                            continue;
-                        };
-                        state_pair_closes = true;
-                        if structural_closure_admits(*closure, ordered, template, catalog)? {
-                            demanded
-                                .entry(complement_support.clone())
-                                .or_default()
-                                .insert(complement);
-                            sector_has_root = true;
-                        }
+        let mut parents_by_result = BTreeMap::<StructuralState, Vec<[StructuralState; 2]>>::new();
+        for transition in prepared_transitions.structural_transitions() {
+            parents_by_result
+                .entry(transition.result)
+                .or_default()
+                .push(transition.parents);
+        }
+        Ok(Self {
+            process,
+            template,
+            catalog,
+            prepared_transitions,
+            feasibility,
+            coupling_limits,
+            full_support,
+            dirac_weyl,
+            parents_by_result,
+            order_reachability: None,
+            by_slot: BTreeMap::new(),
+            by_slots: BTreeMap::new(),
+        })
+    }
+
+    fn sector(&self, sector_id: u32) -> RusticolResult<ProcessPhysicalLCSectorRow> {
+        self.process
+            .physical_lc_sectors
+            .get(sector_id as usize)
+            .copied()
+            .ok_or_else(|| invalid("structural-demand LC sector is absent"))
+    }
+
+    /// The lane index of `sectors`: the union of their slots' demands, each
+    /// built on first use, in sector order (so the first error is unchanged).
+    fn index(&mut self, sectors: &BTreeSet<u32>) -> RusticolResult<StructuralDemandIndex> {
+        let mut slots = Vec::<u32>::new();
+        for sector_id in sectors.iter().copied() {
+            let slot = self.sector(sector_id)?.closure_source_slot;
+            if !self.by_slot.contains_key(&slot) {
+                let mut demanded = StructuralDemandMap::new();
+                self.add_roots(sector_id, &mut demanded)?;
+                self.close_backward(&mut demanded);
+                self.by_slot.insert(slot, Rc::new(demanded));
+            }
+            slots.push(slot);
+        }
+        slots.sort_unstable();
+        slots.dedup();
+        let demanded = if let [slot] = slots[..] {
+            Rc::clone(&self.by_slot[&slot])
+        } else if let Some(found) = self.by_slots.get(&slots) {
+            Rc::clone(found)
+        } else {
+            let mut union = StructuralDemandMap::new();
+            for slot in &slots {
+                for (support, states) in self.by_slot[slot].iter() {
+                    union
+                        .entry(support.clone())
+                        .or_default()
+                        .extend(states.iter().copied());
+                }
+            }
+            let union = Rc::new(union);
+            self.by_slots.insert(slots, Rc::clone(&union));
+            union
+        };
+        Ok(StructuralDemandIndex { demanded })
+    }
+
+    /// The complement states that close LC sector `sector_id` at its anchor.
+    fn add_roots(
+        &mut self,
+        sector_id: u32,
+        demanded: &mut StructuralDemandMap,
+    ) -> RusticolResult<()> {
+        let (template, catalog, feasibility) = (self.template, self.catalog, self.feasibility);
+        let sector = self.sector(sector_id)?;
+        let anchor_support =
+            TransientSupportKey::singleton(feasibility.source_count, sector.closure_source_slot)?;
+        let complement_support = self
+            .full_support
+            .without_source_slot(sector.closure_source_slot)?;
+        let anchor_states = feasibility
+            .feasible_states(&anchor_support)
+            .ok_or_else(|| invalid("structural-demand closure anchor is infeasible"))?;
+        let complement_states = feasibility
+            .feasible_states(&complement_support)
+            .ok_or_else(|| invalid("structural-demand closure complement is infeasible"))?;
+        let mut sector_has_root = false;
+        for anchor in anchor_states.iter().copied() {
+            for complement in complement_states.iter().copied() {
+                let mut state_pair_closes = false;
+                for closure in &template.closures {
+                    let closure_states = catalog.u32_sequence(
+                        closure.input_state_sequence_id,
+                        "structural-demand closure input states",
+                    )?;
+                    if closure_states.len() != 2 {
+                        return Err(invalid(
+                            "direct recurrence requires binary prepared closures",
+                        ));
                     }
-                    if !state_pair_closes
-                        && dirac_weyl.joins(
+                    let ordered = if closure_states
+                        == [complement.state_template_id, anchor.state_template_id]
+                    {
+                        Some([complement, anchor])
+                    } else if closure_states
+                        == [anchor.state_template_id, complement.state_template_id]
+                        && anchor.state_template_id != complement.state_template_id
+                    {
+                        Some([anchor, complement])
+                    } else {
+                        None
+                    };
+                    let Some(ordered) = ordered else {
+                        continue;
+                    };
+                    state_pair_closes = true;
+                    if structural_closure_admits(*closure, ordered, template, catalog)? {
+                        demanded
+                            .entry(complement_support.clone())
+                            .or_default()
+                            .insert(complement);
+                        sector_has_root = true;
+                    }
+                }
+                if !state_pair_closes
+                    && self.dirac_weyl.joins(
+                        &template.current_states,
+                        anchor.state_template_id,
+                        complement.state_template_id,
+                    )
+                {
+                    let reachability = match self.order_reachability.as_mut() {
+                        Some(reachability) => reachability,
+                        None => self
+                            .order_reachability
+                            .insert(StructuralOrderReachability::new(
+                                feasibility,
+                                self.prepared_transitions
+                                    .structural_transitions_with_orders()?,
+                                self.coupling_limits,
+                            )),
+                    };
+                    // The anchor is a source (zero orders) and the builder
+                    // bounds no closure by the limits, so the dropped
+                    // diagrams are within the limits exactly when the
+                    // complement is.
+                    if reachability.reaches_within_limits(&complement_support, complement)? {
+                        self.dirac_weyl.check(
                             &template.current_states,
                             anchor.state_template_id,
                             complement.state_template_id,
-                        )
-                    {
-                        let reachability = match order_reachability.as_mut() {
-                            Some(reachability) => reachability,
-                            None => order_reachability.insert(StructuralOrderReachability::new(
-                                feasibility,
-                                prepared_transitions.structural_transitions_with_orders()?,
-                                coupling_limits,
-                            )),
-                        };
-                        // The anchor is a source (zero orders) and the builder
-                        // bounds no closure by the limits, so the dropped
-                        // diagrams are within the limits exactly when the
-                        // complement is.
-                        if reachability.reaches_within_limits(&complement_support, complement)? {
-                            dirac_weyl.check(
-                                &template.current_states,
-                                anchor.state_template_id,
-                                complement.state_template_id,
-                                format_args!("LC sector {sector_id}"),
-                            )?;
-                        }
+                            format_args!("LC sector {sector_id}"),
+                        )?;
                     }
                 }
             }
-            if !sector_has_root {
-                return Err(invalid(format!(
-                    "recurrence structural-demand grammar found no closure root for LC sector {sector_id}"
-                )));
-            }
         }
+        if !sector_has_root {
+            return Err(invalid(format!(
+                "recurrence structural-demand grammar found no closure root for LC sector {sector_id}"
+            )));
+        }
+        Ok(())
+    }
 
+    /// Adds the feasible parents of every demanded (support, state), largest
+    /// supports first; elementwise, so it distributes over unions of roots.
+    fn close_backward(&self, demanded: &mut StructuralDemandMap) {
+        let feasibility = self.feasibility;
         for target_size in (2..feasibility.source_count).rev() {
             let targets = demanded
                 .iter()
@@ -4815,6 +4909,9 @@ impl StructuralDemandIndex {
                 })
                 .collect::<Vec<_>>();
             for (target_support, target_state) in targets {
+                let Some(rules) = self.parents_by_result.get(&target_state) else {
+                    continue;
+                };
                 for [left_support, right_support] in feasibility.decompositions(&target_support) {
                     let left_states = feasibility
                         .feasible_states(left_support)
@@ -4824,33 +4921,56 @@ impl StructuralDemandIndex {
                         .expect("forward decomposition right support is feasible");
                     for left in left_states.iter().copied() {
                         for right in right_states.iter().copied() {
-                            for transition in transitions
-                                .iter()
-                                .filter(|transition| transition.result == target_state)
-                            {
-                                if structural_parent_states_match(transition.parents, [left, right])
-                                    || structural_parent_states_match(
-                                        transition.parents,
-                                        [right, left],
-                                    )
-                                {
-                                    demanded
-                                        .entry(left_support.clone())
-                                        .or_default()
-                                        .insert(left);
-                                    demanded
-                                        .entry(right_support.clone())
-                                        .or_default()
-                                        .insert(right);
-                                }
+                            if rules.iter().any(|parents| {
+                                structural_parent_states_match(*parents, [left, right])
+                                    || structural_parent_states_match(*parents, [right, left])
+                            }) {
+                                demanded
+                                    .entry(left_support.clone())
+                                    .or_default()
+                                    .insert(left);
+                                demanded
+                                    .entry(right_support.clone())
+                                    .or_default()
+                                    .insert(right);
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
 
-        Ok(Self { demanded })
+impl StructuralDemandIndex {
+    /// The per-lane build (roots of every sector, then one backward closure),
+    /// kept as the reference of the per-slot `StructuralDemandGrammar::index`.
+    #[cfg(test)]
+    fn new(
+        process: &OwnedRecurrenceProcessInput,
+        template: &OwnedRecurrenceTemplateInput,
+        catalog: &TemplateCatalog<'_>,
+        prepared_transitions: &PreparedTransitionCatalog,
+        feasibility: &StructuralFeasibilityIndex,
+        materialized_sectors: &BTreeSet<u32>,
+        coupling_limits: &[Option<u32>],
+    ) -> RusticolResult<Self> {
+        let mut grammar = StructuralDemandGrammar::new(
+            process,
+            template,
+            catalog,
+            prepared_transitions,
+            feasibility,
+            coupling_limits,
+        )?;
+        let mut demanded = StructuralDemandMap::new();
+        for sector_id in materialized_sectors.iter().copied() {
+            grammar.add_roots(sector_id, &mut demanded)?;
+        }
+        grammar.close_backward(&mut demanded);
+        Ok(Self {
+            demanded: Rc::new(demanded),
+        })
     }
 
     fn accepts(
@@ -5244,6 +5364,8 @@ fn build_recurrence_program_impl(
     let mut closures = BTreeMap::new();
     let mut exhaustive_closure_sector_ids = BTreeSet::new();
     let mut exhaustive_closure_sector_owner_ids = BTreeMap::new();
+    // built at the first lane, as each lane's index was
+    let mut structural_demand_grammar = None::<StructuralDemandGrammar<'_, '_>>;
     for (lane_index, construction_sectors) in construction_sector_groups.into_iter().enumerate() {
         let stage_index_offset = lane_index
             .checked_mul(stage_count_per_lane)
@@ -5259,15 +5381,18 @@ fn build_recurrence_program_impl(
             color_target_index_started,
         );
         let structural_demand_started = telemetry_timer(collect_telemetry);
-        let structural_demands = StructuralDemandIndex::new(
-            process_input,
-            template_input,
-            &template_catalog,
-            &prepared_transitions,
-            &structural_feasibility,
-            &construction_sectors,
-            &coupling_limits,
-        )?;
+        let grammar = match structural_demand_grammar.as_mut() {
+            Some(grammar) => grammar,
+            None => structural_demand_grammar.insert(StructuralDemandGrammar::new(
+                process_input,
+                template_input,
+                &template_catalog,
+                &prepared_transitions,
+                &structural_feasibility,
+                &coupling_limits,
+            )?),
+        };
+        let structural_demands = grammar.index(&construction_sectors)?;
         add_optional_elapsed_nanoseconds(
             &mut telemetry.structural_demand_nanoseconds,
             structural_demand_started,
@@ -14823,6 +14948,124 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn per_slot_structural_demand_matches_the_per_lane_build() {
+        let template = scalar_reference_template();
+        let catalog = TemplateCatalog::new(&template).unwrap();
+        let prepared = PreparedTransitionCatalog::new(&template, &catalog).unwrap();
+        let mut process = scalar_reference_process(4);
+        // sectors 0 and 2 share closure slot 0; sector 1 closes at slot 1
+        for (sector_id, slot) in [(1, 1), (2, 0)] {
+            let mut sector = process.physical_lc_sectors[0];
+            sector.sector_id = sector_id;
+            sector.closure_source_slot = slot;
+            process.physical_lc_sectors.push(sector);
+        }
+        let sources = scalar_structural_sources(&template, 4);
+        let feasibility = StructuralFeasibilityIndex::new(4, &prepared, &sources).unwrap();
+        let limits = vec![None; catalog.coupling_names.len()];
+        let mut grammar = StructuralDemandGrammar::new(
+            &process,
+            &template,
+            &catalog,
+            &prepared,
+            &feasibility,
+            &limits,
+        )
+        .unwrap();
+        for sectors in [
+            BTreeSet::from([0]),
+            BTreeSet::from([1]),
+            BTreeSet::from([0, 1]),
+            BTreeSet::from([2]),
+            BTreeSet::from([0, 2]),
+            BTreeSet::from([1, 2]),
+            BTreeSet::from([0, 1, 2]),
+            BTreeSet::from([0, 1]),
+        ] {
+            let lazy = LazyStructuralDemandIndex::new(
+                &process, &template, &catalog, &prepared, &sectors, &sources,
+            )
+            .unwrap();
+            let lane = StructuralDemandIndex::new(
+                &process,
+                &template,
+                &catalog,
+                &prepared,
+                &feasibility,
+                &sectors,
+                &limits,
+            )
+            .unwrap();
+            let shared = grammar.index(&sectors).unwrap();
+            assert_eq!(shared.demanded_rows(), lane.demanded_rows());
+            assert_eq!(shared.demanded_rows(), lazy.demanded);
+            assert_eq!(
+                shared.demanded_support_count(),
+                lane.demanded_support_count()
+            );
+            assert_eq!(shared.demanded_state_count(), lane.demanded_state_count());
+        }
+        // one demand per slot set, shared by the lanes
+        let first = grammar.index(&BTreeSet::from([0])).unwrap();
+        let same_slot = grammar.index(&BTreeSet::from([2])).unwrap();
+        assert!(Rc::ptr_eq(&first.demanded, &same_slot.demanded));
+        let union = grammar.index(&BTreeSet::from([0, 1])).unwrap();
+        let same_slots = grammar.index(&BTreeSet::from([1, 2])).unwrap();
+        assert!(Rc::ptr_eq(&union.demanded, &same_slots.demanded));
+        assert_eq!(grammar.by_slot.len(), 2);
+    }
+
+    #[test]
+    fn per_slot_structural_demand_keeps_the_per_lane_errors() {
+        let mut template = scalar_reference_template();
+        // no closures: no sector has a closure root
+        template.closures.clear();
+        let catalog = TemplateCatalog::new(&template).unwrap();
+        let prepared = PreparedTransitionCatalog::new(&template, &catalog).unwrap();
+        let mut process = scalar_reference_process(4);
+        let mut second = process.physical_lc_sectors[0];
+        second.sector_id = 1;
+        second.closure_source_slot = 1;
+        process.physical_lc_sectors.push(second);
+        let sources = scalar_structural_sources(&template, 4);
+        let feasibility = StructuralFeasibilityIndex::new(4, &prepared, &sources).unwrap();
+        let limits = vec![None; catalog.coupling_names.len()];
+        let mut grammar = StructuralDemandGrammar::new(
+            &process,
+            &template,
+            &catalog,
+            &prepared,
+            &feasibility,
+            &limits,
+        )
+        .unwrap();
+        for sectors in [
+            BTreeSet::from([1]),
+            BTreeSet::from([0, 1]),
+            BTreeSet::from([7]),
+        ] {
+            let lane = StructuralDemandIndex::new(
+                &process,
+                &template,
+                &catalog,
+                &prepared,
+                &feasibility,
+                &sectors,
+                &limits,
+            )
+            .unwrap_err()
+            .to_string();
+            assert_eq!(grammar.index(&sectors).unwrap_err().to_string(), lane);
+        }
+        let error = grammar
+            .index(&BTreeSet::from([0, 1]))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("no closure root for LC sector 0"), "{error}");
+        assert!(grammar.by_slot.is_empty());
     }
 
     #[test]

@@ -824,6 +824,19 @@ def test_union_native_section_adapter_parses_dispatch_tables() -> None:
     parsed = _parse_exact_sections(raw, sections.process_id)
     assert parsed.public_flow_ids == (10, 10, 20)
 
+    # Rows and integer lists that miss the plain-int fast path keep their errors.
+    for field, value, message in (
+        ("public_flow_ids", [10, True], r"public flow 1 must be an integer >= 0"),
+        ("public_flow_ids", [10, -1], r"public flow 1 must be an integer >= 0"),
+        ("replay_momentum_signs", [-2], r"replay momentum sign 0 must be an integer"),
+        ("currents", [[0] * 11 + [-1]], r"currents\[0\]\[11\] must be an integer >= 0"),
+        ("currents", [[0] * 11], r"recurrence currents\[0\] must contain 12"),
+        ("source_dispatch_variants", [[0] * 13 + [False]], r"variants\[0\]\[13\]"),
+    ):
+        broken = {**raw, field: value}
+        with pytest.raises(ArtifactError, match=message):
+            _parse_exact_sections(broken, sections.process_id)
+
     raw["public_flow_ids"] = [10, 10]
     with pytest.raises(ArtifactError, match="not completely covered"):
         _parse_exact_sections(raw, sections.process_id)

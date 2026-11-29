@@ -6,7 +6,7 @@ import json
 import re
 from dataclasses import replace
 from fractions import Fraction
-from itertools import permutations
+from itertools import permutations, product
 from types import SimpleNamespace
 
 import pytest
@@ -17,6 +17,8 @@ from pyamplicol.artifacts.umami import (
     _channel_pattern,
     _identical_orbit,
     _leg_classes,
+    _picker,
+    _product_columns,
     build_umami_metadata,
     umami_bundle_payloads,
 )
@@ -467,6 +469,9 @@ def test_identical_orbit_matches_full_key_minimum(pdgs):
         [[1] * 5],
         [[1, 1, -1, 1, -1], [1, -1, 1, 1, -1]],
         [[-1, 1, 1, -1, 1], [1, 1, -1, -1, 1], [1, -1, 1, 1, 1]],
+        # product sets, compared through the columns they pick
+        [list(v) for v in product((-1, 1), repeat=5)],
+        [list(v) for v in product((1,), (-1, 1), (-1, 0, 1), (1,), (-1, 1))],
     ]
     for word in permutations(coloured):
         flow = [[0, 0] for _ in pdgs]
@@ -478,6 +483,23 @@ def test_identical_orbit_matches_full_key_minimum(pdgs):
             assert _identical_orbit(
                 order, flow, pdgs, 2, helicities, len(word)
             ) == full_key_minimum(order, flow, 2, helicities, len(word))
+
+
+def test_product_columns_decide_slot_map_invariance():
+    # A slot map keeps a product set iff it keeps its columns.
+    sets = [
+        {tuple(v) for v in product((-1, 1), repeat=4)},
+        {tuple(v) for v in product((1,), (-1, 1), (-1, 1), (-1, 0, 1))},
+    ]
+    for helicities in sets:
+        columns = _product_columns(helicities)
+        assert columns is not None
+        for perm in permutations(range(4)):
+            moved = any(columns[p] != columns[i] for i, p in enumerate(perm))
+            assert moved == (set(map(_picker(perm), helicities)) != helicities)
+    assert _product_columns([(1, 1), (-1, -1)]) is None
+    assert _product_columns([(1, 1), (1, 1)]) is None
+    assert _product_columns([]) is None
 
 
 def test_equal_mass_distinct_final_species_are_not_identical():

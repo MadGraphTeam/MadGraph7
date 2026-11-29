@@ -44,6 +44,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import numpy as np
+
 from .._internal.versions import (
     FLAVOUR_UNION_CROSS_SIDE_RELABELLING_RUNTIME_CAPABILITY,
     FLAVOUR_UNION_RELABELLING_RUNTIME_CAPABILITY,
@@ -401,6 +403,38 @@ def _flow_key(values: Sequence[int]) -> bytes:
         return array("i", values).tobytes()
 
 
+def _renumbered_tags(tags):
+    """Each row of colour tags renumbered by first appearance, 0 (none) kept:
+    ``dict.fromkeys((0, *row))`` numbering, for a matrix of rows."""
+    width = tags.shape[1]
+    order = np.argsort(tags, axis=1, kind="stable")
+    ordered = np.take_along_axis(tags, order, axis=1)
+    starts = np.ones(ordered.shape, dtype=bool)
+    starts[:, 1:] = ordered[:, 1:] != ordered[:, :-1]
+    # the first position of each value (the stable sort puts it first)
+    run = np.maximum.accumulate(np.where(starts, np.arange(width), 0), axis=1)
+    first = np.empty_like(order)
+    np.put_along_axis(first, order, np.take_along_axis(order, run, axis=1), axis=1)
+    is_first = (first == np.arange(width)) & (tags != 0)
+    names = np.take_along_axis(np.cumsum(is_first, axis=1), first, axis=1)
+    names[tags == 0] = 0
+    return names
+
+
+def _flow_rows(tags, order):
+    """(_flow_key of row k, its tags) of the rows k of ``tags`` in ``order``."""
+    rows = tags[order] if len(order) else tags[:0]
+    short = (rows >= -(2**15)).all(axis=1) & (rows < 2**15).all(axis=1)
+    packed = rows.astype(np.int16).tobytes()
+    width = 2 * rows.shape[1]
+    for r in range(len(order)):
+        row = rows[r]
+        if short[r]:
+            yield packed[r * width : (r + 1) * width], row.tolist
+        else:
+            yield _flow_key(row.tolist()), row.tolist
+
+
 class _Rows(Sequence):
     """Read-only rows of a columnar table, built on access."""
 
@@ -645,12 +679,14 @@ def switch_catalogue(
     # two tags per leg); keys are packed bytes, not tuples (millions at 7j)
     color_index = {_flow_key(_flat(flow)): i for i, flow in enumerate(base_flows)}
     new_flows = array("i")
-    # per runtime: (flow position, its flat tags + a 0 for unassigned slots)
-    rep_tags = {
-        rep: [(k, (*_flat(base_flows[table[flow_id]]), 0))
-              for k, flow_id in enumerate(flow_ids[rep])]
-        for rep, table in flows.items()
-    }
+    # per runtime: row k the flat tags of flow k + a 0 for unassigned slots
+    # (int32 as color_index and new_flows, which already reject larger tags)
+    rep_matrix = {}
+    for rep, table in flows.items():
+        matrix = np.zeros((len(flow_ids[rep]), 2 * n + 1), dtype=np.int32)
+        if len(matrix):
+            matrix[:, :-1] = [_flat(base_flows[table[f]]) for f in flow_ids[rep]]
+        rep_matrix[rep] = matrix
     # the (colours, flows) of a target per (runtime, legs, conjugated): an index
     # into color_sets, whose equal tuples are shared
     target_colors: dict[tuple, int] = {}
@@ -665,24 +701,21 @@ def switch_catalogue(
             flip = ((j < incoming) != (slot < incoming)) != conjugated
             source[2 * slot] = 2 * j + flip
             source[2 * slot + 1] = 2 * j + (not flip)
-        gather = operator.itemgetter(*source)
-        found = []
-        for k, tags in rep_tags[rep]:
-            slot_tags = gather(tags)
-            # colour tags renumbered by first appearance (0: none)
-            names = dict(zip(dict.fromkeys((0, *slot_tags)), itertools.count()))
-            found.append((tuple(map(names.__getitem__, slot_tags)), k, slot_tags))
-        # the flows in physical order, the order of the colour draw
-        found.sort()
+        slot_tags = rep_matrix[rep][:, source]
+        # the flows in physical order, the order of the colour draw: by their
+        # tags renumbered by first appearance, then k (a stable sort)
+        found = (
+            np.lexsort(_renumbered_tags(slot_tags)[:, ::-1].T) if len(slot_tags) else []
+        )
         colors = []
-        for _, _, slot_tags in found:
-            key = _flow_key(slot_tags)
-            index = color_index.get(key)
+        for flow_key, tags in _flow_rows(slot_tags, found):
+            index = color_index.get(flow_key)
             if index is None:
-                index = color_index[key] = len(base_flows) + len(new_flows) // (2 * n)
-                new_flows.extend(slot_tags)
+                index = len(base_flows) + len(new_flows) // (2 * n)
+                color_index[flow_key] = index
+                new_flows.extend(tags())
             colors.append(index)
-        key = (tuple(colors), tuple(k for _, k, _ in found))
+        key = (tuple(colors), tuple(int(k) for k in found))
         index = color_set_index.get(key)
         if index is None:
             index = color_set_index[key] = len(color_sets)
@@ -866,7 +899,12 @@ def switch_catalogue(
             described, range(len(described)), call_key, pattern_tables,
             member_ids, incoming, conjugated_of, derived,
         )
-        pure = [_pure_qcd(processes[e[0]]) for e in described] if SWITCH_C_DEDUP else []
+        pure = []
+        if SWITCH_C_DEDUP:
+            # once per runtime, in the order of first use
+            reps = dict.fromkeys(e[0] for e in described)
+            qcd = {rep: _pure_qcd(processes[rep]) for rep in reps}
+            pure = [qcd[e[0]] for e in described]
         if any(pure):
             call_of = [0] * len(described)
             costs = []

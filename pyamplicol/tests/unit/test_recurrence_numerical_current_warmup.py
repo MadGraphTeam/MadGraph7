@@ -2664,3 +2664,30 @@ def test_recurrence_service_preserves_native_capacity_message_for_fallback(
         error=captured.value,
     )
     assert isinstance(outcome, RecurrenceNumericalEvidenceEnvelopeExceeded)
+
+
+def test_canonical_sha256_fast_path_matches_the_chunk_stream():
+    # Plain values take json.dumps; the others the chunk stream, as before.
+    def streamed(value):
+        digest = hashlib.sha256()
+        for chunk in recurrence_warmup._iter_canonical_json_chunks(value):
+            digest.update(chunk)
+        return digest.hexdigest()
+
+    plain = {
+        "z": [1, -2, True, False, None, "é\n\"x"],
+        "a": {"b": (3, [4, {"c": ""}]), "ÿ": []},
+        "": {},
+    }
+    assert recurrence_warmup._is_plain_json(plain)
+    assert recurrence_warmup._canonical_sha256(plain) == streamed(plain)
+    for value in (0, "s", None, [], {}, [[], [[]]]):
+        assert recurrence_warmup._canonical_sha256(value) == streamed(value)
+
+    class Number(int):
+        pass
+
+    for odd in ({"a": 1.5}, [Number(3)], {1: 2}, b"x"):
+        assert not recurrence_warmup._is_plain_json(odd)
+        with pytest.raises(TypeError):
+            recurrence_warmup._canonical_sha256(odd)

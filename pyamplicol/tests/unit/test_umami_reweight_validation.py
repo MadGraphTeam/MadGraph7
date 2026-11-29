@@ -3,14 +3,21 @@
 
 from __future__ import annotations
 
+import itertools
 import json
+import operator
+import random
 from array import array
 from pathlib import Path
 
+import numpy as np
 import pytest
 
 from pyamplicol.artifacts.umami_reweight import (
     SwitchTargetTable,
+    _flow_key,
+    _flow_rows,
+    _renumbered_tags,
     _target_crossing,
     load_umami_metadata,
     reweight_tables,
@@ -683,3 +690,38 @@ def test_switch_calls_keep_the_side_key_past_the_relabel_cap(monkeypatch):
     monkeypatch.setattr(module, "_switch_calls", padded)
     with pytest.raises(ValueError, match="1 relabelled assignments"):
         switch_catalogue(reference, groups, 1)
+
+
+def test_switch_colour_renumbering_matches_the_per_flow_loop():
+    # the per-flow loop it replaced; tags past int16 take the int32 flow keys
+    rng = random.Random(1)
+    widths = set()
+    for trial in range(300):
+        n, count = rng.randint(3, 9), rng.randint(1, 60)
+        rows = []
+        for _ in range(count):
+            tags = [0] * (2 * n)
+            slots = list(range(2 * n))
+            rng.shuffle(slots)
+            big = 40000 if rng.random() < 0.1 else 0
+            for i in range(0, 2 * rng.randint(0, n), 2):
+                tags[slots[i]] = tags[slots[i + 1]] = 501 + i + big
+            rows.append((*tags, 0))
+        if rng.random() < 0.3:
+            rows += rows[: count // 2]
+        source = [rng.randrange(2 * n + 1) for _ in range(2 * n)]
+        gather = operator.itemgetter(*source)
+        found = []
+        for k, tags in enumerate(rows):
+            slot_tags = gather(tags)
+            names = dict(zip(dict.fromkeys((0, *slot_tags)), itertools.count()))
+            found.append((tuple(map(names.__getitem__, slot_tags)), k, slot_tags))
+        found.sort()
+        expected = [(k, _flow_key(t), list(t)) for _, k, t in found]
+        matrix = np.array(rows, dtype=np.int32)[:, source]
+        order = np.lexsort(_renumbered_tags(matrix)[:, ::-1].T)
+        flows = zip(order, _flow_rows(matrix, order), strict=True)
+        got = [(int(k), key, tags()) for k, (key, tags) in flows]
+        assert got == expected, trial
+        widths.update(len(key) // (2 * n) for _, key, _ in got)
+    assert widths == {2, 4}
