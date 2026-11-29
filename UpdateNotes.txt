@@ -5,6 +5,12 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: madevent (LO): when the param_card and run_card had both changed (e.g. every decay
+       generation of MadSpin), 'make -j' in a P directory built the Source libraries in up to
+       four concurrent sub-makes. Two 'treatcards param' then raced on Source/param_card.inc.tmp
+       (FileNotFoundError), and two builds of lib/libmodel.a broke it ("ranlib: ... file
+       truncated"). The SubProcesses makefile now builds them one sub-make at a time, all
+       through Source/makefile.
    OM: [madnis] enable = "auto" now trains a subprocess only when training is estimated to
        be cheaper than the event-generation time it saves. Both are estimated from the
        survey: the spread of the weights, the time per point, the number of channels and the
