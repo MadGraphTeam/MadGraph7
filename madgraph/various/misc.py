@@ -3711,7 +3711,9 @@ def newtonmethod(f, df, x0, error=1e-10,maxiter=10000):
 def wget(http, path, *args, **opt):
     """a wget function for both unix and mac"""
 
-    if sys.platform == "darwin":
+    import shutil
+    # curl on macOS, and on Linux machines without wget (some CI runners)
+    if sys.platform == "darwin" or not shutil.which('wget'):
         return call(['curl', '-L', http, '-o%s' % path], *args, **opt)
     else:
         return call(['wget', http, '--output-document=%s'% path], *args, **opt)
