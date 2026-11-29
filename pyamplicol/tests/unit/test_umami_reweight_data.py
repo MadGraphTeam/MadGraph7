@@ -131,6 +131,45 @@ def test_round_trip_and_determinism(switch):
     assert "#define REWEIGHT_PARTICLE_COUNT 4u" in header
 
 
+def _crossed_targets(tables: ReweightTables) -> ReweightTables:
+    """Crossed full-colour targets: a flavour row and switch target 1 with signs."""
+    channels = [list(rows) for rows in tables.channels]
+    channels[0][1] = dataclasses.replace(
+        channels[0][1], target_signs=(1, -1, -1, 1), target_helicity_signs=(1, -1, 1, 1)
+    )
+    switch = tables.switch
+    if switch is not None:
+        targets = dataclasses.replace(
+            switch.targets,
+            signs=[None, (-1, 1, 1, -1)],
+            helicity_signs=[None, (-1, 1, 1, 1)],
+        )
+        switch = dataclasses.replace(switch, targets=targets)
+    return dataclasses.replace(tables, channels=channels, switch=switch)
+
+
+@pytest.mark.parametrize("switch", [False, True])
+def test_crossed_target_signs_round_trip_in_optional_sections(switch):
+    plain = encode_reweight_data(_tables(switch))
+    # without crossed targets the optional sections are not written
+    assert not {"FTHS", "STSG"} & set(section_table(plain))
+    crossed = _crossed_targets(_tables(switch))
+    data = encode_reweight_data(crossed)
+    sections = set(section_table(data))
+    assert "FTHS" in sections and ("STSG" in sections) == switch
+    assert decode_reweight_data(data) == crossed
+    # helicity signs need the target's momentum signs
+    unsigned = dataclasses.replace(
+        crossed,
+        channels=[
+            [dataclasses.replace(crossed.channels[0][1], target_signs=None)],
+            crossed.channels[1],
+        ],
+    )
+    with pytest.raises(ValueError, match="helicity signs of an uncrossed target"):
+        decode_reweight_data(encode_reweight_data(unsigned))
+
+
 def test_equal_arrays_are_stored_once():
     tables = _tables()
     data = encode_reweight_data(tables)

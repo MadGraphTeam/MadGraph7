@@ -186,6 +186,12 @@ static bool signs_match(RusticolRuntimeHandle *runtime, uint32_t assignment,
     return true;
 }
 
+/* The momentum (which = 0) or helicity (1) signs of switch target t, NULL if uncrossed. */
+static int32_t const *switch_target_signs(size_t t, int which) {
+    uint32_t const *signs = reweight_provider.flavor_switch->target_signs;
+    return signs == NULL ? NULL : rw_ints(signs[2 * t + (size_t)which]);
+}
+
 /* Whether the flavour-union assignments a reference (side 0) or target process is
  * used with are those of its runtime, with the same crossings. */
 static bool assignments_compatible(RusticolRuntimeHandle *runtime, size_t process,
@@ -200,7 +206,10 @@ static bool assignments_compatible(RusticolRuntimeHandle *runtime, size_t proces
             if (!assignment_matches(runtime, assignment, side == 0
                     ? entry->assignment_key : entry->target_assignment_key) ||
                 !signs_match(runtime, (uint32_t)assignment, side == 0
-                    ? entry->reference_signs : entry->target_signs, false)) return false;
+                    ? entry->reference_signs : entry->target_signs, false) ||
+                (side == 1 && !signs_match(runtime, (uint32_t)assignment,
+                                           entry->target_helicity_signs, true)))
+                return false;
         }
     ReweightSwitch const *sw = reweight_provider.flavor_switch;
     for (size_t e = 0; sw != NULL && side == 0 && e < sw->evaluation_count; ++e) {
@@ -217,7 +226,10 @@ static bool assignments_compatible(RusticolRuntimeHandle *runtime, size_t proces
         ReweightSwitchTarget const *target = &sw->targets[t];
         if (target->target_process != process || target->assignment < 0) continue;
         if (!assignment_matches(runtime, target->assignment, rw_text(target->assignment_key)) ||
-            !signs_match(runtime, (uint32_t)target->assignment, NULL, false))
+            !signs_match(runtime, (uint32_t)target->assignment, switch_target_signs(t, 0),
+                         false) ||
+            !signs_match(runtime, (uint32_t)target->assignment, switch_target_signs(t, 1),
+                         true))
             return false;
     }
     return true;
@@ -667,8 +679,9 @@ static void gather_switched(Instance *instance, double const *momenta, size_t st
         ReweightSwitchTarget const *target = &sw->targets[s->target];
         ReweightSwitchEvaluation const *evaluation = &sw->evaluations[target->evaluation];
         uint32_t const *legs = target_legs ? switch_target_legs(target) : evaluation->legs;
-        /* the targets are uncrossed */
-        int32_t const *signs = target_legs ? NULL : evaluation->signs;
+        /* a crossed target reads sign-flipped momenta, as a crossed evaluation */
+        int32_t const *signs =
+            target_legs ? switch_target_signs(s->target, 0) : evaluation->signs;
         for (size_t j = 0; j < n; ++j)
             for (size_t k = 0; k < 4; ++k)
                 instance->batch[4 * (n * i + j) + k] = (signs == NULL ? 1.0 : signs[j]) *
@@ -786,16 +799,24 @@ static UmamiStatus draw_switched(Instance *instance, SwitchedEvent *s, RuntimeTa
             equal = sw->helicities[e * n + j] == instance->slot_helicities[j];
         if (equal) exported = (int)e;
     }
-    /* the target helicity of the same event-slot values, in the target's legs */
+    /* the target helicity of the same event-slot values, in the target's legs (rho
+     * applied at its crossed slots) */
     uint32_t const *target_legs = switch_target_legs(target);
+    int32_t const *target_rho = switch_target_signs(s->target, 1);
     for (size_t f = 0; fc_helicity < 0 && f < fc->helicity_count; ++f) {
         bool equal = true;
         for (size_t j = 0; equal && j < n; ++j)
-            equal = fc->helicities[f * n + j] == instance->slot_helicities[target_legs[j]];
+            equal = fc->helicities[f * n + j] == (target_rho == NULL ? 1 : target_rho[j]) *
+                instance->slot_helicities[target_legs[j]];
         if (equal) fc_helicity = (int)f;
     }
     if (exported < 0 || chosen < 0) {
         fprintf(stderr, "umami: switch target without exported helicity or flow\n");
+        return UMAMI_ERROR;
+    }
+    /* a crossed target has every helicity of its flavour: a miss is a sign error */
+    if (fc_helicity < 0 && target_rho != NULL) {
+        fprintf(stderr, "umami: crossed switch target without its helicity\n");
         return UMAMI_ERROR;
     }
     s->row = row;

@@ -136,15 +136,23 @@ def built(tmp_path_factory):
         "full": root / "full",
         "full-union": root / "full-union",
         "full-union-selector": root / "full-union-selector",
+        "full-crossing-selector": root / "full-crossing-selector",
     }
     with packaged_prepared_model_path(BUILTIN_SM_JIT_O2) as prepared_model:
         for kind, path in artifacts.items():
             Generator(
                 _config(
                     "full" if kind.startswith("full") else "lc",
-                    kind in ("union", "full-union", "crossing", "full-union-selector"),
-                    crossing=kind == "crossing",
-                    selector_only=kind == "full-union-selector",
+                    kind
+                    in (
+                        "union",
+                        "full-union",
+                        "crossing",
+                        "full-union-selector",
+                        "full-crossing-selector",
+                    ),
+                    crossing=kind in ("crossing", "full-crossing-selector"),
+                    selector_only=kind.endswith("-selector"),
                 )
             ).generate(
                 ProcessSet.from_expressions(EXPRESSIONS, names=NAMES),
@@ -161,6 +169,8 @@ def built(tmp_path_factory):
         "crossing": ("crossing", "full"),
         "crossing-full": ("crossing", "full-union"),
         "union-full-selector": ("union", "full-union-selector"),
+        # crossed full-colour targets (sigma, rho on the target rows)
+        "crossing-full-crossing": ("crossing", "full-crossing-selector"),
     }
     for kind in ("union", "flavour", "crossing"):
         build = root / f"build-{kind}"
@@ -600,6 +610,7 @@ _REFERENCE = {
     "crossing": "crossing",
     "crossing-full": "crossing",
     "union-full-selector": "union",
+    "crossing-full-crossing": "crossing",
 }
 
 
@@ -612,6 +623,7 @@ _REFERENCE = {
         ("crossing", "flavour"),
         ("crossing-full", "flavour"),
         ("union-full-selector", "flavour"),
+        ("crossing-full-crossing", "flavour"),
     ],
 )
 def test_union_ratios_and_switch_weights_equal_per_flavour_artifacts(
@@ -824,7 +836,10 @@ def _assert_switched_draws_equal(union, flavour, umami, point, reference="union"
         assert flavour_library.umami_free(flavour_handle) == 0
 
 
-@pytest.mark.parametrize("kind", ["union", "union-full", "crossing", "crossing-full"])
+@pytest.mark.parametrize(
+    "kind",
+    ["union", "union-full", "crossing", "crossing-full", "crossing-full-crossing"],
+)
 def test_switched_draws_equal_per_flavour_artifacts(built, kind):
     """The same random numbers switch an event to the same target, helicity and
     colour flow with the same ratio, with unions (crossed too) and per flavour."""
@@ -838,7 +853,8 @@ def test_switched_draws_equal_per_flavour_artifacts(built, kind):
 
 def test_crossed_reweight_tables_carry_their_signs(built):
     """The crossing artifact has crossed members; their reference rows and switch
-    evaluations carry momentum signs, the targets none."""
+    evaluations carry momentum signs; crossed full-colour targets carry sigma and
+    rho on their flavour rows and switch targets, side-aware ones none."""
 
     groups = json.loads(
         (built["artifacts"]["crossing"] / "process-groups.json").read_text()
@@ -867,13 +883,65 @@ def test_crossed_reweight_tables_carry_their_signs(built):
             crossed_slot = (r < 2) != (slot < 2)
             assert evaluation["signs"][r] == (-1 if crossed_slot else 1)
             assert evaluation["helicity_signs"][r] == 1 or crossed_slot
-    # the full-colour targets stay unsigned
-    with pytest.raises(ValueError, match="reweight targets with crossed"):
-        write_reweight_provider(
-            built["artifacts"]["flavour"],
-            built["artifacts"]["crossing"],
-            output.parent / "reweight-crossed-target",
+    assert not any(row.target_signs for rows in tables.channels for row in rows)
+    assert tables.switch.targets.signs is None
+    ((output, _, _),) = built["reweight"]["crossing-full-crossing"].values()
+    tables = decode_reweight_data(next(output.glob("reweight_*.rwd")).read_bytes())
+    rows = [row for rows in tables.channels for row in rows if row.target_signs]
+    assert rows and all(row.target_helicity_signs for row in rows)
+    for row in rows:
+        assert all(
+            h == 1 or s == -1
+            for s, h in zip(row.target_signs, row.target_helicity_signs, strict=True)
         )
+    targets = tables.switch.targets
+    assert any(targets.signs) and all(
+        (s is None) == (h is None)
+        for s, h in zip(targets.signs, targets.helicity_signs, strict=True)
+    )
+
+
+@pytest.mark.parametrize(
+    "fields", [("target_helicity_signs",), ("target_signs", "target_helicity_signs")]
+)
+def test_crossed_targets_without_their_signs_are_refused(built, tmp_path, fields):
+    """Target rows that lose rho (or sigma and rho) of crossed full-colour targets
+    fail the target load check (the core's crossing of the assignment differs)."""
+
+    from dataclasses import replace
+
+    from pyamplicol.artifacts.umami_reweight_data import (
+        decode_reweight_data,
+        write_reweight_data,
+    )
+
+    output = tmp_path / "stripped"
+    (identifier,) = write_reweight_provider(
+        built["artifacts"]["crossing"],
+        built["artifacts"]["full-crossing-selector"],
+        output,
+        switch_lines=SWITCH_LINES,
+    )
+    tables = decode_reweight_data((output / f"reweight_{identifier}.rwd").read_bytes())
+    for rows in tables.channels:
+        rows[:] = [replace(row, **dict.fromkeys(fields)) for row in rows]
+    write_reweight_data(output, tables)
+    _make(output, _config_executable())
+    library = _library(output / f"build/libreweight_{identifier}.so")
+    handle = ct.c_void_p()
+    assert library.umami_initialize(ct.byref(handle), os.fsencode(output)) == 0
+    try:
+        ((data, _),) = built["umami"]["crossing"]
+        point = _points(1)[0]
+        events = [
+            (point, channel, flavour, helicity_export(data, entry["runtime"])[0])
+            for channel, description in enumerate(data["channels"])
+            for flavour, entry in enumerate(description["processes"])
+        ]
+        with pytest.raises(AssertionError):
+            _ratio_call(library, handle, events, _densities(), switch=False)
+    finally:
+        assert library.umami_free(handle) == 0
 
 
 def test_reweight_provider_without_signs_is_refused(built, tmp_path):
