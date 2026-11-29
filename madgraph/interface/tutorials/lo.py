@@ -304,6 +304,33 @@ physics, which is easier to read if anything goes wrong.)
 """ % {'p': P}
 
 
+INSTALL_FAILED = """
+The madspace installer stopped before it finished; its own message, above,
+says why. Fix that and type `install madspace` again -- or go on with
+`generate`, and the first `launch` will run the same installer.
+"""
+
+
+def _madspace_missing(interface=None, line=None):
+    """Keep the install lesson back until madspace is actually there.
+
+    A failed installer raises, and that already stops the lesson; this catches
+    what exits cleanly without installing anything -- `--help`, or
+    `--system`, which puts it where this MG7 does not look.
+
+    Asks bootstrap directly rather than through madspace_is_installed, which
+    answers False when it cannot tell: a check that cannot run must not keep
+    the lesson back (Step.refusal lets a step through when its gate raises).
+    """
+
+    bootstrap = _mg7_bootstrap()
+    if bootstrap is None or bootstrap.madspace_is_installed():
+        return None
+    return ("That did not leave a madspace build in this MG7, so it is not in "
+            "place yet.\nType `install madspace` to build it here -- or go on "
+            "with `generate`, and\nthe first `launch` will install it.")
+
+
 tutorial = Tutorial(
     name='lo',
     title='first events at leading order',
@@ -330,6 +357,8 @@ between particle names is mandatory.
 """ % {'p': P},
      title='install madspace',
      entry='install madspace',
+     on_failure=INSTALL_FAILED,
+     gate=_madspace_missing,
      solution='generate p p > t t~'),
 
 Step('generate', lambda interface: """
