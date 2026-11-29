@@ -1600,9 +1600,10 @@ class EvaluationPhaseSpaceConfig:
     ``evaluation.momenta`` file is given (``cli.flat_points``): ``points``
     of them from ``seed`` (point i from seed + i), flat (RAMBO on diet) in the
     centre-of-mass frame of a 2 -> n scattering at ``sqrt_s`` (None: the
-    artifact's own validation point's energy) or in the rest frame of a
-    decaying particle (1 -> n, at its mass), with the external masses of
-    the artifact's validation point, within ``cuts`` (also ``check``'s)."""
+    generation's convention on the bound masses,
+    ``generation.validation.default_sqrt_s``) or in the rest frame of a
+    decaying particle (1 -> n, at its mass), with the external masses the
+    loaded runtime binds, within ``cuts`` (also ``check``'s)."""
 
     points: int = field(default=2, metadata=_setting("int"))
     seed: int = field(default=1, metadata=_setting("int"))

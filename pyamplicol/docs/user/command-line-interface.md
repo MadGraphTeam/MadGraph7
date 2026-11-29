@@ -553,12 +553,14 @@ a continuous distribution, so no planar or otherwise special configuration
 is drawn; reproducible bit for bit in the seed; 1.0.3 and earlier drew classic
 RAMBO points, so the same seed now gives other points): `points` points (default 2), point i from seed
 `seed + i` (default seed 1), at the centre-of-mass energy `sqrt_s` of a 2 -> n
-scattering (default: the energy of the artifact's own validation point, so
-any process the artifact holds is above threshold). A 1 -> n decay is drawn in
-the rest frame of the decaying particle, a 2 -> 1 process at its single point
-(its energy is fixed by the masses). The external masses are those of the
-artifact's validation point (massless and massive legs alike; nothing is read
-from the model). A virtual evaluation then takes mu_r^2 = s per point unless
+scattering (default: the generation's convention on the bound masses,
+`validation.default_sqrt_s`: max(1000, final threshold + 100) for massless
+beams, twice the larger of the initial and final thresholds for massive ones,
+so the process is above threshold; never the stored validation point's
+energy). A 1 -> n decay is drawn in the rest frame of the decaying particle, at
+its mass, and a 2 -> 1 process at its final mass (both energies are fixed by
+the masses). The external masses are those the loaded runtime binds (with
+`--model-parameters` applied), massless and massive legs alike. A virtual evaluation then takes mu_r^2 = s per point unless
 `evaluation.mu_r2` is set:
 
 ```console
