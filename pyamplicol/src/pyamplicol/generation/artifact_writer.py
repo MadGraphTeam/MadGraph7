@@ -117,7 +117,12 @@ from .loop_artifact import (
     LoopV2ProcessArtifact,
     loop_process_payloads,
 )
-from .process_grouping import PROCESS_GROUPS_PATH, PROCESS_GROUPS_ROLE, ProcessGroupMap
+from .process_grouping import (
+    PROCESS_GROUPS_PATH,
+    PROCESS_GROUPS_ROLE,
+    GroupingBasis,
+    ProcessGroupMap,
+)
 from .recurrence_schedule_sharing import (
     RECURRENCE_PROCESS_BINDING_ABI,
     RECURRENCE_SCHEDULE_INDEX_PATH,
@@ -1324,6 +1329,7 @@ def write_schema_v3_artifact(
             },
             evaluator_payload_container=evaluator_payload_container,
             target=target,
+            process_groups=process_groups,
         )
         # Written after the recurrence bootstrap froze its payload inventory:
         # the map is rewritten in place later and is not part of that image.
@@ -2268,6 +2274,7 @@ def _write_recurrence_bootstraps(
     runtime: Mapping[str, object],
     evaluator_payload_container: Mapping[str, object] | None,
     target: Mapping[str, object],
+    process_groups: ProcessGroupMap | None = None,
 ) -> None:
     """Publish authenticated native recurrence load images.
 
@@ -2286,6 +2293,14 @@ def _write_recurrence_bootstraps(
     if not processes:
         return
     if len(processes) != 1 or len(process_records) != 1:
+        return
+    # The v1 image loads no flavour-union assignments: a union template keeps the
+    # generic loader.
+    if process_groups is not None and any(
+        member.basis is GroupingBasis.FLAVOUR_UNION
+        for group in process_groups.groups.values()
+        for member in group.members
+    ):
         return
     # The v1 image needs a main plan and no pattern-resolved companion.
     if any(
