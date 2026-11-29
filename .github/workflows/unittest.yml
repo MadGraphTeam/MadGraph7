@@ -1038,6 +1038,31 @@ jobs:
             cd $GITHUB_WORKSPACE
             ./tests/test_manager.py TestCheckGaugeDecayChain TestDiagramSymmetryMergedFlavor TestDownloadLhapdfSet TestF2pyLibraryName TestLoopWardCheckSetup TestReferenceMomentaChecks test_amplicol_clustering test_check_sa_energy_absolute_masses test_deepcopy test_dp_terminal_compiled test_export_amplicol test_external_polarisation_in_every_gauge test_fd_complex_mass_scheme_matches_unitary test_fd_polarised_propagator_projections test_fd_polarised_propagator_vs_unitary test_helas_reference_spinors test_lhe_split test_lhe_utilities test_mcatnlo_shower test_parallel_pythia_seeds test_pool_chunksize test_process_timer_completion test_pythia8_options_alternative_syntax_and_round_trip test_pythia8_options_preserve_colons_case_and_quotes test_q_polynomial_compiled test_q_polynomial_factorized test_rust_dependency_notices test_tirust_benchmark_bundle test_tirust_benchmark_cohorts test_tirust_benchmark_compiler test_tirust_benchmark_route_statistics test_tirust_benchmark_worker test_tirust_capture test_tirust_complex_stress test_tirust_install test_tirust_process_checks test_tirust_stress  -t0
 
+      # added on main the same day as the audit (merged before this job landed)
+      - name: "unittest_core_fks_uncovered_3"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_charge_flow_difference_with_merged_charges test_complex_mass_ghost_inherits_vector_width test_merge_flavor_keeps_additive_counterterms test_merge_flavor_translates_loop_particles test_deepcopy_preserves_color_object_type_and_indices test_deepcopy_preserves_nested_color_algebra test_insert_legs_ignores_massless_merged_charge_in_mass_sort test_map_physical_real_to_underlying_born_pdgs test_merged_fks_leg_keeps_and_resolves_physical_charge test_grouped_drell_yan_default_run_card_has_hadron_beams test_grouped_fks_explicit_flavor_restrictions test_grouped_fks_extra_counterterm_flavor_map test_grouped_fks_low_memory_flavor_map test_grouped_fks_physical_flavor_map test_grouped_fks_qed_virtual_flavor_map test_grouped_mixed_wj_physical_maps test_grouped_wj_runtime_preserves_fks_flavor_order test_make_unique_couplings_handles_flavor_tables_linearly test_mc_shower_swap test_nlo_main_merge -t0
+
+      - name: "unittest_interface_uncovered_3"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_merged_question_help_routing test_mg7_enable_disable_shortcuts test_mg7_help_on_a_parameter test_mg7_update_all_and_list test_progress_stays_with_its_answer test_unchanged_question_is_drawn_once_per_answer test_wrapped_lines_are_erased_by_the_redraw test_heptools_install_env -t0
+
+      - name: "unittest_iolibs_uncovered_3"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_add_wgt_calls_pass_all_arguments test_bornsoftvirtual_recomputes_link_borns test_fks_wavefunction_calls_exist_without_loops test_tir_library_paths_are_available_at_runtime LoopCutFlavorTest PartonShowerGaugePropagatorTest test_UFO_fortran_direct_flavor_mask_uses_row_bits test_io_flavour_identifiers test_madmatrix_components test_madmatrix_invariants test_nlo_fo_born_reuse test_nlo_mc_born_partition test_nlo_mc_mapping_cache test_nlo_real_commonlib_once test_nlo_single_lane_preparation -t0
+
+      - name: "unittest_loop_madspin_various_uncovered_3"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py GroupedLoopCounterTermTest GroupedPhysicalLoopTest test_loop_identification_tag_supports_flavor_couplings test_loop_denominators_use_exported_cms_mass test_gridpack_decay test_fd_gauge_direction TestNLOFlavorGrouping test_lo_makefile_source_libs -t0
+
       # Leave /tmp empty for the next job on this self-hosted machine.
       - if: always()
         uses: ./.github/actions/clean_tmp

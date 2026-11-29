@@ -1504,8 +1504,9 @@ jobs:
     # Not here: test_mg7_amplicol (needs pyamplicol, which these jobs do not
     # build), IOExportMadLoopAcceptanceTest.testIO_UnitProcOutputIOTests (the
     # unit IOTest it inherits, run by IOtest.yml), test_madmatrix_diagram_gpu
-    # (GPU); the mg7 ones (complex-mass mg7 output, cluster mode, CKKW-L
-    # cross sections) are in acceptancetest_mg7_uncovered.
+    # (GPU); the mg7 ones (complex-mass mg7 output, cluster mode) are in
+    # acceptancetest_mg7_uncovered, the CKKW-L cross sections in the ckkwl
+    # section of check_xsec_processes_mg7.yml.
     # Each step runs even when an earlier one failed.
     runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || fromJSON('["self-hosted", "alma10", "large"]') }}
     if: ${{ (github.event_name != 'pull_request' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.fork == true)) || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
@@ -1534,6 +1535,15 @@ jobs:
         run: |
             cd $GITHUB_WORKSPACE
             ./tests/test_manager.py test_madevent_merged_flavor_nogroup_symmetry test_mlm_top_is_not_a_jet test_t_channel_survey_grid test_vector_mode_helicity_both_orientations test_nlo_reweighting_eft_split_orders test_reweight_helicity_untabulated_order test_upc_pbpb_chff test_upc_pbpb_chff_neutron_classes test_upc_pbpb_neutron_band test_upc_pbpb_neutron_classes test_upc_ppb_pp_chff test_upc_ppb_proton_tag_ignored TestGammaUPCNLO -pA -t0 -l INFO
+
+      # added on main the same day as the audit; the CUDA ones of
+      # TestNLORealFortranOracle (test_grouped_mixed_wj_madmatrix_cuda_fallback,
+      # test_grouped_qcd_ttx_madmatrix_cuda_batches) skip without nvcc: not here
+      - name: "NLO: FKS standalone, real-emission offload, DY against MG5"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_madmatrix_goodhel_per_flavor_choice test_calculate_xsect_nlo_dy_vs_mg5 test_fks_native_grouped_physical_flavors test_fks_native_provider_born_values test_fks_standalone_limits_pp_wpj_mixed test_fks_standalone_wj_all_ordered_real_sectors test_grouped_mixed_wj_madmatrix_cpu_simd_components test_grouped_mixed_wj_madmatrix_scalar_components test_grouped_mixed_wj_production_scalar_components test_grouped_qcd_ttx_madmatrix_cpu_simd_batches test_grouped_qcd_ttx_madmatrix_low_memory test_grouped_qcd_ttx_madmatrix_scalar_components test_grouped_qcd_ttx_production_scalar_and_fallback test_restricted_orders_scalar_and_batch -pA -t0 -l INFO
 
       # Leave /tmp empty for the next job on this self-hosted machine.
       - if: always()

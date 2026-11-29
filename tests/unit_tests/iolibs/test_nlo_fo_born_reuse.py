@@ -86,8 +86,10 @@ class TestNLOFOBornReuse(unittest.TestCase):
         for site in sites:
             # Retain both the original preparation and the post-degenerate
             # refresh through the actual collinear consumer call.
-            start = source.rfind('calculatedBorn=.false.', 0, site.start())
-            start = source.rfind('calculatedBorn=.false.', 0, start)
+            # (the driver discards the Born cache with refresh_born_cache)
+            start = source.rfind('call refresh_born_cache()', 0, site.start())
+            start = source.rfind('call refresh_born_cache()', 0, start)
+            self.assertGreater(start, 0)
             start = source.rfind('\n', 0, start)+1
             end = source.index('call sreal_store_buffered(', site.end())
             end = source.index('\n', end)+1
@@ -154,6 +156,12 @@ class TestNLOFOBornReuse(unittest.TestCase):
 '''
             program += '      endif\n'
         program += '''      end
+      subroutine refresh_born_cache()
+c the probe models a cache that never matches: every refresh recomputes
+      use probe_state
+      implicit none
+      calculatedBorn=.false.
+      end
       subroutine sborn_amp_frame(p,a,j,s,c,w,b,h)
       use probe_state
       implicit none
