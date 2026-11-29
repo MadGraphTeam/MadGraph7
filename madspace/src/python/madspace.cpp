@@ -3210,6 +3210,25 @@ PYBIND11_MODULE(_madspace_py, m) {
             pydoc::doc("MCatNLOColorFlow::leading")
         );
 
+    py::classh<MCatNLOSpinVector, FunctionGenerator>(
+        m, "MCatNLOSpinVector", pydoc::doc("MCatNLOSpinVector")
+    )
+        .def(
+            py::init<const std::vector<FKSConfiguration>&>(),
+            py::arg("configurations"),
+            pydoc::doc("MCatNLOSpinVector::MCatNLOSpinVector")
+        );
+
+    py::classh<MCatNLOBorn, FunctionGenerator>(
+        m, "MCatNLOBorn", pydoc::doc("MCatNLOBorn")
+    )
+        .def(
+            py::init<const std::vector<FKSConfiguration>&, const FKSCouplingOrders&>(),
+            py::arg("configurations"),
+            py::arg("orders"),
+            pydoc::doc("MCatNLOBorn::MCatNLOBorn")
+        );
+
     py::classh<MCatNLOCounterterm, FunctionGenerator>(
         m, "MCatNLOCounterterm", pydoc::doc("MCatNLOCounterterm")
     )

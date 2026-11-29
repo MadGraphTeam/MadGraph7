@@ -13,18 +13,14 @@ fks_configurations.json with the i_fks, j_fks, PDG code of j_fks and colors of
 the history (MCCOUP), with the masses of the run.
 """
 
-import glob
-import json
 import os
 
 import numpy as np
 import pytest
+from mcatnlo_testing import FILES, channel_histories, configurations, masses
 
 import madspace as ms
 
-FILES = sorted(
-    glob.glob(os.path.join(os.path.dirname(__file__), "test_data", "mcatnlo", "*.json"))
-)
 RTOL = 1e-12
 
 
@@ -33,70 +29,16 @@ def context():
     return ms.Context(device=ms.cpu_device())
 
 
-def masses(param_card, pdgs):
-    return [param_card["mass"].get(str(abs(pdg)), 0.0) for pdg in pdgs]
-
-
-def configuration(fks, history, param_card):
-    """The FKSConfiguration of fks_configurations.json (its content fks) of a
-    history."""
-    i, j, types = history["i_fks"], history["j_fks"], history["types"]
-    for c in fks["configurations"]:
-        colors = c["real_colors"]
-        if (c["i_fks"], c["j_fks"]) != (i, j) or c["real_pdgs"][j - 1] != types[
-            "j_pdg"
-        ]:
-            continue
-        if (colors[i - 1], colors[j - 1]) != (types["i"], types["j"]):
-            continue
-        return ms.FKSConfiguration(
-            i_fks=i - 1,
-            j_fks=j - 1,
-            pdgs=list(c["real_pdgs"]),
-            colors=list(colors),
-            charges=list(c["real_charges"]),
-            masses=masses(param_card, c["real_pdgs"]),
-            fks_j_from_i=[[k - 1 for k in js] for js in c["fks_j_from_i"]],
-            splitting_types=list(c["splitting_type"]),
-            incoming=fks["nincoming"],
-        )
-    raise AssertionError(f"no configuration of the history {i}, {j}, {types}")
-
-
-def channel_histories(path):
-    """Per channel its data and its histories."""
-    with open(path) as f:
-        data = json.load(f)
-    for channel in data["channels"]:
-        histories = [
-            history
-            for point in channel["points"]
-            for fold in point["folds"]
-            for history in fold["histories"]
-        ]
-        yield data, channel, histories
-
-
 def evaluate(context, data, channel, histories, y=None):
     """The outputs of MCatNLOCounterterm at the histories (with other values
     y of the FKS variable y) and the FKS configurations it took."""
     fks = channel["fks_configurations"]
     param_card = data["param_card"]
-    configurations, index = [], []
-    for history in histories:
-        c = configuration(fks, history, param_card)
-        key = (c.i_fks, c.j_fks, c.pdgs[c.j_fks], tuple(c.colors))
-        keys = [
-            (d.i_fks, d.j_fks, d.pdgs[d.j_fks], tuple(d.colors)) for d in configurations
-        ]
-        if key not in keys:
-            configurations.append(c)
-            keys.append(key)
-        index.append(keys.index(key))
+    configs, index = configurations(data, channel, histories)
     flows = [flow["icolup"] for flow in channel["born_flows"]]
     params = histories[0]["gfun_params"]
     counterterm = ms.MCatNLOCounterterm(
-        configurations,
+        configs,
         flows,
         masses(param_card, fks["born_pdgs"]),
         len(histories[0]["born_weights"]),
@@ -131,7 +73,7 @@ def evaluate(context, data, channel, histories, y=None):
         scales[:, 1],
     )
     names = counterterm.return_types().keys()
-    return dict(zip(names, (np.asarray(o) for o in outputs))), configurations, index
+    return dict(zip(names, (np.asarray(o) for o in outputs))), configs, index
 
 
 @pytest.mark.parametrize("path", FILES, ids=os.path.basename)

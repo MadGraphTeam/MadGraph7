@@ -4993,6 +4993,78 @@ ew_sudakov:
 ---
 title: MC@NLO
 
+mcatnlo_spin_vector:
+  inputs:
+    - name: p
+      type: [float, m, 4]
+      desc: "momenta of the real process of the configuration of the event, the two incoming first, in the frame of the Born"
+    - name: p_born
+      type: [float, n, 4]
+      desc: "momenta of the Born"
+    - name: p_i_hat
+      type: [float, 4]
+      desc: "p_i / xi of the event"
+    - name: xi
+      type: [float]
+      desc: "xi of the FKS map of the event"
+    - name: y
+      type: [float]
+      desc: "y of the FKS map of the event"
+    - name: k_perp
+      type: [float, 4]
+      desc: "transverse direction of the emission of the collinear counter-event (xij_kperp), for 1 - y < 1e-12"
+    - name: index
+      type: [int]
+      desc: "FKS configuration of the event"
+    - name: fks_i
+      type: [int, single, c]
+      desc: "position of i in the real process of each configuration"
+    - name: fks_j
+      type: [int, single, c]
+      desc: "position of j in the real process of each configuration"
+    - name: azimuthal
+      type: [int, single, c]
+      desc: "1 where the mother of the configuration is a gluon or photon, whose Born has an azimuthal part, 0 for the others"
+  outputs:
+    - name: v
+      type: [float, 4]
+      desc: "the spin vector, zero for a mother without azimuthal part"
+  vectorized: False
+  desc: "The spin vector of the azimuthal part of the Born of the MC counterterms of get_mbar in montecarlocounter.f: the unit vector v transverse to the mother in the Born partonic center-of-mass frame whose phase -exp(2 i (psi + phi)) (psi its azimuth in the helicity basis of the mother, phi the azimuth of the mother, zero along the beam) is <ij>/[ij] of mc_born_azimuth_phase, from the spinors of p_i (p_i_hat for xi < 1e-8) and p_j rotated about y by pi for an incoming j on the right, k_perp for 1 - y < 1e-12. The azimuthal part of the Born is then B / 2 - B(v) with the spin-correlated Born B(v). See @ref MCatNLOSpinVector."
+
+mcatnlo_born_weights:
+  inputs:
+    - name: born
+      type: [float, b]
+      desc: "Born per Born order"
+    - name: spin_correlated
+      type: [float, b]
+      desc: "spin-correlated Born B(v) per Born order at the spin vector of mcatnlo_spin_vector"
+    - name: color_flow_factor
+      type: [float]
+      desc: "share of the Born color flow of the event"
+    - name: index
+      type: [int]
+      desc: "FKS configuration of the event"
+    - name: born_index
+      type: [int, single, c, o]
+      desc: "per configuration and NLO order the Born order whose QCD counterterm it is, -1 for none"
+    - name: factor
+      type: [float, single, c]
+      desc: "identical-particle ratio of each configuration"
+    - name: azimuthal
+      type: [int, single, c]
+      desc: "1 where the mother of the configuration is a gluon or photon, 0 for the others"
+  outputs:
+    - name: born_mc
+      type: [float, o]
+      desc: "Born of the MC counterterms per NLO order (born_weights)"
+    - name: born_spin_mc
+      type: [float, o]
+      desc: "its azimuthal part (born_spin_weights)"
+  vectorized: False
+  desc: "born_weights and born_spin_weights of get_mbar in montecarlocounter.f per NLO order: f r B and f r (B / 2 - B(v)) of the Born order whose QCD counterterm the order is, with the share f of the color flow and the identical-particle ratio r, the azimuthal part zero for a mother without azimuthal correlation. See @ref MCatNLOBorn."
+
 mcatnlo_mc_counterterm:
   inputs:
     - name: p

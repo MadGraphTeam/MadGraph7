@@ -651,6 +651,192 @@ KERNELSPEC Pair<FVal<T>, FVal<T>> mcatnlo_splitting_kernels(
     return {xkern, xkernazi};
 }
 
+// The Born of the MC counterterms of get_mbar in montecarlocounter.f.
+
+// sqrt(p_0 + p_3) of the massless spinors of IXXXXX and OXXXXX (ALOHA), from
+// the light-cone identity for p_3 < 0
+template <typename T>
+KERNELSPEC FVal<T> mcatnlo_spinor_root(FourMom<T> p) {
+    if (p[3] < 0. && (p[1] != 0. || p[2] != 0.)) {
+        return sqrt((p[1] * p[1] + p[2] * p[2]) / (fabs(p[0]) - p[3]));
+    }
+    if (p[1] == 0. && p[2] == 0. && p[3] < 0.) {
+        return 0.;
+    }
+    return sqrt(max(FVal<T>(0.), FVal<T>(p[0] + p[3])));
+}
+
+// The phase <ij>/[ij] of mc_born_azimuth_phase from the massless spinors of
+// p_i (IXXXXX) and p_j (OXXXXX), as its real and imaginary part
+template <typename T>
+KERNELSPEC Pair<FVal<T>, FVal<T>> mcatnlo_azimuth_phase(FourMom<T> pi, FourMom<T> pj) {
+    FVal<T> si = mcatnlo_spinor_root<T>(pi), sj = mcatnlo_spinor_root<T>(pj);
+    // IXXXXX(p_i, +1) = (0, 0, a1, a2), IXXXXX(p_i, -1) = (c2, c1, 0, 0),
+    // OXXXXX(p_j, -1) = (0, 0, b2, b1), OXXXXX(p_j, +1) = (d1, d2, 0, 0)
+    FVal<T> a1 = si, a2r, a2i, c1 = si, c2r, c2i;
+    if (si != 0.) {
+        a2r = pi[1] / si;
+        a2i = pi[2] / si;
+        c2r = -pi[1] / si;
+        c2i = pi[2] / si;
+    } else {
+        a2r = -sqrt(2. * pi[0]);
+        a2i = 0.;
+        c2r = sqrt(2. * pi[0]);
+        c2i = 0.;
+    }
+    FVal<T> b1 = sj, b2r, b2i, d1 = sj, d2r, d2i;
+    if (sj != 0.) {
+        b2r = -pj[1] / sj;
+        b2i = -pj[2] / sj;
+        d2r = pj[1] / sj;
+        d2i = -pj[2] / sj;
+    } else {
+        b2r = sqrt(2. * pj[0]);
+        b2i = 0.;
+        d2r = -sqrt(2. * pj[0]);
+        d2i = 0.;
+    }
+    FVal<T> angle_r = a1 * b2r + a2r * b1, angle_i = a1 * b2i + a2i * b1;
+    FVal<T> recta_r = c2r * d1 + c1 * d2r, recta_i = c2i * d1 + c1 * d2i;
+    FVal<T> norm = recta_r * recta_r + recta_i * recta_i;
+    return {
+        (angle_r * recta_r + angle_i * recta_i) / norm,
+        (angle_i * recta_r - angle_r * recta_i) / norm
+    };
+}
+
+// The spin vector of the azimuthal part of the Born of the MC counterterms
+// (get_mbar with mc_born_azimuth_phase): the unit vector v transverse to the
+// mother in the Born partonic center-of-mass frame whose phase -exp(2 i
+// (psi + phi)) (psi its azimuth in the helicity basis of the mother, phi the
+// azimuth of the mother, zero along the beam) is <ij>/[ij] of the event.
+// With the spin-correlated Born B(v) = k B k / (-k^2) the azimuthal part is
+// then B / 2 - B(v). The phase takes the spinors of p_i (of p_i_hat below xi
+// = 1e-8) and p_j, both rotated about y by pi for an incoming j on the right,
+// and is that of k_perp (xij_aor) for 1 - y < 1e-12. v is zero for a mother
+// without azimuthal correlation.
+template <typename T>
+KERNELSPEC void kernel_mcatnlo_spin_vector(
+    FIn<T, 2> p,
+    FIn<T, 2> p_born,
+    FIn<T, 1> p_i_hat,
+    FIn<T, 0> xi,
+    FIn<T, 0> y,
+    FIn<T, 1> k_perp,
+    IIn<T, 0> index,
+    IIn<T, 1> fks_i,
+    IIn<T, 1> fks_j,
+    IIn<T, 1> azimuthal,
+    FOut<T, 1> v
+) {
+    for (int mu = 0; mu < 4; ++mu) {
+        v[mu] = 0.;
+    }
+    std::size_t config = static_cast<std::size_t>(int(index));
+    if (int(azimuthal[config]) == 0) {
+        return;
+    }
+    if (1. - FVal<T>(y) < 1e-12) {
+        auto k = load_mom<T>(k_perp);
+        store_mom<T>(v, k);
+        return;
+    }
+    std::size_t i = int(fks_i[config]), j = int(fks_j[config]);
+    std::size_t father = j < i ? j : j - 1;
+    // the boost along the beam into the Born partonic center-of-mass frame,
+    // p_+ -> lambda p_+ and p_- -> p_- / lambda
+    auto q1 = load_mom<T>(p_born[0]), q2 = load_mom<T>(p_born[1]);
+    FVal<T> q_plus = q1[0] + q1[3] + q2[0] + q2[3];
+    FVal<T> q_minus = q1[0] - q1[3] + q2[0] - q2[3];
+    FVal<T> lambda = sqrt(q_minus / q_plus);
+    auto to_frame = [&](FourMom<T> a) {
+        FVal<T> plus = (a[0] + a[3]) * lambda, minus = (a[0] - a[3]) / lambda;
+        FourMom<T> b;
+        b[0] = (plus + minus) / 2.;
+        b[1] = a[1];
+        b[2] = a[2];
+        b[3] = (plus - minus) / 2.;
+        return b;
+    };
+    auto pi = to_frame(FVal<T>(xi) < 1e-8 ? load_mom<T>(p_i_hat) : load_mom<T>(p[i]));
+    auto pj = to_frame(load_mom<T>(p[j]));
+    if (j == 1) {
+        pi[1] = -pi[1];
+        pi[3] = -pi[3];
+        pj[1] = -pj[1];
+        pj[3] = -pj[3];
+    }
+    auto [phase_r, phase_i] = mcatnlo_azimuth_phase<T>(pi, pj);
+    auto mother = to_frame(load_mom<T>(p_born[father]));
+    FVal<T> length = sqrt(edot<T>(mother, mother));
+    FVal<T> cth = mother[3] / length;
+    FVal<T> sth = sqrt(max(FVal<T>(0.), FVal<T>(1. - cth * cth)));
+    FVal<T> cph = 1., sph = 0.;
+    if (sth != 0.) {
+        cph = mother[1] / (length * sth);
+        sph = mother[2] / (length * sth);
+    }
+    // -exp(2 i psi) = <ij>/[ij] exp(-2 i phi), phi = 0 for an incoming j
+    FVal<T> er = phase_r, ei = phase_i;
+    if (j >= 2) {
+        FVal<T> cr = cph * cph - sph * sph, ci = -2. * cph * sph;
+        er = cr * phase_r - ci * phase_i;
+        ei = cr * phase_i + ci * phase_r;
+    }
+    FVal<T> psi = atan2(-ei, -er) / 2.;
+    FVal<T> c = cos(psi), s = sin(psi);
+    // the helicity basis e1 = (cos th cos ph, cos th sin ph, -sin th),
+    // e2 = (-sin ph, cos ph, 0) of the mother
+    FourMom<T> w;
+    w[0] = 0.;
+    w[1] = c * cth * cph - s * sph;
+    w[2] = c * cth * sph + s * cph;
+    w[3] = -c * sth;
+    // back into the frame of the momenta
+    FVal<T> plus = w[3] / lambda, minus = -w[3] * lambda;
+    v[0] = (plus + minus) / 2.;
+    v[1] = w[1];
+    v[2] = w[2];
+    v[3] = (plus - minus) / 2.;
+}
+
+// born_weights and born_spin_weights of get_mbar per NLO order: per
+// configuration the Born order whose QCD counterterm is the order (-1 for
+// none), f r B and f r (B / 2 - B(v)) with the share f of the color flow and
+// the identical-particle ratio r, the azimuthal part zero for a mother
+// without azimuthal correlation.
+template <typename T>
+KERNELSPEC void kernel_mcatnlo_born_weights(
+    FIn<T, 1> born,
+    FIn<T, 1> spin_correlated,
+    FIn<T, 0> color_flow_factor,
+    IIn<T, 0> index,
+    IIn<T, 2> born_index,
+    FIn<T, 1> factor,
+    IIn<T, 1> azimuthal,
+    FOut<T, 1> born_mc,
+    FOut<T, 1> born_spin_mc
+) {
+    std::size_t config = static_cast<std::size_t>(int(index));
+    FVal<T> f = FVal<T>(color_flow_factor) * FVal<T>(factor[config]);
+    bool spin = int(azimuthal[config]) != 0;
+    std::size_t orders = born_mc.size();
+    for (std::size_t o = 0; o < orders; ++o) {
+        int b = int(born_index[config][o]);
+        if (b < 0) {
+            born_mc[o] = 0.;
+            born_spin_mc[o] = 0.;
+            continue;
+        }
+        FVal<T> plain = born[b];
+        born_mc[o] = f * plain;
+        born_spin_mc[o] = spin
+            ? FVal<T>(f * (plain / 2. - FVal<T>(spin_correlated[b])))
+            : FVal<T>(0.);
+    }
+}
+
 // The MC counterterms of compute_MCsubtraction_kl for one FKS history with
 // include_gfun (as compute_MC_subt_term takes them) and a QCD splitting. The
 // color partners of the mother in the Born color flow of the event are those

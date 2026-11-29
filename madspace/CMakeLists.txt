@@ -280,6 +280,7 @@ add_library(
     src/nlo/cs_integrated.cpp
     src/nlo/cs_mapping.cpp
     src/nlo/ew_sudakov.cpp
+    src/nlo/mcatnlo_born.cpp
     src/nlo/mcatnlo_color_flow.cpp
     src/nlo/mcatnlo_counterterm.cpp
     src/phasespace/phasespace.cpp
@@ -366,6 +367,7 @@ add_library(
     include/madspace/nlo/cs_integrated.hpp
     include/madspace/nlo/cs_mapping.hpp
     include/madspace/nlo/ew_sudakov.hpp
+    include/madspace/nlo/mcatnlo_born.hpp
     include/madspace/nlo/mcatnlo_color_flow.hpp
     include/madspace/nlo/mcatnlo_counterterm.hpp
     include/madspace/phasespace/phasespace.hpp

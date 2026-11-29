@@ -7,12 +7,20 @@ export_fks of MadGraph): per flow the color and anticolor of each Born leg
 (ICOLUP of MadFKS) and whether it is leading. mcatnlo_color_flow builds the
 MCatNLOColorFlow that picks the flow of an event among the leading ones with
 the color-flow weights of the Born (the color_flow_weights output of a
-MatrixElement), as get_born_flow of MadFKS. mcatnlo_counterterm builds the
+MatrixElement), as get_born_flow of MadFKS. mcatnlo_spin_vector and
+mcatnlo_born build the spin vector of the azimuthal part of the Born of the
+MC counterterms (MCatNLOSpinVector) and that Born per NLO order
+(MCatNLOBorn), as get_mbar of MadFKS, and mcatnlo_counterterm the
 MCatNLOCounterterm of the MC counterterms of the FKS configurations, as
 compute_MCsubtraction_kl of MadFKS.
 """
 
-from .._madspace_py import MCatNLOColorFlow, MCatNLOCounterterm
+from .._madspace_py import (
+    MCatNLOBorn,
+    MCatNLOColorFlow,
+    MCatNLOCounterterm,
+    MCatNLOSpinVector,
+)
 
 
 def born_color_flows(data):
@@ -36,6 +44,25 @@ def mcatnlo_color_flow(data):
     """The MCatNLOColorFlow of the Born of fks_configurations.json (its
     parsed content data)."""
     return MCatNLOColorFlow(born_color_flows(data)[1])
+
+
+def mcatnlo_spin_vector(born, data):
+    """The MCatNLOSpinVector of the FKS configurations of
+    fks_configurations.json (its parsed content data), in their order, with
+    the Born mapping born for the masses (see fks_configurations of
+    madspace.nlo.fks)."""
+    from .fks import fks_configurations
+
+    return MCatNLOSpinVector(fks_configurations(born, data))
+
+
+def mcatnlo_born(born, data):
+    """The MCatNLOBorn of the FKS configurations of fks_configurations.json
+    (its parsed content data), in their order, with the Born mapping born for
+    the masses and the coupling orders of the file."""
+    from .fks import fks_configurations, fks_coupling_orders
+
+    return MCatNLOBorn(fks_configurations(born, data), fks_coupling_orders(data))
 
 
 def mcatnlo_counterterm(born, data, shower, **g_functions):
