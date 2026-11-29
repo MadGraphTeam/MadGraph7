@@ -1,0 +1,45 @@
+# SPDX-License-Identifier: 0BSD
+# Files the default tier (tests.yml, loop-shard) leaves out: only files that
+# cannot run on a loop-shard runner, one glob per line, each with its reason.
+# The test-outcomes job (tools/ci/check_test_outcomes.py) fails when a test
+# is executed by no pull-request job, so every test of a file listed here
+# must run in another job or be named in tools/ci/test_outcomes_allowed.txt
+# with its reason.
+
+# They need the native C SDK (rusticol-config, the static library and its
+# headers), which only the release-runtime job builds; they run there in the
+# step "Build and exercise native APIs and UMAMI shared providers".
+tests/integration/test_multilanguage_api.py
+tests/integration/test_correlated_native_sdk.py
+tests/integration/test_otf_cache_native_sdk.py
+tests/integration/test_umami_api.py
+tests/integration/test_native_sdk_tree_licence_free.py
+tests/integration/test_tree_permuted_access.py
+tests/integration/test_line_trace_sectors_native_sdk.py
+tests/integration/test_umami_line_trace.py
+tests/integration/test_umami_reweight.py
+# 50 of its 53 tests compare the C, C++, Fortran and Rust SDKs with Python.
+tests/integration/test_runtime_selector_api_parity.py
+# It builds and runs the generated C API driver.
+tests/integration/test_on_the_fly_runtime_capabilities.py
+# 8 of its 16 tests need the C SDK (the rest skip without it); release-runtime
+# runs it whole in its focused integration step.
+tests/integration/test_adjoint_fft_runtime.py
+
+# Their process tree needs more memory than the shard's 12 GiB watchdog
+# allows; release-runtime's focused integration step runs them under 30 GiB.
+tests/integration/test_schema_v3_generation_runtime.py  # 12.7 GiB on a runner
+tests/integration/test_model_spin2_contraction.py  # 11.9 GiB on a development host
+
+# Opt-in acceptance runs: every test skips unless its PYAMPLICOL_RUN_* (or
+# live MadGraph) input is set, so the file runs nothing in CI.
+tests/integration/test_heft_madgraph_acceptance.py
+tests/integration/test_numerical_acceptance.py
+tests/integration/test_numerical_current_warmup_real_a.py
+tests/integration/test_recurrence_process_set_sharing.py
+tests/integration/test_symmetric_group_fft_hybrid_residual_runtime.py
+tests/integration/test_symmetric_group_fft_s4_runtime.py
+
+# It needs a native extension built with the Cargo feature
+# on-the-fly-test-support, which no job builds: all its tests skip.
+tests/integration/test_on_the_fly_artifact_probe.py

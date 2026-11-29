@@ -25,6 +25,8 @@ jobs:
       PYTHONDONTWRITEBYTECODE: "1"
       SYMBOLICA_HIDE_BANNER: "1"
     steps:
+      - name: Record the outcomes of the tests this job runs
+        run: echo "PYAMPLICOL_TEST_OUTCOMES=$RUNNER_TEMP/test-outcomes/python-compatibility-${{ matrix.python-version }}.jsonl" >> "$GITHUB_ENV"
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
@@ -51,8 +53,18 @@ jobs:
           tests/unit/test_ci_fetch_loop_reference_ufos.py
           tests/unit/test_ci_memory_watchdog.py
           tests/unit/test_ci_pytest_files.py
+          tests/unit/test_ci_test_outcomes.py
           tests/unit/test_conftest_licence_switch.py
           -q
+      - name: Upload the outcomes of the tests this job ran
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-outcomes-python-compatibility-${{ matrix.python-version }}
+          path: ${{ runner.temp }}/test-outcomes/python-compatibility-${{ matrix.python-version }}.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
+
 
   source-contracts:
     name: Python 3.11 source and release contracts
@@ -61,6 +73,8 @@ jobs:
       PYTHONDONTWRITEBYTECODE: "1"
       SYMBOLICA_HIDE_BANNER: "1"
     steps:
+      - name: Record the outcomes of the tests this job runs
+        run: echo "PYAMPLICOL_TEST_OUTCOMES=$RUNNER_TEMP/test-outcomes/source-contracts.jsonl" >> "$GITHUB_ENV"
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
@@ -83,10 +97,22 @@ jobs:
           tests/unit/test_repository_policy.py
           tests/unit/test_sdk_config.py
           tests/unit/test_otf_cache.py
+          tests/unit/test_dependency_gate.py
+          tests/unit/test_release_commands.py
+          tests/unit/test_release_common.py
+          tests/unit/test_release_runtime_environment.py
           tests/release
           --deselect
           tests/unit/test_api_requests.py::test_public_compiled_model_uses_the_canonical_schema
           -q
+      - name: Upload the outcomes of the tests this job ran
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-outcomes-source-contracts
+          path: ${{ runner.temp }}/test-outcomes/source-contracts.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
 
   release-runtime:
     name: Published-dependency generation, runtime, and native SDK
@@ -100,6 +126,8 @@ jobs:
       PYTHONDONTWRITEBYTECODE: "1"
       SYMBOLICA_HIDE_BANNER: "1"
     steps:
+      - name: Record the outcomes of the tests this job runs
+        run: echo "PYAMPLICOL_TEST_OUTCOMES=$RUNNER_TEMP/test-outcomes/release-runtime.jsonl" >> "$GITHUB_ENV"
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           persist-credentials: false
@@ -139,6 +167,18 @@ jobs:
           .venv/bin/python tools/release/check_dependencies.py
           PYTHON="$PWD/.venv/bin/python" just typing
           .venv/bin/python -m ruff check tools/ci tests/unit/test_ci_memory_watchdog.py
+      - name: Cache the loop UFO reference downloads
+        uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
+        with:
+          path: ${{ runner.temp }}/loop-reference-downloads
+          key: loop-reference-${{ hashFiles('tools/ci/fetch_loop_reference_ufos.py') }}
+      - name: Build the UFO reference copies
+        # PYAMPLICOL_MADGRAPH_SOURCE: MG5_aMC 3.7.0's models/sm, which the
+        # selector-parity and zero-group cases of the next step compile.
+        run: >-
+          python tools/ci/fetch_loop_reference_ufos.py "$RUNNER_TEMP/loop-reference"
+          --downloads "$RUNNER_TEMP/loop-reference-downloads"
+          --github-env "$GITHUB_ENV"
       - name: Build and exercise native APIs and UMAMI shared providers (30 GiB RSS limit)
         env:
           RUST_BACKTRACE: "1"
@@ -151,7 +191,24 @@ jobs:
           tests/integration/test_otf_cache_native_sdk.py
           tests/integration/test_umami_api.py
           tests/integration/test_native_sdk_tree_licence_free.py
+          tests/integration/test_tree_permuted_access.py
+          tests/integration/test_line_trace_sectors_native_sdk.py
+          tests/integration/test_umami_line_trace.py
+          tests/integration/test_umami_reweight.py
+          tests/integration/test_runtime_selector_api_parity.py
+          tests/integration/test_on_the_fly_runtime_capabilities.py
+          tests/integration/test_correlated_zero_groups.py::test_native_sdks_serve_certified_zero_groups
+          tests/integration/test_process_group_routing.py::test_c_api_selects_a_process_group_member
           -- -s
+      - name: Relocate a tree artifact through the installed tree C API (30 GiB RSS limit)
+        # The installed wheel's static tree C API (rusticol-config --library),
+        # which the default tier's runner does not have.
+        run: |
+          export PYAMPLICOL_CAPI_ARCHIVE="$(.venv/bin/rusticol-config --library)"
+          .venv/bin/python tools/ci/memory_watchdog.py --limit-gib 30 -- \
+            .venv/bin/python tools/ci/run_pytest_files.py \
+            tests/unit/test_loop_artifact_portability.py::test_tree_c_api_relocates_bitwise_without_a_licence \
+            --no-skips
       - name: Run focused Python unit checks (30 GiB RSS limit)
         run: |
           .venv/bin/python tools/ci/memory_watchdog.py --limit-gib 30 -- \
@@ -244,6 +301,7 @@ jobs:
             tests/integration/test_reused_code_pages.py \
             tests/integration/test_adjoint_fft_runtime.py \
             tests/integration/test_generalized_adjoint_fft_runtime.py \
+            tests/integration/test_model_spin2_contraction.py \
             tests/integration/test_recurrence_generation_runtime.py::test_ufo_sm_recurrence_refreshes_real_and_complex_derived_couplings \
             tests/integration/test_recurrence_generation_runtime.py::test_lc_recurrence_export_is_resolved_complete_and_static \
             tests/integration/test_recurrence_generation_runtime.py::test_lc_recurrence_export_covers_aliases_group_members_and_masses \
@@ -262,6 +320,14 @@ jobs:
         run: |
           .venv/bin/python -m pyamplicol self-test --json
           .venv/bin/python -m pytest tests/integration/test_examples.py -q
+      - name: Upload the outcomes of the tests this job ran
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-outcomes-release-runtime
+          path: ${{ runner.temp }}/test-outcomes/release-runtime.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
 
   # Licensed loop jobs (M-LIT lit-ci, RULED Q32). The repository secret
   # SYMBOLICA_LICENSE reaches only the steps that run Symbolica, through their
@@ -385,6 +451,8 @@ jobs:
       # The loop UFO reference copies: the step "Build the loop UFO
       # reference copies" sets PYAMPLICOL_*_UFO_*REFERENCE.
     steps:
+      - name: Record the outcomes of the tests this job runs
+        run: echo "PYAMPLICOL_TEST_OUTCOMES=$RUNNER_TEMP/test-outcomes/loop-shard-${{ matrix.shard }}.jsonl" >> "$GITHUB_ENV"
       - name: Skip without the licence
         if: needs.licence.outputs.licensed != 'true'
         run: |
@@ -426,13 +494,14 @@ jobs:
         # The venv holds the published dependencies only; the checkout's src/
         # with the staged loop native runtime is the package under test, as
         # in a developer checkout. mpmath: the arbitrary-precision oracles of
-        # tools/loop_reference.
+        # tools/loop_reference; matplotlib and reportlab (the fft-profiling
+        # extra): the FFT reporting modules of the default tier.
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y g++ gfortran make
+          sudo apt-get install --no-install-recommends -y g++ gfortran make just
           python dependencies/install_dependencies.py --dependencies-only
           .venv/bin/python tools/developer/build_loop_native.py stage "$RUNNER_TEMP/loop-native"
-          .venv/bin/python -m pip install "mpmath==1.3.0"
+          .venv/bin/python -m pip install "mpmath==1.3.0" "matplotlib==3.11.2" "reportlab==4.5.1"
       - name: Cache the loop UFO reference downloads
         if: needs.licence.outputs.licensed == 'true'
         uses: actions/cache@0400d5f644dc74513175e3cd8d07132dd4860809 # v4.2.4
@@ -497,6 +566,46 @@ jobs:
           --output "$RUNNER_TEMP/loop-units"
           --record "$RUNNER_TEMP/loop-record-${{ matrix.shard }}.json"
           -- -p no:cacheprovider
+      # The default tier: every test without a loop marker in tests/unit and
+      # tests/integration (a file with no selected marker and no list entry
+      # would otherwise be run by nobody), one process per file, sharded like
+      # the loop tier by the wall times of tools/ci/default_durations.json.
+      # tools/ci/default_tier_excludes.txt names the files that cannot run on
+      # this runner (they need the C SDK or more memory, or skip everything
+      # here) and why; the native-SDK cases of two files run in the native API
+      # step of release-runtime and are deselected here. Files that an explicit
+      # list of release-runtime, source-contracts or python-compatibility also
+      # runs run here too, with the licence. Some parametrizations skip by
+      # design (inapplicable combinations), so this step does not pass
+      # --no-skips; --require-each fails a file that runs nothing, and the log
+      # ends with the skips per reason.
+      - name: Run the default tier (shard ${{ matrix.shard }}, 12 GiB RSS limit)
+        # Also after a failed loop tier: the two tiers report independently.
+        if: ${{ !cancelled() && needs.licence.outputs.licensed == 'true' }}
+        env:
+          PYAMPLICOL_CACHE_DIR: ${{ runner.temp }}/pyamplicol-cache
+          PYTHONPATH: ${{ github.workspace }}/src
+          SYMBOLICA_LICENSE: ${{ secrets.SYMBOLICA_LICENSE }}
+        run: >-
+          .venv/bin/python tools/ci/memory_watchdog.py --limit-gib 12 --
+          .venv/bin/python tools/ci/run_pytest_files.py tests/unit tests/integration
+          --marker "not (loop_fast or loop_physics or loop_nightly)"
+          --exclude-file tools/ci/default_tier_excludes.txt
+          --deselect tests/integration/test_correlated_zero_groups.py::test_native_sdks_serve_certified_zero_groups
+          --deselect tests/integration/test_process_group_routing.py::test_c_api_selects_a_process_group_member
+          --durations tools/ci/default_durations.json
+          --shard ${{ matrix.shard }}/${{ strategy.job-total }}
+          --require-each
+          --output "$RUNNER_TEMP/default-units"
+          -- -p no:cacheprovider
+      - name: Upload the outcomes of the tests this job ran
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-outcomes-loop-shard-${{ matrix.shard }}
+          path: ${{ runner.temp }}/test-outcomes/loop-shard-${{ matrix.shard }}.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         if: needs.licence.outputs.licensed == 'true'
         with:
@@ -566,6 +675,8 @@ jobs:
       # The loop UFO reference copies: the step "Build the loop UFO
       # reference copies" sets PYAMPLICOL_*_UFO_*REFERENCE.
     steps:
+      - name: Record the outcomes of the tests this job runs
+        run: echo "PYAMPLICOL_TEST_OUTCOMES=$RUNNER_TEMP/test-outcomes/loop-induced.jsonl" >> "$GITHUB_ENV"
       - name: Require the licence gate and the loop native runtime
         env:
           GATE: ${{ needs.licence.result }}
@@ -659,6 +770,14 @@ jobs:
           --no-skips
           --allow-missing "no loop-induced test file yet (tests/unit/test_loop_v2_induced*.py, tests/unit/test_loop_v2_li_*.py): passes until lit-req (M-LIT) lands the first ones"
           -- -p no:cacheprovider
+      - name: Upload the outcomes of the tests this job ran
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: test-outcomes-loop-induced
+          path: ${{ runner.temp }}/test-outcomes/loop-induced.jsonl
+          if-no-files-found: ignore
+          retention-days: 7
 
   # The NON-default configuration of TIRust (iregi-rust, M-LIT lit-dep): the
   # cargo feature `tir` is a default feature of every crate that links TIRust
@@ -763,3 +882,60 @@ jobs:
             test -p rusticol-loop-reduction --locked --test tir_feature -- --test-threads=1
           cmp "$bits/without-tir.txt" "$bits/with-tir.txt"
           echo "NinjaRS lanes bitwise identical with and without tir: $(wc -l < "$bits/with-tir.txt") lanes"
+
+  # Every collected test ran: each test job above records the tests it ran
+  # with their outcome (tests/conftest.py, PYAMPLICOL_TEST_OUTCOMES) and
+  # uploads the list; this job collects the suite itself with every optional
+  # dependency installed and fails unless every collected test is executed
+  # (its body entered) in some list or named in
+  # tools/ci/test_outcomes_allowed.txt with its reason (a skip, or an xfail in
+  # setup, only with the recorded reason). A required list that is missing
+  # (its job skipped, disabled or cancelled) or empty fails it, so a fork
+  # pull request, whose licensed jobs do not run, fails here too. Pushes to
+  # main run fewer jobs (release-runtime is pull-request only): not judged.
+  test-outcomes:
+    name: Every collected test ran in a pull-request job
+    needs: [python-compatibility, source-contracts, release-runtime, licence, loop-runtime, loop-shard, loop-induced]
+    if: ${{ always() && github.event_name != 'push' }}
+    runs-on: ubuntu-24.04
+    env:
+      PYAMPLICOL_BUILD_MODE: release
+      PYTHONDONTWRITEBYTECODE: "1"
+      SYMBOLICA_HIDE_BANNER: "1"
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: |
+            pyproject.toml
+            dependencies/release-lock.toml
+            dependencies/contributor-lock.toml
+            dependencies/python-runtime-lock.toml
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          name: loop-native
+          path: ${{ runner.temp }}/loop-native
+      - name: Install the published dependencies, every optional test dependency and the loop native runtime
+        run: |
+          python dependencies/install_dependencies.py --dependencies-only
+          .venv/bin/python tools/developer/build_loop_native.py stage "$RUNNER_TEMP/loop-native"
+          .venv/bin/python -m pip install "mpmath==1.3.0" "matplotlib==3.11.2" "reportlab==4.5.1"
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5.0.0
+        with:
+          pattern: test-outcomes-*
+          path: test-outcomes
+          merge-multiple: true
+      - name: Check that every collected test ran
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
+          SYMBOLICA_LICENSE: ${{ secrets.SYMBOLICA_LICENSE }}
+        run: >-
+          .venv/bin/python tools/ci/check_test_outcomes.py
+          --lists test-outcomes
+          --require tools/ci/test_outcome_jobs.txt
+          --allowed tools/ci/test_outcomes_allowed.txt
+          --python .venv/bin/python

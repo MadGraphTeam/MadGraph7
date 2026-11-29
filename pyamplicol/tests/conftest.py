@@ -425,3 +425,82 @@ def pytest_runtest_setup(item):
 
     if (reason := item.stash.get(_UNLICENSED, None)) is not None:
         pytest.fail(reason, pytrace=False)
+
+
+# ------------------------------------------------------------ outcome records
+# With PYAMPLICOL_TEST_OUTCOMES naming a file (the CI jobs), every test's
+# outcome is appended to it, one JSON object per line: {"nodeid", "phase",
+# "outcome", "reason"}, phase the one pytest reports (setup, call, teardown;
+# collect for a module) and outcome one of passed, failed, error (setup,
+# teardown or collection), skipped, xfailed and xpassed; a module skipped at
+# collection is recorded under its own id. Only a call-phase record means that
+# the test's body was entered: xfail(run=False), and a skip or xfail raised by
+# a fixture, are setup-phase outcomes. With PYAMPLICOL_TEST_COLLECTED naming a
+# file, the ids of the collected tests are written to it, one per line, after
+# collection. tools/ci/check_test_outcomes.py reads both.
+TEST_OUTCOMES = "PYAMPLICOL_TEST_OUTCOMES"
+TEST_COLLECTED = "PYAMPLICOL_TEST_COLLECTED"
+# Bound at import: a test may patch json.dumps, open or os.environ while its
+# own report is written (test_generation_stage_contract.py patches
+# json.dumps), and a record must neither fail nor change with it.
+_ENCODE = json.JSONEncoder().encode
+_ENVIRON = dict(os.environ)
+_MAKEDIRS, _OPEN, _WRITE, _CLOSE = os.makedirs, os.open, os.write, os.close
+_APPEND = os.O_WRONLY | os.O_APPEND | os.O_CREAT
+
+
+def _append(variable: str, line: str) -> None:
+    path = _ENVIRON[variable]
+    _MAKEDIRS(os.path.dirname(path) or ".", exist_ok=True)
+    handle = _OPEN(path, _APPEND, 0o644)
+    try:
+        _WRITE(handle, (line + "\n").encode("utf-8"))
+    finally:
+        _CLOSE(handle)
+
+
+def _record_outcome(nodeid: str, phase: str, outcome: str, reason: str) -> None:
+    record = {"nodeid": nodeid, "phase": phase, "outcome": outcome, "reason": reason}
+    _append(TEST_OUTCOMES, _ENCODE(record))
+
+
+def _skip_reason(report) -> str:
+    """A skip report's reason as ``pytest -rs`` prints it."""
+
+    longrepr = report.longrepr
+    if isinstance(longrepr, tuple) and len(longrepr) == 3:
+        return str(longrepr[2]).removeprefix("Skipped: ")
+    return str(longrepr)
+
+
+def pytest_runtest_logreport(report):
+    if not _ENVIRON.get(TEST_OUTCOMES):
+        return
+    final = report.when == "call" or (report.when == "setup" and not report.passed)
+    if not (final or (report.when == "teardown" and report.failed)):
+        return
+    if hasattr(report, "wasxfail"):
+        outcome = "xfailed" if report.skipped else "xpassed"
+        reason = str(report.wasxfail)
+    elif report.skipped:
+        outcome, reason = "skipped", _skip_reason(report)
+    elif report.failed:
+        outcome, reason = ("failed" if report.when == "call" else "error"), ""
+    else:
+        outcome, reason = "passed", ""
+    _record_outcome(report.nodeid, report.when, outcome, reason)
+
+
+def pytest_collectreport(report):
+    if not _ENVIRON.get(TEST_OUTCOMES):
+        return
+    if report.skipped:
+        _record_outcome(report.nodeid, "collect", "skipped", _skip_reason(report))
+    elif report.failed:
+        _record_outcome(report.nodeid, "collect", "error", "collection error")
+
+
+def pytest_collection_finish(session):
+    if _ENVIRON.get(TEST_COLLECTED):
+        for item in session.items:
+            _append(TEST_COLLECTED, item.nodeid)

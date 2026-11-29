@@ -1042,13 +1042,15 @@ def test_tests_workflow_guards_every_heavy_validation_phase() -> None:
     assert "psutil" not in workflow
     guarded = "tools/ci/memory_watchdog.py --limit-gib 30 --"
     # The installer stages the native runtime within its guarded invocation.
-    # Restricted-mode and ordinary integration checks use separate invocations.
-    assert workflow.count(guarded) == 8
+    # Restricted-mode and ordinary integration checks use separate invocations,
+    # and so does the tree C API relocation.
+    assert workflow.count(guarded) == 9
     # The licensed loop jobs guard their build, test and tir invocations (the
-    # tir tests: the workspace, then the Python-producer tests in a loop) at
-    # what their 16 GB runner holds, in each job after the licence gate.
+    # tir tests: the workspace, then the Python-producer tests in a loop; the
+    # loop shards: the loop tier, then the default tier) at what their 16 GB
+    # runner holds, in each job after the licence gate.
     loop_guarded = "tools/ci/memory_watchdog.py --limit-gib 12 --"
-    assert workflow.count(loop_guarded) == 6
+    assert workflow.count(loop_guarded) == 7
     head, gate, loop_jobs = workflow.partition("\n  licence:\n")
     assert gate and loop_guarded not in head and guarded not in loop_jobs
     jobs = dict(
@@ -1057,10 +1059,12 @@ def test_tests_workflow_guards_every_heavy_validation_phase() -> None:
     )
     assert {name: body.count(loop_guarded) for name, body in jobs.items()} == {
         "loop-runtime": 1,
-        "loop-shard": 1,
+        "loop-shard": 2,
         "loop": 0,
         "loop-induced": 1,
         "tir": 3,
+        # It installs the dependencies and collects the suite, nothing heavier.
+        "test-outcomes": 0,
     }
     for heavy_command in (
         "dependencies/install_dependencies.py",
