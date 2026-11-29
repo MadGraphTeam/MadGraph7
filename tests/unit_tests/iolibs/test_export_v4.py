@@ -18,6 +18,7 @@
 from __future__ import absolute_import
 import collections
 import copy
+import filecmp
 import fractions
 import os
 import random
@@ -11371,9 +11372,10 @@ class RunningModelLibraryTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
         return stub
 
-    def export(self, export_format):
+    def export(self, export_format, stub=True):
         import madgraph.models.import_ufo as import_ufo
-        self.stub_running_dir()
+        if stub:
+            self.stub_running_dir()
         model = import_ufo.import_model(
             pjoin(MG5DIR, 'tests', 'input_files', 'SMEFTatNLO_running-4f'))
         tmpdir = tempfile.mkdtemp()
@@ -11386,6 +11388,30 @@ class RunningModelLibraryTest(unittest.TestCase):
         mg4_model = export_v4.UFO_model_to_mg4(model, model_dir, opt)
         mg4_model.build()
         return mg4_model, model_dir
+
+    def test_installed_running_library(self):
+        """the real Template/Running ("install RunningCoupling"; the unit CI
+        step unittest_running_library installs it, and a skip fails that
+        step): it has the files the exporters use, and they land in the
+        output as they are"""
+        if not os.path.isdir(pjoin(MG5DIR, 'Template', 'Running')):
+            self.skipTest('Template/Running not installed: '
+                          'run "install RunningCoupling"')
+        running_dir = export_v4.running_template_dir()
+        makefile = open(pjoin(running_dir, 'makefile')).read()
+        self.assertIn('librunning', makefile)
+        sources = export_v4.UFO_model_to_mg4.running_sources
+        for name in sources:
+            self.assertTrue(os.path.isfile(pjoin(running_dir, name)), name)
+            self.assertIn(name.replace('.f', '.o'), makefile)
+        mg4_model, model_dir = self.export('madloop', stub=False)
+        for name in sources:
+            self.assertTrue(filecmp.cmp(pjoin(running_dir, name),
+                                        pjoin(model_dir, name), shallow=False),
+                            name)
+        self.assertTrue(filecmp.cmp(
+            pjoin(running_dir, 'makefile'),
+            pjoin(model_dir, '..', 'RUNNING', 'makefile'), shallow=False))
 
     def test_missing_running_library(self):
         """without Template/Running: the "install RunningCoupling" error,

@@ -694,6 +694,19 @@ jobs:
             cd $GITHUB_WORKSPACE
             ./tests/test_manager.py test_madmatrix_writer test_mg7_gridpack_compression test_mg7_launcher_script AlohaModelPathTest DDMColorFlowMG7Test CPPTemplateWriterTest TestBornGscale F2PYSplitterFlavorOrderTest OptimiseJampTest AxialGaugeReferenceTest CombineNameHashTest test_flavor_mask_placeholders_present_in_nonstandalone_templates test_splitorders_entry_points_agree_with_their_callers test_standalone_files_next_to_matrix_file test_UFO_cpp_flavor_mask_prefix_uses_index_bits test_UFO_fortran_flavor_mask_prefix_uses_index_bits TestFlavorTableGuard -t0
 
+      # Template/Running (models with running parameters) is downloaded, not in
+      # the repository: install it, then run the tests of the exporters that
+      # copy it. test_installed_running_library skips without it, which
+      # fails the step.
+      - name: "unittest_running_library"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            echo "install RunningCoupling" > "$RUNNER_TEMP/install_running.cmd"
+            ./bin/madgraph "$RUNNER_TEMP/install_running.cmd"
+            test -f Template/Running/r8lib.f
+            ./tests/test_manager.py RunningModelLibraryTest -t0
+
       - name: "unittest_loop_madevent_uncovered"
         if: ${{ !cancelled() }}
         run: |
