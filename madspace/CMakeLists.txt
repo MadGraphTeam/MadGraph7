@@ -284,6 +284,7 @@ add_library(
     src/nlo/mcatnlo_color_flow.cpp
     src/nlo/mcatnlo_counterterm.cpp
     src/nlo/mcatnlo_scale.cpp
+    src/nlo/mcatnlo_subtraction.cpp
     src/phasespace/phasespace.cpp
     src/phasespace/multichannel.cpp
     src/phasespace/madnis.cpp
@@ -372,6 +373,7 @@ add_library(
     include/madspace/nlo/mcatnlo_color_flow.hpp
     include/madspace/nlo/mcatnlo_counterterm.hpp
     include/madspace/nlo/mcatnlo_scale.hpp
+    include/madspace/nlo/mcatnlo_subtraction.hpp
     include/madspace/phasespace/phasespace.hpp
     include/madspace/phasespace/multichannel.hpp
     include/madspace/phasespace/madnis.hpp
@@ -470,6 +472,7 @@ set(
     src/kernels/nlo/ew_sudakov.hpp
     src/kernels/nlo/mcatnlo.hpp
     src/kernels/nlo/mcatnlo_scale.hpp
+    src/kernels/nlo/mcatnlo_subtraction.hpp
 )
 
 

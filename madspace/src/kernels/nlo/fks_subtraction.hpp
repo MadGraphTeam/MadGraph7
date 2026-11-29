@@ -1338,6 +1338,69 @@ KERNELSPEC void kernel_fks_subtraction(
     });
 }
 
+// The FKS counterterms of the G replacement of MC@NLO, as
+// compute_soft_counter_term and its siblings in fks_singular.f take them with
+// replace_MC_subt: the symmetry factor times the sector function and the
+// limit at each counter-event with the prefactors f_s_MC = 1 / (xi (1 - y))
+// and f_c_MC = f_sc_MC = 1 / (xi_c (1 - y)), without the plus distributions
+// and in the whole range, zero where the counter-event is not generated.
+template <typename T>
+KERNELSPEC void kernel_fks_mcatnlo_counterterms(
+    FIn<T, 1> soft,
+    FIn<T, 1> collinear,
+    FIn<T, 1> soft_collinear,
+    FIn<T, 0> s_s,
+    FIn<T, 0> s_c,
+    FIn<T, 0> s_sc,
+    FIn<T, 0> xi,
+    FIn<T, 0> y,
+    FIn<T, 0> xi_c,
+    FIn<T, 0> det_s,
+    FIn<T, 0> det_c,
+    FIn<T, 0> det_sc,
+    IIn<T, 0> index,
+    FSIn<T, 1> symmetry,
+    FOut<T, 1> soft_out,
+    FOut<T, 1> collinear_out,
+    FOut<T, 1> soft_collinear_out
+) {
+    FVal<T> omy = 1. - FVal<T>(y);
+    auto with_soft = FVal<T>(det_s) > 0.;
+    auto with_collinear = FVal<T>(det_c) > 0.;
+    auto with_soft_collinear = FVal<T>(det_sc) > 0.;
+    // the prefactors where their counter-event exists, so that a zero xi of
+    // another gives no 1 / 0
+    FVal<T> one = 1.;
+    FVal<T> f_s = where(with_soft, FVal<T>(s_s) / (FVal<T>(xi) * omy), FVal<T>(0.));
+    FVal<T> x_c = where(with_collinear | with_soft_collinear, FVal<T>(xi_c), one);
+    FVal<T> f_c = where(with_collinear, FVal<T>(s_c) / (x_c * omy), FVal<T>(0.));
+    FVal<T> f_sc = where(with_soft_collinear, FVal<T>(s_sc) / (x_c * omy), FVal<T>(0.));
+    for_each_value(IVal<T>(index), [&](std::size_t c, BVal<T> lanes) {
+        double sym = single_value(symmetry[c]);
+        for (std::size_t o = 0; o < soft_out.size(); ++o) {
+            masked_store(
+                soft_out[o],
+                lanes,
+                where(with_soft, sym * f_s * FVal<T>(soft[o]), FVal<T>(0.))
+            );
+            masked_store(
+                collinear_out[o],
+                lanes,
+                where(with_collinear, sym * f_c * FVal<T>(collinear[o]), FVal<T>(0.))
+            );
+            masked_store(
+                soft_collinear_out[o],
+                lanes,
+                where(
+                    with_soft_collinear,
+                    sym * f_sc * FVal<T>(soft_collinear[o]),
+                    FVal<T>(0.)
+                )
+            );
+        }
+    });
+}
+
 // The integrated eikonal I_mn of eikonal_Ireg (fks_singular.f) of the
 // particles m and n with energies e_m, e_n in the partonic center-of-mass
 // frame, p_m . p_n = k and masses mass_m, mass_n, for l_s = log(s / mu^2) and

@@ -721,9 +721,10 @@ def fks_subtraction(born, configurations, **parameters):
             h_damp_power), tiny of sreal, the PDF scheme (pdf_scheme), the
             number of light flavors (n_f), for the UPC scheme xi_A R_A of the
             nuclei of the beams (upc_radii), for lepton beams the Born of
-            the collinear counter-event apart (collinear_born), and the
+            the collinear counter-event apart (collinear_born), the
             momentum of the resonance of the resonance-local recoil
-            (resonance), see FKSSubtraction.
+            (resonance) and the counterterms of the G replacement of MC@NLO
+            (mcatnlo), see FKSSubtraction.
 
     Raises:
         ValueError: as fks_limits.

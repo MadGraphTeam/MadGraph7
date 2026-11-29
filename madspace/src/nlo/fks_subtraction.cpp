@@ -98,7 +98,8 @@ FKSSubtraction::FKSSubtraction(
     double n_f,
     const std::vector<double>& upc_radii,
     bool collinear_born,
-    bool resonance
+    bool resonance,
+    bool mcatnlo
 ) :
     FunctionGenerator(
         "FKSSubtraction",
@@ -151,12 +152,19 @@ FKSSubtraction::FKSSubtraction(
         }(),
         [&] {
             auto o = static_cast<int>(orders.nlo_count());
-            return NamedVector<Type>{
+            NamedVector<Type> types{
                 {"real", batch_float_array(o)},
                 {"soft", batch_float_array(o)},
                 {"collinear", batch_float_array(o)},
                 {"soft_collinear", batch_float_array(o)}
             };
+            if (mcatnlo) {
+                for (const auto& name :
+                     {"soft_mc", "collinear_mc", "soft_collinear_mc"}) {
+                    types.push_back(name, batch_float_array(o));
+                }
+            }
+            return types;
         }()
     ),
     _sector_function(
@@ -168,7 +176,8 @@ FKSSubtraction::FKSSubtraction(
     _delta_s(delta_s),
     _tiny(tiny),
     _pdf_scheme(pdf_scheme),
-    _upc_radii(2, 1.) {
+    _upc_radii(2, 1.),
+    _mcatnlo(mcatnlo) {
     if (!(tiny >= 0.)) {
         throw std::invalid_argument("FKSSubtraction: tiny cannot be negative");
     }
@@ -338,12 +347,13 @@ NamedVector<Value> FKSSubtraction::build_function_impl(
             _upc_radii.at(1) * _upc_radii.at(1)
         }
     );
+    auto s_s = sector("soft_");
     auto [real_out, soft, collinear, soft_collinear] = fb.fks_subtraction(
         real,
         limits.at("soft"),
         limits.at("collinear"),
         limits.at("soft_collinear"),
-        sector("soft_"),
+        s_s,
         s_c,
         s_sc,
         prefactors.at("f_s"),
@@ -365,12 +375,34 @@ NamedVector<Value> FKSSubtraction::build_function_impl(
         _symmetry,
         std::vector<double>{_xi_s_cut, _delta_s}
     );
-    return {
+    NamedVector<Value> outputs{
         {"real", real_out},
         {"soft", soft},
         {"collinear", collinear},
         {"soft_collinear", soft_collinear}
     };
+    if (_mcatnlo) {
+        auto [soft_mc, collinear_mc, soft_collinear_mc] = fb.fks_mcatnlo_counterterms(
+            limits.at("soft"),
+            limits.at("collinear"),
+            limits.at("soft_collinear"),
+            s_s,
+            s_c,
+            s_sc,
+            args.at("xi"),
+            args.at("y"),
+            args.at("collinear_xi"),
+            args.at("soft_det"),
+            args.at("collinear_det"),
+            args.at("soft_collinear_det"),
+            index,
+            _symmetry
+        );
+        outputs.push_back("soft_mc", soft_mc);
+        outputs.push_back("collinear_mc", collinear_mc);
+        outputs.push_back("soft_collinear_mc", soft_collinear_mc);
+    }
+    return outputs;
 }
 
 FKSSoftVirtual::FKSSoftVirtual(

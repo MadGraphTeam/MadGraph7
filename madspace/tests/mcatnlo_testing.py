@@ -6,6 +6,8 @@ import glob
 import json
 import os
 
+import numpy as np
+
 import madspace as ms
 
 FILES = sorted(
@@ -84,3 +86,52 @@ def channel_histories(path):
             for history in fold["histories"]
         ]
         yield data, channel, histories
+
+
+def mc_counterterms(context, data, channel, histories, y=None):
+    """The outputs of MCatNLOCounterterm at the histories (with other values
+    y of the FKS variable y) and the FKS configurations it took, with the
+    momenta, the Born of get_mbar (at the g of MadFKS), the color flow and
+    the shower scales of the histories."""
+    fks = channel["fks_configurations"]
+    param_card = data["param_card"]
+    configs, index = configurations(data, channel, histories)
+    flows = [flow["icolup"] for flow in channel["born_flows"]]
+    params = histories[0]["gfun_params"]
+    counterterm = ms.MCatNLOCounterterm(
+        configs,
+        flows,
+        masses(param_card, fks["born_pdgs"]),
+        len(histories[0]["born_weights"]),
+        data["shower"].upper(),
+        soft_alpha=params["alsf"],
+        soft_beta=params["besf"],
+        azimuthal_alpha=params["alazi"],
+        azimuthal_beta=params["beazi"],
+        delta_initial=params["deltaI"],
+        delta_final=params["deltaO"],
+    )
+    # the damping range of the shower scale, the same for all dipoles of the
+    # mother
+    scales = []
+    for history in histories:
+        partner = history["partners"][0] - 1
+        scales.append(
+            (history["shower_scale_min"][partner], history["shower_scale_max"][partner])
+        )
+    scales = np.array(scales)
+    runtime = ms.FunctionRuntime(counterterm.function(), context)
+    outputs = runtime(
+        np.array([h["p_cm"] for h in histories]),
+        np.array([h["p_born"] for h in histories]),
+        np.array([h["xi"] for h in histories]),
+        np.array([h["y"] for h in histories]) if y is None else np.asarray(y),
+        np.array(index, dtype=np.int32),
+        np.array([h["born_flow"] - 1 for h in histories], dtype=np.int32),
+        np.array([h["born_weights"] for h in histories]),
+        np.array([h["born_spin_weights"] for h in histories]),
+        scales[:, 0],
+        scales[:, 1],
+    )
+    names = counterterm.return_types().keys()
+    return dict(zip(names, (np.asarray(o) for o in outputs))), configs, index

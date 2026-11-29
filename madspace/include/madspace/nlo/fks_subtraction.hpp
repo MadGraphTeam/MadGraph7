@@ -144,6 +144,14 @@ namespace madspace {
  *   per unit `weight`.
  * - `soft`, `collinear`, `soft_collinear` – `float`, shape `(batch, o)` – the
  *   counterterms per NLO order, per unit `det` of their counter-events.
+ * - `soft_mc`, `collinear_mc`, `soft_collinear_mc` – `float`, shape
+ *   `(batch, o)` – with @p mcatnlo, the counterterms that the G replacement
+ *   of MC@NLO takes (see @ref MCatNLOSubtraction),
+ *   @f$\sigma S_s L_s / (\xi (1 - y))@f$,
+ *   @f$\sigma S_c L_c / (\xi_c (1 - y))@f$ and
+ *   @f$\sigma S_{sc} L_{sc} / (\xi_c (1 - y))@f$ per unit `det`, without
+ *   the plus distributions and in the whole range of @f$\xi@f$ and @f$y@f$,
+ *   as compute_soft_counter_term and its siblings with replace_MC_subt.
  *
  * **References**
  * - [1] T. Heimel, O. Mattelaer, R. Winterhalder, "MadSpace",
@@ -222,6 +230,9 @@ public:
      * @param resonance       Take the momentum of the resonance of the
      *                        resonance-local recoil (`resonance_momentum`,
      *                        see @ref FKSLimits and @ref FKSPrefactors).
+     * @param mcatnlo         Also return the counterterms of the G
+     *                        replacement of MC@NLO (`soft_mc` and its
+     *                        siblings).
      * @throws std::invalid_argument as @ref FKSLimits or for parameters out
      *         of their range.
      */
@@ -244,10 +255,13 @@ public:
         double n_f = 5.,
         const std::vector<double>& upc_radii = {},
         bool collinear_born = false,
-        bool resonance = false
+        bool resonance = false,
+        bool mcatnlo = false
     );
     /// Number of configurations.
     std::size_t configuration_count() const { return _symmetry.size(); }
+    /// Whether it returns the counterterms of the G replacement of MC@NLO.
+    bool mcatnlo() const { return _mcatnlo; }
     /// Number of particles of the real processes, incoming included.
     std::size_t particle_count() const { return _limits.particle_count(); }
     /// The sector functions.
@@ -274,6 +288,7 @@ private:
     double _xi_s_cut, _delta_s, _tiny;
     PdfScheme _pdf_scheme;
     std::vector<double> _upc_radii;
+    bool _mcatnlo;
 };
 
 /**

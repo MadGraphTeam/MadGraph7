@@ -4050,6 +4050,62 @@ fks_subtraction:
       desc: "contribution of the soft-collinear counterterm per NLO order, per unit Jacobian of its counter-event"
   desc: "The real emission and its FKS counterterms per NLO order with their sector functions, prefactors, signs, symmetry factors and conditions, as compute_real_emission and compute_soft_counter_term and its siblings in fks_singular.f, the collinear remnants added to the collinear counterterms: the soft counterterm where xi_hat xi_max_s <= xiScut and xi <= xiScut, the collinear one where y > 1 - deltaS, the soft-collinear one where both xi_hat xi_max_c and xi_c are below xiScut and y > 1 - deltaS, each zero where its momenta are not generated."
 
+fks_mcatnlo_counterterms:
+  inputs:
+    - name: soft
+      type: [float, o]
+      desc: "soft limit at the soft counter-event per NLO order"
+    - name: collinear
+      type: [float, o]
+      desc: "collinear limit at the collinear counter-event per NLO order"
+    - name: soft_collinear
+      type: [float, o]
+      desc: "collinear limit at the soft-collinear counter-event per NLO order"
+    - name: s_s
+      type: [float]
+      desc: "sector function at the soft counter-event"
+    - name: s_c
+      type: [float]
+      desc: "sector function at the collinear counter-event"
+    - name: s_sc
+      type: [float]
+      desc: "sector function at the soft-collinear counter-event"
+    - name: xi
+      type: [float]
+      desc: "xi of the event"
+    - name: y
+      type: [float]
+      desc: "y of the event"
+    - name: xi_c
+      type: [float]
+      desc: "xi of the collinear counter-event"
+    - name: det_s
+      type: [float]
+      desc: "Jacobian of the soft counter-event, zero where it is not generated"
+    - name: det_c
+      type: [float]
+      desc: "Jacobian of the collinear counter-event, zero where it is not generated"
+    - name: det_sc
+      type: [float]
+      desc: "Jacobian of the soft-collinear counter-event, zero where it is not generated"
+    - name: index
+      type: [int]
+      desc: "FKS configuration of the event"
+    - name: symmetry
+      type: [float, single, c]
+      desc: "symmetry factor of each configuration"
+  outputs:
+    - name: soft_out
+      type: [float, o]
+      desc: "soft counterterm of the G replacement per NLO order, per unit det of the soft counter-event"
+    - name: collinear_out
+      type: [float, o]
+      desc: "collinear counterterm of the G replacement, per unit det of the collinear counter-event"
+    - name: soft_collinear_out
+      type: [float, o]
+      desc: "soft-collinear counterterm of the G replacement, per unit det of the soft-collinear counter-event"
+  desc: "The FKS counterterms that the G replacement of MC@NLO takes (compute_soft_counter_term and its siblings in fks_singular.f with replace_MC_subt): the symmetry factor times the sector function and the limit at each counter-event with the prefactors 1 / (xi (1 - y)) (soft) and 1 / (xi_c (1 - y)) (collinear and soft-collinear), in the whole range of xi and y, zero where the counter-event is not generated. See @ref FKSSubtraction."
+
 fks_soft_virtual:
   inputs:
     - name: momenta
@@ -5220,6 +5276,116 @@ mcatnlo_shower_scale:
       desc: "the hard shower scale of the S event"
   vectorized: False
   desc: "The shower scales of the S events of MC@NLO with PYTHIA8 and HERWIG7 of compute_shower_scale_nbody in scale_module.f90 of MadFKS. The reference scale is the smallest scale of the clustering of cluster_and_reweight with for_mcatnlo_scale in cluster.f (get_global_ref_scale) along the Born configurations, those with the resonances of the channel near their mass shell (IsBreitWigner). With the shower_scale_factor f the ends of the damping are s_min = max(min(0.1 f ref, s), 3) and s_max = max(s, s_min + 3) with s = min(max(f ref, 0.1 f ref + 3), E) and the collider energy E, and the hard scale s_min + sqrt(r) / (sqrt(r) + sqrt(1 - r)) (s_max - s_min). Where several configurations remain after the clustering and the channel is not among them the first is taken, where MadFKS cycles through them. See @ref MCatNLOShowerScale."
+
+mcatnlo_subtraction:
+  inputs:
+    - name: p
+      type: [float, m, 4]
+      desc: "momenta of the real emission, the two incoming first, in any frame"
+    - name: weight
+      type: [float]
+      desc: "weight of the event, zero where it is not generated"
+    - name: xi
+      type: [float]
+      desc: "xi of the event"
+    - name: x1
+      type: [float]
+      desc: "momentum fraction of the first beam at the Born"
+    - name: x2
+      type: [float]
+      desc: "momentum fraction of the second beam at the Born"
+    - name: real
+      type: [float, o]
+      desc: "real emission of FKSSubtraction per NLO order, per unit weight"
+    - name: soft
+      type: [float, o]
+      desc: "soft counterterm of FKSSubtraction per NLO order"
+    - name: collinear
+      type: [float, o]
+      desc: "collinear counterterm of FKSSubtraction"
+    - name: soft_collinear
+      type: [float, o]
+      desc: "soft-collinear counterterm of FKSSubtraction"
+    - name: soft_mc
+      type: [float, o]
+      desc: "soft counterterm of the G replacement"
+    - name: collinear_mc
+      type: [float, o]
+      desc: "collinear counterterm of the G replacement"
+    - name: soft_collinear_mc
+      type: [float, o]
+      desc: "soft-collinear counterterm of the G replacement"
+    - name: mc
+      type: [float, 2, o]
+      desc: "MC counterterm per connection and NLO order (MCatNLOCounterterm)"
+    - name: z
+      type: [float, 2]
+      desc: "z of the shower per connection, zero where it has none"
+    - name: g_factors
+      type: [float, 3]
+      desc: "G functions of the soft, collinear and azimuthal parts"
+    - name: q_mc
+      type: [float]
+      desc: "the shower scale qMC of the event"
+    - name: index
+      type: [int]
+      desc: "FKS configuration of the event"
+    - name: fks_i
+      type: [int, single, c]
+      desc: "position of i in the real process per configuration"
+    - name: fks_j
+      type: [int, single, c]
+      desc: "position of j in the real process per configuration"
+    - name: h_function
+      type: [int, single, c]
+      desc: "1 where fks_Hij damps the MC counterterm (gluons i and j, j outgoing)"
+    - name: beam
+      type: [int, single, c]
+      desc: "the beam of an incoming j (1 or 2), 0 for an outgoing one"
+    - name: symmetry
+      type: [float, single, c]
+      desc: "symmetry factor of each configuration"
+    - name: options
+      type: [float, single, 2]
+      desc: "one_h_damp and a_h_damp of fks_powers.inc"
+  outputs:
+    - name: probne_out
+      type: [float]
+      desc: "the no-emission probability P"
+    - name: real_h
+      type: [float, o]
+      desc: "real emission of the H event (type 1), per unit weight"
+    - name: real_s
+      type: [float, o]
+      desc: "real emission of the S event (type 11), per unit weight"
+    - name: soft_h
+      type: [float, o]
+      desc: "soft counterterm of the G replacement of the H event (type 8), per unit det of the soft counter-event"
+    - name: soft_s
+      type: [float, o]
+      desc: "soft counterterm of the S event (type 4)"
+    - name: collinear_h
+      type: [float, o]
+      desc: "collinear counterterm of the H event (type 9), per unit det of the collinear counter-event"
+    - name: collinear_s
+      type: [float, o]
+      desc: "collinear counterterm of the S event (type 5)"
+    - name: soft_collinear_h
+      type: [float, o]
+      desc: "soft-collinear counterterm of the H event (type 10), per unit det of the soft-collinear counter-event"
+    - name: soft_collinear_s
+      type: [float, o]
+      desc: "soft-collinear counterterm of the S event (type 6)"
+    - name: mc_out
+      type: [float, 2, o]
+      desc: "MC counterterm of the S event (type 12) per connection, minus that of the H event (type 13), per unit weight"
+    - name: mc_x1
+      type: [float, 2]
+      desc: "momentum fraction of the first beam of the luminosity of the MC counterterm per connection"
+    - name: mc_x2
+      type: [float, 2]
+      desc: "momentum fraction of the second beam"
+  desc: "One FKS history of MC@NLO split into its S and H parts, as compute_native_NLOPS_weights of fks_singular.f. With the no-emission probability P = 1 - F((10 - qMC) / 9.5), F(x) = x^4 / (x^4 + (1 - x)^4) between 0 and 1 (bogus_probne_fun), the H event takes P times the real, minus the MC counterterm of each connection times the symmetry factor, the H function h_damp(E_i / (E_i + E_j)) of a gluon i off an outgoing gluon j (fks_Hij), P and the luminosity factor (1 - xi) / z of an incoming j (get_mc_lum, zero above x_j / z = 1, else one), and the G replacement: minus (1 - G_s) P times the soft and (1 - G_c)(1 - G_s) P times the collinear counterterm and plus that times the soft-collinear one. The S event takes the rest: (1 - P) times the real, the MC counterterms and the G replacement with the opposite signs and the FKS counterterms. See @ref MCatNLOSubtraction."
 
 ---
 title: Invariants

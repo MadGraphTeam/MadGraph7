@@ -2759,6 +2759,7 @@ PYBIND11_MODULE(_madspace_py, m) {
                 double,
                 const std::vector<double>&,
                 bool,
+                bool,
                 bool>(),
             py::arg("configurations"),
             py::arg("orders"),
@@ -2779,6 +2780,7 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::arg("upc_radii") = std::vector<double>{},
             py::arg("collinear_born") = false,
             py::arg("resonance") = false,
+            py::arg("mcatnlo") = false,
             pydoc::doc("FKSSubtraction::FKSSubtraction")
         )
         .def(
@@ -2786,6 +2788,7 @@ PYBIND11_MODULE(_madspace_py, m) {
             &FKSSubtraction::configuration_count,
             pydoc::doc("FKSSubtraction::configuration_count")
         )
+        .def("mcatnlo", &FKSSubtraction::mcatnlo, pydoc::doc("FKSSubtraction::mcatnlo"))
         .def(
             "particle_count",
             &FKSSubtraction::particle_count,
@@ -3267,6 +3270,22 @@ PYBIND11_MODULE(_madspace_py, m) {
             "shower",
             &MCatNLOCounterterm::shower,
             pydoc::doc("MCatNLOCounterterm::shower")
+        );
+
+    py::classh<MCatNLOSubtraction, FunctionGenerator>(
+        m, "MCatNLOSubtraction", pydoc::doc("MCatNLOSubtraction")
+    )
+        .def(
+            py::init<
+                const std::vector<FKSConfiguration>&,
+                const FKSCouplingOrders&,
+                double,
+                double>(),
+            py::arg("configurations"),
+            py::arg("orders"),
+            py::arg("h_damp_one") = 0.01,
+            py::arg("h_damp_power") = 1.,
+            pydoc::doc("MCatNLOSubtraction::MCatNLOSubtraction")
         );
 
     py::classh<MCatNLOShowerScale, FunctionGenerator>(

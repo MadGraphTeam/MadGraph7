@@ -14,7 +14,10 @@ MC counterterms (MCatNLOSpinVector) and that Born per NLO order
 MCatNLOCounterterm of the MC counterterms of the FKS configurations, as
 compute_MCsubtraction_kl of MadFKS. mcatnlo_shower_scale builds the
 MCatNLOShowerScale of the shower scales of the S events from the Born
-configurations of a process, as compute_shower_scale_nbody of MadFKS.
+configurations of a process, as compute_shower_scale_nbody of MadFKS, and
+mcatnlo_subtraction the MCatNLOSubtraction that splits the real emission,
+the FKS counterterms and the MC counterterms of a history into its S and H
+parts, as compute_native_NLOPS_weights of MadFKS.
 """
 
 from .._madspace_py import (
@@ -23,6 +26,7 @@ from .._madspace_py import (
     MCatNLOCounterterm,
     MCatNLOShowerScale,
     MCatNLOSpinVector,
+    MCatNLOSubtraction,
 )
 
 # the colors of get_color of MadFKS for the SM by the absolute PDG code, 1
@@ -70,6 +74,19 @@ def mcatnlo_born(born, data):
     from .fks import fks_configurations, fks_coupling_orders
 
     return MCatNLOBorn(fks_configurations(born, data), fks_coupling_orders(data))
+
+
+def mcatnlo_subtraction(born, data, **h_damp):
+    """The MCatNLOSubtraction of the FKS configurations of
+    fks_configurations.json (its parsed content data), in their order, with
+    the Born mapping born for the masses and the coupling orders of the file.
+    h_damp: h_damp_one and h_damp_power of fks_powers.inc, see
+    MCatNLOSubtraction."""
+    from .fks import fks_configurations, fks_coupling_orders
+
+    return MCatNLOSubtraction(
+        fks_configurations(born, data), fks_coupling_orders(data), **h_damp
+    )
 
 
 def mcatnlo_counterterm(born, data, shower, **g_functions):
