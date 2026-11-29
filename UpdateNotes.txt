@@ -5,6 +5,34 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   RF: born_spreading learns its tables from the ordinary MINT step-0 points instead of
+       1M extra calibration points followed by a restart of step 0. After every
+       iteration, the candidate tables fitted to the earlier iterations are scored on
+       the new iteration's points (as large as all earlier ones together), the best is
+       refitted to all points and applied in the next iteration: the resolution grows
+       with the data and no separate training or validation points are thrown. The
+       candidates are 1 to 64 cells per axis (aspect ratio up to two), with cell edges
+       (k/n)^2 or (k/n)^3 in the Born-measure coordinates, i.e. finer towards the soft
+       and collinear limits, and with or without the other S terms of the Born
+       radiation measure spread with the Born (integrated counterterms, approximate
+       virtual and EW Sudakov records); the coarsest candidate within one standard error
+       of the best is chosen, per Born FKS sector. The one-loop residual is never spread:
+       it is unweighted as separate events. Every table is the exact minimum of the
+       sampled negative S mass (water filling), with factors at most 100. The effort
+       follows the process and the requested accuracy: step 0 adds up to two iterations
+       while the last doubling of its points still reduced the negative S mass by more
+       than 2%*(acc/0.03)^2 of the absolute integral, acc being its accuracy, which is
+       0.03 up to 1e5 events (or req_acc down to 0.003) and 0.03*sqrt(1e5/nevents),
+       down to 0.3%, beyond. While learning, the convergence of step 0 uses the chi^2
+       of the signed integral, which the tables do not change. Tables are written as
+       born_spreading.dat version 4: rerun step 0 for tables of earlier versions.
+       Measured with 20k events (LHE, means of three seeds; spreading off / previous /
+       new): negative events for p p > e+ e- [QCD] 6.9% / 3.5% / 3.2%, p p > t t~ [QCD]
+       21.7% / 19.3% / 19.4%, p p > e+ ve j [QCD] 27.2% / 21.8% / 21.3%; total CPU of
+       the three MINT steps 39 / 686 / 54 s, 95 / 1199 / 113 s and 303 / 2719 / 412 s.
+       With 500k events (spreading off / new), p p > e+ ve j [QCD] has 27.5% / 21.0%
+       negative events for 5868 / 5848 s, p p > t t~ [QCD] 21.5% / 19.2% for 1557 /
+       1760 s (the unweighting efficiency is somewhat lower with spreading).
    OM: [madnis] enable = "auto" now trains a subprocess only when training is estimated to
        be cheaper than the event-generation time it saves. Both are estimated from the
        survey: the spread of the weights, the time per point, the number of channels and the

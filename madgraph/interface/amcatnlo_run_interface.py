@@ -2247,13 +2247,14 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                         job['wgt_mult']=1.0
                         jobs_to_run.append(job)
                 else:
+                    mint0_accuracy=self.mint0_accuracy(req_acc,run_mode)
                     for channel in channels:
                         job={}
                         job['p_dir']=p_dir
                         job['p_label']=p_dir[1:].split('_')[0]
                         job['channel']=channel
                         job['split']=0
-                        job['accuracy']=0.03
+                        job['accuracy']=mint0_accuracy
                         job['niters']=12
                         job['npoints']=-1
                         job['mint_mode']=0
@@ -2286,6 +2287,27 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
             else:
                 self.append_the_results(jobs_to_collect,integration_step)
         return jobs_to_run,jobs_to_collect,integration_step
+
+    def mint0_accuracy(self,req_acc,run_mode):
+        """Required accuracy of MINT step 0 for (N)LO+PS jobs.
+
+        With born_spreading, step 0 also learns the Born-spreading tables
+        from its own points. For large event samples (more than 1e5 events,
+        or req_acc below 1/sqrt(1e5)) it then runs to a higher accuracy,
+        down to 0.3%, so that the tables (and grids) use more points; step 0
+        stays much cheaper than step 1, whose accuracy follows the number of
+        events."""
+        accuracy=0.03
+        if run_mode != 'all' or not ('born_spreading' in self.run_card and
+                                     self.run_card['born_spreading']):
+            return accuracy
+        if req_acc > 0:
+            n_eff=1.0/(req_acc*req_acc)
+        else:
+            n_eff=self.run_card['nevents']
+        if n_eff > 1e5:
+            accuracy=max(0.003,0.03*math.sqrt(1e5/n_eff))
+        return accuracy
 
     def prepare_directories(self,jobs_to_run,mode,fixed_order=True):
         """Set-up the G* directories for running"""

@@ -824,6 +824,7 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                      'analysis_lhe.f',
                      'mint_module.f90',
                      'virtual_surrogate.f90',
+                     'born_spreading.f90',
                      'virtual_approximation.f',
                      'MC_integer.f',
                      'montecarlocounter.f',

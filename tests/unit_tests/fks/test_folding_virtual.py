@@ -41,7 +41,7 @@ def production_fixture():
 
 
 CONTEXT = '''module mint_module
-integer :: ichan=1,VirtTrickSurrogate=0,born_spread_phase=0
+integer :: ichan=1,VirtTrickSurrogate=0
 logical :: use_poly_virtual=.false.
 real(8) :: polyfit(0:1)=0d0,average_virtual(0:1,1)=1d0,virtual_fraction(1)=1d0
 end module
@@ -162,13 +162,7 @@ call evaluate_fold
 call expect(0d0,4d0,2,3)
 call evaluate_fold
 call expect(0d0,4d0,2,3)
-! Calibration records no residual, and must consume no virtual draw.
-born_spread_phase=1
-call new_point(5d0,200d0)
-call evaluate_fold
-call expect(0d0,5d0,2,3)
 ! A later supported fold must initialize the fit's Born and fraction.
-born_spread_phase=0
 VirtTrickSurrogate=1
 virtual_fraction=0.5d0
 call new_point(6d0,19d0)

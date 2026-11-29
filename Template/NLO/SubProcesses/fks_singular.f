@@ -3519,13 +3519,13 @@ c various FKS configurations can be summed together.
       include 'fks_info.inc'
       integer i,j,ii,jj,i_soft,nfolds,ifold_sample
       logical momenta_equal,pdg_equal,equal,found_S,colour_con_equal
-      logical collect_born_spread
+      logical collect_born_spread,born_spread_sv_type
       external momenta_equal,pdg_equal,colour_con_equal
+      external born_spread_sv_type
       integer iproc_save(fks_configs),eto(maxproc,fks_configs),
      &     etoi(maxproc,fks_configs),maxproc_found
       common/cproc_combination/iproc_save,eto,etoi,maxproc_found
-      collect_born_spread=(born_spread_phase.eq.1.or.
-     $                     born_spread_phase.eq.2)
+      collect_born_spread=born_spread_learning
       if (collect_born_spread) then
          nfolds=product(ifold(1:ndim))
          call allocate_born_spread_lines(nfolds)
@@ -3610,18 +3610,19 @@ c include it here!
                      if (itype(i).eq.14 .and. imode.eq.1 .and. .not.
      $                    only_virt) exit
                      unwgt(j,i_soft)=unwgt(j,i_soft)+parton_iproc(jj,i)
-                     if (itype(i).eq.2) then
-                        if (collect_born_spread) then
-                           ifold_sample=ifold_cnt(i)
+c Residual virtual S events are unweighted separately (and never
+c spread): they enter neither part of the Born-spreading rows.
+                     if (collect_born_spread.and.itype(i).ne.14) then
+                        ifold_sample=ifold_cnt(i)
+                        if (itype(i).eq.2) then
                            unwgt_B(j,ifold_sample)=
      $                          unwgt_B(j,ifold_sample)+
      $                          parton_iproc(jj,i)
-                        endif
-                     elseif (itype(i).ne.14) then
-c Residual virtual S events are unweighted separately. They are constant
-c in the spreading factor and must not cancel the fitted nonvirtual row.
-                        if (collect_born_spread) then
-                           ifold_sample=ifold_cnt(i)
+                        elseif (born_spread_sv_type(itype(i))) then
+                           unwgt_SV(j,ifold_sample)=
+     $                          unwgt_SV(j,ifold_sample)+
+     $                          parton_iproc(jj,i)
+                        else
                            unwgt_noB(j,ifold_sample)=
      $                          unwgt_noB(j,ifold_sample)+
      $                          parton_iproc(jj,i)
@@ -3641,9 +3642,8 @@ c in the spreading factor and must not cancel the fitted nonvirtual row.
 c Use coordinates uniform in the Born radiation measure. For a massive
 c final-state emitter only the first solution, 0 < xxi < rat_xi, carries
 c a Born term. Its prefactor contains 2*xxi/rat_xi**2, not 2*xxi.
-c Save this bin before the real-emission maps overwrite active point data.
-      use mint_module, only: born_spread_active,born_spread_set_point,
-     $     born_spread_current_bin,born_spread_bin_fold
+c Save the point before the real-emission maps overwrite active data.
+      use mint_module, only: born_spread_active,born_spread_set_point
       use fks_phase_space_data, only: xinorm_ev,xiimax_ev
       implicit none
       include 'nexternal.inc'
@@ -3656,29 +3656,48 @@ c Save this bin before the real-emission maps overwrite active point data.
       xi_range=1d0
       if (j_fks.gt.nincoming.and.pmass(j_fks).gt.0d0)
      $     xi_range=xiimax_ev/xinorm_ev
-      call born_spread_set_point((xxi/xi_range)**2,xy**2)
-      born_spread_bin_fold(ifl)=born_spread_current_bin
+      call born_spread_set_point(ifl,(xxi/xi_range)**2,xy**2)
+      end
+
+
+      logical function born_spread_sv_type(itype_in)
+c S terms with the Born radiation measure besides the Born itself:
+c integrated counterterms (3), the approximate virtual (15) and the EW
+c Sudakov records (20-22). The one-loop residual (14) is not included.
+      implicit none
+      integer itype_in
+      born_spread_sv_type=itype_in.eq.3.or.itype_in.eq.15.or.
+     $     (itype_in.ge.20.and.itype_in.le.22)
       end
 
 
       subroutine apply_born_spread_weight(ifl)
-c Apply the fitted factor before PDF/scale variations and event grouping.
+c Apply the fitted factor before PDF/scale variations and event grouping:
+c to the Born and, when the sector's table spreads them, to the other S
+c terms with the Born radiation measure. Record the applied factors: the
+c learning rows are stored without them.
       use weight_lines
       use mint_module, only: born_spread_active,born_spread_ready,
-     $     born_spread_get_factor,born_spread_current_bin,
-     $     born_spread_bin_fold,born_spread_current_sector,
-     $     born_spread_sector_fold
+     $     born_spread_factor,born_spread_spreads_sv,
+     $     born_spread_applied_b,born_spread_applied_sv
       implicit none
       integer ifl,i
-      double precision factor
-      if (.not.born_spread_active.or..not.born_spread_ready) return
-      born_spread_current_bin=born_spread_bin_fold(ifl)
-      born_spread_current_sector=born_spread_sector_fold(ifl)
-      factor=born_spread_get_factor()
+      double precision factor,factor_sv
+      logical born_spread_sv_type
+      external born_spread_sv_type
+      if (.not.born_spread_active) return
+      factor=born_spread_factor(ifl)
+      factor_sv=1d0
+      if (born_spread_spreads_sv(ifl)) factor_sv=factor
+      born_spread_applied_b(ifl)=factor
+      born_spread_applied_sv(ifl)=factor_sv
+      if (.not.born_spread_ready) return
       do i=1,icontr
-         if (.not.H_event(i).and.itype(i).eq.2.and.
-     $        ifold_cnt(i).eq.ifl) then
+         if (H_event(i).or.ifold_cnt(i).ne.ifl) cycle
+         if (itype(i).eq.2) then
             wgt(1:3,i)=wgt(1:3,i)*factor
+         elseif (born_spread_sv_type(itype(i))) then
+            wgt(1:3,i)=wgt(1:3,i)*factor_sv
          endif
       enddo
       return
@@ -3928,7 +3947,7 @@ c n1body_wgt is used for the importance sampling over FKS directories
 ! Reject before the Born-spreading observations as well as before MINT.
       if (.not.all(ieee_is_finite(f)).or.
      $    .not.ieee_is_finite(n1body_wgt)) goto 900
-      if (born_spread_phase.eq.1.or.born_spread_phase.eq.2) then
+      if (born_spread_learning) then
          found_s_sample=.false.
          do i=1,icontr
             if (H_event(i).or.group_size(i).eq.0) cycle
@@ -3936,17 +3955,15 @@ c n1body_wgt is used for the importance sampling over FKS directories
             found_s_sample=.true.
             exit
          enddo
-         nfolds=product(ifold(1:ndim))
-         if (.not.found_s_sample) n_sproc=0
-         do ifold_sample=1,nfolds
-            born_spread_current_bin=born_spread_bin_fold(ifold_sample)
-            born_spread_current_sector=
-     $           born_spread_sector_fold(ifold_sample)
-            call born_spread_observe_sample(
-     $           unwgt_B(1:max(1,n_sproc),ifold_sample),
-     $           unwgt_noB(1:max(1,n_sproc),ifold_sample),n_sproc,
-     $           ifold_sample.eq.nfolds)
-         enddo
+         if (found_s_sample) then
+            nfolds=product(ifold(1:ndim))
+            do ifold_sample=1,nfolds
+               call born_spread_observe(ifold_sample,
+     $              unwgt_B(1:n_sproc,ifold_sample),
+     $              unwgt_SV(1:n_sproc,ifold_sample),
+     $              unwgt_noB(1:n_sproc,ifold_sample),n_sproc)
+            enddo
+         endif
       endif
       return
  900  continue
@@ -6927,7 +6944,6 @@ c     helicity contributions for the Q-terms of collinear limit.
  547  continue
       collect_surrogate=VirtTrickSurrogate.ge.1.and.
      $     first_virtual_evaluation
-     $     .and.born_spread_phase.ne.1.and.born_spread_phase.ne.2
       if (first_virtual_evaluation) call vs_clear_links
 c Separate virtual events need only the colour links from this loop.
       if (abrv.eq.'virt'.and.(.not.collect_surrogate.or.
@@ -7048,11 +7064,8 @@ c polynomial when the channel's fit has not been selected.
          vs_born=born_wgt
          vs_fvirt=virtual_fraction(ichan)
          if (abrv.eq.'virt') vs_fvirt=1d0
-         ! Training and validation keep the Born-based approximate
-         ! virtual below, but exclude the one-loop residual from the fit.
-         if (born_spread_phase.ne.1.and.born_spread_phase.ne.2) then
-          if ((ran2().le.virtual_fraction(ichan) .and.
-     $         abrv(1:3).ne.'nov').or.abrv(1:4).eq.'virt') then
+         if ((ran2().le.virtual_fraction(ichan) .and.
+     $        abrv(1:3).ne.'nov').or.abrv(1:4).eq.'virt') then
             if(timing_sampled)call timing_enter(timing_virtual)
             call binothlha_frame(p_born,born_wgt,virt_wgt)
             if(timing_sampled)call timing_leave(timing_virtual)
@@ -7089,7 +7102,6 @@ c even when different amplitude orders cancel in the summed residual.
      &                 /virtual_fraction(ichan)
                enddo
             endif
-          endif
          endif
          virt_wgt_save=virt_wgt
          amp_split_virt_save(1:amp_split_size)=

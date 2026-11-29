@@ -136,7 +136,7 @@ class TestFKSExplicitSum(unittest.TestCase):
             (work / 'weights.f').write_text('\n'.join(fortran_routine(
                 TEMPLATE / 'fks_singular.f', name) for name in
                 ('sum_identical_contributions', 'fill_mint_function_NLOPS', 'fill_mint_function',
-                 'pdg_equal', 'momenta_equal')))
+                 'born_spread_sv_type', 'pdg_equal', 'momenta_equal')))
             result = subprocess.run([
                 shutil.which('gfortran'), '-O2', '-fcheck=all',
                 '-ffixed-line-length-132', *support, str(work / 'contexts.f90'),

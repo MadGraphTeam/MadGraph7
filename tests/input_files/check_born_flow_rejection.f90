@@ -63,7 +63,9 @@ program check_born_flow_rejection
     enddo
     if(draws.ne.old_draws)error stop 'sampled an invalid colour distribution'
     if(rejected_born_flow_points.ne.6)error stop 'incorrect rejection count'
-  elseif(index(mode,'calib').eq.1)then
+  elseif(trim(mode).eq.'learning')then
+    ! Born-spreading tables are learned from ordinary step-0 points: the
+    ! complete H/S evaluation and its weights are those of production.
     nndim=5
     ickkw=0
     mcatnlo_delta=.true.
@@ -75,42 +77,8 @@ program check_born_flow_rejection
     call weight_lines_allocated(5,32,1,1)
     do flow=0,1
       MCExplicitKLSum=flow.eq.1
-      do phase=1,2
-        born_spread_phase=phase
-        nlo_calls=0
-        s_only_calls=0
-        native_calls=0
-        old_draws=draws
-        old_rejections=rejected_nonfinite_points
-        ! H-only map failures are irrelevant to the fitted S objective.
-        fail_native_fold=2
-        fail_kinematics=.true.
-        if(trim(mode).eq.'calib_reject')then
-          fail_weight_fold=2
-          fail_weight_stage=6
-        endif
-        dummy=sigintF(x,1d0,0,answer)
-        dummy=sigintF(x,1d0,1,answer)
-        dummy=sigintF(x,1d0,1,answer)
-        dummy=sigintF(x,1d0,2,answer)
-        if(native_calls.ne.0)error stop 'calibration reconstructed H histories'
-        if(s_only_calls.ne.nlo_calls)error stop 'calibration evaluated H weights'
-        if(draws-old_draws.ne.1)error stop 'calibration sampled an inner colour flow'
-        if(real_point_active.or.mc_S_only.or.mc_H_only)error stop 'calibration retained evaluation state'
-        if(trim(mode).eq.'calib_reject')then
-          if(icontr.ne.0.or.any(answer.ne.0d0).or.last_grid_weight.ne.0d0) &
-               error stop 'calibration retained a rejected S fold'
-          if(nlo_calls.ne.2.or.rejected_nonfinite_points.ne.old_rejections+1) &
-               error stop 'calibration S rejection did not stop later folds'
-        else
-          if(icontr.ne.9.or.any(answer.ne.18d0).or.last_grid_weight.ne.18d0) &
-               error stop 'calibration changed S weights'
-        endif
-        ! The next production point must recover the complete H/S path.
-        born_spread_phase=3
-        fail_native_fold=0
-        fail_weight_fold=0
-        fail_weight_stage=0
+      do phase=0,1
+        born_spread_learning=phase.eq.1
         native_calls=0
         s_only_calls=0
         dummy=sigintF(x,1d0,0,answer)
@@ -118,11 +86,14 @@ program check_born_flow_rejection
         dummy=sigintF(x,1d0,1,answer)
         dummy=sigintF(x,1d0,2,answer)
         if(native_calls.ne.3*flow.or.s_only_calls.ne.3*flow) &
-             error stop 'production path did not recover after calibration'
+             error stop 'learning changed the H/S evaluation'
         if(icontr.ne.3*(3+flow).or.any(answer.ne.18d0+12d0*flow)) &
-             error stop 'production weights changed after calibration'
+             error stop 'learning changed the production weights'
+        if(real_point_active.or.mc_S_only.or.mc_H_only) &
+             error stop 'learning retained evaluation state'
       enddo
     enddo
+    born_spread_learning=.false.
     call deallocate_weight_lines()
   elseif(trim(mode).eq.'fxfx_records')then
     ! FxFx keeps the real clustering record of each sector and fold that can

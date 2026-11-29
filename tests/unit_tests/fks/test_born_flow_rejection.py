@@ -88,11 +88,8 @@ class TestBornFlowRejection(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.check_mode(mode)
 
-    def test_calibration_uses_s_weights_and_restores_production(self):
-        self.check_mode('calibration')
-
-    def test_calibration_rejects_the_complete_nonfinite_s_point(self):
-        self.check_mode('calib_reject')
+    def test_born_spreading_learning_keeps_production_evaluation(self):
+        self.check_mode('learning')
 
     def test_outer_rejection_discards_all_contributions(self):
         self.check_mode('outer')

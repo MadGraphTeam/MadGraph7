@@ -675,7 +675,7 @@ c
       logical firsttime,passcuts,passcuts_native_born,
      $     passcuts_nbody,passcuts_n1body
       logical rejected_point,weights_valid,born_cuts_for_flow,
-     $     calibrating_spread,folded
+     $     folded
       save folded
       save rejected_point
       data rejected_point/.false./
@@ -738,8 +738,6 @@ c
 c Each fold owns its Born sample; compatible sectors can reuse it.
       phase_space%born%valid=.false.
       have_sum_born=.false.
-      calibrating_spread=born_spread_phase.eq.1.or.
-     $                   born_spread_phase.eq.2
       if (new_point .and. ifl.ne.2) then
          pass_cuts_check=.false.
       endif
@@ -795,10 +793,9 @@ c "npNLO".
          do i=1,nndim
             x_save(i,ifold_counter)=x_local(i)
          enddo
-         call born_spread_set_point(x_local(ndim-2)**2,
+         call born_spread_set_point(ifold_counter,x_local(ndim-2)**2,
      $        x_local(ndim-1)**2)
-         born_spread_bin_fold(ifold_counter)=born_spread_current_bin
-         born_spread_sector_fold(ifold_counter)=1
+         call born_spread_set_sector(ifold_counter,1)
          if (ifl.eq.0)
      &        call get_MC_integer(1,proc_map(0,0),proc_map(0,1),vol1)
 
@@ -818,7 +815,7 @@ c Native QED sectors can change the Born photon/fermion identity.
 c Refresh model charges and IDs before constructing recoil scales.
          if (qed_matching) call init_process_module_nbody_wrapper()
 c Keep the Born sector even when later real-emission maps change nFKS.
-         born_spread_sector_fold(ifold_counter)=nFKS_picked_nbody
+         call born_spread_set_sector(ifold_counter,nFKS_picked_nbody)
          if (ini_fin_fks.eq.0) then
             jac=1d0
          else
@@ -1065,20 +1062,16 @@ c check if event or counter-event passes cuts
 ! history retains its own counterevents and regulated factors; FxFx H
 ! weights and scales below are taken from the common outer real state.
             call mc_begin_real_point(p)
-! Calibration fits S weights only. Retain their (1-P) real term and G
-! replacements, but omit H records and the complete inner H-history sum.
-! Outside calibration, suppress outer H only when it will be rebuilt.
-            mc_S_only=calibrating_spread.or.
-     $           (MCExplicitKLSum.and.abrv.ne.'real'.and.
-     $           p(0,1).gt.0d0.and.jacPS.gt.0d0.and.MC_HIST_COUNT.gt.0)
+! Suppress outer H only when it will be rebuilt.
+            mc_S_only=MCExplicitKLSum.and.abrv.ne.'real'.and.
+     $           p(0,1).gt.0d0.and.jacPS.gt.0d0.and.MC_HIST_COUNT.gt.0
             call compute_NLOPS_flow_weights(p,p_cms,passcuts_nbody,passcuts_n1body,probne,weights_valid)
             mc_S_only=.false.
             if(.not.weights_valid)then
                call mc_end_real_point()
                goto 900
             endif
-            if (MCExplicitKLSum.and..not.calibrating_spread.and.
-     $           abrv.ne.'real') then
+            if (MCExplicitKLSum.and.abrv.ne.'real') then
                call repartition_MC_H(first_native_H,p,p_lab,
      $              p_cms,jacPS,vegas_wgt,1d0/vol1,born_flow_factor,
      $              phase_space,weights_valid)

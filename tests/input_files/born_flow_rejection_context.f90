@@ -92,13 +92,18 @@ module mint_module
   integer,parameter :: ndimmax=5,nintegrals=6,max_fold=8
   integer :: iconfig=1,ndim=5,ifold(5)=[1,1,3,1,1]
   integer :: ifold_energy=3,ifold_yij=4,ifold_phi=5
-  integer :: born_spread_current_bin=1,born_spread_bin_fold(8),born_spread_sector_fold(8)
-  integer :: born_spread_phase=0
+  integer :: born_spread_sector_fold(8)=1
+  logical :: born_spread_learning=.false.
   logical :: new_point=.true.,pass_cuts_check=.false.
   double precision :: virt_wgt_mint(0:1)=0d0,born_wgt_mint(0:1)=0d0
 contains
-  subroutine born_spread_set_point(x,y)
-    double precision :: x,y
+  subroutine born_spread_set_point(ifl,u,v)
+    integer :: ifl
+    double precision :: u,v
+  end subroutine
+  subroutine born_spread_set_sector(ifl,isector)
+    integer :: ifl,isector
+    born_spread_sector_fold(ifl)=isector
   end subroutine
 end module
 
