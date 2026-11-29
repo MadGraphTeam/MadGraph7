@@ -10,11 +10,11 @@
   (``g g > t t~`` through ``g g -> H* -> t t~``, ``t g > t g g``,
   ``u u~ > z g g``): its colour, an open line times a closed gluon trace, is
   a "lines-and-traces" colour sector, built in every mode
-  (``test_line_trace_sectors_native.py``); the compiled and eager modes
-  refuse, typed (``SingletExchangeColourError``), the shapes their colour
-  engine does not carry yet (closed traces of three or more gluons, two or
-  more traces beside open lines, three or more traces, a singlet joining two
-  quark lines).
+  (``test_line_trace_sectors_native.py``); the compiled mode refuses, typed
+  (``SingletExchangeColourError``), the shapes its colour engine does not
+  carry yet (a singlet joining two quark lines), and the eager mode also
+  traces beside two or more open lines, closed traces of three or more
+  gluons, two or more traces beside an open line and three or more traces.
 * A colourless pair turned into gluons (``z z > g g``, ``h h > g g``,
   ``ta+ ta- > g g``): the gluons close into a colour singlet, so the process
   closes at a gluon; served in every mode.
@@ -312,9 +312,11 @@ def test_the_correlated_lane_serves_what_the_compiled_mode_serves(
 ) -> None:
     """The correlated lane builds the compiled mode's amplitudes: it serves
     the Higgs exchange between the gluons and the top line (one open line
-    beside a two-gluon trace) with the compiled mode's Born, and refuses,
-    with its own reason, a colour structure the compiled mode does not serve
-    yet (two traces beside the line)."""
+    beside a two-gluon trace, and two traces beside the line) and a singlet
+    joining two quark lines through a vertex with gluons alone, each with the
+    compiled mode's Born. What it refuses, by design, is a partial colour or
+    helicity coverage: every correlator interferes all colour sectors and sums
+    all helicities."""
 
     if importlib.util.find_spec("pyamplicol._rusticol") is None:
         pytest.skip("the Rusticol extension has not been built")
@@ -343,17 +345,78 @@ def test_the_correlated_lane_serves_what_the_compiled_mode_serves(
     )
     born = float(Runtime.load(served).evaluate_correlated((point,))[0].real)
     assert born == pytest.approx(
-        complex(Runtime.load(ordinary).evaluate((point,))[0]).real, rel=1e-12
+        complex(Runtime.load(ordinary).evaluate((point,))[0]).real,
+        rel=1e-12,
+        abs=0.0,
     )
-    # The refusal names the colour-correlated builder and no lane switch.
-    with pytest.raises(SingletExchangeColourError, match="not served yet") as refused:
-        Generator(_config("compiled", "full", {"QCD": 0, "QED": 2, "HIG": 2})).generate(
+    two_traces = {"QCD": 0, "QED": 2, "HIG": 2}
+    (two_traces_point,) = _references("line-trace-two-traces").values()
+    points = two_traces_point["points"][:1]
+    for name, extra in (("two-traces", {"correlators": correlators}), ("plain", {})):
+        Generator(_config("compiled", "full", two_traces)).generate(
             "g g > t t~ g g",
-            tmp_path / "refused",
+            tmp_path / name,
             model=ModelSource.built_in_sm_heft(),
-            correlators=correlators,
+            **extra,
         )
-    assert "Generate it in" not in str(refused.value)
+    assert float(
+        Runtime.load(tmp_path / "two-traces").evaluate_correlated(points)[0].real
+    ) == pytest.approx(
+        complex(Runtime.load(tmp_path / "plain").evaluate(points)[0]).real,
+        rel=1e-12,
+        abs=0.0,
+    )
+    singlet_cycle = {"QCD": 1, "QED": 1, "HIG": 1}
+    (cycle_reference,) = _references("quark-lines").values()
+    cycle_points = cycle_reference["points"][:1]
+    for name, extra in (("cycle", {"correlators": correlators}), ("cycle-plain", {})):
+        Generator(_config("compiled", "full", singlet_cycle)).generate(
+            "d~ d > t~ t g",
+            tmp_path / name,
+            model=ModelSource.built_in_sm_heft(),
+            **extra,
+        )
+    assert float(
+        Runtime.load(tmp_path / "cycle").evaluate_correlated(cycle_points)[0].real
+    ) == pytest.approx(
+        complex(Runtime.load(tmp_path / "cycle-plain").evaluate(cycle_points)[0]).real,
+        rel=1e-12,
+        abs=0.0,
+    )
+    from pyamplicol.api.errors import GenerationError, RequestFilterError
+
+    # A partial coverage raises a plain GenerationError, also for a cap that
+    # covers every sector of the plan.
+    for cap in (1, 10**6):
+        partial = _config("compiled", "full", two_traces)
+        partial = replace(
+            partial, process=replace(partial.process, max_color_sectors=cap)
+        )
+        with pytest.raises(
+            GenerationError, match="complete colour and helicity coverage"
+        ) as refused_partial:
+            Generator(partial).generate(
+                "g g > t t~ g g",
+                tmp_path / f"partial-{cap}",
+                model=ModelSource.built_in_sm_heft(),
+                correlators=correlators,
+            )
+        assert not isinstance(refused_partial.value, SingletExchangeColourError)
+        assert not (tmp_path / f"partial-{cap}").exists()
+    # HIG = 0 removes the effective trees: with no other Born diagram within
+    # the other bounds there is nothing to correlate.
+    for process, orders in (
+        ("d~ d > t~ t g", {"QCD": 1, "QED": 1, "HIG": 0}),
+        ("g g > t t~ u u~", {"QCD": 2, "QED": 1, "HIG": 0}),
+    ):
+        with pytest.raises(RequestFilterError):
+            Generator(_config("compiled", "full", orders)).generate(
+                process,
+                tmp_path / "no-effective-trees",
+                model=ModelSource.built_in_sm_heft(),
+                correlators=correlators,
+            )
+        assert not (tmp_path / "no-effective-trees").exists()
     Generator(_config("compiled", "full", {"QCD": 0, "QED": 1, "HIG": 1})).generate(
         "g g > z z",
         tmp_path / "served-colourless",
@@ -367,14 +430,14 @@ def test_a_singlet_between_two_quark_lines_through_the_effective_vertex(
     generate, mode: str
 ) -> None:
     """``d d~ > t t~ g``: a gluon of the d line and the external gluon fuse
-    into a Higgs that the top line absorbs. The recurrence and on-the-fly
-    modes equal MadGraph's heft, split orders included; the compiled and eager
-    modes, which do not build these trees, refuse the request."""
+    into a Higgs that the top line absorbs. The recurrence, on-the-fly and
+    compiled modes equal MadGraph's heft, split orders included; the eager
+    mode, which does not build these trees, refuses the request."""
 
     process, orders = "d~ d > t~ t g", {"QCD": 99, "QED": 99, "HIG": 1}
-    if mode in ("compiled", "eager"):
+    if mode == "eager":
         with pytest.raises(
-            SingletExchangeColourError, match="recurrence or on-the-fly"
+            SingletExchangeColourError, match="compiled, recurrence or on-the-fly"
         ):
             generate(process, mode, "full", orders)
         return
@@ -388,7 +451,7 @@ def test_a_singlet_between_two_quark_lines_through_the_effective_vertex(
     values = _real(runtime.evaluate(reference["points"]))
     for value, row in zip(values, reference["partials"], strict=True):
         assert abs(value - math.fsum(row)) <= 1e-12 * _scale(row)
-    if mode != "recurrence":
+    if mode not in ("recurrence", "compiled"):
         return
     split = runtime.evaluate_orders(reference["points"])
     for index, order in enumerate(reference["squared_orders"]):
@@ -430,11 +493,11 @@ def test_a_closed_trace_beside_two_quark_lines_without_gluon_couplings(
     gluon. Its colour is two open lines beside a closed trace (not a singlet
     joining the lines through gluons): the recurrence and on-the-fly modes
     equal MadGraph heft (its pseudoscalar ``h1`` decoupled and ``HIW = 0``,
-    as the fixture records); the compiled colour engine refuses with that
-    reason."""
+    as the fixture records), and so does the compiled mode; the eager mode
+    refuses with that reason."""
 
     process, orders = "g g > u u~ d d~", {"QCD": 0, "QED": 3, "HIG": 1}
-    if mode in ("compiled", "eager"):
+    if mode == "eager":
         with pytest.raises(
             SingletExchangeColourError, match="beside two or more open colour lines"
         ):
@@ -449,15 +512,47 @@ def test_a_closed_trace_beside_two_quark_lines_without_gluon_couplings(
 
 
 @pytest.mark.parametrize("mode", ("compiled", "eager"))
-def test_virtual_gluons_into_the_effective_vertex_refuse_in_the_dag_modes(
+def test_virtual_gluons_into_the_effective_vertex_in_the_dag_modes(
     generate, mode: str
 ) -> None:
     """``u u~ > d d~ t t~`` with no external gluon: a gluon of the u line and
     one of the d line fuse into the Higgs that the top line absorbs. The
-    compiled and eager modes gave half the value; they refuse."""
+    compiled mode equals the recurrence lane at full colour; the eager mode,
+    which gave half the value, refuses."""
 
-    with pytest.raises(SingletExchangeColourError, match="recurrence or on-the-fly"):
-        generate("u u~ > d d~ t t~", mode, "full", {"QCD": 2, "QED": 1, "HIG": 1})
+    process, orders = "u u~ > d d~ t t~", {"QCD": 2, "QED": 1, "HIG": 1}
+    if mode == "eager":
+        with pytest.raises(
+            SingletExchangeColourError, match="compiled, recurrence or on-the-fly"
+        ):
+            generate(process, mode, "full", orders)
+        return
+    recurrence = Runtime.load(generate(process, "recurrence", "full", orders))
+    compiled = Runtime.load(generate(process, mode, "full", orders))
+    masses = {6: 173.0}
+    legs = recurrence.physics.external_particles
+    m = [masses.get(abs(leg.pdg_id), 0.0) for leg in legs]
+    from pyamplicol.generation.phase_space import massive_rambo_final_state
+
+    points = [
+        [
+            [500.0, 0.0, 0.0, 500.0],
+            [500.0, 0.0, 0.0, -500.0],
+            *(
+                list(vector)
+                for vector in massive_rambo_final_state(
+                    len(m) - 2, sqrt_s=1000.0, masses=m[2:], seed=seed
+                )
+            ),
+        ]
+        for seed in (3, 4)
+    ]
+    for value, target in zip(
+        _real(compiled.evaluate(points)),
+        _real(recurrence.evaluate(points)),
+        strict=True,
+    ):
+        assert value == pytest.approx(target, rel=1e-10, abs=0.0)
 
 
 @pytest.mark.parametrize("mode", _MODES)
