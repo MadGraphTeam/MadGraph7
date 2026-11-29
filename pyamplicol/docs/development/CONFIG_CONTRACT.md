@@ -56,8 +56,8 @@ overrides in order, then recorded license/resource clamping.
   `rusticol.recurrence-companion-crossing.v1`. At its default the key is omitted
   from serialized configs, so existing config TOML bytes are unchanged. MadGraph7
   turns it on with the option `amplicol_flavor_union_crossing` (on by default):
-  for its leading-colour artifact, and for its full-colour one when
-  `amplicol_selector_only_full_colour` is on.
+  for its leading-colour artifact, and for its full-colour one whenever
+  `amplicol_selector_only_full_colour` is on (also the default).
 - `consider_charge_conjugation: bool = true`
 - `only_unit_multiplier: bool = false`
 - `analyze_process_groups: none | numerical = none`
@@ -163,7 +163,8 @@ process has a smaller basis or faster runtime.
   `evaluator.execution_mode = "recurrence"` and
   `generation.relation_discovery.mode = "off"`; ignored for LC. Full-colour
   flavour-union templates get a pattern-resolved companion and are selector-only
-  too; crossed union members are refused. MadGraph7 turns it on for its
+  too; with `process.flavor_union_crossing` their crossed members run on that
+  companion. MadGraph7 turns it on for its
   full-colour artifact with the option `amplicol_selector_only_full_colour`, on
   by default.)
 - `pattern_resolved_companion: bool = false` (full-colour flavour-union

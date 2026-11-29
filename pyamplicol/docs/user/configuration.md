@@ -639,7 +639,8 @@ parity aliases). Single-helicity processes and NLC flavour-union templates
 keep the main schedule; LC ignores the option. Full-colour flavour-union
 templates get a pattern-resolved companion: their members are evaluated with
 `evaluate_assignments` and `helicity_by_point`, or loaded by process id, one
-helicity per point; crossed union members are refused. Requires
+helicity per point; with `process.flavor_union_crossing` their crossed members
+run on the same companion. Requires
 `evaluator.execution_mode = "recurrence"` and
 `generation.relation_discovery.mode = "off"` (CLI:
 `--selector-only-full-colour`). Runtimes older than this option refuse the

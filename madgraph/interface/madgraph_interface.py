@@ -13819,9 +13819,9 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         """Set whether the flavour unions of the leading-colour [amplicol] artifact
         also join flavours that agree once all legs are outgoing, e.g. q g > q g with
         g g > q q~ (pyamplicol process.flavor_union_crossing). This gives fewer
-        leading-colour programs. The full-colour artifact crosses too when
-        amplicol_selector_only_full_colour is on, and keeps its side-aware unions
-        otherwise. Without amplicol_flavor_unions it has no effect. Default: True.
+        leading-colour programs. The full-colour artifact crosses too whenever
+        amplicol_selector_only_full_colour is on (the default), and keeps its
+        side-aware unions otherwise. Without amplicol_flavor_unions it has no effect. Default: True.
         """
         args = ['amplicol_flavor_union_crossing'] + args
         self.check_set(args)
@@ -13834,7 +13834,8 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         that evaluate one helicity per point, which is all the event generation
         needs (pyamplicol generation.selector_only_full_colour). This shortens the
         full-colour generation; the matrix elements agree with those of the
-        helicity-summed artifact to rounding. Default: True.
+        helicity-summed artifact to rounding. With amplicol_flavor_union_crossing
+        its unions also join crossed flavours. Default: True.
         """
         args = ['amplicol_selector_only_full_colour'] + args
         self.check_set(args)

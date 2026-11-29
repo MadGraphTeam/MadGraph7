@@ -3316,7 +3316,7 @@ class ProcessExporterMG7(ProcessExporterCPP):
         # flavour-union templates (default on)
         self.amplicol_flavor_unions = bool(
             getattr(cmd, 'options', {}).get('amplicol_flavor_unions', True))
-        # crossed unions in the leading-colour artifact (default on)
+        # crossed unions (default on): leading colour, and full colour when selector-only
         self.amplicol_flavor_union_crossing = bool(
             getattr(cmd, 'options', {}).get('amplicol_flavor_union_crossing', True))
         # full-colour artifact without the helicity-summed programs (default on)
