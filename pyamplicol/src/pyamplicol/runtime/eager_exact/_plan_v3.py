@@ -16,6 +16,7 @@ from pyamplicol._internal.versions import (
     verify_native_module,
 )
 from pyamplicol.api.errors import ArtifactError, CompatibilityError
+from pyamplicol.config.errors import SymbolTableError
 from pyamplicol.runtime.eager_exact._contracts import (
     _complex_pair,
     _ExactAttachmentRow,
@@ -134,6 +135,8 @@ def _native_exact_sections_loader(artifact_root: Path, process_id: str) -> objec
         return binding(os.fspath(artifact_root), process_id)
     except (ArtifactError, CompatibilityError):
         raise
+    except SymbolTableError:
+        raise
     except Exception as exc:
         raise ArtifactError(
             f"could not load compact exact sections for process {process_id!r}: {exc}"
@@ -158,6 +161,8 @@ def _native_reduction_groups_loader(artifact_root: Path, process_id: str) -> obj
     try:
         return binding(os.fspath(artifact_root), process_id)
     except (ArtifactError, CompatibilityError):
+        raise
+    except SymbolTableError:
         raise
     except Exception as exc:
         raise ArtifactError(

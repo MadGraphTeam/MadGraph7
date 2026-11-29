@@ -10,6 +10,8 @@ from contextlib import contextmanager
 from dataclasses import replace
 from typing import Any
 
+from pyamplicol._internal.physics.reservation import reserving
+
 from .._internal.physics.symbols import ModelSymbolRegistry, symbols
 from . import compiler_symbolica as _sym
 from .compiler_auxiliary_components import reduce_contact_auxiliary_components
@@ -102,6 +104,7 @@ _SUPPORTED_TRILINEAR_COLOR_PROJECTIONS = frozenset(
 _U1_PROJECTED_TRILINEAR_COLOR_PROJECTIONS = frozenset({"adjoint-symmetric-invariant"})
 
 
+@reserving
 def compile_ufo_model_ir(
     model: Mapping[str, object],
     *,

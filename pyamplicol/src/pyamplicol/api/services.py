@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 import pyamplicol as _pyamplicol
 from pyamplicol import _collector
+from pyamplicol._internal.physics.reservation import reserving
 from pyamplicol._internal.process_limits import translates_resource_exhaustion
 from pyamplicol.config import (
     Action,
@@ -2400,6 +2401,7 @@ def generate(
 load = Runtime.load
 
 
+@reserving
 def check(
     target: os.PathLike[str] | str | RunConfig | ConfigResolution,
     *,
@@ -2811,6 +2813,23 @@ def benchmark(
     return BenchmarkRunner(config=config, progress=progress).run(target, points=points)
 
 
+def reserve_symbols() -> None:
+    """Reserve pyAmpliCol's aligned Symbolica symbol blocks in this process
+    now (the scalar predicates and the first block of each canonical symbol
+    pool), as its first generation, check, model compile or stored-state
+    load otherwise does. Once per process: about 2.4 s and 340 MB, which any
+    loop generation, check or UFO compile spends anyway; later calls return
+    at once. Call it first in a process that also loads stored Symbolica
+    states or expressions with Symbolica directly: one loaded before the
+    reservation can hold those names at other ids, and the reservation then
+    raises ``SymbolTableError``. A binary64 runtime, tree generation and
+    planning never need it."""
+
+    from pyamplicol._internal.physics.reservation import reserve
+
+    reserve()
+
+
 __all__ = [
     "BenchmarkRunner",
     "Generator",
@@ -2820,4 +2839,5 @@ __all__ = [
     "generate",
     "install_backend_factories",
     "load",
+    "reserve_symbols",
 ]

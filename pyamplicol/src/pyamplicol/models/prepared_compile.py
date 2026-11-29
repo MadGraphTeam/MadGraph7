@@ -18,6 +18,8 @@ from fractions import Fraction
 from pathlib import Path, PurePosixPath
 from typing import cast
 
+from pyamplicol.config.errors import SymbolTableError
+
 from .._internal.physics.symbols import symbols
 from .._internal.versions import (
     EAGER_DIRECT_ARENA_RUNTIME_CAPABILITY,
@@ -168,6 +170,8 @@ def _validate_native_recurrence_template_input_v1(
             template_input,
             list(kernel_ids),
         )
+    except SymbolTableError:
+        raise
     except Exception as exc:
         raise PreparedModelBundleError(
             f"native recurrence template validation failed: {exc}"

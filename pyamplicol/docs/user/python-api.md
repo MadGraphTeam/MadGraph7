@@ -31,6 +31,7 @@ print(pyamplicol.__version__)
 | `group_processes` | Group the subprocesses of an artifact with equal matrix elements. |
 | `pyamplicol.api.check` | Pole and Ward checks of a one-loop request, regenerated in memory (`pyamplicol check`). |
 | `generate`, `load`, `benchmark` | One-shot convenience functions. |
+| `reserve_symbols` | Reserve pyAmpliCol's aligned Symbolica symbols now (optional; see [Symbolica symbols in one process](#symbolica-symbols-in-one-process)). |
 
 The shipped scripts under
 [`examples/python/`](https://github.com/MadGraphTeam/pyamplicol/tree/main/examples/python)
@@ -2116,6 +2117,76 @@ library needs; see
 `ResourceExhaustedError` means that this process can no longer map native
 code (its memory maps are exhausted): start a new process (see
 [Troubleshooting](troubleshooting.md#resourceexhaustederror-memory-maps-exhausted-in-this-process)).
+`SymbolTableError` means that this process's Symbolica symbol table cannot
+hold pyAmpliCol's aligned symbols; the message names the cause, and a new
+process is needed (see
+[Symbolica symbols in one process](#symbolica-symbols-in-one-process)).
+
+## Symbolica symbols in one process
+
+pyAmpliCol keeps some Symbolica symbols at fixed relative ids (the scalar
+predicates and its canonical symbols), so that generated records do not
+depend on what the process computed before. It reserves them once per
+process, at its first generation of a one-loop request, check, model
+compile or load of a stored Symbolica state: about 2.4 s and 340 MB, which
+those calls spend anyway. A binary64 runtime, and a tree generation or a
+plan on the built-in model, never reserve; a tree generation or a plan on a
+model with contact contracts (the scalar HEFT model) and the first
+evaluation above 16 digits do. Generations from
+several threads run in parallel. Code that also loads stored Symbolica
+states or expressions with Symbolica directly should call
+`pyamplicol.reserve_symbols()` first: a state that names pyAmpliCol's
+symbols, loaded before the reservation, holds them at other ids, and the
+reservation then raises `SymbolTableError`: pyAmpliCol never takes over a
+reserved name it did not create itself, whatever its id or attributes. So
+does a symbol created by another thread's own Symbolica calls during the
+reservation. Nothing is computed on foreign or misplaced symbols. The
+reservation, a later growth of a block of canonical symbols and the load of
+a stored state run on one helper thread of pyAmpliCol while the calling
+thread waits. pyAmpliCol never changes the process's signal handling. Ctrl-C,
+or any exception a signal handler raises, returns control at once: the step
+completes in the background (the reservation takes about two seconds) and
+leaves the reservation consistent; Symbolica symbols your own code creates
+directly in the meantime make it fail, as from another thread. Calling
+pyAmpliCol from inside a Python signal handler is not a supported use (as
+for any library that keeps locks), nor is calling it from inside a Python
+callback that Symbolica itself invokes (such a call during one of these
+steps raises `SymbolTableError`). A child forked in licensed mode gets its
+own helper thread, at fork time or, when that did not happen (a fork during
+pyAmpliCol's import, a Ctrl-C in the child's fork handlers), at its first
+pyAmpliCol call, and the same guarantees as its parent. Only a call made in
+the child before pyAmpliCol's own fork handler has run (from an at-fork
+handler registered before pyAmpliCol was imported), or while another call
+of the process is starting the helper, raises `SymbolTableError` saying the
+initialisation has not finished; it succeeds once the fork handlers have
+run, or that start has returned. A process forked while such a step is in
+progress raises `SymbolTableForkError` at its first reservation; fork before or after, or
+use the spawn start method. Exceptions injected into a thread from another
+thread (`PyThreadState_SetAsyncExc` and tools built on it) are out of scope.
+Using pyAmpliCol from several interpreters in one process is not supported.
+
+pyAmpliCol fixes its Symbolica mode when it is imported: a licence (or
+Symbolica's `set_license_key`) set after the import takes effect for
+pyAmpliCol after a restart, or when it is set before pyAmpliCol is imported.
+Without a licence, and with pyAmpliCol's key not in effect, Symbolica runs
+in restricted mode: one live process uses Symbolica at a time, on one
+thread. These steps then run on the calling thread: a Ctrl-C in the middle
+of one leaves part of a block registered, after which every later step
+raises `SymbolTableError` saying that the process must be restarted. A
+pyAmpliCol call from a second thread, or from a child forked after
+pyAmpliCol used Symbolica, raises `SymbolTableError` saying why, before
+Symbolica is touched. Any other second consumer of the permit is aborted by
+Symbolica, and pyAmpliCol cannot refuse it: another process started while
+the first lives (spawned, started by a fork server or by `exec`, or
+unrelated), or Symbolica work your own code did first on another thread
+(Symbolica does not tell which thread holds its permit). So in restricted
+mode pyAmpliCol must be the first and only user of Symbolica, in one live
+process, on one thread; the remedy is a licence, or to let the first process
+end.
+
+A thread of the host that registers names in pyAmpliCol's private
+namespaces while pyAmpliCol is claiming them is not supported: pyAmpliCol
+verifies every attribute Symbolica lets it read, but not attached functions.
 
 ## API design notes
 

@@ -21,6 +21,8 @@ from collections.abc import Mapping, Sequence
 from types import SimpleNamespace
 from typing import Any
 
+from pyamplicol.config.errors import SymbolTableError
+
 from .base import (
     FULL_STATE_EXECUTION,
     WEYL_STATE_EXECUTION,
@@ -1378,6 +1380,8 @@ def _effective_auxiliary_kind(
         return None
     try:
         propagator = model._propagator_ir(particle_id, chirality)
+    except SymbolTableError:
+        raise
     except Exception as exc:
         raise RecurrenceTemplateError(
             "recurrence-template-v1 cannot encode a negative-spin state without "
@@ -2566,6 +2570,8 @@ def _probe_quantum_flows(
             ) -> tuple[dict[str, Any], ...]:
                 try:
                     flows = model.recurrence_quantum_flows(vertex, left, right)
+                except SymbolTableError:
+                    raise
                 except Exception as exc:
                     raise RecurrenceTemplateError(
                         "cannot evaluate model quantum-flow callback for "
@@ -2806,6 +2812,8 @@ def _recurrence_quantum_flow_contract(
             ),
             serializer=lambda value: _canonical_json(value.to_json_dict()),
         )
+    except SymbolTableError:
+        raise
     except Exception as exc:
         raise RecurrenceTemplateError(
             "model does not provide a recurrence quantum-flow contract for "
@@ -3936,6 +3944,8 @@ def _stable_callback(
         second = callback()
         second_payload = serializer(second)
     except (PreparedKernelCatalogError, RecurrenceTemplateError):
+        raise
+    except SymbolTableError:
         raise
     except Exception as exc:
         raise RecurrenceTemplateError(f"cannot project {context}: {exc}") from exc

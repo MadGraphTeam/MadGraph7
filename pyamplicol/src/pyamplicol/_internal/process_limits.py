@@ -25,6 +25,8 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING, ParamSpec, TypeVar
 
+from pyamplicol.config.errors import SymbolTableError
+
 if TYPE_CHECKING:
     from pyamplicol.api.errors import ResourceExhaustedError
 
@@ -159,6 +161,8 @@ def translates_resource_exhaustion(function: Callable[_P, _R]) -> Callable[_P, _
     def wrapper(*args: _P.args, **kwargs: _P.kwargs) -> _R:
         try:
             return function(*args, **kwargs)
+        except SymbolTableError:
+            raise
         except BaseException as exc:
             typed = resource_exhaustion(exc)
             if typed is None:

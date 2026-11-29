@@ -41,7 +41,9 @@ review.
   (`VirtualStabilityChecks` and the other one-loop types are exported by
   `pyamplicol.api`).
 - Process metadata: `ProcessAlias`.
-- Helpers: `generate`, `load`, `benchmark`, and `group_processes`.
+- Helpers: `generate`, `load`, `benchmark`, `group_processes`, and
+  `reserve_symbols` (reserve pyAmpliCol's aligned Symbolica symbols in this
+  process now, as its first reserving call otherwise does).
 - Package metadata: `__version__`.
 - Errors: `PyAmpliColError`, `ConfigurationError`, `ModelError`,
   `GenerationError`, `ArtifactError`, `CompatibilityError`,
@@ -54,7 +56,12 @@ review.
   `ResourceExhaustedError` (the process ran out of an operating-system
   resource native code needs, at present its memory maps; raised by
   `generate` and `Runtime.load` in place of the failure it caused: a new
-  process is needed).
+  process is needed), and `SymbolTableError` (this process's Symbolica
+  symbol table cannot hold pyAmpliCol's aligned symbols: a stored state
+  naming them was loaded with Symbolica directly before their reservation,
+  another thread created symbols during it, or a pool cannot grow past a
+  name a load put out of place; never a wrong value, a new process is
+  needed) with `SymbolTableForkError` (forked during the reservation).
 
 No DAG, evaluator, stage, color-sector, Symbolica, or legacy-reference class is
 exported from the package root.

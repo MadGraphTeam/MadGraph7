@@ -44,6 +44,7 @@ from pyamplicol.api.virtual_results import (
     splits_poles,
 )
 from pyamplicol.config import PoleSelection, R2Strategy
+from pyamplicol.config.errors import SymbolTableError
 from pyamplicol.config.models import ON_FAILURE
 from pyamplicol.correlators import (
     ColorCorrelator,
@@ -358,6 +359,8 @@ def _invoke(
 ) -> Any:
     try:
         return operation(*args, **kwargs)
+    except SymbolTableError:
+        raise
     except Exception as error:
         for name, public in (
             ("VirtualArtifactError", ArtifactError),

@@ -113,6 +113,15 @@ def _generate(tmp_path: Path, monkeypatch, *, flavor_blind: bool, inspect=None):
     return alive, slices, output, len(lowerings)
 
 
+def _caches() -> list[tuple[object, object]]:
+    """The module caches' entries (key, value object), in order: what a
+    generation must leave as it found them (its own caches are scoped)."""
+
+    from pyamplicol.loops.v2 import ct_closure, dag_input
+
+    return [*ct_closure._LOWERED.items(), *dag_input._MODEL_ROWS.items()]
+
+
 def _caches_empty() -> bool:
     from pyamplicol.loops.v2 import ct_closure, dag_input
 
@@ -263,6 +272,9 @@ def test_concurrent_generations_keep_their_own_model_caches(
     lines, first = source.getsourcelines(function)
     (held,) = (first + k for k, text in enumerate(lines) if marker in text)
     paused, finished = threading.Event(), threading.Event()
+    # What an earlier test left in the module caches (a direct slice
+    # generation fills them, outside every generation's scope).
+    found = _caches()
     outcome: dict[str, object] = {}
 
     def local(frame, event, _arg):
@@ -306,4 +318,7 @@ def test_concurrent_generations_keep_their_own_model_caches(
             _process(single) / plan
         ).read_bytes()
         assert _values(concurrent) == _values(single)
-    assert _caches_empty()
+    # Left as found: the same keys and the same objects (empty when empty).
+    after = _caches()
+    assert [key for key, _value in after] == [key for key, _value in found]
+    assert all(a is b for (_k, a), (_l, b) in zip(after, found, strict=True))

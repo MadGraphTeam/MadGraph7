@@ -53,6 +53,7 @@ from pyamplicol.config import (
     config_to_dict,
     resolve_config,
 )
+from pyamplicol.config.errors import SymbolTableError
 from pyamplicol.reporting import (
     ProgressEnd,
     ProgressSink,
@@ -1214,6 +1215,8 @@ def _invoke_rust_eager_lowering_v1(
         payload_sha256 = _file_sha256(destination)
     except Exception as exc:
         _discard_rust_eager_output(destination)
+        if isinstance(exc, SymbolTableError):
+            raise
         if isinstance(exc, GenerationError):
             raise
         raise GenerationError(f"Rust eager plan-v3 lowering failed: {exc}") from exc
@@ -1264,6 +1267,8 @@ def _invoke_rust_on_the_fly_seed_batch_builder_v1(
             direct_template_catalog_json,
             prepared_kernel_pack_digest,
         )
+    except SymbolTableError:
+        raise
     except Exception as exc:
         detail = str(exc)
         attributed = next(
@@ -1733,6 +1738,8 @@ def _invoke_rust_on_the_fly_seed_inspector_v1(
         raise GenerationError(
             f"native on-the-fly process-seed inspection failed: {exc}"
         ) from exc
+    except SymbolTableError:
+        raise
     except Exception as exc:
         raise GenerationError(
             f"native on-the-fly process-seed inspection failed: {exc}"
@@ -1949,6 +1956,8 @@ def _invoke_rust_recurrence_lowering_v2(
         _discard_rust_eager_output(destination)
         if helicity_dispatch_destination is not None:
             _discard_rust_eager_output(helicity_dispatch_destination)
+        if isinstance(exc, SymbolTableError):
+            raise
         if isinstance(exc, GenerationError | ArtifactError):
             raise
         raise GenerationError(f"Rust recurrence lowering failed: {exc}") from exc
@@ -3615,6 +3624,8 @@ def _map_process_phase(
         for item in items:
             try:
                 results.append(operation(item))
+            except SymbolTableError:
+                raise
             except Exception as exc:
                 raise _process_phase_error(phase_name, item_name(item), exc) from exc
         return tuple(results)
@@ -3632,6 +3643,8 @@ def _map_process_phase(
                 pending.cancel()
             if active:
                 wait(tuple(active))
+            if isinstance(exc, SymbolTableError):
+                raise
             raise GenerationError(
                 f"{phase_name} failed to schedule process {item_name(item)!r}: {exc}"
             ) from exc
@@ -3825,6 +3838,8 @@ class GenerationBackend:
                 self._progress.emit(
                     ProgressEnd(task_id, success=False, message=str(exc))
                 )
+            if isinstance(exc, SymbolTableError):
+                raise
             if isinstance(exc, (GenerationError, ModelError, ConfigurationError)):
                 raise
             raise GenerationError(str(exc)) from exc
@@ -4268,6 +4283,8 @@ class GenerationBackend:
             raise
         except Exception as exc:
             reporter.finish_generation(success=False, message=str(exc))
+            if isinstance(exc, SymbolTableError):
+                raise
             if isinstance(exc, PyAmpliColError):
                 raise
             raise GenerationError(str(exc)) from exc

@@ -22,10 +22,12 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 from typing import Any
 
+from pyamplicol._internal.physics.reservation import reserving
 from pyamplicol.api.errors import GenerationError, PyAmpliColError, RequestFilterError
 from pyamplicol.api.requests import ProcessSet
 from pyamplicol.api.results import GenerationPlan, GenerationResult
 from pyamplicol.config import ColorContraction
+from pyamplicol.config.errors import SymbolTableError
 from pyamplicol.loops.covariant_model import with_source_repairs
 from pyamplicol.loops.model_cms import (
     COMPLEX_MASS,
@@ -616,6 +618,7 @@ def _plan_result(backend, processes, blockers, *, context=None, coverage=()):
     )
 
 
+@reserving
 def plan_loop_generation(backend, processes, *, model=None):
     """The v2 dry run (``_plan_v2``): request and model-preparation checks
     without loop generation or numerator JIT."""
@@ -674,6 +677,7 @@ def _flavor_grouping_outcome(backend, correlators, *, reused=False):
     }
 
 
+@reserving
 def generate_loop_artifact(
     backend,
     processes,
@@ -2425,6 +2429,8 @@ def _generate_v2(backend, processes, output, *, model, mode, correlators):
         reporter.timings["total"] = time.perf_counter() - started
     except BaseException as error:
         reporter.finish_generation(success=False, message=str(error))
+        if isinstance(error, SymbolTableError):
+            raise
         if isinstance(error, (KeyboardInterrupt, SystemExit, PyAmpliColError)):
             raise
         from pyamplicol.loops.v2.refusals import keyed_error
@@ -3102,6 +3108,8 @@ def _revalidate_v2_point(
             correlations=("born", *histories),
             precision=Precision.arbitrary(DOUBLE_DOUBLE_DIGITS),
         )
+    except SymbolTableError:
+        raise
     except Exception as error:
         raise GenerationError(
             f"{miss}; its re-validation at {DOUBLE_DOUBLE_DIGITS} digits could "

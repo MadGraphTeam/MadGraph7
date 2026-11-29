@@ -28,6 +28,7 @@ from pyamplicol.api.protocols import Momenta
 from pyamplicol.api.results import ResolvedEvaluation
 from pyamplicol.artifacts import load_manifest
 from pyamplicol.artifacts.security import confined_path, normalize_relative_path
+from pyamplicol.config.errors import SymbolTableError
 from pyamplicol.runtime._color_topology_exact import (
     apply_exact_color_replay_input_mapping,
     parse_exact_color_topology_replay,
@@ -351,7 +352,10 @@ class _ExactEvaluator:
             normalized_state_path = normalize_relative_path(state_path)
             path = root / normalized_state_path
         try:
-            from symbolica import Evaluator
+            # The package's availability (its evaluator is loaded below).
+            from symbolica import Evaluator  # noqa: F401
+
+            from pyamplicol._internal.physics.reservation import load_state
         except ImportError as exc:
             raise DependencyError(
                 "precision above 16 requires the Symbolica Python package; "
@@ -374,8 +378,10 @@ class _ExactEvaluator:
                 raise ArtifactError("evaluator state has no valid input length")
             return cls(
                 input_len=raw_leaf_input_len,
-                evaluator=Evaluator.load(state),
+                evaluator=load_state(state),
             )
+        except SymbolTableError:
+            raise
         except Exception as exc:
             if isinstance(exc, ArtifactError):
                 raise
@@ -403,6 +409,8 @@ class _ExactEvaluator:
         if self.evaluator is not None:
             try:
                 result = self.evaluator.evaluate_complex_with_prec(values, precision)
+            except SymbolTableError:
+                raise
             except Exception as exc:
                 raise EvaluationError(
                     f"Symbolica high-precision evaluator failed: {exc}"
@@ -443,6 +451,10 @@ class _ExactExpressionEvaluator:
     def __init__(self, expressions: Sequence[str], parameters: Sequence[str]) -> None:
         from symbolica import E
 
+        from pyamplicol._internal.physics.reservation import reserve
+
+        # Parsing creates Symbolica symbols: after the aligned blocks.
+        reserve()
         self.input_len = len(parameters)
         self._expressions = tuple(E(value) for value in expressions)
         self._parameters = tuple(E(value) for value in parameters)
@@ -470,6 +482,8 @@ class _ExactExpressionEvaluator:
                 )
                 for expression in self._expressions
             )
+        except SymbolTableError:
+            raise
         except Exception as exc:
             raise EvaluationError(f"exact parameter derivation failed: {exc}") from exc
         return tuple(
@@ -502,6 +516,8 @@ class _ExactExpressionEvaluator:
                 ).to_decimal_tuple()
                 for expression in self._expressions
             )
+        except SymbolTableError:
+            raise
         except Exception as exc:
             raise EvaluationError(
                 f"double-double parameter derivation failed: {exc}"

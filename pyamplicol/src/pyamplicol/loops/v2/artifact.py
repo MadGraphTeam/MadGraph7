@@ -91,6 +91,7 @@ from pathlib import Path
 from threading import RLock
 from typing import Any, Literal, cast
 
+from pyamplicol._internal.physics.reservation import reserving
 from pyamplicol.api.errors import (
     ArtifactError,
     CompatibilityError,
@@ -1081,6 +1082,7 @@ def _order_text(order: Orders) -> str:
     return " ".join(f"{name}^{power}" for name, power in canonical_order(order))
 
 
+@reserving
 def generate_process(
     compiled: Any,
     request: Any,

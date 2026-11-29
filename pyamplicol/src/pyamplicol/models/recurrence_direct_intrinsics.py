@@ -12,6 +12,8 @@ import struct
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 
+from pyamplicol._internal.physics.reservation import reserving
+
 from .recurrence_template import ExactComplexRationalV1
 
 
@@ -219,6 +221,7 @@ _FINALIZATION_WITNESSES = (
 )
 
 
+@reserving
 def certify_recurrence_contribution_intrinsic(
     *,
     exact_expressions: Sequence[str],

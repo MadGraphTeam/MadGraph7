@@ -3,7 +3,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from pyamplicol.config.errors import ConfigurationError, PyAmpliColError
+from pyamplicol.config.errors import (
+    ConfigurationError,
+    PyAmpliColError,
+    SymbolTableError,
+    SymbolTableForkError,
+)
 
 if TYPE_CHECKING:
     from .virtual_results import VirtualFailureDiagnostic, VirtualVerificationDiagnostic
@@ -225,4 +230,6 @@ __all__ = [
     "ReductionUnavailable",
     "RequestFilterError",
     "ResourceExhaustedError",
+    "SymbolTableError",
+    "SymbolTableForkError",
 ]
