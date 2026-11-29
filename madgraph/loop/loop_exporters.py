@@ -2375,16 +2375,18 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
 
     def write_onia_loop_pwli(self, matrix_element, info, tree_me):
         """onia_loop_pwli.inc of a loop-induced process with two P-wave bound
-        states: the colour of the infrared pole of the dipole-dipole exchange
-        (loop_onia.pwave_dipole_dipole_li) for ONIA_IR_POLES: its terms N
-        (labels, colour structures, normalisations), the colour flows of the
-        tree-level amplitudes in the basis of each term (PLI_SF, basis N), those
-        of the loop amplitudes (PLI_LF), and the flow matrices between the loop
-        flows and those of term N (PLI_XL) and between the flows of terms N and
-        M (PLI_XT). PLI_N=0 when the pole is not predicted."""
+        states: the colour of the infrared pole of its amplitude
+        (loop_onia.pwave_poles_li) for ONIA_IR_POLES: its contributions N (the
+        type, 1 or 2 for the P -> S term of a state linked to the leg
+        PLI_LEG, 3 for the dipole-dipole exchange; labels, colour structures,
+        normalisations), the colour flows of the tree-level amplitudes in the
+        basis of each contribution (PLI_SF, basis N), those of the loop
+        amplitudes (PLI_LF), and the flow matrices between the loop flows and
+        those of contribution N (PLI_XL) and between the flows of
+        contributions N and M (PLI_XT). PLI_N=0 without tree level."""
 
-        terms, xtt = loop_onia.pwave_dipole_dipole_li(matrix_element, tree_me, info,
-                                                      self.get_amp_to_jamp_map)
+        terms, xtt = loop_onia.pwave_poles_li(matrix_element, tree_me, info,
+                                              self.get_amp_to_jamp_map)
         nterm = len(terms)
         nmax = max(nterm, 1)
         nlf = len(matrix_element.get('loop_color_basis'))
@@ -2392,26 +2394,32 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
                                          matrix_element.get_number_of_loop_amplitudes())
         nfmax = max([t['nflow'] for t in terms] + [1])
 
-        def col(values):
-            return ','.join(loop_onia.fortran_double(v) for v in values)
-
         lines = ['C     A loop-induced process with two P-wave bound states: the colour',
                  'C     of the infrared pole of the dipole-dipole exchange (ONIA_IR_POLES)',
                  'INTEGER PLI_N, PLI_NMAX, PLI_NFMAX, PLI_NLF',
                  'PARAMETER (PLI_N=%d, PLI_NMAX=%d, PLI_NFMAX=%d, PLI_NLF=%d)'
                  % (nterm, nmax, nfmax, max(nlf, 1)),
-                 'CHARACTER*2 PLI_LABEL1(PLI_NMAX), PLI_LABEL2(PLI_NMAX)',
+                 'INTEGER PLI_TYPE(PLI_NMAX), PLI_LEG(PLI_NMAX)',
+                 'C     the labels of Q_eff (18, 81, 88; 0 for none) and its colour structures',
+                 'INTEGER PLI_LABEL1(PLI_NMAX), PLI_LABEL2(PLI_NMAX)',
                  'INTEGER PLI_KIND1(PLI_NMAX), PLI_KIND2(PLI_NMAX)',
                  'REAL*8 PLI_CNORM1(PLI_NMAX), PLI_CNORM2(PLI_NMAX)']
         if terms:
-            lines.append('DATA PLI_LABEL1/%s/' % ','.join("'%s'" % t['label1'] for t in terms))
-            lines.append('DATA PLI_LABEL2/%s/' % ','.join("'%s'" % t['label2'] for t in terms))
-            lines.append('DATA PLI_KIND1/%s/' % ','.join('%d' % t['kind1'] for t in terms))
-            lines.append('DATA PLI_KIND2/%s/' % ','.join('%d' % t['kind2'] for t in terms))
-            lines.append('DATA PLI_CNORM1/%s/' % col(t['cnorm1'] for t in terms))
-            lines.append('DATA PLI_CNORM2/%s/' % col(t['cnorm2'] for t in terms))
+            # (the labels as integers: the writer wraps a long line within a
+            # string literal, which a DATA statement cannot continue)
+            for name, values in (
+                    ('PLI_TYPE', ['%d' % t['type'] for t in terms]),
+                    ('PLI_LEG', ['%d' % t['leg'] for t in terms]),
+                    ('PLI_LABEL1', ['%d' % int(t['label1'].strip() or 0) for t in terms]),
+                    ('PLI_LABEL2', ['%d' % int(t['label2'].strip() or 0) for t in terms]),
+                    ('PLI_KIND1', ['%d' % t['kind1'] for t in terms]),
+                    ('PLI_KIND2', ['%d' % t['kind2'] for t in terms]),
+                    ('PLI_CNORM1', [loop_onia.fortran_double(t['cnorm1']) for t in terms]),
+                    ('PLI_CNORM2', [loop_onia.fortran_double(t['cnorm2']) for t in terms])):
+                lines.extend(loop_onia.fortran_data(name, values, (nterm,)))
         else:
-            lines.append("DATA PLI_LABEL1/'  '/, PLI_LABEL2/'  '/, PLI_KIND1/0/, PLI_KIND2/0/")
+            lines.append('DATA PLI_TYPE/0/, PLI_LEG/0/')
+            lines.append('DATA PLI_LABEL1/0/, PLI_LABEL2/0/, PLI_KIND1/0/, PLI_KIND2/0/')
             lines.append('DATA PLI_CNORM1/0D0/, PLI_CNORM2/0D0/')
         lines.append('C     the colour flows of the tree-level amplitudes of each term, and of')
         lines.append('C     the loop amplitudes (ONIA_COLOUR_FLOWS)')
@@ -2420,10 +2428,10 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         lines.extend(loop_onia.flow_map_lines('PLI_LF', [amp_l], [nlf]))
         lines.extend(loop_onia.flow_matrix_lines(
             'PLI_XL', [t['x'] for t in terms], (max(nlf, 1), nfmax, nmax),
-            'X between the loop flows and those of term N'))
+            'X between the loop flows and those of contribution N'))
         lines.extend(loop_onia.flow_matrix_lines(
             'PLI_XT', [xtt[(n, m)] for m in range(nterm) for n in range(nterm)],
-            (nfmax, nfmax, nmax, nmax), 'X between the flows of terms N and M'))
+            (nfmax, nfmax, nmax, nmax), 'X between the flows of contributions N and M'))
         writers.FortranWriter('onia_loop_pwli.inc').writelines(lines)
 
     def write_onia_loop_pwsoft(self, matrix_element, info):

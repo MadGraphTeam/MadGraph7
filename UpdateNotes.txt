@@ -54,7 +54,8 @@ ANNOUNCEMENT:
        amplitude has the infrared pole of the dipole-dipole exchange (He, Kniehl,
        Wang): ANS(1) is the MS-bar subtracted |M|^2 at the NRQCD scale mu_R, ANS(2:3)
        its poles, which ONIA_IR_POLES predicts from the tree-level amplitudes of the
-       pairs in S-wave octets (to 1e-13), and ONIA_NRQCD_CT(P_PHYS,MU_L,CT(3)) returns
+       pairs in S-wave states (the dipole-dipole and P -> S terms of the virtual;
+       colour-singlet and -octet P waves; to 1e-12), and ONIA_NRQCD_CT(P_PHYS,MU_L,CT(3)) returns
        the MS-bar NRQCD counterterm that cancels them (docs/onia_loop.md).
    HS: MadLoop: two P-wave bound states (virtual and loop-induced): SLOOPMATRIX_NRQCD(P,MU_L,ANS)
        and SLOOPMATRIX_THRES_NRQCD return the result with the NRQCD counterterm of the

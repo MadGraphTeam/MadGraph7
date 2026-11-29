@@ -289,7 +289,7 @@ class TestLoopOniaGeneration(unittest.TestCase):
         """chib0 > hc a [sqrvirt=QCD]: the tree level of the infrared pole of
         two P waves (loop_onia.li_tree_matrix_element: b b~ > c c~ a through
         one gluon, the photon on any of the four quark lines) and its colour
-        (pwave_dipole_dipole_li): both singlet pairs in octets joined by the
+        (pwave_poles_li): both singlet pairs in octets joined by the
         gluon of the exchange, one loop flow and one tree flow, X_LT = 4 and
         X_TT = 16 = X_LT^2 (the loop flow of norm 1: the colour space of two
         colour singlets and a photon is one-dimensional)."""
@@ -301,9 +301,10 @@ class TestLoopOniaGeneration(unittest.TestCase):
         self.assertEqual(len(tree.get('diagrams')), 4)
         self.assertEqual(tree.get_number_of_amplitudes(), 4)
         self.assertEqual(sorted(set(l[0][0] for l in tree.get_used_lorentz())), ['FFV1'])
-        terms, xtt = loop_onia.pwave_dipole_dipole_li(me, tree, info, amp_to_jamp)
-        self.assertEqual([(t['label1'], t['label2'], t['nflow']) for t in terms],
-                         [('18', '18', 1)])
+        terms, xtt = loop_onia.pwave_poles_li(me, tree, info, amp_to_jamp)
+        # no coloured leg but the pairs: only the dipole-dipole exchange
+        self.assertEqual([(t['type'], t['label1'], t['label2'], t['nflow']) for t in terms],
+                         [(3, '18', '18', 1)])
         self.assertEqual((terms[0]['cnorm1'], terms[0]['cnorm2']), (6, 6))
         self.assertEqual(len(me.get('loop_color_basis')), 1)
         F = fractions.Fraction
@@ -311,6 +312,36 @@ class TestLoopOniaGeneration(unittest.TestCase):
         self.assertEqual(xtt, {(0, 0): {(0, 0): (F(16), F(0))}})
         calls = loop_onia.li_tree_names(['CALL FFV1_0(W(3),W(4),W(10),GC_5,AMP(1))'])
         self.assertEqual(calls, ['CALL FFV1_0(TW(3),TW(4),TW(10),GC_5,TAMP(1))'])
+
+    def test_two_pwave_loop_induced_octet_pole_colour(self):
+        """chib0 > etac(1|1P18) g [sqrvirt=QCD] (loop-induced: its tree
+        vanishes, a single gluon makes no 1P1 pair): the contributions of the
+        infrared pole with a colour-octet P-wave state (pwave_poles_li), the
+        P -> S term of chib0 linked to the octet state (leg 2) and to the
+        gluon (leg 3), that of the octet (88, T) linked to the gluon, and the
+        dipole-dipole exchange with the octet in an S-wave singlet (81) or
+        octet (88, D and T); their loop-tree colour that of the virtual
+        (_colour_contract, the octet index of the P-wave state renamed to that
+        of the gluon instead of the adjoint delta)."""
+        amp_to_jamp = self.exporter().get_amp_to_jamp_map
+        me = self.matrix_element('chib0(1|3P01) > etac(1|1P18) g QED=0 / t t~ [sqrvirt=QCD]')
+        info = loop_onia.onia_loop_info(me)
+        tree = loop_onia.li_tree_matrix_element(me)
+        terms, xtt = loop_onia.pwave_poles_li(me, tree, info, amp_to_jamp)
+        self.assertEqual([(t['type'], t['label1'], t['label2'].strip(), t['kind1'], t['kind2'],
+                           t['leg']) for t in terms],
+                         [(1, '18', '', 1, 0, 2), (1, '18', '', 1, 0, 3), (2, '88', '', 2, 0, 3),
+                          (3, '18', '81', 1, 1, 0), (3, '18', '88', 1, 1, 0),
+                          (3, '18', '88', 1, 2, 0)])
+        keys_l = sorted(me.get('loop_color_basis').keys())
+        for t in terms:
+            repl_s, insertion, deltas = t['specs'][0]
+            for (il, ib), value in t['x'].items():
+                self.assertEqual(value, loop_onia._colour_contract(
+                    keys_l[il], t['keys_s'][ib], dict(deltas), repl_s, insertion))
+        F = fractions.Fraction
+        self.assertEqual((terms[3]['cnorm1'], terms[3]['cnorm2']), (F(6), F(1, 6)))
+        self.assertEqual(xtt[(3, 3)], {(0, 0): (F(2), F(0))})
 
     def test_two_pwave_result_dat_keys(self):
         """The result.dat of check_sa with two P-wave bound states: the NRQCD

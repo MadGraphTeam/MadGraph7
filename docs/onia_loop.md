@@ -212,20 +212,32 @@ no Born, ANS(0) = 0), averaged and summed as at tree level.
   |a0 - a1 L|^2 = ANS(1) - L ANS(2) + L^2 ANS(3), L = ln(mu_R^2/mu_L^2).
   SLOOPMATRIX says so once (INFO) instead of the warning of non-vanishing
   poles. ONIA_IR_POLES predicts the pole, at the amplitude level: the
-  dipole-dipole term of the two-P-wave virtual (ONIA_PW2_DIPOLE_DIPOLE),
-  with the tree-level amplitudes of the constituent process in the place of
-  the Born, a1 = alpha_s/(2 pi) sum_N CN_N [2 f1 G_N + 2 f2 V_N - i pi sigma
-  (G_N/s^3 - 3 w V_N/s^5)], G_N (V_N) the tree amplitudes with both pairs
-  in their S-wave octets, contracted with eps1.eps2 ((v2.eps1)(v1.eps2)).
-  It returns POLES(1) = 2 Re <a0|a1> (a0 of the last evaluation, at the same
+  soft-current terms of the two-P-wave virtual (ONIA_PW_SOFT_POLE) with the
+  tree-level amplitudes of the constituent process in the place of the Born
+  (its tree level with both pairs P waves vanishes), a1 = alpha_s/(2 pi)
+  sum_N Y_N over:
+  - the P -> S term of each state (ONIA_PW2_SOFT_TERM), its pair in an
+    S-wave state and the other one still a P wave, linked to each coloured
+    leg (the gluons and quarks, and the other state if it is an octet),
+    Y_N = -F sqrt(n_C'/n_C) kappa(v.p_k) k.VS;
+  - the dipole-dipole exchange (ONIA_PW2_DIPOLE_DIPOLE), both pairs in
+    S-wave states, Y_N = CN_N [2 f1 G_N + 2 f2 V_N - i pi sigma (G_N/s^3 -
+    3 w V_N/s^5)], G_N (V_N) contracted with eps1.eps2 ((v2.eps1)(v1.eps2));
+  with the S-wave states of `pwave_aux_states`: P[1] -> S[8], and for a
+  colour-octet P-wave state P[8] -> S[1] and S[8] (d and f structures). It
+  returns POLES(1) = 2 Re <a0|a1> (a0 of the last evaluation, at the same
   point) and POLES(2) = |a1|^2, summed and averaged. The tree-level
-  amplitudes are those of the process with the same legs and coupling
-  orders (`loop_onia.li_tree_matrix_element`, ONIA_LI_TREE_AMPS; their
-  routines and couplings join the output's), their colour data that of
-  `loop_onia.pwave_dipole_dipole_li` (onia_loop_pwli.inc: the loop colour
-  flows against the octet flows of the tree, and the tree against itself).
-  Colour-singlet P-wave states only: with an octet the gluon index is that
-  of the octet, and the pole is not predicted (zero).
+  amplitudes (and their derivatives along eps1 and eps2) are those of the
+  process with the same legs and coupling orders
+  (`loop_onia.li_tree_matrix_element`, ONIA_LI_TREE_AMPS; their routines and
+  couplings join the output's), their colour data those of
+  `loop_onia.pwave_poles_li` (onia_loop_pwli.inc: the loop colour flows
+  against the tree flows of each contribution, and the contributions
+  against each other; the octet index of a P-wave state that becomes an
+  S-wave singlet is that of the gluon, an adjoint delta). A process with a
+  colour-octet P-wave state is loop-induced when its tree amplitudes vanish
+  otherwise than by colour, e.g. chib0 > etac(1|1P18) g: a single gluon
+  makes no 1P1 or 3P0 pair.
   `ONIA_NRQCD_CT(P_PHYS, MU_L, CT)` returns the MS-bar NRQCD counterterm at
   the NRQCD scale MU_L, as for the virtual but at the amplitude level: A_CT
   = -a1 [1/eps + L], L = ln(mu_R^2/mu_L^2), with the predicted a1, and CT
@@ -233,8 +245,9 @@ no Born, ANS(0) = 0), averaged and summed as at tree level.
   two), CT(1) = -L POLES(1) + L^2 POLES(2), CT(2) = -POLES(1), CT(3) =
   -POLES(2): ANS + CT = |a0 - a1 L|^2, without poles. It uses a0 of the last
   SLOOPMATRIX evaluation, at the same point. For chib0 > hc a the poles
-  left are 1e-15 of |M|^2, and at mu_L = M the subtracted |M|^2/alpha_s^4 is
-  the same to 1e-14 for mu_R = M/2 to 4 M (the plain one changes by 24-49%):
+  left are 1e-15 of |M|^2, and at mu_L = M the subtracted |M|^2 is the same
+  to 1e-14 for mu_R = M/2 to 4 M at fixed alpha_s (the standalone MU_R does
+  not run it), while the plain one changes by 24-49% (the ln mu_R of a0):
   ANS(1) is the subtracted |M|^2 at mu_L = mu_R, and the mu_L dependence that
   remains is that of the colour-octet contributions. `SLOOPMATRIX_NRQCD` and
   `SLOOPMATRIX_THRES_NRQCD` (see the two-P-wave virtual below) return ANS +
@@ -305,6 +318,14 @@ no Born, ANS(0) = 0), averaged and summed as at tree level.
     two produced pairs, g g > hc hb (QED=0, 1239 loop diagrams, sqrt(s) =
     20 GeV; 1/eps -0.035 and 1/eps^2 0.0040 of |M|^2, the i pi part of the
     kernel included), to 8e-15 in QP and 7e-11 in DP (its accuracy there).
+    With colour-octet P-wave states (QED=0 / t t~; their tree amplitudes
+    vanish to 1e-36..1e-41 of the one-loop |M|^2): chib0 > etac(1|1P18) g
+    (6 contributions) to 2e-12 at rest in DP and 7e-13 in QP, hb >
+    Jpsi(1|3P08) g to 2e-13 (DP) and 3e-15 (QP), Upsilon(1|3P08) >
+    etac(1|1P18) g (two octets, 20 contributions) to 6e-12 (DP) and 8e-13
+    (QP); boosted to 1e-10 in DP. The QP residues of 1e-13 are those of the
+    double-precision prediction, whose contributions cancel (|a1| is 2e-3 of
+    |a0| for the two octets).
 
 ## Decays
 

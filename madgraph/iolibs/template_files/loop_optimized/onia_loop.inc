@@ -5222,6 +5222,10 @@ C     F2(ILZ2), F0; 0 without weight), and the normalisation FACT
       %(complex_dp_format)s PJ0(ONIA_NJZT,NCOMB), PJ1(ONIA_NJZT,NCOMB,3)
       %(complex_dp_format)s PJ2(ONIA_NJZT,NCOMB,3), PJ3(ONIA_NJZT,NCOMB,9)
       COMMON/%(proc_prefix)sPW2_LI_PROJ/PJ0,PJ1,PJ2,PJ3
+C     (the derivative components of the product of the projectors of each
+C     pair, for the predicted poles, ONIA_IR_POLES)
+      %(complex_dp_format)s PRC1(ONIA_NJZT,NCOMB,9), PRC2(ONIA_NJZT,NCOMB,9)
+      COMMON/%(proc_prefix)sPW2_LI_PRC/PRC1,PRC2
       LOGICAL VISIT(9,NCOMB)
       INTEGER F0(NCOMB), F1(3,NCOMB), F2(3,NCOMB)
       COMMON/%(proc_prefix)sPW2_LI_PASSES/VISIT,F0,F1,F2
@@ -5263,6 +5267,8 @@ C     helicities selected (all by default)
         PJ1(1:ONIA_NJZT,H,1:3)=(0D0,0D0)
         PJ2(1:ONIA_NJZT,H,1:3)=(0D0,0D0)
         PJ3(1:ONIA_NJZT,H,1:9)=(0D0,0D0)
+        PRC1(1:ONIA_NJZT,H,1:9)=(0D0,0D0)
+        PRC2(1:ONIA_NJZT,H,1:9)=(0D0,0D0)
         DO IDIR=1,9
           ILZ1=MOD(IDIR-1,3)+1
           ILZ2=(IDIR-1)/3+1
@@ -5312,6 +5318,8 @@ C     helicities selected (all by default)
             PJ1(T,H,ILZ1)=PJ1(T,H,ILZ1)+PR%%COMP(2)
             PJ2(T,H,ILZ2)=PJ2(T,H,ILZ2)+PR%%COMP(1)
             PJ0(T,H)=PJ0(T,H)+PR%%COMP(3)
+            PRC1(T,H,IDIR)=PR%%COMP(1)
+            PRC2(T,H,IDIR)=PR%%COMP(2)
           ENDDO
         ENDDO
 C       The pairs to compute and the pair of each pass
@@ -6158,24 +6166,29 @@ C     prepares the effective Born.
 ## if(OniaPwave2){
       SUBROUTINE %(proc_prefix)sONIA_IR_POLES(P_PHYS,POLES)
 C     A loop-induced process with two P-wave bound states: the infrared
-C     pole of its amplitude, the dipole-dipole exchange between the two
-C     pairs (He, Kniehl, Wang, arXiv:1809.07993; ONIA_PW2_DIPOLE_DIPOLE of
-C     the virtual at the amplitude level). Per projected amplitude A =
-C     a1/eps + a0,
-C       a1 = alpha_s/(2 pi) sum_N CN_N [2 f1 G_N + 2 f2 V_N
-C            - i pi sigma (G_N/s^3 - 3 w V_N/s^5)],
-C     G_N (V_N) the tree-level amplitudes of the constituent process
-C     (ONIA_LI_TREE_AMPS) with both pairs in the S-wave states of term N
-C     (onia_loop_pwli.inc), contracted with eps1.eps2 ((v2.eps1)(v1.eps2))
-C     and the colour of the exchange, w = v1.v2, s = sqrt(w^2-1), sigma = 1
-C     when both pairs are produced (or both decay), CN_N as in
-C     ONIA_PW2_DIPOLE_DIPOLE. POLES(1) = FAC 2 Re sum <a0|a1> and POLES(2)
-C     = FAC sum |a1|^2, the coefficients of 1/eps and 1/eps^2 in the
-C     normalisation of ANS(2:3) of SLOOPMATRIX, with a0 the finite part of
-C     the projected loop amplitudes of the last evaluation of SLOOPMATRIX
-C     (at the same point P_PHYS; in the precision it was accepted in).
-C     Zero when the pole is not predicted (PLI_N=0: a colour-octet P-wave
-C     state).
+C     pole of its amplitude, the soft-current terms of the two-P-wave
+C     virtual (ONIA_PW_SOFT_POLE) at the amplitude level, with the
+C     tree-level amplitudes of the constituent process (ONIA_LI_TREE_AMPS)
+C     in the place of the Born (its tree level with both pairs P waves
+C     vanishes). Per projected amplitude A = a1/eps + a0, a1 = alpha_s/(2 pi)
+C     sum_N Y_N over the contributions N of onia_loop_pwli.inc:
+C     - the P -> S term of state S (PLI_TYPE 1, 2: pair S in the S-wave
+C       state of N, the other pair still a P wave), linked to the coloured
+C       leg k = PLI_LEG (ONIA_PW2_SOFT_TERM):
+C         Y_N = -F sqrt(n_C'/n_C) kappa(v.p_k) k.VS_S,
+C       VS_S the tree amplitudes of these states contracted with eps_S;
+C     - the dipole-dipole exchange (PLI_TYPE 3, ONIA_PW2_DIPOLE_DIPOLE):
+C         Y_N = CN_N [2 f1 G_N + 2 f2 V_N - i pi sigma (G_N/s^3 - 3 w V_N/s^5)],
+C       G_N (V_N) the tree amplitudes with both pairs in their S-wave
+C       states of N, contracted with eps1.eps2 ((v2.eps1)(v1.eps2)), w =
+C       v1.v2, s = sqrt(w^2-1), sigma = 1 when both pairs are produced (or
+C       both decay);
+C     each with the colour of the exchange. POLES(1) = FAC 2 Re sum <a0|a1>
+C     and POLES(2) = FAC sum |a1|^2, the coefficients of 1/eps and 1/eps^2
+C     in the normalisation of ANS(2:3) of SLOOPMATRIX, with a0 the finite
+C     part of the projected loop amplitudes of the last evaluation of
+C     SLOOPMATRIX (at the same point P_PHYS; in the precision it was
+C     accepted in).
       USE ALOHA_OBJECT
       IMPLICIT NONE
       INTEGER NEXTERNAL, NEXTERNAL_PHYS, NCOMB, NLOOPAMPS, NTREEAMPS
@@ -6189,6 +6202,8 @@ C     state).
       %(complex_dp_format)s PJ0(ONIA_NJZT,NCOMB), PJ1(ONIA_NJZT,NCOMB,3)
       %(complex_dp_format)s PJ2(ONIA_NJZT,NCOMB,3), PJ3(ONIA_NJZT,NCOMB,9)
       COMMON/%(proc_prefix)sPW2_LI_PROJ/PJ0,PJ1,PJ2,PJ3
+      %(complex_dp_format)s PRC1(ONIA_NJZT,NCOMB,9), PRC2(ONIA_NJZT,NCOMB,9)
+      COMMON/%(proc_prefix)sPW2_LI_PRC/PRC1,PRC2
       %(real_dp_format)s FACT
       COMMON/%(proc_prefix)sONIA_LI_FACT/FACT
       %(complex_dp_format)s EPS1(0:3,3), EPS2(0:3,3)
@@ -6200,22 +6215,27 @@ C     state).
       INTEGER LIPREC
       COMMON/%(proc_prefix)sONIA_LI_PREC/LIPREC
       %(real_dp_format)s P_REST(0:3,NEXTERNAL_PHYS), P(0:3,NEXTERNAL)
-      %(real_dp_format)s CMASS(NEXTERNAL), GMET(0:3), NC
+      %(real_dp_format)s CMASS(NEXTERNAL), PMASS(NEXTERNAL_PHYS), GMET(0:3), NC
       PARAMETER (NC=3D0)
       DATA GMET/1D0,-1D0,-1D0,-1D0/
       TYPE(DUAL) PD(0:3,NEXTERNAL), TAMP(NTREEAMPS)
-      %(complex_dp_format)s A0(NTREEAMPS)
+      %(complex_dp_format)s A0(NTREEAMPS), A1(NTREEAMPS), A2(NTREEAMPS)
       %(complex_dp_format)s GV(NTREEAMPS,ONIA_NOTHERS,ONIA_NJZT)
       %(complex_dp_format)s VV(NTREEAMPS,ONIA_NOTHERS,ONIA_NJZT)
+      %(complex_dp_format)s VS1(NTREEAMPS,0:3,ONIA_NOTHERS,ONIA_NJZT)
+      %(complex_dp_format)s VS2(NTREEAMPS,0:3,ONIA_NOTHERS,ONIA_NJZT)
+      %(complex_dp_format)s KV(NTREEAMPS)
       %(complex_dp_format)s AL(NLOOPAMPS), JL(PLI_NLF)
       %(complex_dp_format)s JG(PLI_NFMAX), JV(PLI_NFMAX), Y(PLI_NFMAX,PLI_NMAX)
       %(complex_dp_format)s Z1, Z2, E12, E1V2, E2V1
       %(complex_dp_format)s %(proc_prefix)sONIA_SANDWICH
       %(real_dp_format)s K1(0:3), K2(0:3), M1, M2, W, S, F1, F2, PI, AO2PI
       %(real_dp_format)s FAC, SIGMA, FK(2), R, MSUM, CN
+      %(real_dp_format)s KS4(0:3), PK(0:3), KTOT2, PKK, MK2, V, KAP, F
       INTEGER NHEL(NEXTERNAL), IC(NEXTERNAL)
       DATA IC /NEXTERNAL*1/
-      INTEGER H, I, O, T, IDIR, ILZ1, ILZ2, MU, N, M, ST, KS
+      INTEGER H, I, O, T, IDIR, ILZ1, ILZ2, MU, N, M, ST, KS, KL, IPHYS
+      LOGICAL ACT
       POLES(1)=0D0
       POLES(2)=0D0
       IF (PLI_N.EQ.0) RETURN
@@ -6225,32 +6245,44 @@ C     state).
       CALL %(proc_prefix)sONIA_CONSTITUENT_MOMENTA(P_REST,P)
       CALL %(proc_prefix)sONIA_PREPARE(P)
       CALL %(proc_prefix)sONIA_MASSES(CMASS)
+C     the physical masses: a bound state of mass m1+m2
+      PMASS(1:NEXTERNAL_PHYS)=0D0
+      DO I=1,NEXTERNAL
+        PMASS(ONIA_MAPPING(I))=PMASS(ONIA_MAPPING(I))+CMASS(I)
+      ENDDO
       DO MU=0,3
         K1(MU)=P(MU,ONIA_Q1(ONIA_IPW))+P(MU,ONIA_Q2(ONIA_IPW))
         K2(MU)=P(MU,ONIA_Q1(ONIA_IPW2))+P(MU,ONIA_Q2(ONIA_IPW2))
       ENDDO
       M1=CMASS(ONIA_Q1(ONIA_IPW))+CMASS(ONIA_Q2(ONIA_IPW))
       M2=CMASS(ONIA_Q1(ONIA_IPW2))+CMASS(ONIA_Q2(ONIA_IPW2))
-C     The tree-level amplitudes (at zero relative momenta) projected on the
-C     S-wave spin states of each pair (the value components PJ3 of the
-C     product of the dual projectors), contracted with eps1.eps2 (GV) and
-C     (v2.eps1)(v1.eps2) (VV), as GVSS and VVSS of the virtual
+C     The tree-level amplitudes (at zero relative momenta, and their
+C     derivatives along eps1 and eps2) projected on the S-wave spin states
+C     of the pairs (the components of the product of the dual projectors),
+C     as GVSS, VVSS, VS1 and VS2 of the virtual
       GV=(0D0,0D0)
       VV=(0D0,0D0)
+      VS1=(0D0,0D0)
+      VS2=(0D0,0D0)
       DO H=1,NCOMB
-        IF (ALL(PJ3(1:ONIA_NJZT,H,1:9).EQ.(0D0,0D0))) CYCLE
+        ACT=ANY(PJ3(1:ONIA_NJZT,H,1:9).NE.(0D0,0D0))
+     &   .OR.ANY(PRC1(1:ONIA_NJZT,H,1:9).NE.(0D0,0D0))
+     &   .OR.ANY(PRC2(1:ONIA_NJZT,H,1:9).NE.(0D0,0D0))
+        IF (.NOT.ACT) CYCLE
         DO I=1,NEXTERNAL
           NHEL(I)=ONIA_HELC(I,H)
-        ENDDO
-        CALL %(proc_prefix)sONIA_PW2_SET_DUAL(P,1,PD)
-        CALL %(proc_prefix)sONIA_LI_TREE_AMPS(PD,NHEL,IC,TAMP)
-        DO I=1,NTREEAMPS
-          A0(I)=TAMP(I)%%COMP(0)
         ENDDO
         O=ONIA_OTHERS(H)
         DO IDIR=1,9
           ILZ1=MOD(IDIR-1,3)+1
           ILZ2=(IDIR-1)/3+1
+          CALL %(proc_prefix)sONIA_PW2_SET_DUAL(P,IDIR,PD)
+          CALL %(proc_prefix)sONIA_LI_TREE_AMPS(PD,NHEL,IC,TAMP)
+          DO I=1,NTREEAMPS
+            A0(I)=TAMP(I)%%COMP(0)
+            A1(I)=TAMP(I)%%COMP(1)
+            A2(I)=TAMP(I)%%COMP(2)
+          ENDDO
           E12=(0D0,0D0)
           E1V2=(0D0,0D0)
           E2V1=(0D0,0D0)
@@ -6260,10 +6292,18 @@ C     (v2.eps1)(v1.eps2) (VV), as GVSS and VVSS of the virtual
             E2V1=E2V1+GMET(MU)*EPS2(MU,ILZ2)*K1(MU)/M1
           ENDDO
           DO T=1,ONIA_NJZT
-            IF (PJ3(T,H,IDIR).EQ.(0D0,0D0)) CYCLE
-            GV(1:NTREEAMPS,O,T)=GV(1:NTREEAMPS,O,T)+E12*PJ3(T,H,IDIR)*A0(1:NTREEAMPS)
-            VV(1:NTREEAMPS,O,T)=VV(1:NTREEAMPS,O,T)
-     &       +E1V2*E2V1*PJ3(T,H,IDIR)*A0(1:NTREEAMPS)
+            IF (PJ3(T,H,IDIR).NE.(0D0,0D0)) THEN
+              GV(1:NTREEAMPS,O,T)=GV(1:NTREEAMPS,O,T)
+     &         +E12*PJ3(T,H,IDIR)*A0(1:NTREEAMPS)
+              VV(1:NTREEAMPS,O,T)=VV(1:NTREEAMPS,O,T)
+     &         +E1V2*E2V1*PJ3(T,H,IDIR)*A0(1:NTREEAMPS)
+            ENDIF
+            DO MU=0,3
+              VS1(1:NTREEAMPS,MU,O,T)=VS1(1:NTREEAMPS,MU,O,T)+EPS1(MU,ILZ1)
+     &         *(PJ3(T,H,IDIR)*A2(1:NTREEAMPS)+PRC2(T,H,IDIR)*A0(1:NTREEAMPS))
+              VS2(1:NTREEAMPS,MU,O,T)=VS2(1:NTREEAMPS,MU,O,T)+EPS2(MU,ILZ2)
+     &         *(PJ3(T,H,IDIR)*A1(1:NTREEAMPS)+PRC1(T,H,IDIR)*A0(1:NTREEAMPS))
+            ENDDO
           ENDDO
         ENDDO
       ENDDO
@@ -6293,36 +6333,100 @@ C         the finite part of the projected loop amplitudes, in loop flows
           ENDIF
           CALL %(proc_prefix)sONIA_COLOUR_FLOWS(PLI_LF_MPTR(1),PLI_LF_MPTR(2)-1,
      &     PLI_LF_MA,PLI_LF_MF,PLI_LF_MC_RE,PLI_LF_MC_IM,PLI_LF_NF(1),AL,JL)
-C         the pole of each term, in its tree flows
+C         the pole of each contribution, in its tree flows
           DO N=1,PLI_N
-            DO ST=1,2
-              IF (ST.EQ.1) THEN
+            Y(1:PLI_NFMAX,N)=(0D0,0D0)
+            IF (PLI_TYPE(N).EQ.3) THEN
+C             the dipole-dipole exchange
+              DO ST=1,2
+                IF (ST.EQ.1) THEN
+                  KS=ONIA_IPW
+                ELSE
+                  KS=ONIA_IPW2
+                ENDIF
+                R=CMASS(ONIA_Q1(KS))/CMASS(ONIA_Q2(KS))
+## if(OniaInitial){
+                IF (ONIA_IN(KS).EQ.1) R=CMASS(ONIA_Q2(KS))/CMASS(ONIA_Q1(KS))
+## }
+                MSUM=2D0+R+1D0/R
+                IF ((ST.EQ.1.AND.PLI_KIND1(N).EQ.2).OR.(ST.EQ.2.AND.PLI_KIND2(N).EQ.2)) THEN
+                  FK(ST)=(1D0/R-R)/2D0
+                ELSEIF ((ST.EQ.1.AND.PLI_LABEL1(N).EQ.88).OR.
+     &           (ST.EQ.2.AND.PLI_LABEL2(N).EQ.88)) THEN
+                  FK(ST)=MSUM/2D0
+                ELSE
+                  FK(ST)=MSUM/SQRT(2D0*NC)
+                ENDIF
+## if(OniaInitial){
+C               a decaying state: the dipole charge of the produced pair of
+C               momentum -P with m_Q, m_Qbar exchanged, of the opposite sign
+                IF (ONIA_IN(KS).EQ.1) FK(ST)=-FK(ST)
+## }
+              ENDDO
+              IF (FK(1)*FK(2).EQ.0D0) CYCLE
+              CN=SQRT(PLI_CNORM1(N)*PLI_CNORM2(N))*FK(1)*FK(2)/(M1*M2)
+              CALL %(proc_prefix)sONIA_COLOUR_FLOWS(PLI_SF_MPTR(N),PLI_SF_MPTR(N+1)-1,
+     &         PLI_SF_MA,PLI_SF_MF,PLI_SF_MC_RE,PLI_SF_MC_IM,PLI_SF_NF(N),GV(1,O,T),JG)
+              CALL %(proc_prefix)sONIA_COLOUR_FLOWS(PLI_SF_MPTR(N),PLI_SF_MPTR(N+1)-1,
+     &         PLI_SF_MA,PLI_SF_MF,PLI_SF_MC_RE,PLI_SF_MC_IM,PLI_SF_NF(N),VV(1,O,T),JV)
+              DO I=1,PLI_SF_NF(N)
+                Y(I,N)=CN*(2D0*F1*JG(I)+2D0*F2*JV(I))
+                IF (SIGMA.NE.0D0) Y(I,N)=Y(I,N)-(0D0,1D0)*PI*CN
+     &           *(JG(I)/S**3-3D0*W*JV(I)/S**5)
+              ENDDO
+            ELSE
+C             the P -> S term of state PLI_TYPE(N), linked to leg PLI_LEG(N)
+              IF (PLI_TYPE(N).EQ.1) THEN
                 KS=ONIA_IPW
               ELSE
                 KS=ONIA_IPW2
               ENDIF
+              IPHYS=ONIA_MAPPING(ONIA_Q1(KS))
+              KS4(0:3)=P_REST(0:3,IPHYS)
               R=CMASS(ONIA_Q1(KS))/CMASS(ONIA_Q2(KS))
 ## if(OniaInitial){
-              IF (ONIA_IN(KS).EQ.1) R=CMASS(ONIA_Q2(KS))/CMASS(ONIA_Q1(KS))
+C             a decaying state: momentum -P and m_Q, m_Qbar exchanged
+              IF (ONIA_IN(KS).EQ.1) THEN
+                KS4(0:3)=-KS4(0:3)
+                R=CMASS(ONIA_Q2(KS))/CMASS(ONIA_Q1(KS))
+              ENDIF
 ## }
+              KTOT2=KS4(0)**2-KS4(1)**2-KS4(2)**2-KS4(3)**2
               MSUM=2D0+R+1D0/R
-              FK(ST)=MSUM/SQRT(2D0*NC)
-## if(OniaInitial){
-C             a decaying state: the dipole charge of the produced pair of
-C             momentum -P with m_Q, m_Qbar exchanged, of the opposite sign
-              IF (ONIA_IN(KS).EQ.1) FK(ST)=-FK(ST)
-## }
-            ENDDO
-            CN=SQRT(PLI_CNORM1(N)*PLI_CNORM2(N))*FK(1)*FK(2)/(M1*M2)
-            CALL %(proc_prefix)sONIA_COLOUR_FLOWS(PLI_SF_MPTR(N),PLI_SF_MPTR(N+1)-1,
-     &       PLI_SF_MA,PLI_SF_MF,PLI_SF_MC_RE,PLI_SF_MC_IM,PLI_SF_NF(N),GV(1,O,T),JG)
-            CALL %(proc_prefix)sONIA_COLOUR_FLOWS(PLI_SF_MPTR(N),PLI_SF_MPTR(N+1)-1,
-     &       PLI_SF_MA,PLI_SF_MF,PLI_SF_MC_RE,PLI_SF_MC_IM,PLI_SF_NF(N),VV(1,O,T),JV)
-            DO I=1,PLI_SF_NF(N)
-              Y(I,N)=CN*(2D0*F1*JG(I)+2D0*F2*JV(I))
-              IF (SIGMA.NE.0D0) Y(I,N)=Y(I,N)-(0D0,1D0)*PI*CN
-     &         *(JG(I)/S**3-3D0*W*JV(I)/S**5)
-            ENDDO
+              IF (PLI_KIND1(N).EQ.2) THEN
+                F=(1D0/R-R)/2D0
+              ELSEIF (PLI_LABEL1(N).EQ.88) THEN
+                F=MSUM/2D0
+              ELSE
+                F=MSUM/SQRT(2D0*NC)
+              ENDIF
+              IF (F.EQ.0D0) CYCLE
+              KL=PLI_LEG(N)
+              PK(0:3)=P_REST(0:3,KL)
+              PKK=KS4(0)*PK(0)-KS4(1)*PK(1)-KS4(2)*PK(2)-KS4(3)*PK(3)
+              MK2=PMASS(KL)**2
+              IF (MK2.EQ.0D0) THEN
+                KAP=1D0/PKK
+              ELSE
+                V=SQRT(1D0-MK2*KTOT2/PKK**2)
+                KAP=MK2*KTOT2/(2D0*V**3*PKK**3)
+     &           *(2D0*V/(1D0-V**2)-LOG((1D0+V)/(1D0-V)))
+              ENDIF
+              DO I=1,NTREEAMPS
+                IF (PLI_TYPE(N).EQ.1) THEN
+                  KV(I)=PK(0)*VS1(I,0,O,T)-PK(1)*VS1(I,1,O,T)
+     &             -PK(2)*VS1(I,2,O,T)-PK(3)*VS1(I,3,O,T)
+                ELSE
+                  KV(I)=PK(0)*VS2(I,0,O,T)-PK(1)*VS2(I,1,O,T)
+     &             -PK(2)*VS2(I,2,O,T)-PK(3)*VS2(I,3,O,T)
+                ENDIF
+              ENDDO
+              CALL %(proc_prefix)sONIA_COLOUR_FLOWS(PLI_SF_MPTR(N),PLI_SF_MPTR(N+1)-1,
+     &         PLI_SF_MA,PLI_SF_MF,PLI_SF_MC_RE,PLI_SF_MC_IM,PLI_SF_NF(N),KV,JG)
+              DO I=1,PLI_SF_NF(N)
+                Y(I,N)=-F*SQRT(PLI_CNORM1(N))*KAP*JG(I)
+              ENDDO
+            ENDIF
             Z1=Z1+%(proc_prefix)sONIA_SANDWICH(PLI_NLF,JL,PLI_SF_NF(N),Y(1,N),
      &       PLI_NLF,PLI_XL_RE(1,1,N),PLI_XL_IM(1,1,N))
           ENDDO

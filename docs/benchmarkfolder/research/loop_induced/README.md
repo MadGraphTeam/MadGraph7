@@ -126,15 +126,30 @@ to two gluons, which make the c c~ pair with the photon.
 - **The pole predicted** (ONIA_IR_POLES): the dipole-dipole term of the
   two-P-wave virtual at the amplitude level, with the tree-level amplitudes
   of b b~ > c c~ a (4 diagrams, the photon on any quark line) with both
-  pairs in S-wave octets in the place of the Born. Predicted against
-  computed 1/eps and 1/eps^2 coefficients of |M|^2 (the points of
-  `li_check.py`, which prints them):
+  pairs in S-wave states in the place of the Born (the dipole-dipole and
+  P -> S terms). Predicted against computed 1/eps and 1/eps^2 coefficients
+  of |M|^2 (the points of `li_check.py`, which prints them; the raw lines
+  in `data/pw2_poles_predicted.txt`):
 
 | Case | rest (DP) | boosted (DP) | QP |
 |---|---|---|---|
 | chib0 > hc a | 6e-15 / 8e-15 | 5e-14 / 6e-14 | 3e-15 |
 | chib2 > hc a | 1e-13 / 1e-14 | 3e-13 / 2e-13 | |
 | g g > hc hb | 7e-11 / 4e-11 | | 8e-15 / 6e-15 |
+| chib0 > etac(1\|1P18) g | 2e-12 / 1e-13 | 1e-10 / 1e-12 | 7e-13 / 2e-14 |
+| hb > Jpsi(1\|3P08) g | 2e-13 / 7e-14 | 3e-12 / 2e-13 | 9e-16 / 3e-15 |
+| Upsilon(1\|3P08) > etac(1\|1P18) g | 2e-12 / 6e-12 | 7e-11 / 9e-11 | 7e-13 / 8e-13 |
+
+  The three last ones have colour-octet P-wave states (QED=0 / t t~): their
+  tree amplitudes vanish otherwise than by colour (a single gluon makes no
+  1P1 or 3P0 pair; the Born of their [virt=QCD] outputs is 1e-36..1e-41 of
+  the one-loop |M|^2), so that they are loop-induced. Their poles have the
+  P -> S terms too (a pair in an S-wave state, the other still a P wave,
+  linked to the gluon and to the octet state; 6 contributions for chib0 >
+  etac(1|1P18) g, 20 for the two octets), and the octet transitions P[8] ->
+  S[1], S[8] (d and f structures). The QP residues of 1e-13 are those of the
+  double-precision prediction (contributions that cancel: |a1| is 2e-3 of
+  |a0| for the two octets, Re(a1 a0*) 1% of |a1||a0| for chib0 > etac g).
 
   g g > hc(1|1P11) hb(1|1P11) QED=0 / t t~ (1239 loop diagrams, one point
   at sqrt(s) = 20 GeV, seed 7; CTModeRun 1 and 4) has two produced pairs,
@@ -150,16 +165,18 @@ to two gluons, which make the c c~ pair with the photon.
   [1/eps + ln(mu_R^2/mu_L^2)]. chib0 > hc a at the point of `li_check.py`:
   the poles of ANS + CT are 1e-15 of |M|^2, and at mu_L = M = 9.4 GeV
 
-| mu_R | (ANS(1)+CT(1))/(alpha_s/2pi)^4 | / mu_R = M/2 - 1 | ANS(1)/(alpha_s/2pi)^4 / mu_R = M/2 - 1 |
+| mu_R | (ANS(1)+CT(1))/(alpha_s/2pi)^4 | / mu_R = M/2 - 1 | ANS(1) / mu_R = M/2 - 1 |
 |---|---|---|---|
 | M/2 | 3.16786924844965e-02 | 0 | 0 |
 | M | 3.16786924844967e-02 | 7e-15 | -0.24 |
 | 2 M | 3.16786924844965e-02 | 2e-15 | -0.40 |
 | 4 M | 3.16786924844968e-02 | 1e-14 | -0.49 |
 
-  (|M|^2 is of order alpha_s^4, and the amplitude has no UV
-  renormalisation): the subtracted |M|^2 does not depend on mu_R, and
-  ANS(1) is the subtracted |M|^2 at mu_L = mu_R.
+  at fixed alpha_s (the points driver, as check_sa, sets MU_R without
+  running alpha_s: alpha_s/2pi = 0.0187803 at every mu_R; the amplitude has
+  no UV renormalisation): the subtracted |M|^2 does not depend on mu_R (the
+  ln mu_R of a0 cancels against the counterterm), and ANS(1) is the
+  subtracted |M|^2 at mu_L = mu_R.
 
 ## g g > Jpsi Upsilon
 

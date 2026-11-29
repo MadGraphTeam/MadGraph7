@@ -5139,7 +5139,8 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
 
     def test_quarkonium_loop_induced_standalone(self):
         """Loop-induced processes with bound states: Upsilon > etac a and,
-        with P waves, chib0 > Jpsi a and chib0 > hc a [sqrvirt=QCD] (QED=1:
+        with P waves, chib0 > Jpsi a, chib0 > hc a and hb > Jpsi(1|3P08) g
+        (a colour-octet P wave, QED=0) [sqrvirt=QCD] (QED=1:
         the one-gluon diagrams between the two colour singlets vanish, and
         the photon exchange of QED=3 is left out). MadLoop projects the loop
         amplitudes of all constituent helicities on the bound states before
@@ -5155,8 +5156,8 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
         - no poles, but with two P waves those of the dipole-dipole exchange
           (their reference values, and the prediction of ONIA_IR_POLES),
           which the NRQCD counterterm of ONIA_NRQCD_CT cancels: with it
-          |M|^2/alpha_s^4 does not depend on mu_R at a fixed NRQCD scale
-          mu_L;
+          |M|^2 does not depend on mu_R at a fixed NRQCD scale mu_L (and the
+          alpha_s of the param card, which MU_R does not run);
         - the physical helicity configurations add up to the summed result;
         - '[virt=QCD]' of the same process is refused at output (its Born
           vanishes by colour, and so would its virtual)."""
@@ -5175,7 +5176,11 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
                  ('chib0(1|3P01) > Jpsi(1|3S11) a QED=1 / t t~', 'onia_li_pw',
                   4.099733365998590e-08, raised, None),
                  ('chib0(1|3P01) > hc(1|1P11) a QED=1 / t t~', 'onia_li_pw2',
-                  3.940722049327402e-09, raised, (-7.420591987608681e-10, 9.755937801814010e-11))]
+                  3.940722049327402e-09, raised, (-7.420591987608681e-10, 9.755937801814010e-11)),
+                 # a colour-octet P wave (its tree vanishes: a single gluon
+                 # makes no 3P0 pair): the P -> S terms in the pole too
+                 ('hb(1|1P11) > Jpsi(1|3P08) g QED=0 / t t~', 'onia_li_pw8',
+                  9.793914638198536e-09, raised, (5.550983574943264e-10, 3.279194890637512e-10))]
         for proc, name, reference, extra, poles in cases:
             outdir = onia_loop_check.output_process(
                 'loop_sm_onia-c_mass', proc + ' [sqrvirt=QCD]', pjoin(self.tmpdir, name),
@@ -5205,7 +5210,7 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
             onia_loop_check.set_reduction(outdir, [9])
             if poles is not None:
                 # the NRQCD counterterm: no pole left, and at mu_L = M the
-                # subtracted |M|^2/alpha_s^4 is the same at mu_R = M and 2 M
+                # subtracted |M|^2 is the same at mu_R = M and 2 M
                 renorm = []
                 for mu in (masses[0], 2. * masses[0]):
                     r = onia_loop_check.run_points(pdir, points[:1], mu=mu, warmup=0,
@@ -5213,7 +5218,7 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
                     ct = r['nrqcd_ct']
                     self.assertLess(abs(r['single'] + ct[1]) + abs(r['double'] + ct[2]),
                                     1e-12 * r['finite'], (proc, mu))
-                    renorm.append((r['finite'] + ct[0]) / r['ao2pi'] ** 4)
+                    renorm.append(r['finite'] + ct[0])
                 self.assertLess(abs(renorm[1] / renorm[0] - 1.), 1e-11, proc)
                 # SLOOPMATRIX_THRES_NRQCD: the same with the counterterm added
                 with_ct = onia_loop_check.run_points(pdir, points[:1], mu=2. * masses[0],
