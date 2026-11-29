@@ -269,26 +269,44 @@ def test_the_reproducer_generates_with_catani_poles(gmu_models, loop_native):
     virtual's poles are the Catani operator's at an exact on-shell point,
     evaluated with 32 digits (measured equal to the printed digits; binary64
     misses them by 2e-11 and 1.2e-12 of the largest coefficient, its
-    conditioning at this point: the finite part moves by 2e-10)."""
+    conditioning at this point: the finite part moves by 2e-10), as the
+    native executor serves them; the Python reference executor, unchecked,
+    agrees to the same tolerance."""
 
+    from pyamplicol.loops.v2 import reduction
     from pyamplicol.loops.v2.assemble import LoopSlice, Precision
+    from pyamplicol.loops.v2.plan_export import NativeExecutor
 
     compiled = gmu_models()
     slice_ = LoopSlice.generate(compiled, _request(compiled, *REPRODUCER), loop_native)
-    result = slice_.evaluate(
-        POINT,
-        "1000000",
-        parameters={"aS": "0.118", "MT": "173", "ymt": "173"},
-        precision=Precision.arbitrary(32),
+    parameters = {"aS": "0.118", "MT": "173", "ymt": "173"}
+    precision = Precision.arbitrary(32)
+    # What the product serves: the native executor (the route a loaded
+    # runtime takes), with its checked reduction.
+    (served,) = NativeExecutor(slice_).evaluate(
+        [POINT], ["1000000"], parameters=parameters, precision=precision
     )
-    (sector,) = result.components["virtual"]
-    virtual = [
-        complex(x).real for x in result.components["virtual"][sector].coefficients
-    ]
-    single, double = (complex(x).real for x in result.ir_poles[sector])
+    # The Python reference executor is an oracle with no lane rescue: its
+    # checked reduction refuses lanes that the native executor rescues (here
+    # one it calls "Unstable" at 32 and 64 digits while the unchecked value is
+    # right to about 27 digits), so it runs unchecked.
+    with reduction.running(None, None, True):
+        oracle = slice_.evaluate(
+            POINT, "1000000", parameters=parameters, precision=precision
+        )
+    (sector,) = served.components["virtual"]
+
+    def real_parts(result):
+        coefficients = result.components["virtual"][sector].coefficients
+        return [complex(x).real for x in coefficients]
+
+    virtual = real_parts(served)
+    single, double = (complex(x).real for x in served.ir_poles[sector])
     scale = max(abs(x) for x in virtual)
     assert abs(virtual[2] - double) <= CATANI_TOLERANCE * scale
     assert abs(virtual[1] - single) <= CATANI_TOLERANCE * scale
+    for mine, theirs in zip(virtual, real_parts(oracle), strict=True):
+        assert abs(mine - theirs) <= CATANI_TOLERANCE * scale
 
 
 # An exact on-shell point of g t > t u u~ (massive top at MT = 173 along the

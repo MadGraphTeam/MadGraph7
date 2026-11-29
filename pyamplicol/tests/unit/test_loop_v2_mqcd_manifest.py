@@ -385,7 +385,9 @@ def _reference(providers):
 def test_relative_is_strict():
     assert mqcd.relative(1, 1) == 0.0
     assert mqcd.relative(0, 0) == 0.0
-    assert mqcd.relative("1", "1.000000000001") == pytest.approx(1e-12, rel=1e-6)
+    assert mqcd.relative("1", "1.000000000001") == pytest.approx(
+        1e-12, rel=1e-6, abs=0.0
+    )
     assert mqcd.relative(0, 1e-300) == 1.0  # no floor
     assert mqcd.o1_bound(1e-13) == 1e-12
     assert mqcd.o1_bound(1e-12) == 1e-12
@@ -445,7 +447,8 @@ def test_rule1_holds_each_row_to_its_stated_tolerance():
     checks = mqcd.rule1(high, _reference(off), 0, dd)
     assert all(c.passed for c in checks)
     (finite,) = [c for c in checks if c.coefficient == "finite"]
-    assert finite.bound == 1e-10 and finite.error == pytest.approx(5e-11, rel=1e-6)
+    assert finite.bound == 1e-10
+    assert finite.error == pytest.approx(5e-11, rel=1e-6, abs=0.0)
     (failed,) = [
         c
         for c in mqcd.rule1(
@@ -535,7 +538,7 @@ def test_rule2_bands_and_rule3_bracketing():
     # 1e-12 < E <= 1e-9: held to E.
     found = checks(_row(), 5e-11, 6e-11)
     assert found["2", "finite"].passed
-    assert found["2", "finite"].bound == pytest.approx(6e-11, rel=1e-9)
+    assert found["2", "finite"].bound == pytest.approx(6e-11, rel=1e-9, abs=0.0)
     # The estimate under-reports tenfold: rule 3 fails.
     found = checks(_row(), 5e-11, 4e-12)
     assert not found["2", "finite"].passed and not found["3", "finite"].passed
@@ -543,7 +546,7 @@ def test_rule2_bands_and_rule3_bracketing():
     # rule 3 still holds it.
     found = checks(_row(), 1e-8, 2e-9)
     assert found["2", "finite"].passed and not found["2", "finite"].asserted
-    assert found["2", "finite"].bound == pytest.approx(2e-9, rel=1e-6)
+    assert found["2", "finite"].bound == pytest.approx(2e-9, rel=1e-6, abs=0.0)
     assert found["3", "finite"].passed
     found = checks(_row(), 1e-7, 2e-9)
     assert not found["3", "finite"].passed
@@ -1073,7 +1076,7 @@ def test_public_route_values_become_absolute_estimates():
     assert point.born == {(("QCD", 4),): Decimal("1.5")}
     assert point.virtual == {(("QCD", 6),): (Decimal(2), Decimal("-0.5"), Decimal(0))}
     (budget,) = point.estimate.values()
-    assert budget == pytest.approx((2e-13, 2e-13, 2e-12), rel=1e-12)
+    assert budget == pytest.approx((2e-13, 2e-13, 2e-12), rel=1e-12, abs=0.0)
     assert point.catani is None
     result.stability = None
     assert mqcd.public_evaluated(result, 0, "double", 0.0).estimate is None
@@ -1320,6 +1323,73 @@ def test_ward_rule_reads_the_ward_criterion():
     assert not mqcd.rule_ward(
         _row(), 0, "double", {"rows": [entry([0, 0, 0], passed=None)]}
     )[1].passed
+
+
+def test_ward_binary64_on_unbounded_normalisation_defers_to_double_double():
+    """A binary64 Ward row that is inconclusive only because its physical
+    normalisation rests on uncertified lanes with no finite bound (a
+    non-finite upper end of ``scale_interval``) is not asserted when the
+    double-double row of the same point, leg and factor passes; it fails when
+    that row fails or is missing, and an inconclusive row with a finite
+    interval still fails."""
+
+    def entry(passed, interval, factor=(1, 0)):
+        return {
+            "leg": 1,
+            "factor": factor,
+            "born": 1e-16,
+            "born_passed": True,
+            "parts": {"virtual": [1e-16, 1e-15, 0.0]},
+            "virtual_passed": passed,
+            "o1_over": [0.04, 0.03, 0.0],
+            "estimate_over": [0.04, 0.03, 0.0],
+            "estimate": [3e-12, 3e-12, 0.0],
+            "in_scope": True,
+            "scope_excluded": False,
+            "scale_interval": interval,
+        }
+
+    unbounded = [(0.0, math.inf)] * 3
+    b64 = {"rows": [entry(None, unbounded)]}
+    passing = {"rows": [entry(True, None)]}
+    virtual = mqcd.rule_ward(_row(), 0, "double", b64, double_double=passing)[1]
+    assert virtual.passed and not virtual.asserted
+    assert virtual.note.startswith(
+        "binary64: not asserted, normalisation on uncertified lanes; "
+        "double-double passes"
+    )
+    failing = {"rows": [entry(False, None)]}
+    for decided in (failing, None, {"rows": [entry(True, None, factor=(0, 1))]}):
+        virtual = mqcd.rule_ward(_row(), 0, "double", b64, double_double=decided)[1]
+        assert not virtual.passed and virtual.asserted
+    finite = {"rows": [entry(None, [(0.5, 1.5)] * 3)]}
+    assert not mqcd.rule_ward(_row(), 0, "double", finite, double_double=passing)[
+        1
+    ].passed
+
+
+def test_rule2_born_bound_follows_the_smallest_pair_angle():
+    """Rule 2's binary64 Born bound is max(1e-12, 20 u / theta^2), theta the
+    smallest pair angle: 1e-12 at a regular point; at A09@collinear's points
+    (theta = 1e-3, 1e-4, 1e-5) above the measured errors 1.29e-9, 5.78e-9
+    and 6.1e-7 (u / theta^2 = 1.1e-10, 1.1e-8, 1.1e-6)."""
+
+    regular = [["1", "0", "0", "1"], ["1", "0", "0", "-1"], ["1", "1", "0", "0"]]
+    assert mqcd.collinear_born_bound(regular) == mqcd.O1_STRICT
+    measured = {1e-3: 1.29e-9, 1e-4: 5.78e-9, 1e-5: 6.1e-7}
+    for theta, error in measured.items():
+        point = [
+            ["1", "0", "0", "1"],
+            ["1", "0", "0", "-1"],
+            ["1", "1", "0", "0"],
+            ["1", repr(math.cos(theta)), repr(math.sin(theta)), "0"],
+        ]
+        assert mqcd.smallest_pair_angle(point) == pytest.approx(
+            theta, rel=1e-6, abs=0.0
+        )
+        bound = mqcd.collinear_born_bound(point)
+        assert bound == pytest.approx(20 * 2.0**-53 / theta**2, rel=1e-6, abs=0.0)
+        assert error <= bound < 100 * error
 
 
 def test_ward_extras_are_checked_on_their_rows(rows):

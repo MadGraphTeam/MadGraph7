@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import json
 import math
+from contextlib import nullcontext
 from decimal import Decimal, localcontext
 from fractions import Fraction
 from pathlib import Path
@@ -42,6 +43,7 @@ from pyamplicol.api.errors import CompatibilityError
 from pyamplicol.color.connections import EmitGluon, contract_connected_tensor_nc_terms
 from pyamplicol.color.correlator_matrices import ColorCorrelator
 from pyamplicol.correlators import CorrelatorConfig
+from pyamplicol.loops.v2 import reduction
 from pyamplicol.loops.v2.assemble import (
     COMPONENTS,
     Precision,
@@ -1183,17 +1185,28 @@ def assert_helicity_resolved_legacy(
         ill = False
         for executor in executors:
             generated: dict[int, set] = {}
-            for row, index, value in _resolved_values(
-                observables, record, runner, executor, CARRIERS[carrier], points
-            ):
-                generated.setdefault(index, set()).add(row)
-                born, virtual = _o1_bounds(
-                    value,
-                    carrier,
-                    _resolved_estimate(value, resolved_record, row, index),
-                )
-                ill = ill or virtual > born
-                _assert_resolved_row(value, resolved_record, row, index, born, virtual)
+            # In binary64 the native executor (the route a loaded runtime
+            # takes) is what the product serves, with its checked reduction;
+            # the Python reference executor beside it is an oracle with no
+            # lane rescue, whose checked reduction (and its rotated-frame
+            # re-test) refuses lanes the native executor rescues (g g > g g,
+            # point 1: an estimate of 0.87 for values right to 1.3e-15), so
+            # it runs unchecked there.
+            oracle = executor == "python" and carrier == "double"
+            with reduction.running(None, None, True) if oracle else nullcontext():
+                for row, index, value in _resolved_values(
+                    observables, record, runner, executor, CARRIERS[carrier], points
+                ):
+                    generated.setdefault(index, set()).add(row)
+                    born, virtual = _o1_bounds(
+                        value,
+                        carrier,
+                        _resolved_estimate(value, resolved_record, row, index),
+                    )
+                    ill = ill or virtual > born
+                    _assert_resolved_row(
+                        value, resolved_record, row, index, born, virtual
+                    )
             for index in generated:
                 rows = generated[index]
                 # Every row v2 generates is a legacy row; a legacy row v2 does
