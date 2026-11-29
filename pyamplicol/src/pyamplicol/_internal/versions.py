@@ -1161,35 +1161,47 @@ def package_version(default: str = "1.0.3") -> str:
 
 # The package directory whose code ``code_identity`` digests.
 _PACKAGE_ROOT = Path(__file__).resolve().parents[1]
-# Directories of the package that hold no code of it (shipped data: UFO
-# models, prepared packs, self-test artifacts, templates) or no source
-# (byte-compiled files).
+# What is not code of the package: the shipped data below ``assets/`` (UFO
+# models, prepared packs, self-test artifacts, templates; each reader keys or
+# checks those bytes itself) and byte-compiled files.
 _NOT_CODE_DIRECTORIES = frozenset({"assets", "__pycache__"})
+# Byte-compiled files and native libraries (the native build is carried by
+# its own build-input digest), and the build record of an installation.
+_NOT_CODE_SUFFIXES = frozenset({".pyc", ".pyo", ".so", ".pyd", ".dylib", ".dll"})
+_NOT_CODE_NAMES = frozenset({"_build_info.json"})
 
 
 def first_party_sources_sha256(root: Path | None = None) -> str:
-    """The SHA-256 of every first-party source file of the installed package
-    (``root``, default: this package's directory): each ``*.py`` file below
-    it, in the order of its path relative to ``root`` (POSIX form), hashed
-    as that path, a NUL byte, its bytes and a NUL byte.
+    """The SHA-256 of the code of the installed package (``root``, default:
+    this package's directory): every regular file below it (the ``.py``
+    sources and the data they read to shape a result, e.g.
+    ``models/loop_color_declarations``), in the order of its path relative to
+    ``root`` (POSIX form), hashed as that path, a NUL byte, its bytes and a
+    NUL byte.
 
     Left out, so that the digest is the same wherever and however the same
-    sources are installed: everything that is not code of the package (the
-    shipped assets below ``assets/`` and their metadata, and any file that is
-    not a ``.py`` source: build records, native libraries, data), the
-    byte-compiled files (``__pycache__``), and the absolute location (only
-    relative paths enter). Tests, docs and tools are outside the package
-    directory and never enter. About 0.1 s for the whole package."""
+    sources are installed: what is not code of the package (the shipped
+    assets below ``assets/``, whose readers key or check those bytes
+    themselves; tests, docs and tools live outside the package directory),
+    byte-compiled files (``__pycache__``, ``.pyc``), native libraries (carried
+    by the native build-input digest, ``code_identity``), an installation's
+    build record (``_build_info.json``) and the absolute location (only
+    relative paths enter). About 0.1 s for the whole package."""
 
     base = (_PACKAGE_ROOT if root is None else Path(root)).resolve()
-    paths = sorted(
-        (path.relative_to(base).as_posix(), path)
-        for path in base.rglob("*.py")
-        if path.is_file()
-        and not _NOT_CODE_DIRECTORIES.intersection(path.relative_to(base).parts)
-    )
+    paths = []
+    for path in base.rglob("*"):
+        relative = path.relative_to(base)
+        if (
+            not path.is_file()
+            or _NOT_CODE_DIRECTORIES.intersection(relative.parts)
+            or path.suffix in _NOT_CODE_SUFFIXES
+            or path.name in _NOT_CODE_NAMES
+        ):
+            continue
+        paths.append((relative.as_posix(), path))
     digest = hashlib.sha256()
-    for relative, path in paths:
+    for relative, path in sorted(paths):
         digest.update(relative.encode("utf-8") + b"\0")
         digest.update(path.read_bytes() + b"\0")
     return digest.hexdigest()

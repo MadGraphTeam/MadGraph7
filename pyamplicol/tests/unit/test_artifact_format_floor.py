@@ -360,7 +360,8 @@ def _writer_cases():
             cases.append(
                 pytest.param(
                     edit,
-                    f"{label} version {found} (this pyAmpliCol reads version {required})",
+                    f"{label} version {found} "
+                    f"(this pyAmpliCol reads version {required})",
                     id=f"{name}-{found}",
                 )
             )

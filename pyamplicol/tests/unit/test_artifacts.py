@@ -12,9 +12,15 @@ import pyamplicol.artifacts.manifest as manifest_module
 import pyamplicol.generation.artifact_writer as generation_artifact_writer
 from pyamplicol import ArtifactError, CompatibilityError
 from pyamplicol._internal.versions import (
+    C_ABI_VERSION,
+    COMPILED_MODEL_SCHEMA_VERSION,
+    PROCESS_ARTIFACT_SCHEMA_VERSION,
+    PYTHON_API_VERSION,
     RUNTIME_PHYSICS_SCHEMA_VERSION,
     SYMBOLICA_CPP_RUNTIME_CAPABILITY,
     SYMBOLICA_LEGACY_JIT_RUNTIME_CAPABILITY,
+    TOML_SCHEMA_VERSION,
+    package_version,
 )
 from pyamplicol.artifacts import (
     ArtifactBuilder,
@@ -43,15 +49,15 @@ def _producer(
 ) -> dict[str, object]:
     return {
         "distribution": "pyamplicol",
-        "version": "0.1.0",
+        "version": package_version(),
         "versions": {
-            "python_api": 1,
-            "toml": 1,
-            "compiled_model": 1,
-            "process_artifact": 3,
+            "python_api": PYTHON_API_VERSION,
+            "toml": TOML_SCHEMA_VERSION,
+            "compiled_model": COMPILED_MODEL_SCHEMA_VERSION,
+            "process_artifact": PROCESS_ARTIFACT_SCHEMA_VERSION,
             "runtime_physics": RUNTIME_PHYSICS_SCHEMA_VERSION,
             "symbolica_serialization": "test",
-            "c_abi": 1,
+            "c_abi": C_ABI_VERSION,
         },
         "target": {"triple": triple, "cpu_features": list(cpu_features)},
     }
@@ -97,7 +103,7 @@ def _runtime(
 ) -> dict[str, object]:
     return {
         "engine": "rusticol",
-        "engine_version": "0.1.0",
+        "engine_version": package_version(),
         "evaluator_manifest_path": "physics/process.json",
         "api_bundle_path": None,
         "required_runtime_capabilities": list(runtime_capabilities),

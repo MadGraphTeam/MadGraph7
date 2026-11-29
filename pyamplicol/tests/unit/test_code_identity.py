@@ -127,14 +127,15 @@ def test_one_changed_byte_in_any_package_changes_the_identity(monkeypatch, chang
 
 def test_not_code_and_the_location_leave_the_digest_unchanged(tmp_path):
     """Two copies of the same sources at different paths give the installed
-    package's digest; shipped assets, byte-compiled files and files that are
-    not ``.py`` sources added to one copy change nothing."""
+    package's digest; shipped assets, byte-compiled files, native libraries
+    and an installation's build record added to one copy change nothing,
+    while a data file the code reads does."""
 
     def copy(target: Path) -> Path:
         shutil.copytree(
             PACKAGE,
             target,
-            ignore=shutil.ignore_patterns("assets", "__pycache__", "*.so"),
+            ignore=shutil.ignore_patterns("assets", "__pycache__"),
         )
         return target
 
@@ -145,6 +146,10 @@ def test_not_code_and_the_location_leave_the_digest_unchanged(tmp_path):
     (second / "loops" / "__pycache__").mkdir(exist_ok=True)
     (second / "loops" / "__pycache__" / "native.cpython-311.pyc").write_bytes(b"pyc")
     (second / "_build_info.json").write_text("{}\n")
+    (second / "_other_native.so").write_bytes(b"native")
     digest = versions.first_party_sources_sha256(first)
     assert digest == versions.first_party_sources_sha256(second)
     assert digest == versions.first_party_sources_sha256()
+    declarations = second / "models" / "loop_color_declarations" / "loop_sm.json"
+    declarations.write_bytes(declarations.read_bytes() + b" ")
+    assert versions.first_party_sources_sha256(second) != digest

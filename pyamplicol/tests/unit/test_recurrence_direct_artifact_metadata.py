@@ -66,15 +66,15 @@ def test_recurrence_bootstrap_publishes_exact_authenticated_runtime_inputs(
     )
     producer = {
         "distribution": "pyamplicol",
-        "version": "0.1.0",
+        "version": versions.package_version(),
         "versions": {
-            "python_api": 1,
-            "toml": 1,
-            "compiled_model": 1,
-            "process_artifact": 3,
+            "python_api": versions.PYTHON_API_VERSION,
+            "toml": versions.TOML_SCHEMA_VERSION,
+            "compiled_model": versions.COMPILED_MODEL_SCHEMA_VERSION,
+            "process_artifact": versions.PROCESS_ARTIFACT_SCHEMA_VERSION,
             "runtime_physics": RUNTIME_PHYSICS_SCHEMA_VERSION,
             "symbolica_serialization": "1",
-            "c_abi": 1,
+            "c_abi": versions.C_ABI_VERSION,
         },
         "target": target,
     }
@@ -89,7 +89,7 @@ def test_recurrence_bootstrap_publishes_exact_authenticated_runtime_inputs(
     }
     runtime = {
         "engine": "rusticol",
-        "engine_version": "0.1.0",
+        "engine_version": versions.package_version(),
         "evaluator_manifest_path": execution_path,
         "api_bundle_path": None,
         "required_runtime_capabilities": [capability],

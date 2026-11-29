@@ -48,7 +48,11 @@ def _integer(value: object) -> int:
 
 
 def load_umami_metadata(artifact: Path) -> list[dict[str, Any]]:
-    """The metadata documents of all UMAMI providers of an artifact."""
+    """The metadata documents of all UMAMI providers of an artifact (one
+    this build reads: ``load_manifest``'s writer check first)."""
+    from .manifest import load_manifest
+
+    load_manifest(Path(artifact), verify_payloads=False)
     root = (Path(artifact) / "API" / "umami").resolve()
     index = json.loads((root / "metadata.json").read_text(encoding="utf-8"))
     if index.get("kind") != "pyamplicol-umami-provider-index":
