@@ -978,6 +978,7 @@ mod tests {
             coupling_hierarchies: _,
             coupling_limits: _,
             pairing_classes,
+            closed_trace_partitions: _,
             semantic_digest: _,
         } = seed;
         OnTheFlyProcessSeedV1::new(
@@ -1014,6 +1015,7 @@ mod tests {
             coupling_hierarchies,
             coupling_limits,
             pairing_classes,
+            closed_trace_partitions: _,
             semantic_digest: _,
         } = seed;
         let anchors = source_anchors

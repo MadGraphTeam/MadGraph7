@@ -1865,6 +1865,7 @@ fn build_direct_parts(
             &closure_term_orders,
             &closure_drafts,
         )?,
+        line_trace_sectors: program.line_trace_sectors().to_vec(),
     };
     Ok((parts, relation_report, lowered_helicity_support))
 }

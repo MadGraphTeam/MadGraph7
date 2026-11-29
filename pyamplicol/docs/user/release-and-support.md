@@ -501,9 +501,18 @@ load and evaluate it silently with the old values (see
     `g g > t t~` was 14/9 of MadGraph's);
   - the recurrence and on-the-fly modes dropped it.
 
-  Every mode now refuses it with a typed error; `HIG = 0` serves these
-  processes without the effective vertex. The same holds for a Higgs between
-  two groups of gluons (`g g > g g` at `HIG = 2`).
+  These trees are now served at LC, NLC and full colour, equal to MadGraph,
+  as "lines-and-traces" colour sectors (open lines times closed gluon
+  traces, or closed traces alone, `g g > g g` at `HIG = 2`): by the
+  recurrence and on-the-fly modes for every shape, by the compiled mode for
+  closed traces of two gluons (one beside open lines, up to two without one;
+  the other shapes are refused there with a typed error naming them). The
+  eager mode, which is being deprecated, refuses these requests where it
+  does not serve them; recurrence, on-the-fly and compiled serve them. The
+  colour-correlated builder refuses closed traces, typed, for now.
+- Compiled NLC of three gluons alone (`g g > h g`, `z z > g g g`): the entry
+  between the two orientations of the trace was `-N_c` instead of `-2 N_c`;
+  those NLC values were low (12.5 % for `z z > g g g`) and are corrected.
 - A Higgs that the effective vertex joins, through gluons of quark lines, to
   another quark line (`d d~ > t t~ g`; with no external gluon,
   `u u~ > d d~ t t~`, where the compiled value was half MadGraph's) was
@@ -538,7 +547,7 @@ worker processes (default 10; `benchmark.n_core`) with an estimated time to
 completion.
 
 Version `1.0.3` uses the Python dependencies of 1.0.2 (Symbolica 3.0.3
-from PyPI, SymJIT 2.28.3, ufo-model-loader 1.0.1). The native code builds
+from PyPI, SymJIT 2.28.5, ufo-model-loader 1.0.1). The native code builds
 Symbolica from symbolica-dev/symbolica's `community` branch (`d0424f9e`),
 NinjaRS and oneloopmaster at newer commits of their `main` branches (their
 sources pinned on that revision), and TIRust
@@ -604,7 +613,7 @@ settings
 Version `1.0.2` uses Python Symbolica 3.0.3 from PyPI (or a Symbolica
 Community build of symbolica-dev's `community` branch with
 symbolica-dev/symbolica#163), and the native code builds Symbolica from that
-branch and pull request at a pinned revision. It also uses SymJIT 2.28.3,
+branch and pull request at a pinned revision. It also uses SymJIT 2.28.5,
 ufo-model-loader 1.0.1, and NinjaRS and oneloopmaster from their `main`
 branches for the one-loop reduction. Tree and one-loop process artifacts
 load only in the version that wrote them, and the model compiler version is

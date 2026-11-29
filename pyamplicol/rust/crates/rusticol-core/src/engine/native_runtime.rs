@@ -134,29 +134,63 @@ pub(super) fn apply_rational_factor(values: &mut [f64], factor: NativeRationalFa
 /// The canonical ID of an LC flow named by its formerly published spelling:
 /// the flow whose word (a permuted selection keeps the stored word relabelled
 /// in the stored block order, `apply_process_permutation_metadata`) spells
-/// `id`, when its ID differs from that spelling; None otherwise.
-fn execution_flow_alias(physics: &ProcessPhysicsV1, id: &str) -> Option<String> {
+/// `id`, when its ID differs from that spelling; None otherwise. A
+/// lines-and-traces flow keeps its trace boundaries: its spelling is the
+/// word's open-line labels, then the ID's closed traces (`flow:5,6,3,4|1,2`),
+/// so the same labels without the separators name no flow.
+pub(super) fn execution_flow_alias(physics: &ProcessPhysicsV1, id: &str) -> Option<String> {
+    let join = |labels: &[usize]| {
+        labels
+            .iter()
+            .map(usize::to_string)
+            .collect::<Vec<_>>()
+            .join(",")
+    };
     physics
         .color_components
         .iter()
         .find_map(|color| match color {
             PhysicsColorComponentV1::LcFlow(flow) => {
-                let spelled = if flow.word.is_empty() {
-                    "flow:singlet".to_owned()
-                } else {
-                    format!(
-                        "flow:{}",
-                        flow.word
-                            .iter()
-                            .map(usize::to_string)
-                            .collect::<Vec<_>>()
-                            .join(",")
-                    )
+                let traced = flow
+                    .id
+                    .strip_prefix("flow:")
+                    .and_then(|payload| payload.split_once('|'));
+                let spelled = match traced {
+                    Some((open, traces)) => {
+                        let count = if open.is_empty() {
+                            0
+                        } else {
+                            open.split(',').count()
+                        };
+                        format!("flow:{}|{traces}", join(flow.word.get(..count)?))
+                    }
+                    None if flow.word.is_empty() => "flow:singlet".to_owned(),
+                    None => format!("flow:{}", join(&flow.word)),
                 };
                 (spelled == id && flow.id != id).then(|| flow.id.clone())
             }
             PhysicsColorComponentV1::ContractedColor(_) => None,
         })
+}
+
+/// The execution IDs of requested colour IDs: a listed ID as given (also
+/// when another requested ID needs the alias), any other through its
+/// formerly published spelling (`execution_flow_alias`), else as given (and
+/// refused by the selector).
+pub(super) fn execution_flow_ids(
+    physics: &ProcessPhysicsV1,
+    listed: impl Fn(&str) -> bool,
+    ids: &[String],
+) -> Vec<String> {
+    ids.iter()
+        .map(|id| {
+            if listed(id) {
+                id.clone()
+            } else {
+                execution_flow_alias(physics, id).unwrap_or_else(|| id.clone())
+            }
+        })
+        .collect()
 }
 
 /// Public metadata of `selection`: the representative physics remapped to the
@@ -2455,11 +2489,11 @@ impl NativeRuntime {
         {
             return Some(ids);
         }
-        Some(Cow::Owned(
-            ids.iter()
-                .map(|id| execution_flow_alias(&physics.manifest, id).unwrap_or_else(|| id.clone()))
-                .collect(),
-        ))
+        Some(Cow::Owned(execution_flow_ids(
+            &physics.manifest,
+            |id| physics.color_index_by_id.contains_key(id),
+            &ids,
+        )))
     }
 
     /// Translate execution color IDs back to the caller's labels.
@@ -3237,6 +3271,35 @@ impl NativeRuntime {
         }
     }
 
+    /// [`check_partials_sum_to_totals`] of a selection: where the selection's
+    /// own magnitudes do not bound the difference (a physical zero: total and
+    /// partials of rounding size), it is checked again against the inclusive
+    /// value of the point, evaluated only then.
+    fn check_partials_against_totals(
+        &mut self,
+        momenta: &[f64],
+        point_count: usize,
+        totals: &[f64],
+        partials: &[f64],
+        squared_count: usize,
+    ) -> RusticolResult<()> {
+        let Err(error) = check_partials_sum_to_totals(totals, partials, squared_count, None) else {
+            return Ok(());
+        };
+        let mut inclusive = vec![0.0; point_count];
+        self.evaluate_f64_into_with_selectors(
+            momenta,
+            point_count,
+            None,
+            None,
+            None,
+            None,
+            &mut inclusive,
+        )?;
+        check_partials_sum_to_totals(totals, partials, squared_count, Some(&inclusive))
+            .map_err(|_| error)
+    }
+
     /// Compiled lane of [`Self::evaluate_orders_f64_into_with_selectors`]:
     /// totals are the ordinary evaluation's, partials are reduced from the
     /// recorded amplitude-root orders.
@@ -3303,8 +3366,7 @@ impl NativeRuntime {
         self.point_selector_scratch = selector_scratch;
         result?;
         self.apply_process_group_factor(partials);
-        check_partials_sum_to_totals(totals, partials, squared_count)?;
-        Ok(())
+        self.check_partials_against_totals(momenta, point_count, totals, partials, squared_count)
     }
 
     /// On-the-fly lane of [`Self::evaluate_orders_f64_into_with_selectors`]:
@@ -3380,8 +3442,7 @@ impl NativeRuntime {
         self.point_selector_scratch = selector_scratch;
         result?;
         self.apply_process_group_factor(partials);
-        check_partials_sum_to_totals(totals, partials, squared_count)?;
-        Ok(())
+        self.check_partials_against_totals(momenta, point_count, totals, partials, squared_count)
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -6011,13 +6072,18 @@ fn recurrence_parity_pending(feature: &str) -> RusticolError {
 }
 
 /// The run-time invariant of squared coupling-order partials: per point their
-/// sum is the total within a rounding bound (`1e-9` of the larger of the
-/// total and the sum of the partials' magnitudes). A violation is a typed
-/// integrity error, never columns that do not add up.
+/// sum is the total within a rounding bound, `1e-9` of the larger of the
+/// total, the sum of the partials' magnitudes and, when given, the point's
+/// inclusive value (`inclusive`: the scale of the terms a selection's
+/// partials and total are rounded from; a selection that is a physical zero
+/// has a total and partials of rounding size, which are not compared with
+/// each other). A violation is a typed integrity error, never columns that do
+/// not add up.
 pub(super) fn check_partials_sum_to_totals(
     totals: &[f64],
     partials: &[f64],
     squared_count: usize,
+    inclusive: Option<&[f64]>,
 ) -> RusticolResult<()> {
     if squared_count == 0 {
         return Ok(());
@@ -6032,7 +6098,8 @@ pub(super) fn check_partials_sum_to_totals(
             .iter()
             .map(|value| value.abs())
             .sum::<f64>()
-            .max(total.abs());
+            .max(total.abs())
+            .max(inclusive.map_or(0.0, |values| values[point].abs()));
         if !(sum - total).abs().le(&(1e-9 * scale)) {
             return Err(RusticolError::integrity(format!(
                 "squared coupling-order partials do not sum to the total at point {point} \

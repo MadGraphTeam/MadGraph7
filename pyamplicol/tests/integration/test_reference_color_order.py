@@ -146,13 +146,45 @@ def generate(tmp_path_factory: pytest.TempPathFactory):
     return artifact
 
 
-# (model, process, orders, references): ordinary QCD processes.
+# (model, process, orders, references): ordinary QCD processes (folded
+# reflections), traces only beside QCD (HEFT), an open line beside a trace
+# (HEFT).
 _ALL_FOUR = tuple(permutations((1, 2, 3, 4)))
 _CASES = (
     pytest.param(
         "sm", "g g > g g", None, ((1, 3, 4, 2), (2, 3, 4, 1), (1, 2, 4, 3)), id="qcd"
     ),
+    pytest.param(
+        "heft",
+        "g g > g g",
+        {"QCD": 2, "QED": 0, "HIG": 2},
+        ((1, 3, 4, 2), (2, 3, 4, 1)),
+        id="traces-only",
+    ),
+    pytest.param(
+        "heft",
+        "g g > t t~",
+        {"QCD": 2, "QED": 1, "HIG": 1},
+        ((3, 2, 1, 4), (3, 1, 2, 4)),
+        id="line-trace",
+    ),
     pytest.param("sm", "g g > g g", None, _ALL_FOUR, id="qcd-all", marks=_NIGHTLY),
+    pytest.param(
+        "heft",
+        "g g > g g",
+        {"QCD": 2, "QED": 0, "HIG": 2},
+        _ALL_FOUR,
+        id="traces-only-all",
+        marks=_NIGHTLY,
+    ),
+    pytest.param(
+        "heft",
+        "g g > t t~",
+        {"QCD": 2, "QED": 1, "HIG": 1},
+        _ALL_FOUR,
+        id="line-trace-all",
+        marks=_NIGHTLY,
+    ),
     pytest.param(
         "sm",
         "g g > g g g",
@@ -266,6 +298,27 @@ def _reference_flow(flows: list[str], reference: tuple[int, ...]) -> str:
         pytest.param("sm", "g g > g g", None, (2, 3, 4, 1), id="qcd-cyclic"),
         pytest.param("sm", "g g > g g", None, (1, 3, 4, 2), id="qcd"),
         pytest.param("sm", "g g > t t~ g", None, (3, 2, 1, 5, 4), id="line"),
+        pytest.param(
+            "heft",
+            "g g > t t~",
+            {"QCD": 2, "QED": 1, "HIG": 1},
+            (3, 2, 1, 4),
+            id="line-trace",
+        ),
+        pytest.param(
+            "heft",
+            "g g > g g",
+            {"QCD": 2, "QED": 0, "HIG": 2},
+            (2, 3, 4, 1),
+            id="traces-only-cyclic",
+        ),
+        pytest.param(
+            "heft",
+            "g g > g g",
+            {"QCD": 2, "QED": 0, "HIG": 2},
+            (1, 3, 4, 2),
+            id="traces-only",
+        ),
     ],
 )
 def test_a_capped_reference_keeps_the_reference_first(
@@ -305,6 +358,59 @@ def test_a_capped_reference_keeps_the_reference_first(
                 (cap, flow),
             )
         _assert_close(_real(capped.evaluate(points)), total, cap)
+
+
+@pytest.mark.parametrize("mode", _MODES)
+def test_a_cap_equal_to_the_sector_count_truncates_nothing(
+    generate, tmp_path: Path, mode: str
+) -> None:
+    """Pure-Higgs ``g g > g g``: nine sectors. A cap of nine or ten keeps the
+    complete plan in recurrence and compiled; eight truncates (recurrence
+    refuses a truncated plan, compiled serves it as a subset); on-the-fly
+    refuses any cap by its rule."""
+
+    orders = {"QCD": 0, "QED": 0, "HIG": 2}
+    complete = generate("heft", "g g > g g", mode, "lc", orders)
+    points = _points(complete)
+    inclusive = _real(complete.evaluate(points))
+    for cap in (8, 9, 10):
+        config = _config(mode, "lc", orders, max_color_sectors=cap)
+        path = tmp_path / f"{mode}-{cap}"
+        if mode == "on-the-fly" or (mode == "recurrence" and cap < 9):
+            with pytest.raises(GenerationError, match=r"max_color_sectors|truncated"):
+                Generator(config).generate(
+                    "g g > g g", path, model=ModelSource.built_in_sm_heft()
+                )
+            continue
+        Generator(config).generate(
+            "g g > g g", path, model=ModelSource.built_in_sm_heft()
+        )
+        capped = Runtime.load(path)
+        assert len(capped.physics.color_flows) == min(cap, 9)
+        if cap >= 9:
+            _assert_close(_real(capped.evaluate(points)), inclusive, cap)
+
+
+def test_a_helicity_confined_zero_names_the_fixed_helicities(tmp_path: Path) -> None:
+    """``u u~ > z g g`` (QCD 0, QED 2, HIG 1): sector 2 has trees, but none for
+    incoming helicities ``++``; the refusal names the fixed helicities and
+    claims no zero of the complete process."""
+
+    if importlib.util.find_spec("pyamplicol._rusticol") is None:
+        pytest.skip("the Rusticol extension has not been built")
+    config = _config(
+        "compiled",
+        "lc",
+        {"QCD": 0, "QED": 2, "HIG": 1},
+        selected_color_sector_ids=[2],
+        selected_source_helicities={"1": 1, "2": 1},
+    )
+    with pytest.raises(GenerationError, match="fixed source helicities") as refused:
+        Generator(config).generate(
+            "u u~ > z g g", tmp_path / "a", model=ModelSource.built_in_sm_heft()
+        )
+    assert "zero in the complete artifact" not in str(refused.value)
+    assert "1: +1" in str(refused.value) and "2: +1" in str(refused.value)
 
 
 def _sector_count(model: str, process: str, mode: str, accuracy: str, orders) -> int:
@@ -673,3 +779,57 @@ def test_every_single_helicity_has_its_squared_order_split(
         (order,) = split.orders
         for a, b in zip(_real(split.for_order(order)), value, strict=True):
             assert a == pytest.approx(b, rel=1e-12, abs=1e-14 * scale), helicity
+
+
+@pytest.mark.parametrize("mode", _MODES)
+def test_every_selection_of_a_physical_zero_has_its_order_split(
+    generate, mode: str
+) -> None:
+    """``g g > g g`` through two Higgs bosons and gluons (QCD 2, QED 0,
+    HIG 2) at LC: every helicity, every flow and every (helicity, flow)
+    selection has its squared-order split under the default order and two
+    references, physically vanishing selections included (their totals and
+    partials are rounding-size): the partials sum to the selection's value
+    within 1e-9 of the inclusive value, and success never depends on the
+    reference order."""
+
+    orders = {"QCD": 2, "QED": 0, "HIG": 2}
+    default = generate("heft", "g g > g g", mode, "lc", orders)
+    points = _points(default)
+    scale = max(abs(value) for value in _real(default.evaluate(points)))
+    for reference in (None, [2, 3, 4, 1], [1, 3, 4, 2]):
+        runtime = (
+            default
+            if reference is None
+            else generate(
+                "heft",
+                "g g > g g",
+                mode,
+                "lc",
+                orders,
+                reference_color_order=reference,
+            )
+        )
+        helicities = [helicity.id for helicity in runtime.physics.helicities]
+        flows = [flow.id for flow in runtime.physics.color_flows]
+        selections = [
+            *({"helicities": [helicity]} for helicity in helicities),
+            *({"color_flows": [flow]} for flow in flows),
+            *(
+                {"helicities": [helicity], "color_flows": [flow]}
+                for helicity in helicities
+                for flow in flows
+            ),
+        ]
+        for selection in selections:
+            value = _real(runtime.evaluate(points, **selection))
+            split = runtime.evaluate_orders(points, **selection)
+            sums = [
+                math.fsum(column)
+                for column in zip(
+                    *(_real(split.for_order(order)) for order in split.orders),
+                    strict=True,
+                )
+            ]
+            for total, target in zip(sums, value, strict=True):
+                assert abs(total - target) <= 1e-9 * scale, (reference, selection)

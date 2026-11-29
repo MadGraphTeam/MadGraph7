@@ -215,6 +215,11 @@ pub const COMPILED_ZERO_COLOR_FLOWS_CAPABILITY: &str = "rusticol.compiled.zero-c
 /// (`model_parameters::QED_ORDER_WEIGHTED_COUPLING_POLICY`).
 pub const QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY: &str =
     "rusticol.normalization.qed-order-weights.v1";
+/// An execution whose colour basis holds lines-and-traces sectors: open
+/// colour lines times closed adjoint traces, the colour of a colour singlet
+/// exchanged between a group of gluons with no quark line and a part holding
+/// open lines.  Required exactly when a plan holds such a sector.
+pub const LINE_TRACE_COLOR_SECTORS_CAPABILITY: &str = "rusticol.color.line-trace-sectors.v1";
 pub const SYMJIT_APPLICATION_STORAGE_ABI: &str = "symjit-application-storage-v4";
 pub const SYMJIT_PLANE_APPLICATION_ABI: &str = "pyamplicol-symjit-plane-application-v2";
 
@@ -262,6 +267,7 @@ pub enum RuntimeCapability {
     CompiledColorTopologyLanesV1,
     CompiledZeroColorFlowsV1,
     QedOrderWeightedCouplingsV1,
+    LineTraceColorSectorsV1,
     CompiledHelicityDualLaneV1,
     CompiledHelicityPrimaryRecurrenceV1,
     CompiledHelicitySelectorUnionV1,
@@ -298,6 +304,7 @@ impl RuntimeCapability {
             Self::CompiledColorTopologyLanesV1 => COMPILED_COLOR_TOPOLOGY_LANES_CAPABILITY,
             Self::CompiledZeroColorFlowsV1 => COMPILED_ZERO_COLOR_FLOWS_CAPABILITY,
             Self::QedOrderWeightedCouplingsV1 => QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY,
+            Self::LineTraceColorSectorsV1 => LINE_TRACE_COLOR_SECTORS_CAPABILITY,
             Self::CompiledHelicityDualLaneV1 => COMPILED_HELICITY_DUAL_LANE_CAPABILITY,
             Self::CompiledHelicityPrimaryRecurrenceV1 => {
                 COMPILED_HELICITY_PRIMARY_RECURRENCE_CAPABILITY
@@ -346,6 +353,8 @@ pub fn supported_runtime_capabilities() -> Vec<&'static str> {
         COMPILED_ZERO_COLOR_FLOWS_CAPABILITY,
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
         QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY,
+        #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+        LINE_TRACE_COLOR_SECTORS_CAPABILITY,
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
         COMPILED_HELICITY_DUAL_LANE_CAPABILITY,
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
@@ -415,6 +424,7 @@ fn runtime_capability_is_supported(capability: &str) -> bool {
         | COMPILED_COLOR_TOPOLOGY_LANES_CAPABILITY
         | COMPILED_ZERO_COLOR_FLOWS_CAPABILITY
         | QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY
+        | LINE_TRACE_COLOR_SECTORS_CAPABILITY
         | COMPILED_HELICITY_DUAL_LANE_CAPABILITY
         | COMPILED_HELICITY_PRIMARY_RECURRENCE_CAPABILITY
         | COMPILED_HELICITY_SELECTOR_UNION_CAPABILITY
@@ -3374,6 +3384,9 @@ struct ExecutionRuntime {
     lc_topology_replay_enabled: bool,
     /// The execution declares `rusticol.compiled.zero-color-flows.v1`.
     zero_color_flows_declared: bool,
+    /// The execution declares `rusticol.color.line-trace-sectors.v1`; an LC
+    /// physics must then hold a lines-and-traces flow, and only then.
+    line_trace_sectors_declared: bool,
     /// The LC flows this process evaluates as exact zeros (computed, covered
     /// by no reduction group of the public physics), set when physics is
     /// attached and shared by the nested lanes.
@@ -5108,7 +5121,7 @@ pub(crate) use evaluator::symjit_plane::{
 };
 #[cfg(feature = "python-generation-bridge")]
 pub(crate) use evaluator::symjit_plane::{
-    plane_code_builds, plane_code_cache_len, symjit_cpu_features,
+    plane_code_builds, plane_code_cache_len, reused_code_pages_selftest, symjit_cpu_features,
 };
 use evaluator::*;
 #[cfg(feature = "symbolica-runtime")]

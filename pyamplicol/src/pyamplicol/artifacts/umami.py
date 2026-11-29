@@ -12,6 +12,7 @@ the C provider.
 
 from __future__ import annotations
 
+import functools
 import json
 import math
 from collections.abc import Mapping, Sequence
@@ -148,6 +149,58 @@ def _word(sector: Mapping) -> tuple[int, ...]:
     )
 
 
+def _closed_traces(sector: Mapping | None) -> tuple[tuple[int, ...], ...]:
+    """The oriented closed gluon traces of a ``"lines-and-traces"`` sector."""
+
+    if sector is None:
+        return ()
+    return tuple(
+        tuple(int(label) for label in trace)
+        for trace in sector.get("closed_traces", ())
+    )
+
+
+def _sector_flow_id(sector: Mapping) -> str:
+    """The native flow ID of a colour-sector record: its open-line word, then
+    ``|`` and each closed trace (``physics_metadata._sector_color_id``)."""
+
+    word = _word(sector)
+    traces = _closed_traces(sector)
+    if not traces:
+        return _flow_id(word)
+    return (
+        "flow:"
+        + ",".join(str(label) for label in word)
+        + "".join("|" + ",".join(str(label) for label in trace) for trace in traces)
+    )
+
+
+def _member_label(external, relation, labels, label: int) -> int:
+    """The member's external label of representative label ``label``."""
+
+    return int(external[relation[labels[label]]]["label"])
+
+
+def _relabelled_flow_id(
+    word: Sequence[int], traces: Sequence[Sequence[int]], relabel
+) -> str:
+    """The flow ID after a leg relabelling; each closed trace starts at its
+    smallest label, the traces in the order of their first labels."""
+
+    mapped = [int(relabel(label)) for label in word]
+    rotated = []
+    for trace in traces:
+        labels = [int(relabel(label)) for label in trace]
+        start = labels.index(min(labels))
+        rotated.append(labels[start:] + labels[:start])
+    rotated.sort()
+    return (
+        "flow:"
+        + ",".join(str(label) for label in mapped)
+        + "".join("|" + ",".join(str(label) for label in trace) for trace in rotated)
+    )
+
+
 def _permutation(values: Sequence[int], count: int) -> tuple[int, ...]:
     result = tuple(int(i) for i in values)
     if sorted(result) != list(range(count)):
@@ -185,7 +238,10 @@ def _color_flow(
         if p["role"] == "initial" and abs(representation) == 3:
             representation = -representation
         roles[label] = representation
-    colored = [int(label) for label in word if roles[int(label)] != 1]
+    traces = _closed_traces(sector)
+    colored = [int(label) for label in word if roles[int(label)] != 1] + [
+        label for trace in traces for label in trace
+    ]
     if set(colored) != {label for label, rep in roles.items() if rep != 1}:
         raise ValueError("UMAMI LC word must contain every coloured external leg once")
     if len(colored) != len(set(colored)):
@@ -196,7 +252,7 @@ def _color_flow(
         )
     result = [[0, 0] for _ in external]
     edge = 501
-    if sector is not None and sector.get("kind") == "open-lines":
+    if sector is not None and sector.get("kind") in ("open-lines", "lines-and-traces"):
         lines = _records(sector.get("open_color_lines"))
         chains = [
             [
@@ -206,7 +262,9 @@ def _color_flow(
             ]
             for line in lines
         ]
-        flattened = [label for chain in chains for label in chain]
+        flattened = [label for chain in chains for label in chain] + [
+            label for trace in traces for label in trace
+        ]
         if sorted(flattened) != sorted(colored):
             raise ValueError("UMAMI colour-sector lines do not cover the LC word")
         for chain in chains:
@@ -224,6 +282,18 @@ def _color_flow(
                 edge += 1
             result[labels[chain[-1]]][1] = edge
             edge += 1
+        # Each oriented closed trace is its own cycle of disjoint tags, the
+        # last gluon wrapping onto the first (a gluon's anticolour is the
+        # colour of the gluon before it, as along an open chain).
+        for trace in traces:
+            if any(roles[label] != 8 for label in trace):
+                raise ValueError("UMAMI closed colour traces must hold gluons only")
+            for index, label in enumerate(trace):
+                result[labels[label]] = [
+                    edge + index,
+                    edge + (index - 1) % len(trace),
+                ]
+            edge += len(trace)
     elif colored and all(roles[label] == 8 for label in colored):
         for index, label in enumerate(colored):
             result[labels[label]] = [edge + index, edge + (index - 1) % len(colored)]
@@ -595,9 +665,7 @@ def build_umami_metadata(
     return tuple(documents)
 
 
-def _build_provider(
-    provider_id, sources, masses, model, particles, parameters, single
-):
+def _build_provider(provider_id, sources, masses, model, particles, parameters, single):
     first_external = _records(sources[0][0].physics["external_particles"])
     count = len(first_external)
     incoming = sum(p["role"] == "initial" for p in first_external)
@@ -702,6 +770,9 @@ def _build_provider(
             )
         replay = _safe_replay(process)
         sectors_by_word = {_word(sector): sector for sector in process.color_sectors}
+        sectors_by_id = {
+            _sector_flow_id(sector): sector for sector in process.color_sectors
+        }
         colors = sorted(
             _records(physics.get("color_components")),
             key=lambda color: tuple(color.get("word", ())),
@@ -711,7 +782,17 @@ def _build_provider(
             color_id = str(color["id"])
             contracted = process.color_accuracy != "lc"
             word = tuple(int(v) for v in color.get("word", ()))
-            order = [labels[label] for label in word]
+            sector = sectors_by_id.get(color_id, sectors_by_word.get(word))
+            traces = _closed_traces(sector)
+            if traces:
+                # The public word of a closed-trace flow lists its open-line
+                # word and then its traces (the ID's labels): take the open
+                # part from the sector.
+                word = _word(sector)
+            # A closed-trace flow orders its legs open words first, then its
+            # traces.
+            full_word = (*word, *(label for trace in traces for label in trace))
+            order = [labels[label] for label in full_word]
             order += [i for i in identity if i not in order]
             order = list(_permutation(order, count))
             flow = (
@@ -719,13 +800,13 @@ def _build_provider(
                 if contracted
                 else [list(pair) for pair in process.color_flows[color_id]]
                 if process.color_flows is not None
-                else _color_flow(word, external, particles, sectors_by_word.get(word))
+                else _color_flow(word, external, particles, sector)
             )
             physical_color = None if contracted else color_id
             if relation is not None:
                 # Charge conjugation reverses the word and swaps the colour
                 # and anticolour tags of every leg.
-                word_slots = [relation[slot] for slot in order[: len(word)]]
+                word_slots = [relation[slot] for slot in order[: len(full_word)]]
                 if group_member.conjugated:
                     word_slots.reverse()
                 order = word_slots + [i for i in identity if i not in word_slots]
@@ -733,9 +814,26 @@ def _build_provider(
                     if group_member.conjugated:
                         flow = [pair[::-1] for pair in flow]
                     flow = _relabelled(flow, relation)
-                    physical_color = _flow_id(
-                        [int(external[slot]["label"]) for slot in word_slots]
-                    )
+                    if traces:
+                        # Conjugation reverses each trace's orientation too.
+                        member_traces = [
+                            tuple(reversed(trace)) if group_member.conjugated else trace
+                            for trace in traces
+                        ]
+                        open_word = (
+                            tuple(reversed(word)) if group_member.conjugated else word
+                        )
+                        physical_color = _relabelled_flow_id(
+                            open_word,
+                            member_traces,
+                            functools.partial(
+                                _member_label, external, relation, labels
+                            ),
+                        )
+                    else:
+                        physical_color = _flow_id(
+                            [int(external[slot]["label"]) for slot in word_slots]
+                        )
             color_index = None if flow is None else _intern(data["color_flows"], flow)
             rep_color, perm = replay.get(color_id, (color_id, tuple(identity)))
             runtime = {
@@ -790,9 +888,7 @@ def _build_provider(
                         slots[i] for i in representative_runtime["permutation"]
                     ],
                 }
-                pdg_index = _intern(
-                    data["pdg_ids"], _relabelled(list(pdgs), relabel)
-                )
+                pdg_index = _intern(data["pdg_ids"], _relabelled(list(pdgs), relabel))
                 _add_terms(entry, [{"pdg_ids": pdg_index, "factor": 1.0}])
                 entry["members"].append(member)
                 continue
@@ -807,27 +903,31 @@ def _build_provider(
                 relabel[slot] = target
             channel_order = [relabel[slot] for slot in order]
             entry_color_index = (
-                None if flow is None else _intern(data["color_flows"], _relabelled(flow, relabel))
+                None
+                if flow is None
+                else _intern(data["color_flows"], _relabelled(flow, relabel))
             )
             entry_runtime = _relabelled_runtime(runtime, relabel)
             if entry_color_index is not None:
                 entry_runtime["color_index"] = entry_color_index
-            pdg_index = _intern(
-                data["pdg_ids"], _relabelled(list(pdgs), relabel)
-            )
+            pdg_index = _intern(data["pdg_ids"], _relabelled(list(pdgs), relabel))
             entry = {
                 "matrix_elements": [{"pdg_ids": pdg_index, "factor": 1.0}],
                 "color_order": _intern(data["color_orders"], channel_order),
                 "color_flows": entry_color_index,
                 "helicities": [
-                    [_intern(data["helicities"], _relabelled(v, relabel)) for v in group]
+                    [
+                        _intern(data["helicities"], _relabelled(v, relabel))
+                        for v in group
+                    ]
                     for group in helicity_groups.values()
                 ],
                 "helicity_mappings": [
                     {
                         **mapping,
                         "helicity": _intern(
-                            data["helicities"], _relabelled(mapping["helicity"], relabel)
+                            data["helicities"],
+                            _relabelled(mapping["helicity"], relabel),
                         ),
                     }
                     for mapping in helicity_mappings

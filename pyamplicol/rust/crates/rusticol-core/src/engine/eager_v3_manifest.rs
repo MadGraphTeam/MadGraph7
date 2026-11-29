@@ -11,7 +11,7 @@ use crate::eager_layout::{
     EAGER_RUNTIME_CAPABILITY, EAGER_RUNTIME_CONTAINER_KIND, EAGER_RUNTIME_CONTAINER_SCHEMA,
     EAGER_RUNTIME_LAYOUT_ABI, EagerSectionHeader, EagerSectionKind,
 };
-use crate::engine::QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY;
+use crate::engine::{LINE_TRACE_COLOR_SECTORS_CAPABILITY, QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY};
 use crate::pacbin::{PacbinMemberKind, PacbinReader};
 use crate::{ArtifactProcess, PROCESS_ARTIFACT_SCHEMA_VERSION, RusticolError, RusticolResult};
 use serde::Deserialize;
@@ -585,19 +585,28 @@ fn validate_direct_capabilities(capabilities: &[String], context: &str) -> Rusti
              artifact with the current `pyamplicol generate` before loading it"
         )));
     }
-    // A QED-order-weighted process adds its normalization capability; the
-    // runtime checks it against the decoded normalization
-    // (`eager_v3_common`).
-    let base = [
+    // A QED-order-weighted process adds its normalization capability, and a
+    // lines-and-traces colour basis its colour capability; the runtime checks
+    // them against the decoded normalization (`eager_v3_common`) and the
+    // attached physics (`ExecutionRuntime::attach_physics`).
+    let mut expected = vec![
         EAGER_DIRECT_ARENA_RUNTIME_CAPABILITY,
         EAGER_RUNTIME_CAPABILITY,
     ];
-    let weighted = [
-        EAGER_DIRECT_ARENA_RUNTIME_CAPABILITY,
-        EAGER_RUNTIME_CAPABILITY,
+    for optional in [
         QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY,
-    ];
-    if capabilities != base && capabilities != weighted {
+        LINE_TRACE_COLOR_SECTORS_CAPABILITY,
+    ] {
+        if capabilities.iter().any(|capability| capability == optional) {
+            expected.push(optional);
+        }
+    }
+    expected.sort_unstable();
+    if capabilities
+        .iter()
+        .map(String::as_str)
+        .ne(expected.iter().copied())
+    {
         return Err(RusticolError::compatibility(format!(
             "{context} must require exactly {:?}",
             [
@@ -754,4 +763,44 @@ fn expected_member(path: &str) -> Option<&'static ExpectedEagerMember> {
         .binary_search_by_key(&path, |member| member.path)
         .ok()
         .map(|index| &EXPECTED_EAGER_MEMBERS[index])
+}
+
+#[cfg(test)]
+mod line_trace_capability_tests {
+    use super::*;
+
+    #[test]
+    fn eager_capabilities_accept_each_optional_capability_once_in_order() {
+        let base = [
+            EAGER_DIRECT_ARENA_RUNTIME_CAPABILITY,
+            EAGER_RUNTIME_CAPABILITY,
+        ];
+        let with = |extra: &[&str]| {
+            let mut values = base
+                .iter()
+                .chain(extra)
+                .map(|value| value.to_string())
+                .collect::<Vec<_>>();
+            values.sort_unstable();
+            values
+        };
+        for extra in [
+            &[][..],
+            &[LINE_TRACE_COLOR_SECTORS_CAPABILITY][..],
+            &[QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY][..],
+            &[
+                LINE_TRACE_COLOR_SECTORS_CAPABILITY,
+                QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY,
+            ][..],
+        ] {
+            validate_direct_capabilities(&with(extra), "test").unwrap();
+        }
+        let mut unsorted = with(&[LINE_TRACE_COLOR_SECTORS_CAPABILITY]);
+        unsorted.reverse();
+        assert!(validate_direct_capabilities(&unsorted, "test").is_err());
+        let mut repeated = with(&[LINE_TRACE_COLOR_SECTORS_CAPABILITY]);
+        repeated.push(LINE_TRACE_COLOR_SECTORS_CAPABILITY.to_string());
+        assert!(validate_direct_capabilities(&repeated, "test").is_err());
+        assert!(validate_direct_capabilities(&with(&["rusticol.unknown.v1"]), "test").is_err());
+    }
 }

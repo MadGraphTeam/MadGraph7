@@ -2453,11 +2453,24 @@ class GenericDAGCompiler:
                 eager_vertex_color_weights[vertex] = cached
             return cached
 
+        # A sector of closed traces without an open line has no traversal
+        # word, hence no sink of its own: it closes at ONE split, the first
+        # whose sink is a gluon of its traces. The splits are the union of
+        # the other sectors' sinks (LC), and a trace accepts a closure on any
+        # of its legs, so each further split would count its trees again.
+        traces_only_sector_ids, traces_only_split = _traces_only_closure_split(
+            process_ir, color_engine, candidate_splits
+        )
         for left_mask, right_mask in candidate_splits:
             if left_mask == 0 or right_mask == 0:
                 continue
             for left_id in table.ids_by_mask(left_mask):
                 left = table.current(left_id)
+                if (
+                    left.index.color_state.sector_id in traces_only_sector_ids
+                    and (left_mask, right_mask) != traces_only_split
+                ):
+                    continue
                 for right_id in closure_right_ids(right_mask, left):
                     right = table.current(right_id)
                     if left.index.overlaps(right.index):
@@ -2600,6 +2613,47 @@ def compile_generic_dag(
     loop_born: bool = False,
     nc_expansion: NcExpansion | None = None,
 ) -> GenericDAG:
+    if (
+        selected_color_sector_ids is not None
+        and color_plan is not None
+        and any(sector.kind == "lines-and-traces" for sector in color_plan.sectors)
+    ):
+        # The colour rules of closed traces read every sector of the plan
+        # (which trees close a trace, which leave it to a single trace):
+        # build the complete DAG and keep the selected sectors' trees.
+        from .dag_algorithms import filter_dag_to_color_sectors
+
+        selected = frozenset(int(sector_id) for sector_id in selected_color_sector_ids)
+        complete = compile_generic_dag(
+            process,
+            model=model,
+            color_plan=color_plan,
+            max_currents=max_currents,
+            max_color_sectors=max_color_sectors,
+            reference_color_order=reference_color_order,
+            selected_color_sector_ids=None,
+            max_coupling_orders=max_coupling_orders,
+            max_lc_current_line_groups=max_lc_current_line_groups,
+            max_quark_pairs=max_quark_pairs,
+            closure_side_mask_pruning=closure_side_mask_pruning,
+            color_order_mask_pruning=color_order_mask_pruning,
+            species_reachability_pruning=species_reachability_pruning,
+            ignored_particle_ids=ignored_particle_ids,
+            ignored_vertex_kinds=ignored_vertex_kinds,
+            selected_source_helicities=selected_source_helicities,
+            lc_all_ordering_symmetry=lc_all_ordering_symmetry,
+            online_evaluation_reuse=online_evaluation_reuse,
+            backward_live_planning=backward_live_planning,
+            progress_callback=progress_callback,
+            loop_born=loop_born,
+            nc_expansion=nc_expansion,
+        )
+        restricted, _missing = _restrict_color_plan(complete.color_plan, selected)
+        return replace(
+            filter_dag_to_color_sectors(complete, selected),
+            color_plan=restricted,
+            exhaustive_sector_roots=complete.color_coverage == "complete",
+        )
     return GenericDAGCompiler(
         model=model,
         color_plan=color_plan,
@@ -2623,3 +2677,35 @@ def compile_generic_dag(
         loop_born=loop_born,
         nc_expansion=nc_expansion,
     ).compile(process)
+
+
+def _traces_only_closure_split(
+    process_ir: CanonicalProcessIR,
+    color_engine: ColorEngine,
+    candidate_splits: tuple[tuple[int, int], ...],
+) -> tuple[frozenset[int], tuple[int, int] | None]:
+    """The sectors of closed traces without an open line and the one closure
+    split they use: the first candidate whose sink is a gluon of their traces
+    (every such sector holds all coloured labels of the process)."""
+
+    sectors = [
+        sector
+        for sector in color_engine.color_plan.sectors
+        if sector.kind == "lines-and-traces"
+        and sector.closed_traces
+        and not sector.canonical_closure_traversal_word(process_ir)
+    ]
+    if not sectors:
+        return frozenset(), None
+    traced = _labels_mask(
+        label for sector in sectors for trace in sector.closed_traces for label in trace
+    )
+    split = next(
+        (
+            (left, right)
+            for left, right in candidate_splits
+            if left and right and right & traced
+        ),
+        None,
+    )
+    return frozenset(int(sector.id) for sector in sectors), split

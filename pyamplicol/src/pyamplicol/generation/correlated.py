@@ -9,6 +9,7 @@ arbitrary external vector sources must not inherit physical-helicity zeros.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from fractions import Fraction
@@ -29,7 +30,10 @@ from pyamplicol.color.correlator_matrices import (
 )
 from pyamplicol.color.nc_expansion import NcExpansion
 from pyamplicol.color.plan import GenericColorPlan, build_color_plan
-from pyamplicol.color.plan_types import _canonical_open_string_product_key
+from pyamplicol.color.plan_types import (
+    LCColorSector,
+    _canonical_open_string_product_key,
+)
 from pyamplicol.config import (
     Action,
     ColorContraction,
@@ -65,8 +69,13 @@ from .service import (
     _NoModelSupportedAmplitudes,
     _PreparedProcessConstruction,
     _ProcessSelection,
+    _refuse_long_closed_traces,
 )
-from .singlet_exchange import require_representable_singlet_exchange
+from .singlet_exchange import (
+    SingletExchangeColourError,
+    closed_trace_groupings,
+    require_representable_singlet_exchange,
+)
 from .validation import build_validation_point
 
 CORRELATOR_PAYLOAD_PATH = "correlators.json"
@@ -200,7 +209,6 @@ class CorrelatedGenerationBackend(GenerationBackend):
             name
             for name in (
                 "max_color_sectors",
-                "reference_color_order",
                 "selected_color_sector_ids",
                 "selected_source_helicities",
             )
@@ -268,8 +276,18 @@ class CorrelatedGenerationBackend(GenerationBackend):
                     f"spin-correlated leg {label} requires a full "
                     "four-component vector source"
                 )
-        plan = build_color_plan(
-            process, color_accuracy="full", fold_trace_reflections=False
+        # A reference colour order relabels the complete plan (its sector moves
+        # first) and leaves the coverage, the Born and every correlator as they
+        # are; a reference that names no sector reorders nothing. A reference
+        # spelling a block permutation of open lines names that tensor, whose
+        # sector is the LC plan's (the canonical line order): the amplitude
+        # owner and the published LC flow stay the ordinary artifact's.
+        reference = self._process_selection.reference_color_order
+        plan = _canonically_referenced_color_plan(
+            process,
+            reference,
+            color_accuracy="full",
+            fold_trace_reflections=False,
         )
         if not plan.sectors or plan.truncated:
             raise GenerationError(
@@ -288,8 +306,34 @@ class CorrelatedGenerationBackend(GenerationBackend):
                 max_coupling_orders=bounds or None,
             ),
         )
-        require_representable_singlet_exchange(
+        # A colour singlet exchanged between a gluon group and the rest: the
+        # plan carries its lines-and-traces sectors (open lines times closed
+        # gluon traces), as the compiled mode's ordinary plan does, and the
+        # correlators contract them like every other sector.
+        line_trace_groupings = closed_trace_groupings(
             process, model=model, max_coupling_orders=limits or None
+        )
+        if line_trace_groupings:
+            plan = _canonically_referenced_color_plan(
+                process,
+                reference,
+                basis="trace",
+                color_accuracy="full",
+                fold_trace_reflections=False,
+                line_trace_partitions=line_trace_groupings,
+            )
+            if not plan.sectors or plan.truncated:
+                raise GenerationError(
+                    f"process {process.process!r} has no complete colour plan"
+                )
+        # The amplitudes are the compiled mode's: the same eligibility.
+        require_representable_singlet_exchange(
+            process,
+            model=model,
+            max_coupling_orders=limits or None,
+            execution_mode="compiled",
+            line_trace_sectors=bool(line_trace_groupings),
+            consumer="correlated",
         )
         return _PreparedProcessConstruction(
             process=process,
@@ -301,6 +345,20 @@ class CorrelatedGenerationBackend(GenerationBackend):
         )
 
     def _compile_concrete_process(
+        self,
+        process: CanonicalProcessIR,
+        model: Model,
+        *,
+        progress_callback: Callable[[Mapping[str, str | int]], None] | None = None,
+    ) -> tuple[GenericDAG, dict[str, object]]:
+        try:
+            return self._compile_correlated_process(
+                process, model, progress_callback=progress_callback
+            )
+        except SingletExchangeColourError as exc:
+            raise SingletExchangeColourError(_correlated_refusal(process, exc)) from exc
+
+    def _compile_correlated_process(
         self,
         process: CanonicalProcessIR,
         model: Model,
@@ -330,6 +388,9 @@ class CorrelatedGenerationBackend(GenerationBackend):
             raise GenerationError(
                 f"process {process.process!r} DAG was unexpectedly truncated"
             )
+        # The colour sectors the compiled colour engine does not carry are
+        # refused here exactly as in the compiled mode.
+        _refuse_long_closed_traces(process, dag, False)
         if not dag.has_amplitudes:
             limit = self._max_quark_pairs
             cut = (
@@ -471,32 +532,12 @@ class CorrelatedGenerationBackend(GenerationBackend):
             # The LC metric of the complete plan is diagonal up to the
             # block-permutation aliases of open-line products (the same colour
             # tensor in another line order). LC keeps one sector per tensor --
-            # its first, as the LC plan does -- including those with no tree
-            # (structural zeros, which the ordinary LC artifact exposes too).
-            seen: set[tuple[object, ...]] = set()
-            canonical = []
-            for sector in plan.sectors:
-                key: tuple[object, ...] = (
-                    (
-                        sector.kind,
-                        _canonical_open_string_product_key(
-                            (
-                                line.fundamental_label,
-                                line.adjoint_labels,
-                                line.antifundamental_label,
-                                line.singlet_labels,
-                            )
-                            for line in sector.open_color_lines
-                        ),
-                    )
-                    if sector.kind == "open-lines"
-                    else (sector.kind, int(sector.id))
-                )
-                if key in seen:
-                    continue
-                seen.add(key)
-                canonical.append(sector)
-            plan = replace(plan, sectors=tuple(canonical))
+            # the LC plan's, whose word writes the lines in their canonical
+            # order, so the published flow ids are the ordinary LC artifact's
+            # under every reference -- including those with no tree (structural
+            # zeros, which the ordinary LC artifact exposes too). The tensors
+            # keep the order of their first sector.
+            plan = replace(plan, sectors=_lc_consumer_sectors(plan.sectors))
         return replace(dag, process=process, color_plan=plan)
 
     def correlator_payload(self) -> dict[str, object]:
@@ -625,6 +666,131 @@ class CorrelatedGenerationBackend(GenerationBackend):
             return out
 
         return super()._write_artifact(*args, **kwargs, payload_hook=payload)
+
+
+# The compiled mode's advice to use the recurrence or on-the-fly mode does not
+# apply here: a correlated request is built from compiled amplitudes in every
+# mode.
+_OTHER_MODES_REMEDY = re.compile(
+    r"\s*Generate it in the recurrence or on-the-fly mode(?:, or (?P<rest>.*))?\.?$",
+    re.DOTALL,
+)
+
+
+def _lc_word(sector: LCColorSector) -> tuple[int, ...]:
+    """The LC plan's word of a sector's open lines: each line's coloured
+    labels, the lines in their canonical (fundamental-label) order."""
+
+    return tuple(
+        label for line in sector.open_color_lines for label in line.coloured_labels
+    )
+
+
+def _is_lc_spelling(sector: LCColorSector) -> bool:
+    """Whether the sector is its colour tensor's LC-plan spelling (a block
+    permutation of two or more open lines is another spelling of it)."""
+
+    if sector.kind not in ("open-lines", "lines-and-traces") or not sector.word_labels:
+        return True
+    return tuple(sector.word_labels) == _lc_word(sector)
+
+
+def _colour_tensor_key(sector: LCColorSector) -> tuple[object, ...]:
+    """One key per colour tensor: the unordered product of the open lines
+    (beside the closed traces); every other sector is its own tensor."""
+
+    if sector.kind not in ("open-lines", "lines-and-traces"):
+        return (sector.kind, int(sector.id))
+    return (
+        sector.kind,
+        _canonical_open_string_product_key(
+            (
+                line.fundamental_label,
+                line.adjoint_labels,
+                line.antifundamental_label,
+                line.singlet_labels,
+            )
+            for line in sector.open_color_lines
+        ),
+        tuple(sector.closed_traces),
+    )
+
+
+def _lc_consumer_sectors(
+    sectors: Sequence[LCColorSector],
+) -> tuple[LCColorSector, ...]:
+    """One sector per colour tensor of a complete plan, the LC plan's
+    spelling of it, the tensors in the order of their first sector."""
+
+    kept: dict[tuple[object, ...], LCColorSector] = {}
+    for sector in sectors:
+        key = _colour_tensor_key(sector)
+        if key not in kept or (
+            _is_lc_spelling(sector) and not _is_lc_spelling(kept[key])
+        ):
+            kept[key] = sector
+    return tuple(kept.values())
+
+
+def _canonically_referenced_color_plan(
+    process: CanonicalProcessIR,
+    reference: Sequence[int] | None,
+    *,
+    color_accuracy: str,
+    fold_trace_reflections: bool,
+    basis: str = "trace",
+    line_trace_partitions: Sequence[Sequence[Sequence[int]]] = (),
+) -> GenericColorPlan:
+    """``build_color_plan`` under a reference, the referenced tensor written
+    as the LC plan writes it: a reference spelling open lines in another
+    order names the same tensor, whose LC-plan sector then comes first (the
+    other sectors keep their order), so that sector owns the amplitude."""
+
+    def build(order: Sequence[int] | None) -> GenericColorPlan:
+        return build_color_plan(
+            process,
+            basis=basis,
+            color_accuracy=color_accuracy,
+            reference_color_order=order,
+            fold_trace_reflections=fold_trace_reflections,
+            line_trace_partitions=line_trace_partitions,
+        )
+
+    plan = build(reference)
+    if reference is None or not plan.sectors or _is_lc_spelling(plan.sectors[0]):
+        return plan
+    return build(_lc_word(plan.sectors[0]))
+
+
+def _correlated_refusal(
+    process: CanonicalProcessIR, exc: SingletExchangeColourError
+) -> str:
+    """The correlated lane's reason for a colour structure that the compiled
+    mode's amplitudes do not serve yet, without the other-mode remedy."""
+
+    reason = str(exc)
+    match = _OTHER_MODES_REMEDY.search(reason)
+    remedy = ""
+    if match is not None:
+        rest = match.group("rest")
+        reason = reason[: match.start()].rstrip(". ")
+        if rest:
+            remedy = " Or " + rest.rstrip(".") + "."
+    own = (
+        f"process {process.process!r} is refused by the colour-correlated "
+        "matrix builder: "
+    )
+    if reason.startswith(own):
+        # The builder's own reason (singlet_exchange, consumer="correlated").
+        return (
+            f"colour-correlated matrix elements of process {process.process!r} "
+            f"are not served yet: {reason[len(own) :]}{remedy}"
+        )
+    return (
+        f"colour-correlated matrix elements of process {process.process!r} are "
+        "not served yet: they are built from the compiled mode's amplitudes, and "
+        f"{reason}.{remedy}"
+    )
 
 
 def _ordinary_colour_normalization(schema: RuntimeExpressionSchema) -> int:

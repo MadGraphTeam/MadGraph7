@@ -348,6 +348,12 @@ const fn recurrence_ready_needs_evaluator_payloads(
         || has_companion
 }
 
+fn declares_line_trace_sectors(capabilities: &[String]) -> bool {
+    capabilities
+        .iter()
+        .any(|capability| capability == LINE_TRACE_COLOR_SECTORS_CAPABILITY)
+}
+
 fn validate_ready_runtime_capabilities(ready: &RecurrenceReadyExecutionV1) -> RusticolResult<()> {
     let color_capability = match ready.color_accuracy.as_str() {
         "lc" => crate::recurrence::RECURRENCE_LC_COLOR_CAPABILITY,
@@ -376,6 +382,10 @@ fn validate_ready_runtime_capabilities(ready: &RecurrenceReadyExecutionV1) -> Ru
     }
     if is_qed_order_weighted_policy(Some(ready.runtime.normalization.coupling_policy.as_str())) {
         expected.push(QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY);
+    }
+    // Checked against the decoded plans in `load_plan_reference`.
+    if declares_line_trace_sectors(&ready.required_runtime_capabilities) {
+        expected.push(LINE_TRACE_COLOR_SECTORS_CAPABILITY);
     }
     expected.sort_unstable();
     if ready
@@ -948,6 +958,9 @@ pub(super) fn load_plan_summary(
         artifact,
         evaluator_root,
         RecurrencePlanLoadSpec {
+            line_trace_sectors_declared: declares_line_trace_sectors(
+                &manifest.required_runtime_capabilities,
+            ),
             process_key: &manifest.key,
             compiled_model_digest: &manifest.compiled_model_digest,
             recurrence_template_catalog_digest: &manifest.recurrence_template_catalog_digest,
@@ -987,6 +1000,9 @@ struct RecurrenceReadyPlanRef<'a> {
 }
 
 struct RecurrencePlanLoadSpec<'a> {
+    /// The execution declares `rusticol.color.line-trace-sectors.v1`; the
+    /// decoded plan must carry its line-trace section exactly then.
+    line_trace_sectors_declared: bool,
     process_key: &'a str,
     compiled_model_digest: &'a str,
     recurrence_template_catalog_digest: &'a str,
@@ -1222,6 +1238,9 @@ pub(super) fn load_ready_plan(
         artifact,
         evaluator_root,
         RecurrencePlanLoadSpec {
+            line_trace_sectors_declared: declares_line_trace_sectors(
+                &ready.required_runtime_capabilities,
+            ),
             process_key: &ready.key,
             compiled_model_digest: &ready.compiled_model_digest,
             recurrence_template_catalog_digest: &ready.recurrence_template_catalog_digest,
@@ -1337,6 +1356,11 @@ fn load_plan_reference(
     }
     let bytes = reader.member_bytes(RECURRENCE_DIRECT_SCHEDULE_MEMBER)?;
     let plan = decode_recurrence_direct_plan_v2(bytes)?;
+    if plan.line_trace_sectors().is_empty() == spec.line_trace_sectors_declared {
+        return Err(RusticolError::integrity(
+            "recurrence plan line-trace sectors and the declared runtime capability disagree",
+        ));
+    }
     if plan.semantic_digest().to_string()
         != spec.plan.process_binding.native_schedule_semantic_digest()
     {
@@ -4315,6 +4339,7 @@ fn assemble_common_runtime(
         amplitude_output_count,
         lc_topology_replay_enabled: false,
         zero_color_flows_declared: false,
+        line_trace_sectors_declared: !plan.line_trace_sectors().is_empty(),
         zero_color_indices: BTreeSet::new(),
         lc_topology_replay_mappings: Arc::new(Vec::new()),
         lc_topology_replay_public_mappings: Vec::new(),

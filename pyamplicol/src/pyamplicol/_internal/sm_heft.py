@@ -38,7 +38,7 @@ SM_HEFT_ALIASES = frozenset(
 _HEFT_ORDER = {
     "name": "HIG",
     "expansion_order": 1,
-    "hierarchy": 1,
+    "hierarchy": 2,
 }
 
 _HEFT_PARAMETER = {

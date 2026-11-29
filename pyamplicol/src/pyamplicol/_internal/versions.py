@@ -86,6 +86,11 @@ COMPILED_ZERO_COLOR_FLOWS_CAPABILITY = "rusticol.compiled.zero-color-flows.v1"
 # model with Born amplitudes of several coupling orders;
 # ``generation.born_orders.QED_ORDER_WEIGHTED_COUPLING_POLICY``).
 QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY = "rusticol.normalization.qed-order-weights.v1"
+# A process with "lines-and-traces" colour sectors (closed gluon traces
+# beside open lines): required by a recurrence plan that carries them, an
+# on-the-fly process with line_trace_partitions, and a compiled or eager
+# process whose LC flow IDs name a closed trace ("|").
+LINE_TRACE_SECTORS_CAPABILITY = "rusticol.color.line-trace-sectors.v1"
 # The tree correlator payload (``correlators.json``) that lists certified
 # zero coherent groups: a (helicity, colour sector) amplitude without
 # diagrams. Written only when there is one; schema 1 otherwise.
@@ -103,6 +108,7 @@ EVALUATOR_RUNTIME_CAPABILITIES = frozenset(
         COMPILED_COLOR_TOPOLOGY_LANES_CAPABILITY,
         COMPILED_ZERO_COLOR_FLOWS_CAPABILITY,
         QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY,
+        LINE_TRACE_SECTORS_CAPABILITY,
         COMPILED_HELICITY_DUAL_LANE_CAPABILITY,
         COMPILED_HELICITY_PRIMARY_RECURRENCE_CAPABILITY,
         COMPILED_HELICITY_SELECTOR_UNION_CAPABILITY,
