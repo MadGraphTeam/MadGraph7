@@ -112,6 +112,16 @@ jobs:
             cd $GITHUB_WORKSPACE
             ./tests/test_manager.py test_mg7_interference_helicity test_mg7_discrete_flavor TestOneImplementation TestRealRunNumbers -t0
 
+      # audit of 2026-11-29: the cluster mode, MadNIS one-dimensional channels,
+      # subprocess selection, weighting passes, EW channel reduction, MLM pdf
+      # ladder, amplicol resonance launches and the e+e- PDF grid gates all need
+      # the compiled madspace
+      - name: run the unit tests needing madspace (2)
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_mg7_cluster_options test_mg7_cluster_run test_mg7_ew_channel_reduction test_mg7_madnis_one_dim test_mg7_mlm_pdf_ladder test_mg7_subprocess_selection test_mg7_weighting_passes AmplicolLaunchResonancesTest AmplicolLeadingColourFlavoursTest test_eepdf_lhagrid -t0
+
       # ---- acceptancetest_mg7_launcher_cut_names ----
       # Unit tests, but they belong here rather than in unittest.yml: they need a
       # compiled madspace to check that the cut names the mg7 launcher writes are
@@ -859,6 +869,14 @@ jobs:
             # LHAPDF_DATA_PATH (install_lhapdf_pdfset) holds only NNPDF23: unset, these
             # tests find NNPDF40_lo_as_01180 in the heptools data dir via lhapdf-config
             env -u LHAPDF_DATA_PATH ./tests/test_manager.py test_output_mg7_decay_run_card_has_no_cuts test_output_mg7_decay_subprocess_metadata test_color_flow_consistency_mg7 test_systematics_mixed_order_mg7 test_mg7_reweighting_at_generation test_delphes_mg7 -pA -t0 -l INFO
+
+      # audit of 2026-11-29: the complex-mass-scheme mg7 outputs compile, and
+      # the cluster mode (local cluster, gridpack only, max-weight estimation)
+      - name: "mg7 complex-mass output and cluster mode"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_complex_mass_scheme_mg7_compile test_complex_mass_scheme_qcd_mg7_compile test_mg7_cluster_mode -pA -t0 -l INFO
       - name: Cancel the other CI runs of this commit (fail fast)
         if: ${{ failure() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-ci') }}
         env:
