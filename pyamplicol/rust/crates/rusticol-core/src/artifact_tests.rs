@@ -41,6 +41,19 @@ fn c2k_walsh_color_contraction_is_a_known_artifact_capability() {
 }
 
 #[test]
+fn companion_crossing_is_a_known_artifact_capability() {
+    // Full-colour crossed union members (J2) are declared in the artifact's runtime.
+    let capabilities = [
+        crate::engine::RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY.to_string(),
+        crate::engine::RECURRENCE_PATTERN_RESOLVED_COMPANION_RUNTIME_CAPABILITY.to_string(),
+    ];
+    let validated = validate_runtime_capabilities(&capabilities, "test capabilities")
+        .expect("companion-crossing capability");
+
+    assert_eq!(validated, BTreeSet::from(capabilities));
+}
+
+#[test]
 fn compiled_plane_arena_is_a_known_artifact_capability() {
     let capability = crate::engine::COMPILED_PLANE_ARENA_RUNTIME_CAPABILITY.to_string();
     let validated =
