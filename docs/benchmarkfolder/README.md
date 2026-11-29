@@ -46,6 +46,12 @@ python3 scripts/collect.py --validation WORK/validate.json --reducers WORK/valid
 typst compile benchmark.typ benchmark.pdf
 ```
 
+Build the PDF in the environment of `tools/tirust_env.sh`: its
+`TYPST_FONT_PATHS` gives Typst the Libertinus and DejaVu fonts, the bold face
+of DejaVu Sans included. Without it the table headers are set in another face,
+the tables wrap differently and the page count changes (41 instead of 42
+pages on 2026-11-29); the text is the same.
+
 The timing processes and settings are those of the timing table of the
 report. The 2.5.5 and P-wave inputs are made by the scripts of
 `research/mg255_swave` and `research/pwave_fd` (their READMEs). On this host `make` needs `SHELL` set to an existing bash

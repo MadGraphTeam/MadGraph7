@@ -26,6 +26,16 @@ ANNOUNCEMENT:
        Coulomb box with a doubled gluon is not yet reduced by TIRust at threshold: such a
        point is reported unstable in every CTModeRun mode. The pole prediction includes
        the P -> S pole of the soft current (arXiv:2402.19221, appendix B).
+   HS: MadLoop: outputs with bound states put a loop invariant of two massive lines that lies
+       within the rounding of its momentum components of its threshold (m_i+m_j)^2 exactly on
+       it before a double-precision TIRust call (TIRUST_SNAP_THRESHOLDS): the heavy-quark
+       bubble on the gluon that carries a 3S1[8] pair sits at p^2 = 4 m^2, which boosted
+       double-precision momenta missed by about 1000 units, an error of 3e-8 to 5e-8 at
+       203 GeV that MadLoop's estimate did not see; now below 1e-12.
+   HS: MadLoop standalone: check, StabilityCheckDriver and the drivers of
+       tools/onia_loop_check.py link with the run-time search paths of the reduction
+       libraries (RPATH_LIBS), so that on macOS a shared libcollier.dylib (@rpath
+       install name) is found without DYLD_FALLBACK_LIBRARY_PATH.
    HS: MadLoop: outputs with bound states add to the double-precision accuracy an estimate
        of the rounding of the counterterm interference, epsilon sqrt(sum t^2)/|finite|
        over its terms, which the stability test cannot measure (it does not vary the

@@ -58,7 +58,15 @@ In `g g`, `u g` and `u u~ > Jpsi(1|3S18) + jet` at √s = 203 GeV (`PS2.input`),
   - The bubble is the same in both loop directions.
   - TIRust's check-pass shift (one unit) is far below the 1000-unit offset.
   - A rotation (a permutation of the axes) rounds P² the same way.
-- **Possible fix.** Snap a loop invariant to (m_i + m_j)² when it lies within the rounding of the momentum components. This belongs to TIRust's decision on degenerate kinematics or to MadLoop's bound-state interface. Not done here.
+- **The fix (2026-11-29).** Bound-state outputs snap such an invariant: `TIRUST_SNAP_THRESHOLDS` in `TIRUST_interface.f` (double-precision passes, unit and raised powers) puts a loop invariant (q_i − q_j)² of two massive lines (real masses) exactly on (m_i + m_j)² (4m² for equal masses, exact in binary64) when it lies within 16 ε Σ_μ |d_μ|(|q_i^μ| + |q_j^μ|) of it, the rounding of its momentum components. The quadruple-precision pass, with exact momenta, is unchanged. `snap_check.py` (records in `data/snap_3s18.json`), six points at 203.1 GeV, pin 6ba4b53:
+
+  | | DP error before | after | MadLoop's estimate |
+  |---|---|---|---|
+  | g g > Jpsi(1\|3S18) g, the two threshold points | 4.5e-8, 3.6e-8 | 7.6e-13, 9.0e-13 | 2.9e-10, 4.0e-10 |
+  | u u~ > Jpsi(1\|3S18) g, the two threshold points | 4.8e-8, 3.0e-8 | 4.6e-13, 2.1e-13 | 2.7e-10, 3.1e-10 |
+  | the other eight points | ≤ 9.9e-13 | ≤ 1.0e-12 | 1.5e-10 to 1.4e-9 |
+
+  Every point's error is now below the estimate; the estimates and the quadruple-precision values are unchanged. (At the other points P² happens to round close enough to the threshold.)
 
 ## The contraction-rounding term
 
@@ -84,7 +92,7 @@ That is 550 points of 18 processes.
 - With K = 300 all of them are covered.
 - The S-wave estimates rise by a median factor 1 to 130 (largest single factor 7400, at an estimate of 2e-14), to at most 2e-8. No point reaches `MLStabThres`.
 - Not covered, at any K:
-  - the ³S₁⁽⁸⁾ threshold bubbles (they would need K ≈ 4e4);
+  - the ³S₁⁽⁸⁾ threshold bubbles (they would need K ≈ 4e4; the threshold snap above now removes their error);
   - the P-wave singlets at 1 TeV (K ≈ 5e4);
   - 19 of the 60 P-wave octet points, low by factors 1 to 47, whose errors are in the raised-power integrals.
 

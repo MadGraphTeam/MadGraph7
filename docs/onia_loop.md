@@ -623,7 +623,19 @@ because of the term.
   has a charm loop at p^2 = M^2 = 4 m_c^2. At sqrt(s) = 203 GeV, P^2
   computed from the boosted momenta is 2e-13 below the threshold, and the
   square-root behaviour of the bubble there costs 4e-8 of the result, the
-  same in both directions and in a rotation.
+  same in both directions and in a rotation. Bound-state outputs therefore
+  put such invariants on the threshold (below).
+
+**Thresholds.** Before a double-precision TIRust call, bound-state outputs
+put a loop invariant (q_i - q_j)^2 of two massive lines (real masses) exactly
+on its threshold (m_i + m_j)^2 (4 m^2 for equal masses) when it lies within
+16 eps sum_mu |d_mu| (|q_i^mu| + |q_j^mu|) of it, the rounding of its
+momentum components (`TIRUST_SNAP_THRESHOLDS` in `TIRUST_interface.f`). The
+constituents at P/2 make such thresholds exact. At the 203 GeV points of
+`g g` and `u u~ > Jpsi(1|3S18) g` the error falls from 3e-8 to 5e-8 to below
+1e-12, under MadLoop's estimate
+(`docs/benchmarkfolder/research/estimate_gap`, `snap_check.py`). The
+quadruple-precision pass has exact momenta and is unchanged.
 
 **Rotations.** MadLoop's rotation of the point (`NRotations_DP = 1`, a
 permutation of the axes) catches the contraction rounding and most of the
