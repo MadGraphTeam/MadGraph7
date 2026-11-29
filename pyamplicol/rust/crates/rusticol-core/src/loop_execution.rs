@@ -4154,6 +4154,9 @@ pub mod v2 {
             assert_eq!(results[0].measures.len(), 1);
         }
 
+        /// A rescue call: its carrier, its part and its (family, points) groups.
+        type RescueCall = (RescueCarrier, RescuePart, Vec<(usize, Vec<usize>)>);
+
         /// Refuses every lane in both frames in binary64 and records the
         /// rescue calls. A lane rescued in double-double is refused when its
         /// point is odd (its re-test alone at point 3), in arbitrary
@@ -4161,8 +4164,7 @@ pub mod v2 {
         /// served uncertified.
         #[derive(Default)]
         struct Splitting {
-            /// Per rescue call its carrier, part and (family, points) groups.
-            rescues: Vec<(RescueCarrier, RescuePart, Vec<(usize, Vec<usize>)>)>,
+            rescues: Vec<RescueCall>,
             /// The exact inputs of every lane, per carrier in call order.
             inputs: Vec<(RescueCarrier, Vec<Rational>)>,
         }
