@@ -679,25 +679,19 @@ def switch_catalogue(
     # two tags per leg); keys are packed bytes, not tuples (millions at 7j)
     color_index = {_flow_key(_flat(flow)): i for i, flow in enumerate(base_flows)}
     new_flows = array("i")
-    # per runtime: (flow position, its flat tags + a 0 for unassigned slots)
-    rep_tags = {
-        rep: [(k, (*_flat(base_flows[table[flow_id]]), 0))
-              for k, flow_id in enumerate(flow_ids[rep])]
-        for rep, table in flows.items()
-    }
+    # per runtime: row k the flat tags of flow k + a 0 for unassigned slots
+    # (int32 as color_index and new_flows, which already reject larger tags)
+    rep_matrix = {}
+    for rep, table in flows.items():
+        matrix = np.zeros((len(flow_ids[rep]), 2 * n + 1), dtype=np.int32)
+        if len(matrix):
+            matrix[:, :-1] = [_flat(base_flows[table[f]]) for f in flow_ids[rep]]
+        rep_matrix[rep] = matrix
     # the (colours, flows) of a target per (runtime, legs, conjugated): an index
     # into color_sets, whose equal tuples are shared
     target_colors: dict[tuple, int] = {}
     color_sets: list[tuple[tuple[int, ...], tuple[int, ...]]] = []
     color_set_index: dict[tuple, int] = {}
-
-    # the same as one matrix per runtime (row k: flow k)
-    rep_matrix = {
-        rep: np.array([tags for _, tags in rows], dtype=np.int64).reshape(
-            len(rows), 2 * n + 1
-        )
-        for rep, rows in rep_tags.items()
-    }
 
     def color_set(rep: int, legs: tuple[int, ...], conjugated: bool) -> int:
         # flat event-slot tag k reads flat template tag source[k]
