@@ -661,6 +661,18 @@ LOOP_ADMISSION_REFUSALS = (
         "WP3.2 EWI-7 ([U2])",
         "none (the [U2] rule)",
     ),
+    LoopAdmissionRefusal(
+        "directed-histories-on-pruned-slice",
+        "directed colour histories declared on an LC/NLC slice already pruned "
+        "for the inclusive virtual alone (a caller of LoopSlice.generate with "
+        "its default pruning, then ObservableSlice.of)",
+        "the inclusive prune may drop skeletons a directed history's seed "
+        "tables keep live, so its value would be wrong",
+        "ObservableSlice.generate (it prunes with the histories' own seed "
+        "tables), or LoopSlice.generate(prune=False) before ObservableSlice.of",
+        "MQ-NC (a guard)",
+        "none (an internal call order; the public route never reaches it)",
+    ),
 )
 
 # Configuration-level refusals (m-sm MS-MODEL): settings of the run card

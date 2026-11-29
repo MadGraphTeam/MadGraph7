@@ -755,6 +755,23 @@ def require_vector_spin_sources(
             )
 
 
+def _resolved_correlators(
+    compiled: Any, process: str, correlators: CorrelatorConfig
+) -> CorrelatorConfig:
+    """``correlators`` with its automatic colour catalogue expanded on the
+    colour legs of ``process`` (``CorrelatorConfig._resolve_color``, on the
+    process IR ``LoopSlice.generate`` builds); unchanged when it declares
+    none."""
+
+    if correlators.all_color_through_order is None:
+        return correlators
+    from pyamplicol.color.correlator_matrices import process_color_legs
+    from pyamplicol.processes.model import build_model_process_ir
+
+    ir = build_model_process_ir(process, compiled.ir, color_accuracy="full")
+    return correlators._resolve_color(process_color_legs(ir))
+
+
 @dataclass
 class ObservableSlice:
     """A generated slice and its declared observables.
@@ -807,13 +824,20 @@ class ObservableSlice:
         require_vector_spin_sources(
             compiled, request.process, correlators.spin_correlations
         )
+        # The declaration as the process resolves it (an automatic catalogue,
+        # ``CorrelatorConfig.all_color``, expanded on the process's colour
+        # legs, as ``of`` expands it): the pruning decision below reads the
+        # histories themselves, however they were declared.
+        correlators = _resolved_correlators(compiled, request.process, correlators)
         full = bool(correlators.spin_correlations) or ward
         if full:
             from .catalogue import compile_tree_kernel_variant
 
             compiled = compile_tree_kernel_variant(compiled, "full")
-        # LC/NLC colour histories prune with their own seed tables (``of``).
-        prune = not correlators.color_correlations
+        # LC/NLC directed colour histories prune with their own seed tables
+        # (``of``): the slice is pruned for the inclusive virtual alone only
+        # when the resolved declaration holds none.
+        prune = not any(history.bra for history in correlators.color_correlations)
         slice_ = LoopSlice.generate(
             compiled,
             request,
@@ -881,10 +905,19 @@ class ObservableSlice:
         directed = [history for history in out.histories if history.bra]
         if slice_.request.accuracy != "full":
             if slice_.colour_pruned and directed:
-                raise ValueError(
-                    "an LC/NLC slice pruned for the inclusive virtual cannot "
-                    "serve directed colour histories; generate it with "
-                    "ObservableSlice.generate"
+                # Reached only by a caller that prunes a slice itself
+                # (``LoopSlice.generate`` with its default ``prune``) and then
+                # declares directed histories here; ``generate`` prunes with
+                # the histories' tables instead.
+                from .refusals import LoopRequestUnsupportedValue
+
+                raise LoopRequestUnsupportedValue(
+                    "directed-histories-on-pruned-slice",
+                    f"{slice_.request.process!r}: an LC/NLC slice pruned for "
+                    "the inclusive virtual cannot serve the directed colour "
+                    "histories "
+                    + ", ".join(repr(history.id) for history in directed)
+                    + "; generate it with ObservableSlice.generate",
                 )
             if not slice_.colour_pruned:
                 criteria: list = []
