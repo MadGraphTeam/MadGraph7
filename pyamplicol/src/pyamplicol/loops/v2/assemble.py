@@ -6760,10 +6760,40 @@ def _sector_predictions(slice_) -> dict[Orders, str | None]:
 
 
 def _born_partitions(slice_, charged: frozenset[int]) -> dict[Orders, frozenset]:
+    """``exchange_partitions`` of the slice's Born, kept per slice and leg
+    set."""
+
+    cache = slice_._cache.setdefault("born-partitions", {})
+    found = cache.get(charged)
+    if found is None:
+        dag = slice_.blocks.born_dag
+        if hasattr(dag, "structural"):
+            dag = dag.structural()  # the DAG the summary's root ids index
+        found = cache[charged] = exchange_partitions(
+            dag,
+            {root.root_id: root.coupling_orders for root in slice_.blocks.born_roots},
+            slice_.prepared.structure.perturbative_species_orders or {},
+            frozenset(slice_.request.corrections),
+            charged,
+            len(slice_.blocks.process.legs),
+        )
+    return found
+
+
+def exchange_partitions(
+    dag: Any,
+    orders: Mapping[int, Orders],
+    species: Mapping[int, frozenset[str]],
+    corrections: frozenset[str],
+    charged: frozenset[int],
+    legs: int,
+) -> dict[Orders, frozenset]:
     """Per Born amplitude order, the partitions (``poles.Partition``) of its
     trees: the ``charged`` leg labels grouped by the lines of species that
-    the request's corrections circulate (``perturbative_species_orders``,
-    the loop selection's species condition), kept per slice and leg set.
+    the ``corrections`` circulate (``species``, the prepared structure's
+    ``perturbative_species_orders``: the loop selection's species condition).
+    ``dag`` is the structural Born DAG of a process of ``legs`` legs,
+    ``orders`` its roots' coupling orders by root id.
 
     A recursion over the Born DAG, never over its trees: per current the
     set of its trees' (closed components, open component) states, the open
@@ -6773,18 +6803,8 @@ def _born_partitions(slice_, charged: frozenset[int]) -> dict[Orders, frozenset]
     such a line between charged legs every tree has one component, and no
     state is formed."""
 
-    cache = slice_._cache.setdefault("born-partitions", {})
-    found = cache.get(charged)
-    if found is not None:
-        return found
-    dag = slice_.blocks.born_dag
-    if hasattr(dag, "structural"):
-        dag = dag.structural()  # the DAG the summary's root ids index
-    species = slice_.prepared.structure.perturbative_species_orders or {}
-    corrections = frozenset(slice_.request.corrections)
-    full = (1 << len(slice_.blocks.process.legs)) - 1
+    full = (1 << legs) - 1
     charged_mask = sum(1 << (label - 1) for label in charged)
-    orders = {root.root_id: root.coupling_orders for root in slice_.blocks.born_roots}
 
     def closes(node) -> bool:
         index = node.index
@@ -6801,8 +6821,7 @@ def _born_partitions(slice_, charged: frozenset[int]) -> dict[Orders, frozenset]
         for node in dag.currents
     ):
         one = frozenset({frozenset({charged})} if charged else {frozenset()})
-        found = cache[charged] = {order: one for order in set(orders.values())}
-        return found
+        return {order: one for order in set(orders.values())}
     incoming: dict[int, list[tuple[int, int]]] = defaultdict(list)
     for interaction in dag.interactions:
         incoming[interaction.result_id].append(
@@ -6849,8 +6868,7 @@ def _born_partitions(slice_, charged: frozenset[int]) -> dict[Orders, frozenset]
                 if component:
                     partition = partition | frozenset({component})
                 out[orders[root.id]].add(partition)
-    found = cache[charged] = {order: frozenset(p) for order, p in out.items()}
-    return found
+    return {order: frozenset(p) for order, p in out.items()}
 
 
 def _strong_beta0(slice_, strong: str, values: Mapping[str, Any]) -> Fraction | None:

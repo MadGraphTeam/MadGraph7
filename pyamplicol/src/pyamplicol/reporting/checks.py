@@ -33,7 +33,8 @@ def check_report_summary(report: Any, *, prettytable: Any, color: bool) -> str:
     measured R over the scale that decided (physical P or term-relative T)
     with its R, P, E_P and T, the K it was judged with, the estimate E over
     that scale for information
-    (``checks.CheckRow``), verdict, fallback or reason), a warning line per
+    (``checks.CheckRow``), verdict, fallback or reason), its notices (what
+    the request leaves out, ``loops.v2.qcd_subset``), a warning line per
     vacuous row (nothing to test) and the overall verdict with the exit
     code."""
 
@@ -138,6 +139,8 @@ def check_report_summary(report: Any, *, prettytable: Any, color: bool) -> str:
                 )
             )
         blocks.append(table.get_string())
+        for text in getattr(process, "notices", ()):
+            blocks.append(_paint(f"notice: {text}", "YELLOW", enabled=color))
         for row in process.rows:
             if row.verdict == "vacuous":
                 blocks.append(

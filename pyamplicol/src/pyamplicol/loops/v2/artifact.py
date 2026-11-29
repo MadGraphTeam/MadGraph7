@@ -2685,6 +2685,20 @@ class V2VirtualRuntime:
             flow.id for flow in self._public_flows()
         )
 
+    @cached_property
+    def _notices(self) -> tuple[str, ...]:
+        """The process's notices (``qcd_subset``), from its stored request
+        and model on the first ``inspect``."""
+
+        from .qcd_subset import stored_model, stored_notice
+
+        notice = stored_notice(
+            self._execution["request"],
+            self._expression,
+            lambda: stored_model(self._manifest.root),
+        )
+        return () if notice is None else (notice,)
+
     def inspect(self) -> Mapping[str, object]:
         with self._lock:
             return deepcopy(
@@ -2750,6 +2764,10 @@ class V2VirtualRuntime:
                         {"conventions": self._conventions}
                         if self._conventions is not None
                         else {}
+                    ),
+                    # What a QCD-only request leaves out (absent otherwise).
+                    **(
+                        {"notices": list(notices)} if (notices := self._notices) else {}
                     ),
                 }
             )
