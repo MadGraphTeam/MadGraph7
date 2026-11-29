@@ -577,15 +577,21 @@ are statistically equivalent, but not the same, also for an unmerged run with th
 seed. ``set amplicol_flavor_union_crossing False`` before ``output`` turns it off; without
 ``amplicol_flavor_unions`` it has no effect.
 
-``set amplicol_selector_only_full_colour True`` (off by default) generates the
+The MG option ``amplicol_selector_only_full_colour`` (on by default) generates the
 full-colour artifact without its helicity-summed programs (pyamplicol
 ``generation.selector_only_full_colour``). The full-colour pass evaluates one helicity per
 event, so it needs only the programs that do that, and the full-colour generation is
-shorter (7 s instead of 11 s at ``p p > j j j j j``, after which the leading-colour
-generation sets the total). The leading-colour artifact is unchanged. The matrix elements
-agree with those of the default artifact to about 1e-12 relative. In the tests at
-``p p > j j j`` and ``p p > j j j j``, an unmerged VEGAS run with the same seed gave the
-same events, but an event close to the unweighting threshold can change in rare cases.
+shorter: its summed process time is 64% lower at ``p p > j j j j j`` (7 s instead of
+19 s) and 83% lower at six jets (34 s instead of 201 s, with a peak memory of 0.7 GiB
+instead of 4.1 GiB). The leading-colour artifact is unchanged. The event generation is
+no slower: the CPU time per weighted event is the same within noise at four and five jets
+and 1-5% lower at six, the full-colour part of the ratio step takes 12-44% less per point
+(with and without MLM merging), and the peak memory of a run is 2-27% lower. The matrix
+elements agree with those of the helicity-summed artifact to about 1e-12 relative. In the
+tests at ``p p > j j j`` and ``p p > j j j j``, an unmerged VEGAS run with the same seed
+gave the same events, but an event close to the unweighting threshold can change in rare
+cases. ``set amplicol_selector_only_full_colour False`` before ``output`` keeps the
+helicity-summed programs.
 
 ``color_accuracy`` (``"full"``)
     ``"full"`` corrects the events to full colour in the second pass. ``"lc"`` keeps the

@@ -160,7 +160,7 @@ process has a smaller basis or faster runtime.
   `generation.relation_discovery.mode = "off"`; ignored for LC. Full-colour
   flavour-union templates get a pattern-resolved companion and are selector-only
   too; crossed union members are refused. MadGraph7 turns it on for its
-  full-colour artifact with the option `amplicol_selector_only_full_colour`, off
+  full-colour artifact with the option `amplicol_selector_only_full_colour`, on
   by default.)
 - `pattern_resolved_companion: bool = false` (full-colour flavour-union
   templates also get a pattern-resolved helicity-selector companion beside the

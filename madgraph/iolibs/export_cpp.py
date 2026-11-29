@@ -3319,9 +3319,9 @@ class ProcessExporterMG7(ProcessExporterCPP):
         # crossed unions in the leading-colour artifact (default on)
         self.amplicol_flavor_union_crossing = bool(
             getattr(cmd, 'options', {}).get('amplicol_flavor_union_crossing', True))
-        # full-colour artifact without the helicity-summed programs (default off)
+        # full-colour artifact without the helicity-summed programs (default on)
         self.amplicol_selector_only_full_colour = bool(
-            getattr(cmd, 'options', {}).get('amplicol_selector_only_full_colour', False))
+            getattr(cmd, 'options', {}).get('amplicol_selector_only_full_colour', True))
 
     def amplicol_processes(self):
         """MG processes standing for the [amplicol] processes (built once: for
@@ -3348,7 +3348,7 @@ class ProcessExporterMG7(ProcessExporterCPP):
                 flavor_union_crossing=getattr(
                     self, 'amplicol_flavor_union_crossing', True),
                 selector_only_full_colour=getattr(
-                    self, 'amplicol_selector_only_full_colour', False),
+                    self, 'amplicol_selector_only_full_colour', True),
                 **getattr(self, 'amplicol_install', {})):
             # never merged with another subprocess
             self.merged_subprocesses[('amplicol', len(self.process_info))].append(

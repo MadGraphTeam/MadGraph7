@@ -43,6 +43,9 @@ pjoin = os.path.join
 _EVENTS = int(os.environ.get('MG7_AMPLICOL_EVENTS', 10000))
 _NSIGMA = float(os.environ.get('MG7_AMPLICOL_NSIGMA', 4))
 _PDF = 'NNPDF23_lo_as_0130_qed'
+# runtime capabilities of selector-only processes and of union-template companions
+_SELECTOR = 'rusticol.recurrence-selector-only-fc.v1'
+_UNIONS = 'rusticol.recurrence-pattern-resolved-companion.v1'
 
 
 def _edit_run_card(path, gridpack=False, output_format=None, merging=None,
@@ -209,14 +212,31 @@ class MG7AmplicolTest(unittest.TestCase):
                       for group in groups['groups'] for member in group['members'])
         return groups['schema_version'], len(groups['groups']), crossed
 
+    def capabilities(self, run_dir):
+        """The required runtime capabilities of each process of the full-colour
+        and the leading-colour artifact."""
+        capabilities = {}
+        for accuracy in ('full', 'lc'):
+            artifact, = glob.glob(pjoin(run_dir, 'SubProcesses', 'A*', accuracy))
+            with open(pjoin(artifact, 'artifact.json')) as stream:
+                capabilities[accuracy] = [process['required_runtime_capabilities']
+                                          for process in json.load(stream)['processes']]
+        return capabilities
+
     def test_pp_jjj(self):
         """Quark lines and the expansion of the multiparticle labels, with the
-        default crossed flavour unions in the leading-colour artifact: 3 programs
-        instead of 7."""
+        default crossed flavour unions in the leading-colour artifact (3 programs
+        instead of 7) and the default selector-only full-colour artifact, whose
+        union templates are selector-only through their companion."""
         madmatrix = self.run_mg7('mm', ['p p > j j j'])[:2]
         amplicol = self.run_mg7('amp', ['p p > j j j [amplicol]'])
         self.assert_compatible(amplicol[:2], madmatrix)
         self.assertEqual(self.lc_groups(amplicol[2]), (2, 3, True))
+        capabilities = self.capabilities(amplicol[2])
+        self.assertEqual(len(capabilities['full']), 7)
+        self.assertTrue(all(_SELECTOR in caps for caps in capabilities['full']))
+        self.assertEqual(sum(_UNIONS in caps for caps in capabilities['full']), 3)
+        self.assertFalse(any(_SELECTOR in caps for caps in capabilities['lc']))
 
     def test_pp_jjj_uncrossed(self):
         """Uncrossed flavour unions (the same-seed reference of the docs): 7
@@ -227,26 +247,18 @@ class MG7AmplicolTest(unittest.TestCase):
         self.assert_compatible(amplicol[:2], madmatrix)
         self.assertEqual(self.lc_groups(amplicol[2]), (1, 7, False))
 
-    def test_pp_jjj_selector_only(self):
-        """A full-colour artifact with only its one-helicity-per-point programs
-        (union templates included), and the same cross section."""
+    def test_pp_jjj_helicity_summed(self):
+        """A full-colour artifact that keeps its helicity-summed programs
+        ('amplicol_selector_only_full_colour False'), and the same cross
+        section."""
         madmatrix = self.run_mg7('mm', ['p p > j j j'])[:2]
         amplicol = self.run_mg7('amp', ['p p > j j j [amplicol]'],
-                                options=['amplicol_selector_only_full_colour True'])
+                                options=['amplicol_selector_only_full_colour False'])
         self.assert_compatible(amplicol[:2], madmatrix)
-        selector = 'rusticol.recurrence-selector-only-fc.v1'
-        unions = 'rusticol.recurrence-pattern-resolved-companion.v1'
-        capabilities = {}
-        for accuracy in ('full', 'lc'):
-            artifact, = glob.glob(pjoin(amplicol[2], 'SubProcesses', 'A*', accuracy))
-            with open(pjoin(artifact, 'artifact.json')) as stream:
-                capabilities[accuracy] = [process['required_runtime_capabilities']
-                                          for process in json.load(stream)['processes']]
+        capabilities = self.capabilities(amplicol[2])
         self.assertEqual(len(capabilities['full']), 7)
-        self.assertTrue(all(selector in caps for caps in capabilities['full']))
-        # the union templates are selector-only through their companion
-        self.assertEqual(sum(unions in caps for caps in capabilities['full']), 3)
-        self.assertFalse(any(selector in caps for caps in capabilities['lc']))
+        self.assertFalse(any(_SELECTOR in caps for caps in capabilities['full']))
+        self.assertFalse(any(_UNIONS in caps for caps in capabilities['full']))
 
     def test_gg_ttxg(self):
         """Massive quarks in the colour-ordered phase space."""

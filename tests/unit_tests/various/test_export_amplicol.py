@@ -322,16 +322,16 @@ class TestExporterOptions(unittest.TestCase):
             self.assertTrue(kwargs['flavor_unions'])
             self.assertTrue(kwargs['flavor_union_crossing'])
 
-    def test_selector_only_is_off_by_default(self):
+    def test_selector_only_is_on_by_default(self):
         import madgraph.interface.madgraph_interface as interface
         defaults = dict(interface.MadGraphCmd.options_madgraph)
-        self.assertIs(defaults['amplicol_selector_only_full_colour'], False)
+        self.assertIs(defaults['amplicol_selector_only_full_colour'], True)
         for options in ({}, defaults):
-            self.assertFalse(self.exported(options)['selector_only_full_colour'])
+            self.assertTrue(self.exported(options)['selector_only_full_colour'])
 
     def test_selector_only_follows_the_option(self):
-        kwargs = self.exported({'amplicol_selector_only_full_colour': True})
-        self.assertTrue(kwargs['selector_only_full_colour'])
+        kwargs = self.exported({'amplicol_selector_only_full_colour': False})
+        self.assertFalse(kwargs['selector_only_full_colour'])
         self.assertTrue(kwargs['flavor_union_crossing'])
 
     def test_crossing_follows_the_option(self):

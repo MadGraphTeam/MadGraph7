@@ -4345,7 +4345,7 @@ class MadGraphCmd(HelpToCmd, CheckValidForCmd, CompleteForCmd, CmdExtended):
                           'merge_quartic_vertices': False,
                           'amplicol_flavor_unions': True,
                           'amplicol_flavor_union_crossing': True,
-                          'amplicol_selector_only_full_colour': False
+                          'amplicol_selector_only_full_colour': True
                         }
 
     options_madevent = {'automatic_html_opening':True,
@@ -13832,8 +13832,8 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         """Set whether the full-colour [amplicol] artifact keeps only the programs
         that evaluate one helicity per point, which is all the event generation
         needs (pyamplicol generation.selector_only_full_colour). This shortens the
-        full-colour generation; the matrix elements agree with those of the default
-        artifact to rounding. Default: False.
+        full-colour generation; the matrix elements agree with those of the
+        helicity-summed artifact to rounding. Default: True.
         """
         args = ['amplicol_selector_only_full_colour'] + args
         self.check_set(args)
