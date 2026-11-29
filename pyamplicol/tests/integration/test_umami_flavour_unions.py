@@ -9,7 +9,8 @@ included. The full-colour target may have flavour unions too. With
 process.flavor_union_crossing, leading-colour members may also be crossed
 (sign-flipped momenta, helicities flipped by rho). A selector-only full-colour
 union target (MG7 with generation.selector_only_full_colour) gives the same
-ratios.
+ratios, crossed too: its crossed flavour rows and switch targets give the
+ratios and draws of the uncrossed target, and wrong signs are refused.
 """
 
 from __future__ import annotations
@@ -512,8 +513,10 @@ def _ratio_call(
     random_flavor=None,
     random_helicity=None,
     random_color=None,
+    check=True,
 ):
-    """Events are (input momenta, channel, flavour, helicity label)."""
+    """Events are (input momenta, channel, flavour, helicity label); without
+    ``check``, the call's status instead of its outputs."""
 
     count, n = len(events), len(events[0][0])
     assert (
@@ -569,6 +572,8 @@ def _ratio_call(
         (ct.c_int * len(outputs))(*(OUT[name] for name in names)),
         (ct.c_void_p * len(outputs))(*(ct.cast(v, ct.c_void_p) for v in outputs)),
     )
+    if not check:
+        return status
     assert status == 0
     return [np.array(list(o)) for o in outputs]
 
@@ -894,62 +899,345 @@ def test_crossed_reweight_tables_carry_their_signs(built):
             h == 1 or s == -1
             for s, h in zip(row.target_signs, row.target_helicity_signs, strict=True)
         )
-    # crossed switch targets (if this set's switch reaches any) carry both vectors
-    targets = tables.switch.targets
-    assert all(
-        (s is None) == (h is None)
-        for s, h in zip(
-            targets.signs or (), targets.helicity_signs or (), strict=True
+    # this set switches only its six-quark flavours, whose targets are uncrossed;
+    # crossed switch targets: the SWITCH_CROSSING tests below
+    assert tables.switch.targets.signs is None
+
+
+# Six-quark flavours, switched with three lines, whose full-colour targets are
+# crossed members (crossed switch targets) or not; the gluon-initial process
+# gives the switch its weight.
+SWITCH_CROSSING = (
+    "g g > d d~ g g",
+    "d d~ > d d d~ d~",
+    "d d~ > u s u~ s~",
+    "u u~ > d d d~ d~",
+    "d d > d d d d~",
+    "u d > u d s s~",
+)
+
+
+@pytest.fixture(scope="module")
+def crossed_switch(tmp_path_factory):
+    """One crossed LC reference; reweight providers to a selector-only
+    full-colour union target with ("on") and without ("off") FC crossing."""
+
+    config_executable = _config_executable()
+    if shutil.which("make") is None or shutil.which(os.environ.get("CC", "cc")) is None:
+        _unavailable("UMAMI integration requires make and a C compiler")
+    root = tmp_path_factory.mktemp("umami-crossed-switch")
+    artifacts = {"lc": root / "lc", "on": root / "full-on", "off": root / "full-off"}
+    names = tuple(f"s{index}" for index in range(len(SWITCH_CROSSING)))
+    with packaged_prepared_model_path(BUILTIN_SM_JIT_O2) as prepared_model:
+        for kind, path in artifacts.items():
+            Generator(
+                _config(
+                    "lc" if kind == "lc" else "full",
+                    True,
+                    crossing=kind != "off",
+                    selector_only=kind != "lc",
+                )
+            ).generate(
+                ProcessSet.from_expressions(SWITCH_CROSSING, names=names),
+                path,
+                model=ModelSource.from_path(prepared_model),
+            )
+    build = root / "build-lc"
+    _make(artifacts["lc"] / "API/umami", config_executable, f"BUILD_DIR={build}")
+    umami = [
+        (data, _library(build / data["provider"]["library"]))
+        for data in load_umami_metadata(artifacts["lc"])
+    ]
+    reweight = {}
+    for kind in ("on", "off"):
+        output = root / f"reweight-{kind}"
+        (identifier,) = write_reweight_provider(
+            artifacts["lc"], artifacts[kind], output, switch_lines=SWITCH_LINES
         )
+        _make(output, config_executable)
+        reweight[kind] = (
+            output,
+            json.loads((output / f"flavor_switch_{identifier}.json").read_text()),
+            _library(output / f"build/libreweight_{identifier}.so"),
+        )
+    yield {"root": root, "artifacts": artifacts, "umami": umami, "reweight": reweight}
+
+
+def _tables_of(directory):
+    from pyamplicol.artifacts.umami_reweight_data import decode_reweight_data
+
+    path = next(Path(directory).glob("reweight_*.rwd"))
+    return decode_reweight_data(path.read_bytes())
+
+
+def test_single_union_template_loads_its_members(tmp_path):
+    """An artifact of one stored union template keeps the generic loader (the
+    recurrence bootstrap image loads no assignments): its members route."""
+
+    artifact = tmp_path / "single"
+    with packaged_prepared_model_path(BUILTIN_SM_JIT_O2) as prepared_model:
+        Generator(_config("lc", True)).generate(
+            ProcessSet.from_expressions(
+                ("d d~ > d d d~ d~", "u u~ > d d d~ d~"), names=("t0", "t1")
+            ),
+            artifact,
+            model=ModelSource.from_path(prepared_model),
+        )
+    (process,) = json.loads((artifact / "artifact.json").read_text())["processes"]
+    stored = artifact / "processes" / process["id"]
+    assert not (stored / "recurrence-bootstrap.bin").exists()
+    (group,) = json.loads((artifact / "process-groups.json").read_text())["groups"]
+    entries = Runtime.load(artifact, process=process["id"]).flavour_union_assignments
+    assert (
+        [e["process_id"] for e in entries]
+        == [m["process_id"] for m in group["members"]]
+        == ["t0", "t1"]
     )
 
 
-@pytest.mark.parametrize(
-    "fields", [("target_helicity_signs",), ("target_signs", "target_helicity_signs")]
-)
-def test_crossed_targets_without_their_signs_are_refused(
-    built, tmp_path, fields, capfd
-):
-    """Target rows that lose rho (or sigma and rho) of crossed full-colour targets
-    fail the target load check (the core's crossing of the assignment differs)."""
+def test_crossed_switch_targets_carry_sigma_and_rho(crossed_switch):
+    """With FC crossing, switch targets routed to crossed members carry sigma and
+    rho (rho_r = 1 at uncrossed slots); without it no target is signed."""
+
+    tables = _tables_of(crossed_switch["reweight"]["on"][0])
+    targets = tables.switch.targets
+    signed = [
+        (s, h)
+        for s, h in zip(targets.signs or (), targets.helicity_signs or (), strict=True)
+        if s is not None or h is not None
+    ]
+    assert signed and len(signed) < len(targets.evaluation)
+    for sigma, rho in signed:
+        assert sigma is not None and rho is not None and -1 in sigma
+        assert all(h == 1 or s == -1 for s, h in zip(sigma, rho, strict=True))
+    assert any(row.target_signs for rows in tables.channels for row in rows)
+    tables = _tables_of(crossed_switch["reweight"]["off"][0])
+    assert tables.switch.targets.signs is None
+    assert not any(row.target_signs for rows in tables.channels for row in rows)
+
+
+def _switch_events(crossed_switch, point, count, library, handle):
+    """Per (channel, flavour, helicity) event of the LC provider with a non-zero
+    LC value (six-quark helicities mostly vanish): one staying copy and
+    ``count`` copies whose random flavours (past the staying share 1 /
+    enhancement of the provider ``library``) switch."""
+
+    documents = crossed_switch["umami"]
+    ((_, lc_library),) = documents
+    lc_handle = _handle(lc_library, crossed_switch["artifacts"]["lc"])
+    try:
+        candidates = [event for _, event in _flavour_events(documents, 0, point, True)]
+        lc = _call(
+            lc_library,
+            lc_handle,
+            [event[:3] for event in candidates],
+            helicity=[event[3] for event in candidates],
+        )[0]
+    finally:
+        assert lc_library.umami_free(lc_handle) == 0
+    candidates = [e for e, v in zip(candidates, lc, strict=True) if v > 1e-12 * max(lc)]
+    base, stay = (
+        _ratio_call(library, handle, candidates, _densities(), switch=s)[0]
+        for s in (False, True)
+    )
+    events = []
+    randoms = {"random_flavor": [], "random_helicity": [], "random_color": []}
+    grid = (np.arange(count) + 0.5) / count
+    for event, b, a in zip(candidates, base, stay, strict=True):
+        share = b / a if a > b * (1 + 1e-9) else 1.0
+        events += [event] * (count + 1)
+        randoms["random_flavor"] += [0.0, *(share + grid * (1 - share))]
+        randoms["random_helicity"] += list(np.modf(np.arange(count + 1) * 0.618034)[0])
+        randoms["random_color"] += list(np.modf(np.arange(count + 1) * math.sqrt(2))[0])
+    return events, randoms
+
+
+def test_crossed_switch_targets_equal_uncrossed_ones(crossed_switch):
+    """The same switched events against the FC target with and without crossing:
+    the same targets, helicities and colour flows, ratios at 1e-12 (crossed
+    switch targets read sigma * p and rho-flipped helicities)."""
+
+    from pyamplicol.artifacts import umami_reweight
+
+    routes = umami_reweight._target_routes(
+        load_umami_metadata(crossed_switch["artifacts"]["on"])
+    )
+    index = umami_reweight._route_index(routes, 2)
+    ((data, _),) = crossed_switch["umami"]
+    handles = {
+        kind: _handle(library, directory)
+        for kind, (directory, _, library) in crossed_switch["reweight"].items()
+    }
+    try:
+        crossed = switched = 0
+        for point in _points(2):
+            _, _, library = crossed_switch["reweight"]["off"]
+            events, randoms = _switch_events(
+                crossed_switch, point, 8, library, handles["off"]
+            )
+            draws = {}
+            for kind, (_, sidecar, library) in crossed_switch["reweight"].items():
+                ratio, target, helicity, color = _ratio_call(
+                    library, handles[kind], events, _densities(), switch=True, **randoms
+                )
+                flows = data["color_flows"] + sidecar["color_flows"]
+                assert len(data["color_flows"]) == sidecar["color_flow_offset"]
+                draws[kind] = (
+                    ratio,
+                    [None if k < 0 else tuple(sidecar["targets"][k]) for k in target],
+                    list(helicity),
+                    [_canonical_tags(flows[c]) for c in color],
+                )
+            on, off = draws["on"], draws["off"]
+            assert on[1:] == off[1:]
+            assert on[0] == pytest.approx(
+                off[0], rel=1e-12, abs=1e-12 * np.abs(off[0]).max()
+            )
+            for pdgs in on[1]:
+                if pdgs is not None:
+                    switched += 1
+                    crossed += umami_reweight._route(index, pdgs, 2)[6] is not None
+        assert switched and crossed, (switched, crossed)
+        print(f"switched draws {switched}, to crossed switch targets {crossed}")
+    finally:
+        for kind, (_, _, library) in crossed_switch["reweight"].items():
+            assert library.umami_free(handles[kind]) == 0
+
+
+def _flip_first_crossed(signs, sigma):
+    """signs with the entry at the first crossed slot of sigma negated."""
+    slot = sigma.index(-1)
+    return (*signs[:slot], -signs[slot], *signs[slot + 1 :])
+
+
+# (corruption of the crossed targets' signs, the provider's refusal)
+SIGN_CORRUPTIONS = {
+    "row rho stripped": ("rows", "rho-none", "invalid flavour helicity signs"),
+    "row sigma and rho stripped": ("rows", "both-none", "do not match the target"),
+    "row sigma flipped": ("rows", "sigma-flip", "do not match the target"),
+    "row rho flipped": ("rows", "rho-flip", "do not match the target"),
+    "switch rho stripped": ("switch", "rho-none", "invalid switch target signs"),
+    "switch sigma flipped": ("switch", "sigma-flip", "do not match the target"),
+    "switch rho flipped": ("switch", "rho-flip", "do not match the target"),
+}
+
+
+def _corrupt(sigma, rho, how):
+    if sigma is None:
+        return sigma, rho
+    return {
+        "rho-none": (sigma, None),
+        "both-none": (None, None),
+        "sigma-flip": (_flip_first_crossed(sigma, sigma), rho),
+        "rho-flip": (sigma, _flip_first_crossed(rho, sigma)),
+    }[how]
+
+
+def _lazy_targets(tables):
+    """Target processes 0 and 1 exchanged: the one with the crossed targets (0 as
+    written) is loaded at its first ratio call, not at umami_initialize."""
 
     from dataclasses import replace
 
-    from pyamplicol.artifacts.umami_reweight_data import (
-        decode_reweight_data,
-        write_reweight_data,
-    )
-
-    output = tmp_path / "stripped"
-    (identifier,) = write_reweight_provider(
-        built["artifacts"]["crossing"],
-        built["artifacts"]["full-crossing-selector"],
-        output,
-        switch_lines=SWITCH_LINES,
-    )
-    tables = decode_reweight_data((output / f"reweight_{identifier}.rwd").read_bytes())
+    swap = {0: 1, 1: 0}
+    procs = tables.target_processes
+    assert len(procs) == 2
+    procs[:] = procs[::-1]
     for rows in tables.channels:
-        rows[:] = [replace(row, **dict.fromkeys(fields)) for row in rows]
+        rows[:] = [replace(r, target_process=swap[r.target_process]) for r in rows]
+    targets = tables.switch.targets
+    for i, process in enumerate(targets.target_process):
+        targets.target_process[i] = swap[process]
+
+
+def _provider_status(crossed_switch, output, identifier, tables, capfd):
+    """(stage, status, stderr) of a provider written from ``tables``: refused at
+    umami_initialize, or the status of a ratio call over stay and switch events."""
+
+    from pyamplicol.artifacts.umami_reweight_data import write_reweight_data
+
     write_reweight_data(output, tables)
     _make(output, _config_executable())
     library = _library(output / f"build/libreweight_{identifier}.so")
-    handle = ct.c_void_p()
-    # the target load check runs at initialization or at the first evaluation
-    if library.umami_initialize(ct.byref(handle), os.fsencode(output)) != 0:
-        assert "do not match the target artifact" in capfd.readouterr().err
-        return
+    # the events (their switch shares) of the intact provider
+    directory, _, intact = crossed_switch["reweight"]["on"]
+    reference = (intact, _handle(intact, directory))
     try:
-        ((data, _),) = built["umami"]["crossing"]
-        point = _points(1)[0]
-        events = [
-            (point, channel, flavour, helicity_export(data, entry["runtime"])[0])
-            for channel, description in enumerate(data["channels"])
-            for flavour, entry in enumerate(description["processes"])
-        ]
-        with pytest.raises(AssertionError):
-            _ratio_call(library, handle, events, _densities(), switch=False)
+        events, randoms = _switch_events(crossed_switch, _points(1)[0], 2, *reference)
+    finally:
+        assert intact.umami_free(reference[1]) == 0
+    capfd.readouterr()
+    handle = ct.c_void_p()
+    status = library.umami_initialize(ct.byref(handle), os.fsencode(output))
+    if status != 0:
+        return "initialize", status, capfd.readouterr().err
+    try:
+        status = _ratio_call(
+            library, handle, events, _densities(), switch=True, check=False, **randoms
+        )
     finally:
         assert library.umami_free(handle) == 0
+    return "evaluate", status, capfd.readouterr().err
+
+
+def test_lazily_loaded_crossed_targets_evaluate(crossed_switch, tmp_path, capfd):
+    """Control of the lazy refusals below: intact signs with the crossed target
+    loaded at the first ratio call evaluate."""
+
+    artifacts = crossed_switch["artifacts"]
+    output = tmp_path / "lazy"
+    (identifier,) = write_reweight_provider(
+        artifacts["lc"], artifacts["on"], output, switch_lines=SWITCH_LINES
+    )
+    tables = _tables_of(output)
+    _lazy_targets(tables)
+    assert _provider_status(crossed_switch, output, identifier, tables, capfd)[:2] == (
+        "evaluate",
+        0,
+    )
+
+
+@pytest.mark.parametrize("lazy", [False, True], ids=["eager", "lazy"])
+@pytest.mark.parametrize("name", sorted(SIGN_CORRUPTIONS))
+def test_crossed_targets_with_wrong_signs_are_refused(
+    crossed_switch, tmp_path, name, lazy, capfd
+):
+    """Crossed flavour rows or switch targets that lose or flip sigma or rho are
+    refused by the .rwd validation (umami_initialize) or by the target load
+    check, at umami_initialize (eager) or at the first ratio call that loads
+    the crossed target (lazy), with its message."""
+
+    from dataclasses import replace
+
+    where, how, message = SIGN_CORRUPTIONS[name]
+    artifacts = crossed_switch["artifacts"]
+    output = tmp_path / "corrupted"
+    (identifier,) = write_reweight_provider(
+        artifacts["lc"], artifacts["on"], output, switch_lines=SWITCH_LINES
+    )
+    tables = _tables_of(output)
+    if where == "rows":
+        for rows in tables.channels:
+            for i, row in enumerate(rows):
+                sigma, rho = _corrupt(row.target_signs, row.target_helicity_signs, how)
+                rows[i] = replace(row, target_signs=sigma, target_helicity_signs=rho)
+    else:
+        targets = tables.switch.targets
+        pairs = [
+            _corrupt(s, h, how)
+            for s, h in zip(targets.signs, targets.helicity_signs, strict=True)
+        ]
+        targets.signs[:] = [s for s, _ in pairs]
+        targets.helicity_signs[:] = [h for _, h in pairs]
+    if lazy:
+        _lazy_targets(tables)
+    stage, status, err = _provider_status(
+        crossed_switch, output, identifier, tables, capfd
+    )
+    assert status != 0 and message in err, (name, stage, err)
+    # a stripped rho fails the validation; a load check runs when the target loads
+    expected = "initialize" if how == "rho-none" or not lazy else "evaluate"
+    assert stage == expected, (name, stage)
 
 
 def test_reweight_provider_without_signs_is_refused(built, tmp_path):

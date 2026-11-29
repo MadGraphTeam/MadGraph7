@@ -780,8 +780,9 @@ def test_crossed_members_on_the_companion_equal_their_unions_off_programs(
 ) -> None:
     """T15b: every crossed member, every template helicity mapped through rho and
     pi, through evaluate_assignments at sigma * p: 1e-12 against the member's own
-    unions-off program; then one batch mixing crossed and uncrossed members,
-    helicities and crossings against those references."""
+    unions-off program (on the default lane also helicity sums and per-helicity
+    rows); then one batch mixing crossed and uncrossed members, helicities and
+    crossings against those references."""
 
     artifact, reference_artifact = artifacts[kind], artifacts["default-u0"]
     generator = random.Random(20261129)
@@ -845,6 +846,26 @@ def test_crossed_members_on_the_companion_equal_their_unions_off_programs(
                 assert routed == pytest.approx(
                     wanted, rel=1.0e-12, abs=1.0e-12 * scale
                 ), (kind, expression, helicity)
+            if kind == "companion-x1":
+                # default lane: helicity sums and per-helicity rows take the main
+                # contracted route (J1), which J2 does not deploy
+                ids = list(template.physics.helicity_ids)
+                tolerance = 1.0e-12 * scale * len(ids)
+                summed = template.evaluate_assignments(
+                    template_points, [[index]] * count
+                )
+                per_helicity = template.evaluate_assignments(
+                    template_points, [[index]] * count, output="helicity"
+                )
+                for (total,), (values,), row in zip(
+                    summed, per_helicity, wanted_rows, strict=True
+                ):
+                    assert total == pytest.approx(
+                        sum(row.values()), rel=1.0e-12, abs=tolerance
+                    ), (kind, expression)
+                    assert list(values) == pytest.approx(
+                        [row[h] for h in ids], rel=1.0e-12, abs=1.0e-12 * scale
+                    ), (kind, expression)
         if not crossed:
             continue
         # One batch: crossed and uncrossed members, helicities and crossings mixed.
