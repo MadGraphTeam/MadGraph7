@@ -172,9 +172,11 @@ def test_a_saved_compiled_model_and_a_prepared_pack_are_never_cached(tmp_path):
     source = _json_model(tmp_path)
     compiled = loading.compile_model_source(source, cache_dir=tmp_path / "build")
     saved = Path(compiled.write(tmp_path / "saved" / "scalars.pyAmplicol-model.json"))
-    pack = tmp_path / "pack" / "scalars.pyamplicol-model"
+    # The built-in SM prepares in about 15 s (the scalars model in about 110 s).
+    builtin = loading.compile_model_source("built-in-sm", cache_dir=tmp_path / "build")
+    pack = tmp_path / "pack" / "sm.pyamplicol-model"
     pack.parent.mkdir()
-    prepare_model_bundle(compiled, pack, evaluator=EvaluatorConfig(backend="jit"))
+    prepare_model_bundle(builtin, pack, evaluator=EvaluatorConfig(backend="jit"))
     cache_dir = tmp_path / "cache"
     for path in (saved, pack):
         for _attempt in range(2):
