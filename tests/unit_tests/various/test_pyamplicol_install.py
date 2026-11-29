@@ -258,5 +258,57 @@ class TestInstalledPyamplicol(unittest.TestCase):
             self.bootstrap.check_pyamplicol_build(record)
 
 
+class TestEnsurePip(unittest.TestCase):
+    """pyamplicol/install.py and madtrex/install.py drive `python -m pip` too:
+    without pip they stop with an explanation, before doing anything, rather
+    than with a bare `No module named pip` (issue #198)."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.installers = {
+            'pyAmpliCol': install,
+            'MadtRex': load('madtrex_install', MG_ROOT / 'madtrex' / 'install.py'),
+        }
+
+    def test_missing_pip_stops_with_an_explanation(self):
+        for name, module in self.installers.items():
+            with self.subTest(name):
+                out = io.StringIO()
+                with mock.patch('importlib.util.find_spec', return_value=None), \
+                        contextlib.redirect_stdout(out):
+                    with self.assertRaises(SystemExit) as stopped:
+                        module.ensure_pip()
+                self.assertEqual(stopped.exception.code, 1)
+                self.assertIn('pip is not available', out.getvalue())
+                self.assertIn('%s is installed with pip' % name, out.getvalue())
+                self.assertIn('ensurepip', out.getvalue())
+
+    def test_present_pip_is_silent(self):
+        for name, module in self.installers.items():
+            with self.subTest(name):
+                out = io.StringIO()
+                with mock.patch('importlib.util.find_spec',
+                                return_value=object()), \
+                        contextlib.redirect_stdout(out):
+                    module.ensure_pip()
+                self.assertEqual(out.getvalue(), '')
+
+    def test_main_checks_before_anything_else(self):
+        """Not after a --clean has removed the previous installation."""
+
+        for name, module in self.installers.items():
+            with self.subTest(name):
+                with mock.patch.object(module, 'ensure_pip',
+                                       side_effect=SystemExit(1)), \
+                        mock.patch.object(module, 'clean_install_dirs',
+                                          side_effect=AssertionError('cleaned')), \
+                        mock.patch.object(module, 'ask_yes_no',
+                                          side_effect=AssertionError('prompted')), \
+                        mock.patch.object(module, 'run',
+                                          side_effect=AssertionError('ran pip')):
+                    with self.assertRaises(SystemExit):
+                        module.main(['--clean'])
+
+
 if __name__ == '__main__':
     unittest.main()

@@ -7975,7 +7975,7 @@ C
         the four gauges agree once the external W has a zero width.
 
         Every ALOHA writer refused a custom denominator with a complex mass,
-        including the axial gauge (P.PBar) P^2 of a massless vector that has
+        including the axial gauge denominator of a massless vector that has
         none; `check gauge` stopped there. With the width of an external
         particle the gauges differ by O(width/mass) (docs/auto-fd-gauge.md),
         so the card sets it to zero."""

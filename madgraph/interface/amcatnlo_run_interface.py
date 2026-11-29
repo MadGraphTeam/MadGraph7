@@ -1253,14 +1253,15 @@ class AskRunNLO(cmd.ControlSwitch):
             self.allowed_shower = ['OFF']
             return ['OFF']
         else:
-            if 'StdHEP' in self.available_module:
-                allowed = ['HERWIG6','OFF', 'PYTHIA6Q', 'PYTHIA6PT', ]
-            else:
-                allowed = ['OFF']
+            # Pythia8 first, then the other showers, OFF last
+            allowed = []
             if 'PY8' in self.available_module:
                 allowed.append('PYTHIA8')
             if 'HW7' in self.available_module:
                 allowed.append('HERWIG7')
+            if 'StdHEP' in self.available_module:
+                allowed += ['HERWIG6', 'PYTHIA6Q', 'PYTHIA6PT']
+            allowed.append('OFF')
             
             
             self.allowed_shower = allowed

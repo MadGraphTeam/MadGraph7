@@ -2277,6 +2277,11 @@ class PY8Card(ConfigFile):
         # (misc.patch_pythia8_main164_djrs); off, the plots show their sum.
         self.add_param("InternalAnalysis:jetSamples", False, hidden=True,
                                                  always_write_to_card=False)
+        # main164 (as patched by MadGraph7) fills those jet rates with the
+        # ones the MLM jet matching clustered, the event its veto looked at,
+        # rather than with every final hadron. On for an MLM sample.
+        self.add_param("InternalAnalysis:matchingDJR", False, hidden=True,
+                                                 always_write_to_card=False)
         # for MLM merging
         # -1.0 means that it will be set automatically by MadGraph7
         self.add_param("JetMatching:qCut", -1.0, always_write_to_card=False)
@@ -7408,6 +7413,65 @@ class RunCardMG7(RunCard):
             if internal not in self.hidden_param:
                 self.hidden_param.append(internal)
 
+    def bare_key_matches(self, key):
+        """The section.key names a bare `key` (as `set events 10` takes it)
+        stands for: one, several when it is ambiguous, none when unknown."""
+        key = key.lower()
+        return ['%s.%s' % (section, key)
+                for section, keys in self.toml_sections.items() if key in keys]
+
+    def do_help(self, name):
+        """Help on one parameter of the card: where it sits (its section, and
+        whether that part of the card is hidden), its current and default
+        values, the accepted values and what it does.  `name` is the
+        section.key name; RunCard.do_help answers for anything else."""
+
+        name = name.lower()
+        if name not in self.section_of:
+            return super(RunCardMG7, self).do_help(name)
+        section = self.section_of[name]
+        key = name[len(section) + 1:]
+        fmt = self.format_toml_value
+        value = self[name]
+        default = self.toml_defaults.get(name)
+        # the form `set` takes: the bare key unless another section has it
+        set_name = key if len(self.bare_key_matches(key)) == 1 else name
+
+        group = None
+        for group_name, (_sections, params) in self.option_groups.items():
+            if name in params:
+                group = group_name
+                break
+        # shown_groups: what the card writer itself shows (an enabled
+        # cluster mode, a merged sample, ...), not only `update` requests
+        if group and group not in self.shown_groups(self.option_groups):
+            where = ('hidden: `update %s` adds the [%s] options to the card'
+                     % (group, group))
+        elif name in self.hidden_param and \
+                not getattr(self, '_write_all_hidden', False):
+            where = ('hidden: written in the card only once changed, '
+                     '`update to_full` writes it')
+        else:
+            where = 'shown in the card'
+
+        out = ['%s  (section [%s], %s)' % (set_name, section, where),
+               '   current value: %s' % fmt(value)]
+        if default is not None:
+            changed = '' if value == default else '   <- changed'
+            out.append('   default value: %s%s' % (fmt(default), changed))
+        allowed = [str(v) for v in self.allowed_value.get(name, []) or []
+                   if v != '*']
+        if allowed:
+            kind = ('suggested' if '*' in self.allowed_value[name]
+                    else 'allowed')
+            out.append('   %s values: %s' % (kind, ', '.join(allowed)))
+        if self.comments.get(name):
+            out.append('   %s' % self.comments[name].replace('\n', '\n   '))
+        out.append('   to change it: set %s VALUE' % set_name)
+        text = '\n'.join(out)
+        logger.info(text)
+        return text
+
     def gzip_configuration(self):
         """The ``misc.configure_gzip`` settings given by the [run] section:
         'auto' lets misc pick pigz, and a positive thread pool size caps it."""
@@ -7524,6 +7588,10 @@ class RunCardMG7(RunCard):
             comment="include the installed madtrex package (MadtRex reweighting)")
         self.add_toml_param('gridpack', 'include_madtrex_source', False,
             comment="include the madtrex source code, built by bin/reweight if needed")
+        self.add_toml_param('gridpack', 'include_madspin', False, auto=True,
+            comment="ship MadSpin, prepared to decay the gridpack's events "
+                    "(auto: when the madspin switch of the launch is on, "
+                    "with Cards/madspin_card.dat)")
         self.add_toml_param('gridpack', 'compress', False,
             comment="compress the gridpack into a tarball")
         self.add_toml_param('gridpack', 'run_mode', "minimal",
@@ -7686,8 +7754,15 @@ class RunCardMG7(RunCard):
         #   "madevent":        follow each beam's parton line and use
         #                      (s_jlast1 s_jcentral1 s_jlast2 s_jcentral2)^(1/4),
         #                      with a separate factorisation scale per beam.
-        # Left at "clustering_mean" by default because it moves the cross
-        # section, unlike jet_scale_scheme.
+        # The defaults are mg7's MLM clustering (set mlm mg7, _MLM_MG7): FxFx's
+        # scales (clustering_mean) and measure (fxfx), reclustered as madevent
+        # does (clustering_history "madevent") along a diagram drawn from its
+        # propagators (clustering_diagram_weight "propagator"), the same for
+        # madmatrix and [amplicol]. "set mlm madevent" switches to madevent's
+        # (_MLM_MADEVENT). Over all diagrams at once (clustering_history
+        # "all_diagrams"), the fxfx measure takes the q* > q W clustering for
+        # half of the q g > W q jets, which Pythia8 then leaves unmatched: the
+        # merged jet rates of W + jets dip by 15-20 % just above qCut.
         self.add_toml_param('beam', 'scale_scheme', "clustering_mean",
             allowed=['clustering_mean', 'madevent'],
             comment="how mu_R and mu_F are read off the MLM clustering history",
@@ -7760,22 +7835,46 @@ class RunCardMG7(RunCard):
         #   "all_diagrams": the smallest-measure history over every diagram at
         #                   once, each line's flavour taken from the first
         #                   diagram that has it.
-        #   "diagram":      pick one diagram per event with probability
-        #                   proportional to its |A_i|^2 and cluster along it
-        #                   alone, with its own line flavours. Tells a VBF
-        #                   diagram's W/Z lines from gluon fusion's gluons.
+        #   "diagram":      pick one diagram per event (clustering_diagram_weight)
+        #                   and cluster along it alone, with its own line
+        #                   flavours. Tells a VBF diagram's W/Z lines from
+        #                   gluon fusion's gluons.
         #   "madevent":     keep the all_diagrams history unless it calls a
         #                   different number of legs merging jets than the
         #                   picked diagram does, as setclscales reclusters
         #                   along the integration channel.
-        # Anything but "all_diagrams" evaluates the matrix element twice per
-        # event: once for the diagram weights, once at the scales of the chosen
-        # history. Only read when dynamical_scale_choice = "mlm", which also
-        # turns phasespace.merge_subprocesses off: the clustering is built
-        # from one flavour assignment per subprocess.
-        self.add_toml_param('beam', 'clustering_history', "all_diagrams",
+        # Only read when dynamical_scale_choice = "mlm", which also turns
+        # phasespace.merge_subprocesses off: the clustering is built from one
+        # flavour assignment per subprocess.
+        self.add_toml_param('beam', 'clustering_history', "madevent",
             allowed=['all_diagrams', 'diagram', 'madevent'],
             comment="which diagrams the MLM clustering history may follow",
+            hidden=True)
+        # How "diagram" and "madevent" pick the diagram of an event, as
+        # madevent's integration channel is drawn by its single-diagram
+        # enhancement:
+        #   "amplitude":  with probability proportional to |A_i|^2 (madevent's
+        #                 sde_strategy 1). Only the matrix element knows it:
+        #                 the history is chosen after a first evaluation, whose
+        #                 result is then rescaled to the scales of that history
+        #                 (or evaluated again for mixed powers of alpha_s).
+        #                 Needs Feynman diagrams (madmatrix).
+        #   "propagator": with probability proportional to a product over the
+        #                 diagram's propagators at the event of
+        #                 (|p^2| + m^2) / ((p^2 - m^2)^2 + m^2 Gamma^2): the
+        #                 Breit-Wigner of sde_strategy = "denominators" near a
+        #                 pole, 1/|p^2| for a massless line, as such a line
+        #                 contributes to |A_i|^2. The clustering draws it from
+        #                 the momenta, before the matrix element, which then
+        #                 needs no diagram weights: it works for [amplicol]
+        #                 (the planar diagrams of the event's colour flow) and
+        #                 costs no extra evaluation.
+        #   "auto":       "amplitude" for madmatrix, "propagator" for [amplicol]
+        #                 (set mlm madevent).
+        # "propagator" by default (set mlm mg7).
+        self.add_toml_param('beam', 'clustering_diagram_weight', "propagator",
+            allowed=['auto', 'amplitude', 'propagator'],
+            comment="how clustering_history diagram / madevent picks an event's diagram",
             hidden=True)
         # Floor on mu_R and mu_F. Below the lowest Q of a PDF grid the
         # densities are undefined, so the scales are raised to it, which is
@@ -8025,7 +8124,7 @@ class RunCardMG7(RunCard):
 
         # ----------------------------- [madnis] -----------------------
         self.add_toml_param('madnis', 'enable', False, allowed=["auto", True, False], auto=True,
-            comment="train MadNIS networks to improve the sampling; auto decides by process")
+            comment="train MadNIS networks to improve the sampling; auto decides from the process, the survey and the event count")
         self.add_toml_param('madnis', 'flow_hidden_dim', 64, auto=True,
             comment="hidden units per layer of the flow subnetworks")
         self.add_toml_param('madnis', 'flow_layers', 3, auto=True,
@@ -8918,19 +9017,22 @@ class RunCardMG7(RunCard):
             items.append((key, val))
         return items
 
-    MLM_MODE_HELP = ("the mode is 'madevent' (the MLM clustering as madevent "
-                     "does it) or 'mg7' (mg7's defaults)")
+    MLM_MODE_HELP = ("the mode is 'mg7' (FxFx's scales and measure, "
+                     "reclustered as madevent does along a diagram drawn from "
+                     "its propagators, the default) or 'madevent' (the MLM "
+                     "clustering as madevent does it)")
 
     def set_mlm_mode(self, mode, user=False):
         """MLM merging (dynamical_scale_choice "mlm") with the clustering
-        options of ``mode``: "madevent" as madevent does it
-        (``_MLM_MADEVENT``), "mg7" back to the card's defaults. The merging
-        cut is left to the caller. Returns the keys set, in order."""
+        options of ``mode``: "mg7", the card's defaults (``_MLM_MG7``), with
+        FxFx's scales and measure, reclustered as madevent does along a
+        diagram drawn from its propagators; "madevent" as madevent does it
+        (``_MLM_MADEVENT``). The merging cut is left to the caller. Returns
+        the keys set, in order."""
         if mode == 'madevent':
             values = self._MLM_MADEVENT
         elif mode == 'mg7':
-            values = collections.OrderedDict(
-                (key, self.toml_defaults[key]) for key in self._MLM_MODE_KEYS)
+            values = self._MLM_MG7
         else:
             raise InvalidCmd('set mlm %s: %s' % (mode, self.MLM_MODE_HELP))
         self.set('scale.dynamical_scale_choice', 'mlm', user=user)
@@ -9017,8 +9119,9 @@ class RunCardMG7(RunCard):
             put('cuts.max_jet_flavor', flavours)
 
         elif name == 'mlm':
-            # "set mlm madevent": MLM merging with every clustering option
-            # at madevent's choice; "set mlm mg7": with mg7's defaults
+            # "set mlm mg7": MLM merging with mg7's clustering (the
+            # defaults); "set mlm madevent": with every clustering option at
+            # madevent's choice
             for key in self.set_mlm_mode(text.lower(), user=True):
                 changes[key] = self[key]
             # no merging cut, no merged sample: take madevent's default
@@ -10255,18 +10358,37 @@ class RunCardMG7(RunCard):
     # setclscales' hard-coded 2 GeV floor. jet_radius, max_jet_flavor and
     # mlm_shower_start are not here: madevent has them as run_card
     # parameters too (d, maxjetflavor, mlm_shower_start).
+    # The diagram madevent reclusters along is its integration channel's,
+    # drawn with |A_i|^2 (sde_strategy 1): "auto" draws it with |A_i|^2 for
+    # madmatrix, from the propagators for [amplicol], which has no
+    # single-diagram weights.
     _MLM_MADEVENT = collections.OrderedDict([
         ('beam.scale_scheme', 'madevent'),
         ('beam.clustering_measure', 'madevent'),
         ('beam.clustering_history', 'madevent'),
+        ('beam.clustering_diagram_weight', 'auto'),
         ('beam.jet_scale_scheme', 'production'),
         ('beam.parton_line_scheme', 'goodjet'),
         ('beam.alphas_reweighting', 'per_vertex'),
         ('beam.pdf_reweighting', True),
         ('scale.min_scale', 2.0),
     ])
-    # what set_mlm_mode('mg7') puts back to the card's defaults
-    _MLM_MODE_KEYS = tuple(_MLM_MADEVENT) + ('beam.clustering_mean_pdf_ladder',)
+    # set_mlm_mode('mg7'), the card's defaults: FxFx's scales and measure,
+    # reclustered as madevent does along a diagram drawn from its propagators,
+    # with no matrix-element input (one evaluation per event, the same for
+    # madmatrix and [amplicol])
+    _MLM_MG7 = collections.OrderedDict([
+        ('beam.scale_scheme', 'clustering_mean'),
+        ('beam.clustering_measure', 'fxfx'),
+        ('beam.clustering_history', 'madevent'),
+        ('beam.clustering_diagram_weight', 'propagator'),
+        ('beam.jet_scale_scheme', 'production'),
+        ('beam.parton_line_scheme', 'goodjet'),
+        ('beam.alphas_reweighting', 'per_vertex'),
+        ('beam.pdf_reweighting', True),
+        ('beam.clustering_mean_pdf_ladder', True),
+        ('scale.min_scale', 2.0),
+    ])
     # LO dynamical_scale_choice (int) -> MG7 string
     _LO_DYNSCALE_MAP = {1: 'transverse_energy', 2: 'transverse_mass',
                         3: 'half_transverse_mass', 4: 'partonic_energy'}
