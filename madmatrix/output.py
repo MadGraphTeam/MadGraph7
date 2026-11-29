@@ -609,16 +609,28 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
                 squared_orders = [[]]
             local_orders[real_number] = squared_orders
             split = export_v4.split_order_tables(matrix_element)
+            # The libraries compute their couplings from G alone, at the
+            # param-card MU_R, and the bridge only restores the powers of
+            # g and e: a real ME that depends on MU_R beyond alpha_s (MU_R
+            # dependent couplings, masses or widths, running elements of the
+            # model) must keep the Fortran ME, which runs them per event.
+            scale = ProcessExporterMadMatrixStandalone.scale_dependence(
+                matrix_element)
+            if scale:
+                logger.warning(
+                    'NLO real %s depends on the renormalisation scale beyond '
+                    'alpha_s (%s): it keeps the Fortran matrix element for '
+                    'every nlo_real_backend.', directory, ', '.join(scale))
             reals.append({
                 'id': real_number,
                 'library_process_id': directory,
                 'local_flavours': process_exporter.physical_flavor_rows(),
                 'local_squared_orders': squared_orders,
                 'backend_capabilities': {
-                    'scalar': True,
-                    'simd': True,
-                    'cuda': not split or split['nampso'] <= 1,
-                    'hip': not split or split['nampso'] <= 1,
+                    'scalar': not scale,
+                    'simd': not scale,
+                    'cuda': not scale and (not split or split['nampso'] <= 1),
+                    'hip': not scale and (not split or split['nampso'] <= 1),
                 },
                 'process_fingerprint': process_exporter.process_fingerprint(),
             })
@@ -794,11 +806,27 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         real_count = len(manifest['real_matrix_elements'])
 
         capability_lines = []
+        # Real MEs that no backend may evaluate (scalar is false only when
+        # the ME depends on MU_R beyond alpha_s, see generate_real_processes)
+        for real in manifest['real_matrix_elements']:
+            if real['backend_capabilities'].get('scalar', True):
+                continue
+            rows = [str(row['fks_row']) for row in manifest['fks_rows']
+                    if row['real_me_id'] == real['id']]
+            capability_lines.extend([
+                '    real_unavailable(%d) = .true.' % real['id'],
+                '    write(*,\'(A,I0,A)\') &',
+                '      "MG7 NLO real Fortran fallback: real_me_id=", %d, &' %
+                real['id'],
+                '      ", fks_rows=%s, reason=scale dependence beyond alpha_s"' %
+                ','.join(rows),
+            ])
         for backend in ('cuda', 'hip'):
             capability_lines.append(
                 '    if (trim(backend) == "%s") then' % backend)
             for real in manifest['real_matrix_elements']:
-                if real['backend_capabilities'][backend]:
+                if real['backend_capabilities'][backend] or \
+                        not real['backend_capabilities'].get('scalar', True):
                     continue
                 rows = [str(row['fks_row']) for row in manifest['fks_rows']
                         if row['real_me_id'] == real['id']]
