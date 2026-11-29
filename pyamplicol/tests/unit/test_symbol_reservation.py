@@ -1375,13 +1375,18 @@ seen["saved"] = saved
 import pyamplicol
 from pyamplicol.api.errors import SymbolTableError
 
+# Imported before the timer: on a loaded machine the import of the public
+# services alone can take longer than the timer, and the alarm must fire in
+# the reservation.
+reserve_symbols = pyamplicol.reserve_symbols
+
 
 def handler(signum, frame):
     # A user's handler, run on the main thread while it waits for the
     # reservation (which runs on the helper thread).
     seen["busy"] = reservation._STATE["owner"] is not None
     for name, call in (
-        ("reserve_symbols", pyamplicol.reserve_symbols),
+        ("reserve_symbols", reserve_symbols),
         ("load", lambda: reservation.load_expression(c53)),
     ):
         try:
@@ -1394,7 +1399,7 @@ def handler(signum, frame):
 
 signal.signal(signal.SIGALRM, handler)
 signal.setitimer(signal.ITIMER_REAL, 0.3)
-pyamplicol.reserve_symbols()
+reserve_symbols()
 signal.setitimer(signal.ITIMER_REAL, 0)
 seen["published"] = reservation.published()
 seen["after"] = reservation.load_expression(c53).to_canonical_string()
