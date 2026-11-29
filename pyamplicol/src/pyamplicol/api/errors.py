@@ -3,7 +3,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from pyamplicol.config.errors import ConfigurationError, PyAmpliColError
+from pyamplicol.config.errors import (
+    ConfigurationError,
+    PyAmpliColError,
+    SymbolTableError,
+    SymbolTableForkError,
+)
 
 if TYPE_CHECKING:
     from .virtual_results import VirtualFailureDiagnostic, VirtualVerificationDiagnostic
@@ -174,27 +179,6 @@ class NativePlatformError(DependencyError):
         self.required = required
         self.found = found
         self.missing = missing
-
-
-class SymbolTableError(PyAmpliColError):
-    """This process's Symbolica symbol table cannot hold pyAmpliCol's aligned
-    symbol blocks (the scalar predicates and the canonical symbols, whose
-    ids must be consecutive from a multiple of 2^16 so that generated
-    records do not depend on the process history).
-
-    Raised, never a wrong value, when a stored Symbolica state or expression
-    naming those symbols was loaded with Symbolica directly before
-    pyAmpliCol reserved them, when another thread created Symbolica symbols
-    during the one-time reservation, or when a pool cannot grow past a name
-    a load put out of place. The message names the cause; a fresh process
-    is needed (``pyamplicol.reserve_symbols()`` reserves the blocks early).
-    """
-
-
-class SymbolTableForkError(SymbolTableError):
-    """This process was forked while another thread of its parent was
-    reserving pyAmpliCol's aligned symbol blocks: its symbol table holds
-    part of them."""
 
 
 class ResourceExhaustedError(PyAmpliColError):

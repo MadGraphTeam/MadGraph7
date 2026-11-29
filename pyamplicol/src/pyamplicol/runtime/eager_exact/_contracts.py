@@ -17,6 +17,7 @@ from pyamplicol._internal.versions import (
 from pyamplicol.api.errors import ArtifactError, CompatibilityError, EvaluationError
 from pyamplicol.artifacts.manifest import ArtifactManifest, PayloadRecord
 from pyamplicol.artifacts.security import confined_path, normalize_relative_path
+from pyamplicol.config.errors import SymbolTableError
 from pyamplicol.generation.eager_tables import (
     EAGER_PLAN_ABI,
     EAGER_RUNTIME_CAPABILITY,
@@ -376,6 +377,8 @@ class _LazyExactKernel:
         try:
             raw_outputs = evaluator.evaluate(values, precision)
         except (ArtifactError, CompatibilityError, EvaluationError):
+            raise
+        except SymbolTableError:
             raise
         except Exception as exc:
             raise EvaluationError(

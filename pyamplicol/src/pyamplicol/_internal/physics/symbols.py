@@ -34,6 +34,9 @@ def _before_creation() -> None:
     # creates its blocks through this registry).
     if not reservation.published():
         reservation.reserve()
+    # On the thread that is claiming a block (a signal handler, a callback
+    # of Symbolica): refused, as the symbol would land among the block's.
+    reservation._refuse_reentry("creating a Symbolica symbol")
 
 
 def _construct_symbol(qualified_name: str, *, is_real: bool) -> Any:

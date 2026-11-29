@@ -28,6 +28,7 @@ from pyamplicol.api.protocols import Momenta
 from pyamplicol.api.results import ResolvedEvaluation
 from pyamplicol.artifacts import load_manifest
 from pyamplicol.artifacts.security import confined_path, normalize_relative_path
+from pyamplicol.config.errors import SymbolTableError
 from pyamplicol.runtime._color_topology_exact import (
     apply_exact_color_replay_input_mapping,
     parse_exact_color_topology_replay,
@@ -379,6 +380,8 @@ class _ExactEvaluator:
                 input_len=raw_leaf_input_len,
                 evaluator=load_state(state),
             )
+        except SymbolTableError:
+            raise
         except Exception as exc:
             if isinstance(exc, ArtifactError):
                 raise
@@ -406,6 +409,8 @@ class _ExactEvaluator:
         if self.evaluator is not None:
             try:
                 result = self.evaluator.evaluate_complex_with_prec(values, precision)
+            except SymbolTableError:
+                raise
             except Exception as exc:
                 raise EvaluationError(
                     f"Symbolica high-precision evaluator failed: {exc}"
@@ -477,6 +482,8 @@ class _ExactExpressionEvaluator:
                 )
                 for expression in self._expressions
             )
+        except SymbolTableError:
+            raise
         except Exception as exc:
             raise EvaluationError(f"exact parameter derivation failed: {exc}") from exc
         return tuple(
@@ -509,6 +516,8 @@ class _ExactExpressionEvaluator:
                 ).to_decimal_tuple()
                 for expression in self._expressions
             )
+        except SymbolTableError:
+            raise
         except Exception as exc:
             raise EvaluationError(
                 f"double-double parameter derivation failed: {exc}"

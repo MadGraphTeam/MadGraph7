@@ -6,6 +6,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any, Literal, TypeAlias, cast
 
+from pyamplicol.config.errors import SymbolTableError
+
 from .._internal.physics.symbols import UFO_HEAD, symbols
 from ..api.errors import ModelError
 from ._physics_ir import (
@@ -129,6 +131,8 @@ def _constant_quantum_number_expression(
     _sym._ensure_symbolica()
     try:
         parsed = _sym.E(expression)
+    except SymbolTableError:
+        raise
     except Exception as exc:
         raise ValueError(f"{context} is not a valid Symbolica expression") from exc
     # Symbolica may expose built-in constants such as pi or the Euler constant

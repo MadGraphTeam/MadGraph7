@@ -52,6 +52,7 @@ from pyamplicol.api.results import (
 from pyamplicol.api.virtual_results import VirtualRescuePolicy
 from pyamplicol.artifacts import MANIFEST_NAME, ArtifactManifest, load_manifest
 from pyamplicol.config import R2Strategy
+from pyamplicol.config.errors import SymbolTableError
 from pyamplicol.loops.orders import canonical_order
 from pyamplicol.loops.physical_orders import BornSquaredSector
 from pyamplicol.reporting import (
@@ -135,6 +136,8 @@ def _translated_error(module: Any, error: Exception) -> Exception | None:
 def _invoke(module: Any, operation: Any, *args: Any, **kwargs: Any) -> Any:
     try:
         return operation(*args, **kwargs)
+    except SymbolTableError:
+        raise
     except Exception as exc:
         translated = _translated_error(module, exc)
         if translated is None:

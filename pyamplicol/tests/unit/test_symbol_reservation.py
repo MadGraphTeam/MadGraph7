@@ -34,6 +34,32 @@ def _probe(script: str, *arguments: object, timeout: float = 1800, env=None):
     return json.loads(run.stdout.strip().splitlines()[-1])
 
 
+# Shared by the probes that interrupt a claim: ``hook(name, action)`` runs
+# ``action`` in the allocator (``reservation._register``) just before it
+# creates ``name``, on the claiming thread.
+_HOOK = """
+from pyamplicol._internal.physics import reservation as _reservation
+
+_hooks = {}
+_register = _reservation._register
+
+
+def _hooked(names, attributes=None):
+    names = list(names)
+    for target, action in list(_hooks.items()):
+        if target in names:
+            cut = names.index(target)
+            first = _register(names[:cut], attributes)
+            action()
+            return first + _register(names[cut:], attributes)
+    return _register(names, attributes)
+
+
+def hook(name, action):
+    _hooks[name] = action
+    _reservation._register = _hooked
+"""
+
 # Shared by the probes: the shipped electroweak artifact, its expected
 # points, and its parameter state.
 _EW = """
@@ -207,33 +233,31 @@ def test_generations_from_two_threads_are_served_with_their_own_values(tmp_path)
 
 _SCHEDULE = (
     _EW
+    + _HOOK
     + """
 import shutil
 
 from symbolica import Expression
 
 from pyamplicol._internal import selftest_virtual_li as li
-from pyamplicol._internal.physics import reservation, symbols
+from pyamplicol._internal.physics import reservation
 from pyamplicol.api import check
 
 # A copy: the shipped card's relative model cache would land in the package.
 copy = Path(sys.argv[1]) / "li"
 shutil.copytree(li.fixture_root() / "artifact", copy)
 at_c100, checked = threading.Event(), threading.Event()
-construct = symbols._construct_symbol
 
 
-def paused(name, **options):
+def paused():
     # The loader's reservation stops after c99 of the loop block until the
     # check ran (or 20 s).
-    loader = threading.current_thread().name == "loader"
-    if loader and name == "pyamplicol_v2_canonical::c100":
+    if threading.current_thread().name == "loader":
         at_c100.set()
         checked.wait(timeout=20)
-    return construct(name, **options)
 
 
-symbols._construct_symbol = paused
+hook("pyamplicol_v2_canonical::c100", paused)
 outcome = {}
 
 
@@ -457,6 +481,7 @@ def test_callbacks_and_application_pools_are_served_while_a_generation_runs(
 
 _FORKS = (
     _EW
+    + _HOOK
     + """
 import multiprocessing
 
@@ -562,18 +587,15 @@ elif mode == "multiprocessing":
         status["child"] = process.exitcode
 elif mode == "reserving":
     # Another thread stopped in the middle of the reservation.
-    from pyamplicol._internal.physics import reservation, symbols
+    from pyamplicol._internal.physics import reservation
 
     inside, resume = threading.Event(), threading.Event()
-    construct = symbols._construct_symbol
 
-    def paused(name, **options):
-        if name == "pyamplicol_v2_canonical::c100":
-            inside.set()
-            resume.wait(bound)
-        return construct(name, **options)
+    def paused():
+        inside.set()
+        resume.wait(bound)
 
-    symbols._construct_symbol = paused
+    hook("pyamplicol_v2_canonical::c100", paused)
     reserver = threading.Thread(target=reservation.reserve)
     reserver.start()
     assert inside.wait(bound), "the reservation never started"
@@ -868,25 +890,18 @@ def test_a_direct_load_before_the_reservation_is_refused_typed(tmp_path):
     assert served["blocks"] == "aligned", served
 
 
-_FOREIGN = """
+_FOREIGN = (
+    _HOOK
+    + """
 import json
 
 from symbolica import S
 
-from pyamplicol._internal.physics import reservation, symbols
+from pyamplicol._internal.physics import reservation
 from pyamplicol.api.errors import SymbolTableError
 
-construct = symbols._construct_symbol
-
-
-def interleaved(name, **options):
-    # Another thread's own Symbolica symbol, created among the loop block's.
-    if name == "pyamplicol_v2_canonical::c300":
-        S("foreign_thread::x")
-    return construct(name, **options)
-
-
-symbols._construct_symbol = interleaved
+# Another thread's own Symbolica symbol, created among the loop block's.
+hook("pyamplicol_v2_canonical::c300", lambda: S("foreign_thread::x"))
 outcomes = []
 for _ in range(2):
     try:
@@ -903,6 +918,7 @@ except SymbolTableError as error:
     outcomes.append(f"SymbolTableError: {error}")
 print(json.dumps({"outcomes": outcomes, "published": reservation.published()}))
 """
+)
 
 
 def test_a_foreign_creation_during_the_reservation_is_refused_typed():
@@ -917,7 +933,7 @@ def test_a_foreign_creation_during_the_reservation_is_refused_typed():
     assert len(outcomes) == 3 and len(set(outcomes)) == 1, result
     assert outcomes[0].startswith("SymbolTableError: "), result
     assert "another thread created Symbolica symbols" in outcomes[0], result
-    assert "do not hold consecutive Symbolica ids" in outcomes[0], result
+    assert "do not hold the consecutive Symbolica ids" in outcomes[0], result
     assert result["published"] is False, result
 
 
@@ -1018,3 +1034,513 @@ def test_a_cache_entry_carrying_a_coefficient_rings_c1_loads_aligned(tmp_path):
     )
     assert cold["hits"] == 0, cold["hits"]
     assert hit["plan"] == cold["plan"]
+
+
+# ---------------------------------------------------------------------------
+# The allocator owns what it publishes (r5 review, 1).
+
+_SEEDED = """
+import json
+
+from symbolica import Expression, S
+
+# A user's own aligned loop canonical block, c17 declared real, created
+# before pyAmpliCol reserved anything: the ids are right, the symbols are not
+# pyAmpliCol's.
+gap = -len(Expression.get_all_symbol_names()) % (1 << 16)
+S(*[f"user_padding::p{k}" for k in range(gap)])
+for k in range(1 << 16):
+    if k == 17:
+        S(f"pyamplicol_v2_canonical::c{k}", is_real=True)
+    else:
+        S(f"pyamplicol_v2_canonical::c{k}")
+import pyamplicol
+from pyamplicol.api.errors import SymbolTableError
+from pyamplicol.loops.v2 import assemble
+
+outcomes = {}
+for name, call in (
+    ("reserve_symbols", pyamplicol.reserve_symbols),
+    ("canonical_symbols", lambda: assemble._canonical_symbols(18)),
+):
+    try:
+        call()
+        outcomes[name] = "served"
+    except SymbolTableError as error:
+        outcomes[name] = f"{type(error).__name__}: {error}"
+outcomes["pool"] = len(assemble._CANONICAL_SYMBOLS)
+print(json.dumps(outcomes))
+"""
+
+
+def test_a_preexisting_aligned_block_is_never_claimed(tmp_path):
+    """The review's seed: an aligned loop canonical block created by other
+    code before the reservation, ``c17`` declared real (a canonical stage on
+    18 complex inputs then turned ``conj(p17)`` into ``p17``, +i for -i).
+    The allocator publishes only names it first registered itself: the
+    reservation refuses with ``SymbolTableError`` naming the name, every
+    later reserving call too, and no canonical stage runs on that block."""
+
+    outcomes = _probe(_SEEDED, timeout=600)
+    assert outcomes["pool"] == 0, outcomes
+    for name in ("reserve_symbols", "canonical_symbols"):
+        assert outcomes[name].startswith("SymbolTableError: "), outcomes
+        assert "pyamplicol_v2_canonical::c0 existed" in outcomes[name], outcomes
+
+
+# ---------------------------------------------------------------------------
+# One account for growth, loads and forks (r5 review, 2).
+
+_GROWTH = (
+    _EW
+    + _HOOK
+    + """
+from symbolica import Expression, S
+
+from pyamplicol._internal.physics import reservation
+from pyamplicol.api.errors import SymbolTableError
+from pyamplicol.loops.v2 import assemble
+
+mode, folder = sys.argv[1], Path(sys.argv[2])
+result = {}
+reservation.reserve()
+
+
+def grow(count):
+    try:
+        assemble._canonical_symbols(count)
+        return "served"
+    except Exception as error:
+        return f"{type(error).__name__}: {error}"
+
+
+if mode == "load-during-growth":
+    # A load of the constant 1 while another thread is inside the claim of
+    # c65536: it waits for the claim, and is charged with nothing.
+    one = folder / "one.dat"
+    Expression.num(1).save(str(one))
+    inside, order = threading.Event(), []
+
+    def paused():
+        inside.set()
+        time.sleep(1.0)
+        order.append("claim")
+
+    hook("pyamplicol_v2_canonical::c65536", paused)
+    grower = threading.Thread(target=lambda: result.update(first=grow((1 << 16) + 1)))
+    grower.start()
+    assert inside.wait(60)
+    reservation.load_expression(one)
+    order.append("load")
+    grower.join(120)
+    result["order"] = order
+    result["capped"] = dict(reservation._STATE["capped"])
+    result["second"] = grow((1 << 17) + 1)
+elif mode == "symbol-inside-growth":
+    # An ordinary symbol created among block 1's members.
+    hook("pyamplicol_v2_canonical::c65600", lambda: S("other_code::y"))
+    result["first"] = grow((1 << 16) + 1)
+    result["again"] = grow((1 << 16) + 1)
+    result["block0"] = grow(10)
+elif mode == "c070000":
+    # A name the allocator never creates (a leading zero) is ordinary.
+    # Written by another process, so that this load registers the name.
+    import subprocess
+
+    path = folder / "c070000.dat"
+    subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys; from symbolica import S; "
+            "(S('pyamplicol_v2_canonical::c070000') + 1).save(sys.argv[1])",
+            str(path),
+        ],
+        check=True,
+    )
+    before = set(Expression.get_all_symbol_names())
+    reservation.load_expression(path)
+    added = set(Expression.get_all_symbol_names()) - before
+    result["registered"] = "pyamplicol_v2_canonical::c070000" in added
+    result["capped"] = dict(reservation._STATE["capped"])
+    result["growth"] = grow(70001)
+elif mode == "fork-in-growth":
+    # A child forked while another thread claims block 1.
+    from pyamplicol.api.errors import SymbolTableForkError
+
+    inside, resume = threading.Event(), threading.Event()
+
+    def paused():
+        inside.set()
+        resume.wait(120)
+
+    hook("pyamplicol_v2_canonical::c65537", paused)
+    grower = threading.Thread(target=lambda: result.update(parent=grow((1 << 16) + 1)))
+    grower.start()
+    assert inside.wait(60)
+    pid = os.fork()
+    if pid == 0:
+        code = 0
+        for call in (
+            lambda: __import__("pyamplicol").reserve_symbols(),
+            lambda: assemble._canonical_symbols((1 << 16) + 1),
+        ):
+            try:
+                call()
+            except SymbolTableForkError:
+                code = code * 10 + 3
+            except BaseException:
+                code = code * 10 + 1
+        os._exit(code)
+    deadline = time.monotonic() + 120
+    status = "hung"
+    while time.monotonic() < deadline:
+        done, code = os.waitpid(pid, os.WNOHANG)
+        if done:
+            status = os.waitstatus_to_exitcode(code)
+            break
+        time.sleep(0.05)
+    else:
+        os.kill(pid, 9)
+        os.waitpid(pid, 0)
+    resume.set()
+    grower.join(120)
+    result["child"] = status
+    reservation.check_aligned_ids(assemble._CANONICAL_SYMBOLS[1 << 16 : 1 << 17])
+    result["block1"] = "aligned"
+print(json.dumps(result))
+"""
+)
+
+
+def test_a_load_during_a_growth_waits_and_is_charged_with_nothing(tmp_path):
+    """A load of the constant 1 while another thread claims the block of
+    ``c65536`` (on r5 it added no name yet capped the pool): it waits for
+    the claim (one lock for claims and a load's accounting) and caps
+    nothing; the pool then grows to 2^17 + 1."""
+
+    result = _probe(_GROWTH, "load-during-growth", tmp_path, timeout=600)
+    assert result == {
+        "first": "served",
+        "order": ["claim", "load"],
+        "capped": {},
+        "second": "served",
+    }, result
+
+
+def test_a_symbol_inside_a_grown_block_is_refused_typed(tmp_path):
+    """An ordinary symbol created among the members of block 1 while it is
+    claimed (on r5 a raw ``RuntimeError``): ``SymbolTableError`` naming the
+    cause, nothing of the block published, the pool capped with that reason
+    (its next growth refused typed), block 0 served."""
+
+    result = _probe(_GROWTH, "symbol-inside-growth", tmp_path, timeout=600)
+    assert result["first"].startswith("SymbolTableError: "), result
+    assert "another thread created Symbolica symbols" in result["first"], result
+    assert result["again"].startswith("SymbolTableError: "), result
+    assert "growing it failed" in result["again"], result
+    assert result["block0"] == "served", result
+
+
+def test_only_names_the_allocator_creates_cap_a_pool(tmp_path):
+    """A load registering ``c070000`` (a name the allocator never writes)
+    caps nothing (on r5 it capped the pool for ``c70000``); the pool grows
+    past ``c70000``."""
+
+    result = _probe(_GROWTH, "c070000", tmp_path, timeout=600)
+    assert result == {"registered": True, "capped": {}, "growth": "served"}, result
+
+
+def test_a_child_forked_during_a_growth_is_refused_typed(tmp_path):
+    """A child forked while another thread claims block 1 (on r5 its
+    ``reserve_symbols`` reported success and its growth raised a raw
+    ``RuntimeError``): ``reserve_symbols`` and the growth both raise
+    ``SymbolTableForkError`` at once (exit 33); the parent's growth
+    completes and block 1 is aligned."""
+
+    result = _probe(_GROWTH, "fork-in-growth", tmp_path, timeout=600)
+    assert result == {"parent": "served", "child": 33, "block1": "aligned"}, result
+
+
+_STRESS = """
+import json, sys, threading, time
+from pathlib import Path
+
+from symbolica import S
+
+from pyamplicol._internal.physics import canonical_order, reservation
+from pyamplicol.loops.v2 import assemble
+
+folder, seconds = Path(sys.argv[1]), float(sys.argv[2])
+reservation.reserve()
+payloads = []
+for k in range(4):
+    path = folder / f"ordinary{k}.dat"
+    (S(f"stress::x{k}") * S("pyamplicol_v2_canonical::c5") + k).save(str(path))
+    payloads.append(path)
+stop = time.monotonic() + seconds
+errors, loads, grown = [], [0], {"loop": 0, "canonical": 0}
+
+
+def grower(pool, function, step):
+    count = 1 << 16
+    while time.monotonic() < stop and count < 5 * (1 << 16):
+        count += step
+        try:
+            function(count)
+            grown[pool] = count
+        except Exception as error:
+            errors.append(f"{pool}: {type(error).__name__}: {error}")
+            return
+
+
+def loader(index):
+    while time.monotonic() < stop:
+        try:
+            reservation.load_expression(payloads[index % len(payloads)])
+            loads[0] += 1
+        except Exception as error:
+            errors.append(f"load: {type(error).__name__}: {error}")
+            return
+
+
+growers = (
+    ("loop", assemble._canonical_symbols, 40000),
+    ("canonical", canonical_order.canonical_symbols, 50000),
+    ("loop", assemble._canonical_symbols, 70000),
+)
+threads = [threading.Thread(target=grower, args=arguments) for arguments in growers]
+threads += [threading.Thread(target=loader, args=(k,)) for k in range(3)]
+for thread in threads:
+    thread.start()
+for thread in threads:
+    thread.join(600)
+blocks = []
+for pool in (assemble._CANONICAL_SYMBOLS, canonical_order._POOL):
+    for start in range(0, len(pool), 1 << 16):
+        try:
+            reservation.check_aligned_ids(pool[start : start + (1 << 16)])
+            blocks.append("aligned")
+        except Exception as error:
+            blocks.append(f"{type(error).__name__}: {error}")
+print(json.dumps({
+    "errors": errors,
+    "loads": loads[0],
+    "capped": dict(reservation._STATE["capped"]),
+    "blocks": blocks,
+    "sizes": [len(assemble._CANONICAL_SYMBOLS), len(canonical_order._POOL)],
+}))
+"""
+
+
+def test_growths_and_loads_at_once_keep_every_block_owned_and_aligned(tmp_path):
+    """Three threads grow the two canonical pools while three load stored
+    expressions (ordinary names and a reserved name below the published
+    range) for several seconds: no error, every published block holds
+    consecutive ids from a multiple of 2^16, and no pool is capped (no load
+    registered a reserved name past a range)."""
+
+    result = _probe(_STRESS, tmp_path, 6.0, timeout=900)
+    assert result["errors"] == [], result
+    assert result["loads"] > 0, result
+    assert result["capped"] == {}, result
+    assert result["blocks"] and set(result["blocks"]) == {"aligned"}, result
+    assert result["sizes"][0] > 1 << 16 and result["sizes"][1] > 1 << 16, result
+
+
+# ---------------------------------------------------------------------------
+# Re-entry on the claiming thread (r5 review, 3).
+
+_ALARM = """
+import json, signal, sys
+from pathlib import Path
+
+from symbolica import S
+
+from pyamplicol._internal.physics import reservation
+
+folder = Path(sys.argv[1])
+seen = {}
+c53 = folder / "c53.dat"
+import subprocess
+# The producer (another process) saves c53 + 1 and prints its canonical form.
+saved = subprocess.run(
+    [sys.executable, "-c",
+     "import sys; from pyamplicol.loops.v2 import assemble; "
+     "e = assemble._canonical_symbols(54)[53] + 1; e.save(sys.argv[1]); "
+     "print(e.to_canonical_string())", str(c53)],
+    check=True, capture_output=True, text=True,
+).stdout.strip().splitlines()[-1]
+seen["saved"] = saved
+import pyamplicol
+from pyamplicol.api.errors import SymbolTableError
+
+
+def handler(signum, frame):
+    # A user's handler, run on the thread that is reserving.
+    seen["busy"] = reservation._STATE["busy"] is not None
+    for name, call in (
+        ("reserve_symbols", pyamplicol.reserve_symbols),
+        ("load", lambda: reservation.load_expression(c53)),
+    ):
+        try:
+            call()
+            seen[name] = "served"
+        except SymbolTableError as error:
+            seen[name] = f"{type(error).__name__}: {error}"
+
+
+signal.signal(signal.SIGALRM, handler)
+signal.setitimer(signal.ITIMER_REAL, 0.3)
+pyamplicol.reserve_symbols()
+signal.setitimer(signal.ITIMER_REAL, 0)
+seen["published"] = reservation.published()
+seen["after"] = reservation.load_expression(c53).to_canonical_string()
+print(json.dumps(seen))
+"""
+
+
+def test_a_signal_handler_during_the_reservation_is_refused_not_served(tmp_path):
+    """A real SIGALRM fires while the main thread reserves; its handler calls
+    ``reserve_symbols`` and loads a saved ``c53`` (on r5 the first reported
+    success before publication and the outer reservation then failed for
+    good). Both raise ``SymbolTableError`` at once, saying the claim is in
+    progress; the handler catches them, the outer reservation completes,
+    and the same load is then served."""
+
+    seen = _probe(_ALARM, tmp_path, timeout=600)
+    assert seen["busy"] is True, seen
+    for name in ("reserve_symbols", "load"):
+        assert seen[name].startswith("SymbolTableReentry: "), seen
+        assert "in progress" in seen[name], seen
+    assert seen["published"] is True, seen
+    # The same stored expression, loaded through the product's loader after
+    # the reservation: equal to what the producer saved.
+    assert seen["after"] == seen["saved"], seen
+    assert "pyamplicol_v2_canonical::{}::c53" in seen["saved"], seen
+
+
+# ---------------------------------------------------------------------------
+# The promised type reaches the caller (r5 review, 4).
+
+_EARLY_C53 = """
+import json, math, shutil, sys
+from pathlib import Path
+
+from symbolica import S
+
+S("pyamplicol_v2_canonical::c53")  # a user's own symbol, before any reservation
+case, out = sys.argv[1], Path(sys.argv[2])
+import pyamplicol
+from pyamplicol import Generator, ModelSource, Runtime
+from pyamplicol._internal import selftest_virtual_li as li
+from pyamplicol.api import ProcessRequest, ProcessSet, check
+from pyamplicol.config import resolve_config
+
+try:
+    if case == "generate":
+        config = resolve_config(li.card(out / "li"), base_dir=out)
+        request = ProcessRequest.parse(li.PROCESS, name=li.NAME)
+        Generator(config).generate(ProcessSet((request,)), out / "li")
+    elif case == "plan-heft":
+        Generator().plan("g g > H g g", model=ModelSource.built_in_sm_heft())
+    elif case == "check":
+        shutil.copytree(li.fixture_root() / "artifact", out / "copy")
+        check(out / "copy", points=1)
+    elif case == "compile":
+        scalars = Path(pyamplicol.__file__).parent / "assets/models/ufo/scalars"
+        ModelSource.from_path(scalars).compile(use_cache=False)
+    elif case == "evaluate32":
+        runtime = Runtime.load(Path(sys.argv[3]), process="d d~ > z g")
+        mz, energy = 91.188, 500.0
+        p = (energy * energy - mz * mz) / (2 * energy)
+        point = [
+            [250.0, 0.0, 0.0, 250.0],
+            [250.0, 0.0, 0.0, -250.0],
+            [math.sqrt(p * p + mz * mz), 0.6 * p, 0.8 * p, 0.0],
+            [p, -0.6 * p, -0.8 * p, 0.0],
+        ]
+        runtime.evaluate([point])
+        runtime.evaluate([point], precision=32)
+    elif case == "reserve":
+        pyamplicol.reserve_symbols()
+    outcome = "served"
+except Exception as error:
+    outcome = type(error).__name__
+print(json.dumps({"outcome": outcome}))
+"""
+
+
+@pytest.fixture(scope="module")
+def tree_artifact(tmp_path_factory):
+    out = tmp_path_factory.mktemp("tree") / "tree"
+    _probe(
+        "import sys, json\n"
+        "from pyamplicol import Generator\n"
+        "Generator().generate('d d~ > z g', sys.argv[1])\n"
+        "print(json.dumps({}))\n",
+        out,
+    )
+    return out
+
+
+@pytest.mark.parametrize(
+    "case", ["reserve", "generate", "plan-heft", "check", "compile", "evaluate32"]
+)
+def test_every_reserving_public_entry_raises_the_symbol_table_error_itself(
+    tmp_path, tree_artifact, case
+):
+    """With ``c53`` created by other code first, every public entry that can
+    reserve (``reserve_symbols``, a loop generation, a plan on a contact
+    model, ``check``, a UFO compile, a 32-digit evaluation of a valid tree
+    artifact whose binary64 evaluation is served) raises exactly
+    ``SymbolTableError``, never wrapped in another error (on r5 the 32-digit
+    evaluation raised ``CompatibilityError`` and the plan ``GenerationError``)."""
+
+    result = _probe(_EARLY_C53, case, tmp_path, tree_artifact, timeout=900)
+    assert result == {"outcome": "SymbolTableError"}, result
+
+
+def test_no_broad_handler_wraps_the_symbol_table_error():
+    """Every handler of the package that catches ``Exception`` (or
+    ``BaseException``, or everything) and raises another error lets
+    ``SymbolTableError`` pass first (an ``except SymbolTableError: raise``
+    before it): a new wrapper between a reservation and a public entry
+    cannot change the promised type. The reservation's own handlers record
+    the failure and are exempt."""
+
+    import ast
+
+    package = ROOT / "src" / "pyamplicol"
+    broad = {"Exception", "BaseException"}
+
+    def names(handler):
+        kind = handler.type
+        if kind is None:
+            return {"<all>"}
+        items = kind.elts if isinstance(kind, ast.Tuple) else [kind]
+        return {getattr(item, "id", getattr(item, "attr", "")) for item in items}
+
+    missing = []
+    for path in sorted(package.rglob("*.py")):
+        if path.name == "reservation.py":
+            continue
+        for node in ast.walk(ast.parse(path.read_text())):
+            if not isinstance(node, ast.Try):
+                continue
+            passed = False
+            for handler in node.handlers:
+                caught = names(handler)
+                if caught & {"SymbolTableError", "PyAmpliColError"}:
+                    passed = True
+                wraps = any(
+                    isinstance(item, ast.Raise)
+                    and item.exc is not None
+                    and not (
+                        isinstance(item.exc, ast.Name) and item.exc.id == handler.name
+                    )
+                    for item in ast.walk(ast.Module(body=handler.body, type_ignores=[]))
+                )
+                if (caught & (broad | {"<all>"})) and wraps and not passed:
+                    missing.append(f"{path.relative_to(package)}:{handler.lineno}")
+    assert missing == [], missing

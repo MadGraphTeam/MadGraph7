@@ -12,6 +12,7 @@ from typing import Protocol, TypeVar, cast
 
 from pyamplicol._internal.versions import verify_native_module
 from pyamplicol.api.errors import ArtifactError, CompatibilityError
+from pyamplicol.config.errors import SymbolTableError
 from pyamplicol.runtime.eager_exact._contracts import (
     _integer,
     _mapping,
@@ -284,6 +285,8 @@ def _native_exact_sections_loader(artifact_root: Path, process_id: str) -> objec
     try:
         return binding(os.fspath(artifact_root), process_id)
     except (ArtifactError, CompatibilityError):
+        raise
+    except SymbolTableError:
         raise
     except Exception as exc:
         raise ArtifactError(

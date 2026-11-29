@@ -9,6 +9,8 @@ from dataclasses import dataclass
 from types import SimpleNamespace
 from typing import Any, Literal, cast
 
+from pyamplicol.config.errors import SymbolTableError
+
 from .._internal.physics.symbols import symbols
 from . import compiler_symbolica as _sym
 from ._physics_ir import ContractionIR, PropagatorIR
@@ -554,6 +556,8 @@ def _reachable_flows(
                 }
             )
         )
+    except SymbolTableError:
+        raise
     except Exception as error:
         raise PreparedKernelCatalogError(
             "cannot enumerate prepared vertex flows for "
@@ -624,6 +628,8 @@ def _vertex_candidate(
             coupling_symbols=coupling_symbols,
             parameter_symbols=parameter_symbols,
         )
+    except SymbolTableError:
+        raise
     except Exception as error:
         raise PreparedKernelCatalogError(
             "cannot construct prepared vertex expression for "
@@ -975,6 +981,8 @@ def _propagator_candidate(
             chirality=state.chirality,
             propagator=metadata,
         )
+    except SymbolTableError:
+        raise
     except Exception as error:
         raise PreparedKernelCatalogError(
             "cannot construct prepared propagator expression for "

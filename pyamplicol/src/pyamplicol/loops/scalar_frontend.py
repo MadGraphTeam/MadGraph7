@@ -93,28 +93,23 @@ def scalar_predicates() -> dict[str, Any]:
 
 
 def _create_predicates() -> None:
-    """Create and verify the predicate block (``reservation.reserve`` only,
-    under its lock): padding to the next multiple of 2^16 ids, then the six
-    predicates, which must hold consecutive ids from there (predicates a
-    direct load created earlier fail this)."""
+    """Claim the predicate block (``reservation.claim``; ``reserve`` only,
+    under its lock): the six predicates, each first registered here with its
+    producer evaluation, at the consecutive ids from a multiple of 2^16."""
 
-    from symbolica import Expression
+    from .._internal.physics.reservation import claim
 
-    from .._internal.physics.reservation import check_aligned_ids
-
-    padding = -len(Expression.get_all_symbol_names()) % _PREDICATE_BLOCK
-    if padding:
-        symbols.qualified(
-            *(f"pyamplicol_scalar_v1::pad{k}" for k in range(padding)), tags=[]
-        )
-    created = {
-        name: symbols.qualified(
-            f"pyamplicol_scalar_v1::{name}", eval={"complex": _producer_predicate(name)}
-        )
-        for name in _PREDICATE_NAMES
-    }
-    check_aligned_ids(list(created.values()), _PREDICATE_BLOCK)
-    _PREDICATES.update(created)
+    heads = claim(
+        [f"pyamplicol_scalar_v1::{name}" for name in _PREDICATE_NAMES],
+        padding="pyamplicol_scalar_v1::pad",
+        attributes=[
+            {"eval": {"complex": _producer_predicate(name)}}
+            for name in _PREDICATE_NAMES
+        ],
+        padding_attributes={"tags": []},
+        size=_PREDICATE_BLOCK,
+    )
+    _PREDICATES.update(zip(_PREDICATE_NAMES, heads, strict=True))
 
 
 class ScalarFunctionLibrary:

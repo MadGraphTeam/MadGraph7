@@ -2135,11 +2135,18 @@ several threads run in parallel. Code that also loads stored Symbolica
 states or expressions with Symbolica directly should call
 `pyamplicol.reserve_symbols()` first: a state that names pyAmpliCol's
 symbols, loaded before the reservation, holds them at other ids, and the
-reservation then raises `SymbolTableError` (so does a symbol created by
-another thread's own Symbolica calls during the reservation). Nothing is
-computed on misplaced symbols. A process forked while another thread is
-reserving raises `SymbolTableForkError` at its first reservation; fork
-before or after, or use the spawn start method.
+reservation then raises `SymbolTableError`: pyAmpliCol never takes over a
+reserved name it did not create itself, whatever its id or attributes. So
+does a symbol created by another thread's own Symbolica calls during the
+reservation. Nothing is computed on foreign or misplaced symbols. A signal
+handler (or a Symbolica callback) that runs on the thread while it reserves
+must not call pyAmpliCol: such a call raises `SymbolTableError` at once,
+saying the reservation is in progress. The handler should catch it, or
+defer the work until the interrupted call returns; left uncaught, it ends
+the reservation for the process. A process forked while another thread
+reserves, or grows a block of canonical symbols, raises
+`SymbolTableForkError` at its first reservation; fork before or after, or
+use the spawn start method.
 
 ## API design notes
 

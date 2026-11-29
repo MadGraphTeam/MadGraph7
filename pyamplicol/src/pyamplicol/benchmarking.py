@@ -31,6 +31,7 @@ from pyamplicol.api.results import (
     ProcessPhysics,
 )
 from pyamplicol.config import BenchmarkConfig, RunConfig
+from pyamplicol.config.errors import SymbolTableError
 from pyamplicol.reporting import (
     ProgressEnd,
     ProgressSink,
@@ -701,6 +702,8 @@ class BenchmarkBackend:
                         message="interrupted before a complete timing block",
                     )
                 )
+            raise
+        except SymbolTableError:
             raise
         except Exception as exc:
             if self._progress is not None:

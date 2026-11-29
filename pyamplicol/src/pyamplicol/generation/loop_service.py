@@ -27,6 +27,7 @@ from pyamplicol.api.errors import GenerationError, PyAmpliColError, RequestFilte
 from pyamplicol.api.requests import ProcessSet
 from pyamplicol.api.results import GenerationPlan, GenerationResult
 from pyamplicol.config import ColorContraction
+from pyamplicol.config.errors import SymbolTableError
 from pyamplicol.loops.covariant_model import with_source_repairs
 from pyamplicol.loops.model_cms import (
     COMPLEX_MASS,
@@ -2420,6 +2421,8 @@ def _generate_v2(backend, processes, output, *, model, mode, correlators):
                 )
                 phase.update(1, message=str(result.output))
         reporter.timings["total"] = time.perf_counter() - started
+    except SymbolTableError:
+        raise
     except BaseException as error:
         reporter.finish_generation(success=False, message=str(error))
         if isinstance(error, (KeyboardInterrupt, SystemExit, PyAmpliColError)):
@@ -3099,6 +3102,8 @@ def _revalidate_v2_point(
             correlations=("born", *histories),
             precision=Precision.arbitrary(DOUBLE_DOUBLE_DIGITS),
         )
+    except SymbolTableError:
+        raise
     except Exception as error:
         raise GenerationError(
             f"{miss}; its re-validation at {DOUBLE_DOUBLE_DIGITS} digits could "

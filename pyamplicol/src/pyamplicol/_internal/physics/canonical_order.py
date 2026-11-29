@@ -109,31 +109,26 @@ def _new_blocks() -> None:
     """The next block of canonical symbols; the first time, the block of
     canonical tensor heads right after it (one padding for both; about 0.7 s
     once per process). Under the reservation's lock: ``reserve`` for the
-    first, ``canonical_symbols`` past it. Built through the central
-    registry's lock, outside its cache."""
+    first, ``canonical_symbols`` past it; every name of a block first
+    registered by its claim (``reservation.claim``)."""
 
-    from symbolica import Expression
+    from pyamplicol.api.errors import SymbolTableError
 
     from .reservation import CANONICAL_NAMESPACE as POOL
-    from .reservation import publish_size
-    from .symbols import symbols
+    from .reservation import claim, publish_size
 
     def block(namespace: str, start: int, tags: list[str]) -> list[Any]:
-        padding = -len(Expression.get_all_symbol_names()) % _BLOCK
-        if padding:
-            symbols.qualified(
-                *(f"{namespace}::pad{start}_{k}" for k in range(padding)), tags=[]
-            )
-        created = list(
-            symbols.qualified(
-                *(f"{namespace}::c{start + k}" for k in range(_BLOCK)), tags=tags
-            )
+        created = claim(
+            [f"{namespace}::c{start + k}" for k in range(_BLOCK)],
+            padding=f"{namespace}::pad{start}_",
+            attributes={"tags": tags},
+            padding_attributes={"tags": []},
         )
         _check_block(created)
         for k in (0, _BLOCK - 1):
             token = _token(start + k, tensor=bool(tags))
             if created[k].to_canonical_string() != token:
-                raise RuntimeError(
+                raise SymbolTableError(
                     f"canonical symbol {created[k].to_canonical_string()} is not "
                     f"written {token}"
                 )
@@ -167,7 +162,9 @@ def _check_block(block: list[Any]) -> None:
     probe = sum((block[k] for k in _ALIGNMENT_PROBE), Expression.num(0))
     expected = sorted(_ALIGNMENT_PROBE, key=lambda k: (k % 256, k // 256))
     if [str(term) for term in probe] != [str(block[k]) for k in expected]:
-        raise RuntimeError(
+        from pyamplicol.api.errors import SymbolTableError
+
+        raise SymbolTableError(
             "canonical Symbolica symbols are not ordered by their block offset "
             f"(got {probe}): the symbol ids are misaligned or Symbolica's order "
             "changed, so compiled records would depend on the process history"

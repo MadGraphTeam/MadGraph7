@@ -739,32 +739,25 @@ def _canonical_symbols(count: int) -> list[Any]:
 
 
 def _grow_canonical_symbols(count: int) -> None:
-    """Create, check and publish (append whole) blocks of the pool until it
+    """Claim, check and publish (append whole) blocks of the pool until it
     holds ``count`` symbols, under the reservation's lock (``reserve`` for
-    block 0, ``growing`` past it)."""
-
-    from symbolica import Expression
+    block 0, ``growing`` past it): every name of a block first registered by
+    its claim (``reservation.claim``)."""
 
     from pyamplicol._internal.physics.reservation import (
         LOOP_CANONICAL_NAMESPACE,
+        claim,
         publish_size,
     )
-    from pyamplicol._internal.physics.symbols import symbols
 
     while len(_CANONICAL_SYMBOLS) < count:
         start = len(_CANONICAL_SYMBOLS)
-        padding = -len(Expression.get_all_symbol_names()) % _CANONICAL_BLOCK
-        if padding:
-            symbols.qualified(
-                *(f"pyamplicol_v2_canonical::pad{start}_{k}" for k in range(padding))
-            )
-        block = list(
-            symbols.qualified(
-                *(
-                    f"pyamplicol_v2_canonical::c{start + k}"
-                    for k in range(_CANONICAL_BLOCK)
-                )
-            )
+        block = claim(
+            [
+                f"pyamplicol_v2_canonical::c{start + k}"
+                for k in range(_CANONICAL_BLOCK)
+            ],
+            padding=f"pyamplicol_v2_canonical::pad{start}_",
         )
         _check_canonical_block(block)
         _CANONICAL_SYMBOLS.extend(block)
@@ -790,7 +783,9 @@ def _check_canonical_block(block: list[Any]) -> None:
     probe = sum((block[k] for k in _ALIGNMENT_PROBE), Expression.num(0))
     expected = sorted(_ALIGNMENT_PROBE, key=lambda k: (k % 256, k // 256))
     if [str(term) for term in probe] != [str(block[k]) for k in expected]:
-        raise RuntimeError(
+        from pyamplicol.api.errors import SymbolTableError
+
+        raise SymbolTableError(
             "canonical Symbolica symbols are not ordered by their block offset "
             f"(got {probe}): the symbol ids are misaligned or Symbolica's term "
             "order changed, so tree stages would depend on the process history"
