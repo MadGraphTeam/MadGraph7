@@ -12,7 +12,6 @@ import ast
 import hashlib
 import io
 import json
-import math
 import tokenize
 from dataclasses import dataclass
 from fractions import Fraction
@@ -20,6 +19,10 @@ from graphlib import TopologicalSorter
 from types import MappingProxyType
 from typing import Any
 
+from .._internal.physics import reservation as _reservation
+from .._internal.physics.reservation import (  # noqa: F401 (re-exported)
+    _producer_predicate,
+)
 from .._internal.physics.symbols import symbols
 
 
@@ -27,36 +30,6 @@ from .._internal.physics.symbols import symbols
 class ScalarExpression:
     value: Any
     diagnostic: Any
-
-
-def _producer_predicate(mode: str):
-    """Only mark evaluator calls; native execution rebinds fixed typed callbacks.
-
-    The binary64 implementation also defines correct ordinary producer semantics.
-    Constant calls remain in the saved exact evaluator until carrier mapping.
-    """
-
-    def predicate(args):
-        if len(args) == 1 and mode in {"real_part", "imaginary_part"}:
-            return complex(args[0].real if mode == "real_part" else args[0].imag)
-        count = 1 if mode in {"truth", "real_part", "imaginary_part"} else 2
-        if len(args) != count or any(
-            not math.isfinite(x.real) or not math.isfinite(x.imag) for x in args
-        ):
-            return complex(float("nan"))
-        if mode in {"less", "less_equal"} and any(x.imag != 0 for x in args):
-            return complex(float("nan"))
-        if mode == "truth":
-            result = args[0] != 0
-        elif mode == "equal":
-            result = args[0] == args[1]
-        elif mode == "less":
-            result = args[0].real < args[1].real
-        else:
-            result = args[0].real <= args[1].real
-        return complex(result)
-
-    return predicate
 
 
 _PREDICATE_NAMES = (
@@ -67,8 +40,8 @@ _PREDICATE_NAMES = (
     "real_part",
     "imaginary_part",
 )
-_PREDICATES: dict[str, Any] = {}
-_PREDICATE_BLOCK = 1 << 16
+# The predicate pool (``reservation.PREDICATES``, the same object).
+_PREDICATES = _reservation.PREDICATES
 
 
 def scalar_predicates() -> dict[str, Any]:
@@ -86,30 +59,9 @@ def scalar_predicates() -> dict[str, Any]:
     obtained. Aligned like the canonical blocks, they order the same way in
     every process history."""
 
-    from .._internal.physics.reservation import reserve
-
-    reserve()
+    _reservation.refuse_other_thread("pyAmpliCol's scalar predicates")
+    _reservation.reserve()
     return dict(_PREDICATES)
-
-
-def _create_predicates() -> None:
-    """Claim the predicate block (``reservation.claim``; ``reserve`` only,
-    under its lock): the six predicates, each first registered here with its
-    producer evaluation, at the consecutive ids from a multiple of 2^16."""
-
-    from .._internal.physics.reservation import claim
-
-    heads = claim(
-        [f"pyamplicol_scalar_v1::{name}" for name in _PREDICATE_NAMES],
-        padding="pyamplicol_scalar_v1::pad",
-        attributes=[
-            {"eval": {"complex": _producer_predicate(name)}}
-            for name in _PREDICATE_NAMES
-        ],
-        padding_attributes={"tags": []},
-        size=_PREDICATE_BLOCK,
-    )
-    _PREDICATES.update(zip(_PREDICATE_NAMES, heads, strict=True))
 
 
 class ScalarFunctionLibrary:

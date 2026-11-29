@@ -37,27 +37,39 @@ refusals, and ``published``, ``failed`` and the pools' sizes and caps;
 ``published`` and ``failed`` are never both set.
 
 Where a claim runs. On one helper thread per process (``_Helper``, a
-bounded-start daemon, ``_internal.threads``): the calling thread hands the
-claim over, with a copy of its context, and waits in slices. A signal
-handler running on the waiting thread runs at once; a ``KeyboardInterrupt``
-ends the wait at once while the claim completes on the helper, and a
-pyAmpliCol call made by a handler queues behind it and is served. No
-signal handler, disposition or flag is touched. A synchronous Symbolica
-callback that calls pyAmpliCol during a claim runs on the helper, finds the
-claim owned by its own thread and is refused with ``SymbolTableError``. On
-the calling thread itself (inline) when no helper may run: Symbolica in
+bounded-start daemon, ``_internal.threads``), started when this module is
+imported and Symbolica is unlocked for the package: the calling thread hands
+the claim over, with a copy of its context, and waits in slices. No signal
+handler, disposition or flag is touched: Ctrl-C, or any exception a signal
+handler raises, ends the wait at once while the claim completes on the
+helper. The claim's path is closed: on the helper, from the moment it takes
+a request to the moment it hands the result back, pyAmpliCol imports nothing
+(everything a claim runs is defined here and bound at import), starts no
+thread and takes no lock but the claim's own, so a waiting caller holds
+nothing the claim needs, whatever it was interrupted in (an import, the
+threading module's registry). Symbolica's own state lock is taken in C and
+cannot be held by an interrupted caller, except inside a Python callback that
+Symbolica itself invokes: a pyAmpliCol call from such a callback is not
+supported, and one during a claim runs on the helper, finds the claim owned
+by its own thread and is refused with ``SymbolTableError``. Calling
+pyAmpliCol from inside a Python signal handler is not a supported use either.
+
+On the calling thread itself (inline) when no helper may run: Symbolica in
 restricted mode (no licence and no package key in effect: Symbolica admits
 one thread, and a second one aborts the process; decided once per process
 by ``symbolica.is_licensed()`` asked from this module), a helper that could
-not start, or an interpreter that is finalising. Inline, a signal handler
-calling pyAmpliCol during the claim is refused like a callback, and an
-interruption in the middle of a claim's registrations leaves a partial
-block: that claim fails, and every later one refuses, typed, saying the
-reservation was interrupted and the process must be restarted. A child
-forked while a claim was in progress, in any thread, finds that claim owned
-by its parent and refuses with ``SymbolTableForkError``; a thread waiting
-for a claim in a forked child (a handler that forked) does too. No at-fork
-hook is installed.
+not start, a process forked after this module was imported (its helper is
+not started on a claim's path), or an interpreter that is finalising.
+Inline, an interruption in the middle of a claim's registrations leaves a
+partial block: that claim fails, and every later one refuses, typed, saying
+the reservation was interrupted and the process must be restarted. In
+restricted mode every allocator entry, its published fast path included,
+records the first thread that uses Symbolica through pyAmpliCol and refuses
+any other, typed, before anything touches Symbolica (``refuse_other_thread``).
+A child forked while a claim was in progress, in any thread, finds that
+claim owned by its parent and refuses with ``SymbolTableForkError``; a
+thread waiting for a claim in a forked child (a handler that forked) does
+too. No at-fork hook is installed.
 
 Beyond block 0 the allocators grow a pool lazily (``grow``), each block
 claimed the same way and published only whole. A load holds the claim
@@ -78,13 +90,25 @@ pyAmpliCol is claiming them is not supported.
 from __future__ import annotations
 
 import contextvars
+import math
 import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
+from functools import wraps
 from os import PathLike
 from queue import SimpleQueue
 from threading import Lock, RLock, Thread, get_ident
 from typing import Any, Generic, TypeVar
+
+from pyamplicol.config.errors import SymbolTableError, SymbolTableForkError
+
+from .. import symbol_audit
+from ..threads import start_auxiliary
+
+try:
+    from symbolica import Evaluator, Expression, S, is_licensed
+except ImportError:  # configuration and source-only tooling without native deps
+    Evaluator = Expression = S = is_licensed = None
 
 BLOCK = 1 << 16
 PREDICATE_NAMESPACE = "pyamplicol_scalar_v1"
@@ -104,7 +128,20 @@ PREDICATE_NAMES = (
 GROWING_POOLS = (LOOP_CANONICAL_NAMESPACE, CANONICAL_NAMESPACE)
 # No name the allocator writes has more digits (a pool of 10^18 symbols).
 _INDEX_DIGITS = 18
+# Block offsets whose relative order changes under every misalignment of a
+# block by 1 to 2^16 - 1 ids (both byte boundaries and the block's end).
+_ALIGNMENT_PROBE = (0, 1, 255, 256, 257, 511, 65280, 65535)
 _R = TypeVar("_R")
+
+# The published pools, appended whole by their claims (the allocator modules
+# name the same objects: ``scalar_frontend._PREDICATES``,
+# ``assemble._CANONICAL_SYMBOLS``, ``canonical_order._POOL`` and
+# ``_TENSOR_POOL``). Everything a claim runs is defined in this module and
+# bound when it is imported, so a claim imports nothing (module docstring).
+PREDICATES: dict[str, Any] = {}
+LOOP_POOL: list[Any] = []
+CANONICAL_POOL: list[Any] = []
+TENSOR_POOL: list[Any] = []
 
 # ``owner``: the (process id, thread, what) of the claim in progress, else
 # None; written by the claim right after it takes the claim lock, cleared
@@ -122,10 +159,12 @@ _STATE: dict[str, Any] = {
     "sizes": {},
 }
 # Per process id (a child never uses its parent's): the claim lock, the
-# helper, and whether a helper may run.
+# helper, whether Symbolica is unlocked for the package (else restricted:
+# one thread), and in restricted mode the thread that uses Symbolica.
 _LOCKS: dict[int, Any] = {}
 _HELPERS: dict[int, _Helper] = {}
 _LICENSED: dict[int, bool] = {}
+_SYMBOLICA_THREADS: dict[int, int] = {}
 # How long a waiter waits before it checks again (seconds).
 _SLICE = 0.05
 # Test hooks at the steps of a claim (``_hook``): point -> callable(what).
@@ -191,14 +230,10 @@ def is_reserved_name(name: str) -> tuple[str, int] | None:
 
 
 def _symbol_table_error(message: str) -> Exception:
-    from pyamplicol.api.errors import SymbolTableError
-
     return SymbolTableError(message)
 
 
 def _forked_error(holder: tuple[int, int, str]) -> Exception:
-    from pyamplicol.api.errors import SymbolTableForkError
-
     return SymbolTableForkError(
         "this process was forked while another thread of its parent was "
         f"{holder[2]}: its Symbolica symbol table may hold part of that work. "
@@ -207,20 +242,12 @@ def _forked_error(holder: tuple[int, int, str]) -> Exception:
     )
 
 
-# The error of a call that re-enters the claim on its own thread (a private
-# ``SymbolTableError``; ``_reentry_type``).
-_REENTRY: list[type[Exception]] = []
+class SymbolTableReentry(SymbolTableError):
+    """A pyAmpliCol call on the thread that holds the claim (private)."""
 
 
 def _reentry_type() -> type[Exception]:
-    if not _REENTRY:
-        from pyamplicol.api.errors import SymbolTableError
-
-        class SymbolTableReentry(SymbolTableError):
-            """A pyAmpliCol call on the thread that holds the claim."""
-
-        _REENTRY.append(SymbolTableReentry)
-    return _REENTRY[0]
+    return SymbolTableReentry
 
 
 def _reentry_error(what: str, holder: tuple[int, int, str]) -> Exception:
@@ -249,6 +276,45 @@ def refuse_reentry(what: str) -> None:
 
 # Kept for the callers of r6.
 _refuse_reentry = refuse_reentry
+
+
+def _licensed(pid: int) -> bool:
+    """Whether Symbolica is unlocked for the package in process ``pid``
+    (decided once per process): ``symbolica.is_licensed()`` asked from this
+    module, a frame of the package, is true under a licence or pyAmpliCol's
+    library key. Otherwise Symbolica runs in restricted mode, which allows
+    one thread per process (a second one aborts the process)."""
+
+    licensed = _LICENSED.get(pid)
+    if licensed is None:
+        try:
+            licensed = is_licensed is not None and bool(is_licensed())
+        except Exception:
+            licensed = False
+        licensed = _LICENSED.setdefault(pid, licensed)
+    return licensed
+
+
+def refuse_other_thread(what: str) -> None:
+    """In Symbolica's restricted mode: record the first thread that uses
+    Symbolica through pyAmpliCol, and refuse every other one, typed, before
+    anything touches Symbolica (Symbolica would abort the process). Every
+    allocator entry calls this first, its published fast path included."""
+
+    pid = os.getpid()
+    if _licensed(pid):
+        return
+    thread = get_ident()
+    first = _SYMBOLICA_THREADS.setdefault(pid, thread)
+    if first != thread:
+        raise SymbolTableError(
+            f"{what} was called on a second thread, but Symbolica runs in "
+            "restricted mode in this process (no Symbolica licence, and "
+            "pyAmpliCol's library key is not in effect), which allows one "
+            "thread per process: pyAmpliCol already uses Symbolica on another "
+            "thread, and Symbolica would abort the process. Use a Symbolica "
+            "licence, or call pyAmpliCol from one thread only"
+        )
 
 
 def _locked(what: str, body: Callable[[], _R]) -> _R:
@@ -366,38 +432,33 @@ class _Helper:
         return job.result  # type: ignore[return-value]
 
 
-def _helper() -> _Helper | None:
-    """This process's helper, started on first use; None when claims run
-    inline (module docstring): restricted mode, a helper that could not
-    start or is still starting, an interpreter that is finalising, or a
-    call on the helper itself."""
+def _start_helper() -> None:
+    """Start this process's helper when this module is imported and
+    Symbolica is unlocked for the package (never on a claim's path: a
+    thread's start takes the threading module's registry lock, which a
+    waiting caller may hold). Its target, ``_Helper.serve``, imports
+    nothing."""
 
     pid = os.getpid()
+    if S is None or not _licensed(pid):
+        return
+    helper = _Helper(pid)
+    if _HELPERS.setdefault(pid, helper) is helper:
+        helper.thread = start_auxiliary(helper.serve, name="pyamplicol-symbol-claims")
+
+
+def _helper() -> _Helper | None:
+    """This process's helper; None when claims run inline (module
+    docstring): restricted mode, a helper that could not start, a process
+    forked after this module was imported (its helper is not started on a
+    claim's path), an interpreter that is finalising, or a call on the
+    helper itself."""
+
     if sys.is_finalizing():
         return None
-    licensed = _LICENSED.get(pid)
-    if licensed is None:
-        # Asked from this module, a frame of the package: true when a
-        # licence or pyAmpliCol's library key unlocks Symbolica here.
-        try:
-            from symbolica import is_licensed
-
-            licensed = bool(is_licensed())
-        except Exception:
-            licensed = False
-        licensed = _LICENSED.setdefault(pid, licensed)
-    if not licensed:
-        return None
-    helper = _HELPERS.get(pid)
+    helper = _HELPERS.get(os.getpid())
     if helper is None:
-        candidate = _Helper(pid)
-        helper = _HELPERS.setdefault(pid, candidate)
-        if helper is candidate:
-            from ..threads import start_auxiliary
-
-            candidate.thread = start_auxiliary(
-                candidate.serve, name="pyamplicol-symbol-claims"
-            )
+        return None
     thread = helper.thread
     if thread is None or thread.ident == get_ident():
         return None
@@ -423,19 +484,23 @@ def _fresh_failure() -> Exception:
 
 
 def _table_size() -> int:
-    from symbolica import Expression
-
     return len(Expression.get_all_symbol_names())
 
 
 def reserve() -> None:
     """Claim, verify and publish the scalar predicates and block 0 of every
     canonical pool, once per process (module docstring); a no-op once they
-    are published, refused on the thread that runs a claim."""
+    are published, refused on the thread that runs a claim (and, in
+    restricted mode, on a second thread)."""
 
-    refuse_reentry("pyAmpliCol's reservation of its aligned symbol blocks")
+    what = "pyAmpliCol's reservation of its aligned symbol blocks"
+    refuse_other_thread(what)
+    refuse_reentry(what)
     if _STATE["published"]:
         return
+    # The audit instrument's record of the symbols defined so far, on the
+    # calling thread (it takes the instrument's lock).
+    symbol_audit.at_reservation()
     _claim("reserving the aligned blocks", _reserve_claimed)
 
 
@@ -446,9 +511,6 @@ def _reserve_claimed() -> None:
         raise _fresh_failure() from None
     before = _table_size()
     try:
-        from .. import symbol_audit
-
-        symbol_audit.at_reservation()
         _create_blocks()
     except BaseException as error:
         if not isinstance(error, Exception) and _table_size() == before:
@@ -464,8 +526,6 @@ def _reserve_claimed() -> None:
 
 
 def _failure(error: BaseException) -> Exception:
-    from pyamplicol.api.errors import SymbolTableError
-
     if isinstance(error, SymbolTableError) and not isinstance(error, _reentry_type()):
         return error
     if not isinstance(error, Exception):
@@ -488,34 +548,166 @@ def _failure(error: BaseException) -> Exception:
 
 
 def _create_blocks() -> None:
-    from pyamplicol.loops.scalar_frontend import _create_predicates
-    from pyamplicol.loops.v2.assemble import _grow_canonical_symbols
-
-    from .canonical_order import _new_blocks
-
     _create_predicates()
-    _grow_canonical_symbols(BLOCK)
-    _new_blocks()
+    _grow_loop_pool(BLOCK)
+    _grow_canonical_pool(BLOCK)
+
+
+def _producer_predicate(mode: str) -> Callable[[Any], complex]:
+    """Only mark evaluator calls; native execution rebinds fixed typed callbacks.
+
+    The binary64 implementation also defines correct ordinary producer semantics.
+    Constant calls remain in the saved exact evaluator until carrier mapping.
+    """
+
+    def predicate(args: Any) -> complex:
+        if len(args) == 1 and mode in {"real_part", "imaginary_part"}:
+            return complex(args[0].real if mode == "real_part" else args[0].imag)
+        count = 1 if mode in {"truth", "real_part", "imaginary_part"} else 2
+        if len(args) != count or any(
+            not math.isfinite(x.real) or not math.isfinite(x.imag) for x in args
+        ):
+            return complex(float("nan"))
+        if mode in {"less", "less_equal"} and any(x.imag != 0 for x in args):
+            return complex(float("nan"))
+        if mode == "truth":
+            result = args[0] != 0
+        elif mode == "equal":
+            result = args[0] == args[1]
+        elif mode == "less":
+            result = args[0].real < args[1].real
+        else:
+            result = args[0].real <= args[1].real
+        return complex(result)
+
+    return predicate
+
+
+def _create_predicates() -> None:
+    """Claim the predicate block (``reserve`` only, under its claim): the six
+    predicates, each first registered here with its producer evaluation, at
+    the consecutive ids from a multiple of 2^16."""
+
+    heads = claim(
+        [f"{PREDICATE_NAMESPACE}::{name}" for name in PREDICATE_NAMES],
+        padding=f"{PREDICATE_NAMESPACE}::pad",
+        attributes=[
+            {"eval": {"complex": _producer_predicate(name)}} for name in PREDICATE_NAMES
+        ],
+        padding_attributes={"tags": []},
+    )
+    PREDICATES.update(zip(PREDICATE_NAMES, heads, strict=True))
+
+
+def _check_probe_order(block: list[Any], consequence: str) -> None:
+    """Raise unless a fresh block holds consecutive ids from a multiple of
+    2^16 (``check_aligned_ids``) and a sum of its probe symbols normalises in
+    the order of their offsets' bytes (low byte first): the order of an
+    aligned block in every process history."""
+
+    check_aligned_ids(block)
+    probe = sum((block[k] for k in _ALIGNMENT_PROBE), Expression.num(0))
+    expected = sorted(_ALIGNMENT_PROBE, key=lambda k: (k % 256, k // 256))
+    if [str(term) for term in probe] != [str(block[k]) for k in expected]:
+        raise SymbolTableError(
+            "canonical Symbolica symbols are not ordered by their block offset "
+            f"(got {probe}): the symbol ids are misaligned or Symbolica's term "
+            f"order changed, so {consequence} would depend on the process history"
+        )
+
+
+def check_loop_block(block: list[Any]) -> None:
+    """``_check_probe_order`` for a block of loop canonical symbols."""
+
+    _check_probe_order(block, "tree stages")
+
+
+def check_canonical_block(block: list[Any]) -> None:
+    """``_check_probe_order`` for a block of canonical symbols or heads."""
+
+    _check_probe_order(block, "compiled records")
+
+
+def _grow_loop_pool(count: int) -> None:
+    """Claim, check and publish (append whole) blocks of the loop canonical
+    pool until it holds ``count`` symbols (under the claim: ``reserve`` for
+    block 0, ``grow`` past it)."""
+
+    while len(LOOP_POOL) < count:
+        start = len(LOOP_POOL)
+        block = claim(
+            [f"{LOOP_CANONICAL_NAMESPACE}::c{start + k}" for k in range(BLOCK)],
+            padding=f"{LOOP_CANONICAL_NAMESPACE}::pad{start}_",
+        )
+        check_loop_block(block)
+        LOOP_POOL.extend(block)
+        publish_size(LOOP_CANONICAL_NAMESPACE, len(LOOP_POOL))
+
+
+_TENSOR_TAG = "{spenso::tensor}"
+
+
+def canonical_token(k: int, *, tensor: bool) -> str:
+    """The canonical string of canonical symbol ``k`` (checked on every
+    block)."""
+
+    if tensor:
+        return f"{CANONICAL_TENSOR_NAMESPACE}::{_TENSOR_TAG}::c{k}"
+    return f"{CANONICAL_NAMESPACE}::{{}}::c{k}"
+
+
+def _canonical_block(namespace: str, start: int, tags: list[str]) -> list[Any]:
+    created = claim(
+        [f"{namespace}::c{start + k}" for k in range(BLOCK)],
+        padding=f"{namespace}::pad{start}_",
+        attributes={"tags": tags},
+        padding_attributes={"tags": []},
+    )
+    check_canonical_block(created)
+    for k in (0, BLOCK - 1):
+        token = canonical_token(start + k, tensor=bool(tags))
+        if created[k].to_canonical_string() != token:
+            raise SymbolTableError(
+                f"canonical symbol {created[k].to_canonical_string()} is not "
+                f"written {token}"
+            )
+    return created
+
+
+def _grow_canonical_pool(count: int) -> None:
+    """Blocks of canonical symbols until the pool holds ``count``; the first
+    time, the block of canonical tensor heads right after it (one padding
+    for both; about 0.7 s once per process). Under the claim."""
+
+    while len(CANONICAL_POOL) < count:
+        CANONICAL_POOL.extend(
+            _canonical_block(CANONICAL_NAMESPACE, len(CANONICAL_POOL), [])
+        )
+        publish_size(CANONICAL_NAMESPACE, len(CANONICAL_POOL))
+        if not TENSOR_POOL:
+            TENSOR_POOL.extend(
+                _canonical_block(CANONICAL_TENSOR_NAMESPACE, 0, ["spenso::tensor"])
+            )
+
+
+_GROWTHS: dict[str, Callable[[int], None]] = {
+    LOOP_CANONICAL_NAMESPACE: _grow_loop_pool,
+    CANONICAL_NAMESPACE: _grow_canonical_pool,
+}
 
 
 def _register(
     names: Sequence[str], attributes: Mapping[str, Any] | None = None
 ) -> list[Any]:
-    """Create ``names`` with Symbolica directly, under the registry's
-    construction lock: the allocator's own creations, which never pass
-    through a trigger. Plain symbols enter the registry's cache."""
-
-    from symbolica import S
-
-    from . import symbols as registry
+    """Create ``names`` with Symbolica directly: the allocator's own
+    creations, which never pass through a trigger. No lock beside the
+    claim's (the registry's construction lock is held by product code on
+    other threads, and by a caller that waits for this claim); ``S`` holds
+    the interpreter lock for its whole call, so no other Python thread
+    creates a symbol during one."""
 
     options = dict(attributes or {})
-    with registry._construction_lock():
-        heads = [S(name, **options) for name in names]
-        if not options:
-            for name, head in zip(names, heads, strict=True):
-                registry._SYMBOL_CACHE.setdefault((name, False), head)
-    return heads
+    return [S(name, **options) for name in names]
 
 
 def _expected(head: Any, options: Mapping[str, Any]) -> str | None:
@@ -572,8 +764,6 @@ def claim(
     attributes and tags asked for. The caller holds the allocator's claim
     (``reserve`` or ``grow``). ``attributes``: one mapping for every name,
     or one per name."""
-
-    from symbolica import Expression
 
     what = f"{names[0]} ... {names[-1]}"
     table = Expression.get_all_symbol_names()
@@ -634,8 +824,6 @@ def check_aligned_ids(block: list[Any], size: int = BLOCK) -> None:
     (``Expression.get_all_symbol_names``); a listing in another order fails
     this check, it never passes it wrongly."""
 
-    from symbolica import Expression
-
     names = Expression.get_all_symbol_names()
     wanted = [symbol.get_name() for symbol in block]
     try:
@@ -650,16 +838,18 @@ def check_aligned_ids(block: list[Any], size: int = BLOCK) -> None:
         )
 
 
-def grow(pool: str, blocks: Callable[[], None]) -> None:
-    """Run ``blocks``, an allocator's claim of the next blocks of ``pool``,
-    as one claim (``_claim``): refused with ``SymbolTableError`` when the
-    pool is capped; any failure inside caps it (the names it created cannot
-    be removed) and comes out as ``SymbolTableError``, except an
-    interruption before anything was registered."""
+def grow(pool: str, count: int) -> None:
+    """Grow ``pool`` (one of ``GROWING_POOLS``) to at least ``count``
+    symbols, as one claim (``_claim``): refused with ``SymbolTableError``
+    when the pool is capped; any failure inside caps it (the names it
+    created cannot be removed) and comes out as ``SymbolTableError``, except
+    an interruption before anything was registered."""
 
-    reserve()
     what = f"growing the {pool} pool"
+    refuse_other_thread(f"the growth of the {pool} canonical symbols")
+    reserve()
     refuse_reentry(f"the growth of the {pool} canonical symbols")
+    blocks = _GROWTHS[pool]
 
     def claimed() -> None:
         reason = _STATE["capped"].get(pool)
@@ -670,12 +860,10 @@ def grow(pool: str, blocks: Callable[[], None]) -> None:
             )
         before = _table_size()
         try:
-            blocks()
+            blocks(count)
         except BaseException as error:
             if not isinstance(error, Exception) and _table_size() == before:
                 raise
-            from pyamplicol.api.errors import SymbolTableError
-
             message = (
                 str(error)
                 if isinstance(error, SymbolTableError)
@@ -712,8 +900,6 @@ def _after_load(before: int, what: str) -> None:
     symbols in id order), and no claim runs meanwhile (the caller holds the
     allocator's claim)."""
 
-    from symbolica import Expression
-
     for name in Expression.get_all_symbol_names()[before:]:
         reserved = is_reserved_name(name)
         if reserved is None or reserved[0] not in GROWING_POOLS:
@@ -728,6 +914,7 @@ def _after_load(before: int, what: str) -> None:
 
 
 def _guarded_load(what: str, load: Callable[[], _R]) -> _R:
+    refuse_other_thread(f"loading {what}")
     reserve()
     refuse_reentry(f"loading {what}")
 
@@ -745,16 +932,12 @@ def load_state(state: bytes) -> Any:
     """``symbolica.Evaluator.load(state)`` after the reservation; the only
     way the product loads a stored evaluator state."""
 
-    from symbolica import Evaluator
-
     return _guarded_load("a stored evaluator state", lambda: Evaluator.load(state))
 
 
 def load_expression(source: str | PathLike[str] | bytes) -> Any:
     """``symbolica.Expression.load(source)`` (a file or saved bytes) after
     the reservation; the only way the product loads a stored expression."""
-
-    from symbolica import Expression
 
     argument = source if isinstance(source, bytes) else os.fspath(source)
     return _guarded_load("a stored expression", lambda: Expression.load(argument))
@@ -763,8 +946,6 @@ def load_expression(source: str | PathLike[str] | bytes) -> Any:
 def reserving(function: Callable[..., _R]) -> Callable[..., _R]:
     """``function``, the entry of a subsystem that creates Symbolica symbols
     directly (not through the registry), reserving first."""
-
-    from functools import wraps
 
     @wraps(function)
     def wrapper(*args: Any, **kwargs: Any) -> _R:
@@ -776,8 +957,15 @@ def reserving(function: Callable[..., _R]) -> Callable[..., _R]:
 
 __all__ = [
     "BLOCK",
+    "CANONICAL_POOL",
+    "LOOP_POOL",
+    "PREDICATES",
     "PREDICATE_NAMES",
+    "TENSOR_POOL",
+    "canonical_token",
     "check_aligned_ids",
+    "check_canonical_block",
+    "check_loop_block",
     "claim",
     "grow",
     "is_reserved_name",
@@ -785,7 +973,10 @@ __all__ = [
     "load_state",
     "publish_size",
     "published",
+    "refuse_other_thread",
     "refuse_reentry",
     "reserve",
     "reserving",
 ]
+
+_start_helper()

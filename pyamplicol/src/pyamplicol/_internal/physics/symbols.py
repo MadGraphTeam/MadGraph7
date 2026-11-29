@@ -30,8 +30,9 @@ def _before_creation() -> None:
     # Every creation of the registry follows the reservation of the aligned
     # blocks (``reservation``): no reserved name is first registered by
     # anything but their allocator, and no product thread creates a symbol
-    # among a block's. Outside the construction lock (the reservation
-    # creates its blocks through this registry).
+    # among a block's. Outside the construction lock. In Symbolica's
+    # restricted mode, a second thread is refused first (also once published).
+    reservation.refuse_other_thread("creating a Symbolica symbol")
     if not reservation.published():
         reservation.reserve()
     # On the thread that is claiming a block (a signal handler, a callback

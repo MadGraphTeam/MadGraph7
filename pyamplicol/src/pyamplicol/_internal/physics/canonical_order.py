@@ -35,16 +35,19 @@ import re
 from collections.abc import Callable, Iterable
 from typing import Any
 
+from . import reservation as _reservation
+
 CANONICAL_NAMESPACE = "pyamplicol_canonical"
 # Tensor heads (``spenso::tensor`` tag), for tensor networks on canonical
 # symbols (``CanonicalRenaming(tensor_heads=...)``).
 CANONICAL_TENSOR_NAMESPACE = "pyamplicol_canonical_tensor"
 _BLOCK = 1 << 16
-_POOL: list[Any] = []
-_TENSOR_POOL: list[Any] = []
-# Block offsets whose relative order changes under every misalignment of the
-# block by 1 to 2^16 - 1 ids (both byte boundaries and the block's end).
-_ALIGNMENT_PROBE = (0, 1, 255, 256, 257, 511, 65280, 65535)
+# The pools of the allocator (``reservation``; the same objects), its token
+# and block check.
+_POOL: list[Any] = _reservation.CANONICAL_POOL
+_TENSOR_POOL: list[Any] = _reservation.TENSOR_POOL
+_token = _reservation.canonical_token
+_check_block = _reservation.check_canonical_block
 _POOL_TOKEN = re.compile(
     rf"(?<![\w:])({CANONICAL_NAMESPACE}|{CANONICAL_TENSOR_NAMESPACE})"
     r"::(?:\{[^{}]*\}::)?c([0-9]+)(?!\w)"
@@ -63,25 +66,20 @@ _SYMBOL_TOKEN = re.compile(
 
 def canonical_symbols(count: int) -> list[Any]:
     """The first ``count`` canonical symbols, ordered alike in every process
-    (module docstring). Each new block is checked (``_check_block``), so a
-    misaligned block or a Symbolica whose order no longer follows the id
-    bytes raises instead of silently making records depend on the process
-    history again. Block 0 is reserved with the other aligned blocks before
-    any load (``reservation``); later blocks are grown here under the
-    reservation's lock."""
+    (module docstring). Each new block is checked
+    (``reservation.check_canonical_block``), so a misaligned block or a
+    Symbolica whose order no longer follows the id bytes raises instead of
+    silently making records depend on the process history again. Block 0 is
+    reserved with the other aligned blocks before any load
+    (``reservation``); later blocks are grown by ``reservation.grow`` under
+    its claim."""
 
+    _reservation.refuse_other_thread("pyAmpliCol's canonical symbols")
     if len(_POOL) >= count:
         return _POOL[:count]
-    from .reservation import CANONICAL_NAMESPACE as POOL
-    from .reservation import grow, reserve
-
-    def blocks() -> None:
-        while len(_POOL) < count:
-            _new_blocks()
-
-    reserve()
+    _reservation.reserve()
     if len(_POOL) < count:
-        grow(POOL, blocks)
+        _reservation.grow(_reservation.CANONICAL_NAMESPACE, count)
     return _POOL[:count]
 
 
@@ -101,76 +99,9 @@ def canonical_tensor_names(count: int) -> list[Any]:
             f"a canonical renaming with tensor heads has {count} symbols; its "
             f"tensor heads share one aligned block of {_BLOCK} canonical symbols"
         )
-    from .reservation import reserve
-
-    reserve()
+    _reservation.refuse_other_thread("pyAmpliCol's canonical tensor heads")
+    _reservation.reserve()
     return _TENSOR_POOL[:count]
-
-
-def _new_blocks() -> None:
-    """The next block of canonical symbols; the first time, the block of
-    canonical tensor heads right after it (one padding for both; about 0.7 s
-    once per process). Under the reservation's lock: ``reserve`` for the
-    first, ``canonical_symbols`` past it; every name of a block first
-    registered by its claim (``reservation.claim``)."""
-
-    from pyamplicol.api.errors import SymbolTableError
-
-    from .reservation import CANONICAL_NAMESPACE as POOL
-    from .reservation import claim, publish_size
-
-    def block(namespace: str, start: int, tags: list[str]) -> list[Any]:
-        created = claim(
-            [f"{namespace}::c{start + k}" for k in range(_BLOCK)],
-            padding=f"{namespace}::pad{start}_",
-            attributes={"tags": tags},
-            padding_attributes={"tags": []},
-        )
-        _check_block(created)
-        for k in (0, _BLOCK - 1):
-            token = _token(start + k, tensor=bool(tags))
-            if created[k].to_canonical_string() != token:
-                raise SymbolTableError(
-                    f"canonical symbol {created[k].to_canonical_string()} is not "
-                    f"written {token}"
-                )
-        return created
-
-    _POOL.extend(block(CANONICAL_NAMESPACE, len(_POOL), []))
-    publish_size(POOL, len(_POOL))
-    if not _TENSOR_POOL:
-        _TENSOR_POOL.extend(block(CANONICAL_TENSOR_NAMESPACE, 0, ["spenso::tensor"]))
-
-
-def _token(k: int, *, tensor: bool) -> str:
-    """The canonical string of canonical symbol ``k`` (checked on every
-    block)."""
-
-    if tensor:
-        return f"{CANONICAL_TENSOR_NAMESPACE}::{_TENSOR_TAG}::c{k}"
-    return f"{CANONICAL_NAMESPACE}::{{}}::c{k}"
-
-
-def _check_block(block: list[Any]) -> None:
-    """Raise unless a fresh block holds consecutive ids from a multiple of
-    2^16 (``reservation.check_aligned_ids``) and a sum of its probe symbols
-    normalises in the order of their offsets' bytes (low byte first)."""
-
-    from symbolica import Expression
-
-    from .reservation import check_aligned_ids
-
-    check_aligned_ids(block)
-    probe = sum((block[k] for k in _ALIGNMENT_PROBE), Expression.num(0))
-    expected = sorted(_ALIGNMENT_PROBE, key=lambda k: (k % 256, k // 256))
-    if [str(term) for term in probe] != [str(block[k]) for k in expected]:
-        from pyamplicol.api.errors import SymbolTableError
-
-        raise SymbolTableError(
-            "canonical Symbolica symbols are not ordered by their block offset "
-            f"(got {probe}): the symbol ids are misaligned or Symbolica's order "
-            "changed, so compiled records would depend on the process history"
-        )
 
 
 def _natural_key(token: str) -> tuple[object, ...]:

@@ -3041,3 +3041,378 @@ def test_an_inline_claim_interrupted_at_any_step_is_clean_or_refused_typed(
     else:
         assert seen["retry"] == "served" and seen["growth"] == "served", seen
         assert seen["published"] is True and seen["failed"] is False, seen
+
+
+# ---------------------------------------------------------------------------
+# The claim path is closed: on the helper, a claim imports nothing, starts no
+# thread and takes no lock but its own (r10 review, item 1).
+
+_CLOSED = """
+import _thread, builtins, json, logging, os, sys, tempfile, threading
+
+mode = sys.argv[1]
+from symbolica import S
+
+from pyamplicol._internal.physics import canonical_order, symbols
+from pyamplicol._internal.physics import reservation as r
+from pyamplicol.loops.v2 import assemble
+
+pid = os.getpid()
+helper = r._HELPERS[pid].thread
+assert helper is not None and helper.is_alive()
+HELPER = helper.ident
+events = {"imports": [], "threads": [], "locks": []}
+claims = []
+folder = tempfile.mkdtemp()
+saved = os.path.join(folder, "x.dat")
+S("closed_case::x").save(saved)
+symbols._construction_lock()  # the registry's lock exists
+
+
+def on_helper():
+    return _thread.get_ident() == HELPER
+
+
+# Every import statement (``__import__``) and every module load (a finder).
+original_import = builtins.__import__
+
+
+def recording_import(name, *args, **kwargs):
+    if on_helper():
+        caller = sys._getframe(1)
+        events["imports"].append(
+            f"{name} from {caller.f_globals.get('__name__')}:{caller.f_code.co_name}"
+        )
+    return original_import(name, *args, **kwargs)
+
+
+class Finder:
+    @staticmethod
+    def find_spec(name, path=None, target=None):
+        if on_helper():
+            events["imports"].append("load " + name)
+        return None
+
+
+# Every thread start.
+original_start = threading.Thread.start
+original_new = _thread.start_new_thread
+
+
+def recording_start(self):
+    if on_helper():
+        events["threads"].append(self.name)
+    return original_start(self)
+
+
+def recording_new(*args, **kwargs):
+    if on_helper():
+        events["threads"].append("_thread.start_new_thread")
+    return original_new(*args, **kwargs)
+
+
+# Every acquisition of a known lock: those in the globals of every loaded
+# module (and one level into the dicts and lists of pyAmpliCol's modules:
+# the registry's and the audit's per-process locks), and those of every
+# logging handler; not the claim's own (``reservation._LOCKS``).
+LOCKS = (type(threading.Lock()), type(threading.RLock()), threading.Condition)
+
+
+class Recorder:
+    def __init__(self, lock, name):
+        self._lock, self._name = lock, name
+
+    def acquire(self, *args, **kwargs):
+        if on_helper():
+            events["locks"].append(self._name)
+        return self._lock.acquire(*args, **kwargs)
+
+    def release(self):
+        return self._lock.release()
+
+    def __enter__(self):
+        self.acquire()
+        return self
+
+    def __exit__(self, *exc):
+        self._lock.release()
+
+    def __getattr__(self, name):
+        return getattr(self._lock, name)
+
+
+wrapped = []
+for name, module in list(sys.modules.items()):
+    try:
+        namespace = vars(module)
+    except TypeError:
+        continue
+    ours = name.startswith("pyamplicol")
+    for attribute, value in list(namespace.items()):
+        if isinstance(value, LOCKS):
+            namespace[attribute] = Recorder(value, f"{name}.{attribute}")
+            wrapped.append(f"{name}.{attribute}")
+        elif ours and isinstance(value, dict) and not (
+            module is r and attribute == "_LOCKS"
+        ):
+            for key, item in list(value.items()):
+                if isinstance(item, LOCKS):
+                    value[key] = Recorder(item, f"{name}.{attribute}[{key!r}]")
+                    wrapped.append(f"{name}.{attribute}[...]")
+loggers = [logging.getLogger()] + [
+    logger for logger in logging.Logger.manager.loggerDict.values()
+    if isinstance(logger, logging.Logger)
+]
+for logger in loggers:
+    for handler in logger.handlers:
+        if handler.lock is not None:
+            handler.lock = Recorder(handler.lock, f"handler {handler!r}")
+            wrapped.append("a logging handler's lock")
+
+
+def claimed(what):
+    claims.append((what, on_helper()))
+    if mode == "control" and len(claims) == 1:
+        # The positive control: each instrument sees its event on the helper.
+        import json as _json  # noqa: F401
+
+        thread = threading.Thread(target=lambda: None)
+        thread.start()
+        thread.join()
+        with symbols._construction_lock():
+            pass
+
+
+# Whether the modules Symbolica itself imports when it registers a Python
+# callback (``S(name, eval=...)`` fingerprints it) are fully initialised
+# before any claim: an import of such a module is a lookup in sys.modules
+# that takes no lock.
+ready = {}
+for name in ("marshal", "types"):
+    spec = getattr(sys.modules.get(name), "__spec__", None)
+    ready[name] = name in sys.modules and not getattr(spec, "_initializing", False)
+r._HOOKS["claimed"] = claimed
+builtins.__import__ = recording_import
+sys.meta_path.insert(0, Finder())
+threading.Thread.start = recording_start
+_thread.start_new_thread = recording_new
+outcome = {}
+for label, call in (
+    ("reserve", r.reserve),
+    ("loop growth", lambda: assemble._canonical_symbols(r.BLOCK + 1)),
+    ("canonical growth", lambda: canonical_order.canonical_symbols(r.BLOCK + 1)),
+    ("load", lambda: r.load_expression(saved)),
+):
+    try:
+        call()
+        outcome[label] = "served"
+    except Exception as error:
+        outcome[label] = f"{type(error).__name__}: {error}"
+builtins.__import__ = original_import
+sys.meta_path.pop(0)
+threading.Thread.start = original_start
+_thread.start_new_thread = original_new
+r._HOOKS.clear()
+print(json.dumps({
+    "outcome": outcome,
+    "claims": [[what, here] for what, here in claims],
+    "wrapped": sorted(set(wrapped)),
+    "ready": ready,
+    "events": {key: sorted(set(value)) for key, value in events.items()},
+}))
+"""
+
+
+def test_a_claim_on_the_helper_imports_nothing_starts_no_thread_takes_no_foreign_lock():
+    """An instrumented claim: during the reservation, a growth of each pool
+    and a load, all on the helper, every import statement (``__import__``),
+    every module load (a meta-path finder), every thread start
+    (``Thread.start``, ``_thread.start_new_thread``) and every acquisition
+    of a known lock (each lock in the globals of every loaded module, in the
+    dicts of pyAmpliCol's modules, and of every logging handler; the claim's
+    own lock excepted) is recorded on the helper thread. Threads and locks:
+    empty. Imports: none by pyAmpliCol's code; the only ones are made by
+    Symbolica inside ``S(name, eval=...)`` (``reservation._register``, the
+    predicates' producer evaluations), of ``marshal`` and ``types``, both
+    fully initialised before the claim, so each is a lookup in sys.modules
+    that takes no lock (CPython takes a module's import lock only while it
+    initialises). No module is loaded. The positive control below shows each
+    instrument sees its event on the helper."""
+
+    seen = _probe(_CLOSED, "closed", timeout=900)
+    assert seen["outcome"] == {
+        "reserve": "served",
+        "loop growth": "served",
+        "canonical growth": "served",
+        "load": "served",
+    }, seen
+    assert [here for _what, here in seen["claims"]] == [True] * 4, seen
+    assert (
+        "pyamplicol._internal.physics.symbols._SYMBOL_CONSTRUCTION_LOCKS[...]"
+        in (seen["wrapped"])
+    ), seen
+    assert "threading._active_limbo_lock" in seen["wrapped"], seen
+    assert "logging._lock" in seen["wrapped"], seen
+    assert seen["events"]["threads"] == [] and seen["events"]["locks"] == [], seen
+    assert seen["ready"] == {"marshal": True, "types": True}, seen
+    # The list comprehension of ``_register`` (inlined from Python 3.12).
+    assert set(seen["events"]["imports"]) <= {
+        f"{name} from pyamplicol._internal.physics.reservation:{function}"
+        for name in ("marshal", "types")
+        for function in ("<listcomp>", "_register")
+    }, seen
+
+
+def test_the_instruments_of_the_closed_claim_see_their_events():
+    """The positive control of the instrumented claim: an import, a thread
+    start and the registry's construction lock, done by a test hook on the
+    helper inside the first claim, are each recorded."""
+
+    seen = _probe(_CLOSED, "control", timeout=900)
+    events = seen["events"]
+    assert any(name.startswith("json from") for name in events["imports"]), seen
+    assert events["threads"], seen
+    assert any("_SYMBOL_CONSTRUCTION_LOCKS" in name for name in events["locks"]), seen
+
+
+# The review's two schedules (a signal handler calling pyAmpliCol is not a
+# supported use; these two must not hang): a handler that calls
+# reserve_symbols at the return of the module loops.v2.assemble (the caller
+# holds that module's import lock), and one during threading.enumerate at
+# the first use (the caller holds threading's registry lock). A hang fails:
+# faulthandler ends the probe after 120 s.
+_SCHEDULES = """
+import faulthandler, json, signal, sys, threading
+
+case = sys.argv[1]
+from pyamplicol import reserve_symbols
+from pyamplicol._internal.physics import reservation as r
+
+seen = {}
+
+
+def handler(*_):
+    seen["limbo_lock_held"] = threading._active_limbo_lock._is_owned()
+    reserve_symbols()
+    seen["handler"] = "served"
+
+
+signal.signal(signal.SIGUSR1, handler)
+faulthandler.dump_traceback_later(120, exit=True)
+if case == "import":
+    assert "pyamplicol.loops.v2.assemble" not in sys.modules
+
+    def trace(frame, event, argument):
+        if (
+            event == "return"
+            and frame.f_code.co_name == "<module>"
+            and frame.f_code.co_filename.endswith("/loops/v2/assemble.py")
+        ):
+            sys.settrace(None)
+            seen["initializing"] = frame.f_globals["__spec__"]._initializing
+            signal.raise_signal(signal.SIGUSR1)
+        return trace
+
+    sys.settrace(trace)
+    from pyamplicol.loops.v2 import assemble  # noqa: F401
+else:
+    import inspect
+
+    source, first = inspect.getsourcelines(threading.enumerate)
+    line = next(first + i for i, text in enumerate(source) if "return list(" in text)
+
+    def trace(frame, event, argument):
+        if frame.f_code is threading.enumerate.__code__ and event == "line" and (
+            frame.f_lineno == line
+        ):
+            sys.settrace(None)
+            signal.raise_signal(signal.SIGUSR1)
+        return trace
+
+    sys.settrace(trace)
+    threading.enumerate()
+sys.settrace(None)
+faulthandler.cancel_dump_traceback_later()
+seen["published"] = r.published()
+print(json.dumps(seen))
+"""
+
+
+@pytest.mark.parametrize(
+    ("case", "held"),
+    [("import", {"initializing": True}), ("enumerate", {"limbo_lock_held": True})],
+)
+def test_the_reviews_two_signal_schedules_cannot_hang(case, held):
+    """The r10 review's two hangs (a handler calling reserve_symbols while
+    the caller holds the import lock of loops.v2.assemble, at its module
+    return; and while it holds threading's registry lock, in
+    threading.enumerate at the first use): the claim path needs neither (no
+    import, no thread start), so the handler's call is served and the
+    blocks are published; a hang would end the probe through faulthandler
+    (exit 1)."""
+
+    seen = _probe(_SCHEDULES, case, timeout=300)
+    for key, value in held.items():
+        assert seen[key] == value, seen
+    assert seen["handler"] == "served" and seen["published"] is True, seen
+
+
+# Restricted mode allows one thread per process (r10 review, item 2).
+_AFFINITY = """
+import json, threading
+
+import symbolica
+
+symbolica.set_library_key = lambda key: None  # restricted mode, as above
+from pyamplicol import Generator, ModelSource, reserve_symbols
+from pyamplicol._internal.physics import reservation as r
+from pyamplicol.loops.scalar_frontend import scalar_predicates
+from pyamplicol.loops.v2 import assemble
+
+seen = {}
+reserve_symbols()  # thread A (main) uses Symbolica through pyAmpliCol
+seen["licensed"] = r._LICENSED[__import__("os").getpid()]
+
+
+def on_b(label, call):
+    def run():
+        try:
+            call()
+            seen[label] = "served"
+        except Exception as error:
+            seen[label] = f"{type(error).__name__}: {error}"
+
+    thread = threading.Thread(target=run)
+    thread.start()
+    thread.join(120)
+
+
+on_b("plan", lambda: Generator().plan(
+    "g g > H g g", model=ModelSource.built_in_sm_heft()
+))
+on_b("growth", lambda: assemble._canonical_symbols(r.BLOCK + 1))
+on_b("predicates", scalar_predicates)  # the published fast path
+assemble._canonical_symbols(r.BLOCK + 1)  # thread A still served
+seen["main_growth"] = len(assemble._CANONICAL_SYMBOLS)
+print(json.dumps(seen))
+"""
+
+
+def test_in_restricted_mode_a_second_thread_is_refused_typed_before_symbolica(
+    tmp_path,
+):
+    """Symbolica's restricted mode allows one thread per process, and
+    aborts the process on a second (on r10 thread B's public HEFT plan and
+    a second-thread growth exited 134). Thread A reserves; on thread B a
+    public HEFT plan, a growth and the published fast path of the scalar
+    predicates each raise ``SymbolTableError`` saying why, before anything
+    touches Symbolica; the process survives and thread A's growth is
+    served."""
+
+    seen = _probe(_AFFINITY, timeout=900, env=_unlicensed(tmp_path))
+    assert seen["licensed"] is False, seen
+    for label in ("plan", "growth", "predicates"):
+        assert seen[label].startswith("SymbolTableError: "), seen
+        assert "restricted mode" in seen[label], seen
+        assert "one thread per process" in seen[label], seen
+    assert seen["main_growth"] == 1 << 17, seen
