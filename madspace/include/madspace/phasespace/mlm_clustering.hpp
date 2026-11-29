@@ -91,17 +91,42 @@ enum class ClusteringHistory {
     // The smallest-measure history over the union of every diagram, with the
     // properties of each line taken from the first diagram that has it.
     all_diagrams = 0,
-    // Pick one diagram per event, with probability proportional to its
-    // single-diagram weight |A_i|^2, and cluster along that diagram alone: its
-    // own line flavours, vertices and merging jets. What an integration
-    // channel is to madevent's reclustering, without its first-event
-    // bookkeeping.
+    // Pick one diagram per event (see ClusteringDiagramWeight) and cluster
+    // along that diagram alone: its own line flavours, vertices and merging
+    // jets. What an integration channel is to madevent's reclustering,
+    // without its first-event bookkeeping.
     diagram = 1,
     // setclscales of Template/LO/SubProcesses/reweight.f: keep the history
     // over every diagram unless it calls a different number of legs merging
     // jets than the picked diagram does, and fall back to that diagram then.
     madevent = 2,
 };
+
+// How the per-diagram histories (diagram, madevent) pick the diagram of an
+// event. madevent reclusters along the diagram of the event's integration
+// channel, which its single-diagram enhancement draws with the weight of
+// sde_strategy: |A_i|^2 (1) or the propagator denominators (2).
+enum class ClusteringDiagramWeight {
+    // The single-diagram weight |A_i|^2, which only the matrix element knows:
+    // the integrand draws the diagram after a first evaluation and rescales
+    // it to the scales of that history (build_from_start_state). Needs one
+    // matrix element with Feynman diagrams.
+    amplitude = 0,
+    // The product over the diagram's propagators at the momenta of the event
+    // of (|p^2| + m^2) / ((p^2 - m^2)^2 + m^2 Gamma^2): the Breit-Wigner of the
+    // channel weight of sde_strategy = "denominators"
+    // (PropagatorChannelWeights) near a pole, one power of 1/|p^2| for a
+    // massless line (see draw_diagram in kernels/mlm.hpp). The clustering
+    // draws the diagram itself, before the matrix element, which then needs no
+    // diagram weights of any kind: the only choice for the planar diagrams of
+    // an [amplicol] colour flow.
+    propagator = 1,
+};
+
+// The weight ClusteringDiagramWeight::propagator gives a QCD vertex against an
+// electroweak one, the ratio of their couplings in |A_i|^2: alpha_s(m_Z) /
+// alpha, alpha in the G_mu scheme of the sm model's default parameters.
+constexpr double default_qcd_vertex_weight = 0.118 * 132.507;
 
 // An internal line of a clustering diagram: the external legs on one side of it
 // as a bit mask, beam 1 (bit 0) never among them for a final-state line. A
@@ -123,8 +148,11 @@ struct ClusteringClass {
 class MLMClustering : public FunctionGenerator {
 public:
     // The history over the diagrams of the class of each event's flavour,
-    // flavor_classes[flavour index], always as under ClusteringHistory::all_diagrams.
-    // The diagram_index output numbers the diagrams within a class.
+    // flavor_classes[flavour index]. A clustering_history other than
+    // all_diagrams picks one diagram of the class per event by its propagator
+    // denominators (ClusteringDiagramWeight::propagator): a class carries no
+    // single-diagram weights. The diagram_index output numbers the diagrams
+    // within a class. A t-channel line has to be listed from both beams.
     MLMClustering(
         std::vector<ClusteringClass> classes,
         std::vector<me_int_t> flavor_classes,
@@ -142,7 +170,11 @@ public:
         AlphasScheme alphas_scheme = AlphasScheme::per_vertex,
         bool pdf_reweighting = true,
         ClusteringMeasure clustering_measure = ClusteringMeasure::fxfx,
-        bool clustering_mean_pdf_ladder = true
+        bool clustering_mean_pdf_ladder = true,
+        ClusteringHistory clustering_history = ClusteringHistory::all_diagrams,
+        // How much more the diagram draw weighs a QCD vertex than an
+        // electroweak one (default_qcd_vertex_weight).
+        double qcd_vertex_weight = default_qcd_vertex_weight
     );
 
     MLMClustering(
@@ -191,13 +223,24 @@ public:
         // without it clustering_mean takes both densities at the softest
         // clustering scale, which is what moves its merged rates near qcut
         // away from madevent's.
-        bool clustering_mean_pdf_ladder = true
+        bool clustering_mean_pdf_ladder = true,
+        // How a clustering_history other than all_diagrams picks the diagram
+        // of an event.
+        ClusteringDiagramWeight diagram_weight = ClusteringDiagramWeight::amplitude,
+        // Per diagram, shaped as permutations, the flavour indices of the
+        // event it exists for, as the matrix element's active flavours: the
+        // propagator draw leaves it out for the others. Empty: every flavour.
+        nested_vector3<me_int_t> active_flavors = {},
+        // How much more the diagram draw weighs a QCD vertex than an
+        // electroweak one (default_qcd_vertex_weight).
+        double qcd_vertex_weight = default_qcd_vertex_weight
     );
 
     // The same outputs as the function itself, for a history restricted to
     // the given diagram index (as the matrix element numbers diagrams). A
     // diagram no topology was supplied for falls back to the history over
-    // every diagram.
+    // every diagram. Not for a clustering built from classes, which picks its
+    // diagrams itself.
     NamedVector<Value>
     build_along_diagram(FunctionBuilder& fb, Value momenta, Value diagram) const;
     // The same from an offset into cluster_state_machine, as
@@ -221,16 +264,18 @@ public:
         Value flavor_index,
         const std::vector<me_int_t>& leg_flavors
     ) const;
-    // Whether any clustering of the compiled state machines depends on the
-    // flavours of the event. Without one, the flavours change nothing. Classes
-    // with one offset share the state machine and the leg flags.
+    // Whether any clustering of the compiled state machines, or the diagram
+    // draw, depends on the flavours of the event. Without one, the flavours
+    // change nothing. Classes with one offset share the state machine and the
+    // leg flags, but not always the draw table.
     bool has_flavor_dependent_clusterings() const {
-        return _has_same_flavor ||
-            std::adjacent_find(
-                _class_start_states.begin(),
-                _class_start_states.end(),
-                std::not_equal_to<>()
-            ) != _class_start_states.end();
+        auto differ = [](const std::vector<me_int_t>& per_class) {
+            return std::adjacent_find(
+                       per_class.begin(), per_class.end(), std::not_equal_to<>()
+                   ) != per_class.end();
+        };
+        return _has_same_flavor || _draw_needs_flavors || differ(_class_start_states) ||
+            differ(_pick_tables);
     }
     // Per clustering class, its offset in cluster_state_machine; empty for a
     // clustering built from topologies. Identical classes share one offset.
@@ -260,6 +305,26 @@ public:
     ScaleScheme scale_scheme() const { return _scale_scheme; }
     ClusteringMeasure clustering_measure() const { return _clustering_measure; }
     ClusteringHistory clustering_history() const { return _clustering_history; }
+    ClusteringDiagramWeight diagram_weight() const { return _diagram_weight; }
+    // Whether the function draws the diagram of a per-diagram history itself
+    // (ClusteringDiagramWeight::propagator). The scales are then a function of
+    // the momenta alone, as for the history over every diagram; otherwise the
+    // diagram comes from the matrix element, through build_from_start_state.
+    bool picks_diagram() const {
+        return _clustering_history != ClusteringHistory::all_diagrams &&
+            _diagram_weight == ClusteringDiagramWeight::propagator;
+    }
+    double qcd_vertex_weight() const { return _qcd_vertex_weight; }
+    // The masses and widths of the propagators the diagram draw weighs, in
+    // the parameters after the Breit-Wigner lines and the log of
+    // qcd_vertex_weight; empty unless picks_diagram.
+    const std::vector<double>& propagator_masses() const { return _prop_masses; }
+    const std::vector<double>& propagator_widths() const { return _prop_widths; }
+    // Offset of the diagram-draw table of each clustering class (of the
+    // single union for a clustering built from topologies) in
+    // cluster_state_machine; empty unless picks_diagram. Its layout is
+    // described at draw_diagram in kernels/mlm.hpp.
+    const std::vector<me_int_t>& pick_tables() const { return _pick_tables; }
     // Offset of each diagram's own state machine in cluster_state_machine,
     // indexed by diagram index, or 0 for a diagram that has none. Empty under
     // ClusteringHistory::all_diagrams.
@@ -277,13 +342,16 @@ private:
     NamedVector<Value> build_function_impl(
         FunctionBuilder& fb, const NamedVector<Value>& args
     ) const override;
+    // draw_diagram: start at the class's draw table instead of start_state,
+    // with the run's clustering_history (picks_diagram).
     NamedVector<Value> build_kernel(
         FunctionBuilder& fb,
         Value momenta,
         Value start_state,
         me_int_t history_mode,
         Value flavor_index,
-        const std::vector<me_int_t>& leg_flavors
+        const std::vector<me_int_t>& leg_flavors,
+        bool draw_diagram
     ) const;
 
     std::shared_ptr<std::vector<me_int_t>> _cluster_state_machine =
@@ -302,6 +370,13 @@ private:
     bool _clustering_mean_pdf_ladder;
     ClusteringMeasure _clustering_measure;
     ClusteringHistory _clustering_history;
+    ClusteringDiagramWeight _diagram_weight = ClusteringDiagramWeight::amplitude;
+    std::vector<double> _prop_masses;
+    std::vector<double> _prop_widths;
+    std::vector<me_int_t> _pick_tables;
+    // a draw table rules diagrams out by the event's flavours
+    bool _draw_needs_flavors = false;
+    double _qcd_vertex_weight = default_qcd_vertex_weight;
     std::vector<int> _pdf_absolute_pdgs;
     bool _has_same_flavor = false;
     int _beam_flags;

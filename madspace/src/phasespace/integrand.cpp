@@ -1513,6 +1513,9 @@ NamedVector<Value> Integrand::build_common_part(
         _flavor_remap.size() > 0 ? flavor_table_lookup(_flavor_remap) : flavor_id;
     // Union clustering's terminal diagram is a uniform bookkeeping choice.
     // Leave the amplitude-weighted diagram/color draw to the matrix element.
+    // A history drawn from the propagators (MLMClustering::picks_diagram)
+    // leaves the colour to the matrix element's |A_i|^2 draw too, as
+    // madevent's sde_strategy 1 picks it.
     Value mlm_diagram =
         fb.full({static_cast<me_int_t>(-1), fb.batch_size({momenta_acc})});
     const auto& me_inputs = me_first.external_inputs();

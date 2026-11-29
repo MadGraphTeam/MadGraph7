@@ -198,6 +198,27 @@ def mlm_clustering_history(run_card):
     return beam["clustering_history"]
 
 
+def mlm_diagram_weight(run_card, amplitudes=True, amplicol_output=False):
+    """How a per-diagram MLM history (clustering_history diagram or madevent)
+    picks the diagram of an event: "amplitude" (|A_i|^2 of the matrix element)
+    or "propagator" (the propagator denominators, drawn by the clustering).
+    amplitudes: whether the matrix element has single-diagram weights, which
+    "auto" uses where it has them; [amplicol] has none. amplicol_output:
+    whether the output has [amplicol] subprocesses, whose draw "auto" then
+    takes for every subprocess, so that the jet multiplicities of one merged
+    sample pick their histories alike."""
+    weight = run_card["beam"].get("clustering_diagram_weight", "auto")
+    if weight == "auto":
+        return "amplitude" if amplitudes and not amplicol_output else "propagator"
+    if weight == "amplitude" and not amplitudes:
+        raise RuntimeError(
+            "clustering_diagram_weight = \"amplitude\" needs the single-diagram "
+            "weights of a matrix element with Feynman diagrams, which [amplicol] "
+            "has not: use \"propagator\" (or \"auto\")"
+        )
+    return weight
+
+
 def interference_helicities_summed(run_card):
     """Whether [generation] interference_helicity is "summed".
 

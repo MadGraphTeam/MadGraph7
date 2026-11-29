@@ -2319,7 +2319,7 @@ class TestRunCardMG7(unittest.TestCase):
         hidden = ['jet_radius', 'jet_scale_scheme', 'scale_scheme',
                   'parton_line_scheme', 'alphas_reweighting', 'pdf_reweighting',
                   'clustering_mean_pdf_ladder', 'clustering_measure',
-                  'clustering_history']
+                  'clustering_history', 'clustering_diagram_weight']
         rc = bannermod.RunCardMG7()
         out = io.StringIO()
         rc.write(out, template=self.template)
@@ -2328,11 +2328,13 @@ class TestRunCardMG7(unittest.TestCase):
         self.assertIn('max_jet_flavor', tomllib.loads(out.getvalue())['cuts'])
         rc.set('beam.scale_scheme', 'madevent')
         rc.set('beam.clustering_history', 'diagram', user=True)
+        rc.set('beam.clustering_diagram_weight', 'propagator', user=True)
         out = io.StringIO()
         rc.write(out, template=self.template)
         reread = bannermod.RunCardMG7(out.getvalue())
         self.assertEqual(reread['beam']['scale_scheme'], 'madevent')
         self.assertEqual(reread['beam']['clustering_history'], 'diagram')
+        self.assertEqual(reread['beam']['clustering_diagram_weight'], 'propagator')
         # and a second rewrite keeps them
         out2 = io.StringIO()
         reread.write(out2, template=self.template)
@@ -3182,14 +3184,18 @@ class TestRunCardMG7(unittest.TestCase):
         # options moved away from madevent's beforehand
         rc.set('scale.min_scale', 5.0)
         rc.set('beam.alphas_reweighting', 'none')
+        rc.set('beam.clustering_diagram_weight', 'propagator')
         changes, warnings = rc.set_lo_param('mlm', 'madevent')
         self.assertEqual(warnings, [])
         self.assertTrue(rc.is_mlm_merged())
         self.assertEqual(rc['scale']['dynamical_scale_choice'], 'mlm')
         self.assertEqual(rc['merging']['xqcut'], rc.default_mlm_xqcut)
+        # clustering_diagram_weight auto: |A_i|^2 as madevent's
+        # sde_strategy 1 wherever the matrix element has it
         expected = {'beam.scale_scheme': 'madevent',
                     'beam.clustering_measure': 'madevent',
                     'beam.clustering_history': 'madevent',
+                    'beam.clustering_diagram_weight': 'auto',
                     'beam.jet_scale_scheme': 'production',
                     'beam.parton_line_scheme': 'goodjet',
                     'beam.alphas_reweighting': 'per_vertex',
@@ -3202,6 +3208,7 @@ class TestRunCardMG7(unittest.TestCase):
         # card's default
         rc.set('merging.xqcut', 20.0)
         rc.set('beam.clustering_mean_pdf_ladder', False)
+        rc.set('beam.clustering_diagram_weight', 'propagator')
         rc.set_lo_param('mlm', 'mg7')
         self.assertEqual(rc['scale']['dynamical_scale_choice'], 'mlm')
         for key in list(expected) + ['beam.clustering_mean_pdf_ladder']:

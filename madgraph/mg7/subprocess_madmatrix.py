@@ -9,7 +9,9 @@ from dataclasses import dataclass, field
 from typing import Literal, NamedTuple, TYPE_CHECKING
 
 from madgraph.mg7 import lepton_density as lepton_density_module
-from madgraph.mg7.common import logger, me_parameters, mlm_clustering_history, ms
+from madgraph.mg7.common import (
+    logger, me_parameters, mlm_clustering_history, mlm_diagram_weight, ms
+)
 from madgraph.iolibs.template_files.mg7.custom_function_loader import load_surrogate
 from madgraph.mg7.observables import _flavor_options, build_observable, clean_pids, decay_products, observable_pids, pid_is_qcd
 
@@ -532,7 +534,32 @@ class MadgraphSubprocess:
             clustering_history=getattr(
                 ms.MLMClustering.ClusteringHistory,
                 mlm_clustering_history(self.process.run_card)),
+            diagram_weight=getattr(
+                ms.MLMClustering.ClusteringDiagramWeight,
+                self.mlm_diagram_weight()),
+            # the flavours each diagram exists for, which a propagator draw
+            # keeps to as |A_i|^2 does
+            active_flavors=mc_data.active_flavors,
             **options,
+        )
+
+    def mlm_diagram_weight(self) -> str:
+        """clustering_diagram_weight for this subprocess, "auto" resolved over
+        the whole output (common.mlm_diagram_weight)."""
+        return mlm_diagram_weight(
+            self.process.run_card,
+            amplicol_output=getattr(self.process, "amplicol_output", False),
+        )
+
+    def mlm_amplitude_history(self) -> bool:
+        """Whether the MLM history is picked per event from the matrix
+        element's single-diagram weights |A_i|^2, which puts the clustering
+        after a first matrix-element evaluation (clustering_history diagram or
+        madevent with clustering_diagram_weight amplitude)."""
+        return bool(
+            self.process.mlm_clustering
+            and mlm_clustering_history(self.process.run_card) != "all_diagrams"
+            and self.mlm_diagram_weight() == "amplitude"
         )
 
     def load_matrix_elements(self, api_path_formats, member_metas):
@@ -1604,8 +1631,10 @@ class MadgraphSubprocess:
         the step_matrix_elements of the second pass of a [surrogate]."""
         matrix_elements = []
         self.step_matrix_elements = []
-        per_diagram_mlm = (self.process.mlm_clustering and
-                           self.process.run_card["beam"]["clustering_history"] != "all_diagrams")
+        # the |A_i|^2 history's diagram picks the colour of the event; a
+        # propagator-drawn one leaves the colour to the matrix element's own
+        # |A_i|^2 draw (madevent's sde_strategy 1)
+        per_diagram_mlm = self.mlm_amplitude_history()
         for me_index, matrix_element in enumerate(self.matrix_elements):
             if self.surrogates:
                 # the surrogate in the integrand, the full matrix element in
