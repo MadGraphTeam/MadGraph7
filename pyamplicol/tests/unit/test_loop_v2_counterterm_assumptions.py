@@ -18,8 +18,9 @@ massive form's poles (the native runtimes, status success) or failed with
   value, with the remedies (``u s > d c g`` and ``u u~ > d d~`` on both
   cards); with the remedy applied (the zero masses fixed) it generates, and
   one point equals the simplified artifact's of the same card (1e-10
-  relative). loop_qcd_qed_sm (no such conditions) generates unsimplified as
-  before.
+  relative); so for loop_qcd_qed_sm, whose counterterms read their
+  real-mass logarithms as ``reglog`` of the masses. A request whose
+  counterterms read no condition stores no guard and is served as before.
 * The oracle (``test_every_entry_point_serves_the_branch_or_refuses``): a
   family of loop_sm variants whose condition is a parameter, a difference of
   two, a difference exact only in rational arithmetic, the scale, a function
@@ -241,26 +242,82 @@ def test_an_unsimplified_card_with_a_zero_mass_is_refused_and_the_remedy_works(
 
 
 @pytest.mark.loop_physics
-def test_loop_qcd_qed_sm_generates_unsimplified(tmp_path):
-    """loop_qcd_qed_sm writes no such condition: unsimplified generation works
-    as before, and its stored process carries no guard."""
+def test_loop_qcd_qed_sm_unsimplified_is_refused_and_the_remedy_works(tmp_path):
+    """loop_qcd_qed_sm's counterterms read their real-mass logarithms as
+    ``reglog`` of the masses (main's real-mass logarithm reading), so its
+    unsimplified default card (MB = 0) is refused like loop_sm's, MB named
+    (alone, that main failed with the raw "Out of range float values"); with
+    MB fixed to zero it generates and equals the simplified card."""
 
-    from pyamplicol.loops.v2.artifact import load_native_process
+    from pyamplicol.loops.v2.refusals import LoopRequestUnsupported
 
-    artifact = _generate(
+    expression = "u u~ > d d~"
+    card = _card(
+        tmp_path, "qcd-qed", expression, model="loop_qcd_qed_sm", restriction="default"
+    )
+    with pytest.raises(LoopRequestUnsupported) as raised:
+        _generate(card, expression)
+    assert raised.value.key == KEY
+    assert "the card in use makes MB vanish (MB = 0)" in str(raised.value)
+    remedied = _generate(
         _card(
             tmp_path,
-            "qcd-qed",
-            "u u~ > d d~",
+            "qcd-qed-fixed",
+            expression,
             model="loop_qcd_qed_sm",
             restriction="default",
+            fixed={"MB": "0"},
         ),
-        "u u~ > d d~",
+        expression,
     )
-    assert all(math.isfinite(value) for value in _values(artifact, "u u~ > d d~"))
+    simplified = _generate(
+        _card(
+            tmp_path,
+            "qcd-qed-simplified",
+            expression,
+            model="loop_qcd_qed_sm",
+            restriction="default",
+            simplify=True,
+        ),
+        expression,
+    )
+    got = _values(remedied, expression)
+    assert all(math.isfinite(value) for value in got)
+    assert got == pytest.approx(_values(simplified, expression), rel=TIGHT, abs=0.0)
+
+
+@pytest.mark.loop_physics
+def test_a_process_without_guards_is_served_as_before(tmp_path):
+    """A request whose counterterms read no resolved condition (u u~ > e+ e-
+    with QCD corrections: no gluon propagator, massless quark lines) stores
+    no guard, and loads and evaluates through the Python runtime and the C
+    API as before."""
+
+    from pyamplicol.loops.v2.artifact import load_native_process
+    from tests.unit.test_loop_v2_sdk_extras import _error
+    from tests.unit.test_loop_v2_sdk_induced import _evaluate
+
+    expression = "u u~ > e+ e-"
+    artifact = _generate(
+        _card(tmp_path, "dy", expression, restriction="default", simplify=True),
+        expression,
+    )
     (stored,) = artifact.glob("processes/*/loop-runtime.pacbin")
     trees = load_native_process(stored).trees
     assert "counterterm_guards" not in trees.program["parameters"]
+    assert all(math.isfinite(value) for value in _values(artifact, expression))
+    sdk = _c_api()
+    handle = ctypes.c_void_p()
+    opened = sdk.rusticol_virtual_open(
+        str(artifact).encode(), None, None, None, ctypes.byref(handle)
+    )
+    assert opened == 0, _error(sdk)
+    try:
+        found = _evaluate(sdk, handle, [_point(expression)], [8315.0])
+    finally:
+        sdk.rusticol_virtual_free(handle)
+    assert found["statuses"] == [4]
+    assert all(math.isfinite(value) for value in found["virtual"])
 
 
 # ------------------------------------------------------------- the oracle
