@@ -492,9 +492,18 @@ class TestFKSOniaGeneration(unittest.TestCase):
                 self.assertIn('NCOLOR=%d)' % ncolor, routines, line)
                 self.assertIn('CF(1,1) = ', routines)
                 self.assertIn('PARAMETER (ONIA_FLUSH_REL=1.0D-28)', decl)
-                decl = exporter.get_onia_flush(born_me, 'KN', born_me['color_basis'], None,
-                                               pwave=True)[0]
+                decl, test, init = exporter.get_onia_flush(
+                    born_me, 'KN', born_me['color_basis'], None, pwave=True)[:3]
                 self.assertIn('PARAMETER (ONIA_FLUSH_REL=1.0D-24)', decl)
+                # P-wave kernels: below the bound of a stencil residual the
+                # stencil is evaluated again with the step 2h (label 7100 of
+                # onia_amp_kernel_fks_pwave.inc); rounding noise below the floor
+                self.assertIn('PARAMETER (ONIA_FLUSH_FLOOR=1.0D-30)', decl)
+                self.assertIn('PARAMETER (ONIA_STENCIL_STAB=1.0D-02)', decl)
+                self.assertIn('ONIA_PASS = 1', init)
+                for piece in ('H(:) = 2D0*H(:)', 'GOTO 7100', 'AMP_OUT(:) = ONIA_AMP_1(:)',
+                              'AMP_OUT(:) = (0D0,0D0)'):
+                    self.assertIn(piece, test)
         # above rounding (<= 1.5e-32 measured, the P-wave stencil <= 1e-28) and
         # far below 1e-18, which zeroed the J/psi + jet Born near the beam
         # (M2/SCALE = 4.5e-3 theta**4 there)

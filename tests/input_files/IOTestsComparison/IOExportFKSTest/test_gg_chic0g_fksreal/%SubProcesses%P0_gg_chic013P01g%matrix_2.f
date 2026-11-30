@@ -731,6 +731,9 @@ C         eps*(L_z) of an outgoing onium, eps(L_z) of a decaying one
       IF (NGOOD.EQ.0) RETURN
 C     the derivatives: the directions and stencil points of every P
 C      wave
+C     (from 7100 again with the step 2h when the amplitudes are below
+C     the bound of a stencil residual, export_fks.get_onia_flush)
+ 7100 CONTINUE
       NPT = 18**NPWAVE
       DO IPT = 1, NPT
         K = IPT-1
