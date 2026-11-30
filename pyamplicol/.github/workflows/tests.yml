@@ -155,6 +155,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install --no-install-recommends -y g++ gfortran make
+          cargo install just --locked --version 1.46.0
           command -v c++
           command -v gfortran
           command -v make
@@ -499,7 +500,9 @@ jobs:
         # extra): the FFT reporting modules of the default tier.
         run: |
           sudo apt-get update
-          sudo apt-get install --no-install-recommends -y g++ gfortran make just
+          sudo apt-get install --no-install-recommends -y g++ gfortran make
+          # The pinned just (dependencies/release-lock.toml): apt's is too old for the justfile.
+          cargo install just --locked --version 1.46.0
           python dependencies/install_dependencies.py --dependencies-only
           .venv/bin/python tools/developer/build_loop_native.py stage "$RUNNER_TEMP/loop-native"
           .venv/bin/python -m pip install "mpmath==1.3.0" "matplotlib==3.11.2" "reportlab==4.5.1"
