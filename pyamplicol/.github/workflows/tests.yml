@@ -199,6 +199,7 @@ jobs:
           tests/integration/test_on_the_fly_runtime_capabilities.py
           tests/integration/test_correlated_zero_groups.py::test_native_sdks_serve_certified_zero_groups
           tests/integration/test_process_group_routing.py::test_c_api_selects_a_process_group_member
+          tests/unit/test_fft_gluon_performance_acceptance.py::test_candidate_probe_compiles_and_links_against_public_sdk
           -- -s
       - name: Relocate a tree artifact through the installed tree C API (30 GiB RSS limit)
         # The installed wheel's static tree C API (rusticol-config --library),
