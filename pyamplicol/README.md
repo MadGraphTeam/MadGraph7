@@ -12,12 +12,12 @@
   <a href="https://github.com/MadGraphTeam/pyamplicol/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-0BSD-blue.svg" alt="License: 0BSD"></a>
 </p>
 
-<p align="center"><strong>Fast tree-level and one-loop matrix elements from Python, the command line and native code.</strong></p>
+<p align="center"><strong>Fast tree-level and one-loop matrix elements</strong></p>
 
-pyAmpliCol generates an artifact for a scattering process and evaluates its
-tree-level, one-loop or loop-induced matrix elements with a Rust runtime, from
-built-in, UFO or JSON models. Artifacts are evaluated from Python and the command
-line, and from C11, C++17, Fortran 2008 and Rust 2021 through the native SDK.
+pyAmpliCol is a matrix-element generator with a Rust runtime. It turns a scattering
+process of a built-in, UFO or JSON model into an artifact that evaluates its
+tree-level, one-loop or loop-induced matrix elements. It is used from the command
+line and Python, and from C11, C++17, Fortran 2008 and Rust 2021 through the native SDK.
 
 - **Trees** at full, next-to-leading or leading color, with helicity and
   color-flow selection at run time.
@@ -72,8 +72,10 @@ pyamplicol evaluate artifacts/tree_lc --color-flow 1
 ```
 
 ```text
+| point |         matrix element |
 |     0 | +1.256317208040510e+00 |
 ...
+| point |         matrix element |
 |     0 | +1.319850948400757e-05 |
 ```
 
@@ -169,8 +171,9 @@ print(result.contribution, result.values[0][0].finite)
 - [Native APIs](https://madgraph.org/pyamplicol/user/native-apis/) and
   [UMAMI and MadSpace](https://madgraph.org/pyamplicol/user/umami-api/) describe the
   C11, C++17, Fortran 2008 and Rust 2021 interfaces and the shared library.
-- Paper: version 1.0.0 accompanies the arXiv publication
-  *pyAmpliCol: fast tree-level matrix elements*.
+- Papers: the tree-level version is described in *pyAmpliCol: fast tree-level matrix
+  elements*, [arXiv:2610.10729](https://arxiv.org/abs/2610.10729); a paper on the
+  one-loop extension is forthcoming.
 
 ## License
 
