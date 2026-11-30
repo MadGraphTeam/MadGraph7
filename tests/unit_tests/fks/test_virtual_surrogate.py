@@ -66,13 +66,14 @@ end program
 
     def test_weighted_observations_fit_and_native_fallback_selection(self):
         modules = '''module weight_lines
-integer :: icontr=2,itype(2)=[14,15],amppos(2)=[1,1]
+integer :: icontr=2,itype(2)=[14,15],amppos(2)=[1,1],ifold_cnt(2)=1
 real(8) :: wgts(1,2)=0d0
 end module
 module mint_module
 integer :: imode=0,ichan=1,VirtTrickSurrogate=2
 logical :: use_poly_virtual=.false.
 real(8) :: polyfit(0:1)=0d0,average_virtual(0:1,1)=0d0
+real(8) :: born_spread_applied_sv(1)=1d0
 end module
 '''
         self.compile_and_run('''program check
@@ -148,13 +149,14 @@ end program
 
     def test_separate_virtual_and_mixed_weights_fit_identical_targets(self):
         modules = '''module weight_lines
-integer :: icontr=4,itype(4)=[14,14,14,15],amppos(4)=[1,2,2,1]
+integer :: icontr=4,itype(4)=[14,14,14,15],amppos(4)=[1,2,2,1],ifold_cnt(4)=1
 real(8) :: wgts(1,4)=0d0
 end module
 module mint_module
 integer :: imode=0,ichan=1,VirtTrickSurrogate=2
 logical :: use_poly_virtual=.false.
 real(8) :: polyfit(0:1)=0d0,average_virtual(0:1,2)=0d0
+real(8) :: born_spread_applied_sv(1)=1d0
 end module
 '''
         self.compile_and_run('''program check
@@ -201,6 +203,55 @@ enddo
 ! Such a point must be ignored, rather than dividing by zero.
 vs_residual_reference=0d0
 call virt_surrogate_fit_point
+end program
+''', [('context.f90', modules),
+      ('virtual_approximation.f', (TEMPLATE / 'virtual_approximation.f').read_text())])
+
+    def test_born_spreading_factor_does_not_change_the_fit_weight(self):
+        # Born spreading multiplies the surrogate (type 15), not the residual
+        # (type 14), by the fold's factor. Channel 2 sees the same points as
+        # channel 1 with point-dependent factors and must fit the same values.
+        modules = '''module weight_lines
+integer :: icontr=2,itype(2)=[14,15],amppos(2)=[1,1],ifold_cnt(2)=1
+real(8) :: wgts(1,2)=0d0
+end module
+module mint_module
+integer :: imode=0,ichan=1,VirtTrickSurrogate=2
+logical :: use_poly_virtual=.false.
+real(8) :: polyfit(0:1)=0d0,average_virtual(0:1,2)=0d0
+real(8) :: born_spread_applied_sv(1)=1d0
+end module
+'''
+        self.compile_and_run('''program check
+use virt_surrogate
+use weight_lines
+use mint_module
+implicit none
+integer i,j
+real(8) value,c,factor
+call vs_reset
+do i=1,80
+  j=1+mod(i-1,4)
+  ! Labels vary within each feature group: the fit depends on c**2.
+  value=8d0+real(mod(i/4,3)**2,8)
+  c=real(1+mod(i/4,3),8)
+  vs_feat=0d0;vs_feat(j)=1d0
+  vs_vcomp=.true.;vs_featok=.true.;vs_virt=value;vs_born=1d0
+  vs_fvirt=.25d0;vs_residual_order=0
+  ichan=1;born_spread_applied_sv(1)=1d0
+  wgts(1,:)=[c*(value-12d0)/vs_fvirt,12d0*c]
+  call virt_surrogate_fit_point
+  factor=1d-3+7d0*real(mod(i,7),8)
+  ichan=2;born_spread_applied_sv(1)=factor
+  wgts(1,:)=[c*(value-12d0)/vs_fvirt,12d0*c*factor]
+  call virt_surrogate_fit_point
+enddo
+call vs_solve(1,.false.)
+call vs_solve(2,.false.)
+do j=1,4
+  vs_feat=0d0;vs_feat(j)=1d0
+  if(abs(vs_value(1)-vs_value(2))>1d-9*abs(vs_value(1)))error stop 'spread surrogate fit weight'
+enddo
 end program
 ''', [('context.f90', modules),
       ('virtual_approximation.f', (TEMPLATE / 'virtual_approximation.f').read_text())])

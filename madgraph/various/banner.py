@@ -6747,6 +6747,14 @@ class RunCardNLO(RunCard):
             raise InvalidRunCard("Folding requires event projection, which is not "
                                  "always available for dressed-lepton beams "
                                  "(lpp=+/-3 or +/-4). Set folding to [1, 1, 1].")
+    # Born spreading assumes the quadratic xi measure of the Born terms.
+    # Without event projection, dressed-lepton beams sample xi towards
+    # a resonance with another measure, which would bias the result.
+        if self['born_spreading'] and any(
+                abs(lpp) in (3, 4) for lpp in (self['lpp1'], self['lpp2'])):
+            logger.warning("born_spreading is not available for dressed-lepton beams "
+                           "(lpp=+/-3 or +/-4): it has been set to False.")
+            self['born_spreading'] = False
     # Check MC@NLO-Delta
         if self['mcatnlo_delta'] and not self['parton_shower'].lower() == 'pythia8':
             raise InvalidRunCard("MC@NLO-DELTA only possible with matching to Pythia8")

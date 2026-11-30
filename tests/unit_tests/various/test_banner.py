@@ -1129,6 +1129,24 @@ class TestRunCard(unittest.TestCase):
     # a lot of the functionality is actually already tested in the child
     # TESTMadLoopParam and are not repeated here.
 
+    def test_nlo_born_spreading_off_for_dressed_lepton_beams(self):
+        """Without event projection, dressed-lepton beams sample xi with another
+        measure than the quadratic one Born spreading assumes."""
+        card = bannermod.RunCardNLO()
+        card.user_set.update(card)
+        for lpp in (-4, -3, 3, 4):
+            with self.subTest(lpp=lpp):
+                card['lpp1'], card['lpp2'] = lpp, -lpp
+                card['pdlabel'] = 'emela'
+                card['born_spreading'] = True
+                card.check_validity()
+                self.assertFalse(card['born_spreading'])
+        card['lpp1'], card['lpp2'] = 1, 1
+        card['pdlabel'] = 'lhapdf'
+        card['born_spreading'] = True
+        card.check_validity()
+        self.assertTrue(card['born_spreading'])
+
     def test_nlo_folding_rejects_dressed_lepton_beams(self):
         card = bannermod.RunCardNLO()
         card.user_set.update(card)

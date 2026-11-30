@@ -37,12 +37,13 @@ contains
     ! Reads the file 'filename' and sets the parameters found in that file.
     implicit none
     logical, save :: HasReadOnce=.False.,paramPrinted=.false.
-    logical :: force,couldRead,printParam
+    logical :: force,couldRead,printParam,budget_unreadable
     character(*) :: filename
     CHARACTER(len=64) :: buff
     include "orders.inc"
     integer :: i,j,ios
     couldRead=.False.
+    budget_unreadable=.false.
     if (HasReadOnce.and..not.force) then
        goto 901
     endif
@@ -118,10 +119,9 @@ contains
              endif
           else if (buff .eq. '#FKSSectorLearningBudget') then
              read(68,*,end=999,iostat=ios) FKSSectorLearningBudget
-             if(ios.ne.0)then
-                write(*,*) 'FKSSectorLearningBudget must be a number in (0,1].'
-                stop 1
-             endif
+             ! Checked below, and only with learning on.
+             budget_unreadable=ios.ne.0
+             if(budget_unreadable)FKSSectorLearningBudget=0.20d0
           else if (buff .eq. '#MCExplicitKLSum') then
              read(68,*,end=999) MCExplicitKLSum
           else if (buff .eq. '#MCSubtractionAtFixedFlow') then
@@ -202,6 +202,10 @@ contains
     enddo
 999 continue
 ! The budget only steers learning; with learning off it is not used.
+    if (FKSSectorLearning.and.budget_unreadable) then
+       write(*,*) 'FKSSectorLearningBudget must be a number in (0,1].'
+       stop 1
+    endif
     if (FKSSectorLearning.and..not.(FKSSectorLearningBudget.gt.0d0.and. &
          FKSSectorLearningBudget.le.1d0)) then
        write(*,*) 'FKSSectorLearningBudget must be in (0,1].'

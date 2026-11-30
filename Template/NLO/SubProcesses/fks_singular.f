@@ -3885,8 +3885,9 @@ c configuration.
             ifl=ifold_cnt(ict)
             if ( itype(ict).ne.2 .and. itype(ict).ne.3 .and.
      $           itype(ict).ne.14 .and.
-     $           itype(ict).ne.15) then
-                  ! do not include the "born" or "nbody_noborn"
+     $           itype(ict).ne.15 .and. itype(ict).lt.20) then
+                  ! do not include the "born", "nbody_noborn" or the
+                  ! Born-level EW Sudakov records (itype 20 and above)
                wgt_fold_fks(nFKS(ict),ifl) = 
      $                 wgt_fold_fks(nFKS(ict),ifl)+wgts(1,ict)
             else
@@ -4046,8 +4047,11 @@ c n1body_wgt is used for the importance sampling over FKS directories
             tmp_wgt=0d0
             do j=1,group_size(i)
                ict=group_member(j,i)
+c n-body terms, including the EW Sudakov records (itype 20 and above),
+c do not depend on the FKS sector.
                if ( itype(ict).ne.2  .and. itype(ict).ne.3 .and.
-     $              itype(ict).ne.14 .and. itype(ict).ne.15)
+     $              itype(ict).ne.14 .and. itype(ict).ne.15 .and.
+     $              itype(ict).lt.20)
      $                              tmp_wgt=tmp_wgt+wgts(1,ict)
             enddo
             n1body_wgt=n1body_wgt+abs(tmp_wgt)

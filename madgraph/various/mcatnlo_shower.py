@@ -94,10 +94,29 @@ def read_fks_param(path, name, default=None):
     return default
 
 
-def _list_directed_item(record):
+def _list_directed_item(record, character=False):
     """The first value of a Fortran list-directed record: its characters
-    before the first blank, comma or slash ('' for a null value)."""
-    return re.split(r'[\s,/]', record.strip(), maxsplit=1)[0]
+    before the first blank, comma or slash ('' for a null value). Read into
+    a character variable (character=True), a constant in quotes or double
+    quotes is returned without its delimiters, as Fortran reads it."""
+    text = record.strip()
+    if character and text[:1] in ('"', "'"):
+        quote, value, i = text[0], [], 1
+        while i < len(text):
+            if text[i] == quote:
+                if text[i + 1:i + 2] != quote:
+                    break
+                i += 1          # a doubled delimiter is one character
+            value.append(text[i])
+            i += 1
+        return ''.join(value)
+    return re.split(r'[\s,/]', text, maxsplit=1)[0]
+
+
+# A real as list-directed input reads it: no kind parameter, and the
+# exponent letter may be left out before a signed exponent (2.0-1 = 0.2).
+_FORTRAN_REAL = re.compile(
+    r'([+-]?(?:\d+\.?\d*|\.\d+))(?:[eEdDqQ]([+-]?\d+)|([+-]\d+))?$')
 
 
 def _fks_param_items(path, name):
@@ -110,14 +129,19 @@ def _fks_param_items(path, name):
     with open(path) as card:
         records = iter(card)
         for record in records:
-            if _list_directed_item(record) != '#' + name:
+            if _list_directed_item(record, character=True) != '#' + name:
                 continue
             for record in records:
                 if record.strip():
                     break
             else:
                 return
-            item = re.sub(r'^\d+\*', '', _list_directed_item(record))
+            item = _list_directed_item(record)
+            repeat = re.match(r'(\d+)\*(.*)$', item)
+            if repeat:
+                if int(repeat.group(1)) == 0:
+                    raise ValueError('#%s has a zero repeat count: %r' % (name, item))
+                item = repeat.group(2)
             if item:
                 yield item
 
@@ -142,10 +166,11 @@ def read_fks_real(path, name, default):
     repeated key takes its last value; an invalid value raises ValueError."""
     value = default
     for item in _fks_param_items(path, name):
-        try:
-            value = float(re.sub(r'[dDqQ]', 'e', item))
-        except ValueError:
+        number = _FORTRAN_REAL.match(item)
+        if not number:
             raise ValueError('#%s must be a number, not %r' % (name, item))
+        mantissa, exponent, signed = number.groups()
+        value = float('%se%s' % (mantissa, exponent or signed or '0'))
     return value
 
 

@@ -117,6 +117,9 @@ module mint_module
   double precision, dimension(maxchannels), public :: virtual_fraction
   double precision, dimension(nintegrals,0:maxchannels), public :: ans,unc
   logical, private :: born_spread_more_data=.false.
+  ! Step 0 reached its accuracy while learning: later iterations only
+  ! refine the Born-spreading tables.
+  logical, private :: born_spread_converged=.false.
   integer, private :: born_spread_extra_iterations=0
 
   ! The per-point state a side evaluation between two integration points
@@ -254,7 +257,7 @@ module mint_module
   public :: sector_learning_tile_displacement
   private :: initialise_mint,setup_basic_mint &
        &,update_accumulated_results,prepare_next_iteration &
-       &,check_desired_accuracy,update_integration_grids &
+       &,check_desired_accuracy,use_last_three_iterations,update_integration_grids &
        &,combine_final_three_iterations &
        &,print_results_accumulated_three_iterations &
        &,update_virtual_fraction,combine_iterations &
@@ -821,6 +824,10 @@ contains
     type(mint_point_state) :: saved
     integer :: folds(ndimmax)
     double precision :: x(ndimmax),vol
+    ! The job's momentum-check diagnostics (xmom_compare) count points only.
+    double precision :: xratmax,xratmax_saved
+    integer :: i_momcmp_count,momcmp_saved
+    common/ccheckcnt/xratmax,i_momcmp_count
     if(online_ordinary_calls.lt.64.or.mod(online_ordinary_calls,16).ne.0)return
     ! Admission counts points only, so the probes, maps, grids and events
     ! are fixed by the seed: a probe costs sl_probe_cost ordinary points.
@@ -835,7 +842,11 @@ contains
     call swap_probe_random_numbers()
     call get_channel
     call get_random_x(x,vol,folds)
+    xratmax_saved=xratmax
+    momcmp_saved=i_momcmp_count
     call compute_integrand(fun,x,vol)
+    xratmax=xratmax_saved
+    i_momcmp_count=momcmp_saved
     call swap_probe_random_numbers()
     online_probes=online_probes+1
     if(sl_point_rejected)then
@@ -943,6 +954,7 @@ contains
     if (imode.eq.0 .and. born_spread_active) then
        born_spread_learning=.true.
        born_spread_more_data=.false.
+       born_spread_converged=.false.
        born_spread_extra_iterations=0
     endif
     ! Sector maps are trained only in MINT0; later steps use the frozen table.
@@ -1268,7 +1280,7 @@ contains
     implicit none
     double precision, dimension(nintegrals) :: efrac
     double precision :: gain_threshold
-    logical :: iterations_done
+    logical :: iterations_done,last_three
     call compute_fractional_uncertainty(efrac)
     call print_results_current_iteration(efrac)
 ! Keep sampling information even from an iteration rejected for a large
@@ -1298,16 +1310,26 @@ contains
        call update_virtual_fraction
        call update_integration_grids
     endif
-    call check_desired_accuracy(iterations_done)
-! The last doubling of the points still improved the Born-spreading table
-! noticeably: add an iteration (at most born_spread_max_extra_iterations).
-    if (iterations_done .and. imode.eq.0 .and. born_spread_learning .and. &
-         born_spread_more_data .and. nit.lt.itmax .and. &
-         born_spread_extra_iterations.lt.born_spread_max_extra_iterations) then
-       born_spread_extra_iterations=born_spread_extra_iterations+1
-       write (*,*) 'Born spreading: one more iteration to refine the tables'
-       iterations_done=.false.
+    call check_desired_accuracy(iterations_done,last_three)
+! Once step 0 has converged, it adds iterations only while the last doubling
+! of the points still improved the Born-spreading table noticeably (at most
+! born_spread_max_extra_iterations), even if such an iteration moves the
+! accuracy estimate back over its target.
+    if (imode.eq.0 .and. born_spread_learning) then
+       if (iterations_done) born_spread_converged=.true.
+       if (born_spread_converged) then
+          iterations_done=.true.
+          if (born_spread_more_data .and. nit.lt.itmax .and. &
+               born_spread_extra_iterations.lt.born_spread_max_extra_iterations) then
+             born_spread_extra_iterations=born_spread_extra_iterations+1
+             write (*,*) 'Born spreading: one more iteration to refine the tables'
+             iterations_done=.false.
+          endif
+       endif
     endif
+! The results of the last three iterations replace the combined ones only
+! when the iterations really end.
+    if (iterations_done .and. last_three) call use_last_three_iterations
     if (.not. iterations_done) then
        call prepare_next_iteration
     else
@@ -1339,10 +1361,12 @@ contains
     endif
   end subroutine prepare_next_iteration
   
-  subroutine check_desired_accuracy(iterations_done)
+  subroutine check_desired_accuracy(iterations_done,last_three)
+! last_three: the accuracy was found in the last three iterations, whose
+! results should then replace the combined ones (use_last_three_iterations).
     implicit none
-    logical :: iterations_done
-    integer :: i,ichi
+    logical :: iterations_done,last_three
+    integer :: ichi
 ! While step 0 refines its Born-spreading tables, the ABS integrand changes
 ! between iterations by design, but the signed integral does not: take the
 ! consistency of the iterations from the latter.
@@ -1350,6 +1374,7 @@ contains
     if (imode.eq.0 .and. born_spread_learning) ichi=2
 ! Quit if the desired accuracy has been reached
     iterations_done=.false.
+    last_three=.false.
     if (nit_included.ge.min_it .and. accuracy.gt.0d0) then
        if (unc(1,0)/ans(1,0)*max(1d0,chi2(ichi,0)/dble(nit_included-1)).lt.accuracy) then
           write (*,*) 'Found desired accuracy'
@@ -1357,15 +1382,21 @@ contains
        elseif(unc_l3(1)/ans_l3(1)*max(1d0,chi2_l3(ichi)).lt.accuracy) then
           write (*,*) 'Found desired accuracy in last 3 iterations'
           iterations_done=.true.
-          ! overwrite results with the results from the last three iterations
-          do i=1,nintegrals
-             ans(i,0)=ans_l3(i)
-             unc(i,0)=unc_l3(i)
-             chi2(i,0)=chi2_l3(i)*dble(nit_included-1)
-          enddo
+          last_three=.true.
        endif
     endif
   end subroutine check_desired_accuracy
+
+  subroutine use_last_three_iterations
+    ! overwrite results with the results from the last three iterations
+    implicit none
+    integer :: i
+    do i=1,nintegrals
+       ans(i,0)=ans_l3(i)
+       unc(i,0)=unc_l3(i)
+       chi2(i,0)=chi2_l3(i)*dble(nit_included-1)
+    enddo
+  end subroutine use_last_three_iterations
   
   subroutine update_integration_grids
     implicit none
@@ -2003,7 +2034,8 @@ contains
     double precision, dimension(ndimmax) :: x
     double precision, external :: fun
     ! Select once per complete point; never consume physics random numbers.
-    call timing_begin_point()
+    ! Learning probes are side evaluations: not points of the timing profile.
+    if (.not.point_evaluation%learning_probe) call timing_begin_point()
     ! contribution to integral
     ifirst=0
     fold=1
@@ -2035,7 +2067,7 @@ contains
        dummy=fun(x,vol,ifirst,f1)
        f(1:nintegrals)=f1(1:nintegrals)
     endif
-    call timing_end_point()
+    if (.not.point_evaluation%learning_probe) call timing_end_point()
   end subroutine compute_integrand
 
   

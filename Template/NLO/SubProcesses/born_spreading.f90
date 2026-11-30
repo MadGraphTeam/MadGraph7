@@ -81,6 +81,10 @@ module born_spreading
 ! Rows of the sampled S events (one per fold and grouped subprocess).
   integer :: nrows=0,row_capacity=0
   integer, allocatable :: row_sector(:),row_iter(:)
+  ! The MINT point of each row: rows of one point (its folds and grouped
+  ! subprocesses) are correlated, so errors are summed per point.
+  integer(kind=8), allocatable :: row_point(:)
+  integer(kind=8) :: point_counter=0
   double precision, allocatable :: row_u(:),row_v(:),row_b(:),row_s(:),row_c(:)
   integer :: thin_level=0,thin_counter=0
   ! Rows grouped by sector (rebuilt at every iteration end).
@@ -88,6 +92,8 @@ module born_spreading
   ! Rows are labelled by learning iteration (MINT may restart its own count).
   integer :: learn_iter=1,iterations_learned=0
   integer(kind=8) :: rows_seen=0
+  ! Rows kept when learning finished (written to born_spreading.dat).
+  integer :: rows_learned=0
 
 ! Learning summary of the last iteration, reported and written to file.
   double precision :: last_unit_neg=0d0,last_active_neg=0d0,last_best_neg=0d0
@@ -228,6 +234,7 @@ contains
     double precision :: b,s,c,fb,fs
     if (.not.born_spread_learning) return
     call check_fold(ifl)
+    if (ifl.eq.1) point_counter=point_counter+1
     fb=born_spread_applied_b(ifl)
     fs=born_spread_applied_sv(ifl)
     if (fb.le.0d0.or.fs.le.0d0) &
@@ -358,6 +365,7 @@ contains
        born_spread_learning=.false.
        born_spread_ready=.true.
        call report_final
+       rows_learned=nrows
     endif
     call release_rows
   end subroutine born_spread_finish_learning
@@ -365,16 +373,19 @@ contains
   subroutine score_sector(is,iteration,kbest,unit_neg,best_neg,active_neg, &
        prev_neg,gain,gain_err)
 ! Score the candidates of sector is on the rows of this iteration. kbest is
-! the coarsest candidate within one standard error of the best score.
+! the applied table while it stays within one standard error of the best
+! score, otherwise the coarsest candidate within one standard error. The
+! errors sum the differences of all rows of a MINT point before squaring.
     integer, intent(in) :: is,iteration
     integer, intent(out) :: kbest
     double precision, intent(out) :: unit_neg,best_neg,active_neg,prev_neg
     double precision, intent(out) :: gain,gain_err
-    double precision, allocatable :: score(:),dev2(:)
-    double precision :: nb,nk,np,d
+    double precision, allocatable :: score(:),dev2(:),point_diff(:)
+    double precision :: nb,np,point_gain
     integer :: i,j,k,kmin,kact,cells_k,cells_best
+    integer(kind=8) :: point
     logical :: any_row
-    allocate(score(ncand),dev2(ncand))
+    allocate(score(ncand),dev2(ncand),point_diff(ncand))
     score=0d0
     dev2=0d0
     kbest=0
@@ -394,7 +405,7 @@ contains
        enddo
     enddo
     if (.not.any_row) then
-       deallocate(score,dev2)
+       deallocate(score,dev2,point_diff)
        return
     endif
     kmin=minloc(score,dim=1)
@@ -402,22 +413,33 @@ contains
     kact=chosen(is)
     gain=0d0
     gain_err=0d0
+    ! The rows of a point are contiguous (grouping keeps their order).
+    point=-1
+    point_diff=0d0
+    point_gain=0d0
     do j=sec_start(is),sec_start(is+1)-1
        i=sec_rows(j)
        if (row_iter(i).ne.iteration) cycle
+       if (row_point(i).ne.point) then
+          dev2=dev2+point_diff**2
+          gain_err=gain_err+point_gain**2
+          point_diff=0d0
+          point_gain=0d0
+          point=row_point(i)
+       endif
        nb=row_neg(i,cand(kmin,is))
        do k=1,ncand
-          nk=row_neg(i,cand(k,is))
-          dev2(k)=dev2(k)+(nk-nb)**2
+          point_diff(k)=point_diff(k)+row_neg(i,cand(k,is))-nb
        enddo
        ! Gain of the last doubling of the data: the table applied one
        ! iteration earlier against the best candidate fitted to more rows.
        np=row_neg(i,previous(is))
-       d=np-nb
-       gain=gain+d
-       gain_err=gain_err+d**2
+       point_gain=point_gain+np-nb
+       gain=gain+np-nb
        prev_neg=prev_neg+np
     enddo
+    dev2=dev2+point_diff**2
+    gain_err=gain_err+point_gain**2
     gain_err=sqrt(gain_err)
     kbest=kmin
     cells_best=cand_nu(kmin)*cand_nv(kmin)
@@ -430,10 +452,16 @@ contains
           cells_best=cells_k
        endif
     enddo
+    ! MINT0 adapts its grids to the applied table: replacing it by a table
+    ! that is not significantly better would only cost unweighting
+    ! efficiency in the later steps, which use the final table.
+    if (kact.ge.1.and.kact.le.ncand) then
+       if (score(kact).le.score(kmin)+sqrt(dev2(kact))) kbest=kact
+    endif
     unit_neg=score(1)
     best_neg=score(kbest)
     active_neg=score(kact)
-    deallocate(score,dev2)
+    deallocate(score,dev2,point_diff)
   end subroutine score_sector
 
   double precision function row_neg(i,tab)
@@ -1064,11 +1092,13 @@ contains
     thin_level=0
     thin_counter=0
     rows_seen=0
+    point_counter=0
+    rows_learned=0
   end subroutine reset_rows
 
   subroutine release_rows
-    if (allocated(row_sector)) deallocate(row_sector,row_iter,row_u,row_v, &
-         row_b,row_s,row_c)
+    if (allocated(row_sector)) deallocate(row_sector,row_iter,row_point,row_u, &
+         row_v,row_b,row_s,row_c)
     if (allocated(sec_start)) deallocate(sec_start,sec_rows)
     row_capacity=0
     nrows=0
@@ -1082,6 +1112,7 @@ contains
     nrows=nrows+1
     row_sector(nrows)=is
     row_iter(nrows)=learn_iter
+    row_point(nrows)=point_counter
     row_u(nrows)=u
     row_v(nrows)=v
     row_b(nrows)=b
@@ -1092,14 +1123,16 @@ contains
   subroutine grow_rows(newcap)
     integer, intent(in) :: newcap
     integer, allocatable :: itmp(:)
+    integer(kind=8), allocatable :: ltmp(:)
     double precision, allocatable :: dtmp(:)
     if (newcap.le.row_capacity) return
     if (row_capacity.eq.0) then
-       allocate(row_sector(newcap),row_iter(newcap),row_u(newcap),row_v(newcap), &
-            row_b(newcap),row_s(newcap),row_c(newcap))
+       allocate(row_sector(newcap),row_iter(newcap),row_point(newcap),row_u(newcap), &
+            row_v(newcap),row_b(newcap),row_s(newcap),row_c(newcap))
        row_capacity=newcap
        return
     endif
+    allocate(ltmp(newcap)); ltmp(1:nrows)=row_point(1:nrows); call move_alloc(ltmp,row_point)
     allocate(itmp(newcap)); itmp(1:nrows)=row_sector(1:nrows); call move_alloc(itmp,row_sector)
     allocate(itmp(newcap)); itmp(1:nrows)=row_iter(1:nrows); call move_alloc(itmp,row_iter)
     allocate(dtmp(newcap)); dtmp(1:nrows)=row_u(1:nrows); call move_alloc(dtmp,row_u)
@@ -1118,6 +1151,7 @@ contains
        k=k+1
        row_sector(k)=row_sector(i)
        row_iter(k)=row_iter(i)
+       row_point(k)=row_point(i)
        row_u(k)=row_u(i)
        row_v(k)=row_v(i)
        row_b(k)=2d0*row_b(i)
@@ -1142,7 +1176,7 @@ contains
     endif
     write(lun,'(a,1x,i3)') 'BORN_SPREAD',born_spread_version
     write(lun,*) sig_nexternal,sig_nincoming,sig_nfks,sig_ndim
-    write(lun,*) iterations_learned,nrows,rows_seen
+    write(lun,*) iterations_learned,max(nrows,rows_learned),rows_seen
     do is=1,sig_nfks
        write(lun,*) is,active(is)%nu,active(is)%nv,active(is)%mode
        write(lun,'(65(1x,es24.16))') (active(is)%eu(k),k=0,active(is)%nu)

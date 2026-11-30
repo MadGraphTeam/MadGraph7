@@ -1996,6 +1996,21 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                     self.proc_characteristics['has_fsr']:
                 raise aMCatNLOError('PYTHIA6PT does not support processes with FSR')
 
+    def check_sector_learning_cards(self, mode, options=None):
+        """Reject FKSSectorLearning settings that cannot train before compiling,
+        resetting the random seed or removing earlier grids."""
+        if options and options.get('reweightonly'):
+            return
+        if mode.split('+', 1)[0] not in ['aMC@NLO', 'noshower']:
+            return
+        p_dirs = [d for d in open(pjoin(self.me_dir, 'SubProcesses', 'subproc.mg'))
+                  .read().split('\n') if d]
+        error = sector_learning_card_error(
+            pjoin(self.me_dir, 'Cards', 'FKS_params.dat'), self.run_card,
+            [pjoin(self.me_dir, 'SubProcesses', d) for d in p_dirs])
+        if error:
+            raise aMCatNLOError(error)
+
     def run(self, mode, options):
         """runs aMC@NLO. Returns the name of the event file created"""
         logger.info('Starting run')
@@ -2005,6 +2020,7 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
 
         self.get_characteristics(pjoin(self.me_dir, 'SubProcesses', 'proc_characteristics'))
         self.check_shower_compatibility(mode, options)
+        self.check_sector_learning_cards(mode, options)
         self.setup_cluster_or_multicore()
         self.update_random_seed()
         #find and keep track of all the jobs
@@ -2083,13 +2099,6 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                 raise aMCatNLOError('%s is not a valid parton shower. '\
                                     'Please use one of the following: %s' \
                                     % (shower, ', '.join(shower_list)))
-
-            if mode_dict[mode] == 'all':
-                error = sector_learning_card_error(
-                    pjoin(self.me_dir, 'Cards', 'FKS_params.dat'), self.run_card,
-                    [pjoin(self.me_dir, 'SubProcesses', d) for d in p_dirs])
-                if error:
-                    raise aMCatNLOError(error)
 
             if mode in ['aMC@NLO', 'aMC@LO']:
                 logger.info('Doing %s matched to parton shower' % mode[4:])
@@ -2455,12 +2464,15 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
         or req_acc below 1/sqrt(1e5)) it then runs to a higher accuracy,
         down to 0.3%, so that the tables (and grids) use more points; step 0
         stays much cheaper than step 1, whose accuracy follows the number of
-        events."""
+        events. With an automatic req_acc (-1 in the run_card), run() sets
+        req_acc=0.001 for step 1 beyond 1e6 events; step 0 still follows the
+        number of events then."""
         accuracy=0.03
         if run_mode != 'all' or not ('born_spreading' in self.run_card and
                                      self.run_card['born_spreading']):
             return accuracy
-        if req_acc > 0:
+        automatic = self.run_card.get('req_acc', req_acc) <= 0
+        if req_acc > 0 and not automatic:
             n_eff=1.0/(req_acc*req_acc)
         else:
             n_eff=self.run_card['nevents']
@@ -2494,8 +2506,11 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
             if not fixed_order:
                 if job['split'] != 0:
                     files_to_link = ['grid.MC_integer','mint_grids','res_1']
+                    # Only jobs that learned a table have one ([LOonly] do not).
                     if ('born_spreading' in self.run_card and
-                            self.run_card['born_spreading']):
+                            self.run_card['born_spreading'] and
+                            os.path.isfile(pjoin(job['dirname'].rsplit("_",1)[0],
+                                                 'born_spreading.dat'))):
                         files_to_link.append('born_spreading.dat')
                     for f in files_to_link:
                         if not os.path.isfile(pjoin(job['dirname'],f)):
@@ -5953,9 +5968,12 @@ RESTART = %(mint_mode)s
                 required_output.append('%s/results.dat' % current)
             if args[3] == '1':
                 output_files.append('%s/results.dat' % current)
+            # [LOonly] subprocesses (parton_lum_0.f) integrate the Born
+            # alone: their step 0 learns and writes no Born-spreading table.
             if args[1] == 'F' and args[3] == '0' and \
                     'born_spreading' in self.run_card and \
-                    self.run_card['born_spreading']:
+                    self.run_card['born_spreading'] and \
+                    not os.path.exists(pjoin(cwd, 'parton_lum_0.f')):
                 required_output.append('%s/born_spreading.dat' % current)
 
         else:
@@ -6048,6 +6066,7 @@ RESTART = %(mint_mode)s
         self.get_characteristics(pjoin(self.me_dir,
                                       'SubProcesses', 'proc_characteristics'))
         self.check_shower_compatibility(mode, options)
+        self.check_sector_learning_cards(mode, options)
         # the run directory may already exist (e.g. created by
         # setup_citation_tracking for Events/<run>/citations)
         if not os.path.exists(pjoin(self.me_dir, 'Events', self.run_name)):

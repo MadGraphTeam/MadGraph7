@@ -54,12 +54,14 @@ if(index(trim(action),'card_').eq.1)then
  elseif(trim(action).eq.'card_switch')then
   write(99,'(a)')'#FKSSectorLearning','.true.'
  else
-  ! The budget's range is checked only with learning on.
-  if(trim(action).ne.'card_high_off')write(99,'(a)')'#FKSSectorLearning','.true.'
+  ! The budget's value and syntax are checked only with learning on.
+  if(trim(action).ne.'card_high_off'.and.trim(action).ne.'card_text_off') &
+       write(99,'(a)')'#FKSSectorLearning','.true.'
   write(99,'(a)')'#FKSSectorLearningBudget'
   if(trim(action).eq.'card_value')write(99,*) .95d0
   if(trim(action).eq.'card_zero')write(99,*) 0d0
   if(trim(action).eq.'card_high'.or.trim(action).eq.'card_high_off')write(99,*) 20d0
+  if(trim(action).eq.'card_text'.or.trim(action).eq.'card_text_off')write(99,'(a)')'20%'
  endif
  close(99)
  call FKSParamReader('budget-card.dat',.false.,.true.)
@@ -468,6 +470,8 @@ class TestEpochReplayIteration(unittest.TestCase):
             self.run_case('card_zero',work,'FKSSectorLearningBudget must be in (0,1]')
             self.run_case('card_high',work,'FKSSectorLearningBudget must be in (0,1]')
             self.run_case('card_high_off',work)
+            self.run_case('card_text',work,'FKSSectorLearningBudget must be a number in (0,1]')
+            self.run_case('card_text_off',work)
             self.run_case('card_switch',work)
             self.run_case('card_legacy',work,'FKSSectorLearning must be .true. or .false.')
 
@@ -506,6 +510,7 @@ class TestSectorLearningCards(unittest.TestCase):
             self.assertIn('vector_size = 1',sector_learning_card_error(str(card),dict(good,vector_size=4)))
             card.write_text('#FKSSectorLearning\n.true.\n#MCSubtractionAtFixedFlow\n.false.\n')
             self.assertIn('MCSubtractionAtFixedFlow',sector_learning_card_error(str(card),good))
+
             # Learning is ignored when every subprocess is [LOonly].
             lo,nlo=Path(temporary)/'P0_lo',Path(temporary)/'P1_nlo'
             lo.mkdir();nlo.mkdir();(lo/'parton_lum_0.f').write_text('')
@@ -547,3 +552,26 @@ class TestSectorLearningCards(unittest.TestCase):
             card.write_text('#FKSSectorLearning\nF\n')
             self.assertIsNone(sector_learning_card_error(str(card),dict(good,folding=[2,2,1])))
             self.assertIsNone(sector_learning_card_error(str(Path(temporary)/'missing.dat'),dict(good,folding=[2,2,1])))
+
+    def test_learning_cards_are_checked_before_compiling(self):
+        # compile() and run() check the cards before compiling, resetting
+        # the seed or removing earlier grids.
+        from madgraph.interface.amcatnlo_run_interface import aMCatNLOCmd,aMCatNLOError
+        with tempfile.TemporaryDirectory() as temporary:
+            me_dir=Path(temporary)
+            (me_dir/'Cards').mkdir()
+            (me_dir/'SubProcesses'/'P0_test').mkdir(parents=True)
+            (me_dir/'SubProcesses'/'subproc.mg').write_text('P0_test\n')
+            (me_dir/'Cards'/'FKS_params.dat').write_text('#FKSSectorLearning\n.true.\n')
+            command=object.__new__(aMCatNLOCmd)
+            command.stop_for_runweb=True
+            command.me_dir=str(me_dir)
+            command.run_card={'folding':[2,2,1],'vector_size':1}
+            for mode in ('aMC@NLO','noshower'):
+                with self.assertRaisesRegex(aMCatNLOError,'folding = 1, 1, 1'):
+                    command.check_sector_learning_cards(mode)
+            for mode in ('aMC@LO','noshowerLO','NLO','LO'):
+                command.check_sector_learning_cards(mode)
+            command.check_sector_learning_cards('aMC@NLO',{'reweightonly':True})
+            command.run_card['folding']=[1,1,1]
+            command.check_sector_learning_cards('aMC@NLO')

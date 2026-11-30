@@ -16,10 +16,14 @@ ANNOUNCEMENT:
        (k/n)^2 or (k/n)^3 in the Born-measure coordinates, i.e. finer towards the soft
        and collinear limits, and with or without the other S terms of the Born
        radiation measure spread with the Born (integrated counterterms, approximate
-       virtual and EW Sudakov records); the coarsest candidate within one standard error
-       of the best is chosen, per Born FKS sector. The one-loop residual is never spread:
-       it is unweighted as separate events. Every table is the exact minimum of the
-       sampled negative S mass (water filling), with factors at most 100. The effort
+       virtual and EW Sudakov records); per Born FKS sector, the table applied is kept
+       while it stays within one standard error of the best (MINT0 adapts its grids to
+       it), and is otherwise replaced by the coarsest candidate within one standard
+       error, the errors summing all rows of a MINT point. The one-loop residual is
+       never spread: it is unweighted as separate events. Born spreading is switched off
+       for dressed-lepton beams (lpp=+/-3, +/-4), which sample xi with another measure.
+       Every table is the exact minimum of the sampled negative S mass (water filling),
+       with factors at most 100. The effort
        follows the process and the requested accuracy: step 0 adds up to two iterations
        while the last doubling of its points still reduced the negative S mass by more
        than 2%*(acc/0.03)^2 of the absolute integral, acc being its accuracy, which is
