@@ -47,54 +47,56 @@ published as a new bundle version (`build --workspace`).
 
 ## Current results
 
-Campaign `tirust-6f470e14-1` (TIRust `main` `6f470e1`, bridge method choice
+Campaign `tirust-cfa617fe-1` (TIRust `main` `cfa617f`, bridge method choice
 off, shifted DP check pass), measured on a shared host. It requalifies the pin
-move from `654045f`, which brings oneloopmaster `870387c`
-(huashengshao/TIRust#88): D0 next to a two-particle threshold through the
-double-double kernels (alphal00p/oneloopmaster#28), D0 charts for boxes at
-pseudo-thresholds (alphal00p/oneloopmaster#27, alphal00p/oneloopmaster#30,
+move from `6f470e1`, which brings oneloopmaster `fb2e118`
+(huashengshao/TIRust#90): binary64 B0 and C0 next to a two-particle threshold
+of two massive propagators through the double-double kernels
+(alphal00p/oneloopmaster#34), as D0 since alphal00p/oneloopmaster#28. The
+previous step, `6f470e1` (campaign `tirust-6f470e14-1`), had brought
+oneloopmaster `870387c` (huashengshao/TIRust#88): D0 next to a threshold
+through the double-double kernels, D0 charts for boxes at pseudo-thresholds
+(alphal00p/oneloopmaster#27, alphal00p/oneloopmaster#30,
 alphal00p/oneloopmaster#31, alphal00p/oneloopmaster#32) and C0 that keeps its
 MPFR precision at small invariants (alphal00p/oneloopmaster#33). This
-campaign, `tirust-654045fb-1` and `tirust-6ba4b531-1` are in the workspace but
-not yet in a benchmark release; version 2 holds `tirust-1c130a81-1`, whose
-`CURRENT_STATUS.md` describes the protocol.
+campaign, `tirust-6f470e14-1`, `tirust-654045fb-1` and `tirust-6ba4b531-1` are
+in the workspace but not yet in a benchmark release; version 2 holds
+`tirust-1c130a81-1`, whose `CURRENT_STATUS.md` describes the protocol.
 
 - **Ordinary matrix:** 66/66 lanes pass `3e-6`; 54 also meet `1e-8`, the same
-  lanes as at `654045f`. The other reducers' outputs are bit-identical.
-  TIRust's per-point outputs move only in `g g > t t~` (65 of 100 points, by
-  at most 1.2e-13) and `e+ e- > t t~ a` (44 points, at most 5.5e-12), the
-  processes with boxes next to a threshold. Its largest deviation from
-  CutTools in `g g > t t~` goes from 7.45e-12 to 7.57e-12. Every point stays
-  in binary64, and TIRust needs no genuine-QP rescue in any process.
+  lanes as at `6f470e1`. Every per-point output of every reducer, TIRust
+  included, is bit-identical to `6f470e1`. TIRust's largest deviation from
+  CutTools in `g g > t t~` stays 7.57e-12 (7.45e-12 at `654045f`). Every point
+  stays in binary64, and TIRust needs no genuine-QP rescue in any process.
 - **Double-double gate (headroom 26):** 1,289,214 captured bridge calls replay
-  bit for bit, and every DD-tier call (28,753, as at `654045f`) agrees with
+  bit for bit, and every DD-tier call (28,753, as at `6f470e1`) agrees with
   256-bit evaluation within 1.7e-16. Qualified.
-- **Pin-move replay:** the 16 recorded traces (about 2.0 million calls),
-  replayed at `654045f` and at TIRust `1813be2`, the tree that `6f470e1`
-  merges, change no call's status or route and no point's refusals. Values
-  move in 1,340 calls of five traces. In binary64 boxes next to a threshold
-  (`e+ e- > t t~ a`, `g g > t t~` and the stress `e+ e- > t t~ a` capture), the
-  scalar D0 stays within 6e-15 of 1024-bit references at both pins, and the
-  tensor coefficients move by a median 1e-15 and at most 8.5e-10. Against the
-  references, the largest error of these calls goes from 4.48e-9 to 4.63e-9;
-  none is more than 1e-8 off at either pin. Calls from the 256- and 512-bit
-  tiers move at the 1e-50 level. The campaign's installed bridge, replayed on
-  the same traces, gives the same statuses, routes and errors.
+- **Pin-move replay:** the 16 recorded traces (1,988,984 calls), replayed at
+  `6f470e1` and at TIRust `6eb5d3c`, the tree that `cfa617f` merges, change no
+  call's status or route and no point's refusals. Values move in 8 calls only:
+  rank-2 bubbles of the stress `e+ e- > t t~ a` capture at the `t t~`
+  threshold, with `s = 4 m_t^2 (1 + 2.0e-7)` and `4 m_t^2 (1 + 5.6e-15)`.
+  Against 1024-bit references, they go from up to 2.0e-10 to within 2.1e-16.
+  The boxes that moved at `6f470e1` are bit-identical, and the regenerated pole
+  kernels are byte-identical. The campaign's installed bridge, replayed on the
+  same traces, gives the same statuses, routes and errors.
 - **Caches:** cache-off and a 1 MiB budget reproduce every bit at all 1,100
   ordinary points.
-- **Stress (38 points):** the same classification as at `654045f`, number for
+- **Stress (38 points):** the same classification as at `6f470e1`, number for
   number. TIRust accepts 28 and refuses 10, and no accepted TIRust value is
   wrong. Two wrong values in the TIRust-first chain come from its CutTools
   fallback, which accepts them without TIRust too.
-- **Cost:** per-point provenance (binary64 alone, DD or MPFR tiers) and the
-  stability table are identical to `654045f`; in the stability data, only
-  TIRust's `g g > t t~` accuracies move, at the rounding level (at most
-  4.3e-13 at both pins). Replaying the recorded traces with both pins side by
-  side (minimum of three repeats), the Zggg trace takes 3.12 s in the tiers
-  against 3.11 s, and the traces that take more than half a second change by
-  +0.2% to +5%, within the noise of the shared host. `6ba4b53` had taken
-  12% longer than `1c130a81` on that Zggg replay. At `1c130a81`, with method
-  choice off, TIRust took 5.5% (stock `check profile`) to 22% (default card)
-  more time per Zggg point; that end-to-end figure was not remeasured. A
-  precise local timing is optional and not a merge condition; the bundle's
-  `LOCAL_FINAL_VALIDATION_TODO.md` describes it.
+- **Cost:** per-point provenance (binary64 alone, DD or MPFR tiers), the
+  stability table and its per-point data are identical to `6f470e1`.
+  Replaying the recorded traces with both pins side by side (minimum of three
+  repeats), the Zggg trace takes 3.19 s in the tiers against 3.27 s, and the
+  traces that take more than half a second change by -15% to +12%, in both
+  directions, within the noise of the shared host. TIRust's documentation of
+  the change quotes, next to a threshold, about 42 µs instead of 3.2 µs for a
+  native triangle and 3.0 µs instead of 0.14 µs for a native bubble; elsewhere
+  the threshold test costs 45 to 240 retired instructions per master call.
+  `6ba4b53` had taken 12% longer than `1c130a81` on the Zggg replay. At
+  `1c130a81`, with method choice off, TIRust took 5.5% (stock `check profile`)
+  to 22% (default card) more time per Zggg point; that end-to-end figure was
+  not remeasured. A precise local timing is optional and not a merge
+  condition; the bundle's `LOCAL_FINAL_VALIDATION_TODO.md` describes it.
