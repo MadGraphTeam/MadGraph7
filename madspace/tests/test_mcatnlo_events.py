@@ -10,10 +10,15 @@ write unweighted events to the LHE file of the run: S events with the
 particles of the Born and H events with those of a real process, each with
 the ABS cross section and the sign of its weight, so that they average to
 the cross section of the run, momentum, charge and color conservation, the
-colors and shower scales of the events.
+colors and shower scales of the events. Against the events of MG5aMC
+(test_data/mcatnlo_events, from make_mcatnlo_event_reference.py) the runs
+give the same cross sections and the same histograms of
+mcatnlo_events_testing.py, of the events and after a shower of Pythia8,
+within the statistical errors of both (the chi^2 of each histogram).
 """
 
 import functools
+import glob
 import json
 import math
 import os
@@ -320,3 +325,79 @@ def test_pythia8():
         assert math.copysign(1.0, info.weight()) == math.copysign(
             1.0, record["head"][2]
         )
+
+
+EVENT_DATA = sorted(
+    glob.glob(os.path.join(OUTPUT_DIR, "test_data", "mcatnlo_events", "*.json"))
+)
+# the combined pull of the cross sections, and the chi^2 of a histogram over
+# its bins with entries at most 1 + CHI2_SIGMAS sqrt(2 / bins) per bin
+PULL = 4.0
+CHI2_SIGMAS = 4.0
+
+
+@needs_outputs
+@pytest.mark.parametrize(
+    "path", EVENT_DATA, ids=[os.path.basename(p)[:-5] for p in EVENT_DATA]
+)
+def test_against_mg5amc(path):
+    """The events of madspace against those of MG5aMC, as many on the same
+    output and cards with the virtual at every point and xi of an incoming
+    emitter sampled as MadFKS: the cross section and the ABS cross section of
+    the events, and the histograms of the events and, with pythia8mc, after a
+    shower of Pythia8."""
+    import mcatnlo_events_testing as met
+    from madgraph.mg7.nlo.mcatnlo import MCatNLORun
+
+    data = reference(path)
+    name = os.path.basename(path)[:-5]
+    count = data["events"]
+    run = MCatNLORun(
+        fks_output(data["output"]),
+        run_card=data["run_card"],
+        param_card=data["param_card"],
+        fks_params=data["fks_params"],
+        run_path=os.path.join(tempfile.gettempdir(), "madspace_mcatnlo_events", name),
+        seed=4711,
+        accuracy=0.0,
+        grid_points=2000,
+        grid_iterations=4,
+        points=4000,
+        max_iterations=4,
+        xi_sampling="logarithmic",
+        events=count,
+    )
+    result = run.run()
+    events = result["events"]
+    error = math.hypot(events["error"], data["error"])
+    assert abs(events["sigma"] - data["sigma"]) < PULL * error
+    # the ABS cross section of MadFKS has the error of its cross section
+    assert abs(events["abs"]["sigma"] - data["abs"]) < PULL * math.hypot(
+        events["abs"]["error"], data["error"]
+    )
+    try:
+        import pythia8mc  # noqa: F401
+
+        shower = "shower" in data["histograms"]
+    except ImportError:
+        shower = False
+    ours = met.event_histograms(
+        data["output"],
+        events["path"],
+        shower=shower,
+        shower_count=data["histograms"].get("shower_count"),
+    )
+    levels = ["event"] + (["shower"] if shower else [])
+    for level in levels:
+        for observable, theirs in data["histograms"][level].items():
+            pulls = met.pulls(ours[level][observable], theirs)
+            bins = int(np.count_nonzero(pulls))
+            chi2 = float(np.sum(pulls**2))
+            assert bins > 0, (level, observable)
+            assert chi2 <= bins * (1 + CHI2_SIGMAS * math.sqrt(2 / bins)), (
+                level,
+                observable,
+                chi2,
+                bins,
+                pulls.round(2).tolist(),
+            )
