@@ -1,4 +1,5 @@
 """Compile the generated adapter against an independent recording tensor API."""
+import re
 import shutil
 import subprocess
 import tempfile
@@ -194,7 +195,7 @@ C MODE 3 starts at the final QP entry and wraps immediately.
             with FortranWriter(str(self.work / 'adapter.f')) as writer:
                 writer.writelines(source % replacements, context={
                     'tirust_available': True, 'tirust_supports_quad_prec': True,
-                    'AmplitudeReduction': True, 'OniaPwave': False,
+                    'AmplitudeReduction': True, 'Onia': False, 'OniaPwave': False,
                     'OniaPwaveEP': False})
             (self.work / 'loop_max_coefs.inc').write_text(
                 '      INTEGER LOOPMAXCOEFS\n      PARAMETER(LOOPMAXCOEFS=210)\n')
@@ -215,7 +216,7 @@ C MODE 3 starts at the final QP entry and wraps immediately.
             with FortranWriter(str(self.work / 'adapter.f')) as writer:
                 writer.writelines(source % replacements, context={
                     'tirust_available': True, 'tirust_supports_quad_prec': True,
-                    'AmplitudeReduction': True, 'OniaPwave': False,
+                    'AmplitudeReduction': True, 'Onia': False, 'OniaPwave': False,
                     'OniaPwaveEP': False})
             (self.work / 'loop_max_coefs.inc').write_text(
                 '      INTEGER LOOPMAXCOEFS\n      PARAMETER(LOOPMAXCOEFS=5)\n')
@@ -255,6 +256,10 @@ end program
             declarations = part[part.index(declaration):part.index(
                 '      %(' + real_format + ')s PL(0:3,NLOOPLINE)')]
             operation = part[part.index(body):part.index('      SCALE=')]
+            # the bound-state threshold snap (## if(Onia)) is not part of the
+            # mirroring under test, and needs the preprocessor and a prefix
+            operation = re.sub(r'## if\(Onia\)\{\n.*?## \}\n', '', operation, flags=re.S)
+            self.assertNotIn('##', operation)
             wrappers.append(
                 '      SUBROUTINE TEST_' + suffix.upper() + '_CANONICAL(NLOOPLINE,INVARIANTS)\n'
                 '      USE, INTRINSIC :: ISO_C_BINDING, ONLY: C_INT64_T\n'
