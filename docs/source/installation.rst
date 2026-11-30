@@ -65,9 +65,11 @@ only after the new one passes both precision checks. The default destination is
 ``HEPTools/ninjars``; ``--prefix`` or ``heptools_install_dir`` selects another
 HEPTools prefix. Build failures retain their log in the reported staging
 directory. A successful installation retains its build log and exact Cargo
-manifest and lockfile. Cargo target and intermediate build caches are kept
-under the installation prefix; explicit ``CARGO_TARGET_DIR`` and
-``CARGO_BUILD_BUILD_DIR`` settings are respected.
+manifest and lockfile. The Cargo target directory is kept under the
+installation prefix unless ``CARGO_TARGET_DIR`` selects another. Cargo's
+intermediate build files go where the user's ``CARGO_BUILD_BUILD_DIR`` or
+``build.build-dir`` (``~/.cargo/config.toml``) puts them; the installer does
+not set either, and without them Cargo keeps them in the target directory.
 The installation includes ``include/mninjars.f90`` and ``include/ninjars.h``
 alongside the compiled Fortran module in ``lib``.
 
