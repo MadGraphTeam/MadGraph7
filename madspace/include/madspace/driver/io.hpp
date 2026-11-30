@@ -92,6 +92,10 @@ public:
     // ratio) on particle s, each beam's leading density on particle 0 and 1.
     // Like f_alphas_scales, only for the systematics.
     static constexpr int f_pdf_ladder = 16;
+    // MC@NLO-Delta: the starting scale of the shower of the color and of the
+    // anticolor line of the particle, for the scalup_i_j attributes of
+    // <scales>
+    static constexpr int f_dipole_scales = 32;
 
     static std::vector<FieldLayout> layout(int fields) {
         std::vector<FieldLayout> ret;
@@ -143,6 +147,15 @@ public:
                 }
             );
         }
+        if (fields & f_dipole_scales) {
+            ret.insert(
+                ret.end(),
+                {
+                    {"dipole_scale_color", FieldLayout::f64, 4},
+                    {"dipole_scale_anticolor", FieldLayout::f64, 4},
+                }
+            );
+        }
         return ret;
     }
 
@@ -184,6 +197,11 @@ public:
     UnalignedRef<double> ladder_q() { return &_data[_offsets[2] + 16]; }
     UnalignedRef<double> ladder_info() { return &_data[_offsets[2] + 24]; }
     UnalignedRef<double> ladder_lead_q() { return &_data[_offsets[2] + 32]; }
+
+    // MC@NLO-Delta starting scales of the color and anticolor line, see
+    // f_dipole_scales
+    UnalignedRef<double> dipole_scale_color() { return &_data[_offsets[3] + 0]; }
+    UnalignedRef<double> dipole_scale_anticolor() { return &_data[_offsets[3] + 8]; }
 
     // weight files with re- and unweighting steps store one record per step
     UnalignedRef<double> step_ratio() { return &_data[0]; }

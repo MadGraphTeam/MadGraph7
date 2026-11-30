@@ -10,7 +10,8 @@ MCatNLOSubtraction::MCatNLOSubtraction(
     const std::vector<FKSConfiguration>& configurations,
     const FKSCouplingOrders& orders,
     double h_damp_one,
-    double h_damp_power
+    double h_damp_power,
+    bool delta
 ) :
     FunctionGenerator(
         "MCatNLOSubtraction",
@@ -42,6 +43,9 @@ MCatNLOSubtraction::MCatNLOSubtraction(
             types.push_back("z", batch_float_array(2));
             types.push_back("g_factors", batch_float_array(3));
             types.push_back("q_mc", batch_float);
+            if (delta) {
+                types.push_back("probne", batch_float);
+            }
             types.push_back("fks_index", batch_int);
             return types;
         }(),
@@ -67,7 +71,8 @@ MCatNLOSubtraction::MCatNLOSubtraction(
             return types;
         }()
     ),
-    _options{h_damp_one, h_damp_power} {
+    _options{h_damp_one, h_damp_power, delta ? 1. : 0.},
+    _delta(delta) {
     if (!(h_damp_one >= 0. && h_damp_one < 0.5 && h_damp_power > 0.)) {
         throw std::invalid_argument(
             "MCatNLOSubtraction: h_damp_one must be in [0, 0.5) and h_damp_power "
@@ -130,6 +135,7 @@ NamedVector<Value> MCatNLOSubtraction::build_function_impl(
                 args.at("z"),
                 args.at("g_factors"),
                 args.at("q_mc"),
+                _delta ? args.at("probne") : args.at("q_mc"),
                 args.at("fks_index"),
                 _fks_i,
                 _fks_j,

@@ -104,6 +104,11 @@ struct LHEParticle {
     /// MLM clustering scale in GeV, written for outgoing particles if
     /// @ref LHEEvent::has_cluster_scales is set.
     double cluster_scale;
+    /// MC@NLO-Delta: the starting scales of the shower of the color and the
+    /// anticolor line of the particle, in GeV, written if
+    /// @ref LHEEvent::has_dipole_scales is set.
+    double dipole_scale_color;
+    double dipole_scale_anticolor;
 };
 
 /// Leading-order reweighting inputs of one event, written as the `<mgrwt>`
@@ -171,6 +176,12 @@ struct LHEEvent {
     double mu_f2;
     /// Whether the `mur` and `muf*` attributes of `<scales>` are written.
     bool has_scales;
+    /// Whether the starting scales of MC@NLO-Delta are written: for each
+    /// pair of incoming or outgoing particles i and j that share a color line
+    /// the attribute `scalup_<i>_<j>` of `<scales>` with the scale of that
+    /// line of i (as MadFKS writes them for PYTHIA8 with
+    /// Beams:setDipoleShowerStartingScalesFromLHEF).
+    bool has_dipole_scales = false;
     /// Optional LHEF v3 weights (`<rwgt>` block); `rwgt_ids` and `rwgt` have
     /// the same length.
     std::vector<int> rwgt_ids;

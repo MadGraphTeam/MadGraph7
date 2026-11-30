@@ -3312,11 +3312,13 @@ PYBIND11_MODULE(_madspace_py, m) {
                 const std::vector<FKSConfiguration>&,
                 const FKSCouplingOrders&,
                 double,
-                double>(),
+                double,
+                bool>(),
             py::arg("configurations"),
             py::arg("orders"),
             py::arg("h_damp_one") = 0.01,
             py::arg("h_damp_power") = 1.,
+            py::arg("delta") = false,
             pydoc::doc("MCatNLOSubtraction::MCatNLOSubtraction")
         );
 
@@ -5072,6 +5074,78 @@ PYBIND11_MODULE(_madspace_py, m) {
             pydoc::doc("FKSChannelIntegrand::born_particle_count")
         );
 
+    py::classh<MCatNLOSudakov>(m, "MCatNLOSudakov", pydoc::doc("MCatNLOSudakov"))
+        .def(
+            py::init<
+                const std::vector<double>&,
+                const std::vector<double>&,
+                const std::vector<double>&>(),
+            py::arg("scales"),
+            py::arg("masses"),
+            py::arg("values"),
+            pydoc::doc("MCatNLOSudakov::MCatNLOSudakov")
+        )
+        .def_readonly(
+            "scales", &MCatNLOSudakov::scales, pydoc::doc("MCatNLOSudakov::scales")
+        )
+        .def_readonly(
+            "masses", &MCatNLOSudakov::masses, pydoc::doc("MCatNLOSudakov::masses")
+        )
+        .def_readonly(
+            "values", &MCatNLOSudakov::values, pydoc::doc("MCatNLOSudakov::values")
+        )
+        .def(
+            "initialize_globals",
+            &MCatNLOSudakov::initialize_globals,
+            py::arg("context"),
+            py::arg("prefix") = "",
+            pydoc::doc("MCatNLOSudakov::initialize_globals")
+        );
+
+    py::classh<MCatNLODelta, FunctionGenerator>(
+        m, "MCatNLODelta", pydoc::doc("MCatNLODelta")
+    )
+        .def(
+            py::init<
+                const std::vector<FKSConfiguration>&,
+                const nested_vector4<int>&,
+                const nested_vector3<int>&,
+                const std::vector<double>&,
+                const std::vector<int>&,
+                const nested_vector2<int>&,
+                const MCatNLOSudakov&,
+                const std::optional<PdfGrid>&,
+                const std::optional<PdfGrid>&,
+                const std::array<bool, 2>&,
+                double,
+                double,
+                int,
+                double,
+                double,
+                const std::string&,
+                const std::string&,
+                const std::string&>(),
+            py::arg("configurations"),
+            py::arg("event_colors"),
+            py::arg("born_color_flows"),
+            py::arg("born_masses"),
+            py::arg("born_pdgs"),
+            py::arg("beam_flavors"),
+            py::arg("sudakov"),
+            py::arg("pdf_grid"),
+            py::arg("pdf_grid2") = std::nullopt,
+            py::arg("densities") = std::array<bool, 2>{true, true},
+            py::arg("charm_mass") = 0.,
+            py::arg("bottom_mass") = 0.,
+            py::arg("max_jet_flavor") = 4,
+            py::arg("shower_scale_factor") = 1.,
+            py::arg("collider_energy") = 13000.,
+            py::arg("pdf_prefix") = "",
+            py::arg("pdf2_prefix") = "beam2",
+            py::arg("sudakov_prefix") = "",
+            pydoc::doc("MCatNLODelta::MCatNLODelta")
+        );
+
     py::classh<MCatNLOChannelIntegrand, FunctionGenerator>(
         m, "MCatNLOChannelIntegrand", pydoc::doc("MCatNLOChannelIntegrand")
     )
@@ -5107,7 +5181,8 @@ PYBIND11_MODULE(_madspace_py, m) {
                 std::size_t,
                 std::size_t,
                 double,
-                double>(),
+                double,
+                const std::optional<MCatNLODelta>&>(),
             py::arg("kinematics"),
             py::arg("kernels"),
             py::arg("subtraction"),
@@ -5139,6 +5214,7 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::arg("nbody_configuration"),
             py::arg("g_ew"),
             py::arg("alpha"),
+            py::arg("delta") = std::nullopt,
             pydoc::doc("MCatNLOChannelIntegrand::MCatNLOChannelIntegrand")
         )
         .def(

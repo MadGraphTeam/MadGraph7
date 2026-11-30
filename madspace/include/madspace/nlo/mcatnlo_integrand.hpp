@@ -17,6 +17,7 @@
 #include "madspace/nlo/mcatnlo_born.hpp"
 #include "madspace/nlo/mcatnlo_color_flow.hpp"
 #include "madspace/nlo/mcatnlo_counterterm.hpp"
+#include "madspace/nlo/mcatnlo_delta.hpp"
 #include "madspace/nlo/mcatnlo_scale.hpp"
 #include "madspace/nlo/mcatnlo_subtraction.hpp"
 #include "madspace/nlo/scale.hpp"
@@ -163,8 +164,14 @@ namespace madspace {
  *   fractions.
  * - `event_shower_scale`, `event_ren_scale`, `event_fact_scale1`,
  *   `event_fact_scale2`, `event_alpha_s` – `float`, shape `(batch,)` – its
- *   shower scale, the hard scale for an S event, and the scales and alpha_s
+ *   shower scale, the hard scale for an S event (-1 for an H event of
+ *   MC@NLO-Delta, whose lines have their own), and the scales and alpha_s
  *   of its kinematics, those of the Born for an S event.
+ * - `event_lines` – `float`, shape `(batch, n + 1, 2)` – with MC@NLO-Delta
+ *   the starting scales of the color and anticolor line of each particle of
+ *   the event (see @ref MCatNLODelta), zero without.
+ * - `delta_status` – `int`, shape `(batch, k)` – the status of
+ *   @ref MCatNLODelta of each configuration, zero without MC@NLO-Delta.
  * - `virtual_residual` – `float`, shape `(batch,)` – the part of the weight
  *   from the evaluated virtual (see @ref FKSChannelIntegrand).
  * - `virtual` – `float`, shape `(batch, o)` – the virtual where it is
@@ -246,6 +253,9 @@ public:
      * @param nbody_configuration The configuration of the n-body part.
      * @param g_ew             The electroweak coupling of the libraries.
      * @param alpha            The QED coupling of the counterterms.
+     * @param delta            MC@NLO-Delta: the no-emission probability and
+     *                         the starting scales of the lines of the events,
+     *                         with a split that takes the probability.
      * @throws std::invalid_argument if the pieces do not fit together, the
      *         subtraction has no MC@NLO counterterms, the scales take the
      *         scale of the user, the luminosity is not that of every group at
@@ -283,7 +293,8 @@ public:
         std::size_t channel,
         std::size_t nbody_configuration,
         double g_ew,
-        double alpha
+        double alpha,
+        const std::optional<MCatNLODelta>& delta = std::nullopt
     );
     /// Number of FKS configurations.
     std::size_t configuration_count() const { return _real_indices.size(); }
@@ -299,6 +310,8 @@ public:
     std::size_t born_particle_count() const { return _born_particles; }
     /// The configuration of the n-body part.
     std::size_t nbody_configuration() const { return _nbody_configuration; }
+    /// Whether the integrand is that of MC@NLO-Delta.
+    bool delta() const { return _delta.has_value(); }
     /// The types of the weight lines of MadFKS of the output `lines`.
     static const std::vector<int>& line_types() {
         static const std::vector<int> types{1, 11, 12, 13, 4, 5, 6, 8, 9, 10};
@@ -318,6 +331,7 @@ private:
     std::vector<MCatNLOShowerScale> _real_shower_scales;
     std::vector<me_int_t> _real_channels;
     MCatNLOHEventScale _h_event_scale;
+    std::optional<MCatNLODelta> _delta;
     MCatNLOColorFlow _color_flow;
     MCatNLOSpinVector _spin_vector;
     MCatNLOBorn _mc_born;
@@ -374,7 +388,8 @@ private:
  * subprocess `subprocess_offset` holds the S events and `subprocess_offset +
  * 1 + c` the H events of configuration c (`color_index`, `flavor_index` and
  * `subprocess_index` as `event_color`, `event_flavor` and `event_type` of
- * @ref MCatNLOChannelIntegrand), and the shower scale for SCALUP. The
+ * @ref MCatNLOChannelIntegrand), and the shower scale for SCALUP, with
+ * MC@NLO-Delta also the starting scales of the lines of its particles. The
  * virtual trick keeps the fraction and ratios of the integration before.
  *
  * `batch` is the leading batch dimension, `d` the number of random numbers of
@@ -402,6 +417,8 @@ private:
  *   shape `(batch,)`, `color_index`, `helicity_index` (0), `diagram_index`
  *   (-1), `flavor_index`, `subprocess_index` – `int`, shape `(batch,)` –
  *   with events: the event.
+ * - `dipole_scales` – `float`, shape `(batch, n + 1, 2)` – with events of
+ *   MC@NLO-Delta: `event_lines` of @ref MCatNLOChannelIntegrand.
  * - `random` – `float`, shape `(batch, d)` – the inputs of the adaptive
  *   mapping.
  * - `flow_random`, `scale_random`, `event_random`, `pick_random` – `float`,

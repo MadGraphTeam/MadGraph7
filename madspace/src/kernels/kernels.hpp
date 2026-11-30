@@ -18,6 +18,7 @@
 #include "nlo/histograms.hpp"
 #include "nlo/luminosity.hpp"
 #include "nlo/mcatnlo.hpp"
+#include "nlo/mcatnlo_delta.hpp"
 #include "nlo/mcatnlo_event.hpp"
 #include "nlo/mcatnlo_scale.hpp"
 #include "nlo/mcatnlo_subtraction.hpp"

@@ -13,7 +13,8 @@ namespace kernels {
 // shower scale and the Born flow, the H event the event of its configuration,
 // its shower scale and the colors of the Born flow on the side drawn for it.
 // The scales and alpha_s are those of the Born for the S event and of the
-// event of the configuration for the H event.
+// event of the configuration for the H event, and so are the starting scales
+// of the color lines of MC@NLO-Delta.
 template <typename T>
 KERNELSPEC void kernel_mcatnlo_event(
     FIn<T, 1> s_weights,
@@ -33,6 +34,8 @@ KERNELSPEC void kernel_mcatnlo_event(
     FIn<T, 2> event_scales,
     FIn<T, 0> born_alpha_s,
     FIn<T, 1> event_alpha_s,
+    FIn<T, 2> born_lines,
+    FIn<T, 3> h_lines,
     FOut<T, 0> sign_out,
     IOut<T, 0> type_out,
     IOut<T, 0> flavor_out,
@@ -44,7 +47,8 @@ KERNELSPEC void kernel_mcatnlo_event(
     FOut<T, 0> ren_scale_out,
     FOut<T, 0> fact_scale1_out,
     FOut<T, 0> fact_scale2_out,
-    FOut<T, 0> alpha_s_out
+    FOut<T, 0> alpha_s_out,
+    FOut<T, 2> lines_out
 ) {
     const int f = static_cast<int>(s_weights.size());
     const int k = static_cast<int>(h_weights.size());
@@ -97,6 +101,9 @@ KERNELSPEC void kernel_mcatnlo_event(
             for (int i = 0; i < 4; ++i) {
                 momenta_out[a][i] = a < n ? FVal<T>(born_momenta[a][i]) : FVal<T>(0.);
             }
+            for (int s = 0; s < 2; ++s) {
+                lines_out[a][s] = a < n ? FVal<T>(born_lines[a][s]) : FVal<T>(0.);
+            }
         }
         x1_out = born_x1;
         x2_out = born_x2;
@@ -114,6 +121,9 @@ KERNELSPEC void kernel_mcatnlo_event(
     for (int a = 0; a < m; ++a) {
         for (int i = 0; i < 4; ++i) {
             momenta_out[a][i] = momenta[c][a][i];
+        }
+        for (int s = 0; s < 2; ++s) {
+            lines_out[a][s] = h_lines[c][a][s];
         }
     }
     x1_out = x1[c];

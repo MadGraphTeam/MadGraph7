@@ -47,6 +47,9 @@ int particle_extra_flags(
     if (index_map.contains("ladder_x")) {
         flags |= ParticleRecord::f_pdf_ladder;
     }
+    if (index_map.contains("dipole_scales")) {
+        flags |= ParticleRecord::f_dipole_scales;
+    }
     return flags;
 }
 
@@ -395,6 +398,8 @@ void ChannelEventGenerator::init_field_indices() {
         index_map.contains("matrix_element") ? index_map.at("matrix_element") : -1;
     _field_indices.shower_scale =
         index_map.contains("shower_scale") ? index_map.at("shower_scale") : -1;
+    _field_indices.dipole_scales =
+        index_map.contains("dipole_scales") ? index_map.at("dipole_scales") : -1;
     _field_indices.random = index_map.at("random");
     _field_indices.rest = _field_indices.random + 1;
 }
@@ -1052,6 +1057,21 @@ void ChannelEventGenerator::fill_event_buffers(
             unweighted_events.at(_field_indices.shower_scale).view<double, 1>();
         for (std::size_t i = 0; i < scale_view.size(); ++i) {
             event_buffer.event(i).shower_scale() = scale_view[i];
+        }
+    }
+
+    if (_field_indices.dipole_scales != -1) {
+        // per particle the scales of its color and anticolor line
+        auto lines_view =
+            unweighted_events.at(_field_indices.dipole_scales).view<double, 3>();
+        for (std::size_t i = 0; i < lines_view.size(); ++i) {
+            std::size_t line_count = lines_view[i].size();
+            for (std::size_t j = 0; j < _particle_count; ++j) {
+                auto particle = event_buffer.particle(i, j);
+                bool has_line = j < line_count;
+                particle.dipole_scale_color() = has_line ? lines_view[i][j][0] : 0.;
+                particle.dipole_scale_anticolor() = has_line ? lines_view[i][j][1] : 0.;
+            }
         }
     }
 

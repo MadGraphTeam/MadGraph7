@@ -5392,6 +5392,111 @@ mcatnlo_h_event_scale:
   vectorized: False
   desc: "The shower scale of the H event of an FKS configuration of MC@NLO with PYTHIA8 and HERWIG7, emsca_H of sigintF in driver_mintMC.f of MadFKS without MC@NLO-Delta: the larger of the scale of the pair of i and j of compute_shower_scale_n1body in scale_module.f90, with the colors of the H event of fill_icolor_H, and, where the Born gives S events, the starting scale of the dipole of the mother of i and j with its partner of determine_partner in the Born flow, pythia8_starting_scales or herwig7_starting_scales of the hard scale. See @ref MCatNLOHEventScale."
 
+mcatnlo_delta_scales:
+  inputs:
+    - name: p
+      type: [float, m, 4]
+      desc: "momenta of the real process of the configuration of the row"
+    - name: p_born
+      type: [float, n, 4]
+      desc: "momenta of the Born"
+    - name: index
+      type: [int]
+      desc: "the FKS configuration of the row"
+    - name: color_flow
+      type: [int]
+      desc: "the Born color flow of the point"
+    - name: side
+      type: [int]
+      desc: "the side of the new color line of the H event"
+    - name: gate
+      type: [float]
+      desc: "nonzero where the MC term of the row is computed"
+    - name: has_event
+      type: [float]
+      desc: "nonzero where the row has an event"
+    - name: scale_hard
+      type: [float]
+      desc: "the hard scale of the S event"
+    - name: reference
+      type: [float]
+      desc: "the reference scale of the real process"
+    - name: fks_i
+      type: [int, single, c]
+      desc: "position of i in the real process of each configuration"
+    - name: fks_j
+      type: [int, single, c]
+      desc: "position of j in the real process of each configuration"
+    - name: real_pdgs
+      type: [int, single, c, m]
+      desc: "PDG codes of the first real flavor of each configuration"
+    - name: event_colors
+      type: [int, single, c, g, k]
+      desc: "per configuration, Born flow and side (2 flow + side) the color and anticolor of each leg of the real process"
+    - name: born_colors
+      type: [int, single, f, n, 2]
+      desc: "color and anticolor of each Born leg in each color flow (ICOLUP)"
+    - name: special
+      type: [int, single, c, f]
+      desc: "whether the flow is special for the mother of the configuration (a gluon with both lines to one gluon)"
+    - name: born_masses
+      type: [float, single, n]
+      desc: "masses of the Born legs"
+    - name: options
+      type: [float, single, 5]
+      desc: "charm and bottom mass of the model, maxjetflavor, shower_scale_factor and the collider energy"
+  outputs:
+    - name: connections
+      type: [float, n, 2, 4]
+      desc: "per Born leg and connection its starting and stopping scale, dipole mass and Sudakov type"
+    - name: counts
+      type: [int, n]
+      desc: "the number of live connections of each Born leg"
+    - name: pdf_scales
+      type: [float, 2, 4]
+      desc: "per incoming leg the stopping and starting scale of its two connections"
+    - name: h_lines
+      type: [float, m, 2]
+      desc: "the starting scale of the color and anticolor line of each particle of the H event"
+    - name: s_lines
+      type: [float, n, 2]
+      desc: "the starting scale of the color and anticolor line of each particle of the S event"
+    - name: status
+      type: [int]
+      desc: "0, or where MadFKS stops 1 (bad input), 2 (no evolution pT), 3 (too many connections) or 4 (a line without a Born dipole)"
+  vectorized: False
+  desc: "The scales of MC@NLO-Delta at the event of an FKS configuration, compute_delta of montecarlocounter.f of MadFKS: the stopping scales of the Born dipoles from the real emission (delta_scale_matrices of mcatnlo_delta_scales.f90), their dead zones, the live connections of each Born leg with their Sudakov types, the scales of the PDFs of the incoming legs, and the starting scales of the lines of the H event (get_Hevent_starting_scales, or compute_shower_scale_n1body where the MC term is not computed) and of the S event (pythia8_starting_scales). See @ref MCatNLODelta."
+
+mcatnlo_delta_probability:
+  inputs:
+    - name: connections
+      type: [float, n, 2, 4]
+      desc: "per Born leg and connection its starting and stopping scale, dipole mass and Sudakov type"
+    - name: counts
+      type: [int, n]
+      desc: "the number of live connections of each Born leg"
+    - name: pdfs
+      type: [float, 2, 4]
+      desc: "per incoming leg the sums of the PDFs of its Born flavors at the scales of pdf_scales"
+    - name: born_pdgs
+      type: [int, single, n]
+      desc: "PDG codes of the first Born flavor"
+    - name: scale_knots
+      type: [float, single, a]
+      desc: "the scale knots of the Sudakov tables"
+    - name: mass_knots
+      type: [float, single, b]
+      desc: "the dipole mass knots of the Sudakov tables"
+    - name: tables
+      type: [float, single, d]
+      desc: "the Sudakov tables per type, flavor and mass knot"
+  outputs:
+    - name: probability
+      type: [float]
+      desc: "the no-emission probability"
+  vectorized: False
+  desc: "The no-emission probability of MC@NLO-Delta, the product of delta_leg_probability of montecarlocounter.f of MadFKS over the Born legs with the Sudakov tables of pysudakov. See @ref MCatNLODelta."
+
 mcatnlo_event:
   inputs:
     - name: s_weights
@@ -5445,6 +5550,12 @@ mcatnlo_event:
     - name: event_alpha_s
       type: [float, k]
       desc: "alpha_s of the event of each configuration"
+    - name: born_lines
+      type: [float, n, 2]
+      desc: "the starting scale of the color and anticolor line of each particle of the S event (MC@NLO-Delta)"
+    - name: h_lines
+      type: [float, k, m, 2]
+      desc: "the starting scale of the color and anticolor line of each particle of the H event of each configuration (MC@NLO-Delta)"
   outputs:
     - name: sign
       type: [float]
@@ -5482,6 +5593,9 @@ mcatnlo_event:
     - name: alpha_s
       type: [float]
       desc: "alpha_s of the event"
+    - name: lines_out
+      type: [float, m, 2]
+      desc: "the starting scale of the color and anticolor line of each particle of the event, zero for the slot of an S event"
   vectorized: False
   desc: "The event of an MC@NLO point that MadFKS writes, as pick_unweight_contr of fks_singular.f picks it: one S event (a flavor of the Born) or one H event (an FKS configuration and real flavor) with the probability of its absolute value among all events of the point, with the sign of the picked one. The S event takes the Born, its momentum fractions, scales and alpha_s, the hard shower scale and the Born flow, the H event the event of its configuration with its scales, alpha_s, shower scale and the colors of the Born flow on its side. See @ref MCatNLOChannelIntegrand."
 
@@ -5535,6 +5649,9 @@ mcatnlo_subtraction:
     - name: q_mc
       type: [float]
       desc: "the shower scale qMC of the event"
+    - name: probne_in
+      type: [float]
+      desc: "the no-emission probability of MC@NLO-Delta, used with options[2]"
     - name: index
       type: [int]
       desc: "FKS configuration of the event"
@@ -5554,8 +5671,8 @@ mcatnlo_subtraction:
       type: [float, single, c]
       desc: "symmetry factor of each configuration"
     - name: options
-      type: [float, single, 2]
-      desc: "one_h_damp and a_h_damp of fks_powers.inc"
+      type: [float, single, 3]
+      desc: "one_h_damp and a_h_damp of fks_powers.inc, 1 for the probability of MC@NLO-Delta, 0 for bogus_probne_fun"
   outputs:
     - name: probne_out
       type: [float]

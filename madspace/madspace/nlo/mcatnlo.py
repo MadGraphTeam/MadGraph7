@@ -22,17 +22,26 @@ the luminosity of every flavor that MCatNLOChannelIntegrand takes, with the
 tables of the flavors of the S and H events. mcatnlo_event_colors gives the
 color connections of the S and H events for every Born flow, as
 fill_icolor_S and fill_icolor_H of MadFKS, and mcatnlo_h_event_scale the
-MCatNLOHEventScale of the shower scales of the H events.
+MCatNLOHEventScale of the shower scales of the H events. For MC@NLO-Delta
+(Frederix, Frixione, Prestel and Torrielli, arXiv:2002.12716) read_sudakov
+reads the Sudakov tables of pysudakov of MadFKS (MCatNLOSudakov) and
+mcatnlo_delta builds the MCatNLODelta of its no-emission probability and the
+starting scales of the lines of the S and H events, as compute_delta of
+MadFKS.
 """
+
+import re
 
 from .._madspace_py import (
     MCatNLOBorn,
     MCatNLOColorFlow,
     MCatNLOCounterterm,
+    MCatNLODelta,
     MCatNLOHEventScale,
     MCatNLOShowerScale,
     MCatNLOSpinVector,
     MCatNLOSubtraction,
+    MCatNLOSudakov,
 )
 
 # the colors of get_color of MadFKS for the SM by the absolute PDG code, 1
@@ -82,16 +91,16 @@ def mcatnlo_born(born, data):
     return MCatNLOBorn(fks_configurations(born, data), fks_coupling_orders(data))
 
 
-def mcatnlo_subtraction(born, data, **h_damp):
+def mcatnlo_subtraction(born, data, **options):
     """The MCatNLOSubtraction of the FKS configurations of
     fks_configurations.json (its parsed content data), in their order, with
     the Born mapping born for the masses and the coupling orders of the file.
-    h_damp: h_damp_one and h_damp_power of fks_powers.inc, see
-    MCatNLOSubtraction."""
+    options: h_damp_one and h_damp_power of fks_powers.inc, and delta for
+    the probability of MC@NLO-Delta, see MCatNLOSubtraction."""
     from .fks import fks_configurations, fks_coupling_orders
 
     return MCatNLOSubtraction(
-        fks_configurations(born, data), fks_coupling_orders(data), **h_damp
+        fks_configurations(born, data), fks_coupling_orders(data), **options
     )
 
 
@@ -416,3 +425,129 @@ def _h_event_colors(flow, i_fks, j_fks, i_part, j_part, mother, lc, qed, initial
             )
     real[i_fks - 1], real[j_fks - 1] = list(colors[0]), list(colors[1])
     return real
+
+
+# the flavors of the tables of pysudakov by PDG code, in the order of
+# MCatNLOSudakov
+SUDAKOV_FLAVORS = (1, 2, 3, 4, 5, 6, 21)
+SUDAKOV_TYPES = 4
+
+
+def _fortran_numbers(text):
+    return [
+        float(v.lower().replace("d", "e")) for v in re.findall(r"[-+.\dDdEe]+", text)
+    ]
+
+
+def read_sudakov(path):
+    """The MCatNLOSudakov of the Sudakov tables of MC@NLO-Delta in a Fortran
+    source of pysudakov (vendor/SudGen/sudakov.f of MadGraph, SubProcesses/
+    sudakov.f of an aMC@NLO output): per function pysudakov_<flavor>_<type>
+    its knots (stv, xmv) and its table (gridv), interpolated in the scale and
+    the mass themselves (stmap and xmmap the identity).
+
+    Raises:
+        ValueError: for a table that is missing, knots that differ between
+            the tables, or other maps.
+    """
+    with open(path) as f:
+        text = f.read()
+    for name, var in (("stmap", "st"), ("xmmap", "xm")):
+        body = re.search(rf"function {name}\(\w+\)(.*?)\n\s+end", text, re.S | re.I)
+        code = [
+            line.strip().lower()
+            for line in (body.group(1).splitlines() if body else [])
+            if line.strip() and not line[:1].lower() == "c"
+        ]
+        if not body or f"tmp={var}" not in code:
+            raise ValueError(
+                f"read_sudakov: {path} has a {name} that is not the identity"
+            )
+    starts = list(re.finditer(r"function pysudakov_(\d+)_(\d+)\(st,xm\)", text))
+    tables, knots = {}, None
+    for k, start in enumerate(starts):
+        end = starts[k + 1].start() if k + 1 < len(starts) else len(text)
+        block = text[start.end() : end]
+        data = {}
+        for match in re.finditer(
+            r"data\s+(stv|xmv|\(gridv\(inst,\s*(\d+)\),inst=1,\s*\d+\))\s*/(.*?)/",
+            block,
+            re.S,
+        ):
+            name = match.group(1) if match.group(2) is None else int(match.group(2))
+            data[name] = _fortran_numbers(match.group(3).replace("#", " "))
+        scales, masses = data.get("stv"), data.get("xmv")
+        if not scales or not masses:
+            raise ValueError(f"read_sudakov: {start.group(0)} has no knots")
+        if knots is None:
+            knots = (scales, masses)
+        elif (scales, masses) != knots:
+            raise ValueError("read_sudakov: the tables have different knots")
+        rows = [data.get(m + 1) for m in range(len(masses))]
+        if any(row is None or len(row) != len(scales) for row in rows):
+            raise ValueError(f"read_sudakov: {start.group(0)} has an incomplete table")
+        tables[(int(start.group(1)), int(start.group(2)))] = [
+            v for row in rows for v in row
+        ]
+    values = []
+    for sudakov_type in range(1, SUDAKOV_TYPES + 1):
+        for flavor in SUDAKOV_FLAVORS:
+            if (flavor, sudakov_type) not in tables:
+                raise ValueError(
+                    f"read_sudakov: {path} has no table of {flavor} and type {sudakov_type}"
+                )
+            values += tables[(flavor, sudakov_type)]
+    return MCatNLOSudakov(knots[0], knots[1], values)
+
+
+def mcatnlo_delta(
+    born,
+    data,
+    sudakov,
+    pdf_grid=None,
+    pdf_grid2=None,
+    beams=(1, 1),
+    **options,
+):
+    """The MCatNLODelta of the FKS configurations of fks_configurations.json
+    (its parsed content data), in their order, with the colors of their H
+    events of mcatnlo_event_colors.
+
+    Args:
+        born: the PhaseSpaceMapping of the Born process, for its masses (see
+            fks_configurations of madspace.nlo.fks).
+        data: the content of fks_configurations.json.
+        sudakov: the MCatNLOSudakov of the run (read_sudakov).
+        pdf_grid, pdf_grid2: the PdfGrid of the hadron beams, None for
+            lepton beams.
+        beams: lpp1 and lpp2 of the run card, 1 for protons, -1 for
+            antiprotons (whose PDFs take the charge conjugated partons) and 0
+            for leptons without densities.
+        options: charm_mass, bottom_mass, max_jet_flavor,
+            shower_scale_factor and collider_energy of MCatNLODelta.
+    """
+    from . import beam_flavors
+    from .fks import fks_configurations
+
+    flows, events = mcatnlo_event_colors(data)
+    colors = [
+        [
+            [[color for leg in side for color in leg] for side in flow]
+            for flow in per_flow
+        ]
+        for per_flow in events
+    ]
+    pairs = beam_flavors(data["born_flavors"], beams)
+    return MCatNLODelta(
+        fks_configurations(born, data),
+        colors,
+        flows,
+        list(born.external_masses()),
+        list(data["born_pdgs"]),
+        [[pair[beam] for pair in pairs] for beam in (0, 1)],
+        sudakov,
+        pdf_grid,
+        pdf_grid2=pdf_grid2,
+        densities=[abs(int(beam)) == 1 for beam in beams],
+        **options,
+    )

@@ -56,6 +56,7 @@ void madspace::copy_channel_event(
     bool has_clustering = out_particle_flags & ParticleRecord::f_clustering;
     bool has_alphas_scales = out_particle_flags & ParticleRecord::f_alphas_scales;
     bool has_ladder = out_particle_flags & ParticleRecord::f_pdf_ladder;
+    bool has_dipole_scales = out_particle_flags & ParticleRecord::f_dipole_scales;
     bool channel_has_alphas_scales =
         in_particle_flags & ParticleRecord::f_alphas_scales;
     bool channel_has_ladder = in_particle_flags & ParticleRecord::f_pdf_ladder;
@@ -111,6 +112,11 @@ void madspace::copy_channel_event(
         if (has_ladder) {
             copy_ladder(particle_in, particle_out, channel_has_ladder);
         }
+        if (has_dipole_scales) {
+            particle_out.dipole_scale_color() = particle_in.dipole_scale_color();
+            particle_out.dipole_scale_anticolor() =
+                particle_in.dipole_scale_anticolor();
+        }
     }
     for (; i < out_buffer.particle_count(); ++i) {
         auto particle_out = out_buffer.particle(out_index, i);
@@ -128,6 +134,10 @@ void madspace::copy_channel_event(
         }
         if (has_ladder) {
             copy_ladder(particle_out, particle_out, false);
+        }
+        if (has_dipole_scales) {
+            particle_out.dipole_scale_color() = 0.;
+            particle_out.dipole_scale_anticolor() = 0.;
         }
     }
 }
@@ -187,6 +197,19 @@ void madspace::fill_lhe_event(
         for (std::size_t i = 0; i < lhe_event.particles.size(); ++i) {
             lhe_event.particles.at(i).cluster_scale =
                 buffer.particle(event_index, i).cluster_scale();
+        }
+    }
+    // the scales of the lines go with the particles, also where the
+    // completion swaps the incoming ones
+    bool has_dipole_scales = extra_particle_flags & ParticleRecord::f_dipole_scales;
+    lhe_event.has_dipole_scales = has_dipole_scales;
+    if (has_dipole_scales) {
+        for (std::size_t i = 0; i < lhe_event.particles.size(); ++i) {
+            auto particle_in = buffer.particle(event_index, i);
+            lhe_event.particles.at(i).dipole_scale_color =
+                particle_in.dipole_scale_color();
+            lhe_event.particles.at(i).dipole_scale_anticolor =
+                particle_in.dipole_scale_anticolor();
         }
     }
     lhe_completer.complete_event_data(

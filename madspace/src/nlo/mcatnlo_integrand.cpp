@@ -137,6 +137,8 @@ NamedVector<Type> integrand_returns(
         {"event_fact_scale1", batch_float},
         {"event_fact_scale2", batch_float},
         {"event_alpha_s", batch_float},
+        {"event_lines", Type(DataType::dt_float64, batch_size, {momenta.at(0), 2})},
+        {"delta_status", batch_int_array(ik)},
         {"virtual_residual", batch_float},
         {"virtual", batch_float_array(static_cast<int>(o))},
         {"born", batch_float_array(static_cast<int>(b))},
@@ -183,7 +185,8 @@ MCatNLOChannelIntegrand::MCatNLOChannelIntegrand(
     std::size_t channel,
     std::size_t nbody_configuration,
     double g_ew,
-    double alpha
+    double alpha,
+    const std::optional<MCatNLODelta>& delta
 ) :
     FunctionGenerator(
         WHO,
@@ -204,6 +207,7 @@ MCatNLOChannelIntegrand::MCatNLOChannelIntegrand(
     _shower_scale(shower_scale),
     _real_shower_scales(real_shower_scales),
     _h_event_scale(h_event_scale),
+    _delta(delta),
     _color_flow(color_flow),
     _spin_vector(spin_vector),
     _mc_born(mc_born),
@@ -252,6 +256,15 @@ MCatNLOChannelIntegrand::MCatNLOChannelIntegrand(
             std::format(
                 "{}: the shower scales of the real process and of the H events per "
                 "configuration",
+                WHO
+            )
+        );
+    }
+    if (split.delta() != delta.has_value()) {
+        throw std::invalid_argument(
+            std::format(
+                "{}: the split takes the probability of MC@NLO-Delta where the "
+                "integrand has it",
                 WHO
             )
         );
@@ -720,47 +733,6 @@ NamedVector<Value> MCatNLOChannelIntegrand::build_function_impl(
     Value g_factors = scatter(mc_points, mc.at("g_factors"), {3});
     Value q_mc = scatter(mc_points, mc.at("q_mc"), {});
 
-    // the split into the S and H events
-    auto parts = _split.build_function(
-        fb,
-        {values.at("momenta"),
-         values.at("weight"),
-         values.at("xi"),
-         values.at("born_x1"),
-         values.at("born_x2"),
-         subtraction.at("real"),
-         subtraction.at("soft"),
-         subtraction.at("collinear"),
-         subtraction.at("soft_collinear"),
-         subtraction.at("soft_mc"),
-         subtraction.at("collinear_mc"),
-         subtraction.at("soft_collinear_mc"),
-         mc_counterterm,
-         mc_z,
-         g_factors,
-         q_mc,
-         fks_index}
-    );
-    // P = 1 where the Born fails the cuts, the real all in the H event
-    Value no_gate = fb.sub(full(1.), gate);
-    auto gated = [&](Value value, Value mask) {
-        ValueVec columns;
-        for (Value column : fb.unstack(value)) {
-            columns.push_back(fb.mul(column, mask));
-        }
-        return fb.stack(columns);
-    };
-    auto plus = [&](Value first, Value second) {
-        ValueVec columns;
-        for (auto [x, y] : zip(fb.unstack(first), fb.unstack(second))) {
-            columns.push_back(fb.add(x, y));
-        }
-        return fb.stack(columns);
-    };
-    Value probne = fb.add(fb.mul(parts.at("probne"), gate), no_gate);
-    Value real_h = plus(parts.at("real_h"), gated(parts.at("real_s"), no_gate));
-    Value real_s = gated(parts.at("real_s"), gate);
-
     // the shower scales of the H events where the event exists: the
     // reference scale of the real process of each configuration along its
     // configuration of the channel, at the event in the center-of-mass frame
@@ -795,6 +767,7 @@ NamedVector<Value> MCatNLOChannelIntegrand::build_function_impl(
         );
         h_references.push_back(indices);
     }
+    Value h_reference = fb.batch_merge_by_index(h_references);
     auto h_event = _h_event_scale.build_function(
         fb,
         {h_momenta,
@@ -803,13 +776,85 @@ NamedVector<Value> MCatNLOChannelIntegrand::build_function_impl(
          at_h(color_flow),
          at_h(gate),
          at_h(shower.at("scale_hard")),
-         fb.batch_merge_by_index(h_references),
+         h_reference,
          at_h(repeat(args.at("event_random")))}
     );
     Value h_scale = scatter(h_points, h_event.at("scale"), {});
     Value h_side = fb.batch_scatter(
         h_points, fb.full({static_cast<me_int_t>(0), batch_size}), h_event.at("side")
     );
+
+    // MC@NLO-Delta: the no-emission probability where the MC term is
+    // computed, the starting scales of the lines of the S and H events
+    int m = n + 1;
+    Value delta_probne = full(1.);
+    Value h_line_scales = fb.full({0., batch_size, static_cast<me_int_t>(m), 2});
+    Value s_line_scales = fb.full({0., batch_size, static_cast<me_int_t>(n), 2});
+    Value delta_status = fb.full({static_cast<me_int_t>(0), batch_size});
+    if (_delta) {
+        auto delta = _delta->build_function(
+            fb,
+            {values.at("momenta"),
+             values.at("born_momenta"),
+             values.at("born_x1"),
+             values.at("born_x2"),
+             fks_index,
+             color_flow,
+             h_side,
+             fb.mul(values.at("weight"), gate),
+             values.at("weight"),
+             shower.at("scale_hard"),
+             scatter(h_points, h_reference, {})}
+        );
+        delta_probne = delta.at("probne");
+        h_line_scales = delta.at("h_lines");
+        s_line_scales = delta.at("s_lines");
+        delta_status = delta.at("status");
+    }
+
+    // the split into the S and H events
+    ValueVec split_args{
+        values.at("momenta"),
+        values.at("weight"),
+        values.at("xi"),
+        values.at("born_x1"),
+        values.at("born_x2"),
+        subtraction.at("real"),
+        subtraction.at("soft"),
+        subtraction.at("collinear"),
+        subtraction.at("soft_collinear"),
+        subtraction.at("soft_mc"),
+        subtraction.at("collinear_mc"),
+        subtraction.at("soft_collinear_mc"),
+        mc_counterterm,
+        mc_z,
+        g_factors,
+        q_mc
+    };
+    if (_delta) {
+        split_args.push_back(delta_probne);
+    }
+    split_args.push_back(fks_index);
+    auto parts = _split.build_function(fb, split_args);
+    // P = 1 where the Born fails the cuts, the real all in the H event
+    Value no_gate = fb.sub(full(1.), gate);
+    auto gated = [&](Value value, Value mask) {
+        ValueVec columns;
+        for (Value column : fb.unstack(value)) {
+            columns.push_back(fb.mul(column, mask));
+        }
+        return fb.stack(columns);
+    };
+    auto plus = [&](Value first, Value second) {
+        ValueVec columns;
+        for (auto [x, y] : zip(fb.unstack(first), fb.unstack(second))) {
+            columns.push_back(fb.add(x, y));
+        }
+        return fb.stack(columns);
+    };
+    Value probne = fb.add(fb.mul(parts.at("probne"), gate), no_gate);
+    Value real_h = plus(parts.at("real_h"), gated(parts.at("real_s"), no_gate));
+    Value real_s = gated(parts.at("real_s"), gate);
 
     // the luminosity of every flavor group at each kinematics
     auto luminosity = [&](Value x1, Value x2, const NamedVector<Value>& scales) {
@@ -1192,11 +1237,14 @@ NamedVector<Value> MCatNLOChannelIntegrand::build_function_impl(
         nbody_of(color_flow),
         per_configuration(h_side),
         nbody_of(shower.at("scale_hard")),
-        per_configuration(h_scale),
+        // MC@NLO-Delta gives the H events the scales of their lines alone
+        per_configuration(_delta ? full(-1.) : h_scale),
         nbody_of(scale_columns(born_scales)),
         per_configuration(scale_columns(event_scales)),
         nbody_of(born_alpha_s),
-        per_configuration(event_alpha_s)
+        per_configuration(event_alpha_s),
+        nbody_of(s_line_scales),
+        per_configuration(h_line_scales)
     );
     for (auto [name, value] : zip(
              std::vector<std::string>{
@@ -1211,12 +1259,14 @@ NamedVector<Value> MCatNLOChannelIntegrand::build_function_impl(
                  "event_ren_scale",
                  "event_fact_scale1",
                  "event_fact_scale2",
-                 "event_alpha_s"
+                 "event_alpha_s",
+                 "event_lines"
              },
              picked
          )) {
         out.push_back(name, value);
     }
+    out.push_back("delta_status", per_configuration(delta_status));
     out.push_back("virtual_residual", residual);
     out.push_back("virtual", virtual_value);
     out.push_back("born", nbody_born);
@@ -1252,6 +1302,10 @@ mcatnlo_event_types(const MCatNLOChannelIntegrand& integrand, bool events) {
         out.push_back("alpha_qcd", batch_float);
         out.push_back("subprocess_index", batch_int);
         out.push_back("shower_scale", batch_float);
+        if (integrand.delta()) {
+            // the starting scales of the lines of MC@NLO-Delta
+            out.push_back("dipole_scales", types.at("event_lines"));
+        }
     } else {
         out.push_back("signed_weight", batch_float);
         for (std::string name : {"virtual_residual", "virtual", "born", "evaluated"}) {
@@ -1585,6 +1639,9 @@ NamedVector<Value> MCatNLOIntegrand::build_common_part(
             )
         );
         result.push_back("shower_scale", out.at("event_shower_scale"));
+        if (_integrand.delta()) {
+            result.push_back("dipole_scales", out.at("event_lines"));
+        }
     } else {
         result.push_back("weight", fb.mul(out.at("abs_weight"), det));
         result.push_back("signed_weight", fb.mul(out.at("weight"), det));

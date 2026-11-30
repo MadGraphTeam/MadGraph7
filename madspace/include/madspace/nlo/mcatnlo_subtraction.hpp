@@ -24,8 +24,9 @@ namespace madspace {
  * @f]
  *
  * for @f$x@f$ in @f$[0, 1]@f$ (@f$q@f$ in GeV), zero below 0.5 GeV and one
- * above 10 GeV. With the G functions @f$G_s@f$ and @f$G_c@f$ of the soft and
- * collinear parts let @f$r_s = (1 - G_s) P@f$ and @f$r_c = (1 - G_c) r_s@f$.
+ * above 10 GeV. With `delta` it is the probability of MC@NLO-Delta of
+ * @ref MCatNLODelta, an argument. With the G functions @f$G_s@f$ and @f$G_c@f$ of the
+ * soft and collinear parts let @f$r_s = (1 - G_s) P@f$ and @f$r_c = (1 - G_c) r_s@f$.
  * With the real @f$R@f$, the FKS counterterms @f$C_s, C_c, C_{sc}@f$ and the
  * counterterms of the G replacement @f$C^\mathrm{MC}@f$ of
  * @ref FKSSubtraction, the H event takes
@@ -83,6 +84,8 @@ namespace madspace {
  * - `g_factors` – `float`, shape `(batch, 3)` – @f$G_s@f$, @f$G_c@f$ and the
  *   azimuthal one.
  * - `q_mc` – `float`, shape `(batch,)` – @f$q@f$.
+ * - `probne` – `float`, shape `(batch,)` – @f$P@f$ of MC@NLO-Delta, with
+ *   `delta` only.
  * - `fks_index` – `int`, shape `(batch,)` – the FKS configuration.
  *
  * **Returns**
@@ -115,6 +118,8 @@ public:
      * @param h_damp_one      h_damp is 1 below it and 0 above 1 minus it
      *                        (one_h_damp).
      * @param h_damp_power    Power of h_damp (a_h_damp).
+     * @param delta           Whether @f$P@f$ is that of MC@NLO-Delta, an
+     *                        argument.
      * @throws std::invalid_argument for invalid configurations or orders,
      *         QED splittings or a decay.
      */
@@ -122,8 +127,12 @@ public:
         const std::vector<FKSConfiguration>& configurations,
         const FKSCouplingOrders& orders,
         double h_damp_one = 0.01,
-        double h_damp_power = 1.
+        double h_damp_power = 1.,
+        bool delta = false
     );
+
+    /// Whether @f$P@f$ is that of MC@NLO-Delta, an argument.
+    bool delta() const { return _delta; }
 
 private:
     NamedVector<Value> build_function_impl(
@@ -132,6 +141,7 @@ private:
 
     std::vector<me_int_t> _fks_i, _fks_j, _h_function, _beam;
     std::vector<double> _symmetry, _options;
+    bool _delta;
 };
 
 } // namespace madspace

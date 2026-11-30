@@ -10,11 +10,13 @@ write unweighted events to the LHE file of the run: S events with the
 particles of the Born and H events with those of a real process, each with
 the ABS cross section and the sign of its weight, so that they average to
 the cross section of the run, momentum, charge and color conservation, the
-colors and shower scales of the events. Against the events of MG5aMC
-(test_data/mcatnlo_events, from make_mcatnlo_event_reference.py) the runs
-give the same cross sections and the same histograms of
-mcatnlo_events_testing.py, of the events and after a shower of Pythia8,
-within the statistical errors of both (the chi^2 of each histogram).
+colors and shower scales of the events, and for MC@NLO-Delta (mcatnlo_delta
+of the run card) the starting scales of the dipoles of the events, which
+Pythia8 reads. Against the events of MG5aMC (test_data/mcatnlo_events, from
+make_mcatnlo_event_reference.py, also of MC@NLO-Delta) the runs give the
+same cross sections and the same histograms of mcatnlo_events_testing.py, of
+the events and after a shower of Pythia8, within the statistical errors of
+both (the chi^2 of each histogram).
 """
 
 import functools
@@ -22,6 +24,7 @@ import glob
 import json
 import math
 import os
+import re
 import tempfile
 
 import numpy as np
@@ -144,8 +147,8 @@ def test_pick(path, context):
 def read_lhe(path):
     """The header, the <init> block and the events of an LHE file: per event
     its header line (NUP, IDPRUP, XWGTUP, SCALUP, AQEDUP, AQCDUP), its
-    particles (id, status, mothers, colors, px, py, pz, E, m) and the line
-    after them."""
+    particles (id, status, mothers, colors, px, py, pz, E, m), the line
+    after them and the attributes of its <scales>."""
     header, init, events = [], None, []
     with open(path) as f:
         lines = iter(f)
@@ -161,6 +164,14 @@ def read_lhe(path):
                 head = next(lines).split()
                 count = int(head[0])
                 particles = [next(lines).split() for _ in range(count)]
+                comment = next(lines).strip()
+                scales = {}
+                for rest in lines:
+                    rest = rest.strip()
+                    if rest.startswith("<scales"):
+                        scales = dict(re.findall(r"(\w+)=['\"]([^'\"]*)['\"]", rest))
+                    if rest.startswith("</event>"):
+                        break
                 events.append(
                     dict(
                         head=[float(v) for v in head],
@@ -168,25 +179,35 @@ def read_lhe(path):
                             [int(v) for v in p[:6]] + [float(v) for v in p[6:11]]
                             for p in particles
                         ],
-                        comment=next(lines).strip(),
+                        comment=comment,
+                        scales=scales,
                     )
                 )
     return header, init, events
 
 
 @functools.cache
-def event_run(name):
+def event_run(name, delta=False):
+    """A run with EVENTS events on the output and the cards of a cross-section
+    reference, of MC@NLO-Delta with delta."""
     from madgraph.mg7.nlo.mcatnlo import MCatNLORun
 
     data = reference(
         os.path.join(OUTPUT_DIR, "test_data", "mcatnlo_cross_section", f"{name}.json")
     )
+    run_card = dict(data["run_card"])
+    if delta:
+        run_card["mcatnlo_delta"] = "True"
     run = MCatNLORun(
         fks_output(data["output"]),
-        run_card=data["run_card"],
+        run_card=run_card,
         param_card=data["param_card"],
         fks_params=data["fks_params"],
-        run_path=os.path.join(tempfile.gettempdir(), "madspace_mcatnlo_events", name),
+        run_path=os.path.join(
+            tempfile.gettempdir(),
+            "madspace_mcatnlo_events",
+            f"{name}_delta" if delta else name,
+        ),
         seed=4711,
         accuracy=0.0,
         grid_points=1000,
@@ -327,6 +348,80 @@ def test_pythia8():
         )
 
 
+def color_pairs(particles):
+    """The ordered pairs (i, j) from 1 of incoming or outgoing particles that
+    share a color line, as MadFKS writes their scales."""
+    pairs = set()
+    for i, a in enumerate(particles):
+        for j, b in enumerate(particles):
+            if i == j or abs(a[1]) != 1 or abs(b[1]) != 1:
+                continue
+            if (a[4] and a[4] in (b[4], b[5])) or (a[5] and a[5] in (b[4], b[5])):
+                pairs.add((i + 1, j + 1))
+    return pairs
+
+
+@needs_outputs
+@pytest.mark.parametrize("name", ["epem_jj_pythia8", "pp_epem_pythia8"])
+def test_delta_events(name):
+    """The events of MC@NLO-Delta: the contract of MC@NLO-Delta, SCALUP the
+    hard scale of the S events and -1 for the H events, and a starting scale
+    for each ordered pair of particles that share a color line
+    (scalup_i_j of <scales>), for an S event at most the hard scale and that
+    for an incoming particle."""
+    run, result, data = event_run(name, delta=True)
+    assert result["mcatnlo_delta"]
+    header, init, records = read_lhe(result["events"]["path"])
+    contract = header[header.index("<MCatNLOMatching>") + 1 :]
+    contract = dict(
+        line.split(" = ")
+        for line in contract[: contract.index("</MCatNLOMatching>")]
+        if " = " in line
+    )
+    assert contract["mcatnlo_delta"] == "T"
+    born = len(run.integrands[0].born_pdgs)
+    kinds = {1: 0, 2: 0}
+    for record in records:
+        particles = record["particles"]
+        kind = int(record["comment"].split()[1])
+        kinds[kind] += 1
+        dipoles = {
+            tuple(int(k) for k in key.split("_")[1:]): float(value)
+            for key, value in record["scales"].items()
+            if key.startswith("scalup_")
+        }
+        assert set(dipoles) == color_pairs(particles), (dipoles, particles)
+        values = np.array(list(dipoles.values()))
+        assert np.all(np.isfinite(values) & (values > 0))
+        scale = record["head"][3]
+        if kind == 1:
+            assert len(particles) == born
+            assert 3.0 <= scale
+            assert np.all(values <= scale * (1 + 1e-9))
+            for (i, j), value in dipoles.items():
+                if i <= 2:
+                    assert value == pytest.approx(scale, rel=1e-8)
+        else:
+            assert len(particles) == born + 1
+            assert scale == -1.0
+    assert kinds[1] > 0 and kinds[2] > 0
+
+
+@needs_outputs
+@pytest.mark.parametrize("name", ["epem_jj_pythia8", "pp_epem_pythia8"])
+def test_delta_pythia8(name):
+    """Pythia8 showers the events of MC@NLO-Delta with the scales of their
+    dipoles (the settings of mcatnlo_events_testing)."""
+    pytest.importorskip("pythia8mc")
+    import mcatnlo_events_testing as met
+
+    run, result, data = event_run(name, delta=True)
+    showered = met.shower_values(
+        data["output"], result["events"]["path"], count=300, delta=True
+    )
+    assert len(showered) == 300
+
+
 EVENT_DATA = sorted(
     glob.glob(os.path.join(OUTPUT_DIR, "test_data", "mcatnlo_events", "*.json"))
 )
@@ -386,6 +481,7 @@ def test_against_mg5amc(path):
         events["path"],
         shower=shower,
         shower_count=data["histograms"].get("shower_count"),
+        delta=data.get("mcatnlo_delta", False),
     )
     levels = ["event"] + (["shower"] if shower else [])
     for level in levels:

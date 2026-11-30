@@ -8,11 +8,16 @@ the level of the events and after a shower of Pythia8 (pythia8mc, without
 hadronization, the underlying event and the QED shower), with the settings of
 the shower interface of MG5aMC for MC@NLO (pythia8_settings of
 madgraph.various.mcatnlo_shower). The fractions of the S and H events and of
-the negative weights are histograms over the kinds of events.
+the negative weights are histograms over the kinds of events. Events of
+MC@NLO-Delta have the smallest starting scale of their dipoles (the
+scalup_i_j attributes of <scales>) of the S and the H events in place of
+SCALUP of the H events, which is -1, and their shower reads the scales of
+the dipoles.
 """
 
 import gzip
 import math
+import re
 
 import numpy as np
 
@@ -47,6 +52,10 @@ OBSERVABLES = {
         ],
     ),
 }
+# the observables of the dipoles of the events of MC@NLO-Delta, which replace
+# scale_h
+DIPOLE_SCALES = list(np.geomspace(1.0, 1000.0, 25))
+DELTA_OBSERVABLES = [("dipole_s", DIPOLE_SCALES), ("dipole_h", DIPOLE_SCALES)]
 # the colored final-state partons of the Born, for TimeShower:nPartonsInBorn
 BORN_COLORED = {"epem_jj": 2, "pp_epem": 0}
 
@@ -55,10 +64,21 @@ def open_text(path):
     return gzip.open(path, "rt") if path.endswith(".gz") else open(path)
 
 
+def observables(process, delta=False):
+    """The observables of a process (name, edges) of the events and after the
+    shower, those of MC@NLO-Delta with delta."""
+    specs = OBSERVABLES[process]
+    event = specs["event"]
+    if delta:
+        event = [spec for spec in event if spec[0] != "scale_h"] + DELTA_OBSERVABLES
+    return dict(event=event, shower=specs["shower"])
+
+
 def read_events(path):
     """The events of an LHE file: per event its weight, SCALUP, kind (1 for S,
-    2 for H from the #aMCatNLO line) and particles (pdg, status, px, py, pz,
-    E, m)."""
+    2 for H from the #aMCatNLO line), particles (pdg, status, px, py, pz, E,
+    m) and the starting scales of its dipoles (the scalup_i_j attributes of
+    <scales>, none without)."""
     events = []
     with open_text(path) as f:
         lines = iter(f)
@@ -73,10 +93,16 @@ def read_events(path):
                     [int(fields[0]), int(fields[1])] + [float(v) for v in fields[6:11]]
                 )
             kind = 0
+            dipoles = []
             for rest in lines:
                 rest = rest.strip()
                 if rest.startswith("#aMCatNLO"):
                     kind = int(rest.split()[1])
+                if rest.startswith("<scales"):
+                    dipoles += [
+                        float(v)
+                        for v in re.findall(r"scalup_\d+_\d+=['\"]([^'\"]+)['\"]", rest)
+                    ]
                 if rest.startswith("</event>"):
                     break
             events.append(
@@ -85,6 +111,7 @@ def read_events(path):
                     scale=float(head[3]),
                     kind=kind,
                     particles=np.array(particles),
+                    dipoles=dipoles,
                 )
             )
     return events
@@ -120,6 +147,9 @@ def event_values(process, event):
     kind = event["kind"] + (2 if event["weight"] < 0 else 0)
     values = dict(kind=kind)
     values["scale_s" if event["kind"] == 1 else "scale_h"] = event["scale"]
+    if event["dipoles"]:
+        name = "dipole_s" if event["kind"] == 1 else "dipole_h"
+        values[name] = min(event["dipoles"])
     if process == "epem_jj":
         energy = particles[0][5] + particles[1][5]
         gluons = [p for p in final if int(p[0]) == 21]
@@ -167,10 +197,11 @@ def durham_y23(momenta, energy):
     return 0.0
 
 
-def pythia_settings(process, path):
+def pythia_settings(process, path, delta=False):
     """The settings of Pythia8 for MC@NLO events of an LHE file: those of the
     matching in pythia8_settings of the shower interface of MG5aMC, without
-    hadronization, the underlying event and the QED shower."""
+    hadronization, the underlying event and the QED shower, with delta those
+    of MC@NLO-Delta, which take the scales of the dipoles of the events."""
     settings = [
         "Beams:frameType = 4",
         f"Beams:LHEF = {path}",
@@ -192,7 +223,7 @@ def pythia_settings(process, path):
         "TimeShower:recoilDeadCone = on",
         "SpaceShower:rapidityOrder = off",
         "SpaceShower:dipoleRecoil = off",
-        "Beams:setProductionScalesFromLHEF = off",
+        f"Beams:setProductionScalesFromLHEF = {'on' if delta else 'off'}",
         "SpaceShower:MEcorrections = off",
         "TimeShower:MEextended = off",
         "TimeShower:QEDshowerByQ = off",
@@ -206,6 +237,8 @@ def pythia_settings(process, path):
         "Random:setSeed = on",
         "Random:seed = 4711",
     ]
+    if delta:
+        settings.append("Beams:setDipoleShowerStartingScalesFromLHEF = on")
     if process == "epem_jj":
         settings.append("PDF:lepton = off")
     else:
@@ -213,14 +246,14 @@ def pythia_settings(process, path):
     return settings
 
 
-def shower_values(process, path, count=None):
+def shower_values(process, path, count=None, delta=False):
     """The weights and the values of the shower-level observables of the
     events of an LHE file after a shower of Pythia8, for the first count
-    events (all by default)."""
+    events (all by default), with the settings of MC@NLO-Delta with delta."""
     import pythia8mc
 
     pythia = pythia8mc.Pythia("", False)
-    for setting in pythia_settings(process, path):
+    for setting in pythia_settings(process, path, delta):
         if not pythia.readString(setting):
             raise ValueError(f"Pythia8 does not take {setting}")
     if not pythia.init():
@@ -280,18 +313,19 @@ def histograms(specs, entries, count):
     return out
 
 
-def event_histograms(process, path, shower=True, shower_count=None):
+def event_histograms(process, path, shower=True, shower_count=None, delta=False):
     """The event-level histograms of the events of an LHE file and, with
-    shower, the shower-level ones of the first shower_count of them."""
+    shower, the shower-level ones of the first shower_count of them, of
+    MC@NLO-Delta with delta."""
     events = read_events(path)
     entries = [(e["weight"], event_values(process, e)) for e in events]
-    specs = OBSERVABLES[process]
+    specs = observables(process, delta)
     result = dict(
         count=len(events),
         event=histograms(specs["event"], entries, len(events)),
     )
     if shower:
-        showered = shower_values(process, path, shower_count)
+        showered = shower_values(process, path, shower_count, delta)
         result["shower_count"] = len(showered)
         result["shower"] = histograms(specs["shower"], showered, len(showered))
     return result

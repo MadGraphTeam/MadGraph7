@@ -144,7 +144,8 @@ void LHEEvent::format_to(std::string& buffer) const {
         buffer += comment;
         buffer += '\n';
     }
-    if (has_cluster_scales || has_scales) {
+    bool scales_tag = has_cluster_scales || has_scales || has_dipole_scales;
+    if (scales_tag) {
         std::format_to(insert_iter, "<scales");
     }
     if (has_scales) {
@@ -167,7 +168,36 @@ void LHEEvent::format_to(std::string& buffer) const {
             ++i;
         }
     }
-    if (has_cluster_scales || has_scales) {
+    if (has_dipole_scales) {
+        // the pairs in the order of MadFKS, the line of i that j shares
+        for (std::size_t i = 0; i < particles.size(); ++i) {
+            const auto& a = particles.at(i);
+            if (std::abs(a.status_code) != 1) {
+                continue;
+            }
+            for (std::size_t j = 0; j < particles.size(); ++j) {
+                const auto& b = particles.at(j);
+                if (i == j || std::abs(b.status_code) != 1) {
+                    continue;
+                }
+                bool color_line =
+                    a.color != 0 && (a.color == b.color || a.color == b.anti_color);
+                bool anticolor_line = a.anti_color != 0 &&
+                    (a.anti_color == b.color || a.anti_color == b.anti_color);
+                if (!color_line && !anticolor_line) {
+                    continue;
+                }
+                std::format_to(
+                    insert_iter,
+                    " scalup_{}_{}=\"{:.10e}\"",
+                    i + 1,
+                    j + 1,
+                    color_line ? a.dipole_scale_color : a.dipole_scale_anticolor
+                );
+            }
+        }
+    }
+    if (scales_tag) {
         std::format_to(insert_iter, "></scales>\n");
     }
     if (lo_info && lo_info->qcd_power >= 0 && lo_info->has_beam1 &&

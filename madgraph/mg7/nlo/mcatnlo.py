@@ -40,11 +40,20 @@ n-body part and the real emission at different densities, which raises the
 ABS cross section (4.7% for p p > e+ e-, so more negative weights) and the
 errors (see FKSRun of nlo.fks for when it pays off).
 
+With mcatnlo_delta of the run card (Pythia8 only, as MadFKS) the integrand
+is that of MC@NLO-Delta (arXiv:2002.12716): the no-emission probability of
+the Sudakov tables of SubProcesses/sudakov.f of the output in place of
+bogus_probne_fun (compute_delta of MadFKS, MCatNLODelta of madspace), and
+the events carry the starting scales of the shower per pair of color
+connected particles as the scalup_i_j attributes of <scales>, with SCALUP -1
+for the H events, as MadFKS writes them for
+Beams:setDipoleShowerStartingScalesFromLHEF of Pythia8.
+
 Covered: QCD corrections of hadron or lepton beams, Pythia8 and Herwig7
-(Herwig7 without a massive outgoing emitter, as MadFKS). Not covered yet:
-dressed leptons, elastic photons, QED corrections, extra counterterms, tagged
-photons, the scale of the user, the Sudakov approximation of the EW
-corrections, the resonance-local recoil and MC@NLO-Delta.
+(Herwig7 without a massive outgoing emitter, as MadFKS), MC@NLO-Delta with
+Pythia8. Not covered yet: dressed leptons, elastic photons, QED
+corrections, extra counterterms, tagged photons, the scale of the user, the
+Sudakov approximation of the EW corrections and the resonance-local recoil.
 """
 
 import argparse
@@ -71,6 +80,25 @@ from madgraph.mg7.nlo.provider import FortranProvider
 SHOWERS = ("PYTHIA8", "HERWIG7")
 # the LHAPDF numbers of the PDF sets of pdlabel (setrun.f of the NLO template)
 PDF_SETS = {"nn23lo": 246800, "nn23lo1": 247000, "nn23nlo": 244800}
+# the Sudakov tables of MC@NLO-Delta by the path of their source
+_SUDAKOV = {}
+
+
+def sudakov_tables(directory, context):
+    """The MCatNLOSudakov of the Sudakov tables of MC@NLO-Delta of the output
+    of a subprocess directory (SubProcesses/sudakov.f), read once per output,
+    with their globals defined in the context."""
+    from madspace.nlo.mcatnlo import read_sudakov
+
+    path = os.path.realpath(
+        os.path.join(os.path.dirname(os.path.normpath(directory)), "sudakov.f")
+    )
+    if path not in _SUDAKOV:
+        _SUDAKOV[path] = read_sudakov(path)
+    sudakov = _SUDAKOV[path]
+    if not context.global_exists("mcatnlo_sudakov_values"):
+        sudakov.initialize_globals(context)
+    return sudakov
 
 
 def amcatnlo_line(event_kind, i_fks=0, j_fks=0):
@@ -145,6 +173,7 @@ class MCatNLOSubprocessIntegrand:
         from madspace.nlo.mcatnlo import (
             born_color_flows,
             mcatnlo_born,
+            mcatnlo_delta,
             mcatnlo_h_event_scale,
             mcatnlo_luminosity,
             mcatnlo_shower_scale,
@@ -159,6 +188,9 @@ class MCatNLOSubprocessIntegrand:
             raise NotImplementedError(
                 f"nlo.mcatnlo: the shower {self.shower}, not one of {SHOWERS}"
             )
+        self.delta = flag(run_card.get("mcatnlo_delta", False))
+        if self.delta and self.shower != "PYTHIA8":
+            raise NotImplementedError("nlo.mcatnlo: MC@NLO-Delta with Pythia8 only")
         check_dressed(directory, run_card)
         beams = (integer(run_card["lpp1"]), integer(run_card["lpp2"]))
         if abs(beams[0]) not in (0, 1) or abs(beams[1]) not in (0, 1):
@@ -250,7 +282,7 @@ class MCatNLOSubprocessIntegrand:
             len(data["orders"]["nlo"]),
             self.shower,
         )
-        self.split = mcatnlo_subtraction(born, data)
+        self.split = mcatnlo_subtraction(born, data, delta=self.delta)
         mass_block = {int(pdg): float(m) for pdg, m in param_card["mass"].items()}
         beam_energies = real(run_card["ebeam1"]) + real(run_card["ebeam2"])
         shower_options = dict(
@@ -294,6 +326,22 @@ class MCatNLOSubprocessIntegrand:
             shower_options["shower_scale_factor"],
             beam_energies,
         )
+        # MC@NLO-Delta: the no-emission probability with the Sudakov tables of
+        # the output and the PDFs of the Born flavors
+        self.delta_generator = None
+        if self.delta:
+            self.delta_generator = mcatnlo_delta(
+                born,
+                flow_data,
+                sudakov_tables(directory, context),
+                pdf_grid=None if leptonic else couplings.pdf,
+                beams=beams,
+                charm_mass=mass_block.get(4, 0.0),
+                bottom_mass=mass_block.get(5, 0.0),
+                max_jet_flavor=shower_options["max_jet_flavor"],
+                shower_scale_factor=shower_options["shower_scale_factor"],
+                collider_energy=beam_energies,
+            )
         self.flow_data = flow_data
         self.born_masses = masses
         self.born_channels = channels
@@ -406,6 +454,7 @@ class MCatNLOSubprocessIntegrand:
             nbody_configuration=self.nbody_configuration,
             g_ew=self._libraries.e,
             alpha=self.alpha,
+            delta=self.delta_generator,
         )
 
     def matrix_element_calls(self):
@@ -721,6 +770,7 @@ class MCatNLORun(NLORun):
         colored final-state particles of the Born, the same in every
         subprocess or -1, and no resonances in the events."""
         from madgraph.various import banner, mcatnlo_shower
+
         from madspace.nlo.mcatnlo import SM_COLORS
 
         path = os.path.join(self.output, "SubProcesses", "proc_characteristics")
@@ -777,6 +827,7 @@ class MCatNLORun(NLORun):
         result = dict(
             entry(),
             shower=self.integrands[0].shower,
+            mcatnlo_delta=self.integrands[0].delta,
             subprocesses={
                 integrand.name: entry(integrand.name) for integrand in self.integrands
             },
@@ -827,8 +878,9 @@ def main(argv=None):
         events=args.events,
     )
     result = run.run()
+    kind = "MC@NLO-Delta" if result["mcatnlo_delta"] else "MC@NLO"
     print(
-        f"MC@NLO ({result['shower']}): {result['sigma']:.6e} +- "
+        f"{kind} ({result['shower']}): {result['sigma']:.6e} +- "
         f"{result['error']:.2e} pb, ABS {result['abs']['sigma']:.6e} +- "
         f"{result['abs']['error']:.2e} pb"
     )

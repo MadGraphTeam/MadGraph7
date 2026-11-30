@@ -21,7 +21,8 @@ KERNELSPEC FVal<T> mcatnlo_bogus_probne(FVal<T> q) {
 // One FKS history of MC@NLO split into its S and H parts, as
 // compute_native_NLOPS_weights with compute_MC_subt_term and
 // compute_real_emission of fks_singular.f: with the no-emission probability
-// P, the real (types 1 and 11), the MC counterterm of each connection times
+// P (bogus_probne_fun of q_MC, or that of MC@NLO-Delta with options[2]), the
+// real (types 1 and 11), the MC counterterm of each connection times
 // the H function of fks_Hij, the symmetry factor, P and the luminosity factor
 // of get_mc_lum (types 13 and 12) and the counterterms of the G replacement
 // times (1 - G_s) P for the soft one and (1 - G_c) (1 - G_s) P for the
@@ -46,6 +47,7 @@ KERNELSPEC void kernel_mcatnlo_subtraction(
     FIn<T, 1> z,
     FIn<T, 1> g_factors,
     FIn<T, 0> q_mc,
+    FIn<T, 0> probne_in,
     IIn<T, 0> index,
     ISIn<T, 1> fks_i,
     ISIn<T, 1> fks_j,
@@ -67,7 +69,9 @@ KERNELSPEC void kernel_mcatnlo_subtraction(
     FOut<T, 1> mc_x2
 ) {
     double h_one = single_value(options[0]), h_a = single_value(options[1]);
-    FVal<T> probne = mcatnlo_bogus_probne<T>(FVal<T>(q_mc));
+    FVal<T> probne = single_value(options[2]) != 0.
+        ? FVal<T>(probne_in)
+        : mcatnlo_bogus_probne<T>(FVal<T>(q_mc));
     FVal<T> replace_s = (1. - FVal<T>(g_factors[0])) * probne;
     FVal<T> replace_c = (1. - FVal<T>(g_factors[1])) * replace_s;
     auto with_event = FVal<T>(weight) > 0.;

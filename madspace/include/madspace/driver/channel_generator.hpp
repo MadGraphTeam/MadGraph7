@@ -527,6 +527,7 @@ private:
         int bias;
         int matrix_element;
         int shower_scale;
+        int dipole_scales;
         int random, rest;
     };
 
