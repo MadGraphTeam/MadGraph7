@@ -8,13 +8,16 @@ cross sections (the virtual at every point, the run card of the process),
 with EVENTS events, and collects into
 madspace/tests/test_data/mcatnlo_events/<name>.json:
 
-    process, output, shower, mg_commit, accuracy, events, run_card (as the
-    cross-section references), fks_params, param_card, n_f, n_l, the cross
-    section of the events (sigma, error) and the ABS cross section (abs) of
-    their <init> block, and the histograms of mcatnlo_events_testing.py:
+    process, output, shower, mcatnlo_delta, mg_commit, accuracy, events,
+    run_card (as the cross-section references), fks_params, param_card, n_f,
+    n_l, the cross section of the events (sigma, error) and the ABS cross
+    section (abs) of their <init> block, and the histograms of
+    mcatnlo_events_testing.py:
     those of the events and, for Pythia8, after a shower of Pythia8
     (pythia8mc) those of SHOWER_EVENTS showered events. Herwig7 is not
     there, so the events of Herwig7 have the histograms of the events only.
+    The setups *_delta are MC@NLO-Delta (mcatnlo_delta, Pythia8 only), whose
+    events carry the starting scales of their dipoles.
 
 Run from anywhere with a gfortran in the PATH and pythia8mc installed:
 
@@ -37,12 +40,14 @@ import make_mcatnlo_reference as mmr  # noqa: E402
 import mcatnlo_events_testing as met  # noqa: E402
 
 OUT_DIR = os.path.join(HERE, "..", "test_data", "mcatnlo_events")
-# name -> (output, shower)
+# name -> (output, shower, MC@NLO-Delta)
 SETUPS = {
-    "epem_jj_pythia8": ("epem_jj", "pythia8"),
-    "epem_jj_herwig7": ("epem_jj", "herwig7"),
-    "pp_epem_pythia8": ("pp_epem", "pythia8"),
-    "pp_epem_herwig7": ("pp_epem", "herwig7"),
+    "epem_jj_pythia8": ("epem_jj", "pythia8", False),
+    "epem_jj_herwig7": ("epem_jj", "herwig7", False),
+    "pp_epem_pythia8": ("pp_epem", "pythia8", False),
+    "pp_epem_herwig7": ("pp_epem", "herwig7", False),
+    "epem_jj_pythia8_delta": ("epem_jj", "pythia8", True),
+    "pp_epem_pythia8_delta": ("pp_epem", "pythia8", True),
 }
 EVENTS = 20000
 SHOWER_EVENTS = 20000
@@ -64,13 +69,15 @@ def main():
     os.makedirs(work, exist_ok=True)
     names = [args.only] if args.only else list(SETUPS)
     for name in names:
-        output, shower = SETUPS[name]
+        output, shower, delta = SETUPS[name]
         process, values = mfir.PROCESSES[output]
+        if delta:
+            values = {**values, "mcatnlo_delta": "True"}
         out = mfir.generate(
             output, process, work, os.path.join(work, f"{output}_gen.log")
         )
         mfir.sum_helicities(out)
-        accuracy = mcsr.ACCURACIES.get(name, mcsr.ACCURACY)
+        accuracy = mcsr.ACCURACIES.get(name.replace("_delta", ""), mcsr.ACCURACY)
         # launch names the run <tag>_mcatnlo
         tag = f"{name}_events"
         run = os.path.join(out, "Events", f"{tag}_mcatnlo")
@@ -88,7 +95,11 @@ def main():
         path = sorted(events)[0]
         sigma, error, absolute = met.init_block(path)
         histograms = met.event_histograms(
-            output, path, shower=shower == "pythia8", shower_count=SHOWER_EVENTS
+            output,
+            path,
+            shower=shower == "pythia8",
+            shower_count=SHOWER_EVENTS,
+            delta=delta,
         )
         run_card, param_card = mfir.read_cards(out)
         run_card.update(mmr.read_run_card(out, os.path.basename(run)))
@@ -96,6 +107,7 @@ def main():
             process=process,
             output=output,
             shower=shower,
+            mcatnlo_delta=delta,
             mg_commit=commit,
             accuracy=accuracy,
             events=histograms["count"],
