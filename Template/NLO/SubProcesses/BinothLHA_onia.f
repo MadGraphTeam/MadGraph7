@@ -84,9 +84,12 @@ c the virtual at mu_r = Q_ES
       mu_r=dsqrt(qes2)
       call update_as_param()
       ao2pi=g**2/(8d0*pi**2)
+c the coupling orders of the Born: amp_split position 1 (born_orders is
+c the generation constraint, e.g. 200 for 'QED=0', not the Born's orders)
+      call amp_split_pos_to_orders(1,ord)
       born_q=born_wgt
-      if (g_in.ne.0d0) born_q=born_wgt*(g/g_in)**born_orders(qcd_pos)
-      nas=dble(born_orders(qcd_pos))/2d0
+      if (g_in.ne.0d0) born_q=born_wgt*(g/g_in)**ord(qcd_pos)
+      nas=dble(ord(qcd_pos))/2d0
       b0=(11d0*ca-2d0*nf)/6d0
       if (onia_virt_case.eq.1) then
          a=-ca
@@ -120,7 +123,6 @@ c the virtual at mu_r = Q_ES
       single=ao2pi*born_q*2d0*(b+a*l)
       finite=ao2pi*born_q*(2d0*c+a*pi**2/3d0+(2d0*b+nas*b0)*l+a*l**2)
       virt_wgt=finite
-      ord(1:nsplitorders)=born_orders(1:nsplitorders)
       ord(qcd_pos)=ord(qcd_pos)+2
       ipos=orders_to_amp_split_pos(ord)
       amp_split_finite_ML(ipos)=finite
