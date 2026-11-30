@@ -9,10 +9,10 @@
 namespace madspace {
 
 /**
- * What the iterations of a fixed-order NLO integrand (@ref FKSIntegrand,
- * @ref CSIntegrand) adapt besides its VEGAS grid, and the results of the
- * iterations kept, as the fixed-order driver of MadGraph7 keeps them per
- * channel (Channel of madgraph/mg7/nlo/core.py).
+ * What the iterations of an NLO integrand (@ref FKSIntegrand,
+ * @ref CSIntegrand, @ref MCatNLOIntegrand) adapt besides its VEGAS grid, and
+ * the results of the iterations kept, as the NLO driver of MadGraph7 keeps
+ * them per channel (Channel of madgraph/mg7/nlo/core.py).
  *
  * Per iteration of the channel:
  * - with the output `fks_index`, the choice of the FKS configuration takes
@@ -34,10 +34,12 @@ namespace madspace {
  * adaptation of an earlier state of the channel. Without the outputs of a
  * part, the state has neither that part nor its globals.
  *
- * The results are the sums of those of the cross section, its LO part, its
- * virtual residual, the scale and PDF variations and the modes of the Sudakov
- * approximation that the integrand gives, in this order, over the points of
- * the iterations since @ref reset, each iteration with its own variance.
+ * The results are the sums of those of the weight, the LO part of the cross
+ * section, its virtual residual, the scale and PDF variations, the modes of
+ * the Sudakov approximation and the signed sum of the events of MC@NLO (whose
+ * weight is the sum of their absolute values) that the integrand gives, in
+ * this order, over the points of the iterations since @ref reset, each
+ * iteration with its own variance.
  */
 class NLOIterationState : public IterationState {
 public:

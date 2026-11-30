@@ -19,6 +19,7 @@ const std::vector<std::string> value_names{
     "scale_variations",
     "pdf_variations",
     "ew_sudakov_weights",
+    "signed_weight",
 };
 
 // whether all or none of the names are outputs

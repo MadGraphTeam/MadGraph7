@@ -5445,6 +5445,55 @@ PYBIND11_MODULE(_madspace_py, m) {
             pydoc::doc("CSIntegrand::ratio_name")
         );
 
+    py::classh<MCatNLOIntegrand, FunctionGenerator, GeneratorIntegrand>(
+        m, "MCatNLOIntegrand", pydoc::doc("MCatNLOIntegrand")
+    )
+        .def(
+            py::init<
+                const MCatNLOChannelIntegrand&,
+                const MCatNLOIntegrand::AdaptiveMapping&,
+                const std::string&,
+                double,
+                double>(),
+            py::arg("integrand"),
+            py::arg("adaptive_map"),
+            py::arg("prefix"),
+            py::arg("virtual_fraction") = 1.,
+            py::arg("min_virtual_fraction") = 0.005,
+            pydoc::doc("MCatNLOIntegrand::MCatNLOIntegrand")
+        )
+        .def(
+            "adaptive_map",
+            &MCatNLOIntegrand::adaptive_map,
+            pydoc::doc("MCatNLOIntegrand::adaptive_map")
+        )
+        .def(
+            "probability",
+            &MCatNLOIntegrand::probability,
+            pydoc::doc("MCatNLOIntegrand::probability")
+        )
+        .def(
+            "initialize_globals",
+            &MCatNLOIntegrand::initialize_globals,
+            py::arg("context"),
+            pydoc::doc("MCatNLOIntegrand::initialize_globals")
+        )
+        .def(
+            "random_dim",
+            &MCatNLOIntegrand::random_dim,
+            pydoc::doc("MCatNLOIntegrand::random_dim")
+        )
+        .def(
+            "fraction_name",
+            &MCatNLOIntegrand::fraction_name,
+            pydoc::doc("MCatNLOIntegrand::fraction_name")
+        )
+        .def(
+            "ratio_name",
+            &MCatNLOIntegrand::ratio_name,
+            pydoc::doc("MCatNLOIntegrand::ratio_name")
+        );
+
     py::classh<EnergyScale, FunctionGenerator> scale(
         m, "EnergyScale", pydoc::doc("EnergyScale")
     );

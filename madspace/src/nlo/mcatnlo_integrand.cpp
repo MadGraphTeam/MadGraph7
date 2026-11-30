@@ -6,7 +6,10 @@
 #include <map>
 #include <numbers>
 #include <stdexcept>
+#include <string>
 #include <utility>
+
+#include "madspace/util.hpp"
 
 using namespace madspace;
 
@@ -1078,4 +1081,322 @@ NamedVector<Value> MCatNLOChannelIntegrand::build_function_impl(
     out.push_back("born_x1", nbody_of(values.at("born_x1")));
     out.push_back("born_x2", nbody_of(values.at("born_x2")));
     return out;
+}
+
+namespace {
+
+NamedVector<Type> mcatnlo_event_types(const MCatNLOChannelIntegrand& integrand) {
+    auto& types = integrand.return_types();
+    NamedVector<Type> out;
+    out.push_back("weight", batch_float);
+    out.push_back("signed_weight", batch_float);
+    for (std::string name : {"virtual_residual", "virtual", "born", "evaluated"}) {
+        out.push_back(name, types.at(name));
+    }
+    out.push_back("random", integrand.arg_types().at("random"));
+    out.push_back("flow_random", batch_float);
+    out.push_back("scale_random", batch_float);
+    return out;
+}
+
+NamedVector<Type> mcatnlo_channel_types(std::size_t random_dim) {
+    auto dim = static_cast<int>(random_dim);
+    return {
+        {"random", batch_float_array(dim)},
+        {"x", batch_float_array(dim)},
+        {"map_det", batch_float},
+        {"flow_random", batch_float},
+        {"scale_random", batch_float},
+        {"virtual_random", batch_float},
+        {"indices_acc", batch_int},
+    };
+}
+
+} // namespace
+
+namespace madspace {
+
+// The channel part, the common part and the concatenation of MCatNLOIntegrand.
+class MCatNLOIntegrandPart : public FunctionGenerator {
+public:
+    enum Part { channel, common, concat };
+
+    MCatNLOIntegrandPart(const MCatNLOIntegrand& integrand, Part part) :
+        FunctionGenerator(
+            "MCatNLOIntegrandPart",
+            [&] {
+                if (part == channel) {
+                    return NamedVector<Type>{{"batch_size", Type({batch_size})}};
+                }
+                if (part == common) {
+                    return integrand._channel_types;
+                }
+                NamedVector<Type> args;
+                auto keys = integrand._channel_types.keys();
+                for (std::string prefix : {"arg1_", "arg2_"}) {
+                    for (auto [key, type] : zip(keys, integrand._channel_types)) {
+                        args.push_back(prefix + key, type);
+                    }
+                }
+                return args;
+            }(),
+            part == common ? integrand.return_types() : integrand._channel_types
+        ),
+        _integrand(integrand),
+        _part(part) {}
+
+private:
+    NamedVector<Value> build_function_impl(
+        FunctionBuilder& fb, const NamedVector<Value>& args
+    ) const override {
+        if (_part == channel) {
+            return _integrand.build_channel_part(fb, args);
+        }
+        if (_part == common) {
+            return _integrand.build_common_part(fb, args);
+        }
+        auto keys = return_types().keys();
+        std::size_t half = args.size() / 2;
+        Value sizes = fb.stack_sizes(
+            {fb.batch_size({args.at("arg1_random")}),
+             fb.batch_size({args.at("arg2_random")})}
+        );
+        ValueVec outputs;
+        for (std::size_t i = 0; i < half; ++i) {
+            auto [cat, cat_sizes] = fb.batch_cat({args.at(i), args.at(half + i)});
+            if (keys.at(i) == "indices_acc") {
+                outputs.push_back(fb.add_int(fb.offset_indices(sizes, cat_sizes), cat));
+            } else {
+                outputs.push_back(cat);
+            }
+        }
+        return {keys, outputs};
+    }
+
+    const MCatNLOIntegrand& _integrand;
+    Part _part;
+};
+
+} // namespace madspace
+
+MCatNLOIntegrand::MCatNLOIntegrand(
+    const MCatNLOChannelIntegrand& integrand,
+    const AdaptiveMapping& adaptive_map,
+    const std::string& prefix,
+    double virtual_fraction,
+    double min_virtual_fraction
+) :
+    FunctionGenerator(
+        "MCatNLOIntegrand",
+        {{"batch_size", Type({batch_size})}},
+        mcatnlo_event_types(integrand)
+    ),
+    _integrand(integrand),
+    _adaptive_map(adaptive_map),
+    _fraction_name(prefixed_name(prefix, "virtual_fraction")),
+    _ratio_name(prefixed_name(prefix, "virtual_ratio")),
+    _virtual_fraction(virtual_fraction),
+    _min_virtual_fraction(min_virtual_fraction),
+    _random_dim(integrand.arg_types().at("random").shape.at(0)),
+    _particle_count(integrand.born_particle_count() + 1),
+    _nlo_orders(integrand.nlo_order_count()),
+    _channel_types(mcatnlo_channel_types(_random_dim)) {
+    std::size_t map_dim = std::visit(
+        Overloaded{
+            [&](std::monostate) { return _random_dim; },
+            [](const VegasMapping& vegas) { return vegas.dimension(); },
+            [](const Flow& flow) { return flow.input_dim(); }
+        },
+        adaptive_map
+    );
+    if (map_dim != _random_dim) {
+        throw std::invalid_argument(
+            "MCatNLOIntegrand: the adaptive mapping needs the dimension of the "
+            "random numbers"
+        );
+    }
+    if (auto flow = std::get_if<Flow>(&adaptive_map); flow && flow->condition_dim()) {
+        throw std::invalid_argument("MCatNLOIntegrand: the flow takes no condition");
+    }
+    if (!(virtual_fraction > 0. && virtual_fraction <= 1.) ||
+        !(min_virtual_fraction > 0. && min_virtual_fraction <= 1.)) {
+        throw std::invalid_argument(
+            "MCatNLOIntegrand: the fractions of the virtual are in (0, 1]"
+        );
+    }
+}
+
+void MCatNLOIntegrand::initialize_globals(ContextPtr context) const {
+    if (auto vegas = std::get_if<VegasMapping>(&_adaptive_map)) {
+        vegas->initialize_globals(context);
+    }
+    if (!context->global_exists(_ratio_name)) {
+        context->define_global(_ratio_name, DataType::dt_float64, {_nlo_orders});
+    }
+    if (!context->global_exists(_fraction_name)) {
+        context->define_global(_fraction_name, DataType::dt_float64, {});
+    }
+    NLOIterationState(
+        return_types(),
+        "",
+        _fraction_name,
+        _ratio_name,
+        1,
+        _virtual_fraction,
+        _min_virtual_fraction,
+        0.
+    )
+        .write_globals(context);
+}
+
+Function MCatNLOIntegrand::channel_function() const {
+    return MCatNLOIntegrandPart(*this, MCatNLOIntegrandPart::channel).function();
+}
+
+Function MCatNLOIntegrand::common_function() const {
+    return MCatNLOIntegrandPart(*this, MCatNLOIntegrandPart::common).function();
+}
+
+Function MCatNLOIntegrand::concat_function() const {
+    return MCatNLOIntegrandPart(*this, MCatNLOIntegrandPart::concat).function();
+}
+
+std::optional<std::string> MCatNLOIntegrand::vegas_grid_name() const {
+    if (auto vegas = std::get_if<VegasMapping>(&_adaptive_map)) {
+        return vegas->grid_name();
+    }
+    return std::nullopt;
+}
+
+std::size_t MCatNLOIntegrand::vegas_dimension() const {
+    auto vegas = std::get_if<VegasMapping>(&_adaptive_map);
+    return vegas ? vegas->dimension() : 0;
+}
+
+std::size_t MCatNLOIntegrand::vegas_bin_count() const {
+    auto vegas = std::get_if<VegasMapping>(&_adaptive_map);
+    return vegas ? vegas->bin_count() : 0;
+}
+
+std::shared_ptr<FunctionGenerator> MCatNLOIntegrand::probability() const {
+    return std::make_shared<MCatNLOIntegrandProbability>(*this);
+}
+
+const std::vector<std::size_t>& MCatNLOIntegrand::active_flavors() const {
+    static const std::vector<std::size_t> none;
+    return none;
+}
+
+const std::vector<me_int_t>& MCatNLOIntegrand::channel_indices() const {
+    static const std::vector<me_int_t> none;
+    return none;
+}
+
+std::shared_ptr<IterationState> MCatNLOIntegrand::iteration_state() const {
+    return std::make_shared<NLOIterationState>(
+        return_types(),
+        "",
+        _fraction_name,
+        _ratio_name,
+        1,
+        _virtual_fraction,
+        _min_virtual_fraction,
+        0.
+    );
+}
+
+NamedVector<Value> MCatNLOIntegrand::build_function_impl(
+    FunctionBuilder& fb, const NamedVector<Value>& args
+) const {
+    return build_common_part(fb, build_channel_part(fb, args));
+}
+
+NamedVector<Value> MCatNLOIntegrand::build_channel_part(
+    FunctionBuilder& fb, const NamedVector<Value>& args
+) const {
+    Value batch = args.at("batch_size");
+    Value r = fb.random(batch, static_cast<me_int_t>(_random_dim + 3));
+    auto [r_rest, virtual_random] = fb.pop(r);
+    auto [r_flow_rest, scale_random] = fb.pop(r_rest);
+    auto [random, flow_random] = fb.pop(r_flow_rest);
+    Value x = random;
+    Value map_det = fb.full({1., batch});
+    std::visit(
+        Overloaded{
+            [](std::monostate) {},
+            [&](const auto& mapping) {
+                auto result = mapping.build_forward(fb, {random}, {});
+                x = result.at("data");
+                map_det = result.at("det");
+            }
+        },
+        _adaptive_map
+    );
+    Value indices = fb.nonzero(fb.full({1., batch}));
+    return {
+        _channel_types.keys(),
+        {random, x, map_det, flow_random, scale_random, virtual_random, indices}
+    };
+}
+
+NamedVector<Value> MCatNLOIntegrand::build_common_part(
+    FunctionBuilder& fb, const NamedVector<Value>& args
+) const {
+    Value x = args.at("x");
+    Value det = args.at("map_det");
+    Value batch = fb.batch_size({x});
+    auto fraction = fb.global(_fraction_name, DataType::dt_float64, {});
+    auto ratios =
+        fb.global(_ratio_name, DataType::dt_float64, {static_cast<int>(_nlo_orders)});
+    Value virtual_mask = fb.cut_one(args.at("virtual_random"), 0., fraction);
+    Value virtual_fraction = fb.mul(fb.full({1., batch}), fraction);
+    Value virtual_ratio =
+        fb.mul(fb.full({1., batch, static_cast<me_int_t>(_nlo_orders)}), ratios);
+    auto out = _integrand.build_function(
+        fb,
+        {x,
+         args.at("flow_random"),
+         args.at("scale_random"),
+         virtual_mask,
+         virtual_ratio,
+         virtual_fraction}
+    );
+    NamedVector<Value> result;
+    result.push_back("weight", fb.mul(out.at("abs_weight"), det));
+    result.push_back("signed_weight", fb.mul(out.at("weight"), det));
+    result.push_back("virtual_residual", fb.mul(out.at("virtual_residual"), det));
+    for (std::string name : {"virtual", "born", "evaluated"}) {
+        result.push_back(name, out.at(name));
+    }
+    result.push_back("random", args.at("random"));
+    result.push_back("flow_random", args.at("flow_random"));
+    result.push_back("scale_random", args.at("scale_random"));
+    return result;
+}
+
+MCatNLOIntegrandProbability::MCatNLOIntegrandProbability(
+    const MCatNLOIntegrand& integrand
+) :
+    FunctionGenerator(
+        "MCatNLOIntegrandProbability",
+        {{"latent", batch_float_array(static_cast<int>(integrand._random_dim))}},
+        {{"prob", batch_float}}
+    ),
+    _adaptive_map(integrand._adaptive_map) {}
+
+NamedVector<Value> MCatNLOIntegrandProbability::build_function_impl(
+    FunctionBuilder& fb, const NamedVector<Value>& args
+) const {
+    Value latent = args.at("latent");
+    Value prob = fb.full({1., fb.batch_size({latent})});
+    std::visit(
+        Overloaded{
+            [](std::monostate) {},
+            [&](const auto& mapping) {
+                prob = mapping.build_inverse(fb, {latent}, {}).at("det");
+            }
+        },
+        _adaptive_map
+    );
+    return {{"prob", prob}};
 }

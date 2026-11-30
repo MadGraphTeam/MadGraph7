@@ -1,6 +1,10 @@
 #pragma once
 
+#include <array>
+#include <memory>
 #include <optional>
+#include <string>
+#include <variant>
 #include <vector>
 
 #include "madspace/nlo/common.hpp"
@@ -8,6 +12,7 @@
 #include "madspace/nlo/fks_limits.hpp"
 #include "madspace/nlo/fks_mapping.hpp"
 #include "madspace/nlo/fks_subtraction.hpp"
+#include "madspace/nlo/iteration_state.hpp"
 #include "madspace/nlo/luminosity.hpp"
 #include "madspace/nlo/mcatnlo_born.hpp"
 #include "madspace/nlo/mcatnlo_color_flow.hpp"
@@ -16,8 +21,11 @@
 #include "madspace/nlo/mcatnlo_subtraction.hpp"
 #include "madspace/nlo/scale.hpp"
 #include "madspace/phasespace/base.hpp"
+#include "madspace/phasespace/flow.hpp"
+#include "madspace/phasespace/integrand.hpp"
 #include "madspace/phasespace/matrix_element.hpp"
 #include "madspace/phasespace/pdf.hpp"
+#include "madspace/phasespace/vegas.hpp"
 
 namespace madspace {
 
@@ -288,6 +296,174 @@ private:
     std::vector<me_int_t> _born_power, _nlo_power;
     std::size_t _born_orders, _nlo_orders, _born_particles, _real_flavor_count;
     std::size_t _incoming;
+};
+
+/**
+ * The MC@NLO integrand of a channel as a @ref ChannelEventGenerator runs it to
+ * integrate (see @ref EventGenerator::integrate): @ref MCatNLOChannelIntegrand
+ * at random numbers through an optional @ref VegasMapping or @ref Flow, with
+ * the color flow of the Born and the hard shower scale drawn from two more
+ * random numbers and the points with the virtual drawn per point from the
+ * fraction and ratios of the virtual trick that its @ref NLOIterationState
+ * adapts.
+ *
+ * The weight that the adaptation and the error of the channel take is the sum
+ * of the absolute values of the S and H events, as MINT integrates
+ * fill_mint_function_NLOPS in MC@NLO runs of MadGraph7 (its ABS cross
+ * section), the cross section is their sum (`signed_weight`), which
+ * integrates to the fixed-order cross section.
+ *
+ * `batch` is the leading batch dimension, `d` the number of random numbers of
+ * @ref MCatNLOChannelIntegrand, `o` the number of NLO orders and `b` that of
+ * the Born orders.
+ *
+ * **Arguments**
+ * - `batch_size` – the number of points.
+ *
+ * **Returns**
+ * - `weight` – `float`, shape `(batch,)` – the sum of the absolute values of
+ *   the S and H events with the virtual trick, times the Jacobian of the
+ *   adaptive mapping, as all weights here.
+ * - `signed_weight` – `float`, shape `(batch,)` – the sum of the events, the
+ *   cross section.
+ * - `virtual_residual` – `float`, shape `(batch,)` – that of
+ *   @ref MCatNLOChannelIntegrand.
+ * - `virtual` – `float`, shape `(batch, o)`, `born` – `float`, shape
+ *   `(batch, b)` and `evaluated` – `float`, shape `(batch,)` – those of
+ *   @ref MCatNLOChannelIntegrand, for the virtual trick, unweighted.
+ * - `random` – `float`, shape `(batch, d)` – the inputs of the adaptive
+ *   mapping.
+ * - `flow_random` – `float`, shape `(batch,)` and `scale_random` – `float`,
+ *   shape `(batch,)` – the random numbers of the color flow and the hard
+ *   shower scale.
+ *
+ * **References**
+ * - [1] T. Heimel, O. Mattelaer, R. Winterhalder, "MadSpace",
+ *   https://arxiv.org/abs/2602.06895
+ * - [2] S. Frixione, B. R. Webber, "Matching NLO QCD computations and parton
+ *   shower simulations", https://arxiv.org/abs/hep-ph/0204244
+ * - [3] J. Alwall et al., "The automated computation of tree-level and
+ *   next-to-leading order differential cross sections, and their matching
+ *   to parton shower simulations", https://arxiv.org/abs/1405.0301
+ */
+class MCatNLOIntegrand : public FunctionGenerator, public GeneratorIntegrand {
+public:
+    /// The optional adaptive reparametrization of the random numbers.
+    using AdaptiveMapping = std::variant<std::monostate, VegasMapping, Flow>;
+
+    /**
+     * @param integrand             The integrand of the channel.
+     * @param adaptive_map          The adaptive mapping of its random numbers,
+     *                              none for uniform ones.
+     * @param prefix                Prefix of the globals of the virtual trick.
+     * @param virtual_fraction      The fraction of the points with the virtual
+     *                              in the first iteration.
+     * @param min_virtual_fraction  The smallest fraction.
+     * @throws std::invalid_argument if the adaptive mapping has another
+     *         dimension than the random numbers, the flow takes a condition,
+     *         or the fractions are not in (0, 1].
+     */
+    MCatNLOIntegrand(
+        const MCatNLOChannelIntegrand& integrand,
+        const AdaptiveMapping& adaptive_map,
+        const std::string& prefix,
+        double virtual_fraction = 1.,
+        double min_virtual_fraction = 0.005
+    );
+    /// Define the globals of the virtual trick on @p context (the fraction of
+    /// the first iteration and zero ratios) and those of a VEGAS grid,
+    /// uniform. The globals of a @ref Flow are left to it.
+    void initialize_globals(ContextPtr context) const;
+    /// The adaptive mapping.
+    const AdaptiveMapping& adaptive_map() const { return _adaptive_map; }
+    /// Number of random numbers of the channel integrand.
+    std::size_t random_dim() const { return _random_dim; }
+    /// Global of the fraction of the virtual.
+    const std::string& fraction_name() const { return _fraction_name; }
+    /// Global of the ratios of the virtual.
+    const std::string& ratio_name() const { return _ratio_name; }
+
+    std::size_t particle_count() const override { return _particle_count; }
+    const NamedVector<Type>& event_types() const override { return return_types(); }
+    Function channel_function() const override;
+    Function common_function() const override;
+    Function concat_function() const override;
+    std::optional<std::string> vegas_grid_name() const override;
+    std::size_t vegas_dimension() const override;
+    std::size_t vegas_bin_count() const override;
+    std::vector<std::string> discrete_prob_names() const override { return {}; }
+    std::vector<std::size_t> discrete_option_counts() const override { return {}; }
+    std::array<bool, 3> provided_indices() const override {
+        return {false, false, false};
+    }
+    bool madnis_training() const override { return false; }
+    /// The integrand itself.
+    const FunctionGenerator& function_generator() const override { return *this; }
+    /// An @ref MCatNLOIntegrandProbability of the integrand.
+    std::shared_ptr<FunctionGenerator> probability() const override;
+    /// None, the integrand has no flavors to drop.
+    const std::vector<std::size_t>& active_flavors() const override;
+    /// None, the integrand has no channel weights.
+    const std::vector<me_int_t>& channel_indices() const override;
+    bool unweighted() const override { return false; }
+    /// None, the integrand has no histograms yet.
+    std::optional<std::pair<Function, std::vector<Histogram>>>
+    histograms() const override {
+        return std::nullopt;
+    }
+    /// None, the integrand has no histograms yet.
+    std::vector<std::string> histogram_inputs() const override { return {}; }
+    std::shared_ptr<IterationState> iteration_state() const override;
+
+private:
+    NamedVector<Value> build_function_impl(
+        FunctionBuilder& fb, const NamedVector<Value>& args
+    ) const override;
+    NamedVector<Value>
+    build_channel_part(FunctionBuilder& fb, const NamedVector<Value>& args) const;
+    NamedVector<Value>
+    build_common_part(FunctionBuilder& fb, const NamedVector<Value>& args) const;
+
+    MCatNLOChannelIntegrand _integrand;
+    AdaptiveMapping _adaptive_map;
+    std::string _fraction_name, _ratio_name;
+    double _virtual_fraction, _min_virtual_fraction;
+    std::size_t _random_dim, _particle_count, _nlo_orders;
+    NamedVector<Type> _channel_types;
+
+    friend class MCatNLOIntegrandPart;
+    friend class MCatNLOIntegrandProbability;
+};
+
+/**
+ * The density of the adaptive mapping of an @ref MCatNLOIntegrand at a point.
+ *
+ * `batch` is the leading batch dimension, `d` the number of random numbers of
+ * @ref MCatNLOChannelIntegrand.
+ *
+ * **Arguments**
+ * - `latent` – `float`, shape `(batch, d)` – the random numbers of
+ *   @ref MCatNLOChannelIntegrand.
+ *
+ * **Returns**
+ * - `prob` – `float`, shape `(batch,)` – the density of the adaptive mapping
+ *   at `latent`, one without it.
+ *
+ * **References**
+ * - [1] T. Heimel, O. Mattelaer, R. Winterhalder, "MadSpace",
+ *   https://arxiv.org/abs/2602.06895
+ */
+class MCatNLOIntegrandProbability : public FunctionGenerator {
+public:
+    /// @param integrand  The integrand to take the density of.
+    MCatNLOIntegrandProbability(const MCatNLOIntegrand& integrand);
+
+private:
+    NamedVector<Value> build_function_impl(
+        FunctionBuilder& fb, const NamedVector<Value>& args
+    ) const override;
+
+    MCatNLOIntegrand::AdaptiveMapping _adaptive_map;
 };
 
 } // namespace madspace

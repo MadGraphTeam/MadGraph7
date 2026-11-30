@@ -6,7 +6,12 @@ of the run card, as sigintF of driver_mintMC.f evaluates a point: the
 explicit sum over the FKS configurations (FKSExplicitSum), the MC
 counterterms at the sampled color flow of the Born (MCSubtractionAtFixedFlow),
 the S event of each flavor of the Born and the H event of each configuration
-and real flavor.
+and real flavor. MCatNLORun integrates them through the C++ event generator
+of madspace (MCatNLOIntegrand), as the grid setup of an MC@NLO run of MG5aMC:
+
+    python -m madgraph.mg7.nlo.mcatnlo OUTPUT [--name RUN] [--accuracy ACC]
+
+with the cross section and the ABS cross section in the info.json of the run.
 
 A point is a Born of the channel and the variables of the radiation, which
 every FKS configuration shares. The Born mapping is that of the channel
@@ -30,10 +35,13 @@ photons, the scale of the user, the Sudakov approximation of the EW
 corrections, the resonance-local recoil and MC@NLO-Delta.
 """
 
+import argparse
+import logging
 import math
 import os
 
 from madgraph.mg7.nlo.core import (
+    NLORun,
     born_cuts,
     born_topology,
     check_dressed,
@@ -43,7 +51,7 @@ from madgraph.mg7.nlo.core import (
     run_cuts,
     scale_parameters,
 )
-from madgraph.mg7.nlo.fks import check_xi_sampling
+from madgraph.mg7.nlo.fks import XI_SAMPLINGS, check_xi_sampling
 from madgraph.mg7.nlo.provider import FortranProvider
 
 SHOWERS = ("PYTHIA8", "HERWIG7")
@@ -51,7 +59,7 @@ SHOWERS = ("PYTHIA8", "HERWIG7")
 
 class MCatNLOSubprocessIntegrand:
     """The MC@NLO integrand of one subprocess (a P* directory) of an aMC@NLO
-    output, per Born channel of MadFKS.
+    output, per Born channel of MadFKS, as nlo.core runs it.
 
     Args:
         directory: the P* directory.
@@ -74,6 +82,12 @@ class MCatNLOSubprocessIntegrand:
     Raises:
         NotImplementedError: for what the module does not cover.
     """
+
+    # the probabilities of a choice of the channels of info.json, none since
+    # every point sums the FKS configurations
+    choice_key = "configuration_probabilities"
+    # the pole check of nlo.core takes the provider
+    takes_virtual = True
 
     def __init__(
         self,
@@ -326,5 +340,173 @@ class MCatNLOSubprocessIntegrand:
             alpha=self.alpha,
         )
 
+    def matrix_element_calls(self):
+        return self.provider.statistics
+
+    def generator_integrand(
+        self,
+        channel,
+        context,
+        prefix,
+        fraction,
+        min_fraction,
+        bins,
+        histograms,
+        jets,
+        flow=None,
+        discrete=None,
+        madnis_training=False,
+    ):
+        """The MCatNLOIntegrand of a channel for the C++ event generator (see
+        nlo.core): channel_integrand with a VEGAS grid of bins bins and the
+        virtual trick from fraction down to min_fraction, its globals with
+        the prefix defined in the context. It has no histograms and no
+        MadNIS training yet."""
+        if histograms or flow is not None or discrete is not None or madnis_training:
+            raise NotImplementedError(
+                "nlo.mcatnlo: histograms and MadNIS of the MC@NLO integrand"
+            )
+        ms = madspace()
+        generator = ms.MCatNLOIntegrand(
+            self.channel_integrand(channel, context),
+            ms.VegasMapping(self.channel_dimension(channel), bins, prefix),
+            prefix,
+            virtual_fraction=fraction,
+            min_virtual_fraction=min_fraction,
+        )
+        generator.initialize_globals(context)
+        return generator
+
     def close(self):
         self.provider.close()
+
+
+class MCatNLORun(NLORun):
+    """The integration of the MC@NLO integrand of madspace on an aMC@NLO
+    output, the grid setup of an MC@NLO run of MG5aMC: per subprocess and
+    Born channel of MadFKS the MCatNLOIntegrand through the C++ event
+    generator, whose VEGAS grids and errors take the sum of the absolute
+    values of the S and H events (the ABS cross section that MINT
+    integrates), with the cross section, their sum. The shower is
+    parton_shower of the run card (Pythia8 or Herwig7). See NLORun of
+    nlo.core for the arguments, accuracy the target on the ABS cross
+    section, by default req_acc of the run card where it is positive and
+    1e-3 otherwise, xi_sampling the sampling of xi of an incoming emitter
+    (see the module). Events and histograms are not there yet.
+    """
+
+    scheme = "mcatnlo"
+    work_directory = "madspace_mcatnlo"
+    integrand_class = MCatNLOSubprocessIntegrand
+    # the signed sum of the events (the cross section) among the values of
+    # the states: the ABS weight, the virtual residual, the signed weight
+    process_value = 2
+    with_histograms = False
+
+    def __init__(
+        self,
+        output,
+        name="madspace_mcatnlo",
+        accuracy=None,
+        xi_sampling="quadratic",
+        **options,
+    ):
+        from madgraph.mg7.nlo.core import read_run_card
+
+        if accuracy is None:
+            run_card = read_run_card(os.path.realpath(output), options.get("run_card"))
+            accuracy = real(run_card.get("req_acc", -1))
+            if accuracy <= 0:
+                accuracy = 1e-3
+        if options.get("madnis_batches"):
+            raise NotImplementedError("nlo.mcatnlo: MadNIS of the MC@NLO integrand")
+        self.xi_sampling = check_xi_sampling(xi_sampling)
+        super().__init__(output, name=name, accuracy=accuracy, **options)
+
+    def make_integrands(self, directories, n_f, n_l):
+        return [
+            self.integrand_class(
+                directory,
+                self.run_card,
+                self.param_card,
+                self.couplings,
+                self.context,
+                n_f,
+                n_l,
+                xi_sampling=self.xi_sampling,
+            )
+            for directory in directories
+        ]
+
+    def result(self):
+        """The cross section (the sum of the S and H events) and the ABS
+        cross section (that of their absolute values), in total and per
+        subprocess, and the shower."""
+
+        def entry(subprocess=None):
+            sigma, error = self.combination([0, 0, 1], subprocess)
+            absolute, abs_error = self.combination([1, 0, 0], subprocess)
+            return dict(
+                sigma=sigma,
+                error=error,
+                abs=dict(sigma=absolute, error=abs_error),
+            )
+
+        return dict(
+            entry(),
+            shower=self.integrands[0].shower,
+            subprocesses={
+                integrand.name: entry(integrand.name) for integrand in self.integrands
+            },
+            unit="pb",
+        )
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="The MC@NLO cross section of madspace on an aMC@NLO output"
+    )
+    parser.add_argument("output", help="the aMC@NLO output")
+    parser.add_argument("--name", default="madspace_mcatnlo", help="the run name")
+    parser.add_argument("--accuracy", type=float, help="the accuracy on ABS")
+    parser.add_argument("--grid-points", type=int, help="points per grid iteration")
+    parser.add_argument("--grid-iterations", type=int, help="grid iterations")
+    parser.add_argument("--points", type=int, help="points per channel and iteration")
+    parser.add_argument("--max-iterations", type=int, help="integration iterations")
+    parser.add_argument("--seed", type=int, help="the seed (iseed of the run card)")
+    parser.add_argument(
+        "--threads", type=int, default=-1, help="threads of the event generator"
+    )
+    parser.add_argument(
+        "--xi-sampling",
+        choices=XI_SAMPLINGS,
+        default="quadratic",
+        help="the sampling of xi of an incoming emitter",
+    )
+    args = parser.parse_args(argv)
+    logging.basicConfig(level=logging.INFO, format="%(message)s")
+    run = MCatNLORun(
+        args.output,
+        xi_sampling=args.xi_sampling,
+        name=args.name,
+        accuracy=args.accuracy,
+        grid_points=args.grid_points,
+        grid_iterations=args.grid_iterations,
+        points=args.points,
+        max_iterations=args.max_iterations,
+        seed=args.seed,
+        threads=args.threads,
+    )
+    result = run.run()
+    print(
+        f"MC@NLO ({result['shower']}): {result['sigma']:.6e} +- "
+        f"{result['error']:.2e} pb, ABS {result['abs']['sigma']:.6e} +- "
+        f"{result['abs']['error']:.2e} pb"
+    )
+    for name, entry in result["subprocesses"].items():
+        print(f"  {name}: {entry['sigma']:.6e} +- {entry['error']:.2e}")
+    return result
+
+
+if __name__ == "__main__":
+    main()

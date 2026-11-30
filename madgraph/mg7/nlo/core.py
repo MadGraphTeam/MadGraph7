@@ -1096,6 +1096,8 @@ class NLORun:
         run_card, param_card: values in place of those of the cards of the
             output (run_card by name, param_card as read_param_card gives
             it).
+        fks_params: values in place of those of FKS_params.dat of the output
+            (by the names of read_fks_params).
         run_path: the directory of info.json and the HwU file, the run in
             Events by default.
         threads: the threads of the event generator, all cores by default.
@@ -1108,6 +1110,11 @@ class NLORun:
 
     scheme = None
     work_directory = "madspace_nlo"
+    # the value of the states of the channels that info.json shows as the
+    # cross section of the process and of the channels (see Channel.result)
+    process_value = 0
+    # whether the run takes the histograms of the run card or the defaults
+    with_histograms = True
 
     def __init__(
         self,
@@ -1128,6 +1135,7 @@ class NLORun:
         threads=-1,
         madnis_batches=0,
         madnis_discrete=False,
+        fks_params=None,
     ):
         self.output = os.path.realpath(output)
         self.threads = threads
@@ -1141,6 +1149,7 @@ class NLORun:
         self.fks_params = read_fks_params(
             os.path.join(self.output, "Cards", "FKS_params.dat")
         )
+        self.fks_params.update(fks_params or {})
         card = self.run_card
         accuracy = real(card["req_acc_fo"]) if accuracy is None else accuracy
         self.accuracy = accuracy
@@ -1215,7 +1224,9 @@ class NLORun:
             for k in range(integrand.channel_count)
         ]
         leading = self.integrands[0]
-        if self.histogram_file:
+        if not self.with_histograms:
+            self.histograms = None
+        elif self.histogram_file:
             self.histograms = read_histograms(self.histogram_file)
         else:
             self.histograms = default_histograms(
@@ -1442,7 +1453,7 @@ class NLORun:
     def channel_status(self):
         status = []
         for channel in self.channels:
-            mean, error = channel.result(0)
+            mean, error = channel.result(self.process_value)
             status.append(
                 dict(
                     subprocess=self.integrands.index(channel.integrand),
@@ -1564,7 +1575,7 @@ class NLORun:
         }
 
     def write_status(self, status):
-        nlo, error = self.total(0)
+        nlo, error = self.total(self.process_value)
         count = sum(channel.count for channel in self.channels)
         info = dict(
             status=status,
