@@ -5500,13 +5500,20 @@ PYBIND11_MODULE(_madspace_py, m) {
                 const MCatNLOIntegrand::AdaptiveMapping&,
                 const std::string&,
                 double,
-                double>(),
+                double,
+                bool,
+                std::size_t>(),
             py::arg("integrand"),
             py::arg("adaptive_map"),
             py::arg("prefix"),
             py::arg("virtual_fraction") = 1.,
             py::arg("min_virtual_fraction") = 0.005,
+            py::arg("events") = false,
+            py::arg("subprocess_offset") = 0,
             pydoc::doc("MCatNLOIntegrand::MCatNLOIntegrand")
+        )
+        .def(
+            "events", &MCatNLOIntegrand::events, pydoc::doc("MCatNLOIntegrand::events")
         )
         .def(
             "adaptive_map",
@@ -6595,6 +6602,7 @@ PYBIND11_MODULE(_madspace_py, m) {
             &LHEEvent::beamstrahlung,
             pydoc::doc("LHEEvent::beamstrahlung")
         )
+        .def_readwrite("comment", &LHEEvent::comment, pydoc::doc("LHEEvent::comment"))
         .def_readwrite(
             "has_cluster_scales",
             &LHEEvent::has_cluster_scales,
@@ -6646,7 +6654,8 @@ PYBIND11_MODULE(_madspace_py, m) {
                 nested_vector2<double>,
                 nested_vector3<int>,
                 nested_vector3<int>,
-                nested_vector2<double>>(),
+                nested_vector2<double>,
+                std::string>(),
             py::arg("process_id") = 0,
             py::arg("topologies") = std::vector<Topology>{},
             py::arg("permutations") = nested_vector3<std::size_t>{},
@@ -6657,7 +6666,13 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::arg("helicities") = nested_vector2<double>{},
             py::arg("pdg_ids") = nested_vector3<int>{},
             py::arg("diagram_propagator_pdgs") = nested_vector3<int>{},
-            py::arg("pdg_id_weights") = nested_vector2<double>{}
+            py::arg("pdg_id_weights") = nested_vector2<double>{},
+            py::arg("event_comment") = std::string()
+        )
+        .def_readwrite(
+            "event_comment",
+            &LHECompleter::SubprocArgs::event_comment,
+            pydoc::doc("LHECompleter::SubprocArgs::event_comment")
         )
         .def_readwrite(
             "process_id",

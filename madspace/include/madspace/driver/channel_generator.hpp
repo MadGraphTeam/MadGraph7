@@ -526,6 +526,7 @@ private:
         int subprocess_index;
         int bias;
         int matrix_element;
+        int shower_scale;
         int random, rest;
     };
 

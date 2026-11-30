@@ -1325,14 +1325,20 @@ class NLORun:
             event_generator.integrate(integration)
             for channel, generator in zip(self.channels, generators):
                 channel.read(generator)
-            self.iterations = max(
-                generator.status().iterations for generator in generators
-            ) - integration.grid_iterations
+            self.iterations = (
+                max(generator.status().iterations for generator in generators)
+                - integration.grid_iterations
+            )
+            self.after_integration(config)
             self.write_status("done")
             self.write_hwu()
             return self.result()
         finally:
             self.close()
+
+    def after_integration(self, config):
+        """What a scheme does after the integration with the generator
+        config of the run, before the outputs: nothing by default."""
 
     def generators(self, config, jets, flows=None, fractions=None, seed=None):
         """The generator integrands of the channels, their ChannelEventGenerators

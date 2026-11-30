@@ -308,6 +308,7 @@ def test_integrand(path, context):
                         flow,
                         np.asarray(scale_random, dtype=float),
                         np.asarray(event_random, dtype=float),
+                        np.full(count, 0.5),
                         np.zeros(count),
                         np.zeros((count, integrand.nlo_count)),
                         np.ones(count),

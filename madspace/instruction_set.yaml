@@ -5392,6 +5392,99 @@ mcatnlo_h_event_scale:
   vectorized: False
   desc: "The shower scale of the H event of an FKS configuration of MC@NLO with PYTHIA8 and HERWIG7, emsca_H of sigintF in driver_mintMC.f of MadFKS without MC@NLO-Delta: the larger of the scale of the pair of i and j of compute_shower_scale_n1body in scale_module.f90, with the colors of the H event of fill_icolor_H, and, where the Born gives S events, the starting scale of the dipole of the mother of i and j with its partner of determine_partner in the Born flow, pythia8_starting_scales or herwig7_starting_scales of the hard scale. See @ref MCatNLOHEventScale."
 
+mcatnlo_event:
+  inputs:
+    - name: s_weights
+      type: [float, f]
+      desc: "the S event of each flavor of the Born"
+    - name: h_weights
+      type: [float, k, r]
+      desc: "the H event of each FKS configuration and real flavor"
+    - name: r
+      type: [float]
+      desc: "random number of the pick in [0, 1)"
+    - name: born_momenta
+      type: [float, n, 4]
+      desc: "momenta of the Born"
+    - name: born_x1
+      type: [float]
+      desc: "momentum fraction of the first beam of the Born"
+    - name: born_x2
+      type: [float]
+      desc: "momentum fraction of the second beam of the Born"
+    - name: momenta
+      type: [float, k, m, 4]
+      desc: "momenta of the event of each configuration"
+    - name: x1
+      type: [float, k]
+      desc: "momentum fraction of the first beam of the event of each configuration"
+    - name: x2
+      type: [float, k]
+      desc: "momentum fraction of the second beam of the event of each configuration"
+    - name: color_flow
+      type: [int]
+      desc: "the Born color flow of the point"
+    - name: h_sides
+      type: [int, k]
+      desc: "the side of the colors of the H event of each configuration"
+    - name: scale_hard
+      type: [float]
+      desc: "the shower scale of the S events"
+    - name: h_scales
+      type: [float, k]
+      desc: "the shower scale of the H event of each configuration"
+    - name: born_scales
+      type: [float, 3]
+      desc: "renormalization and factorization scales of the Born"
+    - name: event_scales
+      type: [float, k, 3]
+      desc: "renormalization and factorization scales of the event of each configuration"
+    - name: born_alpha_s
+      type: [float]
+      desc: "alpha_s of the Born"
+    - name: event_alpha_s
+      type: [float, k]
+      desc: "alpha_s of the event of each configuration"
+  outputs:
+    - name: sign
+      type: [float]
+      desc: "the sign of the picked event, zero where the point has none"
+    - name: type
+      type: [int]
+      desc: "0 for an S event, 1 + c for the H event of configuration c"
+    - name: flavor
+      type: [int]
+      desc: "the flavor of the Born of an S event, the real flavor of its configuration of an H event"
+    - name: color
+      type: [int]
+      desc: "the Born flow of an S event, 2 flow + side of an H event"
+    - name: momenta_out
+      type: [float, m, 4]
+      desc: "momenta of the event, those of the Born and a zero slot last for an S event"
+    - name: x1_out
+      type: [float]
+      desc: "momentum fraction of the first beam of the event"
+    - name: x2_out
+      type: [float]
+      desc: "momentum fraction of the second beam of the event"
+    - name: shower_scale
+      type: [float]
+      desc: "the shower scale of the event"
+    - name: ren_scale
+      type: [float]
+      desc: "renormalization scale of the event"
+    - name: fact_scale1
+      type: [float]
+      desc: "factorization scale of the first beam of the event"
+    - name: fact_scale2
+      type: [float]
+      desc: "factorization scale of the second beam of the event"
+    - name: alpha_s
+      type: [float]
+      desc: "alpha_s of the event"
+  vectorized: False
+  desc: "The event of an MC@NLO point that MadFKS writes, as pick_unweight_contr of fks_singular.f picks it: one S event (a flavor of the Born) or one H event (an FKS configuration and real flavor) with the probability of its absolute value among all events of the point, with the sign of the picked one. The S event takes the Born, its momentum fractions, scales and alpha_s, the hard shower scale and the Born flow, the H event the event of its configuration with its scales, alpha_s, shower scale and the colors of the Born flow on its side. See @ref MCatNLOChannelIntegrand."
+
 mcatnlo_subtraction:
   inputs:
     - name: p

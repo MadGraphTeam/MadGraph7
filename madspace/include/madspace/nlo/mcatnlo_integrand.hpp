@@ -108,6 +108,8 @@ namespace madspace {
  * - `event_random` – `float`, shape `(batch,)` – that of the side of the
  *   color line of g > g g and of the color partner of the mother in the H
  *   events (`random` of @ref MCatNLOHEventScale).
+ * - `pick_random` – `float`, shape `(batch,)` – that of the pick of the
+ *   event of the point.
  * - `virtual_mask` – `float`, shape `(batch,)` – nonzero for the points that
  *   take the virtual.
  * - `virtual_ratio` – `float`, shape `(batch, o)` – @f$r_o@f$ of the virtual
@@ -145,6 +147,24 @@ namespace madspace {
  *   event of each configuration, zero where it has no event.
  * - `h_sides` – `int`, shape `(batch, k)` – the side of its colors (see
  *   mcatnlo_event_colors of madspace.nlo.mcatnlo).
+ * - `event_sign` – `float`, shape `(batch,)` – the sign of the event of the
+ *   point, which pick_unweight_contr of MadFKS picks among its S and H
+ *   events with the probability of their absolute values, zero without
+ *   events.
+ * - `event_type` – `int`, shape `(batch,)` – 0 for an S event, 1 + c for
+ *   the H event of configuration c.
+ * - `event_flavor` – `int`, shape `(batch,)` – the flavor of the Born of an
+ *   S event, the real flavor of the configuration of an H event.
+ * - `event_color` – `int`, shape `(batch,)` – the Born flow of an S event,
+ *   2 flow + side of an H event.
+ * - `event_momenta` – `float`, shape `(batch, n + 1, 4)`, `event_x1`,
+ *   `event_x2` – `float`, shape `(batch,)` – its momenta in the lab frame,
+ *   for an S event those of the Born and a zero slot last, and momentum
+ *   fractions.
+ * - `event_shower_scale`, `event_ren_scale`, `event_fact_scale1`,
+ *   `event_fact_scale2`, `event_alpha_s` – `float`, shape `(batch,)` – its
+ *   shower scale, the hard scale for an S event, and the scales and alpha_s
+ *   of its kinematics, those of the Born for an S event.
  * - `virtual_residual` – `float`, shape `(batch,)` – the part of the weight
  *   from the evaluated virtual (see @ref FKSChannelIntegrand).
  * - `virtual` – `float`, shape `(batch, o)` – the virtual where it is
@@ -342,6 +362,21 @@ private:
  * section), the cross section is their sum (`signed_weight`), which
  * integrates to the fixed-order cross section.
  *
+ * With events the integrand gives the event of each point instead, for
+ * @ref EventGenerator::survey and @ref EventGenerator::generate: the event
+ * picked among its S and H events with the probability of their absolute
+ * values, as pick_unweight_contr of MadFKS, with the sum of the absolute
+ * values as its weight and the sign of the picked one. Its weights average
+ * to the cross section, their absolute values to the ABS cross section,
+ * which the unweighting takes. The event has the fields that the event
+ * generator writes: its momenta (an S event with a zero slot last), the
+ * colors, flavor and subprocess as indices of an @ref LHECompleter whose
+ * subprocess `subprocess_offset` holds the S events and `subprocess_offset +
+ * 1 + c` the H events of configuration c (`color_index`, `flavor_index` and
+ * `subprocess_index` as `event_color`, `event_flavor` and `event_type` of
+ * @ref MCatNLOChannelIntegrand), and the shower scale for SCALUP. The
+ * virtual trick keeps the fraction and ratios of the integration before.
+ *
  * `batch` is the leading batch dimension, `d` the number of random numbers of
  * @ref MCatNLOChannelIntegrand, `o` the number of NLO orders and `b` that of
  * the Born orders.
@@ -352,19 +387,27 @@ private:
  * **Returns**
  * - `weight` – `float`, shape `(batch,)` – the sum of the absolute values of
  *   the S and H events with the virtual trick, times the Jacobian of the
- *   adaptive mapping, as all weights here.
- * - `signed_weight` – `float`, shape `(batch,)` – the sum of the events, the
- *   cross section.
- * - `virtual_residual` – `float`, shape `(batch,)` – that of
+ *   adaptive mapping, as all weights here, with events times the sign of
+ *   the event.
+ * - `signed_weight` – `float`, shape `(batch,)` – without events: the sum of
+ *   the events, the cross section.
+ * - `virtual_residual` – `float`, shape `(batch,)` – without events: that of
  *   @ref MCatNLOChannelIntegrand.
  * - `virtual` – `float`, shape `(batch, o)`, `born` – `float`, shape
- *   `(batch, b)` and `evaluated` – `float`, shape `(batch,)` – those of
- *   @ref MCatNLOChannelIntegrand, for the virtual trick, unweighted.
+ *   `(batch, b)` and `evaluated` – `float`, shape `(batch,)` – without
+ *   events: those of @ref MCatNLOChannelIntegrand, for the virtual trick,
+ *   unweighted.
+ * - `momenta` – `float`, shape `(batch, n + 1, 4)`, `x1`, `fact_scale1`,
+ *   `x2`, `fact_scale2`, `ren_scale`, `alpha_qcd`, `shower_scale` – `float`,
+ *   shape `(batch,)`, `color_index`, `helicity_index` (0), `diagram_index`
+ *   (-1), `flavor_index`, `subprocess_index` – `int`, shape `(batch,)` –
+ *   with events: the event.
  * - `random` – `float`, shape `(batch, d)` – the inputs of the adaptive
  *   mapping.
- * - `flow_random` – `float`, shape `(batch,)` and `scale_random` – `float`,
- *   shape `(batch,)` – the random numbers of the color flow and the hard
- *   shower scale.
+ * - `flow_random`, `scale_random`, `event_random`, `pick_random` – `float`,
+ *   shape `(batch,)` – the random numbers of the color flow, the hard shower
+ *   scale, the colors and partners of the H events and the pick of the
+ *   event.
  *
  * **References**
  * - [1] T. Heimel, O. Mattelaer, R. Winterhalder, "MadSpace",
@@ -388,6 +431,12 @@ public:
      * @param virtual_fraction      The fraction of the points with the virtual
      *                              in the first iteration.
      * @param min_virtual_fraction  The smallest fraction.
+     * @param events                Whether the integrand gives events (see
+     *                              the class) rather than the weights of an
+     *                              integration.
+     * @param subprocess_offset     The subprocess of the S events of the
+     *                              events, the H events of configuration c
+     *                              take the next ones.
      * @throws std::invalid_argument if the adaptive mapping has another
      *         dimension than the random numbers, the flow takes a condition,
      *         or the fractions are not in (0, 1].
@@ -397,11 +446,14 @@ public:
         const AdaptiveMapping& adaptive_map,
         const std::string& prefix,
         double virtual_fraction = 1.,
-        double min_virtual_fraction = 0.005
+        double min_virtual_fraction = 0.005,
+        bool events = false,
+        std::size_t subprocess_offset = 0
     );
     /// Define the globals of the virtual trick on @p context (the fraction of
     /// the first iteration and zero ratios) and those of a VEGAS grid,
-    /// uniform. The globals of a @ref Flow are left to it.
+    /// uniform. With events, globals that exist keep their values, those of
+    /// an integration before. The globals of a @ref Flow are left to it.
     void initialize_globals(ContextPtr context) const;
     /// The adaptive mapping.
     const AdaptiveMapping& adaptive_map() const { return _adaptive_map; }
@@ -411,6 +463,8 @@ public:
     const std::string& fraction_name() const { return _fraction_name; }
     /// Global of the ratios of the virtual.
     const std::string& ratio_name() const { return _ratio_name; }
+    /// Whether the integrand gives events.
+    bool events() const { return _events; }
 
     std::size_t particle_count() const override { return _particle_count; }
     const NamedVector<Type>& event_types() const override { return return_types(); }
@@ -434,7 +488,7 @@ public:
     const std::vector<std::size_t>& active_flavors() const override;
     /// None, the integrand has no channel weights.
     const std::vector<me_int_t>& channel_indices() const override;
-    bool unweighted() const override { return false; }
+    bool unweighted() const override { return _events; }
     /// None, the integrand has no histograms yet.
     std::optional<std::pair<Function, std::vector<Histogram>>>
     histograms() const override {
@@ -457,6 +511,8 @@ private:
     AdaptiveMapping _adaptive_map;
     std::string _fraction_name, _ratio_name;
     double _virtual_fraction, _min_virtual_fraction;
+    bool _events;
+    std::size_t _subprocess_offset;
     std::size_t _random_dim, _particle_count, _nlo_orders;
     NamedVector<Type> _channel_types;
 

@@ -231,6 +231,9 @@ public:
     // LHE `<scales>` attributes (mur, muf1, muf2), which SCALUP does not
     // hold. Part of the LHE event group, right after its fields.
     static constexpr int f_lhe_scales = 2048;
+    // The starting scale of the shower that SCALUP holds instead of the
+    // larger factorisation scale, as MC@NLO writes it.
+    static constexpr int f_shower_scale = 4096;
 
     // With f_syst_weights, one column rwgt_<id> is added per entry of
     // `syst_weight_ids`.
@@ -321,6 +324,9 @@ public:
         if (fields & f_matrix_element) {
             ret.push_back({"matrix_element", FieldLayout::f64, 9});
         }
+        if (fields & f_shower_scale) {
+            ret.push_back({"shower_scale", FieldLayout::f64, 10});
+        }
         return ret;
     }
 
@@ -373,6 +379,9 @@ public:
 
     // squared matrix element the event was generated with, before PDFs and flux
     UnalignedRef<double> matrix_element() { return &_data[_offsets[8] + 0]; }
+
+    // starting scale of the shower, SCALUP of the LHE event
+    UnalignedRef<double> shower_scale() { return &_data[_offsets[9] + 0]; }
 
     void from_lhe_event(const LHEEvent& event) {
         lhe_process_id() = event.process_id;

@@ -1429,6 +1429,9 @@ void EventGenerator::copy_event_fields(
     if (contains("matrix_element")) {
         event_out.matrix_element() = event_in.matrix_element();
     }
+    if (contains("shower_scale")) {
+        event_out.shower_scale() = event_in.shower_scale();
+    }
     if (_systematics) {
         std::size_t count = _systematics->weight_count();
         for (std::size_t k = 0; k < count; ++k) {

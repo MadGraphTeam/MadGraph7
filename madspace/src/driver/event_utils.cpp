@@ -88,6 +88,9 @@ void madspace::copy_channel_event(
     if (extra_flags & EventRecord::f_matrix_element) {
         event_out.matrix_element() = event_in.matrix_element();
     }
+    if (extra_flags & EventRecord::f_shower_scale) {
+        event_out.shower_scale() = event_in.shower_scale();
+    }
 
     std::size_t i = 0;
     for (; i < in_buffer.particle_count(); ++i) {
@@ -159,6 +162,10 @@ void madspace::fill_lhe_event(
     // starts from it; mu_R is only in <scales> and alpha_qcd. Without a PDF
     // both mu_F fall back to mu_R.
     lhe_event.scale = std::max(lhe_event.mu_f1, lhe_event.mu_f2);
+    // the starting scale of the shower of MC@NLO events
+    if (extra_event_flags & EventRecord::f_shower_scale) {
+        lhe_event.scale = event_in.shower_scale();
+    }
     lhe_event.particles.clear();
     for (std::size_t i = 0; i < buffer.particle_count(); ++i) {
         auto particle_in = buffer.particle(event_index, i);

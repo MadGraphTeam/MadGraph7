@@ -473,6 +473,7 @@ set(
     src/kernels/nlo/cs_mapping.hpp
     src/kernels/nlo/ew_sudakov.hpp
     src/kernels/nlo/mcatnlo.hpp
+    src/kernels/nlo/mcatnlo_event.hpp
     src/kernels/nlo/mcatnlo_scale.hpp
     src/kernels/nlo/mcatnlo_subtraction.hpp
 )

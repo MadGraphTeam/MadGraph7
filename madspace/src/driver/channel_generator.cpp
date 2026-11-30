@@ -28,6 +28,9 @@ int event_extra_flags(const std::unordered_map<std::string, std::size_t>& index_
     if (index_map.contains("matrix_element")) {
         flags |= EventRecord::f_matrix_element;
     }
+    if (index_map.contains("shower_scale")) {
+        flags |= EventRecord::f_shower_scale;
+    }
     return flags;
 }
 
@@ -390,6 +393,8 @@ void ChannelEventGenerator::init_field_indices() {
     _field_indices.bias = index_map.contains("bias") ? index_map.at("bias") : -1;
     _field_indices.matrix_element =
         index_map.contains("matrix_element") ? index_map.at("matrix_element") : -1;
+    _field_indices.shower_scale =
+        index_map.contains("shower_scale") ? index_map.at("shower_scale") : -1;
     _field_indices.random = index_map.at("random");
     _field_indices.rest = _field_indices.random + 1;
 }
@@ -1039,6 +1044,14 @@ void ChannelEventGenerator::fill_event_buffers(
             unweighted_events.at(_field_indices.matrix_element).view<double, 1>();
         for (std::size_t i = 0; i < me_view.size(); ++i) {
             event_buffer.event(i).matrix_element() = me_view[i];
+        }
+    }
+
+    if (_field_indices.shower_scale != -1) {
+        auto scale_view =
+            unweighted_events.at(_field_indices.shower_scale).view<double, 1>();
+        for (std::size_t i = 0; i < scale_view.size(); ++i) {
+            event_buffer.event(i).shower_scale() = scale_view[i];
         }
     }
 

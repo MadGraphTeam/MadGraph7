@@ -1,0 +1,322 @@
+"""The events of MC@NLO (MCatNLOIntegrand with events, MCatNLORun of
+madgraph/mg7/nlo/mcatnlo.py with events).
+
+The event of a point is one of its S and H events, picked with the
+probability of its absolute value as pick_unweight_contr of MadFKS, with
+the sign of the picked one (the event outputs of MCatNLOChannelIntegrand).
+The runs integrate an output of the MC@NLO cross-section references
+(test_data/mcatnlo_cross_section, MADSPACE_FKS_OUTPUTS) with few points and
+write unweighted events to the LHE file of the run: S events with the
+particles of the Born and H events with those of a real process, each with
+the ABS cross section and the sign of its weight, so that they average to
+the cross section of the run, momentum, charge and color conservation, the
+colors and shower scales of the events.
+"""
+
+import functools
+import json
+import math
+import os
+import tempfile
+
+import numpy as np
+import pytest
+from fks_testing import FKS_OUTPUTS, fks_output
+from mcatnlo_testing import FILES, OUTPUTS, process_name
+
+import madspace as ms
+
+OUTPUT_DIR = os.path.dirname(os.path.realpath(__file__))
+needs_outputs = pytest.mark.skipif(
+    not FKS_OUTPUTS, reason="MADSPACE_FKS_OUTPUTS names no aMC@NLO outputs"
+)
+EVENTS = int(os.environ.get("MADSPACE_MCATNLO_EVENTS", "4000"))
+# electric charges by the PDG code, three times their value
+CHARGES = {1: -1, 2: 2, 3: -1, 4: 2, 5: -1, 6: 2, 11: -3, 13: -3, 15: -3, 24: 3}
+
+
+@pytest.fixture(scope="module")
+def context():
+    return ms.Context(device=ms.cpu_device())
+
+
+@functools.cache
+def reference(path):
+    with open(path) as f:
+        return json.load(f)
+
+
+def picks(integrand, context, point, count=4000):
+    """The outputs of the channel integrand of the subprocess at one point,
+    the random numbers of the configurations of a point of the reference,
+    for count values of pick_random across [0, 1)."""
+    from test_mcatnlo_integrand import configuration_events
+
+    ichan = point["iconfig"] - 1
+    found = configuration_events(integrand.mappings[ichan], point)
+    r = found[sorted(found)[0]][3]
+    generator = integrand.channel_integrand(ichan, context)
+    runtime = ms.FunctionRuntime(generator.function(), context)
+    pick = (np.arange(count) + 0.5) / count
+    out = runtime(
+        np.tile(r, (count, 1)),
+        np.full(count, 0.5),
+        np.full(count, 0.5),
+        np.full(count, 0.25),
+        pick,
+        np.ones(count),
+        np.zeros((count, integrand.nlo_count)),
+        np.ones(count),
+    )
+    return pick, dict(zip(generator.return_types().keys(), map(np.asarray, out)))
+
+
+@needs_outputs
+@pytest.mark.parametrize("path", FILES, ids=lambda path: path.split("/")[-1][:-5])
+def test_pick(path, context):
+    """The events of a point: each S or H event picked as often as its
+    absolute value over the sum of them, with its sign, its momenta, scales,
+    colors and flavor."""
+    from test_mcatnlo_integrand import subprocess_integrand
+
+    data = reference(path)
+    output = fks_output(OUTPUTS[process_name(path)])
+    checked = dict(s=0, h=0)
+    for channel in data["channels"]:
+        points = [
+            p
+            for p in channel["points"]
+            if not p["rejected"]
+            and any(c["type"] in (1, 11) for c in p["contributions"])
+        ]
+        if not points:
+            continue
+        integrand = subprocess_integrand(data, channel, output, context)
+        try:
+            pick, out = picks(integrand, context, points[0])
+        finally:
+            integrand.close()
+        # one point: the same weights in every row
+        s, h = out["s_weights"][0], out["h_weights"][0]
+        weights = np.concatenate([s, h.reshape(-1)])
+        total = np.abs(weights).sum()
+        np.testing.assert_allclose(total, out["abs_weight"][0], rtol=1e-13)
+        if total == 0:
+            continue
+        k, r = h.shape
+        index = np.where(
+            out["event_type"] == 0,
+            out["event_flavor"],
+            len(s) + (out["event_type"] - 1) * r + out["event_flavor"],
+        )
+        counts = np.bincount(index, minlength=len(weights))
+        # each event takes the picks in its interval of the cumulative sum
+        expected = np.abs(weights) / total * len(pick)
+        assert (np.abs(counts - expected) <= 1.0 + 1e-9).all(), (counts, expected)
+        np.testing.assert_array_equal(out["event_sign"], np.sign(weights[index]))
+        n = out["born_momenta"].shape[1]
+        flow = out["color_flow"][0]
+        for row in range(len(pick)):
+            kind = out["event_type"][row]
+            momenta = out["event_momenta"][row]
+            if kind == 0:
+                np.testing.assert_array_equal(momenta[:n], out["born_momenta"][row])
+                np.testing.assert_array_equal(momenta[n:], 0.0)
+                assert out["event_x1"][row] == out["born_x1"][row]
+                assert out["event_shower_scale"][row] == out["scale_hard"][row]
+                assert out["event_color"][row] == flow
+                checked["s"] += 1
+            else:
+                c = kind - 1
+                np.testing.assert_array_equal(momenta, out["momenta"][row, c])
+                assert out["event_x2"][row] == out["x2"][row, c]
+                assert out["event_shower_scale"][row] == out["h_scales"][row, c]
+                assert out["event_color"][row] == 2 * flow + out["h_sides"][row, c]
+                checked["h"] += 1
+    assert checked["s"] > 0 and checked["h"] > 0
+
+
+def read_lhe(path):
+    """The header, the <init> block and the events of an LHE file: per event
+    its header line (NUP, IDPRUP, XWGTUP, SCALUP, AQEDUP, AQCDUP), its
+    particles (id, status, mothers, colors, px, py, pz, E, m) and the line
+    after them."""
+    header, init, events = [], None, []
+    with open(path) as f:
+        lines = iter(f)
+        for line in lines:
+            line = line.strip()
+            if init is None and not line.startswith("<init>"):
+                header.append(line)
+            if line.startswith("<init>"):
+                beams = next(lines).split()
+                processes = [next(lines).split() for _ in range(int(beams[-1]))]
+                init = (beams, processes)
+            elif line.startswith("<event"):
+                head = next(lines).split()
+                count = int(head[0])
+                particles = [next(lines).split() for _ in range(count)]
+                events.append(
+                    dict(
+                        head=[float(v) for v in head],
+                        particles=[
+                            [int(v) for v in p[:6]] + [float(v) for v in p[6:11]]
+                            for p in particles
+                        ],
+                        comment=next(lines).strip(),
+                    )
+                )
+    return header, init, events
+
+
+@functools.cache
+def event_run(name):
+    from madgraph.mg7.nlo.mcatnlo import MCatNLORun
+
+    data = reference(
+        os.path.join(OUTPUT_DIR, "test_data", "mcatnlo_cross_section", f"{name}.json")
+    )
+    run = MCatNLORun(
+        fks_output(data["output"]),
+        run_card=data["run_card"],
+        param_card=data["param_card"],
+        fks_params=data["fks_params"],
+        run_path=os.path.join(tempfile.gettempdir(), "madspace_mcatnlo_events", name),
+        seed=4711,
+        accuracy=0.0,
+        grid_points=1000,
+        grid_iterations=3,
+        points=2000,
+        max_iterations=3,
+        events=EVENTS,
+    )
+    return run, run.run(), data
+
+
+@needs_outputs
+@pytest.mark.parametrize("name", ["epem_jj_pythia8", "pp_epem_herwig7"])
+def test_events(name):
+    """The LHE file of a run with events: its count, the weights of plus or
+    minus the ABS cross section of the events (more for the overweights of
+    the unweighting) whose mean is their cross section, which is that of the
+    integration, the S and H events with the
+    particles of the Born and of a real process, momentum, charge and color
+    conservation, and the shower scales."""
+    run, result, data = event_run(name)
+    events = result["events"]
+    header, init, records = read_lhe(events["path"])
+    # the matching contract of the shower interface of MG5aMC
+    contract = header[header.index("<MCatNLOMatching>") + 1 :]
+    contract = dict(
+        line.split(" = ")
+        for line in contract[: contract.index("</MCatNLOMatching>")]
+        if " = " in line
+    )
+    assert contract["parton_shower"] == data["shower"].upper()
+    assert contract["mcatnlo_delta"] == "F"
+    beams, processes = init
+    assert int(beams[8]) == -4
+    xsec, xerr, xmax = (float(v) for v in processes[0][:3])
+    assert xmax == pytest.approx(events["abs"]["sigma"], rel=1e-9)
+    assert xsec == pytest.approx(events["sigma"], rel=1e-9)
+    assert len(records) == EVENTS
+    weights = np.array([r["head"][2] for r in records])
+    # the events carry the ABS cross section on average, most of them
+    # exactly, the overweights of the unweighting more
+    np.testing.assert_allclose(np.abs(weights).mean(), xmax, rtol=1e-9)
+    common = np.median(np.abs(weights))
+    assert (np.abs(weights) >= common * (1 - 1e-9)).all()
+    assert np.mean(np.isclose(np.abs(weights), common, rtol=1e-9)) > 0.95
+    # the mean of the events against the cross section of the integration
+    mean = weights.mean()
+    spread = weights.std() / math.sqrt(len(weights))
+    combined = math.hypot(spread, result["error"])
+    assert abs(mean - result["sigma"]) < 4 * combined, (mean, result["sigma"])
+    assert (weights < 0).any() == (result["abs"]["sigma"] > result["sigma"] * 1.001)
+    energy = float(beams[2]) + float(beams[3])
+    born = len(run.integrands[0].born_pdgs)
+    counts = {born: 0, born + 1: 0}
+    for record in records:
+        particles = record["particles"]
+        counts[len(particles)] += 1
+        # #aMCatNLO: 1 for an S event, 2 for an H event
+        kind = record["comment"].split()
+        assert kind[0] == "#aMCatNLO"
+        assert int(kind[1]) == len(particles) - born + 1
+        momenta = np.array([p[6:10] for p in particles])
+        status = np.array([p[1] for p in particles])
+        total = momenta[status == 1].sum(axis=0) - momenta[status == -1].sum(axis=0)
+        np.testing.assert_allclose(total, 0.0, atol=1e-8 * energy)
+        # the first incoming particle along +z
+        assert momenta[0, 2] > 0
+        charge = sum(
+            CHARGES.get(abs(p[0]), 0) * (1 if p[0] > 0 else -1) * p[1]
+            for p in particles
+        )
+        assert charge == 0, particles
+        # every color line closes: an outgoing color takes an outgoing
+        # anticolor or an incoming color
+        lines = {}
+        for p in particles:
+            color, anticolor = p[4], p[5]
+            incoming = p[1] == -1
+            if color:
+                lines.setdefault(color, []).append("a" if incoming else "c")
+            if anticolor:
+                lines.setdefault(anticolor, []).append("c" if incoming else "a")
+        assert all(sorted(v) == ["a", "c"] for v in lines.values()), particles
+        scale = record["head"][3]
+        assert 3.0 <= scale <= energy
+    assert counts[born] > 0 and counts[born + 1] > 0
+
+
+@needs_outputs
+def test_pythia8():
+    """Pythia8 showers the events with the settings of the shower interface
+    of MG5aMC for MC@NLO (pythia8_settings of madgraph.various.mcatnlo_shower,
+    without hadronization and the underlying event): every event, with its
+    weight, and the colored partons of the Born from the contract."""
+    pythia8 = pytest.importorskip("pythia8mc")
+    run, result, data = event_run("epem_jj_pythia8")
+    header, init, records = read_lhe(result["events"]["path"])
+    contract = header[header.index("<MCatNLOMatching>") + 1 :]
+    born = next(
+        int(line.split(" = ")[1])
+        for line in contract
+        if line.startswith("born_coloured_partons")
+    )
+    pythia = pythia8.Pythia("", False)
+    for setting in (
+        "Beams:frameType = 4",
+        f"Beams:LHEF = {result['events']['path']}",
+        "PDF:lepton = off",
+        "PartonLevel:MPI = off",
+        "HadronLevel:all = off",
+        "PartonShowers:model = 1",
+        "TimeShower:pTmaxMatch = 1",
+        "SpaceShower:pTmaxMatch = 1",
+        "TimeShower:pTmaxFudge = 1.0",
+        "SpaceShower:pTmaxFudge = 1.0",
+        "TimeShower:globalRecoil = on",
+        "TimeShower:nMaxGlobalRecoil = 1",
+        "TimeShower:globalRecoilMode = 2",
+        "TimeShower:nMaxGlobalBranch = 1",
+        f"TimeShower:nPartonsInBorn = {born}",
+        "TimeShower:limitPTmaxGlobal = on",
+        "TimeShower:weightGluonToQuark = 1",
+        "TimeShower:recoilDeadCone = on",
+        "TimeShower:MEextended = off",
+        "SpaceShower:MEcorrections = off",
+        "Beams:setProductionScalesFromLHEF = off",
+        "Next:numberCount = 0",
+    ):
+        assert pythia.readString(setting), setting
+    assert pythia.init()
+    count = min(len(records), 300)
+    for record in records[:count]:
+        assert pythia.next()
+        info = pythia.infoPython()
+        assert info.eventWeightLHEF == pytest.approx(record["head"][2], rel=1e-9)
+        assert math.copysign(1.0, info.weight()) == math.copysign(
+            1.0, record["head"][2]
+        )

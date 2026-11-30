@@ -10,8 +10,20 @@ and real flavor. MCatNLORun integrates them through the C++ event generator
 of madspace (MCatNLOIntegrand), as the grid setup of an MC@NLO run of MG5aMC:
 
     python -m madgraph.mg7.nlo.mcatnlo OUTPUT [--name RUN] [--accuracy ACC]
+        [--events N]
 
-with the cross section and the ABS cross section in the info.json of the run.
+with the cross section and the ABS cross section in the info.json of the run
+and, with events, unweighted events in events.lhe of the run, as the event
+step of MG5aMC writes them: each point gives one of its S and H events,
+picked with the probability of its absolute value (pick_unweight_contr of
+MadFKS), with the ABS cross section as weight and the sign of the picked
+one, the colors of the S event (the Born flow) or of the H event, and the
+shower scale of the event as SCALUP. The LHE file has IDWTUP -4, the
+#aMCatNLO line of MadFKS after the particles of every event (1 for S, 2 for
+H events, with i_fks and j_fks) and the <MCatNLOMatching> block that the
+shower interface of MG5aMC reads. The events keep the masses of the param
+card, where MadFKS puts the partons on the mass shells of the shower
+(MCmasses_<shower>.inc).
 
 A point is a Born of the channel and the variables of the radiation, which
 every FKS configuration shares. The Born mapping is that of the channel
@@ -41,10 +53,12 @@ import math
 import os
 
 from madgraph.mg7.nlo.core import (
+    VEGAS_ALPHA,
     NLORun,
     born_cuts,
     born_topology,
     check_dressed,
+    flag,
     integer,
     madspace,
     real,
@@ -55,6 +69,21 @@ from madgraph.mg7.nlo.fks import XI_SAMPLINGS, check_xi_sampling
 from madgraph.mg7.nlo.provider import FortranProvider
 
 SHOWERS = ("PYTHIA8", "HERWIG7")
+# the LHAPDF numbers of the PDF sets of pdlabel (setrun.f of the NLO template)
+PDF_SETS = {"nn23lo": 246800, "nn23lo1": 247000, "nn23nlo": 244800}
+
+
+def amcatnlo_line(event_kind, i_fks=0, j_fks=0):
+    """The #aMCatNLO line of an event of MadFKS (format 201 of write_event.f
+    without reweighting): 1 for an S event, 2 for an H event, i_fks, j_fks,
+    the father of the FKS pair (j_fks), the color partner (0, it is drawn
+    per event) and the unused scales and reweighting entries."""
+    father = min(i_fks, j_fks)
+    zero = f"{0.0:14.8E}"
+    return (
+        f"#aMCatNLO {event_kind} {i_fks:2d} {j_fks:2d} {father:2d} {0:2d}"
+        f" {zero} {zero}  {0:2d} {0:2d} {0:2d}" + f" {zero}" * 5
+    )
 
 
 class MCatNLOSubprocessIntegrand:
@@ -237,8 +266,12 @@ class MCatNLOSubprocessIntegrand:
         # (real_from_born_conf), clustered in the frame of the Born, and their
         # shower scales with the colors of the Born flows
         self.real_shower_scales, self.real_channels = [], []
+        # the real configuration of the first Born channel, for the masses of
+        # the H events in the LHE file
+        self.real_topology_channels = []
         for c, configuration in enumerate(data["configurations"]):
             real_channels, real_from_born = self.provider.real_channels(c)
+            self.real_topology_channels.append(real_channels[0])
             self.real_shower_scales.append(
                 mcatnlo_shower_scale(
                     configuration["real_pdgs"],
@@ -261,6 +294,9 @@ class MCatNLOSubprocessIntegrand:
             shower_options["shower_scale_factor"],
             beam_energies,
         )
+        self.flow_data = flow_data
+        self.born_masses = masses
+        self.born_channels = channels
         # the n-body part at the first configuration with a soft singularity,
         # as proc_map(group, 1) of driver_mintMC.f
         self.nbody_configuration = next(
@@ -409,6 +445,78 @@ class MCatNLOSubprocessIntegrand:
         generator.initialize_globals(context)
         return generator
 
+    def event_integrand(
+        self, channel, context, prefix, fraction, min_fraction, bins, offset
+    ):
+        """The MCatNLOIntegrand of a channel with events (see
+        generator_integrand) on the VEGAS grid and the virtual trick of an
+        integration with the same prefix, the subprocesses of its events from
+        offset on in the LHECompleter of the run (lhe_subprocesses)."""
+        ms = madspace()
+        generator = ms.MCatNLOIntegrand(
+            self.channel_integrand(channel, context),
+            ms.VegasMapping(self.channel_dimension(channel), bins, prefix),
+            prefix,
+            virtual_fraction=fraction,
+            min_virtual_fraction=min_fraction,
+            events=True,
+            subprocess_offset=offset,
+        )
+        generator.initialize_globals(context)
+        return generator
+
+    def lhe_subprocesses(self, process_id=1):
+        """The SubprocArgs of the LHECompleter of the events of the
+        subprocess: its S events (the Born, a color index per Born flow and a
+        flavor index per flavor of the Born), then the H events of each FKS
+        configuration (its real process, the color index 2 flow + side and a
+        flavor index per real flavor), with summed helicities and without
+        resonances, with the masses of the param card."""
+        from madspace.nlo.mcatnlo import mcatnlo_event_colors
+
+        ms = madspace()
+        data = self.flow_data
+        flows, h_events = mcatnlo_event_colors(data)
+        incoming = self.incoming
+
+        def subprocess(masses, channel, color_flows, flavors, comment):
+            return ms.SubprocArgs(
+                process_id=process_id,
+                topologies=[born_topology(masses, incoming, channel)],
+                permutations=[[]],
+                diagram_indices=[[]],
+                diagram_color_indices=[[]],
+                color_flows=[[tuple(leg) for leg in flow] for flow in color_flows],
+                helicities=[[9.0] * len(masses)],
+                pdg_ids=[[list(flavor)] for flavor in flavors],
+                event_comment=comment,
+            )
+
+        result = [
+            subprocess(
+                self.born_masses,
+                self.born_channels[0],
+                flows,
+                data["born_flavors"],
+                amcatnlo_line(1),
+            )
+        ]
+        real_masses = self.h_event_scale.real_masses()
+        for c, configuration in enumerate(data["configurations"]):
+            colors = [
+                h_events[c][flow][side] for flow in range(len(flows)) for side in (0, 1)
+            ]
+            result.append(
+                subprocess(
+                    list(real_masses[c]),
+                    self.real_topology_channels[c],
+                    colors,
+                    data["real_flavors"][configuration["real_me"] - 1],
+                    amcatnlo_line(2, configuration["i_fks"], configuration["j_fks"]),
+                )
+            )
+        return result
+
     def close(self):
         self.provider.close()
 
@@ -424,7 +532,8 @@ class MCatNLORun(NLORun):
     nlo.core for the arguments, accuracy the target on the ABS cross
     section, by default req_acc of the run card where it is positive and
     1e-3 otherwise, xi_sampling the sampling of xi of an incoming emitter
-    (see the module). Events and histograms are not there yet.
+    (see the module). With events after the integration that many events in
+    events.lhe of the run (generate_events). Histograms are not there yet.
     """
 
     scheme = "mcatnlo"
@@ -441,6 +550,7 @@ class MCatNLORun(NLORun):
         name="madspace_mcatnlo",
         accuracy=None,
         xi_sampling="quadratic",
+        events=0,
         **options,
     ):
         from madgraph.mg7.nlo.core import read_run_card
@@ -453,6 +563,8 @@ class MCatNLORun(NLORun):
         if options.get("madnis_batches"):
             raise NotImplementedError("nlo.mcatnlo: MadNIS of the MC@NLO integrand")
         self.xi_sampling = check_xi_sampling(xi_sampling)
+        self.event_count = int(events)
+        self.events = None
         super().__init__(output, name=name, accuracy=accuracy, **options)
 
     def make_integrands(self, directories, n_f, n_l):
@@ -470,6 +582,184 @@ class MCatNLORun(NLORun):
             for directory in directories
         ]
 
+    def after_integration(self, config):
+        if self.event_count > 0:
+            self.events = self.generate_events()
+
+    def generate_events(self):
+        """Unweighted MC@NLO events after the integration, as the event step of
+        MG5aMC: the MCatNLOIntegrand of every channel with events
+        (MCatNLOSubprocessIntegrand.event_integrand) on the grids and the
+        virtual trick of the integration, through the survey and the
+        generation of the EventGenerator, which unweights them on the
+        absolute value of their weights and keeps their signs, combined into
+        events.lhe of the run with an LHECompleter of the S and H events of
+        every subprocess (lhe_subprocesses). The events average to the cross
+        section, each with the ABS cross section and the sign of its weight
+        (IDWTUP -4, event_norm average of MG5aMC). Gives the path, the count
+        and the cross sections of the events."""
+        ms = madspace()
+        subprocesses, offsets = [], []
+        for integrand in self.integrands:
+            offsets.append(len(subprocesses))
+            subprocesses += integrand.lhe_subprocesses()
+        directory = os.path.join(self.run_path, "events")
+        os.makedirs(directory, exist_ok=True)
+        config = ms.GeneratorConfig()
+        config.cpu_batch_size = self.batch
+        config.vegas_damping = VEGAS_ALPHA
+        config.vegas_absolute_weights = True
+        config.target_count = self.event_count
+        generators = []
+        for number, channel in enumerate(self.channels):
+            subprocess = self.integrands.index(channel.integrand)
+            integrand = channel.integrand.event_integrand(
+                channel.index,
+                self.context,
+                f"nlo{number}",
+                self.fks_params["VirtualFraction"],
+                self.fks_params["MinVirtualFraction"],
+                self.bins,
+                offsets[subprocess],
+            )
+            generators.append(
+                ms.ChannelEventGenerator(
+                    contexts=[self.context],
+                    integrand=integrand,
+                    event_file=os.path.join(directory, f"events{number}.npy"),
+                    weight_file=os.path.join(directory, f"weights{number}.npy"),
+                    config=config,
+                    subprocess_index=subprocess,
+                    name=channel.name,
+                    histograms=None,
+                )
+            )
+        event_generator = ms.EventGenerator(
+            contexts=[self.context],
+            channels=generators,
+            seed=self.seed + 2,
+            config=config,
+        )
+        self.write_status("events")
+        event_generator.survey()
+        event_generator.generate()
+        completer = ms.LHECompleter(
+            subproc_args=subprocesses,
+            bw_cutoff=real(self.run_card.get("bwcutoff", 15.0)),
+        )
+        status = event_generator.status()
+        path = os.path.join(self.run_path, "events.lhe")
+        event_generator.combine_to_lhe(path, completer, self.lhe_meta(status))
+        return dict(
+            path=path,
+            count=self.event_count,
+            sigma=status.mean,
+            error=status.error,
+            abs=dict(sigma=status.mean_abs, error=status.error_abs),
+        )
+
+    def lhe_meta(self, status):
+        """The <init> block and the headers of the events: the beams of the
+        run card, the PDF set of the hadron beams, IDWTUP -4 (signed weights
+        that average to the cross section), one process with the cross
+        section of the events and the ABS cross section as XMAXUP, and the run
+        card, the param card and the process card of the output."""
+        ms = madspace()
+        card = self.run_card
+        leading = self.integrands[0]
+        pdgs, authors, sets = [], [], []
+        for k, lpp in enumerate(leading.beams):
+            if lpp == 0:
+                pdgs.append(int(leading.born_pdgs[k]))
+                authors.append(0)
+                sets.append(0)
+                continue
+            pdgs.append(2212 if lpp > 0 else -2212)
+            authors.append(0)
+            label = str(card.get("pdlabel", "nn23nlo")).strip().lower()
+            sets.append(
+                integer(card.get("lhaid", 0))
+                if label == "lhapdf"
+                else PDF_SETS.get(label, 0)
+            )
+        headers = [
+            ms.LHEHeader(
+                name="MCatNLOMatching",
+                content=self.matching_contract(),
+                escape_content=False,
+            )
+        ]
+        for name, path in (
+            ("MG5ProcCard", ("Cards", "proc_card_mg5.dat")),
+            ("MGRunCard", ("Cards", "run_card.dat")),
+            ("slha", ("Cards", "param_card.dat")),
+        ):
+            path = os.path.join(self.output, *path)
+            if os.path.exists(path):
+                with open(path) as f:
+                    headers.append(
+                        ms.LHEHeader(name=name, content=f.read(), escape_content=False)
+                    )
+        return ms.LHEMeta(
+            beam1_pdg_id=pdgs[0],
+            beam2_pdg_id=pdgs[1],
+            beam1_energy=real(card["ebeam1"]),
+            beam2_energy=real(card["ebeam2"]),
+            beam1_pdf_authors=authors[0],
+            beam2_pdf_authors=authors[1],
+            beam1_pdf_id=sets[0],
+            beam2_pdf_id=sets[1],
+            weight_mode=-4,
+            processes=[ms.LHEProcess(status.mean, status.error, status.mean_abs, 1)],
+            headers=headers,
+        )
+
+    def matching_contract(self):
+        """The text of the <MCatNLOMatching> block of the events, which the
+        shower interface of MG5aMC reads (contract_from_generation of
+        madgraph.various.mcatnlo_shower from the cards of the run), with the
+        colored final-state particles of the Born, the same in every
+        subprocess or -1, and no resonances in the events."""
+        from madgraph.various import banner, mcatnlo_shower
+        from madspace.nlo.mcatnlo import SM_COLORS
+
+        path = os.path.join(self.output, "SubProcesses", "proc_characteristics")
+        characteristics = (
+            banner.ProcCharacteristic(path) if os.path.exists(path) else None
+        )
+        # the values of the run card that the contract takes, as values (the
+        # card holds them as text)
+        card = self.run_card
+        values = dict(
+            parton_shower=str(card["parton_shower"]).upper(),
+            mcatnlo_delta=flag(card.get("mcatnlo_delta", False)),
+            ickkw=integer(card.get("ickkw", 0)),
+            ptj=real(card.get("ptj", 0.0)),
+            shower_scale_factor=real(card.get("shower_scale_factor", 1.0)),
+            lpp1=integer(card["lpp1"]),
+            lpp2=integer(card["lpp2"]),
+        )
+        contract = mcatnlo_shower.contract_from_generation(
+            self.output,
+            values,
+            characteristics,
+            event_files=(),
+            fks_params=os.path.join(self.output, "Cards", "FKS_params.dat"),
+        )
+        colored = {
+            sum(
+                1
+                for pdg in integrand.born_pdgs[integrand.incoming :]
+                if SM_COLORS.get(abs(int(pdg)), 1) != 1
+            )
+            for integrand in self.integrands
+        }
+        contract.set(
+            "born_coloured_partons", colored.pop() if len(colored) == 1 else -1
+        )
+        contract.set("scanned_events", self.event_count)
+        return contract.to_text()
+
     def result(self):
         """The cross section (the sum of the S and H events) and the ABS
         cross section (that of their absolute values), in total and per
@@ -484,7 +774,7 @@ class MCatNLORun(NLORun):
                 abs=dict(sigma=absolute, error=abs_error),
             )
 
-        return dict(
+        result = dict(
             entry(),
             shower=self.integrands[0].shower,
             subprocesses={
@@ -492,6 +782,9 @@ class MCatNLORun(NLORun):
             },
             unit="pb",
         )
+        if self.events is not None:
+            result["events"] = self.events
+        return result
 
 
 def main(argv=None):
@@ -515,6 +808,9 @@ def main(argv=None):
         default="quadratic",
         help="the sampling of xi of an incoming emitter",
     )
+    parser.add_argument(
+        "--events", type=int, default=0, help="unweighted events after the run"
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     run = MCatNLORun(
@@ -528,6 +824,7 @@ def main(argv=None):
         max_iterations=args.max_iterations,
         seed=args.seed,
         threads=args.threads,
+        events=args.events,
     )
     result = run.run()
     print(
@@ -537,6 +834,9 @@ def main(argv=None):
     )
     for name, entry in result["subprocesses"].items():
         print(f"  {name}: {entry['sigma']:.6e} +- {entry['error']:.2e}")
+    if "events" in result:
+        events = result["events"]
+        print(f"{events['count']} events in {events['path']}")
     return result
 
 

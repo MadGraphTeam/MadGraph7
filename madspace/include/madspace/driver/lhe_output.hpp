@@ -5,10 +5,10 @@
 #include <future>
 #include <memory>
 #include <optional>
-#include <utility>
 #include <string>
 #include <string_view>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 
 #include <nlohmann/json.hpp>
@@ -178,6 +178,9 @@ struct LHEEvent {
     /// Optional `<mgrwt>` block; written only if `qcd_power` is nonnegative and
     /// both beams took part.
     std::optional<LOReweightInfo> lo_info;
+    /// Optional line written after the particles, such as the `#aMCatNLO`
+    /// line of MC@NLO events; none if empty.
+    std::string comment;
     /// Optional `<beamstrahlung>` block: the momentum fraction each beam kept
     /// after beamstrahlung. A dressed-lepton density folds beamstrahlung into
     /// the PDF, so the initial-state momenta carry the product
@@ -268,6 +271,9 @@ public:
         /// written with probability proportional to its weight. Uniform if empty,
         /// or for a flavor whose weights are empty.
         nested_vector2<double> pdg_id_weights;
+        /// A line written after the particles of every event of this
+        /// subprocess (@ref LHEEvent::comment), none if empty.
+        std::string event_comment;
     };
 
     /// @param subproc_args  Bookkeeping for every subprocess, indexed like
@@ -323,6 +329,7 @@ private:
         double mass, width;
     };
     std::vector<SubprocData> _subproc_data;
+    std::vector<std::string> _comments;
     std::vector<int> _process_indices;
     std::vector<double> _masses;
     std::vector<std::tuple<int, int>> _colors;

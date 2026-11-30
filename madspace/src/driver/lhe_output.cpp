@@ -140,6 +140,10 @@ void LHEEvent::format_to(std::string& buffer) const {
             particle.spin
         );
     }
+    if (!comment.empty()) {
+        buffer += comment;
+        buffer += '\n';
+    }
     if (has_cluster_scales || has_scales) {
         std::format_to(insert_iter, "<scales");
     }
@@ -629,6 +633,7 @@ LHECompleter::LHECompleter(
             _max_particle_count = particle_count + max_prop_count;
         }
 
+        _comments.push_back(args.event_comment);
         _subproc_data.push_back({
             .process_id = args.process_id,
             .color_offset = color_offset,
@@ -681,6 +686,9 @@ void LHECompleter::complete_event_data(
     }
 
     event.process_id = subproc_data.process_id;
+    event.comment = subprocess_index < static_cast<int>(_comments.size())
+        ? _comments.at(subprocess_index)
+        : std::string();
 
     // number of initial-state entries: 2 for a collision, 1 for a decay
     const std::size_t n_in = subproc_data.incoming_count;
@@ -868,6 +876,7 @@ void madspace::to_json(nlohmann::json& j, const LHECompleter& lhe_completer) {
     }
     j = json{
         {"subproc_data", lhe_completer._subproc_data},
+        {"comments", lhe_completer._comments},
         {"process_indices", lhe_completer._process_indices},
         {"masses", lhe_completer._masses},
         {"colors", lhe_completer._colors},
@@ -887,6 +896,8 @@ void madspace::to_json(nlohmann::json& j, const LHECompleter& lhe_completer) {
 void madspace::from_json(const nlohmann::json& j, LHECompleter& lhe_completer) {
     lhe_completer._subproc_data =
         j.at("subproc_data").get<std::vector<LHECompleter::SubprocData>>();
+    // absent from completers saved before the event comments: none
+    lhe_completer._comments = j.value("comments", std::vector<std::string>{});
     lhe_completer._process_indices = j.at("process_indices").get<std::vector<int>>();
     lhe_completer._masses = j.at("masses").get<std::vector<double>>();
     lhe_completer._colors = j.at("colors").get<std::vector<std::tuple<int, int>>>();
