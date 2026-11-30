@@ -366,7 +366,9 @@ NamedVector<Value> MCatNLODelta::build_function_impl(
     }
     auto global = [&](const std::string& name, std::size_t size) {
         return fb.global(
-            prefixed_name(_sudakov_prefix, name), DataType::dt_float64, {size}
+            prefixed_name(_sudakov_prefix, name),
+            DataType::dt_float64,
+            {static_cast<int>(size)}
         );
     };
     Value probne = fb.mcatnlo_delta_probability(
