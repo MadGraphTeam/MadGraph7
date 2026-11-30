@@ -16,8 +16,9 @@ c positions) and ORDERS (per position its orders). Per point it writes
 c - POINT (the number of the point, ichan, iconfig, the dimension),
 c   WEIGHTS (vegas_wgt), XX (the random numbers before update_vegas_x) and
 c   per fold FOLD (its index and the random numbers after update_vegas_x),
-c - FLOW (the sampled Born colour flow, its sampling weight, vol1 of the
-c   pick of the group of FKS configurations and sum of setup_proc_map),
+c - FLOW (the sampled Born colour flow, its sampling weight, the
+c   probability of the pick of the group of FKS configurations and sum of
+c   setup_proc_map),
 c   F (the integrals of the mint function and the n+1-body weight of
 c   fill_MC_integer),
 c - per contribution of the weight_lines module (CONTR, W, P, PM, PDG, LUM)
@@ -200,6 +201,8 @@ c others keep earlier or no values), so only those are written.
      $        =1,2),l=1,nexternal-1)
       enddo
       write(mcd_unit,'(a)') 'END'
+c MadFKS may end without closing the unit, so every point is flushed
+      flush(mcd_unit)
       mcd_active=.false.
       end
 
@@ -212,5 +215,7 @@ c others keep earlier or no values), so only those are written.
       if (.not.mcd_active) return
       write(mcd_unit,'(a)') 'REJECTED'
       write(mcd_unit,'(a)') 'END'
+c MadFKS may end without closing the unit, so every point is flushed
+      flush(mcd_unit)
       mcd_active=.false.
       end

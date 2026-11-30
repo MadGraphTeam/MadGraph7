@@ -29,6 +29,18 @@ c   of j_fks, their charges, iden_comp, g and the QED coupling gal(1)),
 c   MCPARAM (alpha and beta of G_soft and G_azi, deltaI, deltaO) and
 c   MCSCALES (the dipole shower scales of the Born from the FKS mother:
 c   shower_scale_nbody, its minimum and maximum).
+c - mc_dump_delta, in compute_delta of MC@NLO-Delta after the product of
+c   the leg probabilities: DELTA (the FKS configuration, the Born colour
+c   flow, whether the flow is special for the mother, the probability
+c   and the Born momentum fractions), DP (the real momenta it takes),
+c   DSTART, DSTOP, DMASS and DZONE (the starting and stopping scales, the
+c   dipole masses and the dead zones of the Born dipoles after the veto,
+c   Born order), DH (the starting scales of the H event, real order) and
+c   per Born leg with connections DLEG (the leg, the number of
+c   connections, their partners and Sudakov types, then their starting
+c   and stopping scales and masses, the probability of the leg and per
+c   connection the sums of the PDFs of the Born flavours at the stopping
+c   and the starting scale, one for an outgoing leg).
       subroutine mc_dump_gfun
       implicit none
       integer mcd_unit,mcd_points,mcd_max
@@ -120,3 +132,73 @@ c   shower_scale_nbody, its minimum and maximum).
      $     ,(shower_scale_nbody_min(fksfather,k),k=1,nexternal-1)
      $     ,(shower_scale_nbody_max(fksfather,k),k=1,nexternal-1)
       end subroutine mc_dump_history
+
+      subroutine mc_dump_delta(p,starting,stopping,masses,dzones
+     $     ,hscales,connections,idup_s,flavours,nflav,beams,xbj,mcmass
+     $     ,probne)
+      use scale_module, only: born_flow_picked
+      implicit none
+      integer mcd_unit,mcd_points,mcd_max
+      logical mcd_active
+      common /mcnlo_dump/ mcd_unit,mcd_points,mcd_max,mcd_active
+      integer nFKSprocess
+      common/c_NFKSPROCESS/nFKSprocess
+      integer nflav,idup_s(nexternal-1),flavours(nexternal-1,nflav)
+     $     ,beams(2)
+      double precision p(0:3,nexternal),starting(nexternal-1
+     $     ,nexternal-1),stopping(nexternal-1,nexternal-1)
+     $     ,masses(nexternal-1,nexternal-1),hscales(nexternal
+     $     ,nexternal),xbj(2),mcmass(21),probne
+      logical*1 dzones(nexternal-1,nexternal-1)
+      type(delta_connections) connections(nexternal-1)
+      integer i,j,k,ip,id,lp
+      double precision prob,num(2),den(2)
+      double precision pdg2pdf
+      external pdg2pdf
+      if (mcd_unit.le.0) return
+      if (.not.mcd_active) return
+      write(mcd_unit,'(a,3(1x,i6),99(1x,es24.16e3))') 'DELTA'
+     $     ,nFKSprocess,born_flow_picked
+     $     ,merge(1,0,isspecial(born_flow_picked)),probne,xbj
+      write(mcd_unit,'(a,99(1x,es24.16e3))') 'DP',((p(j,k),j=0,3),k=1
+     $     ,nexternal)
+      write(mcd_unit,'(a,999(1x,es24.16e3))') 'DSTART',((starting(i,j)
+     $     ,j=1,nexternal-1),i=1,nexternal-1)
+      write(mcd_unit,'(a,999(1x,es24.16e3))') 'DSTOP',((stopping(i,j)
+     $     ,j=1,nexternal-1),i=1,nexternal-1)
+      write(mcd_unit,'(a,999(1x,es24.16e3))') 'DMASS',((masses(i,j),j
+     $     =1,nexternal-1),i=1,nexternal-1)
+      write(mcd_unit,'(a,999(1x,i2))') 'DZONE',((merge(1,0,dzones(i,j))
+     $     ,j=1,nexternal-1),i=1,nexternal-1)
+      write(mcd_unit,'(a,999(1x,es24.16e3))') 'DH',((hscales(i,j),j=1
+     $     ,nexternal),i=1,nexternal)
+      do i=1,nexternal-1
+         if (connections(i)%count.eq.0) cycle
+         if (i.le.2) then
+            prob=delta_leg_probability(i,idup_s(i),flavours(i,:)
+     $           ,beams(i),xbj(i),connections(i),mcmass)
+         else
+            prob=delta_leg_probability(i,idup_s(i),flavours(i,:),0
+     $           ,0d0,connections(i),mcmass)
+         endif
+         num=1d0
+         den=1d0
+         do k=1,connections(i)%count
+            if (i.gt.2) cycle
+            lp=sign(1,beams(i))
+            num(k)=0d0
+            den(k)=0d0
+            do ip=1,nflav
+               id=get_parton_id(flavours(i,ip),lp)
+               num(k)=num(k)+pdg2pdf(abs(beams(i)),id,i,xbj(i)
+     $              ,connections(i)%stop(k))
+               den(k)=den(k)+pdg2pdf(abs(beams(i)),id,i,xbj(i)
+     $              ,connections(i)%start(k))
+            enddo
+         enddo
+         write(mcd_unit,'(a,6(1x,i4),99(1x,es24.16e3))') 'DLEG',i
+     $        ,connections(i)%count,connections(i)%partner
+     $        ,connections(i)%sudakov_type,connections(i)%start
+     $        ,connections(i)%stop,connections(i)%mass,prob,num,den
+      enddo
+      end subroutine mc_dump_delta

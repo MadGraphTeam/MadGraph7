@@ -49,7 +49,18 @@ madspace/tests/test_data/mcatnlo/<name>_<shower>.json:
         bias_wgt, momenta, momenta_m, pdg, pdg_uborn, parton_iproc),
         events[] (per FKS configuration and fold the shower scales
         emsca_S_hard, emsca_S, emsca_H and the colours colour_H of the H
-        event), icolup_S, icolup_H.
+        event), icolup_S, icolup_H,
+        deltas[] (with MC@NLO-Delta, each compute_delta of the point:
+        nFKSprocess, born_flow, special (the flow is special for the
+        mother), probne, xbj (the Born momentum fractions), p (the real
+        momenta), starting, stopping, masses and dead_zones (of the Born
+        dipoles, Born order), h_scales (the starting scales of the H event,
+        real order), legs[] (leg, count, partners, sudakov_types, start,
+        stop, mass, probability, pdf_stop and pdf_start: the sums of the
+        PDFs of the Born flavours at the stopping and starting scales)).
+
+SHOWERS has MC@NLO-Delta with Pythia8 as pythia8_delta, which the runs make
+only with --showers, into test_data/mcatnlo_delta/<name>_pythia8_delta.json.
 
 The run of an output keeps everything in its work directory, so --keep DIR
 reuses outputs that exist there.
@@ -71,6 +82,8 @@ import make_fks_reference as mfr  # noqa: E402
 
 MG_ROOT = os.path.realpath(os.path.join(HERE, "..", "..", ".."))
 OUT_DIR = os.path.join(HERE, "..", "test_data", "mcatnlo")
+# the references of MC@NLO-Delta, for test_mcatnlo_delta.py
+DELTA_DIR = os.path.join(HERE, "..", "test_data", "mcatnlo_delta")
 
 HADRONIC = dict(lpp1=1, lpp2=1, ebeam1=6500, ebeam2=6500, pdlabel="nn23nlo")
 # name -> (process, run card values)
@@ -85,13 +98,21 @@ PROCESSES = {
     # massive final-state emitters, gluons connected to two partners
     "pp_ttx": ("p p > t t~ [QCD]", HADRONIC),
 }
-SHOWERS = {"pythia8": "PYTHIA8", "herwig7": "HERWIG7"}
+# name -> (the shower of MadFKS, run card values)
+SHOWERS = {
+    "pythia8": ("PYTHIA8", {}),
+    "herwig7": ("HERWIG7", {}),
+    # MC@NLO-Delta, with Pythia8 only
+    "pythia8_delta": ("PYTHIA8", dict(mcatnlo_delta=True)),
+}
 # pairs that MadFKS cannot run
 UNSUPPORTED = {
     # the Herwig7 kernel of a massive outgoing emitter calls
     # AP_reduced_massive, which stops ('FIX AP REDUCED MASSIVE')
     ("pp_ttx", "herwig7"),
 }
+# the showers that the runs make by default, MC@NLO-Delta on request
+DEFAULT_SHOWERS = ["pythia8", "herwig7"]
 POINTS = 10
 # a short run without the shower: the points come from the grid setup
 RUN_CARD = {
@@ -113,12 +134,13 @@ HOOKS = [
     (
         "driver_mintMC.f",
         "         call fill_mint_function_NLOPS(f,n1body_wgt)\n",
-        "         call fks_mcatnlo_dump_point(f,n1body_wgt,vol1\n"
-        "     $        ,born_flow_factor,sum)\n",
+        "         call fks_mcatnlo_dump_point(f,n1body_wgt\n"
+        "     $        ,point%sample%group_probability\n"
+        "     $        ,point%sample%flow_probability,sum)\n",
     ),
     (
         "driver_mintMC.f",
-        "      if(ifl.eq.2)call fill_MC_integer(1,proc_map(0,1),0d0)\n",
+        "      if(ifl.eq.2)call fill_MC_integer(1,point%sample%group,0d0)\n",
         "      if(ifl.eq.2)call fks_mcatnlo_dump_reject\n",
     ),
     (
@@ -149,6 +171,14 @@ HOOKS = [
     ),
 ]
 GFUN_CALL = "      call mc_dump_gfun\n"
+DELTA_ANCHOR = "      probne = wgt_sudakov\n"
+DELTA_CALL = (
+    "      call mc_dump_delta(p,Sevent_starting_scales\n"
+    "     $     ,Sevent_stopping_scales,xmasses_nbody,dzones_nbody\n"
+    "     $     ,Hevent_starting_scales,leg_connections,idup_s\n"
+    "     $     ,idup(1:nexternal-1,1:iproc_born),iproc_born,lpp\n"
+    "     $     ,xbjrk_cnt(1:2,0),mcmass,probne)\n"
+)
 HISTORY_CALL = (
     "      call mc_dump_history(k_fks,l_fks,xi,y,p_cm,p_born,qMC\n"
     "     $     ,kernel_index,n_connect,i_connect,lzone,z\n"
@@ -199,6 +229,7 @@ def patch(out):
     mc = insert(
         mc, "      end subroutine xmcsubt_connection\n", CONNECTION_CALL, before=True
     )
+    mc = insert(mc, DELTA_ANCHOR, DELTA_CALL)
     with open(os.path.join(HERE, "fks_mcatnlo_dump_module.f")) as f:
         mc = insert(mc, "      end module mc_counterterms\n", f.read(), before=True)
     sources["montecarlocounter.f"] = mc
@@ -246,8 +277,8 @@ def launch(out, shower, values, points, work, tag):
     with open(script, "w") as f:
         f.write(f"launch {out} -n {tag}\n")
         f.write("order=NLO\nfixed_order=OFF\nshower=OFF\ndone\n")
-        f.write(f"set parton_shower {shower}\n")
-        for key, value in {**RUN_CARD, **values}.items():
+        f.write(f"set parton_shower {shower[0]}\n")
+        for key, value in {**RUN_CARD, **values, **shower[1]}.items():
             f.write(f"set {key} {card_value(value)}\n")
         f.write("done\n")
     env = dict(os.environ, MADFKS_MCATNLO_DUMP=str(points))
@@ -530,6 +561,42 @@ def parse_dump(text):
             )
         elif key == "FLOWP":
             point["born_flow_weights"][-1]["p_born"] = vectors(floats(fields))
+        elif key == "DELTA":
+            nfks, flow, special = ints(fields[:3])
+            v = floats(fields[3:])
+            delta = dict(
+                nFKSprocess=nfks,
+                born_flow=flow,
+                special=bool(special),
+                probne=v[0],
+                xbj=v[1:3],
+                legs=[],
+            )
+            point.setdefault("deltas", []).append(delta)
+        elif key == "DP":
+            delta["p"] = vectors(floats(fields))
+        elif key in ("DSTART", "DSTOP", "DMASS", "DH"):
+            name = dict(DSTART="starting", DSTOP="stopping", DMASS="masses")
+            delta[name.get(key, "h_scales")] = matrix(floats(fields))
+        elif key == "DZONE":
+            delta["dead_zones"] = matrix([bool(v) for v in ints(fields)])
+        elif key == "DLEG":
+            leg, count, p1, p2, t1, t2 = ints(fields[:6])
+            v = floats(fields[6:])
+            delta["legs"].append(
+                dict(
+                    leg=leg,
+                    count=count,
+                    partners=[p1, p2][:count],
+                    sudakov_types=[t1, t2][:count],
+                    start=v[0:2][:count],
+                    stop=v[2:4][:count],
+                    mass=v[4:6][:count],
+                    probability=v[6],
+                    pdf_stop=v[7:9][:count],
+                    pdf_start=v[9:11][:count],
+                )
+            )
         elif key == "REJECTED":
             point["rejected"] = True
         elif key == "END":
@@ -625,14 +692,15 @@ def main():
     parser.add_argument(
         "--showers",
         nargs="*",
-        default=list(SHOWERS),
-        help="only these showers (names of SHOWERS)",
+        default=DEFAULT_SHOWERS,
+        help="these showers (names of SHOWERS)",
     )
     args = parser.parse_args()
 
     mg_commit = mfr.commit(MG_ROOT)
     sources = template_sha(["driver_mintMC.f", "fks_singular.f", "montecarlocounter.f"])
     os.makedirs(OUT_DIR, exist_ok=True)
+    os.makedirs(DELTA_DIR, exist_ok=True)
     work = args.keep or tempfile.mkdtemp(prefix="mcatnlo_reference_")
     os.makedirs(work, exist_ok=True)
     for name, (process, values) in PROCESSES.items():
@@ -642,7 +710,7 @@ def main():
         patch(out)
         for shower in args.showers:
             tag = f"{name}_{shower}"
-            if (name, shower) in UNSUPPORTED:
+            if (name, shower.split("_")[0]) in UNSUPPORTED:
                 print(f"{tag}: not supported by MadFKS, skipped")
                 continue
             dumps = launch(out, SHOWERS[shower], values, args.points, work, tag)
@@ -667,11 +735,12 @@ def main():
                         subprocess=os.path.basename(pdir),
                         channel=channel,
                         fks_configurations=configurations,
-                        mc_masses=mc_masses(pdir, SHOWERS[shower]),
+                        mc_masses=mc_masses(pdir, SHOWERS[shower][0]),
                         **dumped,
                     )
                 )
-            path = os.path.join(OUT_DIR, f"{tag}.json")
+            out_dir = DELTA_DIR if shower.endswith("_delta") else OUT_DIR
+            path = os.path.join(out_dir, f"{tag}.json")
             with open(path, "w") as f:
                 json.dump(data, f, separators=(",", ":"))
                 f.write("\n")
