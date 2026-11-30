@@ -9,8 +9,8 @@ has_children: true
 The public Python interface offers typed services for model compilation,
 process planning/generation, runtime evaluation, Born correlations, selectors,
 and profiling.
-Importing `pyamplicol` is lightweight: Symbolica and model tooling are loaded
-only when the requested operation needs them.
+Symbolica is a required dependency and is imported with `pyamplicol`; model,
+generation and runtime services load when they are first used.
 
 ```python
 import pyamplicol
@@ -261,9 +261,17 @@ expressions and exact process-group members in its evaluation calls,
 correlated and resolved ones included: colour histories and spin legs are read
 on the selected process's legs and relabelled onto the stored process's, and a
 declared one whose relabelled image is not stored is not served. Helicity and
-colour-flow selection of such a mapped process is refused; select on the
-stored process (see
+leading-colour flow selections use the selected process's own rows and flow IDs;
+a flow ordinal is refused (`CompatibilityError`) where the generation's colour
+selectors make it ambiguous (see
 [Process grouping](process-grouping.md#one-loop-virtual-artifacts)).
+
+An artifact written by another build is refused with a `CompatibilityError` that
+names the writer: generate it again (see
+[Artifacts and prepared models of earlier builds](artifacts-and-portability.md#artifacts-and-prepared-models-of-earlier-builds)).
+`runtime.inspect()["notices"]` lists the notices of a one-loop process, if any
+(for example where a `[QCD]` request is not the complete order-alpha_s
+correction of a sector).
 
 ### Runtime options and threads of a one-loop runtime
 
@@ -516,7 +524,7 @@ a binary64 lane's failure text says what the screen predicted and what it
 allows, see the residual failures below), so under `"auto"` the fallback fails them typed (in double-double, e.g., the
 measured g g > z z z points at tilts eps = 0, 1e-14 and 1e-13 out of the
 plane); the guard stays as defence in depth on what the fallback still
-serves. Without that bound (measured 2026-11-08 on the development host;
+serves. Without that bound (measured;
 truth: TIRust at 78 digits), g g > z z z tilted by eps out of its plane was
 served wrong in binary64 from eps ~5e-7 (2e-2 off at 1e-7) down to at least
 1e-12, and in double-double at eps 0 (up to 1.3e7 off), 3.3e-6 off at 1e-14
@@ -562,7 +570,7 @@ rescued in arbitrary ... keep ... tracked bits ...").
 
 It catches what NinjaRS's cut tests miss at a nearly degenerate box Gram
 determinant (a 2 -> 3 point with a spatially collinear final state, NinjaRS
-issue 15). Measured (2026-11-18, development host; truth: NinjaRS at 150
+issue 15). Measured (truth: NinjaRS at 150
 digits) on 200 points of HC05 g g > x0 g g at sqrt(s) = 1 TeV, two such
 points were served with status `success`, 3.4e18 and 9.4e13 off at 57
 digits (4.7e34 and 6.7e30 at 40, 8.2e-5 and 4.4e-11 at 80). The test fails
@@ -596,7 +604,7 @@ value).
 kinematics NinjaRS amplifies a point's on-shell and momentum-conservation
 defect by about the inverse box Gram determinant, and neither the
 reduction-direction check nor a rotation re-test sees it (a rotation keeps
-the defect). Measured (2026-11-09, development host) at near-forward
+the defect). Measured at near-forward
 g g > h h points given as binary64 texts (gluon legs off shell by up to
 5.2e-13 GeV^2, Higgs legs by up to 2.0e-10 GeV^2): the +- helicity rows of
 `evaluate_resolved` (1e-13 to 1e-21 of the ++ rows) moved 1.1e-4 to 9.3e11
@@ -734,7 +742,7 @@ production default: without it, the default `"auto"` serves loop-induced
 processes on TIRust at the checked target accuracy above with the per-point
 NinjaRS fallback. A value that is not a bool is refused (`ValueError`).
 
-Measured accuracy of the setting (2026-11-08/09, development host; record
+Measured accuracy of the setting (record
 `docs/performance_reports/loop/data/li-unchecked-accuracy.json`):
 binary64 finite part through this API (`Runtime.load(artifact,
 reduction_unchecked=True)`, `evaluate(points, mu_r2=..., poles="none",
@@ -927,8 +935,8 @@ A one-loop point is reduced lane by lane: one lane per loop family and
 Laurent column, a tensor numerator (its coefficients) and the family's
 kinematics (propagator shifts, masses, scale, invariants). A reduction
 backend may refuse a lane in binary64 (NinjaRS `Unstable` at a nearly
-singular cut, TIRust's acceptance check), and then the whole point used to
-have no value. Such a lane is now **rescued**, in the checked reduction (the
+singular cut, TIRust's acceptance check). Such a lane is **rescued**, in the
+checked reduction (the
 default) and in the unchecked one (`reduction_unchecked=True`, where the
 lanes still refused have no value at all: NinjaRS's conditioning screen, a
 Euclidean-plane cut, a non-finite result): only its reduction is redone in a
@@ -1026,7 +1034,11 @@ NinjaRS's double-double engine 2.9 s on g g > g g g g and 4 s on
 g g > g g g g g, TIRust's 0.03 to 0.4 s; NinjaRS's 500-digit engine about
 35 s on 6-gluon points. Memory: about 19 MB (NinjaRS double-double) and
 640 MB (NinjaRS 500 digits) on 6-gluon points, about 57 MB for TIRust's
-500-digit engine.
+500-digit engine. A rescue of many refused lanes is done in parts of about
+2 GiB of lane inputs, so its memory grows little with the number of refused
+points (64 copies of a `g g > z z g` point whose double-double lanes are refused
+peak at 2.3 GiB). The budget covers the lane inputs, not the whole process, and
+is not configurable; values, statuses and counts do not depend on it.
 
 ### NinjaRS's cancellation rescue
 
@@ -1255,7 +1267,7 @@ Nothing is printed, logged or warned per point or per call, so Monte-Carlo
 logs cannot be swamped; `result.emit_warnings()` is the opt-in that turns a
 result's warnings into ONE `pyamplicol.NumericalAccuracyWarning` (a
 `UserWarning` subclass, filterable with the standard `warnings` module).
-`Generator.generate` and `pyamplicol.check` return the known, benign
+`Generator.generate` and `pyamplicol.api.check` return the known, benign
 dependency log events they trigger in their result's `warnings` (source
 `"symbolica"` or `"ufo-model-loader"`) instead of printing them, and so the
 Python warnings a UFO model's own modules raise when they are compiled (source
@@ -1344,8 +1356,7 @@ that drops a link runs its pruned copy) and reduces only the lanes of the
 families they reach; `evaluate_resolved(helicities=...)` forms only the kept
 rows' resolved columns (at leading colour the kept rows' and kept flows'
 basis elements). A stored artifact serves the selection without
-regeneration (artifacts generated before the feature included). The
-correlated evaluations take no helicity or colour-flow selection (the v2
+regeneration. The correlated evaluations take no helicity or colour-flow selection (the v2
 rule of both process types). The native SDKs serve the same helicity
 selections ([Native APIs](native-apis.md)).
 
@@ -1378,10 +1389,8 @@ artifacts serve the split at leading and full colour and at every precision
 they evaluate (on-the-fly: binary64); the C ABI
 (`rusticol_runtime_coupling_orders_json`,
 `rusticol_runtime_evaluate_orders_f64`) and the C++, Fortran and Rust clients
-serve the same artifacts in binary64. A compiled artifact written before
-compiled artifacts recorded their amplitude orders still evaluates, but its
-`evaluate_orders` raises `CompatibilityError` (regenerate it); eager
-artifacts raise `CompatibilityError`.
+serve the same artifacts in binary64. Eager artifacts raise
+`CompatibilityError`.
 
 ### Virtual and loop-induced results by squared order
 
@@ -1447,7 +1456,7 @@ Tree artifacts generated with `color.accuracy = "strict-lc"` or
 evaluated at N_c = 3, summed over the selected helicities:
 
 ```python
-config = RunConfig(color=ColorConfig(accuracy="full", graded=True))
+config = RunConfig(action="generate", color=ColorConfig(accuracy="full", graded=True))
 runtime = Runtime.load(Generator(config).generate("u u~ > g g", "artifacts/uux_gg").output)
 graded = runtime.evaluate_graded(points)
 print(graded.degrees)             # (3, 2, 1, 0, -1): from the leading degree P down
@@ -1505,7 +1514,8 @@ declarations = CorrelatorConfig(
     color_correlations=(ColorCorrelator.dipole("T13", 1, 3),),
     spin_correlations=((3,), (3, 4)),
 )
-generated = Generator(RunConfig(color=ColorConfig(accuracy="full"))).generate(
+config = RunConfig(action="generate", color=ColorConfig(accuracy="full"))
+generated = Generator(config).generate(
     "g g > g g", "artifacts/gg_correlated",
     model=ModelSource.built_in_sm(), correlators=declarations,
 )
@@ -1559,11 +1569,10 @@ at one phase-space point. Label and point order are preserved. Identical spin
 assignments share their amplitudes across colour operators, and unchanged
 stages can be reused across different assignments. See the
 [two-axis example](../correlators.md#several-requests-and-several-phase-space-points)
-for request-centric and point-centric access. Ordinary `evaluate()` on the
-underlying correlated output remains full-colour; use the correlated `"born"`
-request when comparing its selected LC/NLC approximation. Strict correlated
-artifacts are graded throughout: ordinary `evaluate()` there gives the strict
-truncation of the Born, equal to the `"born"` request.
+for request-centric and point-centric access. Ordinary `evaluate()` on a
+correlated artifact gives the Born at the artifact's colour accuracy, equal to
+the correlated `"born"` request without spin vectors (for the strict accuracies,
+the strict truncation).
 
 The spin-vector mapping uses one-based public leg labels. Each value is a
 literal real or complex `(v0, vx, vy, vz)` vector, broadcast across the batch,
@@ -1660,7 +1669,10 @@ runtime.set_model_parameter("MT", 172.5)
 ```
 
 Updates are atomic and refresh dependent derived parameters. Unknown,
-immutable, non-finite, or invalid values reject the entire update.
+immutable, non-finite, or invalid values reject the entire update, and so does a
+value the artifact does not hold for: a parameter that generation specialised
+on, or a vanishing mass that its counterterms were lowered without (see
+[Parameter changes an artifact refuses](runtime-and-selectors.md#parameter-changes-an-artifact-refuses)).
 
 `Runtime.load(..., model_parameters=...)` applies a complete mapping before the
 runtime is returned. Complex inputs may be represented as Python complex values.
@@ -1682,8 +1694,8 @@ parameters other than masses and widths. Two subprocesses with the same
 external particle types are grouped when, through a leg permutation (and
 charge conjugation, unless `consider_charge_conjugation=False`), every
 resolved helicity and colour
-component of one is a common rational factor times the other's; numerator and
-denominator are at most 99 and `only_unit_multiplier=True` accepts only 1.
+component of one is a common rational factor times the other's;
+`only_unit_multiplier=True` accepts only 1.
 Subprocesses generated with a selected helicity or colour subset are never
 grouped. The map is updated in place and rerunning adds nothing; the artifact
 ID and UMAMI files are unchanged. `analysis="none"` only writes the trivial map
@@ -1762,7 +1774,7 @@ keeps the defect), which the improvement removes.
 a pair near its threshold) a binary64 call WITHOUT stability checks can be
 far off with no estimate (NinjaRS's binary64 engine and oneloop's binary64
 box integral; g g > z z at sqrt(s) = 500 GeV and theta = 1e-4 is off by a
-factor 1e18), as in 1.0.2. Request the recommended checks
+factor 1e18). Request the recommended checks
 (`stability_checks=VirtualStabilityChecks(1, True, rescaled=True)`) there,
 which flag such values, and the rescue (`stability=VirtualRescuePolicy()`),
 which evaluates them in double-double or arbitrary precision on the
@@ -2085,6 +2097,12 @@ except EvaluationError as error:
 Useful subclasses include configuration, model, generation, artifact,
 compatibility, dependency, and evaluation errors. Catch the narrowest type you
 can handle; catch `PyAmpliColError` at an application boundary.
+`ProcessSelectionError`, an `EvaluationError` with key `"process-not-served"` or
+`"process-ambiguous"`, refuses a process selector that matches no process or
+several. `ReductionUnavailable`, a `CompatibilityError` with key
+`"reduction-unavailable"`, refuses an explicit reduction backend that cannot
+serve the call. A refused one-loop request or parameter binding is a
+`GenerationError` whose `key` names the rule.
 `NoTreeDiagramError`, a `GenerationError` with key `"no-tree-diagram"`, refuses
 a tree-level request that has no Feynman diagram at any coupling order (no Born
 amplitude in the model, or a request violating a conservation law). It is raised

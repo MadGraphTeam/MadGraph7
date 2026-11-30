@@ -15,9 +15,11 @@ operators and allowed joint spin replacements once, then select an operator
 by ID and supply numerical spin vectors at runtime. This provides
 four-dimensional tree-level correlated Born quantities, with a generic
 construction of ordered colour connections at any finite perturbative order.
-It is not restricted to NLO or NNLO. This is **not** a complete subtraction implementation: no
-loop amplitudes, kinematic splitting kernels, integrated counterterms, or
-extra-dimensional spin components are supplied.
+It is not restricted to NLO or NNLO. This is **not** a complete subtraction
+implementation: no kinematic splitting kernels, integrated counterterms, or
+extra-dimensional spin components are supplied. The colour and spin correlations
+of one-loop artifacts use the same declarations and calls; see
+[Python API](user/python-api.md).
 
 The correlated path supports **LC, NLC and full colour** through Python and
 the native C/C++/Fortran/Rust SDKs, with the approximation selected at generation.
@@ -392,8 +394,8 @@ exact spin vectors and evaluates all named requests over one batch; see
 
 ## Native correlated evaluations
 
-The `correlators` development branch provides binary64 correlated evaluation
-in C, C++, Fortran and standalone Rust. These entry points use RustiCol and do
+The SDKs provide binary64 correlated evaluation in C, C++, Fortran and standalone
+Rust. These entry points use RustiCol and do
 not load Python or Symbolica. Python's separate executor supports
 double-double and arbitrary precision, and so does RustiCol's
 `NativeRuntime::evaluate_correlated_many_with_precision` (feature
@@ -427,7 +429,7 @@ Generator(config).generate(
 The auxiliary gluon emitted from leg 2 radiates twice in `alpha`; `beta`
 attaches three gluons to distinct quark or antiquark legs. Their final auxiliary colour
 labels match, so their overlap is the interference, not the square of either
-history. With the matching development SDK installed, run from the checkout:
+history. With pyAmpliCol installed, run from the checkout:
 
 ```console
 make -C examples/native correlated

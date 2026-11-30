@@ -91,9 +91,7 @@ cc -I/absolute/artifact/API/umami my_driver.c \
 ```
 
 Keep the executable and provider together when relocating them, and retain the
-whole generated artifact and any native evaluator dependencies; a provider
-built from a distribution wheel also needs its three runtime libraries next
-to it or on its library path once moved away from that environment. `rusticol-config`
+whole generated artifact and any native evaluator dependencies. `rusticol-config`
 is needed to **build the provider**, not to add a second Rusticol library to its
 consumer. Distribute the generated `UMAMI_LICENSE` notice with the provider;
 the upstream public header retains its license, independently of the adapter's
@@ -119,7 +117,9 @@ umami_free(handle);
 
 Each handle starts from the saved model defaults and owns independent mutable
 state. Use a separate handle per thread. The provider checks that the loaded
-artifact matches the one used to generate its tables. Metadata is available before
+artifact matches the one used to generate its tables; an artifact of an earlier
+build is [refused](artifacts-and-portability.md#artifacts-and-prepared-models-of-earlier-builds).
+Metadata is available before
 initialization because it is compiled into the library.
 
 Momenta have components `(E, px, py, pz)` and UMAMI's column-major layout:
@@ -317,10 +317,11 @@ two-beam scattering flux rejects massive incoming legs; the UMAMI provider
 itself has no such restriction. The other native interfaces are described in
 [Native APIs](native-apis.md).
 
-## Versioned virtual extension (source delivery)
+## Versioned virtual extension
 
-The loop development source also provides an explicitly versioned
-[pyAmpliCol UMAMI virtual extension](../../rust/loop-reduction/sdk/umami/README.md).
+The installed SDK (`include/pyamplicol_umami_virtual_v1.h` and
+`umami/pyamplicol_umami_virtual_v1.c`) also provides an explicitly versioned
+[pyAmpliCol UMAMI virtual extension](https://github.com/MadGraphTeam/pyamplicol/blob/main/rust/loop-reduction/sdk/umami/README.md).
 It reuses UMAMI's column-major batch layout and offset/count/stride conventions
 while returning all Born/virtual squared orders, all three Laurent coefficients
 and mandatory point statuses. It makes one bulk call to the shared virtual SDK
@@ -332,18 +333,19 @@ carriers come with the optional diagnostic result), bitwise equal to the Python
 API in binary64; it has no verification policy (the stability rescue is the
 Python API's alone). Refused reduction lanes are rescued as the handle's
 lane-rescue setting says (`rusticol_virtual_set_lane_rescue`, on by
-default). For a loop-induced process it also takes the tree
-provider's `UMAMI_IN_HELICITY_INDEX` (per event the zero-based helicity row:
-that row's |A(h)|²/avg, only that row evaluated) and, for resolved output, the
+default). It also takes the tree provider's `UMAMI_IN_HELICITY_INDEX` (per event
+the zero-based helicity row, the only one evaluated: |A(h)|²/avg of a
+loop-induced process, that Born row's virtual of a Born-interfered one at every
+colour accuracy) and, for resolved output of a loop-induced process, the
 key `PYAMPLICOL_UMAMI_V1_IN_COLOR_RESOLUTION` (`"amplitude-basis"`: per
 helicity row the amplitude-basis anchors, an explicitly basis-dependent split
-summing to the row's value); a loop-induced process has no colour flows (full
-colour only), and random helicity or colour selection is not offered.
+summing to the row's value). Random helicity or colour selection is not offered.
 
 This is a pyAmpliCol extension, not standard UMAMI virtual interoperability.
 It adds separate versioned symbols and keys; the tree ABI described above is
 unchanged. Signed virtual values are never sampled as probabilities, and the
 extension does not replace `UMAMI_OUT_MATRIX_ELEMENT` with a finite-only value.
-The current delivery is source-level; ordinary generated `API/umami` bundles do
-not yet include it. Mapped-process channels remain unsupported in this
-extension.
+A handle identifies one process of the artifact, opened by the selector rules of
+[`rusticol_virtual_open`](native-apis.md#one-process-expression-in-all-five-languages)
+(mapped processes included); the standard channel and flavour keys are not
+supported. Generated `API/umami` bundles do not include the extension.

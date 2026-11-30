@@ -37,9 +37,8 @@ that every process used DDM or gained a smaller basis. LC, compiled/eager
 execution, and correlators retain direct/trace. Use `--color-contraction direct`
 to opt out, or `--fft adjoint` / `--fft trace` to force FFT and retain errors
 for unsupported plans. Historical curves retain their saved basis settings
-and must not be relabelled. In the benchmarked pure-gluon family the
-adjoint basis was faster than trace for six or more external gluons; compare
-setup and warmed runtime separately for other workloads.
+and must not be relabelled. Compare setup and warmed runtime separately for each
+workload.
 
 ## Prepare a profiling checkout
 
@@ -93,7 +92,7 @@ multiplicities 2, 3, and 4:
 
 ```console
 .venv/bin/python tools/fft_profiling/fft_profiling.py \
-  --output /shared/path/fft-reference-gg \
+  --output /path/to/fft-reference-gg \
   --families gg --lines reference-fft \
   --multiplicities 2 3 4 \
   --cores 10 \
@@ -112,7 +111,7 @@ time limit in one explicit output directory:
 
 ```console
 .venv/bin/python tools/fft_profiling/fft_profiling.py \
-  --output /shared/path/pyamplicol-fft-profile \
+  --output /path/to/pyamplicol-fft-profile \
   --families gg ddbar \
   --lines reference-fft amplicol pyamplicol-recurrence pyamplicol-otf madgraph \
   --multiplicities 2 3 4 5 6 7 8 9 \
@@ -120,7 +119,7 @@ time limit in one explicit output directory:
   --memory-limit-gib 100 --time-limit-seconds 36000 \
   --amplicol-root "$PWD/dependencies/checkouts/legacy-amplicol" \
   --reference-fft-root "$PWD/dependencies/checkouts/reference-fft" \
-  --madgraph-root /shared/path/MG5_aMC \
+  --madgraph-root /path/to/MG5_aMC \
   --build-amplicol
 ```
 
@@ -137,7 +136,9 @@ Resource options have deliberately narrow meanings:
   limits, not aggregate campaign limits;
 - the time limit covers generation/setup and runtime measurement;
 - `--target-seconds` controls calibrated runtime sampling after setup and is
-  not the cell cutoff.
+  not the cell cutoff;
+- `--otf-max-multiplicity` (default 6) is the largest final-state multiplicity
+  admitted for the on-the-fly curves.
 
 The progress headline reports the active cell, aggregate live RSS, and occupied
 core slots. A child crossing its own guard is terminated and retained as a
@@ -151,7 +152,7 @@ independent complete physical-helicity sum:
 
 ```console
 .venv/bin/python tools/fft_profiling/fft_profiling.py \
-  --output /shared/path/pyamplicol-fft-profile-helicity-sum \
+  --output /path/to/pyamplicol-fft-profile-helicity-sum \
   --compare-helicity-sums \
   --families gg ddbar \
   --lines reference-fft amplicol pyamplicol-recurrence pyamplicol-otf madgraph \
@@ -160,7 +161,7 @@ independent complete physical-helicity sum:
   --memory-limit-gib 100 --time-limit-seconds 36000 \
   --amplicol-root "$PWD/dependencies/checkouts/legacy-amplicol" \
   --reference-fft-root "$PWD/dependencies/checkouts/reference-fft" \
-  --madgraph-root /shared/path/MG5_aMC
+  --madgraph-root /path/to/MG5_aMC
 ```
 
 Fixed-helicity and helicity-sum measurements have different workload
@@ -193,7 +194,7 @@ rest of the campaign:
 
 ```console
 .venv/bin/python tools/fft_profiling/fft_profiling.py \
-  --output /shared/path/pyamplicol-fft-profile \
+  --output /path/to/pyamplicol-fft-profile \
   --families ddbar --lines otf-fft \
   --multiplicities 6 --overwrite \
   --cores 10 --memory-limit-gib 100 --time-limit-seconds 36000
@@ -206,7 +207,7 @@ Inspect machine-readable progress without launching work:
 
 ```console
 .venv/bin/python tools/fft_profiling/fft_profiling.py \
-  --status --output /shared/path/pyamplicol-fft-profile
+  --status --output /path/to/pyamplicol-fft-profile
 ```
 
 ## Render what is currently available
@@ -217,7 +218,7 @@ workers:
 
 ```console
 .venv/bin/python tools/fft_profiling/fft_profiling.py \
-  --render --output /shared/path/pyamplicol-fft-profile
+  --render --output /path/to/pyamplicol-fft-profile
 ```
 
 For a custom output, the saved manifest determines whether the workload is
@@ -269,5 +270,5 @@ local.
 
 - [Configuration](configuration.md#color-accuracy-and-lc-layout) — enable exact FFT contraction in a generated artifact.
 - [Command-Line Interface](command-line-interface.md#generate) — direct generation example.
-- [Performance Reports](../performance_reports/README.md) — published frontiers and measurement boundaries.
+- [Performance Reports](../performance_reports/README.md) — what the reports measure.
 - [Installation](installation.md#contributor-installation) — optional profiling references.

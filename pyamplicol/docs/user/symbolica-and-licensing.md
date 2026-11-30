@@ -36,10 +36,10 @@ from pyamplicol.licensing import detect_symbolica_license
 print(detect_symbolica_license(suggest=False).licensed)  # Actual license state
 ```
 
-If Symbolica is not installed, lightweight configuration and source tooling
-remain available; operations requiring Symbolica still report the missing
-dependency. Broken native extensions or other unexpected import errors are
-not suppressed.
+Symbolica is a required dependency: `pip` installs the pinned version with
+pyAmpliCol, and an environment without it is not supported (only configuration
+and source tooling works there). Broken native extensions or other unexpected
+import errors are not suppressed.
 
 The key licenses calls within `pyamplicol`; it does not license unrelated
 Symbolica code in the user's program. Personal license environment variables
@@ -296,7 +296,9 @@ A binary64 value converted to higher precision gains trailing arithmetic
 digits, not additional physical input information. Use decimal strings in the
 kinematics JSON when input precision matters.
 
-Native C, C++, Fortran, and Rust callers reject precision other than 16.
+The tree calls of the native C, C++, Fortran, and Rust APIs are binary64 only.
+The one-loop SDK evaluates in double-double and arbitrary precision too, under
+the package key.
 
 The Python [Born Correlations API](../correlators.md) uses the same retained
 Symbolica-state machinery through a separate exact executor at **all**
@@ -309,9 +311,8 @@ matrices prepared during generation, which still requires Symbolica.
 
 SymJIT is the native JIT runtime used by Symbolica-generated applications. It
 is distributed under the MIT License, not under the Symbolica proprietary
-license. Release dependency metadata pins the official
-[`siravan/symjit-crate`](https://github.com/siravan/symjit-crate) source and an
-immutable revision.
+license. pyAmpliCol pins the published `symjit` crate, version 2.28.5, by its
+registry checksum (`Cargo.lock`).
 
 SymJIT compression shares repeated arithmetic sequences to reduce generated
 code size. The extra calls can increase evaluation time, but the smaller

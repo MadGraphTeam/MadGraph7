@@ -1,3 +1,8 @@
+---
+title: "One-loop QCD+QED"
+nav_order: 7
+parent: "Configuration"
+---
 <!-- SPDX-License-Identifier: 0BSD -->
 
 # One-loop QCD+QED on loop_qcd_qed_sm, coming from MadLoop
@@ -93,10 +98,10 @@ models with other executed declarations, the newer UFOmodeldb head included, is
 read as written, and its complex-mass counterterms with a massive b carry the
 same warning from the model's author.
 
-**Behaviour change for existing artifacts.** An artifact generated before this
-check in that domain (complex-mass scheme, one of these models, electroweak
-counterterms, a massive b) served values 17 to 56 % off. Such artifacts are
-refused by this release's artifact format check; regenerate them.
+Artifacts of earlier builds are refused at load, whatever their request
+([Troubleshooting](troubleshooting.md#an-artifact-from-an-earlier-build-is-refused)).
+One generated in this domain held values 17 to 56 % off; generating it again is
+refused as above.
 
 A request with electroweak (`QED`) or joint (`QCD`, `QED`) corrections runs
 on them with no `[loop.model]` section and no compatibility setting:
@@ -147,9 +152,9 @@ output = "artifacts/dy"
   gluon or photon Ward identity has a physical violation in the absorptive
   part of the finite coefficient: `pyamplicol check` fails that cell with a
   hint naming the unstable particle; check it on a spectrum where the
-  particle is stable, see [the command line](command-line-interface.md)). A gauge-invariant
+  particle is stable, see [the command line](command-line-interface.md#check). A gauge-invariant
   treatment of an unstable external particle needs the complex-mass scheme
-  with its width, which is refused today (`cms-external-width`).
+  with its width, which is refused (`cms-external-width`).
 - **Colour.** Full colour by default, as MadLoop, and full colour serves
   every request on these models. Leading and next-to-leading colour are not
   implemented yet for QED and mixed QCD+QED corrections, nor on these models
@@ -158,6 +163,21 @@ output = "artifacts/dy"
   formal-N_c declaration in pyAmpliCol (their electroweak counterterms are
   sums of an N_c-free part and a closed-quark-loop part proportional to
   N_c). A colour declaration of your own does not lift this refusal.
+- **`["QCD"]` alone.** A `["QCD"]` request serves the loops of the model's QCD
+  loop species (MadLoop's `[virt=QCD]`). Where the Born of a sector joins its
+  quark lines in more than one way, that is not the complete order-alpha_s
+  correction: generation, the dry run, `check` and `inspect` print a notice
+  that names the request of the complete one
+  ([Configuration](configuration.md#what-a-qcd-request-contains)).
+- **Parameters that select a counterterm's form.** These models write their
+  counterterm logarithms as `reglog` of the masses. A request whose own
+  counterterms read a mass that is adjustable and zero at the card (`MB` on the
+  default card with `simplify = false`) is refused
+  (`counterterm-parameter-branch`); fix the mass to zero in `fixed_parameters`
+  ([Configuration](configuration.md#parameters-that-select-a-counterterms-form)).
+- **Accuracy.** Ask for stability checks at strongly forward points and in
+  strongly boosted frames
+  ([Configuration](configuration.md#accuracy-of-a-binary64-evaluation)).
 - **Tree level.** The same models serve tree requests (Born and real
   emission from one UFO).
 - **Python 2.** A Python-2 UFO (the raw G_mu download) is refused with
@@ -172,15 +192,18 @@ compares it with MadLoop.
 | MadLoop / MG5_aMC | pyAmpliCol |
 | --- | --- |
 | `import model loop_qcd_qed_sm_Gmu-a0` | `[model] source = "loop_qcd_qed_sm_Gmu"`, `restriction = "a0"` |
-| `[virt=QCD QED]`, `[virt=QED]` | `process.loop_coupling_orders = ["QCD", "QED"]`, `["QED"]` |
+| `[virt=QCD QED]`, `[QCD QED]`, `[virt=QED]` | `process.loop_coupling_orders = ["QCD", "QED"]`, `["QED"]` |
 | `QED=2` (Born amplitude order) | `process.max_coupling_orders = { QED = 2 }` |
-| `QCD^2==4`, `QED^2<=4` (squared orders) | every squared-order sector is a separate partial result: read it out (`result.for_order(...)`) |
+| `QCD^2==4`, `QED^2<=4` (squared orders) | `process.squared_coupling_orders = ["QCD^2==4"]` ([sector selection](configuration.md#squared-order-sector-selection)); without it every squared-order sector is a separate partial result: read it out (`result.for_order(...)`) |
 | `/ x` | `generation.particle_veto = ["x"]`; a vetoed vector boson takes its ghosts. A veto that removes a loop species of a requested correction is refused on these models (`veto-unlabelled-counterterms`: their electroweak counterterms are not split by loop content), so photon-only QED is not expressible |
-| `set complex_mass_scheme True` | not available yet (the complex-mass scheme is in progress); resonant widths are refused, see the recipes |
+| `set complex_mass_scheme True` | `[loop.model.scheme] mass_scheme = "complex-mass"`, see the recipes |
 | `!a!` (a tagged photon) | `[loop] external_photons` (`"final"` by default, `"all"`, `"none"` or 1-based legs): a tagged photon couples with alpha(0) with the conversion term, which needs `restriction = "a0"` on `loop_qcd_qed_sm_Gmu`; an untagged one keeps the loops' coupling (MadLoop standalone's raw values: `"none"`). See [configuration](configuration.md#external-photons-alpha0-per-leg) |
 | `p p > e+ e-` with a multiparticle label | the same expression: one artifact entry per subprocess with a Born; members without one are skipped, see below |
 
-MG5_aMC syntax inside a process expression is refused with `madloop-syntax`.
+The annotations `[...]`, `QED=2`, `QCD^2==4` and `/ x` may also be written in the
+process expression, as on an MG5_aMC line: they are translated into these
+settings. Decay chains, `$`, `@N` and `[real=...]` are refused with
+`madloop-syntax` ([the table](command-line-interface.md#mg5_amc-process-syntax)).
 MadLoop's default order selection for processes with Born amplitudes of
 several orders drops the highest-alpha squared order unless the squared
 orders are given; pyAmpliCol returns every squared-order sector of the
@@ -190,12 +213,12 @@ request's limits, so compare sector by sector.
 
 | Need | Recipe |
 | --- | --- |
-| a real on-shell virtual (widths zero) | `[loop.preparation] fixed_parameters = { WT = "0", WZ = "0", WW = "0", WH = "0" }`; a width that propagates in a tree current of an electroweak request is refused (the message names the parameters). Use `fixed_parameters`, not the `no_widths` restriction of `loop_qcd_qed_sm_Gmu`, which also changes MT and MH |
+| a real on-shell virtual (widths zero) | `[loop.preparation] fixed_parameters = { WT = "0", WZ = "0", WW = "0", WH = "0" }`; a width that propagates in a tree current of an electroweak request is refused (`electroweak-width`; the message names the parameters). Use `fixed_parameters`, not the models' `no_widths` restriction, which also changes MT and MH (and ymt on `loop_qcd_qed_sm`) |
 | the parameters of a MadLoop run | the default values are the model's `restrict_default.dat` (on `loop_qcd_qed_sm_Gmu`: MT = ymt = 173.3 GeV); fix every parameter the run's `param_card.dat` sets differently, e.g. `fixed_parameters = { ..., MT = "173", ymt = "173" }`. A different top mass leaves the Born and the poles of `u u~ > z z` unchanged and moves only the electroweak finite part (through the counterterms), by about 1e-4 of the Born for 0.3 GeV |
 | external photons (alpha(0)) | tagged photons: `loop_qcd_qed_sm_Gmu` with `restriction = "a0"` (it sets `aEW0M1`); `loop_qcd_qed_sm` has no alpha(0) input, so tagged photons with QED corrections are refused there (`external-photon-scheme`), as in MG5_aMC; untagged photons (`external_photons = "none"`) run on both |
 | massive b | `restriction = "with_b_mass"` (`loop_qcd_qed_sm`: `with_b_mass_no_widths` sets the widths too); in the complex-mass scheme only where no electroweak counterterm is taken (`cms-five-flavour-massive-b`, see above) |
 | non-diagonal CKM | `restriction = "ckm"` |
-| resonant W, Z, H, t (complex-mass scheme) | not available yet |
+| resonant W, Z, H, t (complex-mass scheme) | `[loop.model.scheme] mass_scheme = "complex-mass"`, with no width fixed for the particles that propagate; external particles need a zero width (`[loop] external_widths = "zero"`, or `fixed_parameters`). See [Configuration](configuration.md#complex-mass-scheme) |
 
 ## Multiparticle requests
 
@@ -247,10 +270,12 @@ key with its remedy:
 | `lc-electroweak-corrections` | LC or NLC with QED or QCD+QED corrections, or any LC or NLC request on these models (not implemented yet) |
 | `colour-declaration-coverage` | LC or NLC without a covering colour declaration |
 | `loop-induced` | no Born amplitude within the limits, for a process the request does not serve loop-induced (`process.loop_induced`) |
+| `squared-order-selection` | a `process.squared_coupling_orders` selection that keeps no sector of a process, or names an order the model does not declare |
+| `counterterm-parameter-branch` | a card, a run-time binding or a point's scale at which an adjustable expression vanishes that a counterterm's `cond` or `reglog` took as nonzero (see [Configuration](configuration.md#parameters-that-select-a-counterterms-form)) |
 | `coloured-width` | a real on-shell request with a coloured particle of a width in a tree current |
 | `electroweak-width` | a real on-shell electroweak request with any particle of a width in a tree current |
 | `mass-scheme` | a `mass_scheme` that is neither `real-on-shell` nor `complex-mass` |
-| `complex-mass-scheme`, `cms-internal-mass`, `cms-yukawa-input`, `cms-external-width` | a complex-mass request outside the transform's assumptions (see [Configuration](configuration.md)) |
+| `complex-mass-scheme`, `cms-internal-mass`, `cms-yukawa-input`, `cms-external-width` | a complex-mass request outside the transform's assumptions (see [Configuration](configuration.md#complex-mass-scheme)) |
 | `cms-revived-coupling` | a complex-mass request on a model whose restriction simplification removed a coupling the transform revives (`simplify = false`, see [Configuration](configuration.md#what-restriction-simplification-specialises)) |
 | `cms-five-flavour-massive-b` | a complex-mass request on these models whose own counterterms bind an electroweak counterterm parameter at a nonzero bottom mass (17 to 56 % off Recola, see above): dry run and generation; an adjustable massless b is fixed to zero |
 | `cms-model-helper` | a complex-mass request whose own counterterms reach a function without a complex-mass continuation (the `B0F` of UFOmodeldb's four- and three-flavour models); one they do not reach is not refused |
@@ -265,5 +290,6 @@ key with its remedy:
 
 A process whose point inputs the native export does not cover is refused
 with the export's key (`NativeExportRefused`, e.g. `plane-mismatch`). See
-[UFO Model Coverage](ufo-model-coverage.md) for every one-loop refusal and
+[UFO Model Coverage](ufo-model-coverage.md#one-loop-v2-generation-refusals) for
+the refusals by feature and
 [One-loop QCD on loop_sm](loop-sm-and-madloop.md) for the QCD model.

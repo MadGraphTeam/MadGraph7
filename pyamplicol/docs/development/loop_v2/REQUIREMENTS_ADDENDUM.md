@@ -1,3 +1,8 @@
+---
+title: "One-Loop Engine Requirements"
+nav_order: 9.5
+parent: "Development Documentation"
+---
 # Loop engine v2 — binding user requirements addendum (2026-10-20)
 
 These requirements come directly from the user after reviewing the v2 design.

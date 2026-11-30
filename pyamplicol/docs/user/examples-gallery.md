@@ -37,9 +37,11 @@ uncolored machine-readable output:
 pyamplicol examples list --json
 ```
 
-A card can also run in a versioned private cache workspace:
+A card can also run in a versioned private cache workspace. An evaluation or
+profile card needs the artifact its generation card wrote there first:
 
 ```console
+pyamplicol examples run generate_pp_zjj_from_ufo_sm
 pyamplicol examples run evaluate_total
 ```
 
@@ -90,20 +92,20 @@ machine-readable stdout.
 | `builtin_sm_full.toml` | Built-in SM compiled C++, contracted full color | Requires a C++ toolchain during generation |
 | `builtin_sm_adjoint_fft.toml` | Pure-gluon full color in the adjoint DDM FFT basis | Recurrence; also supports an on-the-fly override |
 | `builtin_sm_heft.toml` | Packaged scalar HEFT `g g > H g g`, one insertion, recurrence JIT O2 with adjoint DDM FFT | Small HEFT workflow; no external UFO required |
-| `builtin_sm_eager.toml` | Built-in SM eager execution with wheel-owned prepared kernels | Small eager example |
+| `builtin_sm_eager.toml` | Built-in SM eager execution (being deprecated) with wheel-owned prepared kernels | Small eager example |
 | `builtin_sm_on_the_fly.toml` | Built-in SM compact OTF LC artifact | Small generation example; first selected family is built at runtime |
 | `otf_pp_zjj.toml` | `p p > Z j j` OTF generation, one-point warm-up, and profiling | Short guided OTF workflow |
-| `generate_pp_4j_flavor_blind.toml` | Flavour-blind `p p > j j j j` at `QED = 0`: 23 representatives for 486 subprocesses | About 30 seconds |
+| `generate_pp_4j_flavor_blind.toml` | Flavour-blind `p p > j j j j` at `QED = 0`: 23 representatives for 486 subprocesses | About a minute |
 | `inspect_pp_4j.toml` | Artifact summary and process-group map | Fast after generation |
 | `evaluate_pp_4j_member.toml` | Non-generated member `u~ g > u~ g g g` routed through its representative | Fast after generation |
 | `group_pp_4j.toml` | Numerical `group-processes` analysis of the representatives | About a second after generation |
 | `process_set_mixed_multiplicity.toml` | Named 2-to-2 and 2-to-3 processes in one artifact | Small multiprocess example |
 | `external_ufo_sm.toml` | Trusted UFO-directory loading | Imports trusted model Python |
 | `external_json_scalars.toml` | Repeated scalar particles and a contact model | Small external-JSON example |
-| `external_json_scalar_gravity.toml` | Proven massless spin-2 path | Small external-JSON example |
+| `external_json_scalar_gravity.toml` | Proven massless spin-2 path | A few minutes to generate |
 | `qq_z6g_recurrence_jit_o2.toml` | `q q~ > Z + 6g`, recurrence prepared JIT O2 | Substantial |
 | `qq_z6g_compiled_jit_o3.toml` | Same process, compiled process-local JIT O3 | Substantial and host-specific |
-| `qq_z6g_eager_jit_o2.toml` | Same process, eager prepared JIT O2 | Substantial |
+| `qq_z6g_eager_jit_o2.toml` | Same process, eager (being deprecated) prepared JIT O2 | Substantial |
 | `benchmark_z6g_single_flow_helicity_sum.toml` | Reusable topology-replay selector workload | Substantial |
 | `benchmark_z6g_all_flows_single_helicity.toml` | Reusable all-flow-union selector workload | Substantial |
 | `benchmark_z6g_generation_specialized_flow_helicity_sum.toml` | Generation-selected flow baseline | Substantial |
@@ -161,7 +163,7 @@ pyamplicol group_pp_4j.toml
 
 | Step | Equivalent command | Result |
 | --- | --- | --- |
-| Generate | `pyamplicol generate "p p > j j j j" artifacts/pp_4j_flavor_blind --model built-in-sm --flavor-blind --max-coupling-order QED=0` | 23 representatives at LC; 463 members, 140 of them conjugated, in `process-groups.json`; about 30 seconds |
+| Generate | `pyamplicol generate "p p > j j j j" artifacts/pp_4j_flavor_blind --model built-in-sm --flavor-blind --max-coupling-order QED=0` | 23 representatives at LC; 463 members, 140 of them conjugated, in `process-groups.json`; about a minute |
 | Inspect | `pyamplicol inspect artifacts/pp_4j_flavor_blind` | Generated processes and the process-group map |
 | Evaluate a member | `pyamplicol evaluate artifacts/pp_4j_flavor_blind --process "u~ g > u~ g g g" --momenta data/pp_4j_momenta.json` | Routed through `d g > d g g g` with relabelling and charge conjugation |
 | Group numerically | `pyamplicol group-processes artifacts/pp_4j_flavor_blind` | No new relation: the 23 classes are distinct |
@@ -344,8 +346,8 @@ accuracy, or flow layout:
 ```console
 pyamplicol generate \
   --card benchmark_z6g_single_flow_helicity_sum.toml \
-  --execution-mode eager \
-  --set generation.output=artifacts/uubar_z6g_eager_experiment
+  --execution-mode compiled \
+  --set generation.output=artifacts/uubar_z6g_compiled_experiment
 ```
 
 Use `--set generation.mode=replace` only when you explicitly want to replace

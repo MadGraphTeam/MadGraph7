@@ -46,17 +46,21 @@ IDs yourself; an explicit name is never changed, and one that is already taken
 (also an explicit alias name) is an error (`ProcessIdCollisionError`), raised
 before anything is written.
 
-The same process can be selected with a readable expression:
+The same process can be selected with a readable expression. `inspect` takes the
+stored expression as printed; `--full-physics` (which loads the runtime),
+`evaluate`, `profile` and the APIs take any order within each side:
 
 ```console
-pyamplicol inspect artifacts/pp_zjj --process 'd d~ > g z g'
+pyamplicol inspect artifacts/pp_zjj --process 'd d~ > g z g' --full-physics
+pyamplicol evaluate artifacts/pp_zjj --process 'd d~ > g z g' \
+  --momenta data/pp_zjj_momenta.json
 ```
 
 Stable process IDs are selectors, not paths below `artifacts/pp_zjj`.
 
 ## How a selector is resolved
 
-Rusticol applies a deterministic precedence order:
+The runtime applies a deterministic precedence order:
 
 1. stable process ID;
 2. explicit alias ID;
@@ -114,7 +118,9 @@ permutation is applied centrally to:
 - reduction groups and resolved-output metadata;
 - bundled validation kinematics;
 - compiled, eager, recurrence, and on-the-fly f64 execution;
-- Python exact execution when retained expressions support it.
+- Python exact execution when retained expressions support it;
+- one-loop evaluation, selections and correlations included (see
+  [One-loop artifacts](process-grouping.md#one-loop-virtual-artifacts)).
 
 Consequently, all public inputs and outputs describe the ordering written in
 the selector:
@@ -123,7 +129,7 @@ the selector:
 from pyamplicol import Runtime
 
 runtime = Runtime.load("artifacts/pp_zjj", process="d d~ > g z g")
-print(runtime.physics.process)  # d d~ > g Z g
+print(runtime.physics.process)  # d d~ > g z g
 print([particle.name for particle in runtime.physics.external_particles])
 ```
 
@@ -192,10 +198,11 @@ member's flavours from the representative's (a mass, width, or Yukawa
 coupling, for example) invalidates the relation. Generate such a process
 explicitly when it must follow independent parameter values.
 
-Born correlations through a member are available only when the composed
-permutation is the identity and the relation is not charge-conjugated; the
-factor is then applied. Other cases fail with a compatibility error naming
-the member and its representative: generate that process explicitly.
+Born correlations of a tree artifact are available only in the generated
+ordering: a permuted expression or a nonidentity alias is refused with a
+`CompatibilityError`. Through a member they need the identity as composed
+permutation and no charge conjugation; the factor is then applied. Otherwise
+generate that process explicitly.
 
 ## Kinematics follow the requested order
 
@@ -359,6 +366,7 @@ ordering. Runtime inference uses the same side-preserving mapping.
 | --- | --- | --- |
 | Several candidate stable IDs are listed | The expression is permutation-equivalent to more than one stored representative | Select the intended stable ID explicitly |
 | No process matches | The artifact does not contain the requested particle multisets, or a leg crossed `>` | Run `pyamplicol inspect ARTIFACT` and correct the request |
+| `inspect process selector ... add --full-physics` | `inspect` without `--full-physics` does not resolve permutations or members | Use the stable ID, or add `--full-physics` |
 | Several process-group member IDs are listed | The expression matches more than one non-generated member | Select the intended member ID explicitly |
 | `process-groups payload ... sha256` or size error | `process-groups.json` changed without its manifest record | Restore the original file, or regenerate the artifact |
 | Kinematics shape mismatch | The point does not have one four-vector per public external particle | Follow `runtime.physics.external_particles` or the `--process` order |

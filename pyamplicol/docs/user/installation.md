@@ -15,6 +15,12 @@ already contains the Python extension and the Rusticol native SDK.
 
 ## Install from PyPI
 
+PyPI carries pyAmpliCol 1.0.1. This documentation describes 1.0.3, which is
+tagged in the repository and not published on PyPI: for anything that 1.0.1
+does not have, the one-loop engine included, use a
+[tagged source release](#install-a-tagged-source-release) or
+[build a wheel from a checkout](#build-a-wheel-from-a-checkout-and-run-the-loop-examples).
+
 ### macOS and Linux
 
 ```console
@@ -38,7 +44,7 @@ the packaged run cards and data files are available.
 
 ## Supported binary-wheel platforms
 
-The current release provides `cp311-abi3` wheels for Python 3.11 and newer on:
+The PyPI release provides `cp311-abi3` wheels for Python 3.11 and newer on:
 
 | Platform | Architecture | Minimum deployment target |
 | --- | --- | --- |
@@ -47,7 +53,9 @@ The current release provides `cp311-abi3` wheels for Python 3.11 and newer on:
 | Linux | `x86_64` | manylinux 2.28 |
 
 Wheel users do **not** need a Rust compiler. pyAmpliCol does not depend on
-LHAPDF.
+LHAPDF. Symbolica is a required dependency: `pip` installs the pinned version
+(3.0.3 for pyAmpliCol 1.0.3), and pyAmpliCol does not work without it (see
+[Symbolica licensing](#symbolica-licensing)).
 
 The generated C11, C++17, Fortran 2008, and Rust 2021 examples compile against
 the wheel-owned Rusticol SDK. Install the compiler only for the language you
@@ -176,7 +184,8 @@ release check runs.
 
 **1. Build the wheel.** The toolchain is Rust 1.97.1 (`rust-toolchain.toml`),
 a C/C++ compiler, `make` and `m4`, and `gfortran` for the Fortran SDK; the
-build also needs network access for the locked Python and Cargo inputs. On
+build also needs `git` and network access for the locked Python and Cargo
+inputs. The checkout must be clean: no uncommitted or untracked file. On
 Linux x86-64 the release build runs in the pinned manylinux 2.28 image, as
 the release workflow (`.github/workflows/release-artifacts.yml`) does: the
 source distribution first, then the wheel built from it (an audited
@@ -251,7 +260,7 @@ for example in loop_uux_ttxgg loop_uux_ddxepem loop_gg_zgg loop_gg_epemmpmm; do
 done
 ```
 
-Each step is described in [the examples guide](../../examples/README.md#one-loop-examples);
+Each step is described in [the examples guide](https://github.com/MadGraphTeam/pyamplicol/blob/main/examples/README.md#one-loop-examples);
 `--regenerate` makes the walkthrough generate its artifact again with the
 example's correlator declaration (the card's generation above writes it
 without one).
@@ -270,19 +279,28 @@ Use a tagged snapshot when your platform has no compatible wheel or when you
 need a source build:
 
 ```console
-git clone --branch v1.0.1 --depth 1 \
+git clone --branch v1.0.3 --depth 1 \
   https://github.com/MadGraphTeam/pyamplicol.git
 cd pyamplicol
-python -m pip install .
+python -m pip install .                                                # macOS
+python -m pip install . --config-settings pyamplicol.host-wheel=true   # Linux
 ```
 
-A source build requires:
+On Linux a plain `pip install .` asks for a manylinux 2.28 wheel, which a host
+with a newer glibc cannot produce. `pyamplicol.host-wheel=true` builds a wheel
+for the building host's own glibc instead; `just dev-install` passes it too.
+
+The build runs in an isolated environment: `pip` fetches the pinned build
+tools (`maturin` 1.15.0, `packaging` 26.3), and pyAmpliCol need not be
+installed beforehand. A source build requires:
 
 - Python 3.11 or newer;
-- Rust 1.96 or newer (the workspace `rust-version`);
+- Rust 1.96 or newer (the workspace `rust-version`); with `rustup`,
+  `rust-toolchain.toml` selects the pinned 1.97.1;
 - a C/C++ toolchain, `make` and `m4` (GMP, MPFR and MPC are compiled from
-  the sources of the locked `gmp-mpfr-sys` crate);
-- network access to the release-locked Python, Cargo, and SymJIT inputs.
+  the sources of the locked `gmp-mpfr-sys` crate), and `git`;
+- network access: Python packages from PyPI, Cargo crates from crates.io, and
+  the Cargo dependencies that `Cargo.lock` pins to Git revisions on GitHub.
 
 A source build links GMP, MPFR and MPC statically into its native libraries
 (`gmp-mpfr-sys`'s default), as the distribution wheels do (see
@@ -296,7 +314,7 @@ The repository-pinned CI toolchain may be newer than the minimum supported
 Rust version. A Fortran compiler remains optional unless you build a Fortran
 consumer.
 
-To build from the source distribution published on PyPI:
+To build from the source distribution published on PyPI (1.0.1):
 
 ```console
 python -m pip download --no-binary pyamplicol pyamplicol
@@ -306,6 +324,11 @@ python -m pip install .
 ```
 
 ## Contributor installation
+
+The contributor recipes need [`just`](https://github.com/casey/just) at the
+version `dependencies/release-lock.toml` pins, 1.46.0
+(`cargo install just --locked --version 1.46.0`); a distribution's own package
+can be too old for the `justfile`.
 
 For development from a checkout, `just dev-install` creates a repository-managed
 environment with published Python dependencies from `pyproject.toml`, including
@@ -383,8 +406,9 @@ lane above; ordinary `just dev-test` uses release mode.
 
 ## Symbolica licensing
 
-Generation and Python arbitrary-precision execution use Symbolica. The native
-binary64 runtime embedded in generated artifacts does not import Symbolica.
+Symbolica is a required dependency of the Python package, which imports it at
+startup. Generation and Python arbitrary-precision execution use it. The native
+binary64 runtime that evaluates generated artifacts does not import Symbolica.
 pyAmpliCol attempts to register its package key at startup, including in
 spawned workers. A valid package key covers its Symbolica operations without a
 personal license. If registration fails synchronously, the existing personal

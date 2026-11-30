@@ -1,11 +1,16 @@
+---
+title: "Loop Flavour Symmetry"
+nav_order: 13
+parent: "Development Documentation"
+---
 <!-- SPDX-License-Identifier: 0BSD -->
-# Internal loop flavour-symmetry prerequisite
+# Loop flavour-symmetry proof
 
 `loops.flavor_mappings.prove_flavor_relabeling` checks a signed-PDG permutation
-against an explicitly retained source model and counterterm plan. It is a cold
-generation prerequisite, not a process-grouping dispatcher or an evaluator.
-Existing tree grouping can propose candidates, but neither a tree candidate
-nor numerical agreement supplies this certificate.
+against an explicitly retained source model and counterterm plan. Generation
+admits a `process.flavor_blind` member of a one-loop process only with this proof
+(`loops.v2.observables.admit_member`). Neither a tree candidate nor numerical
+agreement supplies it.
 
 ```python
 plan = RetainedFlavorPlan(
@@ -43,14 +48,7 @@ comparison can reject equivalent representations that require an additional
 proved tensor identity.
 
 The present domain is orientation-preserving Dirac species permutations with
-model-supplied R2. Charge conjugation and direct R2 are rejected. External-leg
-permutations, momentum routing, spin sources, directed colour histories and
-interference result transport require separate proofs. No public tree grouping
-behaviour changes, and this certificate alone never authorizes skipping a
-member's generation or evaluating it through another process.
-
-The opt-in Gmu control retains every ordinary and CT rule with zero QED order
-under explicit fixed light-mass/Yukawa restrictions. It checks the full retained
-plan and independently generates the `u u~ > d d~` and `u u~ > s s~` Born, loop,
-local counterterm and field catalogues. This is not a claim of full EW flavour
-symmetry or of a numerical transport implementation.
+model-supplied R2; charge conjugation is rejected. The proof concerns species
+only. Leg permutations, spin sources and colour histories are mapped by
+`loops/v2/mapping.py`, described in §9 of
+[the engine design](development/loop_v2/DESIGN.md).

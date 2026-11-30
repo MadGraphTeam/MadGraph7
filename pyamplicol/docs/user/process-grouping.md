@@ -203,11 +203,9 @@ Generation then proceeds as follows:
 A subprocess with an explicit `ProcessAlias` keeps its own artifact entry and
 is not folded into a class.
 
-Generation logs the outcome of step 3 in one line, such as
-`Flavor-blind grouping: 486 subprocesses -> 23 generated representatives; 463
-routed members (140 by charge conjugation); 0 relabelling warnings`, and the
-summary table printed at the end has a `process grouping` row; see the
-[worked example](#worked-example-p-p--j-j-j-j).
+The summary table printed at the end has a `process grouping` row with the
+outcome of step 3; see the [worked example](#worked-example-p-p--j-j-j-j).
+`--log-level debug` also logs it before any representative is generated.
 
 Members stay selectable. Every SDK (`Runtime.load(..., process=...)`,
 `pyamplicol evaluate --process`, `rusticol_runtime_load` and the C++, Fortran
@@ -219,8 +217,8 @@ order: an LC flow's ID is its canonical spelling on the member's legs (open
 lines ordered by their fundamental label, a trace from its smallest label),
 the ID a single-process artifact of that expression gives it, also for a
 stored expression in another side order or an alias, and every selector
-takes it, as well as the spelling earlier releases listed (the stored flow
-word relabelled in the stored block order) for the same flow. IDs are stable across spellings; positions are those of the stored
+takes it, as well as the stored flow
+word relabelled in the stored block order. IDs are stable across spellings; positions are those of the stored
 process on tree artifacts: the listing order, the per-point selector
 indices, the resolved output's order and a reference colour order are read
 in the stored process's listing (the one-loop runtime lists a mapped process
@@ -554,7 +552,7 @@ pyamplicol group-processes artifacts/grouping_demo --json
 ```json
 {
   "analysis": "numerical",
-  "artifact": "/home/user/artifacts/grouping_demo",
+  "artifact": "/path/to/artifacts/grouping_demo",
   "groups_after": 2,
   "groups_before": 5,
   "new_relations": [
@@ -600,7 +598,7 @@ arguments: `analysis="numerical"`, `only_unit_multiplier=False` and
 
 ## The `process-groups.json` file
 
-Every generation lane (compiled, eager, recurrence, on-the-fly) writes
+Every generation lane (compiled, eager, recurrence, on-the-fly and one-loop) writes
 `process-groups.json` at the artifact root, declared in `artifact.json` with
 payload role `process-groups` and media type `application/json`. Without
 `--flavor-blind` and without numerical analysis, each generated subprocess is
@@ -691,7 +689,7 @@ Reading it:
 | `factor` | `ME_member = factor * ME_representative`, as a reduced fraction |
 | `permutation` | `q[r] = p[permutation[r]]`, representative leg to member leg |
 | `conjugated` | the relation includes charge conjugation |
-| `basis` | `identity`, `flavor-blind` (assumed) or `numerical` (tested) |
+| `basis` | `identity`, `flavor-blind` (assumed), `numerical` (tested) or, in one-loop artifacts, `exact-loop-flavor` (exact) |
 | `generated` | whether the member has its own runtime process in the artifact |
 | `warning` | present only for a flavour-blind relation that may not be a model symmetry |
 
@@ -804,13 +802,7 @@ pyamplicol generate "p p > j j j j" artifacts/pp_4j_blind \
   --model built-in-sm --flavor-blind --analyze-process-groups numerical
 ```
 
-Before generating, the command logs the flavour classes it found:
-
-```text
-INFO pyamplicol.generation: Flavor-blind grouping: 486 subprocesses -> 23 generated representatives; 463 routed members (140 by charge conjugation); 0 relabelling warnings
-```
-
-and its final summary reads the written map back (abridged, colours omitted):
+The final summary reads the written map back (abridged, colours omitted):
 
 ```text
 | processes              | 23 requests                                                                              |

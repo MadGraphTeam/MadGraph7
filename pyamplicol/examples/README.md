@@ -179,7 +179,8 @@ that may break. The card refuses an existing output; add
 processes it shows the process-group map: a summary of the 486 subprocesses,
 then one row per representative with the members routed through it, the
 charge-conjugated ones marked `C`. Select a representative to list its group
-member by member, or a member with `--full-physics` to see how it is routed:
+member by member by its stable ID or its stored order, or a member with
+`--full-physics` to see how it is routed:
 
 ```console
 pyamplicol inspect artifacts/pp_4j_flavor_blind --process 'd g > d g g g'
@@ -292,7 +293,7 @@ profile without multiprocess expansion:
 ```console
 pyamplicol generate --card builtin_sm_on_the_fly.toml
 pyamplicol inspect artifacts/builtin_sm_on_the_fly
-pyamplicol profile --card builtin_sm_on_the_fly.toml \
+pyamplicol profile artifacts/builtin_sm_on_the_fly \
   --color-flow 1 --batch-size 128 --target-runtime 5
 ```
 
@@ -717,7 +718,8 @@ python python/external_models.py models/json/sm/sm.json models/ufo/sm
 
 ## Generated Python, C, Rust, C++, And Fortran
 
-Every generated artifact contains one `API/` bundle. All drivers select a
+Every generated tree artifact contains one `API/` bundle; a one-loop artifact has
+none (its native client is `native/loop_client.c`, above). All drivers select a
 process, accept JSON/direct model-parameter updates, evaluate resolved values,
 sum them, and compare with the optimized total:
 

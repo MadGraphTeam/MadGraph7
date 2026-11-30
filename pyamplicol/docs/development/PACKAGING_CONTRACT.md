@@ -11,7 +11,7 @@ publication.
 
 ## Canonical Build
 
-- Distribution: `pyamplicol==0.4.1`, Python 3.11+, license `0BSD`.
+- Distribution: `pyamplicol==1.0.3`, Python 3.11+, license `0BSD`.
 - Backend: the in-tree PEP 517 wrapper delegates to pinned Maturin.
 - Python extension: `pyamplicol._rusticol`, built from `rusticol-python` with
   `abi3-py311`.
@@ -43,10 +43,13 @@ not attempt to parse or rewrite Rust source.
 
 ## Dependency Modes
 
-Release mode reads `dependencies/release-lock.toml` and accepts exact published
-package/crate versions, including Symbolica 3.0.0 and SymJIT 2.26.4. Canonical
-`Cargo.lock` records standard crates.io resolution and checksums without source
-patches. Git, path, editable, floating, and candidate dependencies are forbidden.
+Release mode reads `dependencies/release-lock.toml`. Every Python dependency is
+an exact published version, Symbolica 3.0.3 and ufo-model-loader 1.0.1 among
+them. The native build uses the committed `Cargo.lock`: SymJIT 2.28.5 and the
+other crates.io crates with their checksums, and the Git crates (Symbolica with
+Numerica and Graphica, NinjaRS, oneloopmaster, TIRust, and GammaLoop's Spenso
+crates) at exact revisions; `dependencies/README.md` lists them. Editable,
+floating, and candidate dependencies are forbidden.
 
 Candidate mode is available only from a full source checkout. It reads the
 repository-only contributor contract and produces explicitly non-publishable
@@ -57,41 +60,90 @@ Release and candidate Cargo resolution are physically separate. A release
 command must fail closed when exact published inputs are unavailable; it must
 never fall back to contributor state.
 
-## Release Prepared-Model Production
+## Runtime Physics Version And Format Floor
 
-The canonical package directory
-`src/pyamplicol/assets/prepared_models` remains candidate-owned in a source
-checkout. Contributor overlays and wheels use those files byte-for-byte and
-never consult release identity.
+`RUNTIME_PHYSICS_SCHEMA_VERSION` (2) numbers the physics a runtime serves. It is
+defined once per language, in `rust/crates/rusticol-core/src/lib.rs` and in
+`src/pyamplicol/_internal/versions.py`, and is recorded in
+`dependencies/release-lock.toml` (`abis.runtime_physics`). Raise it whenever
+artifacts of earlier builds may hold values this build no longer serves.
 
-Release-only source inputs live outside the Python package at
-`release_assets/prepared_models`. A normal release build from a Git checkout
-requires exactly the README and both architecture pairs in that directory. The
-build overlay replaces the four canonical candidate payload files with the
-release pairs, removes the auxiliary store, and then validates the projected
-package assets against the active release lock. Missing, mixed, candidate, or
-stale release packs are build errors; the PEP 517 interface has no release
-bypass. The auxiliary store is deliberately outside the native-build identity,
-so producing its packs cannot change the bootstrap runtime that produced them.
+Every reader compares it by equality, with the other format numbers and the
+package version: the Python manifest reader, the Rust reader behind
+`Runtime.load`, the C ABIs, and the recurrence bootstrap. An artifact written by
+another build is refused, older or newer, with one sentence that names both
+builds and asks to regenerate it. Prepared-model bundles (`.pyamplicol-model`)
+carry the number too: a bundle without it, or with another value, is refused at
+load and by generation, and recompiled with
+`pyamplicol model compile SOURCE MODEL.pyamplicol-model`. Nothing is converted.
 
-When those source-owned packs must be regenerated, manually dispatch
+The compiled-model, counterterm-lowering, and loop-preparation caches key their
+entries on the code identity (`_internal.versions.code_identity`): the digest of
+the package's Python sources and of the data files they read to shape a result,
+with the build-input digest of the loaded native module. An edit of any of them
+is a cache miss. The loop-preparation key also carries the runtime physics
+version.
+
+## Shipped Prepared Models
+
+Each store holds four pairs of one bundle and its metadata: `built-in-sm` and
+`built-in-sm-heft`, for `x86_64` and `aarch64`.
+
+- `src/pyamplicol/assets/prepared_models` is the package directory.
+- `release_assets/prepared_models` is the source-only release store, outside the
+  Python package.
+
+A release build from a Git checkout requires exactly the README and the eight
+pack files in the release store. The build overlay copies them over the package
+directory, removes the store, and validates the result against the active
+release lock. Missing, mixed, candidate, or stale packs are build errors; the
+PEP 517 interface has no release bypass. The release store is deliberately
+outside the native-build identity, so producing its packs cannot change the
+runtime that produced them.
+
+A pack is bound to its sources by:
+
+- the runtime physics version, the compiled-model schema, the model-compiler
+  version, the bundle schema, and the eager-kernel ABI;
+- the digest of the built-in model's sources;
+- in release mode, the model-compiler digest, which covers every module of
+  `src/pyamplicol/models`, every module of `src/pyamplicol/_internal/physics`,
+  and `src/pyamplicol/processes/core_syntax.py`;
+- the Symbolica, SymJIT, and ufo-model-loader versions and serialization ABIs of
+  the release lock.
+
+An edit of any file of the model-compiler digest, a comment included, therefore
+makes the packs stale: every release-mode build, `just dev-install` included,
+fails until they are regenerated. Generation from a pack of another runtime
+physics version stops with a typed `ModelError` and writes nothing.
+
+The build backend reads the packs with the `models/prepared.py` of the source
+tree being built, in an isolated environment: while a bundle is read, the two
+absolute `pyamplicol` imports on that path resolve in the source tree, so
+neither an installed pyAmpliCol nor the runtime dependencies are needed or
+consulted.
+
+To regenerate the packs, manually dispatch
 `.github/workflows/release-prepared-models.yml`. Its dedicated backend entry
-point creates a temporary release-version bootstrap wheel with both package
-payloads and the auxiliary store removed. That wheel is explicitly marked
+point creates a temporary release-version bootstrap wheel with the package
+payloads and the release store removed. That wheel is explicitly marked
 `publishable: false` and
 `release_prepared_model_bootstrap: true`, requires an exact clean Git revision,
 and is rejected by the ordinary release artifact audit. It exists only long
-enough to run the architecture-local producer.
+enough to run the architecture-local producer, which compiles both models into
+portable JIT O2 bundles.
 
-The producer writes `mode: release`, an explicit null candidate fingerprint,
-the producing package version, and a source identity derived only from
-`dependencies/release-lock.toml` and canonical `Cargo.lock`. Producer version
-is provenance: a pack may be reused by a later patch release when its schema,
-compiler, model-source, dependency, and application ABI identities all match.
-The workflow writes each pair below `release_assets/prepared_models` in its upload, then
-uploads it for review; it cannot commit, publish, or mutate the repository.
-Both architecture pairs must be committed to the source-only store in a later
-reviewed change before an ordinary release build can succeed.
+The metadata record `build_contract.mode = "release"` and the producing package
+version. The producer version is provenance: a pack may be reused by a later
+patch release when every identity above matches. The workflow writes the packs
+of its architecture below `release_assets/prepared_models` in its upload; it
+cannot commit, publish, or mutate the repository. The packs of both
+architectures are committed to both stores, in the same files, in a reviewed
+change. The bundles are portable: the committed `x86_64` and `aarch64` files are
+the same bytes. Regenerate the self-test artifacts of
+`src/pyamplicol/assets/selftest*` in the same change when the runtime physics
+version or their generation changes; `tools/release/prepare_selftest_fixture.py`
+prepares the portable tree artifact.
 
 ## Wheel Contents
 
@@ -101,7 +153,8 @@ The wheel contains:
 - model assets with their provenance and content manifest;
 - packaged examples, an empty profiling-campaign workspace, and
   Python/C11/C++17/Fortran 2008/Rust 2021 API templates;
-- direct-JIT f64 self-test data;
+- the self-test artifacts (a portable direct-JIT f64 tree, an electroweak
+  virtual and a loop-induced process);
 - license and third-party notice files;
 - the target-specific Rusticol C ABI archive, C/C++ headers, Fortran module
   source, SDK configuration, and relative link metadata.
@@ -112,7 +165,12 @@ The installed SDK layout is:
 pyamplicol/_sdk/
   include/rusticol.h
   include/rusticol.hpp
+  include/rusticol_virtual.h
+  include/rusticol_virtual.hpp
+  include/pyamplicol_umami_virtual_v1.h
+  include/umami.h
   fortran/rusticol.f90
+  fortran/rusticol_virtual.f90
   rust/rusticol.rs
   lib/librusticol_capi.a        (lib/librusticol_capi.a.xz in distribution wheels)
   config.py
@@ -141,20 +199,19 @@ the package features that verify those payloads against accidental mutation.
 ## Source Distribution
 
 One retained source distribution is the source of all release wheels. It must
-build with `python -m pip install .` using release-locked published
-packages/crates and contain:
+build with `python -m pip install .` using the release-locked packages and
+crates and contain:
 
 - Python/Rust/build sources and lockfiles;
 - schemas, tests, examples, user documentation, and release tooling;
 - the README, licenses, and third-party notices.
 
-The canonical package paths in the retained sdist contain only the validated
-release pairs. The auxiliary `release_assets` store and the candidate package
-payloads are absent, so building a wheel from that sdist validates and reuses
+The package paths in the retained sdist contain the validated release packs. The
+`release_assets` store is absent, so building a wheel from that sdist validates and reuses
 the canonical release payload without a second projection.
 
 The sdist excludes dependency checkouts, contributor setup, local candidate
-inputs, the auxiliary release source store, generated process outputs, build
+inputs, the release store, the development documentation, generated process outputs, build
 products, caches, local environments, development histories, raw campaign
 data, and rendered report PDFs.
 
@@ -210,8 +267,8 @@ permissions. Every wheel is built from the one retained sdist. The manylinux
 job also builds a comparison wheel from the checkout and requires the same
 filename, version, tags and target; the macOS jobs build the sdist wheel only
 (`--skip-checkout-wheel`): two native builds do not fit the six-hour job limit
-on `macos-15-intel`, and the sdist wheel's own audit pins the same fields. A separate manual publishing workflow downloads the successful
-validated inventory, verifies the expected platforms and non-candidate version,
+on `macos-15-intel`, and the sdist wheel's own audit pins the same fields. A
+separate manual publishing workflow downloads the successful validated inventory, verifies the expected platforms and non-candidate version,
 and publishes through a protected TestPyPI or PyPI environment using OIDC
 Trusted Publishing. Only that final job receives `id-token: write`.
 

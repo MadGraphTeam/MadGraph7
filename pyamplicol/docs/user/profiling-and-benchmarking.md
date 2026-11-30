@@ -77,8 +77,7 @@ current resident size at the start of the profiled region through
 `/proc/self/clear_refs`, so it is the region's own peak. On macOS and the BSDs
 (`getrusage` `ru_maxrss`), and where the reset is refused, only the process
 lifetime's peak is known: it is the region's when the region raised it, else
-the row shows the bound, `<= 2.21 GiB`. The tree runtime profile is binary64
-only; a loop artifact's profile shows `peak RAM` per backend as a column of
+the row shows the bound, `<= 2.21 GiB`. A loop artifact's profile shows `peak RAM` per backend as a column of
 its runtime table and the reference precision's time as a multiplier,
 `2.2 ms (dd x15)` (`--ground-truth`; see
 [Profile](command-line-interface.md#profile)). `pyamplicol profile` (and its
@@ -253,8 +252,8 @@ arb:60`; a point a backend refuses in binary64 measured with its
 best-effort value at its true digits; only a point with no binary64 value
 ranked at 0 digits), with the accuracy of the default estimate against
 that truth (one default rotation on NinjaRS's points; one default rotation and
-the rescaled reduction-direction check on TIRust's points) (the measure of MadLoop, arXiv:1103.0621 sect. 3.4, and
-arXiv:1405.0301). The definitions, flags and JSON are in the
+the rescaled reduction-direction check on TIRust's points) (the measure
+of MadLoop, arXiv:1103.0621 sect. 3.4, and arXiv:1405.0301). The definitions, flags and JSON are in the
 [command-line guide](command-line-interface.md#profile). The runtime is one
 fully optimistic pass per point (unchecked reduction, no checks, refused
 lanes rescued; `--no-lane-rescue` times pure binary64); `--checked` times the

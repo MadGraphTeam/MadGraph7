@@ -45,16 +45,20 @@ run repeatedly. Omit those fields when runtime selection is wanted.
 On-the-fly does not use generation-time specialization: `warm_up(...)` builds
 the runtime-selected family and retains only the most recently selected one.
 
+The default is `auto`: recurrence for a tree request, compiled for a strict or
+graded one ([colour accuracy](#color-accuracy-and-lc-flow-layout)), and
+`loop_recurrence`, the only one-loop mode, for a one-loop request.
+
 | Mode | What generation writes | Best starting point | Model requirement |
 | --- | --- | --- | --- |
 | `recurrence` | Compact current-recursion schedules over prepared local kernels | Default; scalable general-purpose generation and runtime | A compatible prepared model bundle |
 | `compiled` | Process-local stage DAG evaluators | Self-contained compiled processes and direct backend experiments | Portable model IR is sufficient |
-| `eager` | Compact process DAG invocation tables over prepared local kernels | Compare process DAG scheduling while reusing model kernels | A compatible prepared model bundle |
+| `eager` (being deprecated) | Compact process DAG invocation tables over prepared local kernels | Existing eager workflows only | A compatible prepared model bundle |
 | `on-the-fly` | A compact process seed; the requested query family is built on first use | High-multiplicity LC single-flow/helicity-sum work with an explicit cold warm-up | A compatible prepared model bundle |
 
 ### Recurrence
 
-Recurrence is the global default. Generation writes compact current schedules
+Recurrence is the default for tree requests. Generation writes compact current schedules
 and references only the prepared model kernels needed by the process. It is the
 recommended first choice for the wheel-owned built-in Standard Model:
 
@@ -139,7 +143,8 @@ next evaluation without regenerating the process output.
 Declaring [Born Correlations](../correlators.md) is an explicit exception to
 the independent mode/accuracy choices: the current path selects generic
 `compiled` amplitudes, a complete full-colour basis, and `direct` contraction.
-Requested LC/NLC/full accuracy selects the inserted colour matrices; requested
+The requested accuracy (LC, NLC, full, `strict-lc` or `strict-nlc`) selects the
+colour matrices of the correlated and of the ordinary values; requested
 settings are preserved alongside the effective generation adjustments.
 Recurrence, eager, OTF and FFT correlation executors are not implemented.
 
@@ -154,7 +159,18 @@ spin vectors.
 
 ### Eager
 
-Eager mode writes compact DAG invocation tables and applies prepared local
+Eager mode is being deprecated; use recurrence, compiled or on-the-fly for new
+work. What it does not serve is refused with a typed error that names the modes
+that do:
+
+- a fixed colour-sector selection other than the leading sectors
+  `0, ..., k-1`, and any subset of sectors whose leading-colour traces are
+  folded with their reflections or that hold closed gluon traces;
+- processes whose trees close external gluons into a colour singlet beside two
+  or more open colour lines;
+- squared-coupling-order splits (`evaluate_orders`, `--orders`).
+
+It writes compact DAG invocation tables and applies prepared local
 kernels directly at runtime:
 
 ```console
@@ -324,7 +340,10 @@ pyamplicol generate "d d~ > z g g g" artifacts/ddbar_z3g_ufo \
 ```
 
 A missing or incompatible pack fails explicitly; configuration never falls
-back from recurrence/eager/on-the-fly to compiled mode.
+back from recurrence/eager/on-the-fly to compiled mode. A bundle of another
+build is refused in every mode, compiled included: run `pyamplicol model compile`
+again (see
+[Artifacts and prepared models of earlier builds](artifacts-and-portability.md#artifacts-and-prepared-models-of-earlier-builds)).
 
 ## Color accuracy and LC flow layout
 
@@ -335,8 +354,10 @@ For ordinary Born evaluation, execution mode is independent of color accuracy:
 | `lc` | One physical leading-color flow per resolved color entry |
 | `nlc` | One contracted color entry per helicity |
 | `full` | One contracted color entry per helicity |
+| `strict-lc`, `strict-nlc` | The formal 1/N_c expansion: one contracted entry per helicity and N_c degree; compiled mode only |
 
-LC also has two complete-coverage layouts:
+`color.graded = true` splits a full-colour tree by N_c degree in the same way,
+also in compiled mode only. LC also has two complete-coverage layouts:
 
 | Layout | Optimized workload |
 | --- | --- |
@@ -429,7 +450,7 @@ pyamplicol profile  --card qq_z6g_eager_jit_o2.toml
 ```
 
 These are intentionally explicit comparison cards: recurrence JIT O2, compiled
-JIT O3, and eager JIT O2. Generation and profiling can be substantial for six
+JIT O3, and eager (being deprecated) JIT O2. Generation and profiling can be substantial for six
 final-state gluons; use the primary Z+jet example for a quick functional
 check.
 
@@ -459,10 +480,10 @@ the first generation of a model fills it, later ones read it. A dry run fills it
 too, but only when the compiled model is already cached (a dry run never
 compiles a UFO or JSON model; a first generation compiles it). On
 `e+ e- > g g g` with `loop_qcd_qed_sm_Gmu` the whole public generation takes
-about 50 s with the cache empty or off and about 45 s with it filled, against
-about 94 s before the preparation was shared; its model preparation (two
+about 50 s with the cache empty or off and about 45 s with it filled; its model
+preparation (two
 preparations: the loop-order inference and the process) takes about 15 s,
-13 s filled, against 59 s before (medians of three runs on one core of a
+13 s filled (medians of three runs on one core of a
 loaded host, the compiled model cached in every case). Most of what remains
 is the process's own generation (trees, loop families, the kernel catalogue,
 the export), which no model-level cache can prepare. The cache changes no
@@ -475,7 +496,7 @@ artifact byte.
 | First built-in-SM artifact | Recurrence + JIT O2 (defaults) |
 | Raw JSON/UFO model without a prepared pack | Compiled mode, or prepare a pack first |
 | Spin-/colour-correlated Born quantities | Declare correlations; LC/NLC/full, complete direct compiled generation, grouped Python exact or native binary64 evaluation |
-| Reuse prepared kernels with process tables | Eager + the pack's backend |
+| Strict or N_c-graded tree colour | Compiled (chosen by `auto`) |
 | Keep a high-multiplicity LC artifact compact and repeatedly run one selected flow | On-the-fly + an explicit one-point warm-up |
 | Cross-architecture release-host movement | Compiled all-JIT O1/O2 artifact, or eager/recurrence with a prepared JIT O2 pack |
 | One-flow/helicity-sum LC runtime | `topology-replay` |

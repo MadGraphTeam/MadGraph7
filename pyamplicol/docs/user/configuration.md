@@ -165,25 +165,25 @@ vertices left without a coupling. The compile records what it removed.
   current values of runtime parameters, and one that is zero only in binary64
   or cannot be reduced (for example the square root of a non-square, or a
   model function the expansion cannot evaluate).
-- **Scope (a behaviour change):** the refusal covers the whole model in that
-  scheme, including processes that never meet those couplings. On the shipped
-  models this is only `loop_sm` with the card `test`, which zeroes the Yukawa
-  inputs while the b and t masses are not zero. Every complex-mass process on
-  that card is now refused, including `u u~ > e+ e-`, which worked before
-  because it meets none of the 8 revived couplings. With `simplify = false` it
-  gives identical values. No shipped default card is affected.
+- **Scope:** the refusal covers the whole model in that scheme, including
+  processes that never meet those couplings. On the shipped models this is only
+  `loop_sm` with the card `test`, which zeroes the Yukawa inputs while the b and
+  t masses are not zero: every complex-mass process on that card is refused,
+  including `u u~ > e+ e-`, which meets none of the 8 revived couplings. With
+  `simplify = false` it is served. No shipped default card is affected.
 - **Remedy:** `simplify = false` for that model, or a restriction card under
   which the couplings vanish in that scheme too.
-- **Older compiled and prepared models:** a model compiled or prepared from a
-  simplified UFO or JSON source by a pyAmpliCol that did not record every
-  removed coupling is refused for new generation. Compile or prepare it again
-  from its source. Artifacts already generated still load and evaluate.
+- **Compiled and prepared models of earlier builds** are refused: compile or
+  prepare them again from their source. Artifacts of earlier builds are refused
+  too
+  ([Troubleshooting](troubleshooting.md#an-artifact-from-an-earlier-build-is-refused)).
 
 ## Model caches and the one-loop preparation cache
 
 `[model] cache = true` (the default; `--no-model-cache` turns it off) reuses
-compiled models keyed by the source's contents, the compile options and the
-toolchain. The cache root is `[model] cache_dir` when set, else
+compiled models keyed by the source's contents, the restriction file that is
+read, the compile options, the toolchain and pyAmpliCol's own code (an upgrade
+compiles every model once more). The cache root is `[model] cache_dir` when set, else
 `$PYAMPLICOL_CACHE_DIR/models`, else the per-user cache's `models` directory
 (`~/.cache/pyamplicol/models` on Linux, `~/Library/Caches/pyamplicol/models` on
 macOS).
@@ -213,8 +213,8 @@ loop_preparation_cache = true   # default
 - **Key.** A SHA-256 of the model *as the generation sees it* (its records
   and metadata: the restriction card's contents, the loop model declaration,
   `[loop.preparation]`, the mass scheme), `model.simplify`, the entry schema
-  and the code identity: the pyAmpliCol version, a digest of the first-party
-  sources that form and read the program, the Python version, Symbolica
+  and the code identity: the pyAmpliCol version, a digest of its sources, the
+  native build's input digest, the Python version, Symbolica
   (its distribution and module versions and its extension module's size and
   modification time) and ufo-model-loader. Editing the model, its card or
   pyAmpliCol therefore never reuses a stale entry: it writes a new one.
@@ -504,7 +504,7 @@ random points, the chance that it drops a row that is not zero is at most
 `[generation] helicity_filter_failure_probability` (default `1e-12`; `0`
 drops nothing and skips the test); the bound does not cover the rare case
 where the prime itself divides a coefficient built from the model's
-constants (see the developer design notes, loop_v2 DESIGN §7.13). Rows are
+constants. Rows are
 dropped only when the process has no counterterm contribution (no R2 or UV
 counterterm vertex reaches it, e.g. g g > h a); otherwise every row stays
 live and the test is not run. It never drops every row of a process. The
@@ -707,7 +707,7 @@ not through the generation card or declaration file.
 
 ```toml
 [evaluator]
-execution_mode = "compiled"     # recurrence, compiled, eager, on-the-fly
+execution_mode = "compiled"     # auto (default), recurrence, compiled, eager, on-the-fly
 backend = "jit"                 # jit, asm, cpp
 batch_size = 128
 
@@ -722,11 +722,16 @@ compress = "auto"               # true for compiled JIT O2; false for other mode
 | --- | --- |
 | `recurrence` | Compact current-recursion schedules over prepared local kernels. |
 | `compiled` | Process-wide stage evaluators compiled during generation. |
-| `eager` | Compact DAG invocation tables over prepared local kernels. |
+| `eager` | Compact DAG invocation tables over prepared local kernels. This mode is being deprecated. |
 | `on-the-fly` | A compact process seed; the selected LC query family, or contracted NLC/full family, is constructed on first use. |
 
-`recurrence` is the default. Eager, recurrence, and on-the-fly require a
-compatible prepared `.pyamplicol-model` kernel pack; `built-in-sm` selects the
+`auto` is the default: it takes `recurrence` for a tree request, `compiled` for
+strict or graded tree colour, and the one-loop engine (recorded as
+`loop_recurrence`) for a one-loop request, which takes no other mode. Use
+`compiled`, `recurrence` or `on-the-fly` in place of `eager`: what the eager mode
+does not serve is refused with a typed error that names the modes that do.
+
+Eager, recurrence, and on-the-fly require a compatible prepared `.pyamplicol-model` kernel pack; `built-in-sm` selects the
 packaged JIT O2 pack automatically. Raw JSON/UFO model IR normally uses
 `compiled` unless you first create a prepared bundle.
 
@@ -960,7 +965,7 @@ The settings of a loaded one-loop runtime (its reduction backend, carrier,
 pole selection, failure policy, stability checks, threads, ...) are supplied
 the same way in every interface: as keywords or flags one by one, or together
 in a short **runtime-options TOML**, a file with an `[evaluation]` table
-(example: [`examples/data/runtime_options.toml`](../../examples/data/runtime_options.toml)):
+(example: [`examples/data/runtime_options.toml`](https://github.com/MadGraphTeam/pyamplicol/blob/main/examples/data/runtime_options.toml)):
 
 ```toml
 [evaluation]
@@ -1110,8 +1115,7 @@ load.
 one-loop runtime uses: every native pool of the runtime (the load's parallel
 plan decode and every executor of its evaluations, in every carrier, the
 lane rescue's and the extended carriers' reductions included) runs on at most
-`N` workers. Unset (the default), nothing changes from before the option:
-rayon's rule, `RAYON_NUM_THREADS` when set, else every core the process may
+`N` workers. Unset (the default), it is rayon's rule: `RAYON_NUM_THREADS` when set, else every core the process may
 use (its affinity mask and its cgroup CPU quota,
 `std::thread::available_parallelism`). Precedence: `threads` >
 `RAYON_NUM_THREADS` > every usable core.
@@ -1170,8 +1174,7 @@ use (its affinity mask and its cgroup CPU quota,
   after every call): during a call it holds about 15 MB on
   `g g > g g g g`, and up to about 50 MB in a checked call that reaches
   arbitrary precision (the reduction-direction checks and the lane rescue:
-  on 16 threads such a `g g > h g g` call peaks at about 3.3 GB, 0.8 GB
-  above the previous version's). With TIRust a worker's own engine is small
+  on 16 threads such a `g g > h g g` call peaks at about 3.3 GB). With TIRust a worker's own engine is small
   (its workspaces of the plans it meets, built when first needed: a few MB;
   the plans themselves are shared); most of a worker's memory is
   TIRust's own per-thread working state of its method choice (the
@@ -1237,8 +1240,8 @@ loop-induced ones. The per-diagram legacy engine was
 removed: a card, override or command line naming `loop.engine` (or
 `--loop-engine`) is refused ("configuration field 'loop.engine' was removed
 ..."), and an artifact of the legacy engine (`rusticol.loop-runtime.v3`) is
-refused at load and inspection with the reason; regenerate it. Its UV and R2
-counterterms come from the same tree recursion as the Born, over the model's
+refused at load and inspection with the reason; regenerate it. The engine's UV
+and R2 counterterms come from the same tree recursion as the Born, over the model's
 counterterm vertices (no counterterm diagram is listed either): every
 counterterm vertex of the model, two-point ones included, is an ordinary tree
 vertex inserted exactly once per contribution, within the requested coupling
@@ -1278,6 +1281,25 @@ under every selection, and `"none"` saves the pole work. The CLI spells these
 `--poles {all,none,uv,ir}`,
 `--stability-rotation SPEC` (repeatable), `--stability-rotations COUNT`,
 `--stability-reduction-direction` and `--stability-rescaled`.
+
+#### Accuracy of a binary64 evaluation
+
+An evaluation without stability checks makes no statement about the accuracy of
+its value: its status is `success` also where binary64 has lost digits. That
+happens in extreme kinematics:
+
+- forward or backward scattering, below about |t|/s = 1e-5 in the
+  centre-of-mass frame. `g g > a g` (default reduction) is off by 2e-6 relative
+  at |t|/s = 1e-5, 5e-4 at 1e-6 and 2e-2 at 1e-7;
+- frames boosted by 200 or more relative to the centre of mass. The same process
+  at |t|/s = 0.3 is off by 4e-6 at a boost (gamma) of 200 and 3e-4 at 1000.
+
+(One point each, against 60 digits.) The stability checks above flag these
+points: at each of them the estimate is larger than the error (much larger in
+the boosted frames). What to do: ask for the checks, evaluate events in their centre-of-mass frame, and evaluate a flagged
+point with `arithmetic = "double-double"`, which is right to 1e-15 at every point
+quoted here. An estimate is an estimate, not a bound
+([Python API](python-api.md), "Near-forward accuracy").
 
 #### Reduction backend
 
@@ -1405,7 +1427,7 @@ arbitrary precision, from its binary64 coefficients and its kinematics
 rebuilt in that carrier, in the checked and the unchecked mode alike
 ([Python API](python-api.md), "Lane rescue of refused reduction lanes").
 `false` leaves such a lane to fail its point: pure binary64 evaluations,
-bitwise and failure for failure as before (e.g. to time binary64 alone over
+failures included (e.g. to time binary64 alone over
 the points that survive it). The standalone SDKs rescue by default too, and
 `rusticol_virtual_set_lane_rescue(handle, 0)` turns it off
 ([native APIs](native-apis.md)). Lanes a backend accepts are never rescued,
@@ -1452,7 +1474,7 @@ would treat a smaller one as zero and an invariant that close to a squared mass
 as on that shell. A `double` evaluation never applies these: a loop whose
 squared masses or invariants at a point fall in that window (a keV-scale
 internal mass in GeV, the electron mass in TeV) is reduced by the exact generic
-binary64 engine instead, so these comparisons no longer depend on the units;
+binary64 engine instead, so these comparisons do not depend on the units;
 only the cost of those loops changes.
 The exact engine uses Symbolica in the native code, under pyAmpliCol's package
 key, so a v2 binary64 evaluation with such a loop needs the key, which other v2
@@ -1556,9 +1578,9 @@ kinematics_improvement_binary64 = false  # true: also improve binary64 evaluatio
 * `"off"`: no improvement in any carrier (each result records `"off"`).
   Leave the improvement on above binary64: switched off there, a
   near-forward point given in binary64 can be served far off **without any
-  flag** (measured 2026-11-10, development host: g g > z z at theta = 1e-4,
-  double-double, `"auto"`: a relative error of 5.25, no stability check or guard
-  flagging it; correct with the default improvement), because the rotation
+  flag** (g g > z z at theta = 1e-4, double-double, `"auto"`: a relative error
+  of 5.25, no stability check or guard flagging it; correct with the default
+  improvement), because the rotation
   checks and the fallback guard act on the same inexact point.
 
 The shells are exactly the masses the evaluation binds for the external
@@ -1635,7 +1657,7 @@ evaluation. Every lane records the per-leg relative defect
 (`VirtualLaneDiagnostic.mass_shell`: |p^2 - m^2| / m^2, massless
 |p^2| / (E^2 + |p|^2)). This is a shell-consistency screen, not an error
 bound on the amplitude. Points on their shells are served unchanged, bit for
-bit; a point supplied to 1e-10 is served as before at binary64 cost. The
+bit; a point supplied to 1e-10 is served at binary64 cost. The
 native SDKs do not run the screen yet (their diagnostics carry no such mark).
 
 What counts as a double-precision evaluation is the carrier: binary64
@@ -1905,8 +1927,7 @@ check, not by construction (UV finiteness then also needs consistent inputs,
 e.g. the top Yukawa `ymt` at the top mass `MT`). An electroweak process
 records which definition its `"uv"` and `"ir"` parts use in its conventions
 (`Runtime.inspect()["conventions"]["pole_split"]`: `"regulators"`, or
-`"remainder"` with a regulator fixed); an electroweak artifact without that
-entry predates this split and uses the remainder: regenerate it. This costs
+`"remainder"` with a regulator fixed). This costs
 one more pass of the tree program per point in `"uv"` and `"ir"`, also for
 correlated and resolved outputs (g g > t t~ with QCD and QED corrections:
 about 3.1 against 2.1 ms per point under `"all"`, binary64, one thread). In
@@ -1930,8 +1951,6 @@ The selection is a runtime option: the same artifact serves all four (it stores
 the companion plan of its certified-scaleless loop families, which only `"uv"`
 and `"ir"` evaluate; they cost about 1 % (u u~ > e- e+ g g), 7 % (g g > g g g)
 and 13–18 % (g g > g g g g) more than `"all"`).
-An artifact written before the split is refused at load with a request to
-regenerate it.
 
 Stability estimates follow the selection. With `"uv"`, request at least one
 rotation check (`rotations` or `rotation_count`) to bracket the selected single
@@ -1990,12 +2009,14 @@ whose source declares no such gauge is refused) and need zero widths in
 their trees (see Widths below). Catani's QCD pole prediction needs the
 strong coupling parameter described above (`ir_poles` is absent otherwise;
 `poles = "ir"` still selects the computed virtual's poles).
+
+#### What a [QCD] request contains
+
 A `[QCD]` request (`loop_coupling_orders = ["QCD"]`) serves the loops of the
 model's QCD loop species (MadLoop's `[virt=QCD]` selection). Where the Born of a
 squared-order sector joins its quark lines in more than one way (`u d > u d h`
 at `QCD=0`: a Z or a W between the lines; `u s > d c g`: the gluon on either
-line), this is not the complete order-alpha_s correction of that sector. The
-dry run, generation, `check`, `inspect` and `Runtime.inspect()` (`notices`) say
+line), this is not the complete order-alpha_s correction of that sector. The dry run, generation, `check`, `inspect` and `Runtime.inspect()` (`notices`) say
 so. Completeness needs the electroweak particles in the loops as well: for the
 Standard Model, the joint `["QCD", "QED"]` correction of `loop_qcd_qed_sm` at
 full colour, selecting the squared order. That request has the admission
@@ -2028,6 +2049,43 @@ accuracy = "full"
 [generation]
 output = "artifacts/vbf"
 ```
+
+#### Parameters that select a counterterm's form
+
+A UFO counterterm can have one expression where a parameter is zero and another
+where it is not (`cond(MB, 0, ...)`, `reglog(MB**2/MU_R**2)`), and the massless
+counterterm is not the limit of the massive one. A generated artifact holds the
+nonzero form of every such expression in adjustable parameters. Where that
+expression vanishes, the request is refused with the key
+`counterterm-parameter-branch`, which names the parameters and their values:
+
+- **At generation**, when the card in use makes it vanish. With
+  `simplify = false`, `loop_sm` keeps `MB` and `MC` adjustable while its cards set
+  them to zero (`MC` on the default card, both on `no_b_mass`), so `u u~ > d d~`
+  with `["QCD"]` is refused. With `simplify = true` (the default) the card's zero
+  masses are constants and the request is served.
+- **At a binding**, in every runtime: `Runtime.load(..., model_parameters=...)`
+  and `set_model_parameters` in Python, `rusticol_virtual_open` and
+  `rusticol_virtual_update_parameters` in C (status 1), `open` and
+  `update_parameters` in Rust. A refused update changes nothing.
+- **At a point**, for an expression in the renormalisation scale, or one that the
+  evaluation's precision cannot tell from zero (a higher precision serves it).
+  The call succeeds and the other points are served; the refused point has no
+  value, status `failed` and the reason in its diagnostics (with
+  `on_failure = "raise"` the call raises).
+
+The remedy is to fix the parameter at generation; the message holds the line to
+paste:
+
+```toml
+[loop.preparation]
+fixed_parameters = { MB = "0", MC = "0" }
+```
+
+(on the default card only `MC` is zero), or to keep it nonzero. To serve both a zero and a nonzero mass, generate two
+artifacts.
+
+#### What the engine does not admit
 
 What the engine does not admit fails at generation with a typed error that
 names the rule, for example:
@@ -2064,10 +2122,7 @@ names the rule, for example:
   vertex whose couplings vanish identically at the restriction (decided from
   their values: e.g. the W vertices of the off-diagonal CKM elements at the
   diagonal-CKM default restriction of `loop_qcd_qed_sm_Gmu`) is simply no
-  loop vertex, so `g t > t u u~` with QCD and QED corrections passes the loop
-  catalogue (it is then refused at native export with "plane-mismatch" at
-  its `UV_GTTLEW` counterterm, as `g g > t t~` is, see the stored programs
-  below). Choose a restriction under which the vertex's couplings vanish
+  loop vertex. Choose a restriction under which the vertex's couplings vanish
   exactly or one that keeps it, or veto or bound it out of the loops;
 - fermions outside the loop sign rule: vertices joining two or more fermion
   lines (four-fermion contact vertices: "a loop vertex joins more than one
@@ -2217,12 +2272,12 @@ mass parameter squared (the complex pole mass is only propagated). An
 external mass that runs with the renormalisation scale (none in the shipped
 models) has no shell before the point's scale is known: automatic point
 generation is refused for it (give the momenta). Loading an artifact whose
-stored validation point is off the masses it binds (generated by 1.0.3 or
-older with an external mass fixed to another value than the model's) is
-refused by the Python runtime (`Runtime.load`) with a request to regenerate
-it, and the standalone flat-point drawer refuses a loop validation record
-without bound masses; the native SDKs' open performs no such check (an old
-bundle must be regenerated by its owner).
+stored validation point is off the masses it binds is refused by the Python
+runtime (`Runtime.load`) with a request to regenerate it, and the standalone
+flat-point drawer refuses a loop validation record without bound masses; the
+native SDKs' open performs no such check.
+
+#### Complex-mass scheme
 
 A resonant particle needs the complex-mass scheme, MG5_aMC's `set
 complex_mass_scheme True`:
@@ -2267,7 +2322,11 @@ MadLoop CMS on `e- e+ > mu- mu+` with all, some and none of the widths zero;
 where MadLoop's double and quadruple precision disagree, pyAmpliCol's
 precisions agree with each other and with one of them). In double-double a width must
 stay at least 1e-150 of its mass, or be zero (`complex-mass-master` otherwise,
-a model-parameter error naming the plan mass). An evaluation
+a model-parameter error naming the plan mass).
+
+#### Run-time parameters of a loop artifact
+
+An evaluation
 (the Python API and the native SDKs alike) refuses an empty parameter name, a
 value that is not a finite decimal number (a number, or ASCII decimal text:
 surrounding whitespace and underscores are ignored, fractions and non-ASCII
@@ -2291,6 +2350,8 @@ alone. Colour- and spin-correlated and helicity-resolved evaluations of such a
 model take one scale per call: a batch of several scales is refused with a
 `ValueError` naming the scale-dependent couplings, constants or masses (call
 them once per scale).
+
+#### What a loop artifact stores
 
 A v2 artifact stores its whole program: the loop plan and its per-point tree,
 Born, counterterm and parameter programs (`point_inputs = "native-v2"`), the

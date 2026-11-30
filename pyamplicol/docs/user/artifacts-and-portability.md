@@ -87,11 +87,7 @@ A one-loop artifact records the leading-colour selectors of its card
 (`reference_color_order`, `max_color_sectors`, `selected_color_sector_ids`,
 when the card sets one) with each process's runtime-bearing request: they
 decide how a process served through a leg mapping numbers its colour flows,
-so two artifacts that differ only in them differ in identity. An artifact
-written before they were recorded there reads them from its declared
-effective configuration, after checking that payload's digest; if it cannot
-be verified, a mapped process's flow ordinals are refused (flow IDs keep
-working).
+so two artifacts that differ only in them differ in identity.
 
 ```python
 from pyamplicol import Runtime
@@ -103,9 +99,47 @@ print(runtime.artifact_id)
 This content label answers “is this the same declared runtime payload?” It does
 **not** answer “who published this artifact?”
 
-Artifacts must explicitly carry the current identity-contract marker and
-runtime ABI. Old internal process-artifact formats are not automatically
-migrated; regenerate them with the current pyAmpliCol version.
+## Artifacts and prepared models of earlier builds
+
+Process artifacts and prepared-model bundles carry the format numbers of the
+build that wrote them, the runtime physics version among them (2 in this
+build). A reader accepts exactly its own numbers and its own package version,
+and refuses anything else, older or newer. An artifact is refused wherever it
+is opened (`Runtime.load`, `inspect`, `evaluate`, `profile`, `check`, the native
+APIs). A bundle is refused by `model inspect` and by generation in every
+execution mode, before anything is written. The message names the writer, for
+example:
+
+```text
+this artifact was written by pyAmpliCol 1.0.3 (source revision 0123abc…) with
+runtime physics version 1 (this pyAmpliCol reads version 2); this pyAmpliCol
+1.0.3 does not read it: regenerate the artifact with pyAmpliCol 1.0.3
+
+this prepared-model bundle was written by pyAmpliCol 1.0.3 (native build inputs
+6aa6…) with runtime physics version none; this pyAmpliCol 1.0.3 does not read
+it: regenerate the bundle with pyAmpliCol 1.0.3 (pyamplicol model compile)
+```
+
+The version string alone does not decide: earlier 1.0.3 development builds wrote
+runtime physics version 1. In Python the refusal of an artifact is a
+`CompatibilityError`; the C APIs return their runtime-error status with the
+message in the last-error text.
+
+Nothing is converted. What to do:
+
+| You have | Do |
+| --- | --- |
+| A process artifact (tree, one-loop or loop-induced) of an earlier build | Generate it again. |
+| A `.pyamplicol-model` bundle of an earlier build | `pyamplicol model compile SOURCE MODEL.pyamplicol-model` |
+| The shipped `built-in-sm` or `built-in-sm-heft` | Nothing: the package ships both bundles for this build, for x86-64 and AArch64. |
+| A saved compiled-model file (`.pyAmplicol-model.json`) of other code | Compile the model again: the file is refused with "regenerate the model". |
+| Cached compiled models, counterterm lowerings or one-loop preparations | Nothing: they are rebuilt when needed. |
+
+The three caches are keyed on the code that formed their entries: the package's
+Python sources and the data they read, and the inputs of the native build. The
+key contains no path, host or target, so a compiled model saved on Linux is read
+on macOS; an entry formed by other code is a miss. The model cache's key also
+holds the restriction card that is applied.
 
 ## Generation statistics
 
@@ -120,13 +154,13 @@ says what each one measures). They are report-only metadata outside the
 runtime identity: recording them leaves `artifact_id` unchanged, and readers
 that do not know them ignore them. `phase_timings_seconds` next to them keeps
 the detailed timings known when the payloads were written (per-process
-sub-steps included). Artifacts written before pyAmpliCol recorded the
-statistics have none; `inspect` shows `-` for them.
+sub-steps included). `inspect` shows `-` for an artifact without them.
 
 ## Fast loading versus an explicit checksum audit
 
 Normal loading validates the inexpensive authoritative boundary:
 
+- the writer: its package version and every format number;
 - JSON/schema and identity-contract shape;
 - confined relative paths and references;
 - process/runtime capability coherence;
@@ -191,30 +225,16 @@ remain host/profile-specific.
 
 ### CPU requirements of SymJIT kernels
 
-The SymJIT code generator (2.27) that rebuilds JIT kernels at load needs, on
-x86-64, a CPU with **AVX and FMA3** (Intel Haswell, AMD Piledriver or newer).
-SymJIT also generates AArch64 code, but pyAmpliCol has not tested the
-relocation checks below on AArch64 (expected to hold, untested). Its x86-64
-kernels use AVX and FMA3 instructions
-even on its SSE fallback, so on an older CPU (or a virtual machine whose CPU
-model masks AVX or FMA3) they would end the process with an illegal
-instruction. pyAmpliCol refuses such a CPU when it would compile a kernel,
-with a `CompatibilityError` naming the missing feature. Generate C++
-evaluators on that host instead. Plan v4 virtual artifacts are not refused:
-on such a CPU their f64 evaluation runs the saved Symbolica states instead of
-the SymJIT applications (no licence is needed either way; values may differ
-from an AVX host in the last bits). The upstream fixes (FMA3 check, an SSE
-path without AVX instructions, no panic on a bad `symjit.toml`) are filed as
-SymJIT issues [22](https://github.com/siravan/symjit/issues/22) and
-[23](https://github.com/siravan/symjit/issues/23) with pull requests
-[24](https://github.com/siravan/symjit/pull/24) and
-[25](https://github.com/siravan/symjit/pull/25); pyAmpliCol keeps its own CPU
-check until a SymJIT release with these fixes is pinned.
-
-A `symjit.toml` in the working directory, or `SYMJIT_TOML`, is read by
-SymJIT 2.27 whenever it loads a complex kernel; if that file is malformed or
-unreadable, loading fails. Keep such files out of the directories that
-evaluate pyAmpliCol artifacts.
+pyAmpliCol compiles JIT kernels at load with SymJIT (2.28.5), and on x86-64 it
+requires a CPU with **AVX and FMA3** for that (Intel Haswell, AMD Piledriver or
+newer). SymJIT also generates AArch64 code, but pyAmpliCol has not tested the
+relocation checks below on AArch64 (expected to hold, untested). On an older
+x86-64 CPU (or a virtual machine whose CPU model masks AVX or FMA3) loading a
+JIT kernel is refused with a `CompatibilityError` naming the missing feature.
+Generate C++ evaluators on that host instead. Plan v4 virtual artifacts are not
+refused: on such a CPU their f64 evaluation runs the saved Symbolica states
+instead of the SymJIT applications (under pyAmpliCol's package key, without a
+user licence; values may differ from an AVX host in the last bits).
 
 ### C library of the receiving host
 
@@ -341,9 +361,9 @@ pyamplicol model compile models/json/sm/sm.json \
   models/ufo-sm-jit-o2.pyamplicol-model \
   --backend jit --jit-optimization-level 2
 
-pyamplicol generate 'd d~ > z g g g' artifacts/ddbar_z3g_eager \
+pyamplicol generate 'd d~ > z g g g' artifacts/ddbar_z3g \
   --model models/ufo-sm-jit-o2.pyamplicol-model \
-  --execution-mode eager
+  --execution-mode recurrence
 ```
 
 The second artifact is self-contained for supported runtime APIs.
@@ -398,7 +418,8 @@ pointer files between campaigns. See [Profiling Campaigns](profiling-campaigns.m
 | --- | --- | --- |
 | Target triple mismatch | Target-native artifact moved to a different architecture/OS. | Regenerate there or use a portable JIT artifact: compiled O1/O2, or eager/recurrence with a prepared O2 pack. |
 | Required CPU feature unavailable | Artifact was specialized beyond the destination CPU. | Regenerate with compatible settings. |
-| Old identity contract / runtime ABI | Artifact predates the current internal format. | Regenerate; there is no compatibility shim. |
+| "this artifact was written by pyAmpliCol ...", "this prepared-model bundle was written by pyAmpliCol ..." | Another build wrote it, with other format numbers or another package version. | Regenerate the artifact or the bundle with the installed pyAmpliCol; see [Artifacts and prepared models of earlier builds](#artifacts-and-prepared-models-of-earlier-builds). |
+| `specialisation-guard: binding ...` or `counterterm-parameter-branch: ...` | A model parameter was changed that generation fixed in the artifact. | Keep the parameter at its generation value, or generate at the new one; see [Parameter changes an artifact refuses](runtime-and-selectors.md#parameter-changes-an-artifact-refuses). |
 | Payload size/digest mismatch during explicit audit | Files changed or transfer was incomplete. | Restore from a trusted source or regenerate. |
 | PACBIN load consumes substantial memory | Container is intentionally snapshotted into anonymous read-only memory. | Size deployment memory for the artifact or generate a smaller/specialized artifact. |
 

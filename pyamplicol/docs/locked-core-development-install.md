@@ -1,3 +1,8 @@
+---
+title: "Install With a Community Wheel"
+nav_order: 16
+parent: "Development Documentation"
+---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Development install with an existing Community wheel
 
@@ -5,12 +10,12 @@ A validated full Symbolica Community wheel can be reused while building the
 native pyAmpliCol package from its checked-in Cargo manifest and lock. This
 explicit candidate lane does not configure Community sources or rebuild its
 plugins. The Python distribution version and the Rust kernel version remain
-separate: the current inputs use distribution 3.0.2 and kernel 3.0.1.
+separate: the current inputs use distribution 3.0.3 and kernel 3.0.2.
 
 ```sh
 PYAMPLICOL_PREPARED_MODEL_BOOTSTRAP=1 \
   python dependencies/install_dependencies.py --candidate \
-  --symbolica-wheel /absolute/path/to/symbolica-3.0.2-PLATFORM.whl
+  --symbolica-wheel /absolute/path/to/symbolica-3.0.3-PLATFORM.whl
 ```
 
 Use the actual platform wheel filename. Ordinary pip installs that wheel and

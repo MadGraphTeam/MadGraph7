@@ -1,14 +1,13 @@
 # Standalone virtual SDK
 
-> **Plan v4 only.** The per-diagram legacy one-loop engine was removed
-> (2026-10-29, user ruling M-QCD Q3): the SDK opens plan v4 artifacts of the
-> v2 engine; a plan v1-v3 artifact (`rusticol.loop-runtime.v3`) is refused
+> The SDK opens the artifacts of the one-loop engine: plan v4 (Born-interfered)
+> and plan v5 (loop-induced). A plan v1-v3 artifact (`rusticol.loop-runtime.v3`) is refused
 > with a compatibility error ("the legacy one-loop engine was removed ...;
 > regenerate the artifact"). A plan v4 process serves the ordinary,
 > helicity-resolved, colour-correlated and spin-correlated virtuals in
-> binary64, double-double and arbitrary precision (M-FINAL MF-SDK, below);
-> the verification policy was removed (ABI version 2) and the stability
-> rescue is the Python API's alone (user ruling Q9).
+> binary64, double-double and arbitrary precision (below). There is no
+> verification policy (ABI version 2), and the stability rescue is the Python
+> API's alone.
 
 These additive Rust/C/C++/Fortran interfaces call the same `VirtualRuntime` used by the Python
 facade. It reads ordinary verified process artifacts and needs no Python process,
@@ -66,7 +65,7 @@ selector is. `capabilities_json` names the selected process (`process_id`,
 `process`), the stored one (`representative_process_id`) and
 `external_permutation`.
 
-**Selections (loop-induced, F1; Born-interfered, lit-fc-hel).** `rusticol_virtual_evaluate_selected(handle,
+**Selections (loop-induced and Born-interfered).** `rusticol_virtual_evaluate_selected(handle,
 request, selection, &result)` (C++ `evaluate_selected` with a
 `VirtualSelection`, Fortran `evaluate_selected`, the packaged Rust wrapper's
 `evaluate_selected` with a `Selection`, the safe Rust `Runtime::
@@ -96,7 +95,7 @@ exclusive per axis, validated before evaluation, output only on success):
   colour resolution or helicity ID, in the Python API's words.
 
 A Born-interfered process selects its Born helicity rows at every colour
-accuracy (lit-fc-hel; the Python API's `evaluate(helicities=...)` and
+accuracy (the Python API's `evaluate(helicities=...)` and
 `evaluate_resolved(helicities=...)`): an ordinary call returns per point the
 selected rows' value (`helicity_by_point`: each point's own row, points
 sharing a row in one batch), a resolved call the selected rows in the

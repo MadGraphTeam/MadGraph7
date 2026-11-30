@@ -1,3 +1,8 @@
+---
+title: "One-loop QCD on loop_sm"
+nav_order: 6
+parent: "Configuration"
+---
 <!-- SPDX-License-Identifier: 0BSD -->
 
 # One-loop QCD on loop_sm, coming from MadLoop
@@ -63,10 +68,20 @@ shipped loop_sm (`u u~ > e- e+ / Z [virt=QCD]` on `loop_sm-no_b_mass`) and
 compares it with MadLoop.
 
 Vector-boson pairs with jets (`u u~ > w+ w- g`, `b b~ > w+ w- g`) agree with
-MadLoop's quadruple-precision values to about 1e-12. Earlier builds got their
-virtual wrong where one tree current takes two flavour paths (the u line of
-`u, W+, W-` through a gamma*/Z* or through a t-channel d): the loops used one
-of them only.
+MadLoop's quadruple-precision values to about 1e-12.
+
+Three things to know before using a value:
+
+- A `["QCD"]` request serves the loops of the model's QCD loop species
+  (MadLoop's `[virt=QCD]`). Where the Born of a sector joins its quark lines in
+  more than one way (`u d > u d h`, `u s > d c g`), that is not the complete
+  order-alpha_s correction. Generation, the dry run, `check` and `inspect` print
+  a notice there ([Configuration](configuration.md#what-a-qcd-request-contains)).
+- An evaluation without stability checks makes no statement about its accuracy.
+  Binary64 loses digits at strongly forward points and in strongly boosted
+  frames ([Configuration](configuration.md#accuracy-of-a-binary64-evaluation)).
+- Artifacts of earlier builds are refused at load: regenerate them
+  ([Troubleshooting](troubleshooting.md#an-artifact-from-an-earlier-build-is-refused)).
 
 ## MadLoop process syntax
 
@@ -75,15 +90,18 @@ of them only.
 | `import model loop_sm-no_b_mass` | `[model] source = "loop_sm"`, `restriction = "no_b_mass"` |
 | `generate u u~ > d d~ g [virt=QCD]` | `expression = "u u~ > d d~ g"`, `process.loop_coupling_orders = ["QCD"]` |
 | `QED=2` (Born order) | `process.max_coupling_orders = { QED = 2 }`; with `coupling_order_policy = "minimal"` the minimal Born orders are found |
-| `QCD^2==4` (squared order) | every squared-order sector is a separate partial result: read it out (`result.for_order(...)`) |
+| `QCD^2==4` (squared order) | `process.squared_coupling_orders = ["QCD^2==4"]` ([sector selection](configuration.md#squared-order-sector-selection)); without it every squared-order sector is a separate partial result: read it out (`result.for_order(...)`) |
 | `/ z` | `generation.particle_veto = ["Z"]` (internal lines, loops and counterterms) |
 | `p p > t t~` with a multiparticle label | the same expression: one artifact entry per subprocess (`p` and `j` are the model's massless quarks and gluon, so the b is in them on `no_b_mass`), each equal to its own single-process generation; load one with `Runtime.load(artifact, process="g g > t t~")` (the stable ID or the expression; the artifact records loop_sm's own spelling, `G G > t t~`, and any letter case selects it) |
-| `$ x`, `$$ x`, decay chains `a > b c, b > d e`, `@N` | not served |
+| `set complex_mass_scheme True` | `[loop.model.scheme] mass_scheme = "complex-mass"` ([Configuration](configuration.md#complex-mass-scheme)); loop_sm's W mass is derived, so fix `WW = "0"` (`cms-internal-mass`) |
+| `$ x`, `$$ x`, decay chains `a > b c, b > d e`, `@N` | not served (`madloop-syntax`) |
 | `[noborn=QCD]` (loop-induced) | `process.loop_coupling_orders = ["QCD"]` with `process.loop_induced` (`"auto"`, the default, routes a process without a Born loop-induced; generated as \|A_loop\|^2 at full colour; [configuration](configuration.md#processes-and-multiparticles)) |
 | `t > b w+ [virt=QCD]` (one-loop decay) | `expression = "t > b w+"`, `process.loop_coupling_orders = ["QCD"]`: averaged over the decaying particle's helicities and colours, its own width zero (`fixed_parameters = { WT = "0" }`), equal to MadLoop (`h > g g [noborn=QCD]` is routed loop-induced) |
 
-MG5_aMC syntax inside a process expression is refused with the key
-`madloop-syntax`, and the message names the run-card setting above.
+The annotations `[virt=QCD]` (or `[QCD]`), `[noborn=QCD]`, `QED=2`, `QCD^2==4`
+and `/ z` may also be written in the process expression, as on an MG5_aMC line:
+they are translated into the settings above
+([the table](command-line-interface.md#mg5_amc-process-syntax)).
 
 ## Restriction recipes
 
@@ -91,7 +109,7 @@ MG5_aMC syntax inside a process expression is refused with the key
 | --- | --- |
 | 4FS with tops (massive b) | `restriction = "no_widths"` (all widths zero, MB = ymb = 4.7) |
 | 5FS (massless b) | `restriction = "no_b_mass"` with `[loop.preparation] fixed_parameters = { WT = "0" }` whenever a top propagates in a tree current |
-| 5FS with a b and a t on one fermion line (`u d~ > t b~`, `u b > d t`, `g b > t w-`, `b b~ > w+ w-`) | `restriction = "no_b_mass"` with `fixed_parameters = { WT = "0" }` as above. The default restriction with `{ MB = "0", ymb = "0", WT = "0" }` gave the same virtual (binary64 to 1e-13) for the 2 -> 2 processes `g b > t w-`, `b b~ > w+ w-`, `u b > d t`, `b u > d t` and `t t~ > b b~`, but it is no general substitute: for `b b~ > w+ w- g` its virtual fails the Catani and Ward checks where `no_b_mass` passes them (an open defect of W-pair production with a jet) |
+| 5FS with a b and a t on one fermion line (`u d~ > t b~`, `u b > d t`, `g b > t w-`, `b b~ > w+ w-`) | `restriction = "no_b_mass"` with `fixed_parameters = { WT = "0" }` as above. The default restriction with `{ MB = "0", ymb = "0", WT = "0" }` gives the same virtual (binary64 to 1e-13, for example `g b > t w-`, `b b~ > w+ w-`, `u b > d t`, `t t~ > b b~` and `b b~ > w+ w- g`) |
 | massive charm | `restriction = "c_mass"` |
 | non-diagonal CKM | `restriction = "zeromass_ckm"` or `"ckm"` |
 
@@ -104,11 +122,11 @@ projector, so the massless quark's current that passed the massive one is a
 Weyl state again at its massless end. Only a vertex with both chiral
 projections (left- and right-handed couplings) between a massive and a
 massless fermion, which the shipped models do not have, is still refused at
-tree level with `dirac-weyl-closure`. The one-loop engine is
-real on-shell: a
+tree level with `dirac-weyl-closure`. The default scheme is real on-shell: a
 coloured particle with a width in a tree current (the top at every shipped
 restriction but `no_widths`) is refused with `coloured-width`, whose message
-names both recipes; widths come with the complex-mass scheme.
+names the remedies: the width fixed to zero, `no_widths`, or the
+[complex-mass scheme](configuration.md#complex-mass-scheme).
 
 ## Refusals
 
@@ -119,11 +137,13 @@ starts with a listed key and names the remedy; `pyamplicol generate
 
 | Key | Request |
 | --- | --- |
-| `madloop-syntax` | MG5_aMC syntax in the process expression |
+| `madloop-syntax` | MG5_aMC syntax that is not served (decay chains, `$`, `@N`, `[real=QCD]`, ...) |
 | `loop-induced` | no Born amplitude within the coupling-order limits (`g g > h h`, `g g > z z`, ...) under `process.loop_induced = "skip"` (the default routes it loop-induced and generates \|A_loop\|^2) |
 | `coloured-width` | a coloured particle with a nonzero width in a tree current |
+| `counterterm-parameter-branch` | a quark mass left adjustable (`simplify = false`) and zero at the card, at a run-time binding or at a point, where the request's counterterms took it nonzero: fix it, `fixed_parameters = { MB = "0", MC = "0" }` ([Configuration](configuration.md#parameters-that-select-a-counterterms-form)) |
 | `lorentz-slot-arity` | a vertex tensor whose slots do not match its particles (other than the repaired constant scalar ones) |
 | `majorana-fermion`, `multi-fermion-contact` | Majorana fermions; vertices with more than two fermions |
 
-See [UFO Model Coverage](ufo-model-coverage.md) for every one-loop refusal and
-[Configuration](configuration.md) for the v2 engine's options.
+See [UFO Model Coverage](ufo-model-coverage.md#one-loop-v2-generation-refusals)
+for the one-loop refusals by feature and [Configuration](configuration.md) for
+the one-loop options.

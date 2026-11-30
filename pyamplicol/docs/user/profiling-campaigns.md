@@ -8,8 +8,8 @@ parent: "Profiling and Benchmarking"
 
 The profiling-campaign command creates a complete, movable measurement
 workspace from an installed pyAmpliCol wheel. It is intended for controlled
-generation/runtime comparisons and for reproducing the report format used by
-the published MacBook M3 and AMD EPYC PDFs.
+generation/runtime comparisons, and produces the report PDF of the host it runs
+on.
 
 For a physicist-oriented end-to-end explanation of steering, interruption,
 retained evidence, PDF rendering, and every entry in a concrete “Best vs
@@ -176,8 +176,8 @@ deletion. Stop every active controller before using `--force`.
 Move the complete directory, not selected result files:
 
 ```console
-mv ./campaign-mac ./archive/macbook-M3-2026
-cd ./archive/macbook-M3-2026
+mv ./campaign ./archive/campaign-2026
+cd ./archive/campaign-2026
 ./steer_performance_campaign.py inspect
 ```
 
@@ -336,8 +336,8 @@ replaces only managed template files and resets:
 - known pyAmpliCol LaTeX build byproducts.
 
 It preserves unrelated destination files, a legacy `DEST/.artifacts`
-directory (which is ignored), and the recorded original-AmpliCol pointer unless
-explicitly replaced. An active campaign makes reset fail without removing
+directory (which is ignored), and the recorded original-AmpliCol and MadGraph
+pointers unless explicitly replaced. An active campaign makes reset fail without removing
 state.
 
 ## Recommended operating habits
@@ -360,4 +360,4 @@ state.
 - [Artifacts and Portability](artifacts-and-portability.md) — process-artifact portability and trust.
 - [Troubleshooting](troubleshooting.md) — campaign state, source revision, and dashboard issues.
 - [Packaged campaign guide](https://github.com/MadGraphTeam/pyamplicol/blob/main/src/pyamplicol/_profiling_campaign/TABLE_FILLING.md).
-- [Published report index](../performance_reports/README.md).
+- [Performance reports](../performance_reports/README.md).

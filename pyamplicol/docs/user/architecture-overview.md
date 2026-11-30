@@ -22,7 +22,7 @@ CLI or typed Python API
 schema-v1 configuration → model IR and process expansion
           │
           ▼
-recurrence / compiled / eager generation
+recurrence / compiled / eager / on-the-fly / one-loop generation
           │
           ▼
 schema-v3 process artifact → Rusticol runtime
@@ -61,7 +61,7 @@ Two model products have different roles:
 
 - a portable compiled-model JSON contains model IR and exact expressions;
 - a `.pyamplicol-model` bundle adds one prepared local-kernel backend for
-  recurrence or eager execution.
+  recurrence, on-the-fly or eager execution.
 
 When higher-point interactions are split into smaller kernels, model compilation
 also reduces their internal auxiliary currents. It examines every consuming
@@ -100,16 +100,21 @@ stable IDs.
 
 See [Process Selection and Permutations](process-selection-and-permutations.md).
 
-## Four generation lanes
+## Four tree generation lanes
 
-All lanes implement the same public process artifact and runtime result:
+All tree lanes implement the same public process artifact and runtime result:
 
 - **recurrence** writes current-recursion schedules over prepared local
   kernels;
 - **compiled** writes process-local stage evaluators;
-- **eager** writes compact DAG invocation tables over prepared local kernels;
+- **eager** (being deprecated) writes compact DAG invocation tables over prepared
+  local kernels;
 - **on-the-fly** writes a compact process seed and builds the selected query
   family on first use.
+
+One-loop requests (Born-interfered virtuals and loop-induced processes) have one
+lane of their own, **loop_recurrence**, with its own runtime result
+([one-loop runtimes](runtime-and-selectors.md#virtual-one-loop-artifacts)).
 
 Reusable contracted recurrence artifacts also carry one all-helicity
 physical-colour plan and a compact per-helicity row-group dispatch. The
@@ -151,8 +156,10 @@ audit is available when wanted; it is not repeated on every normal load.
 Artifacts are executable and must come from a trusted producer. Internal
 consistency hashes do not establish publisher identity.
 
-Generated artifact formats intentionally have no automatic compatibility shim.
-An old identity contract or runtime ABI fails with regeneration guidance.
+Generated artifact formats have no compatibility shim. An artifact or a
+prepared-model bundle of another build (another package version or any other
+format number) is refused, with a message that names its writer and asks to
+regenerate it.
 
 See [Artifacts and Portability](artifacts-and-portability.md).
 
@@ -190,12 +197,15 @@ All five drivers support:
 - resolved evaluation and explicit comparison with the optimized total.
 
 Python supports precision-controlled exact evaluation when retained expressions
-permit it. Native APIs expose f64 only.
+permit it. The native tree calls are f64 only; the one-loop C ABI and its
+wrappers (`rusticol_virtual.h`) also evaluate in double-double and arbitrary
+precision.
 
 Opt-in [Born Correlations](../correlators.md) use a separate Python exact
-executor over retained Symbolica states, with full-colour direct compiled
-amplitudes. This includes requests at precision 16; the native ABI and generated
-standalone drivers remain ordinary total/resolved evaluation interfaces.
+executor over retained Symbolica states, at LC, NLC, full and strict colour,
+also at precision 16. The native ABI has its own binary64 correlated calls; the
+generated standalone drivers remain ordinary total/resolved evaluation
+interfaces.
 
 See [Native APIs](native-apis.md).
 
