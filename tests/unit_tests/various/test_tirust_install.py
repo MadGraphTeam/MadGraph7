@@ -144,6 +144,21 @@ source = "git+https://github.com/alphal00p/oneloopmaster.git?rev=aaaaaaaaaaaaaaa
                        tirust_install.UPSTREAM_REVISION], commands)
         self.assertEqual(sum(command[0] == 'patch' for command in commands), 1)
 
+    def test_cargo_build_dir_is_left_to_the_environment(self):
+        # Shared build hosts may require Cargo intermediates in a site cache.
+        for build_dir in (None, str(self.root / 'site-build-cache')):
+            prefix = self.root / ('HEPTools-site' if build_dir else 'HEPTools-unset')
+            with self.subTest(build_dir=build_dir), mock.patch.dict(os.environ), \
+                    mock.patch.object(tirust_install.shutil, 'which', return_value='/bin/tool'), \
+                    mock.patch.object(tirust_install, '_run', side_effect=self.fake_run) as run:
+                os.environ.pop('CARGO_BUILD_BUILD_DIR', None)
+                if build_dir:
+                    os.environ['CARGO_BUILD_BUILD_DIR'] = build_dir
+                tirust_install.install(self.root, prefix, self.arguments, jobs=2)
+                self.assertTrue(run.call_args_list)
+                for call in run.call_args_list:
+                    self.assertEqual(call.args[3].get('CARGO_BUILD_BUILD_DIR'), build_dir)
+
     def test_local_overrides_never_change_reference_sources(self):
         oneloop = self.root / 'reference-oneloop'
         oneloop.mkdir()

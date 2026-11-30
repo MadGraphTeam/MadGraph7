@@ -390,10 +390,10 @@ def install(mg_root, prefix, arguments=(), fortran_compiler=None, jobs=None):
     environment['CARGO_TARGET_DIR'] = str(Path(
         environment.get('CARGO_TARGET_DIR', prefix / '.ninjars-build-cache')
     ).expanduser().resolve())
-    # A global Cargo build-dir may otherwise hash the temporary workspace path,
-    # defeating reuse even when CARGO_TARGET_DIR is stable.
-    environment.setdefault('CARGO_BUILD_BUILD_DIR', str(
-        Path(environment['CARGO_TARGET_DIR']) / 'build'))
+    # Cargo's build-dir (CARGO_BUILD_BUILD_DIR, or build.build-dir in a Cargo
+    # configuration) is left to the user's environment: shared build hosts may
+    # require Cargo intermediates in a site cache. Without one, Cargo keeps
+    # them in CARGO_TARGET_DIR.
     if provenance:
         # Resolve changed path sources while retaining other locked versions.
         _run(['cargo', 'metadata', '--format-version=1'], bridge, log, environment)

@@ -51,9 +51,11 @@ _tirust_find_tool typst '*-typst-0.15.1' '*-typst-*' || return 1
 _tirust_find_tool pdftoppm '*-poppler-utils-*' '*-poppler-*' || return 1
 _tirust_find_tool curl '*-curl-*' || return 1
 _tirust_find_tool wget '*-wget-*' || return 1
-export CARGO_HOME="${CARGO_HOME:-$TIRUST_MG_ROOT/.tirust-build/cargo-home}"
+# CARGO_HOME and Cargo's build-dir (CARGO_BUILD_BUILD_DIR, or build.build-dir
+# in ~/.cargo/config.toml) are left to the user's environment: shared build
+# hosts may require Cargo intermediates in a site cache. CARGO_TARGET_DIR holds
+# the final outputs, and the intermediates too when no build-dir is configured.
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$TIRUST_MG_ROOT/.tirust-build/target}"
-export CARGO_BUILD_BUILD_DIR="${CARGO_BUILD_BUILD_DIR:-$TIRUST_MG_ROOT/.tirust-build/cargo-build}"
 export XDG_CACHE_HOME="${XDG_CACHE_HOME:-$TIRUST_MG_ROOT/.tirust-build/cache}"
 export SYMBOLICA_LOCK_DIR="${SYMBOLICA_LOCK_DIR:-$TIRUST_MG_ROOT/.tirust-build/symbolica-locks}"
 export SYMBOLICA_HIDE_BANNER=1
@@ -62,7 +64,7 @@ export RUST_TEST_THREADS=1
 export CC="${CC:-$(command -v cc)}"
 export CXX="${CXX:-$(command -v c++)}"
 export FC="${FC:-$(command -v gfortran)}"
-mkdir -p "$CARGO_HOME" "$SYMBOLICA_LOCK_DIR"
+mkdir -p "$SYMBOLICA_LOCK_DIR"
 for _tirust_font in /nix/store/*-libertinus-*/share/fonts /nix/store/*-dejavu-fonts-*/share/fonts; do
     if [[ -d "$_tirust_font" ]]; then
         TYPST_FONT_PATHS="${TYPST_FONT_PATHS:+$TYPST_FONT_PATHS:}$_tirust_font"

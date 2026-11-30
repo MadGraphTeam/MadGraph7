@@ -1,10 +1,12 @@
 """Pure tests of the TIRust capture/replay tooling (no bridge, compiler or physics)."""
 import importlib.util
 import json
+import os
 from pathlib import Path
 import struct
 import tempfile
 import unittest
+from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[3]
 TOOLS = ROOT / "tools" / "tirust_capture"
@@ -119,6 +121,29 @@ class ReplayPreparationTests(unittest.TestCase):
 
     def test_vendor_bridge_has_one_production_headroom(self):
         self.assertIsInstance(prepare.production_headroom((ROOT / "vendor/tirust/src/lib.rs").read_text()), int)
+
+    def test_replay_build_leaves_cargo_build_dir_to_the_environment(self):
+        # Shared build hosts may require Cargo intermediates in a site cache.
+        with tempfile.TemporaryDirectory() as tmp:
+            sources, workspace = Path(tmp) / "sources", Path(tmp) / "replay"
+            (sources / "crates" / "iregi-rust").mkdir(parents=True)
+            (sources / "crates" / "iregi-rust" / "Cargo.toml").write_text("[package]\n")
+
+            def cargo(command, cwd, env, check):
+                binary = workspace / "target" / "replay" / "replay"
+                binary.parent.mkdir(parents=True, exist_ok=True)
+                binary.write_bytes(b"replay")
+
+            for build_dir in (None, str(Path(tmp) / "site-build-cache")):
+                with self.subTest(build_dir=build_dir), mock.patch.dict(os.environ), \
+                        mock.patch.object(prepare.subprocess, "run", side_effect=cargo) as run:
+                    os.environ.pop("CARGO_BUILD_BUILD_DIR", None)
+                    if build_dir:
+                        os.environ["CARGO_BUILD_BUILD_DIR"] = build_dir
+                    prepare.prepare(workspace, sources, "h26", build=True)
+                    env = run.call_args.kwargs["env"]
+                    self.assertEqual(env.get("CARGO_BUILD_BUILD_DIR"), build_dir)
+                    self.assertEqual(env["CARGO_TARGET_DIR"], str(workspace.resolve() / "target"))
 
     def test_manifest_points_at_local_sources_and_pinned_symbolica(self):
         revision = prepare.symbolica_revision()

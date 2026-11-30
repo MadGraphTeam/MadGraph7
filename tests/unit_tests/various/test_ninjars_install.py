@@ -164,6 +164,21 @@ source = "git+https://github.com/alphal00p/oneloopmaster.git?rev=bbbbbbbbbbbbbbb
             with self.assertRaisesRegex(MadGraph5Error, 'no longer exists'):
                 ninjars_install.pre_link_flags(libdir)
 
+    def test_cargo_build_dir_is_left_to_the_environment(self):
+        # Shared build hosts may require Cargo intermediates in a site cache.
+        for build_dir in (None, str(self.root / 'site-build-cache')):
+            prefix = self.root / ('HEPTools-site' if build_dir else 'HEPTools-unset')
+            with self.subTest(build_dir=build_dir), mock.patch.dict(os.environ), \
+                    mock.patch.object(ninjars_install.shutil, 'which', return_value='/bin/tool'), \
+                    mock.patch.object(ninjars_install, '_run', side_effect=self.fake_build) as run:
+                os.environ.pop('CARGO_BUILD_BUILD_DIR', None)
+                if build_dir:
+                    os.environ['CARGO_BUILD_BUILD_DIR'] = build_dir
+                ninjars_install.install(self.root, prefix, jobs=2)
+                self.assertTrue(run.call_args_list)
+                for call in run.call_args_list:
+                    self.assertEqual(call.args[3].get('CARGO_BUILD_BUILD_DIR'), build_dir)
+
     def test_update_rebuilds_installed_backend_with_current_checkout_pins(self):
         previous = self.previous_install()
         # Simulate a git pull selecting a newer immutable dependency revision.

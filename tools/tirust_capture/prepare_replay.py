@@ -121,8 +121,9 @@ def prepare(workspace, sources, variant, headroom=None, build=False, jobs=4):
               "patch_manifest": json.loads((VENDOR / "patches" / "manifest.json").read_text())["upstream_revision"]}
     binary = workspace / "target" / "replay" / "replay"
     if build:
+        # Cargo's build-dir (intermediates) is left to the user's environment; the
+        # binary itself always lands in CARGO_TARGET_DIR.
         env = dict(os.environ, CARGO_TARGET_DIR=str(workspace / "target"), CARGO_BUILD_JOBS=str(jobs))
-        env.pop("CARGO_BUILD_BUILD_DIR", None)
         subprocess.run(["cargo", "build", "--profile", "replay", "--bin", "replay"], cwd=crate, env=env, check=True)
         destination = workspace / f"replay-{variant}.bin"
         shutil.copy2(binary, destination)
