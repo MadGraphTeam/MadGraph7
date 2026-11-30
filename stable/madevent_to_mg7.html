@@ -4,12 +4,12 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="genindex.html"><link rel="search" title="Search" href="search.html"><link rel="next" title="Installation" href="madspace/installation.html"><link rel="prev" title="Streaming events from Python" href="event_stream.html">
-        <link rel="canonical" href="https://docs.madgraph.org/v0.3.0/madevent_to_mg7.html">
+        <link rel="canonical" href="https://docs.madgraph.org/v0.4.0/madevent_to_mg7.html">
         <link rel="prefetch" href="_static/logo-light.png" as="image">
         <link rel="prefetch" href="_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>Coming from MadEvent - MadGraph7 0.2.1 documentation</title>
+        <title>Coming from MadEvent - MadGraph7 0.3.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -164,7 +164,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="index.html"><div class="brand">MadGraph7 0.2.1 documentation</div></a>
+      <a href="index.html"><div class="brand">MadGraph7 0.3.0 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -224,7 +224,7 @@
 </style>
 <script>
 (function () {
-  var current = "v0.3.0";
+  var current = "v0.4.0";
   var versionRoot = new URL("./" || "./", window.location.href);
   var siteRoot = new URL("../", versionRoot);
 
@@ -278,11 +278,14 @@
   <p class="caption" role="heading"><span class="caption-text">Usage</span></p>
 <ul class="current">
 <li class="toctree-l1"><a class="reference internal" href="installation.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="tirust.html">TIRust for MadLoop</a></li>
 <li class="toctree-l1"><a class="reference internal" href="first_steps.html">First steps</a></li>
+<li class="toctree-l1"><a class="reference internal" href="standalone.html">Standalone matrix elements</a></li>
 <li class="toctree-l1"><a class="reference internal" href="run_card.html">Run card</a></li>
 <li class="toctree-l1"><a class="reference internal" href="custom_functions.html">Custom functions</a></li>
 <li class="toctree-l1"><a class="reference internal" href="diagram_filters.html">Diagram filters</a></li>
 <li class="toctree-l1"><a class="reference internal" href="gridpacks.html">Gridpacks</a></li>
+<li class="toctree-l1"><a class="reference internal" href="cluster.html">Cluster mode</a></li>
 <li class="toctree-l1"><a class="reference internal" href="event_stream.html">Streaming events from Python</a></li>
 <li class="toctree-l1 current current-page"><a class="current reference internal" href="#">Coming from MadEvent</a></li>
 </ul>
@@ -306,12 +309,15 @@
 <li class="toctree-l1 has-children"><a class="reference internal" href="madspace/python-api.html">Python API</a><input aria-label="Toggle navigation of Python API" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/ChiliMapping.html">ChiliMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/ColorOrderedMapping.html">ColorOrderedMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/DiscreteFlavorLevels.html">DiscreteFlavorLevels</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/DiscreteFlow.html">DiscreteFlow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/DiscreteSampler.html">DiscreteSampler</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/DoubleT.html">DoubleT</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/FastRamboMapping.html">FastRamboMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/Flow.html">Flow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/Invariant.html">Invariant</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/LeptonLuminosity.html">LeptonLuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/LeptonLuminosityInvariant.html">LeptonLuminosityInvariant</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/Luminosity.html">Luminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/Mapping.html">Mapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/MultiChannelMapping.html">MultiChannelMapping</a></li>
@@ -331,6 +337,8 @@
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/Cuts.html">Cuts</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/DifferentialCrossSection.html">DifferentialCrossSection</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/DiscreteHistogram.html">DiscreteHistogram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/EELuminosity.html">EELuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/EEPartonDensity.html">EEPartonDensity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/EnergyScale.html">EnergyScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/FunctionGenerator.html">FunctionGenerator</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/HistItem.html">HistItem</a></li>
@@ -343,6 +351,7 @@
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/MadnisLoss.html">MadnisLoss</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/MappingChannelWeights.html">MappingChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/MatrixElement.html">MatrixElement</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/MergingScale.html">MergingScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/MomentumPreprocessing.html">MomentumPreprocessing</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/MultiChannelFunction.html">MultiChannelFunction</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/MultiChannelIntegrand.html">MultiChannelIntegrand</a></li>
@@ -353,9 +362,14 @@
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/PropagatorChannelWeights.html">PropagatorChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/RunningCoupling.html">RunningCoupling</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/SubchannelWeights.html">SubchannelWeights</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/TabulatedLuminosity.html">TabulatedLuminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/Unweighter.html">Unweighter</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/VegasHistogram.html">VegasHistogram</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/AlphaSGrid.html">AlphaSGrid</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/BeamstrahlungParameters.html">BeamstrahlungParameters</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/BeamstrahlungSampler.html">BeamstrahlungSampler</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/ClusteringClass.html">ClusteringClass</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/ClusteringLine.html">ClusteringLine</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/CustomPdf.html">CustomPdf</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/Decay.html">Decay</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/Diagram.html">Diagram</a></li>
@@ -437,6 +451,8 @@
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/supported_simd_modes.html">supported_simd_modes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/weighting_groups_from_json.html">weighting_groups_from_json</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/weighting_groups_to_json.html">weighting_groups_to_json</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/BeamstrahlungQTerm.html">BeamstrahlungQTerm</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/MergingCut.html">MergingCut</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/NamedTypes.html">NamedTypes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/NamedValues.html">NamedValues</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/PythonFunction.html">PythonFunction</a></li>
@@ -448,12 +464,15 @@
 <li class="toctree-l1 has-children"><a class="reference internal" href="madspace/cpp-api.html">C++ API</a><input aria-label="Toggle navigation of C++ API" class="toctree-checkbox" id="toctree-checkbox-3" name="toctree-checkbox-3" role="switch" type="checkbox"/><label for="toctree-checkbox-3"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/ChiliMapping.html">ChiliMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/ColorOrderedMapping.html">ColorOrderedMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/DiscreteFlavorLevels.html">DiscreteFlavorLevels</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/DiscreteFlow.html">DiscreteFlow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/DiscreteSampler.html">DiscreteSampler</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/DoubleT.html">DoubleT</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/FastRamboMapping.html">FastRamboMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Flow.html">Flow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Invariant.html">Invariant</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/LeptonLuminosity.html">LeptonLuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/LeptonLuminosityInvariant.html">LeptonLuminosityInvariant</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Luminosity.html">Luminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Mapping.html">Mapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/MultiChannelMapping.html">MultiChannelMapping</a></li>
@@ -471,6 +490,8 @@
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Cuts.html">Cuts</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/DifferentialCrossSection.html">DifferentialCrossSection</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/DiscreteHistogram.html">DiscreteHistogram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/EELuminosity.html">EELuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/EEPartonDensity.html">EEPartonDensity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/EnergyScale.html">EnergyScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/FunctionGenerator.html">FunctionGenerator</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/GradientClipper.html">GradientClipper</a></li>
@@ -486,6 +507,7 @@
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/MadnisLoss.html">MadnisLoss</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/MappingChannelWeights.html">MappingChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/MatrixElement.html">MatrixElement</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/MergingScale.html">MergingScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/MomentumPreprocessing.html">MomentumPreprocessing</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/MultiChannelFunction.html">MultiChannelFunction</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/MultiChannelIntegrand.html">MultiChannelIntegrand</a></li>
@@ -496,12 +518,19 @@
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/PropagatorChannelWeights.html">PropagatorChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/RunningCoupling.html">RunningCoupling</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/SubchannelWeights.html">SubchannelWeights</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/TabulatedLuminosity.html">TabulatedLuminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Unweighter.html">Unweighter</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/VegasHistogram.html">VegasHistogram</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/WeightingStepFunction.html">WeightingStepFunction</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/AlphaSGrid.html">AlphaSGrid</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/BeamstrahlungParameters.html">BeamstrahlungParameters</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/BeamstrahlungSampler.html">BeamstrahlungSampler</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/ClusteringClass.html">ClusteringClass</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/ClusteringLine.html">ClusteringLine</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/CustomPdf.html">CustomPdf</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Diagram.html">Diagram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/LeptonSHatResult.html">LeptonSHatResult</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/LeptonSplitResult.html">LeptonSplitResult</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/PdfGrid.html">PdfGrid</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Propagator.html">Propagator</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Topology.html">Topology</a></li>
@@ -536,6 +565,7 @@
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/GeneratorBatchJob.html">GeneratorBatchJob</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/GeneratorConfig.html">GeneratorConfig</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/GeneratorStatus.html">GeneratorStatus</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/GzipCompressor.html">GzipCompressor</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Histogram.html">Histogram</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/LHECompleter.html">LHECompleter</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/LHEEvent.html">LHEEvent</a></li>
@@ -566,6 +596,8 @@
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/StepEvents.html">StepEvents</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/StepIntegral.html">StepIntegral</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/StepSettings.html">StepSettings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/StepStatistics.html">StepStatistics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/StepSums.html">StepSums</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/SubprocessObservables.html">SubprocessObservables</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/SubprocessSystArgs.html">SubprocessSystArgs</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/SystematicsCalculator.html">SystematicsCalculator</a></li>
@@ -635,6 +667,7 @@
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/native-apis.html">Native APIs</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/artifacts-and-portability.html">Artifacts and Portability</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/umami-api.html">UMAMI and MadSpace</a></li>
+<li class="toctree-l2"><a class="reference internal" href="pyamplicol/reference/recurrence-export.html">Resolved recurrence export</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/correlators.html">Tree-level spin and colour correlations</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/correlator-conventions.html">Conventions for spin- and colour-correlated Born quantities</a></li>
 </ul>
@@ -727,7 +760,7 @@ translated, because it needs a group of your own.</p>
 <p><code class="docutils literal notranslate"><span class="pre">fixed_fac_scale</span></code>, <code class="docutils literal notranslate"><span class="pre">fixed_fac_scale1</span></code>, <code class="docutils literal notranslate"><span class="pre">fixed_fac_scale2</span></code> and <code class="docutils literal notranslate"><span class="pre">maxjetflavor</span></code> are
 translated as in the tables below, and so are the numbers of <code class="docutils literal notranslate"><span class="pre">dynamical_scale_choice</span></code>
 (<code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">dynamical_scale_choice</span> <span class="pre">3</span></code>) and <code class="docutils literal notranslate"><span class="pre">sde_strategy</span></code>. MG7 has one
-<code class="docutils literal notranslate"><span class="pre">beam.fixed_fact_scale</span></code> for both beams, so different <code class="docutils literal notranslate"><span class="pre">fixed_fac_scale1</span></code> and
+<code class="docutils literal notranslate"><span class="pre">scale.fixed_fact_scale</span></code> for both beams, so different <code class="docutils literal notranslate"><span class="pre">fixed_fac_scale1</span></code> and
 <code class="docutils literal notranslate"><span class="pre">fixed_fac_scale2</span></code> are reported once the launch question closes.</p>
 <p>All other settings must use their new names.</p>
 </section>
@@ -754,8 +787,9 @@ translated as in the tables below, and so are the numbers of <code class="docuti
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">lpp1</span></code>, <code class="docutils literal notranslate"><span class="pre">lpp2</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">beam.leptonic</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">false</span></code> for proton beams and <code class="docutils literal notranslate"><span class="pre">true</span></code> for lepton beams without PDFs. Other beam
-types, such as elastic photons or antiprotons, are not supported.</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">false</span></code> for proton beams and <code class="docutils literal notranslate"><span class="pre">true</span></code> for lepton beams without PDFs. Antiprotons are
+not supported. Elastic photons (<code class="docutils literal notranslate"><span class="pre">lpp</span> <span class="pre">=</span> <span class="pre">2</span></code>) only come from a gamma-UPC <code class="docutils literal notranslate"><span class="pre">pdlabel</span></code>, set
+as <code class="docutils literal notranslate"><span class="pre">beam.upc_flux</span></code>.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">pdlabel</span></code>, <code class="docutils literal notranslate"><span class="pre">lhaid</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">beam.pdf1</span></code>, <code class="docutils literal notranslate"><span class="pre">beam.pdf2</span></code></p></td>
@@ -788,37 +822,38 @@ types, such as elastic photons or antiprotons, are not supported.</p></td>
 </thead>
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">fixed_ren_scale</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">beam.fixed_ren_scale</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">scale.fixed_ren_scale</span></code></p></td>
 <td></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">fixed_fac_scale</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">beam.fixed_fact_scale</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">scale.fixed_fact_scale</span></code></p></td>
 <td><p>A single switch for both beams.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">scale</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">beam.ren_scale</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">scale.ren_scale</span></code></p></td>
 <td></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">dsqrt_q2fact1</span></code>, <code class="docutils literal notranslate"><span class="pre">dsqrt_q2fact2</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">beam.fact_scale1</span></code>, <code class="docutils literal notranslate"><span class="pre">beam.fact_scale2</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">scale.fact_scale1</span></code>, <code class="docutils literal notranslate"><span class="pre">scale.fact_scale2</span></code></p></td>
 <td></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">dynamical_scale_choice</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">beam.dynamical_scale_choice</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">scale.dynamical_scale_choice</span></code></p></td>
 <td><p>A name instead of a number. <code class="docutils literal notranslate"><span class="pre">1</span></code> is <code class="docutils literal notranslate"><span class="pre">&quot;transverse_energy&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">2</span></code> is
 <code class="docutils literal notranslate"><span class="pre">&quot;transverse_mass&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">3</span></code> is <code class="docutils literal notranslate"><span class="pre">&quot;half_transverse_mass&quot;</span></code> and <code class="docutils literal notranslate"><span class="pre">4</span></code> is
 <code class="docutils literal notranslate"><span class="pre">&quot;partonic_energy&quot;</span></code>.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">scalefact</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">beam.scale_factor</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">scale.scale_factor</span></code></p></td>
 <td><p>Applies to the dynamical scale only.</p></td>
 </tr>
 </tbody>
 </table>
 </div>
 <p>The MadEvent default <code class="docutils literal notranslate"><span class="pre">dynamical_scale_choice</span> <span class="pre">=</span> <span class="pre">-1</span></code> follows the clustering of the diagram,
-as needed for MLM merging. In MG7 this is the choice <code class="docutils literal notranslate"><span class="pre">&quot;mlm&quot;</span></code>, see <a class="reference internal" href="#mlm-merging">MLM merging</a>. Otherwise
-the MG7 default is <code class="docutils literal notranslate"><span class="pre">half_transverse_mass</span></code>.</p>
+as needed for MLM merging. In MG7 this is the choice <code class="docutils literal notranslate"><span class="pre">&quot;mlm&quot;</span></code>, see <a class="reference internal" href="#mlm-merging">MLM merging</a>. A card
+with a <code class="docutils literal notranslate"><span class="pre">ktdurham</span></code> or <code class="docutils literal notranslate"><span class="pre">ptlund</span></code> cut is translated to MG7’s <code class="docutils literal notranslate"><span class="pre">&quot;ckkwl&quot;</span></code> clustering scale
+instead. Otherwise the MG7 default is <code class="docutils literal notranslate"><span class="pre">half_transverse_mass</span></code>.</p>
 </section>
 <section id="generation-and-phase-space">
 <h2>Generation and phase space<a class="headerlink" href="#generation-and-phase-space" title="Link to this heading">¶</a></h2>
@@ -845,7 +880,7 @@ the MG7 default is <code class="docutils literal notranslate"><span class="pre">
 <td><p><code class="docutils literal notranslate"><span class="pre">-1</span></code> instead of <code class="docutils literal notranslate"><span class="pre">0</span></code> for a random seed.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">run_tag</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">run.run_name</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">output.run_name</span></code></p></td>
 <td><p>Similar, but the run directory is <code class="docutils literal notranslate"><span class="pre">Events/&lt;run_name&gt;_NN</span></code>.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">gridpack</span></code></p></td>
@@ -853,11 +888,11 @@ the MG7 default is <code class="docutils literal notranslate"><span class="pre">
 <td><p>See <code class="docutils literal notranslate"><span class="pre">[gridpack]</span></code> for further options.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">bwcutoff</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">phasespace.bw_cutoff</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">cuts.bw_cutoff</span></code></p></td>
 <td></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">cut_decays</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">phasespace.cut_decays</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">cuts.cut_decays</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">false</span></code> by default in both.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">SDE_strategy</span></code></p></td>
@@ -875,7 +910,7 @@ up to the charm quark and the gluon. Add <code class="docutils literal notransla
 <code class="docutils literal notranslate"><span class="pre">systematics.mur</span></code>, <code class="docutils literal notranslate"><span class="pre">muf</span></code> and <code class="docutils literal notranslate"><span class="pre">pdf</span></code>.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">time_of_flight</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">postprocessing.time_of_flight</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">output.time_of_flight</span></code></p></td>
 <td></td>
 </tr>
 </tbody>
@@ -891,8 +926,51 @@ no counterpart. The integration and the hardware are configured in <code class="
 <p>As MadEvent, MG7 sets up MLM merging by itself when the process has several jet
 multiplicities (for example <code class="docutils literal notranslate"><span class="pre">p</span> <span class="pre">p</span> <span class="pre">&gt;</span> <span class="pre">w+</span></code> with <code class="docutils literal notranslate"><span class="pre">add</span> <span class="pre">process</span> <span class="pre">p</span> <span class="pre">p</span> <span class="pre">&gt;</span> <span class="pre">w+</span> <span class="pre">j</span></code>): the scale choice
 <code class="docutils literal notranslate"><span class="pre">&quot;mlm&quot;</span></code>, a merging cut <code class="docutils literal notranslate"><span class="pre">xqcut</span> <span class="pre">=</span> <span class="pre">30</span></code> GeV and no jet <code class="docutils literal notranslate"><span class="pre">delta_r</span></code> cuts. The shower then does
-the jet matching (<code class="docutils literal notranslate"><span class="pre">ickkw</span> <span class="pre">=</span> <span class="pre">1</span></code>, <code class="docutils literal notranslate"><span class="pre">JetMatching:qCut</span> <span class="pre">=</span> <span class="pre">1.5</span> <span class="pre">xqcut</span></code>). It is not set up for an
-output with <code class="docutils literal notranslate"><span class="pre">[amplicol]</span></code> subprocesses.</p>
+the jet matching (<code class="docutils literal notranslate"><span class="pre">ickkw</span> <span class="pre">=</span> <span class="pre">1</span></code>, <code class="docutils literal notranslate"><span class="pre">JetMatching:qCut</span> <span class="pre">=</span> <span class="pre">max(xqcut</span> <span class="pre">+</span> <span class="pre">20</span> <span class="pre">GeV,</span> <span class="pre">1.5</span> <span class="pre">xqcut)</span></code>, and
+<code class="docutils literal notranslate"><span class="pre">JetMatching:coneRadius</span></code> equal to <code class="docutils literal notranslate"><span class="pre">merging.jet_radius</span></code>). It is not set up for an output
+with <code class="docutils literal notranslate"><span class="pre">[amplicol]</span></code> subprocesses.</p>
+<p>MG7 has two ways of clustering the events back, set by hidden options of the run card. Both
+are turned on, with a merging cut of 30 GeV if <code class="docutils literal notranslate"><span class="pre">xqcut</span></code> is 0, by typing <code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">mlm</span> <span class="pre">mg7</span></code> or
+<code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">mlm</span> <span class="pre">madevent</span></code> in the launch question.</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">mlm</span> <span class="pre">mg7</span></code>, the default: FxFx’s scales and measure (<code class="docutils literal notranslate"><span class="pre">scale_scheme</span> <span class="pre">=</span>
+<span class="pre">&quot;clustering_mean&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">clustering_measure</span> <span class="pre">=</span> <span class="pre">&quot;fxfx&quot;</span></code>), reclustered as MadEvent does along a
+diagram drawn from its propagators (<code class="docutils literal notranslate"><span class="pre">clustering_history</span> <span class="pre">=</span> <span class="pre">&quot;madevent&quot;</span></code>,
+<code class="docutils literal notranslate"><span class="pre">clustering_diagram_weight</span> <span class="pre">=</span> <span class="pre">&quot;propagator&quot;</span></code>). It needs one evaluation of the matrix
+element per event and is the same for Feynman-diagram and <code class="docutils literal notranslate"><span class="pre">[amplicol]</span></code> matrix elements.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">mlm</span> <span class="pre">madevent</span></code>: MadEvent’s choices. <code class="docutils literal notranslate"><span class="pre">scale_scheme</span></code>, <code class="docutils literal notranslate"><span class="pre">clustering_measure</span></code> and
+<code class="docutils literal notranslate"><span class="pre">clustering_history</span></code> are <code class="docutils literal notranslate"><span class="pre">&quot;madevent&quot;</span></code>, the diagram is drawn from <span class="math notranslate nohighlight">\(|A_i|^2\)</span>
+(<code class="docutils literal notranslate"><span class="pre">clustering_diagram_weight</span> <span class="pre">=</span> <span class="pre">&quot;auto&quot;</span></code>), <code class="docutils literal notranslate"><span class="pre">min_scale</span></code> is MadEvent’s 2 GeV floor, and
+<code class="docutils literal notranslate"><span class="pre">jet_scale_scheme</span></code>, <code class="docutils literal notranslate"><span class="pre">parton_line_scheme</span></code>, <code class="docutils literal notranslate"><span class="pre">alphas_reweighting</span></code> and
+<code class="docutils literal notranslate"><span class="pre">pdf_reweighting</span></code> have the values the two codes share. <code class="docutils literal notranslate"><span class="pre">jet_radius</span></code>, <code class="docutils literal notranslate"><span class="pre">max_jet_flavor</span></code>
+and <code class="docutils literal notranslate"><span class="pre">mlm_shower_start</span></code> are left as they are, since MadEvent has them as run card
+parameters too (<code class="docutils literal notranslate"><span class="pre">d</span></code>, <code class="docutils literal notranslate"><span class="pre">maxjetflavor</span></code> and <code class="docutils literal notranslate"><span class="pre">mlm_shower_start</span></code>). A MadEvent run card with
+<code class="docutils literal notranslate"><span class="pre">ickkw</span> <span class="pre">=</span> <span class="pre">1</span></code> is converted the same way.</p></li>
+</ul>
+<p>The two modes differ in the scales: the geometric mean of the clustering scales for
+<code class="docutils literal notranslate"><span class="pre">mg7</span></code>, MadEvent’s scales along the parton lines of each beam for <code class="docutils literal notranslate"><span class="pre">madevent</span></code>.</p>
+<p>MadEvent clusters each event over all diagrams, but reclusters along the diagram of the
+event’s integration channel when that one calls a different number of partons jets (for
+<code class="docutils literal notranslate"><span class="pre">q</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">w</span> <span class="pre">q</span></code>, the s-channel diagram makes the quark part of the hard process, which the
+shower then leaves out of the matching). <code class="docutils literal notranslate"><span class="pre">clustering_history</span> <span class="pre">=</span> <span class="pre">&quot;madevent&quot;</span></code> does the same
+with a diagram drawn per event, in one of two ways set by the hidden
+<code class="docutils literal notranslate"><span class="pre">beam.clustering_diagram_weight</span></code>:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">&quot;amplitude&quot;</span></code>: in proportion to the single-diagram weight <span class="math notranslate nohighlight">\(|A_i|^2\)</span>, as MadEvent’s
+channels with <code class="docutils literal notranslate"><span class="pre">sde_strategy</span> <span class="pre">=</span> <span class="pre">1</span></code>. Only the matrix element knows it, so the history is
+chosen after a first evaluation, whose result is rescaled to the scales of that history.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">&quot;propagator&quot;</span></code>: in proportion to a product over the diagram’s propagators of
+<span class="math notranslate nohighlight">\((|p^2|+m^2)/((p^2-m^2)^2+m^2\Gamma^2)\)</span>: the Breit-Wigner of <code class="docutils literal notranslate"><span class="pre">sde_strategy</span> <span class="pre">=</span>
+<span class="pre">&quot;denominators&quot;</span></code> near a pole, and <span class="math notranslate nohighlight">\(1/|p^2|\)</span> for a massless line, as such a line
+enters <span class="math notranslate nohighlight">\(|A_i|^2\)</span>. The clustering draws it from the momenta, before the matrix
+element, which needs no diagram weights.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code>: the first for Feynman-diagram matrix elements, the second for <code class="docutils literal notranslate"><span class="pre">[amplicol]</span></code>
+subprocesses, which draw among the planar diagrams of the event’s leading-colour flow.</p></li>
+</ul>
+<p><code class="docutils literal notranslate"><span class="pre">clustering_history</span> <span class="pre">=</span> <span class="pre">&quot;diagram&quot;</span></code> clusters along the drawn diagram alone. Over all diagrams
+at once (<code class="docutils literal notranslate"><span class="pre">clustering_history</span> <span class="pre">=</span> <span class="pre">&quot;all_diagrams&quot;</span></code>), the FxFx measure takes the jet of about half
+of the <code class="docutils literal notranslate"><span class="pre">q</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">W</span> <span class="pre">q</span></code> events into the core process, where the shower leaves it unmatched: the
+merged jet rates of W + jets then dip by 15-20 % just above qCut.</p>
 <div class="table-wrapper colwidths-given docutils container">
 <table class="docutils align-default">
 <colgroup>
@@ -908,27 +986,32 @@ output with <code class="docutils literal notranslate"><span class="pre">[amplic
 </thead>
 <tbody>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">ickkw</span> <span class="pre">=</span> <span class="pre">1</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">beam.dynamical_scale_choice</span> <span class="pre">=</span> <span class="pre">&quot;mlm&quot;</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">scale.dynamical_scale_choice</span> <span class="pre">=</span> <span class="pre">&quot;mlm&quot;</span></code></p></td>
 <td><p>The events are clustered back and their scales set as in MadEvent. Merging is
 on when <code class="docutils literal notranslate"><span class="pre">xqcut</span></code> is positive as well.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">xqcut</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">phasespace.xqcut</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">merging.xqcut</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">0</span></code> disables the merging cut.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">auto_ptj_mjj</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">phasespace.auto_ptj_mjj</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">merging.auto_ptj_mjj</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">true</span></code> by default in both.</p></td>
 </tr>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">maxjetflavor</span></code></p></td>
-<td><p><code class="docutils literal notranslate"><span class="pre">beam.max_jet_flavor</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">cuts.max_jet_flavor</span></code></p></td>
 <td><p>The heaviest quark that the clustering treats as a jet.</p></td>
 </tr>
 <tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">pdfwgt</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">beam.pdf_reweighting</span></code></p></td>
 <td><p>Hidden in both.</p></td>
 </tr>
-<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">sys_alpsfact</span></code></p></td>
+<tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">d</span></code></p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">merging.jet_radius</span></code></p></td>
+<td><p>The jet radius <span class="math notranslate nohighlight">\(D\)</span> of the clustering measure, 1 by default. Hidden in both.
+The shower matches the jets with the same value.</p></td>
+</tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">sys_alpsfact</span></code></p></td>
 <td><p><code class="docutils literal notranslate"><span class="pre">systematics.alps</span></code></p></td>
 <td></td>
 </tr>
@@ -1232,14 +1315,14 @@ correction <code class="docutils literal notranslate"><span class="pre">Gamma_NL
 <h2>Not supported yet<a class="headerlink" href="#not-supported-yet" title="Link to this heading">¶</a></h2>
 <p>The following MadEvent features have no MG7 equivalent. Settings for them are ignored.</p>
 <ul class="simple">
-<li><p>Matching and merging other than MLM: <code class="docutils literal notranslate"><span class="pre">ickkw</span> <span class="pre">=</span> <span class="pre">2</span></code>, and the CKKW-L cuts <code class="docutils literal notranslate"><span class="pre">ktdurham</span></code>,
-<code class="docutils literal notranslate"><span class="pre">ptlund</span></code> and <code class="docutils literal notranslate"><span class="pre">dparameter</span></code>. The MLM settings <code class="docutils literal notranslate"><span class="pre">highestmult</span></code>, <code class="docutils literal notranslate"><span class="pre">ktscheme</span></code>,
-<code class="docutils literal notranslate"><span class="pre">alpsfact</span></code>, <code class="docutils literal notranslate"><span class="pre">chcluster</span></code>, <code class="docutils literal notranslate"><span class="pre">asrwgtflavor</span></code>, <code class="docutils literal notranslate"><span class="pre">clusinfo</span></code> and
-<code class="docutils literal notranslate"><span class="pre">pdgs_for_merging_cut</span></code> have no counterpart either.</p></li>
+<li><p>Matching and merging settings other than MLM (<code class="docutils literal notranslate"><span class="pre">ickkw</span> <span class="pre">=</span> <span class="pre">1</span></code>, <code class="docutils literal notranslate"><span class="pre">xqcut</span></code>,
+<code class="docutils literal notranslate"><span class="pre">auto_ptj_mjj</span></code>, <code class="docutils literal notranslate"><span class="pre">pdfwgt</span></code>) and CKKW-L (<code class="docutils literal notranslate"><span class="pre">ktdurham</span></code>, <code class="docutils literal notranslate"><span class="pre">ptlund</span></code>, <code class="docutils literal notranslate"><span class="pre">dparameter</span></code>,
+<code class="docutils literal notranslate"><span class="pre">pdgs_for_merging_cut</span></code>): <code class="docutils literal notranslate"><span class="pre">highestmult</span></code>, <code class="docutils literal notranslate"><span class="pre">ktscheme</span></code>, <code class="docutils literal notranslate"><span class="pre">alpsfact</span></code>, <code class="docutils literal notranslate"><span class="pre">chcluster</span></code>,
+<code class="docutils literal notranslate"><span class="pre">asrwgtflavor</span></code>, <code class="docutils literal notranslate"><span class="pre">clusinfo</span></code>.</p></li>
 <li><p>Biasing: <code class="docutils literal notranslate"><span class="pre">bias_module</span></code> and <code class="docutils literal notranslate"><span class="pre">bias_parameters</span></code>.</p></li>
-<li><p>Beam polarization and heavy-ion or equivalent-photon beams: <code class="docutils literal notranslate"><span class="pre">polbeam1</span></code>, <code class="docutils literal notranslate"><span class="pre">polbeam2</span></code>,
-<code class="docutils literal notranslate"><span class="pre">nb_proton1</span></code>, <code class="docutils literal notranslate"><span class="pre">nb_proton2</span></code>, <code class="docutils literal notranslate"><span class="pre">nb_neutron1</span></code>, <code class="docutils literal notranslate"><span class="pre">nb_neutron2</span></code>, <code class="docutils literal notranslate"><span class="pre">mass_ion1</span></code>,
-<code class="docutils literal notranslate"><span class="pre">mass_ion2</span></code>, <code class="docutils literal notranslate"><span class="pre">ievo_eva</span></code>, <code class="docutils literal notranslate"><span class="pre">evaorder</span></code>, <code class="docutils literal notranslate"><span class="pre">eva_xcut</span></code>.</p></li>
+<li><p>Beam polarization and equivalent-photon (EVA) beams: <code class="docutils literal notranslate"><span class="pre">polbeam1</span></code>, <code class="docutils literal notranslate"><span class="pre">polbeam2</span></code>,
+<code class="docutils literal notranslate"><span class="pre">mass_ion1</span></code>, <code class="docutils literal notranslate"><span class="pre">mass_ion2</span></code>, <code class="docutils literal notranslate"><span class="pre">ievo_eva</span></code>, <code class="docutils literal notranslate"><span class="pre">evaorder</span></code>, <code class="docutils literal notranslate"><span class="pre">eva_xcut</span></code>. The ions of a
+gamma-UPC run are set with <code class="docutils literal notranslate"><span class="pre">beam.nb_proton1</span></code> and the like.</p></li>
 <li><p>Fixed factorization scales for the two beams, and the scale parameters
 <code class="docutils literal notranslate"><span class="pre">mue_over_ref</span></code>, <code class="docutils literal notranslate"><span class="pre">mue_ref_fixed</span></code> and <code class="docutils literal notranslate"><span class="pre">fixed_extra_scale</span></code>.</p></li>
 <li><p>Cuts that are not a bound on a single observable: <code class="docutils literal notranslate"><span class="pre">cutuse</span> <span class="pre">=</span> <span class="pre">1</span></code>, which accepts an event if
@@ -1248,8 +1331,8 @@ any of the ordered jet cuts passes, and the vector-boson-fusion cuts <code class
 <li><p>Photon isolation: <code class="docutils literal notranslate"><span class="pre">ptgmin</span></code>, <code class="docutils literal notranslate"><span class="pre">r0gamma</span></code>, <code class="docutils literal notranslate"><span class="pre">xn</span></code>, <code class="docutils literal notranslate"><span class="pre">epsgamma</span></code>, <code class="docutils literal notranslate"><span class="pre">isoem</span></code>.</p></li>
 <li><p>Helicity sampling: <code class="docutils literal notranslate"><span class="pre">nhel</span></code>, <code class="docutils literal notranslate"><span class="pre">limhel</span></code>, <code class="docutils literal notranslate"><span class="pre">hel_recycling</span></code>, <code class="docutils literal notranslate"><span class="pre">hel_filtering</span></code>,
 <code class="docutils literal notranslate"><span class="pre">hel_splitamp</span></code>, <code class="docutils literal notranslate"><span class="pre">hel_zeroamp</span></code>.</p></li>
-<li><p>Event output options: <code class="docutils literal notranslate"><span class="pre">event_norm</span></code>, <code class="docutils literal notranslate"><span class="pre">lhe_version</span></code>, <code class="docutils literal notranslate"><span class="pre">boost_event</span></code>, <code class="docutils literal notranslate"><span class="pre">me_frame</span></code>,
-<code class="docutils literal notranslate"><span class="pre">frame_id</span></code>, <code class="docutils literal notranslate"><span class="pre">systematics_program</span></code> and <code class="docutils literal notranslate"><span class="pre">systematics_arguments</span></code>.</p></li>
+<li><p>Event output options: <code class="docutils literal notranslate"><span class="pre">event_norm</span></code>, <code class="docutils literal notranslate"><span class="pre">lhe_version</span></code>, <code class="docutils literal notranslate"><span class="pre">boost_event</span></code>,
+<code class="docutils literal notranslate"><span class="pre">systematics_program</span></code> and <code class="docutils literal notranslate"><span class="pre">systematics_arguments</span></code>.</p></li>
 </ul>
 </section>
 </section>
@@ -1333,7 +1416,7 @@ any of the ordered jet cuts passes, and the vector-boson-fusion cuts <code class
       
     </aside>
   </div>
-</div><script src="_static/documentation_options.js?v=37f418d5"></script>
+</div><script src="_static/documentation_options.js?v=e259d695"></script>
     <script src="_static/doctools.js?v=fd6eb6e6"></script>
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/scripts/furo.js?v=46bd48cc"></script>

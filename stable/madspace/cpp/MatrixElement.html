@@ -3,13 +3,13 @@
   <head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
-<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="MomentumPreprocessing" href="MomentumPreprocessing.html"><link rel="prev" title="MappingChannelWeights" href="MappingChannelWeights.html">
-        <link rel="canonical" href="https://docs.madgraph.org/v0.3.0/madspace/cpp/MatrixElement.html">
+<link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="MergingScale" href="MergingScale.html"><link rel="prev" title="MappingChannelWeights" href="MappingChannelWeights.html">
+        <link rel="canonical" href="https://docs.madgraph.org/v0.4.0/madspace/cpp/MatrixElement.html">
         <link rel="prefetch" href="../../_static/logo-light.png" as="image">
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>MatrixElement - MadGraph7 0.2.1 documentation</title>
+        <title>MatrixElement - MadGraph7 0.3.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -164,7 +164,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="../../index.html"><div class="brand">MadGraph7 0.2.1 documentation</div></a>
+      <a href="../../index.html"><div class="brand">MadGraph7 0.3.0 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -224,7 +224,7 @@
 </style>
 <script>
 (function () {
-  var current = "v0.3.0";
+  var current = "v0.4.0";
   var versionRoot = new URL("../../" || "./", window.location.href);
   var siteRoot = new URL("../", versionRoot);
 
@@ -278,11 +278,14 @@
   <p class="caption" role="heading"><span class="caption-text">Usage</span></p>
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../../installation.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../tirust.html">TIRust for MadLoop</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../first_steps.html">First steps</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../standalone.html">Standalone matrix elements</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../run_card.html">Run card</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../custom_functions.html">Custom functions</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../diagram_filters.html">Diagram filters</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../gridpacks.html">Gridpacks</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../cluster.html">Cluster mode</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../event_stream.html">Streaming events from Python</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../madevent_to_mg7.html">Coming from MadEvent</a></li>
 </ul>
@@ -306,12 +309,15 @@
 <li class="toctree-l1 has-children"><a class="reference internal" href="../python-api.html">Python API</a><input aria-label="Toggle navigation of Python API" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../python/ChiliMapping.html">ChiliMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/ColorOrderedMapping.html">ColorOrderedMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../python/DiscreteFlavorLevels.html">DiscreteFlavorLevels</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/DiscreteFlow.html">DiscreteFlow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/DiscreteSampler.html">DiscreteSampler</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/DoubleT.html">DoubleT</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/FastRamboMapping.html">FastRamboMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/Flow.html">Flow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/Invariant.html">Invariant</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../python/LeptonLuminosity.html">LeptonLuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../python/LeptonLuminosityInvariant.html">LeptonLuminosityInvariant</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/Luminosity.html">Luminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/Mapping.html">Mapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/MultiChannelMapping.html">MultiChannelMapping</a></li>
@@ -331,6 +337,8 @@
 <li class="toctree-l2"><a class="reference internal" href="../python/Cuts.html">Cuts</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/DifferentialCrossSection.html">DifferentialCrossSection</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/DiscreteHistogram.html">DiscreteHistogram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../python/EELuminosity.html">EELuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../python/EEPartonDensity.html">EEPartonDensity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/EnergyScale.html">EnergyScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/FunctionGenerator.html">FunctionGenerator</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/HistItem.html">HistItem</a></li>
@@ -343,6 +351,7 @@
 <li class="toctree-l2"><a class="reference internal" href="../python/MadnisLoss.html">MadnisLoss</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/MappingChannelWeights.html">MappingChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/MatrixElement.html">MatrixElement</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../python/MergingScale.html">MergingScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/MomentumPreprocessing.html">MomentumPreprocessing</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/MultiChannelFunction.html">MultiChannelFunction</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/MultiChannelIntegrand.html">MultiChannelIntegrand</a></li>
@@ -353,9 +362,14 @@
 <li class="toctree-l2"><a class="reference internal" href="../python/PropagatorChannelWeights.html">PropagatorChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/RunningCoupling.html">RunningCoupling</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/SubchannelWeights.html">SubchannelWeights</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../python/TabulatedLuminosity.html">TabulatedLuminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/Unweighter.html">Unweighter</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/VegasHistogram.html">VegasHistogram</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/AlphaSGrid.html">AlphaSGrid</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../python/BeamstrahlungParameters.html">BeamstrahlungParameters</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../python/BeamstrahlungSampler.html">BeamstrahlungSampler</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../python/ClusteringClass.html">ClusteringClass</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../python/ClusteringLine.html">ClusteringLine</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/CustomPdf.html">CustomPdf</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/Decay.html">Decay</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/Diagram.html">Diagram</a></li>
@@ -437,6 +451,8 @@
 <li class="toctree-l2"><a class="reference internal" href="../python/supported_simd_modes.html">supported_simd_modes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/weighting_groups_from_json.html">weighting_groups_from_json</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/weighting_groups_to_json.html">weighting_groups_to_json</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../python/BeamstrahlungQTerm.html">BeamstrahlungQTerm</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../python/MergingCut.html">MergingCut</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/NamedTypes.html">NamedTypes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/NamedValues.html">NamedValues</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../python/PythonFunction.html">PythonFunction</a></li>
@@ -448,12 +464,15 @@
 <li class="toctree-l1 current has-children"><a class="reference internal" href="../cpp-api.html">C++ API</a><input aria-label="Toggle navigation of C++ API" checked="" class="toctree-checkbox" id="toctree-checkbox-3" name="toctree-checkbox-3" role="switch" type="checkbox"/><label for="toctree-checkbox-3"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
 <li class="toctree-l2"><a class="reference internal" href="ChiliMapping.html">ChiliMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="ColorOrderedMapping.html">ColorOrderedMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="DiscreteFlavorLevels.html">DiscreteFlavorLevels</a></li>
 <li class="toctree-l2"><a class="reference internal" href="DiscreteFlow.html">DiscreteFlow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="DiscreteSampler.html">DiscreteSampler</a></li>
 <li class="toctree-l2"><a class="reference internal" href="DoubleT.html">DoubleT</a></li>
 <li class="toctree-l2"><a class="reference internal" href="FastRamboMapping.html">FastRamboMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="Flow.html">Flow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="Invariant.html">Invariant</a></li>
+<li class="toctree-l2"><a class="reference internal" href="LeptonLuminosity.html">LeptonLuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="LeptonLuminosityInvariant.html">LeptonLuminosityInvariant</a></li>
 <li class="toctree-l2"><a class="reference internal" href="Luminosity.html">Luminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="Mapping.html">Mapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="MultiChannelMapping.html">MultiChannelMapping</a></li>
@@ -471,6 +490,8 @@
 <li class="toctree-l2"><a class="reference internal" href="Cuts.html">Cuts</a></li>
 <li class="toctree-l2"><a class="reference internal" href="DifferentialCrossSection.html">DifferentialCrossSection</a></li>
 <li class="toctree-l2"><a class="reference internal" href="DiscreteHistogram.html">DiscreteHistogram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="EELuminosity.html">EELuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="EEPartonDensity.html">EEPartonDensity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="EnergyScale.html">EnergyScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="FunctionGenerator.html">FunctionGenerator</a></li>
 <li class="toctree-l2"><a class="reference internal" href="GradientClipper.html">GradientClipper</a></li>
@@ -486,6 +507,7 @@
 <li class="toctree-l2"><a class="reference internal" href="MadnisLoss.html">MadnisLoss</a></li>
 <li class="toctree-l2"><a class="reference internal" href="MappingChannelWeights.html">MappingChannelWeights</a></li>
 <li class="toctree-l2 current current-page"><a class="current reference internal" href="#">MatrixElement</a></li>
+<li class="toctree-l2"><a class="reference internal" href="MergingScale.html">MergingScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="MomentumPreprocessing.html">MomentumPreprocessing</a></li>
 <li class="toctree-l2"><a class="reference internal" href="MultiChannelFunction.html">MultiChannelFunction</a></li>
 <li class="toctree-l2"><a class="reference internal" href="MultiChannelIntegrand.html">MultiChannelIntegrand</a></li>
@@ -496,12 +518,19 @@
 <li class="toctree-l2"><a class="reference internal" href="PropagatorChannelWeights.html">PropagatorChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="RunningCoupling.html">RunningCoupling</a></li>
 <li class="toctree-l2"><a class="reference internal" href="SubchannelWeights.html">SubchannelWeights</a></li>
+<li class="toctree-l2"><a class="reference internal" href="TabulatedLuminosity.html">TabulatedLuminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="Unweighter.html">Unweighter</a></li>
 <li class="toctree-l2"><a class="reference internal" href="VegasHistogram.html">VegasHistogram</a></li>
 <li class="toctree-l2"><a class="reference internal" href="WeightingStepFunction.html">WeightingStepFunction</a></li>
 <li class="toctree-l2"><a class="reference internal" href="AlphaSGrid.html">AlphaSGrid</a></li>
+<li class="toctree-l2"><a class="reference internal" href="BeamstrahlungParameters.html">BeamstrahlungParameters</a></li>
+<li class="toctree-l2"><a class="reference internal" href="BeamstrahlungSampler.html">BeamstrahlungSampler</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ClusteringClass.html">ClusteringClass</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ClusteringLine.html">ClusteringLine</a></li>
 <li class="toctree-l2"><a class="reference internal" href="CustomPdf.html">CustomPdf</a></li>
 <li class="toctree-l2"><a class="reference internal" href="Diagram.html">Diagram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="LeptonSHatResult.html">LeptonSHatResult</a></li>
+<li class="toctree-l2"><a class="reference internal" href="LeptonSplitResult.html">LeptonSplitResult</a></li>
 <li class="toctree-l2"><a class="reference internal" href="PdfGrid.html">PdfGrid</a></li>
 <li class="toctree-l2"><a class="reference internal" href="Propagator.html">Propagator</a></li>
 <li class="toctree-l2"><a class="reference internal" href="Topology.html">Topology</a></li>
@@ -536,6 +565,7 @@
 <li class="toctree-l2"><a class="reference internal" href="GeneratorBatchJob.html">GeneratorBatchJob</a></li>
 <li class="toctree-l2"><a class="reference internal" href="GeneratorConfig.html">GeneratorConfig</a></li>
 <li class="toctree-l2"><a class="reference internal" href="GeneratorStatus.html">GeneratorStatus</a></li>
+<li class="toctree-l2"><a class="reference internal" href="GzipCompressor.html">GzipCompressor</a></li>
 <li class="toctree-l2"><a class="reference internal" href="Histogram.html">Histogram</a></li>
 <li class="toctree-l2"><a class="reference internal" href="LHECompleter.html">LHECompleter</a></li>
 <li class="toctree-l2"><a class="reference internal" href="LHEEvent.html">LHEEvent</a></li>
@@ -566,6 +596,8 @@
 <li class="toctree-l2"><a class="reference internal" href="StepEvents.html">StepEvents</a></li>
 <li class="toctree-l2"><a class="reference internal" href="StepIntegral.html">StepIntegral</a></li>
 <li class="toctree-l2"><a class="reference internal" href="StepSettings.html">StepSettings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="StepStatistics.html">StepStatistics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="StepSums.html">StepSums</a></li>
 <li class="toctree-l2"><a class="reference internal" href="SubprocessObservables.html">SubprocessObservables</a></li>
 <li class="toctree-l2"><a class="reference internal" href="SubprocessSystArgs.html">SubprocessSystArgs</a></li>
 <li class="toctree-l2"><a class="reference internal" href="SystematicsCalculator.html">SystematicsCalculator</a></li>
@@ -635,6 +667,7 @@
 <li class="toctree-l2"><a class="reference internal" href="../../pyamplicol/user/native-apis.html">Native APIs</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../pyamplicol/user/artifacts-and-portability.html">Artifacts and Portability</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../pyamplicol/user/umami-api.html">UMAMI and MadSpace</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../pyamplicol/reference/recurrence-export.html">Resolved recurrence export</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../pyamplicol/correlators.html">Tree-level spin and colour correlations</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../pyamplicol/correlator-conventions.html">Conventions for spin- and colour-correlated Born quantities</a></li>
 </ul>
@@ -706,7 +739,7 @@
 <dt class="sig sig-object cpp" id="_CPPv4N8madspace13MatrixElementE">
 <span id="_CPPv3N8madspace13MatrixElementE"></span><span id="_CPPv2N8madspace13MatrixElementE"></span><span id="madspace::MatrixElement"></span><span class="target" id="classmadspace_1_1MatrixElement"></span><span class="k"><span class="pre">class</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">MatrixElement</span></span></span><span class="w"> </span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="k"><span class="pre">public</span></span><span class="w"> </span><span class="n"><span class="pre">madspace</span></span><span class="p"><span class="pre">::</span></span><a class="reference internal" href="FunctionGenerator.html#_CPPv4N8madspace17FunctionGeneratorE" title="madspace::FunctionGenerator"><span class="n"><span class="pre">FunctionGenerator</span></span></a><a class="headerlink" href="#_CPPv4N8madspace13MatrixElementE" title="Link to this definition">¶</a><br /></dt>
 <dd><p>Calls a matrix element through the UMAMI interface. </p>
-<p>UMAMI (Unified MAtrix eleMent Interface) is <code class="docutils literal notranslate"><span class="pre">madspace</span></code>’s uniform way of calling matrix-element code — currently the cudacpp plugin — for both integration and event generation [1] (Sec. 3.3 of [2]). Which quantities are passed and returned is chosen by <code class="docutils literal notranslate"><span class="pre">inputs</span></code> and <code class="docutils literal notranslate"><span class="pre">outputs</span></code>, given as integer keys so the interface can be extended without breaking binary compatibility.</p>
+<p>UMAMI (Unified MAtrix eleMent Interface) is <code class="docutils literal notranslate"><span class="pre">madspace</span></code>’s uniform way of calling matrix-element code — currently the madmatrix backend — for both integration and event generation [1] (Sec. 3.3 of [2]). Which quantities are passed and returned is chosen by <code class="docutils literal notranslate"><span class="pre">inputs</span></code> and <code class="docutils literal notranslate"><span class="pre">outputs</span></code>, given as integer keys so the interface can be extended without breaking binary compatibility.</p>
 <p><code class="docutils literal notranslate"><span class="pre">batch</span></code> is the leading batch dimension.</p>
 <p><strong>Arguments</strong> (a subset, selected by <code class="docutils literal notranslate"><span class="pre">inputs</span></code>)<ul class="simple">
 <li><p><code class="docutils literal notranslate"><span class="pre">momenta</span></code> – <code class="docutils literal notranslate"><span class="pre">float</span></code>, shape <code class="docutils literal notranslate"><span class="pre">(batch,</span> <span class="pre">particle_count,</span> <span class="pre">4)</span></code>.</p></li>
@@ -826,6 +859,30 @@
 <dd><p>Index of the beam (0 or 1). </p>
 </dd></dl>
 
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N8madspace13MatrixElement18MatrixElementInput16random_flavor_inE">
+<span id="_CPPv3N8madspace13MatrixElement18MatrixElementInput16random_flavor_inE"></span><span id="_CPPv2N8madspace13MatrixElement18MatrixElementInput16random_flavor_inE"></span><span class="target" id="classmadspace_1_1MatrixElement_1a383e369f334dd2429019369abf737f68a213bd9dacd73c409373b15a2689516c0"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">random_flavor_in</span></span></span><a class="headerlink" href="#_CPPv4N8madspace13MatrixElement18MatrixElementInput16random_flavor_inE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>Random number for the flavour draw. </p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N8madspace13MatrixElement18MatrixElementInput19parton_densities_inE">
+<span id="_CPPv3N8madspace13MatrixElement18MatrixElementInput19parton_densities_inE"></span><span id="_CPPv2N8madspace13MatrixElement18MatrixElementInput19parton_densities_inE"></span><span class="target" id="classmadspace_1_1MatrixElement_1a383e369f334dd2429019369abf737f68a571b31caa91f04b1bac37a3aa2366c3e"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">parton_densities_in</span></span></span><a class="headerlink" href="#_CPPv4N8madspace13MatrixElement18MatrixElementInput19parton_densities_inE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>x f(x, mu_F) of both incoming legs for the PDG ids -6..6 (6: gluon). </p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N8madspace13MatrixElement18MatrixElementInput11g_strong_inE">
+<span id="_CPPv3N8madspace13MatrixElement18MatrixElementInput11g_strong_inE"></span><span id="_CPPv2N8madspace13MatrixElement18MatrixElementInput11g_strong_inE"></span><span class="target" id="classmadspace_1_1MatrixElement_1a383e369f334dd2429019369abf737f68a2f03791b08fa2378dc2eced753cf3cf9"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">g_strong_in</span></span></span><a class="headerlink" href="#_CPPv4N8madspace13MatrixElement18MatrixElementInput11g_strong_inE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>Direct strong coupling. </p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N8madspace13MatrixElement18MatrixElementInput7g_ew_inE">
+<span id="_CPPv3N8madspace13MatrixElement18MatrixElementInput7g_ew_inE"></span><span id="_CPPv2N8madspace13MatrixElement18MatrixElementInput7g_ew_inE"></span><span class="target" id="classmadspace_1_1MatrixElement_1a383e369f334dd2429019369abf737f68ac128ad653a9a63758ac730ee2b27fc3a"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">g_ew_in</span></span></span><a class="headerlink" href="#_CPPv4N8madspace13MatrixElement18MatrixElementInput7g_ew_inE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>Electroweak coupling. </p>
+</dd></dl>
+
 </dd></dl>
 
 <dl class="cpp enum">
@@ -905,14 +962,26 @@
 <dd><p>Ratio of the matrix element to a reference matrix element, for a <a class="reference internal" href="WeightingStep.html#structmadspace_1_1WeightingStep"><span class="std std-ref">WeightingStep</span></a>. </p>
 </dd></dl>
 
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N8madspace13MatrixElement19MatrixElementOutput16flavor_index_outE">
+<span id="_CPPv3N8madspace13MatrixElement19MatrixElementOutput16flavor_index_outE"></span><span id="_CPPv2N8madspace13MatrixElement19MatrixElementOutput16flavor_index_outE"></span><span class="target" id="classmadspace_1_1MatrixElement_1a3913a404d7d03ab559847b18c978ab37a5f68128f3251ae1290fccf3bb5aff2af"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">flavor_index_out</span></span></span><a class="headerlink" href="#_CPPv4N8madspace13MatrixElement19MatrixElementOutput16flavor_index_outE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>Selected flavour, -1 if unchanged. </p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N8madspace13MatrixElement19MatrixElementOutput18squared_orders_outE">
+<span id="_CPPv3N8madspace13MatrixElement19MatrixElementOutput18squared_orders_outE"></span><span id="_CPPv2N8madspace13MatrixElement19MatrixElementOutput18squared_orders_outE"></span><span class="target" id="classmadspace_1_1MatrixElement_1a3913a404d7d03ab559847b18c978ab37af866d96bff34ad950f46c030b6c0898c"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">squared_orders_out</span></span></span><a class="headerlink" href="#_CPPv4N8madspace13MatrixElement19MatrixElementOutput18squared_orders_outE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>Real components per local squared coupling order. </p>
+</dd></dl>
+
 </dd></dl>
 
 </div>
 <div class="breathe-sectiondef docutils container">
 <p class="breathe-sectiondef-title rubric" id="breathe-section-title-public-functions">Public Functions</p>
 <dl class="cpp function">
-<dt class="sig sig-object cpp" id="_CPPv4N8madspace13MatrixElement13MatrixElementENSt6size_tENSt6size_tERKNSt6vectorI18MatrixElementInputEERKNSt6vectorI19MatrixElementOutputEENSt6size_tEbRKNSt6vectorI8me_int_tEENSt6size_tE8me_int_t">
-<span id="_CPPv3N8madspace13MatrixElement13MatrixElementENSt6size_tENSt6size_tERKNSt6vectorI18MatrixElementInputEERKNSt6vectorI19MatrixElementOutputEENSt6size_tEbRKNSt6vectorI8me_int_tEENSt6size_tE8me_int_t"></span><span id="_CPPv2N8madspace13MatrixElement13MatrixElementENSt6size_tENSt6size_tERKNSt6vectorI18MatrixElementInputEERKNSt6vectorI19MatrixElementOutputEENSt6size_tEbRKNSt6vectorI8me_int_tEENSt6size_tE8me_int_t"></span><span id="madspace::MatrixElement::MatrixElement__std::s.std::s.std::vector:MatrixElementInput:CR.std::vector:MatrixElementOutput:CR.std::s.b.std::vector:me_int_t:CR.std::s.me_int_t"></span><span class="target" id="classmadspace_1_1MatrixElement_1aa04fda7c3783abaf98816f54aea928e3"></span><span class="sig-name descname"><span class="n"><span class="pre">MatrixElement</span></span></span><span class="sig-paren">(</span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">size_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">matrix_element_index</span></span>, <span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">size_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">particle_count</span></span>, <span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><a class="reference internal" href="#_CPPv4N8madspace13MatrixElement18MatrixElementInputE" title="madspace::MatrixElement::MatrixElementInput"><span class="n"><span class="pre">MatrixElementInput</span></span></a><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">inputs</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><a class="reference internal" href="#_CPPv4N8madspace13MatrixElement18MatrixElementInput10momenta_inE" title="madspace::MatrixElement::momenta_in"><span class="n"><span class="pre">momenta_in</span></span></a><span class="p"><span class="pre">}</span></span>, <span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><a class="reference internal" href="#_CPPv4N8madspace13MatrixElement19MatrixElementOutputE" title="madspace::MatrixElement::MatrixElementOutput"><span class="n"><span class="pre">MatrixElementOutput</span></span></a><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">outputs</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><a class="reference internal" href="#_CPPv4N8madspace13MatrixElement19MatrixElementOutput18matrix_element_outE" title="madspace::MatrixElement::matrix_element_out"><span class="n"><span class="pre">matrix_element_out</span></span></a><span class="p"><span class="pre">}</span></span>, <span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">size_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">diagram_count</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="m"><span class="pre">1</span></span>, <span class="kt"><span class="pre">bool</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">sample_random_inputs</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="k"><span class="pre">false</span></span>, <span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><span class="n"><span class="pre">me_int_t</span></span><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">me_frame</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="p"><span class="pre">}</span></span>, <span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">size_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">incoming_count</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="m"><span class="pre">2</span></span>, <span class="n"><span class="pre">me_int_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">channel</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="o"><span class="pre">-</span></span><span class="m"><span class="pre">1</span></span><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N8madspace13MatrixElement13MatrixElementENSt6size_tENSt6size_tERKNSt6vectorI18MatrixElementInputEERKNSt6vectorI19MatrixElementOutputEENSt6size_tEbRKNSt6vectorI8me_int_tEENSt6size_tE8me_int_t" title="Link to this definition">¶</a><br /></dt>
+<dt class="sig sig-object cpp" id="_CPPv4N8madspace13MatrixElement13MatrixElementENSt6size_tENSt6size_tERKNSt6vectorI18MatrixElementInputEERKNSt6vectorI19MatrixElementOutputEENSt6size_tEbRKNSt6vectorI8me_int_tEENSt6size_tE8me_int_tNSt6size_tE">
+<span id="_CPPv3N8madspace13MatrixElement13MatrixElementENSt6size_tENSt6size_tERKNSt6vectorI18MatrixElementInputEERKNSt6vectorI19MatrixElementOutputEENSt6size_tEbRKNSt6vectorI8me_int_tEENSt6size_tE8me_int_tNSt6size_tE"></span><span id="_CPPv2N8madspace13MatrixElement13MatrixElementENSt6size_tENSt6size_tERKNSt6vectorI18MatrixElementInputEERKNSt6vectorI19MatrixElementOutputEENSt6size_tEbRKNSt6vectorI8me_int_tEENSt6size_tE8me_int_tNSt6size_tE"></span><span id="madspace::MatrixElement::MatrixElement__std::s.std::s.std::vector:MatrixElementInput:CR.std::vector:MatrixElementOutput:CR.std::s.b.std::vector:me_int_t:CR.std::s.me_int_t.std::s"></span><span class="target" id="classmadspace_1_1MatrixElement_1a6e6fc6e555c72d2aad83430ee5f87bae"></span><span class="sig-name descname"><span class="n"><span class="pre">MatrixElement</span></span></span><span class="sig-paren">(</span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">size_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">matrix_element_index</span></span>, <span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">size_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">particle_count</span></span>, <span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><a class="reference internal" href="#_CPPv4N8madspace13MatrixElement18MatrixElementInputE" title="madspace::MatrixElement::MatrixElementInput"><span class="n"><span class="pre">MatrixElementInput</span></span></a><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">inputs</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><a class="reference internal" href="#_CPPv4N8madspace13MatrixElement18MatrixElementInput10momenta_inE" title="madspace::MatrixElement::momenta_in"><span class="n"><span class="pre">momenta_in</span></span></a><span class="p"><span class="pre">}</span></span>, <span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><a class="reference internal" href="#_CPPv4N8madspace13MatrixElement19MatrixElementOutputE" title="madspace::MatrixElement::MatrixElementOutput"><span class="n"><span class="pre">MatrixElementOutput</span></span></a><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">outputs</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><a class="reference internal" href="#_CPPv4N8madspace13MatrixElement19MatrixElementOutput18matrix_element_outE" title="madspace::MatrixElement::matrix_element_out"><span class="n"><span class="pre">matrix_element_out</span></span></a><span class="p"><span class="pre">}</span></span>, <span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">size_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">diagram_count</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="m"><span class="pre">1</span></span>, <span class="kt"><span class="pre">bool</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">sample_random_inputs</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="k"><span class="pre">false</span></span>, <span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">vector</span></span><span class="p"><span class="pre">&lt;</span></span><span class="n"><span class="pre">me_int_t</span></span><span class="p"><span class="pre">&gt;</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">me_frame</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="p"><span class="pre">{</span></span><span class="p"><span class="pre">}</span></span>, <span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">size_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">incoming_count</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="m"><span class="pre">2</span></span>, <span class="n"><span class="pre">me_int_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">channel</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="o"><span class="pre">-</span></span><span class="m"><span class="pre">1</span></span>, <span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">size_t</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">squared_order_count</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="m"><span class="pre">0</span></span><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N8madspace13MatrixElement13MatrixElementENSt6size_tENSt6size_tERKNSt6vectorI18MatrixElementInputEERKNSt6vectorI19MatrixElementOutputEENSt6size_tEbRKNSt6vectorI8me_int_tEENSt6size_tE8me_int_tNSt6size_tE" title="Link to this definition">¶</a><br /></dt>
 <dd><dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
 <dd class="field-odd"><ul class="simple">
@@ -959,6 +1028,12 @@
 <dt class="sig sig-object cpp" id="_CPPv4NK8madspace13MatrixElement13diagram_countEv">
 <span id="_CPPv3NK8madspace13MatrixElement13diagram_countEv"></span><span id="_CPPv2NK8madspace13MatrixElement13diagram_countEv"></span><span id="madspace::MatrixElement::diagram_countC"></span><span class="target" id="classmadspace_1_1MatrixElement_1a8354bb4f0b49fdeebd6062e824c9059c"></span><span class="k"><span class="pre">inline</span></span><span class="w"> </span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">size_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">diagram_count</span></span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><a class="headerlink" href="#_CPPv4NK8madspace13MatrixElement13diagram_countEv" title="Link to this definition">¶</a><br /></dt>
 <dd><p>Number of Feynman diagrams. </p>
+</dd></dl>
+
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4NK8madspace13MatrixElement19squared_order_countEv">
+<span id="_CPPv3NK8madspace13MatrixElement19squared_order_countEv"></span><span id="_CPPv2NK8madspace13MatrixElement19squared_order_countEv"></span><span id="madspace::MatrixElement::squared_order_countC"></span><span class="target" id="classmadspace_1_1MatrixElement_1aa76e8aba9526278468672384c000f846"></span><span class="k"><span class="pre">inline</span></span><span class="w"> </span><span class="n"><span class="pre">std</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">size_t</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">squared_order_count</span></span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><span class="w"> </span><span class="k"><span class="pre">const</span></span><a class="headerlink" href="#_CPPv4NK8madspace13MatrixElement19squared_order_countEv" title="Link to this definition">¶</a><br /></dt>
+<dd><p>Configured squared-order output extent. </p>
 </dd></dl>
 
 <dl class="cpp function">
@@ -1016,6 +1091,15 @@
 </dd></dl>
 
 </div>
+<div class="breathe-sectiondef docutils container">
+<p class="breathe-sectiondef-title rubric" id="breathe-section-title-public-static-functions">Public Static Functions</p>
+<dl class="cpp function">
+<dt class="sig sig-object cpp" id="_CPPv4N8madspace13MatrixElement15is_random_inputE18MatrixElementInput">
+<span id="_CPPv3N8madspace13MatrixElement15is_random_inputE18MatrixElementInput"></span><span id="_CPPv2N8madspace13MatrixElement15is_random_inputE18MatrixElementInput"></span><span id="madspace::MatrixElement::is_random_input__MatrixElementInput"></span><span class="target" id="classmadspace_1_1MatrixElement_1afd37dde7da0ec4151e7abec53dd86f5f"></span><span class="k"><span class="pre">static</span></span><span class="w"> </span><span class="k"><span class="pre">inline</span></span><span class="w"> </span><span class="kt"><span class="pre">bool</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">is_random_input</span></span></span><span class="sig-paren">(</span><a class="reference internal" href="#_CPPv4N8madspace13MatrixElement18MatrixElementInputE" title="madspace::MatrixElement::MatrixElementInput"><span class="n"><span class="pre">MatrixElementInput</span></span></a><span class="w"> </span><span class="n sig-param"><span class="pre">input</span></span><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N8madspace13MatrixElement15is_random_inputE18MatrixElementInput" title="Link to this definition">¶</a><br /></dt>
+<dd><p>Whether the input is one of the <code class="docutils literal notranslate"><span class="pre">random_*</span></code> inputs. </p>
+</dd></dl>
+
+</div>
 </dd></dl>
 
 </section>
@@ -1025,12 +1109,12 @@
       <footer>
         
         <div class="related-pages">
-          <a class="next-page" href="MomentumPreprocessing.html">
+          <a class="next-page" href="MergingScale.html">
               <div class="page-info">
                 <div class="context">
                   <span>Next</span>
                 </div>
-                <div class="title">MomentumPreprocessing</div>
+                <div class="title">MergingScale</div>
               </div>
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
             </a>
@@ -1093,6 +1177,10 @@
 <li><a class="reference internal" href="#_CPPv4N8madspace13MatrixElement18MatrixElementInput8scale_inE"><code class="docutils literal notranslate"><span class="pre">scale_in</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4N8madspace13MatrixElement18MatrixElementInput9pdg_id_inE"><code class="docutils literal notranslate"><span class="pre">pdg_id_in</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4N8madspace13MatrixElement18MatrixElementInput13beam_index_inE"><code class="docutils literal notranslate"><span class="pre">beam_index_in</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N8madspace13MatrixElement18MatrixElementInput16random_flavor_inE"><code class="docutils literal notranslate"><span class="pre">random_flavor_in</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N8madspace13MatrixElement18MatrixElementInput19parton_densities_inE"><code class="docutils literal notranslate"><span class="pre">parton_densities_in</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N8madspace13MatrixElement18MatrixElementInput11g_strong_inE"><code class="docutils literal notranslate"><span class="pre">g_strong_in</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N8madspace13MatrixElement18MatrixElementInput7g_ew_inE"><code class="docutils literal notranslate"><span class="pre">g_ew_in</span></code></a></li>
 </ul>
 </li>
 <li><a class="reference internal" href="#_CPPv4N8madspace13MatrixElement19MatrixElementOutputE"><code class="docutils literal notranslate"><span class="pre">MatrixElementOutput</span></code></a><ul>
@@ -1108,12 +1196,15 @@
 <li><a class="reference internal" href="#_CPPv4N8madspace13MatrixElement19MatrixElementOutput7pdf_outE"><code class="docutils literal notranslate"><span class="pre">pdf_out</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4N8madspace13MatrixElement19MatrixElementOutput8bias_outE"><code class="docutils literal notranslate"><span class="pre">bias_out</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4N8madspace13MatrixElement19MatrixElementOutput24matrix_element_ratio_outE"><code class="docutils literal notranslate"><span class="pre">matrix_element_ratio_out</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N8madspace13MatrixElement19MatrixElementOutput16flavor_index_outE"><code class="docutils literal notranslate"><span class="pre">flavor_index_out</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N8madspace13MatrixElement19MatrixElementOutput18squared_orders_outE"><code class="docutils literal notranslate"><span class="pre">squared_orders_out</span></code></a></li>
 </ul>
 </li>
-<li><a class="reference internal" href="#_CPPv4N8madspace13MatrixElement13MatrixElementENSt6size_tENSt6size_tERKNSt6vectorI18MatrixElementInputEERKNSt6vectorI19MatrixElementOutputEENSt6size_tEbRKNSt6vectorI8me_int_tEENSt6size_tE8me_int_t"><code class="docutils literal notranslate"><span class="pre">MatrixElement()</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N8madspace13MatrixElement13MatrixElementENSt6size_tENSt6size_tERKNSt6vectorI18MatrixElementInputEERKNSt6vectorI19MatrixElementOutputEENSt6size_tEbRKNSt6vectorI8me_int_tEENSt6size_tE8me_int_tNSt6size_tE"><code class="docutils literal notranslate"><span class="pre">MatrixElement()</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4N8madspace13MatrixElement13MatrixElementERK16MatrixElementApiRKNSt6vectorI18MatrixElementInputEERKNSt6vectorI19MatrixElementOutputEEbRKNSt6vectorI8me_int_tEENSt6size_tE8me_int_t"><code class="docutils literal notranslate"><span class="pre">MatrixElement()</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4NK8madspace13MatrixElement20matrix_element_indexEv"><code class="docutils literal notranslate"><span class="pre">matrix_element_index()</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4NK8madspace13MatrixElement13diagram_countEv"><code class="docutils literal notranslate"><span class="pre">diagram_count()</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4NK8madspace13MatrixElement19squared_order_countEv"><code class="docutils literal notranslate"><span class="pre">squared_order_count()</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4NK8madspace13MatrixElement14particle_countEv"><code class="docutils literal notranslate"><span class="pre">particle_count()</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4NK8madspace13MatrixElement6inputsEv"><code class="docutils literal notranslate"><span class="pre">inputs()</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4NK8madspace13MatrixElement7outputsEv"><code class="docutils literal notranslate"><span class="pre">outputs()</span></code></a></li>
@@ -1123,6 +1214,7 @@
 <li><a class="reference internal" href="#_CPPv4NK8madspace13MatrixElement10frame_maskEv"><code class="docutils literal notranslate"><span class="pre">frame_mask()</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4NK8madspace13MatrixElement14reference_maskEv"><code class="docutils literal notranslate"><span class="pre">reference_mask()</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4NK8madspace13MatrixElement10along_beamEv"><code class="docutils literal notranslate"><span class="pre">along_beam()</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N8madspace13MatrixElement15is_random_inputE18MatrixElementInput"><code class="docutils literal notranslate"><span class="pre">is_random_input()</span></code></a></li>
 </ul>
 </li>
 </ul>
@@ -1136,7 +1228,7 @@
       
     </aside>
   </div>
-</div><script src="../../_static/documentation_options.js?v=37f418d5"></script>
+</div><script src="../../_static/documentation_options.js?v=e259d695"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>

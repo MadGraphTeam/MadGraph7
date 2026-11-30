@@ -4,12 +4,12 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../genindex.html"><link rel="search" title="Search" href="../search.html"><link rel="next" title="Python API" href="python-api.html"><link rel="prev" title="Fusing RNG, flow, mapping and matrix element into one graph" href="examples/flow-training.html">
-        <link rel="canonical" href="https://docs.madgraph.org/v0.3.0/madspace/umami-api.html">
+        <link rel="canonical" href="https://docs.madgraph.org/v0.4.0/madspace/umami-api.html">
         <link rel="prefetch" href="../_static/logo-light.png" as="image">
         <link rel="prefetch" href="../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>UMAMI API - MadGraph7 0.2.1 documentation</title>
+        <title>UMAMI API - MadGraph7 0.3.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -164,7 +164,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="../index.html"><div class="brand">MadGraph7 0.2.1 documentation</div></a>
+      <a href="../index.html"><div class="brand">MadGraph7 0.3.0 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -224,7 +224,7 @@
 </style>
 <script>
 (function () {
-  var current = "v0.3.0";
+  var current = "v0.4.0";
   var versionRoot = new URL("../" || "./", window.location.href);
   var siteRoot = new URL("../", versionRoot);
 
@@ -278,11 +278,14 @@
   <p class="caption" role="heading"><span class="caption-text">Usage</span></p>
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../installation.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../tirust.html">TIRust for MadLoop</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../first_steps.html">First steps</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../standalone.html">Standalone matrix elements</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../run_card.html">Run card</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../custom_functions.html">Custom functions</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../diagram_filters.html">Diagram filters</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../gridpacks.html">Gridpacks</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../cluster.html">Cluster mode</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../event_stream.html">Streaming events from Python</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../madevent_to_mg7.html">Coming from MadEvent</a></li>
 </ul>
@@ -306,12 +309,15 @@
 <li class="toctree-l1 has-children"><a class="reference internal" href="python-api.html">Python API</a><input aria-label="Toggle navigation of Python API" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="python/ChiliMapping.html">ChiliMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/ColorOrderedMapping.html">ColorOrderedMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="python/DiscreteFlavorLevels.html">DiscreteFlavorLevels</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/DiscreteFlow.html">DiscreteFlow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/DiscreteSampler.html">DiscreteSampler</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/DoubleT.html">DoubleT</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/FastRamboMapping.html">FastRamboMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/Flow.html">Flow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/Invariant.html">Invariant</a></li>
+<li class="toctree-l2"><a class="reference internal" href="python/LeptonLuminosity.html">LeptonLuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="python/LeptonLuminosityInvariant.html">LeptonLuminosityInvariant</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/Luminosity.html">Luminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/Mapping.html">Mapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/MultiChannelMapping.html">MultiChannelMapping</a></li>
@@ -331,6 +337,8 @@
 <li class="toctree-l2"><a class="reference internal" href="python/Cuts.html">Cuts</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/DifferentialCrossSection.html">DifferentialCrossSection</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/DiscreteHistogram.html">DiscreteHistogram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="python/EELuminosity.html">EELuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="python/EEPartonDensity.html">EEPartonDensity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/EnergyScale.html">EnergyScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/FunctionGenerator.html">FunctionGenerator</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/HistItem.html">HistItem</a></li>
@@ -343,6 +351,7 @@
 <li class="toctree-l2"><a class="reference internal" href="python/MadnisLoss.html">MadnisLoss</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/MappingChannelWeights.html">MappingChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/MatrixElement.html">MatrixElement</a></li>
+<li class="toctree-l2"><a class="reference internal" href="python/MergingScale.html">MergingScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/MomentumPreprocessing.html">MomentumPreprocessing</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/MultiChannelFunction.html">MultiChannelFunction</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/MultiChannelIntegrand.html">MultiChannelIntegrand</a></li>
@@ -353,9 +362,14 @@
 <li class="toctree-l2"><a class="reference internal" href="python/PropagatorChannelWeights.html">PropagatorChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/RunningCoupling.html">RunningCoupling</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/SubchannelWeights.html">SubchannelWeights</a></li>
+<li class="toctree-l2"><a class="reference internal" href="python/TabulatedLuminosity.html">TabulatedLuminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/Unweighter.html">Unweighter</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/VegasHistogram.html">VegasHistogram</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/AlphaSGrid.html">AlphaSGrid</a></li>
+<li class="toctree-l2"><a class="reference internal" href="python/BeamstrahlungParameters.html">BeamstrahlungParameters</a></li>
+<li class="toctree-l2"><a class="reference internal" href="python/BeamstrahlungSampler.html">BeamstrahlungSampler</a></li>
+<li class="toctree-l2"><a class="reference internal" href="python/ClusteringClass.html">ClusteringClass</a></li>
+<li class="toctree-l2"><a class="reference internal" href="python/ClusteringLine.html">ClusteringLine</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/CustomPdf.html">CustomPdf</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/Decay.html">Decay</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/Diagram.html">Diagram</a></li>
@@ -437,6 +451,8 @@
 <li class="toctree-l2"><a class="reference internal" href="python/supported_simd_modes.html">supported_simd_modes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/weighting_groups_from_json.html">weighting_groups_from_json</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/weighting_groups_to_json.html">weighting_groups_to_json</a></li>
+<li class="toctree-l2"><a class="reference internal" href="python/BeamstrahlungQTerm.html">BeamstrahlungQTerm</a></li>
+<li class="toctree-l2"><a class="reference internal" href="python/MergingCut.html">MergingCut</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/NamedTypes.html">NamedTypes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/NamedValues.html">NamedValues</a></li>
 <li class="toctree-l2"><a class="reference internal" href="python/PythonFunction.html">PythonFunction</a></li>
@@ -448,12 +464,15 @@
 <li class="toctree-l1 has-children"><a class="reference internal" href="cpp-api.html">C++ API</a><input aria-label="Toggle navigation of C++ API" class="toctree-checkbox" id="toctree-checkbox-3" name="toctree-checkbox-3" role="switch" type="checkbox"/><label for="toctree-checkbox-3"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="cpp/ChiliMapping.html">ChiliMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/ColorOrderedMapping.html">ColorOrderedMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cpp/DiscreteFlavorLevels.html">DiscreteFlavorLevels</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/DiscreteFlow.html">DiscreteFlow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/DiscreteSampler.html">DiscreteSampler</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/DoubleT.html">DoubleT</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/FastRamboMapping.html">FastRamboMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/Flow.html">Flow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/Invariant.html">Invariant</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cpp/LeptonLuminosity.html">LeptonLuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cpp/LeptonLuminosityInvariant.html">LeptonLuminosityInvariant</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/Luminosity.html">Luminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/Mapping.html">Mapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/MultiChannelMapping.html">MultiChannelMapping</a></li>
@@ -471,6 +490,8 @@
 <li class="toctree-l2"><a class="reference internal" href="cpp/Cuts.html">Cuts</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/DifferentialCrossSection.html">DifferentialCrossSection</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/DiscreteHistogram.html">DiscreteHistogram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cpp/EELuminosity.html">EELuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cpp/EEPartonDensity.html">EEPartonDensity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/EnergyScale.html">EnergyScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/FunctionGenerator.html">FunctionGenerator</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/GradientClipper.html">GradientClipper</a></li>
@@ -486,6 +507,7 @@
 <li class="toctree-l2"><a class="reference internal" href="cpp/MadnisLoss.html">MadnisLoss</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/MappingChannelWeights.html">MappingChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/MatrixElement.html">MatrixElement</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cpp/MergingScale.html">MergingScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/MomentumPreprocessing.html">MomentumPreprocessing</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/MultiChannelFunction.html">MultiChannelFunction</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/MultiChannelIntegrand.html">MultiChannelIntegrand</a></li>
@@ -496,12 +518,19 @@
 <li class="toctree-l2"><a class="reference internal" href="cpp/PropagatorChannelWeights.html">PropagatorChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/RunningCoupling.html">RunningCoupling</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/SubchannelWeights.html">SubchannelWeights</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cpp/TabulatedLuminosity.html">TabulatedLuminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/Unweighter.html">Unweighter</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/VegasHistogram.html">VegasHistogram</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/WeightingStepFunction.html">WeightingStepFunction</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/AlphaSGrid.html">AlphaSGrid</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cpp/BeamstrahlungParameters.html">BeamstrahlungParameters</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cpp/BeamstrahlungSampler.html">BeamstrahlungSampler</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cpp/ClusteringClass.html">ClusteringClass</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cpp/ClusteringLine.html">ClusteringLine</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/CustomPdf.html">CustomPdf</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/Diagram.html">Diagram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cpp/LeptonSHatResult.html">LeptonSHatResult</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cpp/LeptonSplitResult.html">LeptonSplitResult</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/PdfGrid.html">PdfGrid</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/Propagator.html">Propagator</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/Topology.html">Topology</a></li>
@@ -536,6 +565,7 @@
 <li class="toctree-l2"><a class="reference internal" href="cpp/GeneratorBatchJob.html">GeneratorBatchJob</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/GeneratorConfig.html">GeneratorConfig</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/GeneratorStatus.html">GeneratorStatus</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cpp/GzipCompressor.html">GzipCompressor</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/Histogram.html">Histogram</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/LHECompleter.html">LHECompleter</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/LHEEvent.html">LHEEvent</a></li>
@@ -566,6 +596,8 @@
 <li class="toctree-l2"><a class="reference internal" href="cpp/StepEvents.html">StepEvents</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/StepIntegral.html">StepIntegral</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/StepSettings.html">StepSettings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cpp/StepStatistics.html">StepStatistics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="cpp/StepSums.html">StepSums</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/SubprocessObservables.html">SubprocessObservables</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/SubprocessSystArgs.html">SubprocessSystArgs</a></li>
 <li class="toctree-l2"><a class="reference internal" href="cpp/SystematicsCalculator.html">SystematicsCalculator</a></li>
@@ -635,6 +667,7 @@
 <li class="toctree-l2"><a class="reference internal" href="../pyamplicol/user/native-apis.html">Native APIs</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../pyamplicol/user/artifacts-and-portability.html">Artifacts and Portability</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../pyamplicol/user/umami-api.html">UMAMI and MadSpace</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../pyamplicol/reference/recurrence-export.html">Resolved recurrence export</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../pyamplicol/correlators.html">Tree-level spin and colour correlations</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../pyamplicol/correlator-conventions.html">Conventions for spin- and colour-correlated Born quantities</a></li>
 </ul>
@@ -702,6 +735,67 @@
         <article role="main" id="furo-main-content">
           <section id="umami-api">
 <h1>UMAMI API<a class="headerlink" href="#umami-api" title="Link to this heading">¶</a></h1>
+<section id="madmatrix-real-emission-libraries">
+<h2>MadMatrix real-emission libraries<a class="headerlink" href="#madmatrix-real-emission-libraries" title="Link to this heading">¶</a></h2>
+<p>A generated NLO real library accepts the momenta of one real matrix element and
+a library-local physical flavour index. The FKS caller selects the library and
+maps its local coupling orders into the global NLO order table. With no helicity
+input the library sums helicities. Its components include the physical spin and
+colour averages and identical-particle normalization. The caller supplies any
+subtraction factors separately.</p>
+<p>The real-emission extensions in ABI 1.5 preserve the released ABI 1.3 flavour
+selection keys: random flavour and parton densities are inputs 15 and 16, and
+selected flavour is output 13. Direct strong/EW couplings are appended as inputs
+17 and 18, and local squared orders as output 14. Discover inputs and outputs
+through the capability functions.</p>
+<p>The draft NLO ABI 1.4 used the same slots for different quantities and is not
+compatible with the released flavour interface. Regenerate its process outputs
+and libraries. The native bridge requires ABI 1.5 and the updated process
+fingerprint; MadSpace rejects providers explicitly reporting the draft ABI 1.4.
+Released ABI 1.3 libraries remain supported.</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">UMAMI_META_COUPLING_NAMES</span></code> returns a library-owned comma-separated string.
+<code class="docutils literal notranslate"><span class="pre">UMAMI_META_SQUARED_ORDER_POWERS</span></code> fills a caller-allocated integer array
+with one column per name. For <code class="docutils literal notranslate"><span class="pre">n</span></code> local orders, entry <code class="docutils literal notranslate"><span class="pre">i</span> <span class="pre">+</span> <span class="pre">n*j</span></code> is the
+power of coupling <code class="docutils literal notranslate"><span class="pre">j</span></code> in order <code class="docutils literal notranslate"><span class="pre">i</span></code>.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">UMAMI_OUT_SQUARED_ORDERS</span></code> contains every local component, including signed
+interference terms. Entry <code class="docutils literal notranslate"><span class="pre">event</span> <span class="pre">+</span> <span class="pre">stride*i</span></code> holds order <code class="docutils literal notranslate"><span class="pre">i</span></code>. The
+<code class="docutils literal notranslate"><span class="pre">UMAMI_OUT_MATRIX_ELEMENT</span></code> of an NLO real library is the sum of that full
+block: its <code class="docutils literal notranslate"><span class="pre">UMAMI_META_SQUARED_ORDER_SELECTED</span></code> mask is all true. The NLO
+caller applies its own order selection to the full block. Ordinary LO
+libraries retain their process-selected mask and total. The library
+fingerprint distinguishes the NLO full-block contract from older libraries.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">UMAMI_META_CHARGES</span></code> and <code class="docutils literal notranslate"><span class="pre">UMAMI_META_COLOR_REPRESENTATIONS</span></code> give the
+physical external-leg charges and signed colour representations in input leg
+order for an ungrouped process. Incoming charges retain their physical signs.
+A flavour-dependent leg table can return <code class="docutils literal notranslate"><span class="pre">UMAMI_ERROR_UNSUPPORTED_META</span></code>.
+<code class="docutils literal notranslate"><span class="pre">UMAMI_META_TAGGED_PHOTONS</span></code> gives the number of tagged external photons.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">UMAMI_META_ALPHA_SCHEME</span></code> gives the model’s identified EW input scheme
+when available. A generic inverse-alpha card input alone leaves the
+renormalization scheme unspecified. Such a query returns
+<code class="docutils literal notranslate"><span class="pre">UMAMI_ERROR_UNSUPPORTED_META</span></code>, as does a loop-scheme query on a real tree.</p></li>
+</ul>
+<p>Supply <code class="docutils literal notranslate"><span class="pre">UMAMI_IN_G_STRONG</span></code> and <code class="docutils literal notranslate"><span class="pre">UMAMI_IN_G_EW</span></code> as per-event doubles set to
+one to request QCD- and QED-stripped components. The equivalent unit strong
+coupling through <code class="docutils literal notranslate"><span class="pre">UMAMI_IN_ALPHA_S</span></code> is <code class="docutils literal notranslate"><span class="pre">1</span> <span class="pre">/</span> <span class="pre">(4</span> <span class="pre">pi)</span></code>. Supply just one of
+the two strong-coupling inputs. For an order with powers <code class="docutils literal notranslate"><span class="pre">(p,</span> <span class="pre">q)</span></code>, multiply
+the stripped value by <code class="docutils literal notranslate"><span class="pre">g_s**p</span> <span class="pre">*</span> <span class="pre">e**q</span></code> to obtain the physical result. Other
+model parameters enter at their card values. The electric-coupling input scales
+the explicit QED power at fixed masses, widths and mixing. Omitting it uses
+the parameter card’s electric coupling. MadMatrix requires a resolved QED order
+and a known nonzero card charge for a nonzero QED power.</p>
+<p>The scalar and SIMD providers return all generated orders. Multi-order
+reweighting with a new electric coupling supports component and total weights.
+Multi-amplitude-order component requests retain all helicities, including ones
+that cancel in a process-selected total. These requests use the plain amplitude
+code and retain it for subsequent total-only requests on the same instance,
+since a recycling table may have omitted amplitudes needed by individual orders.
+Requests for auxiliary diagram, colour or sampled-helicity decisions with those
+reweighted components return <code class="docutils literal notranslate"><span class="pre">UMAMI_ERROR_UNSUPPORTED_OUTPUT</span></code>. CUDA and HIP
+support a single squared order. The production bridge requests unit components,
+restores the caller’s physical strong and electroweak powers for each component,
+and preserves the native order projection. Born correlations and virtual
+corrections continue through the native NLO providers.</p>
 <div class="breathe-sectiondef docutils container">
 <p class="breathe-sectiondef-title rubric" id="breathe-section-title-defines">Defines</p>
 <dl class="cpp macro">
@@ -715,7 +809,7 @@
 <dt class="sig sig-object cpp" id="c.UMAMI_MINOR_VERSION">
 <span class="target" id="umami_8h_1a9ad42cdf6014f446dbbdd4a15c9ba89c"></span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_MINOR_VERSION</span></span></span><a class="headerlink" href="#c.UMAMI_MINOR_VERSION" title="Link to this definition">¶</a><br /></dt>
 <dd><p>Minor version number of the UMAMI interface. </p>
-<p>Between minor versions, new keys for errors, devices, metadata, inputs and outputs can be added. </p>
+<p>Between minor versions, new keys for errors, devices, metadata, inputs and outputs can be added. Version 1.5 extends the released 1.3 key layout. The unreleased NLO 1.4 draft used colliding key values; its generated libraries must be regenerated. </p>
 </dd></dl>
 
 <dl class="cpp macro">
@@ -863,6 +957,78 @@
 <dd><p><code class="docutils literal notranslate"><span class="pre">double</span></code> array of length particle count: the external-leg masses (GeV) </p>
 </dd></dl>
 
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N12UmamiMetaKey28UMAMI_META_ABI_MAJOR_VERSIONE">
+<span id="_CPPv3N12UmamiMetaKey28UMAMI_META_ABI_MAJOR_VERSIONE"></span><span id="_CPPv2N12UmamiMetaKey28UMAMI_META_ABI_MAJOR_VERSIONE"></span><span class="target" id="umami_8h_1a6cc5b195955592907f243f1fa2879b65a2e814383db924f30a4defb3dec38c20e"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_META_ABI_MAJOR_VERSION</span></span></span><a class="headerlink" href="#_CPPv4N12UmamiMetaKey28UMAMI_META_ABI_MAJOR_VERSIONE" title="Link to this definition">¶</a><br /></dt>
+<dd><p><code class="docutils literal notranslate"><span class="pre">int</span></code> containing the ABI major version implemented by the library </p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N12UmamiMetaKey28UMAMI_META_ABI_MINOR_VERSIONE">
+<span id="_CPPv3N12UmamiMetaKey28UMAMI_META_ABI_MINOR_VERSIONE"></span><span id="_CPPv2N12UmamiMetaKey28UMAMI_META_ABI_MINOR_VERSIONE"></span><span class="target" id="umami_8h_1a6cc5b195955592907f243f1fa2879b65a113247521398282c68f28d6faaa08485"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_META_ABI_MINOR_VERSION</span></span></span><a class="headerlink" href="#_CPPv4N12UmamiMetaKey28UMAMI_META_ABI_MINOR_VERSIONE" title="Link to this definition">¶</a><br /></dt>
+<dd><p><code class="docutils literal notranslate"><span class="pre">int</span></code> containing the ABI minor version implemented by the library </p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N12UmamiMetaKey30UMAMI_META_PROCESS_FINGERPRINTE">
+<span id="_CPPv3N12UmamiMetaKey30UMAMI_META_PROCESS_FINGERPRINTE"></span><span id="_CPPv2N12UmamiMetaKey30UMAMI_META_PROCESS_FINGERPRINTE"></span><span class="target" id="umami_8h_1a6cc5b195955592907f243f1fa2879b65a330e95ccc386c45743cf960c238a58ff"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_META_PROCESS_FINGERPRINT</span></span></span><a class="headerlink" href="#_CPPv4N12UmamiMetaKey30UMAMI_META_PROCESS_FINGERPRINTE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>implementation-owned null-terminated process fingerprint (<code class="docutils literal notranslate"><span class="pre">char</span> <span class="pre">const*</span></code>) </p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N12UmamiMetaKey30UMAMI_META_SQUARED_ORDER_COUNTE">
+<span id="_CPPv3N12UmamiMetaKey30UMAMI_META_SQUARED_ORDER_COUNTE"></span><span id="_CPPv2N12UmamiMetaKey30UMAMI_META_SQUARED_ORDER_COUNTE"></span><span class="target" id="umami_8h_1a6cc5b195955592907f243f1fa2879b65a05d62a227baa3ff862846d63402ceeb7"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_META_SQUARED_ORDER_COUNT</span></span></span><a class="headerlink" href="#_CPPv4N12UmamiMetaKey30UMAMI_META_SQUARED_ORDER_COUNTE" title="Link to this definition">¶</a><br /></dt>
+<dd><p><code class="docutils literal notranslate"><span class="pre">int</span></code> specifying the number of local squared-order components </p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N12UmamiMetaKey31UMAMI_META_SQUARED_ORDER_POWERSE">
+<span id="_CPPv3N12UmamiMetaKey31UMAMI_META_SQUARED_ORDER_POWERSE"></span><span id="_CPPv2N12UmamiMetaKey31UMAMI_META_SQUARED_ORDER_POWERSE"></span><span class="target" id="umami_8h_1a6cc5b195955592907f243f1fa2879b65a8c6109a8b68e755b3883cf6e43a8f87d"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_META_SQUARED_ORDER_POWERS</span></span></span><a class="headerlink" href="#_CPPv4N12UmamiMetaKey31UMAMI_META_SQUARED_ORDER_POWERSE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>int[orders * couplings], powers[order + orders * coupling] </p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N12UmamiMetaKey25UMAMI_META_COUPLING_NAMESE">
+<span id="_CPPv3N12UmamiMetaKey25UMAMI_META_COUPLING_NAMESE"></span><span id="_CPPv2N12UmamiMetaKey25UMAMI_META_COUPLING_NAMESE"></span><span class="target" id="umami_8h_1a6cc5b195955592907f243f1fa2879b65a325e1cbfd674b2c41c28f77ea008538f"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_META_COUPLING_NAMES</span></span></span><a class="headerlink" href="#_CPPv4N12UmamiMetaKey25UMAMI_META_COUPLING_NAMESE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>const char*, comma-separated names in coupling-axis order </p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N12UmamiMetaKey32UMAMI_META_COLOR_REPRESENTATIONSE">
+<span id="_CPPv3N12UmamiMetaKey32UMAMI_META_COLOR_REPRESENTATIONSE"></span><span id="_CPPv2N12UmamiMetaKey32UMAMI_META_COLOR_REPRESENTATIONSE"></span><span class="target" id="umami_8h_1a6cc5b195955592907f243f1fa2879b65a93d7af80562883ed1c51ec84fb5658d7"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_META_COLOR_REPRESENTATIONS</span></span></span><a class="headerlink" href="#_CPPv4N12UmamiMetaKey32UMAMI_META_COLOR_REPRESENTATIONSE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>int[particle count], signed colour representations in physical leg order </p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N12UmamiMetaKey18UMAMI_META_CHARGESE">
+<span id="_CPPv3N12UmamiMetaKey18UMAMI_META_CHARGESE"></span><span id="_CPPv2N12UmamiMetaKey18UMAMI_META_CHARGESE"></span><span class="target" id="umami_8h_1a6cc5b195955592907f243f1fa2879b65a9f783977d49be7365a8904507d37ed5c"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_META_CHARGES</span></span></span><a class="headerlink" href="#_CPPv4N12UmamiMetaKey18UMAMI_META_CHARGESE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>double[particle count], electric charges in units of e, physical incoming convention </p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N12UmamiMetaKey23UMAMI_META_ALPHA_SCHEMEE">
+<span id="_CPPv3N12UmamiMetaKey23UMAMI_META_ALPHA_SCHEMEE"></span><span id="_CPPv2N12UmamiMetaKey23UMAMI_META_ALPHA_SCHEMEE"></span><span class="target" id="umami_8h_1a6cc5b195955592907f243f1fa2879b65a0fd5faa2104b751d7aa3b746f11ada6b"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_META_ALPHA_SCHEME</span></span></span><a class="headerlink" href="#_CPPv4N12UmamiMetaKey23UMAMI_META_ALPHA_SCHEMEE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>const char*, EW input scheme when specified by the model </p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N12UmamiMetaKey22UMAMI_META_LOOP_SCHEMEE">
+<span id="_CPPv3N12UmamiMetaKey22UMAMI_META_LOOP_SCHEMEE"></span><span id="_CPPv2N12UmamiMetaKey22UMAMI_META_LOOP_SCHEMEE"></span><span class="target" id="umami_8h_1a6cc5b195955592907f243f1fa2879b65a8cf428f3c4dc712a6833e4b5ab444827"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_META_LOOP_SCHEME</span></span></span><a class="headerlink" href="#_CPPv4N12UmamiMetaKey22UMAMI_META_LOOP_SCHEMEE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>const char*, regularization scheme, for loop providers </p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N12UmamiMetaKey25UMAMI_META_TAGGED_PHOTONSE">
+<span id="_CPPv3N12UmamiMetaKey25UMAMI_META_TAGGED_PHOTONSE"></span><span id="_CPPv2N12UmamiMetaKey25UMAMI_META_TAGGED_PHOTONSE"></span><span class="target" id="umami_8h_1a6cc5b195955592907f243f1fa2879b65a40654ef5bcfc34bc2fb2c996f179e836"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_META_TAGGED_PHOTONS</span></span></span><a class="headerlink" href="#_CPPv4N12UmamiMetaKey25UMAMI_META_TAGGED_PHOTONSE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>int, number of tagged external photons </p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N12UmamiMetaKey33UMAMI_META_SQUARED_ORDER_SELECTEDE">
+<span id="_CPPv3N12UmamiMetaKey33UMAMI_META_SQUARED_ORDER_SELECTEDE"></span><span id="_CPPv2N12UmamiMetaKey33UMAMI_META_SQUARED_ORDER_SELECTEDE"></span><span class="target" id="umami_8h_1a6cc5b195955592907f243f1fa2879b65a22c17d2df91ac99fd2f3d5ed62b398e4"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_META_SQUARED_ORDER_SELECTED</span></span></span><a class="headerlink" href="#_CPPv4N12UmamiMetaKey33UMAMI_META_SQUARED_ORDER_SELECTEDE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>bool[orders], components included in OUT_MATRIX_ELEMENT </p>
+</dd></dl>
+
 </dd></dl>
 
 <dl class="cpp enum">
@@ -914,7 +1080,8 @@
 <dl class="cpp enumerator">
 <dt class="sig sig-object cpp" id="_CPPv4N13UmamiInputKey22UMAMI_IN_DIAGRAM_INDEXE">
 <span id="_CPPv3N13UmamiInputKey22UMAMI_IN_DIAGRAM_INDEXE"></span><span id="_CPPv2N13UmamiInputKey22UMAMI_IN_DIAGRAM_INDEXE"></span><span class="target" id="umami_8h_1a152a2f1151a0b85727f70a08ada03483a3c87d32e55f4aa2538b0ea85fb3f81b1"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_IN_DIAGRAM_INDEX</span></span></span><a class="headerlink" href="#_CPPv4N13UmamiInputKey22UMAMI_IN_DIAGRAM_INDEXE" title="Link to this definition">¶</a><br /></dt>
-<dd><p>externally selected diagram index, type: <code class="docutils literal notranslate"><span class="pre">unsigned</span> <span class="pre">int</span></code>, shape: <code class="docutils literal notranslate"><span class="pre">()</span></code></p>
+<dd><p>externally selected zero-based diagram index, type: <code class="docutils literal notranslate"><span class="pre">int</span></code>, shape: <code class="docutils literal notranslate"><span class="pre">()</span></code>. </p>
+<p>Used for diagram output and color selection without changing the matrix element. Nonnegative indices must identify a diagram with a color configuration. A value of -1 requests diagram sampling; otherwise this input takes precedence over UMAMI_IN_RANDOM_DIAGRAM. </p>
 </dd></dl>
 
 <dl class="cpp enumerator">
@@ -958,6 +1125,31 @@
 <dt class="sig sig-object cpp" id="_CPPv4N13UmamiInputKey19UMAMI_IN_BEAM_INDEXE">
 <span id="_CPPv3N13UmamiInputKey19UMAMI_IN_BEAM_INDEXE"></span><span id="_CPPv2N13UmamiInputKey19UMAMI_IN_BEAM_INDEXE"></span><span class="target" id="umami_8h_1a152a2f1151a0b85727f70a08ada03483a741887e43e7a51db20f87e5f3b65375f"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_IN_BEAM_INDEX</span></span></span><a class="headerlink" href="#_CPPv4N13UmamiInputKey19UMAMI_IN_BEAM_INDEXE" title="Link to this definition">¶</a><br /></dt>
 <dd><p>index of the beam (0 or 1), type: <code class="docutils literal notranslate"><span class="pre">int</span></code>, shape: <code class="docutils literal notranslate"><span class="pre">()</span></code></p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N13UmamiInputKey22UMAMI_IN_RANDOM_FLAVORE">
+<span id="_CPPv3N13UmamiInputKey22UMAMI_IN_RANDOM_FLAVORE"></span><span id="_CPPv2N13UmamiInputKey22UMAMI_IN_RANDOM_FLAVORE"></span><span class="target" id="umami_8h_1a152a2f1151a0b85727f70a08ada03483a01a011839fcbdf660fe8bbdcb56e0c6d"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_IN_RANDOM_FLAVOR</span></span></span><a class="headerlink" href="#_CPPv4N13UmamiInputKey22UMAMI_IN_RANDOM_FLAVORE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>random number for flavor selection, type: <code class="docutils literal notranslate"><span class="pre">double</span></code>, shape: <code class="docutils literal notranslate"><span class="pre">()</span></code></p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N13UmamiInputKey25UMAMI_IN_PARTON_DENSITIESE">
+<span id="_CPPv3N13UmamiInputKey25UMAMI_IN_PARTON_DENSITIESE"></span><span id="_CPPv2N13UmamiInputKey25UMAMI_IN_PARTON_DENSITIESE"></span><span class="target" id="umami_8h_1a152a2f1151a0b85727f70a08ada03483ad56618650743e1848453f89e0d9a953f"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_IN_PARTON_DENSITIES</span></span></span><a class="headerlink" href="#_CPPv4N13UmamiInputKey25UMAMI_IN_PARTON_DENSITIESE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>parton densities x f(x, mu_F) of the two incoming legs for the PDG ids -6..6, index 6 the gluon, type: <code class="docutils literal notranslate"><span class="pre">double</span></code>, shape: <code class="docutils literal notranslate"><span class="pre">(2,</span> <span class="pre">13)</span></code></p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N13UmamiInputKey17UMAMI_IN_G_STRONGE">
+<span id="_CPPv3N13UmamiInputKey17UMAMI_IN_G_STRONGE"></span><span id="_CPPv2N13UmamiInputKey17UMAMI_IN_G_STRONGE"></span><span class="target" id="umami_8h_1a152a2f1151a0b85727f70a08ada03483a64986f6661fa563487df4b71ef4c267f"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_IN_G_STRONG</span></span></span><a class="headerlink" href="#_CPPv4N13UmamiInputKey17UMAMI_IN_G_STRONGE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>direct value of the strong coupling G, type: <code class="docutils literal notranslate"><span class="pre">double</span></code>, shape: <code class="docutils literal notranslate"><span class="pre">()</span></code></p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N13UmamiInputKey13UMAMI_IN_G_EWE">
+<span id="_CPPv3N13UmamiInputKey13UMAMI_IN_G_EWE"></span><span id="_CPPv2N13UmamiInputKey13UMAMI_IN_G_EWE"></span><span class="target" id="umami_8h_1a152a2f1151a0b85727f70a08ada03483a2870f24cc4a740920894eea6aa7c7a02"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_IN_G_EW</span></span></span><a class="headerlink" href="#_CPPv4N13UmamiInputKey13UMAMI_IN_G_EWE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>electric coupling, double (). </p>
+<p>Scales the explicit QED power of each squared order at fixed masses and mixing. Omit to retain the card coupling. </p>
 </dd></dl>
 
 </dd></dl>
@@ -1043,6 +1235,19 @@
 <dt class="sig sig-object cpp" id="_CPPv4N14UmamiOutputKey30UMAMI_OUT_MATRIX_ELEMENT_RATIOE">
 <span id="_CPPv3N14UmamiOutputKey30UMAMI_OUT_MATRIX_ELEMENT_RATIOE"></span><span id="_CPPv2N14UmamiOutputKey30UMAMI_OUT_MATRIX_ELEMENT_RATIOE"></span><span class="target" id="umami_8h_1a269d8f99c0177eb25f972a785af5de09a921b20ba811029fce94697eddd6791fa"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_OUT_MATRIX_ELEMENT_RATIO</span></span></span><a class="headerlink" href="#_CPPv4N14UmamiOutputKey30UMAMI_OUT_MATRIX_ELEMENT_RATIOE" title="Link to this definition">¶</a><br /></dt>
 <dd><p>ratio of the matrix element to a reference matrix element defined by the caller, type: <code class="docutils literal notranslate"><span class="pre">double</span></code>, shape: <code class="docutils literal notranslate"><span class="pre">()</span></code></p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N14UmamiOutputKey22UMAMI_OUT_FLAVOR_INDEXE">
+<span id="_CPPv3N14UmamiOutputKey22UMAMI_OUT_FLAVOR_INDEXE"></span><span id="_CPPv2N14UmamiOutputKey22UMAMI_OUT_FLAVOR_INDEXE"></span><span class="target" id="umami_8h_1a269d8f99c0177eb25f972a785af5de09ac28937a7884710fa0b3d5331c28e5f96"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_OUT_FLAVOR_INDEX</span></span></span><a class="headerlink" href="#_CPPv4N14UmamiOutputKey22UMAMI_OUT_FLAVOR_INDEXE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>selected flavor index, -1 if the flavor is unchanged, type: <code class="docutils literal notranslate"><span class="pre">int</span></code>, shape: <code class="docutils literal notranslate"><span class="pre">()</span></code></p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N14UmamiOutputKey24UMAMI_OUT_SQUARED_ORDERSE">
+<span id="_CPPv3N14UmamiOutputKey24UMAMI_OUT_SQUARED_ORDERSE"></span><span id="_CPPv2N14UmamiOutputKey24UMAMI_OUT_SQUARED_ORDERSE"></span><span class="target" id="umami_8h_1a269d8f99c0177eb25f972a785af5de09aa1d41fceae6270f31b3bf1c76967dd76"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_OUT_SQUARED_ORDERS</span></span></span><a class="headerlink" href="#_CPPv4N14UmamiOutputKey24UMAMI_OUT_SQUARED_ORDERSE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>all local squared-order components, type: <code class="docutils literal notranslate"><span class="pre">double</span></code>, shape: <code class="docutils literal notranslate"><span class="pre">(squared-order</span> <span class="pre">count)</span></code>. </p>
+<p>The order index is the outer (strided) dimension. </p>
 </dd></dl>
 
 </dd></dl>
@@ -1216,6 +1421,7 @@
 
 </div>
 </section>
+</section>
 
         </article>
       </div>
@@ -1273,6 +1479,7 @@
           <div class="toc-tree">
             <ul>
 <li><a class="reference internal" href="#">UMAMI API</a><ul>
+<li><a class="reference internal" href="#madmatrix-real-emission-libraries">MadMatrix real-emission libraries</a><ul>
 <li><a class="reference internal" href="#c.UMAMI_MAJOR_VERSION"><code class="docutils literal notranslate"><span class="pre">UMAMI_MAJOR_VERSION</span></code></a></li>
 <li><a class="reference internal" href="#c.UMAMI_MINOR_VERSION"><code class="docutils literal notranslate"><span class="pre">UMAMI_MINOR_VERSION</span></code></a></li>
 <li><a class="reference internal" href="#c.UMAMI_INPUT_KEY_COUNT"><code class="docutils literal notranslate"><span class="pre">UMAMI_INPUT_KEY_COUNT</span></code></a></li>
@@ -1303,6 +1510,18 @@
 <li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey25UMAMI_META_HELICITY_COUNTE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_HELICITY_COUNT</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey22UMAMI_META_COLOR_COUNTE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_COLOR_COUNT</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey17UMAMI_META_MASSESE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_MASSES</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey28UMAMI_META_ABI_MAJOR_VERSIONE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_ABI_MAJOR_VERSION</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey28UMAMI_META_ABI_MINOR_VERSIONE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_ABI_MINOR_VERSION</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey30UMAMI_META_PROCESS_FINGERPRINTE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_PROCESS_FINGERPRINT</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey30UMAMI_META_SQUARED_ORDER_COUNTE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_SQUARED_ORDER_COUNT</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey31UMAMI_META_SQUARED_ORDER_POWERSE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_SQUARED_ORDER_POWERS</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey25UMAMI_META_COUPLING_NAMESE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_COUPLING_NAMES</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey32UMAMI_META_COLOR_REPRESENTATIONSE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_COLOR_REPRESENTATIONS</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey18UMAMI_META_CHARGESE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_CHARGES</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey23UMAMI_META_ALPHA_SCHEMEE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_ALPHA_SCHEME</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey22UMAMI_META_LOOP_SCHEMEE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_LOOP_SCHEME</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey25UMAMI_META_TAGGED_PHOTONSE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_TAGGED_PHOTONS</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey33UMAMI_META_SQUARED_ORDER_SELECTEDE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_SQUARED_ORDER_SELECTED</span></code></a></li>
 </ul>
 </li>
 <li><a class="reference internal" href="#_CPPv413UmamiInputKey"><code class="docutils literal notranslate"><span class="pre">UmamiInputKey</span></code></a><ul>
@@ -1321,6 +1540,10 @@
 <li><a class="reference internal" href="#_CPPv4N13UmamiInputKey14UMAMI_IN_SCALEE"><code class="docutils literal notranslate"><span class="pre">UMAMI_IN_SCALE</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4N13UmamiInputKey15UMAMI_IN_PDG_IDE"><code class="docutils literal notranslate"><span class="pre">UMAMI_IN_PDG_ID</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4N13UmamiInputKey19UMAMI_IN_BEAM_INDEXE"><code class="docutils literal notranslate"><span class="pre">UMAMI_IN_BEAM_INDEX</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N13UmamiInputKey22UMAMI_IN_RANDOM_FLAVORE"><code class="docutils literal notranslate"><span class="pre">UMAMI_IN_RANDOM_FLAVOR</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N13UmamiInputKey25UMAMI_IN_PARTON_DENSITIESE"><code class="docutils literal notranslate"><span class="pre">UMAMI_IN_PARTON_DENSITIES</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N13UmamiInputKey17UMAMI_IN_G_STRONGE"><code class="docutils literal notranslate"><span class="pre">UMAMI_IN_G_STRONG</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N13UmamiInputKey13UMAMI_IN_G_EWE"><code class="docutils literal notranslate"><span class="pre">UMAMI_IN_G_EW</span></code></a></li>
 </ul>
 </li>
 <li><a class="reference internal" href="#_CPPv414UmamiOutputKey"><code class="docutils literal notranslate"><span class="pre">UmamiOutputKey</span></code></a><ul>
@@ -1337,6 +1560,8 @@
 <li><a class="reference internal" href="#_CPPv4N14UmamiOutputKey13UMAMI_OUT_PDFE"><code class="docutils literal notranslate"><span class="pre">UMAMI_OUT_PDF</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4N14UmamiOutputKey14UMAMI_OUT_BIASE"><code class="docutils literal notranslate"><span class="pre">UMAMI_OUT_BIAS</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4N14UmamiOutputKey30UMAMI_OUT_MATRIX_ELEMENT_RATIOE"><code class="docutils literal notranslate"><span class="pre">UMAMI_OUT_MATRIX_ELEMENT_RATIO</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N14UmamiOutputKey22UMAMI_OUT_FLAVOR_INDEXE"><code class="docutils literal notranslate"><span class="pre">UMAMI_OUT_FLAVOR_INDEX</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N14UmamiOutputKey24UMAMI_OUT_SQUARED_ORDERSE"><code class="docutils literal notranslate"><span class="pre">UMAMI_OUT_SQUARED_ORDERS</span></code></a></li>
 </ul>
 </li>
 <li><a class="reference internal" href="#_CPPv414umami_get_meta12UmamiMetaKeyPv"><code class="docutils literal notranslate"><span class="pre">umami_get_meta()</span></code></a></li>
@@ -1351,6 +1576,8 @@
 </ul>
 </li>
 </ul>
+</li>
+</ul>
 
           </div>
         </div>
@@ -1359,7 +1586,7 @@
       
     </aside>
   </div>
-</div><script src="../_static/documentation_options.js?v=37f418d5"></script>
+</div><script src="../_static/documentation_options.js?v=e259d695"></script>
     <script src="../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../_static/scripts/furo.js?v=46bd48cc"></script>

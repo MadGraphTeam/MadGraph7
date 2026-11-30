@@ -3,13 +3,13 @@
   <head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
-<link rel="index" title="Index" href="genindex.html"><link rel="search" title="Search" href="search.html"><link rel="next" title="First steps" href="first_steps.html"><link rel="prev" title="MadGraph7 documentation" href="index.html">
-        <link rel="canonical" href="https://docs.madgraph.org/v0.3.0/installation.html">
+<link rel="index" title="Index" href="genindex.html"><link rel="search" title="Search" href="search.html"><link rel="next" title="TIRust for MadLoop" href="tirust.html"><link rel="prev" title="MadGraph7 documentation" href="index.html">
+        <link rel="canonical" href="https://docs.madgraph.org/v0.4.0/installation.html">
         <link rel="prefetch" href="_static/logo-light.png" as="image">
         <link rel="prefetch" href="_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>Installation - MadGraph7 0.2.1 documentation</title>
+        <title>Installation - MadGraph7 0.3.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -164,7 +164,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="index.html"><div class="brand">MadGraph7 0.2.1 documentation</div></a>
+      <a href="index.html"><div class="brand">MadGraph7 0.3.0 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -175,7 +175,7 @@
           <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
         </button>
       </div>
-      <label class="toc-overlay-icon toc-header-icon no-toc" for="__toc">
+      <label class="toc-overlay-icon toc-header-icon" for="__toc">
         <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
       </label>
     </div>
@@ -224,7 +224,7 @@
 </style>
 <script>
 (function () {
-  var current = "v0.3.0";
+  var current = "v0.4.0";
   var versionRoot = new URL("./" || "./", window.location.href);
   var siteRoot = new URL("../", versionRoot);
 
@@ -278,11 +278,14 @@
   <p class="caption" role="heading"><span class="caption-text">Usage</span></p>
 <ul class="current">
 <li class="toctree-l1 current current-page"><a class="current reference internal" href="#">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="tirust.html">TIRust for MadLoop</a></li>
 <li class="toctree-l1"><a class="reference internal" href="first_steps.html">First steps</a></li>
+<li class="toctree-l1"><a class="reference internal" href="standalone.html">Standalone matrix elements</a></li>
 <li class="toctree-l1"><a class="reference internal" href="run_card.html">Run card</a></li>
 <li class="toctree-l1"><a class="reference internal" href="custom_functions.html">Custom functions</a></li>
 <li class="toctree-l1"><a class="reference internal" href="diagram_filters.html">Diagram filters</a></li>
 <li class="toctree-l1"><a class="reference internal" href="gridpacks.html">Gridpacks</a></li>
+<li class="toctree-l1"><a class="reference internal" href="cluster.html">Cluster mode</a></li>
 <li class="toctree-l1"><a class="reference internal" href="event_stream.html">Streaming events from Python</a></li>
 <li class="toctree-l1"><a class="reference internal" href="madevent_to_mg7.html">Coming from MadEvent</a></li>
 </ul>
@@ -306,12 +309,15 @@
 <li class="toctree-l1 has-children"><a class="reference internal" href="madspace/python-api.html">Python API</a><input aria-label="Toggle navigation of Python API" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/ChiliMapping.html">ChiliMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/ColorOrderedMapping.html">ColorOrderedMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/DiscreteFlavorLevels.html">DiscreteFlavorLevels</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/DiscreteFlow.html">DiscreteFlow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/DiscreteSampler.html">DiscreteSampler</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/DoubleT.html">DoubleT</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/FastRamboMapping.html">FastRamboMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/Flow.html">Flow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/Invariant.html">Invariant</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/LeptonLuminosity.html">LeptonLuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/LeptonLuminosityInvariant.html">LeptonLuminosityInvariant</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/Luminosity.html">Luminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/Mapping.html">Mapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/MultiChannelMapping.html">MultiChannelMapping</a></li>
@@ -331,6 +337,8 @@
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/Cuts.html">Cuts</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/DifferentialCrossSection.html">DifferentialCrossSection</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/DiscreteHistogram.html">DiscreteHistogram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/EELuminosity.html">EELuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/EEPartonDensity.html">EEPartonDensity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/EnergyScale.html">EnergyScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/FunctionGenerator.html">FunctionGenerator</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/HistItem.html">HistItem</a></li>
@@ -343,6 +351,7 @@
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/MadnisLoss.html">MadnisLoss</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/MappingChannelWeights.html">MappingChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/MatrixElement.html">MatrixElement</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/MergingScale.html">MergingScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/MomentumPreprocessing.html">MomentumPreprocessing</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/MultiChannelFunction.html">MultiChannelFunction</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/MultiChannelIntegrand.html">MultiChannelIntegrand</a></li>
@@ -353,9 +362,14 @@
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/PropagatorChannelWeights.html">PropagatorChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/RunningCoupling.html">RunningCoupling</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/SubchannelWeights.html">SubchannelWeights</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/TabulatedLuminosity.html">TabulatedLuminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/Unweighter.html">Unweighter</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/VegasHistogram.html">VegasHistogram</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/AlphaSGrid.html">AlphaSGrid</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/BeamstrahlungParameters.html">BeamstrahlungParameters</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/BeamstrahlungSampler.html">BeamstrahlungSampler</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/ClusteringClass.html">ClusteringClass</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/ClusteringLine.html">ClusteringLine</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/CustomPdf.html">CustomPdf</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/Decay.html">Decay</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/Diagram.html">Diagram</a></li>
@@ -437,6 +451,8 @@
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/supported_simd_modes.html">supported_simd_modes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/weighting_groups_from_json.html">weighting_groups_from_json</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/weighting_groups_to_json.html">weighting_groups_to_json</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/BeamstrahlungQTerm.html">BeamstrahlungQTerm</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/MergingCut.html">MergingCut</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/NamedTypes.html">NamedTypes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/NamedValues.html">NamedValues</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/PythonFunction.html">PythonFunction</a></li>
@@ -448,12 +464,15 @@
 <li class="toctree-l1 has-children"><a class="reference internal" href="madspace/cpp-api.html">C++ API</a><input aria-label="Toggle navigation of C++ API" class="toctree-checkbox" id="toctree-checkbox-3" name="toctree-checkbox-3" role="switch" type="checkbox"/><label for="toctree-checkbox-3"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/ChiliMapping.html">ChiliMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/ColorOrderedMapping.html">ColorOrderedMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/DiscreteFlavorLevels.html">DiscreteFlavorLevels</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/DiscreteFlow.html">DiscreteFlow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/DiscreteSampler.html">DiscreteSampler</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/DoubleT.html">DoubleT</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/FastRamboMapping.html">FastRamboMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Flow.html">Flow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Invariant.html">Invariant</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/LeptonLuminosity.html">LeptonLuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/LeptonLuminosityInvariant.html">LeptonLuminosityInvariant</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Luminosity.html">Luminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Mapping.html">Mapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/MultiChannelMapping.html">MultiChannelMapping</a></li>
@@ -471,6 +490,8 @@
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Cuts.html">Cuts</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/DifferentialCrossSection.html">DifferentialCrossSection</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/DiscreteHistogram.html">DiscreteHistogram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/EELuminosity.html">EELuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/EEPartonDensity.html">EEPartonDensity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/EnergyScale.html">EnergyScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/FunctionGenerator.html">FunctionGenerator</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/GradientClipper.html">GradientClipper</a></li>
@@ -486,6 +507,7 @@
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/MadnisLoss.html">MadnisLoss</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/MappingChannelWeights.html">MappingChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/MatrixElement.html">MatrixElement</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/MergingScale.html">MergingScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/MomentumPreprocessing.html">MomentumPreprocessing</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/MultiChannelFunction.html">MultiChannelFunction</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/MultiChannelIntegrand.html">MultiChannelIntegrand</a></li>
@@ -496,12 +518,19 @@
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/PropagatorChannelWeights.html">PropagatorChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/RunningCoupling.html">RunningCoupling</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/SubchannelWeights.html">SubchannelWeights</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/TabulatedLuminosity.html">TabulatedLuminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Unweighter.html">Unweighter</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/VegasHistogram.html">VegasHistogram</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/WeightingStepFunction.html">WeightingStepFunction</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/AlphaSGrid.html">AlphaSGrid</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/BeamstrahlungParameters.html">BeamstrahlungParameters</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/BeamstrahlungSampler.html">BeamstrahlungSampler</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/ClusteringClass.html">ClusteringClass</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/ClusteringLine.html">ClusteringLine</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/CustomPdf.html">CustomPdf</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Diagram.html">Diagram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/LeptonSHatResult.html">LeptonSHatResult</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/LeptonSplitResult.html">LeptonSplitResult</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/PdfGrid.html">PdfGrid</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Propagator.html">Propagator</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Topology.html">Topology</a></li>
@@ -536,6 +565,7 @@
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/GeneratorBatchJob.html">GeneratorBatchJob</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/GeneratorConfig.html">GeneratorConfig</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/GeneratorStatus.html">GeneratorStatus</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/GzipCompressor.html">GzipCompressor</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Histogram.html">Histogram</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/LHECompleter.html">LHECompleter</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/LHEEvent.html">LHEEvent</a></li>
@@ -566,6 +596,8 @@
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/StepEvents.html">StepEvents</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/StepIntegral.html">StepIntegral</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/StepSettings.html">StepSettings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/StepStatistics.html">StepStatistics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/StepSums.html">StepSums</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/SubprocessObservables.html">SubprocessObservables</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/SubprocessSystArgs.html">SubprocessSystArgs</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/SystematicsCalculator.html">SystematicsCalculator</a></li>
@@ -635,6 +667,7 @@
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/native-apis.html">Native APIs</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/artifacts-and-portability.html">Artifacts and Portability</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/umami-api.html">UMAMI and MadSpace</a></li>
+<li class="toctree-l2"><a class="reference internal" href="pyamplicol/reference/recurrence-export.html">Resolved recurrence export</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/correlators.html">Tree-level spin and colour correlations</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/correlator-conventions.html">Conventions for spin- and colour-correlated Born quantities</a></li>
 </ul>
@@ -695,7 +728,7 @@
               <svg class="theme-icon-when-light"><use href="#svg-sun"></use></svg>
             </button>
           </div>
-          <label class="toc-overlay-icon toc-content-icon no-toc" for="__toc">
+          <label class="toc-overlay-icon toc-content-icon" for="__toc">
             <span class="icon"><svg><use href="#svg-toc"></use></svg></span>
           </label>
         </div>
@@ -710,13 +743,98 @@ start the interface:</p>
 <span class="o">./</span><span class="nb">bin</span><span class="o">/</span><span class="n">madgraph</span>
 </pre></div>
 </div>
-<p>Python 3.12 or higher and a C++ compiler are required. The <code class="docutils literal notranslate"><span class="pre">madspace</span></code> library is
+<p>Python 3.12 or higher with <code class="docutils literal notranslate"><span class="pre">pip</span></code>, and a C++ compiler, are required. <code class="docutils literal notranslate"><span class="pre">pip</span></code> is what
+installs madspace, pre-compiled or from source, so if MadGraph runs from a virtual
+environment, activate it first. The <code class="docutils literal notranslate"><span class="pre">madspace</span></code> library is
 installed automatically the first time you launch a run. To build it yourself instead,
 run <code class="docutils literal notranslate"><span class="pre">install</span> <span class="pre">madspace</span></code> from the MadGraph7 prompt, or see the
 <a class="reference internal" href="madspace/installation.html"><span class="doc">MadSpace installation instructions</span></a>.</p>
+<p>For the optional TIRust/oneloopmaster MadLoop reduction backend, see
+<a class="reference internal" href="tirust.html"><span class="doc">TIRust installation and controls</span></a>.</p>
 <p>The <code class="docutils literal notranslate"><span class="pre">pyamplicol</span></code> package, used by the <code class="docutils literal notranslate"><span class="pre">[amplicol]</span></code> matrix-element backend, is
 installed in the same way with <code class="docutils literal notranslate"><span class="pre">install</span> <span class="pre">pyamplicol</span></code>; see the
 <a class="reference internal" href="pyamplicol/user/installation.html"><span class="doc">pyAmpliCol installation instructions</span></a>.</p>
+<section id="ninjars-for-madloop">
+<h2>NinjaRS for MadLoop<a class="headerlink" href="#ninjars-for-madloop" title="Link to this heading">¶</a></h2>
+<p>The optional NinjaRS reduction backend uses oneloopmaster for scalar integrals.
+From the MadGraph7 prompt, run:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">install</span> <span class="n">ninjars</span>
+</pre></div>
+</div>
+<p>The installer builds the pinned sources in <code class="docutils literal notranslate"><span class="pre">vendor/ninjars/Cargo.lock</span></code>, tests
+the installed Fortran interface in double and quadruple precision, and saves the
+<code class="docutils literal notranslate"><span class="pre">ninjars</span></code> library path. It requires Rust/Cargo 1.96 or later, GNU make, C/C++
+compilers, GNU Fortran on Linux, and the GMP/MPFR numerical build dependencies.
+The Fortran compiler must support <code class="docutils literal notranslate"><span class="pre">REAL(16)</span></code>. The repository’s pinned Nix
+development shell provides these tools.</p>
+<p>Select NinjaRS in the generated <code class="docutils literal notranslate"><span class="pre">Cards/MadLoopParams.dat</span></code>:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="c1">#MLReductionLib</span>
+<span class="mi">8</span>
+</pre></div>
+</div>
+<p>The existing default reduction order is retained. A chain such as <code class="docutils literal notranslate"><span class="pre">8|6|1</span></code>
+also permits Ninja and CutTools fallback. <code class="docutils literal notranslate"><span class="pre">UseQPIntegrandForNinjaRS</span></code> controls
+whether the NinjaRS high-precision rescue receives a numerator recomputed in
+quadruple precision. The CLI checks accept <code class="docutils literal notranslate"><span class="pre">--reduction=8</span></code>.</p>
+<p>High-precision rescue and separated-pole evaluation use Symbolica through
+NinjaRS’s scoped library license, including the oneloopmaster calls made within
+those operations. While that key is valid, concurrent MadGraph processes do
+not need a personal Symbolica key for these NinjaRS operations. The library
+does not change <code class="docutils literal notranslate"><span class="pre">SYMBOLICA_LICENSE</span></code> or authorize unrelated Symbolica work in
+the calling application. If the library key expires or is revoked, Symbolica’s
+usual personal-license or restricted-mode rules apply; an upstream license
+failure can terminate a process before MadLoop can try another backend.</p>
+<p>For local development, supply source checkouts explicitly:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span><span class="n">install</span> <span class="n">ninjars</span> <span class="o">--</span><span class="n">source</span><span class="o">=/</span><span class="n">path</span><span class="o">/</span><span class="n">to</span><span class="o">/</span><span class="n">ninjars</span> <span class="o">--</span><span class="n">oneloop</span><span class="o">-</span><span class="n">source</span><span class="o">=/</span><span class="n">path</span><span class="o">/</span><span class="n">to</span><span class="o">/</span><span class="n">oneloopmaster</span> <span class="o">--</span><span class="n">jobs</span><span class="o">=</span><span class="mi">4</span> <span class="o">--</span><span class="n">force</span>
+</pre></div>
+</div>
+<p>These sources are copied into an isolated build directory; the original
+checkouts are left untouched. <code class="docutils literal notranslate"><span class="pre">--force</span></code> replaces an existing installation
+only after the new one passes both precision checks. The default destination is
+<code class="docutils literal notranslate"><span class="pre">HEPTools/ninjars</span></code>; <code class="docutils literal notranslate"><span class="pre">--prefix</span></code> or <code class="docutils literal notranslate"><span class="pre">heptools_install_dir</span></code> selects another
+HEPTools prefix. Build failures retain their log in the reported staging
+directory. A successful installation retains its build log and exact Cargo
+manifest and lockfile. Cargo target and intermediate build caches are kept
+under the installation prefix; explicit <code class="docutils literal notranslate"><span class="pre">CARGO_TARGET_DIR</span></code> and
+<code class="docutils literal notranslate"><span class="pre">CARGO_BUILD_BUILD_DIR</span></code> settings are respected.
+The installation includes <code class="docutils literal notranslate"><span class="pre">include/mninjars.f90</span></code> and <code class="docutils literal notranslate"><span class="pre">include/ninjars.h</span></code>
+alongside the compiled Fortran module in <code class="docutils literal notranslate"><span class="pre">lib</span></code>.</p>
+<p>Both standalone Fortran and <a class="reference external" href="mailto:aMC&#37;&#52;&#48;NLO">aMC<span>&#64;</span>NLO</a> exports support NinjaRS. With
+<code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">output_dependencies</span> <span class="pre">internal</span></code>, the exporter copies its archive, Fortran
+module, available interface sources and link metadata into the output directory.
+The generated makefiles still require the target platform’s native
+compiler/runtime libraries.</p>
+<p>The linker must resolve GNU Fortran’s arithmetic helpers before loading the
+Rust static archive. Otherwise Rust’s compiler builtins can replace the
+<code class="docutils literal notranslate"><span class="pre">REAL(16)</span></code> helpers and change directed IEEE rounding. Generated standalone
+and <a class="reference external" href="mailto:aMC&#37;&#52;&#48;NLO">aMC<span>&#64;</span>NLO</a> makefiles enforce this ordering using <code class="docutils literal notranslate"><span class="pre">ninjars-config.json</span></code>.
+The installer also checks directed quadruple-precision rounding. An older
+installation without this link-order metadata must be rebuilt with
+<code class="docutils literal notranslate"><span class="pre">install</span> <span class="pre">ninjars</span> <span class="pre">--force</span></code>, followed by regeneration or relinking of its
+generated processes.</p>
+<p>For a manual Fortran link, use both installed flag files in this order:</p>
+<div class="highlight-default notranslate"><div class="highlight"><pre><span></span>gfortran caller.f90 -I&quot;$PREFIX/lib&quot; \
+  $(cat &quot;$PREFIX/lib/ninjars-link-before.txt&quot;) \
+  &quot;$PREFIX/lib/libninjars.a&quot; \
+  $(cat &quot;$PREFIX/lib/ninjars-native-libs.txt&quot;) -o caller
+</pre></div>
+</div>
+<p>Here <code class="docutils literal notranslate"><span class="pre">PREFIX</span></code> is the NinjaRS installation directory, usually
+<code class="docutils literal notranslate"><span class="pre">HEPTools/ninjars</span></code>. The current validated compiler-runtime policy is
+GNU Fortran on Linux and places <code class="docutils literal notranslate"><span class="pre">-Wl,--undefined=</span></code> flags for every binary128
+helper in the compiler’s static <code class="docutils literal notranslate"><span class="pre">libgcc.a</span></code>, then that archive (the path
+<code class="docutils literal notranslate"><span class="pre">gfortran</span> <span class="pre">-print-file-name=libgcc.a</span></code> reports), then <code class="docutils literal notranslate"><span class="pre">-lgcc_s</span></code>, before the
+archive. The flags make the linker take each helper from <code class="docutils literal notranslate"><span class="pre">libgcc.a</span></code> even when
+it is first referenced by an object linked after the NinjaRS flags.
+<code class="docutils literal notranslate"><span class="pre">-lgcc_s</span></code> alone is not enough on some toolchains, for example GNU Fortran on
+Nix: the archive’s own binary128 helpers still win and the installer’s rounding
+check fails. Installations that record only <code class="docutils literal notranslate"><span class="pre">-lgcc_s</span></code> passed that check on
+their own toolchain and remain usable; <code class="docutils literal notranslate"><span class="pre">install</span> <span class="pre">ninjars</span> <span class="pre">--update</span></code> switches
+them to the current order. If the recorded <code class="docutils literal notranslate"><span class="pre">libgcc.a</span></code> disappears later (a GCC
+upgrade or a Nix garbage collection), NinjaRS reports itself unavailable until
+it is reinstalled. Additional platforms require validation of their
+compiler-runtime resolution.</p>
+</section>
 </section>
 
         </article>
@@ -724,12 +842,12 @@ installed in the same way with <code class="docutils literal notranslate"><span 
       <footer>
         
         <div class="related-pages">
-          <a class="next-page" href="first_steps.html">
+          <a class="next-page" href="tirust.html">
               <div class="page-info">
                 <div class="context">
                   <span>Next</span>
                 </div>
-                <div class="title">First steps</div>
+                <div class="title">TIRust for MadLoop</div>
               </div>
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
             </a>
@@ -762,13 +880,32 @@ installed in the same way with <code class="docutils literal notranslate"><span 
         
       </footer>
     </div>
-    <aside class="toc-drawer no-toc">
+    <aside class="toc-drawer">
       
+      
+      <div class="toc-sticky toc-scroll">
+        <div class="toc-title-container">
+          <span class="toc-title">
+            On this page
+          </span>
+        </div>
+        <div class="toc-tree-container">
+          <div class="toc-tree">
+            <ul>
+<li><a class="reference internal" href="#">Installation</a><ul>
+<li><a class="reference internal" href="#ninjars-for-madloop">NinjaRS for MadLoop</a></li>
+</ul>
+</li>
+</ul>
+
+          </div>
+        </div>
+      </div>
       
       
     </aside>
   </div>
-</div><script src="_static/documentation_options.js?v=37f418d5"></script>
+</div><script src="_static/documentation_options.js?v=e259d695"></script>
     <script src="_static/doctools.js?v=fd6eb6e6"></script>
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/scripts/furo.js?v=46bd48cc"></script>

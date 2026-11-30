@@ -15,12 +15,15 @@ Invertible maps between the unit hypercube and physical phase space; each also r
 
    python/ChiliMapping
    python/ColorOrderedMapping
+   python/DiscreteFlavorLevels
    python/DiscreteFlow
    python/DiscreteSampler
    python/DoubleT
    python/FastRamboMapping
    python/Flow
    python/Invariant
+   python/LeptonLuminosity
+   python/LeptonLuminosityInvariant
    python/Luminosity
    python/Mapping
    python/MultiChannelMapping
@@ -49,6 +52,8 @@ Builders that assemble compute-graph functions for channel weights, energy scale
    python/Cuts
    python/DifferentialCrossSection
    python/DiscreteHistogram
+   python/EELuminosity
+   python/EEPartonDensity
    python/EnergyScale
    python/FunctionGenerator
    python/HistItem
@@ -61,6 +66,7 @@ Builders that assemble compute-graph functions for channel weights, energy scale
    python/MadnisLoss
    python/MappingChannelWeights
    python/MatrixElement
+   python/MergingScale
    python/MomentumPreprocessing
    python/MultiChannelFunction
    python/MultiChannelIntegrand
@@ -71,6 +77,7 @@ Builders that assemble compute-graph functions for channel weights, energy scale
    python/PropagatorChannelWeights
    python/RunningCoupling
    python/SubchannelWeights
+   python/TabulatedLuminosity
    python/Unweighter
    python/VegasHistogram
 
@@ -83,6 +90,10 @@ Supporting types shared by the mappings: topologies, cuts, observables and densi
    :maxdepth: 1
 
    python/AlphaSGrid
+   python/BeamstrahlungParameters
+   python/BeamstrahlungSampler
+   python/ClusteringClass
+   python/ClusteringLine
    python/CustomPdf
    python/Decay
    python/Diagram
@@ -191,6 +202,8 @@ Lower-level helpers and containers.
 .. toctree::
    :maxdepth: 1
 
+   python/BeamstrahlungQTerm
+   python/MergingCut
    python/NamedTypes
    python/NamedValues
    python/PythonFunction

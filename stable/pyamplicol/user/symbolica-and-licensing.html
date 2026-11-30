@@ -4,12 +4,12 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Development Documentation" href="../development/README.html"><link rel="prev" title="Architecture Overview" href="architecture-overview.html">
-        <link rel="canonical" href="https://docs.madgraph.org/v0.3.0/pyamplicol/user/symbolica-and-licensing.html">
+        <link rel="canonical" href="https://docs.madgraph.org/v0.4.0/pyamplicol/user/symbolica-and-licensing.html">
         <link rel="prefetch" href="../../_static/logo-light.png" as="image">
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>Symbolica and Licensing - MadGraph7 0.2.1 documentation</title>
+        <title>Symbolica and Licensing - MadGraph7 0.3.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -164,7 +164,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="../../index.html"><div class="brand">MadGraph7 0.2.1 documentation</div></a>
+      <a href="../../index.html"><div class="brand">MadGraph7 0.3.0 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -224,7 +224,7 @@
 </style>
 <script>
 (function () {
-  var current = "v0.3.0";
+  var current = "v0.4.0";
   var versionRoot = new URL("../../" || "./", window.location.href);
   var siteRoot = new URL("../", versionRoot);
 
@@ -278,11 +278,14 @@
   <p class="caption" role="heading"><span class="caption-text">Usage</span></p>
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../../installation.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../tirust.html">TIRust for MadLoop</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../first_steps.html">First steps</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../standalone.html">Standalone matrix elements</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../run_card.html">Run card</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../custom_functions.html">Custom functions</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../diagram_filters.html">Diagram filters</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../gridpacks.html">Gridpacks</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../cluster.html">Cluster mode</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../event_stream.html">Streaming events from Python</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../madevent_to_mg7.html">Coming from MadEvent</a></li>
 </ul>
@@ -306,12 +309,15 @@
 <li class="toctree-l1 has-children"><a class="reference internal" href="../../madspace/python-api.html">Python API</a><input aria-label="Toggle navigation of Python API" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/ChiliMapping.html">ChiliMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/ColorOrderedMapping.html">ColorOrderedMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/DiscreteFlavorLevels.html">DiscreteFlavorLevels</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/DiscreteFlow.html">DiscreteFlow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/DiscreteSampler.html">DiscreteSampler</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/DoubleT.html">DoubleT</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/FastRamboMapping.html">FastRamboMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Flow.html">Flow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Invariant.html">Invariant</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/LeptonLuminosity.html">LeptonLuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/LeptonLuminosityInvariant.html">LeptonLuminosityInvariant</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Luminosity.html">Luminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Mapping.html">Mapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MultiChannelMapping.html">MultiChannelMapping</a></li>
@@ -331,6 +337,8 @@
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Cuts.html">Cuts</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/DifferentialCrossSection.html">DifferentialCrossSection</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/DiscreteHistogram.html">DiscreteHistogram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/EELuminosity.html">EELuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/EEPartonDensity.html">EEPartonDensity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/EnergyScale.html">EnergyScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/FunctionGenerator.html">FunctionGenerator</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/HistItem.html">HistItem</a></li>
@@ -343,6 +351,7 @@
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MadnisLoss.html">MadnisLoss</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MappingChannelWeights.html">MappingChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MatrixElement.html">MatrixElement</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MergingScale.html">MergingScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MomentumPreprocessing.html">MomentumPreprocessing</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MultiChannelFunction.html">MultiChannelFunction</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MultiChannelIntegrand.html">MultiChannelIntegrand</a></li>
@@ -353,9 +362,14 @@
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/PropagatorChannelWeights.html">PropagatorChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/RunningCoupling.html">RunningCoupling</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/SubchannelWeights.html">SubchannelWeights</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/TabulatedLuminosity.html">TabulatedLuminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Unweighter.html">Unweighter</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/VegasHistogram.html">VegasHistogram</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/AlphaSGrid.html">AlphaSGrid</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/BeamstrahlungParameters.html">BeamstrahlungParameters</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/BeamstrahlungSampler.html">BeamstrahlungSampler</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/ClusteringClass.html">ClusteringClass</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/ClusteringLine.html">ClusteringLine</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/CustomPdf.html">CustomPdf</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Decay.html">Decay</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Diagram.html">Diagram</a></li>
@@ -437,6 +451,8 @@
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/supported_simd_modes.html">supported_simd_modes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/weighting_groups_from_json.html">weighting_groups_from_json</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/weighting_groups_to_json.html">weighting_groups_to_json</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/BeamstrahlungQTerm.html">BeamstrahlungQTerm</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MergingCut.html">MergingCut</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/NamedTypes.html">NamedTypes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/NamedValues.html">NamedValues</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/PythonFunction.html">PythonFunction</a></li>
@@ -448,12 +464,15 @@
 <li class="toctree-l1 has-children"><a class="reference internal" href="../../madspace/cpp-api.html">C++ API</a><input aria-label="Toggle navigation of C++ API" class="toctree-checkbox" id="toctree-checkbox-3" name="toctree-checkbox-3" role="switch" type="checkbox"/><label for="toctree-checkbox-3"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/ChiliMapping.html">ChiliMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/ColorOrderedMapping.html">ColorOrderedMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/DiscreteFlavorLevels.html">DiscreteFlavorLevels</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/DiscreteFlow.html">DiscreteFlow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/DiscreteSampler.html">DiscreteSampler</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/DoubleT.html">DoubleT</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/FastRamboMapping.html">FastRamboMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Flow.html">Flow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Invariant.html">Invariant</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/LeptonLuminosity.html">LeptonLuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/LeptonLuminosityInvariant.html">LeptonLuminosityInvariant</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Luminosity.html">Luminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Mapping.html">Mapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MultiChannelMapping.html">MultiChannelMapping</a></li>
@@ -471,6 +490,8 @@
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Cuts.html">Cuts</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/DifferentialCrossSection.html">DifferentialCrossSection</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/DiscreteHistogram.html">DiscreteHistogram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/EELuminosity.html">EELuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/EEPartonDensity.html">EEPartonDensity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/EnergyScale.html">EnergyScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/FunctionGenerator.html">FunctionGenerator</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/GradientClipper.html">GradientClipper</a></li>
@@ -486,6 +507,7 @@
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MadnisLoss.html">MadnisLoss</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MappingChannelWeights.html">MappingChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MatrixElement.html">MatrixElement</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MergingScale.html">MergingScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MomentumPreprocessing.html">MomentumPreprocessing</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MultiChannelFunction.html">MultiChannelFunction</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MultiChannelIntegrand.html">MultiChannelIntegrand</a></li>
@@ -496,12 +518,19 @@
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/PropagatorChannelWeights.html">PropagatorChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/RunningCoupling.html">RunningCoupling</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/SubchannelWeights.html">SubchannelWeights</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/TabulatedLuminosity.html">TabulatedLuminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Unweighter.html">Unweighter</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/VegasHistogram.html">VegasHistogram</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/WeightingStepFunction.html">WeightingStepFunction</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/AlphaSGrid.html">AlphaSGrid</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/BeamstrahlungParameters.html">BeamstrahlungParameters</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/BeamstrahlungSampler.html">BeamstrahlungSampler</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/ClusteringClass.html">ClusteringClass</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/ClusteringLine.html">ClusteringLine</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/CustomPdf.html">CustomPdf</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Diagram.html">Diagram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/LeptonSHatResult.html">LeptonSHatResult</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/LeptonSplitResult.html">LeptonSplitResult</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/PdfGrid.html">PdfGrid</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Propagator.html">Propagator</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Topology.html">Topology</a></li>
@@ -536,6 +565,7 @@
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/GeneratorBatchJob.html">GeneratorBatchJob</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/GeneratorConfig.html">GeneratorConfig</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/GeneratorStatus.html">GeneratorStatus</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/GzipCompressor.html">GzipCompressor</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Histogram.html">Histogram</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/LHECompleter.html">LHECompleter</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/LHEEvent.html">LHEEvent</a></li>
@@ -566,6 +596,8 @@
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/StepEvents.html">StepEvents</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/StepIntegral.html">StepIntegral</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/StepSettings.html">StepSettings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/StepStatistics.html">StepStatistics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/StepSums.html">StepSums</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/SubprocessObservables.html">SubprocessObservables</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/SubprocessSystArgs.html">SubprocessSystArgs</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/SystematicsCalculator.html">SystematicsCalculator</a></li>
@@ -635,6 +667,7 @@
 <li class="toctree-l2"><a class="reference internal" href="native-apis.html">Native APIs</a></li>
 <li class="toctree-l2"><a class="reference internal" href="artifacts-and-portability.html">Artifacts and Portability</a></li>
 <li class="toctree-l2"><a class="reference internal" href="umami-api.html">UMAMI and MadSpace</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/recurrence-export.html">Resolved recurrence export</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../correlators.html">Tree-level spin and colour correlations</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../correlator-conventions.html">Conventions for spin- and colour-correlated Born quantities</a></li>
 </ul>
@@ -775,9 +808,9 @@ Normal reminder suppression and JSON output behavior remain unchanged.</p>
 <td><p>Startup only</p></td>
 <td><p>Runs through Rusticol and the artifact’s native evaluator.</p></td>
 </tr>
-<tr class="row-odd"><td><p>C11/C++17/Fortran 2008/Rust 2021 runtime</p></td>
-<td><p>No</p></td>
-<td><p>Ordinary and opt-in correlated APIs are f64-only.</p></td>
+<tr class="row-odd"><td><p>C11/C++17/Fortran 2008/Rust 2021 runtime and the UMAMI provider (tree)</p></td>
+<td><p>No: neither a user licence nor the package key</p></td>
+<td><p>Every tree call is f64-only: values, helicity- and colour-resolved values, global and per-point helicity / colour-flow selections, squared-order partials, colour- and spin-correlated values, the OTF warm-up and parameter updates; see <a class="reference internal" href="#concurrent-processes-without-a-license">Concurrent processes without a license</a>.</p></td>
 </tr>
 <tr class="row-even"><td><p>Direct JIT f64 load</p></td>
 <td><p>Startup only in Python</p></td>
@@ -803,6 +836,14 @@ Normal reminder suppression and JSON output behavior remain unchanged.</p>
 <td><p>Yes</p></td>
 <td><p>Uses retained Symbolica evaluator state at every precision, including 16.</p></td>
 </tr>
+<tr class="row-even"><td><p>Virtual (one-loop) evaluation at f64</p></td>
+<td><p>No (native code), except loops at light masses</p></td>
+<td><p>Runs the artifact’s stored SymJIT applications at any model parameters, scale and pole selection; see <a class="reference internal" href="#concurrent-processes-without-a-license">Concurrent processes without a license</a>. A loop whose squared masses or invariants lie strictly between 0 and 1e-9 in the model’s units is reduced by the exact engine natively under the package key, as double-double is.</p></td>
+</tr>
+<tr class="row-odd"><td><p>Virtual evaluation in double-double or arbitrary precision</p></td>
+<td><p>Yes, natively, under the package key</p></td>
+<td><p>The loop runtime decodes saved Symbolica evaluator state in its Rust copy of Symbolica, which pyAmpliCol’s key unlocks.</p></td>
+</tr>
 </tbody>
 </table>
 </div>
@@ -817,8 +858,8 @@ artifact. Rusticol loads and lowers that application to native code without:</p>
 <li><p>performing Symbolica computations (Python package startup registers the key);</p></li>
 <li><p>reading <code class="docutils literal notranslate"><span class="pre">SYMBOLICA_LICENSE</span></code>;</p></li>
 <li><p>applying Symbolica’s generation-time worker clamp;</p></li>
-<li><p>linking the arbitrary-precision Symbolica/Rug/Malachite closure into the
-wheel’s f64 native SDK.</p></li>
+<li><p>calling into the arbitrary-precision Symbolica/Rug closure, which the native
+libraries still link for the loop runtime (see below).</p></li>
 </ul>
 <p>This is the deployment path shared by ordinary Python evaluation at precision
 16 and the C11, C++17, Fortran 2008, and Rust 2021 APIs.</p>
@@ -831,6 +872,82 @@ wheel’s f64 native SDK.</p></li>
 <p>Independent runtime handles can execute concurrently even when their artifact
 was generated under restricted Symbolica conditions. Do not call one mutable
 handle concurrently because its parameter and warning state is handle-local.</p>
+</section>
+<section id="concurrent-processes-without-a-license">
+<h2>Concurrent processes without a license<a class="headerlink" href="#concurrent-processes-without-a-license" title="Link to this heading">¶</a></h2>
+<p>The package key licenses the Python <code class="docutils literal notranslate"><span class="pre">symbolica</span></code> module. The native extension
+(and the native loop SDK) contains its own Rust copy of Symbolica. pyAmpliCol
+registers the same package key with that copy too, and every native call runs
+under it: each entry point of the native extension (the bindings of the tree
+runtime and of the loop module, loop generation included) and of the native
+SDKs holds the key on its calling thread, and pyAmpliCol’s native worker pools
+hold it on their workers. Generation, check, evaluation and profiling without a
+personal licence therefore show no restricted-mode banner and never abort
+because another unlicensed Symbolica process of the user holds the restricted
+thread. Without the key, that copy would run restricted: the
+first Symbolica operation of a process takes the user’s single restricted
+thread, and any other process of the same user that needs one then aborts
+with “Cannot start another restricted Symbolica thread while this user’s
+thread allowance is in use”. A personal <code class="docutils literal notranslate"><span class="pre">SYMBOLICA_LICENSE</span></code> is used as
+before. If the package key is expired or rejected, the native code falls back
+to the personal license or to the restricted mode, as the Python side does.</p>
+<ul class="simple">
+<li><p>Importing pyAmpliCol and f64 tree evaluation perform no Symbolica operation
+in the native code, so any number of unlicensed processes can load and
+evaluate tree artifacts concurrently. This holds for the Python API and for
+the native SDKs (the static archive links Symbolica through the loop
+runtime, but tree evaluation never calls it). The native SDKs need no
+Symbolica licensing at all in binary64, neither a personal licence nor
+pyAmpliCol’s package key, for every tree call they offer: ordinary values,
+helicity- and colour-resolved values, global and per-point helicity and
+colour-flow selections, squared-order partials, colour- and spin-correlated
+values, the on-the-fly warm-up and model-parameter updates, in the C, C++,
+Fortran and Rust APIs and the UMAMI provider, in every tree execution mode
+(recurrence, compiled, on-the-fly, eager). The test
+<code class="docutils literal notranslate"><span class="pre">tests/integration/test_native_sdk_tree_licence_free.py</span></code> runs them in
+concurrent processes without <code class="docutils literal notranslate"><span class="pre">SYMBOLICA_LICENSE</span></code> and with
+<code class="docutils literal notranslate"><span class="pre">PYAMPLICOL_NATIVE_LIBRARY_KEY=off</span></code> while another process holds the
+restricted Symbolica permit, bitwise as the licensed run. On an x86-64 CPU
+without AVX and FMA3 a SymJIT tree artifact is refused with the reason
+rather than evaluated through Symbolica. Tree evaluation at other
+precisions uses the Python <code class="docutils literal notranslate"><span class="pre">symbolica</span></code> module, which the package key
+unlocks, so concurrent unlicensed processes work there too.</p></li>
+<li><p>Virtual (one-loop) evaluation of a v2 artifact in f64 (the default
+<code class="docutils literal notranslate"><span class="pre">precision=16</span></code>) runs the SymJIT applications stored in the artifact and
+performs no Symbolica operation in the native code, so any number of
+unlicensed processes (for example a Monte Carlo farm) evaluate virtuals
+concurrently; it does not depend on the package key either. On an x86-64
+CPU without AVX and FMA3, where SymJIT cannot compile, f64 evaluates the
+saved Symbolica states instead, under the package key. One more exception:
+a loop whose squared masses or invariants at a point lie strictly between
+0 and 1e-9 in the model’s units (a keV-scale mass in GeV; see “Light
+masses in binary64” in the configuration guide) is reduced by the exact
+generic engine, which uses Symbolica in the native code under the package
+key. Such evaluations also run in concurrent unlicensed processes, but
+they need the package key (or a personal licence) as double-double does.
+Model parameters, the renormalisation scale and the pole selection can
+change freely without Symbolica. The binary64 parameter program
+(couplings, counterterm couplings and masses as functions of the model
+parameters) is never checked at run time. The zero imaginary part of a
+branch-cut argument (<code class="docutils literal notranslate"><span class="pre">log</span></code>, <code class="docutils literal notranslate"><span class="pre">sqrt</span></code>, a power) is made positive, so an
+argument on its cut takes the principal value, <code class="docutils literal notranslate"><span class="pre">log(-x)</span> <span class="pre">=</span> <span class="pre">log(x)</span> <span class="pre">+</span> <span class="pre">iπ</span></code>;
+under the complex-mass scheme an argument that is real when some widths
+are zero reads its real part when they are, in every precision (its
+imaginary part could otherwise come out as a rounding residue of either
+sign); and every branch of a model helper’s conditional (<code class="docutils literal notranslate"><span class="pre">recms</span></code>,
+<code class="docutils literal notranslate"><span class="pre">reglog</span></code>, <code class="docutils literal notranslate"><span class="pre">grreglog</span></code>, …) is evaluated and the one the parameters pick is
+selected. Checked against MadLoop and double-double/arbitrary precision
+on the complex-mass control <code class="docutils literal notranslate"><span class="pre">e-</span> <span class="pre">e+</span> <span class="pre">&gt;</span> <span class="pre">mu-</span> <span class="pre">mu+</span></code> at zero, partial-zero
+(54 random rows) and physical widths.</p></li>
+<li><p>Double-double and arbitrary-precision virtual evaluation decode saved
+Symbolica evaluator states natively under the package key, so they also
+run in concurrent unlicensed processes.</p></li>
+</ul>
+<p>The wheel’s native SDK archive contains this loop runtime and therefore links
+Symbolica. <code class="docutils literal notranslate"><span class="pre">PYAMPLICOL_NATIVE_LIBRARY_KEY=off</span></code> disables the package key in
+the native code (a diagnostic; the portability tests use it to show that f64
+virtual evaluation and every f64 tree call of the native SDKs perform no
+Symbolica operation).</p>
 <p>See <a class="reference internal" href="runtime-and-selectors.html"><span class="std std-doc">Runtime and Selectors</span></a> and <a class="reference internal" href="native-apis.html"><span class="std std-doc">Native APIs</span></a>.</p>
 </section>
 <section id="generation-with-a-valid-license">
@@ -977,22 +1094,42 @@ model with <code class="docutils literal notranslate"><span class="pre">--jit-co
 <td><p>BSD Zero Clause License (<code class="docutils literal notranslate"><span class="pre">0BSD</span></code>).</p></td>
 </tr>
 <tr class="row-odd"><td><p>Symbolica</p></td>
-<td><p>Symbolic generation and Python exact runtime</p></td>
-<td><p>Proprietary Symbolica Software License Agreement; project redistribution permission is documented separately.</p></td>
+<td><p>Symbolic generation, Python exact runtime, and the Rust crates linked into the native libraries</p></td>
+<td><p>Symbolica Source-Available License 1.0 (proprietary, source-available terms); project redistribution permission is documented separately in <code class="docutils literal notranslate"><span class="pre">licenses/Symbolica.txt</span></code>.</p></td>
 </tr>
 <tr class="row-even"><td><p>SymJIT</p></td>
 <td><p>Native JIT application runtime</p></td>
 <td><p>MIT License.</p></td>
 </tr>
-<tr class="row-odd"><td><p>UFO model loader</p></td>
+<tr class="row-odd"><td><p>NinjaRS</p></td>
+<td><p>One-loop integrand reduction, linked into the native libraries</p></td>
+<td><p>BSD Zero Clause License (<code class="docutils literal notranslate"><span class="pre">0BSD</span></code>).</p></td>
+</tr>
+<tr class="row-even"><td><p>oneloopmaster</p></td>
+<td><p>One-loop scalar integrals, linked into the native libraries</p></td>
+<td><p>BSD Zero Clause License (<code class="docutils literal notranslate"><span class="pre">0BSD</span></code>); a transcription of OneLOop, relicensed with Andreas van Hameren’s permission; see <code class="docutils literal notranslate"><span class="pre">licenses/oneloopmaster.txt</span></code>.</p></td>
+</tr>
+<tr class="row-odd"><td><p>TIRust</p></td>
+<td><p>One-loop tensor-integral reduction, linked into the native libraries (default cargo feature <code class="docutils literal notranslate"><span class="pre">tir</span></code>)</p></td>
+<td><p>BSD Zero Clause License (<code class="docutils literal notranslate"><span class="pre">0BSD</span></code>), including its scalar masters transcribed from OneLOop with Andreas van Hameren’s permission; see <code class="docutils literal notranslate"><span class="pre">licenses/TIRust.txt</span></code>.</p></td>
+</tr>
+<tr class="row-even"><td><p>GammaLoop crates (FeynKit, Spenso, Idenso, linnet)</p></td>
+<td><p>Loop kinematics and tensor algebra, linked into the native libraries</p></td>
+<td><p>MIT OR Apache-2.0, MIT, or GammaLoop’s no-restrictions license per crate; the vendored <code class="docutils literal notranslate"><span class="pre">dot-parser</span></code> declares GPL-2.0-or-later.</p></td>
+</tr>
+<tr class="row-odd"><td><p>Other linked Rust crates (including Rug with GMP, MPFR and MPC)</p></td>
+<td><p>Native dependencies</p></td>
+<td><p>Their own licenses, reproduced under <code class="docutils literal notranslate"><span class="pre">licenses/rust/</span></code>; GMP, MPFR, MPC and the Rust crates <code class="docutils literal notranslate"><span class="pre">rug</span></code> and <code class="docutils literal notranslate"><span class="pre">gmp-mpfr-sys</span></code> are LGPL-3.0-or-later.</p></td>
+</tr>
+<tr class="row-even"><td><p>UFO model loader</p></td>
 <td><p>External UFO loading</p></td>
 <td><p>MIT License.</p></td>
 </tr>
-<tr class="row-even"><td><p>Bundled SM/scalar/scalar-gravity assets</p></td>
+<tr class="row-odd"><td><p>Bundled SM/scalar/scalar-gravity assets</p></td>
 <td><p>Example/model data</p></td>
 <td><p>Asset-specific provenance and reproduced terms in <code class="docutils literal notranslate"><span class="pre">PROVENANCE.toml</span></code> and <code class="docutils literal notranslate"><span class="pre">licenses/</span></code>.</p></td>
 </tr>
-<tr class="row-odd"><td><p>Optional original Fortran AmpliCol checkout</p></td>
+<tr class="row-even"><td><p>Optional original Fortran AmpliCol checkout</p></td>
 <td><p>Independent campaign oracle</p></td>
 <td><p>Not bundled in wheels or sdists; its upstream metadata/terms remain separate.</p></td>
 </tr>
@@ -1106,6 +1243,7 @@ fails, then inspect the Symbolica check. See
 <li><a class="reference internal" href="#package-license-at-startup">Package license at startup</a></li>
 <li><a class="reference internal" href="#which-operations-need-symbolica">Which operations need Symbolica?</a></li>
 <li><a class="reference internal" href="#direct-jit-f64-runtime">Direct-JIT f64 runtime</a></li>
+<li><a class="reference internal" href="#concurrent-processes-without-a-license">Concurrent processes without a license</a></li>
 <li><a class="reference internal" href="#generation-with-a-valid-license">Generation with a valid license</a></li>
 <li><a class="reference internal" href="#restricted-generation">Restricted generation</a></li>
 <li><a class="reference internal" href="#requesting-a-personal-license">Requesting a personal license</a></li>
@@ -1126,7 +1264,7 @@ fails, then inspect the Symbolica check. See
       
     </aside>
   </div>
-</div><script src="../../_static/documentation_options.js?v=37f418d5"></script>
+</div><script src="../../_static/documentation_options.js?v=e259d695"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>

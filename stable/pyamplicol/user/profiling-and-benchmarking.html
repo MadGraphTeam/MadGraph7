@@ -4,12 +4,12 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="Troubleshooting" href="troubleshooting.html"><link rel="prev" title="Conventions for spin- and colour-correlated Born quantities" href="../correlator-conventions.html">
-        <link rel="canonical" href="https://docs.madgraph.org/v0.3.0/pyamplicol/user/profiling-and-benchmarking.html">
+        <link rel="canonical" href="https://docs.madgraph.org/v0.4.0/pyamplicol/user/profiling-and-benchmarking.html">
         <link rel="prefetch" href="../../_static/logo-light.png" as="image">
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>Profiling and Benchmarking - MadGraph7 0.2.1 documentation</title>
+        <title>Profiling and Benchmarking - MadGraph7 0.3.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -164,7 +164,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="../../index.html"><div class="brand">MadGraph7 0.2.1 documentation</div></a>
+      <a href="../../index.html"><div class="brand">MadGraph7 0.3.0 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -224,7 +224,7 @@
 </style>
 <script>
 (function () {
-  var current = "v0.3.0";
+  var current = "v0.4.0";
   var versionRoot = new URL("../../" || "./", window.location.href);
   var siteRoot = new URL("../", versionRoot);
 
@@ -278,11 +278,14 @@
   <p class="caption" role="heading"><span class="caption-text">Usage</span></p>
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../../installation.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../tirust.html">TIRust for MadLoop</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../first_steps.html">First steps</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../standalone.html">Standalone matrix elements</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../run_card.html">Run card</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../custom_functions.html">Custom functions</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../diagram_filters.html">Diagram filters</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../gridpacks.html">Gridpacks</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../cluster.html">Cluster mode</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../event_stream.html">Streaming events from Python</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../madevent_to_mg7.html">Coming from MadEvent</a></li>
 </ul>
@@ -306,12 +309,15 @@
 <li class="toctree-l1 has-children"><a class="reference internal" href="../../madspace/python-api.html">Python API</a><input aria-label="Toggle navigation of Python API" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/ChiliMapping.html">ChiliMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/ColorOrderedMapping.html">ColorOrderedMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/DiscreteFlavorLevels.html">DiscreteFlavorLevels</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/DiscreteFlow.html">DiscreteFlow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/DiscreteSampler.html">DiscreteSampler</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/DoubleT.html">DoubleT</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/FastRamboMapping.html">FastRamboMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Flow.html">Flow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Invariant.html">Invariant</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/LeptonLuminosity.html">LeptonLuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/LeptonLuminosityInvariant.html">LeptonLuminosityInvariant</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Luminosity.html">Luminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Mapping.html">Mapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MultiChannelMapping.html">MultiChannelMapping</a></li>
@@ -331,6 +337,8 @@
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Cuts.html">Cuts</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/DifferentialCrossSection.html">DifferentialCrossSection</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/DiscreteHistogram.html">DiscreteHistogram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/EELuminosity.html">EELuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/EEPartonDensity.html">EEPartonDensity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/EnergyScale.html">EnergyScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/FunctionGenerator.html">FunctionGenerator</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/HistItem.html">HistItem</a></li>
@@ -343,6 +351,7 @@
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MadnisLoss.html">MadnisLoss</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MappingChannelWeights.html">MappingChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MatrixElement.html">MatrixElement</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MergingScale.html">MergingScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MomentumPreprocessing.html">MomentumPreprocessing</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MultiChannelFunction.html">MultiChannelFunction</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MultiChannelIntegrand.html">MultiChannelIntegrand</a></li>
@@ -353,9 +362,14 @@
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/PropagatorChannelWeights.html">PropagatorChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/RunningCoupling.html">RunningCoupling</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/SubchannelWeights.html">SubchannelWeights</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/TabulatedLuminosity.html">TabulatedLuminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Unweighter.html">Unweighter</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/VegasHistogram.html">VegasHistogram</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/AlphaSGrid.html">AlphaSGrid</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/BeamstrahlungParameters.html">BeamstrahlungParameters</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/BeamstrahlungSampler.html">BeamstrahlungSampler</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/ClusteringClass.html">ClusteringClass</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/ClusteringLine.html">ClusteringLine</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/CustomPdf.html">CustomPdf</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Decay.html">Decay</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/Diagram.html">Diagram</a></li>
@@ -437,6 +451,8 @@
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/supported_simd_modes.html">supported_simd_modes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/weighting_groups_from_json.html">weighting_groups_from_json</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/weighting_groups_to_json.html">weighting_groups_to_json</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/BeamstrahlungQTerm.html">BeamstrahlungQTerm</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/python/MergingCut.html">MergingCut</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/NamedTypes.html">NamedTypes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/NamedValues.html">NamedValues</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/python/PythonFunction.html">PythonFunction</a></li>
@@ -448,12 +464,15 @@
 <li class="toctree-l1 has-children"><a class="reference internal" href="../../madspace/cpp-api.html">C++ API</a><input aria-label="Toggle navigation of C++ API" class="toctree-checkbox" id="toctree-checkbox-3" name="toctree-checkbox-3" role="switch" type="checkbox"/><label for="toctree-checkbox-3"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/ChiliMapping.html">ChiliMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/ColorOrderedMapping.html">ColorOrderedMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/DiscreteFlavorLevels.html">DiscreteFlavorLevels</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/DiscreteFlow.html">DiscreteFlow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/DiscreteSampler.html">DiscreteSampler</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/DoubleT.html">DoubleT</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/FastRamboMapping.html">FastRamboMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Flow.html">Flow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Invariant.html">Invariant</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/LeptonLuminosity.html">LeptonLuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/LeptonLuminosityInvariant.html">LeptonLuminosityInvariant</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Luminosity.html">Luminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Mapping.html">Mapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MultiChannelMapping.html">MultiChannelMapping</a></li>
@@ -471,6 +490,8 @@
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Cuts.html">Cuts</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/DifferentialCrossSection.html">DifferentialCrossSection</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/DiscreteHistogram.html">DiscreteHistogram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/EELuminosity.html">EELuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/EEPartonDensity.html">EEPartonDensity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/EnergyScale.html">EnergyScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/FunctionGenerator.html">FunctionGenerator</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/GradientClipper.html">GradientClipper</a></li>
@@ -486,6 +507,7 @@
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MadnisLoss.html">MadnisLoss</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MappingChannelWeights.html">MappingChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MatrixElement.html">MatrixElement</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MergingScale.html">MergingScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MomentumPreprocessing.html">MomentumPreprocessing</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MultiChannelFunction.html">MultiChannelFunction</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/MultiChannelIntegrand.html">MultiChannelIntegrand</a></li>
@@ -496,12 +518,19 @@
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/PropagatorChannelWeights.html">PropagatorChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/RunningCoupling.html">RunningCoupling</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/SubchannelWeights.html">SubchannelWeights</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/TabulatedLuminosity.html">TabulatedLuminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Unweighter.html">Unweighter</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/VegasHistogram.html">VegasHistogram</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/WeightingStepFunction.html">WeightingStepFunction</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/AlphaSGrid.html">AlphaSGrid</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/BeamstrahlungParameters.html">BeamstrahlungParameters</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/BeamstrahlungSampler.html">BeamstrahlungSampler</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/ClusteringClass.html">ClusteringClass</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/ClusteringLine.html">ClusteringLine</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/CustomPdf.html">CustomPdf</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Diagram.html">Diagram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/LeptonSHatResult.html">LeptonSHatResult</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/LeptonSplitResult.html">LeptonSplitResult</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/PdfGrid.html">PdfGrid</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Propagator.html">Propagator</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Topology.html">Topology</a></li>
@@ -536,6 +565,7 @@
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/GeneratorBatchJob.html">GeneratorBatchJob</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/GeneratorConfig.html">GeneratorConfig</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/GeneratorStatus.html">GeneratorStatus</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/GzipCompressor.html">GzipCompressor</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/Histogram.html">Histogram</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/LHECompleter.html">LHECompleter</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/LHEEvent.html">LHEEvent</a></li>
@@ -566,6 +596,8 @@
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/StepEvents.html">StepEvents</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/StepIntegral.html">StepIntegral</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/StepSettings.html">StepSettings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/StepStatistics.html">StepStatistics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/StepSums.html">StepSums</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/SubprocessObservables.html">SubprocessObservables</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/SubprocessSystArgs.html">SubprocessSystArgs</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../madspace/cpp/SystematicsCalculator.html">SystematicsCalculator</a></li>
@@ -635,6 +667,7 @@
 <li class="toctree-l2"><a class="reference internal" href="native-apis.html">Native APIs</a></li>
 <li class="toctree-l2"><a class="reference internal" href="artifacts-and-portability.html">Artifacts and Portability</a></li>
 <li class="toctree-l2"><a class="reference internal" href="umami-api.html">UMAMI and MadSpace</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../reference/recurrence-export.html">Resolved recurrence export</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../correlators.html">Tree-level spin and colour correlations</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../correlator-conventions.html">Conventions for spin- and colour-correlated Born quantities</a></li>
 </ul>
@@ -765,9 +798,27 @@ replaces the ordinary headline wall sample.</p>
 <tr class="row-odd"><td><p><code class="docutils literal notranslate"><span class="pre">Other</span> <span class="pre">Rusticol</span> <span class="pre">core</span></code></p></td>
 <td><p>Residual work closing the exclusive component sum against profile wall</p></td>
 </tr>
+<tr class="row-even"><td><p><code class="docutils literal notranslate"><span class="pre">peak</span> <span class="pre">RAM</span></code></p></td>
+<td><p>Peak resident set size of the process over the profiled region (warm-ups, calibration, timed blocks); start, increase, scope and method in <code class="docutils literal notranslate"><span class="pre">BenchmarkResult.peak_memory</span></code></p></td>
+</tr>
 </tbody>
 </table>
 </div>
+<p><code class="docutils literal notranslate"><span class="pre">peak</span> <span class="pre">RAM</span></code> reads the kernel’s high-water mark on Linux (<code class="docutils literal notranslate"><span class="pre">VmHWM</span></code>), reset to the
+current resident size at the start of the profiled region through
+<code class="docutils literal notranslate"><span class="pre">/proc/self/clear_refs</span></code>, so it is the region’s own peak. On macOS and the BSDs
+(<code class="docutils literal notranslate"><span class="pre">getrusage</span></code> <code class="docutils literal notranslate"><span class="pre">ru_maxrss</span></code>), and where the reset is refused, only the process
+lifetime’s peak is known: it is the region’s when the region raised it, else
+the row shows the bound, <code class="docutils literal notranslate"><span class="pre">&lt;=</span> <span class="pre">2.21</span> <span class="pre">GiB</span></code>. The tree runtime profile is binary64
+only; a loop artifact’s profile shows <code class="docutils literal notranslate"><span class="pre">peak</span> <span class="pre">RAM</span></code> per backend as a column of
+its runtime table and the reference precision’s time as a multiplier,
+<code class="docutils literal notranslate"><span class="pre">2.2</span> <span class="pre">ms</span> <span class="pre">(dd</span> <span class="pre">x15)</span></code> (<code class="docutils literal notranslate"><span class="pre">--ground-truth</span></code>; see
+<a class="reference internal" href="command-line-interface.html#profile"><span class="std std-ref">Profile</span></a>). <code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">profile</span></code> (and its
+alias <code class="docutils literal notranslate"><span class="pre">benchmark</span></code>) times on one core: the pools the command starts run one
+thread each, and a loop artifact’s runtime timing runs in its own process
+with every pool at one thread, so every time per point it prints is what
+one Monte Carlo worker pays (<code class="docutils literal notranslate"><span class="pre">--runtime-threads</span> <span class="pre">N</span></code> times a loop artifact’s
+calls with N threads instead).</p>
 <p>For compiled Direct-Arena, the row otherwise represented by an orchestration
 counter is labeled <strong>Direct-Arena runtime envelope</strong>. It includes arena setup,
 generated kernel execution, reduction, normalization, and orchestration. It is
@@ -893,6 +944,72 @@ exclusive component sum. A small nonzero value is ordinary unsplit bookkeeping;
 it should not be interpreted as hidden Python overhead because the timer is
 already inside Rusticol.</p>
 </section>
+<section id="one-loop-artifacts-time-per-stage">
+<h2>One-loop artifacts: time per stage<a class="headerlink" href="#one-loop-artifacts-time-per-stage" title="Link to this heading">¶</a></h2>
+<p><code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">profile</span></code> of a one-loop (v2 virtual) artifact, and
+<code class="docutils literal notranslate"><span class="pre">BenchmarkRunner.run</span></code> / <code class="docutils literal notranslate"><span class="pre">benchmark()</span></code> on one, measure the evaluation of one
+batch (<code class="docutils literal notranslate"><span class="pre">--batch-size</span></code> points, at least <code class="docutils literal notranslate"><span class="pre">--minimum-samples</span></code> timed calls and
+more until <code class="docutils literal notranslate"><span class="pre">--target-runtime</span></code> seconds, after <code class="docutils literal notranslate"><span class="pre">--warmup-runs</span></code>, finite part
+only; the CLI on one core, the Python API on the loaded runtime’s own
+pools) and split its time per point into the
+groups of the native executor’s always-on stage reports of the same timed
+calls (every native batch of a call counted: a per-point fallback, a rescue
+level, one batch per scale):</p>
+<div class="table-wrapper colwidths-auto docutils container">
+<table class="docutils align-default">
+<thead>
+<tr class="row-odd"><th class="head"><p>Group</p></th>
+<th class="head"><p>Native stages</p></th>
+</tr>
+</thead>
+<tbody>
+<tr class="row-even"><td><p>trees</p></td>
+<td><p>the point’s trees and counterterm kets (<code class="docutils literal notranslate"><span class="pre">trees</span></code>)</p></td>
+</tr>
+<tr class="row-odd"><td><p>dressing</p></td>
+<td><p>Born-interfered: <code class="docutils literal notranslate"><span class="pre">seeds</span></code>, <code class="docutils literal notranslate"><span class="pre">factors</span></code> and <code class="docutils literal notranslate"><span class="pre">dressing</span></code>; loop-induced: <code class="docutils literal notranslate"><span class="pre">dressing</span></code></p></td>
+</tr>
+<tr class="row-even"><td><p>scatter</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">scatter</span></code></p></td>
+</tr>
+<tr class="row-odd"><td><p>reduction</p></td>
+<td><p><code class="docutils literal notranslate"><span class="pre">reduction</span></code> (TIRust or NinjaRS, its masters included)</p></td>
+</tr>
+<tr class="row-even"><td><p>rest</p></td>
+<td><p>every other stage and the call’s untimed remainder</p></td>
+</tr>
+</tbody>
+</table>
+</div>
+<p>No timer beyond the executor’s own runs, so the split is the timed calls’ (a
+split read from a separate instrumented run is labelled as such); the groups
+take their shares of the timed calls’ total time and add up to the reported
+(median call) time per point.</p>
+<p><code class="docutils literal notranslate"><span class="pre">pyamplicol</span> <span class="pre">profile</span></code> of a loop artifact profiles both reduction backends side
+by side (TIRust and NinjaRS; <code class="docutils literal notranslate"><span class="pre">--loop-reduction</span></code> selects one; on an expensive
+process the default one alone unless <code class="docutils literal notranslate"><span class="pre">--all-backends</span></code>) and measures the
+runtime (<code class="docutils literal notranslate"><span class="pre">--runtime</span></code>, the default), the stability statistics (<code class="docutils literal notranslate"><span class="pre">--stability</span></code>)
+or both: per backend the time per point and stage (a coloured bar per stage
+group) with the ratio between the backends (the faster highlighted), and the
+stable digits of pure binary64
+against a re-run in the reference precision (<code class="docutils literal notranslate"><span class="pre">--ground-truth</span></code>: double-double
+by default, or arbitrary precision) over flat points at the percentiles 1 per mil,
+1 %, 10 %, 50 % and 100 % (other precisions too with <code class="docutils literal notranslate"><span class="pre">--measured-precisions</span></code>,
+each its own tables, e.g. <code class="docutils literal notranslate"><span class="pre">--measured-precisions</span> <span class="pre">double</span> <span class="pre">dd</span> <span class="pre">--ground-truth</span> <span class="pre">arb:60</span></code>; a point a backend refuses in binary64 measured with its
+best-effort value at its true digits; only a point with no binary64 value
+ranked at 0 digits), with the accuracy of the default estimate against
+that truth (one default rotation on NinjaRS’s points; one default rotation and
+the rescaled reduction-direction check on TIRust’s points) (the measure of MadLoop, arXiv:1103.0621 sect. 3.4, and
+arXiv:1405.0301). The definitions, flags and JSON are in the
+<a class="reference internal" href="command-line-interface.html#profile"><span class="std std-ref">command-line guide</span></a>. The runtime is one
+fully optimistic pass per point (unchecked reduction, no checks, refused
+lanes rescued; <code class="docutils literal notranslate"><span class="pre">--no-lane-rescue</span></code> times pure binary64); <code class="docutils literal notranslate"><span class="pre">--checked</span></code> times the
+checked mode. What each part runs by default and how to switch it off:
+<a class="reference internal" href="python-api.html#the-stability-machinery-end-to-end"><span class="std std-ref">The stability machinery, end to end</span></a>. The loop
+examples’ profile cards (<code class="docutils literal notranslate"><span class="pre">examples/loop_*_profile.toml</span></code>) set a small point
+count for <code class="docutils literal notranslate"><span class="pre">--stability</span></code>; <code class="docutils literal notranslate"><span class="pre">examples/python/loop_walkthrough.py</span></code> prints the
+stage table for the checked default and the unchecked setting.</p>
+</section>
 <section id="native-work-counters">
 <h2>Native work counters<a class="headerlink" href="#native-work-counters" title="Link to this heading">¶</a></h2>
 <p>The optional counter table makes a profile easier to interpret by reporting
@@ -965,10 +1082,11 @@ precision altogether. See <a class="reference internal" href="python-api.html"><
 </section>
 <section id="published-reports">
 <h2>Published reports<a class="headerlink" href="#published-reports" title="Link to this heading">¶</a></h2>
-<p>The upstream repository publishes two rendered manual snapshots:</p>
+<p>The upstream repository published two rendered manual snapshots (in its
+history, before their removal from <code class="docutils literal notranslate"><span class="pre">main</span></code>):</p>
 <ul class="simple">
-<li><p><a class="reference external" href="https://github.com/MadGraphTeam/pyamplicol/blob/main/docs/performance_reports/macbook_M3_pyAmpliCol.pdf">MacBook M3 report</a></p></li>
-<li><p><a class="reference external" href="https://github.com/MadGraphTeam/pyamplicol/blob/main/docs/performance_reports/EPYC_pyAmpliCol.pdf">AMD EPYC report</a></p></li>
+<li><p><a class="reference external" href="https://github.com/MadGraphTeam/pyamplicol/blob/11663c099393a62ac2d2919b95658697dade0cf7/docs/performance_reports/macbook_M3_pyAmpliCol.pdf">MacBook M3 report</a></p></li>
+<li><p><a class="reference external" href="https://github.com/MadGraphTeam/pyamplicol/blob/11663c099393a62ac2d2919b95658697dade0cf7/docs/performance_reports/EPYC_pyAmpliCol.pdf">AMD EPYC report</a></p></li>
 </ul>
 <p>They are measurement-host results, not release-CI benchmarks.</p>
 </section>
@@ -1061,6 +1179,7 @@ independence from agreement among APIs that all call Rusticol.</p></li>
 <li><a class="reference internal" href="#sampling-and-uncertainty">Sampling and uncertainty</a></li>
 <li><a class="reference internal" href="#selectors-change-the-workload">Selectors change the workload</a></li>
 <li><a class="reference internal" href="#native-timing-attribution">Native timing attribution</a></li>
+<li><a class="reference internal" href="#one-loop-artifacts-time-per-stage">One-loop artifacts: time per stage</a></li>
 <li><a class="reference internal" href="#native-work-counters">Native work counters</a></li>
 <li><a class="reference internal" href="#progress-and-machine-readable-output">Progress and machine-readable output</a></li>
 <li><a class="reference internal" href="#python-api">Python API</a></li>
@@ -1078,7 +1197,7 @@ independence from agreement among APIs that all call Rusticol.</p></li>
       
     </aside>
   </div>
-</div><script src="../../_static/documentation_options.js?v=37f418d5"></script>
+</div><script src="../../_static/documentation_options.js?v=e259d695"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>

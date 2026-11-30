@@ -3,13 +3,13 @@
   <head><meta charset="utf-8">
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
-<link rel="index" title="Index" href="genindex.html"><link rel="search" title="Search" href="search.html"><link rel="next" title="Custom functions" href="custom_functions.html"><link rel="prev" title="First steps" href="first_steps.html">
-        <link rel="canonical" href="https://docs.madgraph.org/v0.3.0/run_card.html">
+<link rel="index" title="Index" href="genindex.html"><link rel="search" title="Search" href="search.html"><link rel="next" title="Custom functions" href="custom_functions.html"><link rel="prev" title="Standalone matrix elements" href="standalone.html">
+        <link rel="canonical" href="https://docs.madgraph.org/v0.4.0/run_card.html">
         <link rel="prefetch" href="_static/logo-light.png" as="image">
         <link rel="prefetch" href="_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>Run card - MadGraph7 0.2.1 documentation</title>
+        <title>Run card - MadGraph7 0.3.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -164,7 +164,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="index.html"><div class="brand">MadGraph7 0.2.1 documentation</div></a>
+      <a href="index.html"><div class="brand">MadGraph7 0.3.0 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -224,7 +224,7 @@
 </style>
 <script>
 (function () {
-  var current = "v0.3.0";
+  var current = "v0.4.0";
   var versionRoot = new URL("./" || "./", window.location.href);
   var siteRoot = new URL("../", versionRoot);
 
@@ -278,11 +278,14 @@
   <p class="caption" role="heading"><span class="caption-text">Usage</span></p>
 <ul class="current">
 <li class="toctree-l1"><a class="reference internal" href="installation.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="tirust.html">TIRust for MadLoop</a></li>
 <li class="toctree-l1"><a class="reference internal" href="first_steps.html">First steps</a></li>
+<li class="toctree-l1"><a class="reference internal" href="standalone.html">Standalone matrix elements</a></li>
 <li class="toctree-l1 current current-page"><a class="current reference internal" href="#">Run card</a></li>
 <li class="toctree-l1"><a class="reference internal" href="custom_functions.html">Custom functions</a></li>
 <li class="toctree-l1"><a class="reference internal" href="diagram_filters.html">Diagram filters</a></li>
 <li class="toctree-l1"><a class="reference internal" href="gridpacks.html">Gridpacks</a></li>
+<li class="toctree-l1"><a class="reference internal" href="cluster.html">Cluster mode</a></li>
 <li class="toctree-l1"><a class="reference internal" href="event_stream.html">Streaming events from Python</a></li>
 <li class="toctree-l1"><a class="reference internal" href="madevent_to_mg7.html">Coming from MadEvent</a></li>
 </ul>
@@ -306,12 +309,15 @@
 <li class="toctree-l1 has-children"><a class="reference internal" href="madspace/python-api.html">Python API</a><input aria-label="Toggle navigation of Python API" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/ChiliMapping.html">ChiliMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/ColorOrderedMapping.html">ColorOrderedMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/DiscreteFlavorLevels.html">DiscreteFlavorLevels</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/DiscreteFlow.html">DiscreteFlow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/DiscreteSampler.html">DiscreteSampler</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/DoubleT.html">DoubleT</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/FastRamboMapping.html">FastRamboMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/Flow.html">Flow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/Invariant.html">Invariant</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/LeptonLuminosity.html">LeptonLuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/LeptonLuminosityInvariant.html">LeptonLuminosityInvariant</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/Luminosity.html">Luminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/Mapping.html">Mapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/MultiChannelMapping.html">MultiChannelMapping</a></li>
@@ -331,6 +337,8 @@
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/Cuts.html">Cuts</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/DifferentialCrossSection.html">DifferentialCrossSection</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/DiscreteHistogram.html">DiscreteHistogram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/EELuminosity.html">EELuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/EEPartonDensity.html">EEPartonDensity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/EnergyScale.html">EnergyScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/FunctionGenerator.html">FunctionGenerator</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/HistItem.html">HistItem</a></li>
@@ -343,6 +351,7 @@
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/MadnisLoss.html">MadnisLoss</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/MappingChannelWeights.html">MappingChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/MatrixElement.html">MatrixElement</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/MergingScale.html">MergingScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/MomentumPreprocessing.html">MomentumPreprocessing</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/MultiChannelFunction.html">MultiChannelFunction</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/MultiChannelIntegrand.html">MultiChannelIntegrand</a></li>
@@ -353,9 +362,14 @@
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/PropagatorChannelWeights.html">PropagatorChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/RunningCoupling.html">RunningCoupling</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/SubchannelWeights.html">SubchannelWeights</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/TabulatedLuminosity.html">TabulatedLuminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/Unweighter.html">Unweighter</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/VegasHistogram.html">VegasHistogram</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/AlphaSGrid.html">AlphaSGrid</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/BeamstrahlungParameters.html">BeamstrahlungParameters</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/BeamstrahlungSampler.html">BeamstrahlungSampler</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/ClusteringClass.html">ClusteringClass</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/ClusteringLine.html">ClusteringLine</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/CustomPdf.html">CustomPdf</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/Decay.html">Decay</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/Diagram.html">Diagram</a></li>
@@ -437,6 +451,8 @@
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/supported_simd_modes.html">supported_simd_modes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/weighting_groups_from_json.html">weighting_groups_from_json</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/weighting_groups_to_json.html">weighting_groups_to_json</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/BeamstrahlungQTerm.html">BeamstrahlungQTerm</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/python/MergingCut.html">MergingCut</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/NamedTypes.html">NamedTypes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/NamedValues.html">NamedValues</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/python/PythonFunction.html">PythonFunction</a></li>
@@ -448,12 +464,15 @@
 <li class="toctree-l1 has-children"><a class="reference internal" href="madspace/cpp-api.html">C++ API</a><input aria-label="Toggle navigation of C++ API" class="toctree-checkbox" id="toctree-checkbox-3" name="toctree-checkbox-3" role="switch" type="checkbox"/><label for="toctree-checkbox-3"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/ChiliMapping.html">ChiliMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/ColorOrderedMapping.html">ColorOrderedMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/DiscreteFlavorLevels.html">DiscreteFlavorLevels</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/DiscreteFlow.html">DiscreteFlow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/DiscreteSampler.html">DiscreteSampler</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/DoubleT.html">DoubleT</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/FastRamboMapping.html">FastRamboMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Flow.html">Flow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Invariant.html">Invariant</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/LeptonLuminosity.html">LeptonLuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/LeptonLuminosityInvariant.html">LeptonLuminosityInvariant</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Luminosity.html">Luminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Mapping.html">Mapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/MultiChannelMapping.html">MultiChannelMapping</a></li>
@@ -471,6 +490,8 @@
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Cuts.html">Cuts</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/DifferentialCrossSection.html">DifferentialCrossSection</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/DiscreteHistogram.html">DiscreteHistogram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/EELuminosity.html">EELuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/EEPartonDensity.html">EEPartonDensity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/EnergyScale.html">EnergyScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/FunctionGenerator.html">FunctionGenerator</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/GradientClipper.html">GradientClipper</a></li>
@@ -486,6 +507,7 @@
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/MadnisLoss.html">MadnisLoss</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/MappingChannelWeights.html">MappingChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/MatrixElement.html">MatrixElement</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/MergingScale.html">MergingScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/MomentumPreprocessing.html">MomentumPreprocessing</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/MultiChannelFunction.html">MultiChannelFunction</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/MultiChannelIntegrand.html">MultiChannelIntegrand</a></li>
@@ -496,12 +518,19 @@
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/PropagatorChannelWeights.html">PropagatorChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/RunningCoupling.html">RunningCoupling</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/SubchannelWeights.html">SubchannelWeights</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/TabulatedLuminosity.html">TabulatedLuminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Unweighter.html">Unweighter</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/VegasHistogram.html">VegasHistogram</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/WeightingStepFunction.html">WeightingStepFunction</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/AlphaSGrid.html">AlphaSGrid</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/BeamstrahlungParameters.html">BeamstrahlungParameters</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/BeamstrahlungSampler.html">BeamstrahlungSampler</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/ClusteringClass.html">ClusteringClass</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/ClusteringLine.html">ClusteringLine</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/CustomPdf.html">CustomPdf</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Diagram.html">Diagram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/LeptonSHatResult.html">LeptonSHatResult</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/LeptonSplitResult.html">LeptonSplitResult</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/PdfGrid.html">PdfGrid</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Propagator.html">Propagator</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Topology.html">Topology</a></li>
@@ -536,6 +565,7 @@
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/GeneratorBatchJob.html">GeneratorBatchJob</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/GeneratorConfig.html">GeneratorConfig</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/GeneratorStatus.html">GeneratorStatus</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/GzipCompressor.html">GzipCompressor</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/Histogram.html">Histogram</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/LHECompleter.html">LHECompleter</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/LHEEvent.html">LHEEvent</a></li>
@@ -566,6 +596,8 @@
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/StepEvents.html">StepEvents</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/StepIntegral.html">StepIntegral</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/StepSettings.html">StepSettings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/StepStatistics.html">StepStatistics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="madspace/cpp/StepSums.html">StepSums</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/SubprocessObservables.html">SubprocessObservables</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/SubprocessSystArgs.html">SubprocessSystArgs</a></li>
 <li class="toctree-l2"><a class="reference internal" href="madspace/cpp/SystematicsCalculator.html">SystematicsCalculator</a></li>
@@ -635,6 +667,7 @@
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/native-apis.html">Native APIs</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/artifacts-and-portability.html">Artifacts and Portability</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/user/umami-api.html">UMAMI and MadSpace</a></li>
+<li class="toctree-l2"><a class="reference internal" href="pyamplicol/reference/recurrence-export.html">Resolved recurrence export</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/correlators.html">Tree-level spin and colour correlations</a></li>
 <li class="toctree-l2"><a class="reference internal" href="pyamplicol/correlator-conventions.html">Conventions for spin- and colour-correlated Born quantities</a></li>
 </ul>
@@ -724,12 +757,29 @@ number you set explicitly always wins.</p>
 <p>The sections <code class="docutils literal notranslate"><span class="pre">[multiparticles]</span></code>, <code class="docutils literal notranslate"><span class="pre">[cuts]</span></code> and <code class="docutils literal notranslate"><span class="pre">[histograms]</span></code> are lists rather than
 fixed parameters. Their entries are described below.</p>
 </section>
+<section id="hidden-option-groups">
+<h2>Hidden option groups<a class="headerlink" href="#hidden-option-groups" title="Link to this heading">¶</a></h2>
+<p>To keep the card short, some option groups are left out of it by default: <code class="docutils literal notranslate"><span class="pre">[gridpack]</span></code>,
+<code class="docutils literal notranslate"><span class="pre">[cluster]</span></code> (with <code class="docutils literal notranslate"><span class="pre">[cluster_train]</span></code> and <code class="docutils literal notranslate"><span class="pre">[cluster_deploy]</span></code>),
+<code class="docutils literal notranslate"><span class="pre">[vegas]</span></code>, <code class="docutils literal notranslate"><span class="pre">[custom_functions]</span></code>, <code class="docutils literal notranslate"><span class="pre">[surrogate]</span></code>, <code class="docutils literal notranslate"><span class="pre">[amplicol]</span></code> (shown for an output with
+<code class="docutils literal notranslate"><span class="pre">[amplicol]</span></code> processes), <code class="docutils literal notranslate"><span class="pre">[merging]</span></code> (shown for a merged sample) and every <code class="docutils literal notranslate"><span class="pre">[madnis]</span></code> option but <code class="docutils literal notranslate"><span class="pre">enable</span></code> and <code class="docutils literal notranslate"><span class="pre">train_batches</span></code>
+(the group <code class="docutils literal notranslate"><span class="pre">madnis</span></code>). The second line of the card lists the hidden groups. They keep their
+default values, and</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">update</span> <span class="pre">&lt;group&gt;</span></code> at the launch prompt, e.g. <code class="docutils literal notranslate"><span class="pre">update</span> <span class="pre">vegas</span></code> or <code class="docutils literal notranslate"><span class="pre">update</span> <span class="pre">madnis</span></code>, adds a
+group to the card, where it stays from then on (the card lists it as a revealed option group);
+<code class="docutils literal notranslate"><span class="pre">update</span> <span class="pre">to_full</span></code> adds all of them, together with the hidden parameters of the other sections;</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">set</span></code> works on a hidden parameter as on any other: the card then shows its line alone, in
+its section, and so do the entries of a hidden group added to the card by hand;</p></li>
+<li><p>a card without the group lines at its top, e.g. one written by hand, shows the groups it has
+entries of.</p></li>
+</ul>
+<p>The <code class="docutils literal notranslate"><span class="pre">[cluster]</span></code> sections are shown whole once cluster mode is enabled or one of their
+settings differs from its default, and <code class="docutils literal notranslate"><span class="pre">[custom_functions]</span></code> once a function has parameters.</p>
+</section>
 <section id="run">
 <h2>[run]<a class="headerlink" href="#run" title="Link to this heading">¶</a></h2>
 <dl class="simple">
-<dt><code class="docutils literal notranslate"><span class="pre">run_name</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;run&quot;</span></code>)</dt><dd><p>Name of the run. Events are written to <code class="docutils literal notranslate"><span class="pre">Events/&lt;run_name&gt;_NN</span></code>, where <code class="docutils literal notranslate"><span class="pre">NN</span></code> counts up
-from 01.</p>
-</dd>
 <dt><code class="docutils literal notranslate"><span class="pre">seed</span></code> (<code class="docutils literal notranslate"><span class="pre">-1</span></code>)</dt><dd><p>Random seed. The same seed reproduces a run exactly. <code class="docutils literal notranslate"><span class="pre">-1</span></code> draws a new seed for each
 run. The seed that was used is recorded in the output.</p>
 </dd>
@@ -745,38 +795,38 @@ supports.</p>
 <code class="docutils literal notranslate"><span class="pre">auto</span></code> picks <code class="docutils literal notranslate"><span class="pre">simd_512</span></code>, then <code class="docutils literal notranslate"><span class="pre">simd_256</span></code> on x86. On ARM it picks <code class="docutils literal notranslate"><span class="pre">scalar</span></code>,
 because the vectorized mode is currently slower there.</p>
 </dd>
-<dt><code class="docutils literal notranslate"><span class="pre">precision</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;color32&quot;</span></code>)</dt><dd><p>Floating-point precision of the matrix elements. <code class="docutils literal notranslate"><span class="pre">all64</span></code> and <code class="docutils literal notranslate"><span class="pre">all32</span></code> use double and
+<dt><code class="docutils literal notranslate"><span class="pre">precision</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;denom64&quot;</span></code>)</dt><dd><p>Floating-point precision of the matrix elements. <code class="docutils literal notranslate"><span class="pre">all64</span></code> and <code class="docutils literal notranslate"><span class="pre">all32</span></code> use double and
 single precision throughout. <code class="docutils literal notranslate"><span class="pre">color32</span></code> evaluates the color algebra in single precision
-and everything else in double precision. <code class="docutils literal notranslate"><span class="pre">denom64</span></code> keeps the momenta and propagator
-denominators in double precision and uses single precision elsewhere.</p>
+and everything else in double precision. <code class="docutils literal notranslate"><span class="pre">denom64</span></code>, the default, keeps the momenta and
+propagator denominators in double precision and uses single precision elsewhere.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">precision_check</span></code> (<code class="docutils literal notranslate"><span class="pre">0</span></code>)</dt><dd><p>Fraction of the events evaluated again with the matrix elements in <code class="docutils literal notranslate"><span class="pre">all64</span></code>, to check
+the precision of a run in any other precision. Off by default, because the run then
+also builds an <code class="docutils literal notranslate"><span class="pre">all64</span></code> CPU library of each subprocess (<code class="docutils literal notranslate"><span class="pre">[run]</span> <span class="pre">validation</span></code>
+reweights the whole sample through MadtRex instead). Once the events are written, the
+two are compared at the momenta of events drawn at random from the output (at most
+1000 of them, hidden entry <code class="docutils literal notranslate"><span class="pre">precision_check_max_events</span></code>). With
+<code class="docutils literal notranslate"><span class="pre">r</span> <span class="pre">=</span> <span class="pre">|M|^2</span> <span class="pre">/</span> <span class="pre">|M|^2_all64</span> <span class="pre">-</span> <span class="pre">1</span></code> per event, the mean of <code class="docutils literal notranslate"><span class="pre">r</span></code> (the relative change of the
+cross section, since unweighted events already follow <code class="docutils literal notranslate"><span class="pre">|M|^2</span></code>), the mean and the
+maximum of <code class="docutils literal notranslate"><span class="pre">|r|</span></code> are logged and written to <code class="docutils literal notranslate"><span class="pre">Events/&lt;run&gt;/precision_check.json</span></code>; the
+run warns when an event deviates by more than <code class="docutils literal notranslate"><span class="pre">1e-3</span></code> (hidden entry
+<code class="docutils literal notranslate"><span class="pre">precision_check_threshold</span></code>) or is not finite, in which case <code class="docutils literal notranslate"><span class="pre">all64</span></code> or <code class="docutils literal notranslate"><span class="pre">color32</span></code>
+is the safer choice for that process.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">validation</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;&quot;</span></code>)</dt><dd><p>FPTYPE to check the generated weights against, after the run: the events are
+reweighted to the matrix elements compiled at that precision, and the number of
+significant digits they share with the weights is reported. <code class="docutils literal notranslate"><span class="pre">d</span></code> (all64) checks
+every event; <code class="docutils literal notranslate"><span class="pre">d:1000</span></code> checks 1000 of them, evenly spaced through the sample.
+<code class="docutils literal notranslate"><span class="pre">&quot;&quot;</span></code> is off. It needs MadtRex, and is not run for a cluster run or a gridpack.</p>
 </dd>
 <dt><code class="docutils literal notranslate"><span class="pre">cpu_thread_pool_size</span></code> (<code class="docutils literal notranslate"><span class="pre">-1</span></code>), <code class="docutils literal notranslate"><span class="pre">gpu_thread_pool_size</span></code> (<code class="docutils literal notranslate"><span class="pre">1</span></code>), <code class="docutils literal notranslate"><span class="pre">combine_thread_pool_size</span></code> (<code class="docutils literal notranslate"><span class="pre">-1</span></code>)</dt><dd><p>Number of threads for each <code class="docutils literal notranslate"><span class="pre">cpu</span></code> device, each GPU device and for combining the
 channel results. <code class="docutils literal notranslate"><span class="pre">-1</span></code> chooses based on the number of CPUs.</p>
 </dd>
-<dt><code class="docutils literal notranslate"><span class="pre">output_format</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;lhe_npy&quot;</span></code>)</dt><dd><p>Format of the event file. <code class="docutils literal notranslate"><span class="pre">compact_npy</span></code> and <code class="docutils literal notranslate"><span class="pre">lhe_npy</span></code> write <code class="docutils literal notranslate"><span class="pre">events.npy</span></code> together
-with a <code class="docutils literal notranslate"><span class="pre">header.lhe</span></code> that carries the run and param card and the cross-section
-information. <code class="docutils literal notranslate"><span class="pre">lhe</span></code> writes a compressed LHE file directly. Tools that read LHE files,
-such as the shower programs, need <code class="docutils literal notranslate"><span class="pre">lhe</span></code>. The launch question switches to it when you
-select one of them.</p>
-</dd>
-<dt><code class="docutils literal notranslate"><span class="pre">weighted_histograms</span></code> (<code class="docutils literal notranslate"><span class="pre">false</span></code>)</dt><dd><p>Fill the <a class="reference internal" href="#run-card-histograms"><span class="std std-ref">histograms</span></a> with weighted events during the
-integration. This costs one observable evaluation per phase-space point.</p>
-</dd>
-<dt><code class="docutils literal notranslate"><span class="pre">postprocessing_histograms</span></code> (<code class="docutils literal notranslate"><span class="pre">true</span></code>)</dt><dd><p>Fill the histograms with the final events, including their scale and PDF weights.
-Plots and the HwU file are made from these.</p>
-</dd>
-<dt><code class="docutils literal notranslate"><span class="pre">make_plots</span></code> (<code class="docutils literal notranslate"><span class="pre">true</span></code>)</dt><dd><p>Plot the histograms into <code class="docutils literal notranslate"><span class="pre">Events/&lt;run&gt;/plots</span></code>. This needs <code class="docutils literal notranslate"><span class="pre">matplotlib</span></code>. Without it
-the numbers are still written to <code class="docutils literal notranslate"><span class="pre">info.json</span></code>.</p>
-</dd>
-<dt><code class="docutils literal notranslate"><span class="pre">write_hwu</span></code> (<code class="docutils literal notranslate"><span class="pre">false</span></code>)</dt><dd><p>Also write the histograms as <code class="docutils literal notranslate"><span class="pre">MADatLO.HwU</span></code>. This is the format MG5_aMC writes as
-<code class="docutils literal notranslate"><span class="pre">MADatNLO.HwU</span></code> for NLO runs, with the same conventions: the cross section per bin
-(not divided by the bin width, unlike the plots), and the same scale-variation
-columns. <code class="docutils literal notranslate"><span class="pre">madgraph/various/histograms.py</span></code> reads both files together.</p>
-</dd>
 <dt><code class="docutils literal notranslate"><span class="pre">verbosity</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code>)</dt><dd><p>Amount of console output: <code class="docutils literal notranslate"><span class="pre">silent</span></code>, <code class="docutils literal notranslate"><span class="pre">pretty</span></code> or <code class="docutils literal notranslate"><span class="pre">log</span></code>. <code class="docutils literal notranslate"><span class="pre">auto</span></code> is <code class="docutils literal notranslate"><span class="pre">pretty</span></code> in
 a terminal and <code class="docutils literal notranslate"><span class="pre">log</span></code> otherwise.</p>
 </dd>
-<dt><code class="docutils literal notranslate"><span class="pre">dummy_matrix_element</span></code> (<code class="docutils literal notranslate"><span class="pre">false</span></code>)</dt><dd><p>Skip the matrix element evaluation. This is meant for testing the phase-space sampling.</p>
+<dt><code class="docutils literal notranslate"><span class="pre">dummy_matrix_element</span></code> (<code class="docutils literal notranslate"><span class="pre">false</span></code>)</dt><dd><p>Skip the matrix element evaluation. This is meant for testing the phase-space sampling.
+Hidden: written to the card only once changed.</p>
 </dd>
 </dl>
 </section>
@@ -819,6 +869,88 @@ environment variable.</p>
 </dd>
 </dl>
 </section>
+<section id="cluster">
+<h2>[cluster]<a class="headerlink" href="#cluster" title="Link to this heading">¶</a></h2>
+<p>Cluster mode trains the subprocesses and generates the events in parallel batch jobs.
+It is off by default, and then this section, <code class="docutils literal notranslate"><span class="pre">[cluster_train]</span></code> and <code class="docutils literal notranslate"><span class="pre">[cluster_deploy]</span></code>
+are a hidden option group, left out of the card until <code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">cluster.enable</span> <span class="pre">true</span></code>,
+<code class="docutils literal notranslate"><span class="pre">update</span> <span class="pre">cluster</span></code>, or one of their settings differs from the site default in
+<code class="docutils literal notranslate"><span class="pre">input/default_run_card_mg7.toml</span></code>, where their defaults come from. See <a class="reference internal" href="cluster.html"><span class="doc">Cluster mode</span></a> for how it works.</p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">enable</span></code> (<code class="docutils literal notranslate"><span class="pre">false</span></code>)</dt><dd><p>Run on a batch system. Independent of the <code class="docutils literal notranslate"><span class="pre">run_mode</span></code> of the MadGraph configuration.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">mode</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;full&quot;</span></code>)</dt><dd><p><code class="docutils literal notranslate"><span class="pre">full</span></code> runs both passes and combines the events. <code class="docutils literal notranslate"><span class="pre">gridpack_only</span></code> only trains, and
+the merged gridpack is the result.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">type</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code>)</dt><dd><p>The batch system: <code class="docutils literal notranslate"><span class="pre">condor</span></code>, <code class="docutils literal notranslate"><span class="pre">pbs</span></code>, <code class="docutils literal notranslate"><span class="pre">sge</span></code>, <code class="docutils literal notranslate"><span class="pre">lsf</span></code>, <code class="docutils literal notranslate"><span class="pre">ge</span></code>, <code class="docutils literal notranslate"><span class="pre">slurm</span></code>,
+<code class="docutils literal notranslate"><span class="pre">htcaas</span></code>, <code class="docutils literal notranslate"><span class="pre">htcaas2</span></code>, the batch system of a plugin (<code class="docutils literal notranslate"><span class="pre">new_cluster</span></code>), or
+<code class="docutils literal notranslate"><span class="pre">local_parallel</span></code> to run the jobs on this machine. <code class="docutils literal notranslate"><span class="pre">auto</span></code> takes <code class="docutils literal notranslate"><span class="pre">cluster_type</span></code> of
+the MadGraph configuration.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">parallel_jobs</span></code> (<code class="docutils literal notranslate"><span class="pre">-1</span></code>)</dt><dd><p>Jobs running at once with <code class="docutils literal notranslate"><span class="pre">local_parallel</span></code>. <code class="docutils literal notranslate"><span class="pre">-1</span></code> uses every core. The threads of
+each job are divided accordingly if <code class="docutils literal notranslate"><span class="pre">cpu_thread_pool_size</span></code> is <code class="docutils literal notranslate"><span class="pre">-1</span></code>.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">train_queue</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;&quot;</span></code>), <code class="docutils literal notranslate"><span class="pre">deploy_queue</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;&quot;</span></code>)</dt><dd><p>The queue (partition) of the jobs. <code class="docutils literal notranslate"><span class="pre">&quot;&quot;</span></code> takes <code class="docutils literal notranslate"><span class="pre">cluster_queue</span></code> of the MadGraph
+configuration.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">train_walltime</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;&quot;</span></code>), <code class="docutils literal notranslate"><span class="pre">deploy_walltime</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;&quot;</span></code>)</dt><dd><p>The walltime of the jobs, in the format of the batch system. Used for <code class="docutils literal notranslate"><span class="pre">slurm</span></code> and
+<code class="docutils literal notranslate"><span class="pre">condor</span></code>.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">train_extra_args</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;&quot;</span></code>), <code class="docutils literal notranslate"><span class="pre">deploy_extra_args</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;&quot;</span></code>)</dt><dd><p>Further arguments of the submit command, for example <code class="docutils literal notranslate"><span class="pre">&quot;--gres=gpu:1&quot;</span></code> for
+<code class="docutils literal notranslate"><span class="pre">slurm</span></code>, or <code class="docutils literal notranslate"><span class="pre">&quot;-l</span> <span class="pre">select=1:ngpus=1&quot;</span></code> for <code class="docutils literal notranslate"><span class="pre">pbs</span></code>. For <code class="docutils literal notranslate"><span class="pre">condor</span></code> they are lines of
+the submit file separated by <code class="docutils literal notranslate"><span class="pre">;</span></code>, for example <code class="docutils literal notranslate"><span class="pre">&quot;request_gpus</span> <span class="pre">=</span> <span class="pre">1;</span> <span class="pre">request_memory</span> <span class="pre">=</span>
+<span class="pre">8GB&quot;</span></code>.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">subprocesses_per_job</span></code> (<code class="docutils literal notranslate"><span class="pre">1</span></code>)</dt><dd><p>The number of subprocesses (merge groups with <code class="docutils literal notranslate"><span class="pre">merge_subprocesses</span></code>) that are
+trained together in one job. Raise it for a process with many small subprocesses.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">fix_max_weight</span></code> (<code class="docutils literal notranslate"><span class="pre">true</span></code>)</dt><dd><p><code class="docutils literal notranslate"><span class="pre">true</span></code>: the training jobs store the maximum weight of every channel, as for a
+gridpack with <code class="docutils literal notranslate"><span class="pre">run_mode</span> <span class="pre">=</span> <span class="pre">&quot;fix_max_weight&quot;</span></code>, and all generation jobs unweight
+against it. This is the statistically correct choice. <code class="docutils literal notranslate"><span class="pre">false</span></code>: every generation job
+estimates the maximum weights on its own, which saves time in the training.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">events_per_job</span></code> (<code class="docutils literal notranslate"><span class="pre">100000</span></code>)</dt><dd><p>The events of one generation job. The <code class="docutils literal notranslate"><span class="pre">[generation]</span></code> <code class="docutils literal notranslate"><span class="pre">events</span></code> are split into
+<code class="docutils literal notranslate"><span class="pre">ceil(events</span> <span class="pre">/</span> <span class="pre">events_per_job)</span></code> jobs of almost equal size.</p>
+</dd>
+</dl>
+<p>A few more options are hidden: <code class="docutils literal notranslate"><span class="pre">nb_retry</span></code> (<code class="docutils literal notranslate"><span class="pre">1</span></code>, how often a failed job is submitted
+again), <code class="docutils literal notranslate"><span class="pre">retry_wait</span></code> (<code class="docutils literal notranslate"><span class="pre">300</span></code>, seconds a job is given to deliver its output),
+<code class="docutils literal notranslate"><span class="pre">status_update</span></code> (<code class="docutils literal notranslate"><span class="pre">[600,</span> <span class="pre">30]</span></code>, seconds between status checks), <code class="docutils literal notranslate"><span class="pre">temp_path</span></code> (the
+<code class="docutils literal notranslate"><span class="pre">cluster_temp_path</span></code> of the configuration) and <code class="docutils literal notranslate"><span class="pre">keep_job_files</span></code> (<code class="docutils literal notranslate"><span class="pre">false</span></code>, keep the
+gridpacks of the training jobs once merged, and the event files of the generation
+jobs once combined; their logs and info.json are always kept).</p>
+<p>The devices, threads and batch sizes of the training and of the generation jobs are set
+in the <code class="docutils literal notranslate"><span class="pre">[cluster_train]</span></code> and <code class="docutils literal notranslate"><span class="pre">[cluster_deploy]</span></code> sections, for example
+<code class="docutils literal notranslate"><span class="pre">run.device</span> <span class="pre">=</span> <span class="pre">[&quot;cuda&quot;]</span></code> in <code class="docutils literal notranslate"><span class="pre">[cluster_train]</span></code> and <code class="docutils literal notranslate"><span class="pre">run.device</span> <span class="pre">=</span> <span class="pre">[&quot;cpu&quot;]</span></code> in
+<code class="docutils literal notranslate"><span class="pre">[cluster_deploy]</span></code> to train on GPUs and generate on CPUs. See <a class="reference internal" href="cluster.html"><span class="doc">Cluster mode</span></a>.</p>
+</section>
+<section id="output">
+<h2>[output]<a class="headerlink" href="#output" title="Link to this heading">¶</a></h2>
+<p>The files of a run: the event file format, its compression, and the name of the run folder.</p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">run_name</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;run&quot;</span></code>)</dt><dd><p>Name of the run. Events are written to <code class="docutils literal notranslate"><span class="pre">Events/&lt;run_name&gt;_NN</span></code>, where <code class="docutils literal notranslate"><span class="pre">NN</span></code> counts up
+from 01.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">output_format</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;lhe_npy&quot;</span></code>)</dt><dd><p>Format of the event file. <code class="docutils literal notranslate"><span class="pre">compact_npy</span></code> and <code class="docutils literal notranslate"><span class="pre">lhe_npy</span></code> write <code class="docutils literal notranslate"><span class="pre">events.npy</span></code> together
+with a <code class="docutils literal notranslate"><span class="pre">header.lhe</span></code> that carries the run and param card and the cross-section
+information. <code class="docutils literal notranslate"><span class="pre">lhe</span></code> writes a compressed LHE file directly. Tools that read LHE files,
+such as the shower programs, need <code class="docutils literal notranslate"><span class="pre">lhe</span></code>. The launch question switches to it when you
+select one of them.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">use_pigz</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code>)</dt><dd><p>gzip the LHE output with pigz when it is installed. <code class="docutils literal notranslate"><span class="pre">auto</span></code> detects it; <code class="docutils literal notranslate"><span class="pre">false</span></code> uses gzip.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">lhe_compression</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code>)</dt><dd><p>Where the LHE output is gzipped. <code class="docutils literal notranslate"><span class="pre">auto</span></code> uses a GPU when madspace was built with nvCOMP,
+otherwise the CPU. <code class="docutils literal notranslate"><span class="pre">cpu</span></code> always uses pigz or gzip.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">lhe_gzip_algorithm</span></code> (<code class="docutils literal notranslate"><span class="pre">5</span></code>)</dt><dd><p>nvCOMP gzip algorithm for the GPU compression: <code class="docutils literal notranslate"><span class="pre">0</span></code> is the fastest and <code class="docutils literal notranslate"><span class="pre">5</span></code> gives the
+smallest output.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">time_of_flight</span></code> (<code class="docutils literal notranslate"><span class="pre">-1.0</span></code>)</dt><dd><p>Threshold in mm below which the invariant livetime is not written. <code class="docutils literal notranslate"><span class="pre">-1</span></code> disables the
+step. The step is a post-processing of the LHE file of MadEvent, so enabling it switches
+<code class="docutils literal notranslate"><span class="pre">output_format</span></code> to <code class="docutils literal notranslate"><span class="pre">&quot;lhe&quot;</span></code>.</p>
+</dd>
+</dl>
+</section>
 <section id="beam">
 <h2>[beam]<a class="headerlink" href="#beam" title="Link to this heading">¶</a></h2>
 <dl class="simple">
@@ -838,21 +970,11 @@ download a set that is not installed. The default is the 5-flavor NNPDF 4.0 LO s
 which has 100 error members for the PDF variations. With different sets on the two
 beams the PDF member variations of <code class="docutils literal notranslate"><span class="pre">[systematics]</span></code> are dropped.</p>
 </dd>
-<dt><code class="docutils literal notranslate"><span class="pre">fixed_ren_scale</span></code> (<code class="docutils literal notranslate"><span class="pre">false</span></code>), <code class="docutils literal notranslate"><span class="pre">fixed_fact_scale</span></code> (<code class="docutils literal notranslate"><span class="pre">false</span></code>)</dt><dd><p>Use the fixed values below instead of the dynamical scale choice. The two switches act
-on the renormalization and the factorization scale separately.</p>
-</dd>
-<dt><code class="docutils literal notranslate"><span class="pre">ren_scale</span></code> (<code class="docutils literal notranslate"><span class="pre">91.188</span></code>), <code class="docutils literal notranslate"><span class="pre">fact_scale1</span></code> (<code class="docutils literal notranslate"><span class="pre">91.188</span></code>), <code class="docutils literal notranslate"><span class="pre">fact_scale2</span></code> (<code class="docutils literal notranslate"><span class="pre">91.188</span></code>)</dt><dd><p>Fixed scales in GeV. They are only used when the matching switch is on.
-<code class="docutils literal notranslate"><span class="pre">fact_scale1</span></code> and <code class="docutils literal notranslate"><span class="pre">fact_scale2</span></code> are the factorization scales of the two beams.</p>
-</dd>
-<dt><code class="docutils literal notranslate"><span class="pre">dynamical_scale_choice</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;half_transverse_mass&quot;</span></code>)</dt><dd><p>Scale used when it is not fixed. <code class="docutils literal notranslate"><span class="pre">transverse_energy</span></code> is the sum of the transverse
-energies of the final-state particles. <code class="docutils literal notranslate"><span class="pre">transverse_mass</span></code> is the sum of their
-transverse masses, <span class="math notranslate nohighlight">\(H_T\)</span>. <code class="docutils literal notranslate"><span class="pre">half_transverse_mass</span></code> is <span class="math notranslate nohighlight">\(H_T/2\)</span>.
-<code class="docutils literal notranslate"><span class="pre">partonic_energy</span></code> is the partonic center-of-mass energy. <code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">dynamical_scale_choice</span>
-<span class="pre">HT/4</span></code> is a shortcut that sets this parameter and <code class="docutils literal notranslate"><span class="pre">scale_factor</span></code> to give
-<span class="math notranslate nohighlight">\(H_T/4\)</span>.</p>
-</dd>
-<dt><code class="docutils literal notranslate"><span class="pre">scale_factor</span></code> (<code class="docutils literal notranslate"><span class="pre">1.0</span></code>)</dt><dd><p>Factor applied to the dynamical scale. Fixed scales are not affected. With the default
-choice, <code class="docutils literal notranslate"><span class="pre">scale_factor</span> <span class="pre">=</span> <span class="pre">0.5</span></code> gives <span class="math notranslate nohighlight">\(H_T/4\)</span>.</p>
+<dt><code class="docutils literal notranslate"><span class="pre">me_frame</span></code> (<code class="docutils literal notranslate"><span class="pre">[]</span></code>)</dt><dd><p>External particles whose momenta define the rest frame the matrix element is
+evaluated in, for a matrix element that is not Lorentz invariant (a polarised one).
+<code class="docutils literal notranslate"><span class="pre">[]</span></code> applies no boost, <code class="docutils literal notranslate"><span class="pre">[1,</span> <span class="pre">2]</span></code> is the partonic centre of mass. A polarised
+process gets the default of MadEvent and <a class="reference external" href="mailto:aMC&#37;&#52;&#48;NLO">aMC<span>&#64;</span>NLO</a>, set in the process definition.
+Hidden: written to the card only once it differs from <code class="docutils literal notranslate"><span class="pre">[]</span></code>.</p>
 </dd>
 </dl>
 </section>
@@ -911,24 +1033,8 @@ set, and <code class="docutils literal notranslate"><span class="pre">&quot;&lt;
 recomputed later. In LHE files they go into an <code class="docutils literal notranslate"><span class="pre">&lt;mgrwt&gt;</span></code> block.</p>
 </dd>
 </dl>
-</section>
-<section id="postprocessing">
-<h2>[postprocessing]<a class="headerlink" href="#postprocessing" title="Link to this heading">¶</a></h2>
-<p>This section drives the older post-processing steps of MadEvent. They work on the LHE
-file, so enabling one switches <code class="docutils literal notranslate"><span class="pre">output_format</span></code> to <code class="docutils literal notranslate"><span class="pre">&quot;lhe&quot;</span></code>.</p>
-<dl class="simple">
-<dt><code class="docutils literal notranslate"><span class="pre">time_of_flight</span></code> (<code class="docutils literal notranslate"><span class="pre">-1.0</span></code>)</dt><dd><p>Threshold in mm below which the invariant livetime is not written. <code class="docutils literal notranslate"><span class="pre">-1</span></code> disables the
-step.</p>
-</dd>
-<dt><code class="docutils literal notranslate"><span class="pre">systematics</span></code> (<code class="docutils literal notranslate"><span class="pre">false</span></code>)</dt><dd><p>Recompute the uncertainties with <code class="docutils literal notranslate"><span class="pre">systematics.py</span></code> after the run. This only runs if
-<code class="docutils literal notranslate"><span class="pre">enable</span></code> in <code class="docutils literal notranslate"><span class="pre">[systematics]</span></code> is false, since the native computation replaces it.</p>
-</dd>
-<dt><code class="docutils literal notranslate"><span class="pre">systematics_mur</span></code> (<code class="docutils literal notranslate"><span class="pre">[0.5,</span> <span class="pre">1.0,</span> <span class="pre">2.0]</span></code>), <code class="docutils literal notranslate"><span class="pre">systematics_muf</span></code> (<code class="docutils literal notranslate"><span class="pre">[0.5,</span> <span class="pre">1.0,</span> <span class="pre">2.0]</span></code>), <code class="docutils literal notranslate"><span class="pre">systematics_pdf</span></code> (<code class="docutils literal notranslate"><span class="pre">[&quot;errorset&quot;]</span></code>)</dt><dd><p>Scale factors and PDF variations for <code class="docutils literal notranslate"><span class="pre">systematics.py</span></code>.</p>
-</dd>
-<dt><code class="docutils literal notranslate"><span class="pre">systematics_str_options</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;&quot;</span></code>)</dt><dd><p>Extra command-line options passed to <code class="docutils literal notranslate"><span class="pre">systematics.py</span></code>, for example
-<code class="docutils literal notranslate"><span class="pre">&quot;--together=mur,muf&quot;</span></code>.</p>
-</dd>
-</dl>
+<p>The scale and PDF variations of <code class="docutils literal notranslate"><span class="pre">systematics.py</span></code> are computed by <code class="docutils literal notranslate"><span class="pre">[systematics]</span></code>
+instead.</p>
 </section>
 <section id="vegas">
 <h2>[vegas]<a class="headerlink" href="#vegas" title="Link to this heading">¶</a></h2>
@@ -940,6 +1046,9 @@ step.</p>
 </dd>
 <dt><code class="docutils literal notranslate"><span class="pre">damping</span></code> (<code class="docutils literal notranslate"><span class="pre">0.4</span></code>)</dt><dd><p>Damping of the grid updates. Raise it if the grid oscillates instead of settling.</p>
 </dd>
+<dt><code class="docutils literal notranslate"><span class="pre">adaptive_discrete</span></code> (<code class="docutils literal notranslate"><span class="pre">false</span></code>)</dt><dd><p>Adapt the probabilities of the flavour and permutation choices during the survey,
+together with the grids. Off until it is shown to pay off.</p>
+</dd>
 <dt><code class="docutils literal notranslate"><span class="pre">optimization_patience</span></code> (<code class="docutils literal notranslate"><span class="pre">5</span></code>), <code class="docutils literal notranslate"><span class="pre">optimization_threshold</span></code> (<code class="docutils literal notranslate"><span class="pre">0.9</span></code>)</dt><dd><p>The grid optimization stops when this many iterations in a row fail to improve the
 result by the given relative margin.</p>
 </dd>
@@ -950,6 +1059,9 @@ Larger batches give a better grid at a proportionally higher cost.</p>
 </section>
 <section id="phasespace">
 <h2>[phasespace]<a class="headerlink" href="#phasespace" title="Link to this heading">¶</a></h2>
+<p>Only <code class="docutils literal notranslate"><span class="pre">merge_subprocesses</span></code> and <code class="docutils literal notranslate"><span class="pre">sde_strategy</span></code> are written to the card by default. The other
+entries are hidden: they keep their defaults, and are written to the card only once
+changed (<code class="docutils literal notranslate"><span class="pre">set</span></code> takes them as any other).</p>
 <dl class="simple">
 <dt><code class="docutils literal notranslate"><span class="pre">mode</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;multichannel&quot;</span></code>)</dt><dd><p>Strategy for the phase space. <code class="docutils literal notranslate"><span class="pre">multichannel</span></code> uses one channel per diagram. <code class="docutils literal notranslate"><span class="pre">flat</span></code>
 uses a single channel described by <code class="docutils literal notranslate"><span class="pre">flat_mode</span></code>. <code class="docutils literal notranslate"><span class="pre">both</span></code> surveys the multichannel
@@ -975,16 +1087,73 @@ section are replaced by the flat channel.</p>
 are dropped. <code class="docutils literal notranslate"><span class="pre">-1</span></code> keeps all channels. This helps with processes that have too many
 channels.</p>
 </dd>
+<dt><code class="docutils literal notranslate"><span class="pre">ew_channel_reduction</span></code> (<code class="docutils literal notranslate"><span class="pre">20</span></code>)</dt><dd><p>If a subprocess still has more channels than this, channels that differ only in the
+bosons of some of their off-shell propagators are merged into one, which takes over
+their channel weights, and redundant ones are dropped (see
+<code class="docutils literal notranslate"><span class="pre">ew_channel_reduction_mode</span></code>). Channels that map a flavor or a (flavor, resonance) pair
+no kept channel does are always kept. <code class="docutils literal notranslate"><span class="pre">-1</span></code> keeps all channels. This is the
+counterpart of <code class="docutils literal notranslate"><span class="pre">drop_qcd_s_channel</span></code> for processes with many electroweak diagrams.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">ew_channel_reduction_mode</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;partial&quot;</span></code>)</dt><dd><p>How far <code class="docutils literal notranslate"><span class="pre">ew_channel_reduction</span></code> goes:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">&quot;t_channel&quot;</span></code>: merge channels that differ only in the bosons of their t-channel
+propagators (a photon, Z or W); every s-channel structure keeps its channel.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">&quot;partial&quot;</span></code>: merge as <code class="docutils literal notranslate"><span class="pre">&quot;t_channel&quot;</span></code>, and keep only the channels with at most one
+non-resonant s-channel propagator more than the fewest.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">&quot;full&quot;</span></code>: also merge channels that differ in their off-shell s-channel bosons, and
+keep only the channels with the fewest non-resonant s-channel propagators. This
+gives the fewest channels, but trains to lower unweighting efficiencies.</p></li>
+</ul>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">channel_reduction_with_vegas</span></code> (<code class="docutils literal notranslate"><span class="pre">false</span></code>)</dt><dd><p><code class="docutils literal notranslate"><span class="pre">ew_channel_reduction</span></code> is meant for MadNIS, which trains poorly with many channels.
+By default it is skipped when the run is taken to use VEGAS: <code class="docutils literal notranslate"><span class="pre">madnis.enable</span> <span class="pre">=</span>
+<span class="pre">false</span></code>, or <code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code> unless a gridpack is built for three or more outgoing
+particles (auto mostly keeps VEGAS; a run it decides to train after the survey trains
+on the unreduced channels). <code class="docutils literal notranslate"><span class="pre">true</span></code> applies it then as well.</p>
+</dd>
 <dt><code class="docutils literal notranslate"><span class="pre">invariant_power</span></code> (<code class="docutils literal notranslate"><span class="pre">0.7</span></code>)</dt><dd><p>Exponent <span class="math notranslate nohighlight">\(p\)</span> of the <span class="math notranslate nohighlight">\(1/s^p\)</span> sampling of time-like invariants.</p>
-</dd>
-<dt><code class="docutils literal notranslate"><span class="pre">bw_cutoff</span></code> (<code class="docutils literal notranslate"><span class="pre">15</span></code>)</dt><dd><p>Breit-Wigner propagators are sampled within this many widths of the mass. The same
-window applies to propagators excluded with <code class="docutils literal notranslate"><span class="pre">$</span></code>.</p>
-</dd>
-<dt><code class="docutils literal notranslate"><span class="pre">cut_decays</span></code> (<code class="docutils literal notranslate"><span class="pre">false</span></code>)</dt><dd><p>Apply the cuts to the decay products of on-shell particles. As in MadEvent, they are
-left uncut by default.</p>
 </dd>
 <dt><code class="docutils literal notranslate"><span class="pre">adaptive_symmetry_sampling</span></code> (<code class="docutils literal notranslate"><span class="pre">true</span></code>)</dt><dd><p>Learn the probabilities of the permutations of identical particles instead of using
 equal ones.</p>
+</dd>
+</dl>
+</section>
+<section id="merging">
+<h2>[merging]<a class="headerlink" href="#merging" title="Link to this heading">¶</a></h2>
+<p>MLM and CKKW-L merging. The section is shown in the card once the sample is merged: an MLM
+sample (<code class="docutils literal notranslate"><span class="pre">dynamical_scale_choice</span> <span class="pre">=</span> <span class="pre">&quot;mlm&quot;</span></code> with <code class="docutils literal notranslate"><span class="pre">xqcut</span> <span class="pre">&gt;</span> <span class="pre">0</span></code>) or a CKKW-L one (<code class="docutils literal notranslate"><span class="pre">ktdurham</span></code>
+or <code class="docutils literal notranslate"><span class="pre">ptlund</span></code> set). Otherwise it is hidden.</p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">jet_radius</span></code> (<code class="docutils literal notranslate"><span class="pre">1.0</span></code>)</dt><dd><p>Jet radius of the MLM clustering measure, used with <code class="docutils literal notranslate"><span class="pre">dynamical_scale_choice</span> <span class="pre">=</span> <span class="pre">&quot;mlm&quot;</span></code>.
+Hidden: written to the card only once changed.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">xqcut</span></code> (<code class="docutils literal notranslate"><span class="pre">0.0</span></code>)</dt><dd><p>MLM merging cut on the <span class="math notranslate nohighlight">\(k_T\)</span> of the matrix-element jets, in GeV, with
+<code class="docutils literal notranslate"><span class="pre">dynamical_scale_choice</span> <span class="pre">=</span> <span class="pre">&quot;mlm&quot;</span></code>: an emission below it is left to the parton
+shower, so the event is dropped. <code class="docutils literal notranslate"><span class="pre">0</span></code> disables it.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">auto_ptj_mjj</span></code> (<code class="docutils literal notranslate"><span class="pre">true</span></code>)</dt><dd><p>With a merging cut in place, raise the jet <span class="math notranslate nohighlight">\(p_T\)</span> and pair-mass cuts to <code class="docutils literal notranslate"><span class="pre">xqcut</span></code>,
+which the jets are bounded by anyway, and drop the jet <span class="math notranslate nohighlight">\(\Delta R\)</span> cuts that
+<code class="docutils literal notranslate"><span class="pre">xqcut</span></code> supersedes. As in MadEvent’s <code class="docutils literal notranslate"><span class="pre">auto_ptj_mjj</span></code>.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">ktdurham</span></code> (<code class="docutils literal notranslate"><span class="pre">0.0</span></code>)</dt><dd><p>CKKW-L merging with Pythia8: the smallest Durham <span class="math notranslate nohighlight">\(k_T\)</span> an event may have, taken
+over the <span class="math notranslate nohighlight">\(p_T\)</span> of each merging parton (hadron colliders only) and the
+<span class="math notranslate nohighlight">\(k_T = \min(p_{T,i}, p_{T,j})\,\Delta R_{ij}/D\)</span> of each pair. <code class="docutils literal notranslate"><span class="pre">0</span></code> disables it.
+Pythia8’s <code class="docutils literal notranslate"><span class="pre">Merging:TMS</span></code> defaults to this value, and <code class="docutils literal notranslate"><span class="pre">Merging:Process</span></code> has to be set
+in the Pythia8 card. Only one of <code class="docutils literal notranslate"><span class="pre">ktdurham</span></code> and <code class="docutils literal notranslate"><span class="pre">ptlund</span></code> can be set, and neither
+together with <code class="docutils literal notranslate"><span class="pre">xqcut</span></code>. On hadron colliders the phase-space sampling starts the
+<span class="math notranslate nohighlight">\(p_T\)</span> of the merging partons at this value.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">ptlund</span></code> (<code class="docutils literal notranslate"><span class="pre">0.0</span></code>)</dt><dd><p>CKKW-L merging with Pythia8: the smallest Pythia8 evolution <span class="math notranslate nohighlight">\(p_T\)</span> over all ISR and
+FSR splittings that can produce a merging parton. <code class="docutils literal notranslate"><span class="pre">0</span></code> disables it. An <code class="docutils literal notranslate"><span class="pre">[amplicol]</span></code>
+subprocess usually groups flavours that split differently (quarks and gluons), which
+this cut cannot tell apart: use <code class="docutils literal notranslate"><span class="pre">ktdurham</span></code> there.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">dparameter</span></code> (<code class="docutils literal notranslate"><span class="pre">0.4</span></code>)</dt><dd><p><span class="math notranslate nohighlight">\(D\)</span> of the hadron-collider <code class="docutils literal notranslate"><span class="pre">ktdurham</span></code> measure, Pythia8’s <code class="docutils literal notranslate"><span class="pre">Merging:Dparameter</span></code>.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">merging_pdgs</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code>)</dt><dd><p>PDG ids of the particles the <code class="docutils literal notranslate"><span class="pre">ktdurham</span></code> or <code class="docutils literal notranslate"><span class="pre">ptlund</span></code> cut applies to. <code class="docutils literal notranslate"><span class="pre">auto</span></code> takes,
+as in MadEvent, all colored particles of the model (including the top and any colored
+BSM particles); only those in the final state matter. As in MadEvent, decay-chain products are never
+merging partons.</p>
 </dd>
 </dl>
 </section>
@@ -1066,11 +1235,11 @@ for an output that has them.</p>
 <dt><code class="docutils literal notranslate"><span class="pre">color_accuracy</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;full&quot;</span></code>)</dt><dd><p><code class="docutils literal notranslate"><span class="pre">&quot;full&quot;</span></code> corrects the events to full colour in the second pass. <code class="docutils literal notranslate"><span class="pre">&quot;lc&quot;</span></code> keeps the
 leading-colour events and skips the second pass.</p>
 </dd>
-<dt><code class="docutils literal notranslate"><span class="pre">mode</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;reweight&quot;</span></code>)</dt><dd><p><code class="docutils literal notranslate"><span class="pre">&quot;reweight&quot;</span></code> keeps the full- to leading-colour ratio in the event weights.
+<dt><code class="docutils literal notranslate"><span class="pre">mode</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;unweight&quot;</span></code>)</dt><dd><p><code class="docutils literal notranslate"><span class="pre">&quot;reweight&quot;</span></code> keeps the full- to leading-colour ratio in the event weights.
 <code class="docutils literal notranslate"><span class="pre">&quot;unweight&quot;</span></code> unweights the events a second time with respect to that ratio. The
 events then have unit weights apart from overweights.</p>
 </dd>
-<dt><code class="docutils literal notranslate"><span class="pre">first_pass_max_overweight_truncation</span></code> (<code class="docutils literal notranslate"><span class="pre">0.01</span></code>), <code class="docutils literal notranslate"><span class="pre">first_pass_freeze_max_weight_after</span></code> (<code class="docutils literal notranslate"><span class="pre">10000</span></code>)</dt><dd><p><code class="docutils literal notranslate"><span class="pre">max_overweight_truncation</span></code> and <code class="docutils literal notranslate"><span class="pre">freeze_max_weight_after</span></code> of the first,
+<dt><code class="docutils literal notranslate"><span class="pre">first_pass_max_overweight_truncation</span></code> (<code class="docutils literal notranslate"><span class="pre">0.001</span></code>), <code class="docutils literal notranslate"><span class="pre">first_pass_freeze_max_weight_after</span></code> (<code class="docutils literal notranslate"><span class="pre">10000</span></code>)</dt><dd><p><code class="docutils literal notranslate"><span class="pre">max_overweight_truncation</span></code> and <code class="docutils literal notranslate"><span class="pre">freeze_max_weight_after</span></code> of the first,
 leading-colour unweighting, in unweight mode. The ones of <code class="docutils literal notranslate"><span class="pre">[generation]</span></code> set the
 second unweighting, to full colour, which gives the final events. In reweight mode, the
 events are unweighted once, at leading colour, as set by <code class="docutils literal notranslate"><span class="pre">[generation]</span></code>.</p>
@@ -1150,9 +1319,37 @@ minima, the scattering angle. This only improves efficiency. The result is the s
 <p>Use <code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">no_parton_cut</span></code> to remove all cuts. <code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">&lt;selection&gt;-&lt;observable&gt;.min</span> <span class="pre">&lt;value&gt;</span></code>
 changes a single bound. Processes without initial-state particles, such as decays, start
 without cuts.</p>
+<dl class="simple" id="run-card-histograms">
+<dt><code class="docutils literal notranslate"><span class="pre">max_jet_flavor</span></code> (<code class="docutils literal notranslate"><span class="pre">4</span></code>)</dt><dd><p>Heaviest quark flavour the jet cuts and the MLM back-clustering treat as a jet: the
+<code class="docutils literal notranslate"><span class="pre">jet</span></code> multiparticle follows it (<code class="docutils literal notranslate"><span class="pre">5</span></code> in a 5-flavour model, where the b is a jet).</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">bw_cutoff</span></code> (<code class="docutils literal notranslate"><span class="pre">15</span></code>)</dt><dd><p>Breit-Wigner propagators are sampled within this many widths of the mass. The same
+window applies to propagators excluded with <code class="docutils literal notranslate"><span class="pre">$</span></code>.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">cut_decays</span></code> (<code class="docutils literal notranslate"><span class="pre">false</span></code>)</dt><dd><p>Apply the cuts to the decay products of on-shell particles. As in MadEvent, they are
+left uncut by default.</p>
+</dd>
+</dl>
 </section>
 <section id="histograms">
-<span id="run-card-histograms"></span><h2>[histograms]<a class="headerlink" href="#histograms" title="Link to this heading">¶</a></h2>
+<h2>[histograms]<a class="headerlink" href="#histograms" title="Link to this heading">¶</a></h2>
+<p>Output settings of the plots first, then the observables:</p>
+<dl class="simple">
+<dt><code class="docutils literal notranslate"><span class="pre">weighted_histograms</span></code> (<code class="docutils literal notranslate"><span class="pre">false</span></code>)</dt><dd><p>Fill the <a class="reference internal" href="#run-card-histograms"><span class="std std-ref">histograms</span></a> with weighted events during the
+integration. This costs one observable evaluation per phase-space point.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">postprocessing_histograms</span></code> (<code class="docutils literal notranslate"><span class="pre">true</span></code>)</dt><dd><p>Fill the histograms with the final events, including their scale and PDF weights.
+Plots and the HwU file are made from these.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">make_plots</span></code> (<code class="docutils literal notranslate"><span class="pre">true</span></code>)</dt><dd><p>Plot the histograms into <code class="docutils literal notranslate"><span class="pre">Events/&lt;run&gt;/plots</span></code>. This needs <code class="docutils literal notranslate"><span class="pre">matplotlib</span></code>. Without it
+the numbers are still written to <code class="docutils literal notranslate"><span class="pre">info.json</span></code>.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">write_hwu</span></code> (<code class="docutils literal notranslate"><span class="pre">false</span></code>)</dt><dd><p>Also write the histograms as <code class="docutils literal notranslate"><span class="pre">MADatLO.HwU</span></code>. This is the format MG5_aMC writes as
+<code class="docutils literal notranslate"><span class="pre">MADatNLO.HwU</span></code> for NLO runs, with the same conventions: the cross section per bin
+(not divided by the bin width, unlike the plots), and the same scale-variation
+columns. <code class="docutils literal notranslate"><span class="pre">madgraph/various/histograms.py</span></code> reads both files together.</p>
+</dd>
+</dl>
 <p>Histograms of observables, filled during the run and written to <code class="docutils literal notranslate"><span class="pre">Events/&lt;run&gt;/info.json</span></code>.
 They use the same observable names as the cuts. Each entry needs a range and a number of
 bins:</p>
@@ -1168,17 +1365,26 @@ the absolute value of the weights. A fully unweighted sample is a spike at 1, an
 negative weights (from an interference) a spike at -1.</p>
 <p><code class="docutils literal notranslate"><span class="pre">output</span></code> writes a default set of histograms for the final state of your process. <code class="docutils literal notranslate"><span class="pre">set</span>
 <span class="pre">histograms</span> <span class="pre">OFF</span></code> at the launch question removes them and <code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">histograms</span> <span class="pre">default</span></code>
-restores them. The parameters <code class="docutils literal notranslate"><span class="pre">weighted_histograms</span></code>, <code class="docutils literal notranslate"><span class="pre">postprocessing_histograms</span></code>,
-<code class="docutils literal notranslate"><span class="pre">make_plots</span></code> and <code class="docutils literal notranslate"><span class="pre">write_hwu</span></code> in <code class="docutils literal notranslate"><span class="pre">[run]</span></code> control what is done with them.</p>
+restores them. The settings above, <code class="docutils literal notranslate"><span class="pre">weighted_histograms</span></code>, <code class="docutils literal notranslate"><span class="pre">postprocessing_histograms</span></code>,
+<code class="docutils literal notranslate"><span class="pre">make_plots</span></code> and <code class="docutils literal notranslate"><span class="pre">write_hwu</span></code>, control what is done with them.</p>
 </section>
 <section id="madnis">
 <h2>[madnis]<a class="headerlink" href="#madnis" title="Link to this heading">¶</a></h2>
 <p><a class="reference external" href="https://arxiv.org/abs/2212.06172">MadNIS</a> trains neural networks to improve the phase-space
 sampling. It needs PyTorch. <code class="docutils literal notranslate"><span class="pre">enable</span></code> can be <code class="docutils literal notranslate"><span class="pre">true</span></code>, <code class="docutils literal notranslate"><span class="pre">false</span></code> or <code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code>. In auto
 mode, MG7 surveys first and then decides for each subprocess. Processes with two outgoing
-particles never use MadNIS. Three outgoing particles use it if the survey is noisy, if more
-than a million events are requested or if a gridpack is built. Four or more outgoing
-particles always use it. Auto mode also sizes the networks and picks the learning rate.
+particles never use MadNIS, and a gridpack always does. Otherwise MG7 compares two
+estimates. The first is the training time, from the number of channels, the network
+settings and the CPU threads (on a GPU, from the time per survey point). The second is
+the event-generation time training would save, from the spread of the survey weights,
+the time per survey point and the subprocess’s share of the events. A subprocess trains
+only if the time saved is larger. The training estimate is a third of what was measured,
+so that MadNIS starts somewhat early rather than late. Training takes tens of seconds to
+a few minutes per subprocess on a CPU, so it rarely pays off below a million events.
+<code class="docutils literal notranslate"><span class="pre">p</span> <span class="pre">p</span> <span class="pre">&gt;</span> <span class="pre">t</span> <span class="pre">t~</span> <span class="pre">j</span> <span class="pre">j</span></code> at 10k events, for example, takes about 10 s with VEGAS alone
+against about 6 min with MadNIS. The log reports the two estimates. Set
+<code class="docutils literal notranslate"><span class="pre">enable</span> <span class="pre">=</span> <span class="pre">true</span></code> to train anyway. Auto mode also sizes the networks and picks the
+learning rate.
 The parameters marked <code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code> below are chosen this way, and setting one yourself
 overrides this.</p>
 <p>Start tuning with <code class="docutils literal notranslate"><span class="pre">train_batches</span></code> and <code class="docutils literal notranslate"><span class="pre">batch_size_per_channel</span></code>. Next try <code class="docutils literal notranslate"><span class="pre">lr</span></code> and the
@@ -1222,7 +1428,7 @@ constant.</p>
 </dd>
 <dt><code class="docutils literal notranslate"><span class="pre">adam_beta1</span></code> (<code class="docutils literal notranslate"><span class="pre">0.9</span></code>), <code class="docutils literal notranslate"><span class="pre">adam_beta2</span></code> (<code class="docutils literal notranslate"><span class="pre">0.999</span></code>), <code class="docutils literal notranslate"><span class="pre">adam_eps</span></code> (<code class="docutils literal notranslate"><span class="pre">1e-8</span></code>), <code class="docutils literal notranslate"><span class="pre">adam_weight_decay</span></code> (<code class="docutils literal notranslate"><span class="pre">1e-4</span></code>)</dt><dd><p>Adam parameters.</p>
 </dd>
-<dt><code class="docutils literal notranslate"><span class="pre">grad_clip_threshold</span></code> (<code class="docutils literal notranslate"><span class="pre">0.003</span></code>)</dt><dd><p>Maximum gradient norm. <code class="docutils literal notranslate"><span class="pre">0</span></code> disables clipping.</p>
+<dt><code class="docutils literal notranslate"><span class="pre">grad_clip_threshold</span></code> (<code class="docutils literal notranslate"><span class="pre">0.03</span></code>)</dt><dd><p>Maximum gradient norm. <code class="docutils literal notranslate"><span class="pre">0</span></code> disables clipping.</p>
 </dd>
 </dl>
 </section>
@@ -1234,7 +1440,8 @@ constant.</p>
 </dd>
 <dt><code class="docutils literal notranslate"><span class="pre">minimum_buffer_size</span></code> (<code class="docutils literal notranslate"><span class="pre">10000</span></code>)</dt><dd><p>Number of buffered samples needed before training on the buffer starts.</p>
 </dd>
-<dt><code class="docutils literal notranslate"><span class="pre">buffered_steps_fraction</span></code> (<code class="docutils literal notranslate"><span class="pre">0.8</span></code>)</dt><dd><p>Fraction of the training steps done on buffered samples.</p>
+<dt><code class="docutils literal notranslate"><span class="pre">buffered_steps_fraction</span></code> (<code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code>)</dt><dd><p>Fraction of the training steps done on buffered samples. <code class="docutils literal notranslate"><span class="pre">auto</span></code> is 0 for
+<code class="docutils literal notranslate"><span class="pre">[amplicol]</span></code> subprocesses and 0.8 otherwise.</p>
 </dd>
 <dt><code class="docutils literal notranslate"><span class="pre">buffer_skip_batches</span></code> (<code class="docutils literal notranslate"><span class="pre">1000</span></code>)</dt><dd><p>Number of initial batches that are not stored.</p>
 </dd>
@@ -1256,6 +1463,11 @@ constant.</p>
 <dl class="simple">
 <dt><code class="docutils literal notranslate"><span class="pre">channel_dropping_threshold</span></code> (<code class="docutils literal notranslate"><span class="pre">0.01</span></code>), <code class="docutils literal notranslate"><span class="pre">channel_dropping_interval</span></code> (<code class="docutils literal notranslate"><span class="pre">100</span></code>)</dt><dd><p>Every <code class="docutils literal notranslate"><span class="pre">channel_dropping_interval</span></code> batches, channels that contribute less than the
 threshold fraction of the integral are dropped.</p>
+</dd>
+<dt><code class="docutils literal notranslate"><span class="pre">resonance_guard</span></code> (<code class="docutils literal notranslate"><span class="pre">true</span></code>)</dt><dd><p>The channel dropping never drops the last channel that maps a resonance (a propagator
+that can go on shell, with its decay products) for a flavor. The last channel of a
+flavor is kept in any case. Without the guard, a resonance with a small share of the cross section, such as
+H -&gt; W W* in a VBS process, can lose its only channel and end up undersampled.</p>
 </dd>
 </dl>
 </section>
@@ -1301,14 +1513,14 @@ outputs, softmaxes and Jacobians, stays in double precision.</p>
               </div>
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
             </a>
-          <a class="prev-page" href="first_steps.html">
+          <a class="prev-page" href="standalone.html">
               <svg class="furo-related-icon"><use href="#svg-arrow-right"></use></svg>
               <div class="page-info">
                 <div class="context">
                   <span>Previous</span>
                 </div>
                 
-                <div class="title">First steps</div>
+                <div class="title">Standalone matrix elements</div>
                 
               </div>
             </a>
@@ -1344,14 +1556,17 @@ outputs, softmaxes and Jacobians, stays in double precision.</p>
             <ul>
 <li><a class="reference internal" href="#">Run card</a><ul>
 <li><a class="reference internal" href="#editing-the-run-card">Editing the run card</a></li>
+<li><a class="reference internal" href="#hidden-option-groups">Hidden option groups</a></li>
 <li><a class="reference internal" href="#run">[run]</a></li>
 <li><a class="reference internal" href="#gridpack">[gridpack]</a></li>
+<li><a class="reference internal" href="#cluster">[cluster]</a></li>
+<li><a class="reference internal" href="#output">[output]</a></li>
 <li><a class="reference internal" href="#beam">[beam]</a></li>
 <li><a class="reference internal" href="#generation">[generation]</a></li>
 <li><a class="reference internal" href="#systematics">[systematics]</a></li>
-<li><a class="reference internal" href="#postprocessing">[postprocessing]</a></li>
 <li><a class="reference internal" href="#vegas">[vegas]</a></li>
 <li><a class="reference internal" href="#phasespace">[phasespace]</a></li>
+<li><a class="reference internal" href="#merging">[merging]</a></li>
 <li><a class="reference internal" href="#custom-functions">[custom_functions]</a></li>
 <li><a class="reference internal" href="#surrogate">[surrogate]</a></li>
 <li><a class="reference internal" href="#amplicol">[amplicol]</a></li>
@@ -1378,7 +1593,7 @@ outputs, softmaxes and Jacobians, stays in double precision.</p>
       
     </aside>
   </div>
-</div><script src="_static/documentation_options.js?v=37f418d5"></script>
+</div><script src="_static/documentation_options.js?v=e259d695"></script>
     <script src="_static/doctools.js?v=fd6eb6e6"></script>
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/scripts/furo.js?v=46bd48cc"></script>

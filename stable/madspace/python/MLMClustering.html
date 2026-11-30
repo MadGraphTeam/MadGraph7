@@ -4,12 +4,12 @@
     <meta name="viewport" content="width=device-width,initial-scale=1">
     <meta name="color-scheme" content="light dark"><meta name="viewport" content="width=device-width, initial-scale=1" />
 <link rel="index" title="Index" href="../../genindex.html"><link rel="search" title="Search" href="../../search.html"><link rel="next" title="MLMClusteringAlongDiagram" href="MLMClusteringAlongDiagram.html"><link rel="prev" title="IntegrandProbability" href="IntegrandProbability.html">
-        <link rel="canonical" href="https://docs.madgraph.org/v0.3.0/madspace/python/MLMClustering.html">
+        <link rel="canonical" href="https://docs.madgraph.org/v0.4.0/madspace/python/MLMClustering.html">
         <link rel="prefetch" href="../../_static/logo-light.png" as="image">
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>MLMClustering - MadGraph7 0.2.1 documentation</title>
+        <title>MLMClustering - MadGraph7 0.3.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -164,7 +164,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="../../index.html"><div class="brand">MadGraph7 0.2.1 documentation</div></a>
+      <a href="../../index.html"><div class="brand">MadGraph7 0.3.0 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -224,7 +224,7 @@
 </style>
 <script>
 (function () {
-  var current = "v0.3.0";
+  var current = "v0.4.0";
   var versionRoot = new URL("../../" || "./", window.location.href);
   var siteRoot = new URL("../", versionRoot);
 
@@ -278,11 +278,14 @@
   <p class="caption" role="heading"><span class="caption-text">Usage</span></p>
 <ul>
 <li class="toctree-l1"><a class="reference internal" href="../../installation.html">Installation</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../tirust.html">TIRust for MadLoop</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../first_steps.html">First steps</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../standalone.html">Standalone matrix elements</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../run_card.html">Run card</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../custom_functions.html">Custom functions</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../diagram_filters.html">Diagram filters</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../gridpacks.html">Gridpacks</a></li>
+<li class="toctree-l1"><a class="reference internal" href="../../cluster.html">Cluster mode</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../event_stream.html">Streaming events from Python</a></li>
 <li class="toctree-l1"><a class="reference internal" href="../../madevent_to_mg7.html">Coming from MadEvent</a></li>
 </ul>
@@ -306,12 +309,15 @@
 <li class="toctree-l1 current has-children"><a class="reference internal" href="../python-api.html">Python API</a><input aria-label="Toggle navigation of Python API" checked="" class="toctree-checkbox" id="toctree-checkbox-2" name="toctree-checkbox-2" role="switch" type="checkbox"/><label for="toctree-checkbox-2"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul class="current">
 <li class="toctree-l2"><a class="reference internal" href="ChiliMapping.html">ChiliMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="ColorOrderedMapping.html">ColorOrderedMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="DiscreteFlavorLevels.html">DiscreteFlavorLevels</a></li>
 <li class="toctree-l2"><a class="reference internal" href="DiscreteFlow.html">DiscreteFlow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="DiscreteSampler.html">DiscreteSampler</a></li>
 <li class="toctree-l2"><a class="reference internal" href="DoubleT.html">DoubleT</a></li>
 <li class="toctree-l2"><a class="reference internal" href="FastRamboMapping.html">FastRamboMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="Flow.html">Flow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="Invariant.html">Invariant</a></li>
+<li class="toctree-l2"><a class="reference internal" href="LeptonLuminosity.html">LeptonLuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="LeptonLuminosityInvariant.html">LeptonLuminosityInvariant</a></li>
 <li class="toctree-l2"><a class="reference internal" href="Luminosity.html">Luminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="Mapping.html">Mapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="MultiChannelMapping.html">MultiChannelMapping</a></li>
@@ -331,6 +337,8 @@
 <li class="toctree-l2"><a class="reference internal" href="Cuts.html">Cuts</a></li>
 <li class="toctree-l2"><a class="reference internal" href="DifferentialCrossSection.html">DifferentialCrossSection</a></li>
 <li class="toctree-l2"><a class="reference internal" href="DiscreteHistogram.html">DiscreteHistogram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="EELuminosity.html">EELuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="EEPartonDensity.html">EEPartonDensity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="EnergyScale.html">EnergyScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="FunctionGenerator.html">FunctionGenerator</a></li>
 <li class="toctree-l2"><a class="reference internal" href="HistItem.html">HistItem</a></li>
@@ -343,6 +351,7 @@
 <li class="toctree-l2"><a class="reference internal" href="MadnisLoss.html">MadnisLoss</a></li>
 <li class="toctree-l2"><a class="reference internal" href="MappingChannelWeights.html">MappingChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="MatrixElement.html">MatrixElement</a></li>
+<li class="toctree-l2"><a class="reference internal" href="MergingScale.html">MergingScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="MomentumPreprocessing.html">MomentumPreprocessing</a></li>
 <li class="toctree-l2"><a class="reference internal" href="MultiChannelFunction.html">MultiChannelFunction</a></li>
 <li class="toctree-l2"><a class="reference internal" href="MultiChannelIntegrand.html">MultiChannelIntegrand</a></li>
@@ -353,9 +362,14 @@
 <li class="toctree-l2"><a class="reference internal" href="PropagatorChannelWeights.html">PropagatorChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="RunningCoupling.html">RunningCoupling</a></li>
 <li class="toctree-l2"><a class="reference internal" href="SubchannelWeights.html">SubchannelWeights</a></li>
+<li class="toctree-l2"><a class="reference internal" href="TabulatedLuminosity.html">TabulatedLuminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="Unweighter.html">Unweighter</a></li>
 <li class="toctree-l2"><a class="reference internal" href="VegasHistogram.html">VegasHistogram</a></li>
 <li class="toctree-l2"><a class="reference internal" href="AlphaSGrid.html">AlphaSGrid</a></li>
+<li class="toctree-l2"><a class="reference internal" href="BeamstrahlungParameters.html">BeamstrahlungParameters</a></li>
+<li class="toctree-l2"><a class="reference internal" href="BeamstrahlungSampler.html">BeamstrahlungSampler</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ClusteringClass.html">ClusteringClass</a></li>
+<li class="toctree-l2"><a class="reference internal" href="ClusteringLine.html">ClusteringLine</a></li>
 <li class="toctree-l2"><a class="reference internal" href="CustomPdf.html">CustomPdf</a></li>
 <li class="toctree-l2"><a class="reference internal" href="Decay.html">Decay</a></li>
 <li class="toctree-l2"><a class="reference internal" href="Diagram.html">Diagram</a></li>
@@ -437,6 +451,8 @@
 <li class="toctree-l2"><a class="reference internal" href="supported_simd_modes.html">supported_simd_modes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="weighting_groups_from_json.html">weighting_groups_from_json</a></li>
 <li class="toctree-l2"><a class="reference internal" href="weighting_groups_to_json.html">weighting_groups_to_json</a></li>
+<li class="toctree-l2"><a class="reference internal" href="BeamstrahlungQTerm.html">BeamstrahlungQTerm</a></li>
+<li class="toctree-l2"><a class="reference internal" href="MergingCut.html">MergingCut</a></li>
 <li class="toctree-l2"><a class="reference internal" href="NamedTypes.html">NamedTypes</a></li>
 <li class="toctree-l2"><a class="reference internal" href="NamedValues.html">NamedValues</a></li>
 <li class="toctree-l2"><a class="reference internal" href="PythonFunction.html">PythonFunction</a></li>
@@ -448,12 +464,15 @@
 <li class="toctree-l1 has-children"><a class="reference internal" href="../cpp-api.html">C++ API</a><input aria-label="Toggle navigation of C++ API" class="toctree-checkbox" id="toctree-checkbox-3" name="toctree-checkbox-3" role="switch" type="checkbox"/><label for="toctree-checkbox-3"><span class="icon"><svg><use href="#svg-arrow-right"></use></svg></span></label><ul>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/ChiliMapping.html">ChiliMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/ColorOrderedMapping.html">ColorOrderedMapping</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../cpp/DiscreteFlavorLevels.html">DiscreteFlavorLevels</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/DiscreteFlow.html">DiscreteFlow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/DiscreteSampler.html">DiscreteSampler</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/DoubleT.html">DoubleT</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/FastRamboMapping.html">FastRamboMapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/Flow.html">Flow</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/Invariant.html">Invariant</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../cpp/LeptonLuminosity.html">LeptonLuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../cpp/LeptonLuminosityInvariant.html">LeptonLuminosityInvariant</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/Luminosity.html">Luminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/Mapping.html">Mapping</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/MultiChannelMapping.html">MultiChannelMapping</a></li>
@@ -471,6 +490,8 @@
 <li class="toctree-l2"><a class="reference internal" href="../cpp/Cuts.html">Cuts</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/DifferentialCrossSection.html">DifferentialCrossSection</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/DiscreteHistogram.html">DiscreteHistogram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../cpp/EELuminosity.html">EELuminosity</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../cpp/EEPartonDensity.html">EEPartonDensity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/EnergyScale.html">EnergyScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/FunctionGenerator.html">FunctionGenerator</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/GradientClipper.html">GradientClipper</a></li>
@@ -486,6 +507,7 @@
 <li class="toctree-l2"><a class="reference internal" href="../cpp/MadnisLoss.html">MadnisLoss</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/MappingChannelWeights.html">MappingChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/MatrixElement.html">MatrixElement</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../cpp/MergingScale.html">MergingScale</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/MomentumPreprocessing.html">MomentumPreprocessing</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/MultiChannelFunction.html">MultiChannelFunction</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/MultiChannelIntegrand.html">MultiChannelIntegrand</a></li>
@@ -496,12 +518,19 @@
 <li class="toctree-l2"><a class="reference internal" href="../cpp/PropagatorChannelWeights.html">PropagatorChannelWeights</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/RunningCoupling.html">RunningCoupling</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/SubchannelWeights.html">SubchannelWeights</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../cpp/TabulatedLuminosity.html">TabulatedLuminosity</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/Unweighter.html">Unweighter</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/VegasHistogram.html">VegasHistogram</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/WeightingStepFunction.html">WeightingStepFunction</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/AlphaSGrid.html">AlphaSGrid</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../cpp/BeamstrahlungParameters.html">BeamstrahlungParameters</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../cpp/BeamstrahlungSampler.html">BeamstrahlungSampler</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../cpp/ClusteringClass.html">ClusteringClass</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../cpp/ClusteringLine.html">ClusteringLine</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/CustomPdf.html">CustomPdf</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/Diagram.html">Diagram</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../cpp/LeptonSHatResult.html">LeptonSHatResult</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../cpp/LeptonSplitResult.html">LeptonSplitResult</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/PdfGrid.html">PdfGrid</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/Propagator.html">Propagator</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/Topology.html">Topology</a></li>
@@ -536,6 +565,7 @@
 <li class="toctree-l2"><a class="reference internal" href="../cpp/GeneratorBatchJob.html">GeneratorBatchJob</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/GeneratorConfig.html">GeneratorConfig</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/GeneratorStatus.html">GeneratorStatus</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../cpp/GzipCompressor.html">GzipCompressor</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/Histogram.html">Histogram</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/LHECompleter.html">LHECompleter</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/LHEEvent.html">LHEEvent</a></li>
@@ -566,6 +596,8 @@
 <li class="toctree-l2"><a class="reference internal" href="../cpp/StepEvents.html">StepEvents</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/StepIntegral.html">StepIntegral</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/StepSettings.html">StepSettings</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../cpp/StepStatistics.html">StepStatistics</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../cpp/StepSums.html">StepSums</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/SubprocessObservables.html">SubprocessObservables</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/SubprocessSystArgs.html">SubprocessSystArgs</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../cpp/SystematicsCalculator.html">SystematicsCalculator</a></li>
@@ -635,6 +667,7 @@
 <li class="toctree-l2"><a class="reference internal" href="../../pyamplicol/user/native-apis.html">Native APIs</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../pyamplicol/user/artifacts-and-portability.html">Artifacts and Portability</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../pyamplicol/user/umami-api.html">UMAMI and MadSpace</a></li>
+<li class="toctree-l2"><a class="reference internal" href="../../pyamplicol/reference/recurrence-export.html">Resolved recurrence export</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../pyamplicol/correlators.html">Tree-level spin and colour correlations</a></li>
 <li class="toctree-l2"><a class="reference internal" href="../../pyamplicol/correlator-conventions.html">Conventions for spin- and colour-correlated Born quantities</a></li>
 </ul>
@@ -704,8 +737,13 @@
 <h1>MLMClustering<a class="headerlink" href="#mlmclustering" title="Link to this heading">¶</a></h1>
 <dl class="py class">
 <dt class="sig sig-object py" id="madspace.MLMClustering">
-<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">madspace.</span></span><span class="sig-name descname"><span class="pre">MLMClustering</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="pre">self:</span> <span class="pre">madspace._madspace_py.MLMClustering,</span> <span class="pre">topologies:</span> <span class="pre">collections.abc.Sequence[madspace._madspace_py.Topology],</span> <span class="pre">permutations:</span> <span class="pre">collections.abc.Sequence[collections.abc.Sequence[collections.abc.Sequence[typing.SupportsInt]]],</span> <span class="pre">diagram_indices:</span> <span class="pre">collections.abc.Sequence[collections.abc.Sequence[typing.SupportsInt]],</span> <span class="pre">cm_energy:</span> <span class="pre">typing.SupportsFloat,</span> <span class="pre">jet_scale_scheme:</span> <span class="pre">madspace._madspace_py.MLMClustering.JetScaleScheme</span> <span class="pre">=</span> <span class="pre">&lt;JetScaleScheme.production:</span> <span class="pre">1&gt;,</span> <span class="pre">scale_scheme:</span> <span class="pre">madspace._madspace_py.MLMClustering.ScaleScheme</span> <span class="pre">=</span> <span class="pre">&lt;ScaleScheme.clustering_mean:</span> <span class="pre">0&gt;,</span> <span class="pre">pdg_color_types:</span> <span class="pre">collections.abc.Mapping[typing.SupportsInt,</span> <span class="pre">typing.SupportsInt]</span> <span class="pre">=</span> <span class="pre">{},</span> <span class="pre">xqcut:</span> <span class="pre">typing.SupportsFloat</span> <span class="pre">=</span> <span class="pre">0.0,</span> <span class="pre">bw_cutoff:</span> <span class="pre">typing.SupportsFloat</span> <span class="pre">=</span> <span class="pre">15.0,</span> <span class="pre">jet_radius:</span> <span class="pre">typing.SupportsFloat</span> <span class="pre">=</span> <span class="pre">1.0,</span> <span class="pre">hadronic:</span> <span class="pre">bool</span> <span class="pre">=</span> <span class="pre">True,</span> <span class="pre">external_pdg_ids:</span> <span class="pre">collections.abc.Sequence[typing.SupportsInt]</span> <span class="pre">=</span> <span class="pre">[],</span> <span class="pre">max_jet_flavor:</span> <span class="pre">typing.SupportsInt</span> <span class="pre">=</span> <span class="pre">4,</span> <span class="pre">parton_line_scheme:</span> <span class="pre">madspace._madspace_py.MLMClustering.PartonLineScheme</span> <span class="pre">=</span> <span class="pre">&lt;PartonLineScheme.goodjet:</span> <span class="pre">1&gt;,</span> <span class="pre">alphas_scheme:</span> <span class="pre">madspace._madspace_py.MLMClustering.AlphasScheme</span> <span class="pre">=</span> <span class="pre">&lt;AlphasScheme.per_vertex:</span> <span class="pre">1&gt;,</span> <span class="pre">pdf_reweighting:</span> <span class="pre">bool</span> <span class="pre">=</span> <span class="pre">True,</span> <span class="pre">clustering_measure:</span> <span class="pre">madspace._madspace_py.MLMClustering.ClusteringMeasure</span> <span class="pre">=</span> <span class="pre">&lt;ClusteringMeasure.fxfx:</span> <span class="pre">0&gt;,</span> <span class="pre">clustering_history:</span> <span class="pre">madspace._madspace_py.MLMClustering.ClusteringHistory</span> <span class="pre">=</span> <span class="pre">&lt;ClusteringHistory.all_diagrams:</span> <span class="pre">0&gt;,</span> <span class="pre">clustering_mean_pdf_ladder:</span> <span class="pre">bool</span> <span class="pre">=</span> <span class="pre">True</span></em><span class="sig-paren">)</span><a class="headerlink" href="#madspace.MLMClustering" title="Link to this definition">¶</a></dt>
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-prename descclassname"><span class="pre">madspace.</span></span><span class="sig-name descname"><span class="pre">MLMClustering</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="o"><span class="pre">*</span></span><span class="n"><span class="pre">args</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">**</span></span><span class="n"><span class="pre">kwargs</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#madspace.MLMClustering" title="Link to this definition">¶</a></dt>
 <dd><p>Bases: <a class="reference internal" href="FunctionGenerator.html#madspace.FunctionGenerator" title="madspace._madspace_py.FunctionGenerator"><code class="xref py py-class docutils literal notranslate"><span class="pre">FunctionGenerator</span></code></a></p>
+<p>Overloaded function.</p>
+<ol class="arabic simple">
+<li><p>__init__(self: madspace._madspace_py.MLMClustering, topologies: collections.abc.Sequence[madspace._madspace_py.Topology], permutations: collections.abc.Sequence[collections.abc.Sequence[collections.abc.Sequence[typing.SupportsInt]]], diagram_indices: collections.abc.Sequence[collections.abc.Sequence[typing.SupportsInt]], cm_energy: typing.SupportsFloat, jet_scale_scheme: madspace._madspace_py.MLMClustering.JetScaleScheme = &lt;JetScaleScheme.production: 1&gt;, scale_scheme: madspace._madspace_py.MLMClustering.ScaleScheme = &lt;ScaleScheme.clustering_mean: 0&gt;, pdg_color_types: collections.abc.Mapping[typing.SupportsInt, typing.SupportsInt] = {}, xqcut: typing.SupportsFloat = 0.0, bw_cutoff: typing.SupportsFloat = 15.0, jet_radius: typing.SupportsFloat = 1.0, hadronic: bool = True, external_pdg_ids: collections.abc.Sequence[typing.SupportsInt] = [], max_jet_flavor: typing.SupportsInt = 4, parton_line_scheme: madspace._madspace_py.MLMClustering.PartonLineScheme = &lt;PartonLineScheme.goodjet: 1&gt;, alphas_scheme: madspace._madspace_py.MLMClustering.AlphasScheme = &lt;AlphasScheme.per_vertex: 1&gt;, pdf_reweighting: bool = True, clustering_measure: madspace._madspace_py.MLMClustering.ClusteringMeasure = &lt;ClusteringMeasure.fxfx: 0&gt;, clustering_history: madspace._madspace_py.MLMClustering.ClusteringHistory = &lt;ClusteringHistory.all_diagrams: 0&gt;, clustering_mean_pdf_ladder: bool = True, diagram_weight: madspace._madspace_py.MLMClustering.ClusteringDiagramWeight = &lt;ClusteringDiagramWeight.amplitude: 0&gt;) -&gt; None</p></li>
+<li><p>__init__(self: madspace._madspace_py.MLMClustering, classes: collections.abc.Sequence[madspace._madspace_py.ClusteringClass], flavor_classes: collections.abc.Sequence[typing.SupportsInt], external_masses: collections.abc.Sequence[typing.SupportsFloat], cm_energy: typing.SupportsFloat, jet_scale_scheme: madspace._madspace_py.MLMClustering.JetScaleScheme = &lt;JetScaleScheme.production: 1&gt;, scale_scheme: madspace._madspace_py.MLMClustering.ScaleScheme = &lt;ScaleScheme.clustering_mean: 0&gt;, pdg_color_types: collections.abc.Mapping[typing.SupportsInt, typing.SupportsInt] = {}, xqcut: typing.SupportsFloat = 0.0, bw_cutoff: typing.SupportsFloat = 15.0, jet_radius: typing.SupportsFloat = 1.0, hadronic: bool = True, max_jet_flavor: typing.SupportsInt = 4, parton_line_scheme: madspace._madspace_py.MLMClustering.PartonLineScheme = &lt;PartonLineScheme.goodjet: 1&gt;, alphas_scheme: madspace._madspace_py.MLMClustering.AlphasScheme = &lt;AlphasScheme.per_vertex: 1&gt;, pdf_reweighting: bool = True, clustering_measure: madspace._madspace_py.MLMClustering.ClusteringMeasure = &lt;ClusteringMeasure.fxfx: 0&gt;, clustering_mean_pdf_ladder: bool = True, clustering_history: madspace._madspace_py.MLMClustering.ClusteringHistory = &lt;ClusteringHistory.all_diagrams: 0&gt;) -&gt; None</p></li>
+</ol>
 <dl class="py class">
 <dt class="sig sig-object py" id="madspace.MLMClustering.AlphasScheme">
 <span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">AlphasScheme</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="o"><span class="pre">*</span></span><span class="n"><span class="pre">args</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">**</span></span><span class="n"><span class="pre">kwargs</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#madspace.MLMClustering.AlphasScheme" title="Link to this definition">¶</a></dt>
@@ -744,6 +782,42 @@
 <dl class="py property">
 <dt class="sig sig-object py" id="madspace.MLMClustering.AlphasScheme.value">
 <span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">value</span></span><a class="headerlink" href="#madspace.MLMClustering.AlphasScheme.value" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="madspace.MLMClustering.ClusteringDiagramWeight">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">ClusteringDiagramWeight</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="o"><span class="pre">*</span></span><span class="n"><span class="pre">args</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">**</span></span><span class="n"><span class="pre">kwargs</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#madspace.MLMClustering.ClusteringDiagramWeight" title="Link to this definition">¶</a></dt>
+<dd><p>Bases: <code class="xref py py-class docutils literal notranslate"><span class="pre">pybind11_object</span></code></p>
+<p>Members:</p>
+<blockquote>
+<div><p>amplitude</p>
+<p>propagator</p>
+</div></blockquote>
+<p>Overloaded function.</p>
+<ol class="arabic simple">
+<li><p>__init__(self: madspace._madspace_py.MLMClustering.ClusteringDiagramWeight, value: typing.SupportsInt) -&gt; None</p></li>
+<li><p>__init__(self: madspace._madspace_py.MLMClustering.ClusteringDiagramWeight, name: str) -&gt; None</p></li>
+</ol>
+<dl class="py attribute">
+<dt class="sig sig-object py" id="madspace.MLMClustering.ClusteringDiagramWeight.amplitude">
+<span class="sig-name descname"><span class="pre">amplitude</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;ClusteringDiagramWeight.amplitude:</span> <span class="pre">0&gt;</span></span><a class="headerlink" href="#madspace.MLMClustering.ClusteringDiagramWeight.amplitude" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py">
+<span class="sig-name descname"><span class="pre">MLMClustering.ClusteringDiagramWeight.name</span> <span class="pre">-&gt;</span> <span class="pre">str</span></span></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="madspace.MLMClustering.ClusteringDiagramWeight.propagator">
+<span class="sig-name descname"><span class="pre">propagator</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;ClusteringDiagramWeight.propagator:</span> <span class="pre">1&gt;</span></span><a class="headerlink" href="#madspace.MLMClustering.ClusteringDiagramWeight.propagator" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="madspace.MLMClustering.ClusteringDiagramWeight.value">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">value</span></span><a class="headerlink" href="#madspace.MLMClustering.ClusteringDiagramWeight.value" title="Link to this definition">¶</a></dt>
 <dd></dd></dl>
 
 </dd></dl>
@@ -939,6 +1013,11 @@
 <span class="sig-name descname"><span class="pre">all_diagrams</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;ClusteringHistory.all_diagrams:</span> <span class="pre">0&gt;</span></span><a class="headerlink" href="#madspace.MLMClustering.all_diagrams" title="Link to this definition">¶</a></dt>
 <dd></dd></dl>
 
+<dl class="py attribute">
+<dt class="sig sig-object py" id="madspace.MLMClustering.amplitude">
+<span class="sig-name descname"><span class="pre">amplitude</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;ClusteringDiagramWeight.amplitude:</span> <span class="pre">0&gt;</span></span><a class="headerlink" href="#madspace.MLMClustering.amplitude" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
 <dl class="py property">
 <dt class="sig sig-object py" id="madspace.MLMClustering.bw_masses">
 <span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">bw_masses</span></span><a class="headerlink" href="#madspace.MLMClustering.bw_masses" title="Link to this definition">¶</a></dt>
@@ -947,6 +1026,11 @@
 <dl class="py property">
 <dt class="sig sig-object py" id="madspace.MLMClustering.bw_widths">
 <span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">bw_widths</span></span><a class="headerlink" href="#madspace.MLMClustering.bw_widths" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="madspace.MLMClustering.class_start_states">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">class_start_states</span></span><a class="headerlink" href="#madspace.MLMClustering.class_start_states" title="Link to this definition">¶</a></dt>
 <dd></dd></dl>
 
 <dl class="py property">
@@ -979,6 +1063,11 @@
 <span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">diagram_start_states</span></span><a class="headerlink" href="#madspace.MLMClustering.diagram_start_states" title="Link to this definition">¶</a></dt>
 <dd></dd></dl>
 
+<dl class="py property">
+<dt class="sig sig-object py" id="madspace.MLMClustering.diagram_weight">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">diagram_weight</span></span><a class="headerlink" href="#madspace.MLMClustering.diagram_weight" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
 <dl class="py attribute">
 <dt class="sig sig-object py" id="madspace.MLMClustering.emission">
 <span class="sig-name descname"><span class="pre">emission</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;JetScaleScheme.emission:</span> <span class="pre">0&gt;</span></span><a class="headerlink" href="#madspace.MLMClustering.emission" title="Link to this definition">¶</a></dt>
@@ -994,6 +1083,11 @@
 <span class="sig-name descname"><span class="pre">flavor</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;PartonLineScheme.flavor:</span> <span class="pre">0&gt;</span></span><a class="headerlink" href="#madspace.MLMClustering.flavor" title="Link to this definition">¶</a></dt>
 <dd></dd></dl>
 
+<dl class="py property">
+<dt class="sig sig-object py" id="madspace.MLMClustering.flavor_classes">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">flavor_classes</span></span><a class="headerlink" href="#madspace.MLMClustering.flavor_classes" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
 <dl class="py attribute">
 <dt class="sig sig-object py" id="madspace.MLMClustering.fxfx">
 <span class="sig-name descname"><span class="pre">fxfx</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;ClusteringMeasure.fxfx:</span> <span class="pre">0&gt;</span></span><a class="headerlink" href="#madspace.MLMClustering.fxfx" title="Link to this definition">¶</a></dt>
@@ -1004,9 +1098,19 @@
 <span class="sig-name descname"><span class="pre">geometric_mean</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;AlphasScheme.geometric_mean:</span> <span class="pre">2&gt;</span></span><a class="headerlink" href="#madspace.MLMClustering.geometric_mean" title="Link to this definition">¶</a></dt>
 <dd></dd></dl>
 
+<dl class="py property">
+<dt class="sig sig-object py" id="madspace.MLMClustering.global_name">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">global_name</span></span><a class="headerlink" href="#madspace.MLMClustering.global_name" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
 <dl class="py attribute">
 <dt class="sig sig-object py" id="madspace.MLMClustering.goodjet">
 <span class="sig-name descname"><span class="pre">goodjet</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;PartonLineScheme.goodjet:</span> <span class="pre">1&gt;</span></span><a class="headerlink" href="#madspace.MLMClustering.goodjet" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py method">
+<dt class="sig sig-object py" id="madspace.MLMClustering.initialize_globals">
+<span class="sig-name descname"><span class="pre">initialize_globals</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">self</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#madspace.MLMClustering" title="madspace._madspace_py.MLMClustering"><span class="pre">madspace._madspace_py.MLMClustering</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">context</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="Context.html#madspace.Context" title="madspace._madspace_py.Context"><span class="pre">madspace._madspace_py.Context</span></a></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#madspace.MLMClustering.initialize_globals" title="Link to this definition">¶</a></dt>
 <dd></dd></dl>
 
 <dl class="py attribute">
@@ -1029,9 +1133,34 @@
 <span class="sig-name descname"><span class="pre">per_vertex</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;AlphasScheme.per_vertex:</span> <span class="pre">1&gt;</span></span><a class="headerlink" href="#madspace.MLMClustering.per_vertex" title="Link to this definition">¶</a></dt>
 <dd></dd></dl>
 
+<dl class="py property">
+<dt class="sig sig-object py" id="madspace.MLMClustering.pick_tables">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">pick_tables</span></span><a class="headerlink" href="#madspace.MLMClustering.pick_tables" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="madspace.MLMClustering.picks_diagram">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">picks_diagram</span></span><a class="headerlink" href="#madspace.MLMClustering.picks_diagram" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
 <dl class="py attribute">
 <dt class="sig sig-object py" id="madspace.MLMClustering.production">
 <span class="sig-name descname"><span class="pre">production</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;JetScaleScheme.production:</span> <span class="pre">1&gt;</span></span><a class="headerlink" href="#madspace.MLMClustering.production" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="madspace.MLMClustering.propagator">
+<span class="sig-name descname"><span class="pre">propagator</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;ClusteringDiagramWeight.propagator:</span> <span class="pre">1&gt;</span></span><a class="headerlink" href="#madspace.MLMClustering.propagator" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="madspace.MLMClustering.propagator_masses">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">propagator_masses</span></span><a class="headerlink" href="#madspace.MLMClustering.propagator_masses" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="madspace.MLMClustering.propagator_widths">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">propagator_widths</span></span><a class="headerlink" href="#madspace.MLMClustering.propagator_widths" title="Link to this definition">¶</a></dt>
 <dd></dd></dl>
 
 </dd></dl>
@@ -1102,6 +1231,12 @@
 <li><a class="reference internal" href="#madspace.MLMClustering.AlphasScheme.value"><code class="docutils literal notranslate"><span class="pre">MLMClustering.AlphasScheme.value</span></code></a></li>
 </ul>
 </li>
+<li><a class="reference internal" href="#madspace.MLMClustering.ClusteringDiagramWeight"><code class="docutils literal notranslate"><span class="pre">MLMClustering.ClusteringDiagramWeight</span></code></a><ul>
+<li><a class="reference internal" href="#madspace.MLMClustering.ClusteringDiagramWeight.amplitude"><code class="docutils literal notranslate"><span class="pre">MLMClustering.ClusteringDiagramWeight.amplitude</span></code></a></li>
+<li><a class="reference internal" href="#madspace.MLMClustering.ClusteringDiagramWeight.propagator"><code class="docutils literal notranslate"><span class="pre">MLMClustering.ClusteringDiagramWeight.propagator</span></code></a></li>
+<li><a class="reference internal" href="#madspace.MLMClustering.ClusteringDiagramWeight.value"><code class="docutils literal notranslate"><span class="pre">MLMClustering.ClusteringDiagramWeight.value</span></code></a></li>
+</ul>
+</li>
 <li><a class="reference internal" href="#madspace.MLMClustering.ClusteringHistory"><code class="docutils literal notranslate"><span class="pre">MLMClustering.ClusteringHistory</span></code></a><ul>
 <li><a class="reference internal" href="#madspace.MLMClustering.ClusteringHistory.all_diagrams"><code class="docutils literal notranslate"><span class="pre">MLMClustering.ClusteringHistory.all_diagrams</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.ClusteringHistory.diagram"><code class="docutils literal notranslate"><span class="pre">MLMClustering.ClusteringHistory.diagram</span></code></a></li>
@@ -1134,25 +1269,36 @@
 </ul>
 </li>
 <li><a class="reference internal" href="#madspace.MLMClustering.all_diagrams"><code class="docutils literal notranslate"><span class="pre">MLMClustering.all_diagrams</span></code></a></li>
+<li><a class="reference internal" href="#madspace.MLMClustering.amplitude"><code class="docutils literal notranslate"><span class="pre">MLMClustering.amplitude</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.bw_masses"><code class="docutils literal notranslate"><span class="pre">MLMClustering.bw_masses</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.bw_widths"><code class="docutils literal notranslate"><span class="pre">MLMClustering.bw_widths</span></code></a></li>
+<li><a class="reference internal" href="#madspace.MLMClustering.class_start_states"><code class="docutils literal notranslate"><span class="pre">MLMClustering.class_start_states</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.cluster_state_machine"><code class="docutils literal notranslate"><span class="pre">MLMClustering.cluster_state_machine</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.clustering_history"><code class="docutils literal notranslate"><span class="pre">MLMClustering.clustering_history</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.clustering_mean"><code class="docutils literal notranslate"><span class="pre">MLMClustering.clustering_mean</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.clustering_measure"><code class="docutils literal notranslate"><span class="pre">MLMClustering.clustering_measure</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.diagram"><code class="docutils literal notranslate"><span class="pre">MLMClustering.diagram</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.diagram_start_states"><code class="docutils literal notranslate"><span class="pre">MLMClustering.diagram_start_states</span></code></a></li>
+<li><a class="reference internal" href="#madspace.MLMClustering.diagram_weight"><code class="docutils literal notranslate"><span class="pre">MLMClustering.diagram_weight</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.emission"><code class="docutils literal notranslate"><span class="pre">MLMClustering.emission</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.external_masses"><code class="docutils literal notranslate"><span class="pre">MLMClustering.external_masses</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.flavor"><code class="docutils literal notranslate"><span class="pre">MLMClustering.flavor</span></code></a></li>
+<li><a class="reference internal" href="#madspace.MLMClustering.flavor_classes"><code class="docutils literal notranslate"><span class="pre">MLMClustering.flavor_classes</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.fxfx"><code class="docutils literal notranslate"><span class="pre">MLMClustering.fxfx</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.geometric_mean"><code class="docutils literal notranslate"><span class="pre">MLMClustering.geometric_mean</span></code></a></li>
+<li><a class="reference internal" href="#madspace.MLMClustering.global_name"><code class="docutils literal notranslate"><span class="pre">MLMClustering.global_name</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.goodjet"><code class="docutils literal notranslate"><span class="pre">MLMClustering.goodjet</span></code></a></li>
+<li><a class="reference internal" href="#madspace.MLMClustering.initialize_globals"><code class="docutils literal notranslate"><span class="pre">MLMClustering.initialize_globals()</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.madevent"><code class="docutils literal notranslate"><span class="pre">MLMClustering.madevent</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.none"><code class="docutils literal notranslate"><span class="pre">MLMClustering.none</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.pdf_absolute_pdgs"><code class="docutils literal notranslate"><span class="pre">MLMClustering.pdf_absolute_pdgs</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.per_vertex"><code class="docutils literal notranslate"><span class="pre">MLMClustering.per_vertex</span></code></a></li>
+<li><a class="reference internal" href="#madspace.MLMClustering.pick_tables"><code class="docutils literal notranslate"><span class="pre">MLMClustering.pick_tables</span></code></a></li>
+<li><a class="reference internal" href="#madspace.MLMClustering.picks_diagram"><code class="docutils literal notranslate"><span class="pre">MLMClustering.picks_diagram</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.production"><code class="docutils literal notranslate"><span class="pre">MLMClustering.production</span></code></a></li>
+<li><a class="reference internal" href="#madspace.MLMClustering.propagator"><code class="docutils literal notranslate"><span class="pre">MLMClustering.propagator</span></code></a></li>
+<li><a class="reference internal" href="#madspace.MLMClustering.propagator_masses"><code class="docutils literal notranslate"><span class="pre">MLMClustering.propagator_masses</span></code></a></li>
+<li><a class="reference internal" href="#madspace.MLMClustering.propagator_widths"><code class="docutils literal notranslate"><span class="pre">MLMClustering.propagator_widths</span></code></a></li>
 </ul>
 </li>
 </ul>
@@ -1166,7 +1312,7 @@
       
     </aside>
   </div>
-</div><script src="../../_static/documentation_options.js?v=37f418d5"></script>
+</div><script src="../../_static/documentation_options.js?v=e259d695"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>
