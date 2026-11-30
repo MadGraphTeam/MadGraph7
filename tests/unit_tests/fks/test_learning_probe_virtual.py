@@ -12,7 +12,9 @@ from tests.unit_tests.fks.test_momentum_maps import TEMPLATE, fortran_routine
 def production_fixture():
     """Exercise the production selection, residual and cache code verbatim."""
     source = fortran_routine(TEMPLATE / 'fks_singular.f', 'bornsoftvirtual')
-    reset = source[source.index('c The first radiation trial'):source.index('      if (firsttime) then')]
+    # Up to the first statement block at the routine's own indentation.
+    reset_start = source.index('c The first radiation trial')
+    reset = source[reset_start:source.index('\n      if (firsttime', reset_start) + 1]
     start = source.index('c The scalar fit is valid only for one virtual Born order normalized by')
     block = source[start:source.index('c eq.(MadFKS.C.13)', start)]
     return '''      subroutine evaluate_fold

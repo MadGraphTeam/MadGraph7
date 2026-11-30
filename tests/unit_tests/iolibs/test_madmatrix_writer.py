@@ -339,7 +339,8 @@ class TestMomentaInDenomPrecision(unittest.TestCase):
         self.assertEqual(select('(TMP9 * TMP10)', tag=['L']), set())
 
     def test_custom_denominator(self):
-        """The axial gauge denominator (P.PBar) P^2 uses the double TMPs; a
+        """A custom denominator made of momenta only TMPs (the q^2 of the axial
+        gauge propagator, or a product of such TMPs) uses the double TMPs; a
         denominator with anything else keeps the amplitude precision ones."""
         writer = self.writer
         writer.pure_momentum_tmps = set(['TMP9', 'TMP10'])
@@ -536,22 +537,30 @@ class TestPropagatorDenominators(unittest.TestCase):
         self.assertNotIn('fptype_amp OM3', body)
 
     def test_axial_gauge_custom_denominator(self):
-        """In axial gauge a massless vector has the custom denominator
-        (P.PBar) P^2: it does not go through madmatrix::denom, and it is
-        divided in denominator precision, on TMPs built from the double
-        momenta."""
+        """In axial gauge a massless vector has the custom propagator
+        [-g + q n' + n' q] / q^2, n' = n/(n.q) (1PS): its denominator q^2 does
+        not go through madmatrix::denom, and it is divided in denominator
+        precision, on a TMP built from the double momenta. n' is built lane by
+        lane from the momentum, before any use."""
         routines = self.routines([(('VVV1',), ['P0'], 1), (('FFV1',), ['P0'], 3)],
                                  gauge=2)
-        for name in ('VVV1P0_1', 'FFV1P0_3'):
+        for name, leg in (('VVV1P0_1', 1), ('FFV1P0_3', 3)):
             body = routines[name]
             self.assertNotIn('madmatrix::denom', body, name)
             found = re.search(
                 r'const cxtype_amp_sv denom = static_cast<cxtype_amp_sv>\( '
                 r'static_cast<fptype_denom>\(Ccoeff\) \* static_cast<cxtype_denom_sv>\(COUP\)'
-                r' / \( (dTMP\d+) \* (dTMP\d+) \) \);', body)
+                r' / \( (dTMP\d+) \) \);', body)
             self.assertTrue(found, name)
             for tmp in found.groups():
                 self.assertIn('const fptype_denom_sv %s = ' % tmp, body, name)
+            # the reference vector: declared, built with fpternary (no branch
+            # on a SIMD vector), then used
+            declared = body.index('fptype_amp_sv PSN%d[4];' % leg)
+            self.assertIn('PSN%d[3] = fpternary( psnQ > 0.f, -P%d[3] / psnQsafe, -PSN%d[0] );'
+                          % (leg, leg, leg), body, name)
+            self.assertLess(declared, body.index('* PSN%d[' % leg), name)
+            self.assertNotIn('PBar', body, name)
 
     def test_polarised_propagator_denominator(self):
         """The polarised propagators of a massive vector ('w+{0}', 'w+{T}',

@@ -130,13 +130,14 @@ class TestSectorLearningCapture(unittest.TestCase):
                 'nexternal.inc':'integer nexternal,nincoming\nparameter(nexternal=5,nincoming=2)',
                 'genps.inc':'integer maxproc\nparameter(maxproc=3)',
                 'nFKSconfigs.inc':'integer fks_configs\nparameter(fks_configs=3)',
-                'fks_info.inc':'integer pdg_type_d(3,5),fks_i_d(3)\ncommon/test_fks_info/pdg_type_d,fks_i_d'}
+                'fks_info.inc':'logical,parameter :: HAS_PHYSICAL_FKS_CLASSES=.false.\n'
+                               'integer pdg_type_d(3,5),fks_i_d(3)\ncommon/test_fks_info/pdg_type_d,fks_i_d'}
             for name,text in inc.items():
                 (work/name).write_text(''.join('      '+line+'\n' for line in text.splitlines()))
             (work/'context.f90').write_text('module process_module\ninteger :: ndelH=1\ninteger :: event_colour_H(2,5,3,16)=0\nend module\nmodule scale_module\nreal(8) :: emsca_H(3,16,1,1)=1d0\nend module\n')
             (work/'route.f').write_text(''.join(routine(TEMPLATE/'fks_singular.f',name) for name in ('sum_identical_contributions','born_spread_sv_type','pdg_equal','momenta_equal')))
             (work/'program.f90').write_text(PROGRAM)
-            result=subprocess.run([shutil.which('gfortran'),'-O2','-fcheck=all','-ffpe-trap=invalid,zero,overflow','-ffixed-line-length-none',*support,str(work/'context.f90'),str(TEMPLATE/'weight_lines.f'),str(work/'route.f'),str(work/'program.f90'),'-o',str(work/'capture')],cwd=work,capture_output=True,text=True)
+            result=subprocess.run([shutil.which('gfortran'),'-O2','-fcheck=all','-ffpe-trap=invalid,zero,overflow','-ffixed-line-length-none',*support,str(work/'context.f90'),str(TEMPLATE/'mc_context_memory.f90'),str(TEMPLATE/'weight_lines.f'),str(work/'route.f'),str(work/'program.f90'),'-o',str(work/'capture')],cwd=work,capture_output=True,text=True)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
             result=subprocess.run([str(work/'capture')],cwd=work,capture_output=True,text=True)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)

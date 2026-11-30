@@ -15,6 +15,7 @@ TEMPLATE = ROOT / 'Template/NLO/SubProcesses'
 
 
 def mint_support(work, real_weight_lines=False, real_fks_params=False, real_ranmar=False):
+    from tests.unit_tests.fks.mint_fixture import mint_runtime_modules
     (work / 'params.f90').write_text(
         ('' if real_fks_params else 'module FKSParams\n'
         'logical :: use_poly_virtual=.false.\n'
@@ -43,9 +44,9 @@ def mint_support(work, real_weight_lines=False, real_fks_params=False, real_ranm
             '      integer nsplitorders\n      parameter(nsplitorders=1)\n')
         support.append(str(TEMPLATE / 'FKSParams.f90'))
     return support + [str(TEMPLATE.parent / 'Source/timing.f'), str(work / 'params.f90'),
-            str(TEMPLATE / 'virtual_surrogate.f90'), str(TEMPLATE / 'born_spreading.f90'),
-            str(TEMPLATE / 'mint_evaluation.f90'), str(TEMPLATE / 'sector_learning.f90'),
-            str(TEMPLATE / 'mint_module.f90'), str(work / 'stubs.f90')]
+            *mint_runtime_modules(work),
+            str(TEMPLATE / 'virtual_surrogate.f90'), str(TEMPLATE / 'mint_module.f90'),
+            str(work / 'stubs.f90')]
 
 
 def routine(path, name):
@@ -166,7 +167,8 @@ class TestBornSpreading(unittest.TestCase):
                 'nexternal.inc': 'integer nexternal,nincoming\nparameter(nexternal=5,nincoming=2)',
                 'genps.inc': 'integer maxproc\nparameter(maxproc=2)',
                 'nFKSconfigs.inc': 'integer fks_configs\nparameter(fks_configs=3)',
-                'fks_info.inc': 'integer pdg_type_d(3,5),fks_i_d(3)\n'
+                'fks_info.inc': 'logical,parameter :: HAS_PHYSICAL_FKS_CLASSES=.false.\n'
+                                'integer pdg_type_d(3,5),fks_i_d(3)\n'
                                 'common/test_fks_info/pdg_type_d,fks_i_d',
             }
             for name, source in includes.items():
@@ -183,7 +185,8 @@ class TestBornSpreading(unittest.TestCase):
                 ('sum_identical_contributions', 'apply_born_spread_weight',
                  'born_spread_sv_type', 'pdg_equal', 'momenta_equal')))
             executable = self.compile(work, support + [
-                work / 'group_context.f90', TEMPLATE / 'weight_lines.f', work / 'grouping.f',
+                work / 'group_context.f90', TEMPLATE / 'mc_context_memory.f90',
+                TEMPLATE / 'weight_lines.f', work / 'grouping.f',
                 ROOT / 'tests/input_files/check_born_spreading_sectors.f90'],
                 'check_sectors', extra=('-ffixed-line-length-132',))
             result = subprocess.run([str(executable)], cwd=work, capture_output=True,

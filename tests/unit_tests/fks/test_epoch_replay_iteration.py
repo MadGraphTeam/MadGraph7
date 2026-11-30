@@ -501,6 +501,9 @@ class TestSectorLearningCards(unittest.TestCase):
             self.assertIn('folding = 1, 1, 1',sector_learning_card_error(str(card),dict(good,folding=[2,2,1])))
             # Born spreading combines with the learned maps.
             self.assertIsNone(sector_learning_card_error(str(card),dict(good,born_spreading=True)))
+            # Probes run between scalar MINT0 points: no native cohorts.
+            self.assertIsNone(sector_learning_card_error(str(card),dict(good,vector_size=1)))
+            self.assertIn('vector_size = 1',sector_learning_card_error(str(card),dict(good,vector_size=4)))
             card.write_text('#FKSSectorLearning\n.true.\n#MCSubtractionAtFixedFlow\n.false.\n')
             self.assertIn('MCSubtractionAtFixedFlow',sector_learning_card_error(str(card),good))
             # Learning is ignored when every subprocess is [LOonly].
