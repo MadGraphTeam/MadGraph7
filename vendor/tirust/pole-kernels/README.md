@@ -7,11 +7,13 @@ origin separation belongs to TIRust's tensor executor; these scalar outputs are
 the total poles, including the cancellation in a scaleless bubble.
 
 The committed Rust kernels are generated from oneloopmaster revision
-`fb2e118b23bbd479bd2ac4fdda38df67b03ba162`, the revision TIRust `cfa617f` uses,
+`cb60f3dd425710ff10729fe6f68c21620b7cbf55`, the revision TIRust `adb16fc` uses,
 with Symbolica community `d0424f9e414d3007889f8a98b404a1b1a91b37a7`. They are
-byte-identical to the generation from `870387c945f255b3b3536d8d6d753c1bdf53110e`
-(TIRust `6f470e1`): alphal00p/oneloopmaster#34 changes only binary64 B0 and C0
-evaluation next to thresholds, not their poles. Against the generation from
+byte-identical to the generations from `fb2e118b23bbd479bd2ac4fdda38df67b03ba162`
+(TIRust `cfa617f`) and `870387c945f255b3b3536d8d6d753c1bdf53110e` (TIRust
+`6f470e1`): alphal00p/oneloopmaster#34 and alphal00p/oneloopmaster#35 change
+only binary64 evaluation next to thresholds and beside light lines, not the
+poles. Against the generation from
 `a4b16f70f113202b491761a7c3da0b8f1e09ac60` (TIRust `654045f`), only
 the D0 kernel changes: the box charts at pseudo-thresholds of
 alphal00p/oneloopmaster#27, alphal00p/oneloopmaster#30 and

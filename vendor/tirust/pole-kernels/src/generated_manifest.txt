@@ -1,4 +1,4 @@
-oneloopmaster_revision=fb2e118b23bbd479bd2ac4fdda38df67b03ba162
+oneloopmaster_revision=cb60f3dd425710ff10729fe6f68c21620b7cbf55
 laurent_tags=-1,-2
 finite_roots=0
 A0: inputs=2 outputs=2 root_instructions=2 helpers=2 branches=0 bytes=813

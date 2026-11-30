@@ -24,7 +24,7 @@ logger = logging.getLogger('madgraph.tirust_install')
 CONFIG_NAME = 'tirust-config.json'
 ABI_VERSION = 1
 UPSTREAM_URL = "https://github.com/huashengshao/TIRust"
-UPSTREAM_REVISION = "cfa617fe28f91e772e6333f5bdb2c3bde058167b"
+UPSTREAM_REVISION = "adb16fc216a3cfbaa844738c3a25de58efea48ed"
 # Linux is qualified; macOS builds the same bridge as a Mach-O dylib.
 SUPPORTED_SYSTEMS = ('Linux', 'Darwin')
 SHARED_LIBRARY = ('libmadloop_tirust.dylib' if platform.system() == 'Darwin'
