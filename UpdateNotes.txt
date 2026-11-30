@@ -205,6 +205,10 @@ ANNOUNCEMENT:
        The LO of p p > e+ e- a with aMC@NLO at 13 TeV (ptgmin 20, ptl 10, mll_sf 30) was 6.15
        instead of 6.62 pb. With tagged photons the NLO QED corrections were not infrared safe,
        e.g. 33.62 instead of 33.72 pb for u u~ > !a! !a! [QED] at 13 TeV with ptgmin 20.
+   RW: Bug fix (macOS): the NLO outputs did not compile with clang and libc++ since the C++
+       sources build with -std=c++20, which has no std::auto_ptr. fjcore and the FastJet
+       wrappers of MadFKS and of the shower analyses take std::unique_ptr, and fjcore defines
+       the constructors of ClosestPair2D after its Point, which libc++ needs complete.
    OM: output warns when zerowidth_external (on by default) drops the width of an internal
        propagator that can go on shell inside phase space, e.g. the final-state W- > d u~ of
        p p > w+ w+ j j QCD=0 (the W+ being external, every internal W loses its width): the
