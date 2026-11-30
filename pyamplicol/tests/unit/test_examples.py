@@ -494,6 +494,7 @@ def test_readme_states_current_release_boundary_and_public_surfaces() -> None:
     assert 'generate("g g > t t~ [QCD]"' in readme
     assert "Runtime.load" in readme
     assert "pyamplicol examples copy" in readme
+    assert "profiling-campaign" not in readme
     for interface in ("Python", "C11", "C++17", "Fortran 2008", "Rust 2021"):
         assert interface in readme
     assert "one source distribution and three `cp311-abi3` wheels" in status
