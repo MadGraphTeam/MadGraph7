@@ -3334,7 +3334,8 @@ PYBIND11_MODULE(_madspace_py, m) {
                 double,
                 double,
                 int,
-                double>(),
+                double,
+                bool>(),
             py::arg("pdgs"),
             py::arg("forests"),
             py::arg("propagators"),
@@ -3345,7 +3346,50 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::arg("shower_scale_factor") = 1.,
             py::arg("max_jet_flavor") = 4,
             py::arg("bw_cutoff") = 15.,
+            py::arg("partonic_frame") = true,
             pydoc::doc("MCatNLOShowerScale::MCatNLOShowerScale")
+        )
+        .def(
+            "channel_count",
+            &MCatNLOShowerScale::channel_count,
+            pydoc::doc("MCatNLOShowerScale::channel_count")
+        )
+        .def(
+            "particle_count",
+            &MCatNLOShowerScale::particle_count,
+            pydoc::doc("MCatNLOShowerScale::particle_count")
+        );
+
+    py::classh<MCatNLOHEventScale, FunctionGenerator>(
+        m, "MCatNLOHEventScale", pydoc::doc("MCatNLOHEventScale")
+    )
+        .def(
+            py::init<
+                const std::vector<FKSConfiguration>&,
+                const nested_vector4<int>&,
+                const nested_vector3<int>&,
+                const std::vector<double>&,
+                const std::string&,
+                double,
+                double>(),
+            py::arg("configurations"),
+            py::arg("event_colors"),
+            py::arg("born_color_flows"),
+            py::arg("born_masses"),
+            py::arg("shower"),
+            py::arg("shower_scale_factor"),
+            py::arg("collider_energy"),
+            pydoc::doc("MCatNLOHEventScale::MCatNLOHEventScale")
+        )
+        .def(
+            "configuration_count",
+            &MCatNLOHEventScale::configuration_count,
+            pydoc::doc("MCatNLOHEventScale::configuration_count")
+        )
+        .def(
+            "real_masses",
+            &MCatNLOHEventScale::real_masses,
+            pydoc::doc("MCatNLOHEventScale::real_masses")
         );
 
     py::classh<FKSCrossSection, FunctionGenerator> fks_cross_section(
@@ -4321,12 +4365,8 @@ PYBIND11_MODULE(_madspace_py, m) {
         .def_property_readonly("diagram_weight", &MLMClustering::diagram_weight)
         .def_property_readonly("picks_diagram", &MLMClustering::picks_diagram)
         .def_property_readonly("pick_tables", &MLMClustering::pick_tables)
-        .def_property_readonly(
-            "propagator_masses", &MLMClustering::propagator_masses
-        )
-        .def_property_readonly(
-            "propagator_widths", &MLMClustering::propagator_widths
-        )
+        .def_property_readonly("propagator_masses", &MLMClustering::propagator_masses)
+        .def_property_readonly("propagator_widths", &MLMClustering::propagator_widths)
         .def_property_readonly(
             "diagram_start_states", &MLMClustering::diagram_start_states
         )
@@ -5043,6 +5083,9 @@ PYBIND11_MODULE(_madspace_py, m) {
                 const FKSSoftVirtual&,
                 const FKSCouplingOrders&,
                 const MCatNLOShowerScale&,
+                const std::vector<MCatNLOShowerScale>&,
+                const nested_vector2<me_int_t>&,
+                const MCatNLOHEventScale&,
                 const MCatNLOColorFlow&,
                 const MCatNLOSpinVector&,
                 const MCatNLOBorn&,
@@ -5071,6 +5114,9 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::arg("soft_virtual"),
             py::arg("orders"),
             py::arg("shower_scale"),
+            py::arg("real_shower_scales"),
+            py::arg("real_channels"),
+            py::arg("h_event_scale"),
             py::arg("color_flow"),
             py::arg("spin_vector"),
             py::arg("mc_born"),

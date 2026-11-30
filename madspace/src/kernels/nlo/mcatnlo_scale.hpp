@@ -248,21 +248,24 @@ KERNELSPEC FVal<T> mcatnlo_reference_scale(
     IIn<T, 1> ext_type,
     bool lepton,
     int maxjetflavor,
-    FVal<T> bwcutoff
+    FVal<T> bwcutoff,
+    bool partonic_frame
 ) {
     constexpr int MAX = MCATNLO_CLUSTER_MAX;
     const int next = static_cast<int>(p.size());
     const int nbr = next - 3;
     const int nconf = static_cast<int>(cl_list.size());
     // externals (1-based as in cluster.f), in the partonic center-of-mass
-    // frame where MadFKS clusters them (the sign of p_z enters
-    // cluster_scale)
+    // frame where MadFKS clusters the Born (the sign of p_z enters
+    // cluster_scale), or as they are, as it clusters the real process of an
+    // incoming emitter in the frame of the Born
     FVal<T> pcl[MAX + 1][5];
     int imap[MAX + 1], ptype[MAX + 1];
     FVal<T> e_in = FVal<T>(p[0][0]) + FVal<T>(p[1][0]);
     FVal<T> z_in = FVal<T>(p[0][3]) + FVal<T>(p[1][3]);
     FVal<T> ch = 1., sh = 0.;
-    if (z_in != 0.) {
+    bool boost = partonic_frame && z_in != 0.;
+    if (boost) {
         FVal<T> m_in = sqrt((e_in - z_in) * (e_in + z_in));
         ch = e_in / m_in;
         sh = z_in / m_in;
@@ -271,7 +274,7 @@ KERNELSPEC FVal<T> mcatnlo_reference_scale(
         for (int k = 0; k < 4; ++k) {
             pcl[i][k] = p[i - 1][k];
         }
-        if (z_in != 0.) {
+        if (boost) {
             FVal<T> e = pcl[i][0], z = pcl[i][3];
             pcl[i][0] = ch * e - sh * z;
             pcl[i][3] = ch * z - sh * e;
@@ -872,7 +875,8 @@ KERNELSPEC void kernel_mcatnlo_shower_scale(
         ext_type,
         FVal<T>(options[0]) != 0.,
         static_cast<int>(FVal<T>(options[1])),
-        options[2]
+        options[2],
+        FVal<T>(options[5]) != 0.
     );
     FVal<T> factor = options[3], energy = options[4];
     // get_scaleminmax (scaleMClow = 0, scaleMCdelta = 3)
@@ -890,6 +894,206 @@ KERNELSPEC void kernel_mcatnlo_shower_scale(
     scale_min_out = smin;
     scale_max_out = smax;
     scale_hard_out = smin + damped * (smax - smin);
+}
+
+// The bound on the starting scale of the shower of the dipole of an emitter
+// e with its color partner k in the Born of an S event, of
+// pythia8_starting_scales (mcatnlo_delta_scales.f90, the FSR pT bound of
+// PYTHIA8, none for ISR) or herwig7_starting_scales (herwig7_scales.f90, the
+// pT bound of the angular-ordered shower), without the hard scale.
+template <typename T>
+KERNELSPEC FVal<T> mcatnlo_dipole_bound(
+    const FVal<T>* pe,
+    const FVal<T>* pk,
+    FVal<T> me,
+    FVal<T> mk,
+    bool e_final,
+    bool k_final,
+    bool herwig
+) {
+    auto dot = [](const FVal<T>* a, const FVal<T>* b) {
+        return a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3];
+    };
+    FVal<T> total[4];
+    for (int i = 0; i < 4; ++i) {
+        total[i] = pe[i] + pk[i];
+    }
+    if (!herwig) {
+        if (!e_final) {
+            return 1e300;
+        }
+        FVal<T> mdip = sqrt(max(dot(total, total), FVal<T>(0.)));
+        FVal<T> bound2 = (mdip - mk - me) * (mdip - mk + me);
+        return 0.5 * sqrt(max(bound2, FVal<T>(0.)));
+    }
+    FVal<T> me2 = me * me, mk2 = mk * mk;
+    FVal<T> a = 2. * max(dot(pe, pk), FVal<T>(0.));
+    if (!e_final) {
+        return sqrt(a);
+    }
+    a = a + me2;
+    if (k_final) {
+        FVal<T> threshold = (me + mk) * (me + mk);
+        FVal<T> q2 = max(dot(total, total), threshold);
+        FVal<T> lambda = sqrt(max(q2 - threshold, FVal<T>(0.))) *
+            sqrt(max(q2 - (me - mk) * (me - mk), FVal<T>(0.)));
+        a = 0.5 * (q2 + me2 - mk2 + lambda);
+    }
+    if (!(a > me2)) {
+        return 0.;
+    }
+    // pT^2 = (1 - z)^2 (z^2 a - m^2) at its maximum, 1 - z rationalized
+    FVal<T> root = sqrt(1. + 8. * me2 / a);
+    FVal<T> z = (1. + root) / 4.;
+    FVal<T> one_minus_z = 2. * ((a - me2) / a) / (3. + root);
+    return sqrt(a * z * one_minus_z * one_minus_z * one_minus_z);
+}
+
+// The shower scale of the H event of an FKS configuration as sigintF of
+// driver_mintMC.f sets emsca_H without MC@NLO-Delta: the larger of the scale
+// of the pair of i and j of compute_shower_scale_n1body (scale_module.f90)
+// with the colors of the H event (fill_icolor_H) and, where the Born gives S
+// events, the starting scale of the dipole of the mother with its partner of
+// determine_partner in the Born flow (compute_shower_scale_nbody).
+template <typename T>
+KERNELSPEC void kernel_mcatnlo_h_event_scale(
+    FIn<T, 2> p,
+    FIn<T, 2> p_born,
+    IIn<T, 0> index,
+    IIn<T, 0> color_flow,
+    FIn<T, 0> born_gate,
+    FIn<T, 0> scale_hard,
+    FIn<T, 0> reference,
+    FIn<T, 0> r,
+    IIn<T, 1> fks_i,
+    IIn<T, 1> fks_j,
+    IIn<T, 3> event_colors,
+    IIn<T, 3> born_colors,
+    FIn<T, 1> born_masses,
+    FIn<T, 1> options,
+    FOut<T, 0> scale_out,
+    IOut<T, 0> side_out,
+    IOut<T, 0> partner_out
+) {
+    constexpr double scale_cut = 3.;
+    const int n1 = static_cast<int>(p.size());
+    const int n = n1 - 1;
+    int config = int(index);
+    int i = int(fks_i[config]), j = int(fks_j[config]);
+    // a flow of the table also where the Born has none
+    int flow = int(color_flow);
+    if (flow < 0 || flow >= static_cast<int>(born_colors.size())) {
+        flow = 0;
+    }
+    FVal<T> random = r;
+    int side = random >= 0.5 ? 1 : 0;
+    bool first = 2. * random - side < 0.5;
+    bool herwig = FVal<T>(options[0]) != 0.;
+    FVal<T> factor = options[1], energy = options[2];
+
+    // the color partners of compute_shower_scale_n1body (valid_dipole of
+    // init_process_module_n1body_flow): legs sharing a color line
+    auto h_color = [&](int leg, int k) {
+        return int(event_colors[config][2 * flow + side][2 * leg + k]);
+    };
+    auto connected = [&](int a, int b) {
+        if (a == b) {
+            return false;
+        }
+        for (int s = 0; s < 2; ++s) {
+            int ca = h_color(a, s);
+            if (ca == 0) {
+                continue;
+            }
+            for (int t = 0; t < 2; ++t) {
+                int cb = h_color(b, t);
+                if (cb != 0 && (ca < 0 ? -ca : ca) == (cb < 0 ? -cb : cb)) {
+                    return true;
+                }
+            }
+        }
+        return false;
+    };
+    auto dipole = [&](int a, int b) {
+        FVal<T> total[4];
+        for (int k = 0; k < 4; ++k) {
+            total[k] = FVal<T>(p[a][k]) + FVal<T>(p[b][k]);
+        }
+        FVal<T> square = total[0] * total[0] - total[1] * total[1] -
+            total[2] * total[2] - total[3] * total[3];
+        return min(sqrt(max(square, FVal<T>(0.))), FVal<T>(reference));
+    };
+    FVal<T> ref;
+    if (connected(i, j)) {
+        ref = dipole(i, j);
+    } else {
+        ref = 99e99;
+        for (int a = 0; a < n1; ++a) {
+            if (connected(i, a)) {
+                ref = min(ref, dipole(a, i));
+            }
+            if (connected(j, a) && !connected(i, a)) {
+                ref = min(ref, dipole(a, j));
+            }
+        }
+    }
+    // get_scaleminmax, scaleMClow = 0, scaleMCdelta = 3, then scaleMCcut
+    FVal<T> smin = max(FVal<T>(factor * 0.1 * ref), FVal<T>(0.));
+    FVal<T> smax = max(FVal<T>(factor * ref), FVal<T>(smin + 3.));
+    smax = min(smax, energy);
+    FVal<T> scale = max(smax, FVal<T>(scale_cut));
+
+    // the partner of the mother (the Born leg of j) in the Born flow, as
+    // determine_partner draws it
+    int partner = -1;
+    if (FVal<T>(born_gate) != 0.) {
+        auto b_color = [&](int leg, int k) { return int(born_colors[flow][leg][k]); };
+        int partners[2], count = 0;
+        for (int a = 0; a < n; ++a) {
+            if (a == j) {
+                continue;
+            }
+            bool shared = false;
+            for (int s = 0; s < 2; ++s) {
+                int ca = b_color(a, s);
+                if (ca == 0) {
+                    continue;
+                }
+                for (int t = 0; t < 2; ++t) {
+                    int cb = b_color(j, t);
+                    shared = shared ||
+                        (cb != 0 && (ca < 0 ? -ca : ca) == (cb < 0 ? -cb : cb));
+                }
+            }
+            if (shared) {
+                if (count < 2) {
+                    partners[count] = a;
+                }
+                ++count;
+            }
+        }
+        if (count == 1 || count == 2) {
+            partner = count == 1 || first ? partners[0] : partners[1];
+            FVal<T> pe[4], pk[4];
+            for (int k = 0; k < 4; ++k) {
+                pe[k] = p_born[j][k];
+                pk[k] = p_born[partner][k];
+            }
+            FVal<T> bound = mcatnlo_dipole_bound<T>(
+                pe,
+                pk,
+                FVal<T>(born_masses[j]),
+                FVal<T>(born_masses[partner]),
+                j >= 2,
+                partner >= 2,
+                herwig
+            );
+            scale = max(scale, min(FVal<T>(scale_hard), bound));
+        }
+    }
+    scale_out = scale;
+    side_out = side;
+    partner_out = partner;
 }
 
 } // namespace kernels

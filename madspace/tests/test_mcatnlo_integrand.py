@@ -284,6 +284,7 @@ def test_against_madfks(path, context):
                     np.array([found[k][3] for k in configurations]),
                     np.full(count, flow_random(point, leading)),
                     np.full(count, 0.5),
+                    np.full(count, 0.25),
                     np.ones(count),
                     np.zeros((count, integrand.nlo_count)),
                     np.ones(count),

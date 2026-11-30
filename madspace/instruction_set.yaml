@@ -5270,10 +5270,10 @@ mcatnlo_shower_scale:
   inputs:
     - name: p
       type: [float, n, 4]
-      desc: "momenta of the Born, the two incoming first, in any frame boosted along the beams (the clustering takes the partonic center-of-mass frame)"
+      desc: "momenta of the process, the two incoming first, in any frame boosted along the beams (the clustering takes the partonic center-of-mass frame unless the options say otherwise)"
     - name: channel
       type: [int]
-      desc: "integration channel of the event, a Born configuration"
+      desc: "integration channel of the event, a configuration of the process"
     - name: r
       type: [float]
       desc: "random number of the hard scale in [0, 1]"
@@ -5317,8 +5317,8 @@ mcatnlo_shower_scale:
       type: [int, single, n]
       desc: "particle types of the Born"
     - name: options
-      type: [float, single, 5]
-      desc: "lepton collider (1 or 0), maxjetflavor, bwcutoff, shower_scale_factor and the collider energy"
+      type: [float, single, 6]
+      desc: "lepton collider (1 or 0), maxjetflavor, bwcutoff, shower_scale_factor, the collider energy and whether the clustering takes the partonic center-of-mass frame (1) or the momenta as they are (0)"
   outputs:
     - name: reference
       type: [float]
@@ -5334,6 +5334,63 @@ mcatnlo_shower_scale:
       desc: "the hard shower scale of the S event"
   vectorized: False
   desc: "The shower scales of the S events of MC@NLO with PYTHIA8 and HERWIG7 of compute_shower_scale_nbody in scale_module.f90 of MadFKS. The reference scale is the smallest scale of the clustering of cluster_and_reweight with for_mcatnlo_scale in cluster.f (get_global_ref_scale) along the Born configurations, those with the resonances of the channel near their mass shell (IsBreitWigner). With the shower_scale_factor f the ends of the damping are s_min = max(min(0.1 f ref, s), 3) and s_max = max(s, s_min + 3) with s = min(max(f ref, 0.1 f ref + 3), E) and the collider energy E, and the hard scale s_min + sqrt(r) / (sqrt(r) + sqrt(1 - r)) (s_max - s_min). Where several configurations remain after the clustering and the channel is not among them the first is taken, where MadFKS cycles through them. See @ref MCatNLOShowerScale."
+
+mcatnlo_h_event_scale:
+  inputs:
+    - name: p
+      type: [float, m, 4]
+      desc: "momenta of the real process of the configuration of the event"
+    - name: p_born
+      type: [float, n, 4]
+      desc: "momenta of the Born"
+    - name: index
+      type: [int]
+      desc: "the FKS configuration of the event"
+    - name: color_flow
+      type: [int]
+      desc: "the Born color flow of the point"
+    - name: born_gate
+      type: [float]
+      desc: "nonzero where the Born of the point gives S events"
+    - name: scale_hard
+      type: [float]
+      desc: "the hard scale of the S event"
+    - name: reference
+      type: [float]
+      desc: "the reference scale of the real process"
+    - name: r
+      type: [float]
+      desc: "random number of the side of the new color line and of the partner"
+    - name: fks_i
+      type: [int, single, c]
+      desc: "position of i in the real process of each configuration"
+    - name: fks_j
+      type: [int, single, c]
+      desc: "position of j in the real process of each configuration"
+    - name: event_colors
+      type: [int, single, c, g, k]
+      desc: "per configuration, Born flow and side (2 flow + side) the color and anticolor of each leg of the real process"
+    - name: born_colors
+      type: [int, single, f, n, 2]
+      desc: "color and anticolor of each Born leg in each color flow (ICOLUP)"
+    - name: born_masses
+      type: [float, single, n]
+      desc: "masses of the Born legs"
+    - name: options
+      type: [float, single, 3]
+      desc: "the shower (0 PYTHIA8, 1 HERWIG7), shower_scale_factor and the collider energy"
+  outputs:
+    - name: scale
+      type: [float]
+      desc: "the shower scale of the H event"
+    - name: side
+      type: [int]
+      desc: "the side of the new color line of g > g g"
+    - name: partner
+      type: [int]
+      desc: "the color partner of the mother in the Born flow, -1 where none enters"
+  vectorized: False
+  desc: "The shower scale of the H event of an FKS configuration of MC@NLO with PYTHIA8 and HERWIG7, emsca_H of sigintF in driver_mintMC.f of MadFKS without MC@NLO-Delta: the larger of the scale of the pair of i and j of compute_shower_scale_n1body in scale_module.f90, with the colors of the H event of fill_icolor_H, and, where the Born gives S events, the starting scale of the dipole of the mother of i and j with its partner of determine_partner in the Born flow, pythia8_starting_scales or herwig7_starting_scales of the hard scale. See @ref MCatNLOHEventScale."
 
 mcatnlo_subtraction:
   inputs:

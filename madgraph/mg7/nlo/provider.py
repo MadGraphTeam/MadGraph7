@@ -38,7 +38,15 @@ coupling g = 1 (see fks_provider.f):
   those that sudakov_wrapper of ewsudakov_wrapper.f takes, as the inputs of
   EWSudakov of madspace (fks_provider_ewsudakov.f, with the calls to the
   amplitudes of the process that build writes from fks_configurations.json),
-  and for the tests the weights of compute_ewsudakov of fks_singular.f.
+  and for the tests the weights of compute_ewsudakov of fks_singular.f;
+- color_flows: the weights of the color flows of the Born (jamp2 of sborn),
+  with which MC@NLO picks the flow of a point;
+- mc_scale: the reference scale of the shower of MC@NLO, the smallest scale
+  of cluster_and_reweight at Born kinematics or, for the H events of an FKS
+  configuration, at those of its real process;
+- real_channels: the configurations of the real process of an FKS
+  configuration and the real configuration of each Born channel
+  (real_from_born_conf), along which MadFKS clusters the H events.
 
 From these it gives the blocks of madspace: the real per NLO order, the
 Born per Born order, the color-correlated Borns of all pairs of Born legs
@@ -110,7 +118,8 @@ EWSUDAKOV_SOURCES = {
     EWSUDAKOV_WEIGHTS,
     FLOWS,
     MC_SCALE,
-) = range(15)
+    REAL_CHANNELS,
+) = range(16)
 INT = np.dtype(np.int32)
 FLOAT = np.dtype(np.float64)
 
@@ -536,22 +545,51 @@ class FortranProvider:
             out = self._read(FLOAT, len(momenta) * count)
         return out.reshape(len(momenta), count)
 
-    def mc_scale(self, momenta, channels):
+    def mc_scale(self, momenta, channels, configuration=None):
         """The reference scale of the shower of MC@NLO at Born kinematics
         (batch, n, 4) in the frame of the collider, with the integration
         channel of each point (a Born configuration, from 1): the smallest
         scale of the clustering of cluster_and_reweight with
-        for_mcatnlo_scale (get_global_ref_scale of scale_module.f90)."""
+        for_mcatnlo_scale (get_global_ref_scale of scale_module.f90). With
+        an FKS configuration (from 0) the momenta (batch, n + 1, 4) are
+        those of its real process (p_ev of MadFKS, as it takes them), which
+        the clustering takes along its real configurations, as for the H
+        events."""
+        count = self.particle_count - (configuration is None)
         momenta = np.ascontiguousarray(momenta, dtype=float)
-        if momenta.ndim != 3 or momenta.shape[1:] != (self.particle_count - 1, 4):
-            raise ValueError(
-                f"momenta of shape (batch, {self.particle_count - 1}, 4) expected"
-            )
+        if momenta.ndim != 3 or momenta.shape[1:] != (count, 4):
+            raise ValueError(f"momenta of shape (batch, {count}, 4) expected")
         channels = np.ascontiguousarray(channels, dtype=INT).reshape(-1)
         if len(channels) != len(momenta):
             raise ValueError("one channel per point expected")
-        self._request(MC_SCALE, len(momenta), 0, momenta, channels)
+        nfks = 0 if configuration is None else configuration + 1
+        self._request(MC_SCALE, len(momenta), nfks, momenta, channels)
         return self._read(FLOAT, len(momenta))
+
+    def real_channels(self, configuration):
+        """The configurations of the real process of an FKS configuration
+        (from 0) in the layout of channels, and per Born configuration of
+        channels its real configuration (from 1, real_from_born_conf of
+        MadFKS), along which MadFKS clusters the H events of the Born
+        channel."""
+        self._request(REAL_CHANNELS, 0, configuration + 1)
+        count, branches = (int(v) for v in self._read(INT, 2))
+        rows = self._read(INT, count * (1 + 4 * branches)).reshape(count, -1)
+        born_count = int(self._read(INT, 1)[0])
+        real_from_born = [int(v) for v in self._read(INT, born_count)]
+        props = self._read(FLOAT, 2 * branches * count).reshape(count, branches, 2)
+        channels = [
+            dict(
+                diagram=int(row[0]),
+                forest=[
+                    [-(b + 1)] + [int(v) for v in row[1 + 4 * b : 5 + 4 * b]]
+                    for b in range(branches)
+                ],
+                props=props[c].tolist(),
+            )
+            for c, row in enumerate(rows)
+        ]
+        return channels, real_from_born
 
     def color_flow_count(self):
         """The number of colour flows of the Born."""

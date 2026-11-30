@@ -52,7 +52,14 @@ c   the flow of the Born (mc_born_flow_weight of mc_native_runtime.f).
 c - MC_SCALE: the reference scale of the shower of MC@NLO at Born
 c   kinematics with their integration channels (get_global_ref_scale of
 c   scale_module.f90), the smallest scale of cluster_and_reweight with
-c   for_mcatnlo_scale along the Born configurations.
+c   for_mcatnlo_scale along the Born configurations, or with an FKS
+c   configuration as argument at kinematics of its real process (p_ev)
+c   along its real configurations, as for the H events.
+c - REAL_CHANNELS: the configurations of the real process of an FKS
+c   configuration (iforest, sprop, tprid, pmass and pwidth of
+c   c_configurations, as fill_configurations_common sets them), in the
+c   layout of CHANNELS, then real_from_born_conf of the configuration,
+c   the real configuration of each Born configuration.
 c A request is three integers (command, number of points, argument)
 c then its data, an answer is a status (0 for success) then its data,
 c all in the native byte order. Command 0 stops the server, 1 gives
@@ -171,7 +178,9 @@ c the sizes and the orders of the split-order positions.
          case (13)
             call provider_flows(header(2),header(3))
          case (14)
-            call provider_mc_scale(header(2))
+            call provider_mc_scale(header(2),header(3))
+         case (15)
+            call provider_real_channels(header(3))
          case default
             call write_status(1)
          end select
@@ -368,28 +377,38 @@ c sborn_frame (with the configuration nfks, which does not change them).
 c The reference scale of the shower of MC@NLO at count Born kinematics,
 c each with its integration channel (this_config), as
 c get_global_ref_scale of scale_module.f90 takes it from
-c cluster_and_reweight for the n-body kinematics.
-      subroutine provider_mc_scale(count)
+c cluster_and_reweight for the n-body kinematics, or with nfks > 0 at
+c count kinematics of the real process of FKS configuration nfks (p_ev)
+c for the n+1-body kinematics of its H events.
+      subroutine provider_mc_scale(count,nfks)
       use fks_provider_io
-      use fks_phase_space_data, only: p_born
+      use fks_phase_space_data, only: p_born,p_ev
       implicit none
       include 'nexternal.inc'
       integer this_config
       common/to_mconfigs/this_config
-      integer count,k,nscales,need_matching(nexternal)
+      integer count,nfks,k,nscales,need_matching(nexternal),next
       integer(c_int32_t), allocatable :: configs(:)
       double precision, allocatable :: p(:,:,:),out(:)
       double precision scales(0:nexternal),fac_scale(2),sudakov
      $     ,expanded_sudakov
-      allocate(p(0:3,nexternal-1,count),configs(count),out(count))
-      call read_reals(4*(nexternal-1)*count,p)
+      next=nexternal-1
+      if (nfks.gt.0) next=nexternal
+      allocate(p(0:3,next,count),configs(count),out(count))
+      call read_reals(4*next*count,p)
       call read_ints(count,configs)
-      call provider_configuration(1)
+      call provider_configuration(max(nfks,1))
       do k=1,count
-         p_born(0:3,1:nexternal-1)=p(0:3,1:nexternal-1,k)
          this_config=configs(k)
-         call cluster_and_reweight(-1,sudakov,expanded_sudakov,nscales
-     $        ,scales(0),fac_scale(1),need_matching,.true.)
+         if (nfks.gt.0) then
+            p_ev(0:3,1:nexternal)=p(0:3,1:nexternal,k)
+            call cluster_and_reweight(nfks,sudakov,expanded_sudakov
+     $           ,nscales,scales(0),fac_scale(1),need_matching,.true.)
+         else
+            p_born(0:3,1:nexternal-1)=p(0:3,1:nexternal-1,k)
+            call cluster_and_reweight(-1,sudakov,expanded_sudakov
+     $           ,nscales,scales(0),fac_scale(1),need_matching,.true.)
+         endif
          out(k)=minval(scales(0:nscales))
       enddo
       call write_status(0)
@@ -759,6 +778,68 @@ c the mass and the width.
       do i=1,mapconfig(0)
          do k=-1,-branches,-1
             reals(l+1:l+2)=[pmass(k,i),pwidth(k,i)]
+            l=l+2
+         enddo
+      enddo
+      call write_status(0)
+      call write_ints(size(ints),ints)
+      call write_reals(size(reals),reals)
+      deallocate(ints,reals)
+      end
+
+
+c The configurations of the real process of FKS configuration nfks
+c (c_configurations of fill_configurations_common) in the layout of
+c provider_channels, then real_from_born_conf(:,nfks) for the Born
+c configurations.
+      subroutine provider_real_channels(nfks)
+      use fks_provider_io
+      implicit none
+      include 'genps.inc'
+      include 'nexternal.inc'
+      include 'nFKSconfigs.inc'
+      include 'real_from_born_configs.inc'
+      double precision pmass(-nexternal:0,lmaxconfigs,0:fks_configs)
+      double precision pwidth(-nexternal:0,lmaxconfigs,0:fks_configs)
+      integer iforest(2,-max_branch:-1,lmaxconfigs,0:fks_configs)
+      integer sprop(-max_branch:-1,lmaxconfigs,0:fks_configs)
+      integer tprid(-max_branch:-1,lmaxconfigs,0:fks_configs)
+      integer mapconfig(0:lmaxconfigs,0:fks_configs)
+      common /c_configurations/pmass,pwidth,iforest,sprop,tprid
+     $     ,mapconfig
+      integer nfks,i,k,branches,l,count
+      integer(c_int32_t), allocatable :: ints(:)
+      double precision, allocatable :: reals(:)
+      if (nfks.lt.1 .or. nfks.gt.fks_configs) then
+         call write_status(1)
+         return
+      endif
+      count=mapconfig(0,nfks)
+      branches=nexternal-(1+nincoming)
+      allocate(ints(3+count*(1+4*branches)+mapconfig(0,0))
+     $     ,reals(2*branches*count))
+      ints(1)=count
+      ints(2)=branches
+      l=2
+      do i=1,count
+         ints(l+1)=mapconfig(i,nfks)
+         l=l+1
+         do k=-1,-branches,-1
+            ints(l+1:l+4)=[iforest(1,k,i,nfks),iforest(2,k,i,nfks)
+     $           ,sprop(k,i,nfks),tprid(k,i,nfks)]
+            l=l+4
+         enddo
+      enddo
+      ints(l+1)=mapconfig(0,0)
+      l=l+1
+      do i=1,mapconfig(0,0)
+         ints(l+1)=real_from_born_conf(i,nfks)
+         l=l+1
+      enddo
+      l=0
+      do i=1,count
+         do k=-1,-branches,-1
+            reals(l+1:l+2)=[pmass(k,i,nfks),pwidth(k,i,nfks)]
             l=l+2
          enddo
       enddo

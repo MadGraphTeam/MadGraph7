@@ -67,7 +67,8 @@ MCatNLOShowerScale::MCatNLOShowerScale(
     double collider_energy,
     double shower_scale_factor,
     int max_jet_flavor,
-    double bw_cutoff
+    double bw_cutoff,
+    bool partonic_frame
 ) :
     FunctionGenerator(
         "MCatNLOShowerScale",
@@ -270,6 +271,7 @@ MCatNLOShowerScale::MCatNLOShowerScale(
         bw_cutoff,
         shower_scale_factor,
         collider_energy,
+        partonic_frame ? 1. : 0.,
     };
 }
 
@@ -301,4 +303,148 @@ NamedVector<Value> MCatNLOShowerScale::build_function_impl(
         {"scale_max", scale_max},
         {"scale_hard", scale_hard},
     };
+}
+
+MCatNLOHEventScale::MCatNLOHEventScale(
+    const std::vector<FKSConfiguration>& configurations,
+    const nested_vector4<int>& event_colors,
+    const nested_vector3<int>& born_color_flows,
+    const std::vector<double>& born_masses,
+    const std::string& shower,
+    double shower_scale_factor,
+    double collider_energy
+) :
+    FunctionGenerator(
+        "MCatNLOHEventScale",
+        [&] {
+            std::size_t n =
+                check_fks_configurations(configurations, "MCatNLOHEventScale");
+            return NamedVector<Type>{
+                {"momenta", batch_four_vec_array(static_cast<int>(n))},
+                {"born_momenta", batch_four_vec_array(static_cast<int>(n - 1))},
+                {"fks_index", batch_int},
+                {"color_flow", batch_int},
+                {"born_gate", batch_float},
+                {"scale_hard", batch_float},
+                {"reference_scale", batch_float},
+                {"random", batch_float},
+            };
+        }(),
+        NamedVector<Type>{
+            {"scale", batch_float},
+            {"side", batch_int},
+            {"partner", batch_int},
+        }
+    ),
+    _born_masses(born_masses) {
+    double shower_index;
+    if (shower == "PYTHIA8") {
+        shower_index = 0.;
+    } else if (shower == "HERWIG7") {
+        shower_index = 1.;
+    } else {
+        throw std::invalid_argument(
+            "MCatNLOHEventScale: the shower is PYTHIA8 or HERWIG7, not " + shower
+        );
+    }
+    std::size_t n = configurations.at(0).particle_count();
+    std::size_t flows = born_color_flows.size();
+    if (flows == 0 || born_masses.size() != n - 1) {
+        throw std::invalid_argument(
+            "MCatNLOHEventScale: one mass per Born leg and a Born flow expected"
+        );
+    }
+    for (const auto& flow : born_color_flows) {
+        if (flow.size() != n - 1) {
+            throw std::invalid_argument(
+                "MCatNLOHEventScale: the Born flows give the colors of each Born leg"
+            );
+        }
+        for (const auto& leg : flow) {
+            if (leg.size() != 2) {
+                throw std::invalid_argument(
+                    "MCatNLOHEventScale: a color and an anticolor per Born leg"
+                );
+            }
+        }
+    }
+    _born_colors = nested_vector3<me_int_t>(
+        flows, nested_vector2<me_int_t>(n - 1, std::vector<me_int_t>(2))
+    );
+    for (std::size_t f = 0; f < flows; ++f) {
+        for (std::size_t k = 0; k < n - 1; ++k) {
+            for (std::size_t s = 0; s < 2; ++s) {
+                _born_colors.at(f).at(k).at(s) = born_color_flows.at(f).at(k).at(s);
+            }
+        }
+    }
+    if (event_colors.size() != configurations.size()) {
+        throw std::invalid_argument(
+            "MCatNLOHEventScale: the colors of the H events of each configuration "
+            "expected"
+        );
+    }
+    for (std::size_t c = 0; c < configurations.size(); ++c) {
+        const auto& config = configurations.at(c);
+        if (config.incoming != 2) {
+            throw std::invalid_argument(
+                "MCatNLOHEventScale needs two incoming particles, not a decay"
+            );
+        }
+        if (config.i_fks <= config.j_fks) {
+            throw std::invalid_argument("MCatNLOHEventScale: i after j expected");
+        }
+        _fks_i.push_back(static_cast<me_int_t>(config.i_fks));
+        _fks_j.push_back(static_cast<me_int_t>(config.j_fks));
+        _real_masses.push_back(config.masses);
+        const auto& colors = event_colors.at(c);
+        if (colors.size() != flows) {
+            throw std::invalid_argument(
+                "MCatNLOHEventScale: the colors of the H events of each Born flow "
+                "expected"
+            );
+        }
+        std::vector<std::vector<me_int_t>> rows;
+        for (const auto& per_flow : colors) {
+            if (per_flow.size() != 2) {
+                throw std::invalid_argument(
+                    "MCatNLOHEventScale: the colors of the H events of both sides "
+                    "expected"
+                );
+            }
+            for (const auto& legs : per_flow) {
+                if (legs.size() != 2 * n) {
+                    throw std::invalid_argument(
+                        "MCatNLOHEventScale: a color and an anticolor per leg of the "
+                        "real process expected"
+                    );
+                }
+                rows.emplace_back(legs.begin(), legs.end());
+            }
+        }
+        _event_colors.push_back(rows);
+    }
+    _options = {shower_index, shower_scale_factor, collider_energy};
+}
+
+NamedVector<Value> MCatNLOHEventScale::build_function_impl(
+    FunctionBuilder& fb, const NamedVector<Value>& args
+) const {
+    auto [scale, side, partner] = fb.mcatnlo_h_event_scale(
+        args.at("momenta"),
+        args.at("born_momenta"),
+        args.at("fks_index"),
+        args.at("color_flow"),
+        args.at("born_gate"),
+        args.at("scale_hard"),
+        args.at("reference_scale"),
+        args.at("random"),
+        _fks_i,
+        _fks_j,
+        table3(_event_colors),
+        table3(_born_colors),
+        _born_masses,
+        _options
+    );
+    return {{"scale", scale}, {"side", side}, {"partner", partner}};
 }

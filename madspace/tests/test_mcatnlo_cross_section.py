@@ -233,6 +233,7 @@ def test_first_iteration(name):
                     out["random"],
                     out["flow_random"],
                     out["scale_random"],
+                    out["event_random"],
                     np.ones(FIRST_POINTS),
                     np.zeros((FIRST_POINTS, orders)),
                     np.ones(FIRST_POINTS),

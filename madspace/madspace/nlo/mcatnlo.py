@@ -21,13 +21,15 @@ parts, as compute_native_NLOPS_weights of MadFKS. mcatnlo_luminosity gives
 the luminosity of every flavor that MCatNLOChannelIntegrand takes, with the
 tables of the flavors of the S and H events. mcatnlo_event_colors gives the
 color connections of the S and H events for every Born flow, as
-fill_icolor_S and fill_icolor_H of MadFKS.
+fill_icolor_S and fill_icolor_H of MadFKS, and mcatnlo_h_event_scale the
+MCatNLOHEventScale of the shower scales of the H events.
 """
 
 from .._madspace_py import (
     MCatNLOBorn,
     MCatNLOColorFlow,
     MCatNLOCounterterm,
+    MCatNLOHEventScale,
     MCatNLOShowerScale,
     MCatNLOSpinVector,
     MCatNLOSubtraction,
@@ -117,6 +119,40 @@ def mcatnlo_counterterm(born, data, shower, **g_functions):
         len(data["orders"]["nlo"]),
         shower,
         **g_functions,
+    )
+
+
+def mcatnlo_h_event_scale(born, data, shower, shower_scale_factor, collider_energy):
+    """The MCatNLOHEventScale of the FKS configurations of
+    fks_configurations.json (its parsed content data), in their order, with
+    the colors of their H events of mcatnlo_event_colors.
+
+    Args:
+        born: the PhaseSpaceMapping of the Born process, for its masses (see
+            fks_configurations of madspace.nlo.fks).
+        data: the content of fks_configurations.json.
+        shower: the parton_shower of the run card, "PYTHIA8" or "HERWIG7".
+        shower_scale_factor: that of the run card.
+        collider_energy: the sum of the beam energies.
+    """
+    from .fks import fks_configurations
+
+    flows, events = mcatnlo_event_colors(data)
+    colors = [
+        [
+            [[color for leg in side for color in leg] for side in flow]
+            for flow in per_flow
+        ]
+        for per_flow in events
+    ]
+    return MCatNLOHEventScale(
+        fks_configurations(born, data),
+        colors,
+        flows,
+        list(born.external_masses()),
+        shower,
+        shower_scale_factor,
+        collider_energy,
     )
 
 

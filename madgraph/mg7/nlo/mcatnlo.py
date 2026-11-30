@@ -116,6 +116,7 @@ class MCatNLOSubprocessIntegrand:
         from madspace.nlo.mcatnlo import (
             born_color_flows,
             mcatnlo_born,
+            mcatnlo_h_event_scale,
             mcatnlo_luminosity,
             mcatnlo_shower_scale,
             mcatnlo_spin_vector,
@@ -222,15 +223,43 @@ class MCatNLOSubprocessIntegrand:
         )
         self.split = mcatnlo_subtraction(born, data)
         mass_block = {int(pdg): float(m) for pdg, m in param_card["mass"].items()}
-        self.shower_scale = mcatnlo_shower_scale(
-            born_pdgs,
-            channels,
-            mass_block,
-            leptonic,
-            real(run_card["ebeam1"]) + real(run_card["ebeam2"]),
+        beam_energies = real(run_card["ebeam1"]) + real(run_card["ebeam2"])
+        shower_options = dict(
             shower_scale_factor=real(run_card.get("shower_scale_factor", 1.0)),
             max_jet_flavor=integer(run_card["maxjetflavor"]),
             bw_cutoff=real(run_card.get("bwcutoff", 15.0)),
+        )
+        self.shower_scale = mcatnlo_shower_scale(
+            born_pdgs, channels, mass_block, leptonic, beam_energies, **shower_options
+        )
+        # the H events: per configuration the reference scale of its real
+        # process along the real configuration of each Born channel
+        # (real_from_born_conf), clustered in the frame of the Born, and their
+        # shower scales with the colors of the Born flows
+        self.real_shower_scales, self.real_channels = [], []
+        for c, configuration in enumerate(data["configurations"]):
+            real_channels, real_from_born = self.provider.real_channels(c)
+            self.real_shower_scales.append(
+                mcatnlo_shower_scale(
+                    configuration["real_pdgs"],
+                    real_channels,
+                    mass_block,
+                    leptonic,
+                    beam_energies,
+                    partonic_frame=False,
+                    **shower_options,
+                )
+            )
+            self.real_channels.append([index - 1 for index in real_from_born])
+        flow_data = dict(
+            data, born_color_flows=dict(flows=flows, leading=list(leading))
+        )
+        self.h_event_scale = mcatnlo_h_event_scale(
+            born,
+            flow_data,
+            self.shower,
+            shower_options["shower_scale_factor"],
+            beam_energies,
         )
         # the n-body part at the first configuration with a soft singularity,
         # as proc_map(group, 1) of driver_mintMC.f
@@ -316,6 +345,9 @@ class MCatNLOSubprocessIntegrand:
             soft_virtual=self.soft_virtual,
             orders=self.orders,
             shower_scale=self.shower_scale,
+            real_shower_scales=self.real_shower_scales,
+            real_channels=self.real_channels,
+            h_event_scale=self.h_event_scale,
             color_flow=self.color_flow,
             spin_vector=self.spin_vector,
             mc_born=self.mc_born,

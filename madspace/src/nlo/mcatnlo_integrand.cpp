@@ -82,6 +82,7 @@ NamedVector<Type> integrand_args(const FKSKinematics& kinematics, std::size_t o)
         {"random", kinematics.arg_types().at("random")},
         {"flow_random", batch_float},
         {"scale_random", batch_float},
+        {"event_random", batch_float},
         {"virtual_mask", batch_float},
         {"virtual_ratio", batch_float_array(static_cast<int>(o))},
         {"virtual_fraction", batch_float},
@@ -121,6 +122,8 @@ NamedVector<Type> integrand_returns(
         {"scale_min", batch_float},
         {"scale_max", batch_float},
         {"scale_hard", batch_float},
+        {"h_scales", batch_float_array(ik)},
+        {"h_sides", batch_int_array(ik)},
         {"virtual_residual", batch_float},
         {"virtual", batch_float_array(static_cast<int>(o))},
         {"born", batch_float_array(static_cast<int>(b))},
@@ -143,6 +146,9 @@ MCatNLOChannelIntegrand::MCatNLOChannelIntegrand(
     const FKSSoftVirtual& soft_virtual,
     const FKSCouplingOrders& orders,
     const MCatNLOShowerScale& shower_scale,
+    const std::vector<MCatNLOShowerScale>& real_shower_scales,
+    const nested_vector2<me_int_t>& real_channels,
+    const MCatNLOHEventScale& h_event_scale,
     const MCatNLOColorFlow& color_flow,
     const MCatNLOSpinVector& spin_vector,
     const MCatNLOBorn& mc_born,
@@ -183,6 +189,8 @@ MCatNLOChannelIntegrand::MCatNLOChannelIntegrand(
     _subtraction(subtraction),
     _soft_virtual(soft_virtual),
     _shower_scale(shower_scale),
+    _real_shower_scales(real_shower_scales),
+    _h_event_scale(h_event_scale),
     _color_flow(color_flow),
     _spin_vector(spin_vector),
     _mc_born(mc_born),
@@ -221,6 +229,16 @@ MCatNLOChannelIntegrand::MCatNLOChannelIntegrand(
             std::format(
                 "{}: a real matrix element, a spin leg, real flavors and their Borns "
                 "per configuration of the subtraction and the MC counterterms",
+                WHO
+            )
+        );
+    }
+    if (real_shower_scales.size() != count || real_channels.size() != count ||
+        h_event_scale.configuration_count() != count) {
+        throw std::invalid_argument(
+            std::format(
+                "{}: the shower scales of the real process and of the H events per "
+                "configuration",
                 WHO
             )
         );
@@ -369,6 +387,25 @@ MCatNLOChannelIntegrand::MCatNLOChannelIntegrand(
         throw std::invalid_argument(
             std::format("{}: no Born diagram {}", WHO, channel)
         );
+    }
+    for (std::size_t c = 0; c < count; ++c) {
+        const auto& channels = real_channels.at(c);
+        if (channel >= channels.size() || channels.at(channel) < 0 ||
+            std::cmp_greater_equal(
+                channels.at(channel), real_shower_scales.at(c).channel_count()
+            ) ||
+            real_shower_scales.at(c).particle_count() != _born_particles + 1) {
+            throw std::invalid_argument(
+                std::format(
+                    "{}: configuration {} needs a configuration of its real process "
+                    "for channel {}",
+                    WHO,
+                    c,
+                    channel
+                )
+            );
+        }
+        _real_channels.push_back(channels.at(channel));
     }
     if (reals.empty()) {
         throw std::invalid_argument(std::format("{}: no real matrix elements", WHO));
@@ -710,6 +747,56 @@ NamedVector<Value> MCatNLOChannelIntegrand::build_function_impl(
     Value probne = fb.add(fb.mul(parts.at("probne"), gate), no_gate);
     Value real_h = plus(parts.at("real_h"), gated(parts.at("real_s"), no_gate));
     Value real_s = gated(parts.at("real_s"), gate);
+
+    // the shower scales of the H events where the event exists: the
+    // reference scale of the real process of each configuration along its
+    // configuration of the channel, at the event in the center-of-mass frame
+    // of the Born where MadFKS clusters it (p_ev), then the scale of the H
+    // event
+    Value h_points = fb.nonzero(values.at("weight"));
+    auto at_h = [&](Value value) { return fb.batch_gather(h_points, value); };
+    Value h_index = at_h(fks_index);
+    Value h_momenta = at_h(values.at("momenta"));
+    Value h_x1 = at_h(values.at("born_x1")), h_x2 = at_h(values.at("born_x2"));
+    ValueVec h_split = fb.batch_split_by_index(h_index, static_cast<me_int_t>(count));
+    ValueVec h_references;
+    for (std::size_t c = 0; c < count; ++c) {
+        Value indices = h_split.at(c);
+        Value momenta = fb.batch_gather(indices, h_momenta);
+        Value block_size = fb.batch_size({momenta});
+        Value framed = fb.boost_beam_light_cone(
+            momenta,
+            Value(_h_event_scale.real_masses().at(c)),
+            fb.batch_gather(indices, h_x2),
+            fb.batch_gather(indices, h_x1)
+        );
+        h_references.push_back(
+            _real_shower_scales.at(c)
+                .build_function(
+                    fb,
+                    {framed,
+                     fb.full({_real_channels.at(c), block_size}),
+                     fb.full({0.5, block_size})}
+                )
+                .at("reference_scale")
+        );
+        h_references.push_back(indices);
+    }
+    auto h_event = _h_event_scale.build_function(
+        fb,
+        {h_momenta,
+         at_h(values.at("born_momenta")),
+         h_index,
+         at_h(color_flow),
+         at_h(gate),
+         at_h(shower.at("scale_hard")),
+         fb.batch_merge_by_index(h_references),
+         at_h(repeat(args.at("event_random")))}
+    );
+    Value h_scale = scatter(h_points, h_event.at("scale"), {});
+    Value h_side = fb.batch_scatter(
+        h_points, fb.full({static_cast<me_int_t>(0), batch_size}), h_event.at("side")
+    );
 
     // the luminosity of every flavor group at each kinematics
     auto luminosity = [&](Value x1, Value x2, const NamedVector<Value>& scales) {
@@ -1070,6 +1157,8 @@ NamedVector<Value> MCatNLOChannelIntegrand::build_function_impl(
     for (auto name : {"reference_scale", "scale_min", "scale_max", "scale_hard"}) {
         out.push_back(name, nbody_of(shower.at(name)));
     }
+    out.push_back("h_scales", per_configuration(h_scale));
+    out.push_back("h_sides", per_configuration(h_side));
     out.push_back("virtual_residual", residual);
     out.push_back("virtual", virtual_value);
     out.push_back("born", nbody_born);
@@ -1096,6 +1185,7 @@ NamedVector<Type> mcatnlo_event_types(const MCatNLOChannelIntegrand& integrand) 
     out.push_back("random", integrand.arg_types().at("random"));
     out.push_back("flow_random", batch_float);
     out.push_back("scale_random", batch_float);
+    out.push_back("event_random", batch_float);
     return out;
 }
 
@@ -1107,6 +1197,7 @@ NamedVector<Type> mcatnlo_channel_types(std::size_t random_dim) {
         {"map_det", batch_float},
         {"flow_random", batch_float},
         {"scale_random", batch_float},
+        {"event_random", batch_float},
         {"virtual_random", batch_float},
         {"indices_acc", batch_int},
     };
@@ -1315,9 +1406,10 @@ NamedVector<Value> MCatNLOIntegrand::build_channel_part(
     FunctionBuilder& fb, const NamedVector<Value>& args
 ) const {
     Value batch = args.at("batch_size");
-    Value r = fb.random(batch, static_cast<me_int_t>(_random_dim + 3));
+    Value r = fb.random(batch, static_cast<me_int_t>(_random_dim + 4));
     auto [r_rest, virtual_random] = fb.pop(r);
-    auto [r_flow_rest, scale_random] = fb.pop(r_rest);
+    auto [r_event_rest, event_random] = fb.pop(r_rest);
+    auto [r_flow_rest, scale_random] = fb.pop(r_event_rest);
     auto [random, flow_random] = fb.pop(r_flow_rest);
     Value x = random;
     Value map_det = fb.full({1., batch});
@@ -1335,7 +1427,14 @@ NamedVector<Value> MCatNLOIntegrand::build_channel_part(
     Value indices = fb.nonzero(fb.full({1., batch}));
     return {
         _channel_types.keys(),
-        {random, x, map_det, flow_random, scale_random, virtual_random, indices}
+        {random,
+         x,
+         map_det,
+         flow_random,
+         scale_random,
+         event_random,
+         virtual_random,
+         indices}
     };
 }
 
@@ -1357,6 +1456,7 @@ NamedVector<Value> MCatNLOIntegrand::build_common_part(
         {x,
          args.at("flow_random"),
          args.at("scale_random"),
+         args.at("event_random"),
          virtual_mask,
          virtual_ratio,
          virtual_fraction}
@@ -1371,6 +1471,7 @@ NamedVector<Value> MCatNLOIntegrand::build_common_part(
     result.push_back("random", args.at("random"));
     result.push_back("flow_random", args.at("flow_random"));
     result.push_back("scale_random", args.at("scale_random"));
+    result.push_back("event_random", args.at("event_random"));
     return result;
 }
 

@@ -39,7 +39,8 @@ namespace madspace {
  * A point is a Born and the variables of the radiation, the random numbers of
  * @ref FKSKinematics, which every FKS configuration radiates from. At the
  * Born the integrand draws a color flow (@ref MCatNLOColorFlow) and takes the
- * range of the shower scale (@ref MCatNLOShowerScale). Per configuration the
+ * range of the shower scale (@ref MCatNLOShowerScale), whose hard scale is
+ * that of the S events. Per configuration the
  * real emission and its counterterms (@ref FKSSubtraction with the MC@NLO
  * counterterms), the MC counterterms (@ref MCatNLOSpinVector,
  * @ref MCatNLOBorn, @ref MCatNLOCounterterm) and their split into the S and
@@ -71,6 +72,13 @@ namespace madspace {
  * and the n-body part those of the Born and the collinear counterterm those
  * of its counter-event.
  *
+ * The shower scale of the H event of a configuration is that of
+ * @ref MCatNLOHEventScale, with the reference scale of its real process from
+ * @ref MCatNLOShowerScale along the real configuration of the channel, at
+ * the event in the center-of-mass frame of the Born, where MadFKS clusters
+ * it (p_ev), and the S events where the soft counter-event of the
+ * configuration passes the cuts and the Born has a color flow.
+ *
  * The H event of a configuration and a real flavor sums its lines with that
  * flavor. The S event of a flavor of the Born sums the n-body part of that
  * flavor and the S lines of every configuration whose real flavor has it as
@@ -97,6 +105,9 @@ namespace madspace {
  *   draw of the color flow.
  * - `scale_random` – `float`, shape `(batch,)` – that of the hard shower
  *   scale.
+ * - `event_random` – `float`, shape `(batch,)` – that of the side of the
+ *   color line of g > g g and of the color partner of the mother in the H
+ *   events (`random` of @ref MCatNLOHEventScale).
  * - `virtual_mask` – `float`, shape `(batch,)` – nonzero for the points that
  *   take the virtual.
  * - `virtual_ratio` – `float`, shape `(batch, o)` – @f$r_o@f$ of the virtual
@@ -130,6 +141,10 @@ namespace madspace {
  *   where the Born is not evaluated.
  * - `reference_scale`, `scale_min`, `scale_max`, `scale_hard` – `float`,
  *   shape `(batch,)` – those of @ref MCatNLOShowerScale.
+ * - `h_scales` – `float`, shape `(batch, k)` – the shower scale of the H
+ *   event of each configuration, zero where it has no event.
+ * - `h_sides` – `int`, shape `(batch, k)` – the side of its colors (see
+ *   mcatnlo_event_colors of madspace.nlo.mcatnlo).
  * - `virtual_residual` – `float`, shape `(batch,)` – the part of the weight
  *   from the evaluated virtual (see @ref FKSChannelIntegrand).
  * - `virtual` – `float`, shape `(batch, o)` – the virtual where it is
@@ -165,6 +180,14 @@ public:
      * @param orders           The coupling orders, for the powers of
      *                         @f$g_s@f$.
      * @param shower_scale     The shower scales of the Born.
+     * @param real_shower_scales Per configuration the reference scale of its
+     *                         real process along its configurations, without
+     *                         the boost to the partonic frame.
+     * @param real_channels    Per configuration and Born channel the
+     *                         configuration of its real process that
+     *                         @p real_shower_scales takes (real_from_born_conf,
+     *                         from 0).
+     * @param h_event_scale    The shower scales of the H events.
      * @param color_flow       The draw of the Born color flow.
      * @param spin_vector      The spin vector of the MC counterterms.
      * @param mc_born          The Born of the MC counterterms.
@@ -216,6 +239,9 @@ public:
         const FKSSoftVirtual& soft_virtual,
         const FKSCouplingOrders& orders,
         const MCatNLOShowerScale& shower_scale,
+        const std::vector<MCatNLOShowerScale>& real_shower_scales,
+        const nested_vector2<me_int_t>& real_channels,
+        const MCatNLOHEventScale& h_event_scale,
         const MCatNLOColorFlow& color_flow,
         const MCatNLOSpinVector& spin_vector,
         const MCatNLOBorn& mc_born,
@@ -269,6 +295,9 @@ private:
     FKSSubtraction _subtraction;
     FKSSoftVirtual _soft_virtual;
     MCatNLOShowerScale _shower_scale;
+    std::vector<MCatNLOShowerScale> _real_shower_scales;
+    std::vector<me_int_t> _real_channels;
+    MCatNLOHEventScale _h_event_scale;
     MCatNLOColorFlow _color_flow;
     MCatNLOSpinVector _spin_vector;
     MCatNLOBorn _mc_born;
