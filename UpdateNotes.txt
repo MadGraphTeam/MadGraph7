@@ -36,6 +36,11 @@ ANNOUNCEMENT:
        tools/onia_loop_check.py link with the run-time search paths of the reduction
        libraries (RPATH_LIBS), so that on macOS a shared libcollier.dylib (@rpath
        install name) is found without DYLD_FALLBACK_LIBRARY_PATH.
+   HS: 'install tirust' and 'install ninjars' no longer set CARGO_BUILD_BUILD_DIR, and
+       tools/tirust_env.sh no longer sets it or CARGO_HOME: Cargo's intermediate build
+       files go where the user's CARGO_BUILD_BUILD_DIR or build.build-dir of
+       ~/.cargo/config.toml puts them (site policy on shared build hosts), else into the
+       target directory. CARGO_TARGET_DIR is kept under the installation prefix as before.
    HS: MadLoop: outputs with bound states add to the double-precision accuracy an estimate
        of the rounding of the counterterm interference, epsilon sqrt(sum t^2)/|finite|
        over its terms, which the stability test cannot measure (it does not vary the
