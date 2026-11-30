@@ -2840,3 +2840,277 @@ tata_23p2 = Boundstate(
     texname = 'tata23P2'
 )
 
+
+#=======================================================================
+#  Toponia (madfks_onia: n=1 family, M = 2 m_t = 345.2 GeV, LDME = 1 GeV^(3+2L))
+#=======================================================================
+
+etat_11s01 = Boundstate(
+    pdg_code = 661,
+    name = 'etat(1|1S01)',
+    particles = ['t','t~'],
+    mass = 345.2,
+    principal = 1,
+    spin = 1,
+    orbital = 0,
+    J = 0,
+    color = 1,
+    charge = 0,
+    ldme = 1.0,
+    texname = 'etat11S01'
+)
+
+etat_11s08 = Boundstate(
+    pdg_code = 9961001,
+    name = 'etat(1|1S08)',
+    particles = ['t','t~'],
+    mass = 345.2,
+    principal = 1,
+    spin = 1,
+    orbital = 0,
+    J = 0,
+    color = 8,
+    charge = 0,
+    ldme = 1.0,
+    texname = 'etat11S08'
+)
+
+etat_13s18 = Boundstate(
+    pdg_code = 9960001,
+    name = 'etat(1|3S18)',
+    particles = ['t','t~'],
+    mass = 345.2,
+    principal = 1,
+    spin = 3,
+    orbital = 0,
+    J = 1,
+    color = 8,
+    charge = 0,
+    ldme = 1.0,
+    texname = 'etat13S18'
+)
+
+etat_11p18 = Boundstate(
+    pdg_code = 9966001,
+    name = 'etat(1|1P18)',
+    particles = ['t','t~'],
+    mass = 345.2,
+    principal = 1,
+    spin = 1,
+    orbital = 1,
+    J = 1,
+    color = 8,
+    charge = 0,
+    ldme = 1.0,
+    texname = 'etat11P18'
+)
+
+psit_13s11 = Boundstate(
+    pdg_code = 663,
+    name = 'psit(1|3S11)',
+    particles = ['t','t~'],
+    mass = 345.2,
+    principal = 1,
+    spin = 3,
+    orbital = 0,
+    J = 1,
+    color = 1,
+    charge = 0,
+    ldme = 1.0,
+    texname = 'psit13S11'
+)
+
+psit_11s08 = Boundstate(
+    pdg_code = 9961003,
+    name = 'psit(1|1S08)',
+    particles = ['t','t~'],
+    mass = 345.2,
+    principal = 1,
+    spin = 1,
+    orbital = 0,
+    J = 0,
+    color = 8,
+    charge = 0,
+    ldme = 1.0,
+    texname = 'psit11S08'
+)
+
+psit_13s18 = Boundstate(
+    pdg_code = 9960003,
+    name = 'psit(1|3S18)',
+    particles = ['t','t~'],
+    mass = 345.2,
+    principal = 1,
+    spin = 3,
+    orbital = 0,
+    J = 1,
+    color = 8,
+    charge = 0,
+    ldme = 1.0,
+    texname = 'psit13S18'
+)
+
+psit_13p08 = Boundstate(
+    pdg_code = 9963003,
+    name = 'psit(1|3P08)',
+    particles = ['t','t~'],
+    mass = 345.2,
+    principal = 1,
+    spin = 3,
+    orbital = 1,
+    J = 0,
+    color = 8,
+    charge = 0,
+    ldme = 1.0,
+    texname = 'psit13P08'
+)
+
+psit_13p18 = Boundstate(
+    pdg_code = 9964003,
+    name = 'psit(1|3P18)',
+    particles = ['t','t~'],
+    mass = 345.2,
+    principal = 1,
+    spin = 3,
+    orbital = 1,
+    J = 1,
+    color = 8,
+    charge = 0,
+    ldme = 1.0,
+    texname = 'psit13P18'
+)
+
+psit_13p28 = Boundstate(
+    pdg_code = 9965003,
+    name = 'psit(1|3P28)',
+    particles = ['t','t~'],
+    mass = 345.2,
+    principal = 1,
+    spin = 3,
+    orbital = 1,
+    J = 2,
+    color = 8,
+    charge = 0,
+    ldme = 1.0,
+    texname = 'psit13P28'
+)
+
+ht_11p11 = Boundstate(
+    pdg_code = 10663,
+    name = 'ht(1|1P11)',
+    particles = ['t','t~'],
+    mass = 345.2,
+    principal = 1,
+    spin = 1,
+    orbital = 1,
+    J = 1,
+    color = 1,
+    charge = 0,
+    ldme = 1.0,
+    texname = 'ht11P11'
+)
+
+ht_11s08 = Boundstate(
+    pdg_code = 9961013,
+    name = 'ht(1|1S08)',
+    particles = ['t','t~'],
+    mass = 345.2,
+    principal = 1,
+    spin = 1,
+    orbital = 0,
+    J = 0,
+    color = 8,
+    charge = 0,
+    ldme = 1.0,
+    texname = 'ht11S08'
+)
+
+chit0_13p01 = Boundstate(
+    pdg_code = 10661,
+    name = 'chit0(1|3P01)',
+    particles = ['t','t~'],
+    mass = 345.2,
+    principal = 1,
+    spin = 3,
+    orbital = 1,
+    J = 0,
+    color = 1,
+    charge = 0,
+    ldme = 1.0,
+    texname = 'chit013P01'
+)
+
+chit0_13s18 = Boundstate(
+    pdg_code = 9960011,
+    name = 'chit0(1|3S18)',
+    particles = ['t','t~'],
+    mass = 345.2,
+    principal = 1,
+    spin = 3,
+    orbital = 0,
+    J = 1,
+    color = 8,
+    charge = 0,
+    ldme = 1.0,
+    texname = 'chit013S18'
+)
+
+chit1_13p11 = Boundstate(
+    pdg_code = 20663,
+    name = 'chit1(1|3P11)',
+    particles = ['t','t~'],
+    mass = 345.2,
+    principal = 1,
+    spin = 3,
+    orbital = 1,
+    J = 1,
+    color = 1,
+    charge = 0,
+    ldme = 1.0,
+    texname = 'chit113P11'
+)
+
+chit1_13s18 = Boundstate(
+    pdg_code = 9960023,
+    name = 'chit1(1|3S18)',
+    particles = ['t','t~'],
+    mass = 345.2,
+    principal = 1,
+    spin = 3,
+    orbital = 0,
+    J = 1,
+    color = 8,
+    charge = 0,
+    ldme = 1.0,
+    texname = 'chit113S18'
+)
+
+chit2_13p21 = Boundstate(
+    pdg_code = 665,
+    name = 'chit2(1|3P21)',
+    particles = ['t','t~'],
+    mass = 345.2,
+    principal = 1,
+    spin = 3,
+    orbital = 1,
+    J = 2,
+    color = 1,
+    charge = 0,
+    ldme = 1.0,
+    texname = 'chit213P21'
+)
+
+chit2_13s18 = Boundstate(
+    pdg_code = 9960005,
+    name = 'chit2(1|3S18)',
+    particles = ['t','t~'],
+    mass = 345.2,
+    principal = 1,
+    spin = 3,
+    orbital = 0,
+    J = 1,
+    color = 8,
+    charge = 0,
+    ldme = 1.0,
+    texname = 'chit213S18'
+)
