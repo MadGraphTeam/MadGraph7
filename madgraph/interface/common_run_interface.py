@@ -7736,11 +7736,20 @@ class AskforEditCard(cmd.OneLinePathCompletion):
                 raise Exception( "Your model is identified as not fully supported within MadGraph7.\n" +\
                                  "Your model does not have a SM like running of the strong coupling.")
                         
+            # a bound state (onium) is no particle of the param_card: it is massive
+            # (m1 + m2 of its constituents), its mass is in the onia card
+            onia_card = pjoin(self.me_dir, 'Cards', 'onia_card.dat')
+            onia_pdgs = set()
+            if os.path.exists(onia_card):
+                onia_pdgs = set(abs(int(m.group(1))) for m in re.finditer(
+                    r'(?m)^\s*(-?\d+)\s+\S+\s+#\s*mass for', open(onia_card).read()))
             for pdg in set(list(self.run_card['pt_min_pdg'].keys())+list(self.run_card['pt_max_pdg'].keys())+
                            list(self.run_card['mxx_min_pdg'].keys())): 
                    
                 if int(pdg)<0:
                     raise Exception("For PDG specific cuts, always use positive PDG codes: the cuts are applied to both particles and anti-particles")
+                if int(pdg) in onia_pdgs:
+                    continue
                 if self.param_card.get_value('mass', int(pdg), default=0) ==0:
                     raise Exception("For NLO runs, you can use PDG specific cuts only for massive particles: (failed for %s)" % pdg)
         
