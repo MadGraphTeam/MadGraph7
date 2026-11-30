@@ -10,8 +10,8 @@ has_children: true
 pyAmpliCol turns a model plus one or more process requests into a standalone
 schema-v3 executable artifact. Python owns configuration, model compilation,
 process planning, and artifact generation. Rusticol owns artifact loading,
-physics-aware process selection, optimized f64 execution, profiling, and the
-native ABI.
+physics-aware process selection, optimized f64 tree execution, the one-loop
+runtime and its reductions, profiling, and the native ABI.
 
 This page describes stable public boundaries rather than internal module names.
 
@@ -22,7 +22,7 @@ CLI or typed Python API
 schema-v1 configuration → model IR and process expansion
           │
           ▼
-recurrence / compiled / eager generation
+recurrence / compiled / eager / on-the-fly / one-loop generation
           │
           ▼
 schema-v3 process artifact → Rusticol runtime
@@ -51,7 +51,7 @@ and [Python API](python-api.md).
 
 ## Model boundary
 
-The primary portable user input is serialized JSON model IR. Trusted UFO and
+The primary portable user input is a serialized JSON model. Trusted UFO and
 JSON sources compile into the same canonical representation before process
 planning. A compiled model records particle/anti-particle relations, spin and
 statistics, color representation, mass and width policy, propagators,
@@ -61,7 +61,7 @@ Two model products have different roles:
 
 - a portable compiled-model JSON contains model IR and exact expressions;
 - a `.pyamplicol-model` bundle adds one prepared local-kernel backend for
-  recurrence or eager execution.
+  recurrence, on-the-fly or eager execution.
 
 When higher-point interactions are split into smaller kernels, model compilation
 also reduces their internal auxiliary currents. It examines every consuming
@@ -79,8 +79,10 @@ by a complex unit does not round it to binary64. This preserves cancellations
 when the same process output is evaluated with double-double or arbitrary
 precision.
 
-The hand-written built-in Standard Model is a compatibility model. Its aliases
-and optimized kernels do not define generic UFO/JSON behavior. Unsupported
+The hand-written built-in models (`built-in-sm`, `built-in-sm-heft`) are
+compatibility models. Their aliases and optimized kernels do not define generic
+UFO/JSON behavior. The package also ships the loop models `loop_sm`,
+`loop_qcd_qed_sm` and `loop_qcd_qed_sm_Gmu` as UFO sources. Unsupported
 model features fail during preflight with structured diagnostics rather than
 falling back to built-in assumptions.
 
@@ -100,16 +102,21 @@ stable IDs.
 
 See [Process Selection and Permutations](process-selection-and-permutations.md).
 
-## Four generation lanes
+## Four tree generation lanes
 
-All lanes implement the same public process artifact and runtime result:
+All tree lanes implement the same public process artifact and runtime result:
 
 - **recurrence** writes current-recursion schedules over prepared local
   kernels;
 - **compiled** writes process-local stage evaluators;
-- **eager** writes compact DAG invocation tables over prepared local kernels;
+- **eager** (being deprecated) writes compact DAG invocation tables over prepared
+  local kernels;
 - **on-the-fly** writes a compact process seed and builds the selected query
   family on first use.
+
+One-loop requests (Born-interfered virtuals and loop-induced processes) have one
+lane of their own, **loop_recurrence**, with its own runtime result
+([one-loop runtimes](runtime-and-selectors.md#virtual-one-loop-artifacts)).
 
 Reusable contracted recurrence artifacts also carry one all-helicity
 physical-colour plan and a compact per-helicity row-group dispatch. The
@@ -117,7 +124,8 @@ support metadata is used only during cold selector binding; warmed execution
 runs the selected rows directly. On-the-fly does not carry that recurrence
 companion: it builds and retains the requested family from its compact seed.
 
-The evaluator backend is a separate dimension: JIT, C++, or assembly. The
+The evaluator backend of the tree lanes is a separate dimension: JIT, C++, or
+assembly (one-loop generation uses JIT). The
 default direct JIT stores a SymJIT application. Prepared recurrence/eager/OTF
 JIT kernels use the portable O2 storage contract.
 
@@ -151,8 +159,11 @@ audit is available when wanted; it is not repeated on every normal load.
 Artifacts are executable and must come from a trusted producer. Internal
 consistency hashes do not establish publisher identity.
 
-Generated artifact formats intentionally have no automatic compatibility shim.
-An old identity contract or runtime ABI fails with regeneration guidance.
+Generated artifact formats have no compatibility shim. An artifact of another
+package version or with any other format number, and a prepared-model bundle with
+another runtime physics version or format, is refused with a message that asks to
+regenerate it
+([what is compared](artifacts-and-portability.md#artifacts-and-prepared-models-of-earlier-builds)).
 
 See [Artifacts and Portability](artifacts-and-portability.md).
 
@@ -167,10 +178,11 @@ Rusticol core is Python-independent. It:
 - exposes resolved physical metadata;
 - applies atomic model-parameter updates;
 - measures runtime and native attribution;
-- implements C ABI version 1.
+- implements the tree C ABI, version 1 (the loop SDK adds the one-loop C ABI,
+  version 2).
 
 The PyO3 extension and C ABI are boundary layers over the same core. The wheel
-also owns a header-only C++ wrapper, a Fortran module source, a dependency-free
+also owns header-only C++ wrappers, Fortran module sources, a dependency-free
 safe Rust wrapper, the static C ABI archive, and target link metadata.
 
 One runtime handle has mutable parameter and warning state and is not
@@ -179,8 +191,9 @@ concurrently reentrant. Independent handles may run concurrently.
 ## Native SDK and generated APIs
 
 Binary wheels contain a target-specific static SDK discovered with
-`rusticol-config`. Generation can emit an `API/` bundle with Python, C11,
-C++17, Fortran 2008, and Rust 2021 standalone checks.
+`rusticol-config`. Generation of a tree artifact can emit an `API/` bundle with
+Python, C11, C++17, Fortran 2008, and Rust 2021 standalone checks; a one-loop
+artifact has none.
 
 All five drivers support:
 
@@ -190,12 +203,16 @@ All five drivers support:
 - resolved evaluation and explicit comparison with the optimized total.
 
 Python supports precision-controlled exact evaluation when retained expressions
-permit it. Native APIs expose f64 only.
+permit it. The native tree calls are f64 only; the one-loop C ABI and its
+wrappers (`rusticol_virtual.h`) also evaluate in double-double and arbitrary
+precision.
 
-Opt-in [Born Correlations](../correlators.md) use a separate Python exact
-executor over retained Symbolica states, with full-colour direct compiled
-amplitudes. This includes requests at precision 16; the native ABI and generated
-standalone drivers remain ordinary total/resolved evaluation interfaces.
+On tree artifacts, opt-in [Born Correlations](../correlators.md) use a separate
+Python exact executor over retained Symbolica states, at LC, NLC, full and strict
+colour, also at precision 16, and the native ABI has its own binary64 correlated
+calls. On one-loop artifacts, correlations run on the native loop runtime. The
+generated standalone drivers remain ordinary total/resolved evaluation
+interfaces.
 
 See [Native APIs](native-apis.md).
 
@@ -211,8 +228,10 @@ Symbolica's effective license state and records resource clamps.
 The default JIT artifact embeds a direct SymJIT application. Rusticol loads and
 executes that f64 state without importing Symbolica or applying its generation-
 time license/resource policy. Compatible precompiled C++/ASM payloads are also
-Symbolica-independent at f64. Generating any of those payloads still uses
-Symbolica.
+Symbolica-independent at f64. One-loop artifacts run their stored SymJIT
+applications at f64, with a few
+[exceptions](symbolica-and-licensing.md#which-operations-need-symbolica).
+Generating any of those payloads still uses Symbolica.
 
 See [Symbolica and Licensing](symbolica-and-licensing.md).
 
@@ -220,7 +239,8 @@ See [Symbolica and Licensing](symbolica-and-licensing.md).
 
 Portability is authenticated from the complete executable content:
 
-- compiled all-JIT O1/O2 artifacts may use the `portable-64le` target and
+- compiled all-JIT O1/O2 artifacts, recurrence, on-the-fly and eager artifacts with
+  a prepared JIT O2 pack, and one-loop artifacts use the `portable-64le` target and
   rebuild native code on a supported receiving host;
 - JIT O0/O3, C++, ASM, and explicitly native-architecture payloads remain
   target-specific;

@@ -378,7 +378,7 @@ The execution mode is selected in `[evaluator]`:
 
 ```toml
 [evaluator]
-execution_mode = "recurrence" # or compiled, eager, on-the-fly
+execution_mode = "recurrence" # default auto; or compiled, eager, on-the-fly
 ```
 
 or on the generation command line:
@@ -395,9 +395,9 @@ model-specific kernels, prepared once and shared by several process outputs.
 
 | Mode | What generation stores | What happens after loading | Natural starting point |
 | --- | --- | --- | --- |
-| `recurrence` | An ordered recipe for building and combining currents | The loaded calculator follows that stored recipe for each batch | General-purpose default with a prepared model |
+| `recurrence` | An ordered recipe for building and combining currents | The loaded calculator follows that stored recipe for each batch | What `auto` takes for an ordinary tree; needs a prepared model |
 | `compiled` | Machine-code stages compiled for the complete process graph | Those process-specific stages evaluate each batch | More generation work in exchange for the broadest process-wide optimization |
-| `eager` | A compact list of calls to prepared model kernels | The loaded calculator makes those calls directly | Usually the quickest materialized output to generate and load |
+| `eager` (being deprecated) | A compact list of calls to prepared model kernels | The loaded calculator makes those calls directly | Existing eager workflows only |
 | `on-the-fly` (OTF) | A compact process recipe, not a ready-to-run selected family | The first selected request constructs one family and retains it in memory | Compact LC output when one selected family dominates many later calls |
 
 The choice changes where work and storage occur, not the meaning of LC, NLC,
@@ -406,8 +406,8 @@ across modes within the stated numerical tolerance.
 
 ### Recurrence
 
-Recurrence is the default and the closest stored representation to the
-physical current recursion. Generation writes a compact, checked schedule of
+Recurrence is what the default `auto` takes for an ordinary tree request (LC, NLC
+or full colour), and the closest stored representation to the physical current recursion. Generation writes a compact, checked schedule of
 which currents to build and in what order; numerical evaluation follows it
 through the model's prepared kernels. It supports LC, NLC, and full colour,
 reusable runtime selectors, and optional generation specialization. Large
@@ -426,6 +426,8 @@ JSON/UFO model description without a separately prepared kernel package. It
 supports LC, NLC, full colour, reusable selectors when coverage is complete,
 and generation-specialized outputs.
 
+It is also the mode of the strict and N_c-graded accuracies.
+
 Choose it when process-local compilation is desirable, when comparing a
 specialized baseline, or when no prepared model bundle exists.
 
@@ -434,11 +436,13 @@ specialized baseline, or when no prepared model bundle exists.
 Eager mode stores compact tables saying which prepared model kernel to call,
 with which inputs, and how to combine its result. It does less process-wide
 compilation and is usually the quickest materialized mode to generate and
-load. Like recurrence and compiled mode, it supports LC, NLC, full colour,
-complete runtime selection, and optional generation specialization.
+load. It serves LC, NLC and full colour with complete runtime selection.
 
-Choose it when fast materialized generation/load matters and a prepared model
-is available.
+Eager is being deprecated. It refuses, with a typed error, some colour-sector
+subsets, several colour-singlet topologies, the FFT contraction, strict and graded
+colour and squared-coupling-order splits
+([the list](generation-modes-and-evaluators.md#eager)). Use recurrence, compiled
+or OTF for new work.
 
 ### On-the-fly
 
@@ -640,20 +644,20 @@ family, and the old parameter values are not silently reused.
 
 Python `runtime.clear()` discards the OTF family, prepared process state, and
 temporary workspace while keeping the process output and the latest parameter
-values loaded. In recurrence, compiled, and eager modes, `clear()` is a no-op
-because they do not have the corresponding OTF family cache.
+values loaded. In recurrence mode it drops the warmed helicity-selector data; in
+compiled and eager modes it is a no-op. It also clears a correlated evaluator that
+was used, and on a one-loop artifact the native executors.
 
 ## A practical decision sequence
 
-1. Decide the colour accuracy from the physics question: `lc`, `nlc`, or
-   `full`.
+1. Decide the colour accuracy from the physics question: `lc`, `nlc`, `full`, or
+   the strict accuracies (compiled mode, chosen by `auto`).
 2. For recurrence, eager, or compiled LC output, decide which slice is repeated
    most often:
    one-flow/helicity-sum suggests `topology-replay`; all-flow/one-helicity
    suggests `all-flow-union`.
-3. Start with recurrence for a reusable prepared-model output. Use eager when
-   the time to generate and load a ready-to-run output is the priority, and
-   compiled when process-wide compilation or a raw JSON/UFO model is needed.
+3. Keep `auto` (recurrence) for a reusable prepared-model output. Use compiled when
+   process-wide compilation or a raw JSON/UFO model is needed.
 4. Consider OTF when a compact process output and one dominant LC selection
    outweigh an expensive first construction. Keep the same loaded runtime
    alive so later calls reuse it.

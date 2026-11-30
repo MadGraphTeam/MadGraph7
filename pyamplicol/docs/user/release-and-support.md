@@ -7,18 +7,21 @@ parent: "Profiling and Benchmarking"
 
 # Release and Support
 
-pyAmpliCol 1.0.0 is the software release accompanying the official arXiv
-publication, *pyAmpliCol: fast tree-level matrix elements*. Binary wheels and a
-source distribution are available on [PyPI](https://pypi.org/project/pyamplicol/).
+pyAmpliCol generates and evaluates tree-level and one-loop matrix elements. Its
+tree-level version, released as 1.0.0, is described in *pyAmpliCol: fast
+tree-level matrix elements*, [arXiv:2610.10729](https://arxiv.org/abs/2610.10729);
+a paper on the one-loop extension is forthcoming. Binary wheels and a source
+distribution are available on [PyPI](https://pypi.org/project/pyamplicol/).
 This page records the supported release boundary and explains how to report a
 problem.
 
 ## Current release boundary
 
-Version `1.0.1` is represented by the immutable
-[`v1.0.1` source snapshot](https://github.com/MadGraphTeam/pyamplicol/tree/v1.0.1),
-the [GitHub release](https://github.com/MadGraphTeam/pyamplicol/releases/tag/v1.0.1),
-and [PyPI release](https://pypi.org/project/pyamplicol/1.0.1/). Its validated
+Version `1.0.3` is the current release: the
+[`v1.0.3` source snapshot](https://github.com/MadGraphTeam/pyamplicol/tree/v1.0.3)
+and the [PyPI release](https://pypi.org/project/pyamplicol/1.0.3/), built from a
+later commit of `main` that changes documentation and the package summary, with
+their tests, and no code. Its validated
 inventory is one source distribution and three `cp311-abi3` wheels:
 
 - macOS 11 or newer on Apple silicon;
@@ -31,15 +34,99 @@ Python, C11, C++17, Fortran 2008, and Rust 2021 APIs. It also runs a CPython
 3.14 abi3 smoke test, source preflight, and independent Fortran physics oracle.
 Publication uploads these already validated files without rebuilding them.
 
-Version 1.0.1 uses published Symbolica 3.0.0, SymJIT 2.26.4 and
-ufo-model-loader 1.0.0, as recorded in the dependency lockfiles. No local
-dependency source patches or unpublished wheels are needed.
+Version 1.0.3 needs no unpublished Python package: every Python dependency is an
+exact version from PyPI. The wheels contain the native code. A source build takes
+SymJIT 2.28.5 and the other Rust crates from crates.io and six Git sources at the
+exact revisions of `Cargo.lock`
+([dependencies](https://github.com/MadGraphTeam/pyamplicol/blob/main/dependencies/README.md)).
 
 ## 1.0.3 release
 
-The 1.0.3 tag was moved to the main that combines the
-multi-threaded runtime, the check verdicts and the changes below; "the earlier
-1.0.3 tag" is its first position.
+This section describes the code of the tag `v1.0.3`, which the PyPI release
+carries. Coming from 1.0.1, the previous release on PyPI, read the
+[1.0.2 section](#102-release) too: it introduces the one-loop matrix elements. The
+tag was moved: "the earlier 1.0.3 tag" below is its first position.
+
+**When upgrading.**
+
+- **Regenerate every artifact and prepare every model again.** Artifacts, prepared
+  `.pyamplicol-model` bundles and saved compiled models of earlier builds,
+  the earlier 1.0.3 tag included, are refused with a message that says so; nothing
+  is converted
+  ([what is compared](artifacts-and-portability.md#artifacts-and-prepared-models-of-earlier-builds),
+  [Troubleshooting](troubleshooting.md#an-artifact-from-an-earlier-build-is-refused)).
+- **Move off the eager mode.** It is being deprecated; what it does not serve is a
+  typed error. Use `recurrence`, `compiled` or `on-the-fly`.
+- **Expect new refusals** where a value would be wrong, each with a key and a
+  remedy: `cms-five-flavour-massive-b`, `cms-model-helper`,
+  `cms-revived-coupling`, `counterterm-parameter-branch`, `model-helper`,
+  `restriction-card-entries`, and a run-time binding that changes a value the
+  generation specialised on.
+
+**Values that change.** Each of these was served without a message before:
+
+- Trees with a three-gluon vertex and a coloured particle with a width, in every
+  mode: the complete vertex is always used. Spin-summed values were up to 3e-5
+  off (`t t~ > u u~ g z`), one helicity up to 6e-3, and depended on the order of
+  the legs; they equal MadGraph now. A spin-correlation vector on a gluon that is
+  not transverse gave a value up to a third off (`g g > g g`).
+- Colour-correlated artifacts generated at LC or NLC: their ordinary value
+  (`evaluate`) was the full-colour one. The correlated values were right.
+- `process.reference_color_order`: it changed values in the compiled mode at
+  every accuracy and in the recurrence mode at leading colour. It now only
+  relabels.
+- A massive fermion in the initial state: tree values above binary64 (up to 12 %
+  off, `b~ t > w+ h`) and one-loop values in double-double and arbitrary
+  precision (up to 99 % off, `g b > t w-`); in binary64, a fermion very close to
+  the beam axis.
+- The electroweak loop models at real masses inside unphysical mass windows (for
+  example a top at 82 GeV with a 4.7 GeV bottom): 1.5 to 2.8 % on `g g > t t~`
+  with QED corrections.
+- Complex-mass requests with a massive bottom on the five-flavour electroweak
+  models: 17 to 56 % off Recola. They are refused now; the strong corrections and
+  a massless bottom stay served
+  ([One-loop QCD+QED](electroweak-and-madloop.md)).
+- A run-time binding at which a counterterm changes form (`MB = 0` on an artifact
+  generated with `MB` nonzero) gave a NaN or the other form's value; it is refused
+  now (`counterterm-parameter-branch`).
+- Built-in SM and SM+HEFT: below.
+
+**What is new.**
+
+- Tree results split by squared coupling order (`evaluate_orders`) in the
+  compiled and on-the-fly modes too; built-in SM requests whose Born amplitudes
+  have several coupling orders, in every mode.
+- Tree processes that were refused: massless fermion lines through a massive
+  fermion (`b b~ > w+ w-`, `u b > d t`), colour flows that vanish for some or all
+  helicities (`c d > u s`, `u u~ > d d~` at `QCD = 0`), also with colour
+  correlations, and identical-flavour four-quark processes at `QCD = 0`.
+- `NoTreeDiagramError` and `RequestFilterError` say why a tree request has no
+  diagram; `process.max_quark_lines` and every other filter act in every mode, on
+  every model and at one loop; `pyamplicol model processes` lists exactly what
+  generation does.
+- One loop: leading colour with fixed decimal parameters, the automatic colour
+  catalogue at LC and NLC, appending to an artifact, helicity and colour-flow
+  selections of a process named in another leg order. A multiprocess generation
+  releases each subprocess once it is written.
+- One loop in the complex-mass scheme (`[loop.model.scheme] mass_scheme =
+  "complex-mass"`), with typed refusals outside its domain
+  ([Configuration](configuration.md#complex-mass-scheme)).
+- A notice where a `[QCD]` request is not the complete order-alpha_s correction
+  ([Configuration](configuration.md#what-a-qcd-request-contains)).
+- A loop-induced stability estimate that is first order in the cancellation
+  (`stability_checks.floor_weight`): fewer right values are flagged.
+- Long-lived processes: compiled code is freed when a runtime is dropped (SymJIT
+  2.28.5), and exhausted memory maps are a typed `ResourceExhaustedError`.
+
+**Known limits.**
+
+- An evaluation without stability checks makes no statement about its accuracy;
+  binary64 loses digits in strongly forward scattering and strongly boosted frames
+  ([Configuration](configuration.md#accuracy-of-a-binary64-evaluation)).
+- Artifacts, prepared bundles and compiled models of earlier builds are not read
+  (above).
+- Generation in the compiled mode keeps about 24 memory mappings per artifact in
+  the process (the SymJIT inside the Symbolica Python package).
 
 **The one-loop runtime uses its threads.** Until now the reduction, most of
 a one-loop call's time, ran on one thread whatever `threads` allowed: 8
@@ -227,12 +314,8 @@ at rounding level for every process with a massive external leg (the masses
 are now the exact bound ones, no longer re-derived from the stored point:
 173.00000000000003 became 173): a profile's points before and after this
 change are not the same bits, so the shards of one profiled row must all be
-drawn by the same version. **Artifacts with an external mass fixed to another
-value than the model's must be regenerated**: the Python runtime refuses to
-load one (its stored validation point is measured against the masses it
-binds) and the standalone flat-point drawer refuses its record; the native
-SDKs' open does not check (a known gap, to follow), and stream files of the
-stored benchmark tool keep their own momenta and parameters.
+drawn by the same version. The stream files of the stored benchmark tool keep
+their own momenta and parameters.
 
 **NinjaRS no longer loses a lane's digits silently.** At ordinary phase-space
 points a few NinjaRS reduction lanes lost most of their binary64 digits to
@@ -278,11 +361,10 @@ the earlier 1.0.3 tag); given up: a lane that loses more than about 100 bits and
 not zero comes back ~0 uncertified instead of being recovered at arbitrary
 precision; a rescue policy (never met on an uncertified result) escalates
 such a point to a higher carrier or returns it uncertified with the reason
-(its stall rule can keep an uncertified level). The checks that read such
-lanes (`pyamplicol check`'s Ward and pole rows and probes, the stored-process
-checks) test their residue together with the lanes' reducer-stated absolute
-bounds: a row the bounds cannot decide is `inconclusive` (exit code 4), never
-a pass. Each point records what the
+(its stall rule can keep an uncertified level). `pyamplicol check` and the
+generation-time probes judge such lanes by the rule above (R < K P); the
+repository's stored-process checks test their residue together with the lanes'
+reducer-stated absolute bounds. Each point records what the
 reduction rescued (`VirtualLaneDiagnostic.reduction_rescue`; `profile`'s
 `reduction_rescue_lanes`, `reduction_rescue_carrier` and the backend totals
 `reduction_rescued_*`).
@@ -310,9 +392,6 @@ rescue and its NinjaRS-reduced points are marked uncertified.
 
 Fixed: the UMAMI one-loop provider aborted a whole bulk call when one row was
 returned best-effort.
-
-Dependencies: NinjaRS `e1d94412` (main after alphal00p/ninjars#23); the other
-pins and the Python dependencies are those of the earlier 1.0.3 tag.
 
 **Changed default: a refused point no longer interrupts a run.** A one-loop
 evaluation now returns, by default (`on_failure="best-effort"`; CLI
@@ -375,9 +454,10 @@ estimate is an estimate, not a bound: strongly suppressed helicity rows near
 exactly forward kinematics can be served beyond their own 1e-5 (see
 [Python API](python-api.md), "Near-forward accuracy"). An explicitly
 requested backend that cannot serve a call is refused, never switched; every
-lane records the requested and effective backend and the reason. TIRust's
-target accuracy is `evaluation.reduction_target` (default 1e-5 relative per
-point). `evaluation.reduction_unchecked = true` (Python
+lane records the requested and effective backend and the reason. The target
+accuracy of TIRust, of NinjaRS's cancellation rescue (per lane, the target / 64)
+and of `pyamplicol check` (its default tolerance) is
+`evaluation.reduction_target` (default 1e-5 relative per point). `evaluation.reduction_unchecked = true` (Python
 `reduction_unchecked=`, CLI `--reduction-unchecked`) is a timing mode
 without the backends' acceptance and refusal checks and without an accuracy
 certificate; it is off by default, so the backends' own checks stay on.
@@ -417,9 +497,9 @@ Refusal texts name their cause (for example "box mu-expansion conditioning:
 predicted error ..., allowed <= ..."). In arbitrary precision a NinjaRS
 point whose lanes kept too few tracked bits fails. How these safeguards fit
 together: [Python API](python-api.md#the-stability-machinery-end-to-end).
-Evaluations no longer depend on what the process did before: after an
-in-process generation or a state import they equal a fresh process bit for
-bit. Large artifacts load much faster: the 8-gluon g g > g g g g g g loads
+One-loop evaluations of a stored artifact no longer depend on what the process
+did before: after an in-process generation or a state import they equal a fresh
+process bit for bit. Large artifacts load much faster: the 8-gluon g g > g g g g g g loads
 in 1.5 to 3 minutes and 10 to 15 GiB, against about 20 minutes and 23 GiB
 before.
 Full-colour and next-to-leading-colour Born-interfered virtuals take a
@@ -437,14 +517,15 @@ every core as before. See [Configuration](configuration.md#runtime-options).
 
 `pyamplicol check` runs the pole (Catani; finiteness for loop-induced
 processes), Ward and Goldstone checks of a one-loop run card or artifact,
-regenerated in memory, escalating undecided rows to double-double and
-arbitrary precision. Ward rows of a request with electroweak loop
-corrections and an on-shell zero-width external massive quark read "not
-applicable": the identity of that check is not guaranteed there. See
+regenerated in memory, escalating the rows binary64 does not decide to
+double-double and, for Born-interfered processes, arbitrary precision. Every Ward row is judged: a request with electroweak loop
+corrections and an unstable external particle of zero width (a top above
+MW + MB) fails its finite Ward cells with a hint that names the particle,
+although its values are right; check it on a spectrum where it is stable. See
 [Command-line interface](command-line-interface.md#check). Four one-loop
 examples ship with the package (`loop_uux_ttxgg`, `loop_uux_ddxepem`,
 `loop_gg_zgg` and `loop_gg_epemmpmm`, the last two loop-induced), see
-[Examples](../../examples/README.md#one-loop-examples) and
+[Examples](https://github.com/MadGraphTeam/pyamplicol/blob/main/examples/README.md#one-loop-examples) and
 [Build a wheel from a checkout and run the loop examples](installation.md#build-a-wheel-from-a-checkout-and-run-the-loop-examples).
 
 In 1.0.2, storing a one-loop request whose Born couplings, as its scaleless
@@ -478,15 +559,6 @@ through W vertices, on b quarks.
   MadGraph for these processes. Processes with no internal Higgs on a top
   line are unchanged.
 
-Artifacts of affected processes generated by earlier releases or
-development builds keep their old values: regenerate them. When in doubt,
-regenerate every built-in SM artifact with a top-quark line. The Python
-`Runtime.load` warns that such an artifact "was generated with another
-built-in SM source" and still loads it with its old values, for
-reproducibility. The C, C++, Fortran and Rust clients print no warning: they
-load and evaluate it silently with the old values (see
-[Native APIs](native-apis.md#built-in-sm-artifacts-from-earlier-releases)).
-
 **Built-in SM + HEFT: an internal Higgs at the effective gluon vertex.**
 
 - Gluons fusing into an internal Higgs that decays into colour singlets
@@ -501,15 +573,11 @@ load and evaluate it silently with the old values (see
     `g g > t t~` was 14/9 of MadGraph's);
   - the recurrence and on-the-fly modes dropped it.
 
-  These trees are now served at LC, NLC and full colour, equal to MadGraph,
-  as "lines-and-traces" colour sectors (open lines times closed gluon
-  traces, or closed traces alone, `g g > g g` at `HIG = 2`): by the
-  recurrence and on-the-fly modes for every shape, by the compiled mode for
-  closed traces of two gluons (one beside open lines, up to two without one;
-  the other shapes are refused there with a typed error naming them). The
-  eager mode, which is being deprecated, refuses these requests where it
-  does not serve them; recurrence, on-the-fly and compiled serve them. The
-  colour-correlated builder refuses closed traces, typed, for now.
+  These trees are now served at LC, NLC and full colour, equal to MadGraph, as
+  "lines-and-traces" colour sectors (open lines times closed gluon traces, or
+  closed traces alone, `g g > g g` at `HIG = 2`), by the recurrence, on-the-fly
+  and compiled modes for every shape, with their colour-correlated matrix
+  elements. The eager mode refuses the shapes it does not serve.
 - Compiled NLC of three gluons alone (`g g > h g`, `z z > g g g`): the entry
   between the two orientations of the trace was `-N_c` instead of `-2 N_c`;
   those NLC values were low (12.5 % for `z z > g g g`) and are corrected.
@@ -517,16 +585,17 @@ load and evaluate it silently with the old values (see
   another quark line (`d d~ > t t~ g`; with no external gluon,
   `u u~ > d d~ t t~`, where the compiled value was half MadGraph's) was
   dropped by the compiled and eager modes, giving a wrong value without a
-  message. These modes now refuse
-  it, and the recurrence and on-the-fly modes serve it, equal to MadGraph.
+  message. The recurrence, on-the-fly and compiled modes serve it, equal to
+  MadGraph; the eager mode refuses it.
 - The default (minimal) coupling-order policy now works within each order's
   UFO `expansion_order`, as MadGraph does: an amplitude carries at most that
   power of the order unless the request names a higher limit. Of the shipped
   and packaged models only the HEFT order `HIG` (expansion order 1) declares
   one; a default `t g > t g g` on `built-in-sm-heft` is now its QCD tree.
-- Artifacts of such requests generated by earlier releases keep their wrong
-  values: regenerate them. The model itself is unchanged, so neither the
-  Python reader nor the native clients warn about them.
+- `HIG` has hierarchy 2, as in MadGraph's `heft`: a default request with both a
+  Yukawa and an effective-vertex route (`t t~ > h g`, `b b~ > h g`, `t g > t h`,
+  `g g > h t t~`) keeps both. Before, it kept the effective vertex alone
+  (`t t~ > h g`: 8.4e-4 instead of 3.05 at a test point).
 
 **Command-line output: tables only, progress everywhere, Ctrl-C safe.**
 Every command prints its tables and short status lines only (the table
@@ -542,27 +611,26 @@ nothing. Value tables print
 an explicit `+` on positive values. `profile`: one-line backend names (`*`:
 the default), a lean runtime table that times best-effort points as served,
 the distribution of failure causes under the tables (`failure_causes` in
-`--json`), and `--stability` over 1000 points by default on `--n_core`
-worker processes (default 10; `benchmark.n_core`) with an estimated time to
-completion.
+`--json`), and `--stability` on `--n_core` worker processes (default 10;
+`benchmark.n_core`), by default over as many points as one minute per worker
+affords (at least 5; `--stability-points` fixes the number), with an estimated
+time to completion.
 
-Version `1.0.3` uses the Python dependencies of 1.0.2 (Symbolica 3.0.3
-from PyPI, SymJIT 2.28.5, ufo-model-loader 1.0.1). The native code builds
+Version `1.0.3` uses Python Symbolica 3.0.3 from PyPI, ufo-model-loader 1.0.1
+and SymJIT 2.28.5. The native code builds
 Symbolica from symbolica-dev/symbolica's `community` branch (`d0424f9e`),
 NinjaRS and oneloopmaster at newer commits of their `main` branches (their
 sources pinned on that revision), and TIRust
 ([huashengshao/TIRust](https://github.com/huashengshao/TIRust)) at a pinned
 commit, linked by the default cargo feature `tir`; see
-[dependencies/README.md](../../dependencies/README.md). With Python Symbolica
+[dependencies/README.md](https://github.com/MadGraphTeam/pyamplicol/blob/main/dependencies/README.md). With Python Symbolica
 3.0.3 from PyPI, results of the Python API can depend on what else was
 generated in the same Python process (about 1e-30 relative normally, amplified
 at nearly degenerate 2 -> 2 kinematics): generate each artifact in a fresh
-process where that matters. The Community build of the pinned `community` revision (`d0424f9e`) shows the
-same in double-double and arbitrary precision (about 5e-29 relative). Saved Symbolica evaluator states are stored in the envelope every Python
-Symbolica since 3.0.3 reads. Process artifacts load only in the version that wrote them:
-artifacts written by 1.0.2 are refused by 1.0.3, regenerate them. The model
-compiler version is unchanged (17), so prepared `.pyamplicol-model` bundles
-written by 1.0.2 still load.
+process where that matters. The Community build of the pinned `community` revision
+(`d0424f9e`) shows the same in double-double and arbitrary precision (about 5e-29
+relative). Saved Symbolica evaluator states are stored in the envelope every
+Python Symbolica since 3.0.3 reads.
 
 Version `1.0.2` was not published on PyPI and has no tag; its content is part
 of 1.0.3.
@@ -587,9 +655,7 @@ mode counted every W W photon and W W Z vertex twice; and the lepton and
 neutrino currents, the electroweak exchange between quark lines and the
 H H V V and four-Higgs contacts were incomplete. Artifacts written by 1.0.1
 are refused by 1.0.2, whose runtime admits only artifacts of its own package
-version: regenerate them. A 1.0.2 artifact generated with a built-in SM
-source from before these fixes (a development build) loads with a warning
-and keeps the old values. See
+version: regenerate them. See
 [Built-in Standard Model](models-and-processes.md#built-in-standard-model).
 
 Four-quark HEFT trees on `built-in-sm-heft` and on UFO HEFT models were too
@@ -601,7 +667,8 @@ factors with identical quark flavours or more gluons (1.36 for
 
 Processes with one initial particle (1 -> n decays, `t > b w+`) are served
 at tree level on UFO models and on the built-in SM (`z > e+ e-`), and at one
-loop on the loop models; decay chains and loop-induced decays are refused.
+loop on the loop models; decay chains are refused (loop-induced decays, refused
+then, are served in 1.0.3).
 Mechanical hard-coded limits were lifted: the loop rank is the reduction
 backend's; the colour-FFT degree, grouping factors and flavour mappings,
 charges (now exact rationals) and full-colour N_c powers are uncapped; and
@@ -613,7 +680,7 @@ settings
 Version `1.0.2` uses Python Symbolica 3.0.3 from PyPI (or a Symbolica
 Community build of symbolica-dev's `community` branch with
 symbolica-dev/symbolica#163), and the native code builds Symbolica from that
-branch and pull request at a pinned revision. It also uses SymJIT 2.28.5,
+branch and pull request at a pinned revision. It also uses SymJIT 2.28.3,
 ufo-model-loader 1.0.1, and NinjaRS and oneloopmaster from their `main`
 branches for the one-loop reduction. Tree and one-loop process artifacts
 load only in the version that wrote them, and the model compiler version is
@@ -636,6 +703,9 @@ expansion now enumerates multisets and drops candidates that violate a charge
 conserved by every vertex, which renumbers the process IDs of compiled-model
 multiprocess requests. Artifacts written by 1.0.1 declare the new payload and
 require a 1.0.1 runtime. See [Process Grouping](process-grouping.md).
+
+Version `1.0.1` uses published Symbolica 3.0.0, SymJIT 2.26.4 and
+ufo-model-loader 1.0.0.
 
 ## 1.0.0 release
 
@@ -731,15 +801,16 @@ This keeps the tested and published bytes identical without adding a second
 release build.
 
 GitHub workflow history is available under
-[Actions](https://github.com/MadGraphTeam/pyamplicol/actions), and tagged source
-snapshots under [Releases](https://github.com/MadGraphTeam/pyamplicol/releases).
+[Actions](https://github.com/MadGraphTeam/pyamplicol/actions), and source
+snapshots under [Tags](https://github.com/MadGraphTeam/pyamplicol/tags).
 
 ## Compatibility promises
 
 - The public Python API is versioned and documented in the repository's API
   contract.
-- The native public boundary is C ABI version 1; C++, Fortran, and safe Rust
-  wrappers sit on that ABI.
+- The native public boundary is C ABI version 1 for trees and version 2 for
+  one-loop artifacts (`rusticol_abi_version`, `rusticol_virtual_abi_version`);
+  C++, Fortran, and safe Rust wrappers sit on these ABIs.
 - Run cards use schema version 1 and reject unknown fields.
 - Current process artifacts use schema version 3 and the current runtime
   identity/ABI contract.

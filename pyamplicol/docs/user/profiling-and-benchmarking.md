@@ -77,8 +77,7 @@ current resident size at the start of the profiled region through
 `/proc/self/clear_refs`, so it is the region's own peak. On macOS and the BSDs
 (`getrusage` `ru_maxrss`), and where the reset is refused, only the process
 lifetime's peak is known: it is the region's when the region raised it, else
-the row shows the bound, `<= 2.21 GiB`. The tree runtime profile is binary64
-only; a loop artifact's profile shows `peak RAM` per backend as a column of
+the row shows the bound, `<= 2.21 GiB`. A loop artifact's profile shows `peak RAM` per backend as a column of
 its runtime table and the reference precision's time as a multiplier,
 `2.2 ms (dd x15)` (`--ground-truth`; see
 [Profile](command-line-interface.md#profile)). `pyamplicol profile` (and its
@@ -244,7 +243,7 @@ process the default one alone unless `--all-backends`) and measures the
 runtime (`--runtime`, the default), the stability statistics (`--stability`)
 or both: per backend the time per point and stage (a coloured bar per stage
 group) with the ratio between the backends (the faster highlighted), and the
-stable digits of pure binary64
+stable digits of binary64 (with the lane rescue unless `--no-lane-rescue`)
 against a re-run in the reference precision (`--ground-truth`: double-double
 by default, or arbitrary precision) over flat points at the percentiles 1 per mil,
 1 %, 10 %, 50 % and 100 % (other precisions too with `--measured-precisions`,
@@ -253,15 +252,15 @@ arb:60`; a point a backend refuses in binary64 measured with its
 best-effort value at its true digits; only a point with no binary64 value
 ranked at 0 digits), with the accuracy of the default estimate against
 that truth (one default rotation on NinjaRS's points; one default rotation and
-the rescaled reduction-direction check on TIRust's points) (the measure of MadLoop, arXiv:1103.0621 sect. 3.4, and
-arXiv:1405.0301). The definitions, flags and JSON are in the
+the rescaled reduction-direction check on TIRust's points) (the measure
+of MadLoop, arXiv:1103.0621 sect. 3.4, and arXiv:1405.0301). The definitions, flags and JSON are in the
 [command-line guide](command-line-interface.md#profile). The runtime is one
 fully optimistic pass per point (unchecked reduction, no checks, refused
 lanes rescued; `--no-lane-rescue` times pure binary64); `--checked` times the
 checked mode. What each part runs by default and how to switch it off:
 [The stability machinery, end to end](python-api.md#the-stability-machinery-end-to-end). The loop
-examples' profile cards (`examples/loop_*_profile.toml`) set a small point
-count for `--stability`; `examples/python/loop_walkthrough.py` prints the
+examples' profile cards (`examples/loop_*_profile.toml`) set no counts, so that the
+default time budgets apply; `examples/python/loop_walkthrough.py` prints the
 stage table for the checked default and the unchecked setting.
 
 ## Native work counters

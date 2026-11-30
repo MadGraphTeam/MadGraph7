@@ -66,8 +66,7 @@ C ABI and the generated drivers use the ordinary resolved calls.
 
 The C, C++, Fortran and standalone Rust SDKs expose the same generation-time
 colour catalogue, literal spin replacements and grouped correlated evaluations.
-These additions are on the `correlators` development branch; use its matching
-SDK and library, not an older installed release. Declare the operators with
+Declare the operators with
 `Generator.generate(..., correlators=CorrelatorConfig(...))` or
 `generate ... --correlators FILE.json` as in [Born Correlations](../correlators.md).
 
@@ -95,10 +94,10 @@ artifact (see above) each value sums the kept N_c degrees, as
 
 LC, NLC, full colour and the strict `strict-lc`/`strict-nlc` are selected at
 generation for each inserted colour matrix, independently of connection
-order. The underlying amplitudes remain
-complete and full-colour: ordinary `evaluate`/`evaluate_resolved` still return
-that underlying process, while the correlated `"born"` request returns the
-Born result at the requested correlated accuracy. Spin defaults affect only
+order. The stored amplitudes keep the complete colour basis; ordinary
+`evaluate`/`evaluate_resolved` return the value at the artifact's requested
+colour accuracy, equal to the correlated `"born"` request without spin
+vectors. Spin defaults affect only
 correlated calls, never ordinary totals or resolved components.
 
 ### Catalogue, grouped requests and result indices
@@ -177,10 +176,10 @@ helicities). C++ uses `std::nullopt` versus an explicit vector; Rust uses
 Optional helicity IDs select physical helicities of the unreplaced legs.
 
 Complete examples for the mixed adjoint/fundamental N3LO interference are in
-[`examples/native/correlated.c`](https://github.com/MadGraphTeam/pyamplicol/blob/correlators/examples/native/correlated.c),
-[`correlated.cpp`](https://github.com/MadGraphTeam/pyamplicol/blob/correlators/examples/native/correlated.cpp),
-[`correlated.f90`](https://github.com/MadGraphTeam/pyamplicol/blob/correlators/examples/native/correlated.f90), and
-[`correlated.rs`](https://github.com/MadGraphTeam/pyamplicol/blob/correlators/examples/native/correlated.rs).
+[`examples/native/correlated.c`](https://github.com/MadGraphTeam/pyamplicol/blob/main/examples/native/correlated.c),
+[`correlated.cpp`](https://github.com/MadGraphTeam/pyamplicol/blob/main/examples/native/correlated.cpp),
+[`correlated.f90`](https://github.com/MadGraphTeam/pyamplicol/blob/main/examples/native/correlated.f90), and
+[`correlated.rs`](https://github.com/MadGraphTeam/pyamplicol/blob/main/examples/native/correlated.rs).
 The [generation example](../correlators.md#native-correlated-evaluations)
 prepares their input. Build all four with `make -C examples/native correlated`;
 each executable accepts `ARTIFACT PROCESS`. The generated ordinary standalone
@@ -230,7 +229,7 @@ consumer has no run-time dependency on the installation.
 ### The SDK archive cache
 
 Distribution wheels ship the archive xz-compressed
-(`lib/librusticol_capi.a.xz`, about 29 MB instead of 220 MB unpacked).
+(`lib/librusticol_capi.a.xz`; a few hundred MB unpacked).
 `metadata.json` records the SHA-256 and size of the unpacked archive. The
 first `rusticol-config` query that names the archive (`--library`, `--libs`,
 `--rustflags`, `--cargo-rustflags`, `--json`) unpacks it, in a second or two,
@@ -251,7 +250,7 @@ partial archive. The installation itself is only read, so a read-only
 `site-packages` works; the cache directory must be writable (set
 `PYAMPLICOL_CACHE_DIR` otherwise). Metadata-only queries (`--cflags`,
 `--include-dir`, `--version`, ...) never unpack. Each pyAmpliCol version
-unpacks its own copy (about 50 MB), and nothing deletes the copies of
+unpacks its own copy, and nothing deletes the copies of
 earlier versions automatically: `rusticol-config --prune-other-versions`
 removes every `<cache>/sdk/<version>-<sha256>/` directory other than this
 installation's own and prints what it removed (other files under the cache
@@ -275,17 +274,18 @@ rusticol-config --libs
 rusticol-config --rustflags
 rusticol-config --cargo-rustflags
 rusticol-config --json
+rusticol-config --prune-other-versions
 ```
 
-For a 0.2.0 macOS arm64 release-candidate wheel, the first three commands print:
+For pyAmpliCol 1.0.3 on Linux x86-64, the first three commands print:
 
 ```text
 1
-0.2.0
-aarch64-apple-darwin
+1.0.3
+x86_64-unknown-linux-gnu
 ```
 
-The target naturally differs on Intel macOS and manylinux. The ABI remains 1.
+The target differs on macOS.
 
 Run these commands from the environment that contains pyAmpliCol:
 
@@ -502,6 +502,23 @@ make -C artifacts/pp_zjj/API/cpp run \
 
 Direct overrides are applied after the card and win atomically. Unknown,
 immutable, non-finite, or otherwise invalid entries reject the complete update.
+
+### Refused parameters and points
+
+An artifact refuses a parameter change it does not hold for
+([which ones](runtime-and-selectors.md#parameter-changes-an-artifact-refuses)).
+Nothing changes on a refusal, and the text is the Python API's:
+
+| Where | Tree C API | One-loop SDK |
+| --- | --- | --- |
+| A refused binding (at load or open, in an update) | `RUSTICOL_STATUS_INVALID_ARGUMENT` (1), text in `rusticol_last_error_message` | `RUSTICOL_VIRTUAL_INVALID_ARGUMENT` (1), text in `rusticol_virtual_last_error_message` |
+| A one-loop point whose scale crosses a counterterm branch, or is not resolved from it at the call's precision | none | the call returns `RUSTICOL_VIRTUAL_OK`; the point has status `RUSTICOL_VIRTUAL_FAILED` (3) and no row in the value buffers, its reasons are in `diagnostics_json["failures"]["<id>"]`, and the other points are served |
+
+In Rust a refused binding is an error of kind `RusticolErrorKind::ModelParameter`
+(`rusticol-core` and the loop SDK crate), and the point has `PointStatus::Failed`.
+The default policy `"best-effort"` gives such a point no value either; under
+`"raise"` the call returns `RUSTICOL_VIRTUAL_RUNTIME_ERROR`. C++ throws and
+Fortran sets `ierr` as for any other error.
 
 Compiled, eager, recurrence, and OTF artifacts use this same API surface when
 the bundle is emitted. Eager artifacts carry compact invocation tables,
@@ -793,14 +810,16 @@ make -C artifacts/pp_zjj/API/rust run-script \
 
 ## Runtime and precision boundary
 
-All native APIs use the Symbolica-independent f64 runtime:
+The tree calls of all native APIs use the Symbolica-independent f64 runtime:
 
 - direct JIT artifacts load the separate MIT-licensed SymJIT application;
 - eager and recurrence artifacts execute their prepared native schedules;
 - OTF artifacts construct a selected recurrence family from their compact seed
   and then execute the artifact-local prepared kernels;
 - C++/ASM evaluator artifacts load only on a compatible target and CPU;
-- no native call imports Symbolica or performs a Symbolica license check.
+- no tree call uses Symbolica or checks a Symbolica license. The one-loop SDK
+  uses its Rust Symbolica under pyAmpliCol's package key in double-double and
+  arbitrary precision, and in the two binary64 cases named below.
 
 Every binary64 tree call of the C, C++, Fortran and Rust APIs and of the UMAMI
 provider (ordinary values, helicity- and colour-resolved values, global and
@@ -842,7 +861,11 @@ symbols; `RUSTICOL_ABI_VERSION` 1 kept. Another value is an invalid argument
 with the policy's refusal text
 ([Configuration](configuration.md#kinematics-improvement-of-the-input-points)).
 
-Python is the only standalone driver that can request Symbolica-backed exact
+One-loop evaluations without stability checks (the SDK's default) make no
+statement about the accuracy of their values; see
+[Accuracy of a binary64 evaluation](configuration.md#accuracy-of-a-binary64-evaluation).
+
+Among the generated standalone tree drivers, Python is the only one that can request Symbolica-backed exact
 precision when the artifact retains an exact evaluator. OTF does not retain
 that path and rejects non-f64 precision. See
 [Symbolica and Licensing](symbolica-and-licensing.md).
@@ -923,9 +946,9 @@ fallback evaluated again to `{"effective", "reason", "guard_estimate"}`
 reasons in `"failures"`, or its guard rejected it; such a point's
 cross-backend check is in `not_run`). In double-double and arbitrary
 precision every point the fallback serves is guarded, as in the Python API:
-its NinjaRS value runs the reduction-direction check (the reversed re-test
-frame, cached masters) in the call's own arithmetic, within the fallback's
-own evaluation of the point, and the relative estimate of the outputs the
+its NinjaRS value runs a rotation re-test (the point rotated exactly by the
+recommended checks' rotation and evaluated again) in the call's own
+arithmetic, and the relative estimate of the outputs the
 call returns (each sector against its largest Laurent coefficient: the
 summed |A|²; on the resolved, correlated and selected calls each output of
 the call's rows only, against its own magnitude, an output that vanishes
@@ -1073,10 +1096,11 @@ that yields a value, returned as a numerical row with status
 a value (`successful_point_ids`): check the statuses. Its relative
 uncertainty is `rusticol_virtual_result_copy_uncertainties` (C++ / Rust
 `uncertainties`, Fortran `%uncertainties`; NaN for every other point): the
-call's own binary64 stability estimate, else one default rotation and the
-rescaled reduction-direction check of that point, else none (NaN; the record says so). `diagnostics_json` carries
+binary64 estimate of the call's checks together with the recommended checks
+(one default rotation and the rescaled reduction-direction check), run on
+those points alone, or none (NaN; the record says so). `diagnostics_json` carries
 `"best_effort"` per point id (`refusal`, `uncertainty`, `source`, `detail`,
-`reduction`), `"warnings"` (the Python API's `ResultWarning` records),
+`reduction`, `backend_deviation`, `gram_conditioning`), `"warnings"` (the Python API's `ResultWarning` records),
 `"on_failure"`, and `"failures"` with one message per reason class plus the
 count of the others. Nothing is printed. `"return"` keeps such points
 `RUSTICOL_VIRTUAL_FAILED` without the extra evaluation; `"raise"` (opt-in
@@ -1141,24 +1165,11 @@ header is unchanged).
 
 ## Built-in SM artifacts from earlier releases
 
-The built-in Standard Model's tree values were corrected in November 2026.
-An artifact generated with an earlier built-in SM source keeps the values of
-that source. The Python `Runtime.load` compares the artifact's recorded
-built-in SM source digest with the installed one and warns ("was generated
-with another built-in SM source"). The C, C++, Fortran and Rust clients make
-no such check: they open the artifact and return its old values without a
-message.
-
-In 1.0.3, the values changed for processes with a Higgs propagator attached
-to a top-quark line: two top lines (`t t~ > t t~`, `t t > t t`,
-`t t~ > t t~ h`), or one top line with a Higgs to a W, Z or Higgs vertex
-(`t w- > t w- d d~`, `t a > t z u u~`). Their old values could be too small
-or too large; see
-[the 1.0.3 release notes](release-and-support.md#103-release).
-
-Regenerate such artifacts with the installed pyAmpliCol before using them
-from a native client. To check an existing one, load it once from Python
-(`Runtime.load`), which emits the warning.
+The native clients refuse every artifact of an earlier release or of an earlier
+1.0.3 development build, as Python does: loading returns the runtime-error
+status, and the error text names the build that wrote the artifact and asks to
+regenerate it. See
+[Artifacts and prepared models of earlier builds](artifacts-and-portability.md#artifacts-and-prepared-models-of-earlier-builds).
 
 ## Common setup failures
 

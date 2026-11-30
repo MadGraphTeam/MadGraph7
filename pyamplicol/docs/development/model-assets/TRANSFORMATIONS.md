@@ -8,10 +8,16 @@ grand_parent: "Development Documentation"
 # Model Asset Transformations
 
 The source hash is the SHA-256 of the selected blob at AmpliCol revision
-`643bc6f99d7b2249af0a85204768df243e612411`. The package hash is the SHA-256
+`643bc6f99d7b2249af0a85204768df243e612411`, or, for the loop models, of the
+file of the upstream distribution that `PROVENANCE.toml` records. The package hash is the SHA-256
 after the named deterministic transformation. Files absent from this table are
 copied byte-for-byte and have equal source and package hashes in
-`PROVENANCE.toml`.
+`PROVENANCE.toml`. `ufo-texname-escape-v1` is applied on top of the record's
+`base_transformation_id`: the issue-1 patch for `ufo/loop_qcd_qed_sm/parameters.py`
+(`ufomodeldb-issue-1-patch-v1`) and, with the Python 3 conversion, for
+`ufo/loop_qcd_qed_sm_Gmu/parameters.py` (`ufomodeldb-issue-1-patch-python3-v1`) and
+`ufo/loop_qcd_qed_sm_Gmu/CT_parameters.py`
+(`ufomodeldb-issue-1-patch-python3-fold-v1`).
 
 | Package-relative path | Transformation | Source SHA-256 | Package SHA-256 |
 |---|---|---|---|
@@ -34,6 +40,24 @@ copied byte-for-byte and have equal source and package hashes in
 | `ufo/sm/lorentz.py` | `sm-standard-ufo-spinor-order-v1` | `cd578c286b038dd3daae396ebd1515cf36d8089b63a1d20247d2b797054b162b` | `1f13e8b63e2ecf428e2875e14bc6901ce49952e1cf2b18ea9934c8d4264e3559` |
 | `ufo/scalar_gravity/parameters.py` | `scalar-gravity-static-defaults-v1` | `68de6a8ab6ecb1f358a13954be99597bb30665d1e195b7395f8faf405bd8657e` | `01b0477e0b0e352f968a6d1bfd1e9724c505adc6dd5c1d39dd08e9da97cd9f00` |
 | `ufo/scalars/parameters.py` | `scalar-static-defaults-v1` | `7620698c89ec9a87eb11177f682627e9a334222d42b378c18e111b866f7c3ad0` | `7b11a9b1d84126d31f58d5c4752ea0fe0921074bfcb338ecd6ef4d2ad7da89a7` |
+| `ufo/loop_qcd_qed_sm/CT_couplings.py` | `ufomodeldb-issue-1-patch-v1` | `88f01dc11a77a7c5963d6a56f7a117fa9cc0f5dadfdf5a2636624b9d06a126d5` | `802fcb17bb533dbce0f91365a9133013829a8f1200d038bcdc92b93c42ddba06` |
+| `ufo/loop_qcd_qed_sm/CT_parameters.py` | `ufo-texname-escape-v1` | `7c55d3d6f0de20a3e5c7a69312e9fe2d75830bad0d9865abc538c5f988816950` | `8cd5039e7fa25708df6b6133a863a8bf02ce331f80f025dd44af1570538cf4e8` |
+| `ufo/loop_qcd_qed_sm/CT_vertices.py` | `ufomodeldb-issue-1-patch-v1` | `25ead2c027d8f52860d51cb22379924022258af648b3f66243a4e3d4ee5bbc70` | `f5afbcaee9d7a722d04ea3d7b5702717262498a63a0e461e2c8e822ed88b3918` |
+| `ufo/loop_qcd_qed_sm/parameters.py` | `ufo-texname-escape-v1` | `df33fa4fb8bc8f3ea1028686cd9bf5194dc4370053d3dee43fa1fd1ae09c01ec` | `c60b976d5557dfb22781414a10d2b3cce2a8cfb15d35b04a2d7fbd93f31eadf5` |
+| `ufo/loop_qcd_qed_sm_Gmu/CT_couplings.py` | `ufomodeldb-issue-1-patch-python3-v1` | `9566aa3d8f8058d7a0a6f2fdf1812f73a6839ebea0ac0248edd1310a6868d7a8` | `3514be63f9eefd7c671152347b967ffeb6ad546b1909cd13ed10757f18f14adc` |
+| `ufo/loop_qcd_qed_sm_Gmu/CT_parameters.py` | `ufo-texname-escape-v1` | `275cd4426af5b7b0fe51b34fece99427d9ad02b9916aa8e7c3e80652b8feb18e` | `9d46bbd7f8c05e22c6412082127d24c08b478376bdea8e8df5bc0b661604b775` |
+| `ufo/loop_qcd_qed_sm_Gmu/CT_vertices.py` | `ufomodeldb-issue-1-patch-python3-v1` | `e2db355896f0eb04583664fb1ca3524cfac005e1cf60f2daed656f04ae6de1fc` | `acf4d4491363ceffa12118af3153d655765d038368a602cb3f53fb9f7f7f2f12` |
+| `ufo/loop_qcd_qed_sm_Gmu/__init__.py` | `ufo-python3-conversion-v1` | `ca8a02ea44a156bcfc693f091db0543cb5d934edf88ec54cd173c015d6739c17` | `aec688f85cfbf4e6e90642172c210daee9ff095ca6049dacbf3307499e8c6da2` |
+| `ufo/loop_qcd_qed_sm_Gmu/coupling_orders.py` | `ufo-python3-conversion-v1` | `d691ddb0315c70991cc248c5f6eb32572326f06fd9583556234944acde36c5d1` | `080463b2eb5fff0912e5e7c1599a9ca431b0fbc9f8509194ec58b4ea8f169fe5` |
+| `ufo/loop_qcd_qed_sm_Gmu/couplings.py` | `ufo-python3-conversion-v1` | `a650df30e63c2295bd1c50c375b4f3a2c4b6f223662b85307d8cb4760b39d72d` | `6cd9bbd86425d1b76b9c2e93f8f0fc424600b3ace721bcb89ad5c8c8bdc380e5` |
+| `ufo/loop_qcd_qed_sm_Gmu/function_library.py` | `ufo-python3-conversion-v1` | `386190df018e0ee351a4a973b7f0bf1b285a63e4bdbac51fa615581e86fc70d1` | `c9bbfebc28e671d1b9066f4417afc05b08298f40cb4120614ced5cc56fbde751` |
+| `ufo/loop_qcd_qed_sm_Gmu/lorentz.py` | `ufo-python3-conversion-v1` | `128bc035e18636ba7984e3dd2460393f2cf40dc64f252ca496a08a40c679e0cc` | `149512bd03c370d7a5affb395b89b0b327bc630c83de16e255fa1d3e47042669` |
+| `ufo/loop_qcd_qed_sm_Gmu/object_library.py` | `ufo-python3-conversion-v1` | `7ef5319521b1aeee2e4a72c133a1e15b2f9ff4eb17eef0eed306e1f28825cc92` | `af45adfc62c07fc059866598f7b9f0ce840ac4785ce114e5315514ef0b4e9d1b` |
+| `ufo/loop_qcd_qed_sm_Gmu/parameters.py` | `ufo-texname-escape-v1` | `02e551e6243ceef645178b67582a8799b4de9854abc9feba920528fe581f2cb2` | `de452463d0ff4e0fc99d449434a58c6b33cb6adc68ef91431245cb471d0cc765` |
+| `ufo/loop_qcd_qed_sm_Gmu/particles.py` | `ufo-python3-conversion-v1` | `1e9377aede7df810eae946c66ea09f131b1d88209393c0b97ab2ed141c99f17f` | `ef86a726b58fa35e37ab2e8fe87345bc65aefca91289a6a7864f2a0967c1570c` |
+| `ufo/loop_qcd_qed_sm_Gmu/restrict_with_b_mass.dat` | `ufomodeldb-issue-1-patch-v1` | `3bea4eed72974262b66d706afa8899568fddd2a1fb1436e94369739eb9525028` | `c5c31234c0dfc9e2c0023115a8044be7d57b3458be25d5183c5f762557bc1a21` |
+| `ufo/loop_qcd_qed_sm_Gmu/vertices.py` | `ufo-python3-conversion-v1` | `179bcea617b52ecef42fcb869d305060e34e57c6a965518cbabdcd89988791df` | `5e01c0eba0c8134b405e1dcd7fe1935f38286bd3727615962ecf42bb05ecaf68` |
+| `ufo/loop_qcd_qed_sm_Gmu/write_param_card.py` | `ufo-python3-conversion-v1` | `2ea383242778c2e48e1c5c1dd053a81da276ac91d63cee8b4d559a9f70ff3ee9` | `a65665a7b860157f1945ecd0ae78c7609876f290f2d1bdcc53dcd72d25fd8695` |
 
 ## Standard UFO Spinor Order
 

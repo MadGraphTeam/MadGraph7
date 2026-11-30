@@ -1,7 +1,7 @@
 ---
 title: "Home"
 nav_order: 1
-description: "Generate and evaluate color-ordered scattering amplitudes from Python and native APIs."
+description: "Generate and evaluate tree-level, one-loop and loop-induced matrix elements of scattering processes."
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 <p align="center">
@@ -15,12 +15,12 @@ description: "Generate and evaluate color-ordered scattering amplitudes from Pyt
   <a href="https://github.com/MadGraphTeam/pyamplicol/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-0BSD-blue.svg" alt="License: 0BSD"></a>
 </p>
 
-<p align="center"><strong>Fast color-ordered scattering amplitudes from Python and native APIs.</strong></p>
+<p align="center"><strong>Fast tree-level and one-loop matrix elements</strong></p>
 
-pyAmpliCol generates portable process artifacts from built-in, JSON, and UFO
-models, then evaluates them through a fast Rust runtime. It supports a typed
-Python API and CLI, runtime helicity and color-flow selection, and generated
-Python, C11, C++17, Fortran 2008, and Rust 2021 interfaces.
+pyAmpliCol turns a scattering process of a built-in, JSON or UFO model into a
+portable artifact, whose tree-level, one-loop or loop-induced matrix elements a
+Rust runtime evaluates. It is used from the command line and Python, and from
+C11, C++17, Fortran 2008 and Rust 2021 through the native SDK.
 
 ## Start here
 
@@ -34,12 +34,13 @@ Python, C11, C++17, Fortran 2008, and Rust 2021 interfaces.
 | run one-loop QCD on loop_sm, coming from MadLoop | [One-loop QCD on loop_sm](user/loop-sm-and-madloop.md): the shipped model, restriction recipes, MadLoop syntax mapping and refusals |
 | run one-loop QCD+QED (electroweak) corrections, coming from MadLoop | [One-loop QCD+QED on loop_qcd_qed_sm](user/electroweak-and-madloop.md): the shipped QCD+QED models, recipes, MadLoop syntax mapping, multiparticle requests and refusal keys |
 | call pyAmpliCol from Python | [Python API](user/python-api.md) |
-| prepare and evaluate tree-level spin and colour correlations | [Born Correlations](correlators.md) and [Correlation Conventions](correlator-conventions.md), LC/NLC/full colour and grouped Python evaluation |
+| prepare and evaluate tree-level spin and colour correlations | [Born Correlations](correlators.md) and [Correlation Conventions](correlator-conventions.md), LC/NLC/full colour and grouped evaluation |
 | use C, C++, Fortran, Rust, or generated Python drivers | [Native APIs](user/native-apis.md) |
 | export resolved LC recurrence programs for an external runner | [Recurrence Export](reference/recurrence-export.md): the JSON format, its bit-exact arithmetic contract and golden vectors |
 | build a UMAMI shared library or integrate with MadSpace | [UMAMI and MadSpace](user/umami-api.md) |
-| benchmark, reproduce, or view performance reports | [Profiling and Benchmarking](user/profiling-and-benchmarking.md), [FullColor FFT Profiling](user/fullcolor-fft-profiling.md), and [published performance reports](performance_reports/README.md) |
+| benchmark or reproduce performance reports | [Profiling and Benchmarking](user/profiling-and-benchmarking.md), [FullColor FFT Profiling](user/fullcolor-fft-profiling.md), and [performance reports](performance_reports/README.md) |
 | diagnose an error | [Troubleshooting](user/troubleshooting.md) |
+| contribute: run the tests, read CI, change a contract | [Development documentation](development/README.md) |
 
 ## Install and try it
 
@@ -50,6 +51,9 @@ python -m pip install pyamplicol
 pyamplicol self-test
 ```
 
+This site describes the `main` branch, version 1.0.3. If `pip` installs an earlier
+version, install the tag from source ([Installation](user/installation.md)).
+
 Generate a small built-in Standard Model process and inspect the artifact:
 
 ```console
@@ -58,7 +62,8 @@ pyamplicol generate "d d~ > z" ./artifacts/ddbar_z \
 pyamplicol inspect ./artifacts/ddbar_z
 ```
 
-The generated process appears in the inspection table as:
+The generated process appears in the inspection table (the last two columns, the
+coverage and the aliases, are left out here) as:
 
 ```text
 +---------+-------------+------------------+-------+--------------+---------------+

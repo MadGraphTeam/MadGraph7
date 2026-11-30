@@ -36,10 +36,12 @@ overrides in order, then recorded license/resource clamping.
 - `max_quark_lines: int | null`
 - `coupling_order_policy: minimal | explicit = minimal`
 - `max_coupling_orders: table[str, int] = {}`
+- `squared_coupling_orders: list[str] = []` (one-loop requests: the
+  squared-order sectors to serve, e.g. `["QCD^2<=4"]`)
 - `max_color_sectors: int | null`
 - `reference_color_order: list[int] = []`
 - `selected_color_sector_ids: list[int] = []`
-- `selected_source_helicities: table[int, int] = {}`
+- `selected_source_helicities: table[str, int] = {}`
 - `flavor_blind: bool = false`
 - `consider_charge_conjugation: bool = true`
 - `only_unit_multiplier: bool = false`
@@ -75,6 +77,8 @@ One-loop generation settings (used only with `process.loop_coupling_orders`):
 - `reduction: auto | ninjars | tirust = auto` (the generation default recorded
   in the artifact; `auto` = TIRust for loop-induced, NinjaRS for
   Born-interfered processes)
+- `external_widths: model | zero = model` (`zero` fixes the width of every
+  external particle to zero)
 - `external_photons: final | all | none | list[int] = final`
 - `alpha_s_parameter: str | null`, `alpha0_conversion_parameter: str =
   "eCoup_DGmua0_UV_EW"`, `alpha0_inverse_parameter: str | null`
@@ -84,16 +88,18 @@ One-loop generation settings (used only with `process.loop_coupling_orders`):
   model's loop declaration, all null by default (read from the model)
 - `loop.preparation.{compatibility: str | null, covariant_multiplets:
   table[str, list[int]] = {}, fixed_parameters: table[str, exact scalar] =
-  {}}`
+  {}}` (an explicit whole override; without it the model's own preparation)
 
 ## Color
 
-- `accuracy: lc | nlc | full = lc`
+- `accuracy: lc | nlc | full | strict-lc | strict-nlc | null` (null: `lc` for
+  tree requests, `full` for one-loop requests; `strict-*` are tree only)
 - `contraction: auto | direct | symmetric-group-fft = auto`
 - `fft_basis: trace | adjoint = adjoint`
 - `lc_flow_layout: topology-replay | all-flow-union = topology-replay`
 - `adjoint_dense_max_gluons: int >= 0 = 12` (tuning: automatic DDM basis bound)
-- `graded: bool = false`
+- `graded: bool = false` (tree requests: the squared amplitude split by power
+  of `N_c`)
 - `fused_selector_max_sectors: int >= 0 | null = 128` (tuning: all-colour
   helicity-selector lane bound; null builds it for any sector count)
 
@@ -102,8 +108,8 @@ selectors are configured under `evaluation` or `benchmark`; internal sector,
 topology, replay, and reference-order IDs are not configurable.
 
 `symmetric-group-fft` is an exact contracted-colour reducer for NLC/full
-recurrence and on-the-fly execution. It is rejected for LC, compiled, and eager
-execution when explicitly requested. The default `auto` tries FFT in the
+recurrence, on-the-fly and one-loop execution. It is rejected for LC, compiled,
+and eager execution when explicitly requested. The default `auto` tries FFT in the
 supported lanes, falling back to direct for unsupported process plans; LC,
 compiled/eager, and correlated generation use direct contraction and trace
 basis. Explicit `direct` opts out and ignores `fft_basis`.
@@ -198,7 +204,10 @@ equivalence remains model-certificate-owned.
 ## Evaluator
 
 - `backend: jit | asm | cpp = jit`
-- `execution_mode: compiled | eager | recurrence | on-the-fly = recurrence`
+- `execution_mode: auto | compiled | eager | recurrence | on-the-fly |
+  loop_recurrence = auto` (`auto` resolves to `loop_recurrence` for a one-loop
+  request, `compiled` for strict or graded tree colour, and `recurrence`
+  otherwise; `loop_recurrence` is accepted for one-loop requests only)
 - `batch_size: int = 128`
 - `output_chunk_size: int | null = 512`
 - Stage-local parameter layout is mandatory and is not a public toggle.
@@ -208,9 +217,9 @@ equivalence remains model-certificate-owned.
 - `point_tile_size: int = 1024`
 - `workspace_mib: int = 256` (soft batching target)
 
-Eager mode requires a prepared model bundle before DAG construction. A
-`built-in-sm` source resolves automatically to the wheel-owned portable
-`built-in-sm-jit-o2` pack; other models and built-in C++/ASM execution require
+Eager mode requires a prepared model bundle before DAG construction. The
+`built-in-sm` and `built-in-sm-heft` sources resolve automatically to their
+wheel-owned portable JIT O2 packs; other models and built-in C++/ASM execution require
 an explicit prepared path. The prepared pack is
 authoritative for backend and code-shaping optimization settings. The runtime
 may reduce `point_tile_size` to approach the workspace target, but never
@@ -218,7 +227,7 @@ increases it. The target does not reject a process whose minimum workspace
 is larger: at least one point is always allowed, with sufficient allocation.
 
 `.pyAmplicol-model.json` IR is architecture-independent. SymJIT application
-storage-v3 prepared packs use optimization level 2 and are portable across the
+storage-v4 prepared packs use optimization level 2 and are portable across the
 supported `x86_64` and `aarch64` targets. Loading rebuilds executable code for
 the receiving CPU. Prepared-pack compilation forces O2 and records any
 requested-to-effective adjustment. C++ and ASM prepared packs remain
@@ -229,7 +238,7 @@ target-native.
 - `point_tile_size: int = 1024`
 - `workspace_mib: int = 256` (soft batching target)
 
-Recurrence is the global default. The runtime may reduce `point_tile_size` to
+Recurrence is the default for ordinary tree requests. The runtime may reduce `point_tile_size` to
 approach the recurrence workspace target, but never increases it. Like eager
 execution, it allocates at least the workspace needed for one point, even when
 that exceeds the target. A strict total-memory limit belongs to an external
@@ -305,7 +314,8 @@ macOS x86_64, and glibc Linux x86_64. Other targets are rejected explicitly.
 
 - `artifact: path | null`
 - `process: str | null`
-- `precision: int = 16`
+- `precision: int | null` (decimal digits; null: the arithmetic's default, 16 in
+  binary64 and 500 in arbitrary precision of a one-loop artifact)
 - `arithmetic: double | double-double | arbitrary | null`
 - `resolved: bool = false`
 - `orders: bool = false`
@@ -313,16 +323,21 @@ macOS x86_64, and glibc Linux x86_64. Other targets are rejected explicitly.
 - `color_flow_ids: list[str] = []`
 - `model_parameters: path | null`
 - `momenta: path | null`
+- `phase_space.{points: int = 2, seed: int = 1, sqrt_s: float | null,
+  pt_min: float | null, delta_r_min: float | null, cut_attempts: int | null}`
+  (the flat points drawn without a momenta file; null `sqrt_s`: the
+  generation's convention on the bound masses)
 
 One-loop evaluation settings:
 
 - `mu_r2: str | null`, `mu_r2_file: path | null`
 - `correlated_requests: path | null`
 - `on_failure: best-effort | return | raise | null = null` (null: the
-  default, `best-effort`; since 1.0.3)
+  default, `best-effort`)
 - `poles: all | none | uv | ir = all` (loop-induced: `all` or `none`)
 - `reduction: auto | ninjars | tirust | null` (null: the artifact's)
-- `reduction_target: float | null` (TIRust's target accuracy; null = 1e-5)
+- `reduction_target: float | null` (the relative target accuracy per point that
+  TIRust's acceptance and NinjaRS's cancellation rescue follow; null = 1e-5)
 - `reduction_unchecked: bool = false` (timing mode without the backends'
   acceptance checks; no accuracy certificate)
 - `lane_rescue: bool = true` (a refused reduction lane reduced again in a
@@ -367,6 +382,19 @@ Settings of the `check` action (`pyamplicol check`):
 - `helicity_ids: list[str] = []`
 - `color_flow_ids: list[str] = []`
 
+One-loop profiling settings:
+
+- `runtime: bool = false`, `stability: bool = false` (neither: the runtime
+  tables only)
+- `stability_points: int = 1000`, `n_core: int = 10` (defaults of the typed
+  configuration; unset in a card and on the command line, the stability run
+  takes as many points as its time budget affords)
+- `ground_truth: str = "double-double"`,
+  `measured_precisions: list[str] = ["binary64"]`
+- `checked: bool = false`, `runtime_threads: int = 1`
+- `all_backends: bool | null`, `completion_time: float | null` (seconds),
+  `samples_output: path | null`
+
 For LC profiling, empty benchmark selector lists resolve at runtime to the
 generated layout's optimized workload: one physical flow and the helicity sum
 for `topology-replay`, or all physical flows and one computed helicity for
@@ -382,5 +410,5 @@ selector defaults remain the complete matrix element.
   present.
 - `output.color: auto | always | never = auto`
 - `output.progress: auto | tty | log | off = auto`
-- `output.log_level: debug | info | warning | error = info`
+- `output.log_level: debug | info | warning | error = warning`
 - `symbolica.suggest_license: bool = true`

@@ -144,7 +144,7 @@ selector dimensions include:
 | `--multiplicity` | Number of final-state particles, `n` | `3 4` |
 | `--color-approximation` | Colour treatment | `lc`, `nlc`, `full` |
 | `--generation-mode` | Physical workload/layout | `non-union-flow`, `union-flow`, `contracted` |
-| `--generation-engine` | Program or execution mode | `amplicol`, `recurrence`, `compiled`, `eager`, `on-the-fly` |
+| `--generation-engine` | Program or execution mode | `amplicol`, `recurrence`, `compiled`, `eager` (being deprecated), `on-the-fly` |
 | `--model` | Model preparation used by the cell | `built_in`, `sm_ufo` |
 | `--cell-id` / `--cell-id-file` | Exact canonical cells | IDs printed by `inspect` or the summary files |
 
@@ -480,7 +480,7 @@ For a human-readable view of current coverage and status, including OTF, use:
   --generation-engine recurrence compiled eager on-the-fly
 ```
 
-Add `--json` for stable, uncoloured output suitable for scripts. Exact
+Add `--format json` for stable, uncoloured output suitable for scripts. Exact
 cell IDs in `inspect`, the current JSON, and `campaign_summary_ids/` connect a
 compact table status back to its retained attempt evidence. The PDF does not
 turn every timing into a clickable evidence link; the result record stores the
@@ -550,10 +550,8 @@ mean that wall timing failed.
 
 ## Read one real “Best vs AmpliCol” cell
 
-The following is the process-ID 1, `n = 2` cell from the current authoritative
-campaign rendered for this release. It is a worked notation example, **not** a
-performance promise for another machine, compiler, source revision, or model
-preparation:
+The following process-ID 1, `n = 2` cell is a notation example. Its numbers come
+from one campaign on one host and are **not** a performance statement:
 
 ```text
 d d~ -> Z + (n-1)g  =  d d~ -> Z g
@@ -639,7 +637,7 @@ is excluded from timing ratios, mode-mix counts, and ratio summaries.
 
 Below each multiplicity block, the **mode mix** counts selected-flow wall-time
 winners that also have the valid AmpliCol link needed for the generation
-summary. The current authoritative `n = 2` LC block shows:
+summary. In the same example campaign the `n = 2` LC block shows:
 
 ```text
 r:0 | c:2 | e:0 | o:4
@@ -663,7 +661,7 @@ time to summed baseline time, not the average of the individual ratios:
 weighted mean = sum(candidate times) / sum(baseline times)
 ```
 
-For `n = 2`, the same rendered campaign snapshot displays:
+For `n = 2`, the same example campaign displays:
 
 | Summary row | `min | max | median | mean | weighted` |
 | --- | --- |
@@ -706,8 +704,8 @@ included candidate times and baseline times were each added together.
    machine/source identity; no timing number is universal.
 
 For the exact controller contract and all current options, see the packaged
-[campaign template README](../../src/pyamplicol/_profiling_campaign/README.md)
-and [table-filling reference](../../src/pyamplicol/_profiling_campaign/TABLE_FILLING.md).
+[campaign template README](https://github.com/MadGraphTeam/pyamplicol/blob/main/src/pyamplicol/_profiling_campaign/README.md)
+and [table-filling reference](https://github.com/MadGraphTeam/pyamplicol/blob/main/src/pyamplicol/_profiling_campaign/TABLE_FILLING.md).
 For the physical difference between the two LC workloads and the four
 pyAmpliCol execution modes, continue with
 [LC workloads and execution modes](lc-workloads-and-execution-modes.md). The

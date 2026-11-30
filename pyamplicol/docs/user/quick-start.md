@@ -9,7 +9,8 @@ parent: "Installation"
 This tutorial follows the primary shipped example: generate a portable
 leading-color `p p > Z j j` artifact, select the concrete process
 `d d~ > g z g`, evaluate it, inspect its resolved components, and profile the
-same runtime path.
+same runtime path. One-loop and loop-induced processes are in the
+[one-loop examples](examples-gallery.md#one-loop-walkthroughs).
 
 ## 1. Install and copy the examples
 
@@ -21,6 +22,9 @@ python -m pip install pyamplicol
 pyamplicol examples copy ./pyamplicol-examples --force
 cd pyamplicol-examples
 ```
+
+This guide describes 1.0.3. If `pip` installs an earlier version, install the tag
+from source (see [Installation](installation.md#install-a-tagged-source-release)).
 
 The copied directory is self-contained: it includes run cards, model resources,
 phase-space data, parameter cards, typed Python examples, and native driver
@@ -63,10 +67,18 @@ pyamplicol inspect artifacts/pp_zjj
 
 The default terminal report uses colored tables for the artifact, model,
 runtime target, concrete processes, aliases, helicities, color flows, and
-payload inventory. Select one process for deeper physics metadata:
+payload inventory. Select one process by its stable ID, or by its expression
+exactly as the table prints it:
 
 ```console
-pyamplicol inspect artifacts/pp_zjj --process 'd d~ > g z g'
+pyamplicol inspect artifacts/pp_zjj --process p_p_to_z_j_j_3
+```
+
+Add `--full-physics` to name it in another particle order and to list its
+external particles, helicities, color flows, and model parameters:
+
+```console
+pyamplicol inspect artifacts/pp_zjj --process 'd d~ > g z g' --full-physics
 ```
 
 Machine-readable output is available without changing the artifact:

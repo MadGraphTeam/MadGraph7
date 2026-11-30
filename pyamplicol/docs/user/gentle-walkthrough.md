@@ -13,7 +13,9 @@ before obtaining a matrix element. It follows one example from the model and
 process request to numerical evaluation, timing, Python, and the native
 languages used in event generators.
 
-pyAmpliCol generates and evaluates tree-level matrix elements. It does not
+pyAmpliCol generates and evaluates tree-level and one-loop matrix elements; this
+page follows a tree-level one (for one-loop, see the
+[one-loop examples](examples-gallery.md#one-loop-walkthroughs)). It does not
 replace the PDF convolution, phase-space integration, event generation,
 showering, or analysis parts of a Monte Carlo workflow. A useful first mental
 picture is:
@@ -68,8 +70,9 @@ The wheel contains prepared Standard Model building blocks for this recurrence
 example. With these definitions, pyAmpliCol finds the ordered partonic channels,
 identifies channels related by incoming or outgoing permutations, and stores
 one reusable representative for each class. The loop-induced
-`g g > Z g g` channel has no tree-level Standard Model amplitude and is
-reported rather than generated.
+`g g > Z g g` channel has no tree-level Standard Model amplitude and is not
+generated. With the built-in model nothing is printed about it; with the packaged
+JSON model a warning names it (`Skipped 1 concrete subprocess ...`).
 
 Here `p` and `j` are simply names for the particle lists supplied on the
 command line. They expand the inclusive request into separate partonic matrix
@@ -86,13 +89,15 @@ pyamplicol inspect artifacts/pp_zjj_recurrence
 
 The coloured tables list the model, runtime, concrete representatives, aliases,
 helicity and colour coverage, and the recurrence execution mode. Pick the
-representative with stable ID `p_p_to_z_j_j_3`, or use its readable requested
-ordering `d d~ > g z g`:
+representative with stable ID `p_p_to_z_j_j_3`:
 
 ```console
 pyamplicol inspect artifacts/pp_zjj_recurrence \
-  --process 'd d~ > g z g'
+  --process p_p_to_z_j_j_3
 ```
+
+Evaluation and profiling also accept a readable ordering such as
+`d d~ > g z g`.
 
 The documentation uses *selector* for one of these explicit choices: a process
 ID or expression, a helicity ID, or an LC flow ID. It is a choice, not a new
@@ -266,6 +271,11 @@ physics axes are as important as the numerical code. You can move the whole
 directory and load it from another working directory. Do not move individual
 files out of it or edit them by hand.
 
+A process output is read by the pyAmpliCol version and format that wrote it. After
+an update that changes either, generate it again: the old one is refused with a
+message that says so
+([details](artifacts-and-portability.md#artifacts-and-prepared-models-of-earlier-builds)).
+
 Process outputs are executable inputs, much like a compiled library. Only load
 one that you generated yourself or obtained from a source you trust. Normal
 loading validates its declared structure and compatibility. It is not a proof
@@ -277,7 +287,7 @@ described in [Artifacts and Portability](artifacts-and-portability.md).
 For the request `p p > Z j j`, several ordered channels differ only by a
 permutation of incoming legs, outgoing legs, or both. pyAmpliCol stores one
 representative evaluator where that equivalence is established. The other
-orders appear as aliases.
+orders are not stored; they are resolved when you ask for them.
 
 You may therefore select either a stable ID:
 
@@ -286,11 +296,12 @@ pyamplicol inspect artifacts/pp_zjj_recurrence \
   --process p_p_to_z_j_j_3
 ```
 
-or a readable ordering:
+or a readable ordering (`inspect` needs `--full-physics` for one that is not
+the stored order):
 
 ```console
 pyamplicol inspect artifacts/pp_zjj_recurrence \
-  --process 'd d~ > g z g'
+  --process 'd d~ > g z g' --full-physics
 ```
 
 The runtime remaps momenta and result labels to the order you requested. An
@@ -413,11 +424,11 @@ first-time user only needs a few fields.
 | `helicities` | Physical configurations, with a smaller evaluated count in parentheses when certified reuse is active. |
 | `color outputs` | Physical LC flows; NLC/full expose one contracted colour result per helicity. |
 | `coverage (hel./color)` | `complete / complete` means selectors were not fixed during generation. A specialized output says which axis was restricted. |
-| `aliases` | Number of requested orderings mapped to this representative. |
+| `aliases` | Number of named aliases of this representative. Permuted orderings need none and are not counted. |
 
-The separate `Aliases` table names each mapped ordering and the representative
-that evaluates it. This is the closest analogue to seeing the expanded
-subprocess list while also learning which entries reuse one evaluator.
+A separate `Aliases` table appears when the output has named aliases; it lists
+each one with the representative that evaluates it. The `Process groups` section
+shows which subprocesses share one matrix element.
 
 ### The `Execution` table
 
@@ -605,9 +616,8 @@ compiled, eager, and OTF are summarized in
    narrow flavour scheme while testing.
 4. Choose colour accuracy and an execution mode. Recurrence is the general
    prepared-model default; compiled accepts a model that has not had its local
-   numerical building blocks prepared; eager stores compact invocation tables
-   around those prepared building blocks; OTF is aimed at selected
-   double-precision workloads.
+   numerical building blocks prepared; OTF is aimed at selected
+   double-precision workloads. Eager is being deprecated.
 5. Generate into a new output directory. Keep the default `error` policy until
    replacement is intentional.
 6. Run compact `inspect`. Check the model, process, colour accuracy, coverage,
@@ -627,4 +637,4 @@ language integration. To compare many validated process/mode combinations and
 turn the measurements into the report, follow the
 [profiling-campaign walkthrough](profiling-campaign-walkthrough.md). Every
 maintained packaged card and script is indexed in the
-[examples guide](../../examples/README.md).
+[examples guide](https://github.com/MadGraphTeam/pyamplicol/blob/main/examples/README.md).

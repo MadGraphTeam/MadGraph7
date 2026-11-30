@@ -46,17 +46,21 @@ IDs yourself; an explicit name is never changed, and one that is already taken
 (also an explicit alias name) is an error (`ProcessIdCollisionError`), raised
 before anything is written.
 
-The same process can be selected with a readable expression:
+The same process can be selected with a readable expression. `inspect` takes the
+stored expression as printed; `--full-physics` (which loads the runtime),
+`evaluate`, `profile` and the APIs take any order within each side:
 
 ```console
-pyamplicol inspect artifacts/pp_zjj --process 'd d~ > g z g'
+pyamplicol inspect artifacts/pp_zjj --process 'd d~ > g z g' --full-physics
+pyamplicol evaluate artifacts/pp_zjj --process 'd d~ > g z g' \
+  --momenta data/pp_zjj_momenta.json
 ```
 
 Stable process IDs are selectors, not paths below `artifacts/pp_zjj`.
 
 ## How a selector is resolved
 
-Rusticol applies a deterministic precedence order:
+The runtime applies a deterministic precedence order:
 
 1. stable process ID;
 2. explicit alias ID;
@@ -114,7 +118,9 @@ permutation is applied centrally to:
 - reduction groups and resolved-output metadata;
 - bundled validation kinematics;
 - compiled, eager, recurrence, and on-the-fly f64 execution;
-- Python exact execution when retained expressions support it.
+- Python exact execution when retained expressions support it;
+- one-loop evaluation, selections and correlations included (see
+  [One-loop artifacts](process-grouping.md#one-loop-virtual-artifacts)).
 
 Consequently, all public inputs and outputs describe the ordering written in
 the selector:
@@ -123,7 +129,7 @@ the selector:
 from pyamplicol import Runtime
 
 runtime = Runtime.load("artifacts/pp_zjj", process="d d~ > g z g")
-print(runtime.physics.process)  # d d~ > g Z g
+print(runtime.physics.process)  # d d~ > g z g
 print([particle.name for particle in runtime.physics.external_particles])
 ```
 
@@ -164,8 +170,8 @@ representative with:
   reversed words, and color-flow selectors given in the member's labels map
   back to the representative's. NLC/full contracted color is unaffected.
   With several open quark lines, a reversed word may list the lines in
-  another order than a separate generation of the member would, as with any
-  permutation; read flow IDs from the loaded runtime.
+  another order than a separate generation of the member would; read flow IDs
+  from the loaded runtime.
 
 For instance, an artifact storing `u g > u g` answers `u~ g > u~ g`; its flow
 `flow:1,4,2,3` is the representative's `flow:3,2,4,1`:
@@ -192,10 +198,11 @@ member's flavours from the representative's (a mass, width, or Yukawa
 coupling, for example) invalidates the relation. Generate such a process
 explicitly when it must follow independent parameter values.
 
-Born correlations through a member are available only when the composed
-permutation is the identity and the relation is not charge-conjugated; the
-factor is then applied. Other cases fail with a compatibility error naming
-the member and its representative: generate that process explicitly.
+Born correlations of a tree artifact are available only in the generated
+ordering: a permuted expression or a nonidentity alias is refused with a
+`CompatibilityError`. Through a member they need the identity as composed
+permutation and no charge conjugation; the factor is then applied. Otherwise
+generate that process explicitly.
 
 ## Kinematics follow the requested order
 
@@ -222,7 +229,7 @@ five-particle point is therefore ordered as:
 The first two rows are the incoming `d` and `d~`; the remaining rows are the
 outgoing `g`, `z`, and `g` in exactly that order.
 
-Generated standalone drivers accept the file with `--kinematics`:
+The standalone drivers of a tree artifact accept the file with `--kinematics`:
 
 ```console
 python artifacts/pp_zjj/API/python/check_standalone.py \
@@ -261,8 +268,8 @@ its stable ID likewise use public leg labels. Reduction metadata points to the
 remapped public IDs, so `evaluate_resolved()` remains consistent with
 `evaluate()` after any permitted permutation.
 
-Color-flow selection is available only at LC. NLC and full-color artifacts
-have a contracted output axis and accept helicity selectors only. See
+Color-flow selection is available only at LC. NLC, full-color, strict and
+loop-induced artifacts have a contracted output axis and accept helicity selectors only. See
 [Runtime and Selectors](runtime-and-selectors.md).
 
 ## Generation-time multiprocess expansion
@@ -292,7 +299,7 @@ Those seven evaluators cover all 18 ordered tree-level channels, including
 public orderings not stored as explicit aliases.
 
 Expanded processes are named `<request>_<k>`, numbered in the order of the
-expansion. Concrete processes without a tree-level diagram within the active
+expansion (`<request>` alone when it expands to one process). Concrete processes without a tree-level diagram within the active
 coupling-order limits are dropped (with a warning) when other members of the
 request have one, in every mode and in plans, before flavour-blind grouping;
 the others keep their numbers. `max_quark_lines` differs by catalogue: a UFO
@@ -359,11 +366,12 @@ ordering. Runtime inference uses the same side-preserving mapping.
 | --- | --- | --- |
 | Several candidate stable IDs are listed | The expression is permutation-equivalent to more than one stored representative | Select the intended stable ID explicitly |
 | No process matches | The artifact does not contain the requested particle multisets, or a leg crossed `>` | Run `pyamplicol inspect ARTIFACT` and correct the request |
+| `inspect process selector ... add --full-physics` | `inspect` without `--full-physics` does not resolve permutations or members | Use the stable ID, or add `--full-physics` |
 | Several process-group member IDs are listed | The expression matches more than one non-generated member | Select the intended member ID explicitly |
 | `process-groups payload ... sha256` or size error | `process-groups.json` changed without its manifest record | Restore the original file, or regenerate the artifact |
 | Kinematics shape mismatch | The point does not have one four-vector per public external particle | Follow `runtime.physics.external_particles` or the `--process` order |
 | Unknown helicity or flow ID | The ID came from another ordering or process | Read IDs after loading the requested process ordering |
-| Color-flow selector rejected | The artifact is NLC/full, not LC | Select helicities only, or generate an LC artifact |
+| Color-flow selector rejected | The artifact is not LC (NLC, full, strict or loop-induced) | Select helicities only, or generate an LC artifact |
 
 ## See also
 

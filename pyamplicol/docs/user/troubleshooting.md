@@ -32,15 +32,18 @@ Run the packaged direct-runtime self-test:
 pyamplicol self-test
 ```
 
-On a healthy 0.2.0 macOS arm64 release-candidate installation, the colored
-terminal tables report checks equivalent to this compact transcription:
+On a healthy 1.0.3 Linux x86-64 installation, the colored terminal tables report
+checks equivalent to this compact transcription:
 
 ```text
-python          pass
-model-assets    pass   67 verified files
-rusticol-python pass   package 0.2.0, C ABI 1
-native-sdk      pass   aarch64-apple-darwin; ABI 1; librusticol_capi.a
-physics-f64     pass   d_dbar_to_z; shape (1, 12, 1); direct SymJIT
+python                       pass   3.11.15
+model-assets                 pass   135 verified files
+rusticol-python              pass   package 1.0.3, C ABI 1
+native-sdk                   pass   x86_64-unknown-linux-gnu; ABI 1; librusticol_capi.a
+physics-f64                  pass   d_dbar_to_z; shape (1, 12, 1); direct SymJIT
+physics-virtual              pass   u u~ > e- e+ / Z [virt=QCD] = MadLoop (generated)
+physics-virtual-prepared     pass   e- e+ > e- e+ [virt=QED] = MadLoop
+physics-virtual-loop-induced pass   g g > h [sqrvirt=QCD] = MadLoop
 ```
 
 The Python version, target, paths, and package version naturally vary. A failure
@@ -140,9 +143,10 @@ pyamplicol examples run --help
 
 See [Examples Gallery](examples-gallery.md).
 
-## “no model-supported tree-level amplitudes”
+## “no model-supported tree-level amplitudes”, `NoTreeDiagramError`, `RequestFilterError`
 
-pyAmpliCol generates tree-level amplitudes. The primary `p p > Z j j`
+A tree-level request keeps the processes that have a tree-level diagram at its
+coupling orders. The primary `p p > Z j j`
 expansion encounters `g g > Z g g`, which is loop-induced in the Standard
 Model. It is reported and omitted while the supported tree-level channels are
 retained:
@@ -152,10 +156,18 @@ Skipped 1 concrete subprocess with no model-supported tree-level amplitudes:
 p_p_to_z_j_j_8 (g g > Z g g)
 ```
 
-That warning is expected for the inclusive example. A request containing only
-the loop-induced process has no supported representative and fails. Choose a
-tree-level process or a model that provides the required tree-level amplitude;
-pyAmpliCol is not silently performing a loop calculation.
+That warning is expected for the inclusive example. A request none of whose
+processes has a diagram is refused, in every execution mode alike:
+
+- `NoTreeDiagramError` (key `no-tree-diagram`): no diagram at any coupling order.
+  A loop-induced process is served as a one-loop request
+  (`process.loop_coupling_orders` with `process.loop_induced`, or
+  `[noborn=QCD]` in the expression); pyAmpliCol does not switch to a loop
+  calculation by itself.
+- `RequestFilterError` (key `request-filter`): the process has diagrams, but a
+  setting of the request removes them all (`max_coupling_orders`,
+  `max_quark_lines`, a coupling order's expansion order under the default
+  policy). The message names the setting to relax.
 
 ## Recurrence, eager, or OTF says a prepared model is missing
 
@@ -196,10 +208,13 @@ Inspect the stored representatives:
 pyamplicol inspect artifacts/pp_zjj
 ```
 
-The runtime permits a unique permutation within each side of `>`:
+The runtime permits a unique permutation within each side of `>`. `inspect`
+takes the stored expression as printed or a stable ID; `--full-physics` (which
+loads the runtime), `evaluate`, `profile` and the APIs take any order within each
+side:
 
 ```console
-pyamplicol inspect artifacts/pp_zjj --process 'd d~ > g z g'
+pyamplicol inspect artifacts/pp_zjj --process 'd d~ > g z g' --full-physics
 ```
 
 It does not move an incoming particle to the outgoing side. If several
@@ -217,12 +232,14 @@ including inferred permutations.
 Use `runtime.physics.external_particles` or:
 
 ```console
-pyamplicol inspect artifacts/pp_zjj --process 'd d~ > g z g'
+pyamplicol inspect artifacts/pp_zjj --process 'd d~ > g z g' --full-physics
 ```
 
 to confirm public order. JSON booleans, non-finite values, multiple points, and
-wrong ranks are rejected. Decimal strings are preserved only by Python exact
-evaluation; native APIs convert to f64.
+wrong ranks are rejected. Decimal strings are preserved by Python exact
+evaluation, by the command line for one-loop and correlated evaluations, and by
+the native one-loop SDKs (`evaluate_refined`, Rust `evaluate_decimal`); the native
+tree APIs convert to f64.
 
 ## Color-flow selection is rejected
 
@@ -261,11 +278,12 @@ memory maps of its limit vm.max_map_count = 65530, so native code can no
 longer be mapped. Start a new process ...
 ```
 
-Code that is compiled at run time (SymJIT, inside Symbolica and pyAmpliCol's
-native runtime) needs new executable memory mappings, and SymJIT does not
-release them. pyAmpliCol compiles each distinct kernel once per process and
-shares it between every load, but a process that generates or loads very many
-different artifacts can still reach the operating system's limit
+Code that is compiled at run time (SymJIT) needs executable memory mappings.
+Loading artifacts does not accumulate them: pyAmpliCol compiles each distinct
+kernel once per process, shares it between loads and frees compiled code when its
+last owner is dropped. Generation does: the SymJIT inside the Symbolica Python
+package does not release its code (about 24 mappings per compiled generation). A
+process that generates very many artifacts can reach the operating system's limit
 (`vm.max_map_count`, often 65,530; `sysctl vm.max_map_count`). From then on no
 generation or load can succeed in that process: `generate` and `Runtime.load`
 raise this error in place of the failure (chained as its cause), with
@@ -322,13 +340,76 @@ validate_payloads(manifest)
 
 Do not put this full rehash in every evaluation loop.
 
-## An artifact from an earlier version is refused
+## An artifact from an earlier build is refused
 
-Process artifacts load only in the pyAmpliCol version that wrote them:
-artifacts written by 1.0.2 or earlier are refused by 1.0.3 with the version
-named. Regenerate them with the installed version. Prepared
-`.pyamplicol-model` bundles written by 1.0.2 still load in 1.0.3 (the model
-compiler version is unchanged, 17).
+```text
+this artifact was written by pyAmpliCol 1.0.3 (source revision 0123abc...) with
+runtime physics version 1 (this pyAmpliCol reads version 2); this pyAmpliCol
+1.0.3 does not read it: regenerate the artifact with pyAmpliCol 1.0.3
+```
+
+Regenerate the artifact with the installed pyAmpliCol: nothing is converted.
+This covers tree, one-loop and loop-induced artifacts of every earlier version
+and of earlier development builds that also called themselves 1.0.3. Every reader
+(Python, C, C++, Fortran, Rust, UMAMI) refuses them alike, and an earlier build
+refuses the artifacts of this one.
+
+The same holds for models:
+
+- a prepared `.pyamplicol-model` bundle of an earlier build is refused at load and
+  by generation ("this prepared-model bundle was written by pyAmpliCol ..."): run
+  `pyamplicol model compile SOURCE MODEL.pyamplicol-model` again;
+- a saved compiled model (`.pyAmplicol-model.json`) of another build is refused
+  with "regenerate the model": compile it again from its source;
+- the model and loop-preparation caches rebuild their entries by themselves.
+
+## `counterterm-parameter-branch`
+
+```text
+counterterm-parameter-branch: the counterterms of the model 'loop_sm' were lowered
+with MC nonzero (the nonzero branch of a UFO cond or reglog), but the card in use
+makes MC vanish (MC = 0): ...
+```
+
+A one-loop request holds the counterterms of a nonzero parameter (a quark mass,
+most often) and the card, a run-time binding or a point's scale makes it zero.
+Fix the parameter at generation, as the message says
+(`[loop.preparation] fixed_parameters = { MC = "0" }`), or give it a nonzero
+value ([Configuration](configuration.md#parameters-that-select-a-counterterms-form)).
+
+## A complex-mass request is refused
+
+| Key | What to do |
+| --- | --- |
+| `cms-five-flavour-massive-b` | use a massless b (`MB = "0"`), the strong correction alone, or the real on-shell scheme: the electroweak counterterms of `loop_qcd_qed_sm` and `loop_qcd_qed_sm_Gmu` are not valid with a massive b in this scheme ([details](electroweak-and-madloop.md)) |
+| `cms-external-width` | `[loop] external_widths = "zero"`: external particles are stable |
+| `cms-internal-mass` | fix that particle's width to zero (`WW = "0"` on `loop_sm`), or use a model whose mass is an input |
+| `cms-yukawa-input` | fix the mass instead of the Yukawa input |
+| `cms-revived-coupling` | `simplify = false`, or another restriction card |
+| `cms-model-helper` | the real on-shell scheme with zero widths |
+
+## A one-loop value is inaccurate although its status is `success`
+
+Without stability checks an evaluation makes no statement about its accuracy. Binary64
+loses digits in strongly forward or backward scattering (below about |t|/s = 1e-5) and
+in frames boosted by 200 or more relative to the centre of mass. Ask for the
+checks (`evaluation.stability_checks`, `--stability-rotations 1
+--stability-reduction-direction --stability-rescaled`), evaluate events in their
+centre-of-mass frame, and use `arithmetic = "double-double"` for a flagged point
+([Configuration](configuration.md#accuracy-of-a-binary64-evaluation)).
+
+## A notice that a `[QCD]` request is not the complete correction
+
+It is a statement, not an error: the value is that of MadLoop's `[virt=QCD]`
+selection. The notice names the request of the complete order-alpha_s correction
+([Configuration](configuration.md#what-a-qcd-request-contains)).
+
+## The eager mode refuses a request
+
+The eager mode is being deprecated. What it does not serve (some colour-singlet
+exchanges of effective models, fixed colour selections beyond the leading
+sectors, results split by coupling order) is a typed error: use
+`--execution-mode recurrence`, `compiled` or `on-the-fly`.
 
 ## Python-API results differ slightly between processes
 
@@ -341,8 +422,10 @@ Other Python-API results computed through Symbolica can depend on what else
 was generated earlier in the same Python process: normally about 1e-30
 relative, but amplified at nearly degenerate 2 -> 2 kinematics (near forward
 or at a threshold). Generate each artifact in a fresh process (for example
-one `pyamplicol generate` per artifact) where that matters. Evaluations of a
-stored artifact through the native SDKs do not use Symbolica.
+one `pyamplicol generate` per artifact) where that matters. Binary64 evaluations
+of a stored artifact through the native SDKs do not use Symbolica, with the
+exceptions listed in
+[Symbolica and Licensing](symbolica-and-licensing.md#concurrent-processes-without-a-license).
 
 ## Generation appears to repeat expensive validation
 
@@ -369,13 +452,17 @@ Run:
 pyamplicol doctor
 ```
 
-Importing pyAmpliCol and using direct f64 runtime evaluation do not import
-Symbolica. Model compilation and generation use Symbolica lazily. Without a
-valid license, eligible users may continue under Symbolica's current restricted
-terms, and pyAmpliCol clamps generation to one worker and one Symbolica core.
+Importing pyAmpliCol registers its own Symbolica package key, so model
+compilation, generation and evaluation need no personal license. If the key is
+expired or rejected, a personal license is used; without one, eligible users may
+continue under Symbolica's current restricted terms, and pyAmpliCol clamps
+generation to one worker and one Symbolica core.
 
-Python precision other than 16 also loads retained Symbolica state. Native
-languages are f64-only and never perform a Symbolica license check. See
+Direct f64 evaluation performs no Symbolica operation, and neither do the native
+tree APIs, which are f64-only. Python precision other than 16, Python
+`evaluate_correlated` on a tree artifact, and one-loop double-double or
+arbitrary-precision evaluations (Python and native) load retained Symbolica state
+under the package key; a few one-loop f64 evaluations use Symbolica too. See
 [Symbolica and Licensing](symbolica-and-licensing.md).
 
 ## A profiling campaign seems to have lost earlier results

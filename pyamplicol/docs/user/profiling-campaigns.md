@@ -8,8 +8,8 @@ parent: "Profiling and Benchmarking"
 
 The profiling-campaign command creates a complete, movable measurement
 workspace from an installed pyAmpliCol wheel. It is intended for controlled
-generation/runtime comparisons and for reproducing the report format used by
-the published MacBook M3 and AMD EPYC PDFs.
+generation/runtime comparisons, and produces the report PDF of the host it runs
+on.
 
 For a physicist-oriented end-to-end explanation of steering, interruption,
 retained evidence, PDF rendering, and every entry in a concrete “Best vs
@@ -94,13 +94,14 @@ direct work by table, process family, multiplicity, color approximation,
 generation mode, engine, model, and variant.
 
 By default, the controller recursively adds each selected cell's available
-active-source numerical-authority chain:
+active-source validation chain:
 
 ```text
-original AmpliCol  →  recurrence  →  compiled / eager
+original AmpliCol (diagnostic)  →  recurrence (authority)  →  compiled / eager
 ```
 
-Added cells are dependency-only work. Independent process/multiplicity cohorts
+Original AmpliCol is a diagnostic and the performance denominator, not a
+correctness authority. Added cells are dependency-only work. Independent process/multiplicity cohorts
 remain parallel. Hard construction and selector/provider dependencies always
 block until available. A terminal optional authority releases its candidate:
 the candidate can still run, but a compiled/eager result without independent
@@ -176,8 +177,8 @@ deletion. Stop every active controller before using `--force`.
 Move the complete directory, not selected result files:
 
 ```console
-mv ./campaign-mac ./archive/macbook-M3-2026
-cd ./archive/macbook-M3-2026
+mv ./campaign ./archive/campaign-2026
+cd ./archive/campaign-2026
 ./steer_performance_campaign.py inspect
 ```
 
@@ -336,8 +337,8 @@ replaces only managed template files and resets:
 - known pyAmpliCol LaTeX build byproducts.
 
 It preserves unrelated destination files, a legacy `DEST/.artifacts`
-directory (which is ignored), and the recorded original-AmpliCol pointer unless
-explicitly replaced. An active campaign makes reset fail without removing
+directory (which is ignored), and the recorded original-AmpliCol and MadGraph
+pointers unless explicitly replaced. An active campaign makes reset fail without removing
 state.
 
 ## Recommended operating habits
@@ -360,4 +361,4 @@ state.
 - [Artifacts and Portability](artifacts-and-portability.md) — process-artifact portability and trust.
 - [Troubleshooting](troubleshooting.md) — campaign state, source revision, and dashboard issues.
 - [Packaged campaign guide](https://github.com/MadGraphTeam/pyamplicol/blob/main/src/pyamplicol/_profiling_campaign/TABLE_FILLING.md).
-- [Published report index](../performance_reports/README.md).
+- [Performance reports](../performance_reports/README.md).

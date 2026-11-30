@@ -1,5 +1,5 @@
 title: pyAmpliCol
-description: Fast color-ordered scattering amplitudes from Python and native APIs.
+description: Fast tree-level and one-loop matrix elements for scattering processes.
 url: https://madgraph.org
 baseurl: /pyamplicol
 repository: MadGraphTeam/pyamplicol
