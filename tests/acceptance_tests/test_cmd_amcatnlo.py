@@ -1582,6 +1582,45 @@ class TestOniaFixedOrder(unittest.TestCase):
         sig, err = self.run_fo('p p > tata(1|3S1) [QCD]', 3.554, ['req_acc_FO 0.01'])
         self.check(sig, err, ONIA_REF['tata'][0], ONIA_REF['tata'][1])
 
+    def test_onia_fo_gg_etac_order_constraint(self):
+        """g g > eta_c at NLO with a coupling-order constraint in the process:
+        the built-in virtual takes the Born's orders from amp_split position 1,
+        not from born_orders (the generation constraint, 200 for QED=0, which
+        stopped the run in orders_to_amp_split_pos); same cross section as
+        test_onia_fo_gg_etac"""
+        sig, err = self.run_fo('p p > etac(1|1S01) QED=0 [QCD]', 3.1, ['req_acc_FO 0.01'])
+        self.check(sig, err, ONIA_REF['etac'][0], ONIA_REF['etac'][1])
+
+    def test_onia_fo_pt_min_pdg(self):
+        """pt_min_pdg on a bound state (no param_card particle; massive, m1 +
+        m2): accepted at NLO, and the same cross section as the cut written
+        in custom_fcts (p p > eta_c j, LO of the FKS chain, 100 GeV)"""
+        common = ['ebeam1 50', 'ebeam2 50', 'req_acc_FO 0.01']
+        sig1, err1 = self.run_fo('p p > etac(1|1S01) j [QCD]', 3.1, common + ['pt_min_pdg {441: 5}'],
+                                 order='LO')
+        cut = pjoin(self.tmpdir, 'onium_pt_cut.f')
+        open(cut, 'w').write("""      logical function dummy_cuts(p,istatus,ipdg)
+c     pT(onium) > 5 GeV: the only final-state particle with m^2 > 1
+      implicit none
+      include 'nexternal.inc'
+      integer istatus(nexternal), ipdg(nexternal), i
+      double precision p(0:4,nexternal), m2
+      dummy_cuts = .true.
+      do i = 1, nexternal
+         if (istatus(i).ne.1) cycle
+         m2 = p(0,i)**2-p(1,i)**2-p(2,i)**2-p(3,i)**2
+         if (m2.gt.1d0 .and. p(1,i)**2+p(2,i)**2.le.25d0)
+     &        dummy_cuts = .false.
+      enddo
+      return
+      end
+""")
+        shutil.rmtree(self.path)
+        sig2, err2 = self.run_fo('p p > etac(1|1S01) j [QCD]', 3.1, common + ['custom_fcts %s' % cut],
+                                 order='LO')
+        self.assertGreater(sig1, 0.)
+        self.check(sig1, err1, sig2, err2)
+
     def test_onia_nlo_refusals(self):
         """processes outside the category are refused with a message, several
         P waves are accepted, and parton-shower matching is refused at launch"""
