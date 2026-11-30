@@ -129,7 +129,8 @@ FKSRadiation::FKSRadiation(
     InitialMap initial_map,
     const std::vector<double>& born_masses,
     const std::vector<std::size_t>& resonance,
-    std::size_t incoming
+    std::size_t incoming,
+    XiSampling xi_sampling
 ) :
     Mapping(
         "FKSRadiation",
@@ -148,6 +149,7 @@ FKSRadiation::FKSRadiation(
     _s_hat_min(s_hat_min),
     _emitter_mass(emitter_mass),
     _initial_map(initial_map),
+    _xi_sampling(xi_sampling),
     _final_masses(born_particle_count - incoming, -1.),
     _resonance(
         checked_resonance(born_particle_count, i_fks, j_fks, resonance, incoming)
@@ -173,6 +175,11 @@ FKSRadiation::FKSRadiation(
     if (s_hat_min < 0.) {
         throw std::invalid_argument("FKSRadiation: s_hat_min must not be negative");
     }
+    if (xi_sampling == logarithmic && j_fks < incoming && initial_map != asymmetric) {
+        throw std::invalid_argument(
+            "FKSRadiation: the logarithmic sampling of xi needs the asymmetric map"
+        );
+    }
     if (emitter_mass < 0. || (emitter_mass > 0. && j_fks < incoming)) {
         throw std::invalid_argument(
             "FKSRadiation: emitter_mass must not be negative, and incoming emitters "
@@ -192,17 +199,29 @@ std::vector<std::string> FKSRadiation::counter_events() const {
     return {"soft", "collinear", "soft_collinear"};
 }
 
-std::tuple<Value, Value, Value> FKSRadiation::build_sample(
-    FunctionBuilder& fb, Value r_xi, Value r_y, Value sqrt_s, Value p_jbar
+std::tuple<Value, Value, Value, Value> FKSRadiation::build_sample(
+    FunctionBuilder& fb,
+    Value r_xi,
+    Value r_y,
+    Value sqrt_s,
+    Value p_jbar,
+    Value x1,
+    Value x2
 ) const {
     if (_emitter_mass > 0.) {
         auto [xi_hat, y, det] =
             fb.fks_final_massive_sample(r_xi, r_y, sqrt_s, p_jbar, _emitter_mass);
-        return {xi_hat, y, det};
+        return {xi_hat, y, det, Value(1.)};
     }
     // y_hat for an incoming emitter, y otherwise
     auto [xi_hat, y, det] = fb.fks_xi_y_sample(r_xi, r_y);
-    return {xi_hat, y, det};
+    if (!logarithmic_xi()) {
+        return {xi_hat, y, det, Value(1.)};
+    }
+    double beam_sign = _j_fks == 0 ? 1. : -1.;
+    auto [xi_hat_log, jacobian] =
+        fb.fks_initial_xi_log_sample(xi_hat, sqrt_s, x1, x2, _s_hat_min, beam_sign);
+    return {xi_hat_log, y, fb.mul(det, jacobian), jacobian};
 }
 
 FKSRadiation::Emission FKSRadiation::build_emission(
@@ -355,8 +374,9 @@ NamedVector<Value> FKSRadiation::build_counter_events_impl(
     auto p_born = fb.unstack(born);
     auto p_jbar = initial_state() ? Value() : fb.unstack(frame).at(born_index(_j_fks));
     auto r_phi = inputs.at("r_phi");
-    auto [xi_hat, y_var, det_sample] =
-        build_sample(fb, inputs.at("r_xi"), inputs.at("r_y"), sqrt_s_frame, p_jbar);
+    auto [xi_hat, y_var, det_sample, xi_jacobian] = build_sample(
+        fb, inputs.at("r_xi"), inputs.at("r_y"), sqrt_s_frame, p_jbar, x1, x2
+    );
     auto emission = [&](Value xi_hat_k, Value y_k) {
         auto result =
             build_emission(fb, xi_hat_k, y_k, r_phi, frame, sqrt_s_frame, x1, x2);
@@ -428,6 +448,15 @@ NamedVector<Value> FKSRadiation::build_counter_events_impl(
         outputs.push_back(name + "_p_i_hat", cnt.p_i_hat);
         outputs.push_back(name + "_xi", cnt.xi);
         outputs.push_back(name + "_xi_max", cnt.xi_max);
+    }
+    if (_xi_sampling == logarithmic) {
+        // with a batch dimension also for a final-state emitter
+        outputs.push_back(
+            "xi_jacobian",
+            logarithmic_xi()
+                ? xi_jacobian
+                : fb.full({1., fb.batch_size({inputs.at("r_xi")})})
+        );
     }
     return outputs;
 }
@@ -575,7 +604,15 @@ Mapping::Result FKSRadiation::build_initial_inverse(
               _s_hat_min,
               beam_sign
           );
-    auto [r_xi, r_y, det_sample_inv] = fb.fks_xi_y_sample_inverse(xi_hat, y_hat);
+    Value u = xi_hat, xi_jacobian_inv(1.);
+    if (logarithmic_xi()) {
+        auto [u_log, det_u] = fb.fks_initial_xi_log_sample_inverse(
+            xi_hat, sqrt_s, x1_born, x2_born, _s_hat_min, beam_sign
+        );
+        u = u_log;
+        xi_jacobian_inv = det_u;
+    }
+    auto [r_xi, r_y, det_sample_inv] = fb.fks_xi_y_sample_inverse(u, y_hat);
 
     ValueVec final_state;
     for (std::size_t r = _incoming; r < _born_particle_count + 1; ++r) {
@@ -596,7 +633,7 @@ Mapping::Result FKSRadiation::build_initial_inverse(
     ValueVec born{p_in1, p_in2};
     born.insert(born.end(), boosted.begin(), boosted.end());
 
-    auto det = fb.div(fb.mul(det_xi_inv, det_sample_inv), xi);
+    auto det = fb.div(fb.mul(fb.mul(det_xi_inv, det_sample_inv), xi_jacobian_inv), xi);
     return {
         {{"r_xi", r_xi},
          {"r_y", r_y},

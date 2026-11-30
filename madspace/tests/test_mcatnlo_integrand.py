@@ -7,12 +7,11 @@ of random numbers, the S and H events and the integrand of MINT.
 
 The random numbers of a configuration come from the inverse of its FKS
 mapping at its event (the real momenta of its weight lines of types 1 and 11
-in the lab frame). For a final-state emitter they are those of MINT for the
-radiation, so that the events of all configurations of a point follow from
-one set. For an incoming emitter MadFKS samples log(1 - xi) for the n+1-body
-weights (isr_xi_hat_log of genps_fks_radiation.f), where madspace samples xi
-itself, so each configuration takes its own random numbers and only its
-lines compare. The color flow is the one MadFKS drew.
+in the lab frame). They are those of MINT for the radiation, also for an
+incoming emitter, which the integrand samples here as MadFKS, log(1 - xi)
+uniform (xi_sampling "logarithmic", isr_xi_hat_log of
+genps_fks_radiation.f), so that the events of all configurations of a point
+follow from one set. The color flow is the one MadFKS drew.
 
 MadFKS weighs its lines with its PDFs and alpha_s, which madspace
 interpolates from other grids. Each line is taken at its coefficient
@@ -20,7 +19,10 @@ C = wgt1 + wgt2 log(mu_R^2 / Q^2) + wgt3 log(mu_F^2 / Q^2) with the
 luminosity and alpha_s of madspace at its momentum fractions and scales, and
 the ratio of the two luminosities checks the flavors of the lines. The
 mappings differ, so that the lines agree up to one Jacobian per set of
-random numbers. MadFKS sums the virtual over a random subset of the
+random numbers. madspace divides the spread of the n-body part over the
+radiation by the cutoffs of the sampling for every emitter, MadFKS for a
+final-state one only, so that the n-body part of an incoming emitter differs
+by (1 - 1e-6) (1 - 5e-7). MadFKS sums the virtual over a random subset of the
 helicities (NHelForMCoverHels of FKS_params.dat), which changes it where the
 virtual over the Born depends on the helicities, so that the S events take
 the virtual of madspace.
@@ -51,6 +53,9 @@ VIRTUAL_RTOL = 0.1
 # interpolation of the grids
 DENSITY_MEDIAN = 1e-2
 DENSITY_RTOL = 0.1
+# the n-body part of madspace over that of MadFKS at an incoming emitter, see
+# the module
+INCOMING_SPREAD = 1 / ((1 - 1e-6) * (1 - 5e-7))
 # the processes whose virtual over the Born does not depend on the
 # helicities (a quark pair and a color singlet), where it agrees to RTOL
 HELICITY_FREE = ("epem_jj", "pp_epem")
@@ -113,6 +118,7 @@ def subprocess_integrand(data, channel, output, context):
             [flow["leading"] for flow in channel["born_flows"]],
         ),
         configurations=channel["fks_configurations"],
+        xi_sampling="logarithmic",
     )
 
 
@@ -249,6 +255,10 @@ def test_against_madfks(path, context):
             if key not in integrands:
                 integrands[key] = subprocess_integrand(data, channel, output, context)
             integrand = integrands[key]
+            j_fks = integrand.configurations["configurations"][
+                integrand.nbody_configuration
+            ]["j_fks"]
+            spread = INCOMING_SPREAD if j_fks <= integrand.incoming else 1.0
             leading = [flow["leading"] for flow in channel["born_flows"]]
             runtimes = {}
             densities = densities_of.setdefault(key, {})
@@ -323,7 +333,7 @@ def test_against_madfks(path, context):
                 lines = out["lines"][0]
                 j = np.unravel_index(np.abs(theirs["lines"]).argmax(), lines.shape)
                 rho = lines[j] / theirs["lines"][j]
-                nbody = rho * theirs["nbody"]
+                nbody = rho * spread * theirs["nbody"]
                 nbody[2] = out["nbody_lines"][0, 2]
                 s, h = events(integrand, rho * theirs["lines"], nbody)
                 scale = max(abs(rho * theirs["lines"][j]), np.abs(nbody).max())
@@ -343,9 +353,7 @@ def test_against_madfks(path, context):
             deviation = np.abs(np.array(ratios) - 1)
             assert np.median(deviation) <= DENSITY_MEDIAN
             assert deviation.max() <= DENSITY_RTOL
-    if name.startswith("epem"):
-        # final-state emitters only
-        assert seen["full"] == seen["points"]
+    assert seen["full"] == seen["points"]
 
 
 @pytest.mark.skipif(not FKS_OUTPUTS, reason="MADSPACE_FKS_OUTPUTS names no outputs")

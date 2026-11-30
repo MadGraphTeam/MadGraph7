@@ -956,8 +956,13 @@ NamedVector<Value> MCatNLOChannelIntegrand::build_function_impl(
     // spread over the radiation as MadFKS does: by the soft counter-event of
     // the n-body configuration over its volume xi_max s_hat / (16 pi^2),
     // normalized by the cutoffs of the sampling of xi and y, so that it
-    // integrates to one over the random numbers of the radiation
+    // integrates to one over the random numbers of the radiation, with the
+    // quadratic sampling of xi where the real emission samples log(1 - xi)
+    // (MadFKS keeps the measure of the Born quadratic)
     Value nbody_soft_det = nbody_of(values.at("soft_det"));
+    if (values.contains("xi_jacobian")) {
+        nbody_soft_det = fb.div(nbody_soft_det, nbody_of(values.at("xi_jacobian")));
+    }
     Value s_born = fb.square(fb.obs_sqrt_s(nbody_momenta));
     Value volume = fb.mul(
         fb.mul(nbody_of(values.at("soft_xi_max")), s_born),

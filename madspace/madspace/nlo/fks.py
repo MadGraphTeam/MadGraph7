@@ -200,6 +200,7 @@ def fks_mappings(
     cuts=None,
     initial_map="asymmetric",
     resonances=None,
+    xi_sampling="quadratic",
 ):
     """The FKSMappings of the FKS configurations of a Born, in their order.
 
@@ -224,6 +225,10 @@ def fks_mappings(
         resonances: per configuration the resonance of the resonance-local
             recoil, as fks_resonances gives them for a Born mapping with one
             permutation, None for none.
+        xi_sampling: the sampling of xi of an incoming emitter, "quadratic"
+            or "logarithmic" (log(1 - xi), as MadGraph7 samples the real
+            emission, which needs the asymmetric map), see
+            FKSRadiation.XiSampling.
 
     Raises:
         ValueError: if the Born mapping does not have the particles of the
@@ -258,15 +263,20 @@ def fks_mappings(
         i_fks, j_fks = configuration["i_fks"] - 1, configuration["j_fks"] - 1
         resonance = list(resonance[0])
         if cuts is None:
-            mapping = FKSMapping(born, i_fks, j_fks, s_hat_min, initial_map, resonance)
+            mapping_born, mapping_s_hat_min = born, s_hat_min
         elif j_fks >= configurations["nincoming"]:
-            mapping = FKSMapping(
-                born_final, i_fks, j_fks, s_hat_min, initial_map, resonance
-            )
+            mapping_born, mapping_s_hat_min = born_final, s_hat_min
         else:
-            mapping = FKSMapping(
-                born_plain, i_fks, j_fks, s_hat_min_initial, initial_map, resonance
-            )
+            mapping_born, mapping_s_hat_min = born_plain, s_hat_min_initial
+        mapping = FKSMapping(
+            mapping_born,
+            i_fks,
+            j_fks,
+            mapping_s_hat_min,
+            initial_map,
+            resonance,
+            xi_sampling,
+        )
         mappings.append(mapping)
     return mappings
 
@@ -279,6 +289,7 @@ def fks_configuration_mapping(
     luminosity=None,
     initial_map="asymmetric",
     resonances=None,
+    xi_sampling="quadratic",
 ):
     """The FKSConfigurationMapping of the FKS configurations of a Born, with
     fks_index the position of the configuration (nFKSprocess - 1): all
@@ -311,6 +322,8 @@ def fks_configuration_mapping(
         resonances: per configuration and per permutation of the Born
             mapping the resonance of the resonance-local recoil, as
             fks_resonances gives them, None for none.
+        xi_sampling: the sampling of xi of an incoming emitter, see
+            fks_mappings. The logarithmic one needs hadron beams.
 
     Raises:
         ValueError: as fks_mappings, and if a floor needs the
@@ -335,6 +348,7 @@ def fks_configuration_mapping(
         luminosity=luminosity,
         initial_map=initial_map,
         resonances=[] if resonances is None else resonances,
+        xi_sampling=xi_sampling,
     )
 
 

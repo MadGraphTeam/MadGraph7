@@ -115,13 +115,16 @@ public:
     ///                   real process. A Born mapping with more than one
     ///                   permutation needs an @ref FKSConfigurationMapping,
     ///                   which takes one per permutation.
+    /// @param xi_sampling  The sampling of xi of an incoming emitter, see
+    ///                     FKSRadiation::XiSampling.
     FKSMapping(
         const PhaseSpaceMapping& born,
         std::size_t i_fks,
         std::size_t j_fks,
         double s_hat_min = 0.,
         FKSRadiation::InitialMap initial_map = FKSRadiation::asymmetric,
-        const std::vector<std::size_t>& resonance = {}
+        const std::vector<std::size_t>& resonance = {},
+        FKSRadiation::XiSampling xi_sampling = FKSRadiation::quadratic
     );
     /// Number of continuous random inputs: those of the Born mapping and 3.
     std::size_t random_dim() const { return _born.random_dim() + 3; }
@@ -154,7 +157,10 @@ public:
      *   @f$\xi@f$ and the upper end of the range of @f$\xi@f$;
      * - with a resonance, `resonance_momentum`: its momentum @f$K@f$, the
      *   sum of its members, which the emission keeps, for the subtraction in
-     *   its rest frame (see @ref FKSSubtraction).
+     *   its rest frame (see @ref FKSSubtraction);
+     * - with the logarithmic sampling of @f$\xi@f$, `xi_jacobian`: the
+     *   Jacobian @f$\mathrm{d}\hat\xi / \mathrm{d}u@f$ that the weight and
+     *   the `det` hold, see @ref FKSRadiation::build_counter_events.
      */
     NamedVector<Value> build_counter_events(
         FunctionBuilder& fb,
@@ -380,6 +386,9 @@ public:
      *                          emitter in the order of the real process, i
      *                          and j included, empty for none (see
      *                          @ref FKSRadiation). Empty for none at all.
+     * @param xi_sampling       The sampling of xi of an incoming emitter, see
+     *                          FKSRadiation::XiSampling. The logarithmic one
+     *                          needs the asymmetric map and hadron beams.
      */
     FKSConfigurationMapping(
         const PhaseSpaceMapping& born,
@@ -388,7 +397,8 @@ public:
         double sqrt_s_hat_floor = 0.,
         const std::optional<LeptonLuminosity>& luminosity = std::nullopt,
         FKSRadiation::InitialMap initial_map = FKSRadiation::asymmetric,
-        const nested_vector3<std::size_t>& resonances = {}
+        const nested_vector3<std::size_t>& resonances = {},
+        FKSRadiation::XiSampling xi_sampling = FKSRadiation::quadratic
     );
     /**
      * @param born              The @ref PhaseSpaceMapping of the Born process,
@@ -407,6 +417,8 @@ public:
      *                          see the constructor from (i_fks, j_fks).
      * @param resonances        The members of the resonances, see the
      *                          constructor from (i_fks, j_fks).
+     * @param xi_sampling       The sampling of xi of an incoming emitter, see
+     *                          the constructor from (i_fks, j_fks).
      */
     FKSConfigurationMapping(
         const PhaseSpaceMapping& born,
@@ -415,7 +427,8 @@ public:
         double sqrt_s_hat_floor = 0.,
         const std::optional<LeptonLuminosity>& luminosity = std::nullopt,
         FKSRadiation::InitialMap initial_map = FKSRadiation::asymmetric,
-        const nested_vector3<std::size_t>& resonances = {}
+        const nested_vector3<std::size_t>& resonances = {},
+        FKSRadiation::XiSampling xi_sampling = FKSRadiation::quadratic
     );
     /// The Born mapping.
     const PhaseSpaceMapping& born() const { return _born; }
@@ -429,6 +442,8 @@ public:
     const std::optional<LeptonLuminosity>& luminosity() const { return _luminosity; }
     /// The map of an emission off an incoming parton.
     FKSRadiation::InitialMap initial_map() const { return _initial_map; }
+    /// The sampling of xi of an incoming emitter.
+    FKSRadiation::XiSampling xi_sampling() const { return _xi_sampling; }
     /// The members of the resonances per configuration and permutation, in
     /// ascending order, empty for none.
     const nested_vector3<std::size_t>& resonances() const { return _resonances; }
@@ -451,7 +466,9 @@ public:
      * the collinear limit takes: for an incoming emitter the momenta of the
      * collinear counter-event without i, with @f$j - i@f$ for j, else the Born.
      * With resonances also `resonance_momentum`, the momentum of the
-     * resonance of the event in the lab frame, zero where it has none.
+     * resonance of the event in the lab frame, zero where it has none, and
+     * with the logarithmic sampling of @f$\xi@f$ `xi_jacobian`, one for a
+     * final-state emitter.
      */
     NamedVector<Value> build_counter_events(
         FunctionBuilder& fb,
@@ -594,6 +611,7 @@ private:
     double _sqrt_s_hat_floor;
     std::optional<LeptonLuminosity> _luminosity;
     FKSRadiation::InitialMap _initial_map;
+    FKSRadiation::XiSampling _xi_sampling;
     // the number of incoming particles, one for a decay
     std::size_t _incoming;
     // per configuration the lower end of the energy squared of the Born of

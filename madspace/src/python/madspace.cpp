@@ -1506,6 +1506,14 @@ PYBIND11_MODULE(_madspace_py, m) {
             {"asymmetric", FKSRadiation::asymmetric},
         }
     );
+    add_enum<FKSRadiation::XiSampling>(
+        fks_radiation,
+        "XiSampling",
+        {
+            {"quadratic", FKSRadiation::quadratic},
+            {"logarithmic", FKSRadiation::logarithmic},
+        }
+    );
     fks_radiation
         .def(
             py::init<
@@ -1518,7 +1526,8 @@ PYBIND11_MODULE(_madspace_py, m) {
                 FKSRadiation::InitialMap,
                 const std::vector<double>&,
                 const std::vector<std::size_t>&,
-                std::size_t>(),
+                std::size_t,
+                FKSRadiation::XiSampling>(),
             py::arg("born_particle_count"),
             py::arg("i_fks"),
             py::arg("j_fks"),
@@ -1529,6 +1538,7 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::arg("born_masses") = std::vector<double>{},
             py::arg("resonance") = std::vector<std::size_t>{},
             py::arg("incoming") = 2,
+            py::arg("xi_sampling") = FKSRadiation::quadratic,
             pydoc::doc("FKSRadiation::FKSRadiation")
         )
         .def(
@@ -1557,6 +1567,16 @@ PYBIND11_MODULE(_madspace_py, m) {
             "initial_map",
             &FKSRadiation::initial_map,
             pydoc::doc("FKSRadiation::initial_map")
+        )
+        .def(
+            "xi_sampling",
+            &FKSRadiation::xi_sampling,
+            pydoc::doc("FKSRadiation::xi_sampling")
+        )
+        .def(
+            "logarithmic_xi",
+            &FKSRadiation::logarithmic_xi,
+            pydoc::doc("FKSRadiation::logarithmic_xi")
         )
         .def(
             "initial_state",
@@ -2216,13 +2236,15 @@ PYBIND11_MODULE(_madspace_py, m) {
                 std::size_t,
                 double,
                 FKSRadiation::InitialMap,
-                const std::vector<std::size_t>&>(),
+                const std::vector<std::size_t>&,
+                FKSRadiation::XiSampling>(),
             py::arg("born"),
             py::arg("i_fks"),
             py::arg("j_fks"),
             py::arg("s_hat_min") = 0.,
             py::arg("initial_map") = FKSRadiation::asymmetric,
             py::arg("resonance") = std::vector<std::size_t>{},
+            py::arg("xi_sampling") = FKSRadiation::quadratic,
             pydoc::doc("FKSMapping::FKSMapping")
         )
         .def(
@@ -2407,7 +2429,8 @@ PYBIND11_MODULE(_madspace_py, m) {
                 double,
                 const std::optional<LeptonLuminosity>&,
                 FKSRadiation::InitialMap,
-                const nested_vector3<std::size_t>&>(),
+                const nested_vector3<std::size_t>&,
+                FKSRadiation::XiSampling>(),
             py::arg("born"),
             py::arg("configurations"),
             py::arg("s_hat_min") = 0.,
@@ -2415,6 +2438,7 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::arg("luminosity") = std::nullopt,
             py::arg("initial_map") = FKSRadiation::asymmetric,
             py::arg("resonances") = nested_vector3<std::size_t>{},
+            py::arg("xi_sampling") = FKSRadiation::quadratic,
             pydoc::doc("FKSConfigurationMapping::FKSConfigurationMapping")
         )
         .def(
@@ -2425,14 +2449,16 @@ PYBIND11_MODULE(_madspace_py, m) {
                 double,
                 const std::optional<LeptonLuminosity>&,
                 FKSRadiation::InitialMap,
-                const nested_vector3<std::size_t>&>(),
+                const nested_vector3<std::size_t>&,
+                FKSRadiation::XiSampling>(),
             py::arg("born"),
             py::arg("configurations"),
             py::arg("s_hat_min") = 0.,
             py::arg("sqrt_s_hat_floor") = 0.,
             py::arg("luminosity") = std::nullopt,
             py::arg("initial_map") = FKSRadiation::asymmetric,
-            py::arg("resonances") = nested_vector3<std::size_t>{}
+            py::arg("resonances") = nested_vector3<std::size_t>{},
+            py::arg("xi_sampling") = FKSRadiation::quadratic
         )
         .def(
             "luminosity",
@@ -2443,6 +2469,11 @@ PYBIND11_MODULE(_madspace_py, m) {
             "initial_map",
             &FKSConfigurationMapping::initial_map,
             pydoc::doc("FKSConfigurationMapping::initial_map")
+        )
+        .def(
+            "xi_sampling",
+            &FKSConfigurationMapping::xi_sampling,
+            pydoc::doc("FKSConfigurationMapping::xi_sampling")
         )
         .def(
             "resonances",

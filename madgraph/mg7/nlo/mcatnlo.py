@@ -13,7 +13,15 @@ every FKS configuration shares. The Born mapping is that of the channel
 without the floor on sqrt(s_hat) of the final-state emitters (one Born for
 all configurations, as MadFKS checks with FKSExplicitSum), with the bound of
 the cuts on s_hat as the lower bound of the real emission of the incoming
-emitters and as the shift of the sampling of s_hat.
+emitters and as the shift of the sampling of s_hat. An incoming emitter
+samples xi_hat = r^2 by default, and log(1 - xi) as MadGraph7
+(isr_xi_hat_log) with xi_sampling "logarithmic", so that a point reaches the
+events of MadFKS at the random numbers of MINT for the radiation. The n-body
+part is spread over the radiation with the quadratic sampling either way, as
+MadFKS does. With the logarithmic sampling the S events so combine the
+n-body part and the real emission at different densities, which raises the
+ABS cross section (4.7% for p p > e+ e-, so more negative weights) and the
+errors (see FKSRun of nlo.fks for when it pays off).
 
 Covered: QCD corrections of hadron or lepton beams, Pythia8 and Herwig7
 (Herwig7 without a massive outgoing emitter, as MadFKS). Not covered yet:
@@ -35,6 +43,7 @@ from madgraph.mg7.nlo.core import (
     run_cuts,
     scale_parameters,
 )
+from madgraph.mg7.nlo.fks import check_xi_sampling
 from madgraph.mg7.nlo.provider import FortranProvider
 
 SHOWERS = ("PYTHIA8", "HERWIG7")
@@ -58,6 +67,9 @@ class MCatNLOSubprocessIntegrand:
         configurations: the content of fks_configurations.json in place of
             that of the subprocess, with the same FKS configurations and
             matrix elements, for its flavors.
+        xi_sampling: the sampling of xi of an incoming emitter, "quadratic"
+            (xi_hat = r^2) or "logarithmic" (log(1 - xi), as MadGraph7), see
+            the module.
 
     Raises:
         NotImplementedError: for what the module does not cover.
@@ -74,6 +86,7 @@ class MCatNLOSubprocessIntegrand:
         n_l,
         color_flows=None,
         configurations=None,
+        xi_sampling="quadratic",
     ):
         ms = madspace()
         from madspace.nlo import nlo_scale
@@ -154,8 +167,15 @@ class MCatNLOSubprocessIntegrand:
             for channel in channels
         ]
         self.born_mapping = born = mappings[0]
+        # xi of an incoming emitter as xi_sampling, the n-body part spread
+        # with the quadratic sampling
         self.mappings = [
-            fks_configuration_mapping(mapping, data, s_hat_min=floor**2)
+            fks_configuration_mapping(
+                mapping,
+                data,
+                s_hat_min=floor**2,
+                xi_sampling=check_xi_sampling(xi_sampling),
+            )
             for mapping in mappings
         ]
         self.kinematics = [ms.FKSKinematics(mapping) for mapping in self.mappings]

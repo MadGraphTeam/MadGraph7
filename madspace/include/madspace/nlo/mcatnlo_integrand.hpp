@@ -46,9 +46,12 @@ namespace madspace {
  * radiation as MadFKS spreads it (compute_prefactors_nbody), by the Jacobian
  * of that counter-event over its volume @f$\xi_\mathrm{max} \hat{s} /
  * (16 \pi^2)@f$ and over the cutoffs @f$(1 - \xi_\mathrm{tiny}) (1 -
- * y_\mathrm{tiny})@f$ of the sampling, so that its S events cancel with the
- * counterterms of the soft limit point by point (MadFKS divides by the
- * cutoffs for a final-state emitter only).
+ * y_\mathrm{tiny})@f$ of the sampling, so that the spread integrates to one
+ * over the radiation (MadFKS divides by the cutoffs for a final-state emitter
+ * only). The Jacobian is that of the quadratic sampling of @f$\xi@f$ also
+ * where the kinematics sample @f$\log(1 - \xi)@f$ of an incoming emitter
+ * (their `xi_jacobian` divided out), as MadFKS keeps the measure of the Born
+ * quadratic.
  *
  * Each contribution is a weight line of MadFKS: its coefficients per NLO
  * order times @f$g_s^p@f$ at its own kinematics, the luminosity of each of

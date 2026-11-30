@@ -896,6 +896,87 @@ KERNELSPEC FVal<T> fks_initial_xi_min(FVal<T> s_born, FVal<T> s_hat_min) {
     return where(active, (s_min - s_born) / s_min, FVal<T>(0.));
 }
 
+// The logarithm el = log(z_hi / z_lo) of the range of 1 - xi of an emission off
+// an incoming parton, z_hi = 1 - xi_min and z_lo = 1 - xi_max = xbar_j, and
+// 1 - exp(-el), with the mask of the points that take the logarithmic sampling
+// (a range of 1 - xi with el > 1e-10, as isr_xi_hat_log of MadGraph7).
+template <typename T>
+struct FKSInitialXiLog {
+    FVal<T> el, norm;
+    BVal<T> active;
+};
+
+template <typename T>
+KERNELSPEC FKSInitialXiLog<T> fks_initial_xi_log(
+    FVal<T> sqrt_s,
+    FVal<T> x1_born,
+    FVal<T> x2_born,
+    FVal<T> s_hat_min,
+    FVal<T> beam_sign
+) {
+    auto xmin = fks_initial_xi_min<T>(sqrt_s * sqrt_s, s_hat_min);
+    auto z_hi = 1. - xmin;
+    auto z_lo = where(beam_sign > 0., x1_born, x2_born);
+    auto range = (z_lo > 0.) & (z_hi > z_lo);
+    auto el = log(where(range, z_hi / where(range, z_lo, FVal<T>(1.)), FVal<T>(1.)));
+    BVal<T> active = range & (el > 1e-10);
+    auto el_active = where(active, el, FVal<T>(1.));
+    return {el_active, -expm1(-el_active), active};
+}
+
+// The logarithmic sampling of xi for an emission off an incoming parton, as
+// isr_xi_hat_log of MadGraph7 (genps_fks_radiation.f): u in [0, 1] onto
+// xi_hat in [0, 1] with log(1 - xi) uniform in u between 1 - xi_min and
+// 1 - xi_max, for xi = xi_min + (xi_max - xi_min) xi_hat of
+// fks_initial_asymmetric_radiate, xi_hat = (1 - exp(-el u)) / (1 - exp(-el))
+// with el = log((1 - xi_min) / (1 - xi_max)). xi_hat = u where the range
+// is empty or el <= 1e-10.
+template <typename T>
+KERNELSPEC void kernel_fks_initial_xi_log_sample(
+    FIn<T, 0> u,
+    FIn<T, 0> sqrt_s,
+    FIn<T, 0> x1_born,
+    FIn<T, 0> x2_born,
+    FIn<T, 0> s_hat_min,
+    FIn<T, 0> beam_sign,
+    FOut<T, 0> xi_hat,
+    FOut<T, 0> det
+) {
+    FVal<T> uv = u;
+    auto [el, norm, active] = fks_initial_xi_log<T>(
+        sqrt_s, x1_born, x2_born, FVal<T>(s_hat_min), FVal<T>(beam_sign)
+    );
+    auto xh = min(max(-expm1(-el * uv) / norm, FVal<T>(0.)), FVal<T>(1.));
+    xi_hat = where(active, xh, uv);
+    det = where(active, el * exp(-el * uv) / norm, FVal<T>(1.));
+}
+
+// Inverse of fks_initial_xi_log_sample: u = -log(1 - xi_hat (1 - exp(-el))) /
+// el, the argument of the logarithm from its complement
+// 1 - xi_hat + xi_hat exp(-el) near xi_hat = 1.
+template <typename T>
+KERNELSPEC void kernel_fks_initial_xi_log_sample_inverse(
+    FIn<T, 0> xi_hat,
+    FIn<T, 0> sqrt_s,
+    FIn<T, 0> x1_born,
+    FIn<T, 0> x2_born,
+    FIn<T, 0> s_hat_min,
+    FIn<T, 0> beam_sign,
+    FOut<T, 0> u,
+    FOut<T, 0> det
+) {
+    FVal<T> xh = xi_hat;
+    auto [el, norm, active] = fks_initial_xi_log<T>(
+        sqrt_s, x1_born, x2_born, FVal<T>(s_hat_min), FVal<T>(beam_sign)
+    );
+    auto hat = min(max(xh, FVal<T>(0.)), FVal<T>(1.));
+    auto s = hat * norm;
+    auto q = (1. - hat) + hat * exp(-el);
+    auto uv = where(s < 0.5, -log1p(-min(s, FVal<T>(0.5))), -log(max(q, EPS2))) / el;
+    u = where(active, min(max(uv, FVal<T>(0.)), FVal<T>(1.)), xh);
+    det = where(active, norm / (el * max(q, EPS2)), FVal<T>(1.));
+}
+
 // The asymmetric emission off an incoming parton (FKSISRMapping 0 and 2 of
 // MadGraph7, its default): only the emitter j changes its
 // momentum fraction, x_j = xbar_j / (1 - xi), the spectator keeps its own. In

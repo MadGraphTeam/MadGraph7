@@ -67,6 +67,7 @@ def main():
             "--enum-class-locations=ClusteringHistory:MLMClustering.ClusteringHistory",
             "--enum-class-locations=PdfScheme:FKSSubtraction.PdfScheme",
             "--enum-class-locations=InitialMap:FKSRadiation.InitialMap",
+            "--enum-class-locations=XiSampling:FKSRadiation.XiSampling",
             "--enum-class-locations=EWSudakovScheme:EWSudakovScheme",
             "--enum-class-locations=ClusteringDiagramWeight:MLMClustering.ClusteringDiagramWeight",
             # Fail the build on unresolvable names/expressions (e.g. an enum

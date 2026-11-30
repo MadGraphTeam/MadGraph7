@@ -2476,6 +2476,64 @@ fks_xi_y_sample_inverse:
       desc: "Jacobian of the inverse map"
   desc: "Inverse of @ref fks_xi_y_sample."
 
+fks_initial_xi_log_sample:
+  inputs:
+    - name: u
+      type: [float]
+      desc: "the xi_hat of @ref fks_xi_y_sample, in [0, 1]"
+    - name: sqrt_s
+      type: [float]
+      desc: "partonic center-of-mass energy of the Born"
+    - name: x1_born
+      type: [float]
+      desc: "momentum fraction of beam 1 in the Born"
+    - name: x2_born
+      type: [float]
+      desc: "momentum fraction of beam 2 in the Born"
+    - name: s_hat_min
+      type: [float]
+      desc: "lower bound on the partonic energy squared of the real emission, 0 for none"
+    - name: beam_sign
+      type: [float]
+      desc: "+1 if the emitter j comes from beam 1, -1 if from beam 2"
+  outputs:
+    - name: xi_hat
+      type: [float]
+      desc: "energy fraction of the FKS parton i, linear on [xi_min, xi_max] as @ref fks_initial_asymmetric_radiate takes it"
+    - name: det
+      type: [float]
+      desc: "Jacobian d xi_hat / d u"
+  desc: "Logarithmic sampling of the energy fraction of an emission off an incoming parton for the asymmetric map, as isr_xi_hat_log of MadGraph7 (genps_fks_radiation.f): log(1 - xi) uniform in u between 1 - xi_min and 1 - xi_max = xbar_j, xi_hat = (1 - exp(-el u)) / (1 - exp(-el)) with el = log((1 - xi_min) / (1 - xi_max)), and xi_hat = u where the range is empty or el <= 1e-10. The weights of the counterterms of an emission off a light Born at large rapidity, which grow like 1 / (1 - xi) towards xi_max, are then bounded."
+
+fks_initial_xi_log_sample_inverse:
+  inputs:
+    - name: xi_hat
+      type: [float]
+      desc: "energy fraction of the FKS parton i, linear on [xi_min, xi_max]"
+    - name: sqrt_s
+      type: [float]
+      desc: "partonic center-of-mass energy of the Born"
+    - name: x1_born
+      type: [float]
+      desc: "momentum fraction of beam 1 in the Born"
+    - name: x2_born
+      type: [float]
+      desc: "momentum fraction of beam 2 in the Born"
+    - name: s_hat_min
+      type: [float]
+      desc: "lower bound on the partonic energy squared of the real emission, 0 for none"
+    - name: beam_sign
+      type: [float]
+      desc: "+1 if the emitter j comes from beam 1, -1 if from beam 2"
+  outputs:
+    - name: u
+      type: [float]
+      desc: "the xi_hat of @ref fks_xi_y_sample"
+    - name: det
+      type: [float]
+      desc: "Jacobian d u / d xi_hat"
+  desc: "Inverse of @ref fks_initial_xi_log_sample."
+
 fks_final_massless_radiate:
   inputs:
     - name: xi_hat

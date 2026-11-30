@@ -225,7 +225,8 @@ FKSMapping::FKSMapping(
     std::size_t j_fks,
     double s_hat_min,
     FKSRadiation::InitialMap initial_map,
-    const std::vector<std::size_t>& resonance
+    const std::vector<std::size_t>& resonance,
+    FKSRadiation::XiSampling xi_sampling
 ) :
     Mapping(
         "FKSMapping",
@@ -244,7 +245,8 @@ FKSMapping::FKSMapping(
         initial_map,
         born.external_masses(),
         checked_single_permutation(born, resonance),
-        incoming_count(born)
+        incoming_count(born),
+        xi_sampling
     ),
     _born_masses(born.external_masses()),
     _real_masses(real_masses(born, i_fks)) {}
@@ -385,6 +387,9 @@ NamedVector<Value> FKSMapping::build_events(
             fb.fks_resonance_frame(outputs.at("momenta"), Value(mask), Value(0.));
         outputs.push_back("resonance_momentum", k);
     }
+    if (_radiation.xi_sampling() == FKSRadiation::logarithmic) {
+        outputs.push_back("xi_jacobian", real.at("xi_jacobian"));
+    }
     return outputs;
 }
 
@@ -416,6 +421,9 @@ NamedVector<Type> FKSMapping::counter_event_types() const {
     }
     if (!_radiation.resonance().empty()) {
         types.push_back("resonance_momentum", batch_four_vec);
+    }
+    if (_radiation.xi_sampling() == FKSRadiation::logarithmic) {
+        types.push_back("xi_jacobian", batch_float);
     }
     return types;
 }
@@ -575,7 +583,8 @@ FKSConfigurationMapping::FKSConfigurationMapping(
     double sqrt_s_hat_floor,
     const std::optional<LeptonLuminosity>& luminosity,
     FKSRadiation::InitialMap initial_map,
-    const nested_vector3<std::size_t>& resonances
+    const nested_vector3<std::size_t>& resonances,
+    FKSRadiation::XiSampling xi_sampling
 ) :
     FKSConfigurationMapping(
         born,
@@ -584,7 +593,8 @@ FKSConfigurationMapping::FKSConfigurationMapping(
         sqrt_s_hat_floor,
         luminosity,
         initial_map,
-        resonances
+        resonances,
+        xi_sampling
     ) {}
 
 FKSConfigurationMapping::FKSConfigurationMapping(
@@ -594,7 +604,8 @@ FKSConfigurationMapping::FKSConfigurationMapping(
     double sqrt_s_hat_floor,
     const std::optional<LeptonLuminosity>& luminosity,
     FKSRadiation::InitialMap initial_map,
-    const nested_vector3<std::size_t>& resonances
+    const nested_vector3<std::size_t>& resonances,
+    FKSRadiation::XiSampling xi_sampling
 ) :
     Mapping(
         "FKSConfigurationMapping",
@@ -613,6 +624,7 @@ FKSConfigurationMapping::FKSConfigurationMapping(
     _sqrt_s_hat_floor(sqrt_s_hat_floor),
     _luminosity(luminosity),
     _initial_map(initial_map),
+    _xi_sampling(xi_sampling),
     _incoming(incoming_count(born)),
     _born_masses(born.external_masses()) {
     std::size_t n = born.particle_count();
@@ -638,6 +650,13 @@ FKSConfigurationMapping::FKSConfigurationMapping(
         // momentum fractions.
         double mass = emitter_mass(born, i_fks, j_fks);
         bool fixed = luminosity && j_fks < _incoming;
+        if (xi_sampling == FKSRadiation::logarithmic && j_fks < _incoming &&
+            (luminosity || initial_map != FKSRadiation::asymmetric)) {
+            throw std::invalid_argument(
+                "FKSConfigurationMapping: the logarithmic sampling of xi needs the "
+                "asymmetric map and hadron beams"
+            );
+        }
         double radiation_s_hat_min = j_fks < _incoming && !luminosity
             ? std::max(s_hat_min, sqrt_s_hat_floor * sqrt_s_hat_floor)
             : luminosity
@@ -830,6 +849,9 @@ NamedVector<Type> FKSConfigurationMapping::counter_event_types() const {
     }
     if (_any_resonance) {
         types.push_back("resonance_momentum", batch_four_vec);
+    }
+    if (_xi_sampling == FKSRadiation::logarithmic) {
+        types.push_back("xi_jacobian", batch_float);
     }
     return types;
 }
@@ -1187,8 +1209,11 @@ NamedVector<Value> FKSConfigurationMapping::build_events(
 
     // xi_hat and y (y_hat for an incoming emitter) of each kind of emitter
     auto r_xi = r.at(n_before), r_y = r.at(n_before + 1);
-    ValueVec xi_hat_k, y_k, det_sample_k;
+    ValueVec xi_hat_k, y_k, det_sample_k, xi_jacobian_k;
     std::optional<std::tuple<Value, Value, Value>> plain_sample;
+    bool logarithmic = _xi_sampling == FKSRadiation::logarithmic;
+    // with a batch dimension also where no emitter samples log(1 - xi)
+    Value ones = logarithmic ? fb.full({1., fb.batch_size({r_xi})}) : Value(1.);
     for (auto kind : _kinds) {
         if (kind == massive_final) {
             auto [xi_hat, y, det] = fb.fks_final_massive_sample(
@@ -1197,14 +1222,27 @@ NamedVector<Value> FKSConfigurationMapping::build_events(
             xi_hat_k.push_back(xi_hat);
             y_k.push_back(y);
             det_sample_k.push_back(det);
+            xi_jacobian_k.push_back(ones);
         } else {
             if (!plain_sample) {
                 auto [xi_hat, y, det] = fb.fks_xi_y_sample(r_xi, r_y);
                 plain_sample = std::make_tuple(xi_hat, y, det);
             }
-            xi_hat_k.push_back(std::get<0>(*plain_sample));
-            y_k.push_back(std::get<1>(*plain_sample));
-            det_sample_k.push_back(std::get<2>(*plain_sample));
+            auto [u, y, det] = *plain_sample;
+            if (kind == incoming && logarithmic) {
+                // log(1 - xi) uniform in the xi_hat of the quadratic sampling
+                auto [xi_hat_log, jacobian] = fb.fks_initial_xi_log_sample(
+                    u, c.sqrt_s, c.x1, c.x2, c.s_hat_min, c.beam_sign
+                );
+                xi_hat_k.push_back(xi_hat_log);
+                det_sample_k.push_back(fb.mul(det, jacobian));
+                xi_jacobian_k.push_back(jacobian);
+            } else {
+                xi_hat_k.push_back(u);
+                det_sample_k.push_back(det);
+                xi_jacobian_k.push_back(ones);
+            }
+            y_k.push_back(y);
         }
     }
     auto xi_hat = pick(fb, xi_hat_k, slot);
@@ -1404,6 +1442,9 @@ NamedVector<Value> FKSConfigurationMapping::build_events(
         );
         outputs.push_back("resonance_momentum", k);
     }
+    if (logarithmic) {
+        outputs.push_back("xi_jacobian", pick(fb, xi_jacobian_k, slot));
+    }
     return outputs;
 }
 
@@ -1541,8 +1582,15 @@ Mapping::Result FKSConfigurationMapping::build_inverse_impl(
                 : fb.fks_initial_cluster(
                       p.at(0), p.at(1), p_i, x1, x2, s_hat_min, beam_sign
                   );
-            auto [r_xi, r_y, det_sample_inv] =
-                fb.fks_xi_y_sample_inverse(xi_hat, y_hat);
+            Value u = xi_hat, xi_jacobian_inv(1.);
+            if (_xi_sampling == FKSRadiation::logarithmic) {
+                auto [u_log, det_u] = fb.fks_initial_xi_log_sample_inverse(
+                    xi_hat, sqrt_s_born, x1_born, x2_born, s_hat_min, beam_sign
+                );
+                u = u_log;
+                xi_jacobian_inv = det_u;
+            }
+            auto [r_xi, r_y, det_sample_inv] = fb.fks_xi_y_sample_inverse(u, y_hat);
             auto final_stack = fb.stack(final_state);
             auto boosted_final = fb.unstack(
                 asymmetric
@@ -1562,7 +1610,9 @@ Mapping::Result FKSConfigurationMapping::build_inverse_impl(
             r_xi_k.push_back(r_xi);
             r_y_k.push_back(r_y);
             r_phi_k.push_back(r_phi);
-            det_k.push_back(fb.div(fb.mul(det_xi_inv, det_sample_inv), xi));
+            det_k.push_back(
+                fb.div(fb.mul(fb.mul(det_xi_inv, det_sample_inv), xi_jacobian_inv), xi)
+            );
             continue;
         }
         auto [born_rows, r_xi, r_y, r_phi, det] = build_final_cluster(

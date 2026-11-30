@@ -96,12 +96,25 @@ namespace madspace {
  *   \phi = 2\pi\,r_\phi,
  * @f]
  * with @f$s_0 = 10^{-6}@f$ and @f$c_0 = 5 \cdot 10^{-7}@f$, importance
- * sampling towards the soft and collinear limits. The building blocks are the
+ * sampling towards the soft and collinear limits. With the logarithmic
+ * sampling (@p xi_sampling `logarithmic`) an incoming emitter of the
+ * asymmetric map takes this @f$\hat\xi@f$ as @f$u@f$ and samples
+ * @f$\log(1 - \xi)@f$ uniformly in it, as MadGraph7 samples the real
+ * emission and its counterterms (isr_xi_hat_log of genps_fks_radiation.f),
+ * @f[
+ *   \hat\xi = \frac{1 - e^{-\ell u}}{1 - e^{-\ell}}, \qquad
+ *   \ell = \log\frac{1 - \xi_\mathrm{min}}{1 - \xi_\mathrm{max}},
+ * @f]
+ * so that the weights of the counterterms, which grow like
+ * @f$1 / (1 - \xi)@f$ towards @f$\xi_\mathrm{max} = 1 - \bar x_j@f$, stay
+ * bounded where @f$\bar x_j@f$ is small (a light Born at large rapidity).
+ * The event and its counter-events share @f$u@f$ and the Jacobian
+ * @f$\mathrm{d}\hat\xi / \mathrm{d}u@f$. The building blocks are the
  * instructions `fks_xi_y_sample`, `fks_final_massless_radiate`,
  * `fks_final_massive_sample`, `fks_final_massive_radiate`,
  * `fks_recoil_boost`, `fks_initial_radiate` and `fks_initial_recoil_boost`,
- * `fks_initial_asymmetric_radiate` and `fks_initial_light_cone_map`, and their
- * inverses.
+ * `fks_initial_asymmetric_radiate`, `fks_initial_light_cone_map` and
+ * `fks_initial_xi_log_sample`, and their inverses.
  *
  * The weight is the Jacobian of the full map, so that
  * @f$\mathrm{d}x_1\,\mathrm{d}x_2\,\mathrm{d}\Phi_{n+1} = w\,
@@ -168,6 +181,20 @@ public:
         asymmetric,
     };
 
+    /**
+     * The sampling of the energy fraction of an emission off an incoming
+     * parton.
+     */
+    enum XiSampling {
+        /// @f$\hat\xi@f$ quadratic in its random number, as for every
+        /// emitter
+        quadratic,
+        /// @f$\log(1 - \xi)@f$ uniform in the @f$\hat\xi@f$ of the
+        /// quadratic sampling, for the asymmetric map (isr_xi_hat_log of
+        /// MadGraph7)
+        logarithmic,
+    };
+
     /// @param born_particle_count  Number of particles of the Born, incoming
     ///                             included.
     /// @param i_fks                Position of the radiated parton i in the
@@ -198,6 +225,11 @@ public:
     /// @param incoming             Number of incoming particles, two or one
     ///                             for a decay, which needs @p leptonic and a
     ///                             final-state emitter.
+    /// @param xi_sampling          The sampling of @f$\xi@f$ of an incoming
+    ///                             emitter, see @ref XiSampling. A
+    ///                             final-state emitter leaves it unused, and
+    ///                             the logarithmic one needs the asymmetric
+    ///                             map.
     FKSRadiation(
         std::size_t born_particle_count,
         std::size_t i_fks,
@@ -208,7 +240,8 @@ public:
         InitialMap initial_map = asymmetric,
         const std::vector<double>& born_masses = {},
         const std::vector<std::size_t>& resonance = {},
-        std::size_t incoming = 2
+        std::size_t incoming = 2,
+        XiSampling xi_sampling = quadratic
     );
     /// Number of uniform random inputs consumed by the forward mapping (3).
     std::size_t random_dim() const { return 3; }
@@ -228,6 +261,13 @@ public:
     double emitter_mass() const { return _emitter_mass; }
     /// The map of an emission off an incoming parton.
     InitialMap initial_map() const { return _initial_map; }
+    /// The sampling of @f$\xi@f$ of an incoming emitter.
+    XiSampling xi_sampling() const { return _xi_sampling; }
+    /// Whether @f$\xi@f$ is sampled logarithmically, for an incoming
+    /// emitter with the logarithmic sampling.
+    bool logarithmic_xi() const {
+        return _xi_sampling == logarithmic && initial_state();
+    }
     /// Whether the emitter j is an incoming parton.
     bool initial_state() const { return _j_fks < _incoming; }
     /// The members of the resonance, positions in the real process in
@@ -267,6 +307,10 @@ public:
      *   @f$y = 1@f$ outside the range of an incoming emitter with
      *   @p s_hat_min. A massive emitter has no collinear counter-events: their
      *   momenta and momentum fractions are those of the event, their `det` 0.
+     * - with the logarithmic sampling, `xi_jacobian`: the Jacobian
+     *   @f$\mathrm{d}\hat\xi / \mathrm{d}u@f$ that the weight and every
+     *   `det` hold (1 for a final-state emitter), so that dividing by it
+     *   gives those of the quadratic sampling at the same random numbers.
      */
     NamedVector<Value>
     build_counter_events(FunctionBuilder& fb, const NamedVector<Value>& inputs) const;
@@ -291,9 +335,15 @@ private:
         // for any other emitter; p_i_hat: i per unit xi
         Value momenta, x1, x2, xi, y, xi_max, det_xi, rat, p_i_hat;
     };
-    // (xi_hat, y or y_hat, det_sample) from (r_xi, r_y)
-    std::tuple<Value, Value, Value> build_sample(
-        FunctionBuilder& fb, Value r_xi, Value r_y, Value sqrt_s, Value p_jbar
+    // (xi_hat, y or y_hat, det_sample, d xi_hat / d u) from (r_xi, r_y)
+    std::tuple<Value, Value, Value, Value> build_sample(
+        FunctionBuilder& fb,
+        Value r_xi,
+        Value r_y,
+        Value sqrt_s,
+        Value p_jbar,
+        Value x1,
+        Value x2
     ) const;
     Emission build_emission(
         FunctionBuilder& fb,
@@ -324,6 +374,7 @@ private:
     double _s_hat_min;
     double _emitter_mass;
     InitialMap _initial_map;
+    XiSampling _xi_sampling;
     // the masses of the final state of the Born, -1 where unknown
     std::vector<double> _final_masses;
     // the members of the resonance, and 1 for them, 0 for the other particles,

@@ -120,13 +120,24 @@ logger = logging.getLogger("madgraph.mg7.nlo.fks")
 class SubprocessIntegrand:
     """The FKS integrand of one subprocess (a P* directory) of an aMC@NLO
     output, per Born channel of MadFKS, the discrete choice of a channel that
-    of its FKS configuration (an integrand of nlo.core)."""
+    of its FKS configuration (an integrand of nlo.core). xi_sampling is the
+    sampling of xi of an incoming emitter (see FKSRun)."""
 
     choice_key = "configuration_probabilities"
     # the pole check of the setup of the run (pole_check of nlo.core)
     takes_virtual = True
 
-    def __init__(self, directory, run_card, param_card, couplings, context, n_f, n_l):
+    def __init__(
+        self,
+        directory,
+        run_card,
+        param_card,
+        couplings,
+        context,
+        n_f,
+        n_l,
+        xi_sampling="quadratic",
+    ):
         ms = madspace()
         from madspace.nlo.fks import (
             fks_configuration_mapping,
@@ -258,6 +269,9 @@ class SubprocessIntegrand:
                 reduced_density=False,
                 s_hat_min_condition=True,
             )
+        # xi of an incoming emitter as xi_sampling, the quadratic sampling
+        # with the luminosity of dressed leptons, which radiate without the
+        # projection of the event
         mappings = [
             fks_configuration_mapping(
                 b,
@@ -265,6 +279,7 @@ class SubprocessIntegrand:
                 cuts=self.cuts,
                 luminosity=luminosity,
                 resonances=resonances,
+                xi_sampling="quadratic" if luminosity else xi_sampling,
             )
             for b, resonances in zip(self.channel_mappings, self.resonances)
         ]
@@ -521,11 +536,24 @@ def ew_sudakov_runtime(provider, context):
 
 class FKSRun(NLORun):
     """A fixed-order NLO run of madspace with the FKS integrand on an aMC@NLO
-    output (see the module and NLORun of nlo.core for the arguments)."""
+    output (see the module and NLORun of nlo.core for the arguments).
+    xi_sampling is the sampling of xi of an incoming emitter, "quadratic"
+    (xi_hat = r^2, the default) or "logarithmic" (log(1 - xi) uniform, as
+    MadGraph7 samples the real emission). The collinear counterterms of an
+    incoming emitter grow as 1/(1 - xi) towards xi_max = 1 - x_j of the
+    Born, which the logarithmic sampling makes flat. MadGraph7 took it for
+    Borns at small tau, x_j down to 1e-7 (p p > h with m_h = 3.1 GeV), where
+    the quadratic sampling gives weights that are not square integrable. For
+    p p > e+ e- and p p > t t~ the quadratic sampling gives 14% and 7%
+    smaller errors."""
 
     scheme = "fks"
     work_directory = "madspace_fks"
     integrand_class = SubprocessIntegrand
+
+    def __init__(self, output, xi_sampling="quadratic", **options):
+        self.xi_sampling = check_xi_sampling(xi_sampling)
+        super().__init__(output, **options)
 
     def make_integrands(self, directories, n_f, n_l):
         return [
@@ -537,9 +565,24 @@ class FKSRun(NLORun):
                 self.context,
                 n_f,
                 n_l,
+                xi_sampling=self.xi_sampling,
             )
             for directory in directories
         ]
+
+
+def check_xi_sampling(xi_sampling):
+    """xi_sampling if it is a sampling of xi of FKSRadiation, else
+    ValueError."""
+    if xi_sampling not in XI_SAMPLINGS:
+        raise ValueError(
+            f"nlo.fks: xi_sampling {xi_sampling!r} is none of {', '.join(XI_SAMPLINGS)}"
+        )
+    return xi_sampling
+
+
+# the samplings of xi of an incoming emitter (FKSRadiation.XiSampling)
+XI_SAMPLINGS = ("quadratic", "logarithmic")
 
 
 def main(argv=None):
@@ -569,10 +612,17 @@ def main(argv=None):
     parser.add_argument(
         "--histograms", help="a TOML file with [histograms] as run_card.toml"
     )
+    parser.add_argument(
+        "--xi-sampling",
+        choices=XI_SAMPLINGS,
+        default="quadratic",
+        help="the sampling of xi of an incoming emitter",
+    )
     args = parser.parse_args(argv)
     logging.basicConfig(level=logging.INFO, format="%(message)s")
     run = FKSRun(
         args.output,
+        xi_sampling=args.xi_sampling,
         name=args.name,
         accuracy=args.accuracy,
         grid_points=args.grid_points,
