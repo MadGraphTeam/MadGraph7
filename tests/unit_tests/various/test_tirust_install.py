@@ -5,6 +5,8 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
+import subprocess
 import tempfile
 from types import SimpleNamespace
 import unittest
@@ -16,6 +18,10 @@ from madgraph.various import banner, rust_dependency_notices, tirust_install
 
 # setUp replaces the check for the publication tests; keep the real one.
 REAL_CHECK_TOOLCHAIN = tirust_install.check_toolchain
+VENDORED_BRIDGE = Path(__file__).resolve().parents[3] / 'vendor/tirust'
+# GCC target triples on Linux; Fedora/RHEL GCC reports x86_64-redhat-linux.
+LINUX_TARGETS = ('x86_64-redhat-linux', 'x86_64-linux-gnu', 'aarch64-linux-gnu',
+                 'x86_64-pc-linux-gnu', 'x86_64-unknown-linux-musl')
 
 
 class TestTIRustInstaller(unittest.TestCase):
@@ -551,3 +557,47 @@ class TestTIRustParameters(unittest.TestCase):
         card['TIRustComputeFinite'] = False
         with self.assertRaisesRegex(MadGraph5Error, 'production'):
             card.validate_tirust(production=True)
+
+
+@unittest.skipUnless(shutil.which('make') and shutil.which('bash'), 'requires GNU make and bash')
+class TestTIRustMakefilePreflight(unittest.TestCase):
+    """The vendored Makefile's compiler and target check, which runs before Cargo."""
+
+    def link_before(self, target, compiler='GNU Fortran (GCC) 15.2.0'):
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            shutil.copy(VENDORED_BRIDGE / 'Makefile', work / 'Makefile')
+            fc = work / 'fc'
+            fc.write_text('#!/bin/sh\ncase "$1" in\n'
+                          '    --version) printf "%s\\n" "$PREFLIGHT_COMPILER";;\n'
+                          '    -dumpmachine) printf "%s\\n" "$PREFLIGHT_TARGET";;\n'
+                          'esac\n')
+            fc.chmod(0o755)
+            result = subprocess.run(
+                ['make', 'tirust-link-before.txt', 'FC=' + str(fc)], cwd=str(work),
+                env=dict(os.environ, PREFLIGHT_COMPILER=compiler, PREFLIGHT_TARGET=target),
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+            written = work / 'tirust-link-before.txt'
+            return result.returncode, result.stdout, written.read_text() if written.exists() else None
+
+    def test_every_linux_target_triple_links_libgcc_s_first(self):
+        for target in LINUX_TARGETS:
+            with self.subTest(target=target):
+                code, output, link_before = self.link_before(target)
+                self.assertEqual(code, 0, output)
+                self.assertEqual(link_before, '-lgcc_s\n')
+
+    def test_darwin_target_needs_no_runtime_flags(self):
+        code, output, link_before = self.link_before('arm64-apple-darwin24.6.0')
+        self.assertEqual(code, 0, output)
+        self.assertEqual(link_before, '')
+
+    def test_other_targets_and_compilers_are_refused(self):
+        for target, compiler, message in (
+                ('x86_64-w64-mingw32', 'GNU Fortran (GCC) 15.2.0', 'TIRust builds on Linux and macOS'),
+                ('x86_64-pc-linux-gnu', 'ifx (IFX) 2025.2.0', 'requires GNU Fortran')):
+            with self.subTest(target=target, compiler=compiler):
+                code, output, link_before = self.link_before(target, compiler)
+                self.assertNotEqual(code, 0, output)
+                self.assertIn(message, output)
+                self.assertIsNone(link_before)
