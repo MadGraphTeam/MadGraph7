@@ -165,12 +165,53 @@ print(result.contribution, result.values[0][0].finite)
 # loop-induced 3.2293614476584975e-05
 ```
 
+## Run the shipped examples
+
+`pyamplicol examples list` names the run cards, among them:
+
+```text
+| generate_pp_zjj_from_ufo_sm | generate | Generate p p > Z j j from the serialized form of the UFO ...
+| loop_uux_ttxgg_generate     | generate | Loop example: generate u u~ > t t~ g g, NLO QCD virtual ...
+| loop_gg_zgg_generate        | generate | Loop example: generate g g > z g g, loop-induced ...
+```
+
+Run a generation card first, then the card that evaluates its artifact:
+
+```sh
+pyamplicol examples run generate_pp_zjj_from_ufo_sm
+pyamplicol examples run evaluate_total
+pyamplicol examples run loop_uux_ttxgg_generate
+pyamplicol examples run loop_uux_ttxgg_evaluate
+```
+
+```text
+# evaluate_total
+| point |         matrix element |
+|     0 | +1.866133610490048e-02 |
+...
+# loop_uux_ttxgg_evaluate
+| point | virtual squared order | finite [0]              | ...
+| 0     | QCD^10                | +3.5913911917268418e-09 | ...
+```
+
+`examples run` writes its artifacts in a workspace of your user cache. A second run
+of a generation card is refused unless you add `--set generation.mode=replace`.
+Editable copies of the cards, scripts and data:
+
+```sh
+pyamplicol examples copy ./pyamplicol-examples
+cd pyamplicol-examples
+pyamplicol builtin_sm_lc.toml
+pyamplicol loop_generate.toml generate --process="g g > h [noborn=QCD]" --output=./gg_h
+python python/typed_generation.py artifacts/pp_zjj --plan-only
+```
+
+The copy also holds C, C++, Fortran and Rust drivers in `native`; the
+[examples guide](https://github.com/MadGraphTeam/pyamplicol/blob/main/examples/README.md)
+describes every card and how to build them.
+
 ## Where to go next
 
-- `pyamplicol examples copy ./pyamplicol-examples` writes editable run cards, Python
-  scripts and native drivers; the
-  [examples guide](https://github.com/MadGraphTeam/pyamplicol/blob/main/examples/README.md)
-  describes them.
 - The [documentation](https://madgraph.org/pyamplicol/) covers models, configuration
   and the [Python API](https://madgraph.org/pyamplicol/user/python-api/). One-loop
   users coming from MadLoop can start with
