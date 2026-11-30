@@ -1,7 +1,7 @@
 ---
 title: "Home"
 nav_order: 1
-description: "Generate and evaluate color-ordered scattering amplitudes from Python and native APIs."
+description: "Generate and evaluate tree-level, one-loop and loop-induced matrix elements of scattering processes."
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 <p align="center">
@@ -15,12 +15,12 @@ description: "Generate and evaluate color-ordered scattering amplitudes from Pyt
   <a href="https://github.com/MadGraphTeam/pyamplicol/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-0BSD-blue.svg" alt="License: 0BSD"></a>
 </p>
 
-<p align="center"><strong>Fast color-ordered scattering amplitudes from Python and native APIs.</strong></p>
+<p align="center"><strong>Fast tree-level and one-loop matrix elements</strong></p>
 
-pyAmpliCol generates portable process artifacts from built-in, JSON, and UFO
-models, trees and one-loop, then evaluates them through a fast Rust runtime. It
-supports a typed Python API and CLI, runtime helicity and color-flow selection,
-and Python, C11, C++17, Fortran 2008, and Rust 2021 interfaces.
+pyAmpliCol turns a scattering process of a built-in, JSON or UFO model into a
+portable artifact, whose tree-level, one-loop or loop-induced matrix elements a
+Rust runtime evaluates. It is used from the command line and Python, and from
+C11, C++17, Fortran 2008 and Rust 2021 through the native SDK.
 
 ## Start here
 

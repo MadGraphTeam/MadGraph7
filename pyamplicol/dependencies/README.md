@@ -107,8 +107,11 @@ Release-equivalent builds use exact versions. `release-lock.toml` records Rust
 Symbolica 3.0.2 and SymJIT 2.28.5, and `Cargo.lock` records their resolution:
 SymJIT from the registry with its checksum; Symbolica, Numerica and Graphica
 from `d0424f9e` (the `community` revision above) through the root `Cargo.toml`'s
-`[patch.crates-io]`, and the other Git sources at the revisions above. The ordinary locked Cargo build is the dependency check; no
-release-only source projections are needed.
+`[patch.crates-io]`, and the other Git sources at the revisions above. The ordinary locked Cargo build is the check of the sources, the six Git ones
+included; no release-only source projections are needed. The release gate,
+`tools/release/check_dependencies.py`, checks that the Python pins of
+`pyproject.toml` are exact and equal the lock's, that `Cargo.lock` and the manifests
+resolve the lock's Symbolica and SymJIT versions, and the pinned toolchain.
 
 Python Symbolica 3.0.3 and ufo-model-loader 1.0.1 are published on PyPI and pinned
 in `pyproject.toml` and `release-lock.toml`.

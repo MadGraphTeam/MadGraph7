@@ -7,18 +7,21 @@ parent: "Profiling and Benchmarking"
 
 # Release and Support
 
-pyAmpliCol 1.0.0 is the software release accompanying the official arXiv
-publication, *pyAmpliCol: fast tree-level matrix elements*. Binary wheels and a
-source distribution are available on [PyPI](https://pypi.org/project/pyamplicol/).
+pyAmpliCol generates and evaluates tree-level and one-loop matrix elements. Its
+tree-level version, released as 1.0.0, is described in *pyAmpliCol: fast
+tree-level matrix elements*, [arXiv:2610.10729](https://arxiv.org/abs/2610.10729);
+a paper on the one-loop extension is forthcoming. Binary wheels and a source
+distribution are available on [PyPI](https://pypi.org/project/pyamplicol/).
 This page records the supported release boundary and explains how to report a
 problem.
 
 ## Current release boundary
 
-Version `1.0.1` is represented by the immutable
-[`v1.0.1` source snapshot](https://github.com/MadGraphTeam/pyamplicol/tree/v1.0.1),
-the [GitHub release](https://github.com/MadGraphTeam/pyamplicol/releases/tag/v1.0.1),
-and [PyPI release](https://pypi.org/project/pyamplicol/1.0.1/). Its validated
+Version `1.0.3` is the current release: the
+[`v1.0.3` source snapshot](https://github.com/MadGraphTeam/pyamplicol/tree/v1.0.3)
+and the [PyPI release](https://pypi.org/project/pyamplicol/1.0.3/), built from a
+later commit of `main` that changes documentation and the package summary, with
+their tests, and no code. Its validated
 inventory is one source distribution and three `cp311-abi3` wheels:
 
 - macOS 11 or newer on Apple silicon;
@@ -31,15 +34,18 @@ Python, C11, C++17, Fortran 2008, and Rust 2021 APIs. It also runs a CPython
 3.14 abi3 smoke test, source preflight, and independent Fortran physics oracle.
 Publication uploads these already validated files without rebuilding them.
 
-Version 1.0.1 uses published Symbolica 3.0.0, SymJIT 2.26.4 and
-ufo-model-loader 1.0.0, as recorded in the dependency lockfiles. No local
-dependency source patches or unpublished wheels are needed.
+Version 1.0.3 needs no unpublished Python package: every Python dependency is an
+exact version from PyPI. The wheels contain the native code. A source build takes
+SymJIT 2.28.5 and the other Rust crates from crates.io and six Git sources at the
+exact revisions of `Cargo.lock`
+([dependencies](https://github.com/MadGraphTeam/pyamplicol/blob/main/dependencies/README.md)).
 
 ## 1.0.3 release
 
-The tag `v1.0.3` is a source snapshot of the code described here; the wheels on
-PyPI are those of 1.0.1 (above). The tag was moved: "the earlier 1.0.3 tag" below
-is its first position.
+This section describes the code of the tag `v1.0.3`, which the PyPI release
+carries. Coming from 1.0.1, the previous release on PyPI, read the
+[1.0.2 section](#102-release) too: it introduces the one-loop matrix elements. The
+tag was moved: "the earlier 1.0.3 tag" below is its first position.
 
 **When upgrading.**
 
@@ -692,6 +698,9 @@ conserved by every vertex, which renumbers the process IDs of compiled-model
 multiprocess requests. Artifacts written by 1.0.1 declare the new payload and
 require a 1.0.1 runtime. See [Process Grouping](process-grouping.md).
 
+Version `1.0.1` uses published Symbolica 3.0.0, SymJIT 2.26.4 and
+ufo-model-loader 1.0.0.
+
 ## 1.0.0 release
 
 Version `1.0.0` preserves exact model constants, colour weights, and
@@ -786,8 +795,8 @@ This keeps the tested and published bytes identical without adding a second
 release build.
 
 GitHub workflow history is available under
-[Actions](https://github.com/MadGraphTeam/pyamplicol/actions), and tagged source
-snapshots under [Releases](https://github.com/MadGraphTeam/pyamplicol/releases).
+[Actions](https://github.com/MadGraphTeam/pyamplicol/actions), and source
+snapshots under [Tags](https://github.com/MadGraphTeam/pyamplicol/tags).
 
 ## Compatibility promises
 

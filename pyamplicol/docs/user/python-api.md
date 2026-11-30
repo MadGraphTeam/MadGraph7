@@ -7,8 +7,8 @@ has_children: true
 # Python API
 
 The public Python interface offers typed services for model compilation,
-process planning/generation, runtime evaluation, Born correlations, selectors,
-and profiling.
+process planning/generation, runtime evaluation (tree, one-loop and
+loop-induced), spin and colour correlations, selectors, and profiling.
 Symbolica is a required dependency and is imported with `pyamplicol`; model,
 generation and runtime services load when they are first used.
 

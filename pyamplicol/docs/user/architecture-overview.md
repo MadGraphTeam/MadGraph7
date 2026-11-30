@@ -10,8 +10,8 @@ has_children: true
 pyAmpliCol turns a model plus one or more process requests into a standalone
 schema-v3 executable artifact. Python owns configuration, model compilation,
 process planning, and artifact generation. Rusticol owns artifact loading,
-physics-aware process selection, optimized f64 execution, profiling, and the
-native ABI.
+physics-aware process selection, optimized f64 tree execution, the one-loop
+runtime and its reductions, profiling, and the native ABI.
 
 This page describes stable public boundaries rather than internal module names.
 

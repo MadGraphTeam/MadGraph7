@@ -9,7 +9,8 @@ parent: "Installation"
 This tutorial follows the primary shipped example: generate a portable
 leading-color `p p > Z j j` artifact, select the concrete process
 `d d~ > g z g`, evaluate it, inspect its resolved components, and profile the
-same runtime path.
+same runtime path. One-loop and loop-induced processes are in the
+[one-loop examples](examples-gallery.md#one-loop-walkthroughs).
 
 ## 1. Install and copy the examples
 
@@ -22,8 +23,8 @@ pyamplicol examples copy ./pyamplicol-examples --force
 cd pyamplicol-examples
 ```
 
-`pip` installs the PyPI release, 1.0.1; this guide describes 1.0.3, which is
-installed from source (see [Installation](installation.md#install-a-tagged-source-release)).
+This guide describes 1.0.3. If `pip` installs an earlier version, install the tag
+from source (see [Installation](installation.md#install-a-tagged-source-release)).
 
 The copied directory is self-contained: it includes run cards, model resources,
 phase-space data, parameter cards, typed Python examples, and native driver

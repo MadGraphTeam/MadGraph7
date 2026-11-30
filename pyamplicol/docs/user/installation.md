@@ -15,9 +15,8 @@ already contains the Python extension and the Rusticol native SDK.
 
 ## Install from PyPI
 
-PyPI carries pyAmpliCol 1.0.1. This documentation describes 1.0.3, which is
-tagged in the repository and not published on PyPI: for anything that 1.0.1
-does not have, the one-loop engine included, use a
+This documentation describes pyAmpliCol 1.0.3, the current release. One-loop
+matrix elements need 1.0.3 or newer. If `pip` installs an earlier version, use a
 [tagged source release](#install-a-tagged-source-release) or
 [build a wheel from a checkout](#build-a-wheel-from-a-checkout-and-run-the-loop-examples).
 
@@ -314,13 +313,14 @@ The repository-pinned CI toolchain may be newer than the minimum supported
 Rust version. A Fortran compiler remains optional unless you build a Fortran
 consumer.
 
-To build from the source distribution published on PyPI (1.0.1):
+To build from the source distribution published on PyPI:
 
 ```console
-python -m pip download --no-binary pyamplicol pyamplicol
-tar -xf pyamplicol-*.tar.gz
-cd pyamplicol-*/
-python -m pip install .
+python -m pip download --no-deps --no-binary pyamplicol "pyamplicol==1.0.3"
+tar -xf pyamplicol-1.0.3.tar.gz
+cd pyamplicol-1.0.3
+python -m pip install .                                                # macOS
+python -m pip install . --config-settings pyamplicol.host-wheel=true   # Linux
 ```
 
 ## Contributor installation
