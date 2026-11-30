@@ -72,7 +72,12 @@ them into madspace/tests/test_data/fks_integrand/<name>.json:
 Run from anywhere with a gfortran in the PATH:
 
     python madspace/tests/fks_reference/make_fks_integrand_reference.py
-        [--points N] [--keep DIR] [--only NAME]
+        [--points N] [--keep DIR] [--only NAME] [--outputs-only]
+
+With --outputs-only (and --keep) the script only writes the outputs the
+tests take through MADSPACE_FKS_OUTPUTS, compiled by a short fixed-order
+run without the dump, and no reference. An output already in DIR is kept as
+it is, so remove the outputs to write them again with the current MadGraph7.
 """
 
 import argparse
@@ -465,7 +470,14 @@ def main():
     )
     parser.add_argument("--keep", help="keep the generated outputs in this directory")
     parser.add_argument("--only", help="only this process")
+    parser.add_argument(
+        "--outputs-only",
+        action="store_true",
+        help="only write and compile the outputs in the directory of --keep",
+    )
     args = parser.parse_args()
+    if args.outputs_only and not args.keep:
+        parser.error("--outputs-only needs --keep")
 
     commit = mfr.commit(MG_ROOT)
     os.makedirs(OUT_DIR, exist_ok=True)
@@ -475,6 +487,11 @@ def main():
     for name in names:
         process, values = PROCESSES[name]
         out = generate(name, process, work, os.path.join(work, f"{name}_gen.log"))
+        if args.outputs_only:
+            sum_helicities(out)
+            launch(out, values, 0, work, name)
+            print(f"{out}: written and compiled")
+            continue
         patch_driver(out)
         sum_helicities(out)
         launch(out, values, POINTS.get(name, args.points), work, name)
