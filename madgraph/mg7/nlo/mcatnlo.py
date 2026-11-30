@@ -17,8 +17,9 @@ and, with events, unweighted events in events.lhe of the run, as the event
 step of MG5aMC writes them: each point gives one of its S and H events,
 picked with the probability of its absolute value (pick_unweight_contr of
 MadFKS), with the ABS cross section as weight and the sign of the picked
-one, the colors of the S event (the Born flow) or of the H event, and the
-shower scale of the event as SCALUP. The LHE file has IDWTUP -4, the
+one, the colors of the S event (the Born flow) or of the H event, the
+shower scale of the event as SCALUP and the alpha of QED of the model as
+AQEDUP. The LHE file has IDWTUP -4, the
 #aMCatNLO line of MadFKS after the particles of every event (1 for S, 2 for
 H events, with i_fks and j_fks) and the <MCatNLOMatching> block that the
 shower interface of MG5aMC reads. The events keep the masses of the param
@@ -694,6 +695,8 @@ class MCatNLORun(NLORun):
         config.vegas_damping = VEGAS_ALPHA
         config.vegas_absolute_weights = True
         config.target_count = self.event_count
+        # AQEDUP, the alpha of the model as MadFKS writes it
+        config.alpha_qed = self.integrands[0].alpha
         generators = []
         for number, channel in enumerate(self.channels):
             subprocess = self.integrands.index(channel.integrand)

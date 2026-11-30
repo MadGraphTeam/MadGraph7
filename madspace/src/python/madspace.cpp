@@ -6361,6 +6361,11 @@ PYBIND11_MODULE(_madspace_py, m) {
             "mlm_max_jet_flavor",
             &GeneratorConfig::mlm_max_jet_flavor,
             pydoc::doc("GeneratorConfig::mlm_max_jet_flavor")
+        )
+        .def_readwrite(
+            "alpha_qed",
+            &GeneratorConfig::alpha_qed,
+            pydoc::doc("GeneratorConfig::alpha_qed")
         );
 
     m.def(

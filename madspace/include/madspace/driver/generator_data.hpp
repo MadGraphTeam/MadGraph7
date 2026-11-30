@@ -131,6 +131,9 @@ struct GeneratorConfig {
     double mlm_collider_energy = 0.;
     /// Heaviest quark flavour that is a light jet, Pythia8's JetMatching:nQmatch.
     int mlm_max_jet_flavor = 4;
+    /// The QED coupling alpha written as AQEDUP of every LHE event, zero
+    /// where it is not known.
+    double alpha_qed = 0.;
 };
 
 /// Settings of a re- or unweighting step after the first unweighting, as far

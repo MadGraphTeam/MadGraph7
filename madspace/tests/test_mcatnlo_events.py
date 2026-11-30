@@ -230,10 +230,10 @@ def event_run(name, delta=False, madnis_batches=0):
 )
 def test_events(name, madnis_batches):
     """The LHE file of a run with events, also with the flows of a MadNIS
-    training: its count, the weights of plus or minus the ABS cross section
-    of the events (more for the overweights of the unweighting) whose mean is
-    their cross section, which is that of the integration, the S and H
-    events with the particles of the Born and of a real process, momentum,
+    training: its count, AQEDUP, the weights of plus or minus the ABS cross
+    section of the events (more for the overweights of the unweighting) whose
+    mean is their cross section, which is that of the integration, the S and
+    H events with the particles of the Born and of a real process, momentum,
     charge and color conservation, and the shower scales."""
     run, result, data = event_run(name, madnis_batches=madnis_batches)
     assert (run.flows is not None) == bool(madnis_batches)
@@ -254,6 +254,13 @@ def test_events(name, madnis_batches):
     assert xmax == pytest.approx(events["abs"]["sigma"], rel=1e-9)
     assert xsec == pytest.approx(events["sigma"], rel=1e-9)
     assert len(records) == EVENTS
+    # AQEDUP the alpha of the model, 1 / aEWM1 of the param card (the
+    # 0.75467711E-02 of the events of MG5aMC)
+    aqedup = np.array([r["head"][4] for r in records])
+    np.testing.assert_allclose(aqedup, run.integrands[0].alpha, rtol=1e-7)
+    np.testing.assert_allclose(
+        aqedup, 1 / float(data["param_card"]["sminputs"]["1"]), rtol=1e-7
+    )
     weights = np.array([r["head"][2] for r in records])
     # the events carry the ABS cross section on average, most of them
     # exactly, the overweights of the unweighting more

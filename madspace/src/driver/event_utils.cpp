@@ -155,7 +155,7 @@ void madspace::fill_lhe_event(
     EventRecord event_in = buffer.event(event_index);
     lhe_event.weight = event_in.weight();
     lhe_event.process_id = 0;
-    lhe_event.alpha_qed = 0; // TODO: populate this
+    lhe_event.alpha_qed = config.alpha_qed;
     lhe_event.alpha_qcd = event_in.alpha_qcd();
     // Both scales, as LHEF3 <scales> attributes: SCALUP holds only one number,
     // so write them out explicitly.
