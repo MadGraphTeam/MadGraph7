@@ -23,8 +23,8 @@ implements: the `gammaloop` revision is `alphal00p/gammaloop` `d1904bf2` with th
 one change, the revision NinjaRS pins. SymJIT 2.28.5 comes from crates.io. Rust
 1.96 or newer is required.
 
-TIRust is linked by the cargo feature `tir`, a default feature of every crate that
-links it (`--no-default-features` builds without it). Its crates require
+TIRust is linked by the cargo feature `tir`, a default feature of the loop crates,
+`rusticol-capi` and `rusticol-python` (`--no-default-features` builds without it). Its crates require
 `symbolica = "3.0"` and the oneloop revision and features pinned here.
 
 The published Python/Community distribution is pinned to **3.0.3**, which the
@@ -92,7 +92,7 @@ is an explicit dependency-development override. Native build and staging use
 the existing release-mode workflow. Building a new release wheel requires a
 clean Git checkpoint and complete release assets; published-dependency mode
 does not relax publication guards. For dirty development checkouts,
-`--wheel-directory PATH` reuses an already-built compatible release wheel, or
+`--allow-dirty` builds a wheel marked non-publishable, `--wheel-directory PATH` reuses an already-built compatible release wheel, or
 `--dependencies-only` skips the project build and staging while leaving the
 existing native runtime untouched. `--no-build` also skips runtime dependency
 installation.
@@ -144,7 +144,7 @@ is not a working current-source setup route. The retained pin table is:
 | SymJIT 2.26.0 | `siravan/symjit-crate` | `530304a07d1be6d5abc80291aa5e92cf28ac5546` |
 | GammaLoop, including Spenso/Idenso/Vakint | `alphal00p/gammaloop`, `main` | `312cf6aaf4cd1414f6742ad87ce39922c497a0b6` |
 | symbolica-integrate 2.0.1 | `symbolica-dev/symbolica-integrate`, `main` | `716354a07f2660b38390c95702aa617d1f9472c7` |
-| ufo-model-loader 0.1.8 | `alphal00p/ufo_model_loader`, `main` | `70ddee6b416f8c8b340e0d087646d77095c5d24b` |
+| ufo-model-loader 1.0.1 | `alphal00p/ufo_model_loader`, `main` | `61e733c77acd7787a402eae43c3c219caca623c0` |
 
 The pinned Symbolica source declares 3.0.0, matching the loader's genuine
 `symbolica>=3.0` requirement. The loader lives at

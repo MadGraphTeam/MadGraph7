@@ -187,8 +187,8 @@ relocation with the same native build. A dedicated acceptance test covers this.
   message, no backward compatibility). `VirtualEvaluation.pole_parts` holds
   both origins by component (virtual, bare, uv, r2, uv_local,
   uv_external_fields), also for correlated and resolved outputs. The SDKs
-  evaluate legacy plan-v3 artifacts only; v4 SDK evaluation (WP3.1) takes
-  the same option.
+  evaluate plan v4 and v5 artifacts and take the same option (`set_poles`;
+  `"uv"`/`"ir"` for Born-interfered processes); they refuse older plans.
 
 ## J. Counterterms as plain tree-level insertions; no loop matching (user, 2026-10-23)
 

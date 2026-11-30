@@ -12,8 +12,8 @@ native APIs use the same RustiCol execution layer, process resolver, selector
 planner, model-parameter state, and numerical conventions for ordinary
 evaluations.
 
-[Born Correlations](../correlators.md) use an opt-in, separate Python evaluator.
-They accept generation-time colour-operator IDs and runtime spin vectors, not
+On tree artifacts, [Born Correlations](../correlators.md) use an opt-in, separate
+Python evaluator. They accept generation-time colour-operator IDs and runtime spin vectors, not
 the ordinary LC flow selector. They are served at LC, NLC, full colour and the
 strict accuracies, and on a tree artifact they require the generated particle
 ordering: a permuted expression or a nonidentity alias is refused with a
@@ -85,7 +85,7 @@ runtime = Runtime.load(
     process="d d~ > g z g",
 )
 
-print(runtime.execution_mode)  # compiled, eager, recurrence, or on-the-fly
+print(runtime.execution_mode)  # compiled, eager, recurrence, on-the-fly or loop_recurrence
 print(runtime.artifact_id)             # 64 lowercase hexadecimal characters
 print(runtime.physics.process)         # requested public particle order
 print(runtime.physics.external_particles)
@@ -230,7 +230,8 @@ changes nothing.
   lowered for a nonzero mass; the massless counterterm is not their limit. A
   binding at which such an expression vanishes (for example `MB = 0` on a
   `loop_sm` artifact generated with an adjustable `MB`) is refused with
-  `LoopRequestUnsupported`, key `counterterm-parameter-branch`; so is a
+  `LoopRequestUnsupported` (`pyamplicol.loops.v2.refusals`; a `GenerationError`,
+  and a `ValueError` at a binding), key `counterterm-parameter-branch`; so is a
   generation whose card already makes it vanish. Fix the parameter at
   generation instead: `[loop.preparation] fixed_parameters = { MB = "0" }`.
   Where the expression reads the renormalisation scale it is decided at every
@@ -282,10 +283,12 @@ print(resolved.helicity_ids)
 print(resolved.color_flow_ids)
 ```
 
-At leading color (LC), the resolved shape is `(point, helicity, physical
-color flow)`. At NLC and full color, color is contracted and the final axis has
-length one. That contracted singleton is output metadata, not a selectable LC
-flow.
+For a tree, the resolved shape at leading color (LC) is `(point, helicity,
+physical color flow)`. At NLC and full color, color is contracted and the final
+axis has length one (one entry per N_c degree for a strict or graded artifact).
+Those contracted entries are output metadata, not selectable LC flows. One-loop
+artifacts return a `ResolvedVirtualEvaluation`, with squared-order and Laurent
+axes ([below](#virtual-one-loop-artifacts)).
 
 Human CLI output uses colored tables and scientific notation; add `--json` only
 when a machine-readable representation is wanted.
@@ -315,8 +318,8 @@ selected_resolved = runtime.evaluate_resolved(
 stable flow ID or a one-based advertised position; for example,
 `--color-flow 1` selects the first physical LC flow.
 
-Color-flow selection is LC-only. NLC/full accept helicity selectors and reject
-color-flow selectors.
+Color-flow selection is LC-only. NLC, full and strict accuracies and loop-induced
+processes accept helicity selectors and reject color-flow selectors.
 
 ## Stay on the generated LC layout's optimized workload
 
@@ -427,7 +430,8 @@ coverage. Omitting the layout's required selector asks for a broader sum. Use
 `evaluate_resolved()` and higher precision are diagnostic/exact paths rather
 than that benchmarked execution unit.
 
-These two stored layouts apply to recurrence, compiled, and eager artifacts.
+These two stored layouts apply to recurrence, compiled, and (deprecated) eager
+artifacts.
 Those modes can also fix flow IDs, helicity IDs, or both during generation when
 a deliberately specialized artifact is preferable. OTF does not materialize a
 layout or use generation-time specialization: one compact artifact builds the
@@ -640,9 +644,10 @@ the separate MIT-licensed SymJIT runtime; compatible C++ and ASM artifacts load
 their native evaluator libraries. None of these f64 paths imports Symbolica or
 checks a Symbolica runtime license.
 
-The separate `evaluate_correlated` method uses retained Symbolica evaluator
-states at every requested precision, including 16; see
-[Born Correlations](../correlators.md).
+On a tree artifact, the separate `evaluate_correlated` method uses retained
+Symbolica evaluator states at every requested precision, including 16; see
+[Born Correlations](../correlators.md). On a one-loop artifact it runs the native
+loop runtime, as `evaluate` does.
 
 Python may request another positive decimal precision:
 
@@ -786,15 +791,16 @@ Arithmetic and precision can also be chosen at load time
 (`Runtime.load(path, arithmetic="arbitrary", precision=70, model_parameters=params)`).
 
 Decimal strings and `Decimal` inputs avoid a binary64 conversion. Named model
-parameter updates accept real values or exact `(real, imaginary)` pairs and are
-atomic. `mu_r2` is required explicitly; it is the renormalization scale squared.
+parameter updates accept real values (a pair with a nonzero imaginary part is
+refused) and are atomic. `mu_r2` is required explicitly; it is the renormalization scale squared.
 
 An evaluation without stability checks (the default) makes no statement about
 the accuracy of its value, whatever its status; see
 [Accuracy of a binary64 evaluation](configuration.md#accuracy-of-a-binary64-evaluation).
 
 `evaluate` also takes `poles` (`"all"`, `"none"` for the finite part only,
-`"uv"`, `"ir"`), `stability_checks` (a `VirtualStabilityChecks`: rotations and
+`"uv"`, `"ir"`; a loop-induced process takes `"all"` and `"none"`),
+`stability_checks` (a `pyamplicol.api.VirtualStabilityChecks`: rotations and
 the reduction-direction and rescaled checks; one estimate per point, none
 without checks) and `on_failure` (the default `"best-effort"`: a point the
 backend refuses is returned with its best available value, status

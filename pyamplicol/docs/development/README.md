@@ -58,7 +58,7 @@ manual dispatch. A pull request runs every test of the suite except the
 - The second step of `loop-shard` is the **default tier**: every test without a
   loop marker in `tests/unit` and `tests/integration`, one process per file,
   except the files of `tools/ci/default_tier_excludes.txt`.
-- `tir` checks the crates that link TIRust without the `tir` feature.
+- `tir` checks the five crates that declare the `tir` feature without it.
 
 The loop jobs need the `SYMBOLICA_LICENSE` secret, which GitHub does not pass to
 pull requests from forks; there they skip, and `test-outcomes` fails.

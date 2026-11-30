@@ -327,9 +327,10 @@ ket = (EmitGluon(3, -1), EmitGluon(4, -2), EmitGluon(-2, -3))
 declarations = CorrelatorConfig(color_correlations=(
     ColorCorrelator("double", bra=bra[:2], ket=ket[:2]),
     ColorCorrelator("triple", bra=bra, ket=ket),
-    request,
+    request,  # the cascade above
 ))
-result = Generator().generate(
+config = RunConfig(action="generate", color=ColorConfig(accuracy="full"))
+result = Generator(config).generate(
     "g g > g g", "artifacts/gg_higher_correlations",
     model=ModelSource.built_in_sm(), correlators=declarations,
 )

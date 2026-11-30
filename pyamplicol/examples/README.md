@@ -49,7 +49,7 @@ These three showcase cards print colorized terminal tables by default. Add
 | `benchmark.toml` | Short topology-replay benchmark of the same subprocess at one selected flow |
 | `qq_z6g_recurrence_jit_o2.toml` | `u u~ > Z + 6g` through the default recurrence schedule and prepared JIT O2 kernels |
 | `qq_z6g_compiled_jit_o3.toml` | The same `Z + 6g` workload through process-local compiled-DAG JIT O3 execution |
-| `qq_z6g_eager_jit_o2.toml` | The same `Z + 6g` workload through eager-DAG execution and prepared JIT O2 kernels |
+| `qq_z6g_eager_jit_o2.toml` | The same `Z + 6g` workload through eager-DAG execution (being deprecated) and prepared JIT O2 kernels |
 | `benchmark_z6g_single_flow_helicity_sum.toml` | Profile the default topology-replay layout for runtime flow selection with a helicity sum in `u u~ > Z + 6g` |
 | `benchmark_z6g_all_flows_single_helicity.toml` | Profile the explicit all-flow-union layout for an all-flow sum at one runtime-selected helicity in `u u~ > Z + 6g` |
 | `benchmark_z6g_generation_specialized_flow_helicity_sum.toml` | Generation-specialized flow baseline for the reusable-selector comparison |
@@ -63,13 +63,14 @@ These three showcase cards print colorized terminal tables by default. Add
 | `builtin_sm_full.toml` | Built-in compatibility SM, explicit compiled C++, contracted full color |
 | `builtin_sm_adjoint_fft.toml` | Certified pure-gluon tree, recurrence full color in the adjoint DDM FFT basis |
 | `builtin_sm_heft.toml` | Packaged scalar HEFT `g g > H g g`, one insertion, recurrence JIT O2 with adjoint DDM FFT |
-| `builtin_sm_eager.toml` | Built-in SM LC generation using the wheel-owned prepared JIT O2 pack |
+| `builtin_sm_eager.toml` | Built-in SM LC generation in the eager mode (being deprecated) with the wheel-owned prepared JIT O2 pack |
 | `builtin_sm_on_the_fly.toml` | Built-in SM LC generation as a compact on-the-fly seed using the same prepared JIT O2 pack |
 | `otf_pp_zjj.toml` | Generate compact OTF LC `p p > Z j j`, then profile one flow with a helicity sum |
 | `generate_pp_4j_flavor_blind.toml` | Flavour-blind built-in SM `p p > j j j j` at `QED = 0`, LC: 23 generated representatives for 486 subprocesses |
 | `inspect_pp_4j.toml` | Summary of that artifact, including its process-group map |
 | `evaluate_pp_4j_member.toml` | Evaluate the non-generated member `u~ g > u~ g g g` through its representative |
 | `group_pp_4j.toml` | Numerical `group-processes` analysis of the generated representatives |
+| `loop_generate.toml` | The one-loop master card: any process, the action on the command line |
 | `loop_uux_ttxgg_generate.toml` | One-loop: generate `u u~ > t t~ g g`, NLO QCD virtual (Born-interfered), full colour |
 | `loop_uux_ttxgg_lc_generate.toml` | One-loop: the same at leading colour, for its colour-flow selection (the helicity selection runs at every accuracy) |
 | `loop_uux_ttxgg_check.toml` | One-loop: `pyamplicol check` (Catani poles, Ward identities of both gluons) of its artifact |
@@ -99,8 +100,7 @@ options").
 ## Generate Pure Gluons With Adjoint FFT
 
 This is the primary FFT example for certified pure Yang–Mills trees; the card
-selects adjoint explicitly rather than relying on the trace configuration
-default.
+selects the adjoint basis, the configuration default, explicitly.
 
 ```console
 pyamplicol generate --card builtin_sm_adjoint_fft.toml
@@ -245,9 +245,9 @@ pyamplicol generate --card qq_z6g_eager_jit_o2.toml
 pyamplicol profile --card qq_z6g_eager_jit_o2.toml
 ```
 
-Recurrence JIT O2 is the default current-schedule lane, compiled JIT O3 builds
-process-local DAG evaluators, and eager-DAG JIT O2 applies prepared kernels to
-compact process tables. The explicit settings in these cards make the
+Recurrence JIT O2 is the lane the default `auto` takes for a tree request, compiled
+JIT O3 builds process-local DAG evaluators, and eager-DAG JIT O2 (the eager mode is
+being deprecated) applies prepared kernels to compact process tables. The explicit settings in these cards make the
 materialized-mode comparison stable if project defaults change again.
 
 ## Generate A Compact On-The-Fly LC Artifact
@@ -334,7 +334,7 @@ pyamplicol generate --card benchmark_z6g_all_flows_single_helicity.toml
 pyamplicol profile --card benchmark_z6g_all_flows_single_helicity.toml
 ```
 
-Both profiles use native Rusticol wall timing, compressed JIT O3, 64-point
+Both profiles use native Rusticol wall timing, uncompressed JIT O3, 64-point
 batches, two warmups, at least five samples, and a twenty-second target. The
 cards use `u u~ > Z g g g g g g` as requested; the PDF's literal reference
 family uses `d d~ > Z + (n-1)g`, so replace `u u~` with `d d~` when reproducing
@@ -387,8 +387,9 @@ card's LC flow layout. Eager generation and execution apply flow and helicity
 choices through Rusticol's selector schedule rather than generation-time
 specialization.
 
-`examples copy` also materializes wheel-owned `sm`, `scalars`, and
-`scalar_gravity` resources into `models/`. The included
+`examples copy` also materializes the wheel-owned model resources into `models/`:
+`sm`, `scalars` and `scalar_gravity` as JSON and UFO, and the loop models `loop_sm`,
+`loop_qcd_qed_sm` and `loop_qcd_qed_sm_Gmu` as UFO. The included
 `python/copy_packaged_models.py` helper performs the resource-only operation for
 a separate workspace and refuses to merge into a non-empty destination unless
 `--force` is supplied. The public model API accepts filesystem paths, so no
@@ -479,9 +480,9 @@ carrier and the reduction backend of every point, and the stability verdicts
 (green: success or within the target; yellow: recovered, by a higher-precision
 rescue or the per-point fallback; red: failed, refused or above the target).
 The profile cards compare both reduction backends: `--runtime` (the default)
-times them in the default setup with the ratio between them, `--stability`
-measures over `[benchmark] stability_points` flat points the stable digits of
-pure binary64 against a re-run in the reference precision (`--ground-truth`,
+times their unchecked reduction (`--checked` times the checked mode) with the ratio
+between them, `--stability` measures over flat points the stable digits of
+binary64 against a re-run in the reference precision (`--ground-truth`,
 double-double by default), at the percentiles 1 per mil,
 1 %, 10 % and 50 % (a point a backend refuses in binary64 is measured with its
 best-effort value at its true digits; only a point with no binary64 value
@@ -541,7 +542,9 @@ The walkthrough steps, in order:
 4. **Profile**: the coloured per-stage table (trees, dressing, scatter,
    reduction, rest, read from the native executor's stage report of the timed
    calls) for the checked default and for `reduction_unchecked=True`, a timing
-   mode with no accuracy certificate (python-api.md, "Unchecked reductions").
+   mode with no accuracy certificate
+   ([Python API](../docs/user/python-api.md#one-loop-virtuals-and-loop-induced-processes),
+   "Unchecked reductions").
 5. **Correlated evaluation**: `evaluate_correlated_many` with the declared
    colour histories T_i.T_j and a spin vector (transverse to the leg's
    momentum) on the declared vector leg.
@@ -550,9 +553,10 @@ The walkthrough steps, in order:
    selected rows are formed: their trees, loop links and reduction lanes).
 7. **Partial weights per squared coupling order**: `evaluate_orders`, one
    evaluation viewed per sector and Born order, and its explicit sum checked
-   against the correlated route's `"born"` total at the same settings summed
-   over the orders (a separate call that does not read the partials; bitwise
-   equal where it reads the same contraction as the plain evaluation): the
+   against separate calls at the same settings that do not read the partials
+   (Born-interfered: the correlated route's `"born"` total summed over the orders,
+   bitwise equal where it reads the same contraction as the plain evaluation;
+   loop-induced: the per-helicity calls summed): the
    deviation is printed in units of roundoff of the pre-cancellation scale S
    and must stay within ten times the evaluation's own estimate. The test
    suite holds the sum against the resolved evaluation to rounding.
@@ -613,7 +617,7 @@ full colour (an electroweak model runs at full colour, where a selection keeps
 some helicity rows with every colour component): one helicity (h22, the
 largest at the first point) 64.0 ms against 108.2 ms summed per point, one
 pinned core, a batch of 8 (0.59; the reduction, 23 ms, is the summed call's).
-Generation threshold of this example: at most 10 minutes and 8 GiB.
+Generation target of this example: at most 10 minutes and about 8 GiB.
 
 Measured (2026-11-09, on a shared host at load ~160-210): generation
 223-232 s, peak 7.65-8.37 GiB (three runs; the peak varies by run); `check` of the

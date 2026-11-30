@@ -236,8 +236,10 @@ pyamplicol inspect artifacts/pp_zjj --process 'd d~ > g z g' --full-physics
 ```
 
 to confirm public order. JSON booleans, non-finite values, multiple points, and
-wrong ranks are rejected. Decimal strings are preserved only by Python exact
-evaluation; native APIs convert to f64.
+wrong ranks are rejected. Decimal strings are preserved by Python exact
+evaluation, by the command line for one-loop and correlated evaluations, and by
+the native one-loop SDKs (`evaluate_refined`, Rust `evaluate_decimal`); the native
+tree APIs convert to f64.
 
 ## Color-flow selection is rejected
 
@@ -421,7 +423,9 @@ was generated earlier in the same Python process: normally about 1e-30
 relative, but amplified at nearly degenerate 2 -> 2 kinematics (near forward
 or at a threshold). Generate each artifact in a fresh process (for example
 one `pyamplicol generate` per artifact) where that matters. Binary64 evaluations
-of a stored artifact through the native SDKs do not use Symbolica.
+of a stored artifact through the native SDKs do not use Symbolica, with the
+exceptions listed in
+[Symbolica and Licensing](symbolica-and-licensing.md#concurrent-processes-without-a-license).
 
 ## Generation appears to repeat expensive validation
 
@@ -455,9 +459,10 @@ continue under Symbolica's current restricted terms, and pyAmpliCol clamps
 generation to one worker and one Symbolica core.
 
 Direct f64 evaluation performs no Symbolica operation, and neither do the native
-tree APIs, which are f64-only. Python precision other than 16, and one-loop
-double-double or arbitrary-precision evaluations (Python and native), load
-retained Symbolica state under the package key. See
+tree APIs, which are f64-only. Python precision other than 16, Python
+`evaluate_correlated` on a tree artifact, and one-loop double-double or
+arbitrary-precision evaluations (Python and native) load retained Symbolica state
+under the package key; a few one-loop f64 evaluations use Symbolica too. See
 [Symbolica and Licensing](symbolica-and-licensing.md).
 
 ## A profiling campaign seems to have lost earlier results

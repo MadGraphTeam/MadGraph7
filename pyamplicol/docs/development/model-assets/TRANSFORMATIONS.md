@@ -12,7 +12,12 @@ The source hash is the SHA-256 of the selected blob at AmpliCol revision
 file of the upstream distribution that `PROVENANCE.toml` records. The package hash is the SHA-256
 after the named deterministic transformation. Files absent from this table are
 copied byte-for-byte and have equal source and package hashes in
-`PROVENANCE.toml`.
+`PROVENANCE.toml`. `ufo-texname-escape-v1` is applied on top of the record's
+`base_transformation_id`: the issue-1 patch for `ufo/loop_qcd_qed_sm/parameters.py`
+(`ufomodeldb-issue-1-patch-v1`) and, with the Python 3 conversion, for
+`ufo/loop_qcd_qed_sm_Gmu/parameters.py` (`ufomodeldb-issue-1-patch-python3-v1`) and
+`ufo/loop_qcd_qed_sm_Gmu/CT_parameters.py`
+(`ufomodeldb-issue-1-patch-python3-fold-v1`).
 
 | Package-relative path | Transformation | Source SHA-256 | Package SHA-256 |
 |---|---|---|---|

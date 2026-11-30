@@ -144,7 +144,7 @@ selector dimensions include:
 | `--multiplicity` | Number of final-state particles, `n` | `3 4` |
 | `--color-approximation` | Colour treatment | `lc`, `nlc`, `full` |
 | `--generation-mode` | Physical workload/layout | `non-union-flow`, `union-flow`, `contracted` |
-| `--generation-engine` | Program or execution mode | `amplicol`, `recurrence`, `compiled`, `eager`, `on-the-fly` |
+| `--generation-engine` | Program or execution mode | `amplicol`, `recurrence`, `compiled`, `eager` (being deprecated), `on-the-fly` |
 | `--model` | Model preparation used by the cell | `built_in`, `sm_ufo` |
 | `--cell-id` / `--cell-id-file` | Exact canonical cells | IDs printed by `inspect` or the summary files |
 
@@ -480,7 +480,7 @@ For a human-readable view of current coverage and status, including OTF, use:
   --generation-engine recurrence compiled eager on-the-fly
 ```
 
-Add `--json` for stable, uncoloured output suitable for scripts. Exact
+Add `--format json` for stable, uncoloured output suitable for scripts. Exact
 cell IDs in `inspect`, the current JSON, and `campaign_summary_ids/` connect a
 compact table status back to its retained attempt evidence. The PDF does not
 turn every timing into a clickable evidence link; the result record stores the

@@ -610,8 +610,8 @@ LC offers two complete-coverage layouts:
 | `all-flow-union` | All flows with one selected helicity. |
 
 Both preserve all physical flows and helicities for runtime selection.
-`all-flow-union` is LC-only and is incompatible with generation-fixed or
-truncated color/helicity coverage.
+`all-flow-union` is LC-only and is incompatible with truncated color coverage and,
+in compiled and eager modes, with generation-fixed color or helicity coverage.
 
 For contracted NLC/full output, `symmetric-group-fft` evaluates the same exact
 colour interference as `direct` while Fourier-transforming certified

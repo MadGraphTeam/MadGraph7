@@ -94,13 +94,14 @@ direct work by table, process family, multiplicity, color approximation,
 generation mode, engine, model, and variant.
 
 By default, the controller recursively adds each selected cell's available
-active-source numerical-authority chain:
+active-source validation chain:
 
 ```text
-original AmpliCol  →  recurrence  →  compiled / eager
+original AmpliCol (diagnostic)  →  recurrence (authority)  →  compiled / eager
 ```
 
-Added cells are dependency-only work. Independent process/multiplicity cohorts
+Original AmpliCol is a diagnostic and the performance denominator, not a
+correctness authority. Added cells are dependency-only work. Independent process/multiplicity cohorts
 remain parallel. Hard construction and selector/provider dependencies always
 block until available. A terminal optional authority releases its candidate:
 the candidate can still run, but a compiled/eager result without independent

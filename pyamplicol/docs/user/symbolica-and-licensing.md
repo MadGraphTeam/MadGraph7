@@ -74,8 +74,8 @@ Normal reminder suppression and JSON output behavior remain unchanged.
 | Compile a JSON/UFO model | Yes | Symbolic model construction. |
 | Generate a process artifact | Yes | Symbolic DAG/recurrence construction and evaluator production. |
 | Ordinary Python precision other than 16 | Yes | Lazily loads retained Symbolica evaluator state when supported. |
-| Python `evaluate_correlated(...)` | Yes | Uses retained Symbolica evaluator state at every precision, including 16. |
-| Virtual (one-loop) evaluation at f64 | No (native code), except loops at light masses | Runs the artifact's stored SymJIT applications at any model parameters, scale and pole selection; see [Concurrent processes without a license](#concurrent-processes-without-a-license). A loop whose squared masses or invariants lie strictly between 0 and 1e-9 in the model's units is reduced by the exact engine natively under the package key, as double-double is. |
+| Python `evaluate_correlated(...)`, tree | Yes | Uses retained Symbolica evaluator state at every precision, including 16. One-loop correlations follow the virtual rows below. |
+| Virtual (one-loop) evaluation at f64 | No (native code), except loops at light masses, lanes rescued by NinjaRS in a higher precision, and x86-64 CPUs without AVX and FMA3 | Runs the artifact's stored SymJIT applications at any model parameters, scale and pole selection; see [Concurrent processes without a license](#concurrent-processes-without-a-license). A loop whose squared masses or invariants lie strictly between 0 and 1e-9 in the model's units is reduced by the exact engine natively under the package key, as double-double is. |
 | Virtual evaluation in double-double or arbitrary precision | Yes, natively, under the package key | The loop runtime decodes saved Symbolica evaluator state in its Rust copy of Symbolica, which pyAmpliCol's key unlocks. |
 
 The absence of a Symbolica runtime dependency for f64 evaluation does not
@@ -151,12 +151,14 @@ to the personal license or to the restricted mode, as the Python side does.
   unlicensed processes (for example a Monte Carlo farm) evaluate virtuals
   concurrently; it does not depend on the package key either. On an x86-64
   CPU without AVX and FMA3, where SymJIT cannot compile, f64 evaluates the
-  saved Symbolica states instead, under the package key. One more exception:
+  saved Symbolica states instead, under the package key. Two more exceptions:
   a loop whose squared masses or invariants at a point lie strictly between
   0 and 1e-9 in the model's units (a keV-scale mass in GeV; see "Light
   masses in binary64" in the configuration guide) is reduced by the exact
   generic engine, which uses Symbolica in the native code under the package
-  key. Such evaluations also run in concurrent unlicensed processes, but
+  key. So is a lane NinjaRS refused that the lane rescue (on by default) reduces
+  again in double-double or arbitrary precision; NinjaRS's own cancellation
+  rescue touches no Symbolica state. Such evaluations also run in concurrent unlicensed processes, but
   they need the package key (or a personal licence) as double-double does.
   Model parameters, the renormalisation scale and the pole selection can
   change freely without Symbolica. The binary64 parameter program
@@ -300,12 +302,12 @@ The tree calls of the native C, C++, Fortran, and Rust APIs are binary64 only.
 The one-loop SDK evaluates in double-double and arbitrary precision too, under
 the package key.
 
-The Python [Born Correlations API](../correlators.md) uses the same retained
-Symbolica-state machinery through a separate exact executor at **all**
-requested precisions, including 16. The C/C++/Fortran/Rust correlated SDK calls
+On tree artifacts, the Python [Born Correlations API](../correlators.md) uses the
+same retained Symbolica-state machinery through a separate exact executor at **all**
+requested precisions, including 16. The C/C++/Fortran/Rust tree correlated calls
 instead use a separate RustiCol binary64 executor without importing or
-licensing Symbolica at runtime. Both contract the selected LC/NLC/full colour
-matrices prepared during generation, which still requires Symbolica.
+licensing Symbolica at runtime. Both contract the colour matrices of the selected accuracy (LC, NLC, full, strict)
+prepared during generation, which still requires Symbolica.
 
 ## SymJIT is a separate dependency
 
@@ -393,7 +395,7 @@ pyamplicol doctor --json
 
 If ordinary or native correlated f64 evaluation fails, do not assume it is a Symbolica-license
 problem: first run `pyamplicol self-test` and inspect the artifact target. If
-generation, precision-80 evaluation, or Python correlated evaluation at any precision
+generation, precision-80 evaluation, or Python tree correlated evaluation at any precision
 fails, then inspect the Symbolica check. See
 [Troubleshooting](troubleshooting.md).
 

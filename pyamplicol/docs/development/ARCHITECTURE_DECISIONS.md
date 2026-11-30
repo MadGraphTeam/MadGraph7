@@ -71,8 +71,9 @@ helicity and power of `N_c`.
 ## Runtime And APIs
 
 Rusticol core is Python-independent. Boundary crates expose one PyO3 extension
-and C ABI v1. The wheel owns a header-only C++17 wrapper, Fortran 2008 module
-source, static C ABI archive, and target link metadata.
+and C ABI v1. The wheel owns the C headers, header-only C++17 wrappers, Fortran
+module sources (2008 for trees, 2018 for one loop), the Rust wrapper source, the
+static C ABI archive, and target link metadata.
 
 Tree generation emits one root API bundle with Python, C11, C++17, Fortran 2008,
 and dependency-free Rust 2021 drivers. All drivers support concrete-process
@@ -94,8 +95,8 @@ paths compute with it. Effective license state comes from
 
 The default JIT artifact embeds a direct SymJIT f64 application. Rusticol loads
 that capability without importing Symbolica or requiring a Symbolica license.
-ASM/C++ artifacts and Python precision paths advertise their retained Symbolica
-runtime requirement explicitly.
+Compatible ASM/C++ artifacts run their native libraries the same way at f64. Python
+precision paths advertise their retained Symbolica runtime requirement explicitly.
 
 ## Build And Release
 

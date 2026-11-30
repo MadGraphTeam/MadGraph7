@@ -19,9 +19,9 @@ mistaking an internal digest for publisher authentication.
 | Prepared model bundle | `.pyamplicol-model` | Compiled model plus one prepared local-kernel backend for recurrence/eager/OTF generation. |
 | Process artifact | directory containing `artifact.json` | Standalone selected processes, physics metadata, evaluators/schedules, model-parameter state, and optional API bundle. |
 
-A raw JSON or UFO model can feed process-local **compiled** generation. The
-default **recurrence**, **eager**, and **on-the-fly** modes require a compatible
-prepared model bundle; the installed `built-in-sm` and `built-in-sm-heft`
+A raw JSON or UFO model can feed process-local **compiled** and one-loop
+generation. The **recurrence** (what the default `auto` takes for an ordinary tree
+request), **eager**, and **on-the-fly** modes require a compatible prepared model bundle; the installed `built-in-sm` and `built-in-sm-heft`
 models are exceptions because wheels already ship their portable JIT O2 packs.
 
 See [Models and Processes](models-and-processes.md) and [Generation Modes and Evaluators](generation-modes-and-evaluators.md) for producing each
@@ -103,8 +103,8 @@ This content label answers “is this the same declared runtime payload?” It d
 
 Process artifacts and prepared-model bundles carry the format numbers of the
 build that wrote them, the runtime physics version among them (2 in this
-build). A reader accepts exactly its own numbers and its own package version,
-and refuses anything else, older or newer. An artifact is refused wherever it
+build). A reader accepts exactly its own numbers, and for an artifact its own
+package version, and refuses anything else, older or newer. An artifact is refused wherever it
 is opened (`Runtime.load`, `inspect`, `evaluate`, `profile`, `check`, the native
 APIs). A bundle is refused by `model inspect` and by generation in every
 execution mode, before anything is written. The message names the writer, for
@@ -204,17 +204,17 @@ certification performed during generation.
 | Artifact/backend | Target metadata | Can move between supported x86-64 and arm64 hosts? |
 | --- | --- | --- |
 | Compiled all-JIT O1 or O2 process artifact | `portable-64le`, empty CPU-feature set | **Yes**, on supported 64-bit little-endian hosts. |
-| Eager/recurrence process artifact using a prepared JIT O2 pack | `portable-64le`, empty CPU-feature set | **Yes**, on supported 64-bit little-endian hosts. |
+| Recurrence, eager or on-the-fly process artifact using a prepared JIT O2 pack | `portable-64le`, empty CPU-feature set | **Yes**, on supported 64-bit little-endian hosts. |
 | Prepared JIT O2 model bundle | portable SymJIT storage-v4 | **Yes**, between supported x86-64 and arm64 hosts. |
 | Compiled JIT O0 or O3 process artifact | concrete target, empty CPU-feature set | No; regenerate on the destination. |
 | C++ or ASM process artifact | concrete target; CPU features when native specialization is enabled | No; requires exact compatible target/features. |
 | C++ or ASM prepared bundle | target-native | No. |
 | Compiled model IR (`.json`) | architecture-independent | Yes; it contains no executable prepared backend. |
-| Plan v4 virtual (one-loop) process artifact | `portable-64le`, empty CPU-feature set | **Yes**: it holds no native code. The plan's kernels are exact term lists evaluated natively; the tree, Born, counterterm and parameter programs (`point_inputs = "native-v2"`) are stored as SymJIT storage-v4 IR, rebuilt for the receiving CPU at load and run in f64, and as saved Symbolica states, run in double-double and arbitrary precision. The tree and counterterm kernels' SymJIT applications are compiled at -O2, whatever `evaluator.jit.optimization_level` says, except one whose -O2 code fails the generation's plane check at a probe row: it is compiled at level 0 instead and kept if that passes (a SymJIT AVX/AVX-512 defect in complex products; the stored IR keeps its level, so both are portable). Until a fixed SymJIT is pinned that choice is made by the generating host's SIMD code: an artifact generated on a CPU whose code does not show the defect keeps its -O2 plane, which another CPU class could run with the defect. The parameter program (couplings, counterterm couplings and masses from the model parameters, run once per batch or scale) is always compiled at level 0, which has no optimisation pass and so does not depend on that defect on any CPU class. No load or call regenerates anything: the companion of the certified-scaleless families (`"uv"`/`"ir"`), the correlated and resolved columns and exact flavour members are stored too; a process whose programs cannot be stored natively is refused at generation. |
+| Virtual process artifact: one-loop (plan v4) or loop-induced (plan v5) | `portable-64le`, empty CPU-feature set | **Yes**: it holds no native code. The plan's kernels are exact term lists evaluated natively; the tree, Born, counterterm and parameter programs (`point_inputs = "native-v2"`) are stored as SymJIT storage-v4 IR, rebuilt for the receiving CPU at load and run in f64, and as saved Symbolica states, run in double-double and arbitrary precision. The tree and counterterm kernels' SymJIT applications are compiled at -O2, whatever `evaluator.jit.optimization_level` says, except one whose -O2 code fails the generation's plane check at a probe row: it is compiled at level 0 instead and kept if that passes (a SymJIT AVX/AVX-512 defect in complex products; the stored IR keeps its level, so both are portable). Until a fixed SymJIT is pinned that choice is made by the generating host's SIMD code: an artifact generated on a CPU whose code does not show the defect keeps its -O2 plane, which another CPU class could run with the defect. The parameter program (couplings, counterterm couplings and masses from the model parameters, run once per batch or scale) is always compiled at level 0, which has no optimisation pass and so does not depend on that defect on any CPU class. No load or call regenerates anything: the companion of the certified-scaleless families (`"uv"`/`"ir"`, Born-interfered processes only), the correlated and resolved columns and exact flavour members are stored too; a process whose programs cannot be stored natively is refused at generation. |
 
 For a portable compiled all-JIT artifact, Rusticol verifies that every
-executable leaf and nested selector path is O1 or O2 SymJIT. Eager and
-recurrence artifacts separately require a portable, exact-O2 prepared pack.
+executable leaf and nested selector path is O1 or O2 SymJIT. Eager,
+recurrence and on-the-fly artifacts separately require a portable, exact-O2 prepared pack.
 In every case, a target-specific capability prevents the portable marker.
 Rusticol rebuilds executable code for the receiving CPU when the artifact is
 loaded.
@@ -241,8 +241,9 @@ user licence; values may differ from an AVX host in the last bits).
 Portable artifacts (the rows of the portability matrix that can move) hold no
 native code, but the receiving host must load pyAmpliCol's native libraries,
 so its glibc must define the symbol versions the installed libraries need. A
-manylinux 2.28 wheel needs glibc 2.28; the release native libraries built from
-a checkout with `tools/developer/build_loop_native.py` need glibc 2.38. A glibc
+manylinux 2.28 wheel needs glibc 2.28; native libraries built from a checkout
+with `tools/developer/build_loop_native.py` need the build host's glibc (2.38 with
+the repository's toolchain). A glibc
 that lacks a needed version is refused when the extension loads, with a
 `NativePlatformError` naming the missing versions and the running glibc. See
 [Native libraries and glibc](installation.md#native-libraries-and-glibc). The
@@ -310,7 +311,7 @@ triple and required CPU features, and loading fails before executable state is
 opened if the destination is incompatible.
 
 For compiled mode, O1 and the default O2 are both portable choices. Prepared
-eager/recurrence packs use the exact-O2 portability contract. To maximize a
+eager/recurrence/on-the-fly packs use the exact-O2 portability contract. To maximize a
 specific machine's process-local performance with explicit O3, plan to
 generate and deploy on a matching target.
 
@@ -354,7 +355,7 @@ needed kernels plus their compact tables, schedules, or process seed into the
 process artifact. A machine that evaluates that artifact does not need the
 original `.pyamplicol-model` bundle.
 
-For example:
+For example, in a workspace copied with `pyamplicol examples copy`:
 
 ```console
 pyamplicol model compile models/json/sm/sm.json \
@@ -416,7 +417,7 @@ pointer files between campaigns. See [Profiling Campaigns](profiling-campaigns.m
 
 | Message or symptom | Meaning | Next step |
 | --- | --- | --- |
-| Target triple mismatch | Target-native artifact moved to a different architecture/OS. | Regenerate there or use a portable JIT artifact: compiled O1/O2, or eager/recurrence with a prepared O2 pack. |
+| Target triple mismatch | Target-native artifact moved to a different architecture/OS. | Regenerate there or use a portable JIT artifact: compiled O1/O2, or recurrence/eager/on-the-fly with a prepared O2 pack. |
 | Required CPU feature unavailable | Artifact was specialized beyond the destination CPU. | Regenerate with compatible settings. |
 | "this artifact was written by pyAmpliCol ...", "this prepared-model bundle was written by pyAmpliCol ..." | Another build wrote it, with other format numbers or another package version. | Regenerate the artifact or the bundle with the installed pyAmpliCol; see [Artifacts and prepared models of earlier builds](#artifacts-and-prepared-models-of-earlier-builds). |
 | `specialisation-guard: binding ...` or `counterterm-parameter-branch: ...` | A model parameter was changed that generation fixed in the artifact. | Keep the parameter at its generation value, or generate at the new one; see [Parameter changes an artifact refuses](runtime-and-selectors.md#parameter-changes-an-artifact-refuses). |

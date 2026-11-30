@@ -36,8 +36,8 @@ pyamplicol generate "u u~ > Z g g" artifacts/uubar_zgg \
   --backend jit
 ```
 
-Ordinary recurrence, compiled, and eager can deliberately specialize generation
-to one or more flow IDs, helicity IDs, or both with
+Ordinary recurrence, compiled, and (with restrictions, [below](#eager)) eager can
+deliberately specialize generation to one or more flow IDs, helicity IDs, or both with
 `process.selected_color_sector_ids` and
 `process.selected_source_helicities`. This reduces the reusable coverage of
 the resulting artifact and is useful when the same narrow workload will be
@@ -51,10 +51,11 @@ graded one ([colour accuracy](#color-accuracy-and-lc-flow-layout)), and
 
 | Mode | What generation writes | Best starting point | Model requirement |
 | --- | --- | --- | --- |
-| `recurrence` | Compact current-recursion schedules over prepared local kernels | Default; scalable general-purpose generation and runtime | A compatible prepared model bundle |
-| `compiled` | Process-local stage DAG evaluators | Self-contained compiled processes and direct backend experiments | Portable model IR is sufficient |
+| `recurrence` | Compact current-recursion schedules over prepared local kernels | What `auto` takes for an ordinary tree; scalable general-purpose generation and runtime | A compatible prepared model bundle |
+| `compiled` | Process-local stage DAG evaluators | Self-contained compiled processes and direct backend experiments | A raw JSON/UFO model or compiled model IR is sufficient |
 | `eager` (being deprecated) | Compact process DAG invocation tables over prepared local kernels | Existing eager workflows only | A compatible prepared model bundle |
 | `on-the-fly` | A compact process seed; the requested query family is built on first use | High-multiplicity LC single-flow/helicity-sum work with an explicit cold warm-up | A compatible prepared model bundle |
+| `loop_recurrence` | The stored plan and programs of a one-loop or loop-induced process | Every one-loop request (chosen by `auto`) | A loop model, such as `loop_sm` |
 
 ### Recurrence
 
@@ -97,8 +98,8 @@ first retained contribution already initializes it. Other selected schedules
 keep the required clears.
 
 Recurrence outputs generated with `color.contraction = "symmetric-group-fft"`
-also retain exact colour coefficients. Double-double and arbitrary-precision
-evaluation use a direct contraction of those coefficients, streamed from the
+also retain exact colour coefficients. Evaluation at any precision other than 16
+(arbitrary precision) uses a direct contraction of those coefficients, streamed from the
 compact FFT representation without constructing a dense matrix. This is an
 exact-precision fallback, not a higher-precision FFT, and can be substantially
 slower than the native binary64 path at high multiplicity.
@@ -167,7 +168,11 @@ that do:
   `0, ..., k-1`, and any subset of sectors whose leading-colour traces are
   folded with their reflections or that hold closed gluon traces;
 - processes whose trees close external gluons into a colour singlet beside two
-  or more open colour lines;
+  or more open colour lines, close a trace of three or more gluons, close two or
+  more traces beside an open line or three or more in all, or exchange a colour
+  singlet between two quark lines through a vertex with gluons alone;
+- `color.contraction = "symmetric-group-fft"`, strict and graded colour, and
+  one-loop requests;
 - squared-coupling-order splits (`evaluate_orders`, `--orders`).
 
 It writes compact DAG invocation tables and applies prepared local
@@ -315,10 +320,11 @@ not.
 
 ## Prepared model bundles
 
-A JSON file such as `models/json/sm/sm.json` is portable model IR. It contains
+A JSON model such as `models/json/sm/sm.json` (in a workspace copied with
+`pyamplicol examples copy`) or a compiled model (`.pyAmplicol-model.json`) contains
 model structure and expressions but no ready local-kernel backend.
 
-A file ending in `.pyamplicol-model` is a prepared bundle: model IR, exact
+A file ending in `.pyamplicol-model` is a prepared bundle: compiled model IR, exact
 expressions, and one compiled local-kernel backend. Recurrence, eager, and
 on-the-fly require this prepared boundary.
 
@@ -374,8 +380,9 @@ pyamplicol generate \
 ```
 
 Both layouts retain all physical LC flows and helicities and support runtime
-selectors. `all-flow-union` is LC-only and is incompatible with a
-generation-specialized flow/helicity request or truncated color coverage.
+selectors. `all-flow-union` is LC-only and is incompatible with truncated color
+coverage and, in compiled and eager modes, with a generation-specialized
+flow/helicity request (recurrence accepts one, for a non-reusable output).
 OTF retains the same physical LC selector choices but constructs the requested
 family at runtime and therefore ignores this materialized-layout setting.
 
@@ -493,12 +500,12 @@ artifact byte.
 
 | Goal | Suggested choice |
 | --- | --- |
-| First built-in-SM artifact | Recurrence + JIT O2 (defaults) |
+| First built-in-SM artifact | The defaults: `auto` (recurrence) + JIT O2 |
 | Raw JSON/UFO model without a prepared pack | Compiled mode, or prepare a pack first |
-| Spin-/colour-correlated Born quantities | Declare correlations; LC/NLC/full, complete direct compiled generation, grouped Python exact or native binary64 evaluation |
+| Spin-/colour-correlated Born quantities | Declare correlations; LC/NLC/full/strict, complete direct compiled generation, grouped Python exact or native binary64 evaluation |
 | Strict or N_c-graded tree colour | Compiled (chosen by `auto`) |
 | Keep a high-multiplicity LC artifact compact and repeatedly run one selected flow | On-the-fly + an explicit one-point warm-up |
-| Cross-architecture release-host movement | Compiled all-JIT O1/O2 artifact, or eager/recurrence with a prepared JIT O2 pack |
+| Cross-architecture release-host movement | Compiled all-JIT O1/O2 artifact, recurrence/on-the-fly with a prepared JIT O2 pack, or a one-loop artifact |
 | One-flow/helicity-sum LC runtime | `topology-replay` |
 | All-flow/single-helicity LC runtime | `all-flow-union` |
 | Host-specific performance experiment | Explicit compiled JIT O3, C++, ASM, or C++ `native_arch` |
