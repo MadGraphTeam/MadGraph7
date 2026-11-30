@@ -16,7 +16,9 @@ Pythia8 reads. Against the events of MG5aMC (test_data/mcatnlo_events, from
 make_mcatnlo_event_reference.py, also of MC@NLO-Delta) the runs give the
 same cross sections and the same histograms of mcatnlo_events_testing.py, of
 the events and after a shower of Pythia8, within the statistical errors of
-both (the chi^2 of each histogram).
+both (the chi^2 of each histogram). Some of the runs take the flows of a
+MadNIS training (test_mcatnlo_madnis.py) for the integration and the
+events.
 """
 
 import functools
@@ -187,9 +189,10 @@ def read_lhe(path):
 
 
 @functools.cache
-def event_run(name, delta=False):
+def event_run(name, delta=False, madnis_batches=0):
     """A run with EVENTS events on the output and the cards of a cross-section
-    reference, of MC@NLO-Delta with delta."""
+    reference, of MC@NLO-Delta with delta, with the flows of a MadNIS
+    training of madnis_batches batches."""
     from madgraph.mg7.nlo.mcatnlo import MCatNLORun
 
     data = reference(
@@ -206,7 +209,7 @@ def event_run(name, delta=False):
         run_path=os.path.join(
             tempfile.gettempdir(),
             "madspace_mcatnlo_events",
-            f"{name}_delta" if delta else name,
+            name + ("_delta" if delta else "") + ("_madnis" if madnis_batches else ""),
         ),
         seed=4711,
         accuracy=0.0,
@@ -214,21 +217,26 @@ def event_run(name, delta=False):
         grid_iterations=3,
         points=2000,
         max_iterations=3,
+        madnis_batches=madnis_batches,
         events=EVENTS,
     )
     return run, run.run(), data
 
 
 @needs_outputs
-@pytest.mark.parametrize("name", ["epem_jj_pythia8", "pp_epem_herwig7"])
-def test_events(name):
-    """The LHE file of a run with events: its count, the weights of plus or
-    minus the ABS cross section of the events (more for the overweights of
-    the unweighting) whose mean is their cross section, which is that of the
-    integration, the S and H events with the
-    particles of the Born and of a real process, momentum, charge and color
-    conservation, and the shower scales."""
-    run, result, data = event_run(name)
+@pytest.mark.parametrize(
+    "name, madnis_batches",
+    [("epem_jj_pythia8", 0), ("pp_epem_herwig7", 0), ("pp_epem_herwig7", 100)],
+)
+def test_events(name, madnis_batches):
+    """The LHE file of a run with events, also with the flows of a MadNIS
+    training: its count, the weights of plus or minus the ABS cross section
+    of the events (more for the overweights of the unweighting) whose mean is
+    their cross section, which is that of the integration, the S and H
+    events with the particles of the Born and of a real process, momentum,
+    charge and color conservation, and the shower scales."""
+    run, result, data = event_run(name, madnis_batches=madnis_batches)
+    assert (run.flows is not None) == bool(madnis_batches)
     events = result["events"]
     header, init, records = read_lhe(events["path"])
     # the matching contract of the shower interface of MG5aMC
@@ -362,14 +370,17 @@ def color_pairs(particles):
 
 
 @needs_outputs
-@pytest.mark.parametrize("name", ["epem_jj_pythia8", "pp_epem_pythia8"])
-def test_delta_events(name):
-    """The events of MC@NLO-Delta: the contract of MC@NLO-Delta, SCALUP the
-    hard scale of the S events and -1 for the H events, and a starting scale
-    for each ordered pair of particles that share a color line
-    (scalup_i_j of <scales>), for an S event at most the hard scale and that
-    for an incoming particle."""
-    run, result, data = event_run(name, delta=True)
+@pytest.mark.parametrize(
+    "name, madnis_batches",
+    [("epem_jj_pythia8", 0), ("pp_epem_pythia8", 0), ("pp_epem_pythia8", 100)],
+)
+def test_delta_events(name, madnis_batches):
+    """The events of MC@NLO-Delta, also with the flows of a MadNIS training:
+    the contract of MC@NLO-Delta, SCALUP the hard scale of the S events and
+    -1 for the H events, and a starting scale for each ordered pair of
+    particles that share a color line (scalup_i_j of <scales>), for an S
+    event at most the hard scale and that for an incoming particle."""
+    run, result, data = event_run(name, delta=True, madnis_batches=madnis_batches)
     assert result["mcatnlo_delta"]
     header, init, records = read_lhe(result["events"]["path"])
     contract = header[header.index("<MCatNLOMatching>") + 1 :]
@@ -431,21 +442,33 @@ PULL = 4.0
 CHI2_SIGMAS = 4.0
 
 
+# the references of the events with the flows of a MadNIS training as well
+MADNIS_EVENT_DATA = [
+    path for path in EVENT_DATA if os.path.basename(path).startswith("pp_epem_pythia8")
+]
+EVENT_CASES = [(path, 0) for path in EVENT_DATA] + [
+    (path, 100) for path in MADNIS_EVENT_DATA
+]
+
+
 @needs_outputs
 @pytest.mark.parametrize(
-    "path", EVENT_DATA, ids=[os.path.basename(p)[:-5] for p in EVENT_DATA]
+    "path, madnis_batches",
+    EVENT_CASES,
+    ids=[os.path.basename(p)[:-5] + ("_madnis" if m else "") for p, m in EVENT_CASES],
 )
-def test_against_mg5amc(path):
+def test_against_mg5amc(path, madnis_batches):
     """The events of madspace against those of MG5aMC, as many on the same
     output and cards with the virtual at every point and xi of an incoming
-    emitter sampled as MadFKS: the cross section and the ABS cross section of
-    the events, and the histograms of the events and, with pythia8mc, after a
-    shower of Pythia8."""
+    emitter sampled as MadFKS, also with the flows of a MadNIS training: the
+    cross section and the ABS cross section of the events, and the
+    histograms of the events and, with pythia8mc, after a shower of
+    Pythia8."""
     import mcatnlo_events_testing as met
     from madgraph.mg7.nlo.mcatnlo import MCatNLORun
 
     data = reference(path)
-    name = os.path.basename(path)[:-5]
+    name = os.path.basename(path)[:-5] + ("_madnis" if madnis_batches else "")
     count = data["events"]
     run = MCatNLORun(
         fks_output(data["output"]),
@@ -460,6 +483,7 @@ def test_against_mg5amc(path):
         points=4000,
         max_iterations=4,
         xi_sampling="logarithmic",
+        madnis_batches=madnis_batches,
         events=count,
     )
     result = run.run()

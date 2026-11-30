@@ -1282,13 +1282,20 @@ NamedVector<Value> MCatNLOChannelIntegrand::build_function_impl(
 
 namespace {
 
-NamedVector<Type>
-mcatnlo_event_types(const MCatNLOChannelIntegrand& integrand, bool events) {
+NamedVector<Type> mcatnlo_event_types(
+    const MCatNLOChannelIntegrand& integrand, bool events, bool madnis_training = false
+) {
     auto& types = integrand.return_types();
     NamedVector<Type> out;
-    out.push_back("weight", batch_float);
-    if (events) {
+    if (madnis_training) {
+        // the quantities of the MadnisLoss
+        out.push_back("full_weight", batch_float);
+        out.push_back("weight", batch_float);
+        out.push_back("latent", integrand.arg_types().at("random"));
+        out.push_back("adaptive_prob", batch_float);
+    } else if (events) {
         // the fields of an event of the event generator
+        out.push_back("weight", batch_float);
         out.push_back("momenta", types.at("event_momenta"));
         out.push_back("x1", batch_float);
         out.push_back("fact_scale1", batch_float);
@@ -1307,6 +1314,7 @@ mcatnlo_event_types(const MCatNLOChannelIntegrand& integrand, bool events) {
             out.push_back("dipole_scales", types.at("event_lines"));
         }
     } else {
+        out.push_back("weight", batch_float);
         out.push_back("signed_weight", batch_float);
         for (std::string name : {"virtual_residual", "virtual", "born", "evaluated"}) {
             out.push_back(name, types.at(name));
@@ -1409,12 +1417,13 @@ MCatNLOIntegrand::MCatNLOIntegrand(
     double virtual_fraction,
     double min_virtual_fraction,
     bool events,
-    std::size_t subprocess_offset
+    std::size_t subprocess_offset,
+    bool madnis_training
 ) :
     FunctionGenerator(
         "MCatNLOIntegrand",
         {{"batch_size", Type({batch_size})}},
-        mcatnlo_event_types(integrand, events)
+        mcatnlo_event_types(integrand, events, madnis_training)
     ),
     _integrand(integrand),
     _adaptive_map(adaptive_map),
@@ -1424,6 +1433,7 @@ MCatNLOIntegrand::MCatNLOIntegrand(
     _min_virtual_fraction(min_virtual_fraction),
     _events(events),
     _subprocess_offset(subprocess_offset),
+    _madnis_training(madnis_training),
     _random_dim(integrand.arg_types().at("random").shape.at(0)),
     _particle_count(integrand.born_particle_count() + 1),
     _nlo_orders(integrand.nlo_order_count()),
@@ -1444,6 +1454,11 @@ MCatNLOIntegrand::MCatNLOIntegrand(
     }
     if (auto flow = std::get_if<Flow>(&adaptive_map); flow && flow->condition_dim()) {
         throw std::invalid_argument("MCatNLOIntegrand: the flow takes no condition");
+    }
+    if (madnis_training && (events || !std::holds_alternative<Flow>(adaptive_map))) {
+        throw std::invalid_argument(
+            "MCatNLOIntegrand: the training needs a flow and no events"
+        );
     }
     if (!(virtual_fraction > 0. && virtual_fraction <= 1.) ||
         !(min_virtual_fraction > 0. && min_virtual_fraction <= 1.)) {
@@ -1528,8 +1543,9 @@ const std::vector<me_int_t>& MCatNLOIntegrand::channel_indices() const {
 }
 
 std::shared_ptr<IterationState> MCatNLOIntegrand::iteration_state() const {
-    // the events take the virtual trick of the integration as it is
-    if (_events) {
+    // the events take the virtual trick of the integration as it is, the
+    // training no virtual
+    if (_events || _madnis_training) {
         return nullptr;
     }
     return std::make_shared<NLOIterationState>(
@@ -1597,7 +1613,10 @@ NamedVector<Value> MCatNLOIntegrand::build_common_part(
     auto fraction = fb.global(_fraction_name, DataType::dt_float64, {});
     auto ratios =
         fb.global(_ratio_name, DataType::dt_float64, {static_cast<int>(_nlo_orders)});
-    Value virtual_mask = fb.cut_one(args.at("virtual_random"), 0., fraction);
+    // the training takes no virtual
+    Value virtual_mask = _madnis_training
+        ? fb.full({0., batch})
+        : fb.cut_one(args.at("virtual_random"), 0., fraction);
     Value virtual_fraction = fb.mul(fb.full({1., batch}), fraction);
     Value virtual_ratio =
         fb.mul(fb.full({1., batch, static_cast<me_int_t>(_nlo_orders)}), ratios);
@@ -1613,7 +1632,14 @@ NamedVector<Value> MCatNLOIntegrand::build_common_part(
          virtual_fraction}
     );
     NamedVector<Value> result;
-    if (_events) {
+    if (_madnis_training) {
+        // the sum of the absolute values of the S and H events in the latent
+        // space of the flow
+        result.push_back("full_weight", fb.mul(out.at("abs_weight"), det));
+        result.push_back("weight", out.at("abs_weight"));
+        result.push_back("latent", x);
+        result.push_back("adaptive_prob", fb.div(fb.full({1., batch}), det));
+    } else if (_events) {
         // the picked event with the sign of its weight and the absolute
         // weight of the point, so that the events of the point average to its
         // weight

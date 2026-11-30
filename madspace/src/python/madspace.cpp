@@ -5578,7 +5578,8 @@ PYBIND11_MODULE(_madspace_py, m) {
                 double,
                 double,
                 bool,
-                std::size_t>(),
+                std::size_t,
+                bool>(),
             py::arg("integrand"),
             py::arg("adaptive_map"),
             py::arg("prefix"),
@@ -5586,6 +5587,7 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::arg("min_virtual_fraction") = 0.005,
             py::arg("events") = false,
             py::arg("subprocess_offset") = 0,
+            py::arg("madnis_training") = false,
             pydoc::doc("MCatNLOIntegrand::MCatNLOIntegrand")
         )
         .def(

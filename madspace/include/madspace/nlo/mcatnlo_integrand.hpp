@@ -392,6 +392,14 @@ private:
  * MC@NLO-Delta also the starting scales of the lines of its particles. The
  * virtual trick keeps the fraction and ratios of the integration before.
  *
+ * With @p madnis_training, the integrand gives the quantities of the
+ * @ref MadnisLoss instead, without the virtual (the virtual trick then takes
+ * @f$r_o@f$ times the Born at all points). The integrand of the training in
+ * the latent space of the @ref Flow is the sum of the absolute values of the
+ * S and H events, @f$f(x) = |S(x)| + |H(x)|@f$, the weight that VEGAS adapts
+ * to and the unweighting takes. The random numbers of the color flow, the
+ * hard shower scale and the event stay uniform, outside of the flow.
+ *
  * `batch` is the leading batch dimension, `d` the number of random numbers of
  * @ref MCatNLOChannelIntegrand, `o` the number of NLO orders and `b` that of
  * the Born orders.
@@ -399,7 +407,7 @@ private:
  * **Arguments**
  * - `batch_size` – the number of points.
  *
- * **Returns**
+ * **Returns** (without @p madnis_training)
  * - `weight` – `float`, shape `(batch,)` – the sum of the absolute values of
  *   the S and H events with the virtual trick, times the Jacobian of the
  *   adaptive mapping, as all weights here, with events times the sign of
@@ -425,6 +433,17 @@ private:
  *   shape `(batch,)` – the random numbers of the color flow, the hard shower
  *   scale, the colors and partners of the H events and the pick of the
  *   event.
+ *
+ * **Returns** (with @p madnis_training)
+ * - `full_weight` – `float`, shape `(batch,)` – the weight of the point,
+ *   @f$f@f$ times the Jacobian of the flow.
+ * - `weight` – `float`, shape `(batch,)` – @f$f(x)@f$.
+ * - `latent` – `float`, shape `(batch, d)` – @f$x@f$, the random numbers of
+ *   @ref MCatNLOChannelIntegrand.
+ * - `adaptive_prob` – `float`, shape `(batch,)` – the density of the flow at
+ *   the point.
+ * - `random`, `flow_random`, `scale_random`, `event_random`, `pick_random` –
+ *   as without @p madnis_training.
  *
  * **References**
  * - [1] T. Heimel, O. Mattelaer, R. Winterhalder, "MadSpace",
@@ -454,9 +473,12 @@ public:
      * @param subprocess_offset     The subprocess of the S events of the
      *                              events, the H events of configuration c
      *                              take the next ones.
+     * @param madnis_training       Whether the integrand gives the quantities
+     *                              of the @ref MadnisLoss.
      * @throws std::invalid_argument if the adaptive mapping has another
      *         dimension than the random numbers, the flow takes a condition,
-     *         or the fractions are not in (0, 1].
+     *         the fractions are not in (0, 1], or the training has no flow or
+     *         events.
      */
     MCatNLOIntegrand(
         const MCatNLOChannelIntegrand& integrand,
@@ -465,7 +487,8 @@ public:
         double virtual_fraction = 1.,
         double min_virtual_fraction = 0.005,
         bool events = false,
-        std::size_t subprocess_offset = 0
+        std::size_t subprocess_offset = 0,
+        bool madnis_training = false
     );
     /// Define the globals of the virtual trick on @p context (the fraction of
     /// the first iteration and zero ratios) and those of a VEGAS grid,
@@ -496,7 +519,7 @@ public:
     std::array<bool, 3> provided_indices() const override {
         return {false, false, false};
     }
-    bool madnis_training() const override { return false; }
+    bool madnis_training() const override { return _madnis_training; }
     /// The integrand itself.
     const FunctionGenerator& function_generator() const override { return *this; }
     /// An @ref MCatNLOIntegrandProbability of the integrand.
@@ -530,6 +553,7 @@ private:
     double _virtual_fraction, _min_virtual_fraction;
     bool _events;
     std::size_t _subprocess_offset;
+    bool _madnis_training;
     std::size_t _random_dim, _particle_count, _nlo_orders;
     NamedVector<Type> _channel_types;
 

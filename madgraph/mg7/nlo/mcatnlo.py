@@ -10,7 +10,7 @@ and real flavor. MCatNLORun integrates them through the C++ event generator
 of madspace (MCatNLOIntegrand), as the grid setup of an MC@NLO run of MG5aMC:
 
     python -m madgraph.mg7.nlo.mcatnlo OUTPUT [--name RUN] [--accuracy ACC]
-        [--events N]
+        [--madnis-batches N] [--events N]
 
 with the cross section and the ABS cross section in the info.json of the run
 and, with events, unweighted events in events.lhe of the run, as the event
@@ -48,6 +48,14 @@ the events carry the starting scales of the shower per pair of color
 connected particles as the scalup_i_j attributes of <scales>, with SCALUP -1
 for the H events, as MadFKS writes them for
 Beams:setDipoleShowerStartingScalesFromLHEF of Pythia8.
+
+With --madnis-batches the grid iterations adapt the VEGAS grids and the
+virtual trick, a MadNIS training of that many batches per subprocess turns
+each grid into a Flow (NLORun of nlo.core), and the integration and the
+events take the flows. The flows learn the sum of the absolute values of the
+S and H events without the virtual, the weight that the grids adapt to and
+the unweighting takes. The random numbers of the color flow, the shower
+scale and the choice of the event stay uniform.
 
 Covered: QCD corrections of hadron or lepton beams, Pythia8 and Herwig7
 (Herwig7 without a massive outgoing emitter, as MadFKS), MC@NLO-Delta with
@@ -477,34 +485,50 @@ class MCatNLOSubprocessIntegrand:
         """The MCatNLOIntegrand of a channel for the C++ event generator (see
         nlo.core): channel_integrand with a VEGAS grid of bins bins and the
         virtual trick from fraction down to min_fraction, its globals with
-        the prefix defined in the context. It has no histograms and no
-        MadNIS training yet."""
-        if histograms or flow is not None or discrete is not None or madnis_training:
+        the prefix defined in the context. With a flow, the integrand takes
+        it instead of the VEGAS grid and keeps the globals of the integrand
+        before it, for the MadNIS training with madnis_training. It has no
+        histograms and no discrete choice (the FKS configurations are
+        summed)."""
+        if histograms or discrete is not None:
             raise NotImplementedError(
-                "nlo.mcatnlo: histograms and MadNIS of the MC@NLO integrand"
+                "nlo.mcatnlo: histograms and a DiscreteFlow of the MC@NLO integrand"
             )
         ms = madspace()
+        adaptive_map = flow
+        if flow is None:
+            adaptive_map = ms.VegasMapping(
+                self.channel_dimension(channel), bins, prefix
+            )
         generator = ms.MCatNLOIntegrand(
             self.channel_integrand(channel, context),
-            ms.VegasMapping(self.channel_dimension(channel), bins, prefix),
+            adaptive_map,
             prefix,
             virtual_fraction=fraction,
             min_virtual_fraction=min_fraction,
+            madnis_training=madnis_training,
         )
-        generator.initialize_globals(context)
+        if flow is None:
+            generator.initialize_globals(context)
         return generator
 
     def event_integrand(
-        self, channel, context, prefix, fraction, min_fraction, bins, offset
+        self, channel, context, prefix, fraction, min_fraction, bins, offset, flow=None
     ):
         """The MCatNLOIntegrand of a channel with events (see
-        generator_integrand) on the VEGAS grid and the virtual trick of an
-        integration with the same prefix, the subprocesses of its events from
-        offset on in the LHECompleter of the run (lhe_subprocesses)."""
+        generator_integrand) on the VEGAS grid or the flow and the virtual
+        trick of an integration with the same prefix, the subprocesses of its
+        events from offset on in the LHECompleter of the run
+        (lhe_subprocesses)."""
         ms = madspace()
+        adaptive_map = flow
+        if flow is None:
+            adaptive_map = ms.VegasMapping(
+                self.channel_dimension(channel), bins, prefix
+            )
         generator = ms.MCatNLOIntegrand(
             self.channel_integrand(channel, context),
-            ms.VegasMapping(self.channel_dimension(channel), bins, prefix),
+            adaptive_map,
             prefix,
             virtual_fraction=fraction,
             min_virtual_fraction=min_fraction,
@@ -581,8 +605,11 @@ class MCatNLORun(NLORun):
     nlo.core for the arguments, accuracy the target on the ABS cross
     section, by default req_acc of the run card where it is positive and
     1e-3 otherwise, xi_sampling the sampling of xi of an incoming emitter
-    (see the module). With events after the integration that many events in
-    events.lhe of the run (generate_events). Histograms are not there yet.
+    (see the module). With madnis_batches the integration and the events
+    take the flows of a MadNIS training on the sum of the absolute values of
+    the S and H events (see NLORun). With events after the integration that
+    many events in events.lhe of the run (generate_events). Histograms are
+    not there yet.
     """
 
     scheme = "mcatnlo"
@@ -609,11 +636,14 @@ class MCatNLORun(NLORun):
             accuracy = real(run_card.get("req_acc", -1))
             if accuracy <= 0:
                 accuracy = 1e-3
-        if options.get("madnis_batches"):
-            raise NotImplementedError("nlo.mcatnlo: MadNIS of the MC@NLO integrand")
+        if options.get("madnis_discrete"):
+            raise NotImplementedError(
+                "nlo.mcatnlo: no DiscreteFlow, the FKS configurations are summed"
+            )
         self.xi_sampling = check_xi_sampling(xi_sampling)
         self.event_count = int(events)
         self.events = None
+        self.flows = None
         super().__init__(output, name=name, accuracy=accuracy, **options)
 
     def make_integrands(self, directories, n_f, n_l):
@@ -631,6 +661,11 @@ class MCatNLORun(NLORun):
             for directory in directories
         ]
 
+    def train_madnis(self, integrands, fractions):
+        """The flows of NLORun.train_madnis, kept for the events."""
+        self.flows = super().train_madnis(integrands, fractions)
+        return self.flows
+
     def after_integration(self, config):
         if self.event_count > 0:
             self.events = self.generate_events()
@@ -638,8 +673,8 @@ class MCatNLORun(NLORun):
     def generate_events(self):
         """Unweighted MC@NLO events after the integration, as the event step of
         MG5aMC: the MCatNLOIntegrand of every channel with events
-        (MCatNLOSubprocessIntegrand.event_integrand) on the grids and the
-        virtual trick of the integration, through the survey and the
+        (MCatNLOSubprocessIntegrand.event_integrand) on the grids or the flows
+        and the virtual trick of the integration, through the survey and the
         generation of the EventGenerator, which unweights them on the
         absolute value of their weights and keeps their signs, combined into
         events.lhe of the run with an LHECompleter of the S and H events of
@@ -670,6 +705,7 @@ class MCatNLORun(NLORun):
                 self.fks_params["MinVirtualFraction"],
                 self.bins,
                 offsets[subprocess],
+                None if self.flows is None else self.flows[number][0],
             )
             generators.append(
                 ms.ChannelEventGenerator(
@@ -770,7 +806,6 @@ class MCatNLORun(NLORun):
         colored final-state particles of the Born, the same in every
         subprocess or -1, and no resonances in the events."""
         from madgraph.various import banner, mcatnlo_shower
-
         from madspace.nlo.mcatnlo import SM_COLORS
 
         path = os.path.join(self.output, "SubProcesses", "proc_characteristics")
@@ -860,6 +895,12 @@ def main(argv=None):
         help="the sampling of xi of an incoming emitter",
     )
     parser.add_argument(
+        "--madnis-batches",
+        type=int,
+        default=0,
+        help="batches of a MadNIS training per subprocess",
+    )
+    parser.add_argument(
         "--events", type=int, default=0, help="unweighted events after the run"
     )
     args = parser.parse_args(argv)
@@ -875,6 +916,7 @@ def main(argv=None):
         max_iterations=args.max_iterations,
         seed=args.seed,
         threads=args.threads,
+        madnis_batches=args.madnis_batches,
         events=args.events,
     )
     result = run.run()
