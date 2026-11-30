@@ -11078,19 +11078,23 @@ class eMELA_info(ConfigFile):
         self.add_param('eMELA_FactorisationSchemeInt', 1)
         self.add_param('beamspectrum_type', '')
 
-    def update_epdf_emela_variables(self, banner, uvscheme):
+    def update_epdf_emela_variables(self, banner, uvscheme, quiet=False):
         """updates the variables of the cards according to those
         of the PDF set at hand (self) and the uvscheme employed
         for the hard matrix-element
         Uvscheme =0,1,2 for MSbar,a(mz),Gmu
+        quiet=True logs at debug level only (used when the variables are
+        set again to write the include files, see aMCatNLOCmd.do_treatcards)
         """
 
-        logger.warning("Please make sure that the value of alpha is consistent between PDFs and param_card;\n"
+        self.quiet = quiet
+        if not quiet:
+            logger.warning("Please make sure that the value of alpha is consistent between PDFs and param_card;\n"
                    +"In the case of PDFs in the MSbar ren. scheme, the contributions factoring different\n"
                    +"powers of alpha should be reweighted a posteriori")
 
 
-        logger.info('Updating variables according to %s' % self.path) 
+        (logger.debug if quiet else logger.info)('Updating variables according to %s' % self.path) 
         # Flavours in the running of alpha
         nd, nu, nl = self['eMELA_ActiveFlavoursAlpha']
         self.log_and_update(banner, 'run_card', 'ndnq_run', nd)
@@ -11182,7 +11186,8 @@ class eMELA_info(ConfigFile):
         """update the card parameter par to value v
         and print a log on the screen
         """
-        logger.info(' Setting %s = %s in the %s' % (par, str(v), card))
+        (logger.debug if getattr(self, 'quiet', False) else logger.info)(
+            ' Setting %s = %s in the %s' % (par, str(v), card))
         if card != 'param_card':
             banner.set(card,par,v)
         else:
