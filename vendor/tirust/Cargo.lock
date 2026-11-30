@@ -378,7 +378,7 @@ dependencies = [
 [[package]]
 name = "iregi-masters"
 version = "0.1.0"
-source = "git+https://github.com/huashengshao/TIRust?rev=6f470e14add0343e01e242bd91ed284032da0ee6#6f470e14add0343e01e242bd91ed284032da0ee6"
+source = "git+https://github.com/huashengshao/TIRust?rev=cfa617fe28f91e772e6333f5bdb2c3bde058167b#cfa617fe28f91e772e6333f5bdb2c3bde058167b"
 dependencies = [
  "oneloop",
  "symbolica",
@@ -387,7 +387,7 @@ dependencies = [
 [[package]]
 name = "iregi-rust"
 version = "0.1.0"
-source = "git+https://github.com/huashengshao/TIRust?rev=6f470e14add0343e01e242bd91ed284032da0ee6#6f470e14add0343e01e242bd91ed284032da0ee6"
+source = "git+https://github.com/huashengshao/TIRust?rev=cfa617fe28f91e772e6333f5bdb2c3bde058167b#cfa617fe28f91e772e6333f5bdb2c3bde058167b"
 dependencies = [
  "iregi-masters",
  "oneloop",
@@ -625,7 +625,7 @@ checksum = "9f7c3e4beb33f85d45ae3e3a1792185706c8e16d043238c593331cc7cd313b50"
 [[package]]
 name = "oneloop"
 version = "0.1.0"
-source = "git+https://github.com/alphal00p/oneloopmaster.git?rev=870387c945f255b3b3536d8d6d753c1bdf53110e#870387c945f255b3b3536d8d6d753c1bdf53110e"
+source = "git+https://github.com/alphal00p/oneloopmaster.git?rev=fb2e118b23bbd479bd2ac4fdda38df67b03ba162#fb2e118b23bbd479bd2ac4fdda38df67b03ba162"
 dependencies = [
  "bincode",
  "symbolica",

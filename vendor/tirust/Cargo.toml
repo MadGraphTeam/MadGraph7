@@ -18,7 +18,7 @@ default = []
 poles-only = []
 
 [dependencies]
-iregi-rust = { git = "https://github.com/huashengshao/TIRust", rev = "6f470e14add0343e01e242bd91ed284032da0ee6" }
+iregi-rust = { git = "https://github.com/huashengshao/TIRust", rev = "cfa617fe28f91e772e6333f5bdb2c3bde058167b" }
 symbolica = { version = "3.0.1", default-features = false, features = ["integer-gmp", "float-mpfr", "native_code_generation", "bincode", "serde", "tracing_max_level_info"] }
 
 [patch.crates-io]
