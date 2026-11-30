@@ -1,6 +1,7 @@
 """Helpers of the tests on the MC@NLO reference of test_data/mcatnlo
 (mcatnlo_reference/make_mcatnlo_reference.py): the reference files, the
-histories of their channels and the FKS configurations of the histories."""
+histories of their channels, the FKS configurations of the histories and the
+fks_configurations.json of a channel."""
 
 import glob
 import json
@@ -25,6 +26,18 @@ OUTPUTS = {
 def process_name(path):
     """The name of the process of a reference file, a key of OUTPUTS."""
     return os.path.basename(path).rsplit("_", 1)[0]
+
+
+def channel_data(channel):
+    """fks_configurations.json of a channel with the Born flows of the
+    reference (files written before the exporter wrote them have none)."""
+    data = dict(channel["fks_configurations"])
+    flows = sorted(channel["born_flows"], key=lambda flow: flow["flow"])
+    data["born_color_flows"] = dict(
+        flows=[flow["icolup"] for flow in flows],
+        leading=[flow["leading"] for flow in flows],
+    )
+    return data
 
 
 def masses(param_card, pdgs):

@@ -19,7 +19,9 @@ mcatnlo_subtraction the MCatNLOSubtraction that splits the real emission,
 the FKS counterterms and the MC counterterms of a history into its S and H
 parts, as compute_native_NLOPS_weights of MadFKS. mcatnlo_luminosity gives
 the luminosity of every flavor that MCatNLOChannelIntegrand takes, with the
-tables of the flavors of the S and H events.
+tables of the flavors of the S and H events. mcatnlo_event_colors gives the
+color connections of the S and H events for every Born flow, as
+fill_icolor_S and fill_icolor_H of MadFKS.
 """
 
 from .._madspace_py import (
@@ -214,3 +216,167 @@ def mcatnlo_luminosity(data, pdf_grid=None, pdf_grid2=None, beams=(1, 1)):
         all_groups=True,
     )
     return luminosity, real_flavors, born_flavors, fks_born_flavor_indices(data)
+
+
+def mcatnlo_event_colors(data):
+    """The color connections of the S and H events of the FKS configurations
+    of fks_configurations.json (its parsed content data), as fill_icolor_S
+    and fill_icolor_H of MadFKS.
+
+    The S event of a point takes the [color, anticolor] of each Born leg of
+    its Born flow. The H event of FKS configuration c takes them on the
+    legs of its real process, i_fks inserted, and gives i_fks and j_fks the
+    colors of the splitting of the Born leg j_fks with one new color line,
+    the largest of the flow plus one (501 for a colorless Born). For
+    g > g g the new line goes to one side or the other with equal
+    probability, which MadFKS draws per FKS configuration: side 1 where its
+    random number is above 1/2, side 0 otherwise. The splittings of the photon
+    (QED splitting type) keep the colors of the mother or open a new line
+    for a photon splitting into quarks.
+
+    Returns:
+        (S, H), S[f] the colors of the Born legs in flow f and H[c][f][side]
+        those of the legs of the real process of configuration c, each a list
+        of [color, anticolor] per leg.
+
+    Raises:
+        ValueError: as born_color_flows, for a splitting that MadFKS has no
+            colors for, or for a flow that does not color the mother as the
+            splitting needs.
+    """
+    flows = [[list(leg) for leg in flow] for flow in born_color_flows(data)[0]]
+    incoming = int(data.get("nincoming", 2))
+    real_events = []
+    for config in data["configurations"]:
+        i_fks, j_fks = config["i_fks"], config["j_fks"]
+        if i_fks <= j_fks:
+            raise ValueError("mcatnlo_event_colors: i_fks after j_fks expected")
+        if len(set(config["splitting_type"])) > 1:
+            raise ValueError(
+                "mcatnlo_event_colors: no colors for a splitting of both QCD and QED"
+            )
+        qed = config["splitting_type"][0] == "QED"
+        i_part = config["real_colors"][i_fks - 1]
+        j_part = config["real_colors"][j_fks - 1]
+        per_flow = []
+        for flow in flows:
+            lc = max(max(leg) for leg in flow) or 500
+            mother = flow[j_fks - 1]
+            per_flow.append(
+                [
+                    _h_event_colors(
+                        flow,
+                        i_fks,
+                        j_fks,
+                        i_part,
+                        j_part,
+                        mother,
+                        lc,
+                        qed,
+                        j_fks <= incoming,
+                        side,
+                    )
+                    for side in (0, 1)
+                ]
+            )
+        real_events.append(per_flow)
+    return flows, real_events
+
+
+def _h_event_colors(flow, i_fks, j_fks, i_part, j_part, mother, lc, qed, initial, side):
+    """The colors of the legs of an H event, fill_icolor_H of MadFKS with
+    its random number above 1/2 for side 1."""
+    real = [list(leg) for leg in flow[: i_fks - 1]] + [[0, 0]]
+    real += [list(leg) for leg in flow[i_fks - 1 :]]
+    c, a = mother
+    new = lc + 1
+
+    def need(condition):
+        if not condition:
+            raise ValueError(
+                f"mcatnlo_event_colors: the Born flow gives the mother {mother}, "
+                f"which the splitting of {j_part} into {i_part} cannot take"
+            )
+
+    if not initial:
+        if (j_part, i_part) == (3, -3):  # g/a > q q~
+            if qed:
+                colors = [0, new], [new, 0]
+            else:
+                need(c and a)
+                colors = [0, a], [c, 0]
+        elif (j_part, i_part) == (-3, 3):  # g/a > q~ q
+            if qed:
+                colors = [new, 0], [0, new]
+            else:
+                need(c and a)
+                colors = [c, 0], [0, a]
+        elif (j_part, i_part) == (3, 8):  # q > q g
+            need(c and not a)
+            colors = [c, new], [new, 0]
+        elif (j_part, i_part) == (-3, 8):  # q~ > q~ g
+            need(a and not c)
+            colors = [new, a], [0, new]
+        elif (j_part, i_part) == (3, 1):  # q > q a
+            colors = [0, 0], [c, 0]
+        elif (j_part, i_part) == (-3, 1):  # q~ > q~ a
+            colors = [0, 0], [0, a]
+        elif (j_part, i_part) == (1, 3):  # q > a q
+            colors = [c, 0], [0, 0]
+        elif (j_part, i_part) == (1, -3):  # q~ > a q~
+            colors = [0, a], [0, 0]
+        elif (j_part, i_part) == (8, 8):  # g > g g
+            need(c and a)
+            colors = ([new, a], [c, new]) if side else ([c, new], [new, a])
+        elif (j_part, i_part) == (1, 1):
+            colors = [0, 0], [0, 0]
+        else:
+            raise ValueError(
+                f"mcatnlo_event_colors: no colors for the final-state splitting "
+                f"of {j_part} into {i_part}"
+            )
+    else:
+        if (j_part, i_part) == (-3, -3):  # g/a > q q~, q~ incoming
+            if qed:
+                colors = [0, new], [0, new]
+            else:
+                need(c and a)
+                colors = [0, c], [0, a]
+        elif (j_part, i_part) == (3, 3):  # g/a > q~ q, q incoming
+            if qed:
+                colors = [new, 0], [new, 0]
+            else:
+                need(c and a)
+                colors = [a, 0], [c, 0]
+        elif (j_part, i_part) == (3, 8):  # q > q g
+            need(c and not a)
+            colors = [new, c], [new, 0]
+        elif (j_part, i_part) == (-3, 8):  # q~ > q~ g
+            need(a and not c)
+            colors = [a, new], [0, new]
+        elif (j_part, i_part) == (8, 3):  # q > g q
+            need(a and not c)
+            colors = [new, 0], [new, a]
+        elif (j_part, i_part) == (8, -3):  # q~ > g q~
+            need(c and not a)
+            colors = [0, new], [c, new]
+        elif (j_part, i_part) == (3, 1):  # q > q a
+            colors = [0, 0], [c, 0]
+        elif (j_part, i_part) == (-3, 1):  # q~ > q~ a
+            colors = [0, 0], [0, a]
+        elif (j_part, i_part) == (1, 3):  # q > a q
+            colors = [a, 0], [0, 0]
+        elif (j_part, i_part) == (1, -3):  # q~ > a q~
+            colors = [0, c], [0, 0]
+        elif (j_part, i_part) == (1, 1):
+            colors = [0, 0], [0, 0]
+        elif (j_part, i_part) == (8, 8):  # g > g g
+            need(c and a)
+            colors = ([new, c], [new, a]) if side else ([a, new], [c, new])
+        else:
+            raise ValueError(
+                f"mcatnlo_event_colors: no colors for the initial-state splitting "
+                f"of {j_part} into {i_part}"
+            )
+    real[i_fks - 1], real[j_fks - 1] = list(colors[0]), list(colors[1])
+    return real
