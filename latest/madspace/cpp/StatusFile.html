@@ -9,7 +9,7 @@
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>StatusFile - MadGraph7 0.2.1 documentation</title>
+        <title>StatusFile - MadGraph7 0.4.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -164,7 +164,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="../../index.html"><div class="brand">MadGraph7 0.2.1 documentation</div></a>
+      <a href="../../index.html"><div class="brand">MadGraph7 0.4.0 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -759,13 +759,14 @@
 <dt class="sig sig-object cpp" id="_CPPv4N8madspace10StatusFile5writeERKN8nlohmann4jsonEb">
 <span id="_CPPv3N8madspace10StatusFile5writeERKN8nlohmann4jsonEb"></span><span id="_CPPv2N8madspace10StatusFile5writeERKN8nlohmann4jsonEb"></span><span id="madspace::StatusFile::write__nlohmann::jsonCR.b"></span><span class="target" id="classmadspace_1_1StatusFile_1ad24febef4784972dc3827287c71b1d83"></span><span class="kt"><span class="pre">void</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">write</span></span></span><span class="sig-paren">(</span><span class="k"><span class="pre">const</span></span><span class="w"> </span><span class="n"><span class="pre">nlohmann</span></span><span class="p"><span class="pre">::</span></span><span class="n"><span class="pre">json</span></span><span class="w"> </span><span class="p"><span class="pre">&amp;</span></span><span class="n sig-param"><span class="pre">content</span></span>, <span class="kt"><span class="pre">bool</span></span><span class="w"> </span><span class="n sig-param"><span class="pre">force_write</span></span><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="k"><span class="pre">false</span></span><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N8madspace10StatusFile5writeERKN8nlohmann4jsonEb" title="Link to this definition">¶</a><br /></dt>
 <dd><p>Merge <code class="docutils literal notranslate"><span class="pre">content</span></code> into the accumulated status. </p>
-<p>Top-level keys of <code class="docutils literal notranslate"><span class="pre">content</span></code> overwrite the corresponding accumulated ones; the <code class="docutils literal notranslate"><span class="pre">&quot;run_times&quot;</span></code> key is merged one level deeper instead. The file is rewritten if <code class="docutils literal notranslate"><span class="pre">force_write</span></code> is set, if this is the first call, or if <code class="docutils literal notranslate"><span class="pre">min_interval_sec</span></code> has passed since the last rewrite. </p>
+<p>Top-level keys of <code class="docutils literal notranslate"><span class="pre">content</span></code> overwrite the corresponding accumulated ones; the <code class="docutils literal notranslate"><span class="pre">&quot;run_times&quot;</span></code> key is merged one level deeper instead. The file is rewritten if <code class="docutils literal notranslate"><span class="pre">force_write</span></code> is set, if this is the first call, or if <code class="docutils literal notranslate"><span class="pre">min_interval_sec</span></code> has passed since the last rewrite. A file that cannot be written (its directory is gone, the disk is full) is skipped: the status file never stops the run. </p>
 </dd></dl>
 
 <dl class="cpp function">
 <dt class="sig sig-object cpp" id="_CPPv4N8madspace10StatusFileD0Ev">
 <span id="_CPPv3N8madspace10StatusFileD0Ev"></span><span id="_CPPv2N8madspace10StatusFileD0Ev"></span><span id="madspace::StatusFile::~StatusFile"></span><span class="target" id="classmadspace_1_1StatusFile_1ad1cc6d773251aa8f450998d14eb0cbe2"></span><span class="sig-name descname"><span class="n"><span class="pre">~StatusFile</span></span></span><span class="sig-paren">(</span><span class="sig-paren">)</span><a class="headerlink" href="#_CPPv4N8madspace10StatusFileD0Ev" title="Link to this definition">¶</a><br /></dt>
 <dd><p>If a status was written and its <code class="docutils literal notranslate"><span class="pre">&quot;status&quot;</span></code> field is not <code class="docutils literal notranslate"><span class="pre">&quot;done&quot;</span></code>, sets it to <code class="docutils literal notranslate"><span class="pre">&quot;done&quot;</span></code> and writes the file out one last time. </p>
+<p>Never throws. </p>
 </dd></dl>
 
 </div>
@@ -846,7 +847,7 @@
       
     </aside>
   </div>
-</div><script src="../../_static/documentation_options.js?v=37f418d5"></script>
+</div><script src="../../_static/documentation_options.js?v=6c02275b"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>

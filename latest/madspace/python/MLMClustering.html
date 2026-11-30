@@ -9,7 +9,7 @@
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>MLMClustering - MadGraph7 0.2.1 documentation</title>
+        <title>MLMClustering - MadGraph7 0.4.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -164,7 +164,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="../../index.html"><div class="brand">MadGraph7 0.2.1 documentation</div></a>
+      <a href="../../index.html"><div class="brand">MadGraph7 0.4.0 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -741,8 +741,8 @@
 <dd><p>Bases: <a class="reference internal" href="FunctionGenerator.html#madspace.FunctionGenerator" title="madspace._madspace_py.FunctionGenerator"><code class="xref py py-class docutils literal notranslate"><span class="pre">FunctionGenerator</span></code></a></p>
 <p>Overloaded function.</p>
 <ol class="arabic simple">
-<li><p>__init__(self: madspace._madspace_py.MLMClustering, topologies: collections.abc.Sequence[madspace._madspace_py.Topology], permutations: collections.abc.Sequence[collections.abc.Sequence[collections.abc.Sequence[typing.SupportsInt]]], diagram_indices: collections.abc.Sequence[collections.abc.Sequence[typing.SupportsInt]], cm_energy: typing.SupportsFloat, jet_scale_scheme: madspace._madspace_py.MLMClustering.JetScaleScheme = &lt;JetScaleScheme.production: 1&gt;, scale_scheme: madspace._madspace_py.MLMClustering.ScaleScheme = &lt;ScaleScheme.clustering_mean: 0&gt;, pdg_color_types: collections.abc.Mapping[typing.SupportsInt, typing.SupportsInt] = {}, xqcut: typing.SupportsFloat = 0.0, bw_cutoff: typing.SupportsFloat = 15.0, jet_radius: typing.SupportsFloat = 1.0, hadronic: bool = True, external_pdg_ids: collections.abc.Sequence[typing.SupportsInt] = [], max_jet_flavor: typing.SupportsInt = 4, parton_line_scheme: madspace._madspace_py.MLMClustering.PartonLineScheme = &lt;PartonLineScheme.goodjet: 1&gt;, alphas_scheme: madspace._madspace_py.MLMClustering.AlphasScheme = &lt;AlphasScheme.per_vertex: 1&gt;, pdf_reweighting: bool = True, clustering_measure: madspace._madspace_py.MLMClustering.ClusteringMeasure = &lt;ClusteringMeasure.fxfx: 0&gt;, clustering_history: madspace._madspace_py.MLMClustering.ClusteringHistory = &lt;ClusteringHistory.all_diagrams: 0&gt;, clustering_mean_pdf_ladder: bool = True) -&gt; None</p></li>
-<li><p>__init__(self: madspace._madspace_py.MLMClustering, classes: collections.abc.Sequence[madspace._madspace_py.ClusteringClass], flavor_classes: collections.abc.Sequence[typing.SupportsInt], external_masses: collections.abc.Sequence[typing.SupportsFloat], cm_energy: typing.SupportsFloat, jet_scale_scheme: madspace._madspace_py.MLMClustering.JetScaleScheme = &lt;JetScaleScheme.production: 1&gt;, scale_scheme: madspace._madspace_py.MLMClustering.ScaleScheme = &lt;ScaleScheme.clustering_mean: 0&gt;, pdg_color_types: collections.abc.Mapping[typing.SupportsInt, typing.SupportsInt] = {}, xqcut: typing.SupportsFloat = 0.0, bw_cutoff: typing.SupportsFloat = 15.0, jet_radius: typing.SupportsFloat = 1.0, hadronic: bool = True, max_jet_flavor: typing.SupportsInt = 4, parton_line_scheme: madspace._madspace_py.MLMClustering.PartonLineScheme = &lt;PartonLineScheme.goodjet: 1&gt;, alphas_scheme: madspace._madspace_py.MLMClustering.AlphasScheme = &lt;AlphasScheme.per_vertex: 1&gt;, pdf_reweighting: bool = True, clustering_measure: madspace._madspace_py.MLMClustering.ClusteringMeasure = &lt;ClusteringMeasure.fxfx: 0&gt;, clustering_mean_pdf_ladder: bool = True) -&gt; None</p></li>
+<li><p>__init__(self: madspace._madspace_py.MLMClustering, topologies: collections.abc.Sequence[madspace._madspace_py.Topology], permutations: collections.abc.Sequence[collections.abc.Sequence[collections.abc.Sequence[typing.SupportsInt]]], diagram_indices: collections.abc.Sequence[collections.abc.Sequence[typing.SupportsInt]], cm_energy: typing.SupportsFloat, jet_scale_scheme: madspace._madspace_py.MLMClustering.JetScaleScheme = &lt;JetScaleScheme.production: 1&gt;, scale_scheme: madspace._madspace_py.MLMClustering.ScaleScheme = &lt;ScaleScheme.clustering_mean: 0&gt;, pdg_color_types: collections.abc.Mapping[typing.SupportsInt, typing.SupportsInt] = {}, xqcut: typing.SupportsFloat = 0.0, bw_cutoff: typing.SupportsFloat = 15.0, jet_radius: typing.SupportsFloat = 1.0, hadronic: bool = True, external_pdg_ids: collections.abc.Sequence[typing.SupportsInt] = [], max_jet_flavor: typing.SupportsInt = 4, parton_line_scheme: madspace._madspace_py.MLMClustering.PartonLineScheme = &lt;PartonLineScheme.goodjet: 1&gt;, alphas_scheme: madspace._madspace_py.MLMClustering.AlphasScheme = &lt;AlphasScheme.per_vertex: 1&gt;, pdf_reweighting: bool = True, clustering_measure: madspace._madspace_py.MLMClustering.ClusteringMeasure = &lt;ClusteringMeasure.fxfx: 0&gt;, clustering_history: madspace._madspace_py.MLMClustering.ClusteringHistory = &lt;ClusteringHistory.all_diagrams: 0&gt;, clustering_mean_pdf_ladder: bool = True, diagram_weight: madspace._madspace_py.MLMClustering.ClusteringDiagramWeight = &lt;ClusteringDiagramWeight.amplitude: 0&gt;) -&gt; None</p></li>
+<li><p>__init__(self: madspace._madspace_py.MLMClustering, classes: collections.abc.Sequence[madspace._madspace_py.ClusteringClass], flavor_classes: collections.abc.Sequence[typing.SupportsInt], external_masses: collections.abc.Sequence[typing.SupportsFloat], cm_energy: typing.SupportsFloat, jet_scale_scheme: madspace._madspace_py.MLMClustering.JetScaleScheme = &lt;JetScaleScheme.production: 1&gt;, scale_scheme: madspace._madspace_py.MLMClustering.ScaleScheme = &lt;ScaleScheme.clustering_mean: 0&gt;, pdg_color_types: collections.abc.Mapping[typing.SupportsInt, typing.SupportsInt] = {}, xqcut: typing.SupportsFloat = 0.0, bw_cutoff: typing.SupportsFloat = 15.0, jet_radius: typing.SupportsFloat = 1.0, hadronic: bool = True, max_jet_flavor: typing.SupportsInt = 4, parton_line_scheme: madspace._madspace_py.MLMClustering.PartonLineScheme = &lt;PartonLineScheme.goodjet: 1&gt;, alphas_scheme: madspace._madspace_py.MLMClustering.AlphasScheme = &lt;AlphasScheme.per_vertex: 1&gt;, pdf_reweighting: bool = True, clustering_measure: madspace._madspace_py.MLMClustering.ClusteringMeasure = &lt;ClusteringMeasure.fxfx: 0&gt;, clustering_mean_pdf_ladder: bool = True, clustering_history: madspace._madspace_py.MLMClustering.ClusteringHistory = &lt;ClusteringHistory.all_diagrams: 0&gt;) -&gt; None</p></li>
 </ol>
 <dl class="py class">
 <dt class="sig sig-object py" id="madspace.MLMClustering.AlphasScheme">
@@ -782,6 +782,42 @@
 <dl class="py property">
 <dt class="sig sig-object py" id="madspace.MLMClustering.AlphasScheme.value">
 <span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">value</span></span><a class="headerlink" href="#madspace.MLMClustering.AlphasScheme.value" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+</dd></dl>
+
+<dl class="py class">
+<dt class="sig sig-object py" id="madspace.MLMClustering.ClusteringDiagramWeight">
+<span class="property"><span class="k"><span class="pre">class</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">ClusteringDiagramWeight</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="o"><span class="pre">*</span></span><span class="n"><span class="pre">args</span></span></em>, <em class="sig-param"><span class="o"><span class="pre">**</span></span><span class="n"><span class="pre">kwargs</span></span></em><span class="sig-paren">)</span><a class="headerlink" href="#madspace.MLMClustering.ClusteringDiagramWeight" title="Link to this definition">¶</a></dt>
+<dd><p>Bases: <code class="xref py py-class docutils literal notranslate"><span class="pre">pybind11_object</span></code></p>
+<p>Members:</p>
+<blockquote>
+<div><p>amplitude</p>
+<p>propagator</p>
+</div></blockquote>
+<p>Overloaded function.</p>
+<ol class="arabic simple">
+<li><p>__init__(self: madspace._madspace_py.MLMClustering.ClusteringDiagramWeight, value: typing.SupportsInt) -&gt; None</p></li>
+<li><p>__init__(self: madspace._madspace_py.MLMClustering.ClusteringDiagramWeight, name: str) -&gt; None</p></li>
+</ol>
+<dl class="py attribute">
+<dt class="sig sig-object py" id="madspace.MLMClustering.ClusteringDiagramWeight.amplitude">
+<span class="sig-name descname"><span class="pre">amplitude</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;ClusteringDiagramWeight.amplitude:</span> <span class="pre">0&gt;</span></span><a class="headerlink" href="#madspace.MLMClustering.ClusteringDiagramWeight.amplitude" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py">
+<span class="sig-name descname"><span class="pre">MLMClustering.ClusteringDiagramWeight.name</span> <span class="pre">-&gt;</span> <span class="pre">str</span></span></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="madspace.MLMClustering.ClusteringDiagramWeight.propagator">
+<span class="sig-name descname"><span class="pre">propagator</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;ClusteringDiagramWeight.propagator:</span> <span class="pre">1&gt;</span></span><a class="headerlink" href="#madspace.MLMClustering.ClusteringDiagramWeight.propagator" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="madspace.MLMClustering.ClusteringDiagramWeight.value">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">value</span></span><a class="headerlink" href="#madspace.MLMClustering.ClusteringDiagramWeight.value" title="Link to this definition">¶</a></dt>
 <dd></dd></dl>
 
 </dd></dl>
@@ -977,6 +1013,11 @@
 <span class="sig-name descname"><span class="pre">all_diagrams</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;ClusteringHistory.all_diagrams:</span> <span class="pre">0&gt;</span></span><a class="headerlink" href="#madspace.MLMClustering.all_diagrams" title="Link to this definition">¶</a></dt>
 <dd></dd></dl>
 
+<dl class="py attribute">
+<dt class="sig sig-object py" id="madspace.MLMClustering.amplitude">
+<span class="sig-name descname"><span class="pre">amplitude</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;ClusteringDiagramWeight.amplitude:</span> <span class="pre">0&gt;</span></span><a class="headerlink" href="#madspace.MLMClustering.amplitude" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
 <dl class="py property">
 <dt class="sig sig-object py" id="madspace.MLMClustering.bw_masses">
 <span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">bw_masses</span></span><a class="headerlink" href="#madspace.MLMClustering.bw_masses" title="Link to this definition">¶</a></dt>
@@ -1020,6 +1061,11 @@
 <dl class="py property">
 <dt class="sig sig-object py" id="madspace.MLMClustering.diagram_start_states">
 <span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">diagram_start_states</span></span><a class="headerlink" href="#madspace.MLMClustering.diagram_start_states" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="madspace.MLMClustering.diagram_weight">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">diagram_weight</span></span><a class="headerlink" href="#madspace.MLMClustering.diagram_weight" title="Link to this definition">¶</a></dt>
 <dd></dd></dl>
 
 <dl class="py attribute">
@@ -1087,9 +1133,34 @@
 <span class="sig-name descname"><span class="pre">per_vertex</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;AlphasScheme.per_vertex:</span> <span class="pre">1&gt;</span></span><a class="headerlink" href="#madspace.MLMClustering.per_vertex" title="Link to this definition">¶</a></dt>
 <dd></dd></dl>
 
+<dl class="py property">
+<dt class="sig sig-object py" id="madspace.MLMClustering.pick_tables">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">pick_tables</span></span><a class="headerlink" href="#madspace.MLMClustering.pick_tables" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="madspace.MLMClustering.picks_diagram">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">picks_diagram</span></span><a class="headerlink" href="#madspace.MLMClustering.picks_diagram" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
 <dl class="py attribute">
 <dt class="sig sig-object py" id="madspace.MLMClustering.production">
 <span class="sig-name descname"><span class="pre">production</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;JetScaleScheme.production:</span> <span class="pre">1&gt;</span></span><a class="headerlink" href="#madspace.MLMClustering.production" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="madspace.MLMClustering.propagator">
+<span class="sig-name descname"><span class="pre">propagator</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;ClusteringDiagramWeight.propagator:</span> <span class="pre">1&gt;</span></span><a class="headerlink" href="#madspace.MLMClustering.propagator" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="madspace.MLMClustering.propagator_masses">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">propagator_masses</span></span><a class="headerlink" href="#madspace.MLMClustering.propagator_masses" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="madspace.MLMClustering.propagator_widths">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">propagator_widths</span></span><a class="headerlink" href="#madspace.MLMClustering.propagator_widths" title="Link to this definition">¶</a></dt>
 <dd></dd></dl>
 
 </dd></dl>
@@ -1160,6 +1231,12 @@
 <li><a class="reference internal" href="#madspace.MLMClustering.AlphasScheme.value"><code class="docutils literal notranslate"><span class="pre">MLMClustering.AlphasScheme.value</span></code></a></li>
 </ul>
 </li>
+<li><a class="reference internal" href="#madspace.MLMClustering.ClusteringDiagramWeight"><code class="docutils literal notranslate"><span class="pre">MLMClustering.ClusteringDiagramWeight</span></code></a><ul>
+<li><a class="reference internal" href="#madspace.MLMClustering.ClusteringDiagramWeight.amplitude"><code class="docutils literal notranslate"><span class="pre">MLMClustering.ClusteringDiagramWeight.amplitude</span></code></a></li>
+<li><a class="reference internal" href="#madspace.MLMClustering.ClusteringDiagramWeight.propagator"><code class="docutils literal notranslate"><span class="pre">MLMClustering.ClusteringDiagramWeight.propagator</span></code></a></li>
+<li><a class="reference internal" href="#madspace.MLMClustering.ClusteringDiagramWeight.value"><code class="docutils literal notranslate"><span class="pre">MLMClustering.ClusteringDiagramWeight.value</span></code></a></li>
+</ul>
+</li>
 <li><a class="reference internal" href="#madspace.MLMClustering.ClusteringHistory"><code class="docutils literal notranslate"><span class="pre">MLMClustering.ClusteringHistory</span></code></a><ul>
 <li><a class="reference internal" href="#madspace.MLMClustering.ClusteringHistory.all_diagrams"><code class="docutils literal notranslate"><span class="pre">MLMClustering.ClusteringHistory.all_diagrams</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.ClusteringHistory.diagram"><code class="docutils literal notranslate"><span class="pre">MLMClustering.ClusteringHistory.diagram</span></code></a></li>
@@ -1192,6 +1269,7 @@
 </ul>
 </li>
 <li><a class="reference internal" href="#madspace.MLMClustering.all_diagrams"><code class="docutils literal notranslate"><span class="pre">MLMClustering.all_diagrams</span></code></a></li>
+<li><a class="reference internal" href="#madspace.MLMClustering.amplitude"><code class="docutils literal notranslate"><span class="pre">MLMClustering.amplitude</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.bw_masses"><code class="docutils literal notranslate"><span class="pre">MLMClustering.bw_masses</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.bw_widths"><code class="docutils literal notranslate"><span class="pre">MLMClustering.bw_widths</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.class_start_states"><code class="docutils literal notranslate"><span class="pre">MLMClustering.class_start_states</span></code></a></li>
@@ -1201,6 +1279,7 @@
 <li><a class="reference internal" href="#madspace.MLMClustering.clustering_measure"><code class="docutils literal notranslate"><span class="pre">MLMClustering.clustering_measure</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.diagram"><code class="docutils literal notranslate"><span class="pre">MLMClustering.diagram</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.diagram_start_states"><code class="docutils literal notranslate"><span class="pre">MLMClustering.diagram_start_states</span></code></a></li>
+<li><a class="reference internal" href="#madspace.MLMClustering.diagram_weight"><code class="docutils literal notranslate"><span class="pre">MLMClustering.diagram_weight</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.emission"><code class="docutils literal notranslate"><span class="pre">MLMClustering.emission</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.external_masses"><code class="docutils literal notranslate"><span class="pre">MLMClustering.external_masses</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.flavor"><code class="docutils literal notranslate"><span class="pre">MLMClustering.flavor</span></code></a></li>
@@ -1214,7 +1293,12 @@
 <li><a class="reference internal" href="#madspace.MLMClustering.none"><code class="docutils literal notranslate"><span class="pre">MLMClustering.none</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.pdf_absolute_pdgs"><code class="docutils literal notranslate"><span class="pre">MLMClustering.pdf_absolute_pdgs</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.per_vertex"><code class="docutils literal notranslate"><span class="pre">MLMClustering.per_vertex</span></code></a></li>
+<li><a class="reference internal" href="#madspace.MLMClustering.pick_tables"><code class="docutils literal notranslate"><span class="pre">MLMClustering.pick_tables</span></code></a></li>
+<li><a class="reference internal" href="#madspace.MLMClustering.picks_diagram"><code class="docutils literal notranslate"><span class="pre">MLMClustering.picks_diagram</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MLMClustering.production"><code class="docutils literal notranslate"><span class="pre">MLMClustering.production</span></code></a></li>
+<li><a class="reference internal" href="#madspace.MLMClustering.propagator"><code class="docutils literal notranslate"><span class="pre">MLMClustering.propagator</span></code></a></li>
+<li><a class="reference internal" href="#madspace.MLMClustering.propagator_masses"><code class="docutils literal notranslate"><span class="pre">MLMClustering.propagator_masses</span></code></a></li>
+<li><a class="reference internal" href="#madspace.MLMClustering.propagator_widths"><code class="docutils literal notranslate"><span class="pre">MLMClustering.propagator_widths</span></code></a></li>
 </ul>
 </li>
 </ul>
@@ -1228,7 +1312,7 @@
       
     </aside>
   </div>
-</div><script src="../../_static/documentation_options.js?v=37f418d5"></script>
+</div><script src="../../_static/documentation_options.js?v=6c02275b"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>

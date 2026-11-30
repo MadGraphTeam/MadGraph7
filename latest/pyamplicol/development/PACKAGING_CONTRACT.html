@@ -9,7 +9,7 @@
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>Packaging And Release Contract - MadGraph7 0.2.1 documentation</title>
+        <title>Packaging And Release Contract - MadGraph7 0.4.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -164,7 +164,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="../../index.html"><div class="brand">MadGraph7 0.2.1 documentation</div></a>
+      <a href="../../index.html"><div class="brand">MadGraph7 0.4.0 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -747,8 +747,12 @@ publication.</p>
 <code class="docutils literal notranslate"><span class="pre">abi3-py311</span></code>.</p></li>
 <li><p>Native SDK: <code class="docutils literal notranslate"><span class="pre">rusticol-capi</span></code> links the Python-independent Rusticol core and
 must contain no PyO3, NumPy, Python symbols, or Python linker dependency.</p></li>
-<li><p>Version source: root Cargo workspace metadata. Installed Python obtains the
-version from distribution metadata.</p></li>
+<li><p>Version source: the static <code class="docutils literal notranslate"><span class="pre">[project].version</span></code> in <code class="docutils literal notranslate"><span class="pre">pyproject.toml</span></code>,
+<code class="docutils literal notranslate"><span class="pre">&lt;MadGraph</span> <span class="pre">version&gt;.&lt;N&gt;</span></code> (N = 1 ships with that MadGraph release, N &gt;= 2 are
+standalone <code class="docutils literal notranslate"><span class="pre">pyamplicol-v&lt;MG&gt;.&lt;N&gt;</span></code> releases). Cargo only takes semver, so the
+Rust crates carry <code class="docutils literal notranslate"><span class="pre">&lt;MadGraph</span> <span class="pre">version&gt;</span></code> and the backend passes the Python
+version to Rust as <code class="docutils literal notranslate"><span class="pre">PYAMPLICOL_PACKAGE_VERSION</span></code>. <code class="docutils literal notranslate"><span class="pre">tools/release/sync_version.py</span></code>
+writes both. Installed Python obtains the version from distribution metadata.</p></li>
 <li><p>Rust resolution: the committed <code class="docutils literal notranslate"><span class="pre">Cargo.lock</span></code> is authoritative.</p></li>
 </ul>
 <p>Release builds use a temporary allowlisted source overlay and an external
@@ -1021,7 +1025,7 @@ never rebuilds them.</p>
       
     </aside>
   </div>
-</div><script src="../../_static/documentation_options.js?v=37f418d5"></script>
+</div><script src="../../_static/documentation_options.js?v=6c02275b"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>

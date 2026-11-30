@@ -9,7 +9,7 @@
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>StatusFile - MadGraph7 0.2.1 documentation</title>
+        <title>StatusFile - MadGraph7 0.4.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -164,7 +164,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="../../index.html"><div class="brand">MadGraph7 0.2.1 documentation</div></a>
+      <a href="../../index.html"><div class="brand">MadGraph7 0.4.0 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -749,6 +749,13 @@
 </ul>
 </dd>
 </dl>
+<dl class="py method">
+<dt class="sig sig-object py" id="madspace.StatusFile.write">
+<span class="sig-name descname"><span class="pre">write</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">self</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#madspace.StatusFile" title="madspace._madspace_py.StatusFile"><span class="pre">madspace._madspace_py.StatusFile</span></a></span></em>, <em class="sig-param"><span class="n"><span class="pre">content</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">str</span></span></em>, <em class="sig-param"><span class="n"><span class="pre">force_write</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><span class="pre">bool</span></span><span class="w"> </span><span class="o"><span class="pre">=</span></span><span class="w"> </span><span class="default_value"><span class="pre">False</span></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">None</span></span></span><a class="headerlink" href="#madspace.StatusFile.write" title="Link to this definition">¶</a></dt>
+<dd><p>Merge <code class="docutils literal notranslate"><span class="pre">content</span></code> into the accumulated status.</p>
+<p>Top-level keys of <code class="docutils literal notranslate"><span class="pre">content</span></code> overwrite the corresponding accumulated ones; the <code class="docutils literal notranslate"><span class="pre">&quot;run_times&quot;</span></code> key is merged one level deeper instead. The file is rewritten if <code class="docutils literal notranslate"><span class="pre">force_write</span></code> is set, if this is the first call, or if <code class="docutils literal notranslate"><span class="pre">min_interval_sec</span></code> has passed since the last rewrite. A file that cannot be written (its directory is gone, the disk is full) is skipped: the status file never stops the run.</p>
+</dd></dl>
+
 </dd></dl>
 
 </section>
@@ -809,7 +816,10 @@
           <div class="toc-tree">
             <ul>
 <li><a class="reference internal" href="#">StatusFile</a><ul>
-<li><a class="reference internal" href="#madspace.StatusFile"><code class="docutils literal notranslate"><span class="pre">StatusFile</span></code></a></li>
+<li><a class="reference internal" href="#madspace.StatusFile"><code class="docutils literal notranslate"><span class="pre">StatusFile</span></code></a><ul>
+<li><a class="reference internal" href="#madspace.StatusFile.write"><code class="docutils literal notranslate"><span class="pre">StatusFile.write()</span></code></a></li>
+</ul>
+</li>
 </ul>
 </li>
 </ul>
@@ -821,7 +831,7 @@
       
     </aside>
   </div>
-</div><script src="../../_static/documentation_options.js?v=37f418d5"></script>
+</div><script src="../../_static/documentation_options.js?v=6c02275b"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>

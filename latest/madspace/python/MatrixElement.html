@@ -9,7 +9,7 @@
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>MatrixElement - MadGraph7 0.2.1 documentation</title>
+        <title>MatrixElement - MadGraph7 0.4.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -164,7 +164,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="../../index.html"><div class="brand">MadGraph7 0.2.1 documentation</div></a>
+      <a href="../../index.html"><div class="brand">MadGraph7 0.4.0 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -764,7 +764,7 @@
 </ul>
 <p>Overloaded function.</p>
 <ol class="arabic simple">
-<li><p>__init__(self: madspace._madspace_py.MatrixElement, matrix_element_index: typing.SupportsInt, particle_count: typing.SupportsInt, inputs: collections.abc.Sequence[madspace._madspace_py.MatrixElement.MatrixElementInput], outputs: collections.abc.Sequence[madspace._madspace_py.MatrixElement.MatrixElementOutput], diagram_count: typing.SupportsInt = 1, sample_random_inputs: bool = False, me_frame: collections.abc.Sequence[typing.SupportsInt] = [], incoming_count: typing.SupportsInt = 2, channel: typing.SupportsInt = -1) -&gt; None</p></li>
+<li><p>__init__(self: madspace._madspace_py.MatrixElement, matrix_element_index: typing.SupportsInt, particle_count: typing.SupportsInt, inputs: collections.abc.Sequence[madspace._madspace_py.MatrixElement.MatrixElementInput], outputs: collections.abc.Sequence[madspace._madspace_py.MatrixElement.MatrixElementOutput], diagram_count: typing.SupportsInt = 1, sample_random_inputs: bool = False, me_frame: collections.abc.Sequence[typing.SupportsInt] = [], incoming_count: typing.SupportsInt = 2, channel: typing.SupportsInt = -1, squared_order_count: typing.SupportsInt = 0) -&gt; None</p></li>
 </ol>
 <dl class="field-list simple">
 <dt class="field-odd">Parameters<span class="colon">:</span></dt>
@@ -805,6 +805,8 @@
 <p>Members:</p>
 <blockquote>
 <div><p>momenta_in</p>
+<p>g_strong_in</p>
+<p>g_ew_in</p>
 <p>alpha_s_in</p>
 <p>flavor_in</p>
 <p>random_color_in</p>
@@ -850,6 +852,16 @@
 <dl class="py attribute">
 <dt class="sig sig-object py" id="madspace.MatrixElement.MatrixElementInput.flavor_in">
 <span class="sig-name descname"><span class="pre">flavor_in</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;MatrixElementInput.flavor_in:</span> <span class="pre">2&gt;</span></span><a class="headerlink" href="#madspace.MatrixElement.MatrixElementInput.flavor_in" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="madspace.MatrixElement.MatrixElementInput.g_ew_in">
+<span class="sig-name descname"><span class="pre">g_ew_in</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;MatrixElementInput.g_ew_in:</span> <span class="pre">18&gt;</span></span><a class="headerlink" href="#madspace.MatrixElement.MatrixElementInput.g_ew_in" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="madspace.MatrixElement.MatrixElementInput.g_strong_in">
+<span class="sig-name descname"><span class="pre">g_strong_in</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;MatrixElementInput.g_strong_in:</span> <span class="pre">17&gt;</span></span><a class="headerlink" href="#madspace.MatrixElement.MatrixElementInput.g_strong_in" title="Link to this definition">¶</a></dt>
 <dd></dd></dl>
 
 <dl class="py attribute">
@@ -930,7 +942,8 @@
 <dd><p>Bases: <code class="xref py py-class docutils literal notranslate"><span class="pre">pybind11_object</span></code></p>
 <p>Members:</p>
 <blockquote>
-<div><p>matrix_element_out</p>
+<div><p>squared_orders_out</p>
+<p>matrix_element_out</p>
 <p>diagram_amp2_out</p>
 <p>color_index_out</p>
 <p>helicity_index_out</p>
@@ -1017,6 +1030,11 @@
 <dl class="py attribute">
 <dt class="sig sig-object py" id="madspace.MatrixElement.MatrixElementOutput.ren_scale_out">
 <span class="sig-name descname"><span class="pre">ren_scale_out</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;MatrixElementOutput.ren_scale_out:</span> <span class="pre">6&gt;</span></span><a class="headerlink" href="#madspace.MatrixElement.MatrixElementOutput.ren_scale_out" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="madspace.MatrixElement.MatrixElementOutput.squared_orders_out">
+<span class="sig-name descname"><span class="pre">squared_orders_out</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;MatrixElementOutput.squared_orders_out:</span> <span class="pre">13&gt;</span></span><a class="headerlink" href="#madspace.MatrixElement.MatrixElementOutput.squared_orders_out" title="Link to this definition">¶</a></dt>
 <dd></dd></dl>
 
 <dl class="py property">
@@ -1114,6 +1132,16 @@
 <span class="sig-name descname"><span class="pre">frame_mask</span></span><span class="sig-paren">(</span><em class="sig-param"><span class="n"><span class="pre">self</span></span><span class="p"><span class="pre">:</span></span><span class="w"> </span><span class="n"><a class="reference internal" href="#madspace.MatrixElement" title="madspace._madspace_py.MatrixElement"><span class="pre">madspace._madspace_py.MatrixElement</span></a></span></em><span class="sig-paren">)</span> <span class="sig-return"><span class="sig-return-icon">&#x2192;</span> <span class="sig-return-typehint"><span class="pre">list</span><span class="p"><span class="pre">[</span></span><span class="pre">int</span><span class="p"><span class="pre">]</span></span></span></span><a class="headerlink" href="#madspace.MatrixElement.frame_mask" title="Link to this definition">¶</a></dt>
 <dd><p>Per-particle 0/1 selector built from me_frame, empty if no boost is applied.</p>
 </dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="madspace.MatrixElement.g_ew_in">
+<span class="sig-name descname"><span class="pre">g_ew_in</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;MatrixElementInput.g_ew_in:</span> <span class="pre">18&gt;</span></span><a class="headerlink" href="#madspace.MatrixElement.g_ew_in" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py attribute">
+<dt class="sig sig-object py" id="madspace.MatrixElement.g_strong_in">
+<span class="sig-name descname"><span class="pre">g_strong_in</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;MatrixElementInput.g_strong_in:</span> <span class="pre">17&gt;</span></span><a class="headerlink" href="#madspace.MatrixElement.g_strong_in" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
 
 <dl class="py attribute">
 <dt class="sig sig-object py" id="madspace.MatrixElement.helicity_in">
@@ -1230,6 +1258,11 @@
 <span class="sig-name descname"><span class="pre">scale_in</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;MatrixElementInput.scale_in:</span> <span class="pre">12&gt;</span></span><a class="headerlink" href="#madspace.MatrixElement.scale_in" title="Link to this definition">¶</a></dt>
 <dd></dd></dl>
 
+<dl class="py attribute">
+<dt class="sig sig-object py" id="madspace.MatrixElement.squared_orders_out">
+<span class="sig-name descname"><span class="pre">squared_orders_out</span></span><span class="property"><span class="w"> </span><span class="p"><span class="pre">=</span></span><span class="w"> </span><span class="pre">&lt;MatrixElementOutput.squared_orders_out:</span> <span class="pre">13&gt;</span></span><a class="headerlink" href="#madspace.MatrixElement.squared_orders_out" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
 </dd></dl>
 
 </section>
@@ -1297,6 +1330,8 @@
 <li><a class="reference internal" href="#madspace.MatrixElement.MatrixElementInput.channel_in"><code class="docutils literal notranslate"><span class="pre">MatrixElement.MatrixElementInput.channel_in</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MatrixElement.MatrixElementInput.diagram_in"><code class="docutils literal notranslate"><span class="pre">MatrixElement.MatrixElementInput.diagram_in</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MatrixElement.MatrixElementInput.flavor_in"><code class="docutils literal notranslate"><span class="pre">MatrixElement.MatrixElementInput.flavor_in</span></code></a></li>
+<li><a class="reference internal" href="#madspace.MatrixElement.MatrixElementInput.g_ew_in"><code class="docutils literal notranslate"><span class="pre">MatrixElement.MatrixElementInput.g_ew_in</span></code></a></li>
+<li><a class="reference internal" href="#madspace.MatrixElement.MatrixElementInput.g_strong_in"><code class="docutils literal notranslate"><span class="pre">MatrixElement.MatrixElementInput.g_strong_in</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MatrixElement.MatrixElementInput.helicity_in"><code class="docutils literal notranslate"><span class="pre">MatrixElement.MatrixElementInput.helicity_in</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MatrixElement.MatrixElementInput.momenta_in"><code class="docutils literal notranslate"><span class="pre">MatrixElement.MatrixElementInput.momenta_in</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MatrixElement.MatrixElementInput.momentum_fraction_in"><code class="docutils literal notranslate"><span class="pre">MatrixElement.MatrixElementInput.momentum_fraction_in</span></code></a></li>
@@ -1326,6 +1361,7 @@
 <li><a class="reference internal" href="#madspace.MatrixElement.MatrixElementOutput.matrix_element_ratio_out"><code class="docutils literal notranslate"><span class="pre">MatrixElement.MatrixElementOutput.matrix_element_ratio_out</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MatrixElement.MatrixElementOutput.pdf_out"><code class="docutils literal notranslate"><span class="pre">MatrixElement.MatrixElementOutput.pdf_out</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MatrixElement.MatrixElementOutput.ren_scale_out"><code class="docutils literal notranslate"><span class="pre">MatrixElement.MatrixElementOutput.ren_scale_out</span></code></a></li>
+<li><a class="reference internal" href="#madspace.MatrixElement.MatrixElementOutput.squared_orders_out"><code class="docutils literal notranslate"><span class="pre">MatrixElement.MatrixElementOutput.squared_orders_out</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MatrixElement.MatrixElementOutput.value"><code class="docutils literal notranslate"><span class="pre">MatrixElement.MatrixElementOutput.value</span></code></a></li>
 </ul>
 </li>
@@ -1346,6 +1382,8 @@
 <li><a class="reference internal" href="#madspace.MatrixElement.flavor_in"><code class="docutils literal notranslate"><span class="pre">MatrixElement.flavor_in</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MatrixElement.flavor_index_out"><code class="docutils literal notranslate"><span class="pre">MatrixElement.flavor_index_out</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MatrixElement.frame_mask"><code class="docutils literal notranslate"><span class="pre">MatrixElement.frame_mask()</span></code></a></li>
+<li><a class="reference internal" href="#madspace.MatrixElement.g_ew_in"><code class="docutils literal notranslate"><span class="pre">MatrixElement.g_ew_in</span></code></a></li>
+<li><a class="reference internal" href="#madspace.MatrixElement.g_strong_in"><code class="docutils literal notranslate"><span class="pre">MatrixElement.g_strong_in</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MatrixElement.helicity_in"><code class="docutils literal notranslate"><span class="pre">MatrixElement.helicity_in</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MatrixElement.helicity_index_out"><code class="docutils literal notranslate"><span class="pre">MatrixElement.helicity_index_out</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MatrixElement.inputs"><code class="docutils literal notranslate"><span class="pre">MatrixElement.inputs()</span></code></a></li>
@@ -1368,6 +1406,7 @@
 <li><a class="reference internal" href="#madspace.MatrixElement.reference_mask"><code class="docutils literal notranslate"><span class="pre">MatrixElement.reference_mask()</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MatrixElement.ren_scale_out"><code class="docutils literal notranslate"><span class="pre">MatrixElement.ren_scale_out</span></code></a></li>
 <li><a class="reference internal" href="#madspace.MatrixElement.scale_in"><code class="docutils literal notranslate"><span class="pre">MatrixElement.scale_in</span></code></a></li>
+<li><a class="reference internal" href="#madspace.MatrixElement.squared_orders_out"><code class="docutils literal notranslate"><span class="pre">MatrixElement.squared_orders_out</span></code></a></li>
 </ul>
 </li>
 </ul>
@@ -1381,7 +1420,7 @@
       
     </aside>
   </div>
-</div><script src="../../_static/documentation_options.js?v=37f418d5"></script>
+</div><script src="../../_static/documentation_options.js?v=6c02275b"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>

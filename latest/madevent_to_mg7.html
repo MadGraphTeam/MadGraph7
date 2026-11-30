@@ -9,7 +9,7 @@
         <link rel="prefetch" href="_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>Coming from MadEvent - MadGraph7 0.2.1 documentation</title>
+        <title>Coming from MadEvent - MadGraph7 0.4.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -164,7 +164,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="index.html"><div class="brand">MadGraph7 0.2.1 documentation</div></a>
+      <a href="index.html"><div class="brand">MadGraph7 0.4.0 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -926,19 +926,51 @@ no counterpart. The integration and the hardware are configured in <code class="
 <p>As MadEvent, MG7 sets up MLM merging by itself when the process has several jet
 multiplicities (for example <code class="docutils literal notranslate"><span class="pre">p</span> <span class="pre">p</span> <span class="pre">&gt;</span> <span class="pre">w+</span></code> with <code class="docutils literal notranslate"><span class="pre">add</span> <span class="pre">process</span> <span class="pre">p</span> <span class="pre">p</span> <span class="pre">&gt;</span> <span class="pre">w+</span> <span class="pre">j</span></code>): the scale choice
 <code class="docutils literal notranslate"><span class="pre">&quot;mlm&quot;</span></code>, a merging cut <code class="docutils literal notranslate"><span class="pre">xqcut</span> <span class="pre">=</span> <span class="pre">30</span></code> GeV and no jet <code class="docutils literal notranslate"><span class="pre">delta_r</span></code> cuts. The shower then does
-the jet matching (<code class="docutils literal notranslate"><span class="pre">ickkw</span> <span class="pre">=</span> <span class="pre">1</span></code>, <code class="docutils literal notranslate"><span class="pre">JetMatching:qCut</span> <span class="pre">=</span> <span class="pre">1.5</span> <span class="pre">xqcut</span></code>, and
+the jet matching (<code class="docutils literal notranslate"><span class="pre">ickkw</span> <span class="pre">=</span> <span class="pre">1</span></code>, <code class="docutils literal notranslate"><span class="pre">JetMatching:qCut</span> <span class="pre">=</span> <span class="pre">max(xqcut</span> <span class="pre">+</span> <span class="pre">20</span> <span class="pre">GeV,</span> <span class="pre">1.5</span> <span class="pre">xqcut)</span></code>, and
 <code class="docutils literal notranslate"><span class="pre">JetMatching:coneRadius</span></code> equal to <code class="docutils literal notranslate"><span class="pre">merging.jet_radius</span></code>). It is not set up for an output
 with <code class="docutils literal notranslate"><span class="pre">[amplicol]</span></code> subprocesses.</p>
-<p>By default MG7 reads the scales off the clustering in its own way. To cluster the events as
-MadEvent does, type <code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">mlm</span> <span class="pre">madevent</span></code> in the launch question. It turns MLM merging on and
-sets every hidden clustering option to MadEvent’s choice: <code class="docutils literal notranslate"><span class="pre">scale_scheme</span></code>,
-<code class="docutils literal notranslate"><span class="pre">clustering_measure</span></code> and <code class="docutils literal notranslate"><span class="pre">clustering_history</span></code> become <code class="docutils literal notranslate"><span class="pre">&quot;madevent&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">min_scale</span></code> becomes
-MadEvent’s 2 GeV floor, and <code class="docutils literal notranslate"><span class="pre">jet_scale_scheme</span></code>, <code class="docutils literal notranslate"><span class="pre">parton_line_scheme</span></code>,
-<code class="docutils literal notranslate"><span class="pre">alphas_reweighting</span></code> and <code class="docutils literal notranslate"><span class="pre">pdf_reweighting</span></code> are set to the values the two codes share. A
-merging cut of 30 GeV is added if <code class="docutils literal notranslate"><span class="pre">xqcut</span></code> is 0. <code class="docutils literal notranslate"><span class="pre">jet_radius</span></code>, <code class="docutils literal notranslate"><span class="pre">max_jet_flavor</span></code> and
-<code class="docutils literal notranslate"><span class="pre">mlm_shower_start</span></code> are left as they are, since MadEvent has them as run card parameters too
-(<code class="docutils literal notranslate"><span class="pre">d</span></code>, <code class="docutils literal notranslate"><span class="pre">maxjetflavor</span></code> and <code class="docutils literal notranslate"><span class="pre">mlm_shower_start</span></code>). A MadEvent run card with <code class="docutils literal notranslate"><span class="pre">ickkw</span> <span class="pre">=</span> <span class="pre">1</span></code> is
-converted the same way. <code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">mlm</span> <span class="pre">mg7</span></code> puts MG7’s defaults back.</p>
+<p>MG7 has two ways of clustering the events back, set by hidden options of the run card. Both
+are turned on, with a merging cut of 30 GeV if <code class="docutils literal notranslate"><span class="pre">xqcut</span></code> is 0, by typing <code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">mlm</span> <span class="pre">mg7</span></code> or
+<code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">mlm</span> <span class="pre">madevent</span></code> in the launch question.</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">mlm</span> <span class="pre">mg7</span></code>, the default: FxFx’s scales and measure (<code class="docutils literal notranslate"><span class="pre">scale_scheme</span> <span class="pre">=</span>
+<span class="pre">&quot;clustering_mean&quot;</span></code>, <code class="docutils literal notranslate"><span class="pre">clustering_measure</span> <span class="pre">=</span> <span class="pre">&quot;fxfx&quot;</span></code>), reclustered as MadEvent does along a
+diagram drawn from its propagators (<code class="docutils literal notranslate"><span class="pre">clustering_history</span> <span class="pre">=</span> <span class="pre">&quot;madevent&quot;</span></code>,
+<code class="docutils literal notranslate"><span class="pre">clustering_diagram_weight</span> <span class="pre">=</span> <span class="pre">&quot;propagator&quot;</span></code>). It needs one evaluation of the matrix
+element per event and is the same for Feynman-diagram and <code class="docutils literal notranslate"><span class="pre">[amplicol]</span></code> matrix elements.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">set</span> <span class="pre">mlm</span> <span class="pre">madevent</span></code>: MadEvent’s choices. <code class="docutils literal notranslate"><span class="pre">scale_scheme</span></code>, <code class="docutils literal notranslate"><span class="pre">clustering_measure</span></code> and
+<code class="docutils literal notranslate"><span class="pre">clustering_history</span></code> are <code class="docutils literal notranslate"><span class="pre">&quot;madevent&quot;</span></code>, the diagram is drawn from <span class="math notranslate nohighlight">\(|A_i|^2\)</span>
+(<code class="docutils literal notranslate"><span class="pre">clustering_diagram_weight</span> <span class="pre">=</span> <span class="pre">&quot;auto&quot;</span></code>), <code class="docutils literal notranslate"><span class="pre">min_scale</span></code> is MadEvent’s 2 GeV floor, and
+<code class="docutils literal notranslate"><span class="pre">jet_scale_scheme</span></code>, <code class="docutils literal notranslate"><span class="pre">parton_line_scheme</span></code>, <code class="docutils literal notranslate"><span class="pre">alphas_reweighting</span></code> and
+<code class="docutils literal notranslate"><span class="pre">pdf_reweighting</span></code> have the values the two codes share. <code class="docutils literal notranslate"><span class="pre">jet_radius</span></code>, <code class="docutils literal notranslate"><span class="pre">max_jet_flavor</span></code>
+and <code class="docutils literal notranslate"><span class="pre">mlm_shower_start</span></code> are left as they are, since MadEvent has them as run card
+parameters too (<code class="docutils literal notranslate"><span class="pre">d</span></code>, <code class="docutils literal notranslate"><span class="pre">maxjetflavor</span></code> and <code class="docutils literal notranslate"><span class="pre">mlm_shower_start</span></code>). A MadEvent run card with
+<code class="docutils literal notranslate"><span class="pre">ickkw</span> <span class="pre">=</span> <span class="pre">1</span></code> is converted the same way.</p></li>
+</ul>
+<p>The two modes differ in the scales: the geometric mean of the clustering scales for
+<code class="docutils literal notranslate"><span class="pre">mg7</span></code>, MadEvent’s scales along the parton lines of each beam for <code class="docutils literal notranslate"><span class="pre">madevent</span></code>.</p>
+<p>MadEvent clusters each event over all diagrams, but reclusters along the diagram of the
+event’s integration channel when that one calls a different number of partons jets (for
+<code class="docutils literal notranslate"><span class="pre">q</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">w</span> <span class="pre">q</span></code>, the s-channel diagram makes the quark part of the hard process, which the
+shower then leaves out of the matching). <code class="docutils literal notranslate"><span class="pre">clustering_history</span> <span class="pre">=</span> <span class="pre">&quot;madevent&quot;</span></code> does the same
+with a diagram drawn per event, in one of two ways set by the hidden
+<code class="docutils literal notranslate"><span class="pre">beam.clustering_diagram_weight</span></code>:</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">&quot;amplitude&quot;</span></code>: in proportion to the single-diagram weight <span class="math notranslate nohighlight">\(|A_i|^2\)</span>, as MadEvent’s
+channels with <code class="docutils literal notranslate"><span class="pre">sde_strategy</span> <span class="pre">=</span> <span class="pre">1</span></code>. Only the matrix element knows it, so the history is
+chosen after a first evaluation, whose result is rescaled to the scales of that history.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">&quot;propagator&quot;</span></code>: in proportion to a product over the diagram’s propagators of
+<span class="math notranslate nohighlight">\((|p^2|+m^2)/((p^2-m^2)^2+m^2\Gamma^2)\)</span>: the Breit-Wigner of <code class="docutils literal notranslate"><span class="pre">sde_strategy</span> <span class="pre">=</span>
+<span class="pre">&quot;denominators&quot;</span></code> near a pole, and <span class="math notranslate nohighlight">\(1/|p^2|\)</span> for a massless line, as such a line
+enters <span class="math notranslate nohighlight">\(|A_i|^2\)</span>. The clustering draws it from the momenta, before the matrix
+element, which needs no diagram weights.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">&quot;auto&quot;</span></code>: the first for Feynman-diagram matrix elements, the second for <code class="docutils literal notranslate"><span class="pre">[amplicol]</span></code>
+subprocesses, which draw among the planar diagrams of the event’s leading-colour flow.</p></li>
+</ul>
+<p><code class="docutils literal notranslate"><span class="pre">clustering_history</span> <span class="pre">=</span> <span class="pre">&quot;diagram&quot;</span></code> clusters along the drawn diagram alone. Over all diagrams
+at once (<code class="docutils literal notranslate"><span class="pre">clustering_history</span> <span class="pre">=</span> <span class="pre">&quot;all_diagrams&quot;</span></code>), the FxFx measure takes the jet of about half
+of the <code class="docutils literal notranslate"><span class="pre">q</span> <span class="pre">g</span> <span class="pre">&gt;</span> <span class="pre">W</span> <span class="pre">q</span></code> events into the core process, where the shower leaves it unmatched: the
+merged jet rates of W + jets then dip by 15-20 % just above qCut.</p>
 <div class="table-wrapper colwidths-given docutils container">
 <table class="docutils align-default">
 <colgroup>
@@ -1384,7 +1416,7 @@ any of the ordered jet cuts passes, and the vector-boson-fusion cuts <code class
       
     </aside>
   </div>
-</div><script src="_static/documentation_options.js?v=37f418d5"></script>
+</div><script src="_static/documentation_options.js?v=6c02275b"></script>
     <script src="_static/doctools.js?v=fd6eb6e6"></script>
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/scripts/furo.js?v=46bd48cc"></script>

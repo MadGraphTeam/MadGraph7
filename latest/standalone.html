@@ -9,7 +9,7 @@
         <link rel="prefetch" href="_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>Standalone matrix elements - MadGraph7 0.2.1 documentation</title>
+        <title>Standalone matrix elements - MadGraph7 0.4.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -164,7 +164,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="index.html"><div class="brand">MadGraph7 0.2.1 documentation</div></a>
+      <a href="index.html"><div class="brand">MadGraph7 0.4.0 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -798,7 +798,14 @@ with spin), so that it holds in every frame. With crossing, one list serves the
 base process and every crossing it folds: each row of the crossing table is
 evaluated too, a crossing that moves a mass on points of its own masses. Where the
 process has no phase space at all (a decay below threshold, whose momenta are off
-shell), every helicity is kept. At run time they
+shell), every helicity is kept. A flavor-merged matrix element is scanned for every
+flavor it serves: it keeps the union of their good helicities and, as the
+Fortran output does (<code class="docutils literal notranslate"><span class="pre">GOODHEL(NCOMB,NFLAV)</span></code>), the list of each flavor, every
+crossing of it together. The CPU builds skip, for a SIMD page of one flavor, the
+rows of the union that flavor does not have (UMAMI sorts the events of a call so
+that a page holds one flavor): in <code class="docutils literal notranslate"><span class="pre">p</span> <span class="pre">p</span> <span class="pre">&gt;</span> <span class="pre">w+</span> <span class="pre">j</span> <span class="pre">j</span></code>, <code class="docutils literal notranslate"><span class="pre">d</span> <span class="pre">d~</span> <span class="pre">&gt;</span> <span class="pre">w+</span> <span class="pre">s</span> <span class="pre">c~</span></code> has 6 good
+helicities of the 15 that <code class="docutils literal notranslate"><span class="pre">q</span> <span class="pre">q~</span> <span class="pre">&gt;</span> <span class="pre">w+</span> <span class="pre">q</span> <span class="pre">q~</span></code> keeps. A GPU build evaluates the
+union for every flavor, the lanes of a warp carrying different flavors. At run time they
 are chosen as in the Fortran standalone output, on the events the library is
 called with: every helicity is evaluated on the first 16 events, and the ones that
 contribute to one of them are kept for the rest of the run (or until a parameter
@@ -814,7 +821,8 @@ it, and every instance of the run, on every thread and device, is given that
 choice (<code class="docutils literal notranslate"><span class="pre">madmatrix_choose_good_helicities</span></code>, <code class="docutils literal notranslate"><span class="pre">madmatrix_get_helicity_choice</span></code>,
 <code class="docutils literal notranslate"><span class="pre">madmatrix_set_helicity_choice</span></code>; the choice also carries whether the C-parity
 dedup of the CPU builds holds, which an instance that is given a choice cannot
-test itself). It then depends on the cards only, and a run on a GPU evaluates the
+test itself, and the good helicities of each flavor of a flavor-merged matrix
+element). It then depends on the cards only, and a run on a GPU evaluates the
 helicities of a run on a CPU. A helicity that is a power of m/sqrt(s) below the
 others matters near threshold only: the all-plus helicities of g g &gt; h g in the
 <code class="docutils literal notranslate"><span class="pre">heft</span></code> model are (m_H^2/s)^4 of the rest, 1e-14 at 13 TeV, 1e-9 at 1.5 TeV and
@@ -969,7 +977,7 @@ lists them. <code class="docutils literal notranslate"><span class="pre">MG_DUMP
       
     </aside>
   </div>
-</div><script src="_static/documentation_options.js?v=37f418d5"></script>
+</div><script src="_static/documentation_options.js?v=6c02275b"></script>
     <script src="_static/doctools.js?v=fd6eb6e6"></script>
     <script src="_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="_static/scripts/furo.js?v=46bd48cc"></script>

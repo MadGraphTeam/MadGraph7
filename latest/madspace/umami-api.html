@@ -9,7 +9,7 @@
         <link rel="prefetch" href="../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>UMAMI API - MadGraph7 0.2.1 documentation</title>
+        <title>UMAMI API - MadGraph7 0.4.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -164,7 +164,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="../index.html"><div class="brand">MadGraph7 0.2.1 documentation</div></a>
+      <a href="../index.html"><div class="brand">MadGraph7 0.4.0 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -735,6 +735,67 @@
         <article role="main" id="furo-main-content">
           <section id="umami-api">
 <h1>UMAMI API<a class="headerlink" href="#umami-api" title="Link to this heading">¶</a></h1>
+<section id="madmatrix-real-emission-libraries">
+<h2>MadMatrix real-emission libraries<a class="headerlink" href="#madmatrix-real-emission-libraries" title="Link to this heading">¶</a></h2>
+<p>A generated NLO real library accepts the momenta of one real matrix element and
+a library-local physical flavour index. The FKS caller selects the library and
+maps its local coupling orders into the global NLO order table. With no helicity
+input the library sums helicities. Its components include the physical spin and
+colour averages and identical-particle normalization. The caller supplies any
+subtraction factors separately.</p>
+<p>The real-emission extensions in ABI 1.5 preserve the released ABI 1.3 flavour
+selection keys: random flavour and parton densities are inputs 15 and 16, and
+selected flavour is output 13. Direct strong/EW couplings are appended as inputs
+17 and 18, and local squared orders as output 14. Discover inputs and outputs
+through the capability functions.</p>
+<p>The draft NLO ABI 1.4 used the same slots for different quantities and is not
+compatible with the released flavour interface. Regenerate its process outputs
+and libraries. The native bridge requires ABI 1.5 and the updated process
+fingerprint; MadSpace rejects providers explicitly reporting the draft ABI 1.4.
+Released ABI 1.3 libraries remain supported.</p>
+<ul class="simple">
+<li><p><code class="docutils literal notranslate"><span class="pre">UMAMI_META_COUPLING_NAMES</span></code> returns a library-owned comma-separated string.
+<code class="docutils literal notranslate"><span class="pre">UMAMI_META_SQUARED_ORDER_POWERS</span></code> fills a caller-allocated integer array
+with one column per name. For <code class="docutils literal notranslate"><span class="pre">n</span></code> local orders, entry <code class="docutils literal notranslate"><span class="pre">i</span> <span class="pre">+</span> <span class="pre">n*j</span></code> is the
+power of coupling <code class="docutils literal notranslate"><span class="pre">j</span></code> in order <code class="docutils literal notranslate"><span class="pre">i</span></code>.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">UMAMI_OUT_SQUARED_ORDERS</span></code> contains every local component, including signed
+interference terms. Entry <code class="docutils literal notranslate"><span class="pre">event</span> <span class="pre">+</span> <span class="pre">stride*i</span></code> holds order <code class="docutils literal notranslate"><span class="pre">i</span></code>. The
+<code class="docutils literal notranslate"><span class="pre">UMAMI_OUT_MATRIX_ELEMENT</span></code> of an NLO real library is the sum of that full
+block: its <code class="docutils literal notranslate"><span class="pre">UMAMI_META_SQUARED_ORDER_SELECTED</span></code> mask is all true. The NLO
+caller applies its own order selection to the full block. Ordinary LO
+libraries retain their process-selected mask and total. The library
+fingerprint distinguishes the NLO full-block contract from older libraries.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">UMAMI_META_CHARGES</span></code> and <code class="docutils literal notranslate"><span class="pre">UMAMI_META_COLOR_REPRESENTATIONS</span></code> give the
+physical external-leg charges and signed colour representations in input leg
+order for an ungrouped process. Incoming charges retain their physical signs.
+A flavour-dependent leg table can return <code class="docutils literal notranslate"><span class="pre">UMAMI_ERROR_UNSUPPORTED_META</span></code>.
+<code class="docutils literal notranslate"><span class="pre">UMAMI_META_TAGGED_PHOTONS</span></code> gives the number of tagged external photons.</p></li>
+<li><p><code class="docutils literal notranslate"><span class="pre">UMAMI_META_ALPHA_SCHEME</span></code> gives the model’s identified EW input scheme
+when available. A generic inverse-alpha card input alone leaves the
+renormalization scheme unspecified. Such a query returns
+<code class="docutils literal notranslate"><span class="pre">UMAMI_ERROR_UNSUPPORTED_META</span></code>, as does a loop-scheme query on a real tree.</p></li>
+</ul>
+<p>Supply <code class="docutils literal notranslate"><span class="pre">UMAMI_IN_G_STRONG</span></code> and <code class="docutils literal notranslate"><span class="pre">UMAMI_IN_G_EW</span></code> as per-event doubles set to
+one to request QCD- and QED-stripped components. The equivalent unit strong
+coupling through <code class="docutils literal notranslate"><span class="pre">UMAMI_IN_ALPHA_S</span></code> is <code class="docutils literal notranslate"><span class="pre">1</span> <span class="pre">/</span> <span class="pre">(4</span> <span class="pre">pi)</span></code>. Supply just one of
+the two strong-coupling inputs. For an order with powers <code class="docutils literal notranslate"><span class="pre">(p,</span> <span class="pre">q)</span></code>, multiply
+the stripped value by <code class="docutils literal notranslate"><span class="pre">g_s**p</span> <span class="pre">*</span> <span class="pre">e**q</span></code> to obtain the physical result. Other
+model parameters enter at their card values. The electric-coupling input scales
+the explicit QED power at fixed masses, widths and mixing. Omitting it uses
+the parameter card’s electric coupling. MadMatrix requires a resolved QED order
+and a known nonzero card charge for a nonzero QED power.</p>
+<p>The scalar and SIMD providers return all generated orders. Multi-order
+reweighting with a new electric coupling supports component and total weights.
+Multi-amplitude-order component requests retain all helicities, including ones
+that cancel in a process-selected total. These requests use the plain amplitude
+code and retain it for subsequent total-only requests on the same instance,
+since a recycling table may have omitted amplitudes needed by individual orders.
+Requests for auxiliary diagram, colour or sampled-helicity decisions with those
+reweighted components return <code class="docutils literal notranslate"><span class="pre">UMAMI_ERROR_UNSUPPORTED_OUTPUT</span></code>. CUDA and HIP
+support a single squared order. The production bridge requests unit components,
+restores the caller’s physical strong and electroweak powers for each component,
+and preserves the native order projection. Born correlations and virtual
+corrections continue through the native NLO providers.</p>
 <div class="breathe-sectiondef docutils container">
 <p class="breathe-sectiondef-title rubric" id="breathe-section-title-defines">Defines</p>
 <dl class="cpp macro">
@@ -748,7 +809,7 @@
 <dt class="sig sig-object cpp" id="c.UMAMI_MINOR_VERSION">
 <span class="target" id="umami_8h_1a9ad42cdf6014f446dbbdd4a15c9ba89c"></span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_MINOR_VERSION</span></span></span><a class="headerlink" href="#c.UMAMI_MINOR_VERSION" title="Link to this definition">¶</a><br /></dt>
 <dd><p>Minor version number of the UMAMI interface. </p>
-<p>Between minor versions, new keys for errors, devices, metadata, inputs and outputs can be added. </p>
+<p>Between minor versions, new keys for errors, devices, metadata, inputs and outputs can be added. Version 1.5 extends the released 1.3 key layout. The unreleased NLO 1.4 draft used colliding key values; its generated libraries must be regenerated. </p>
 </dd></dl>
 
 <dl class="cpp macro">
@@ -896,6 +957,78 @@
 <dd><p><code class="docutils literal notranslate"><span class="pre">double</span></code> array of length particle count: the external-leg masses (GeV) </p>
 </dd></dl>
 
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N12UmamiMetaKey28UMAMI_META_ABI_MAJOR_VERSIONE">
+<span id="_CPPv3N12UmamiMetaKey28UMAMI_META_ABI_MAJOR_VERSIONE"></span><span id="_CPPv2N12UmamiMetaKey28UMAMI_META_ABI_MAJOR_VERSIONE"></span><span class="target" id="umami_8h_1a6cc5b195955592907f243f1fa2879b65a2e814383db924f30a4defb3dec38c20e"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_META_ABI_MAJOR_VERSION</span></span></span><a class="headerlink" href="#_CPPv4N12UmamiMetaKey28UMAMI_META_ABI_MAJOR_VERSIONE" title="Link to this definition">¶</a><br /></dt>
+<dd><p><code class="docutils literal notranslate"><span class="pre">int</span></code> containing the ABI major version implemented by the library </p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N12UmamiMetaKey28UMAMI_META_ABI_MINOR_VERSIONE">
+<span id="_CPPv3N12UmamiMetaKey28UMAMI_META_ABI_MINOR_VERSIONE"></span><span id="_CPPv2N12UmamiMetaKey28UMAMI_META_ABI_MINOR_VERSIONE"></span><span class="target" id="umami_8h_1a6cc5b195955592907f243f1fa2879b65a113247521398282c68f28d6faaa08485"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_META_ABI_MINOR_VERSION</span></span></span><a class="headerlink" href="#_CPPv4N12UmamiMetaKey28UMAMI_META_ABI_MINOR_VERSIONE" title="Link to this definition">¶</a><br /></dt>
+<dd><p><code class="docutils literal notranslate"><span class="pre">int</span></code> containing the ABI minor version implemented by the library </p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N12UmamiMetaKey30UMAMI_META_PROCESS_FINGERPRINTE">
+<span id="_CPPv3N12UmamiMetaKey30UMAMI_META_PROCESS_FINGERPRINTE"></span><span id="_CPPv2N12UmamiMetaKey30UMAMI_META_PROCESS_FINGERPRINTE"></span><span class="target" id="umami_8h_1a6cc5b195955592907f243f1fa2879b65a330e95ccc386c45743cf960c238a58ff"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_META_PROCESS_FINGERPRINT</span></span></span><a class="headerlink" href="#_CPPv4N12UmamiMetaKey30UMAMI_META_PROCESS_FINGERPRINTE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>implementation-owned null-terminated process fingerprint (<code class="docutils literal notranslate"><span class="pre">char</span> <span class="pre">const*</span></code>) </p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N12UmamiMetaKey30UMAMI_META_SQUARED_ORDER_COUNTE">
+<span id="_CPPv3N12UmamiMetaKey30UMAMI_META_SQUARED_ORDER_COUNTE"></span><span id="_CPPv2N12UmamiMetaKey30UMAMI_META_SQUARED_ORDER_COUNTE"></span><span class="target" id="umami_8h_1a6cc5b195955592907f243f1fa2879b65a05d62a227baa3ff862846d63402ceeb7"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_META_SQUARED_ORDER_COUNT</span></span></span><a class="headerlink" href="#_CPPv4N12UmamiMetaKey30UMAMI_META_SQUARED_ORDER_COUNTE" title="Link to this definition">¶</a><br /></dt>
+<dd><p><code class="docutils literal notranslate"><span class="pre">int</span></code> specifying the number of local squared-order components </p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N12UmamiMetaKey31UMAMI_META_SQUARED_ORDER_POWERSE">
+<span id="_CPPv3N12UmamiMetaKey31UMAMI_META_SQUARED_ORDER_POWERSE"></span><span id="_CPPv2N12UmamiMetaKey31UMAMI_META_SQUARED_ORDER_POWERSE"></span><span class="target" id="umami_8h_1a6cc5b195955592907f243f1fa2879b65a8c6109a8b68e755b3883cf6e43a8f87d"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_META_SQUARED_ORDER_POWERS</span></span></span><a class="headerlink" href="#_CPPv4N12UmamiMetaKey31UMAMI_META_SQUARED_ORDER_POWERSE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>int[orders * couplings], powers[order + orders * coupling] </p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N12UmamiMetaKey25UMAMI_META_COUPLING_NAMESE">
+<span id="_CPPv3N12UmamiMetaKey25UMAMI_META_COUPLING_NAMESE"></span><span id="_CPPv2N12UmamiMetaKey25UMAMI_META_COUPLING_NAMESE"></span><span class="target" id="umami_8h_1a6cc5b195955592907f243f1fa2879b65a325e1cbfd674b2c41c28f77ea008538f"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_META_COUPLING_NAMES</span></span></span><a class="headerlink" href="#_CPPv4N12UmamiMetaKey25UMAMI_META_COUPLING_NAMESE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>const char*, comma-separated names in coupling-axis order </p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N12UmamiMetaKey32UMAMI_META_COLOR_REPRESENTATIONSE">
+<span id="_CPPv3N12UmamiMetaKey32UMAMI_META_COLOR_REPRESENTATIONSE"></span><span id="_CPPv2N12UmamiMetaKey32UMAMI_META_COLOR_REPRESENTATIONSE"></span><span class="target" id="umami_8h_1a6cc5b195955592907f243f1fa2879b65a93d7af80562883ed1c51ec84fb5658d7"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_META_COLOR_REPRESENTATIONS</span></span></span><a class="headerlink" href="#_CPPv4N12UmamiMetaKey32UMAMI_META_COLOR_REPRESENTATIONSE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>int[particle count], signed colour representations in physical leg order </p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N12UmamiMetaKey18UMAMI_META_CHARGESE">
+<span id="_CPPv3N12UmamiMetaKey18UMAMI_META_CHARGESE"></span><span id="_CPPv2N12UmamiMetaKey18UMAMI_META_CHARGESE"></span><span class="target" id="umami_8h_1a6cc5b195955592907f243f1fa2879b65a9f783977d49be7365a8904507d37ed5c"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_META_CHARGES</span></span></span><a class="headerlink" href="#_CPPv4N12UmamiMetaKey18UMAMI_META_CHARGESE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>double[particle count], electric charges in units of e, physical incoming convention </p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N12UmamiMetaKey23UMAMI_META_ALPHA_SCHEMEE">
+<span id="_CPPv3N12UmamiMetaKey23UMAMI_META_ALPHA_SCHEMEE"></span><span id="_CPPv2N12UmamiMetaKey23UMAMI_META_ALPHA_SCHEMEE"></span><span class="target" id="umami_8h_1a6cc5b195955592907f243f1fa2879b65a0fd5faa2104b751d7aa3b746f11ada6b"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_META_ALPHA_SCHEME</span></span></span><a class="headerlink" href="#_CPPv4N12UmamiMetaKey23UMAMI_META_ALPHA_SCHEMEE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>const char*, EW input scheme when specified by the model </p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N12UmamiMetaKey22UMAMI_META_LOOP_SCHEMEE">
+<span id="_CPPv3N12UmamiMetaKey22UMAMI_META_LOOP_SCHEMEE"></span><span id="_CPPv2N12UmamiMetaKey22UMAMI_META_LOOP_SCHEMEE"></span><span class="target" id="umami_8h_1a6cc5b195955592907f243f1fa2879b65a8cf428f3c4dc712a6833e4b5ab444827"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_META_LOOP_SCHEME</span></span></span><a class="headerlink" href="#_CPPv4N12UmamiMetaKey22UMAMI_META_LOOP_SCHEMEE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>const char*, regularization scheme, for loop providers </p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N12UmamiMetaKey25UMAMI_META_TAGGED_PHOTONSE">
+<span id="_CPPv3N12UmamiMetaKey25UMAMI_META_TAGGED_PHOTONSE"></span><span id="_CPPv2N12UmamiMetaKey25UMAMI_META_TAGGED_PHOTONSE"></span><span class="target" id="umami_8h_1a6cc5b195955592907f243f1fa2879b65a40654ef5bcfc34bc2fb2c996f179e836"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_META_TAGGED_PHOTONS</span></span></span><a class="headerlink" href="#_CPPv4N12UmamiMetaKey25UMAMI_META_TAGGED_PHOTONSE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>int, number of tagged external photons </p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N12UmamiMetaKey33UMAMI_META_SQUARED_ORDER_SELECTEDE">
+<span id="_CPPv3N12UmamiMetaKey33UMAMI_META_SQUARED_ORDER_SELECTEDE"></span><span id="_CPPv2N12UmamiMetaKey33UMAMI_META_SQUARED_ORDER_SELECTEDE"></span><span class="target" id="umami_8h_1a6cc5b195955592907f243f1fa2879b65a22c17d2df91ac99fd2f3d5ed62b398e4"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_META_SQUARED_ORDER_SELECTED</span></span></span><a class="headerlink" href="#_CPPv4N12UmamiMetaKey33UMAMI_META_SQUARED_ORDER_SELECTEDE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>bool[orders], components included in OUT_MATRIX_ELEMENT </p>
+</dd></dl>
+
 </dd></dl>
 
 <dl class="cpp enum">
@@ -1006,6 +1139,19 @@
 <dd><p>parton densities x f(x, mu_F) of the two incoming legs for the PDG ids -6..6, index 6 the gluon, type: <code class="docutils literal notranslate"><span class="pre">double</span></code>, shape: <code class="docutils literal notranslate"><span class="pre">(2,</span> <span class="pre">13)</span></code></p>
 </dd></dl>
 
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N13UmamiInputKey17UMAMI_IN_G_STRONGE">
+<span id="_CPPv3N13UmamiInputKey17UMAMI_IN_G_STRONGE"></span><span id="_CPPv2N13UmamiInputKey17UMAMI_IN_G_STRONGE"></span><span class="target" id="umami_8h_1a152a2f1151a0b85727f70a08ada03483a64986f6661fa563487df4b71ef4c267f"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_IN_G_STRONG</span></span></span><a class="headerlink" href="#_CPPv4N13UmamiInputKey17UMAMI_IN_G_STRONGE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>direct value of the strong coupling G, type: <code class="docutils literal notranslate"><span class="pre">double</span></code>, shape: <code class="docutils literal notranslate"><span class="pre">()</span></code></p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N13UmamiInputKey13UMAMI_IN_G_EWE">
+<span id="_CPPv3N13UmamiInputKey13UMAMI_IN_G_EWE"></span><span id="_CPPv2N13UmamiInputKey13UMAMI_IN_G_EWE"></span><span class="target" id="umami_8h_1a152a2f1151a0b85727f70a08ada03483a2870f24cc4a740920894eea6aa7c7a02"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_IN_G_EW</span></span></span><a class="headerlink" href="#_CPPv4N13UmamiInputKey13UMAMI_IN_G_EWE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>electric coupling, double (). </p>
+<p>Scales the explicit QED power of each squared order at fixed masses and mixing. Omit to retain the card coupling. </p>
+</dd></dl>
+
 </dd></dl>
 
 <dl class="cpp enum">
@@ -1095,6 +1241,13 @@
 <dt class="sig sig-object cpp" id="_CPPv4N14UmamiOutputKey22UMAMI_OUT_FLAVOR_INDEXE">
 <span id="_CPPv3N14UmamiOutputKey22UMAMI_OUT_FLAVOR_INDEXE"></span><span id="_CPPv2N14UmamiOutputKey22UMAMI_OUT_FLAVOR_INDEXE"></span><span class="target" id="umami_8h_1a269d8f99c0177eb25f972a785af5de09ac28937a7884710fa0b3d5331c28e5f96"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_OUT_FLAVOR_INDEX</span></span></span><a class="headerlink" href="#_CPPv4N14UmamiOutputKey22UMAMI_OUT_FLAVOR_INDEXE" title="Link to this definition">¶</a><br /></dt>
 <dd><p>selected flavor index, -1 if the flavor is unchanged, type: <code class="docutils literal notranslate"><span class="pre">int</span></code>, shape: <code class="docutils literal notranslate"><span class="pre">()</span></code></p>
+</dd></dl>
+
+<dl class="cpp enumerator">
+<dt class="sig sig-object cpp" id="_CPPv4N14UmamiOutputKey24UMAMI_OUT_SQUARED_ORDERSE">
+<span id="_CPPv3N14UmamiOutputKey24UMAMI_OUT_SQUARED_ORDERSE"></span><span id="_CPPv2N14UmamiOutputKey24UMAMI_OUT_SQUARED_ORDERSE"></span><span class="target" id="umami_8h_1a269d8f99c0177eb25f972a785af5de09aa1d41fceae6270f31b3bf1c76967dd76"></span><span class="k"><span class="pre">enumerator</span></span><span class="w"> </span><span class="sig-name descname"><span class="n"><span class="pre">UMAMI_OUT_SQUARED_ORDERS</span></span></span><a class="headerlink" href="#_CPPv4N14UmamiOutputKey24UMAMI_OUT_SQUARED_ORDERSE" title="Link to this definition">¶</a><br /></dt>
+<dd><p>all local squared-order components, type: <code class="docutils literal notranslate"><span class="pre">double</span></code>, shape: <code class="docutils literal notranslate"><span class="pre">(squared-order</span> <span class="pre">count)</span></code>. </p>
+<p>The order index is the outer (strided) dimension. </p>
 </dd></dl>
 
 </dd></dl>
@@ -1268,6 +1421,7 @@
 
 </div>
 </section>
+</section>
 
         </article>
       </div>
@@ -1325,6 +1479,7 @@
           <div class="toc-tree">
             <ul>
 <li><a class="reference internal" href="#">UMAMI API</a><ul>
+<li><a class="reference internal" href="#madmatrix-real-emission-libraries">MadMatrix real-emission libraries</a><ul>
 <li><a class="reference internal" href="#c.UMAMI_MAJOR_VERSION"><code class="docutils literal notranslate"><span class="pre">UMAMI_MAJOR_VERSION</span></code></a></li>
 <li><a class="reference internal" href="#c.UMAMI_MINOR_VERSION"><code class="docutils literal notranslate"><span class="pre">UMAMI_MINOR_VERSION</span></code></a></li>
 <li><a class="reference internal" href="#c.UMAMI_INPUT_KEY_COUNT"><code class="docutils literal notranslate"><span class="pre">UMAMI_INPUT_KEY_COUNT</span></code></a></li>
@@ -1355,6 +1510,18 @@
 <li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey25UMAMI_META_HELICITY_COUNTE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_HELICITY_COUNT</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey22UMAMI_META_COLOR_COUNTE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_COLOR_COUNT</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey17UMAMI_META_MASSESE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_MASSES</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey28UMAMI_META_ABI_MAJOR_VERSIONE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_ABI_MAJOR_VERSION</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey28UMAMI_META_ABI_MINOR_VERSIONE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_ABI_MINOR_VERSION</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey30UMAMI_META_PROCESS_FINGERPRINTE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_PROCESS_FINGERPRINT</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey30UMAMI_META_SQUARED_ORDER_COUNTE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_SQUARED_ORDER_COUNT</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey31UMAMI_META_SQUARED_ORDER_POWERSE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_SQUARED_ORDER_POWERS</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey25UMAMI_META_COUPLING_NAMESE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_COUPLING_NAMES</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey32UMAMI_META_COLOR_REPRESENTATIONSE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_COLOR_REPRESENTATIONS</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey18UMAMI_META_CHARGESE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_CHARGES</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey23UMAMI_META_ALPHA_SCHEMEE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_ALPHA_SCHEME</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey22UMAMI_META_LOOP_SCHEMEE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_LOOP_SCHEME</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey25UMAMI_META_TAGGED_PHOTONSE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_TAGGED_PHOTONS</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N12UmamiMetaKey33UMAMI_META_SQUARED_ORDER_SELECTEDE"><code class="docutils literal notranslate"><span class="pre">UMAMI_META_SQUARED_ORDER_SELECTED</span></code></a></li>
 </ul>
 </li>
 <li><a class="reference internal" href="#_CPPv413UmamiInputKey"><code class="docutils literal notranslate"><span class="pre">UmamiInputKey</span></code></a><ul>
@@ -1375,6 +1542,8 @@
 <li><a class="reference internal" href="#_CPPv4N13UmamiInputKey19UMAMI_IN_BEAM_INDEXE"><code class="docutils literal notranslate"><span class="pre">UMAMI_IN_BEAM_INDEX</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4N13UmamiInputKey22UMAMI_IN_RANDOM_FLAVORE"><code class="docutils literal notranslate"><span class="pre">UMAMI_IN_RANDOM_FLAVOR</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4N13UmamiInputKey25UMAMI_IN_PARTON_DENSITIESE"><code class="docutils literal notranslate"><span class="pre">UMAMI_IN_PARTON_DENSITIES</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N13UmamiInputKey17UMAMI_IN_G_STRONGE"><code class="docutils literal notranslate"><span class="pre">UMAMI_IN_G_STRONG</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N13UmamiInputKey13UMAMI_IN_G_EWE"><code class="docutils literal notranslate"><span class="pre">UMAMI_IN_G_EW</span></code></a></li>
 </ul>
 </li>
 <li><a class="reference internal" href="#_CPPv414UmamiOutputKey"><code class="docutils literal notranslate"><span class="pre">UmamiOutputKey</span></code></a><ul>
@@ -1392,6 +1561,7 @@
 <li><a class="reference internal" href="#_CPPv4N14UmamiOutputKey14UMAMI_OUT_BIASE"><code class="docutils literal notranslate"><span class="pre">UMAMI_OUT_BIAS</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4N14UmamiOutputKey30UMAMI_OUT_MATRIX_ELEMENT_RATIOE"><code class="docutils literal notranslate"><span class="pre">UMAMI_OUT_MATRIX_ELEMENT_RATIO</span></code></a></li>
 <li><a class="reference internal" href="#_CPPv4N14UmamiOutputKey22UMAMI_OUT_FLAVOR_INDEXE"><code class="docutils literal notranslate"><span class="pre">UMAMI_OUT_FLAVOR_INDEX</span></code></a></li>
+<li><a class="reference internal" href="#_CPPv4N14UmamiOutputKey24UMAMI_OUT_SQUARED_ORDERSE"><code class="docutils literal notranslate"><span class="pre">UMAMI_OUT_SQUARED_ORDERS</span></code></a></li>
 </ul>
 </li>
 <li><a class="reference internal" href="#_CPPv414umami_get_meta12UmamiMetaKeyPv"><code class="docutils literal notranslate"><span class="pre">umami_get_meta()</span></code></a></li>
@@ -1406,6 +1576,8 @@
 </ul>
 </li>
 </ul>
+</li>
+</ul>
 
           </div>
         </div>
@@ -1414,7 +1586,7 @@
       
     </aside>
   </div>
-</div><script src="../_static/documentation_options.js?v=37f418d5"></script>
+</div><script src="../_static/documentation_options.js?v=6c02275b"></script>
     <script src="../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../_static/scripts/furo.js?v=46bd48cc"></script>

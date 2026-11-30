@@ -9,7 +9,7 @@
         <link rel="prefetch" href="../../_static/logo-dark.png" as="image">
 
     <!-- Generated with Sphinx 9.0.4 and Furo 2025.12.19 -->
-        <title>LHEEvent - MadGraph7 0.2.1 documentation</title>
+        <title>LHEEvent - MadGraph7 0.4.0 documentation</title>
       <link rel="stylesheet" type="text/css" href="../../_static/pygments.css?v=acfd86a5" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo.css?v=7bdb33bb" />
     <link rel="stylesheet" type="text/css" href="../../_static/styles/furo-extensions.css?v=8dab3a3b" />
@@ -164,7 +164,7 @@
       </label>
     </div>
     <div class="header-center">
-      <a href="../../index.html"><div class="brand">MadGraph7 0.2.1 documentation</div></a>
+      <a href="../../index.html"><div class="brand">MadGraph7 0.4.0 documentation</div></a>
     </div>
     <div class="header-right">
       <div class="theme-toggle-container theme-toggle-header">
@@ -782,6 +782,30 @@ generators”, <a class="reference external" href="https://arxiv.org/abs/hep-ph/
 </dd></dl>
 
 <dl class="py property">
+<dt class="sig sig-object py" id="madspace.LHEEvent.has_scales">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">has_scales</span></span><a class="headerlink" href="#madspace.LHEEvent.has_scales" title="Link to this definition">¶</a></dt>
+<dd><p>Whether the <code class="docutils literal notranslate"><span class="pre">mur</span></code> and <code class="docutils literal notranslate"><span class="pre">muf*</span></code> attributes of <code class="docutils literal notranslate"><span class="pre">&lt;scales&gt;</span></code> are written.</p>
+</dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="madspace.LHEEvent.mu_f1">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">mu_f1</span></span><a class="headerlink" href="#madspace.LHEEvent.mu_f1" title="Link to this definition">¶</a></dt>
+<dd><p>Factorisation scales of the two beams (<code class="docutils literal notranslate"><span class="pre">muf1</span></code>, <code class="docutils literal notranslate"><span class="pre">muf2</span></code>; <code class="docutils literal notranslate"><span class="pre">muf</span></code> is their maximum).</p>
+</dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="madspace.LHEEvent.mu_f2">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">mu_f2</span></span><a class="headerlink" href="#madspace.LHEEvent.mu_f2" title="Link to this definition">¶</a></dt>
+<dd></dd></dl>
+
+<dl class="py property">
+<dt class="sig sig-object py" id="madspace.LHEEvent.mu_r">
+<span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">mu_r</span></span><a class="headerlink" href="#madspace.LHEEvent.mu_r" title="Link to this definition">¶</a></dt>
+<dd><p>Renormalisation scale, written as the <code class="docutils literal notranslate"><span class="pre">mur</span></code> attribute of <code class="docutils literal notranslate"><span class="pre">&lt;scales&gt;</span></code>.</p>
+<p>It is not in SCALUP: the event <code class="docutils literal notranslate"><span class="pre">scale</span></code> is the larger factorisation scale, as unwgt.f writes sqrt(max(q2fact)).</p>
+</dd></dl>
+
+<dl class="py property">
 <dt class="sig sig-object py" id="madspace.LHEEvent.particles">
 <span class="property"><span class="k"><span class="pre">property</span></span><span class="w"> </span></span><span class="sig-name descname"><span class="pre">particles</span></span><a class="headerlink" href="#madspace.LHEEvent.particles" title="Link to this definition">¶</a></dt>
 <dd><p>One entry per particle, incoming and outgoing.</p>
@@ -887,6 +911,10 @@ generators”, <a class="reference external" href="https://arxiv.org/abs/hep-ph/
 <li><a class="reference internal" href="#madspace.LHEEvent.beamstrahlung"><code class="docutils literal notranslate"><span class="pre">LHEEvent.beamstrahlung</span></code></a></li>
 <li><a class="reference internal" href="#madspace.LHEEvent.format"><code class="docutils literal notranslate"><span class="pre">LHEEvent.format()</span></code></a></li>
 <li><a class="reference internal" href="#madspace.LHEEvent.has_cluster_scales"><code class="docutils literal notranslate"><span class="pre">LHEEvent.has_cluster_scales</span></code></a></li>
+<li><a class="reference internal" href="#madspace.LHEEvent.has_scales"><code class="docutils literal notranslate"><span class="pre">LHEEvent.has_scales</span></code></a></li>
+<li><a class="reference internal" href="#madspace.LHEEvent.mu_f1"><code class="docutils literal notranslate"><span class="pre">LHEEvent.mu_f1</span></code></a></li>
+<li><a class="reference internal" href="#madspace.LHEEvent.mu_f2"><code class="docutils literal notranslate"><span class="pre">LHEEvent.mu_f2</span></code></a></li>
+<li><a class="reference internal" href="#madspace.LHEEvent.mu_r"><code class="docutils literal notranslate"><span class="pre">LHEEvent.mu_r</span></code></a></li>
 <li><a class="reference internal" href="#madspace.LHEEvent.particles"><code class="docutils literal notranslate"><span class="pre">LHEEvent.particles</span></code></a></li>
 <li><a class="reference internal" href="#madspace.LHEEvent.process_id"><code class="docutils literal notranslate"><span class="pre">LHEEvent.process_id</span></code></a></li>
 <li><a class="reference internal" href="#madspace.LHEEvent.rwgt"><code class="docutils literal notranslate"><span class="pre">LHEEvent.rwgt</span></code></a></li>
@@ -906,7 +934,7 @@ generators”, <a class="reference external" href="https://arxiv.org/abs/hep-ph/
       
     </aside>
   </div>
-</div><script src="../../_static/documentation_options.js?v=37f418d5"></script>
+</div><script src="../../_static/documentation_options.js?v=6c02275b"></script>
     <script src="../../_static/doctools.js?v=fd6eb6e6"></script>
     <script src="../../_static/sphinx_highlight.js?v=6ffebe34"></script>
     <script src="../../_static/scripts/furo.js?v=46bd48cc"></script>
