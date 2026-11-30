@@ -723,15 +723,12 @@ FJCORE_END_NAMESPACE
 FJCORE_BEGIN_NAMESPACE      // defined in fastjet/internal/base.hh
 class ClosestPair2D : public ClosestPair2DBase {
 public:
+  // defined after Point, which the members need complete (libc++ in C++20)
   ClosestPair2D(const std::vector<Coord2D> & positions, 
-		const Coord2D & left_corner, const Coord2D & right_corner) {
-    _initialize(positions, left_corner, right_corner, positions.size());
-  };
+		const Coord2D & left_corner, const Coord2D & right_corner);
   ClosestPair2D(const std::vector<Coord2D> & positions, 
 		const Coord2D & left_corner, const Coord2D & right_corner,
-		const unsigned int max_size) {
-    _initialize(positions, left_corner, right_corner, max_size);
-  };
+		const unsigned int max_size);
   void closest_pair(unsigned int & ID1, unsigned int & ID2, 
 		    double & distance2) const;
   void remove(unsigned int ID);
@@ -770,8 +767,8 @@ private:
   typedef SearchTree<Shuffle>     Tree;
   typedef Tree::circulator        circulator;
   typedef Tree::const_circulator  const_circulator;
-  triplet<std::auto_ptr<Tree> >  _trees;
-  std::auto_ptr<MinHeap> _heap;
+  triplet<std::unique_ptr<Tree> >  _trees;
+  std::unique_ptr<MinHeap> _heap;
   std::vector<Point>     _points;
   std::stack<Point *>    _available_points;
   std::vector<Point *>   _points_under_review;
@@ -802,6 +799,15 @@ public:
     return coord.distance2(other.coord);
   };
 };
+inline ClosestPair2D::ClosestPair2D(const std::vector<Coord2D> & positions, 
+		const Coord2D & left_corner, const Coord2D & right_corner) {
+  _initialize(positions, left_corner, right_corner, positions.size());
+}
+inline ClosestPair2D::ClosestPair2D(const std::vector<Coord2D> & positions, 
+		const Coord2D & left_corner, const Coord2D & right_corner,
+		const unsigned int max_size) {
+  _initialize(positions, left_corner, right_corner, max_size);
+}
 inline bool floor_ln2_less(unsigned x, unsigned y) {
   if (x>y) return false;
   return (x < (x^y)); // beware of operator precedence...
@@ -1211,7 +1217,7 @@ void ClosestPair2D::_initialize(const std::vector<Coord2D> & positions,
 	shuffles[i] += rel_shift; }
     }
     sort(shuffles.begin(), shuffles.end());
-    _trees[ishift] = auto_ptr<Tree>(new Tree(shuffles, max_size));
+    _trees[ishift] = unique_ptr<Tree>(new Tree(shuffles, max_size));
     circulator circ = _trees[ishift]->somewhere(), start=circ;
     unsigned int CP_range = min(_cp_search_range, n_positions-1);
     do {
@@ -1231,7 +1237,7 @@ void ClosestPair2D::_initialize(const std::vector<Coord2D> & positions,
   vector<double> mindists2(n_positions);
   for (unsigned int i = 0; i < n_positions; i++) {
     mindists2[i] = _points[i].neighbour_dist2;}
-  _heap = auto_ptr<MinHeap>(new MinHeap(mindists2, max_size));
+  _heap = unique_ptr<MinHeap>(new MinHeap(mindists2, max_size));
 }
 void ClosestPair2D::closest_pair(unsigned int & ID1, unsigned int & ID2, 
 				 double & distance2) const {
@@ -2454,7 +2460,7 @@ void ClusterSequence::_delaunay_cluster () {
     points[i] = EtaPhi(_jets[i].rap(),_jets[i].phi_02pi());
     points[i].sanitize(); // make sure things are in the right range
   }
-  auto_ptr<DynamicNearestNeighbours> DNN;
+  unique_ptr<DynamicNearestNeighbours> DNN;
   bool verbose = false;
 #ifndef __FJCORE_DROP_CGAL // strategy = NlnN* are not supported if we drop CGAL...
   bool ignore_nearest_is_mirror = (_Rparam < twopi);
