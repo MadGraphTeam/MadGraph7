@@ -92,7 +92,13 @@ jobs:
   # straight after a merge works without having to watch CI by hand.
   require_green_ci:
     needs: check_version
-    runs-on: ubuntu-24.04
+    # This job only polls the API for hours, so it waits on a small
+    # self-hosted alma10 runner (cern1-5) instead of holding one of the
+    # organization's 20 GitHub-hosted slots that the suites it waits for need.
+    # The small runners carry the extra `small` label: `alma10` alone also
+    # matches the large ones (cern6-15), and a label cannot be excluded.
+    # A release event never comes from a fork, so self-hosted is safe here.
+    runs-on: [self-hosted, alma10, small]
     timeout-minutes: 360
     # actions: write lets the gate re-dispatch suites that main cancelled
     # (redispatch_ref below); a workflow_dispatch made with GITHUB_TOKEN does
@@ -104,6 +110,7 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 0  # merge-base below needs history
+      - uses: ./.github/actions/clean_tmp
 
       - name: Check the release commit is on main
         run: |
@@ -154,6 +161,10 @@ jobs:
             .github/workflows/check_xsec_processes_mg7.yml
             .github/workflows/madspace.yml
             .github/workflows/pyamplicol.yml
+
+      # Leave /tmp empty for the next job on this self-hosted machine.
+      - if: always()
+        uses: ./.github/actions/clean_tmp
 
   # Builds the wheels for every supported Python/platform. This one suite does
   # have to run at release time: the CI build on main only builds the

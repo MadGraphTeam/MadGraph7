@@ -5,8 +5,9 @@ description: >
   redispatch_ref lets the gate re-run those itself). Extracted from
   release.yml's require_green_ci job.
   The calling job needs `permissions: actions: read` (and the default
-  GITHUB_TOKEN's repo scope) for the `gh api` calls below to see workflow runs,
-  and `actions: write` as well when redispatch_ref is set.
+  GITHUB_TOKEN's repo scope) for the REST calls in require_green_ci.py to see
+  workflow runs, and `actions: write` as well when redispatch_ref is set.
+  Needs only python3 on the runner.
 
 inputs:
   required_workflows:
@@ -62,116 +63,6 @@ runs:
         REDISPATCH_REF: ${{ inputs.redispatch_ref }}
         POLL_TIMEOUT_MINUTES: ${{ inputs.poll_timeout_minutes }}
         POLL_INTERVAL_SECONDS: ${{ inputs.poll_interval_seconds }}
-      run: |
-        set -uo pipefail
-        deadline=$(( $(date +%s) + POLL_TIMEOUT_MINUTES * 60 ))
-        # A dispatched run takes a few seconds to be listed; past this grace
-        # period a dispatch that never shows up is a failure, not "pending".
-        dispatch_grace=600
-        declare -A dispatched_at=()
-
-        if [ -n "$REDISPATCH_REF" ]; then
-          ref_sha=$(gh api "repos/$REPO/commits/$REDISPATCH_REF" --jq .sha) || ref_sha=
-          if [ "$ref_sha" != "$SHA" ]; then
-            echo "::error::redispatch_ref '$REDISPATCH_REF' points at '${ref_sha:-nothing}', not $SHA."
-            exit 1
-          fi
-        fi
-
-        dispatch() {  # $1 = workflow path
-          local file=${1##*/}
-          # The test suites require a free-text `message` input; madspace.yml
-          # and pyamplicol.yml declare no such input and reject unknown ones.
-          if gh workflow run "$file" --repo "$REPO" --ref "$REDISPATCH_REF" \
-               -f message="release gate: re-run for $SHA ($REDISPATCH_REF)" 2>/dev/null \
-             || gh workflow run "$file" --repo "$REPO" --ref "$REDISPATCH_REF"; then
-            dispatched_at[$1]=$(date +%s)
-            echo "::notice::re-dispatched $file on $REDISPATCH_REF (its push run on $BRANCH was cancelled or never ran)."
-            return 0
-          fi
-          echo "::error::could not dispatch $file on $REDISPATCH_REF."
-          return 1
-        }
-
-        while :; do
-          # head_sha alone (no event/branch filter) so one query sees both the
-          # push runs on $BRANCH and the dispatch runs on $REDISPATCH_REF.
-          runs=$(gh api --paginate \
-            "repos/$REPO/actions/runs?head_sha=$SHA&per_page=100" \
-            --jq '.workflow_runs[]' | jq -s '.') || {
-            echo "::warning::could not list runs for $SHA, retrying"
-            sleep "$POLL_INTERVAL_SECONDS"; continue
-          }
-          pending=0 bad=0 total=0 summary=""
-          while IFS= read -r wf; do
-            [ -n "$wf" ] || continue
-            total=$((total + 1))
-            # The same commit can have several runs of one workflow (a re-run
-            # of the merge, say), so take the newest; run ids are monotonic.
-            # A dispatch run on the release ref, once it exists, supersedes the
-            # push run it replaces.
-            read -r status conclusion url <<<"$(jq -r \
-              --arg p "$wf" --arg b "$BRANCH" --arg r "$REDISPATCH_REF" '
-              [.[] | select(.path == $p)] as $all
-              | ([$all[] | select($r != "" and .event == "workflow_dispatch" and .head_branch == $r)]
-                 | sort_by(.id) | last) as $d
-              | ([$all[] | select(.event == "push" and .head_branch == $b)]
-                 | sort_by(.id) | last) as $p
-              | ($d // $p)
-              | if . == null then "absent - -"
-                else "\(.status) \(.conclusion // "-") \(.html_url)" end' <<<"$runs")"
-            redispatchable=false
-            [ -n "$REDISPATCH_REF" ] && [ -z "${dispatched_at[$wf]:-}" ] && redispatchable=true
-            case "$status:$conclusion" in
-              completed:success) state="ok" ;;
-              absent:*)
-                if [ -n "${dispatched_at[$wf]:-}" ]; then
-                  if [ $(( $(date +%s) - dispatched_at[$wf] )) -lt "$dispatch_grace" ]; then
-                    state="dispatched"; pending=$((pending + 1))
-                  else
-                    state="dispatch lost"; bad=$((bad + 1))
-                  fi
-                elif [ "$redispatchable" = true ]; then
-                  if dispatch "$wf"; then state="dispatched"; pending=$((pending + 1))
-                  else state="never ran"; bad=$((bad + 1)); fi
-                elif [ "$ABSENT_IS_FAILURE" = "true" ]; then
-                  state="never ran"; bad=$((bad + 1))
-                else
-                  state="not triggered"
-                fi
-                ;;
-              completed:cancelled)
-                if [ "$redispatchable" = true ] && dispatch "$wf"; then
-                  state="dispatched"; pending=$((pending + 1))
-                else
-                  state="cancelled"; bad=$((bad + 1))
-                fi
-                ;;
-              completed:*)       state="$conclusion"; bad=$((bad + 1)) ;;
-              *)                 state="$status"; pending=$((pending + 1)) ;;
-            esac
-            summary+="  $(printf '%-13s' "$state") ${wf##*/}  ${url}"$'\n'
-          done <<<"$REQUIRED"
-          # A failed run will not become green by waiting, and a cancelled one
-          # only does through the single re-dispatch above.
-          if [ "$bad" -gt 0 ]; then
-            printf '%s' "$summary"
-            echo "::error::CI for $SHA is not green -- $bad required workflow(s) failed, were cancelled, or never ran."
-            exit 1
-          fi
-          if [ "$pending" -eq 0 ]; then
-            printf '%s' "$summary"
-            echo "CI for $SHA is green across all $total required workflows."
-            break
-          fi
-          if [ "$(date +%s)" -ge "$deadline" ]; then
-            printf '%s' "$summary"
-            echo "::error::timed out after ${POLL_TIMEOUT_MINUTES}m waiting for $pending workflow(s) on $SHA."
-            if [ "${#dispatched_at[@]}" -gt 0 ]; then
-              echo "::error::The re-dispatched runs keep going on $REDISPATCH_REF; re-publish the release once they finish and the gate will pick them up."
-            fi
-            exit 1
-          fi
-          echo "waiting on $pending workflow(s) for $SHA..."
-          sleep "$POLL_INTERVAL_SECONDS"
-        done
+      # Standard-library Python (no gh/jq), so it also runs on the self-hosted
+      # alma10 machines.
+      run: python3 "$GITHUB_ACTION_PATH/require_green_ci.py"
