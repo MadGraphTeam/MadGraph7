@@ -45,6 +45,9 @@ pyamplicol examples run generate_pp_zjj_from_ufo_sm
 pyamplicol examples run evaluate_total
 ```
 
+The artifacts are written in a workspace of your user cache. A second run of a
+generation card is refused unless you add `--set generation.mode=replace`.
+
 `examples run` accepts the stem shown by `examples list`; it is not an
 arbitrary TOML path. Use the copied workspace when you want to edit cards,
 inspect artifacts, or run several related steps.
@@ -69,7 +72,7 @@ What each card demonstrates:
 | `generate_pp_zjj_from_ufo_sm.toml` | JSON model input, multiparticle expansion, compiled JIT O2, API bundle |
 | `evaluate_total.toml` | Optimized total, model-parameter card, reordered process expression |
 | `evaluate_resolved.toml` | Physical helicity/LC-flow components and explicit sum |
-| `benchmark.toml` | One-second calibrated profile of the optimized total |
+| `benchmark.toml` | One-second calibrated profile of one colour flow with the helicity sum |
 
 The generation request finds eight candidates, one per side-permutation class,
 stores seven tree-level representatives, and reports the loop-induced
@@ -110,10 +113,11 @@ machine-readable stdout.
 | `benchmark_z6g_all_flows_single_helicity.toml` | Reusable all-flow-union selector workload | Substantial |
 | `benchmark_z6g_generation_specialized_flow_helicity_sum.toml` | Generation-selected flow baseline | Substantial |
 | `benchmark_z6g_generation_specialized_all_flows_single_helicity.toml` | Generation-selected helicity baseline | Substantial |
+| `loop_generate.toml` | One-loop master card: any process, the action (`generate`, `check`, `evaluate`, `profile`) on the command line | Depends on the process |
 | `loop_uux_ttxgg_generate.toml` (+ `_lc_generate`, `_check`, `_evaluate`, `_profile`) | One-loop `u u~ > t t~ g g`, NLO QCD (Born-interfered); helicity selection at full colour, the LC variant adds colour flows | Generation about 11 s, 0.7 GiB |
 | `loop_uux_ddxepem_generate.toml` (+ `_check`, `_evaluate`, `_orders`, `_profile`) | One-loop `u u~ > d d~ e+ e-`, NLO QCD+EW at every order, complex-mass scheme; partial weights per squared order | Generation about 3.7-3.9 minutes, 7.7-8.4 GiB |
 | `loop_gg_zgg_generate.toml` (+ `_check`, `_evaluate`, `_profile`) | Loop-induced `g g > z g g`, every quark loop; colour correlations over four gluons | Generation about 10 s, 0.7 GiB |
-| `loop_gg_epemmpmm_generate.toml` (+ `_check`, `_evaluate`, `_profile`) | Loop-induced `g g > e+ e- m+ m-`, complex-mass scheme | Generation about 2.5 minutes, 4.3 GiB |
+| `loop_gg_epemmpmm_generate.toml` (+ `_check`, `_evaluate`, `_profile`) | Loop-induced `g g > e+ e- m+ m-`, complex-mass scheme | Generation about 2.2 minutes, 4.2 GiB |
 | `all_options.toml` | Exhaustive commented schema reference | Reference only; not runnable via `examples run` |
 
 Use the primary Z+jet sequence, not a six-gluon card, as an installation smoke.
@@ -126,9 +130,11 @@ declaration, `pyamplicol check` (poles against Catani's operator or the
 loop-induced finiteness, Ward identities, Goldstone where it applies),
 evaluation on the per-type default reduction backend and the other one, the
 coloured per-stage profile in the checked and the unchecked setting, colour-
-and spin-correlated evaluation, helicity selection, partial weights per
-squared coupling order with their sum check, and the native loop client
-(`make -C native loop`) with no Symbolica licence. The four examples are the
+and spin-correlated evaluation, helicity selection, and partial weights per
+squared coupling order with their sum check. With `--native-client
+native/loop_client` (built by `make -C native loop`) it also runs the native loop
+client with no Symbolica licence. Add `--regenerate` when the artifact was generated
+by the card, without the correlator declaration. The four examples are the
 Born-interfered `u u~ > t t~ g g` (QCD) and `u u~ > d d~ e+ e-` (QCD+EW,
 complex-mass scheme) and the loop-induced `g g > z g g` (QCD, every quark
 loop) and `g g > e+ e- m+ m-` (complex-mass scheme); see the examples
@@ -323,9 +329,11 @@ The full shape, precision, ordering, and precedence rules are documented in
 [Native APIs](native-apis.md) and
 [Process Selection and Permutations](process-selection-and-permutations.md).
 
-## Hand-written C++ and Fortran consumers
+## Hand-written native consumers
 
-The `native/` directory shows SDK use independent of generated driver sources:
+The `native/` directory shows SDK use independent of generated driver sources: the
+tree consumers below, the correlated ones in C, C++, Fortran and Rust
+(`make -C native correlated`) and the one-loop client (`make -C native loop`).
 
 ```console
 make -C native
@@ -346,8 +354,8 @@ accuracy, or flow layout:
 ```console
 pyamplicol generate \
   --card benchmark_z6g_single_flow_helicity_sum.toml \
-  --execution-mode compiled \
-  --set generation.output=artifacts/uubar_z6g_compiled_experiment
+  --lc-flow-layout all-flow-union \
+  --set generation.output=artifacts/uubar_z6g_all_flow_union_experiment
 ```
 
 Use `--set generation.mode=replace` only when you explicitly want to replace

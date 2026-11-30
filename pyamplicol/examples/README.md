@@ -159,7 +159,8 @@ pyamplicol group_pp_4j.toml
 
 The same steps run in the private `examples run` workspace with
 `pyamplicol examples run generate_pp_4j_flavor_blind`, then
-`inspect_pp_4j`, `evaluate_pp_4j_member`, and `group_pp_4j`.
+`inspect_pp_4j`, `evaluate_pp_4j_member`, and `group_pp_4j`. A second run of a
+generation card there is refused unless you add `--set generation.mode=replace`.
 
 **Generate.** The card uses the built-in SM with its default five-flavour `p`
 and `j`, `process.max_coupling_orders = { QED = 0 }`, and LC recurrence over
@@ -796,6 +797,12 @@ native/runtime_fortran artifacts/pp_zjj p_p_to_z_j_j_3 \
 
 Both examples apply a direct `aS` override, evaluate the five-particle
 validation point, and verify that resolved components reproduce the total.
+
+`make -C native correlated` builds the correlated consumers `correlated_c`,
+`correlated_cpp`, `correlated_fortran` and `correlated_rust` from
+`native/correlated.c`, `.cpp`, `.f90` and `.rs`
+([Native APIs](../docs/user/native-apis.md#correlated-born-evaluations)), and
+`make -C native loop` the one-loop client `native/loop_client`.
 
 Current release validation and upload status are listed in
 the [release and support guide](https://madgraph.org/pyamplicol/user/release-and-support/).

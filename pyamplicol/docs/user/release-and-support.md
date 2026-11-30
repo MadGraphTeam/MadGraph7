@@ -51,9 +51,10 @@ tag was moved: "the earlier 1.0.3 tag" below is its first position.
 
 - **Regenerate every artifact and prepare every model again.** Artifacts, prepared
   `.pyamplicol-model` bundles and saved compiled models of earlier builds,
-  earlier 1.0.3 builds included, are refused with a message that says so; nothing
+  the earlier 1.0.3 tag included, are refused with a message that says so; nothing
   is converted
-  ([Troubleshooting](troubleshooting.md#an-artifact-from-an-earlier-build-is-refused)).
+  ([what is compared](artifacts-and-portability.md#artifacts-and-prepared-models-of-earlier-builds),
+  [Troubleshooting](troubleshooting.md#an-artifact-from-an-earlier-build-is-refused)).
 - **Move off the eager mode.** It is being deprecated; what it does not serve is a
   typed error. Use `recurrence`, `compiled` or `on-the-fly`.
 - **Expect new refusals** where a value would be wrong, each with a key and a

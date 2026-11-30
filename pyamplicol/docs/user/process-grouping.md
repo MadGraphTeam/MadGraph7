@@ -19,7 +19,7 @@ skipped subprocesses to UMAMI through their representative.
 | Mechanism | What it does | Status of the relation | Generated subprocesses |
 | --- | --- | --- | --- |
 | Every generation | Writes `process-groups.json`; each subprocess is its own group | Identity | All |
-| `--flavor-blind` | Keeps one representative per flavour class, records the others as its members | **Assumed**, with a warning when the model may break it | Representatives only |
+| `--flavor-blind` | Keeps one representative per flavour class, records the others as its members | Trees: **assumed**, with a warning when the model may break it; one loop: exact ([below](#one-loop-virtual-artifacts)) | Representatives only |
 | `--analyze-process-groups numerical`, `pyamplicol group-processes` | Merges generated subprocesses whose resolved components agree up to a rational factor | Tested numerically at three points | All, unchanged |
 | UFO conserved-charge filter | Drops expansion candidates that cannot have a tree amplitude | Exact | Not applicable |
 
@@ -223,7 +223,8 @@ process on tree artifacts: the listing order, the per-point selector
 indices, the resolved output's order and a reference colour order are read
 in the stored process's listing (the one-loop runtime lists a mapped process
 as a single-process artifact does). For a conjugated member each LC flow
-word is reversed, and colour-flow selectors given in member IDs are
+word is reversed (with several open lines, not re-sorted:
+[Limitations](#limitations)), and colour-flow selectors given in member IDs are
 translated back. A selector no process matches raises
 `ProcessSelectionError` with a `key`. See
 [Process-group members](process-selection-and-permutations.md#process-group-members).
@@ -352,8 +353,8 @@ case: the stored leg order is the expansion's canonical one, so `g u > g u`
 is served by the stored `u G > u G` and `u d > u d` by `d u > d u`.
 
 - `physics.helicities` lists its own helicity rows, in the order and with the
-  IDs (`h<i>`, and `h:<values in leg order>`) a single-process artifact
-  generated for that spelling lists them; `helicities=` selects them.
+  IDs (`h<i>`) a single-process artifact generated for that spelling lists
+  them; `helicities=` takes these IDs and `h:<values in leg order>`.
 - At leading colour `physics.born_anchored_color_components` lists its own
   flows: each stored flow read on its legs and written as the tree engine
   writes a flow word (open lines ordered by their fundamental label, a trace

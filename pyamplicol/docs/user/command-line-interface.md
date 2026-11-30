@@ -1771,8 +1771,10 @@ pyamplicol examples run generate_pp_zjj_from_ufo_sm
 The list uses a colored table on a terminal. Add `--json` for stable,
 uncolored machine-readable output.
 
-`examples run` accepts the stem of a shipped `.toml` card. `all_options` is a
-reference template, not a runnable example. Unknown names fail with the full
+`examples run` accepts the stem of a shipped `.toml` card and writes its artifacts in
+a workspace of your user cache; a second run of a generation card is refused unless
+you add `--set generation.mode=replace`. `all_options` is a reference template, not a
+runnable example. Unknown names fail with the full
 available-name list.
 
 For an editable and inspectable workspace, copying is usually clearer:

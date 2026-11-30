@@ -103,9 +103,19 @@ This content label answers “is this the same declared runtime payload?” It d
 
 Process artifacts and prepared-model bundles carry the format numbers of the
 build that wrote them, the runtime physics version among them (2 in this
-build). A reader accepts exactly its own numbers, and for an artifact its own
-package version, and refuses anything else, older or newer. An artifact is refused wherever it
-is opened (`Runtime.load`, `inspect`, `evaluate`, `profile`, `check`, the native
+build). A reader compares them by equality and refuses anything else, older or
+newer:
+
+- **a process artifact**: the package version and the runtime engine version (1.0.3),
+  and the numbers of the Python API, TOML, compiled model, process artifact, runtime
+  physics and C ABI. The recorded source revision is not compared when an artifact is
+  read (appending to an artifact compares it);
+- **a prepared-model bundle**: the runtime physics version, the bundle schema, the
+  eager-kernel ABI, the ABIs of its kernel pack, and the schema and compiler version
+  of its compiled model. Its package version is named in the message and is not
+  compared.
+
+An artifact is refused wherever it is opened (`Runtime.load`, `inspect`, `evaluate`, `profile`, `check`, the native
 APIs). A bundle is refused by `model inspect` and by generation in every
 execution mode, before anything is written. The message names the writer, for
 example:
