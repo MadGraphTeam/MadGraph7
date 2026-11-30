@@ -276,7 +276,7 @@ Broad products such as `p p > all all` can expand combinatorially. Prefer a
 narrow user-defined label for production scans.
 
 A process expression may use MG5_aMC syntax (`u u~ > d d~ QCD^2<=4 [QCD QED]`,
-`g g > h [noborn=QCD]`, `/ z`, `QED=2`): it is translated into the settings
+`g g > h [noborn=QCD]`, `/ Z`, `QED=2`): it is translated into the settings
 below (`process.loop_coupling_orders`, `process.loop_induced`,
 `process.max_coupling_orders`, `process.squared_coupling_orders`,
 `generation.particle_veto`); see
@@ -891,7 +891,8 @@ progress = "off"                # auto, tty, log, off
 
 `helicity_ids` and `color_flow_ids` may be added under `[evaluation]`. Empty
 lists mean complete retained coverage. `orders = true` (instead of `resolved`)
-splits recurrence tree totals by squared coupling order.
+splits the totals by squared coupling order (recurrence, compiled and on-the-fly
+tree artifacts, and one-loop artifacts; not with `correlated_requests`).
 
 For a saved virtual artifact, use the same card with `resolved = false` and
 explicit scale input. The optional arithmetic choice applies before model
@@ -1318,7 +1319,7 @@ reduction = "auto"             # generation default: auto, ninjars, tirust
 
 [evaluation]
 reduction = "ninjars"          # override for this evaluation (default: the artifact's)
-reduction_target = 1e-5        # TIRust's target accuracy (relative, per point; default 1e-5)
+reduction_target = 1e-5        # target accuracy of both reductions (relative, per point; default 1e-5)
 reduction_unchecked = false    # true: no backend acceptance or refusal checks (default false)
 lane_rescue = true             # false: a refused reduction lane fails its point (default true)
 ```
@@ -2201,7 +2202,7 @@ content (the UFO `loop_particles`) holds a vetoed particle is dropped, and so is
 its external-field renormalisation. With loop_sm, `particle_veto = ["t"]` gives
 massless five-flavour QCD (no top loop, no top decoupling term), the convention
 of NJet. A vetoed vector boson takes its Faddeev-Popov ghosts with it (the ghosts
-of its colour, charge and mass: vetoing `w+` also vetoes `ghWp` and `ghWm`),
+of its colour, charge and mass: vetoing `W+` also vetoes `ghWp` and `ghWm`),
 whose loops without the boson would break the gauge cancellations. A vetoed
 particle cannot be external. The veto is stored with the artifact's generation
 request and in its generation filters; it needs a one-loop request.
@@ -2213,7 +2214,7 @@ a Z and gluons leaves the axial Levi-Civita R2 of the Z with gluons
 doublets, uncancelled. Such a request is refused by default
 (`AnomalousVetoError`, naming the counterterm and the override). `[generation]
 allow_anomalous_veto = true` (CLI `--allow-anomalous-veto`; Python
-`SliceRequest(allow_anomalous_veto=True)`) lowers those counterterms as tree
+`GenerationConfig(allow_anomalous_veto=True)`) lowers those counterterms as tree
 vertices and records the choice: the artifact's request record and its
 generation filters (`allow_anomalous_veto`, `counterterms_anomalous_veto`:
 rule -> cells). It needs a `particle_veto`.
@@ -2417,8 +2418,8 @@ labels to the existing `color_correlation` and `spin_vectors` fields described
 in [correlated CLI requests](command-line-interface.md#correlated-requests).
 It works for tree and virtual artifacts and cannot combine with `resolved = true`
 or nonempty `color_flow_ids`. Tree correlated arithmetic follows its existing
-API default (arbitrary precision); virtual arithmetic and optional stability are
-still bound before parameter evaluation. Request JSON preserves exact decimal
+API default (arbitrary precision); virtual arithmetic and precision are bound at
+load, before parameter evaluation. Request JSON preserves exact decimal
 components and rejects duplicate fields or colliding integer leg keys.
 
 The model-parameter card is a flat JSON object:
@@ -2431,8 +2432,9 @@ The model-parameter card is a flat JSON object:
 }
 ```
 
-Values must be finite real numbers or `[real, imaginary]` pairs. Direct
-parameter overrides are applied after the card and win atomically.
+Values must be finite real numbers or `[real, imaginary]` pairs. A one-loop
+artifact takes real values only (a nonzero imaginary part is refused), as numbers
+or as exact decimal strings. Direct parameter overrides are applied after the card and win atomically.
 
 ## Profiling card
 

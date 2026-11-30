@@ -107,6 +107,9 @@ tag was moved: "the earlier 1.0.3 tag" below is its first position.
   catalogue at LC and NLC, appending to an artifact, helicity and colour-flow
   selections of a process named in another leg order. A multiprocess generation
   releases each subprocess once it is written.
+- One loop in the complex-mass scheme (`[loop.model.scheme] mass_scheme =
+  "complex-mass"`), with typed refusals outside its domain
+  ([Configuration](configuration.md#complex-mass-scheme)).
 - A notice where a `[QCD]` request is not the complete order-alpha_s correction
   ([Configuration](configuration.md#what-a-qcd-request-contains)).
 - A loop-induced stability estimate that is first order in the cancellation
@@ -357,11 +360,10 @@ the earlier 1.0.3 tag); given up: a lane that loses more than about 100 bits and
 not zero comes back ~0 uncertified instead of being recovered at arbitrary
 precision; a rescue policy (never met on an uncertified result) escalates
 such a point to a higher carrier or returns it uncertified with the reason
-(its stall rule can keep an uncertified level). The checks that read such
-lanes (`pyamplicol check`'s Ward and pole rows and probes, the stored-process
-checks) test their residue together with the lanes' reducer-stated absolute
-bounds: a row the bounds cannot decide is `inconclusive` (exit code 4), never
-a pass. Each point records what the
+(its stall rule can keep an uncertified level). `pyamplicol check` and the
+generation-time probes judge such lanes by the rule above (R < K P); the
+repository's stored-process checks test their residue together with the lanes'
+reducer-stated absolute bounds. Each point records what the
 reduction rescued (`VirtualLaneDiagnostic.reduction_rescue`; `profile`'s
 `reduction_rescue_lanes`, `reduction_rescue_carrier` and the backend totals
 `reduction_rescued_*`).
@@ -451,9 +453,10 @@ estimate is an estimate, not a bound: strongly suppressed helicity rows near
 exactly forward kinematics can be served beyond their own 1e-5 (see
 [Python API](python-api.md), "Near-forward accuracy"). An explicitly
 requested backend that cannot serve a call is refused, never switched; every
-lane records the requested and effective backend and the reason. TIRust's
-target accuracy is `evaluation.reduction_target` (default 1e-5 relative per
-point). `evaluation.reduction_unchecked = true` (Python
+lane records the requested and effective backend and the reason. The target
+accuracy of TIRust, of NinjaRS's cancellation rescue (per lane, the target / 64)
+and of `pyamplicol check` (its default tolerance) is
+`evaluation.reduction_target` (default 1e-5 relative per point). `evaluation.reduction_unchecked = true` (Python
 `reduction_unchecked=`, CLI `--reduction-unchecked`) is a timing mode
 without the backends' acceptance and refusal checks and without an accuracy
 certificate; it is off by default, so the backends' own checks stay on.
@@ -493,9 +496,9 @@ Refusal texts name their cause (for example "box mu-expansion conditioning:
 predicted error ..., allowed <= ..."). In arbitrary precision a NinjaRS
 point whose lanes kept too few tracked bits fails. How these safeguards fit
 together: [Python API](python-api.md#the-stability-machinery-end-to-end).
-Evaluations no longer depend on what the process did before: after an
-in-process generation or a state import they equal a fresh process bit for
-bit. Large artifacts load much faster: the 8-gluon g g > g g g g g g loads
+One-loop evaluations of a stored artifact no longer depend on what the process
+did before: after an in-process generation or a state import they equal a fresh
+process bit for bit. Large artifacts load much faster: the 8-gluon g g > g g g g g g loads
 in 1.5 to 3 minutes and 10 to 15 GiB, against about 20 minutes and 23 GiB
 before.
 Full-colour and next-to-leading-colour Born-interfered virtuals take a
@@ -513,8 +516,8 @@ every core as before. See [Configuration](configuration.md#runtime-options).
 
 `pyamplicol check` runs the pole (Catani; finiteness for loop-induced
 processes), Ward and Goldstone checks of a one-loop run card or artifact,
-regenerated in memory, escalating undecided rows to double-double and
-arbitrary precision. Every Ward row is judged: a request with electroweak loop
+regenerated in memory, escalating the rows binary64 does not decide to
+double-double and, for Born-interfered processes, arbitrary precision. Every Ward row is judged: a request with electroweak loop
 corrections and an unstable external particle of zero width (a top above
 MW + MB) fails its finite Ward cells with a hint that names the particle,
 although its values are right; check it on a spectrum where it is stable. See
@@ -607,9 +610,10 @@ nothing. Value tables print
 an explicit `+` on positive values. `profile`: one-line backend names (`*`:
 the default), a lean runtime table that times best-effort points as served,
 the distribution of failure causes under the tables (`failure_causes` in
-`--json`), and `--stability` over 1000 points by default on `--n_core`
-worker processes (default 10; `benchmark.n_core`) with an estimated time to
-completion.
+`--json`), and `--stability` on `--n_core` worker processes (default 10;
+`benchmark.n_core`), by default over as many points as one minute per worker
+affords (at least 5; `--stability-points` fixes the number), with an estimated
+time to completion.
 
 Version `1.0.3` uses Python Symbolica 3.0.3 from PyPI, ufo-model-loader 1.0.1
 and SymJIT 2.28.5. The native code builds
@@ -662,7 +666,8 @@ factors with identical quark flavours or more gluons (1.36 for
 
 Processes with one initial particle (1 -> n decays, `t > b w+`) are served
 at tree level on UFO models and on the built-in SM (`z > e+ e-`), and at one
-loop on the loop models; decay chains and loop-induced decays are refused.
+loop on the loop models; decay chains are refused (loop-induced decays, refused
+then, are served in 1.0.3).
 Mechanical hard-coded limits were lifted: the loop rank is the reduction
 backend's; the colour-FFT degree, grouping factors and flavour mappings,
 charges (now exact rationals) and full-colour N_c powers are uncapped; and
@@ -802,8 +807,9 @@ snapshots under [Tags](https://github.com/MadGraphTeam/pyamplicol/tags).
 
 - The public Python API is versioned and documented in the repository's API
   contract.
-- The native public boundary is C ABI version 1; C++, Fortran, and safe Rust
-  wrappers sit on that ABI.
+- The native public boundary is C ABI version 1 for trees and version 2 for
+  one-loop artifacts (`rusticol_abi_version`, `rusticol_virtual_abi_version`);
+  C++, Fortran, and safe Rust wrappers sit on these ABIs.
 - Run cards use schema version 1 and reject unknown fields.
 - Current process artifacts use schema version 3 and the current runtime
   identity/ABI contract.

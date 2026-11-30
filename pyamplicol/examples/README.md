@@ -429,8 +429,8 @@ Steering:
   refused), `[noborn=QCD]` a loop-induced |A_loop|^2 (`g g > h [noborn=QCD]`;
   a process without a Born, `g g > h [QCD]`, is served loop-induced too),
   `QED=2` an amplitude-order limit, `QCD^2<=4` a squared-order sector
-  selection (only the selected sectors are reported and summed), `/ z h` a
-  particle veto. Decay chains, `$` and `@N` are refused.
+  selection (only the selected sectors are reported and summed), `/ Z H` a
+  particle veto (the model's own spelling). Decay chains, `$` and `@N` are refused.
   [Command-line guide](../docs/user/command-line-interface.md#mg5_amc-process-syntax).
 * **The artifact** (`--output DIR`): written by `generate`, read by the
   other three (relative to the working directory).

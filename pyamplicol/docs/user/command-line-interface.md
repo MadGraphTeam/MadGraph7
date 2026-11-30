@@ -121,7 +121,7 @@ expression as written.
 | `[noborn=QCD]`, `[sqrvirt=QCD]` | `process.loop_coupling_orders` and `process.loop_induced = "only"` (loop-induced \|A_loop\|^2; processes with a Born are not served this way) |
 | `QED=2`, `QED<=2` | `process.max_coupling_orders` (Born amplitude orders) |
 | `QCD^2<=4`, `QED^2==6`, `QED^2>2` (also `<`, `>=`) | `process.squared_coupling_orders` ([sector selection](configuration.md#squared-order-sector-selection)) |
-| `/ z h` | `generation.particle_veto` |
+| `/ Z H` | `generation.particle_veto` (the model's own spelling, case included: `Z`, `H`, `W+` on the shipped loop models) |
 
 An amplitude- or squared-order constraint also sets
 `process.coupling_order_policy = "explicit"`, as MG5_aMC drops its WEIGHTED

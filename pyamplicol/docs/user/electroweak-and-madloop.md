@@ -195,14 +195,16 @@ compares it with MadLoop.
 | `[virt=QCD QED]`, `[QCD QED]`, `[virt=QED]` | `process.loop_coupling_orders = ["QCD", "QED"]`, `["QED"]` |
 | `QED=2` (Born amplitude order) | `process.max_coupling_orders = { QED = 2 }` |
 | `QCD^2==4`, `QED^2<=4` (squared orders) | `process.squared_coupling_orders = ["QCD^2==4"]` ([sector selection](configuration.md#squared-order-sector-selection)); without it every squared-order sector is a separate partial result: read it out (`result.for_order(...)`) |
-| `/ x` | `generation.particle_veto = ["x"]`; a vetoed vector boson takes its ghosts. A veto that removes a loop species of a requested correction is refused on these models (`veto-unlabelled-counterterms`: their electroweak counterterms are not split by loop content), so photon-only QED is not expressible |
+| `/ x` | `generation.particle_veto = ["x"]`, in the model's own spelling, case included (`Z`, `W+`, `H`, `A`); a vetoed vector boson takes its ghosts. A veto that removes a loop species of a requested correction is refused on these models (`veto-unlabelled-counterterms`: their electroweak counterterms are not split by loop content), so photon-only QED is not expressible |
 | `set complex_mass_scheme True` | `[loop.model.scheme] mass_scheme = "complex-mass"`, see the recipes |
 | `!a!` (a tagged photon) | `[loop] external_photons` (`"final"` by default, `"all"`, `"none"` or 1-based legs): a tagged photon couples with alpha(0) with the conversion term, which needs `restriction = "a0"` on `loop_qcd_qed_sm_Gmu`; an untagged one keeps the loops' coupling (MadLoop standalone's raw values: `"none"`). See [configuration](configuration.md#external-photons-alpha0-per-leg) |
 | `p p > e+ e-` with a multiparticle label | the same expression: one artifact entry per subprocess with a Born; members without one are skipped, see below |
 
 The annotations `[...]`, `QED=2`, `QCD^2==4` and `/ x` may also be written in the
 process expression, as on an MG5_aMC line: they are translated into these
-settings. Decay chains, `$`, `@N` and `[real=...]` are refused with
+settings; a coupling-order constraint also sets
+`process.coupling_order_policy = "explicit"` (a card that asks for `"minimal"`
+conflicts with it). Decay chains, `$`, `@N` and `[real=...]` are refused with
 `madloop-syntax` ([the table](command-line-interface.md#mg5_amc-process-syntax)).
 MadLoop's default order selection for processes with Born amplitudes of
 several orders drops the highest-alpha squared order unless the squared
@@ -216,7 +218,7 @@ request's limits, so compare sector by sector.
 | a real on-shell virtual (widths zero) | `[loop.preparation] fixed_parameters = { WT = "0", WZ = "0", WW = "0", WH = "0" }`; a width that propagates in a tree current of an electroweak request is refused (`electroweak-width`; the message names the parameters). Use `fixed_parameters`, not the models' `no_widths` restriction, which also changes MT and MH (and ymt on `loop_qcd_qed_sm`) |
 | the parameters of a MadLoop run | the default values are the model's `restrict_default.dat` (on `loop_qcd_qed_sm_Gmu`: MT = ymt = 173.3 GeV); fix every parameter the run's `param_card.dat` sets differently, e.g. `fixed_parameters = { ..., MT = "173", ymt = "173" }`. A different top mass leaves the Born and the poles of `u u~ > z z` unchanged and moves only the electroweak finite part (through the counterterms), by about 1e-4 of the Born for 0.3 GeV |
 | external photons (alpha(0)) | tagged photons: `loop_qcd_qed_sm_Gmu` with `restriction = "a0"` (it sets `aEW0M1`); `loop_qcd_qed_sm` has no alpha(0) input, so tagged photons with QED corrections are refused there (`external-photon-scheme`), as in MG5_aMC; untagged photons (`external_photons = "none"`) run on both |
-| massive b | `restriction = "with_b_mass"` (`loop_qcd_qed_sm`: `with_b_mass_no_widths` sets the widths too); in the complex-mass scheme only where no electroweak counterterm is taken (`cms-five-flavour-massive-b`, see above) |
+| massive b | `restriction = "with_b_mass"` (`with_b_mass_no_widths` on `loop_qcd_qed_sm` and `with_b_mass_no_width` on `loop_qcd_qed_sm_Gmu` set the widths too; all of them also set MT = 174.3 and MH = 120); in the complex-mass scheme only where no electroweak counterterm is taken (`cms-five-flavour-massive-b`, see above) |
 | non-diagonal CKM | `restriction = "ckm"` |
 | resonant W, Z, H, t (complex-mass scheme) | `[loop.model.scheme] mass_scheme = "complex-mass"`, with no width fixed for the particles that propagate; external particles need a zero width (`[loop] external_widths = "zero"`, or `fixed_parameters`). See [Configuration](configuration.md#complex-mass-scheme) |
 

@@ -91,7 +91,7 @@ Three things to know before using a value:
 | `generate u u~ > d d~ g [virt=QCD]` | `expression = "u u~ > d d~ g"`, `process.loop_coupling_orders = ["QCD"]` |
 | `QED=2` (Born order) | `process.max_coupling_orders = { QED = 2 }`; with `coupling_order_policy = "minimal"` the minimal Born orders are found |
 | `QCD^2==4` (squared order) | `process.squared_coupling_orders = ["QCD^2==4"]` ([sector selection](configuration.md#squared-order-sector-selection)); without it every squared-order sector is a separate partial result: read it out (`result.for_order(...)`) |
-| `/ z` | `generation.particle_veto = ["Z"]` (internal lines, loops and counterterms) |
+| `/ z` | `/ Z` in the expression, or `generation.particle_veto = ["Z"]`: a veto takes the model's own spelling, case included (internal lines, loops and counterterms) |
 | `p p > t t~` with a multiparticle label | the same expression: one artifact entry per subprocess (`p` and `j` are the model's massless quarks and gluon, so the b is in them on `no_b_mass`), each equal to its own single-process generation; load one with `Runtime.load(artifact, process="g g > t t~")` (the stable ID or the expression; the artifact records loop_sm's own spelling, `G G > t t~`, and any letter case selects it) |
 | `set complex_mass_scheme True` | `[loop.model.scheme] mass_scheme = "complex-mass"` ([Configuration](configuration.md#complex-mass-scheme)); loop_sm's W mass is derived, so fix `WW = "0"` (`cms-internal-mass`) |
 | `$ x`, `$$ x`, decay chains `a > b c, b > d e`, `@N` | not served (`madloop-syntax`) |
@@ -99,8 +99,10 @@ Three things to know before using a value:
 | `t > b w+ [virt=QCD]` (one-loop decay) | `expression = "t > b w+"`, `process.loop_coupling_orders = ["QCD"]`: averaged over the decaying particle's helicities and colours, its own width zero (`fixed_parameters = { WT = "0" }`), equal to MadLoop (`h > g g [noborn=QCD]` is routed loop-induced) |
 
 The annotations `[virt=QCD]` (or `[QCD]`), `[noborn=QCD]`, `QED=2`, `QCD^2==4`
-and `/ z` may also be written in the process expression, as on an MG5_aMC line:
-they are translated into the settings above
+and `/ Z` may also be written in the process expression, as on an MG5_aMC line:
+they are translated into the settings above, with two differences: `[noborn=QCD]`
+sets `process.loop_induced = "only"`, and a coupling-order constraint sets
+`process.coupling_order_policy = "explicit"`
 ([the table](command-line-interface.md#mg5_amc-process-syntax)).
 
 ## Restriction recipes
@@ -132,15 +134,17 @@ names the remedies: the width fixed to zero, `no_widths`, or the
 
 Requests outside the served scope fail with a typed error whose message
 starts with a listed key and names the remedy; `pyamplicol generate
---dry-run --json` lists every key (`loop_admission_refusals`,
-`process_request_refusals`, `native_export_refusals`). On loop_sm:
+--dry-run --json` lists every key under `estimated_coverage`
+(`loop_configuration_refusals`, `loop_admission_refusals`,
+`loop_internal_refusals`, `process_request_refusals`,
+`native_export_refusals`). On loop_sm:
 
 | Key | Request |
 | --- | --- |
 | `madloop-syntax` | MG5_aMC syntax that is not served (decay chains, `$`, `@N`, `[real=QCD]`, ...) |
 | `loop-induced` | no Born amplitude within the coupling-order limits (`g g > h h`, `g g > z z`, ...) under `process.loop_induced = "skip"` (the default routes it loop-induced and generates \|A_loop\|^2) |
 | `coloured-width` | a coloured particle with a nonzero width in a tree current |
-| `counterterm-parameter-branch` | a quark mass left adjustable (`simplify = false`) and zero at the card, at a run-time binding or at a point, where the request's counterterms took it nonzero: fix it, `fixed_parameters = { MB = "0", MC = "0" }` ([Configuration](configuration.md#parameters-that-select-a-counterterms-form)) |
+| `counterterm-parameter-branch` | an adjustable quark mass (nonzero on the restriction card, or any with `simplify = false`) that is zero at the card, at a run-time binding or at a point, where the request's counterterms took it nonzero: fix it at generation, `fixed_parameters = { MB = "0", MC = "0" }` ([Configuration](configuration.md#parameters-that-select-a-counterterms-form)) |
 | `lorentz-slot-arity` | a vertex tensor whose slots do not match its particles (other than the repaired constant scalar ones) |
 | `majorana-fermion`, `multi-fermion-contact` | Majorana fermions; vertices with more than two fermions |
 

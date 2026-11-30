@@ -39,8 +39,9 @@ pyamplicol generate 'u u~ > g g' artifacts/uubar_gg \
   --model built-in-sm
 ```
 
-The built-in model selects the wheel-owned prepared JIT O2 bundle for default
-recurrence or eager execution. It also retains compatibility aliases that an
+The built-in model selects the wheel-owned prepared JIT O2 bundle for recurrence
+(what the default `auto` takes for a tree request), on-the-fly and eager
+execution. It also retains compatibility aliases that an
 arbitrary external model does not automatically inherit.
 
 The built-in SM matches the UFO `sm` with its `no_masses` restriction at tree
@@ -311,30 +312,25 @@ model directory; card names select the conventional `restrict_<name>.json` or
 For a loop-capable UFO, `[loop.preparation]` supplies explicit source preparation
 inputs independently of the physics scheme in `[loop.model]`. The shipped
 `loop_qcd_qed_sm` and `loop_qcd_qed_sm_Gmu` need none (their Goldstone-flag
-defect is repaired automatically; the one-loop engine takes no covariant
-multiplets). For example, this fragment selects the existing compatibility
-profile and covariant partners of the tested `loop_qcd_qed_sm_Gmu_py3` source
-for the source-preparation tools:
+defect is repaired automatically). For example, this fragment selects the
+compatibility profile that repairs that defect in another copy of the source, and
+fixes parameters at generation:
 
 ```toml
 [loop.preparation]
 compatibility = "gmu_particle_anti"
 
-[loop.preparation.covariant_multiplets]
-"23" = [23, 250, 9000002, -9000002]
-"24" = [24, 251, 9000003, -9000004]
-"-24" = [-24, -251, 9000004, -9000003]
-
 [loop.preparation.fixed_parameters]
-epsUV = "1"
-epsIR = "1"
-GfRedefinitionChoice = "1"
+WT = "0"
+WZ = "0"
+WW = "0"
+WH = "0"
 ```
 
 This is a preparation fragment, not a complete generation card. The source
 must also provide compatible UV/R2 rules, and its scheme, remaining restrictions
-and correction orders must be declared. The complete real-mass control inputs
-are recorded in `tools/loop_reference/real_mass_ew_quarks.json`. Compatibility
+and correction orders must be declared. A `covariant_multiplets` table is refused
+by the one-loop engine (`covariant-multiplets`). Compatibility
 profiles validate the actual source declarations and retain repair diagnostics;
 a model name does not select or certify one automatically. One structural
 repair needs no profile: a vertex referencing a constant scalar tensor with
@@ -342,10 +338,11 @@ fewer slots than particles (loop_sm's four-G0 vertex with `SSS1`) is moved to
 the model's unique same-valued tensor of the right slots, recorded as
 `pyamplicol_source_repairs`.
 
-Fixed values use decimal strings or `["real", "imaginary"]` string pairs, so
-inputs are preserved exactly. They are structural model restrictions rather
+Fixed values use decimal strings, so inputs are preserved exactly; a
+`["real", "imaginary"]` string pair with a nonzero imaginary part is refused
+(`complex-fixed-parameter`). They are structural model restrictions rather
 than per-event parameters. A conflicting formal-colour parameter tie is an
-error. The same base inputs survive an eligible full-colour `auto` fallback.
+error.
 
 Omitting `[loop.preparation]` inherits any preparation record in the source
 sidecar. An explicit empty table clears it. Any supplied record, including a
@@ -385,7 +382,7 @@ pyamplicol model processes 'p p > Z j j' \
   --model models/sm.pyAmplicol-model.json \
   --multiparticle 'p=d,d~,g' \
   --multiparticle 'j=d,d~,g' \
-  --flavor-scheme 2 --max-quark-lines 2
+  --max-quark-lines 2
 ```
 
 Unsupported model features are reported during model preflight, before an
@@ -479,8 +476,8 @@ A generated parameter card is a flat JSON mapping:
 }
 ```
 
-Each value is a finite real number or `[real, imaginary]`. Apply it through the
-runtime CLI:
+Each value is a finite real number or `[real, imaginary]` (real only for a one-loop
+artifact). Apply it through the runtime CLI:
 
 ```console
 pyamplicol evaluate artifacts/pp_zjj \
@@ -517,7 +514,7 @@ entries = [
 
 Repetition syntax such as `3*scalar_0` is supported for particle names.
 
-MG5_aMC's annotations (`[QCD]`, `QED=2`, `QCD^2<=4`, `/ z`) may follow the
+MG5_aMC's annotations (`[QCD]`, `QED=2`, `QCD^2<=4`, `/ Z`) may follow the
 expression; they are translated into run-card settings
 ([the table](command-line-interface.md#mg5_amc-process-syntax)).
 
@@ -710,10 +707,10 @@ including:
   contacts;
 - LC flows and contracted NLC/full SU(3) calculations.
 
-These general model capabilities do not imply LC/NLC or every execution mode
-is available for correlations. The opt-in correlated Born path currently uses
-full SU(3), with singlet, fundamental, antifundamental, and adjoint colour
-representations, and generic compiled amplitudes. Spin replacements apply only
+These general model capabilities do not imply that every execution mode is
+available for correlations. The opt-in correlated Born path uses generic compiled
+amplitudes, with singlet, fundamental, antifundamental, and adjoint colour
+representations, at the requested colour accuracy. Spin replacements apply only
 to four-component vector sources, not fermion or spin-2 sources. Supported
 model preflight remains required; see [Born Correlations](../correlators.md)
 for the narrower execution and API scope.
