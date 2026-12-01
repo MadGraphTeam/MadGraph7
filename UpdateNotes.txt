@@ -46,6 +46,10 @@ ANNOUNCEMENT:
        used by the Pythia8 shower, in madevent and mg7 (#410, #458).
    TH: madspace float32 networks for MadNIS (#274); MadNIS resonance guard and reduction of
        the electroweak channels (VBS processes) (#469).
+   RW: madspace: PhaseSpaceMapping takes the masses of the particles per event
+       (event_masses), with the masses of the topology as lower bounds, so that one mapping
+       serves events whose masses follow their flavors (e.g. the shower masses of MC@NLO
+       events) or a scan of a mass, in one batch.
    OM: mg7: Ctrl-C during the generation opens a menu to stop early or to change the number
        of events or CPU threads (#399).
    FS: mg7 on GPU gzips the LHE output with nvCOMP when madspace is built against nvCOMP 5;

@@ -431,14 +431,9 @@ KERNELSPEC Pair<FourMom<T>, FourMom<T>> boost_two_body(
     return {k1_out, k2_out};
 }
 
-template <typename T>
+template <typename T, typename Masses>
 KERNELSPEC void boost_beam(
-    FIn<T, 2> q,
-    FSIn<T, 1> masses,
-    FVal<T> x1,
-    FVal<T> x2,
-    FVal<T> sign,
-    FOut<T, 2> p_out
+    FIn<T, 2> q, Masses masses, FVal<T> x1, FVal<T> x2, FVal<T> sign, FOut<T, 2> p_out
 ) {
     // Boost along z with rapidity y = log(x1 / x2) / 2 (sign < 0: the inverse). The
     // first two momenta are the incoming ones.
@@ -618,6 +613,20 @@ KERNELSPEC void kernel_boost_beam(
 template <typename T>
 KERNELSPEC void kernel_boost_beam_inverse(
     FIn<T, 2> p1, FSIn<T, 1> masses, FIn<T, 0> x1, FIn<T, 0> x2, FOut<T, 2> p_out
+) {
+    boost_beam<T>(p1, masses, x1, x2, -1.0, p_out);
+}
+
+template <typename T>
+KERNELSPEC void kernel_boost_beam_event_masses(
+    FIn<T, 2> p1, FIn<T, 1> masses, FIn<T, 0> x1, FIn<T, 0> x2, FOut<T, 2> p_out
+) {
+    boost_beam<T>(p1, masses, x1, x2, 1.0, p_out);
+}
+
+template <typename T>
+KERNELSPEC void kernel_boost_beam_event_masses_inverse(
+    FIn<T, 2> p1, FIn<T, 1> masses, FIn<T, 0> x1, FIn<T, 0> x2, FOut<T, 2> p_out
 ) {
     boost_beam<T>(p1, masses, x1, x2, -1.0, p_out);
 }
