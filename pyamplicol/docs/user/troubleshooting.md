@@ -5,6 +5,7 @@ description: "What you see when pyAmpliCol fails or surprises you, why it happen
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Troubleshooting
+{: .no_toc }
 
 This page starts from what you see: an error at installation, a refused
 request, an artifact that does not load, a value you do not trust. Each entry
@@ -48,7 +49,7 @@ evaluation, `physics-virtual` to one-loop generation and evaluation.
 
 ## Installation and import
 
-### `ModuleNotFoundError: No module named 'pyamplicol'`
+### ModuleNotFoundError: No module named 'pyamplicol'
 
 The Python in use is not the one pyAmpliCol was installed into. A generated
 Python driver says instead `pyamplicol is not importable; activate its
@@ -77,7 +78,7 @@ floor as a linker or loader message (``version `GLIBC_2.38' not found``).
 The floors of the wheels and of a source build are on
 [Native libraries and glibc](installation.md#native-libraries-and-glibc).
 
-### `rusticol-config: command not found`
+### rusticol-config: command not found
 
 C, C++, Fortran and Rust programs find the native SDK through
 `rusticol-config`, which is installed with the wheel in the same environment.
@@ -335,7 +336,7 @@ its quark lines in more than one way, that is not the complete correction of
 order $$\alpha_s$$, and the notice says which request is
 ([One-loop matrix elements](one-loop.md)).
 
-### `counterterm-parameter-branch`
+### counterterm-parameter-branch
 
 The one-loop counterterms were generated for a nonzero parameter (most often
 a quark mass), and the card, a run-time value or a point's scale makes it
