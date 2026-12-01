@@ -234,7 +234,8 @@ def test_events(name, madnis_batches):
     section of the events (more for the overweights of the unweighting) whose
     mean is their cross section, which is that of the integration, the S and
     H events with the particles of the Born and of a real process, momentum,
-    charge and color conservation, and the shower scales."""
+    charge and color conservation, the shower scales and the masses of the
+    shower."""
     run, result, data = event_run(name, madnis_batches=madnis_batches)
     assert (run.flows is not None) == bool(madnis_batches)
     events = result["events"]
@@ -277,6 +278,19 @@ def test_events(name, madnis_batches):
     energy = float(beams[2]) + float(beams[3])
     born = len(run.integrands[0].born_pdgs)
     counts = {born: 0, born + 1: 0}
+    # the masses of the shower: those of MCmasses_<shower>.inc for the
+    # partons and leptons massless in MadGraph, the others those of MadGraph
+    mc_masses = run.integrands[0].mc_masses
+    param_masses = {int(k): float(v) for k, v in data["param_card"]["mass"].items()}
+
+    def shower_mass(pdg):
+        code = abs(pdg)
+        mass = param_masses.get(code, 0.0)
+        if mass == 0.0 and (code == 21 or 1 <= code <= 5 or 11 <= code <= 16):
+            return mc_masses.get(code, 0.0)
+        return mass
+
+    on_shower = 0
     for record in records:
         particles = record["particles"]
         counts[len(particles)] += 1
@@ -308,7 +322,20 @@ def test_events(name, madnis_batches):
         assert all(sorted(v) == ["a", "c"] for v in lines.values()), particles
         scale = record["head"][3]
         assert 3.0 <= scale <= energy
+        # on the masses of the shower (put_on_MC_mshell), to the precision of
+        # the file, the outgoing ones those of the shower where the event is
+        # on them (the incoming ones getxmss_madfks can lower)
+        written = np.array([p[10] for p in particles])
+        square = momenta[:, 3] ** 2 - (momenta[:, :3] ** 2).sum(-1)
+        assert np.all(
+            np.abs(square - written**2) <= 1e-8 * momenta[:, 3] ** 2 + 1e-12
+        ), (square, written)
+        expected = [shower_mass(p[0]) for p in particles]
+        if np.allclose(written[status == 1], np.array(expected)[status == 1]):
+            on_shower += 1
+        assert np.all(written[status == -1] <= np.array(expected)[status == -1])
     assert counts[born] > 0 and counts[born + 1] > 0
+    assert on_shower >= 0.95 * len(records), on_shower
 
 
 @needs_outputs

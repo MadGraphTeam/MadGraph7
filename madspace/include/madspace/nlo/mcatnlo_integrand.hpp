@@ -18,6 +18,7 @@
 #include "madspace/nlo/mcatnlo_color_flow.hpp"
 #include "madspace/nlo/mcatnlo_counterterm.hpp"
 #include "madspace/nlo/mcatnlo_delta.hpp"
+#include "madspace/nlo/mcatnlo_mass_shell.hpp"
 #include "madspace/nlo/mcatnlo_scale.hpp"
 #include "madspace/nlo/mcatnlo_subtraction.hpp"
 #include "madspace/nlo/scale.hpp"
@@ -427,6 +428,8 @@ private:
  *   with events: the event.
  * - `dipole_scales` – `float`, shape `(batch, n + 1, 2)` – with events of
  *   MC@NLO-Delta: `event_lines` of @ref MCatNLOChannelIntegrand.
+ * - `masses`, `mass_status` – with events and a mass shell: the masses and
+ *   the status of @ref MCatNLOMassShell, whose momenta `momenta` then are.
  * - `random` – `float`, shape `(batch, d)` – the inputs of the adaptive
  *   mapping.
  * - `flow_random`, `scale_random`, `event_random`, `pick_random` – `float`,
@@ -475,10 +478,13 @@ public:
      *                              take the next ones.
      * @param madnis_training       Whether the integrand gives the quantities
      *                              of the @ref MadnisLoss.
+     * @param mass_shell            With events, the events on the masses of
+     *                              the shower (@ref MCatNLOMassShell).
      * @throws std::invalid_argument if the adaptive mapping has another
      *         dimension than the random numbers, the flow takes a condition,
-     *         the fractions are not in (0, 1], or the training has no flow or
-     *         events.
+     *         the fractions are not in (0, 1], the training has no flow or
+     *         events, or the mass shell comes without events or does not fit
+     *         the integrand.
      */
     MCatNLOIntegrand(
         const MCatNLOChannelIntegrand& integrand,
@@ -488,7 +494,8 @@ public:
         double min_virtual_fraction = 0.005,
         bool events = false,
         std::size_t subprocess_offset = 0,
-        bool madnis_training = false
+        bool madnis_training = false,
+        const std::optional<MCatNLOMassShell>& mass_shell = std::nullopt
     );
     /// Define the globals of the virtual trick on @p context (the fraction of
     /// the first iteration and zero ratios) and those of a VEGAS grid,
@@ -554,6 +561,7 @@ private:
     bool _events;
     std::size_t _subprocess_offset;
     bool _madnis_training;
+    std::optional<MCatNLOMassShell> _mass_shell;
     std::size_t _random_dim, _particle_count, _nlo_orders;
     NamedVector<Type> _channel_types;
 

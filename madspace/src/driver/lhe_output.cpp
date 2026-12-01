@@ -759,7 +759,9 @@ void LHECompleter::complete_event_data(
             // a decay has a single mother: mother1 == mother2
             particle.mother2 = static_cast<int>(n_in);
         }
-        particle.mass = _masses.at(mass_offset + particle_index);
+        particle.mass = event.has_shower_masses
+            ? particle.shower_mass
+            : _masses.at(mass_offset + particle_index);
         particle.lifetime = 0;
         particle.spin = _helicities.at(helicity_offset + particle_index);
         ++particle_index;

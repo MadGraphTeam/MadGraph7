@@ -109,6 +109,10 @@ struct LHEParticle {
     /// @ref LHEEvent::has_dipole_scales is set.
     double dipole_scale_color;
     double dipole_scale_anticolor;
+    /// MC@NLO: the mass of the particle on the shell of the shower, in GeV,
+    /// written in place of that of the subprocess if
+    /// @ref LHEEvent::has_shower_masses is set.
+    double shower_mass;
 };
 
 /// Leading-order reweighting inputs of one event, written as the `<mgrwt>`
@@ -182,6 +186,10 @@ struct LHEEvent {
     /// line of i (as MadFKS writes them for PYTHIA8 with
     /// Beams:setDipoleShowerStartingScalesFromLHEF).
     bool has_dipole_scales = false;
+    /// Whether the particles carry their masses on the shell of the shower
+    /// (LHEParticle::shower_mass), which the completion writes in place of
+    /// those of the subprocess, as MadFKS writes the events of MC@NLO.
+    bool has_shower_masses = false;
     /// Optional LHEF v3 weights (`<rwgt>` block); `rwgt_ids` and `rwgt` have
     /// the same length.
     std::vector<int> rwgt_ids;

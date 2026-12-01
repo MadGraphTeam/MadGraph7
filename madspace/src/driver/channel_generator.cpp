@@ -50,6 +50,9 @@ int particle_extra_flags(
     if (index_map.contains("dipole_scales")) {
         flags |= ParticleRecord::f_dipole_scales;
     }
+    if (index_map.contains("masses")) {
+        flags |= ParticleRecord::f_shower_masses;
+    }
     return flags;
 }
 
@@ -400,6 +403,7 @@ void ChannelEventGenerator::init_field_indices() {
         index_map.contains("shower_scale") ? index_map.at("shower_scale") : -1;
     _field_indices.dipole_scales =
         index_map.contains("dipole_scales") ? index_map.at("dipole_scales") : -1;
+    _field_indices.masses = index_map.contains("masses") ? index_map.at("masses") : -1;
     _field_indices.random = index_map.at("random");
     _field_indices.rest = _field_indices.random + 1;
 }
@@ -1071,6 +1075,19 @@ void ChannelEventGenerator::fill_event_buffers(
                 bool has_line = j < line_count;
                 particle.dipole_scale_color() = has_line ? lines_view[i][j][0] : 0.;
                 particle.dipole_scale_anticolor() = has_line ? lines_view[i][j][1] : 0.;
+            }
+        }
+    }
+
+    if (_field_indices.masses != -1) {
+        // per particle its mass on the shell of the shower
+        auto masses_view =
+            unweighted_events.at(_field_indices.masses).view<double, 2>();
+        for (std::size_t i = 0; i < masses_view.size(); ++i) {
+            std::size_t mass_count = masses_view[i].size();
+            for (std::size_t j = 0; j < _particle_count; ++j) {
+                event_buffer.particle(i, j).shower_mass() =
+                    j < mass_count ? masses_view[i][j] : 0.;
             }
         }
     }

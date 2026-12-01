@@ -1283,7 +1283,10 @@ NamedVector<Value> MCatNLOChannelIntegrand::build_function_impl(
 namespace {
 
 NamedVector<Type> mcatnlo_event_types(
-    const MCatNLOChannelIntegrand& integrand, bool events, bool madnis_training = false
+    const MCatNLOChannelIntegrand& integrand,
+    bool events,
+    bool madnis_training = false,
+    bool masses = false
 ) {
     auto& types = integrand.return_types();
     NamedVector<Type> out;
@@ -1312,6 +1315,12 @@ NamedVector<Type> mcatnlo_event_types(
         if (integrand.delta()) {
             // the starting scales of the lines of MC@NLO-Delta
             out.push_back("dipole_scales", types.at("event_lines"));
+        }
+        if (masses) {
+            // on the masses of the shower
+            int m = types.at("event_momenta").shape.at(0);
+            out.push_back("masses", batch_float_array(m));
+            out.push_back("mass_status", batch_int);
         }
     } else {
         out.push_back("weight", batch_float);
@@ -1418,12 +1427,13 @@ MCatNLOIntegrand::MCatNLOIntegrand(
     double min_virtual_fraction,
     bool events,
     std::size_t subprocess_offset,
-    bool madnis_training
+    bool madnis_training,
+    const std::optional<MCatNLOMassShell>& mass_shell
 ) :
     FunctionGenerator(
         "MCatNLOIntegrand",
         {{"batch_size", Type({batch_size})}},
-        mcatnlo_event_types(integrand, events, madnis_training)
+        mcatnlo_event_types(integrand, events, madnis_training, mass_shell.has_value())
     ),
     _integrand(integrand),
     _adaptive_map(adaptive_map),
@@ -1434,6 +1444,7 @@ MCatNLOIntegrand::MCatNLOIntegrand(
     _events(events),
     _subprocess_offset(subprocess_offset),
     _madnis_training(madnis_training),
+    _mass_shell(mass_shell),
     _random_dim(integrand.arg_types().at("random").shape.at(0)),
     _particle_count(integrand.born_particle_count() + 1),
     _nlo_orders(integrand.nlo_order_count()),
@@ -1458,6 +1469,17 @@ MCatNLOIntegrand::MCatNLOIntegrand(
     if (madnis_training && (events || !std::holds_alternative<Flow>(adaptive_map))) {
         throw std::invalid_argument(
             "MCatNLOIntegrand: the training needs a flow and no events"
+        );
+    }
+    if (mass_shell &&
+        (!events ||
+         mass_shell->arg_types().at("random").shape.at(0) !=
+             integrand.arg_types().at("random").shape.at(0) ||
+         static_cast<int>(mass_shell->particle_count()) !=
+             integrand.return_types().at("event_momenta").shape.at(0))) {
+        throw std::invalid_argument(
+            "MCatNLOIntegrand: the mass shell needs events and the random numbers "
+            "and particles of the integrand"
         );
     }
     if (!(virtual_fraction > 0. && virtual_fraction <= 1.) ||
@@ -1646,7 +1668,21 @@ NamedVector<Value> MCatNLOIntegrand::build_common_part(
         result.push_back(
             "weight", fb.mul(fb.mul(out.at("abs_weight"), det), out.at("event_sign"))
         );
-        result.push_back("momenta", out.at("event_momenta"));
+        Value momenta = out.at("event_momenta");
+        NamedVector<Value> shell;
+        if (_mass_shell) {
+            shell = _mass_shell->build_function(
+                fb,
+                {x,
+                 out.at("event_type"),
+                 out.at("event_flavor"),
+                 momenta,
+                 out.at("born_x1"),
+                 out.at("born_x2")}
+            );
+            momenta = shell.at("momenta");
+        }
+        result.push_back("momenta", momenta);
         result.push_back("x1", out.at("event_x1"));
         result.push_back("fact_scale1", out.at("event_fact_scale1"));
         result.push_back("x2", out.at("event_x2"));
@@ -1667,6 +1703,10 @@ NamedVector<Value> MCatNLOIntegrand::build_common_part(
         result.push_back("shower_scale", out.at("event_shower_scale"));
         if (_integrand.delta()) {
             result.push_back("dipole_scales", out.at("event_lines"));
+        }
+        if (_mass_shell) {
+            result.push_back("masses", shell.at("masses"));
+            result.push_back("mass_status", shell.at("status"));
         }
     } else {
         result.push_back("weight", fb.mul(out.at("abs_weight"), det));

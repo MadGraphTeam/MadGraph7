@@ -5146,6 +5146,41 @@ PYBIND11_MODULE(_madspace_py, m) {
             pydoc::doc("MCatNLODelta::MCatNLODelta")
         );
 
+    py::classh<MCatNLOMassShell, FunctionGenerator>(
+        m, "MCatNLOMassShell", pydoc::doc("MCatNLOMassShell")
+    )
+        .def(
+            py::init<
+                const std::vector<MCatNLOMassShell::SetMapping>&,
+                const nested_vector2<double>&,
+                const nested_vector2<double>&,
+                const std::vector<me_int_t>&,
+                const nested_vector2<me_int_t>&,
+                std::size_t,
+                double,
+                double>(),
+            py::arg("mappings"),
+            py::arg("mc_masses"),
+            py::arg("mg_masses"),
+            py::arg("s_sets"),
+            py::arg("h_sets"),
+            py::arg("random_dim"),
+            py::arg("beam_energy1"),
+            py::arg("beam_energy2"),
+            pydoc::doc("MCatNLOMassShell::MCatNLOMassShell")
+        )
+        .def(
+            "set_count",
+            &MCatNLOMassShell::set_count,
+            pydoc::doc("MCatNLOMassShell::set_count")
+        )
+        .def(
+            "particle_count",
+            &MCatNLOMassShell::particle_count,
+            pydoc::doc("MCatNLOMassShell::particle_count")
+        )
+        .def("kinds", &MCatNLOMassShell::kinds, pydoc::doc("MCatNLOMassShell::kinds"));
+
     py::classh<MCatNLOChannelIntegrand, FunctionGenerator>(
         m, "MCatNLOChannelIntegrand", pydoc::doc("MCatNLOChannelIntegrand")
     )
@@ -5579,7 +5614,8 @@ PYBIND11_MODULE(_madspace_py, m) {
                 double,
                 bool,
                 std::size_t,
-                bool>(),
+                bool,
+                const std::optional<MCatNLOMassShell>&>(),
             py::arg("integrand"),
             py::arg("adaptive_map"),
             py::arg("prefix"),
@@ -5588,6 +5624,7 @@ PYBIND11_MODULE(_madspace_py, m) {
             py::arg("events") = false,
             py::arg("subprocess_offset") = 0,
             py::arg("madnis_training") = false,
+            py::arg("mass_shell") = std::nullopt,
             pydoc::doc("MCatNLOIntegrand::MCatNLOIntegrand")
         )
         .def(

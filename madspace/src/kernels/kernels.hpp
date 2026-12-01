@@ -20,6 +20,7 @@
 #include "nlo/mcatnlo.hpp"
 #include "nlo/mcatnlo_delta.hpp"
 #include "nlo/mcatnlo_event.hpp"
+#include "nlo/mcatnlo_mass_shell.hpp"
 #include "nlo/mcatnlo_scale.hpp"
 #include "nlo/mcatnlo_subtraction.hpp"
 #include "nlo/scale.hpp"

@@ -1358,13 +1358,15 @@ EventGenerator::output_layout(int event_flags, std::size_t particle_flags) const
         }
     }
     // the alpha_s vertex scales and the pdf ladder only serve the systematics,
-    // which run on the combined buffer: no event file carries them
+    // which run on the combined buffer, the masses of the shower the mass
+    // column of the LHE file: no event file carries them
     return DataLayout(
         EventRecord::layout(event_flags | extra_flags, syst_ids),
         ParticleRecord::layout(
             particle_flags |
             (_channels.at(0)->particle_layout_extra_flags() &
-             ~(ParticleRecord::f_alphas_scales | ParticleRecord::f_pdf_ladder))
+             ~(ParticleRecord::f_alphas_scales | ParticleRecord::f_pdf_ladder |
+               ParticleRecord::f_shower_masses))
         )
     );
 }

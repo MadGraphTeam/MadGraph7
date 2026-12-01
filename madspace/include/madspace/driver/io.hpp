@@ -96,6 +96,9 @@ public:
     // anticolor line of the particle, for the scalup_i_j attributes of
     // <scales>
     static constexpr int f_dipole_scales = 32;
+    // MC@NLO: the mass of the particle on the shell of the shower, which the
+    // LHE file writes in place of the mass of MadGraph. Only for the LHE file.
+    static constexpr int f_shower_masses = 64;
 
     static std::vector<FieldLayout> layout(int fields) {
         std::vector<FieldLayout> ret;
@@ -156,6 +159,9 @@ public:
                 }
             );
         }
+        if (fields & f_shower_masses) {
+            ret.push_back({"shower_mass", FieldLayout::f64, 5});
+        }
         return ret;
     }
 
@@ -202,6 +208,9 @@ public:
     // f_dipole_scales
     UnalignedRef<double> dipole_scale_color() { return &_data[_offsets[3] + 0]; }
     UnalignedRef<double> dipole_scale_anticolor() { return &_data[_offsets[3] + 8]; }
+
+    // MC@NLO mass on the shell of the shower, see f_shower_masses
+    UnalignedRef<double> shower_mass() { return &_data[_offsets[4] + 0]; }
 
     // weight files with re- and unweighting steps store one record per step
     UnalignedRef<double> step_ratio() { return &_data[0]; }

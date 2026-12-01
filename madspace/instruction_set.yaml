@@ -5599,6 +5599,57 @@ mcatnlo_event:
   vectorized: False
   desc: "The event of an MC@NLO point that MadFKS writes, as pick_unweight_contr of fks_singular.f picks it: one S event (a flavor of the Born) or one H event (an FKS configuration and real flavor) with the probability of its absolute value among all events of the point, with the sign of the picked one. The S event takes the Born, its momentum fractions, scales and alpha_s, the hard shower scale and the Born flow, the H event the event of its configuration with its scales, alpha_s, shower scale and the colors of the Born flow on its side. See @ref MCatNLOChannelIntegrand."
 
+mcatnlo_mass_shell:
+  inputs:
+    - name: momenta
+      type: [float, m, 4]
+      desc: "the event regenerated with the masses of the generation of its mass set, lab frame, a zero slot last for an S event"
+    - name: generated
+      type: [float]
+      desc: "nonzero where the regeneration succeeded"
+    - name: mg_momenta
+      type: [float, m, 4]
+      desc: "the event of MadGraph, lab frame"
+    - name: ecm
+      type: [float]
+      desc: "sqrt(2 min(p1.p2)) of the event and the Born of MadGraph"
+    - name: set
+      type: [int]
+      desc: "the mass set of the event, -1 for none"
+    - name: kinds
+      type: [int, single, s]
+      desc: "per mass set 0 for an S event, 1 for an H event with a final-state emitter, 2 with an incoming one"
+    - name: fks_i
+      type: [int, single, s]
+      desc: "per mass set the position of i (from 0), unused for an S event"
+    - name: fks_j
+      type: [int, single, s]
+      desc: "per mass set the position of j (from 0), unused for an S event"
+    - name: emsum
+      type: [float, single, s]
+      desc: "per mass set the sum of the final-state masses of the generation"
+    - name: mc_masses
+      type: [float, single, s, m]
+      desc: "per mass set the masses of put_on_MC_mshell (xmcmass): xmi, xmj, xm1, xm2 and the MC masses of the others"
+    - name: mg_masses
+      type: [float, single, s, m]
+      desc: "per mass set the masses of MadGraph"
+    - name: beams
+      type: [float, single, 2]
+      desc: "the beam energies"
+  outputs:
+    - name: momenta_out
+      type: [float, m, 4]
+      desc: "the event on the MC masses, lab frame, or that of MadGraph"
+    - name: masses_out
+      type: [float, m]
+      desc: "the masses of the event"
+    - name: status
+      type: [int]
+      desc: "0 on the MC masses, 1 the event of MadGraph, 2 on the MC masses in its c.m. frame"
+  vectorized: False
+  desc: "The event of MC@NLO on the masses of the shower, put_on_MC_mshell of add_write_info.f of MadFKS after the regeneration: put_on_MC_mshell_Hevout and put_on_MC_mshell_Hevin for the pair of an H event, put_on_MC_mshell_in (getxmss_madfks) for the incoming partons, the event of MadGraph where one fails or the generation did. See @ref MCatNLOMassShell."
+
 mcatnlo_subtraction:
   inputs:
     - name: p

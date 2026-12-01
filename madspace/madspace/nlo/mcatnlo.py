@@ -27,7 +27,9 @@ MCatNLOHEventScale of the shower scales of the H events. For MC@NLO-Delta
 reads the Sudakov tables of pysudakov of MadFKS (MCatNLOSudakov) and
 mcatnlo_delta builds the MCatNLODelta of its no-emission probability and the
 starting scales of the lines of the S and H events, as compute_delta of
-MadFKS.
+MadFKS. For the masses of the shower in the events, read_mc_masses reads
+MCmasses_<shower>.inc of an output and mcatnlo_shower_masses gives the masses
+of an event on the shell of the shower as put_on_MC_mshell of MadFKS.
 """
 
 import re
@@ -551,3 +553,66 @@ def mcatnlo_delta(
         densities=[abs(int(beam)) == 1 for beam in beams],
         **options,
     )
+
+
+def read_mc_masses(path):
+    """The masses of the shower of MCmasses_<shower>.inc of an aMC@NLO output
+    (SubProcesses), the mcmass of fill_MC_mshell of MadFKS, as {PDG code:
+    mass} for the absolute PDG codes."""
+    masses = {}
+    with open(path) as f:
+        for line in f:
+            found = re.match(r"\s*mcmass\((\d+)\)\s*=\s*(\S+)", line)
+            if found:
+                masses[int(found.group(1))] = _fortran_numbers(found.group(2))[0]
+    return masses
+
+
+def mcatnlo_shower_masses(pdgs, masses, mc_masses, incoming=2, i_fks=None, j_fks=None):
+    """The masses of an event of MC@NLO on the shell of the shower, as
+    put_on_MC_mshell of add_write_info.f of MadFKS gives them.
+
+    Gluons, quarks up to the bottom and leptons that are massless in MadGraph
+    take the mass of the shower, the other particles keep theirs. In an H
+    event i takes the mass xmi of the shower of its flavor and j its own xmj
+    (that of MadGraph for a heavy quark, zero for a photon). The masses of
+    the generation (emass of MadFKS) are those, with massless incoming
+    partons, a massless i and xmi + xmj for a final-state j (zero for an
+    incoming one).
+
+    Args:
+        pdgs: the PDG codes of the event, the Born for an S event.
+        masses: the masses of MadGraph of its particles.
+        mc_masses: the masses of the shower by the absolute PDG code
+            (read_mc_masses).
+        incoming: the number of incoming particles.
+        i_fks, j_fks: the positions (from 0) of i and j of an H event, None
+            for an S event.
+
+    Returns:
+        (generation, written): the masses of the generation and those the
+        event file takes (xmcmass of MadFKS, before getxmss_madfks lowers
+        an incoming one).
+    """
+
+    def shower_mass(pdg, mass):
+        code = abs(int(pdg))
+        if mass == 0.0 and (code == 21 or 1 <= code <= 5 or 11 <= code <= 16):
+            return mc_masses.get(code, 0.0)
+        return mass
+
+    written = [shower_mass(pdg, mass) for pdg, mass in zip(pdgs, masses)]
+    generation = [0.0 if k < incoming else mass for k, mass in enumerate(written)]
+    if i_fks is not None:
+        code_i, code_j = abs(int(pdgs[i_fks])), abs(int(pdgs[j_fks]))
+        xmi = mc_masses.get(code_i, 0.0)
+        if code_j in (1, 2, 3, 21) or (code_j in (4, 5) and masses[j_fks] == 0.0):
+            xmj = mc_masses.get(code_j, 0.0)
+        elif code_j == 22:
+            xmj = 0.0
+        else:
+            xmj = masses[j_fks]
+        written[i_fks], written[j_fks] = xmi, xmj
+        generation[i_fks] = 0.0
+        generation[j_fks] = xmi + xmj if j_fks >= incoming else 0.0
+    return generation, written

@@ -22,9 +22,11 @@ shower scale of the event as SCALUP and the alpha of QED of the model as
 AQEDUP. The LHE file has IDWTUP -4, the
 #aMCatNLO line of MadFKS after the particles of every event (1 for S, 2 for
 H events, with i_fks and j_fks) and the <MCatNLOMatching> block that the
-shower interface of MG5aMC reads. The events keep the masses of the param
-card, where MadFKS puts the partons on the mass shells of the shower
-(MCmasses_<shower>.inc).
+shower interface of MG5aMC reads. The events are on the masses of the
+shower (MCmasses_<shower>.inc) as put_on_MC_mshell of MadFKS puts them: each
+event regenerated at its random numbers with the masses of its flavors, then
+the radiated pair of an H event and the incoming partons on their masses,
+the event of MadGraph where that fails (mass_shell).
 
 A point is a Born of the channel and the variables of the radiation, which
 every FKS configuration shares. The Born mapping is that of the channel
@@ -188,6 +190,7 @@ class MCatNLOSubprocessIntegrand:
             mcatnlo_shower_scale,
             mcatnlo_spin_vector,
             mcatnlo_subtraction,
+            read_mc_masses,
         )
 
         self.name = os.path.basename(os.path.normpath(directory))
@@ -235,12 +238,23 @@ class MCatNLOSubprocessIntegrand:
         )
         leptonic = beams == (0, 0)
         self.beams = beams
+        self.leptonic = leptonic
+        self.beam_energies = (real(run_card["ebeam1"]), real(run_card["ebeam2"]))
+        # the masses of the shower of the events (put_on_MC_mshell)
+        self.mc_masses = read_mc_masses(
+            os.path.join(
+                os.path.dirname(os.path.normpath(directory)),
+                f"MCmasses_{self.shower}.inc",
+            )
+        )
         # one Born for all configurations: the bound of the cuts on s_hat is
         # the lower bound of the incoming emitters and the shift of s_hat
         cuts = born_cuts(born_pdgs, run_card)
         floor = 0.0
         if cuts is not None and not leptonic:
             floor = ms.fks_sqrt_s_hat_min(cuts, masses[self.incoming :])
+        self.s_hat_floor = floor
+        self.xi_sampling = check_xi_sampling(xi_sampling)
         channels = self.provider.channels()
         mappings = [
             ms.PhaseSpaceMapping(
@@ -520,7 +534,7 @@ class MCatNLOSubprocessIntegrand:
         generator_integrand) on the VEGAS grid or the flow and the virtual
         trick of an integration with the same prefix, the subprocesses of its
         events from offset on in the LHECompleter of the run
-        (lhe_subprocesses)."""
+        (lhe_subprocesses), on the masses of the shower (mass_shell)."""
         ms = madspace()
         adaptive_map = flow
         if flow is None:
@@ -535,9 +549,99 @@ class MCatNLOSubprocessIntegrand:
             min_virtual_fraction=min_fraction,
             events=True,
             subprocess_offset=offset,
+            mass_shell=self.mass_shell(channel),
         )
         generator.initialize_globals(context)
         return generator
+
+    def mass_shell(self, channel, mc_masses=None):
+        """The MCatNLOMassShell of the events of a channel, as
+        put_on_MC_mshell of MadFKS puts them on the masses of the shower of
+        MCmasses_<shower>.inc (or mc_masses, {absolute PDG code: mass}; an
+        empty one keeps the masses of MadGraph): one mass set per flavor of
+        the Born with the Born mapping of the channel at the masses of the
+        generation of its S event, and per FKS configuration and real flavor
+        with an FKSMapping of the Born mapping at the masses of the
+        generation of its H event, the same mapping as the kinematics of the
+        configuration but for the masses (mcatnlo_shower_masses of
+        madspace.nlo.mcatnlo). Sets with the same masses are one."""
+        from madspace.nlo.mcatnlo import mcatnlo_shower_masses
+
+        ms = madspace()
+        data = self.configurations
+        incoming = self.incoming
+        masses_mc = self.mc_masses if mc_masses is None else mc_masses
+        topology = self.born_channels[channel]
+        shift = self.s_hat_floor**2 if self.s_hat_floor > 0 else None
+        mappings, mc_rows, mg_rows, sets = [], [], [], {}
+
+        def born_mapping(masses):
+            return ms.PhaseSpaceMapping(
+                born_topology(masses, incoming, topology),
+                self.energy,
+                leptonic=self.leptonic,
+                s_hat_shift=shift,
+            )
+
+        def add(key, build, written, mg):
+            if key not in sets:
+                sets[key] = len(mappings)
+                mappings.append(build())
+                mc_rows.append(list(written))
+                mg_rows.append(list(mg))
+            return sets[key]
+
+        s_sets = []
+        born_mg = list(self.born_masses) + [0.0]
+        for flavor in data["born_flavors"]:
+            generation, written = mcatnlo_shower_masses(
+                flavor, self.born_masses, masses_mc, incoming
+            )
+            s_sets.append(
+                add(
+                    ("S", tuple(generation), tuple(written)),
+                    lambda g=generation: born_mapping(g),
+                    written + [0.0],
+                    born_mg,
+                )
+            )
+        real_masses = self.h_event_scale.real_masses()
+        h_sets = []
+        for c, configuration in enumerate(data["configurations"]):
+            i_fks, j_fks = configuration["i_fks"] - 1, configuration["j_fks"] - 1
+            mg = list(real_masses[c])
+            row = []
+            for flavor in data["real_flavors"][configuration["real_me"] - 1]:
+                generation, written = mcatnlo_shower_masses(
+                    flavor, mg, masses_mc, incoming, i_fks, j_fks
+                )
+                born = generation[:i_fks] + generation[i_fks + 1 :]
+                row.append(
+                    add(
+                        ("H", i_fks, j_fks, tuple(born), tuple(written), tuple(mg)),
+                        lambda b=born, i=i_fks, j=j_fks: ms.FKSMapping(
+                            born_mapping(b),
+                            i,
+                            j,
+                            self.s_hat_floor**2,
+                            "asymmetric",
+                            [],
+                            self.xi_sampling,
+                        ),
+                        written,
+                        mg,
+                    )
+                )
+            h_sets.append(row)
+        return ms.MCatNLOMassShell(
+            mappings,
+            mc_rows,
+            mg_rows,
+            s_sets,
+            h_sets,
+            self.dimension,
+            *self.beam_energies,
+        )
 
     def lhe_subprocesses(self, process_id=1):
         """The SubprocArgs of the LHECompleter of the events of the

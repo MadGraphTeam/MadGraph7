@@ -285,6 +285,7 @@ add_library(
     src/nlo/mcatnlo_counterterm.cpp
     src/nlo/mcatnlo_integrand.cpp
     src/nlo/mcatnlo_delta.cpp
+    src/nlo/mcatnlo_mass_shell.cpp
     src/nlo/mcatnlo_scale.cpp
     src/nlo/mcatnlo_subtraction.cpp
     src/phasespace/phasespace.cpp

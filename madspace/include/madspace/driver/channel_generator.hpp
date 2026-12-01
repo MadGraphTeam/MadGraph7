@@ -528,6 +528,7 @@ private:
         int matrix_element;
         int shower_scale;
         int dipole_scales;
+        int masses;
         int random, rest;
     };
 

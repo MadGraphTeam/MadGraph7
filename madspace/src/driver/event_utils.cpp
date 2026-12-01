@@ -57,6 +57,7 @@ void madspace::copy_channel_event(
     bool has_alphas_scales = out_particle_flags & ParticleRecord::f_alphas_scales;
     bool has_ladder = out_particle_flags & ParticleRecord::f_pdf_ladder;
     bool has_dipole_scales = out_particle_flags & ParticleRecord::f_dipole_scales;
+    bool has_shower_masses = out_particle_flags & ParticleRecord::f_shower_masses;
     bool channel_has_alphas_scales =
         in_particle_flags & ParticleRecord::f_alphas_scales;
     bool channel_has_ladder = in_particle_flags & ParticleRecord::f_pdf_ladder;
@@ -117,6 +118,9 @@ void madspace::copy_channel_event(
             particle_out.dipole_scale_anticolor() =
                 particle_in.dipole_scale_anticolor();
         }
+        if (has_shower_masses) {
+            particle_out.shower_mass() = particle_in.shower_mass();
+        }
     }
     for (; i < out_buffer.particle_count(); ++i) {
         auto particle_out = out_buffer.particle(out_index, i);
@@ -138,6 +142,9 @@ void madspace::copy_channel_event(
         if (has_dipole_scales) {
             particle_out.dipole_scale_color() = 0.;
             particle_out.dipole_scale_anticolor() = 0.;
+        }
+        if (has_shower_masses) {
+            particle_out.shower_mass() = 0.;
         }
     }
 }
@@ -210,6 +217,15 @@ void madspace::fill_lhe_event(
                 particle_in.dipole_scale_color();
             lhe_event.particles.at(i).dipole_scale_anticolor =
                 particle_in.dipole_scale_anticolor();
+        }
+    }
+    // the masses on the shell of the shower go with the particles as well
+    bool has_shower_masses = extra_particle_flags & ParticleRecord::f_shower_masses;
+    lhe_event.has_shower_masses = has_shower_masses;
+    if (has_shower_masses) {
+        for (std::size_t i = 0; i < lhe_event.particles.size(); ++i) {
+            lhe_event.particles.at(i).shower_mass =
+                buffer.particle(event_index, i).shower_mass();
         }
     }
     lhe_completer.complete_event_data(
