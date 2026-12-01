@@ -6,6 +6,7 @@ description: "Every command of pyamplicol and every option, with the run-card fi
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Command-line options
+{: .no_toc }
 
 This page lists every command of `pyamplicol` and every option, with the
 run-card field the option sets and its default. The workflow, with an

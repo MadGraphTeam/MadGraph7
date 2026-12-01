@@ -68,7 +68,7 @@ earlier build is converted.
   [Troubleshooting](troubleshooting.md)). This includes development builds
   that called themselves 1.0.3 and builds of the first position of the tag
   `v1.0.3`, which was moved once before publication.
-- **Move off the eager execution mode.** It is being deprecated; what it does
+- **Move off the eager execution mode.** It is deprecated; what it does
   not serve is a typed error. Use `recurrence`, `compiled` or `on-the-fly`.
 - **A refused one-loop point no longer raises.** The default of `on_failure`
   changed from `"raise"` to `"best-effort"` (below). Code that caught

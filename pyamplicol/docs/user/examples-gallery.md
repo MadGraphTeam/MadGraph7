@@ -84,7 +84,7 @@ Each card generates a small process; inspect the result with
 | `builtin_sm_adjoint_fft.toml` | five gluons at full color in the adjoint FFT basis |
 | `builtin_sm_heft.toml` | `g g > H g g` in the shipped scalar HEFT model, one effective insertion (`HIG = 1`) |
 | `builtin_sm_on_the_fly.toml` | an on-the-fly (OTF) artifact, which builds its evaluators at the first evaluation |
-| `builtin_sm_eager.toml` | the eager execution mode, which is being retired |
+| `builtin_sm_eager.toml` | the eager execution mode, which is deprecated |
 | `process_set_mixed_multiplicity.toml` | named 2 → 2 and 2 → 3 processes in one artifact |
 | `external_ufo_sm.toml` | a UFO model loaded from its directory; it runs the model's Python code, so use it only for models you trust |
 | `external_json_scalars.toml`, `external_json_scalar_gravity.toml` | JSON models with scalars, a contact interaction and a massless spin-2 particle |

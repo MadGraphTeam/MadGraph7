@@ -98,8 +98,12 @@ correlations. The shipped card `generate_pp_zjj_from_ufo_sm.toml` uses it.
 
 ### Eager
 
-Eager mode is being retired: use recurrence, compiled or on-the-fly for new
-work. It stores a table of calls to the prepared kernels and needs a
+The eager mode is deprecated: it receives no new capability, and what it does
+not serve is refused with a typed error. Use recurrence, compiled or
+on-the-fly for new work.
+{: .warning }
+
+Eager mode stores a table of calls to the prepared kernels and needs a
 prepared bundle; an eager artifact carries the kernels it uses. It refuses,
 with an error that names the modes that serve them:
 

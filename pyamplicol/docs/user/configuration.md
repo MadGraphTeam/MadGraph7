@@ -6,6 +6,7 @@ description: "Every field of a pyAmpliCol run card, table by table: its type, it
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Run card
+{: .no_toc }
 
 A run card is a TOML file that holds the settings of one pyAmpliCol command;
 this page lists every field, table by table, with its type, its default, its
