@@ -429,7 +429,7 @@ resolved = true
 
 The precision fields (`precision`, `arithmetic`) are listed with the runtime
 options; for a tree-level artifact, `precision` sets the digits of the
-evaluation and `arithmetic` the carrier of correlated evaluations
+evaluation and `arithmetic` the arithmetic of correlated evaluations
 (`"arbitrary"` or `"double-double"`).
 
 Table `[evaluation.stability]` accepts only its defaults (an empty `higher`,
@@ -494,12 +494,12 @@ in [Numerical stability](one-loop-stability.md).
 | `reduction_target`<br>number | `1e-5` | The target relative accuracy per point that the backends' acceptance checks follow; finite and positive. Command line: `--reduction-target`. |
 | `reduction_unchecked`<br>boolean | `false` | Reduce without the backends' own acceptance and refusal checks. Command line: `--reduction-unchecked`, `--no-reduction-unchecked`. |
 | `lane_rescue`<br>boolean | `true` | Reduce a lane the backend refuses again in double-double, then in arbitrary precision ([Lane rescue](one-loop-stability.md#lane-rescue)); `false`: the point fails. Command line: `--lane-rescue`, `--no-lane-rescue`. |
-| `arithmetic`<br>string | binary64 | The carrier: `"double"`, `"double-double"` or `"arbitrary"`. Command line: `--arithmetic`. |
-| `precision`<br>integer | the carrier's | Decimal digits: 500 by default with `"arbitrary"`; `"double"` and `"double-double"` take none. Without `arithmetic`, 16 selects binary64 and other values arbitrary precision. Command line: `--precision`. |
+| `arithmetic`<br>string | binary64 | The arithmetic: `"double"`, `"double-double"` or `"arbitrary"`. Command line: `--arithmetic`. |
+| `precision`<br>integer | the arithmetic's default | Decimal digits: 500 by default with `"arbitrary"`; `"double"` and `"double-double"` take none. Without `arithmetic`, 16 selects binary64 and other values arbitrary precision. Command line: `--precision`. |
 | `poles`<br>string | `"all"` | `"all"`, `"none"` (the finite part only), `"uv"` or `"ir"` (the poles split by origin). The finite part is the same under each. Command line: `--poles`. |
 | `on_failure`<br>string | `"best-effort"` | A point that no configured method accepts: `"best-effort"` returns its best value with the status `best-effort`, `"return"` returns it without a value, `"raise"` stops the call. Command line: `--on-failure`. |
 | `threads`<br>integer | none | Native threads of the load and of every evaluation ([Threads](#threads)). Command line: `--threads`. |
-| `kinematics_improvement`<br>string | `"z-shift"` | Move each input point onto exact momentum conservation and exact mass shells in every carrier above binary64: `"z-shift"`, `"rescaling"`, `"projection"` or `"off"` ([Kinematics improvement](one-loop-stability.md#kinematics-improvement)). Trees and loops. Command line: `--kinematics-improvement`. |
+| `kinematics_improvement`<br>string | `"z-shift"` | Move each input point onto exact momentum conservation and exact mass shells in every arithmetic above binary64: `"z-shift"`, `"rescaling"`, `"projection"` or `"off"` ([Kinematics improvement](one-loop-stability.md#kinematics-improvement)). Trees and loops. Command line: `--kinematics-improvement`. |
 | `kinematics_improvement_binary64`<br>boolean | `false` | Also improve the points of binary64 evaluations. Command line: `--kinematics-improvement-binary64`, `--no-kinematics-improvement-binary64`. |
 
 `reduction_unchecked = true` is a timing mode: a served value can be far off
@@ -665,7 +665,7 @@ Without `evaluation.artifact` the card's own request is checked.
 |---|---|---|
 | `points`<br>integer | `3` | Seeded phase-space points per process. Command line: `--points`. |
 | `seed`<br>integer | none | Seed of the first point. Unset: `generation.validation.seed`. Command line: `--seed` (`check`). |
-| `precision`<br>string | `"auto"` | `"auto"`: binary64 first, double-double for a row binary64 does not pass, arbitrary precision for a Born-interfered row double-double does not pass. Or one carrier alone: `"double"`, `"double-double"`. Command line: `--precision` (`check`). |
+| `precision`<br>string | `"auto"` | `"auto"`: binary64 first, double-double for a row binary64 does not pass, arbitrary precision for a Born-interfered row double-double does not pass. Or one arithmetic alone: `"double"`, `"double-double"`. Command line: `--precision` (`check`). |
 | `arbitrary_digits`<br>integer | none (64) | Digits of the arbitrary-precision step of `"auto"`. Command line: `--arbitrary-digits`. |
 | `tolerance`<br>number | none | The factor $$K$$ of the rule that a row passes when its residue $$R \lt K P$$, with $$P$$ its physical reference. Unset: `evaluation.reduction_target` (`1e-5`). The generation-time probes use it too. Command line: `--tolerance`. |
 | `model`<br>string | none | The model to regenerate the request from. Unset: `model.source`, or for an artifact the source it records, which must match the stored model. Command line: `--model` (`check`). |

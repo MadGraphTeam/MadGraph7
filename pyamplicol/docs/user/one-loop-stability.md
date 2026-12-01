@@ -83,7 +83,8 @@ loop_sm = ModelSource.from_path("loop_sm", restriction="no_widths")
 generate("g g > t t~ [QCD]", "artifacts/stability_ttx", model=loop_sm,
          mode="replace")
 runtime = Runtime.load("artifacts/stability_ttx")
-recommended = VirtualStabilityChecks(1, True, rescaled=True)
+recommended = VirtualStabilityChecks(rotations=1, reduction_direction=True,
+                                     rescaled=True)
 result = runtime.evaluate([point(173.0)], mu_r2=1000**2,
                           stability_checks=recommended)
 estimate = result.stability[0]
@@ -155,7 +156,7 @@ the target.
 Evaluate in a higher arithmetic: `arithmetic="double-double"` (106 bits,
 about 32 digits) or `arithmetic="arbitrary"` with `precision=` digits (default 500).
 The same is `--arithmetic` and `--precision` on the command line and
-`arithmetic` and `precision` in `[evaluation]`. These carriers run
+`arithmetic` and `precision` in `[evaluation]`. These arithmetics use
 pyAmpliCol's own Symbolica key, without a personal license
 ([Symbolica and licensing](symbolica-and-licensing.md)). Both cost more
 than binary64: use them for the points the checks flag, or let a rescue
@@ -243,7 +244,7 @@ custom = VirtualRescuePolicy((
 
 | `VirtualRescueLevel` field | Default | Meaning |
 |---|---|---|
-| `arithmetic`, `precision` | (required); 500 digits for `"arbitrary"` | the carrier of the level |
+| `arithmetic`, `precision` | (required); 500 digits for `"arbitrary"` | the arithmetic of the level |
 | `rotations` | one fixed rotation | a number of default rotations, or rotations as text, e.g. `"euler:0.1,0.2,0.3"` |
 | `reduction_check` | `"rescaled"` | `"none"`, `"reversed"` or `"rescaled"` |
 | `target`, `metric` | `1e-5`, `"relative"` | the target on the estimate: `"relative"` per sector, `"finite"` on the finite part, or `"scale"` ($$E \le \text{target} \times S$$, for values that may vanish) |
@@ -480,8 +481,8 @@ keeps every point ([Command-line options](../reference/command-line.md)).
 
 - The rescue policy exists in Python only (`VirtualRescuePolicy`); the command
   line, the run card and the C, C++, Fortran and Rust interfaces return the
-  estimate and leave a re-evaluation in higher precision to the caller; it does
-  not apply to resolved or correlated calls.
+  estimate and leave a re-evaluation in higher precision to the caller. It
+  does not apply to resolved or correlated calls.
 - An artifact whose loop numerators exceed rank $$N+2$$ over $$N$$
   propagators (three or more insertions of effective operators) is
   reduced by TIRust alone, and its values carry no correctness claim.
