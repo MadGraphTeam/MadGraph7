@@ -1,13 +1,14 @@
 # SPDX-License-Identifier: 0BSD
 from __future__ import annotations
 
+import contextlib
 import importlib
 import inspect
 import math
 import os
 import time
 import weakref
-from collections.abc import Callable, Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from decimal import Decimal
 from fractions import Fraction
@@ -208,6 +209,52 @@ def _get_benchmark_factory() -> BenchmarkFactory:
             ("pyamplicol.benchmarking", "pyamplicol.benchmark"),
         ),
     )
+
+
+def _with_model_source(
+    config: GenerationConfig | RunConfig | ConfigResolution | None,
+    model: ModelSource | _pyamplicol.CompiledModel | None,
+) -> GenerationConfig | RunConfig | ConfigResolution | None:
+    """``config`` whose ``[model]`` section names ``model``, the source a
+    generation call was given: the artifact records the model it was
+    generated from (``check``, ``append`` and a regeneration read that
+    record), not the configuration's default. A configuration that already
+    names that source, a compiled model object and a configuration without a
+    ``[model]`` section are returned as they are."""
+
+    if not isinstance(model, ModelSource):
+        return config
+
+    def named(run: RunConfig) -> RunConfig:
+        try:
+            if ModelSource.from_config(run.model) == model:
+                return run
+        except (ModelError, ValueError, OSError):
+            pass
+        if model.kind == "built-in-sm":
+            source, restriction = "built-in-sm", None
+        elif model.kind == "built-in-sm-heft":
+            source, restriction = "built-in-sm-heft", model.restriction
+        else:
+            source = os.fspath(cast(Path, model.path))
+            restriction = model.restriction
+        return replace(
+            run,
+            model=replace(
+                run.model,
+                source=source,
+                restriction=None if restriction is None else os.fspath(restriction),
+                simplify=model.simplify,
+            ),
+        )
+
+    if isinstance(config, ConfigResolution):
+        return replace(
+            config, requested=named(config.requested), effective=named(config.effective)
+        )
+    if isinstance(config, RunConfig):
+        return named(config)
+    return config
 
 
 def _process_set(
@@ -517,6 +564,24 @@ class Generator:
             self._backend = _get_generator_factory()(self._config, self._progress)
         return self._backend
 
+    @contextlib.contextmanager
+    def _call_settings(self) -> Iterator[Callable[[], None]]:
+        """The settings one call adds to this generator's configuration (an
+        expression's MG5_aMC settings, the model given to ``generate``) hold
+        for that call only: the caller calls the yielded function once they
+        are applied; if they changed the configuration, the configuration
+        and its backend are afterwards the ones the generator had before.
+        A call that adds none keeps what it resolved (its resources and
+        backend), as before."""
+
+        kept = (self._config, self._backend)
+        applied: list[object] = []
+        try:
+            yield lambda: applied.append(self._config)
+        finally:
+            if (applied[0] if applied else self._config) is not kept[0]:
+                self._config, self._backend = kept
+
     def _translate(
         self,
         processes: ProcessSet | ProcessRequest | str | Iterable[ProcessRequest | str],
@@ -563,11 +628,13 @@ class Generator:
 
         from pyamplicol._internal.symbolica_log import capture
 
-        processes = self._translate(processes)
-        process_set = _process_set(processes)
-        self._resolve_generation_resources()
-        with capture("plan") as captured:
-            result = self._implementation().plan(process_set, model=model)
+        with self._call_settings() as applied:
+            processes = self._translate(processes)
+            applied()
+            process_set = _process_set(processes)
+            self._resolve_generation_resources()
+            with capture("plan") as captured:
+                result = self._implementation().plan(process_set, model=model)
         if captured.where == "plan":
             # This call owned the capture (an enclosing one reports its own).
             for warning in captured.warnings():
@@ -634,10 +701,34 @@ class Generator:
     ) -> GenerationResult:
         if mode not in ("error", "append", "replace"):
             raise ValueError("generation mode must be 'error', 'append', or 'replace'")
+        started = time.perf_counter()
+        with self._call_settings() as applied:
+            processes = self._translate(processes)
+            recorded = _with_model_source(self._config, model)
+            if recorded is not self._config:
+                self._config, self._backend = recorded, None
+            applied()
+            return self._generate_translated(
+                processes,
+                output,
+                model=model,
+                mode=mode,
+                correlators=correlators,
+                started=started,
+            )
+
+    def _generate_translated(
+        self,
+        processes: ProcessSet | ProcessRequest | str | Iterable[ProcessRequest | str],
+        output: os.PathLike[str] | str,
+        *,
+        model: ModelSource | _pyamplicol.CompiledModel | None,
+        mode: Literal["error", "append", "replace"],
+        correlators: _pyamplicol.CorrelatorConfig | None,
+        started: float,
+    ) -> GenerationResult:
         from pyamplicol.generation.progress import record_phase
 
-        started = time.perf_counter()
-        processes = self._translate(processes)
         destination = Path(os.fspath(output)).expanduser().resolve(strict=False)
         appending = mode == "append" and destination.is_dir()
         process_set = _process_set(
