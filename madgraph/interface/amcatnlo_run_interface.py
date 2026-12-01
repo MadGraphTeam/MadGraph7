@@ -2056,11 +2056,18 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                 self.run_card[name] = value
 
     def negweight_settings(self):
-        """negweight_settings for this process and its current cards."""
-        p_dirs = [d for d in open(pjoin(self.me_dir, 'SubProcesses', 'subproc.mg'))
-                  .read().split('\n') if d]
-        return negweight_settings(pjoin(self.me_dir, 'Cards', 'FKS_params.dat'), self.run_card,
-                                  [pjoin(self.me_dir, 'SubProcesses', d) for d in p_dirs])
+        """negweight_settings for this process and its current cards; without
+        a process, those of the run_card with the defaults of FKS_params.dat
+        (as RunCardNLO.update_negweight_carriers)."""
+        me_dir = getattr(self, 'me_dir', None)
+        fks_params, p_dirs = None, []
+        if me_dir:
+            fks_params = pjoin(me_dir, 'Cards', 'FKS_params.dat')
+            subproc = pjoin(me_dir, 'SubProcesses', 'subproc.mg')
+            if os.path.isfile(subproc):
+                p_dirs = [pjoin(me_dir, 'SubProcesses', d)
+                          for d in open(subproc).read().split('\n') if d]
+        return negweight_settings(fks_params, self.run_card, p_dirs)
 
     def mint_fold_string(self, job):
         """The folding of a step-1 or generation job: the one of
