@@ -383,7 +383,7 @@ zero. The scheme refuses an external particle with a width
 (`cms-external-width`: use `external_widths = "zero"`), a width-carrying
 particle whose mass is not an external parameter (`cms-internal-mass`, for
 example the W of `loop_sm`: fix `WW = "0"`), and a few model constructions
-listed on [Refusals and errors](../reference/refusals-and-errors.md).
+listed on [Refusals and errors](../reference/refusals-and-errors.md#widths-and-the-mass-scheme).
 
 The zero-width limit of the complex-mass scheme is not the real on-shell
 scheme: it keeps the absorptive parts of the renormalization constants. A
@@ -543,7 +543,7 @@ Every refusal key with its remedy is on
 
 - [Spin and color correlations](correlations.md): correlated virtual
   corrections and loop-induced processes.
-- [Run card](configuration.md): every `[loop]`, `[process]` and `[evaluation]`
+- [Run card](configuration.md#one-loop-settings): every `[loop]`, `[process]` and `[evaluation]`
   field.
 - [Python](python-api.md): the one-loop calls in context.
 - [Profiling](profiling-and-benchmarking.md): timing a one-loop artifact.

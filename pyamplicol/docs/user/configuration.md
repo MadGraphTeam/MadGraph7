@@ -396,7 +396,7 @@ give, even an empty one, replaces it as a whole.
 zero width for a colored particle in the trees (`coloured-width`) or a zero
 mass that selects a counterterm's form (`counterterm-parameter-branch`); the
 refusal message holds the line to paste
-([Refusals and errors](../reference/refusals-and-errors.md)).
+([Refusals and errors](../reference/refusals-and-errors.md#counterterm-parameters)).
 
 ## Evaluation card
 

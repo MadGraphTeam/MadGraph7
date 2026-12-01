@@ -159,7 +159,7 @@ pyamplicol config resolve run.toml
 
 The line `generation.validation.post build` should read `no` unless you
 asked for `--post-build-validation`
-([Run card](configuration.md)).
+([Run card](configuration.md#generation-validation)).
 
 ### Symbolica license or restricted-mode messages
 
@@ -351,7 +351,7 @@ A request in the complex-mass scheme is refused with a key starting with
 external particle with a width (`cms-external-width`: set `[loop]
 external_widths = "zero"`) or a massive b quark in the five-flavor
 electroweak models (`cms-five-flavour-massive-b`). Each key and its remedy is
-in [Refusals and errors](../reference/refusals-and-errors.md).
+in [Refusals and errors](../reference/refusals-and-errors.md#widths-and-the-mass-scheme).
 
 ## Profiling campaigns
 

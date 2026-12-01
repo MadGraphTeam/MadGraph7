@@ -17,8 +17,8 @@ to read the tables.
 To compare many processes, color treatments and execution modes in one
 reproducible report, use a [profiling campaign](profiling-campaigns.md).
 Every option of `profile` is listed in
-[Command-line options](../reference/command-line.md), and every
-`[benchmark]` field in [Run card](configuration.md).
+[Command-line options](../reference/command-line.md#profile), and every
+`[benchmark]` field in [Run card](configuration.md#profiling-card).
 
 ## First profile
 
@@ -420,7 +420,7 @@ times a tree-level artifact.
   accuracy controls of one-loop values.
 - [Execution modes and backends](generation-modes-and-evaluators.md): what
   makes a process faster to evaluate.
-- [Command-line options](../reference/command-line.md): every option of
+- [Command-line options](../reference/command-line.md#profile): every option of
   `profile`.
 - [Benchmark reports](../performance_reports/README.md): the published
   measurements.

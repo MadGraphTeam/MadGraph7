@@ -441,4 +441,4 @@ gluons each generation takes a while.
 - [Evaluating matrix elements](runtime-and-selectors.md): selections at evaluation.
 - [Profiling](profiling-and-benchmarking.md): time an artifact.
 - [Process artifacts and portability](artifacts-and-portability.md): what an artifact holds and where it runs.
-- [Run card](configuration.md): every `[evaluator]` and `[generation]` field.
+- [Run card](configuration.md#execution-mode-and-evaluator-backend): every `[evaluator]` and `[generation]` field.

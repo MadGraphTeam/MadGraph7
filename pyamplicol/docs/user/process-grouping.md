@@ -488,7 +488,7 @@ subprocesses. The file is checked against its size and SHA-256 in
 ## See also
 
 - [Processes](processes.md): expansion, IDs and run-time selection.
-- [Command-line options](../reference/command-line.md): `generate` and
+- [Command-line options](../reference/command-line.md#generate): `generate` and
   `group-processes`.
 - [UMAMI and MadSpace](umami-api.md): the export of members.
-- [Run card](configuration.md): the `[process]` grouping fields.
+- [Run card](configuration.md#processes-and-multiparticles): the `[process]` grouping fields.

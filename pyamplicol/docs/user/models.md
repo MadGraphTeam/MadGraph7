@@ -455,6 +455,6 @@ on the model first to prepare ahead.
   multiparticle labels.
 - [UFO model coverage](ufo-model-coverage.md): every accepted and refused UFO
   feature.
-- [Run card](configuration.md): every field of `[model]`.
+- [Run card](configuration.md#model): every field of `[model]`.
 - [Execution modes and backends](generation-modes-and-evaluators.md): which
   modes need prepared kernels.

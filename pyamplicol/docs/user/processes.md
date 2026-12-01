@@ -458,6 +458,6 @@ Every refusal key is listed on
   of flavors.
 - [Evaluating matrix elements](runtime-and-selectors.md): momenta, selectors
   and parameters.
-- [Run card](configuration.md): every field of `[process]`.
-- [Command-line options](../reference/command-line.md): `generate` and
+- [Run card](configuration.md#processes-and-multiparticles): every field of `[process]`.
+- [Command-line options](../reference/command-line.md#generate): `generate` and
   `model processes`.

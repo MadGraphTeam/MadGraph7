@@ -292,4 +292,4 @@ that match each layout.
 - [Evaluating matrix elements](runtime-and-selectors.md): helicity and color-flow selection.
 - [Execution modes and backends](generation-modes-and-evaluators.md): which modes serve which accuracy.
 - [Spin and color correlations](correlations.md#color-accuracy): color accuracy of correlations.
-- [Run card](configuration.md): every `[color]` field.
+- [Run card](configuration.md#color): every `[color]` field.
