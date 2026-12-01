@@ -130,13 +130,11 @@ later program ([Saving an OTF warm cache](generation-modes-and-evaluators.md#sav
 ## Execution modes and LC layouts on `u u~ > Z + 6g`
 
 These cards are performance workloads: the process has 720 LC color flows.
-Run each as a generation, then a profile of its process, named by the stable
-ID of the card's `[process]` entry:
+Run each as a generation, then a profile:
 
 ```sh
 pyamplicol generate --card qq_z6g_recurrence_jit_o2.toml
-pyamplicol profile --card qq_z6g_recurrence_jit_o2.toml \
-  --process uubar_Z_6g_recurrence
+pyamplicol profile --card qq_z6g_recurrence_jit_o2.toml
 ```
 
 | Card | What it shows |
