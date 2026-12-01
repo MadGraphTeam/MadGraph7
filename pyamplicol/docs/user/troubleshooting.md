@@ -126,7 +126,9 @@ request removed every diagram; the message names the setting to relax.
 
 ```text
 recurrence generation requires a prepared model kernel pack; run: pyamplicol
-model compile .../sm.json MODEL.pyamplicol-model --backend jit
+model compile .../sm.json MODEL.pyamplicol-model --backend jit and generate
+from MODEL.pyamplicol-model, or generate without one in the compiled mode
+(--execution-mode compiled, evaluator.execution_mode = "compiled")
 ```
 
 The recurrence, eager and on-the-fly execution modes run on a prepared model
