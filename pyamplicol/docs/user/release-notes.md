@@ -75,8 +75,8 @@ needed.
 - A `Generator` keeps the model and expression settings of one call for that
   call only; in 1.0.3, plain calls after a `[QCD]` call ran at one loop.
 - `profile --card` works with the shipped `u u~ > Z + 6g` cards; 1.0.3 stopped with "no readable validation point".
-  `profile --process` takes an expression in any leg order, or an alias, with
-  points in that order, as `evaluate`.
+  `profile --process` takes an expression in any leg order, with points in
+  that order, as `evaluate`.
 - `BenchmarkRunner(config).run(path)` applies `evaluation.threads` to a
   one-loop artifact it loads.
 - `model compile` and `CompiledModel.write` no longer append
