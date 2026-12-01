@@ -34,7 +34,10 @@ class TestNLOFrameRouting(unittest.TestCase):
                      f'output standalone_fortran --fks --limits {output}'
                      + (' --me_exporter=mg7' if backend else '')):
             offload.TestNLORealFortranOracle._run(cmd, line)
-        sub = next((output/'SubProcesses').glob('P*'))
+        # The FKS directory, not one of the PMM_* MadMatrix real directories
+        # --me_exporter=mg7 adds next to it (glob order is arbitrary).
+        sub = next(p for p in sorted((output/'SubProcesses').glob('P*'))
+                   if not p.name.startswith('PMM_'))
         source = (root/'tests/input_files/nlo_frame_driver.f').read_text()
         # The reference always uses native Fortran, also in the offloaded test.
         source = source.replace('call smatrix_real_frame(', 'call frame_native_real(')
@@ -80,6 +83,21 @@ class TestNLOFrameRouting(unittest.TestCase):
         subprocess.check_call(['make', 'fks_phase_space_data.o'], cwd=sub)
         for source, target in (('boost_to_frame.f', 'frame_boost.o'), ('driver_vec.f', 'frame_vec.o')):
             subprocess.check_call(flags+['-c', source, '-o', target], cwd=sub)
+        runtime_objects = []
+        if native_objects:
+            # boost_to_frame.f routes the Born through sborn_native and
+            # sborn_sf_native, and the native context activation syncs the
+            # tables; all three live in mc_native_runtime.f (which needs
+            # mc_native_props.f). A full FKS build links them through
+            # BORN_SUPPORT_OBJECTS; here they are compiled with function
+            # sections like native_context_probe.o, so the linker drops the
+            # MC-only paths this probe never reaches (GNU ld --gc-sections
+            # cannot drop anything from a single .text section).
+            for source, target in (('mc_native_runtime.f', 'native_runtime_probe.o'),
+                                   ('mc_native_props.f', 'native_props_probe.o')):
+                subprocess.check_call(flags+['-ffixed-line-length-none', '-I.',
+                                             '-c', source, '-o', target], cwd=sub)
+                runtime_objects.append(target)
         (sub/'frame_lo2.f').write_text('\n'.join(
             (root/'Template/NLO/SubProcesses/ewsudakov_functions_dummy.f').read_text().splitlines()[:16])+'\n')
         subprocess.check_call(flags+['-c', 'frame_lo2.f', '-o', 'frame_lo2.o'], cwd=sub)
@@ -87,7 +105,7 @@ class TestNLOFrameRouting(unittest.TestCase):
                                      '-o', 'frame_rest.o'], cwd=sub)
         subprocess.check_call(['gfortran', offload.native_section_link_flag(), '-o', 'frame_pipeline', *objects,
                                'fks_phase_space_data.o', 'frame_lo2.o', 'frame_rest.o', 'frame_boost.o',
-                               'frame_vec.o', '-L../../lib', '-ldhelas', '-lmodel',
+                               'frame_vec.o', *runtime_objects, '-L../../lib', '-ldhelas', '-lmodel',
                                *bridge_flags, *native_flags], cwd=sub)
 
         def point(vectors, masses):

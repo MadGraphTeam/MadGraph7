@@ -55,8 +55,14 @@
             enddo
             nfksprocess=1
             call smatrix_real_frame(p(:,:,l),ref)
+C The lane path (amplitudes_ivec -> sborn_amp_vec) sums the Born over this
+C executable's GOODHEL table. With the native Born provider, sborn_amp_frame
+C takes the Born from the provider and never runs this executable's sborn_amp,
+C so GOODHEL stays undiscovered and every lane Born is zero. The saved variant
+C runs the local sborn_amp: it discovers the helicities, sets calculatedborn
+C for the colour links below and fills the per-helicity amplitudes.
             calculatedborn=.false.
-            call sborn_amp_frame(pb(:,:,l),amp2,jamp2,ret,cnt,
+            call sborn_amp_saved_frame(pb(:,:,l),amp2,jamp2,ret,cnt,
      $                           ref,ans,sav)
             spb(:,:,0,l)=pb(:,:,l)
             spb(:,:,1,l)=pb(:,:,l)
@@ -84,8 +90,8 @@ C The caller's common FKS selector must not override the explicit row.
                   if(n.eq.3) cycle
 C Checked scalar links use the framed Born cache; stored links use lane data.
                   calculatedborn=.false.
-                  call sborn_amp_frame(pb(:,:,l),amp2,jamp2,ret,cnt,
-     $                                 ref,ans,sav)
+                  call sborn_amp_saved_frame(pb(:,:,l),amp2,jamp2,ret,
+     $                                 cnt,ref,ans,sav)
                   call sborn_sf_amp_frame(pb(:,:,l),m,n,linkref,
      $                                 ans,cnt,sav,softref)
                   linkcnt=sborn_amp_split_cnt(:,:,:,l)
@@ -98,7 +104,7 @@ C Checked scalar links use the framed Born cache; stored links use lane data.
                enddo
             enddo
             calculatedborn=.false.
-            call sborn_amp_frame(pb(:,:,3-l),amp2,jamp2,ret,cnt,
+            call sborn_amp_saved_frame(pb(:,:,3-l),amp2,jamp2,ret,cnt,
      $                           ref,ans,sav)
             write(*,*) 'FRAME_COL',ifr,l,
      $           maxval(abs(scb_amp_split_cnt(:,:,:
