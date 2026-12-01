@@ -104,8 +104,8 @@ print(f"{estimate.relative:.1e}", [name for name, _ in estimate.checks])
 ```
 
 
-The same checks from the command line, with `points.json` holding the point
-above (`[[[500, 0, 0, 500], [500, 0, 0, -500], ...]]`), and as a run-card table
+The same checks from the command line, with `points.json` holding
+[the point above](command-line-interface.md#evaluate-a-one-loop-artifact), and as a run-card table
 that `evaluate --card`, `Runtime.load(options=...)` and the native interfaces
 read:
 

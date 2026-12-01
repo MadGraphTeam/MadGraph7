@@ -24,7 +24,8 @@ writes every process, alias, group member and color flow of the artifact to
 one file:
 
 ```sh
-pyamplicol generate "u u~ > g g" artifacts/uu_gg --model built-in-sm
+pyamplicol generate "u u~ > g g" artifacts/uu_gg --model built-in-sm \
+  --color-accuracy lc
 pyamplicol export-recurrence artifacts/uu_gg -o uu_gg.json
 ```
 
@@ -424,16 +425,10 @@ platform. Kernels follow the operations of their saved application.
 
 ## Worked example
 
-The process `u u~ > g g` of the built-in Standard Model at leading color has
-two color flows and uses only named formulas. Generate and export it:
-
-```sh
-pyamplicol generate "u u~ > g g" artifacts/uu_gg --model built-in-sm \
-  --color-accuracy lc
-pyamplicol export-recurrence artifacts/uu_gg -o uu_gg.json
-```
-
-Each of the two programs has one run, 16 helicity outputs, 4 amplitudes and
+The file `uu_gg.json` exported in [Export a process](#export-a-process)
+holds the process `u u~ > g g` of the built-in Standard Model at leading
+color. It has two color flows and uses only named formulas. Each of the two
+programs has one run, 16 helicity outputs, 4 amplitudes and
 44 instructions: 4 `clear_amplitude`, 6 `source`, 10 `clear`, 14 `vertex`,
 6 `propagator` and 4 `closure`. An evaluator for it needs these named
 formulas:

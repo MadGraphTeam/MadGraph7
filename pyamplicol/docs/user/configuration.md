@@ -48,13 +48,15 @@ accuracy = "lc"
 output = "artifacts/dd_zg"
 ```
 
-Run the card on its own; its `action` names the command:
+Saved as `dd_zg.toml`, the card runs on its own; its `action` names the
+command:
 
 ```sh
-pyamplicol run.toml
+pyamplicol dd_zg.toml
 ```
 
-The same generation without a card:
+The same generation without a card (after the card, add `--force`: an
+existing artifact is not replaced otherwise):
 
 ```sh
 pyamplicol generate "d d~ > z g" artifacts/dd_zg --model built-in-sm \
@@ -65,7 +67,7 @@ A field you leave out takes the default listed below. To start from a card
 that holds every field with a comment on each, write the template:
 
 ```sh
-pyamplicol config template run.toml
+pyamplicol config template template.toml
 ```
 
 The same file is shipped as
@@ -97,7 +99,7 @@ An override names the field by its dotted path and gives a TOML value; quote
 a string that holds spaces:
 
 ```sh
-pyamplicol generate --card run.toml --set generation.workers=2 \
+pyamplicol generate --card dd_zg.toml --set generation.workers=2 \
   --set generation.mode=replace
 ```
 
@@ -105,7 +107,7 @@ pyamplicol generate --card run.toml --set generation.workers=2 \
 without running anything; it takes `--set` and `--json`:
 
 ```sh
-pyamplicol config resolve run.toml --json
+pyamplicol config resolve dd_zg.toml --json
 ```
 
 A generated artifact (the generated process directory) records both, in
@@ -481,7 +483,8 @@ The settings of a loaded one-loop runtime are keys of `[evaluation]` too.
 Every interface reads them the same way: one by one as an option, a keyword
 or a setter, or together in a runtime-options file, a TOML file with an
 `[evaluation]` table. The example below is shipped as
-[`examples/data/runtime_options.toml`](https://github.com/MadGraphTeam/pyamplicol/blob/main/examples/data/runtime_options.toml):
+[`examples/data/runtime_options.toml`](https://github.com/MadGraphTeam/pyamplicol/blob/main/examples/data/runtime_options.toml),
+`data/runtime_options.toml` in your examples copy:
 
 ```toml
 [evaluation]
@@ -499,8 +502,11 @@ reduction_direction = true
 rescaled = true
 ```
 
+Applied to the artifact `gg_ttx` of
+[One-loop matrix elements](one-loop.md#what-a-result-contains):
+
 ```sh
-pyamplicol evaluate artifacts/gg_tt --card runtime_options.toml --mu-r2 1000000
+pyamplicol evaluate artifacts/gg_ttx --card data/runtime_options.toml --mu-r2 1000000
 ```
 
 What these settings do to the accuracy and the cost of a value is explained

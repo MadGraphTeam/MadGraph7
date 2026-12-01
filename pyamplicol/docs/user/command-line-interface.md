@@ -315,20 +315,19 @@ and a decay refuses cuts.
 
 A one-loop artifact needs the squared renormalization scale $$\mu_R^2$$,
 given as exact text with `--mu-r2`, or one value per point with
-`--mu-r2-file`:
-
-```sh
-pyamplicol generate "g g > t t~ [QCD]" artifacts/gg_tt_loop --model loop_sm \
-  --restriction no_widths
-pyamplicol evaluate artifacts/gg_tt_loop --momenta tt_point.json --mu-r2 1000000
-```
-
-with `tt_point.json` the same 1 TeV point for top quarks of mass 173 GeV:
+`--mu-r2-file`. Here `tt_point.json` holds the same 1 TeV point for top
+quarks of mass 173 GeV:
 
 ```json
 [[[500.0, 0, 0, 500.0], [500.0, 0, 0, -500.0],
   [500.0, 281.47035367867784, 0, 375.2938049049038],
   [500.0, -281.47035367867784, 0, -375.2938049049038]]]
+```
+
+```sh
+pyamplicol generate "g g > t t~ [QCD]" artifacts/gg_tt_loop --model loop_sm \
+  --restriction no_widths
+pyamplicol evaluate artifacts/gg_tt_loop --momenta tt_point.json --mu-r2 1000000
 ```
 
 ```text

@@ -46,6 +46,8 @@ loop_coupling_orders = ["QCD"]
 output = "artifacts/gg_ttx_card"
 ```
 
+Saved as `gg_ttx.toml`, it runs with `pyamplicol gg_ttx.toml`.
+
 `process.loop_induced` decides what happens to a process without a tree-level
 amplitude within the coupling-order limits. `"auto"`, the default, serves a
 request none of whose processes has one as loop-induced (so `g g > h [QCD]` is
@@ -174,8 +176,8 @@ the other attributes. A loop-induced result has the same type: `contribution` is
 the Born fields are empty, and its sectors pair two loop orders. Its poles
 vanish; the computed ones are rounding.
 
-From the command line, with `points.json` holding this point
-(`[[[500, 0, 0, 500], [500, 0, 0, -500], ...]]`):
+From the command line, with `points.json` holding
+[this point](command-line-interface.md#evaluate-a-one-loop-artifact):
 
 ```sh
 pyamplicol evaluate artifacts/gg_ttx --momenta points.json --mu-r2 1000000
@@ -246,9 +248,8 @@ is made.
 ## Check a one-loop request
 
 `pyamplicol check` tests the physics of a request at a few phase-space points.
-The target is a run card, here the card of the first section saved as
-`gg_ttx.toml`, or an artifact, whether generated from a card, the command
-line or Python:
+The target is a run card, such as `gg_ttx.toml`, or an artifact, however
+generated:
 
 ```sh
 pyamplicol check gg_ttx.toml --points 4

@@ -141,13 +141,15 @@ as `requests.json`:
 }
 ```
 
+With `points.json` holding the point above,
+`[[[500, 0, 0, 500], [500, 0, 0, -500], [500, 300, 0, 400], [500, -300, 0, -400]]]`:
+
 ```sh
 pyamplicol evaluate artifacts/gg_correlated_cli --momenta points.json \
   --correlated-requests requests.json
 ```
 
-Here `points.json` holds the point above,
-`[[[500, 0, 0, 500], [500, 0, 0, -500], ...]]`. Vector components in the
+Vector components in the
 request file may be numbers, strings, or `[real, imaginary]` pairs.
 `--resolved` and `--color-flow` do not combine with correlated requests.
 
