@@ -487,7 +487,7 @@ def test_typed_external_model_example_selects_process_local_compiled_jit() -> No
 
 def test_readme_states_current_release_boundary_and_public_surfaces() -> None:
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    status = (ROOT / "docs/user/release-and-support.md").read_text(encoding="utf-8")
+    status = (ROOT / "docs/user/release-notes.md").read_text(encoding="utf-8")
     assert "https://madgraph.org/pyamplicol/" in readme
     assert "https://github.com/MadGraphTeam/pyamplicol/wiki" not in readme
     assert 'pyamplicol generate "g g > t t~" artifacts/tree' in readme
