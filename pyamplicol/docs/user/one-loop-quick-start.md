@@ -148,7 +148,8 @@ here there is one order, $$\alpha_s^3$$ (`QCD^6`). The recommended checks are
 one object:
 
 ```python
-checks = VirtualStabilityChecks(1, True, rescaled=True)
+checks = VirtualStabilityChecks(rotations=1, reduction_direction=True,
+                                rescaled=True)
 checked = runtime.evaluate([point], mu_r2=1000**2, stability_checks=checks)
 print(checked.statuses[0], f"{checked.stability[0].relative:.0e}")
 # success 4e-14

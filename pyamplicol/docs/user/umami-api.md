@@ -165,7 +165,7 @@ coupling powers. The built-in models have no such declaration, so their
 libraries refuse the input with `UMAMI_ERROR_UNSUPPORTED_INPUT` and use the
 saved couplings; a suitable UFO model provides a running coupling.
 `umami_set_parameter("normalization.alpha_s_me_check", ...)` rescales each
-coupling order and refuses a value outside its range ([Models](models.md)).
+coupling order and refuses a value outside its range ([Models](models.md#limits)).
 
 `UMAMI_META_MASSES` holds the saved default masses of the external particles,
 the same for every handle. If you change a mass parameter, change your
