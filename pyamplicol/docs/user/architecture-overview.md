@@ -1,298 +1,221 @@
 ---
-title: "Architecture Overview"
-nav_order: 6
-has_children: true
+title: How pyAmpliCol works
+parent: About
+nav_order: 1
+description: "The path from a model and a process to an evaluated matrix element: generation, the artifact, the runtime and its interfaces, the role of Symbolica, and the papers."
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
+# How pyAmpliCol works
 
-# Architecture Overview
-
-pyAmpliCol turns a model plus one or more process requests into a standalone
-schema-v3 executable artifact. Python owns configuration, model compilation,
-process planning, and artifact generation. Rusticol owns artifact loading,
-physics-aware process selection, optimized f64 tree execution, the one-loop
-runtime and its reductions, profiling, and the native ABI.
-
-This page describes stable public boundaries rather than internal module names.
+pyAmpliCol works in two stages. Generation, written in Python on top of the
+computer-algebra system Symbolica, turns a model and a process request into an
+artifact: a self-contained directory that holds the process ready for
+evaluation. A runtime written in Rust (Rusticol) loads that artifact and
+evaluates its matrix elements, from Python or from native code. This page
+follows that path; each step links to the guide that explains its choices.
 
 ```text
-CLI or typed Python API
+model + process request  (command line, run card or Python)
           │
           ▼
-schema-v1 configuration → model IR and process expansion
+model compilation and process expansion
           │
           ▼
-recurrence / compiled / eager / on-the-fly / one-loop generation
+generation: recurrence, compiled, on-the-fly or eager (tree level),
+            one-loop generation (one-loop and loop-induced)
           │
           ▼
-schema-v3 process artifact → Rusticol runtime
-                                  ├── Python
-                                  ├── C11
-                                  ├── C++17
-                                  ├── Fortran 2008
-                                  └── Rust 2021
+artifact (the generated process directory)
+          │
+          ▼
+runtime ──► Python, C11, C++17, Fortran 2008, Rust 2021, UMAMI
 ```
 
 ## User surfaces
 
-One typed configuration registry drives:
+One set of settings drives every entry point: the TOML run card, the options
+of the command line (with `--set` for any field), and the configuration
+objects of Python, which carry the same names and values. A setting means the
+same thing wherever you give it. The public Python package exports the
+model and process types, the configuration, `generate`, `Runtime`,
+`BenchmarkRunner`, the result types and the documented errors; everything
+else is internal.
 
-- schema-v1 TOML cards;
-- dedicated CLI flags and `--set` overrides;
-- frozen Python configuration dataclasses.
+See [Command line](command-line-interface.md), [Run card](configuration.md)
+and [Python](python-api.md).
 
-The public Python root exports model/process types, configuration, `Generator`,
-`Runtime`, `BenchmarkRunner`, typed results, convenience helpers, and documented
-errors. Generation DAGs, evaluator payloads, Symbolica objects, and artifact
-writer internals remain private.
+## Models
 
-See [Command-Line Interface](command-line-interface.md), [Configuration](configuration.md),
-and [Python API](python-api.md).
+Every model, whether a UFO directory, a JSON model or one of the built-in
+models, is compiled into the same representation before any process is
+planned: particles and antiparticles, spins and statistics, color
+representations, masses and widths, propagators, interactions and their
+tensors. The result exists in two forms:
 
-## Model boundary
+| Form | What it holds | Used by |
+|---|---|---|
+| compiled model (portable JSON) | the model with its exact expressions | every execution mode |
+| prepared model (`.pyamplicol-model`) | the compiled model plus precompiled interaction kernels | the recurrence, on-the-fly and eager execution modes |
 
-The primary portable user input is a serialized JSON model. Trusted UFO and
-JSON sources compile into the same canonical representation before process
-planning. A compiled model records particle/anti-particle relations, spin and
-statistics, color representation, mass and width policy, propagators,
-interactions, exact quantum numbers, and normalized tensors.
+Compilation splits interactions with many legs into smaller kernels and
+removes or merges their redundant internal components. These relations are
+exact for every value of the model parameters. Coefficients stay exact
+symbolic expressions throughout, so that an evaluation in double-double or
+arbitrary precision keeps the cancellations of the full expression.
 
-Two model products have different roles:
+The built-in models (`built-in-sm`, `built-in-sm-heft`) are hand-written and
+fast; they do not define how UFO or JSON models behave. The loop models
+`loop_sm`, `loop_qcd_qed_sm` and `loop_qcd_qed_sm_Gmu` are shipped as UFO
+models. A model feature pyAmpliCol does not support is refused before
+generation with a diagnostic; there is no silent fallback to built-in
+assumptions.
 
-- a portable compiled-model JSON contains model IR and exact expressions;
-- a `.pyamplicol-model` bundle adds one prepared local-kernel backend for
-  recurrence, on-the-fly or eager execution.
+See [Models](models.md) and [UFO model coverage](ufo-model-coverage.md).
 
-When higher-point interactions are split into smaller kernels, model compilation
-also reduces their internal auxiliary currents. It examines every consuming
-kernel and both input orientations: unused components are removed, while
-components with identical or opposite coefficient columns are replaced by the
-corresponding signed sum of producer components. These are exact symbolic
-relations valid for all model parameters, not numerical approximations.
-Physical currents and externally prescribed bases are unchanged. The reduced
-kernels are stored in the compiled/prepared model, so this work is not repeated
-at the first process evaluation.
+## Processes and representatives
 
-Symbolic current weights, propagator phases and projector fractions are kept
-exact during this construction. In particular, multiplying an exact coefficient
-by a complex unit does not round it to binary64. This preserves cancellations
-when the same process output is evaluated with double-double or arbitrary
-precision.
+A multiparticle request such as `p p > Z j j` expands into many concrete
+processes. Processes that differ only by the order of the particles on each
+side of `>` share one stored representative. You select a process by its
+stable identifier or by an expression in your own particle order; the
+runtime finds the matching representative and reorders momenta, helicities,
+color flows and results to your order. No particle crosses `>`, and an
+ambiguous expression is refused with the identifiers it matches.
 
-The hand-written built-in models (`built-in-sm`, `built-in-sm-heft`) are
-compatibility models. Their aliases and optimized kernels do not define generic
-UFO/JSON behavior. The package also ships the loop models `loop_sm`,
-`loop_qcd_qed_sm` and `loop_qcd_qed_sm_Gmu` as UFO sources. Unsupported
-model features fail during preflight with structured diagnostics rather than
-falling back to built-in assumptions.
+See [Processes](processes.md) and [Process grouping](process-grouping.md).
 
-See [Models and Processes](models-and-processes.md).
+## Execution modes
 
-## Process planning and representative reuse
+Four execution modes generate tree-level processes. They produce the same
+kind of artifact and the same results, and differ in how the matrix element
+is computed and in the cost of generation:
 
-A single multiparticle request may expand into many concrete processes.
-Generation retains one evaluator representative per equivalent incoming and
-outgoing permutation class when possible. Stable IDs select representatives;
-readable process expressions select a requested public ordering.
+| Mode | What the artifact holds |
+|---|---|
+| recurrence | schedules of the current recursion over the prepared model's kernels |
+| compiled | evaluators compiled for this process |
+| on-the-fly | a compact seed; the evaluators are built at the first evaluation |
+| eager | compact tables of calls to the prepared model's kernels |
 
-Rusticol resolves a unique side-preserving permutation and remaps momenta,
-particles, helicities, LC flows, reductions, selectors, and resolved metadata
-centrally. No leg crosses `>`, and ambiguous matches fail with their candidate
-stable IDs.
+One-loop and loop-induced requests have a generation of their own, with
+their own result type. The evaluator backend (JIT, C++ or assembly) is a
+separate choice; one-loop generation uses JIT.
 
-See [Process Selection and Permutations](process-selection-and-permutations.md).
+The color treatment shapes what an artifact returns. At leading color (LC)
+it exposes the physical color flows; at next-to-leading color (NLC) and full
+color it returns one contracted value per helicity; a strict or graded
+artifact returns one value per helicity and power of $$1/N_c$$. The summed
+total and the resolved values per helicity and color are two views of the
+same computation: the sum of the resolved values reproduces the total.
 
-## Four tree generation lanes
+See [Execution modes and backends](generation-modes-and-evaluators.md) and
+[Color](color.md).
 
-All tree lanes implement the same public process artifact and runtime result:
+## Artifacts
 
-- **recurrence** writes current-recursion schedules over prepared local
-  kernels;
-- **compiled** writes process-local stage evaluators;
-- **eager** (being deprecated) writes compact DAG invocation tables over prepared
-  local kernels;
-- **on-the-fly** writes a compact process seed and builds the selected query
-  family on first use.
+An artifact holds everything its evaluation needs: the model and process
+metadata, the helicity and color axes, the plans of its execution mode, the
+evaluators or kernels, the configuration and generation records, validation
+points, and, for tree-level processes, optional standalone programs in five
+languages. Its manifest lists every file with its size and digest and names
+the runtime interface and the target it needs.
 
-One-loop requests (Born-interfered virtuals and loop-induced processes) have one
-lane of their own, **loop_recurrence**, with its own runtime result
-([one-loop runtimes](runtime-and-selectors.md#virtual-one-loop-artifacts)).
+Loading checks the format, the paths, the target and the interface version,
+which is cheap. A full check of every file's digest is a separate call that
+you run when you want it. An artifact contains executable code: use only
+artifacts you generated or received from someone you trust; its digests show
+that it is complete, not who made it.
 
-Reusable contracted recurrence artifacts also carry one all-helicity
-physical-colour plan and a compact per-helicity row-group dispatch. The
-support metadata is used only during cold selector binding; warmed execution
-runs the selected rows directly. On-the-fly does not carry that recurrence
-companion: it builds and retains the requested family from its compact seed.
+An artifact is read by the pyAmpliCol version that wrote it. Any other
+version refuses it with a message that asks you to regenerate it; there is
+no conversion. Artifacts with the default JIT settings and one-loop
+artifacts are portable (the target `portable-64le`, between x86-64 and
+arm64): their native code is rebuilt on the machine that loads them. Artifacts compiled for one processor
+(JIT optimization levels 0 and 3, C++, assembly) stay on machines of that
+kind, and a loader refuses them elsewhere before running anything.
 
-The evaluator backend of the tree lanes is a separate dimension: JIT, C++, or
-assembly (one-loop generation uses JIT). The
-default direct JIT stores a SymJIT application. Prepared recurrence/eager/OTF
-JIT kernels use the portable O2 storage contract.
+See [Process artifacts and portability](artifacts-and-portability.md).
 
-LC exposes physical color flows; NLC/full expose one contracted color output
-per helicity, and the strict (formal 1/N_c) or graded artifacts one per
-helicity and N_c degree. The optimized total and resolved tensor are two views of the same
-runtime plan, and `ResolvedEvaluation.total()` must reproduce the optimized
-total.
+## The runtime and its interfaces
 
-See [Generation Modes and Evaluators](generation-modes-and-evaluators.md).
+The runtime does not depend on Python. It loads and checks an artifact,
+selects a process and reorders it to your particle order, runs the binary64
+evaluators, applies helicity and color-flow selections, updates model
+parameters with everything that depends on them, and times evaluations. The
+Python extension and a C interface are two thin layers over the same core.
+The wheel ships the C headers with a header-only C++ wrapper, the Fortran
+module sources, a Rust wrapper and a static library, which `rusticol-config`
+locates for your build system.
 
-## Schema-v3 artifact boundary
+One runtime handle keeps mutable state (model parameters, warnings) and must
+not be called from two threads at once; separate handles run concurrently.
 
-A generated artifact is a transactional, standalone executable input. It
-contains:
+| Interface | Tree level | One loop |
+|---|---|---|
+| Python | binary64, or any precision where the artifact keeps its exact evaluators | binary64, double-double, arbitrary precision |
+| C11, C++17, Fortran 2008, Rust 2021 | binary64 | binary64, double-double, arbitrary precision |
+| UMAMI library | binary64 | binary64, double-double, arbitrary precision (its one-loop extension) |
 
-- model and process metadata;
-- physical helicity/color axes and reductions;
-- execution-mode plans;
-- evaluator or prepared-kernel payloads;
-- configuration and generation records;
-- optional generated API drivers;
-- deterministic validation kinematics.
+Spin and color correlations of tree-level processes run in Python through a
+separate exact evaluator at any precision, and in the native interfaces in
+binary64; those of one-loop processes run in the native one-loop runtime.
+Tree-level artifacts can also carry standalone check programs in all five
+languages, which select a process, read kinematics and a parameter card, and
+compare the resolved values with the total.
 
-The manifest confines payload paths and binds the runtime ABI, target,
-capabilities, references, sizes, and required content digests. Normal runtime
-loading checks the schema, identity-contract marker, path confinement, target,
-and ABI at the cheapest authoritative boundary. An explicit full payload hash
-audit is available when wanted; it is not repeated on every normal load.
+See [Interfaces](interfaces.md), [Evaluating matrix elements](runtime-and-selectors.md)
+and [Spin and color correlations](correlations.md).
 
-Artifacts are executable and must come from a trusted producer. Internal
-consistency hashes do not establish publisher identity.
+## The role of Symbolica
 
-Generated artifact formats have no compatibility shim. An artifact of another
-package version or with any other format number, and a prepared-model bundle with
-another runtime physics version or format, is refused with a message that asks to
-regenerate it
-([what is compared](artifacts-and-portability.md#artifacts-and-prepared-models-of-earlier-builds)).
+Symbolica does the symbolic work: compiling a model, building a process's
+expressions and optimizing them into evaluators. The default JIT backend
+stores each evaluator in the artifact as a SymJIT program, which the
+runtime turns into native code when it loads the artifact, without
+Symbolica. C++ and assembly evaluators need no Symbolica either. Evaluating
+a finished artifact in binary64 therefore needs neither Symbolica nor a
+license, apart from three cases at one loop; higher precision in Python and
+tree-level correlations in Python use the evaluators' saved Symbolica
+state. pyAmpliCol registers its own Symbolica key when it is imported, so
+generation needs no personal license.
 
-See [Artifacts and Portability](artifacts-and-portability.md).
-
-## Rusticol runtime boundary
-
-Rusticol core is Python-independent. It:
-
-- loads and validates the selected artifact/process;
-- applies public process permutations;
-- owns the optimized f64 execution engines;
-- resolves global and per-point selectors;
-- exposes resolved physical metadata;
-- applies atomic model-parameter updates;
-- measures runtime and native attribution;
-- implements the tree C ABI, version 1 (the loop SDK adds the one-loop C ABI,
-  version 2).
-
-The PyO3 extension and C ABI are boundary layers over the same core. The wheel
-also owns header-only C++ wrappers, Fortran module sources, a dependency-free
-safe Rust wrapper, the static C ABI archive, and target link metadata.
-
-One runtime handle has mutable parameter and warning state and is not
-concurrently reentrant. Independent handles may run concurrently.
-
-## Native SDK and generated APIs
-
-Binary wheels contain a target-specific static SDK discovered with
-`rusticol-config`. Generation of a tree artifact can emit an `API/` bundle with
-Python, C11, C++17, Fortran 2008, and Rust 2021 standalone checks; a one-loop
-artifact has none.
-
-All five drivers support:
-
-- process selection by stable ID or side-preserving expression;
-- bundled or user-supplied kinematics;
-- UFO-style JSON parameter cards and direct overrides;
-- resolved evaluation and explicit comparison with the optimized total.
-
-Python supports precision-controlled exact evaluation when retained expressions
-permit it. The native tree calls are f64 only; the one-loop C ABI and its
-wrappers (`rusticol_virtual.h`) also evaluate in double-double and arbitrary
-precision.
-
-On tree artifacts, opt-in [Born Correlations](../correlators.md) use a separate
-Python exact executor over retained Symbolica states, at LC, NLC, full and strict
-colour, also at precision 16, and the native ABI has its own binary64 correlated
-calls. On one-loop artifacts, correlations run on the native loop runtime. The
-generated standalone drivers remain ordinary total/resolved evaluation
-interfaces.
-
-See [Native APIs](native-apis.md).
-
-## Symbolica and SymJIT boundary
-
-Python package startup imports Symbolica and attempts to register the
-pyAmpliCol library key. While valid, that package license covers model
-compilation, generation, and Python higher-precision or correlated evaluation
-without requiring a personal user key. Synchronous registration failure leaves
-the personal-license and restricted-mode paths available. Generation queries
-Symbolica's effective license state and records resource clamps.
-
-The default JIT artifact embeds a direct SymJIT application. Rusticol loads and
-executes that f64 state without importing Symbolica or applying its generation-
-time license/resource policy. Compatible precompiled C++/ASM payloads are also
-Symbolica-independent at f64. One-loop artifacts run their stored SymJIT
-applications at f64, with a few
-[exceptions](symbolica-and-licensing.md#which-operations-need-symbolica).
-Generating any of those payloads still uses Symbolica.
-
-See [Symbolica and Licensing](symbolica-and-licensing.md).
-
-## Portability model
-
-Portability is authenticated from the complete executable content:
-
-- compiled all-JIT O1/O2 artifacts, recurrence, on-the-fly and eager artifacts with
-  a prepared JIT O2 pack, and one-loop artifacts use the `portable-64le` target and
-  rebuild native code on a supported receiving host;
-- JIT O0/O3, C++, ASM, and explicitly native-architecture payloads remain
-  target-specific;
-- prepared JIT O2 bundles are portable across supported x86-64 and AArch64
-  release hosts;
-- a single target-specific execution leaf makes the whole artifact
-  target-specific.
-
-Loaders reject incompatible target or CPU-feature requirements before running
-the evaluator.
-
-## Build and release boundary
-
-One locked Rust workspace builds both the Python extension and static SDK. The
-source distribution carries the release build backend and exact release
-dependency contract; contributor dependency state is checkout-only and cannot
-be substituted into a release build.
-
-Release publication consumes already validated wheels and one source
-distribution. It does not rebuild during upload. The supported platform matrix
-and publication boundary are recorded in
-[Release and Support](release-and-support.md).
-
-See [Release and Support](release-and-support.md).
+See [Symbolica and licensing](symbolica-and-licensing.md).
 
 ## Independent physics reference
 
-The optional original-AmpliCol Fortran comparison is developer/campaign
-infrastructure, not an installed runtime dependency. It provides an independent
-numerical reference. Agreement among ordinary Python and native f64 APIs
-validates a shared ABI and wrapper contract, but those operations all call
-Rusticol and are therefore not independent physics implementations.
+The runtimes of Python and of the native interfaces call the same core, so
+their agreement checks the interfaces, not the physics. The physics is
+checked against independent codes: one-loop results against MadLoop (also
+in `pyamplicol self-test`), and tree-level results against the original
+Fortran AmpliCol, an optional reference that
+[profiling campaigns](profiling-campaigns.md) use and that pyAmpliCol does
+not need to run.
 
 ## Design principles
 
-- Model-generic behavior comes from explicit model metadata, not hard-coded SM
-  particle numbers or names.
-- Unsupported capabilities fail explicitly.
-- Public inputs and outputs follow the user's selected particle ordering.
-- Configuration, Python results, and public metadata are typed and immutable.
-- Normal runtime checks each invariant once at its authoritative boundary.
-- Performance instrumentation must not redefine the ordinary evaluation path.
-- Artifacts are self-contained; installations do not depend on another source
-  checkout.
+- What a model does comes from its explicit metadata, never from hard-coded
+  Standard Model particle names or numbers.
+- An unsupported request fails with a typed error; nothing falls back
+  silently.
+- Inputs and outputs follow the particle order you chose.
+- Configuration, results and metadata are typed and immutable.
+- Each check runs once, where it is cheapest and authoritative.
+- Timing never changes the evaluation it measures.
+- An artifact is self-contained: it needs the installed package, not a
+  source checkout.
+
+## Papers
+
+The tree-level method is described in *pyAmpliCol: fast tree-level matrix
+elements*, [arXiv:2610.10729](https://arxiv.org/abs/2610.10729). A paper on
+the one-loop extension is in preparation.
 
 ## Deeper contracts
 
-The repository maintains concise normative contracts for contributors:
-
-- [Public API contract](../development/API_CONTRACT.md)
-- [Configuration contract](../development/CONFIG_CONTRACT.md)
-- [Architecture decisions](../development/ARCHITECTURE_DECISIONS.md)
-- [Packaging contract](../development/PACKAGING_CONTRACT.md)
-- [Physics extraction contract](../development/PHYSICS_EXTRACTION_CONTRACT.md)
-- [On-the-fly mode architecture](../development/ON_THE_FLY_MODE_ARCHITECTURE.md)
+The contracts that contributors maintain are under Development:
+[public API](../development/API_CONTRACT.md),
+[configuration](../development/CONFIG_CONTRACT.md),
+[architecture decisions](../development/ARCHITECTURE_DECISIONS.md),
+[packaging](../development/PACKAGING_CONTRACT.md),
+[physics extraction](../development/PHYSICS_EXTRACTION_CONTRACT.md) and the
+[on-the-fly mode](../development/ON_THE_FLY_MODE_ARCHITECTURE.md).
