@@ -24,6 +24,7 @@ writes every process, alias, group member and color flow of the artifact to
 one file:
 
 ```sh
+pyamplicol generate "u u~ > g g" artifacts/uu_gg --model built-in-sm
 pyamplicol export-recurrence artifacts/uu_gg -o uu_gg.json
 ```
 

@@ -220,7 +220,8 @@ pyamplicol generate "p p > j j" artifacts/pp_jj --model built-in-sm \
 
 The summary's `process grouping` row reads
 `65 subprocesses -> 9 groups: 9 generated, 56 routed`, with
-`56 flavor-blind relations (14 charge-conjugated); 0 warnings`. A member is selected like any process:
+`56 flavor-blind relations (14 charge-conjugated); 0 warnings`. A member is
+selected like any process (`point.json` is the point of [Evaluate](#evaluate)):
 
 ```sh
 pyamplicol evaluate artifacts/pp_jj --process "u u > u u" --momenta point.json
