@@ -6,6 +6,7 @@ description: "Maintainer record of the one-loop safeguards: how each works, what
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # One-loop engine internals
+{: .no_toc }
 
 This page records how the safeguards of one-loop evaluation work, what each
 one records, and the measurements behind the rules on
@@ -1190,13 +1191,15 @@ and a stable reduction does not certify it. In the checked mode every
 virtual evaluation (summed, correlated, resolved and selected outputs, every
 carrier) screens each external leg of the point it evaluates (the caller's
 momenta after the requested improvement) against the mass that call binds. A
-massive leg passes when
+massive leg passes the first condition, a massless one the second:
 
 $$
-\lvert p^2 - m^2 \rvert \le t\, m^2 + 8u\,\bigl(E^2 + \lvert\vec p\rvert^2 + m^2\bigr) ,
+\begin{aligned}
+\lvert p^2 - m^2 \rvert &\le t\, m^2 + 8u\,\bigl(E^2 + \lvert\vec p\rvert^2 + m^2\bigr) , \\
+\lvert p^2 \rvert &\le (t + 8u)\,\bigl(E^2 + \lvert\vec p\rvert^2\bigr) ,
+\end{aligned}
 $$
 
-a massless one when $$\lvert p^2\rvert \le (t + 8u)(E^2 + \lvert\vec p\rvert^2)$$,
 with $$t$$ the call's `reduction_target` and $$u$$ the unit roundoff of the
 carrier each leg's components were supplied in ($$2^{-53}$$ for a Python float;
 0 for an exact spelling: an integer, a decimal text or `Decimal`), or the

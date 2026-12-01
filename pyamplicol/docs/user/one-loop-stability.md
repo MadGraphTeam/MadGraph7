@@ -30,14 +30,14 @@ the previous one left.
 
 A point that no safeguard accepts is returned with its best available value
 and the status `"best-effort"` ([Best-effort values of refused points](#best-effort-values-of-refused-points)).
-The keyword, flag and run-card key of each control:
+The switches of each control (off for the first two, on for the others):
 
-| Safeguard | Python | Command line (`evaluate`) | Run card `[evaluation]` |
+| Safeguard | Python | `evaluate` option | Run card `[evaluation]` |
 |---|---|---|---|
-| Reduction checks | `reduction_unchecked=True` turns them off | `--reduction-unchecked` | `reduction_unchecked = true` |
-| Lane rescue | `lane_rescue=False` turns it off | `--no-lane-rescue` | `lane_rescue = false` |
-| Stability checks | `stability_checks=VirtualStabilityChecks(...)` | `--stability-rotations`, `--stability-reduction-direction`, `--stability-rescaled` | `[evaluation.stability_checks]` |
-| Rescue policy | `stability=VirtualRescuePolicy()` | none | none |
+| Reduction checks | `reduction_unchecked=True` | `--reduction-unchecked` | `reduction_unchecked = true` |
+| Lane rescue | `lane_rescue=False` | `--no-lane-rescue` | `lane_rescue = false` |
+| Stability checks | `stability_checks=` | `--stability-...` | `[evaluation.stability_checks]` |
+| Rescue policy | `stability=` | none | none |
 
 The [C, C++, Fortran and Rust](native-apis.md) interfaces have the first
 three, with the same defaults, and leave a higher precision to the caller.
