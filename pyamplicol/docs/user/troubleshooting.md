@@ -219,9 +219,9 @@ pyamplicol evaluate_total.toml
 ### An artifact from an earlier build is refused
 
 ```text
-this artifact was written by pyAmpliCol ... (source revision ...) with runtime
-physics version 1 (this pyAmpliCol reads version 2); this pyAmpliCol ... does
-not read it: regenerate the artifact with pyAmpliCol ...
+this artifact was written by pyAmpliCol 1.0.3 (source revision ...) with runtime
+engine version 1.0.3; this pyAmpliCol 1.0.4 does not read it: regenerate the
+artifact with pyAmpliCol 1.0.4
 ```
 
 Regenerate the artifact with the installed pyAmpliCol; nothing is converted.

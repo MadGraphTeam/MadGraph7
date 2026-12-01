@@ -55,7 +55,8 @@ python -m pip install . --config-settings pyamplicol.host-wheel=true   # Linux
 Symbolica is a required dependency. While the package key that pyAmpliCol registers
 at import is valid, the calls made by pyAmpliCol need no personal Symbolica license
 ([details](https://madgraph.org/pyamplicol/user/symbolica-and-licensing/)).
-Artifacts of earlier builds are refused by 1.0.3: generate them again; see the
+An artifact is read only by the version of pyAmpliCol that wrote it: generate
+your artifacts again after an upgrade; see the
 [release notes](https://madgraph.org/pyamplicol/user/release-notes/).
 
 ## From the command line
