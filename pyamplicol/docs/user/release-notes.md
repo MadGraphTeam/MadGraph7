@@ -47,7 +47,8 @@ Version 1.0.4 is the version of the `main` branch and is not yet published:
 
 Generate every artifact again. A 1.0.4 installation refuses a process
 artifact written by 1.0.3, and 1.0.3 one written by 1.0.4, with a message that
-says so; the regenerated artifact gives the same values to the last bit.
+says so; regenerated, it gives the same values to the last bit (one
+exception below).
 Prepared models (`.pyamplicol-model`) of 1.0.3, those shipped for
 `built-in-sm` and `built-in-sm-heft` included, keep working with the same
 values; cached compiled models and one-loop preparations are rebuilt when
@@ -61,11 +62,14 @@ needed.
   value) was read from the card's folder. In 1.0.4 it is read from the
   working directory; paths written in the card stay relative to the card
   ([Run card](configuration.md#paths)).
-- **A Python color accuracy at one loop.** In 1.0.3 a `ColorConfig` accuracy
-  was silently replaced by full color for a request with brackets
-  (`"g g > t t~ [QCD]"`). In 1.0.4 it is kept, and for a loop-induced request
-  it is refused (`loop-induced-colour-accuracy`), as from the command line or
-  a card. An accuracy never stated still gives full color.
+- **A Python color accuracy at one loop.** A stated accuracy
+  (`ColorConfig(accuracy="lc")`, or a card read with `load_config`) is now kept
+  for a request with brackets, as on the command line, so such a one-loop
+  artifact is leading color, with values other than 1.0.3's silent full
+  color; a loop-induced request is refused
+  (`loop-induced-colour-accuracy`). An accuracy never stated still gives full
+  color. A card from `pyamplicol config template` states `accuracy = "lc"`:
+  for one loop, remove that line or set the accuracy you want.
 
 ### Fixes
 
@@ -87,11 +91,8 @@ needed.
 - The refusal of a tree-level request on a JSON or UFO model without a
   prepared model, in the default execution mode, also names the compiled mode.
 
-**Documentation.** Reorganized around what a user does: *Getting started*
-leads to a first tree-level and one-loop matrix element, each *Guide* treats
-one subject, one-loop matrix elements have their own section, and the
-*Reference* is in tables. Old addresses, sections included, forward to the
-new places.
+**Documentation.** Reorganized around what a user does; old addresses,
+sections included, forward to the new places.
 
 ## 1.0.3 release
 

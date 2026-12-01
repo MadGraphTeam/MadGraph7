@@ -46,7 +46,7 @@ loop_coupling_orders = ["QCD"]
 output = "artifacts/gg_ttx_card"
 ```
 
-Saved as `gg_ttx.toml`, it runs with `pyamplicol gg_ttx.toml`.
+Saved as `gg_ttx.toml`, `pyamplicol gg_ttx.toml` runs it.
 
 `process.loop_induced` decides what happens to a process without a tree-level
 amplitude within the coupling-order limits. `"auto"`, the default, serves a
@@ -176,7 +176,7 @@ the other attributes. A loop-induced result has the same type: `contribution` is
 the Born fields are empty, and its sectors pair two loop orders. Its poles
 vanish; the computed ones are rounding.
 
-From the command line, with `points.json` holding
+On the command line, with `points.json` holding
 [this point](command-line-interface.md#evaluate-a-one-loop-artifact):
 
 ```sh
@@ -356,18 +356,19 @@ $$N_c$$ dependence of every counterterm; pyAmpliCol ships one for `loop_sm`. A
 request that reaches a counterterm no declaration covers is refused
 (`colour-declaration-coverage`).
 
-The color accuracy of a one-loop request is set as at tree level:
-`--color-accuracy lc` with `"g g > t t~ [QCD]"` on the command line,
-`color.accuracy` in a run card, or a `ColorConfig` in a `RunConfig`
+The color accuracy is set as at tree level (`--color-accuracy lc`,
+`color.accuracy` in a run card, a `ColorConfig`), and a stated one is kept:
+drop the `accuracy = "lc"` of a card from `pyamplicol config template` or a
+tree-level card for full color
 ([Helicities and color flows at one loop](#helicities-and-color-flows-at-one-loop)).
 
 - QED and joint QCD+QED corrections, and every request on the electroweak
   models, are full color only (`lc-electroweak-corrections`).
 - Loop-induced processes are full color only.
 - `strict-lc`, `strict-nlc` and graded output are tree-level only.
-- `color.contraction` (`"auto"`, `"direct"`, `"symmetric-group-fft"`)
-  chooses how NLC and full-color virtuals contract their color; every choice
-  gives the same value up to rounding.
+- `color.contraction` chooses how NLC and full-color virtuals contract their
+  color ([Run card](configuration.md#color)); all give the same value up to
+  rounding.
 
 [Color](color.md) explains the accuracies;
 [Correlation and color conventions](../reference/correlation-conventions.md#one-loop)

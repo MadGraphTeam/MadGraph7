@@ -53,7 +53,9 @@ A timing breakdown and a table of work counters follow
 `--momenta`, the timed points are flat phase-space points drawn as
 `[evaluation.phase_space]` of the run card sets them (`--seed`, `--sqrt-s`).
 `--momenta points.json` times your own points instead, and `--process`
-selects one process of an artifact that holds several.
+selects one process of an artifact that holds several, by ID or expression in
+any leg order; an alias or a group member has no validation point of its own
+and needs `--momenta`.
 
 `pyamplicol benchmark` is another name for `profile`, with the same options.
 A run card for it has `action = "benchmark"`; the shipped example
