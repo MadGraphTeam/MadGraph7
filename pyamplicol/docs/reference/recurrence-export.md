@@ -1,24 +1,25 @@
 ---
-title: "Recurrence Export"
+title: Recurrence export format
+parent: Reference
 nav_order: 6
-parent: "Python API"
+description: "The JSON format of exported leading-color recurrence programs: identity, programs, instructions, the bit-exact arithmetic order, golden vectors and reference values."
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
-# Resolved recurrence export
+# Recurrence export format
 
 `pyamplicol export-recurrence LC_DIR -o capture.json` exports the portable
-batched f64 program of an LC recurrence artifact. It does not evaluate a
+batched binary64 program of a leading-color (LC) recurrence artifact. It does not evaluate a
 phase-space point. By default the command exports every stored process,
-alias, and process-group member, with every public colour flow. Select subsets
-with repeated `--process ID` or `--color-flow ID` options. Colour-flow IDs are
+alias, and process-group member, with every public color flow. Select subsets
+with repeated `--process ID` or `--color-flow ID` options. Color-flow IDs are
 per process (they name leg permutations of that process), and `--color-flow`
 applies to every selected process: on a multi-process artifact, combine it with
 `--process`. An ID that a selected process lacks is refused with an error that
 names the process and lists its flow IDs.
 
-The CLI writes compact JSON by default. `--indent 2` enables readable output
-for inspection. Schema 2 replaces schema 1 directly: consumers should update
-their reader instead of treating the two layouts as interchangeable.
+The command writes compact JSON by default; `--indent 2` writes readable
+output for inspection. The layout of schema 2 is not interchangeable with
+that of schema 1.
 
 Use `--model-parameters parameters.json` to supply the same JSON parameter
 mapping accepted by `Runtime.load`. Resolution happens after these values are
@@ -29,18 +30,19 @@ The API is available in ordinary builds; no capture feature, environment
 variable, or recording session is needed.
 
 The supported executor set is the portable JIT backend and Rusticol's built-in
-intrinsics. A native C++/assembly executor has no stored portable operation
-stream and is rejected with a request to regenerate using JIT. Contracted
-colour, loop, and non-recurrence execution modes are outside this format.
+intrinsics. A native C++ or assembly executor has no stored portable
+operation stream and is refused with a request to regenerate with the JIT
+backend. Contracted color, one-loop artifacts and the other execution modes
+are outside this format.
 
 ## Identity and numbers
 
-Consumers must check `schema_version` (currently `2`) and
+Consumers must check `schema_version` (`2` for this format) and
 `execution_semantics` before interpreting instructions. `rusticol_version`
 identifies the producer. `artifact_id` is the original artifact identity.
 `parameters` records the model values used to resolve the programs. Complex
-numbers are objects with `re` and `im` f64 values. A reader must preserve f64
-round trips, including signed zero. Every number is finite: JSON has no NaN or
+numbers are objects with `re` and `im` binary64 values. A reader must preserve
+binary64 round trips, including signed zero. Every number is finite: JSON has no NaN or
 infinity, so an export whose resolved values include one (for example from a
 model parameter) is refused with an error that names the quantity, such as a
 parameter or a program's `body[12].factor.re`.
@@ -59,7 +61,7 @@ order, and `caller_legs` in caller leg order. Each leg has `pdg`, `name`, and
 `role` (`initial` or `final`). `external_count` gives the leg count. All array
 indices and leg indices are zero based.
 
-The CLI emits a full program for each needed representative. An alias or
+The command emits a full program for each needed representative. An alias or
 process-group member instead has `program_reference`, an object with the
 representative program's `process_key` and `colour_id`. Its own identity,
 caller legs, crossing, group factor, and helicity output descriptors remain
@@ -103,7 +105,7 @@ when known. The name comes from the model's explicit alpha_s declaration,
 its external SLHA `SMINPUTS[3]` parameter, or provider metadata, when that
 names a parameter of the runtime. Otherwise, a runtime that defines
 `normalization.alpha_s_me_check` names it: the built-in models, compiled or
-not, apply `(4 pi alpha_s)^p` through that parameter's normalization, which is
+not, apply $$(4\pi\alpha_s)^p$$ through that parameter's normalization, which is
 part of every reduction `weight`. `squared_amplitude_power` is
 present for a homogeneous QCD order; null means no single exponent was
 established. The parameter's name and value remain available in that case.
@@ -214,8 +216,8 @@ When `apply_amplitude_scale` is true, apply the term's replay amplitude scale
 even if it is `(1,0)`. Otherwise leave the amplitude untouched. Calculate
 `fma(real, real, imaginary*imaginary)`, multiply by its weight, and add to its
 helicity output. After all runs, apply `group_factor` once: if numerator and
-denominator differ, multiply each output by the numerator converted to f64,
-then divide by the denominator converted to f64. Equal values require no
+denominator differ, multiply each output by the numerator converted to
+binary64, then divide by the denominator converted to binary64. Equal values require no
 arithmetic. Precomputing a ratio would change rounding.
 
 This export describes batched execution. The one-point path may use different
@@ -235,7 +237,7 @@ and massive, positive and negative energy, the axis and rest branches, and an
 embedded source), `scale`, `copy`, every `scatter` factor shortcut in both
 modes, `closure`, the kernel input projections and output adapter (direct and
 scaled, set and add, current and amplitude destinations), momentum forms with
-and without crossing, reductions, and group factors. f64 values are IEEE-754
+and without crossing, reductions, and group factors. Binary64 values are IEEE-754
 bit patterns written as 16 hexadecimal digits. Instruction cases execute one
 instruction on shared initial arenas and momentum forms over five points, so
 both the paired and the single-point paths are pinned, and list the arena
@@ -254,7 +256,7 @@ After bumping `EXECUTION_SEMANTICS` in
 `rust/crates/rusticol-core/src/engine/recurrence_export.rs`, regenerate the
 vectors with:
 
-```console
+```sh
 cargo test -p rusticol-core --lib regenerate_recurrence_export_golden_vectors -- --ignored
 ```
 
@@ -287,7 +289,7 @@ retained in the export.
 
 Each selected program or member entry gets `reference_values` with `momenta`,
 `helicity_ids`, and `values` shaped `[point][helicity]`. The helicity axis
-matches that entry's `helicity_outputs`. These f64 values let a consumer test
+matches that entry's `helicity_outputs`. These binary64 values let a consumer test
 its implementation on a machine without Rusticol. The field is absent from
 ordinary static exports.
 
@@ -297,15 +299,15 @@ The Rust export interpreter test covers every stored process, alias, and
 process-group member when `RUSTICOL_RECURRENCE_ARTIFACT` names a generated
 artifact, or a list of artifacts separated like `PATH` (`:` on Unix). It also
 reconstructs member programs from their representative references before
-comparing every colour and helicity bit for bit. Set
+comparing every color and helicity bit for bit. Set
 `RUSTICOL_RECURRENCE_PROCESSES` to a JSON array of process IDs to restrict that
 traversal. Without an artifact the test reports that it skipped. CI runs it
 against the artifacts that the export integration tests generate: `d d~ > z g`
 in the topology-replay and all-flow-union layouts, and a grouped
-`q q~ > t t~ g` set with an explicit alias, flavour-blind process-group members
+`q q~ > t t~ g` set with an explicit alias, flavor-blind process-group members
 (including crossed initial states), and massive top sources.
 
-```console
+```sh
 RUSTICOL_RECURRENCE_ARTIFACT=/path/to/artifact \
   cargo test -p rusticol-core --lib recurrence_export_generated_artifact_matches_every_helicity_bit -- --test-threads=1
 ```
