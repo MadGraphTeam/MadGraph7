@@ -1,12 +1,12 @@
 ---
-title: "One-Loop Engine Requirements"
+title: "One-loop engine requirements"
 nav_order: 9.5
-parent: "Development Documentation"
+parent: Development
 ---
 # Loop engine v2 — binding user requirements addendum (2026-10-20)
 
 These requirements come directly from the user after reviewing the v2 design.
-They override the design document ([DESIGN.md](DESIGN.md)) where they differ.
+They override the design document ([DESIGN.md](https://github.com/MadGraphTeam/pyamplicol/blob/main/docs/development/loop_v2/DESIGN.md)) where they differ.
 They apply unchanged to the loop-induced processes added in version 1.0.3
 (served at full colour, with the pole selections `"all"` and `"none"`).
 

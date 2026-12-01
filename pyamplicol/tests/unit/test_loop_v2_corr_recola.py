@@ -12,7 +12,7 @@ interference with its IR poles. Spin vectors are complex and transverse:
 Recola projects them onto the two physical helicities, pyAmpliCol replaces
 the source literally, and the two agree for v.k = 0.
 
-pyAmpliCol's public outputs (docs/correlator-conventions.md): the tree
+pyAmpliCol's public outputs (docs/reference/correlation-conventions.md): the tree
 engine's ``Runtime.evaluate_correlated_many`` and the one-loop runtime's
 ``evaluate_correlated_many`` (Born and Laurent coefficients), dipoles
 ``T_i.T_j`` and literal spin replacement. Conversions, applied once here:

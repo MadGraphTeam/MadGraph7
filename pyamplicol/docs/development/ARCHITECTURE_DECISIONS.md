@@ -1,7 +1,7 @@
 ---
-title: "Architecture Decisions"
+title: "Architecture decisions"
 nav_order: 3
-parent: "Development Documentation"
+parent: Development
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Architecture Decisions

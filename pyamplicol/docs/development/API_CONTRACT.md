@@ -1,7 +1,7 @@
 ---
-title: "Public API Contract"
+title: "Public API contract"
 nav_order: 1
-parent: "Development Documentation"
+parent: Development
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Public API Contract
@@ -170,7 +170,7 @@ without helicity-specific parity/zero reductions or replay. Partial
 colour/helicity generation, nonidentity process permutations, and append mode
 are unsupported. A previously generated ordinary artifact cannot acquire this
 capability merely by setting spin vectors. See
-[Born Correlations](../correlators.md) for conventions and examples.
+[Born Correlations](../user/correlations.md) for conventions and examples.
 
 ## Runtime
 
@@ -325,7 +325,7 @@ access `values(point,request)`. The SDKs do not expose Python's arbitrary
 precision or double-double arithmetic; a Rust program linking `rusticol-core`
 with its `symbolica-runtime` feature has
 `NativeRuntime::evaluate_correlated_many_with_precision`. Recurrence, eager, on-the-fly and FFT
-correlated evaluation remain unsupported. See [Native APIs](../user/native-apis.md#correlated-born-evaluations)
+correlated evaluation remain unsupported. See [Native APIs](../user/native-apis.md#spin-and-color-correlations)
 for the typed SDK request and spin-vector conventions.
 
 `Runtime.set_model_parameters(mapping)` validates the complete update before

@@ -138,7 +138,7 @@ have `2!` DDM orderings instead of `3!` trace orderings; the Higgs is not
 counted as a coloured leg. The artifact uses full-colour recurrence over the
 wheel-owned prepared JIT O2 kernels. Use `--fft trace` to compare the original
 representation, without assuming a speedup at every multiplicity. See the website's
-[Models and Processes](https://madgraph.org/pyamplicol/user/models-and-processes/)
+[Models](https://madgraph.org/pyamplicol/user/models/)
 guide for execution-mode and trusted-UFO details.
 
 ## Process Grouping With `p p > j j j j`
@@ -285,7 +285,7 @@ process output normally in the new program, then call
 selectors. This is explicit API functionality: the separate CLI `profile`
 command above does not automatically read a saved cache. Small Python and
 C/C++/Fortran/Rust examples are in the online manual's
-[save/restore guide](https://madgraph.org/pyamplicol/user/runtime-and-selectors/#saving-an-otf-warm-cache)
+[save/restore guide](https://madgraph.org/pyamplicol/user/generation-modes-and-evaluators/#saving-an-otf-warm-cache)
 and [native API guide](https://madgraph.org/pyamplicol/user/native-apis/#saving-and-restoring-an-otf-cache).
 
 The smaller single-process card remains useful for quick inspection and a CLI
@@ -459,7 +459,7 @@ processes, each with one pure-QCD and one mixed QCD/electroweak case in the
 complex-mass scheme. Each has a generate, a check, an evaluate and a profile
 card, and `python/loop_walkthrough.py` runs every step from the generate card (to run them
 from a wheel built from a checkout, in a fresh environment, see
-[Build a wheel from a checkout and run the loop examples](../docs/user/installation.md#build-a-wheel-from-a-checkout-and-run-the-loop-examples)):
+[Build a release wheel from a checkout](../docs/development/README.md#build-a-release-wheel-from-a-checkout)):
 
 ```console
 pyamplicol loop_gg_zgg_generate.toml        # or: pyamplicol examples run loop_gg_zgg_generate
@@ -805,4 +805,4 @@ validation point, and verify that resolved components reproduce the total.
 `make -C native loop` the one-loop client `native/loop_client`.
 
 Current release validation and upload status are listed in
-the [release and support guide](https://madgraph.org/pyamplicol/user/release-and-support/).
+the [release notes](https://madgraph.org/pyamplicol/user/release-notes/).

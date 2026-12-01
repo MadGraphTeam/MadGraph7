@@ -1,7 +1,7 @@
 ---
 title: "On-the-fly mode architecture"
 nav_order: 8
-parent: "Development Documentation"
+parent: Development
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 
@@ -162,7 +162,7 @@ format. This is independent of explicit warm-up: an ordinary successful
 evaluation also leaves saveable state.
 Small usage examples are maintained in
 [Runtime and Selectors](../user/runtime-and-selectors.md#saving-an-otf-warm-cache)
-and [Native APIs](../user/native-apis.md#saving-and-restoring-an-otf-cache).
+and [Native APIs](../user/native-apis.md#on-the-fly-warm-up-and-caches).
 
 The snapshot retains process preparation, grouped current rows, exact factors,
 momentum forms, semantic executor references, and the public-selection and

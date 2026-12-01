@@ -1,7 +1,9 @@
 ---
-title: "Install With a Community Wheel"
+title: "Install with a Community wheel"
 nav_order: 16
-parent: "Development Documentation"
+parent: Development
+redirect_from:
+  - /locked-core-development-install/
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Development install with an existing Community wheel

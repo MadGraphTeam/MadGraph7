@@ -4428,18 +4428,20 @@ def test_a_licence_activated_after_the_import_is_named_in_the_refusal(tmp_path):
 
 def test_restricted_mode_text_never_recommends_the_spawn_start_method():
     """Restricted mode is one live process per permit (r12 review, item 2):
-    neither the guide's restricted-mode paragraph nor the restricted-mode
-    refusals recommend the spawn start method (it is aborted by Symbolica
-    while the first process lives); the remedy is a licence, or to let the
-    first process end."""
+    neither the guide's restricted-mode text (from its first sentence to the
+    end of its section) nor the restricted-mode refusals recommend the spawn
+    start method (it is aborted by Symbolica while the first process lives);
+    the remedy is a licence, or to let the first process end."""
 
     import inspect
 
     from pyamplicol._internal.physics import reservation
 
-    guide = (ROOT / "docs" / "user" / "python-api.md").read_text(encoding="utf-8")
+    guide = (ROOT / "docs" / "user" / "symbolica-and-licensing.md").read_text(
+        encoding="utf-8"
+    )
     start = guide.index("pyAmpliCol fixes its Symbolica mode when it is imported")
-    paragraph = guide[start : guide.index("\n\n", start)]
-    assert "one live process uses Symbolica at a time" in paragraph
-    assert "spawn start method" not in paragraph
+    text = guide[start : guide.index("\n## ", start)]
+    assert "one live process uses Symbolica at a time" in text
+    assert "spawn start method" not in text
     assert "spawn" not in inspect.getsource(reservation.refuse_other_thread)

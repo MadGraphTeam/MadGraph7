@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: 0BSD
+# Sections of the former evaluation, execution-modes and LC-workloads pages.
+"/user/runtime-and-selectors/#process-expressions-and-automatic-permutations": /user/processes/#select-a-process-at-run-time
+"/user/runtime-and-selectors/#explicit-otf-warm-up": /user/generation-modes-and-evaluators/#explicit-otf-warm-up
+"/user/runtime-and-selectors/#saving-an-otf-warm-cache": /user/generation-modes-and-evaluators/#saving-an-otf-warm-cache
+"/user/runtime-and-selectors/#profiling-one-runtime": /user/profiling-and-benchmarking/#python-api
+"/user/runtime-and-selectors/#handle-ownership-and-warnings": /user/runtime-and-selectors/#limits
+"/user/runtime-and-selectors/#related-pages": /user/runtime-and-selectors/#see-also
+"/user/generation-modes-and-evaluators/#color-accuracy-and-lc-flow-layout": /user/color/#leading-color-flow-layouts
+"/user/generation-modes-and-evaluators/#validation-and-current-reuse": /user/generation-modes-and-evaluators/#generation-validation
+"/user/generation-modes-and-evaluators/#three-matched-examples": /user/generation-modes-and-evaluators/#decision-guide
+"/user/generation-modes-and-evaluators/#one-loop-generation-the-model-preparation": /user/models/#model-caches
+"/user/lc-workloads-and-execution-modes/#two-useful-slices-through-an-lc-result": /user/color/#leading-color-flow-layouts
+"/user/lc-workloads-and-execution-modes/#runtime-selection-in-python-and-native-programs": /user/runtime-and-selectors/#batch-global-selectors
+"/user/lc-workloads-and-execution-modes/#generation-specialization-is-not-runtime-selection": /user/generation-modes-and-evaluators/#specialize-generation-to-a-selection
+"/user/lc-workloads-and-execution-modes/#four-ways-to-organize-the-same-calculation": /user/generation-modes-and-evaluators/#choose-an-execution-mode
+"/user/lc-workloads-and-execution-modes/#the-otf-warm-state-lifecycle": /user/generation-modes-and-evaluators/#cold-warm-replaced-and-cleared
+"/user/lc-workloads-and-execution-modes/#a-practical-decision-sequence": /user/generation-modes-and-evaluators/#decision-guide
+"/user/configuration/#color-accuracy-and-lc-layout": /user/color/
+"/user/python-api/#generate-with-adjoint-fft-contraction": /user/color/#fft-contraction
+"/user/python-api/#split-totals-by-power-of-n_c": /user/color/#graded-output
+"/user/generation-modes-and-evaluators/#prepared-model-bundles": /user/generation-modes-and-evaluators/#prepared-models

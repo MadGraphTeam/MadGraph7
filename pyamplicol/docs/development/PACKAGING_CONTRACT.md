@@ -1,7 +1,7 @@
 ---
-title: "Packaging Contract"
+title: "Packaging contract"
 nav_order: 4
-parent: "Development Documentation"
+parent: Development
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Packaging And Release Contract
@@ -11,7 +11,7 @@ publication.
 
 ## Canonical Build
 
-- Distribution: `pyamplicol==1.0.3`, Python 3.11+, license `0BSD`.
+- Distribution: `pyamplicol==1.0.4`, Python 3.11+, license `0BSD`.
 - Backend: the in-tree PEP 517 wrapper delegates to pinned Maturin.
 - Python extension: `pyamplicol._rusticol`, built from `rusticol-python` with
   `abi3-py311`.

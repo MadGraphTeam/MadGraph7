@@ -1,7 +1,7 @@
 ---
-title: "Physics Extraction Contract"
+title: "Physics extraction contract"
 nav_order: 5
-parent: "Development Documentation"
+parent: Development
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Physics Extraction Contract

@@ -1,7 +1,7 @@
 ---
-title: "Model Asset Provenance"
+title: "Model asset provenance"
 nav_order: 6
-parent: "Development Documentation"
+parent: Development
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Model Asset Provenance
@@ -53,3 +53,62 @@ physics version, the model-compiler digest and the files it covers, the
 dependency ABIs) and how the packs are regenerated is in
 [Shipped Prepared Models](PACKAGING_CONTRACT.md#shipped-prepared-models) of the
 packaging contract.
+
+## Shipped one-loop models
+
+The user pages [One-loop QCD with loop_sm](../user/loop-sm-and-madloop.md) and
+[One-loop QCD+QED (electroweak)](../user/electroweak-and-madloop.md) refer
+here for the origin of the shipped loop models. File checksums are in
+`src/pyamplicol/assets/models/PROVENANCE.toml`.
+
+**loop_sm.** MG5_aMC 3.7.0's `models/loop_sm`, every UFO module and
+restriction card unmodified; MG5_aMC's license is in
+`licenses/MadGraph5_aMCatNLO.txt`. The model's one source defect (the four-G0
+vertex `V_1001` declared with the three-slot tensor `SSS1`) is repaired at
+model preparation, not in the files.
+
+**loop_qcd_qed_sm and loop_qcd_qed_sm_Gmu.** H.-S. Shao's NLO UFO models with
+QCD and QED counterterms (arXiv:1804.10017), as UFOmodeldb ships them at
+commit `6ca4b120`, with all their restriction cards and the model patch of
+[UFOmodeldb issue 1](https://github.com/mg5amcnlo/UFOmodeldb/issues/1) (also
+posted as mg5amcnlo#475; the patch's location and checksum are in
+`PROVENANCE.toml`):
+
+- `loop_qcd_qed_sm` (alpha(M_Z) input scheme): as downloaded, patched.
+- `loop_qcd_qed_sm_Gmu` (G_mu input scheme): patched, as the mechanical
+  Python-3 conversion of its Python-2 download (package-relative imports and
+  `.iteritems()` to `.items()` only; no declaration changes). The patch's four
+  `eCoup_*_UV_EW.value[k] += '...'` statements are folded into those
+  counterterms' constructors (same strings), because the model loader
+  certifies no value written after its constructor.
+
+The patch:
+
+1. splits the G0 t t~ R2 couplings `R2_G0tt_{d,s,b}` by loop content,
+   `[W+, G+, q]` and `[G+, q]`, keeping their sum. MadLoop, which inserts an R2
+   coupling only for a loop of exactly its label, then inserts them: its
+   finite part of `t t~ > z h` moves by up to 8 % and of `t t~ > t t~` by up
+   to 2.5 %. pyAmpliCol, which inserts every R2 vertex once, is unchanged;
+2. makes the CKM matrix of the `ckm` restriction exactly unitary (standard
+   parametrization from the same four Wolfenstein inputs; it was truncated at
+   O(lambda^3));
+3. restores the bottom-mass term of the G_mu charge counterterm: with a
+   massive b, `u d~ > t b~` moves by 9.5e-5 of the Born and equals Recola;
+4. adds the missing `SMINPUTS 1` line to the G_mu `restrict_with_b_mass.dat`.
+
+UFOmodeldb's commit `60ee58bb` took item 1 for the b quark; the rest is local
+to the shipped copies until UFOmodeldb takes it. UFOmodeldb's models (that
+commit and the unpatched `6ca4b120`) and the copies MG5_aMC's online model
+database downloads take the same shipped `[loop.model]` profile. The
+downloads differ from UFOmodeldb's in one coupling, `R2_ZZHH` (UFOmodeldb's
+fix of the R2 vertices Z Z H H and Z Z G0 G0), so `z z > h h`-type processes
+differ between the two.
+
+The complex-mass-scheme refusal with a massive b
+(`cms-five-flavour-massive-b`) rests on the models' author's statement
+(UFOmodeldb issue 2) and on a measurement: `u d~ > t b~` with electroweak
+corrections at MB = 4.5 and the physical W, Z and H widths had its finite
+part off Recola 2.3.0 (complex-mass scheme) by 17, 56 and 37 % at three
+points (5 % of the Born), growing linearly with the widths, while MadLoop on
+the same model equaled pyAmpliCol to 7e-12 and the poles agreed. An artifact
+generated in this domain before the refusal held values 17 to 56 % off.

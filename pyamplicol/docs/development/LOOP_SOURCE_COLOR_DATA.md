@@ -1,7 +1,7 @@
 ---
-title: "Source Colour Data"
+title: "Source color data"
 nav_order: 11
-parent: "Development Documentation"
+parent: Development
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Source colour data in model bundles

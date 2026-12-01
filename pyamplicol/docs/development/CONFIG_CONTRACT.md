@@ -1,7 +1,7 @@
 ---
-title: "Configuration Contract"
+title: "Configuration contract"
 nav_order: 2
-parent: "Development Documentation"
+parent: Development
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Configuration Contract

@@ -1,445 +1,336 @@
 ---
-title: "Artifacts and Portability"
-nav_order: 3
-parent: "Python API"
+title: Process artifacts and portability
+parent: Guides
+nav_order: 8
+description: "What a generated process directory contains, how to identify and check it, and how to move, copy and archive it between machines."
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
-# Artifacts and Portability
+# Process artifacts and portability
 
-pyAmpliCol separates model inputs, prepared model bundles, and generated
-process artifacts. Understanding that boundary makes deployment predictable:
-you can move the right object, know when native code is rebuilt, and avoid
-mistaking an internal digest for publisher authentication.
+An artifact (the generated process directory) is what `pyamplicol generate`
+writes and what `Runtime.load`, `pyamplicol evaluate` and the C, C++,
+Fortran and Rust interfaces read. It holds everything a process needs at run
+time, so it can be copied to another machine and evaluated there without the
+model it came from. This page says what an artifact contains, how to
+identify and check it, and when it can move.
 
 ## Three related but different objects
 
-| Object | Typical suffix/path | Purpose |
-| --- | --- | --- |
-| Compiled model IR | `.pyAmplicol-model.json` | Architecture-independent normalized model, expressions, particles, parameters, and capabilities. |
-| Prepared model bundle | `.pyamplicol-model` | Compiled model plus one prepared local-kernel backend for recurrence/eager/OTF generation. |
-| Process artifact | directory containing `artifact.json` | Standalone selected processes, physics metadata, evaluators/schedules, model-parameter state, and optional API bundle. |
+| Object | File | What it is |
+|---|---|---|
+| Compiled model | `.pyAmplicol-model.json` | the normalized model: particles, parameters, couplings, expressions; independent of the machine |
+| Prepared model | `.pyamplicol-model` | a compiled model plus prepared kernels for the recurrence, eager and on-the-fly execution modes |
+| Process artifact | a directory with `artifact.json` | the generated processes, their evaluators, the model parameters and, optionally, the source code of the native interfaces |
 
-A raw JSON or UFO model can feed process-local **compiled** and one-loop
-generation. The **recurrence** (what the default `auto` takes for an ordinary tree
-request), **eager**, and **on-the-fly** modes require a compatible prepared model bundle; the installed `built-in-sm` and `built-in-sm-heft`
-models are exceptions because wheels already ship their portable JIT O2 packs.
+A JSON or UFO model feeds compiled and one-loop generation directly. The
+recurrence mode (what `auto` chooses for an ordinary tree-level request),
+the eager mode and the on-the-fly mode need a prepared model; the built-in
+`built-in-sm` and `built-in-sm-heft` come with theirs.
+[Models](models.md) explains how to make each one.
 
-See [Models and Processes](models-and-processes.md) and [Generation Modes and Evaluators](generation-modes-and-evaluators.md) for producing each
-object.
+An on-the-fly cache file, written by `runtime.save(path)`, is a fourth and
+different thing: it keeps the preparation that a loaded on-the-fly process
+has completed, and is read back with `runtime.load_cache(path)` into a
+runtime of the same artifact. It is not an artifact and cannot be loaded on
+its own ([Saving an OTF warm cache](generation-modes-and-evaluators.md#saving-an-otf-warm-cache)).
 
-An optional **OTF cache file**, written by `runtime.save(path)`, is different
-from all three: it retains completed current-construction work for the loaded
-process. Keep the original process directory, load it normally, then call
-`runtime.load_cache(path)`. The cache contains no evaluated currents or model
-parameter values and cannot be loaded as a standalone process output. Its
-compatibility follows the matching process output and cache format, rather
-than providing a separate portability guarantee. See the
-[small save/restore example](runtime-and-selectors.md#saving-an-otf-warm-cache).
+A prepared model is an input of generation, not a dependency of the
+artifact: generation copies the kernels, tables and schedules the processes
+need into the artifact. A machine that evaluates the artifact does not need
+the prepared model. In a workspace made by `pyamplicol examples copy`:
+
+```sh
+pyamplicol model compile models/json/sm/sm.json models/sm-jit-o2.pyamplicol-model \
+  --backend jit --jit-optimization-level 2
+pyamplicol generate 'd d~ > z g g' artifacts/dd_zgg \
+  --model models/sm-jit-o2.pyamplicol-model --execution-mode recurrence
+```
+
+The artifact `artifacts/dd_zgg` loads and evaluates with the prepared model removed.
 
 ## Process-artifact layout
 
-A generated root resembles:
+A tree-level artifact of the built-in model looks like this:
 
 ```text
-artifacts/pp_zjj/
+artifacts/gg_ggg/
   artifact.json
   process-groups.json
   evaluators.pacbin
+  config/
   model/
   processes/
-    p_p_to_z_j_j_1/
-    p_p_to_z_j_j_2/
-    ...
+    g_g_to_g_g_g/
+  recurrence/
   API/
-    python/
-    c/
-    cpp/
-    fortran/
-    rust/
+    c/  cpp/  fortran/  python/  rust/  umami/
 ```
 
-The exact payload set depends on execution mode, backend, color accuracy,
-coverage, and whether the API bundle is enabled. Do not infer the contract from
-filenames; `artifact.json` declares all runtime-bearing payloads and their
-roles.
+The files present depend on the execution mode, the evaluator backend, the
+color accuracy, and whether a tree-level artifact gets the source code of
+the native interfaces in `API/` (`--emit-api-bundle`, on by default). A
+one-loop artifact keeps its programs
+in `processes/<process>/loop-runtime.pacbin` instead. Do not rely on file
+names: `artifact.json` lists every file that matters at run time and its
+role.
 
-Inspect without loading executable evaluator state:
+`pyamplicol inspect` summarizes an artifact without running any of its
+evaluators. For the artifact above:
 
-```console
-pyamplicol inspect artifacts/pp_zjj
-pyamplicol inspect artifacts/pp_zjj --json
+```sh
+pyamplicol generate "g g > g g g" artifacts/gg_ggg --model built-in-sm
+pyamplicol inspect artifacts/gg_ggg
+pyamplicol inspect artifacts/gg_ggg --json
 ```
 
-The inventory reports process IDs and aliases, target, execution mode,
-capabilities, selector coverage, physical and logical evaluator counts,
-payload sizes, and dependency metadata.
+It lists the processes with their identifiers and aliases, the target, the
+execution mode, the helicity and color coverage, the number and size of the
+evaluators, the generation time and peak memory, and the dependencies.
 
 ## Artifact identity
 
-`runtime.artifact_id` is the lowercase SHA-256 identity of runtime-bearing
-payload records under the current schema-v3 identity contract. It deliberately
-excludes provenance that cannot change runtime behavior, such as requested and
-effective configuration records, validation momenta, timing, the
-`process-groups.json` map of subprocesses with equal matrix elements, and
-report-only metadata.
-
-A one-loop artifact records the leading-colour selectors of its card
-(`reference_color_order`, `max_color_sectors`, `selected_color_sector_ids`,
-when the card sets one) with each process's runtime-bearing request: they
-decide how a process served through a leg mapping numbers its colour flows,
-so two artifacts that differ only in them differ in identity.
+`runtime.artifact_id` is a SHA-256 digest of everything in the artifact that
+can change a result:
 
 ```python
 from pyamplicol import Runtime
 
-runtime = Runtime.load("artifacts/pp_zjj", process="d d~ > g z g")
+runtime = Runtime.load("artifacts/gg_ggg")
 print(runtime.artifact_id)
+# 64 hexadecimal digits, for example 89fcdffb1dd9dbad...
 ```
 
-This content label answers “is this the same declared runtime payload?” It does
-**not** answer “who published this artifact?”
+It leaves out what cannot change a result: the requested and effective
+settings as records, validation points, timings, the map of process groups
+in `process-groups.json`, and other report-only data. Two artifacts with the
+same identity evaluate the same way. A one-loop artifact includes its
+leading-color selection settings (`reference_color_order`,
+`max_color_sectors`, `selected_color_sector_ids`) in its identity, because
+they number the color flows of processes served through a leg mapping.
 
-## Artifacts and prepared models of earlier builds
-
-Process artifacts and prepared-model bundles carry the format numbers of the
-build that wrote them, the runtime physics version among them (2 in this
-build). A reader compares them by equality and refuses anything else, older or
-newer:
-
-- **a process artifact**: the package version and the runtime engine version (1.0.3),
-  and the numbers of the Python API, TOML, compiled model, process artifact, runtime
-  physics and C ABI. The recorded source revision is not compared when an artifact is
-  read (appending to an artifact compares it);
-- **a prepared-model bundle**: the runtime physics version, the bundle schema, the
-  eager-kernel ABI, the ABIs of its kernel pack, and the schema and compiler version
-  of its compiled model. Its package version is named in the message and is not
-  compared.
-
-An artifact is refused wherever it is opened (`Runtime.load`, `inspect`, `evaluate`, `profile`, `check`, the native
-APIs). A bundle is refused by `model inspect` and by generation in every
-execution mode, before anything is written. The message names the writer, for
-example:
-
-```text
-this artifact was written by pyAmpliCol 1.0.3 (source revision 0123abc…) with
-runtime physics version 1 (this pyAmpliCol reads version 2); this pyAmpliCol
-1.0.3 does not read it: regenerate the artifact with pyAmpliCol 1.0.3
-
-this prepared-model bundle was written by pyAmpliCol 1.0.3 (native build inputs
-6aa6…) with runtime physics version none; this pyAmpliCol 1.0.3 does not read
-it: regenerate the bundle with pyAmpliCol 1.0.3 (pyamplicol model compile)
-```
-
-The version string alone does not decide: earlier 1.0.3 development builds wrote
-runtime physics version 1. In Python the refusal of an artifact is a
-`CompatibilityError`; the C APIs return their runtime-error status with the
-message in the last-error text.
-
-Nothing is converted. What to do:
-
-| You have | Do |
-| --- | --- |
-| A process artifact (tree, one-loop or loop-induced) of an earlier build | Generate it again. |
-| A `.pyamplicol-model` bundle of an earlier build | `pyamplicol model compile SOURCE MODEL.pyamplicol-model` |
-| The shipped `built-in-sm` or `built-in-sm-heft` | Nothing: the package ships both bundles for this build, for x86-64 and AArch64. |
-| A saved compiled-model file (`.pyAmplicol-model.json`) of other code | Compile the model again: the file is refused with "regenerate the model". |
-| Cached compiled models, counterterm lowerings or one-loop preparations | Nothing: they are rebuilt when needed. |
-
-The three caches are keyed on the code that formed their entries: the package's
-Python sources and the data they read, and the inputs of the native build. The
-key contains no path, host or target, so a compiled model saved on Linux is read
-on macOS; an entry formed by other code is a miss. The model cache's key also
-holds the restriction card that is applied.
+The identity answers "is this the same artifact?". It does not say who wrote
+it.
 
 ## Generation statistics
 
-`artifact.json` records the wall time and the peak memory of the generation
-that wrote the artifact (the last one, after an append) under
-`extensions.generation.statistics`: `wall_seconds`, `phases` (the generation
-phases in order, `{"phase", "seconds"}`), `unattributed_seconds` (the rest of
-the wall time), `peak_rss_bytes` with `peak_rss_bound` and `peak_rss_method`,
-`process_peak_rss_bytes`, `child_processes` and `child_peak_rss_bytes`, with
-`schema_version` 1 (the [generate summary](command-line-interface.md#generate)
-says what each one measures). They are report-only metadata outside the
-runtime identity: recording them leaves `artifact_id` unchanged, and readers
-that do not know them ignore them. `phase_timings_seconds` next to them keeps
-the detailed timings known when the payloads were written (per-process
-sub-steps included). `inspect` shows `-` for an artifact without them.
+`artifact.json` records the wall time and peak memory of the generation that
+wrote the artifact (the last one, after an append), under
+`extensions.generation.statistics`: the total `wall_seconds`, the time of
+each generation phase in `phases`, the unattributed rest, and the peak
+resident memory of the process and of its child processes. `generate` and
+`inspect` print them as the rows `generation time` and `peak RAM`. They are
+report-only: they do not enter the identity, and `inspect` shows `-` for an
+artifact without them.
 
 ## Fast loading versus an explicit checksum audit
 
-Normal loading validates the inexpensive authoritative boundary:
+Loading an artifact checks what is cheap and decisive: which pyAmpliCol
+build wrote it and every format number, the structure of its records,
+relative paths that stay inside the artifact, consistent capabilities,
+the target and CPU, and the native runtime interface. Loading does not hash
+every file again: for an artifact of several gigabytes that would cost more
+than starting the evaluation.
 
-- the writer: its package version and every format number;
-- JSON/schema and identity-contract shape;
-- confined relative paths and references;
-- process/runtime capability coherence;
-- target and CPU compatibility;
-- native runtime ABI.
-
-It intentionally does not rehash every payload. Rehashing a multi-gigabyte
-PACBIN file before every evaluation would duplicate work and can dominate
-startup without changing the artifact.
-
-When a full on-disk corruption audit is specifically wanted, request it once:
+To audit the files on disk once, for example after a transfer you do not
+trust, recompute their sizes and hashes:
 
 ```python
 from pyamplicol.artifacts import load_manifest, validate_payloads
 
-manifest = load_manifest("artifacts/pp_zjj")
-validate_payloads(manifest)
+validate_payloads(load_manifest("artifacts/gg_ggg"))
 ```
 
-That explicit audit recomputes the manifest identity, sizes and SHA-256 hashes
-of declared payloads, executable bits, symlink/path constraints, and target
-compatibility.
+It returns nothing when every file matches and raises `ArtifactError` naming
+the first file that does not, such as
+`artifact payload size mismatch: processes/g_g_to_g_g_g/validation-momenta.json`.
+It also checks executable bits, links and the target.
 
-Artifact writing always validates the structure and declared payload records
-it creates. Optional post-build runtime validation is a different operation: it
-reopens the completed artifact and compares optimized and resolved f64
-evaluation. It is off by default because this second runtime pass does not
-modify the artifact and can become disproportionately expensive for large
-resolved axes. Enable it only when an immediate runtime smoke is valuable:
+Generation always checks the records it writes. A separate post-build check,
+off by default, reopens the written artifact and compares its optimized and
+resolved evaluation on `generation.validation.samples` points:
 
-```console
-pyamplicol generate --card run.toml --post-build-validation
+```sh
+pyamplicol generate "g g > g g g" artifacts/gg_ggg_checked --model built-in-sm \
+  --post-build-validation
 ```
 
-The configured `generation.validation.samples` controls that optional reopened
-runtime smoke. It is independent of high-precision numerical-current relation
-certification performed during generation.
+It changes nothing in the artifact and can be expensive for artifacts with
+many helicities and color flows; turn it on when an immediate smoke test is
+worth that.
 
 ## Portability matrix
 
-| Artifact/backend | Target metadata | Can move between supported x86-64 and arm64 hosts? |
-| --- | --- | --- |
-| Compiled all-JIT O1 or O2 process artifact | `portable-64le`, empty CPU-feature set | **Yes**, on supported 64-bit little-endian hosts. |
-| Recurrence, eager or on-the-fly process artifact using a prepared JIT O2 pack | `portable-64le`, empty CPU-feature set | **Yes**, on supported 64-bit little-endian hosts. |
-| Prepared JIT O2 model bundle | portable SymJIT storage-v4 | **Yes**, between supported x86-64 and arm64 hosts. |
-| Compiled JIT O0 or O3 process artifact | concrete target, empty CPU-feature set | No; regenerate on the destination. |
-| C++ or ASM process artifact | concrete target; CPU features when native specialization is enabled | No; requires exact compatible target/features. |
-| C++ or ASM prepared bundle | target-native | No. |
-| Compiled model IR (`.json`) | architecture-independent | Yes; it contains no executable prepared backend. |
-| Virtual process artifact: one-loop (plan v4) or loop-induced (plan v5) | `portable-64le`, empty CPU-feature set | **Yes**: it holds no native code. The plan's kernels are exact term lists evaluated natively; the tree, Born, counterterm and parameter programs (`point_inputs = "native-v2"`) are stored as SymJIT storage-v4 IR, rebuilt for the receiving CPU at load and run in f64, and as saved Symbolica states, run in double-double and arbitrary precision. The tree and counterterm kernels' SymJIT applications are compiled at -O2, whatever `evaluator.jit.optimization_level` says, except one whose -O2 code fails the generation's plane check at a probe row: it is compiled at level 0 instead and kept if that passes (a SymJIT AVX/AVX-512 defect in complex products; the stored IR keeps its level, so both are portable). Until a fixed SymJIT is pinned that choice is made by the generating host's SIMD code: an artifact generated on a CPU whose code does not show the defect keeps its -O2 plane, which another CPU class could run with the defect. The parameter program (couplings, counterterm couplings and masses from the model parameters, run once per batch or scale) is always compiled at level 0, which has no optimisation pass and so does not depend on that defect on any CPU class. No load or call regenerates anything: the companion of the certified-scaleless families (`"uv"`/`"ir"`, Born-interfered processes only), the correlated and resolved columns and exact flavour members are stored too; a process whose programs cannot be stored natively is refused at generation. |
+An artifact whose target is `portable-64le` (shown by `inspect`) moves
+between 64-bit little-endian machines, x86-64 and AArch64; its kernels are
+compiled for the receiving CPU when it is loaded. Other artifacts run only on
+a machine like the one that generated them.
 
-For a portable compiled all-JIT artifact, Rusticol verifies that every
-executable leaf and nested selector path is O1 or O2 SymJIT. Eager,
-recurrence and on-the-fly artifacts separately require a portable, exact-O2 prepared pack.
-In every case, a target-specific capability prevents the portable marker.
-Rusticol rebuilds executable code for the receiving CPU when the artifact is
-loaded.
+| Artifact or model | Target | Moves to another machine |
+|---|---|---|
+| Compiled mode, JIT at optimization level 1 or 2 (the default) | `portable-64le` | yes |
+| Recurrence, eager or on-the-fly mode with a prepared model of JIT kernels at level 2 | `portable-64le` | yes |
+| One-loop artifact (virtual correction or loop-induced) | `portable-64le` | yes: it holds no native code |
+| Prepared model of JIT kernels at level 2 | portable (64-bit little-endian) | yes |
+| Compiled model (`.pyAmplicol-model.json`) | none | yes |
+| Compiled mode, JIT at level 0 or 3 | the generating machine | no: generate again on the destination |
+| C++ or assembly evaluators, as artifact or prepared model | the generating machine and its CPU features | no |
 
-`portable-64le` is an executable portability claim, not a claim that benchmark
-results transfer between hosts. Profiling measurements and campaign currents
-remain host/profile-specific.
+`inspect` shows the target of an artifact bound to its machine as that
+machine's target triple, for example `x86_64-unknown-linux-gnu`. Only JIT
+levels 1 and 2 store SymJIT's portable form of a kernel, which each machine
+compiles when it loads the artifact; the other levels and the C++ and
+assembly backends store code for the generating machine.
+
+To get the most out of one machine with JIT level 3 or native C++ code,
+generate on a machine of the same kind as the one that evaluates.
+`portable-64le` says that the code runs elsewhere; timings do not transfer
+between machines.
+
+A one-loop artifact stores all its programs, the counterterm and parameter
+programs among them, and its correlated and resolved columns. Loading it or
+evaluating it never generates anything; a process whose programs cannot be
+stored is refused at generation.
 
 ### CPU requirements of SymJIT kernels
 
-pyAmpliCol compiles JIT kernels at load with SymJIT (2.28.5), and on x86-64 it
-requires a CPU with **AVX and FMA3** for that (Intel Haswell, AMD Piledriver or
-newer). SymJIT also generates AArch64 code, but pyAmpliCol has not tested the
-relocation checks below on AArch64 (expected to hold, untested). On an older
-x86-64 CPU (or a virtual machine whose CPU model masks AVX or FMA3) loading a
-JIT kernel is refused with a `CompatibilityError` naming the missing feature.
-Generate C++ evaluators on that host instead. Plan v4 virtual artifacts are not
-refused: on such a CPU their f64 evaluation runs the saved Symbolica states
-instead of the SymJIT applications (under pyAmpliCol's package key, without a
-user licence; values may differ from an AVX host in the last bits).
+JIT kernels are compiled when the artifact is loaded, by SymJIT. On x86-64
+this needs a CPU with AVX and FMA3 (Intel Haswell, AMD Piledriver or newer).
+On an older CPU, or a virtual machine that hides these features, loading a
+JIT kernel is refused with a `CompatibilityError` naming the missing
+feature: generate C++ evaluators on that machine instead. One-loop artifacts
+are not refused: on such a CPU their binary64 evaluation runs without SymJIT,
+and values may differ in the last bits from those of an AVX machine. SymJIT
+also generates AArch64 code; the checks of this page are expected to hold
+there but have not been tested on AArch64.
 
 ### C library of the receiving host
 
-Portable artifacts (the rows of the portability matrix that can move) hold no
-native code, but the receiving host must load pyAmpliCol's native libraries,
-so its glibc must define the symbol versions the installed libraries need. A
-manylinux 2.28 wheel needs glibc 2.28; native libraries built from a checkout
-with `tools/developer/build_loop_native.py` need the build host's glibc (2.38 with
-the repository's toolchain). A glibc
-that lacks a needed version is refused when the extension loads, with a
-`NativePlatformError` naming the missing versions and the running glibc. See
-[Native libraries and glibc](installation.md#native-libraries-and-glibc). The
-target-native libraries of C++ and ASM artifacts are built on the producing
-host and checked by the dynamic loader alone; regenerate such artifacts on the
-destination.
+The receiving machine must load pyAmpliCol's native libraries, so its glibc
+must be at least as recent as the installed package requires; otherwise the
+import fails with a `NativePlatformError` naming the missing versions
+([Native libraries and glibc](installation.md#native-libraries-and-glibc)).
+The native libraries of C++ and assembly artifacts are checked by the
+system's dynamic loader alone.
 
 ### Bitwise reproducibility
 
-With the same pyAmpliCol build, a relocated artifact gives bitwise-identical
-binary64 results on hosts of the same SymJIT code-path class: x86-64 with AVX
-and FMA3 (tested, on this class's hosts and under emulation). AArch64 hosts
-are expected to form one class too, but that is untested. Across classes,
-kernels may round differently in the
-last bits (fused multiply-add), so compare with a tolerance there. This holds
-for plan v4 virtual artifacts too: their f64 tree, Born and counterterm
-programs are SymJIT applications.
+With the same pyAmpliCol build, a moved artifact gives bitwise identical
+binary64 results on machines of the same SymJIT class: x86-64 with AVX and
+FMA3 is one class (tested), AArch64 is expected to be another (untested).
+Between classes, kernels can round differently in the last bits because of
+fused multiply-add: compare with a relative tolerance there. One-loop
+artifacts behave the same way.
 
 ### Checking portability
 
-`tools/loop_artifact_portability.py` (source checkout) checks an artifact on
-one host and records results to compare across hosts:
+A source checkout has a tool that scans an artifact for absolute paths, user
+and host names and compares the values of two machines bitwise
+([Development](../development/README.md#checking-an-artifact-for-portability)).
 
-```console
-python tools/loop_artifact_portability.py scan artifacts/gg_ggggg
-python tools/loop_artifact_portability.py check artifacts/gg_ggggg --process gg5g --scratch /tmp/portability
-python tools/loop_artifact_portability.py points --legs 7 --count 2 --out points.json
-python tools/loop_artifact_portability.py evaluate artifacts/gg_ggggg --process gg5g --points points.json --out here.json
-# copy the artifact, points.json and the script to the other host, run evaluate there, then:
-python tools/loop_artifact_portability.py compare here.json there.json
-```
+## Artifacts and prepared models of earlier builds
 
-`scan` looks for absolute paths, user and host names in every file and
-PACBIN member and checks the target; `check` also evaluates the original and a
-relocated copy in fresh interpreters with other working, home and temporary
-directories, and reports any generation call made while loading. `evaluate`
-and `check` take `--arithmetic double-double` or `--arithmetic arbitrary
---precision 32` for virtual processes.
+An artifact or a prepared model records the format numbers of the
+pyAmpliCol build that wrote it. A reader accepts only its own numbers and
+refuses anything else, older or newer; nothing is converted. For an artifact
+these include the package version, so every artifact is read only by the
+version that wrote it; a prepared model is compared by the format of its
+kernels and its compiled model only, so it can outlive a version.
 
-For a tree artifact with its API bundle, `tree-capi` checks the C
-distribution path: it compiles the artifact's own `API/c/check_standalone.c`
-against the C API (`capi-build`, from a wheel's `rusticol-config` or a static
-archive), runs it at the original and at a relocated copy, and compares every
-resolved value bitwise with the bundle's Python example:
+An artifact is refused wherever it is opened: `Runtime.load`, `inspect`,
+`evaluate`, `profile`, `check` and the native interfaces. A prepared model is
+refused by `pyamplicol model inspect` and by generation, before anything is
+written. The message names the build that wrote it, and starts with
+`this artifact was written by pyAmpliCol` or
+`this prepared-model bundle was written by pyAmpliCol`. In Python the
+refusal of an artifact is a `CompatibilityError`; the C interfaces return
+their run-time error status with the message as the last error.
 
-```console
-python tools/loop_artifact_portability.py capi-build artifacts/pp_jjj --out build/check_standalone --rusticol-config .venv/bin/rusticol-config
-python tools/loop_artifact_portability.py tree-capi artifacts/pp_jjj --client build/check_standalone --scratch /tmp/portability-c
-```
+| You have | Do |
+|---|---|
+| A process artifact (tree level, one loop or loop-induced) of another build | Generate it again. |
+| A refused prepared model (`.pyamplicol-model`) | `pyamplicol model compile SOURCE MODEL.pyamplicol-model` |
+| The built-in `built-in-sm` or `built-in-sm-heft` | Nothing: the package ships both prepared models, for x86-64 and AArch64. |
+| A compiled-model file (`.pyAmplicol-model.json`) of another build | Compile the model again; the file is refused with "regenerate the model". |
+| Cached compiled models, counterterm lowerings or one-loop preparations | Nothing: they are rebuilt when needed. |
 
-By default it runs without `SYMBOLICA_LICENSE`, in two concurrent processes,
-while a plain Symbolica process holds your restricted Symbolica thread (see
-[Symbolica and Licensing](symbolica-and-licensing.md)): a run that touches
-Symbolica then aborts at once. For those seconds any other unlicensed
-Symbolica process of yours aborts too, so do not run it beside unlicensed
-work (`--no-permit` turns the hold off). `sdk` and `check` take the same hold
-with `--hold-permit`; `check --hold-permit` also runs `--instances` concurrent
-Python evaluations of the relocated copy while the permit is held.
+The caches are keyed on the code that formed their entries, and on the
+restriction card for the model cache. The key holds no path, host or
+target, so a compiled model cached on Linux is read on macOS; an entry
+formed by other code is not used ([Models](models.md)).
 
-## Why some JIT artifacts are still target-specific
+## Replacing and updating an artifact
 
-JIT O0/O3 may specialize code and metadata for the producing host. C++ and ASM
-artifacts contain target-native libraries. Their manifest records a concrete
-triple and required CPU features, and loading fails before executable state is
-opened if the destination is incompatible.
-
-For compiled mode, O1 and the default O2 are both portable choices. Prepared
-eager/recurrence/on-the-fly packs use the exact-O2 portability contract. To maximize a
-specific machine's process-local performance with explicit O3, plan to
-generate and deploy on a matching target.
-
-## PACBIN evaluator containers
-
-JIT evaluator state is stored as indexed logical members in a single
-`evaluators.pacbin` container. Inspection distinguishes:
-
-- physical file count and on-disk size;
-- indexed evaluator member count;
-- logical unpacked evaluator size.
-
-It does not extract one filesystem object per evaluator.
-
-On Unix, runtime loading copies a PACBIN-backed artifact into anonymous memory,
-removes write access from that mapping, and parses it there. Replacing,
-truncating, or mutating the path afterward cannot change the running evaluator.
-Plan for virtual memory and RAM or swap approximately equal to the loaded
-PACBIN size for the handle's lifetime; no temporary filesystem space is
-required.
-
-A loaded one-loop (plan v4) virtual process keeps its `loop-runtime.pacbin`
-open read-only for the runtime's lifetime (one file descriptor per loaded
-process) and reads its plan and tree programs through that descriptor when an
-evaluation first needs them, each read checked against the member's stored
-SHA-256. Moving, renaming, deleting or replacing the artifact after
-`Runtime.load` does not change any result (the descriptor keeps the loaded
-file; regenerating an artifact publishes a new file). Rewriting the loaded
-file in place is detected and refused (load the artifact again). Platforms
-without positional reads read these members at load.
-
-Target-native C++/ASM evaluator libraries use an analogous executable snapshot
-root controlled by `PYAMPLICOL_NATIVE_SNAPSHOT_ROOT`. Its filesystem must
-permit executable mappings.
-
-## Prepared models and standalone process artifacts
-
-A prepared bundle is a **generation input**, not a runtime dependency of the
-resulting process artifact. Eager, recurrence, and OTF generation copy only the
-needed kernels plus their compact tables, schedules, or process seed into the
-process artifact. A machine that evaluates that artifact does not need the
-original `.pyamplicol-model` bundle.
-
-For example, in a workspace copied with `pyamplicol examples copy`:
-
-```console
-pyamplicol model compile models/json/sm/sm.json \
-  models/ufo-sm-jit-o2.pyamplicol-model \
-  --backend jit --jit-optimization-level 2
-
-pyamplicol generate 'd d~ > z g g g' artifacts/ddbar_z3g \
-  --model models/ufo-sm-jit-o2.pyamplicol-model \
-  --execution-mode recurrence
-```
-
-The second artifact is self-contained for supported runtime APIs.
-
-## Transactional writing and replacement
-
-Generation writes artifacts transactionally. The output mode is explicit:
+Generation writes an artifact completely or not at all. What happens when
+the output directory exists is set by `--mode` (`mode=` in Python):
 
 | Mode | Behavior |
-| --- | --- |
-| `error` | Refuse an existing output (default). |
-| `append` | Extend only under the supported compatible multiprocess contract. |
-| `replace` | Build a replacement and atomically install it. |
+|---|---|
+| `error` | refuse an existing output (the default) |
+| `append` | add processes to a compatible artifact |
+| `replace` | build the new artifact, then put it in place of the old one in one step (also `--force`) |
 
-Use a separate output for materially different configuration during
-experimentation. Avoid manually editing a sealed artifact: its declared size,
-digest, and semantic links will no longer match.
-
-The one supported in-place update is `pyamplicol group-processes`, which
-rewrites `process-groups.json` (payload role `process-groups`) and its record
-in `artifact.json` under the same lock that serializes generation. The artifact
-ID does not change. An append keeps the stored groups and adds the new
-subprocesses.
+Do not edit an artifact by hand: its recorded sizes and digests no longer
+match, and loading or the audit refuses it. The one supported change in
+place is `pyamplicol group-processes`, which rewrites `process-groups.json`
+and leaves the identity unchanged; an append keeps the stored groups and
+adds the new subprocesses ([Process grouping](process-grouping.md)). Use a
+separate output directory for a different configuration.
 
 ## Copying and archiving
 
-Copy the **entire** artifact directory. Preserve ordinary file contents and
-executable bits; do not copy only `artifact.json` and selected payloads.
+Copy the entire artifact directory, with file contents and executable bits,
+never only `artifact.json` and some of the files:
 
-```console
-rsync -a artifacts/pp_zjj/ remote:/srv/processes/pp_zjj/
+```sh
+rsync -a artifacts/gg_ggg/ remote:/srv/processes/gg_ggg/
 ```
 
-After transfer, either load it normally (fast schema/target boundary) or run
-one explicit `validate_payloads()` audit when the transport channel warrants
-it. Do not add a full checksum pass to every runtime invocation.
+After the transfer, load it as usual, or run the audit above once if the
+channel warrants it; there is no need to audit at every load.
 
-Process artifacts are trusted executable inputs. Direct SymJIT applications
-are lowered to native code, and C++/ASM artifacts contain native libraries.
+Artifacts are trusted executable inputs: their JIT kernels become native code
+when loaded, and C++ and assembly artifacts contain native libraries.
 Generate them yourself or receive them through a channel you trust.
 
-## Campaign artifacts are a separate state layer
+Plan the memory of an evaluation job for the artifact's size: a loaded
+`evaluators.pacbin` is copied into read-only memory for the lifetime of the
+runtime, so it needs RAM or swap of about its size, and later changes to the
+file on disk cannot affect the running evaluator. A loaded one-loop process
+keeps its `loop-runtime.pacbin` open and reads from it when needed, each read
+checked against its stored digest. Moving, deleting or replacing the artifact
+after `Runtime.load` changes no result; rewriting the loaded file in place is
+detected and refused (load the artifact again). The native libraries of C++
+and assembly evaluators are loaded from a private copy in the system's
+temporary directory, which must allow executable files; where it is mounted
+`noexec`, set `PYAMPLICOL_NATIVE_SNAPSHOT_ROOT` to another directory
+([Caches and environment variables](configuration.md#caches-and-environment-variables)).
 
-A profiling campaign stores generated process artifacts, attempts, and current
-pointers below its own visible `campaign_artifacts/` root. Move the entire
-campaign directory to move that state. Do not transplant individual current
-pointer files between campaigns. See [Profiling Campaigns](profiling-campaigns.md).
+A profiling campaign keeps its artifacts with the rest of its state; move the
+whole campaign directory ([Profiling campaigns](profiling-campaigns.md)).
 
-## Common compatibility failures
+## Limits
 
-| Message or symptom | Meaning | Next step |
-| --- | --- | --- |
-| Target triple mismatch | Target-native artifact moved to a different architecture/OS. | Regenerate there or use a portable JIT artifact: compiled O1/O2, or recurrence/eager/on-the-fly with a prepared O2 pack. |
-| Required CPU feature unavailable | Artifact was specialized beyond the destination CPU. | Regenerate with compatible settings. |
-| "this artifact was written by pyAmpliCol ...", "this prepared-model bundle was written by pyAmpliCol ..." | Another build wrote it, with other format numbers or another package version. | Regenerate the artifact or the bundle with the installed pyAmpliCol; see [Artifacts and prepared models of earlier builds](#artifacts-and-prepared-models-of-earlier-builds). |
-| `specialisation-guard: binding ...` or `counterterm-parameter-branch: ...` | A model parameter was changed that generation fixed in the artifact. | Keep the parameter at its generation value, or generate at the new one; see [Parameter changes an artifact refuses](runtime-and-selectors.md#parameter-changes-an-artifact-refuses). |
-| Payload size/digest mismatch during explicit audit | Files changed or transfer was incomplete. | Restore from a trusted source or regenerate. |
-| PACBIN load consumes substantial memory | Container is intentionally snapshotted into anonymous read-only memory. | Size deployment memory for the artifact or generate a smaller/specialized artifact. |
+- An artifact is read only by the pyAmpliCol version that wrote it
+  ([earlier builds](#artifacts-and-prepared-models-of-earlier-builds)).
+- An artifact whose target is not `portable-64le` runs only on a machine of
+  the generating machine's architecture and CPU features; JIT kernels need AVX
+  and FMA3 on x86-64.
+- A model parameter that generation fixed in the artifact keeps its value:
+  changing it is refused (`specialisation-guard`, `counterterm-parameter-branch`;
+  [Evaluating matrix elements](runtime-and-selectors.md)).
+- Artifacts are executable inputs: load only those you generated or received
+  through a channel you trust.
 
-See [Troubleshooting](troubleshooting.md) for environment and API-driver failures.
+What a refusal at load means, symptom by symptom, is in
+[Troubleshooting](troubleshooting.md#loading-an-artifact).
 
-## Related pages
+## See also
 
-- [Runtime and Selectors](runtime-and-selectors.md) — load, select, and evaluate a process.
-- [Native APIs](native-apis.md) — consume the same artifact from five languages.
-- [Models and Processes](models-and-processes.md) — compiled and prepared model inputs.
-- [Release and Support](release-and-support.md) — validated wheel and source-distribution boundary.
-- [Packaging contract](../development/PACKAGING_CONTRACT.md).
+- [Evaluating matrix elements](runtime-and-selectors.md): load an artifact
+  and evaluate it.
+- [C, C++, Fortran and Rust](native-apis.md): the same artifact from compiled
+  languages.
+- [Models](models.md): compiled models, prepared models and their caches.
+- [Troubleshooting](troubleshooting.md): problems by symptom.
+- [Packaging contract](../development/PACKAGING_CONTRACT.md): the contract
+  behind artifacts and wheels, for contributors.

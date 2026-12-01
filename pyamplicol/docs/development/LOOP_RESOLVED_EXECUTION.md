@@ -1,7 +1,9 @@
 ---
-title: "Helicity-Resolved Virtuals"
+title: "Helicity-resolved virtuals"
 nav_order: 15
-parent: "Development Documentation"
+parent: Development
+redirect_from:
+  - /LOOP_RESOLVED_EXECUTION/
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Helicity-resolved virtual evaluation
@@ -27,7 +29,7 @@ computed.
 
 Every resolved output is its own seed column per squared-order sector, dressed and
 reduced like the inclusive one; the cost is described in §8.5 of
-[the engine design](development/loop_v2/DESIGN.md). Stored processes serve resolved
+[the engine design](https://github.com/MadGraphTeam/pyamplicol/blob/main/docs/development/loop_v2/DESIGN.md). Stored processes serve resolved
 calls in Python, C, C++, Fortran and Rust. See
-[Python API](user/python-api.md#one-loop-virtuals-and-loop-induced-processes) for
+[Python API](../user/one-loop.md) for
 the calls.

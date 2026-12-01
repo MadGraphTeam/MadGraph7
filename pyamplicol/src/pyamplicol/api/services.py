@@ -883,8 +883,8 @@ class Runtime:
         stability thresholds); ``lane_rescue`` (a bool;
         default True) is the lane rescue of every call that sets none: True
         reduces a reduction lane the backend refuses again in a higher
-        carrier (docs/user/python-api.md, "Lane rescue of refused reduction
-        lanes"), False leaves it to fail its point; ``threads`` (a positive
+        carrier (docs/user/one-loop-stability.md, "Lane rescue"), False
+        leaves it to fail its point; ``threads`` (a positive
         integer; v2 virtual runtimes) is the number of native threads of the
         load and of every evaluation (default: rayon's rule,
         ``RAYON_NUM_THREADS`` else every core).
@@ -1264,13 +1264,13 @@ class Runtime:
         conservation and on-shell externals in its carrier
         (``kinematics_improvement``, default MadLoop's ``"z-shift"``;
         ``kinematics_improvement_binary64`` for binary64 evaluations, default
-        off; docs/user/configuration.md, "Kinematics improvement of the
-        input points") and records it (virtuals per lane, trees in the
+        off; docs/user/one-loop-stability.md, "Kinematics improvement")
+        and records it (virtuals per lane, trees in the
         warnings channel, ``take_warnings``). ``stability`` (a
         ``VirtualRescuePolicy``) runs the built-in stability rescue of a v2
         virtual runtime for this call, replacing a load-time default policy;
         with neither policy there are no hidden precision retries
-        (docs/user/python-api.md, "Stability rescue").
+        (docs/user/one-loop-stability.md, "Rescue policy").
         ``on_failure`` (virtual runtimes) acts on the points no configured
         alternative accepts: ``"best-effort"`` (the default) returns each with
         the unchecked reduction's value, its refusal and an uncertainty,

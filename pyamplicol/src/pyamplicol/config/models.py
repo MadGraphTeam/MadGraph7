@@ -97,8 +97,9 @@ class LoopInducedPolicy(StrEnum):
 class ColorAccuracy(StrEnum):
     # Trees: the inherited (non-strict) colour approximation, the colour matrix
     # truncated in N_c while amplitude coefficients, including the 1/3 of
-    # U(1)-subtraction pieces, stay at N_c = 3 (``docs/correlator-conventions.md``,
-    # "Colour accuracy"). One loop: the loop engine's formal-N_c projection
+    # U(1)-subtraction pieces, stay at N_c = 3
+    # (``docs/reference/correlation-conventions.md``, "Color accuracy"). One
+    # loop: the loop engine's formal-N_c projection
     # (U(1)-subtraction pieces graded, each squared coupling-order sector
     # truncated at its own leading degree; ``loops.v2.colour``, "Projection").
     LC = "lc"

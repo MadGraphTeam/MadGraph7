@@ -29,7 +29,7 @@ line and Python, and from C11, C++17, Fortran 2008 and Rust 2021 through the nat
   `loop_qcd_qed_sm_Gmu` for QCD and electroweak corrections.
 - **Two reductions**, NinjaRS and TIRust, with stability estimates and a higher-precision
   rescue of refused reductions; Python adds a policy that repeats whole points.
-- **[Spin and color correlations](https://madgraph.org/pyamplicol/correlators/)**,
+- **[Spin and color correlations](https://madgraph.org/pyamplicol/user/correlations/)**,
   a multi-threaded one-loop runtime, and pole and Ward checks (`pyamplicol check`).
 
 ## Install
@@ -55,8 +55,9 @@ python -m pip install . --config-settings pyamplicol.host-wheel=true   # Linux
 Symbolica is a required dependency. While the package key that pyAmpliCol registers
 at import is valid, the calls made by pyAmpliCol need no personal Symbolica license
 ([details](https://madgraph.org/pyamplicol/user/symbolica-and-licensing/)).
-Artifacts of earlier builds are refused by 1.0.3: generate them again; see the
-[release notes](https://madgraph.org/pyamplicol/user/release-and-support/).
+An artifact is read only by the version of pyAmpliCol that wrote it: generate
+your artifacts again after an upgrade; see the
+[release notes](https://madgraph.org/pyamplicol/user/release-notes/).
 
 ## From the command line
 
