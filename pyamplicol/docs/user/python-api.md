@@ -301,7 +301,7 @@ orders, the automatic catalog and precision.
 
 | Task | Call | Guide |
 |---|---|---|
-| check the poles and gauge invariance of a one-loop request | `pyamplicol.api.check("run.toml", points=3)` with the request's run card | [One-loop matrix elements](one-loop.md) |
+| check the poles and gauge invariance of a one-loop request | `pyamplicol.api.check(card_or_artifact, points=3)`: a run card, or an artifact however it was generated | [One-loop matrix elements](one-loop.md) |
 | find subprocesses with equal matrix elements | `group_processes(artifact)` | [Process grouping](process-grouping.md) |
 | keep the warm state of an on-the-fly runtime | `runtime.save(path)`, then `runtime.load_cache(path)` in a later program | [Execution modes and backends](generation-modes-and-evaluators.md#saving-an-otf-warm-cache) |
 | export the recurrence programs of a leading-color process | `runtime.export_recurrence()` | [Recurrence export format](../reference/recurrence-export.md) |

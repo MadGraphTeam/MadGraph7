@@ -481,7 +481,8 @@ come from the `[evaluation]` table of a run card
 
 `pyamplicol check` tests the physics of a request at a few phase-space points.
 The target is a run card, here the card of the first section saved as
-`gg_ttx.toml`, or an artifact generated from a run card:
+`gg_ttx.toml`, or an artifact, whether generated from a card, the command
+line or Python:
 
 ```sh
 pyamplicol check gg_ttx.toml --points 4
