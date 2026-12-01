@@ -96,6 +96,12 @@ for it, one option at a time (`--include-dir`, `--library`,
 `--fortran-source`, `--rust-source`, or everything with `--json`). The SDK
 is described on [C, C++, Fortran and Rust](native-apis.md).
 
+### `multiple definition of rust_eh_personality`
+
+A Rust program that links the native SDK fails this way when it is compiled
+with another Rust release than the wheel. Use the release of the `channel` in
+the repository's `rust-toolchain.toml` ([Rust 2021](native-apis.md#rust-2021)).
+
 ## Generation
 
 ### “no model-supported tree-level amplitudes”, `NoTreeDiagramError`, `RequestFilterError`
@@ -356,19 +362,16 @@ in [Refusals and errors](../reference/refusals-and-errors.md#widths-and-the-mass
 ## Profiling campaigns
 
 A campaign keeps its whole state below `campaign_artifacts/` of its folder.
-Four surprises are common:
+The common surprises, each answered on [Profiling campaigns](profiling-campaigns.md):
 
-- Earlier results seem lost after a source change: they are kept, but
-  planning covers the current source revision only; add
-  `--continue-across-revisions` to extend the campaign.
-- After a rename the campaign reads the wrong folder: start a new shell or
-  `cd` through the new absolute path (compare `pwd` and `pwd -P`).
-- A measurement is `unverified`: it has no independent reference value yet.
-  If you passed `--no-dependencies-added`, run again without it.
-- `pyamplicol profiling-campaign copy DEST --force` is the command that
-  resets a campaign's state; it refuses while the campaign runs.
-
-[Profiling campaigns](profiling-campaigns.md) explains campaigns in full.
+- earlier results seem lost after a source change:
+  [Reuse and source revisions](profiling-campaigns.md#reuse-and-source-revisions);
+- after a rename the campaign reads the wrong folder:
+  [Move or rename a campaign](profiling-campaigns.md#move-or-rename-a-campaign);
+- a measurement is `unverified`:
+  [Selection and numerical-authority closure](profiling-campaigns.md#selection-and-numerical-authority-closure);
+- you want to reset a campaign's state:
+  [What `--force` resets](profiling-campaigns.md#what---force-resets).
 
 ## Reporting a reproducible issue
 

@@ -533,11 +533,12 @@ later calls. The C++, Fortran and Rust wrappers name them without the prefix
 | arithmetic | `rusticol_virtual_set_arithmetic`: `"double"`, `"double-double"`, `"arbitrary"` with its digits | `"double"` |
 | threads | `rusticol_virtual_set_threads` | all cores, or `RAYON_NUM_THREADS` |
 
-- Without stability checks a value has no accuracy estimate. For TIRust set
-  one rotation with the reduction-direction check and its rescaled variant
-  (Python's default for TIRust).
-- The rescue policy is Python's alone; under `"auto"` a point TIRust refuses
-  is evaluated again on NinjaRS.
+- Without stability checks a value has no accuracy estimate. Set one
+  rotation with the reduction-direction check and its rescaled variant, the
+  recommended checks.
+- The rescue policy exists in Python only: the native interfaces return the
+  estimate and leave a re-evaluation in higher precision to the caller. Under
+  `"auto"` a point TIRust refuses is evaluated again on NinjaRS.
 - Under `"best-effort"` every call succeeds: read the point statuses
   (`RUSTICOL_VIRTUAL_FAILED` 3, `RUSTICOL_VIRTUAL_BEST_EFFORT` 5, ...),
   `rusticol_virtual_result_copy_uncertainties` and the diagnostics JSON
@@ -595,11 +596,9 @@ Python's `kinematics_improvement_binary64=True`; it is off by default.
 
 ## Common setup failures
 
-| Symptom | Remedy |
-|---|---|
-| `rusticol-config: command not found`, `rusticol.h` not found, an empty `RUSTICOL_RUST_SOURCE`, `ModuleNotFoundError: pyamplicol` | activate the wheel's environment (or set `RUSTICOL_CONFIG`); compile with the flags of `rusticol-config` |
-| `multiple definition of rust_eh_personality` | use the wheel's Rust release ([Rust 2021](#rust-2021)) |
-| `GLIBC_2.38` not found, with `librusticol_loop_sdk.so` | build and run on glibc 2.38 or newer ([Native libraries and glibc](installation.md#native-libraries-and-glibc)) |
+A missing `rusticol-config` or header, a glibc that is too old, and a Rust
+link error (`multiple definition of rust_eh_personality`) are answered in
+[Troubleshooting](troubleshooting.md#installation-and-import).
 
 ## See also
 
