@@ -1103,8 +1103,8 @@ MOMENTS = "moments:"
 
 @dataclass(frozen=True, slots=True)
 class VirtualLaneRescue:
-    """The lane rescue of one point (docs/user/python-api.md, "Lane
-    rescue of refused reduction lanes"): reduction lanes (one family's
+    """The lane rescue of one point (docs/user/one-loop-stability.md,
+    "Lane rescue"): reduction lanes (one family's
     integrals in one Laurent column) that the backend refused in the
     evaluation's carrier and whose REDUCTION alone was redone in a higher
     carrier, from the same coefficients lifted exactly, the result rounded
@@ -1188,8 +1188,8 @@ def served_by_lane_rescue(counts: Iterable[tuple[str, object]] | None) -> bool:
 
 @dataclass(frozen=True, slots=True)
 class VirtualReductionRescue:
-    """The reduction backend's own rescue of one point (docs/user/
-    python-api.md, "NinjaRS's cancellation rescue"): reduction lanes whose
+    """The reduction backend's own rescue of one point (docs/development/
+    one-loop-internals.md, "NinjaRS's cancellation rescue"): reduction lanes whose
     binary64 reduction cancelled beyond the call's lane target and that
     NinjaRS re-reduced in a higher precision within its own reduction, in
     the checked mode, and served. ``lanes`` gives per precision
