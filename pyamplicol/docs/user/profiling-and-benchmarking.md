@@ -301,7 +301,7 @@ cost is known, with the time the command will take. On such an expensive
 process, by more than a factor 1.5, the profile also runs less:
 
 - the reference pass of the runtime table is skipped when it does not fit
-  (no `(dd x...)`); give `--ground-truth` explicitly, with any value, to keep
+  (no `(dd x...)`); give `--ground-truth` yourself, with any value, to keep
   it;
 - only the default backend is profiled when it alone exhausts the budget;
   `--all-backends` profiles every backend whatever the budget,

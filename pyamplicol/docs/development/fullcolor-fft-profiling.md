@@ -229,7 +229,7 @@ Only the filename matching the run's workload is produced. The same render
 contains six PNGs: setup time, warmed runtime, and peak RSS for each process
 family.
 
-Without a custom output, select the two canonical workspaces explicitly:
+Without a custom output, name the canonical workspace by its workload:
 
 ```sh
 .venv/bin/python tools/fft_profiling/fft_profiling.py --render
