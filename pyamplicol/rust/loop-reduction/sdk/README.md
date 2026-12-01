@@ -166,8 +166,8 @@ explicit `"ninjars"` call's or the `"auto"` fallback's) and every explicit
 double-double or arbitrary-precision NinjaRS call (which the SDKs do not
 monitor) were exposed until NinjaRS's conditioning bound (71eddb15) refuses
 such lanes typed (windows, records and
-the estimates of each check: the paragraph "Near-planar NinjaRS
-hazard" of `docs/user/python-api.md`; the pinned NinjaRS includes 71eddb15). An explicit backend the library is built without (TIRust needs
+the estimates of each check: the section "Near-planar NinjaRS
+hazard" of `docs/development/one-loop-internals.md`; the pinned NinjaRS includes 71eddb15). An explicit backend the library is built without (TIRust needs
 the default cargo feature `tir`; without it `"auto"` takes NinjaRS) is refused
 by the setter, one that cannot serve a call's carrier (TIRust serves every
 carrier) by that call, never switched silently. Every result's
@@ -202,8 +202,8 @@ mu-expansion's conditioning bound active); `"auto"`
 keeps its backend and per-point fallback; each result records `"unchecked"`
 in its `"reduction"` diagnostics; any other value is an invalid argument. It
 is a timing and benchmark mode with no accuracy certificate (measured
-accuracy per process: the paragraph "Unchecked reductions" of
-`docs/user/python-api.md`).
+accuracy per process: the section "Measured accuracy of the unchecked
+mode" of `docs/development/one-loop-internals.md`).
 `rusticol_virtual_set_lane_rescue(handle, on)` (C++ / Fortran / Rust
 `set_lane_rescue`; 1 by default, 0 off) is the lane rescue, as the Python
 API's `lane_rescue=`: a reduction lane a backend refuses is reduced again in
