@@ -58,7 +58,11 @@ workers = 6
 
     assert resolution.requested.generation.workers == 2
     assert resolution.effective.generation.workers == 1
-    assert resolution.requested.generation.output == (tmp_path / "cli-output").resolve()
+    # A command-line path is relative to the working directory, a card's to
+    # the card.
+    assert (
+        resolution.requested.generation.output == (Path.cwd() / "cli-output").resolve()
+    )
     assert resolution.requested.model.source == str((tmp_path / "model.json").resolve())
     assert resolution.was_clamped
     assert resolution.clamps[0].requested == 2
@@ -470,3 +474,30 @@ def test_config_toml_round_trip_omits_nulls_without_changing_defaults() -> None:
     assert "null" not in serialized
     restored = resolve_config(tomllib.loads(serialized)).effective
     assert restored == original
+
+
+def test_direct_paths_are_relative_to_the_working_directory_not_the_card(
+    tmp_path, monkeypatch
+):
+    # Paths in a card are relative to the card; paths given on the command
+    # line (dedicated options, --set) to the working directory.
+    from pyamplicol.config import resolve_config
+
+    card = tmp_path / "sub" / "card.toml"
+    card.parent.mkdir()
+    card.write_text(
+        'schema_version = 1\naction = "evaluate"\n\n'
+        '[evaluation]\nmomenta = "card_points.json"\n'
+    )
+    work = tmp_path / "work"
+    work.mkdir()
+    monkeypatch.chdir(work)
+    from_card = resolve_config(card).effective.evaluation
+    assert from_card.momenta == card.parent / "card_points.json"
+    resolution = resolve_config(
+        card,
+        dedicated={"evaluation.artifact": "artifacts/a"},
+        overrides=('evaluation.momenta="points.json"',),
+    )
+    assert resolution.effective.evaluation.artifact == work / "artifacts" / "a"
+    assert resolution.effective.evaluation.momenta == work / "points.json"
