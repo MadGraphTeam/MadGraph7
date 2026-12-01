@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: 0BSD
+# Sections of the former home, installation, quick-start, walkthrough and
+# examples pages.
+"/#start-here": /#where-to-go-next
+"/#explore-the-documentation": /#where-to-go-next
+"/#install-and-try-it": /#try-it
+"/#one-artifact-several-interfaces": /#try-it
+"/user/installation/#install-a-tagged-source-release": /user/installation/#install-from-source
+"/user/installation/#create-an-editable-examples-workspace": /user/examples-gallery/#copy-list-and-run
+"/user/quick-start/#1-install-and-copy-the-examples": /user/quick-start/#1-copy-the-examples
+"/user/quick-start/#4-evaluate-totals-and-resolved-components": /user/quick-start/#4-evaluate-one-subprocess
+"/user/quick-start/#5-understand-process-ordering": /user/quick-start/#4-evaluate-one-subprocess
+"/user/quick-start/#6-profile-the-runtime": /user/quick-start/#6-time-it
+"/user/quick-start/#7-use-the-python-runtime": /user/quick-start/#7-do-the-same-from-python
+"/user/quick-start/#8-try-a-direct-built-in-model-command": /user/quick-start/#2-generate-p-p--z-j-j
+"/user/quick-start/#9-try-generated-language-apis": /user/examples-gallery/#drivers-in-five-languages
+"/user/quick-start/#where-to-go-next": /user/quick-start/#where-next
+"/user/gentle-walkthrough/#a-five-minute-p-p--z-j-j-tour": /user/quick-start/#2-generate-p-p--z-j-j
+"/user/gentle-walkthrough/#the-run-card-is-a-reusable-set-of-choices": /user/quick-start/#8-keep-the-choices-in-a-run-card
+"/user/gentle-walkthrough/#what-is-inside-a-process-output": /user/quick-start/#3-inspect-the-artifact
+"/user/gentle-walkthrough/#reading-inspect-as-a-physicist": /user/quick-start/#3-inspect-the-artifact
+"/user/gentle-walkthrough/#choose-the-interface-that-fits-your-calculation": /user/interfaces/
+"/user/gentle-walkthrough/#where-on-the-fly-mode-fits": /user/examples-gallery/#on-the-fly-warm-up-and-profile
+"/user/gentle-walkthrough/#a-practical-checklist-for-a-new-calculation": /user/quick-start/
+"/user/examples-gallery/#see-what-is-available": /user/examples-gallery/#copy-list-and-run
+"/user/examples-gallery/#modify-an-example-safely": /user/examples-gallery/#copy-list-and-run
+"/user/examples-gallery/#the-four-command-tour": /user/examples-gallery/#the-primary-example-p-p--z-j-j
+"/user/examples-gallery/#run-cards-by-topic": /user/examples-gallery/#tree-level-cards
+"/user/examples-gallery/#packaged-scalar-heft": /user/examples-gallery/#tree-level-cards
+"/user/examples-gallery/#three-materialized-execution-modes-on-one-process": /user/examples-gallery/#execution-modes-and-lc-layouts-on-u-u--z--6g
+"/user/examples-gallery/#lc-selector-layout-examples": /user/examples-gallery/#execution-modes-and-lc-layouts-on-u-u--z--6g
+"/user/examples-gallery/#typed-python-generation": /user/examples-gallery/#python-scripts
+"/user/examples-gallery/#generated-five-language-api-bundle": /user/examples-gallery/#drivers-in-five-languages
+"/user/examples-gallery/#hand-written-native-consumers": /user/examples-gallery/#drivers-in-five-languages

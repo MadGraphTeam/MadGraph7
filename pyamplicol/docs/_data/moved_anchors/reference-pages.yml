@@ -8,7 +8,6 @@
 "/user/configuration/#model-caches-and-the-one-loop-preparation-cache": /user/models/#model-caches
 "/user/configuration/#processes-and-multiparticles": /user/processes/#multiparticles
 "/user/configuration/#squared-order-sector-selection": /user/processes/#squared-order-sector-selection
-"/user/configuration/#color-accuracy-and-lc-layout": /user/color/
 "/user/configuration/#resolve-configuration-from-python": /user/python-api/#generate-an-artifact
 "/user/configuration/#further-reading": /user/configuration/#see-also
 "/user/configuration/#accuracy-of-a-binary64-evaluation": /user/one-loop-stability/#accuracy-of-a-binary64-evaluation
@@ -22,3 +21,13 @@
 "/user/command-line-interface/#mg5_amc-process-syntax": /user/processes/#mg5_amc-process-syntax
 "/user/command-line-interface/#models": /user/models/#model-commands
 "/user/command-line-interface/#group-equivalent-subprocesses": /user/process-grouping/
+"/user/configuration/#the-v2-loop-engine": /user/one-loop/
+"/user/configuration/#ultraviolet-and-infrared-poles": /user/one-loop/#ultraviolet-and-infrared-poles
+"/user/configuration/#what-a-qcd-request-contains": /user/one-loop/#what-a-qcd-request-contains
+"/user/configuration/#parameters-that-select-a-counterterms-form": /user/one-loop/#parameters-that-select-a-counterterms-form
+"/user/configuration/#complex-mass-scheme": /user/one-loop/#complex-mass-scheme
+"/user/configuration/#external-photons-alpha0-per-leg": /user/one-loop/#external-photons-alpha0-per-leg
+"/user/configuration/#run-time-parameters-of-a-loop-artifact": /user/one-loop/#run-time-parameters-of-a-loop-artifact
+"/user/configuration/#leading-colour-helicity-and-colour-flow-selection": /user/one-loop/#helicities-and-color-flows-at-one-loop
+"/user/configuration/#what-the-engine-does-not-admit": /reference/refusals-and-errors/
+"/user/command-line-interface/#check": /user/one-loop/#check-a-one-loop-request

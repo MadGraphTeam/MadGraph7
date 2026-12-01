@@ -3,7 +3,6 @@
 # pages still being written; the integrator adds the section anchor.
 "/user/python-api/#public-service-map": /user/python-api/#the-main-objects
 "/user/python-api/#plan-and-generate-with-the-built-in-model": /user/python-api/#generate-an-artifact
-"/user/python-api/#generate-with-adjoint-fft-contraction": /user/color/
 "/user/python-api/#generate-a-named-process-set": /user/python-api/#generate-an-artifact
 "/user/python-api/#compile-and-reuse-an-external-model": /user/python-api/#generate-an-artifact
 "/user/python-api/#use-a-fully-resolved-run-card": /user/python-api/#generate-an-artifact
@@ -16,16 +15,15 @@
 "/user/python-api/#lane-rescue-of-refused-reduction-lanes": /user/one-loop-stability/#lane-rescue
 "/user/python-api/#ninjarss-cancellation-rescue": /development/one-loop-internals/#ninjarss-cancellation-rescue
 "/user/python-api/#best-effort-values-of-refused-points": /user/one-loop-stability/#best-effort-values-of-refused-points
-"/user/python-api/#helicity-selection-of-born-interfered-virtuals": /user/one-loop/
-"/user/python-api/#split-totals-by-squared-coupling-order": /user/runtime-and-selectors/
-"/user/python-api/#virtual-and-loop-induced-results-by-squared-order": /user/one-loop/
-"/user/python-api/#check-a-one-loop-request": /user/one-loop/
-"/user/python-api/#split-totals-by-power-of-n_c": /user/color/
-"/user/python-api/#retain-completed-otf-preparation": /user/generation-modes-and-evaluators/
-"/user/python-api/#select-helicities-and-color-flows": /user/runtime-and-selectors/
-"/user/python-api/#update-model-parameters": /user/runtime-and-selectors/
+"/user/python-api/#helicity-selection-of-born-interfered-virtuals": /user/one-loop/#helicities-and-color-flows-at-one-loop
+"/user/python-api/#split-totals-by-squared-coupling-order": /user/runtime-and-selectors/#split-totals-by-squared-coupling-order
+"/user/python-api/#virtual-and-loop-induced-results-by-squared-order": /user/one-loop/#squared-coupling-orders
+"/user/python-api/#check-a-one-loop-request": /user/one-loop/#check-a-one-loop-request
+"/user/python-api/#retain-completed-otf-preparation": /user/generation-modes-and-evaluators/#saving-an-otf-warm-cache
+"/user/python-api/#select-helicities-and-color-flows": /user/runtime-and-selectors/#batch-global-selectors
+"/user/python-api/#update-model-parameters": /user/runtime-and-selectors/#model-parameters
 "/user/python-api/#group-equivalent-subprocesses": /user/process-grouping/#the-group-processes-command
-"/user/python-api/#precision": /user/runtime-and-selectors/
+"/user/python-api/#precision": /user/runtime-and-selectors/#precision
 "/user/python-api/#stability-rescue-one-loop-virtuals": /user/one-loop-stability/#rescue-policy
 "/user/python-api/#profile-from-python": /user/profiling-and-benchmarking/#python-api
 "/user/python-api/#convenience-functions": /user/python-api/#generate-an-artifact
