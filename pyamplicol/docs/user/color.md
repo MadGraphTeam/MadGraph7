@@ -172,10 +172,9 @@ A one-loop request is generated at full color unless you ask otherwise.
 formal $$N_c$$, such as the shipped `loop_sm`; there they are a projection on
 the leading powers of each squared coupling order. QED and mixed corrections
 at LC or NLC are refused with the key `lc-electroweak-corrections`; strict
-accuracies and graded output are refused for one-loop requests. In Python,
-ask for LC or NLC at one loop through `process.loop_coupling_orders` with the
-plain expression: a `RunConfig` accuracy together with a bracketed expression
-(`"... [QCD]"`) generates at full color.
+accuracies and graded output are refused for one-loop requests. The accuracy
+is asked for the same way at one loop as at tree level: `--color-accuracy`,
+`color.accuracy` in a run card, or a `ColorConfig` in Python.
 [One-loop matrix elements](one-loop.md) explains color at one loop.
 
 ## FFT contraction

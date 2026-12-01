@@ -282,12 +282,10 @@ color the color is contracted, and a color-flow selection is refused with a
 
 ```python
 from pyamplicol import ColorConfig, ModelSource, RunConfig, Runtime, generate
-from pyamplicol.config import ProcessConfig
 
 loop_sm = ModelSource.from_path("loop_sm", restriction="no_widths")
-lc = RunConfig(action="generate", color=ColorConfig(accuracy="lc"),
-               process=ProcessConfig(loop_coupling_orders=("QCD",)))
-generate("g g > t t~", "artifacts/gg_ttx_lc", model=loop_sm, config=lc,
+lc = RunConfig(action="generate", color=ColorConfig(accuracy="lc"))
+generate("g g > t t~ [QCD]", "artifacts/gg_ttx_lc", model=loop_sm, config=lc,
          mode="replace")
 leading = Runtime.load("artifacts/gg_ttx_lc")
 for flow in leading.physics.born_anchored_color_components:
@@ -327,12 +325,10 @@ $$N_c$$ dependence of every counterterm; pyAmpliCol ships one for `loop_sm`. A
 request that reaches a counterterm no declaration covers is refused
 (`colour-declaration-coverage`).
 
-On the command line and in a run card, `color.accuracy` applies to a
-bracketed request (`--color-accuracy lc` with `"g g > t t~ [QCD]"`). In
-Python, give the correction in `process.loop_coupling_orders` with the plain
-expression, as in [Helicities and color flows at one loop](#helicities-and-color-flows-at-one-loop):
-a `RunConfig` color accuracy together with a bracketed expression generates
-at full color.
+The color accuracy of a one-loop request is set as at tree level:
+`--color-accuracy lc` with `"g g > t t~ [QCD]"` on the command line,
+`color.accuracy` in a run card, or a `ColorConfig` in a `RunConfig`
+([Helicities and color flows at one loop](#helicities-and-color-flows-at-one-loop)).
 
 - QED and joint QCD+QED corrections, and every request on the electroweak
   models, are full color only (`lc-electroweak-corrections`).

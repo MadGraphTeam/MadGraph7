@@ -184,7 +184,7 @@ coupling-order limits; `process.loop_induced` (`auto`, `skip`, `only`,
 | `loop-induced` | A loop-induced process that the request does not serve: every one under `"skip"`, and, under `"auto"`, those of a multiparticle request that also has processes with a tree-level amplitude (skipped with a record; refused when none is left). | `"auto"` for a purely loop-induced request, `"include"` to serve both kinds side by side, `"only"` for the loop-induced ones alone. |
 | `born-in-loop-induced-mode` | A process with a tree-level amplitude under `"only"`; skipped with a record inside a multiparticle request. | `"auto"` or `"skip"` for the virtual correction. |
 | `no-loop-amplitude` | A loop-induced process whose loops reach no amplitude with the requested corrections, for example `a a > a a [noborn=QCD]`. | Request the corrections whose vertices its loops need, or limits that admit a loop. |
-| `loop-induced-colour-accuracy` | A loop-induced process at LC or NLC, on the command line or in a run card (a Python `RunConfig` accuracy with a bracketed expression generates at full color instead). | Use full color. |
+| `loop-induced-colour-accuracy` | A loop-induced process at LC or NLC, from the command line, a run card or Python. | Use full color. |
 
 ### Widths and the mass scheme
 
