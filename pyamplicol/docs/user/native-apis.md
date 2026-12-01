@@ -71,12 +71,12 @@ If it is not on your `PATH`, activate the environment or set
 ### The SDK archive cache
 
 The library ships compressed. The first query that names it (`--libs`,
-`--library`, `--rustflags`, `--cargo-rustflags`, `--json`) unpacks it, in a few
-seconds, to about 300 MB in a writable per-user cache:
+`--library`, `--rustflags`, `--cargo-rustflags`, `--json`) unpacks it, in a
+second or two, to a few hundred MB in a writable per-user cache:
 `$PYAMPLICOL_CACHE_DIR/sdk/` if set, else `~/.cache/pyamplicol/sdk/` (Linux,
 or under `$XDG_CACHE_HOME`) or `~/Library/Caches/pyamplicol/sdk/` (macOS).
-Later queries check the copy and reuse it; parallel builds are safe. Copies of
-other pyAmpliCol versions stay until `rusticol-config --prune-other-versions`.
+Later queries check and reuse the copy; parallel builds are safe. Copies of
+other versions stay until `rusticol-config --prune-other-versions`.
 
 ### Linking the SDK
 
@@ -179,18 +179,18 @@ The runtime frees its handle when dropped and stays on the thread that
 created it.
 
 Compile Rust programs with the Rust release the wheel was built with (the
-`channel` of the repository's `rust-toolchain.toml`, installed by rustup).
-Another release fails to link with `multiple definition of rust_eh_personality`.
+`channel` of the repository's `rust-toolchain.toml`). With another release the
+link can fail with `multiple definition of rust_eh_personality`.
 {: .warning }
 
 ## The generated API bundle
 
-A tree-level artifact generated with `generation.emit_api_bundle = true` (the
-default) has a folder `API/` with a driver `check_standalone` in `python/`,
-`c/`, `cpp/`, `fortran/` and `rust/` (with a Makefile each), the UMAMI
-provider in `umami/`, and `validation_points.dat`; a one-loop artifact has
-none. Each driver evaluates every resolved component of a process, compares their
-sum with the total, and prints text or JSON. The Makefiles build in
+With `generation.emit_api_bundle = true` (the default), a tree-level artifact
+has a folder `API/`: a driver `check_standalone` with a Makefile in each of
+`python/`, `c/`, `cpp/`, `fortran/` and `rust/`, the UMAMI provider in
+`umami/`, and `validation_points.dat`. A one-loop artifact has none. Each
+driver evaluates every resolved component, compares their sum with the total,
+and prints text or JSON. The Makefiles build in
 `artifacts/.pyamplicol-api-build/`, outside the artifact.
 
 ### One process expression in all five languages
@@ -212,25 +212,21 @@ make -C artifacts/pp_zjj/API/rust run \
         --precision 16 --json'
 ```
 
-All five print the total `0.00041875068049872244`. A process is named by its
-stable ID (`p_p_to_z_j_j_3`), an alias, or an expression with the particles
-of each side in any order; momenta, helicities, color flows and resolved
-output then follow the order you wrote. An ambiguous expression fails with
-the candidate IDs.
+All five print the same total, `0.00041875068049872244`. A process is named
+by its stable ID (`p_p_to_z_j_j_3`), an alias, or an expression with the
+particles of each side in any order. The momenta, and the legs inside helicity
+and color-flow IDs, then follow the order you wrote; per-point selector
+indices and the order of resolved components stay those of the stored
+process. An ambiguous expression fails with the candidate IDs.
 
 Processes that a flavor-blind generation listed in `process-groups.json`
 without generating them are named the same way
 ([Process grouping](process-grouping.md)): the stored representative is
 evaluated and multiplied by the member's exact factor. The metadata reports
-`process_group_member_of`, `process_group_factor` and `charge_conjugated`; in
-C (other processes give `1/1` and `0`):
-
-```c
-uint64_t numerator, denominator;
-int32_t conjugated;
-rusticol_runtime_process_group_relation(runtime, &numerator, &denominator,
-                                        &conjugated);
-```
+`process_group_member_of`, `process_group_factor` and `charge_conjugated`. In
+C, `rusticol_runtime_process_group_relation(runtime, &numerator,
+&denominator, &conjugated)` returns the factor and the conjugation flag
+(`1/1` and `0` for any other process).
 
 ### Custom kinematics
 
@@ -280,7 +276,23 @@ Helicities and color flows are selected for the whole batch by their IDs, or
 per point by zero-based indices into the metadata lists; one axis takes one
 kind. At leading color (LC) both can be selected; at next-to-leading color
 (NLC) and full color only helicities. Resolved evaluation takes batch
-selections only.
+selections only. In C, one color flow, summed over helicities:
+
+```c
+const char *one_flow[] = {flow_id};
+int status = rusticol_runtime_evaluate_selected_f64(
+    handle, momenta, momentum_count, point_count,
+    NULL, 0, one_flow, 1,
+    NULL, 0, NULL, 0,
+    values, point_count);
+```
+
+The arguments are the helicity IDs, the color-flow IDs, then the per-point
+helicity and color-flow indices; `NULL, 0` leaves an axis unselected. C++
+takes empty vectors (`evaluate_selected(momenta, point_count, {}, {flow_id})`),
+Fortran omits the optional `helicity_ids=` or `color_ids=`, and Rust passes
+`&Selectors::all().with_colors([flow_id])` to `evaluate_selected_f64`, with
+`None` for the per-point indices.
 
 ### Squared coupling-order partials
 
@@ -294,9 +306,10 @@ through the `squared` entries of the JSON.
 ### Graded tree output
 
 An artifact generated with `strict-lc`, `strict-nlc`, or `--color-graded`
-splits its color sum by power of $$N_c$$ ([Color](color.md)): the resolved
-call has one color component per power, `color:nc-degree:3`,
-`color:nc-degree:2`, ..., the coefficient of $$N_c^{d}$$ at $$N_c = 3$$.
+splits its color sum by power of $$N_c$$ ([Color](color.md)). The resolved
+call then has one color component per power $$d$$, in decreasing order, with
+the ID `color:nc-degree:` followed by $$d$$: the term of $$N_c^{d}$$ evaluated
+at $$N_c = 3$$. The components sum to the total.
 
 ## Model parameters
 
@@ -306,11 +319,11 @@ the artifact's defaults.
 
 ### Refused parameters and points
 
-The whole update is checked first: a refused change leaves everything as it was, with Python's text
-([Evaluating matrix elements](runtime-and-selectors.md)): status
-`RUSTICOL_STATUS_INVALID_ARGUMENT` or `RUSTICOL_VIRTUAL_INVALID_ARGUMENT` (1)
-in C, an exception in C++, `ierr` in Fortran, `RusticolErrorKind::ModelParameter`
-in Rust. A one-loop point whose scale the artifact refuses gets the status
+An update is checked as a whole. A refused one changes nothing and carries
+Python's text ([Evaluating matrix elements](runtime-and-selectors.md)): status
+1 in C (`RUSTICOL_STATUS_INVALID_ARGUMENT`, `RUSTICOL_VIRTUAL_INVALID_ARGUMENT`),
+an exception in C++, `ierr` in Fortran, `RusticolErrorKind::ModelParameter`
+in Rust. A one-loop point whose scale the artifact refuses has the status
 `RUSTICOL_VIRTUAL_FAILED` (3), with its reasons in the diagnostics; the other
 points are served.
 
@@ -318,9 +331,10 @@ points are served.
 
 An artifact generated with correlations serves them natively in binary64,
 with the names and conventions of [Spin and color correlations](correlations.md).
-This script generates the input of the shipped programs: `d d~ > d d~ g` with
-a three-step color connection named `"cascade-interference"` and spin vectors
-on leg 5:
+This script, run in the examples directory, generates the input of the
+shipped programs: `d d~ > d d~ g` with the color correlation
+`"cascade-interference"` of two three-step color connections, and spin
+vectors on leg 5:
 
 ```python
 from pyamplicol import ColorCorrelator, CorrelatorConfig, EmitGluon
@@ -353,18 +367,19 @@ VALUE 2 1 0.00015259656632912472 2.4452519289882041e-21
 ```
 
 `correlated_cpp`, `correlated_fortran` and `correlated_rust` print the same
-values.
+values. Each line gives the request, the point, and the real and imaginary
+parts.
 
-### Catalogue, grouped requests and result indices
+### Catalog, grouped requests and result indices
 
-| Language | Catalogue | Grouped evaluation | One value |
+| Language | Catalog | Grouped evaluation | One value |
 |---|---|---|---|
 | C | `rusticol_runtime_color_correlation_count`, `_id`, `_catalogue_json` | `rusticol_runtime_evaluate_correlated_many_f64` | real, imaginary part at `2*(request*point_count + point)` |
 | C++ | `color_correlation_ids()`, `color_correlation_catalogue_json()` | `evaluate_correlated_many` | `result(request, point)` |
 | Fortran | the same | `evaluate_correlated_many` | `values(point, request)` |
 | Rust | the same | `evaluate_correlated_many_f64` | `result.get(request, point)` |
 
-The catalogue lists the names, `"born"` included, in generation order; its
+The catalog lists the names, `"born"` included, in generation order; its
 JSON adds the connections. Indices are zero-based except in Fortran. A
 request names a correlation and, optionally, spin vectors. From
 `examples/native/correlated.cpp`:
@@ -399,13 +414,13 @@ The setter never changes `evaluate`.
 ## OTF warm-up from native APIs
 
 An on-the-fly (OTF) artifact builds the recursion of the selected helicity and
-color family at its first evaluation. To do it when you choose, call
+color family at its first evaluation. To build it when you choose, call
 `rusticol_runtime_warm_up_f64_with_cores` (C), `warm_up` (C++, Fortran) or
 `warm_up_f64` (Rust) with one point and, optionally, helicity and color IDs.
-Its core count bounds the construction only (0, `None`, or no Fortran
-`n_cores`: the default). An optional callback reports progress and memory;
-returning zero (C, Fortran) or `false` (C++, Rust) cancels. A handle keeps its
-last family only; to start cold, load again.
+The core count bounds the construction only (0, `None` or no `n_cores`: the
+default). An optional callback reports progress and memory; returning zero
+or `false` cancels. A handle keeps its last family only; to start cold, load
+again.
 
 ## Saving and restoring an OTF cache
 
@@ -447,10 +462,13 @@ refuse both calls. The Python side is in
 
 One-loop artifacts open through `rusticol_virtual.h` (C),
 `rusticol::VirtualRuntime` (C++), `rusticol_virtual.f90` (Fortran) and
-`rusticol::virtual_amplitudes::Runtime` (Rust), with processes named as for
-trees. They return Python's values ([One-loop matrix elements](one-loop.md)):
-per point and squared coupling order, the Born, the finite part and the two
-poles. From `examples/native/loop_client.c`, abridged:
+`rusticol::virtual_amplitudes::Runtime` (Rust). A process is named as for
+trees; an exact member of a flavor-blind one-loop artifact is accepted too,
+and `rusticol_virtual_capabilities_json` reports the stored process and the
+leg permutation. The calls return Python's values
+([One-loop matrix elements](one-loop.md)): per point and squared coupling
+order, the Born, the finite part and the two poles. From
+`examples/native/loop_client.c`, abridged:
 
 ```c
 rusticol_virtual_handle *handle = NULL;
@@ -463,11 +481,20 @@ check(rusticol_virtual_result_copy_virtual(result, values, info.virtual_values),
       "copy");
 ```
 
-`scales` holds $$\mu_R^2$$ per point. The client reads the numbers of points
-and legs, then per point $$\mu_R^2$$ and the momenta, from a text file
-(`examples/python/loop_walkthrough.py` writes one). At the point of the
-[Python](python-api.md) page, with $$\mu_R^2 = 10^6\ \mathrm{GeV}^2$$, it
-prints the values Python gives:
+`scales` holds $$\mu_R^2$$ per point. The client reads a text file: the
+numbers of points and legs, then per point $$\mu_R^2$$ and the momenta
+(`examples/python/loop_walkthrough.py` writes one). For the point of the
+[Python](python-api.md) page, with $$\mu_R^2 = 10^6\ \mathrm{GeV}^2$$,
+`ggtt.txt` reads:
+
+```text
+1 4
+1000000
+500.0 0.0 0.0 500.0
+500.0 0.0 0.0 -500.0
+500.0 281.47035367867784 0.0 375.2938049049038
+500.0 -281.47035367867784 0.0 -375.2938049049038
+```
 
 ```sh
 pyamplicol generate "g g > t t~ [QCD]" artifacts/loop_ggtt \
@@ -476,10 +503,16 @@ make -C native loop
 native/loop_client artifacts/loop_ggtt 'g g > t t~' ggtt.txt
 ```
 
+The client prints the values Python gives, with each backend and in the
+unchecked timing mode:
+
 ```text
 process g g > t t~: Born-interfered, 4 legs, 1 squared orders, 16 helicities
+...
+auto (checked): 1 of 1 points, ...
   point 0, order 0: finite 7.171999700929e-01, 1/eps -5.676332e-01,
     1/eps^2 -2.478893e-01
+...
 ```
 
 A handle's settings are the keywords of the Python `Runtime` and apply to its
@@ -491,12 +524,13 @@ later calls. The C++, Fortran and Rust wrappers name them without the prefix
 | reduction backend | `rusticol_virtual_set_reduction`: `"auto"`, `"ninjars"`, `"tirust"` | `"auto"`: TIRust for a loop-induced process, NinjaRS otherwise |
 | target accuracy | `rusticol_virtual_set_reduction_target` | `1e-5`, relative |
 | stability checks | `rusticol_virtual_set_stability_checks` | none |
+| floor weight of loop-induced estimates | `rusticol_virtual_set_stability_floor_weight` | the process's default |
 | failure policy | `rusticol_virtual_set_on_failure`: `"best-effort"`, `"return"`, `"raise"` | `"best-effort"` |
 | lane rescue | `rusticol_virtual_set_lane_rescue` | on |
 | unchecked timing mode | `rusticol_virtual_set_reduction_unchecked` | off |
 | kinematics improvement | `rusticol_virtual_set_kinematics_improvement`: `"z-shift"`, `"rescaling"`, `"projection"`, `"off"` | `"z-shift"`, beyond binary64 |
 | poles | `rusticol_virtual_set_poles`: `"all"`, `"none"`, `"uv"`, `"ir"` | `"all"` |
-| arithmetic | `rusticol_virtual_set_arithmetic`: `"double"`, `"double-double"`, `"arbitrary"` | `"double"` |
+| arithmetic | `rusticol_virtual_set_arithmetic`: `"double"`, `"double-double"`, `"arbitrary"` with its digits | `"double"` |
 | threads | `rusticol_virtual_set_threads` | all cores, or `RAYON_NUM_THREADS` |
 
 - Without stability checks a value has no accuracy estimate. For TIRust set
@@ -505,13 +539,11 @@ later calls. The C++, Fortran and Rust wrappers name them without the prefix
 - The rescue policy is Python's alone; under `"auto"` a point TIRust refuses
   is evaluated again on NinjaRS.
 - Under `"best-effort"` every call succeeds: read the point statuses
-  (`RUSTICOL_VIRTUAL_FAILED` 3, `RUSTICOL_VIRTUAL_BEST_EFFORT` 5, ...) and
-  `rusticol_virtual_result_copy_uncertainties`.
-- The diagnostics JSON of a result holds the estimates, the backend used,
-  failures and warnings.
+  (`RUSTICOL_VIRTUAL_FAILED` 3, `RUSTICOL_VIRTUAL_BEST_EFFORT` 5, ...),
+  `rusticol_virtual_result_copy_uncertainties` and the diagnostics JSON
+  (estimates, backend used, failures, warnings).
 - The SDK reads a binary64 input as its exact value, Python a float by its
-  shortest decimal: to compare, give Python `str(Decimal(x))`, else the last
-  digits may differ.
+  shortest decimal; to compare, give Python `str(Decimal(x))`.
 - `rusticol_virtual_evaluate_selected` selects helicities,
   `rusticol_virtual_evaluate_correlated` serves the declared correlations,
   `rusticol_virtual_evaluate_refined` takes momenta beyond binary64.
@@ -527,43 +559,47 @@ All settings can also come at once from the `[evaluation]` table of a run card
 ([Run card](configuration.md#runtime-options)), with Python's keys, values and
 refusal texts: `rusticol_virtual_set_options(handle, toml_text)`, or
 `rusticol_virtual_open_with_options` at open, where the thread count also
-bounds the loading. Every key is checked before any is applied; a setter called
-later wins; `rusticol_virtual_options_json` returns the settings in force.
+bounds the loading. Every key is checked before any is applied; a later
+setter wins; `rusticol_virtual_options_json` returns the settings in force.
 Values do not depend on the thread count. A tree runtime reads the same text
-with `rusticol_runtime_set_options`, accepting only the kinematics-improvement
-keys.
+(`rusticol_runtime_set_options`) for its kinematics-improvement keys only.
 
 ## Precision and licensing
 
-Native calls need no Symbolica licence of yours. Tree-level calls and
-binary64 one-loop calls use no Symbolica at all; double-double, arbitrary
-precision and two binary64 cases (squared masses or invariants between 0 and
-$$10^{-9}$$ in model units, reduced by the generic engine, and an x86-64 CPU without AVX and FMA3) use it
-under pyAmpliCol's own key ([Symbolica and licensing](symbolica-and-licensing.md)).
-On such a CPU, tree-level JIT artifacts are refused with the reason.
+Native calls need no Symbolica license of yours
+([Symbolica and licensing](symbolica-and-licensing.md)). Tree-level calls and
+binary64 one-loop calls use no Symbolica at all. Double-double, arbitrary
+precision and two binary64 cases use it under pyAmpliCol's own key: squared
+masses or invariants between 0 and $$10^{-9}$$ in model units, reduced by the
+generic engine, and an x86-64 CPU without AVX and FMA3. On such a CPU,
+tree-level JIT artifacts are refused with the reason.
 `rusticol_runtime_set_kinematics_improvement_binary64(handle, 1)` moves each
 tree-level point onto exact momentum conservation and the mass shells first,
-as Python's `kinematics_improvement_binary64=True`; it is off by default.
+with the variant of `rusticol_runtime_set_kinematics_improvement`, as
+Python's `kinematics_improvement_binary64=True`; it is off by default.
 
 ## Limits
 
 - Native tree-level calls and correlations are binary64; among the generated
-  drivers only the Python one goes beyond.
+  drivers only the Python one goes beyond. A Rust program built from source
+  against the core crate `rusticol-core`, with its feature
+  `symbolica-runtime`, also evaluates totals, graded and correlated values in
+  double-double and arbitrary precision.
 - Artifacts written by another pyAmpliCol build are refused at load, with the
   name of that build: regenerate them
   ([Process artifacts and portability](artifacts-and-portability.md)).
 - Artifacts with C++ or assembly evaluators load only on a compatible target
-  and CPU; JIT artifacts (compiled O1 or O2, or eager, recurrence and OTF from
-  a prepared JIT O2 pack) are portable.
+  and CPU: regenerate on the destination, or use a JIT artifact (compiled O1
+  or O2, or eager, recurrence and OTF from a prepared JIT O2 pack), which is
+  portable.
 
 ## Common setup failures
 
 | Symptom | Remedy |
 |---|---|
-| `rusticol-config: command not found`, `rusticol.h` not found, an empty `RUSTICOL_RUST_SOURCE`, `ModuleNotFoundError: pyamplicol` | activate the environment of the wheel (or set `RUSTICOL_CONFIG`) and compile with the flags of `rusticol-config` |
-| `multiple definition of rust_eh_personality` | use the Rust release of the wheel ([Rust 2021](#rust-2021)) |
-| `GLIBC_2.38` not found, with the one-loop shared library | build and run on glibc 2.38 or newer ([Native libraries and glibc](installation.md#native-libraries-and-glibc)) |
-| an artifact is refused for its target | use a JIT artifact, or regenerate on the destination |
+| `rusticol-config: command not found`, `rusticol.h` not found, an empty `RUSTICOL_RUST_SOURCE`, `ModuleNotFoundError: pyamplicol` | activate the wheel's environment (or set `RUSTICOL_CONFIG`); compile with the flags of `rusticol-config` |
+| `multiple definition of rust_eh_personality` | use the wheel's Rust release ([Rust 2021](#rust-2021)) |
+| `GLIBC_2.38` not found, with `librusticol_loop_sdk.so` | build and run on glibc 2.38 or newer ([Native libraries and glibc](installation.md#native-libraries-and-glibc)) |
 
 ## See also
 
@@ -571,5 +607,3 @@ as Python's `kinematics_improvement_binary64=True`; it is off by default.
 - [Python](python-api.md): the same calls with Python objects.
 - [Spin and color correlations](correlations.md): what the correlations mean.
 - [Numerical stability](one-loop-stability.md): accuracy of one-loop values.
-- The shipped programs in
-  [`examples/native`](https://github.com/MadGraphTeam/pyamplicol/tree/main/examples/native).
