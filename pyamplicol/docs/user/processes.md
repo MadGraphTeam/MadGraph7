@@ -409,8 +409,9 @@ print(helicity, flow)
 selected = runtime.evaluate([point], helicities=[helicity], color_flows=[flow])
 ```
 
-The resolved values (`evaluate_resolved`) follow the same order, so they sum
-to the value of `evaluate`. Color flows can be selected at leading color
+The resolved values (`evaluate_resolved`) carry the same IDs and sum to the
+value of `evaluate`. Their components, and `runtime.physics.helicity_ids`,
+are listed in the stored process's order: select by ID, not by position. Color flows can be selected at leading color
 only; [Evaluating matrix elements](runtime-and-selectors.md) explains the
 selectors.
 

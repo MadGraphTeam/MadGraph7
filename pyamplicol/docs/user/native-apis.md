@@ -66,7 +66,7 @@ not depend on the installation at run time. Ask `rusticol-config` (also
 `--cflags`, `--libs` and `--rustflags` print shell-quoted arguments.
 `rusticol-config` only reads files and never starts pyAmpliCol or Symbolica.
 If it is not on your `PATH`, activate the environment or set
-`RUSTICOL_CONFIG=/path/to/rusticol-config`, which the generated Makefiles read.
+`RUSTICOL_CONFIG` to its absolute path, which the generated Makefiles read.
 
 ### The SDK archive cache
 
