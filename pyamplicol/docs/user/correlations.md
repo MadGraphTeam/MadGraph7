@@ -17,26 +17,27 @@ $$\langle \mathcal{M} \vert \mathbf{T}_i \cdot \mathbf{T}_j \vert \mathcal{M} \r
 multiplies the eikonal factor of a soft gluon, and a spin correlation
 multiplies the azimuthal part of a collinear gluon splitting.
 
-pyAmpliCol evaluates them for tree-level matrix elements, for Born-interfered
-one-loop matrix elements and for loop-induced processes, with the same
-declarations and the same calls. You declare the correlations when you
-generate the artifact and choose among them when you evaluate. pyAmpliCol
-supplies the color and spin structure; the kinematic factors, flavor sums
-and couplings of a subtraction scheme remain yours.
+pyAmpliCol evaluates them for tree-level matrix elements, for virtual
+corrections and for loop-induced processes, with the same declarations and
+the same calls. You declare the correlations when you generate the artifact
+and choose among them when you evaluate. pyAmpliCol supplies the color and
+spin structure; the kinematic factors, flavor sums and couplings of a
+subtraction scheme remain yours.
 
-The exact definitions (normalization, charges, the bra-ket order, the color
-expansions) are on [Correlation and color conventions](../reference/correlation-conventions.md).
+The exact definitions (normalization, charges, the order of the two sides,
+the color expansions) are on
+[Correlation and color conventions](../reference/correlation-conventions.md).
 
 ## What is served
 
-| Process | Color accuracy | Python result | Python arithmetic | C, C++, Fortran, Rust |
+| Process | Color accuracy | Python result | Arithmetic in Python | C, C++, Fortran, Rust |
 |---|---|---|---|---|
-| Tree level | LC, NLC, full; strict LC and NLC, split by power of $$\Nc$$ | `CorrelatedValue` per point | arbitrary precision (default 16 digits), or double-double | binary64 (Rust also double-double and arbitrary precision) |
-| Born-interfered one loop | full; LC and NLC for QCD corrections on a model that declares its formal $$\Nc$$ (shipped `loop_sm`) | `VirtualEvaluation`: correlated Born and Laurent coefficients per squared order | binary64, double-double, arbitrary precision | the one-loop handle, same correlations |
-| Loop-induced | full (the only accuracy of loop-induced processes) | `VirtualEvaluation` | binary64, double-double, arbitrary precision | the one-loop handle, same correlations |
+| Tree level | LC, NLC, full; strict LC and NLC, also split by power of $$N_c$$ | a `CorrelatedValue` per point | arbitrary precision (16 digits by default) or double-double | binary64; Rust also double-double and arbitrary precision |
+| Virtual correction | full; LC and NLC for QCD corrections on `loop_sm` and other models with a symbolic $$N_c$$ | a `VirtualEvaluation` | binary64, double-double, arbitrary precision | the same correlations through the one-loop native interface |
+| Loop-induced | full, the only accuracy of loop-induced processes | a `VirtualEvaluation` | binary64, double-double, arbitrary precision | the same correlations through the one-loop native interface |
 
 A correlated artifact also serves the ordinary `evaluate` call: it returns
-the same value as the `"born"` correlation without spin vectors.
+the same value as the correlation `"born"` without spin vectors.
 
 ## Declare, generate, evaluate
 
@@ -46,8 +47,8 @@ This prepares the dipole $$\mathbf{T}_1 \cdot \mathbf{T}_3$$ under the name
 
 ```python
 from pyamplicol import (
-    ColorConfig, ColorCorrelator, CorrelatedRequest, CorrelatorConfig,
-    ModelSource, RunConfig, Runtime, generate,
+    ColorConfig, ColorCorrelator, CorrelatorConfig, ModelSource, RunConfig,
+    Runtime, generate,
 )
 
 declarations = CorrelatorConfig(
@@ -57,12 +58,12 @@ declarations = CorrelatorConfig(
 full = RunConfig(action="generate", color=ColorConfig(accuracy="full"))
 generate("g g > g g", "artifacts/gg_correlated", model=ModelSource.built_in_sm(),
          config=full, correlators=declarations, mode="replace")
-runtime = Runtime.load("artifacts/gg_correlated")
+gg = Runtime.load("artifacts/gg_correlated")
 
 point = [[500, 0, 0, 500], [500, 0, 0, -500],
          [500, 300, 0, 400], [500, -300, 0, -400]]
-born = runtime.evaluate_correlated([point])[0]
-dipole = runtime.evaluate_correlated([point], color_correlation="T13")[0]
+born = gg.evaluate_correlated([point])[0]
+dipole = gg.evaluate_correlated([point], color_correlation="T13")[0]
 print(born.real, dipole.real)
 # 460.2623164082142 -686.6001038726932
 ```
@@ -70,11 +71,14 @@ print(born.real, dipole.real)
 The name `"born"` is always available: it is the ordinary matrix element.
 Every other name is one you declared. The result has one `CorrelatedValue` per
 phase-space point, whose `real` and `imag` are `Decimal` numbers. A
-correlation between different connections can be complex; keep its imaginary
-part until you form the physical combination.
+correlation with different color insertions on the two sides can be complex:
+keep its imaginary part until you form the physical combination.
 
-Declaration files in JSON hold the same content, for the command line and for
-`CorrelatorConfig.from_json_dict`:
+A declaration file in JSON holds the same content, for the command line and
+for `CorrelatorConfig.from_json_dict`. A dipole
+$$\mathbf{T}_i \cdot \mathbf{T}_j$$ is one step on each side: leg $$i$$ emits a
+gluon on the left (`"bra"`), leg $$j$$ on the right (`"ket"`), and both emit
+the same new gluon, labeled `-1` (new partons get negative labels):
 
 ```json
 {
@@ -90,8 +94,8 @@ Declaration files in JSON hold the same content, for the command line and for
 ```
 
 ```sh
-pyamplicol generate "g g > g g" artifacts/gg_correlated_cli --model built-in-sm \
-  --color-accuracy full --correlators correlations.json
+pyamplicol generate "g g > g g" artifacts/gg_correlated_cli \
+  --model built-in-sm --color-accuracy full --correlators correlations.json
 ```
 
 ## Several correlations and points at once
@@ -101,13 +105,17 @@ of points and shares the amplitudes between them. Each `CorrelatedRequest`
 names a declared correlation and, optionally, spin vectors:
 
 ```python
-values = runtime.evaluate_correlated_many(
+# continues "Declare, generate, evaluate"
+from pyamplicol import CorrelatedRequest
+
+y = (0, 0, 1, 0)   # a polarization vector along y
+values = gg.evaluate_correlated_many(
     [point, point],
     {
         "born": CorrelatedRequest("born", spin_vectors={}),
         "T13": CorrelatedRequest("T13", spin_vectors={}),
-        "spin 3": CorrelatedRequest("born", spin_vectors={3: (0, 0, 1, 0)}),
-        "T13, spin 3": CorrelatedRequest("T13", spin_vectors={3: (0, 0, 1, 0)}),
+        "spin 3": CorrelatedRequest("born", spin_vectors={3: y}),
+        "T13, spin 3": CorrelatedRequest("T13", spin_vectors={3: y}),
     },
 )
 print(values["T13, spin 3"][1].real)   # the request, then the point
@@ -116,7 +124,8 @@ print(values["T13, spin 3"][1].real)   # the request, then the point
 
 The result is a dictionary in the order of your requests; each entry holds
 one value per point, in the order of the points. Spectator helicities are
-summed, as in the ordinary matrix element.
+summed, as in the ordinary matrix element. At tree level, `helicities=`
+restricts the sum to the helicity configurations you list, as for `evaluate`.
 
 The same requests run from the command line with a request file:
 
@@ -124,7 +133,10 @@ The same requests run from the command line with a request file:
 {
   "born": {"color_correlation": "born", "spin_vectors": {}},
   "T13": {"color_correlation": "T13", "spin_vectors": {}},
-  "T13, spin 3": {"color_correlation": "T13", "spin_vectors": {"3": ["0", "0", "1", "0"]}}
+  "T13, spin 3": {
+    "color_correlation": "T13",
+    "spin_vectors": {"3": ["0", "0", "1", "0"]}
+  }
 }
 ```
 
@@ -133,22 +145,25 @@ pyamplicol evaluate artifacts/gg_correlated_cli --momenta points.json \
   --correlated-requests requests.json
 ```
 
-Here `points.json` holds the point above, `[[[500, 0, 0, 500], [500, 0, 0, -500], ...]]`.
-Vector components in the request file may be numbers, strings, or
-`[real, imaginary]` pairs. `--resolved` and `--color-flow` do not combine with correlated requests.
+Here `points.json` holds the point above,
+`[[[500, 0, 0, 500], [500, 0, 0, -500], ...]]`. Vector components in the
+request file may be numbers, strings, or `[real, imaginary]` pairs.
+`--resolved` and `--color-flow` do not combine with correlated requests.
 
 ## Spin vectors
 
-A spin vector replaces the polarization vector of an external vector boson,
-in the amplitude and, conjugated, in its conjugate. With the vector $$v$$ on
-leg $$i$$ the result is
+A spin vector $$v$$ on leg $$i$$ replaces the polarization vector of that leg:
+as given in the amplitude, and complex conjugated in the conjugate amplitude,
+for incoming and outgoing legs alike. The result is
 
 $$
-\mathcal{N} \sum_{h \setminus h_i} \bigl\lvert v_\mu \, \mathcal{M}^{\mu}_{h} \bigr\rvert^2 ,
+\mathcal{N} \sum_{\text{colors}}\, \sum_{h \setminus h_i}
+\bigl\lvert v_\mu \, \mathcal{M}^{\mu}_{h} \bigr\rvert^2 ,
 $$
 
-summed over the helicities of all other legs, with the ordinary averages and
-symmetry factors $$\mathcal{N}$$ and no average over $$v$$.
+where $$h \setminus h_i$$ runs over the helicities of all other legs, the
+colors are summed, $$\mathcal{N}$$ holds the ordinary averages and symmetry
+factors, and nothing is averaged over $$v$$.
 
 - Legs are numbered from 1, incoming legs first, in the order of the process
   as you loaded it. Components are $$(v^0, v^x, v^y, v^z)$$, contravariant,
@@ -156,17 +171,21 @@ symmetry factors $$\mathcal{N}$$ and no average over $$v$$.
 - The set of legs you give must be one of the declared classes, exactly: with
   `((3,), (3, 4))` you may set leg 3, or legs 3 and 4, but not leg 4 alone.
   Only vector bosons qualify.
-- The vector is used as given: it is not normalized and not projected.
-  Scaling it by $$z$$ scales the result by $$\lvert z \rvert^2$$. Choose
-  $$v \cdot p_i = 0$$ for a physical polarization. Vectors on several legs
-  act together on one amplitude; the result is not a product of one-leg
-  results.
+- At tree level and for virtual corrections the vector is used as given: it
+  is not normalized and not projected. Scaling it by $$z$$ scales the result
+  by $$\lvert z \rvert^2$$. Choose $$v \cdot p_i = 0$$ for a physical
+  polarization.
+- Vectors on several legs act together on one amplitude; the result is not a
+  product of one-leg results.
 - One vector applies to every point; a list of vectors gives one per point.
 
 ```python
-runtime.set_spin_correlation_vectors({3: [(0, 0, 1, 0), (0, 0, 2j, 0)]})
-per_point = runtime.evaluate_correlated([point, point])
-runtime.set_spin_correlation_vectors(None)   # back to physical polarizations
+# continues "Several correlations and points at once"
+gg.set_spin_correlation_vectors({3: [(0, 0, 1, 0), (0, 0, 2j, 0)]})
+per_point = gg.evaluate_correlated([point, point])
+print(per_point[1].real / per_point[0].real)
+# 4
+gg.set_spin_correlation_vectors(None)   # back to physical polarizations
 ```
 
 `set_spin_correlation_vectors` sets vectors that every later correlated call
@@ -178,26 +197,34 @@ Replacing the polarization of a massless gauge boson by its own momentum
 checks the Ward identity; the result vanishes up to rounding:
 
 ```python
-ward = runtime.evaluate_correlated_many(
+ward = gg.evaluate_correlated_many(
     [point], {"ward": CorrelatedRequest("born", spin_vectors={3: point[2]})})
 print(ward["ward"][0].real)
 # 1.014614913752136E-89
 ```
 
-For a loop-induced process a vector is expanded on the polarization vectors
-of its leg: a part along the leg's momentum is not used, and its size enters
-the stability estimate (the check `spin-transverse`) instead of the value.
+For a loop-induced process the vector is expanded on the physical
+polarizations of its leg. Its part along the momentum of a massless leg is
+removed, so $$v = p_i$$ gives zero there by construction and does not test the
+Ward identity. A part with $$v \cdot p_i \neq 0$$ is not used either; when
+you request stability checks, its size appears in the estimate as the check
+`spin-transverse`.
+{: .note }
 
 ## Higher-order color connections
 
 A dipole is the simplest connection. A general one is an ordered list of
 steps on each side: `EmitGluon(emitter, new)` attaches a new gluon to a leg,
-`SplitGluon(gluon, quark, antiquark)` turns a gluon into a quark pair. Born
-legs have positive labels; give the new partons fresh negative labels. Both
-sides need the same number of steps and must end with the same partons:
+`SplitGluon(gluon, quark, antiquark)` turns a gluon into a quark-antiquark
+pair. Born legs have positive labels; give the new partons fresh negative
+labels. Both sides need the same number of steps and must end with the same
+partons:
 
 ```python
-from pyamplicol import EmitGluon, SplitGluon
+from pyamplicol import (
+    ColorConfig, ColorCorrelator, CorrelatorConfig, EmitGluon, ModelSource,
+    RunConfig, SplitGluon, generate,
+)
 
 cascade = (EmitGluon(1, -1), SplitGluon(-1, -2, -3))
 double = ColorCorrelator(
@@ -207,42 +234,56 @@ double = ColorCorrelator(
 nnlo = CorrelatorConfig(color_correlations=(
     double, ColorCorrelator("pair", bra=cascade, ket=cascade),
 ))
+full = RunConfig(action="generate", color=ColorConfig(accuracy="full"))
 generate("g g > g g", "artifacts/gg_nnlo", model=ModelSource.built_in_sm(),
          config=full, correlators=nnlo, mode="replace")
 ```
 
+In JSON a splitting step is
+`{"kind": "split-gluon", "parent": -1, "quark": -2, "antiquark": -3}`.
 Two steps give the color structures of NNLO soft limits, three steps those of
 N3LO; there is no limit on the number of steps. The new partons are color
 labels only: do not add momenta for them.
 
 To prepare every connection up to an order instead of choosing,
 `CorrelatorConfig.all_color(through_order=k)` registers all compatible pairs
-of connections with $$1, \dots, k$$ steps, plus `"born"`. Read the catalogue
+of connections with $$1, \dots, k$$ steps, plus `"born"`. Read the catalog
 from the runtime:
 
 ```python
+# continues the example above
+from pyamplicol import Runtime
+
+automatic = CorrelatorConfig.all_color(through_order=1)
 generate("g g > g g", "artifacts/gg_all_nlo", model=ModelSource.built_in_sm(),
-         config=full, correlators=CorrelatorConfig.all_color(through_order=1),
-         mode="replace")
-catalogue = Runtime.load("artifacts/gg_all_nlo").available_color_correlations()
-print(len(catalogue), catalogue[1].id, catalogue[1].bra, catalogue[1].ket)
-# 17 N1LO/c0/c0 (EmitGluon(emitter_label=1, emitted_label=-1),) (EmitGluon(emitter_label=1, emitted_label=-1),)
+         config=full, correlators=automatic, mode="replace")
+catalog = Runtime.load("artifacts/gg_all_nlo").available_color_correlations()
+entry = catalog[2]
+print(len(catalog), entry.id)
+# 17 N1LO/c0/c1
+print(entry.bra[0].emitter_label, entry.ket[0].emitter_label)
+# 1 2
 ```
 
 Automatic names have the form `N{r}LO/c{i}/c{j}` and are local to the
-process: read `bra` and `ket` to know what an entry is. The catalogue grows
-fast with the order and the number of colored legs: at NNLO, four colored
-legs give 816 entries. In JSON the option is `"all_color_through_order": 2`.
+process: read `bra` and `ket` to know what an entry is. The catalog grows
+fast with the order and the number of colored legs: four colored legs give
+16 entries at NLO, 816 at NNLO and 90,720 at N3LO. In JSON the option is
+`"all_color_through_order": 2`.
 
 ## One-loop correlations
 
-The same declarations serve a one-loop request. A Born-interfered process
-returns, for each requested correlation, the correlated Born and the
-correlated virtual, both per squared coupling order, the virtual as
-Laurent coefficients in $$\epsilon$$:
+The same declarations serve a one-loop request. For a virtual correction
+each requested correlation returns the correlated Born and the correlated
+virtual correction, both per squared coupling order, the latter as Laurent
+coefficients in $$\epsilon$$:
 
 ```python
 from math import sqrt
+from pyamplicol import (
+    ColorCorrelator, CorrelatedRequest, CorrelatorConfig, ModelSource, Runtime,
+    generate,
+)
 
 def point_2to2(m, energy=500.0):
     p = sqrt(energy**2 - m**2)
@@ -262,13 +303,16 @@ result = loop.evaluate_correlated_many(
      "spin 1": CorrelatedRequest("born", {1: (0, 1, 0, 0)})},
     mu_r2=1000**2,
 )
-print(result["T13"].born_values[0][0].real, result["T13"].values[0][0].finite.real)
+t13 = result["T13"]
+print(t13.born_values[0][0].real, t13.values[0][0].finite.real)
 # -3.223333135571368 -1.0082928250549554
 ```
 
+(The `no_widths` restriction sets the top width to zero, which the default
+scheme requires for this process; see [Python](python-api.md#evaluate-a-one-loop-process).)
 Each entry is a `VirtualEvaluation`, the type the ordinary `evaluate` of a
 one-loop artifact returns, with complex values. The `"born"` entry is the
-ordinary virtual. Pole selections (`poles=`), stability checks
+ordinary virtual correction. Pole selections (`poles=`), stability checks
 (`stability_checks=`), the arithmetic and the reduction backend work as in
 `evaluate` ([Numerical stability](one-loop-stability.md)); a rescue policy
 does not apply to correlated calls.
@@ -276,11 +320,11 @@ does not apply to correlated calls.
 A loop-induced process returns the correlated square of the loop amplitude:
 
 ```python
+# continues the example above
 generate("g g > h h [noborn=QCD]", "artifacts/li_correlated",
          model=ModelSource.from_path("loop_sm"),
          correlators=CorrelatorConfig(
-             color_correlations=(ColorCorrelator.dipole("T12", 1, 2),),
-             spin_correlations=((1,),)),
+             color_correlations=(ColorCorrelator.dipole("T12", 1, 2),)),
          mode="replace")
 induced = Runtime.load("artifacts/li_correlated")
 result = induced.evaluate_correlated_many(
@@ -288,34 +332,40 @@ result = induced.evaluate_correlated_many(
     {"total": CorrelatedRequest("born"), "T12": CorrelatedRequest("T12")},
     mu_r2=1000**2,
 )
-print(result["total"].values[0][0].finite.real, result["T12"].values[0][0].finite.real)
-# 3.2293614476584975e-05 -9.688084342975492e-05
+print(result["total"].values[0][0].finite.real)
+# 3.2293614476584975e-05
+print(result["T12"].values[0][0].finite.real)
+# -9.688084342975492e-05
 ```
 
-One-loop artifacts serve correlations for every process the artifact serves,
-including side-permuted expressions, aliases and flavor-blind group members:
-the legs of your connections and spin vectors are read in the order of the
-process you loaded. A connection whose image on the stored process was not
-declared is not served.
+A one-loop artifact serves its correlations to every process it serves:
+side-permuted expressions, aliases and flavor-blind group members included.
+Give the legs of connections and spin vectors in the order of the process you
+loaded; pyAmpliCol translates them to the stored process. A connection whose
+translation was not declared for the stored process is not served.
 
 ## Precision
 
-Tree-level correlations in Python are evaluated exactly in arbitrary
-precision and rounded to `precision` decimal digits (default 16).
+Tree-level correlations in Python are evaluated in arbitrary precision and
+rounded to `precision` decimal digits (16 by default).
 `arithmetic="double-double"` evaluates them in double-double arithmetic, with
 at most 31 digits. To keep input digits beyond binary64, give momenta and
 vector components as `Decimal`, and a complex component as a pair
 `(Decimal(real), Decimal(imaginary))`:
 
 ```python
+# continues "Spin vectors"
 from decimal import Decimal
 
 zero = Decimal(0)
-runtime.set_spin_correlation_vectors(
-    {3: (zero, zero, (Decimal("1.0000000000000000000000001"), Decimal("2e-25")), zero)})
-precise = runtime.evaluate_correlated([point], precision=40)[0]
-quick = runtime.evaluate_correlated([point], arithmetic="double-double", precision=31)[0]
-runtime.set_spin_correlation_vectors(None)
+component = (Decimal("1.0000000000000000000000001"), Decimal("2e-25"))
+gg.set_spin_correlation_vectors({3: (zero, zero, component, zero)})
+precise = gg.evaluate_correlated([point], precision=40)[0]
+quick = gg.evaluate_correlated([point], arithmetic="double-double",
+                               precision=31)[0]
+print(precise.real)
+# 230.1311582041071008971264545800873124170
+gg.set_spin_correlation_vectors(None)
 ```
 
 One-loop correlations take the arithmetic of the one-loop runtime (binary64
@@ -332,9 +382,9 @@ tree, the amplitudes are always computed in full color; LC and NLC truncate
 the inserted color matrix, so an LC dipole is the leading term of the full
 dipole, and color conservation holds up to the neglected order. With
 `strict-lc` or `strict-nlc` the whole squared amplitude is expanded in
-$$1/\Nc$$ and color conservation holds exactly at every order;
+$$1/N_c$$ and color conservation holds exactly at every order;
 `evaluate_correlated_graded` then returns each correlation split by power of
-$$\Nc$$. The two expansions are defined in
+$$N_c$$. The expansions, at tree level and at one loop, are defined in
 [Correlation and color conventions](../reference/correlation-conventions.md#color-accuracy).
 
 ## Limits
@@ -342,19 +392,20 @@ $$\Nc$$. The two expansions are defined in
 - Correlations must be declared at generation; an artifact without them
   cannot gain them.
 - A tree-level correlated artifact is generated in the compiled execution
-  mode with direct color contraction over every helicity and every color
+  mode, with direct color contraction over every helicity and every color
   sector. A request for partial coverage (`process.max_color_sectors`,
   `process.selected_color_sector_ids`, `process.selected_source_helicities`)
-  or for append mode is refused with a `GenerationError`; a one-loop request
-  with selected helicities or color flows is refused with the key
-  `selected-correlators`. Generate an inclusive artifact instead.
+  or for append mode is refused with a `GenerationError`.
+- A one-loop request that declares correlations and selects helicities or
+  color flows is refused with the key `selected-correlators`. Generate an
+  inclusive artifact instead.
 - Forced FFT color contraction does not combine with correlations.
 - A tree-level correlated runtime is loaded with the process in its generated
   order; aliases and permuted expressions serve the ordinary evaluation only.
 - Correlated calls take no color-flow selection; one-loop correlated calls
   take no helicity selection either.
-- Split by power of $$\Nc$$ (`evaluate_correlated_graded`) exists for trees
-  only.
+- The split by power of $$N_c$$ (`evaluate_correlated_graded`) exists for
+  trees only.
 - Spin vectors are rank one: the same vector on both sides. Independent
   vectors for the amplitude and its conjugate, and spin-density tensors, are
   not available. Spins are four-dimensional; no $$d$$-dimensional
@@ -367,4 +418,5 @@ $$\Nc$$. The two expansions are defined in
 - [Python](python-api.md): the rest of the Python interface.
 - The local NLO limit example in
   [`examples/NLO_limits`](https://github.com/MadGraphTeam/pyamplicol/tree/main/examples/NLO_limits)
-  uses dipoles and spin correlations along the approach to soft and collinear limits.
+  uses dipoles and spin correlations along the approach to soft and collinear
+  limits.

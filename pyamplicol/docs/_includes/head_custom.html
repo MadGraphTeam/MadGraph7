@@ -5,7 +5,8 @@
   Mathematics. kramdown turns $$...$$ into \(...\) (inside a paragraph) or
   \[...\] (a paragraph of its own); MathJax typesets exactly these, so a stray
   dollar sign in prose is never read as mathematics. MathJax loads only on a
-  page that contains such a formula (or sets `math: true`).
+  page that contains such a formula (or sets `math: true`). No macros are
+  defined: pages use standard LaTeX, which GitHub also renders.
 {%- endcomment -%}
 {%- if page.math or page.content contains '$$' or page.content contains '\(' %}
 <script>
@@ -13,17 +14,7 @@
     tex: {
       inlineMath: [['\\(', '\\)']],
       displayMath: [['\\[', '\\]']],
-      processEscapes: false,
-      macros: {
-        Nc: 'N_{\\mathrm{c}}',
-        TR: 'T_{\\mathrm{R}}',
-        CF: 'C_{\\mathrm{F}}',
-        CA: 'C_{\\mathrm{A}}',
-        bra: ['\\langle #1 \\rvert', 1],
-        ket: ['\\lvert #1 \\rangle', 1],
-        braket: ['\\langle #1 \\vert #2 \\rangle', 2],
-        dd: '\\mathrm{d}'
-      }
+      processEscapes: false
     },
     options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] },
     chtml: { scale: 1.0, matchFontHeight: true }

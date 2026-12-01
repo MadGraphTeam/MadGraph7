@@ -66,6 +66,3 @@ callouts:
   important:
     title: Important
     color: purple
-  tip:
-    title: Tip
-    color: blue
