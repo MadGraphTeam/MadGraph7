@@ -185,11 +185,13 @@ process groups in [Process grouping](process-grouping.md).
 | `analyze_process_groups`<br>string | `"none"` | `"numerical"`: after generation, compare the processes at random points and record equal matrix elements up to a rational factor in `process-groups.json`. Command line: `--analyze-process-groups`. |
 | `max_color_sectors`<br>integer | none | Developer setting: cap on the generated color sectors. |
 | `reference_color_order`<br>list of integers | empty | Developer setting: the external-leg order of a reference leading-color sector, which is listed first. It orders and selects nothing. |
-| `selected_color_sector_ids`<br>list of integers | empty: all | Developer setting: keep only these leading-color sectors at generation. |
-| `selected_source_helicities`<br>table of integers | empty | Developer setting: fix helicities at generation, keyed by one-based leg, `{ "1" = -1, "5" = 1 }`. |
+| `selected_color_sector_ids`<br>list of integers | empty: all | Keep only these leading-color sectors at generation; for a one-loop leading-color artifact see [One-loop matrix elements](one-loop.md#helicities-and-color-flows-at-one-loop). |
+| `selected_source_helicities`<br>table of integers | empty | Fix helicities at generation, keyed by one-based leg, `{ "1" = -1, "5" = 1 }`; at one loop see [One-loop matrix elements](one-loop.md#helicities-and-color-flows-at-one-loop). |
 
-The last four fields select at generation; the shipped template marks them
-as developer settings. Selections at evaluation are the
+The last four fields act at generation. The shipped template marks them as
+developer settings; `selected_color_sector_ids` and
+`selected_source_helicities` also generate a cheaper one-loop artifact for a
+fixed selection. Selections at evaluation are the
 `evaluation.helicity_ids` and `evaluation.color_flow_ids` below.
 
 The values of `loop_induced`:

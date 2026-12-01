@@ -41,8 +41,9 @@ and every newer version.
 A wheel contains the Python extension and the native SDK for C, C++, Fortran
 and Rust programs. To call pyAmpliCol from one of these languages you need
 only that language's compiler: a C11 or C++17 compiler, a Fortran 2008
-compiler, or a Rust 2021 compiler
-([C, C++, Fortran and Rust](native-apis.md)).
+compiler, or the Rust release pinned by the `channel` of the repository's
+`rust-toolchain.toml`; another Rust release fails to link
+([C, C++, Fortran and Rust](native-apis.md#rust-2021)).
 
 ## Check the installation
 
