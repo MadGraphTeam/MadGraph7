@@ -9493,7 +9493,10 @@ class GenerationBackend:
                 f"{execution_mode} generation requires a prepared model kernel "
                 "pack; run: "
                 f"pyamplicol model compile {source} MODEL.pyamplicol-model "
-                f"--backend {backend}"
+                f"--backend {backend} and generate from MODEL.pyamplicol-model, "
+                "or generate without one in the compiled mode "
+                "(--execution-mode compiled, evaluator.execution_mode = "
+                '"compiled")'
             )
         pack = compiled.prepared_bundle.kernel_pack
         recurrence_family = execution_mode in {"recurrence", "on-the-fly"}

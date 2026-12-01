@@ -379,3 +379,14 @@ def test_prepared_jit_pack_requires_explicit_compression_setting(
         match="omits optimization setting 'jit_compress'",
     ):
         Generator(_eager_config()).plan("d d~ > z", model=model)
+
+
+def test_a_model_without_kernel_pack_names_both_remedies() -> None:
+    # The default mode of a tree request (recurrence) needs a prepared model;
+    # the refusal names the preparation and the compiled mode.
+    compiled = ModelSource.from_path("sm").compile()
+    with pytest.raises(GenerationError) as refused:
+        Generator(RunConfig(action=Action.GENERATE)).plan("u u~ > d d~", model=compiled)
+    message = str(refused.value)
+    assert "pyamplicol model compile" in message
+    assert "--execution-mode compiled" in message
