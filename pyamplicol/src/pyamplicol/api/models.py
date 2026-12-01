@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import math
 import os
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal, Protocol, TypeAlias, cast
@@ -323,7 +323,7 @@ class CompiledModel:
         if not callable(writer):
             raise RuntimeError("compiled model payload cannot be serialized")
         target = Path(os.fspath(path)).expanduser().resolve(strict=False)
-        return Path(os.fspath(writer(target))).resolve(strict=False)
+        return _write_compiled_model(writer, target).resolve(strict=False)
 
     def write_parameter_card(self, path: os.PathLike[str] | str) -> Path:
         """Write mutable external-parameter defaults as a JSON model card."""
@@ -339,6 +339,45 @@ class CompiledModel:
             f"CompiledModel(name={self.name!r}, supported={self.supported!r}, "
             f"schema_version={self.schema_version})"
         )
+
+
+_COMPILED_MODEL_ENDING = ".pyAmplicol-model.json"
+# The endings by which a model source is recognised as a compiled model, in
+# any case (``ModelSource.from_path``).
+_COMPILED_MODEL_ENDINGS = (".pyamplicol-model.json", ".compiled-model.json")
+
+
+def _write_compiled_model(writer: Callable[[Path], object], target: Path) -> Path:
+    """Write a compiled model with ``writer`` (the payload's ``write``, which
+    adds the file ending ``.pyAmplicol-model.json`` unless ``target`` ends in
+    exactly that spelling) to ``target``, adding the ending only when the name
+    carries none of the compiled-model endings in any case. A name carrying
+    one in another spelling is written by ``writer`` under the exact ending
+    in a fresh folder next to it, then moved to ``target`` in one step. An
+    error of the file system names the file asked for, not a temporary
+    one."""
+
+    name = target.name
+    named = name.lower().endswith(_COMPILED_MODEL_ENDINGS)
+    final = target if named else target.with_name(name + _COMPILED_MODEL_ENDING)
+    try:
+        if not named or name.endswith(_COMPILED_MODEL_ENDING):
+            return Path(os.fspath(writer(target)))
+        import shutil
+        import tempfile
+
+        target.parent.mkdir(parents=True, exist_ok=True)
+        staging = Path(tempfile.mkdtemp(prefix=f".{name}.", dir=target.parent))
+        try:
+            written = writer(staging / f"model{_COMPILED_MODEL_ENDING}")
+            os.replace(os.fspath(written), target)
+        finally:
+            shutil.rmtree(staging, ignore_errors=True)
+        return target
+    except OSError as error:
+        if error.errno is None:
+            raise
+        raise type(error)(error.errno, error.strerror, os.fspath(final)) from error
 
 
 def _compiled_model_from_payload(payload: object) -> CompiledModel:

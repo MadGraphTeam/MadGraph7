@@ -193,6 +193,62 @@ def test_programmatic_generation_applies_restricted_resource_policy(
     assert resolution.effective.evaluator.optimization.cores == 1
 
 
+@pytest.mark.parametrize("resolved", (False, True))
+def test_programmatic_generation_records_the_model_it_was_given(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, resolved: bool
+) -> None:
+    # generate(..., model=ModelSource) records that model in the artifact's
+    # configuration (check, append and regeneration read it), not the
+    # configuration's default model.
+    from pyamplicol.api import ModelSource
+
+    # The configuration each generate call runs with (its backend's).
+    received: list[ConfigResolution] = []
+
+    class _Recording(_PlanningBackend):
+        def generate(self, *args: object, **kwargs: object) -> GenerationResult:
+            received.append(self._resolution)
+            return super().generate(*args, **kwargs)  # type: ignore[arg-type]
+
+    def factory(resolution: object, _progress: object) -> _PlanningBackend:
+        assert isinstance(resolution, ConfigResolution)
+        return _Recording(resolution)
+
+    monkeypatch.setattr(service_module, "_generator_factory", factory)
+    monkeypatch.setattr(
+        licensing_module,
+        "detect_symbolica_license",
+        lambda **_kwargs: SymbolicaLicenseState(licensed=True, restricted=False),
+    )
+    model = ModelSource.from_path("loop_sm", restriction="no_widths")
+    config = (
+        resolve_config({"action": "generate"})
+        if resolved
+        else RunConfig(action="generate")
+    )
+    generator = Generator(config)
+    generator.generate("u u~ > d d~", tmp_path / "artifact", model=model)
+    for run in (received[0].requested, received[0].effective):
+        assert run.model.source == str(model.path)
+        assert run.model.restriction == "no_widths"
+        assert ModelSource.from_config(run.model) == model
+    # For that call only: a later call on the same generator without model=
+    # generates with (and records) the configuration's own model.
+    received.clear()
+    generator.generate("u u~ > d d~", tmp_path / "second")
+    assert received[0].effective.model == config_model(config)
+    assert received[0].requested.model == config_model(config)
+    received.clear()
+    Generator(config).generate(
+        "u u~ > d d~", tmp_path / "builtin", model=ModelSource.built_in_sm()
+    )
+    assert received[0].effective.model == config_model(config)
+
+
+def config_model(config: RunConfig | ConfigResolution) -> object:
+    return (config.effective if isinstance(config, ConfigResolution) else config).model
+
+
 def test_cli_artifact_preserves_restricted_resource_provenance(
     monkeypatch: pytest.MonkeyPatch,
     tmp_path: Path,
@@ -340,3 +396,41 @@ def test_cli_licensed_multiparticle_uses_concrete_resource_partition(
             "reason": "no root API-bundle emitter is installed",
         },
     ]
+
+
+def test_a_generator_keeps_no_settings_of_an_earlier_expression(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    # The settings an MG5_aMC expression translates to ([QCD]: a one-loop
+    # request) hold for that call only, in generate and plan alike.
+    received: list[RunConfig] = []
+
+    class _Recording(_PlanningBackend):
+        def plan(
+            self, processes: ProcessSet, *, model: object = None
+        ) -> GenerationPlan:
+            received.append(self._resolution.effective)
+            return super().plan(processes, model=model)
+
+        def generate(self, *args: object, **kwargs: object) -> GenerationResult:
+            received.append(self._resolution.effective)
+            return super().generate(*args, **kwargs)  # type: ignore[arg-type]
+
+    monkeypatch.setattr(
+        service_module,
+        "_generator_factory",
+        lambda resolution, _progress: _Recording(resolution),
+    )
+    monkeypatch.setattr(
+        licensing_module,
+        "detect_symbolica_license",
+        lambda **_kwargs: SymbolicaLicenseState(licensed=True, restricted=False),
+    )
+    generator = Generator(RunConfig(action="generate"))
+    generator.generate("u u~ > d d~ [QCD]", tmp_path / "loop")
+    generator.generate("u u~ > d d~", tmp_path / "tree")
+    generator.plan("u u~ > d d~ [QCD]")
+    generator.plan("u u~ > d d~")
+    orders = [run.process.loop_coupling_orders for run in received]
+    assert orders == [("QCD",), None, ("QCD",), None]
+    assert [str(run.color.accuracy) for run in received] == ["full", "lc"] * 2
