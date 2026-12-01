@@ -365,6 +365,13 @@ def common_members(lines):
     return result, offsets
 
 
+def is_number(node):
+    """True for a numeric literal of a parsed expression (ast.Num, its alias
+    up to Python 3.13, was removed in Python 3.14)"""
+    return isinstance(node, ast.Constant) and not isinstance(node.value, bool) \
+        and isinstance(node.value, (int, float, complex))
+
+
 def helicity_coupling_degrees(model):
     """Prove homogeneity in positive G from the actual UFO expressions.
 
@@ -398,8 +405,7 @@ def helicity_coupling_degrees(model):
             visiting.remove(name)
 
     def expression(node):
-        # Num also recognizes numeric Constant nodes on Python >= 3.8.
-        if isinstance(node, ast.Num):
+        if is_number(node):
             return Fraction(0)
         if isinstance(node, ast.Name):
             return variable(node.id)
@@ -416,8 +422,8 @@ def helicity_coupling_degrees(model):
                 return left-right
             if isinstance(node.op, (ast.Add, ast.Sub)) and left == right:
                 return left
-            if isinstance(node.op, ast.Pow) and isinstance(node.right, ast.Num):
-                return left*Fraction(node.right.n)
+            if isinstance(node.op, ast.Pow) and is_number(node.right):
+                return left*Fraction(node.right.value)
         if isinstance(node, ast.Call):
             name = node.func.id if isinstance(node.func, ast.Name) else (
                 node.func.attr if isinstance(node.func, ast.Attribute) and

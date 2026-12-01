@@ -141,6 +141,17 @@ class TestRealHelicityFilter(unittest.TestCase):
                 with self.subTest(model=model_name, coupling=name):
                     self.assertEqual(degrees[name], degree)
 
+    def test_coupling_degrees_without_removed_ast_aliases(self):
+        """ast.Num and its relatives are deprecated and were removed in Python
+        3.14, where using them made every coupling degree None"""
+        import warnings
+        model = import_ufo.import_model('sm')
+        with warnings.catch_warnings():
+            warnings.simplefilter('error', DeprecationWarning)
+            degrees = support.helicity_coupling_degrees(model)
+        self.assertTrue(degrees)
+        self.assertFalse(any(value is None for value in degrees.values()))
+
     def run_driver(self, ncomb, nsqamps, driver, members=None, signature=None,
                    include_real=True, diagram_weights=False):
         template = (ROOT/'madgraph/iolibs/template_files/'
