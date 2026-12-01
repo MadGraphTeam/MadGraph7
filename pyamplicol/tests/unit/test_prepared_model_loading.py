@@ -326,6 +326,45 @@ def test_eager_prepared_pack_settings_are_authoritative(
     assert by_path["evaluator.jit.compress"].requested is True
     assert by_path["evaluator.jit.compress"].effective is False
     assert "prepared model settings" in caplog.text
+    # The warning names the settings the request states, not the defaults
+    # the pack replaces (collect_factors stays an adjustment).
+    (warning,) = [r for r in caplog.records if "prepared model settings" in r.message]
+    assert warning.levelname == "WARNING"
+    assert "evaluator.backend" in warning.message
+    assert "collect_factors" not in warning.message
+    assert "evaluator.optimization.collect_factors" in by_path
+
+
+def test_prepared_pack_replacing_defaults_is_not_a_warning(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    import logging
+
+    import pyamplicol.generation.service as service
+
+    monkeypatch.setattr(licensing, "detect_symbolica_license", _restricted_license)
+    model = ModelSource.from_path(_prepared_builtin_sm(tmp_path))
+    # A pack prepared with compiler flags the request never set (a list
+    # setting: read back as [], its default is ()).
+    prepared_values = service._prepared_pack_effective_values
+    monkeypatch.setattr(
+        service,
+        "_prepared_pack_effective_values",
+        lambda pack: {
+            **prepared_values(pack),
+            "evaluator.cpp.extra_flags": ("-fno-math-errno",),
+        },
+    )
+    caplog.set_level(logging.INFO)
+    plan = Generator(_eager_config()).plan("d d~ > z", model=model)
+    assert {
+        "evaluator.optimization.collect_factors",
+        "evaluator.cpp.extra_flags",
+    } <= {adjustment.path for adjustment in plan.adjustments}
+    records = [r for r in caplog.records if "prepared model settings" in r.message]
+    assert [r.levelname for r in records] == ["INFO"]
 
 
 def test_prepared_jit_pack_requires_explicit_compression_setting(
