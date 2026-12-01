@@ -147,8 +147,9 @@ used by these wavefunctions. A nonempty `embedding` scatters the source
 formula's components into the arena; a null
 `source_component` writes positive zero. Its factors already include the
 crossing phase. Use the versioned Rusticol wavefunction formulas in
-`rust/crates/rusticol-core/src/wavefunctions.rs` and the source adapter
-`rust/crates/rusticol-core/src/evaluator/recurrence_source_direct.rs`.
+[`wavefunctions.rs`](https://github.com/MadGraphTeam/pyamplicol/blob/main/rust/crates/rusticol-core/src/wavefunctions.rs) and the
+source adapter
+[`recurrence_source_direct.rs`](https://github.com/MadGraphTeam/pyamplicol/blob/main/rust/crates/rusticol-core/src/evaluator/recurrence_source_direct.rs).
 
 Each program's `kernel_bindings` stores every distinct binding once, including
 the saved application's SHA-256, relative `inputs` and `outputs`, and `direct`.
@@ -181,7 +182,7 @@ Do not reassociate sums or introduce fast-math contractions. Ordinary complex
 multiplication means `(ar*br - ai*bi, ar*bi + ai*br)` with separate operations.
 An explicit FMA is one fused operation. Intrinsic names include their version
 and refer to the formulas in
-`rust/crates/rusticol-core/src/evaluator/recurrence_intrinsic_direct.rs`.
+[`recurrence_intrinsic_direct.rs`](https://github.com/MadGraphTeam/pyamplicol/blob/main/rust/crates/rusticol-core/src/evaluator/recurrence_intrinsic_direct.rs).
 Changing the operation order of those formulas requires a new execution
 semantics version; the golden vectors below enforce this.
 
@@ -229,7 +230,8 @@ its body.
 ## Golden vectors
 
 `execution_semantics` is a bit-exact contract, and committed golden vectors
-enforce it. `rust/crates/rusticol-core/tests/fixtures/recurrence_export_golden.json`
+enforce it. The fixture
+[`recurrence_export_golden.json`](https://github.com/MadGraphTeam/pyamplicol/blob/main/rust/crates/rusticol-core/tests/fixtures/recurrence_export_golden.json)
 records, for the current `execution_semantics`, the inputs and the expected
 output bits of every exported instruction kind that carries arithmetic: each
 vertex and propagator template, every source family and orientation (massless
@@ -246,31 +248,17 @@ copies N complex inputs to N complex outputs; `identity-N-to-M` copies the
 first M), so they pin the projections and the adapter rather than any saved
 application.
 
-The Rust test
-`recurrence_export_golden_vectors_pin_the_execution_semantics` replays every
-case from the fixture's own inputs through the export interpreter. A differing
-bit fails with "the execution semantics changed: bump the version string and
-regenerate". A new template, source family, orientation, or instruction kind
-cannot be added without new cases: the generator enumerates them exhaustively.
-After bumping `EXECUTION_SEMANTICS` in
-`rust/crates/rusticol-core/src/engine/recurrence_export.rs`, regenerate the
-vectors with:
-
-```sh
-cargo test -p rusticol-core --lib regenerate_recurrence_export_golden_vectors -- --ignored
-```
-
-The generator refuses to change an existing case while the version string is
-unchanged; it may add cases. External runners can replay the same fixture to
-check their implementation.
+Replay the fixture to check an external runner: every case gives its inputs
+and the expected output bits. How the fixture is kept in step with the
+execution semantics is described in
+[Recurrence export: tests and golden vectors](../development/recurrence-export-tests.md).
 
 The pinned arithmetic is binary64 addition, subtraction, multiplication,
 division, square root, sign operations, and the reduction's explicit FMA. These
 are correctly rounded on every IEEE-754 platform; Rust never contracts
 expressions into FMAs, and no transcendental library function is involved.
 Every pinned input and output is finite, so platform-specific NaN payloads do
-not occur. The bits are therefore platform independent, and the test runs
-unrestricted. The fixture was generated on x86_64 Linux, which CI also uses.
+not occur. The bits are therefore platform independent.
 Golden vectors detect formula changes that alter the bits of their inputs. The
 inputs have full mantissas and cover every branch to make an undetected change
 unlikely, but they are samples rather than a proof.
@@ -292,30 +280,3 @@ Each selected program or member entry gets `reference_values` with `momenta`,
 matches that entry's `helicity_outputs`. These binary64 values let a consumer test
 its implementation on a machine without Rusticol. The field is absent from
 ordinary static exports.
-
-## Consumer parity tests
-
-The Rust export interpreter test covers every stored process, alias, and
-process-group member when `RUSTICOL_RECURRENCE_ARTIFACT` names a generated
-artifact, or a list of artifacts separated like `PATH` (`:` on Unix). It also
-reconstructs member programs from their representative references before
-comparing every color and helicity bit for bit. Set
-`RUSTICOL_RECURRENCE_PROCESSES` to a JSON array of process IDs to restrict that
-traversal. Without an artifact the test reports that it skipped. CI runs it
-against the artifacts that the export integration tests generate: `d d~ > z g`
-in the topology-replay and all-flow-union layouts, and a grouped
-`q q~ > t t~ g` set with an explicit alias, flavor-blind process-group members
-(including crossed initial states), and massive top sources.
-
-```sh
-RUSTICOL_RECURRENCE_ARTIFACT=/path/to/artifact \
-  cargo test -p rusticol-core --lib recurrence_export_generated_artifact_matches_every_helicity_bit -- --test-threads=1
-```
-
-The ordinary focused export tests exercise zero-factor certified copies,
-in-place scaling, spin-2 sources, direct and scaled kernels with both write
-modes, nonunit replay multiplicities, group factors, and imaginary/general
-fanout scatter factors without requiring an external artifact. Their expected
-values come from Rusticol's own source, certified-reuse, identity-finalization,
-closure and fanout-scale executors, its kernel output adapter, and its replay,
-reduction and group-factor arithmetic.
