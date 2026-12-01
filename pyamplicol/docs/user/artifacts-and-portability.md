@@ -231,7 +231,7 @@ python tools/loop_artifact_portability.py compare here.json there.json
 `python tools/loop_artifact_portability.py --help` lists the other
 subcommands, among them a check of the C interface of a tree-level artifact.
 
-## Artifacts and prepared models of other builds
+## Artifacts and prepared models of earlier builds
 
 An artifact or a prepared bundle records the format numbers of the
 pyAmpliCol build that wrote it. A reader accepts only its own numbers and
@@ -334,7 +334,7 @@ whole campaign directory ([Profiling campaigns](profiling-campaigns.md)).
 |---|---|---|
 | Target triple mismatch | A target-specific artifact was moved to another architecture or system. | Generate it there, or generate a portable artifact (JIT level 1 or 2). |
 | Required CPU feature unavailable | The artifact was specialized for a newer CPU, or the CPU lacks AVX and FMA3. | Generate with settings the destination supports, for example C++ evaluators. |
-| `this artifact was written by pyAmpliCol ...` | Another build wrote it. | Generate it again with the installed pyAmpliCol ([other builds](#artifacts-and-prepared-models-of-other-builds)). |
+| `this artifact was written by pyAmpliCol ...` | Another build wrote it. | Generate it again with the installed pyAmpliCol ([earlier builds](#artifacts-and-prepared-models-of-earlier-builds)). |
 | `specialisation-guard: binding ...`, `counterterm-parameter-branch: ...` | A model parameter was changed that generation fixed in the artifact. | Keep the parameter at its generation value, or generate at the new one ([Evaluating matrix elements](runtime-and-selectors.md)). |
 | Size or digest mismatch in the audit | Files changed or the transfer was incomplete. | Copy again from a trusted source, or generate again. |
 | Loading uses a lot of memory | The evaluator container is held in memory while the runtime lives. | Size the job's memory for the artifact, or generate a smaller, specialized artifact. |
