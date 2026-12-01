@@ -1,3 +1,59 @@
 <link rel="icon" type="image/png" href="{{ '/assets/pyamplicol_mark.png' | relative_url }}">
 <meta name="color-scheme" content="light dark">
 <link rel="stylesheet" href="{{ '/assets/css/just-the-docs-dark.css' | relative_url }}?v={{ site.github.build_revision | default: 'local' }}" media="(prefers-color-scheme: dark)">
+{%- comment -%}
+  Mathematics. kramdown turns $$...$$ into \(...\) (inside a paragraph) or
+  \[...\] (a paragraph of its own); MathJax typesets exactly these, so a stray
+  dollar sign in prose is never read as mathematics. MathJax loads only on a
+  page that contains such a formula (or sets `math: true`).
+{%- endcomment -%}
+{%- if page.math or page.content contains '$$' or page.content contains '\(' %}
+<script>
+  window.MathJax = {
+    tex: {
+      inlineMath: [['\\(', '\\)']],
+      displayMath: [['\\[', '\\]']],
+      processEscapes: false,
+      macros: {
+        Nc: '{N_{\\mathrm{c}}}',
+        TR: '{T_{\\mathrm{R}}}',
+        CF: '{C_{\\mathrm{F}}}',
+        CA: '{C_{\\mathrm{A}}}',
+        bra: ['\\langle #1 \\rvert', 1],
+        ket: ['\\lvert #1 \\rangle', 1],
+        braket: ['\\langle #1 \\vert #2 \\rangle', 2],
+        dd: '\\mathrm{d}'
+      }
+    },
+    options: { skipHtmlTags: ['script', 'noscript', 'style', 'textarea', 'pre', 'code'] },
+    chtml: { scale: 1.0, matchFontHeight: true }
+  };
+</script>
+<script defer src="https://cdn.jsdelivr.net/npm/mathjax@3.2.2/es5/tex-chtml.js"></script>
+<style>
+  mjx-container[jax="CHTML"][display="true"] { overflow-x: auto; overflow-y: hidden; padding: 0.25em 0; }
+  table mjx-container[jax="CHTML"] { white-space: nowrap; }
+</style>
+{%- endif %}
+{%- comment -%}
+  Moved sections: a link to a section that left this page (old-page#anchor)
+  is forwarded to its new place, listed in _data/moved_anchors/*.yml.
+{%- endcomment -%}
+<script>
+  (function () {
+    var hash = decodeURIComponent(window.location.hash.slice(1));
+    if (!hash) return;
+    var moved = {{ site.data.moved_anchors | jsonify }} || {};
+    var key = {{ page.url | jsonify }} + '#' + hash;
+    var target = null;
+    for (var file in moved) {
+      if (moved[file] && moved[file][key]) { target = moved[file][key]; }
+    }
+    if (!target) return;
+    document.addEventListener('DOMContentLoaded', function () {
+      if (!document.getElementById(hash)) {
+        window.location.replace({{ site.baseurl | jsonify }} + target);
+      }
+    });
+  })();
+</script>

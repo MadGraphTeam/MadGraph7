@@ -11,6 +11,7 @@ plugins:
   - jekyll-include-cache
   - jekyll-seo-tag
   - jekyll-relative-links
+  - jekyll-redirect-from
 
 defaults:
   - scope:
