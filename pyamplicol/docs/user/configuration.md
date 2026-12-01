@@ -43,7 +43,8 @@ pyamplicol run.toml
 The same generation without a card:
 
 ```sh
-pyamplicol generate "d d~ > z g" artifacts/dd_zg --model built-in-sm --color-accuracy lc
+pyamplicol generate "d d~ > z g" artifacts/dd_zg --model built-in-sm \
+  --color-accuracy lc
 ```
 
 A field you leave out takes the default listed below. To start from a card
@@ -82,7 +83,8 @@ An override names the field by its dotted path and gives a TOML value; quote
 a string that holds spaces:
 
 ```sh
-pyamplicol generate --card run.toml --set generation.workers=2 --set generation.mode=replace
+pyamplicol generate --card run.toml --set generation.workers=2 \
+  --set generation.mode=replace
 ```
 
 `config resolve` prints the requested and the effective configuration
@@ -97,7 +99,8 @@ A generated artifact (the generated process directory) records both, in
 refused, with the nearest field name when one is close:
 
 ```text
-error: unknown configuration field 'evaluation.redution'; did you mean 'evaluation.reduction'?
+error: unknown configuration field 'evaluation.redution';
+       did you mean 'evaluation.reduction'?
 ```
 
 ## Paths

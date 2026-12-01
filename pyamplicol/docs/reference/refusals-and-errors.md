@@ -203,7 +203,7 @@ takes widths through complex masses ([One-loop matrix elements](../user/one-loop
 | `cms-yukawa-input` | Complex-mass scheme: the request fixes a Yukawa input. | Fix the mass instead, or use the real on-shell scheme. |
 | `cms-external-width` | Complex-mass scheme: an external particle with a nonzero width. | Set `[loop] external_widths = "zero"`, or fix its width to zero in `fixed_parameters`. |
 | `cms-revived-coupling` | Complex-mass scheme: the restriction removed a coupling that is zero at the card's values but not after the transform. | Compile the model with `simplify = false`, or choose another restriction. |
-| `cms-model-helper` | Complex-mass scheme: the request's counterterms evaluate a function without a complex-mass continuation, the `B0F` of the four- and three-flavour QCD+QED models. | Use the real on-shell scheme with zero widths. |
+| `cms-model-helper` | Complex-mass scheme: the request's counterterms evaluate a function without a complex-mass continuation, the `B0F` of the four- and three-flavor QCD+QED models. | Use the real on-shell scheme with zero widths. |
 | `cms-five-flavour-massive-b` | Complex-mass scheme on `loop_qcd_qed_sm` or `loop_qcd_qed_sm_Gmu`: the request's electroweak counterterms meet a nonzero bottom mass, where the model's author states they are not valid. Raised at the dry run and generation. | Use a massless $$b$$ (`MB = "0"`), the QCD corrections alone, or the real on-shell scheme ([One-loop QCD+QED (electroweak)](../user/electroweak-and-madloop.md)). |
 
 ### Model structure

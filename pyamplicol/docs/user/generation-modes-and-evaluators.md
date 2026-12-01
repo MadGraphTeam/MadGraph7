@@ -34,7 +34,8 @@ of the run card:
 
 ```toml
 [evaluator]
-execution_mode = "compiled"  # auto (default), recurrence, compiled, on-the-fly, eager
+execution_mode = "compiled"  # auto (default), recurrence, compiled, on-the-fly
+                              # or eager
 backend = "jit"             # jit (default), cpp, asm
 ```
 
