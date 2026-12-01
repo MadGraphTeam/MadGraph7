@@ -48,10 +48,10 @@ make -C /absolute/artifact/API/umami \
 
 The two optional arguments of the driver are the zero-based channel and
 flavor indices. The build produces `libumami.so` and `umami_driver`, on Linux
-and on macOS alike (the suffix stays `.so`). The native runtime, GMP, MPFR and
-MPC are linked into the library with their symbols hidden; the driver links
-only the library. The library and its driver can therefore move to another
-machine, together with the artifact.
+and on macOS alike (the suffix stays `.so`). The native runtime is linked into
+the library with its symbols hidden, and so are GMP, MPFR and MPC; the driver
+links only the library. The library and its driver can therefore move to
+another machine, together with the artifact.
 
 ## Link your executable
 
@@ -149,8 +149,7 @@ Besides the matrix element, the library outputs the helicity index (an index
 into the metadata `helicities`, sampled by the contribution of each helicity)
 and, at LC only, the color index. `umami_supported_inputs`,
 `umami_required_inputs` and `umami_supported_outputs` say what is available;
-query them instead of assuming. Random color selection, diagram-resolved
-outputs and GPU execution are not provided.
+query them instead of assuming.
 
 ### Parameters
 
@@ -254,6 +253,8 @@ codes of an existing selector becomes one more entry of that selector's
 - A member whose relabeling moves unequal masses, or maps a helicity
   selection onto another one, gets a separate provider that loads the
   representative.
+- Processes that a numerical grouping found equal were generated, and keep
+  their ordinary export.
 
 ## MadSpace
 
