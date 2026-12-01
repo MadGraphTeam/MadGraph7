@@ -737,7 +737,7 @@ class V2ObservablesRuntime:
     def clear(self) -> None:
         """Release the native executors; the spin vectors set by
         ``set_spin_correlation_vectors`` stay (the public contract,
-        docs/user/python-api.md)."""
+        docs/user/correlations.md)."""
         with self._lock:
             self._native = {}
             self._selections = None
