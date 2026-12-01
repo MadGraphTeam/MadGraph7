@@ -230,18 +230,21 @@ def negweight_settings(fks_params, run_card, subprocess_dirs=()):
       fold_probes     #FoldTilingProbes
       no_folding      with 'auto', why the S events are not folded ('' if they
                       are)
+      no_spreading    why Born spreading is off although negweight_reduction
+                      asks for it ('' otherwise)
       warnings        messages for the user (older run_card entries)
 
-    'auto' folds where folding is available: not for dressed-lepton beams
-    (lpp = +-3 or +-4, no event projection; nor Born spreading there),
+    The default is 1. Dressed-lepton beams (lpp = +-3 or +-4) have no event
+    projection: they get neither Born spreading nor folding. 'auto' folds
+    where folding is available: not for dressed-lepton beams,
     FKSSectorLearning, or when every subprocess is [LOonly]. Any vector_size
-    folds.
-    An explicit number that cannot be used raises ValueError, as do
+    folds. A number of folds that cannot be used raises ValueError, as do
+    an explicit #BornSpreading .true. for dressed-lepton beams and
     unreadable cards; every message names its card. A run_card from before
     negweight_reduction may set 'folding' or 'born_spreading': a value other
-    than their old default replaces negweight_reduction = auto (as the
-    number it amounts to), with a warning. The run interface and RunCardNLO
-    (for the include file) both use it."""
+    than their old default replaces the default negweight_reduction = 1 (as
+    the number it amounts to), with a warning. The run interface and
+    RunCardNLO (for the include file) both use it."""
     def get(name, default):
         try:
             return run_card[name] if name in run_card else default
@@ -259,7 +262,7 @@ def negweight_settings(fks_params, run_card, subprocess_dirs=()):
     if probes < 0:
         raise ValueError('Cards/FKS_params.dat: #FoldTilingProbes must be a non-negative '
                          'integer, not %s' % probes)
-    reduction = read_negweight_reduction(get('negweight_reduction', 'auto'))
+    reduction = read_negweight_reduction(get('negweight_reduction', 1))
     dressed = any(abs(int(get(lpp, 1))) in (3, 4) for lpp in ('lpp1', 'lpp2'))
     lo_only = bool(subprocess_dirs) and all(
         os.path.exists(os.path.join(d, 'parton_lum_0.f')) for d in subprocess_dirs)
@@ -278,7 +281,7 @@ def negweight_settings(fks_params, run_card, subprocess_dirs=()):
         if old_folding != [1, 1, 1]:
             old.append('folding = %s' % ', '.join(map(str, old_folding)))
         old = ' and '.join(old)
-        if reduction != 'auto':
+        if reduction != 1:
             warnings.append('%s in the run_card is ignored: negweight_reduction = %s '
                             'replaces it.' % (old, reduction))
         else:
@@ -295,11 +298,11 @@ def negweight_settings(fks_params, run_card, subprocess_dirs=()):
                             % (old, reduction, '' if old_spread or folds < 2 else
                                ' without Born spreading'))
 
-    # Explicit numbers that cannot be used.
-    if dressed and reduction != 'auto' and reduction >= 1:
-        raise ValueError('%s (run_card) is not available for dressed-lepton beams (lpp = +-3 '
-                         'or +-4), which have no event projection: set negweight_reduction '
-                         'to 0 or auto.' % source)
+    # Numbers of folds that cannot be used.
+    if dressed and reduction != 'auto' and reduction >= 2:
+        raise ValueError('%s (run_card): folding is not available for dressed-lepton beams '
+                         '(lpp = +-3 or +-4), which have no event projection: set '
+                         'negweight_reduction to 0, 1 or auto.' % source)
     if dressed and spread_choice is True:
         raise ValueError('Cards/FKS_params.dat: #BornSpreading .true. is not available for '
                          'dressed-lepton beams (lpp = +-3 or +-4): set it to auto or .false.')
@@ -310,6 +313,7 @@ def negweight_settings(fks_params, run_card, subprocess_dirs=()):
                              'or auto.' % source)
 
     spread = spread_default if spread_choice == 'auto' else spread_choice
+    no_spreading = 'dressed-lepton beams' if spread and dressed else ''
     spread = bool(spread) and not dressed
     no_folding = ''
     if reduction == 'auto':
@@ -324,19 +328,21 @@ def negweight_settings(fks_params, run_card, subprocess_dirs=()):
     return {'reduction': reduction, 'born_spreading': spread, 'folding': folding,
             'fold_auto_max': NEGWEIGHT_MAX_FOLDS if folding == 'auto' else 0,
             'fold_tiling': folding != [1, 1, 1], 'fold_probes': probes,
-            'no_folding': no_folding, 'warnings': warnings}
+            'no_folding': no_folding, 'no_spreading': no_spreading, 'warnings': warnings}
 
 
 def negweight_summary(settings):
     """One line describing the resolved settings."""
     parts = ['Born spreading %s' % ('on' if settings['born_spreading'] else 'off')]
+    if settings.get('no_spreading'):
+        parts[0] += ' (not available with %s)' % settings['no_spreading']
     if settings['folding'] == 'auto':
         parts.append('tiled folding of the S events, as many folds as each job still '
                      'gains from (up to %d)' % settings['fold_auto_max'])
     elif settings['folding'] != [1, 1, 1]:
         folds = settings['folding'][0] * settings['folding'][1] * settings['folding'][2]
         parts.append('tiled folding of the S events, %d folds' % folds)
-    elif settings.get('no_folding'):
+    elif settings.get('no_folding') and settings['no_folding'] != settings.get('no_spreading'):
         parts.append('no folding (not available with %s)' % settings['no_folding'])
     else:
         parts.append('no folding')

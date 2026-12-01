@@ -322,15 +322,15 @@
 ! Default :: 0.20d0
 !
 ! Reduction of negative weights (MC@NLO). The run_card's
-! negweight_reduction chooses it: 0 = standard MC@NLO, 1 = Born spreading,
-! n = 2, 4, ..., 64 = Born spreading and exactly n folds of the S events,
-! auto = Born spreading and, per integration job, as many folds as still
-! help: a doubling from n to 2n folds must make its events at least
-! max(5, 2n)% more efficient (chosen at the end of step 0 from probes of
-! its S events). The folding is always tiled:
-! step 0 learns, per channel, how the folds group the 4x4x4 tiles of the
-! xi, y and phi coordinates (docs/fold_tiling.md). No folding for
-! dressed-lepton beams (lpp=+-3/4) or with FKSSectorLearning.
+! negweight_reduction chooses it: 0 = standard MC@NLO, 1 = Born spreading
+! (the default), n = 2, 4, ..., 64 = Born spreading and exactly n folds of
+! the S events, auto = Born spreading and, per integration job, as many
+! folds as still help: a doubling from n to 2n folds must make its events
+! at least max(5, 2n)% more efficient (chosen at the end of step 0 from
+! probes of its S events). The folding is always tiled: step 0 learns, per
+! channel, how the folds group the 4x4x4 tiles of the xi, y and phi
+! coordinates (docs/fold_tiling.md). No folding for dressed-lepton beams
+! (lpp=+-3/4) or with FKSSectorLearning.
 !
 ! Born spreading of the Born (and soft-virtual) contribution over the FKS
 ! radiation variables, with tables learned in step 0: auto (on unless

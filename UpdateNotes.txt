@@ -46,7 +46,7 @@ ANNOUNCEMENT:
        MINT draw carries its folds' Born-spreading state; FKSSectorLearning
        requires vector_size = 1.
    RF: One run_card switch for the negative MC@NLO weights, negweight_reduction (default
-       auto): 0 = standard MC@NLO, 1 = Born spreading, n = 2, 4, ..., 64 = Born spreading
+       1): 0 = standard MC@NLO, 1 = Born spreading, n = 2, 4, ..., 64 = Born spreading
        and exactly n folds of the S events, auto (or -1) = Born spreading and, per
        integration job, as many folds as still help (docs/fold_tiling.md). It replaces the
        run_card's folding and born_spreading; older run_cards that set them still work.
@@ -65,7 +65,7 @@ ANNOUNCEMENT:
        splittings' azimuthal correlations). Any vector_size folds. Cards/FKS_params.dat:
        #BornSpreading (overrides the switch) and #FoldTilingProbes. Measured with 50k
        events and three seeds per run (events needed for equal precision and CPU, relative
-       to negweight_reduction = 1, the previous default): W+jet 0.725 and 1.97x with auto
+       to negweight_reduction = 1, the default): W+jet 0.725 and 1.97x with auto
        (negative events 21.2% -> 16.2%), 0.731 and 1.72x with exactly 4 folds, 0.705 and
        2.60x with 8; Z+jet 0.738 and 2.33x with auto; single top, W+bb, top pair and
        Drell-Yan unchanged with auto (exactly 4 folds: 2.3-3.8x the CPU for at most 3.4%

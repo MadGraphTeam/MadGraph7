@@ -222,7 +222,7 @@ $ion_pdf
 #***********************************************************************
 # Reduction of the number of negatively weighted events (MC@NLO):      *
 #  0    standard MC@NLO                                                *
-#  1    Born spreading                                                 *
+#  1    Born spreading (the default)                                   *
 #  n    Born spreading and exactly n folds of the S events, n = 2, 4,  *
 #       8, 16, 32 or 64: fewer negative weights, more CPU time         *
 #  auto Born spreading and, per integration job, as many folds as      *

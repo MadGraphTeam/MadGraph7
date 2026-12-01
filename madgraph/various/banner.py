@@ -6492,7 +6492,7 @@ class RunCardNLO(RunCard):
         # Negative weights (MC@NLO): one switch, resolved with the
         # #BornSpreading of Cards/FKS_params.dat by
         # mcatnlo_shower.negweight_settings.
-        self.add_param('negweight_reduction', 'auto', include=False,
+        self.add_param('negweight_reduction', '1', include=False,
             allowed=['auto', '-1', '0', '1', '2', '4', '8', '16', '32', '64'],
             comment="Reduction of negative MC@NLO weights: 0 = standard MC@NLO, 1 = Born "
                     "spreading, n = 2, 4, ..., 64 = Born spreading and exactly n (tiled) folds "
@@ -6500,8 +6500,8 @@ class RunCardNLO(RunCard):
                     "integration job still gains from (a doubling from n to 2n folds must make "
                     "its events at least max(5, 2n)% more efficient).")
         # Replaced by negweight_reduction. Still read from older run_cards: a
-        # value other than the old default replaces negweight_reduction =
-        # auto, with a warning.
+        # value other than the old default replaces the default
+        # negweight_reduction = 1, with a warning.
         self.add_param('folding', [1,1,1], include=False, hidden=True)
         self.add_param('born_spreading', True, include=False, hidden=True)
         # The resolved settings, for the Fortran (run.inc).

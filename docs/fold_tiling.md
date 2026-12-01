@@ -3,15 +3,15 @@
 One run-card switch sets how MC@NLO reduces negatively weighted events:
 
 ```text
- auto = negweight_reduction ! 0, 1, 2, 4, ..., 64 or auto
+ 1 = negweight_reduction ! 0, 1, 2, 4, ..., 64 or auto
 ```
 
 | `negweight_reduction` | What is used |
 |---|---|
 | 0 | standard MC@NLO |
-| 1 | Born spreading |
+| 1 (default) | Born spreading |
 | n = 2, 4, 8, 16, 32, 64 | Born spreading and exactly n folds of the S events |
-| `auto` (default), or -1 | Born spreading and, per integration job, as many folds as still help |
+| `auto`, or -1 | Born spreading and, per integration job, as many folds as still help |
 
 More folds leave fewer negative weights and cost more CPU time. With
 `auto`, every integration job chooses its number of folds at the end of
@@ -32,12 +32,13 @@ Two expert entries in `Cards/FKS_params.dat` go with it:
 | `#BornSpreading` | `auto` | `auto` follows `negweight_reduction` (on unless it is 0); `.true.` or `.false.` overrides it |
 | `#FoldTilingProbes` | 200 | stencil probes per job, which learn the tiling and choose the automatic folding |
 
-The switch replaces the run-card entries `folding` and `born_spreading`.
-An older run card that still sets them works. A value other than their old
-default replaces `negweight_reduction = auto`, as the number of folds it
-amounts to, with a warning: `folding = 2, 2, 1` becomes 4 folds, and
-`born_spreading = False` without folding becomes 0. A number in
-`negweight_reduction` wins over them.
+The switch replaces the run-card entries `folding` and `born_spreading`,
+whose old defaults amount to the default 1. An older run card that still
+sets them works. A value other than their old default replaces
+`negweight_reduction = 1`, as the number of folds it amounts to, with a
+warning: `folding = 2, 2, 1` becomes 4 folds, and `born_spreading = False`
+without folding becomes 0. Any other value of `negweight_reduction` wins
+over them.
 
 Folding is not available everywhere:
 - dressed-lepton beams (`lpp` = ±3, ±4) have no event projection, and no
@@ -45,14 +46,15 @@ Folding is not available everywhere:
 - `FKSSectorLearning` needs unfolded S events;
 - processes that are `[LOonly]` throughout have nothing to fold.
 
-There `auto` uses what it can and says why at launch. An explicit number
-that cannot be used stops the launch with an error, except for `[LOonly]`
-processes. Any `vector_size` works.
+There 1 and `auto` use what they can and say why at launch. A number of
+folds that cannot be used stops the launch with an error, except for
+`[LOonly]` processes. Any `vector_size` works.
 
 The launch prints the resolved settings, for example:
 
 ```text
 Negative weights (negweight_reduction = auto): Born spreading on, tiled folding of the S events, as many folds as each job still gains from (up to 64).
+Negative weights (negweight_reduction = 1): Born spreading off (not available with dressed-lepton beams), no folding.
 ```
 
 ## Folding

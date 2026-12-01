@@ -1145,7 +1145,7 @@ class TestRunCard(unittest.TestCase):
         card = bannermod.RunCardNLO()
         card.check_validity()
         card.update_negweight_carriers()
-        self.assertEqual((card['born_spreading_on'], card['fold_tiling_on']), (True, True))
+        self.assertEqual((card['born_spreading_on'], card['fold_tiling_on']), (True, False))
 
     def test_nlo_folding_rejects_dressed_lepton_beams(self):
         card = bannermod.RunCardNLO()
@@ -1258,7 +1258,7 @@ class TestRunCard(unittest.TestCase):
         The Fortran gets the resolved settings (born_spreading_on,
         fold_auto_max, fold_tiling_on)."""
         run_card = bannermod.RunCardNLO()
-        self.assertEqual(run_card['negweight_reduction'], 'auto')
+        self.assertEqual(run_card['negweight_reduction'], '1')
         self.assertEqual(run_card.fortran_name.get('born_spreading_on'), 'born_spreading')
         for name in ('born_spreading_on', 'fold_auto_max', 'fold_tiling_on'):
             self.assertIn(name, run_card.includepath[True])
@@ -1269,7 +1269,7 @@ class TestRunCard(unittest.TestCase):
             run_card.write(output)
         with open(card_path) as card:
             text = card.read()
-        self.assertRegex(text, r'(?m)^\s*auto\s*=\s*negweight_reduction\b')
+        self.assertRegex(text, r'(?m)^\s*1\s*=\s*negweight_reduction\b')
         self.assertNotRegex(text, r'(?m)=\s*(folding|born_spreading)\b')
         self.assertNotIn('2002.12716)', text)
         with open(card_path, 'a') as output:

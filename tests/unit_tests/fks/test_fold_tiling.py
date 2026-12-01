@@ -76,9 +76,11 @@ class TestNegweightSettings(unittest.TestCase):
                 s['fold_tiling'])
 
     def test_switch_values(self):
-        # auto (default, or -1): Born spreading and up to 64 tiled folds per job.
+        # 1 (default): Born spreading alone.
+        self.assertEqual(self.summary(self.settings()), (1, True, [1, 1, 1], 0, False))
+        # auto (or -1): Born spreading and up to 64 tiled folds per job.
         auto = ('auto', True, 'auto', 64, True)
-        self.assertEqual(self.summary(self.settings()), auto)
+        self.assertEqual(self.summary(self.settings(negweight_reduction='auto')), auto)
         self.assertEqual(self.summary(self.settings(negweight_reduction='-1')), auto)
         self.assertEqual(self.summary(self.settings(negweight_reduction='AUTO')), auto)
         self.assertEqual(self.summary(self.settings(negweight_reduction='0')),
@@ -107,29 +109,33 @@ class TestNegweightSettings(unittest.TestCase):
         # The run_card keeps its value (with a warning), the resolver refuses.
         card = banner.RunCardNLO()
         card.set('negweight_reduction', '3', user=True)
-        self.assertEqual(card['negweight_reduction'], 'auto')
+        self.assertEqual(card['negweight_reduction'], '1')
         from madgraph.interface.amcatnlo_run_interface import negweight_card_error
         self.assertIn('negweight_reduction', negweight_card_error(
             str(self.CARD), {'negweight_reduction': '12'}))
 
     def test_where_folding_cannot_run(self):
         dressed = {'lpp1': 3, 'lpp2': -3, 'pdlabel': 'emela'}
-        # auto adapts: no folding, and no Born spreading for dressed leptons.
+        # The default and auto adapt: no Born spreading for dressed leptons,
+        # and no folding.
         s = self.settings(**dressed)
+        self.assertEqual(self.summary(s), (1, False, [1, 1, 1], 0, False))
+        self.assertEqual(s['no_spreading'], 'dressed-lepton beams')
+        s = self.settings(negweight_reduction='auto', **dressed)
         self.assertEqual(self.summary(s), ('auto', False, [1, 1, 1], 0, False))
         self.assertEqual(s['no_folding'], 'dressed-lepton beams')
-        s = self.settings('#FKSSectorLearning\n.true.\n')
+        s = self.settings('#FKSSectorLearning\n.true.\n', negweight_reduction='auto')
         self.assertEqual(self.summary(s), ('auto', True, [1, 1, 1], 0, False))
         self.assertEqual(s['no_folding'], 'FKSSectorLearning')
-        # An explicit number that cannot be honoured is an error.
-        for n in ('1', '8'):
+        # A number of folds that cannot be honoured is an error.
+        for n in ('2', '8'):
             with self.assertRaisesRegex(ValueError, 'dressed-lepton'):
                 self.settings(negweight_reduction=n, **dressed)
         self.assertEqual(self.summary(self.settings(negweight_reduction='0', **dressed)),
                          (0, False, [1, 1, 1], 0, False))
         # Any vector_size folds: the probes run after the last cohort of
         # step 0, through the scalar integrand.
-        self.assertEqual(self.summary(self.settings(vector_size=4)),
+        self.assertEqual(self.summary(self.settings(negweight_reduction='auto', vector_size=4)),
                          ('auto', True, 'auto', 64, True))
         self.assertEqual(self.summary(self.settings(negweight_reduction='8', vector_size=4)),
                          (8, True, [2, 2, 2], 0, True))
@@ -144,7 +150,7 @@ class TestNegweightSettings(unittest.TestCase):
             lo = Path(temporary) / 'P0_lo'
             lo.mkdir()
             (lo / 'parton_lum_0.f').write_text('')
-            s = self.settings(subprocess_dirs=[str(lo)])
+            s = self.settings(subprocess_dirs=[str(lo)], negweight_reduction='auto')
             self.assertEqual((s['folding'], s['fold_auto_max'], s['no_folding']),
                              ([1, 1, 1], 0, 'only [LOonly] subprocesses'))
             # An explicit number is not an error there, it has nothing to fold.
@@ -167,10 +173,11 @@ class TestNegweightSettings(unittest.TestCase):
                     self.settings(text)
 
     def test_older_run_cards(self):
-        # Their old defaults (folding 1,1,1, born_spreading True) leave auto.
+        # Their old defaults (folding 1,1,1, born_spreading True) are the
+        # default 1.
         s = self.settings(folding=[1, 1, 1], born_spreading=True)
-        self.assertEqual((self.summary(s), s['warnings']), (('auto', True, 'auto', 64, True), []))
-        # Other values replace auto, as the number of folds they amount to.
+        self.assertEqual((self.summary(s), s['warnings']), ((1, True, [1, 1, 1], 0, False), []))
+        # Other values replace the default, as the number of folds they amount to.
         s = self.settings(folding=[2, 2, 1], born_spreading=False)
         self.assertEqual(self.summary(s), (4, False, [2, 2, 1], 0, True))
         self.assertEqual(len(s['warnings']), 1)
@@ -180,19 +187,26 @@ class TestNegweightSettings(unittest.TestCase):
                          (8, True, [2, 2, 2], 0, True))
         with self.assertRaisesRegex(ValueError, 'folding = 8, 8, 2'):
             self.settings(folding=[8, 8, 2])
-        # A number in negweight_reduction wins.
-        s = self.settings(folding=[2, 2, 1], negweight_reduction='1')
-        self.assertEqual(self.summary(s), (1, True, [1, 1, 1], 0, False))
+        # Any other negweight_reduction wins.
+        s = self.settings(folding=[2, 2, 1], negweight_reduction='8')
+        self.assertEqual(self.summary(s), (8, True, [2, 2, 2], 0, True))
         self.assertIn('ignored', s['warnings'][0])
+        s = self.settings(born_spreading=False, negweight_reduction='auto')
+        self.assertEqual(self.summary(s), ('auto', True, 'auto', 64, True))
 
     def test_summary_line(self):
         from madgraph.various.mcatnlo_shower import negweight_summary
+        self.assertIn('Born spreading on, no folding.', negweight_summary(self.settings()))
         self.assertIn('as many folds as each job still gains from (up to 64)',
-                      negweight_summary(self.settings()))
+                      negweight_summary(self.settings(negweight_reduction='auto')))
         self.assertIn('tiled folding of the S events, 8 folds',
                       negweight_summary(self.settings(negweight_reduction='8')))
-        self.assertIn('no folding (not available with dressed-lepton beams)',
-                      negweight_summary(self.settings(lpp1=3, lpp2=-3, pdlabel='emela')))
+        for value in ('1', 'auto'):
+            self.assertIn('Born spreading off (not available with dressed-lepton beams), '
+                          'no folding.', negweight_summary(self.settings(
+                              negweight_reduction=value, lpp1=3, lpp2=-3, pdlabel='emela')))
+        self.assertIn('no folding (not available with FKSSectorLearning)', negweight_summary(
+            self.settings('#FKSSectorLearning\n.true.\n', negweight_reduction='auto')))
         self.assertIn('Born spreading off, no folding',
                       negweight_summary(self.settings(negweight_reduction='0')))
 
@@ -208,6 +222,10 @@ class TestNegweightSettings(unittest.TestCase):
             shutil.copy(self.CARD, me_dir / 'Cards' / 'FKS_params.dat')
             card = banner.RunCardNLO()
             self.assertEqual(card['fold_auto_max'], 0)
+            card.update_negweight_carriers(str(me_dir))
+            self.assertEqual((card['born_spreading_on'], card['fold_auto_max'],
+                              card['fold_tiling_on']), (True, 0, False))
+            card.set('negweight_reduction', 'auto', user=True)
             card.update_negweight_carriers(str(me_dir))
             self.assertEqual((card['born_spreading_on'], card['fold_auto_max'],
                               card['fold_tiling_on']), (True, 64, True))
