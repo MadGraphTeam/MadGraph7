@@ -24,12 +24,8 @@ pyamplicol examples list
 
 `examples list` prints the name, the action and a one-line description of
 every card; `--json` gives the same list for scripts. Run a card by its file
-name; the card says the action:
-
-```sh
-pyamplicol generate_pp_zjj_from_ufo_sm.toml
-pyamplicol evaluate_total.toml
-```
+name, `pyamplicol CARD.toml`: the card says the action
+([the primary example](#the-primary-example-p-p--z-j-j) runs four).
 
 An evaluation, check or profile card reads the artifact that its generation
 card wrote, so run the generation first. A generation card stops if its

@@ -74,8 +74,8 @@ phase-space point, whose `real` and `imag` are `Decimal` numbers. A
 correlation with different color insertions on the two sides can be complex:
 keep its imaginary part until you form the physical combination.
 
-A declaration file in JSON holds the same content, for the command line and
-for `CorrelatorConfig.from_json_dict`. A dipole
+A declaration file in JSON, here saved as `correlations.json`, holds the same
+content, for the command line and for `CorrelatorConfig.from_json_dict`. A dipole
 $$\mathbf{T}_i \cdot \mathbf{T}_j$$ is one step on each side: leg $$i$$ emits a
 gluon on the left (`"bra"`), leg $$j$$ on the right (`"ket"`), and both emit
 the same new gluon, labeled `-1` (new partons get negative labels):
@@ -127,7 +127,8 @@ one value per point, in the order of the points. Spectator helicities are
 summed, as in the ordinary matrix element. At tree level, `helicities=`
 restricts the sum to the helicity configurations you list, as for `evaluate`.
 
-The same requests run from the command line with a request file:
+The same requests run from the command line with a request file, here saved
+as `requests.json`:
 
 ```json
 {
