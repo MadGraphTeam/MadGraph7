@@ -2,17 +2,14 @@ name: Release
 
 # Fires once a GitHub Release is published (draft -> Publish release), never on
 # a tag push by itself. Checks that main's CI was green for the tagged commit,
-# publishes madspace (same version as the MadGraph release) and pyamplicol
-# (that version + ".1") to PyPI, and attaches the MadGraph tarball and the pyamplicol
-# prepared-model archive to the release. If anything fails, the release
-# is reverted to draft so a half-published version never stays public.
+# publishes madspace (same version as the MadGraph release) to PyPI, and attaches
+# the pyamplicol wheels (that version + ".1"), the MadGraph tarball and the
+# pyamplicol prepared-model archive to the release. If anything fails, the
+# release is reverted to draft so a half-published version never stays public.
 #
-# Two kinds of release, told apart by the tag:
-#   v<MG>                 MadGraph release: madspace <MG> and pyamplicol <MG>.1
-#   pyamplicol-v<MG>.<N>  standalone pyamplicol release, N >= 2, on top of the
-#                         published MadGraph release v<MG>; only pyamplicol is
-#                         built and published, plus its prepared-model archive.
-# Both publish through this file so that one PyPI trusted publisher covers them.
+# pyamplicol is not published to PyPI from here: the PyPI project is released
+# from the pyAmpliCol repository. pyamplicol/install.py --bin downloads the wheel
+# attached to the release.
 #
 # The test suites are deliberately NOT re-run here. Every commit on main is
 # already tested by the push-triggered workflows, and the release tag points at
@@ -36,56 +33,17 @@ permissions:
 jobs:
   # Other releases of this repository (e.g. benchmark data) are left alone.
   check_version:
-    if: startsWith(github.ref_name, 'v') || startsWith(github.ref_name, 'pyamplicol-v')
+    if: startsWith(github.ref_name, 'v')
     runs-on: ubuntu-24.04
     outputs:
       version: ${{ steps.version.outputs.value }}
-      kind: ${{ steps.version.outputs.kind }}
     steps:
       - uses: actions/checkout@v5
       - id: version
         run: |
-          case "$GITHUB_REF_NAME" in
-            pyamplicol-v*) kind=pyamplicol; value=${GITHUB_REF_NAME#pyamplicol-v} ;;
-            v*) kind=madgraph; value=${GITHUB_REF_NAME#v} ;;
-            *) echo "::error::release tag $GITHUB_REF_NAME is neither v<MG> nor pyamplicol-v<MG>.<N>"; exit 1 ;;
-          esac
-          echo "kind=$kind" >> "$GITHUB_OUTPUT"
-          echo "value=$value" >> "$GITHUB_OUTPUT"
+          echo "value=${GITHUB_REF_NAME#v}" >> "$GITHUB_OUTPUT"
       - name: Check VERSION / madspace / pyamplicol (<MG>.1) agree with the release tag
-        if: steps.version.outputs.kind == 'madgraph'
         run: python3 bin/create_release.py --version "${{ steps.version.outputs.value }}" --check-only
-      - name: Check the standalone pyamplicol version
-        if: steps.version.outputs.kind == 'pyamplicol'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.value }}
-        run: |
-          set -euo pipefail
-          python3 pyamplicol/tools/release/sync_version.py --check --version "$VERSION"
-          mg=${VERSION%.*}
-          if [ "${VERSION##*.}" -lt 2 ]; then
-            echo "::error::pyamplicol $mg.1 is published by the MadGraph release v$mg, not by a pyamplicol-v tag."
-            exit 1
-          fi
-          draft=$(gh release view "v$mg" --repo "$GITHUB_REPOSITORY" --json isDraft -q .isDraft) || {
-            echo "::error::MadGraph release v$mg does not exist; publish it before pyamplicol-v$VERSION."
-            exit 1
-          }
-          if [ "$draft" != "false" ]; then
-            echo "::error::MadGraph release v$mg is still a draft; publish it before pyamplicol-v$VERSION."
-            exit 1
-          fi
-          # Keep the MadGraph release as the repository's "latest" one. Publishing
-          # made this release latest, and unmarking it (--latest=false) does not
-          # hand the flag back, so mark v<MG> explicitly.
-          gh release edit "v$mg" --repo "$GITHUB_REPOSITORY" --latest \
-            || echo "::warning::could not mark v$mg as the latest release"
-          latest=$(gh release list --repo "$GITHUB_REPOSITORY" --json tagName,isLatest \
-            -q '.[] | select(.isLatest) | .tagName') || latest=
-          if [ "$latest" != "v$mg" ]; then
-            echo "::warning::the latest release is '$latest', not v$mg"
-          fi
 
   # The release gate: main's CI for the exact commit being released must have
   # finished and be green. Waits if it is still running, so publishing a release
@@ -145,8 +103,7 @@ jobs:
   # have to run at release time: the CI build on main only builds the
   # smoke-test subset, and nothing on main uploads to PyPI.
   madspace:
-    needs: [check_version, require_green_ci]
-    if: needs.check_version.outputs.kind == 'madgraph'
+    needs: require_green_ci
     uses: ./.github/workflows/madspace.yml
     with:
       full_matrix: true
@@ -199,24 +156,15 @@ jobs:
     with:
       full_matrix: true
 
-  # Defined here for the same reason as publish_pypi; pyamplicol's PyPI trusted
-  # publisher names this workflow and the same "pypi" environment.
-  # Waits for madspace on a MadGraph release; publish_pypi is skipped on a
-  # standalone pyamplicol release.
-  publish_pypi_pyamplicol:
-    name: Publish pyamplicol to PyPI
-    needs: [check_version, pyamplicol, publish_pypi]
-    if: >-
-      always() && needs.pyamplicol.result == 'success'
-      && (needs.publish_pypi.result == 'success'
-          || (needs.check_version.outputs.kind == 'pyamplicol'
-              && needs.publish_pypi.result == 'skipped'))
+  # Attaches the wheels pyamplicol just built to the GitHub release, where
+  # pyamplicol/install.py --bin downloads them. Runs before the tarball job,
+  # whose smoke test installs the wheel from there.
+  attach_pyamplicol:
+    name: Attach the pyamplicol wheels to the release
+    needs: [check_version, pyamplicol]
     runs-on: ubuntu-latest
-    environment:
-      name: pypi
-      url: https://pypi.org/p/pyamplicol
     permissions:
-      id-token: write  # IMPORTANT: mandatory for trusted publishing
+      contents: write
     steps:
       - name: Download the validated dists
         uses: actions/download-artifact@v5
@@ -229,8 +177,8 @@ jobs:
           find validated -name 'pyamplicol-*.whl' -exec cp {} dist/ \;
           find validated -name 'pyamplicol-*.tar.gz' -exec cp {} dist/ \;
           ls -l dist
-      # Ported from pyAmpliCol's publish-pypi.yml: exactly the three platform
-      # wheels and the one sdist, and no candidate build.
+      # Exactly the three platform wheels and the one sdist, and no candidate
+      # build. Only the wheels are attached.
       - name: Verify the pyamplicol package inventory
         shell: python
         run: |
@@ -252,7 +200,7 @@ jobs:
               raise SystemExit(f"unexpected wheel platform inventory: {found}")
           if any("candidate" in path.name or "dev0" in path.name for path in files):
               raise SystemExit("candidate artifacts cannot be published")
-          version = "${{ needs.check_version.outputs.kind == 'madgraph' && format('{0}.1', needs.check_version.outputs.version) || needs.check_version.outputs.version }}"
+          version = "${{ needs.check_version.outputs.version }}.1"
           # Whole-version match: 0.3.0.1 must not accept pyamplicol-0.3.0.12 files.
           stale = [
               path.name
@@ -262,50 +210,16 @@ jobs:
           ]
           if stale:
               raise SystemExit(f"not pyamplicol {version}: {', '.join(stale)}")
-      - name: Publish to PyPI
-        uses: pypa/gh-action-pypi-publish@release/v1
-
-  # Standalone pyamplicol release: smoke-test the published package and attach
-  # its prepared-model archive, which source installs of this version fetch.
-  pyamplicol_assets:
-    needs: [check_version, publish_pypi_pyamplicol]
-    # always(): publish_pypi is skipped on a standalone release, and without a
-    # status function the implicit success() would skip this job too, since it
-    # looks at every upstream job, not just the direct needs.
-    if: >-
-      always() && needs.check_version.outputs.kind == 'pyamplicol'
-      && needs.publish_pypi_pyamplicol.result == 'success'
-    runs-on: ubuntu-24.04
-    steps:
-      - uses: actions/setup-python@v6
-        with:
-          python-version: "3.11"
-      - name: Download the pyamplicol prepared-model archive
-        uses: actions/download-artifact@v5
-        with:
-          name: pyamplicol-prepared-models
-          path: dist
-      - name: Smoke-test the published package
-        env:
-          VERSION: ${{ needs.check_version.outputs.version }}
-        run: |
-          # The just-published wheel may take a little while to be installable.
-          for attempt in $(seq 10); do
-            python -m pip install "pyamplicol==$VERSION" && break
-            echo "attempt $attempt: pyamplicol==$VERSION not installable yet, retrying..."
-            sleep 15
-          done
-          python -c "import pyamplicol, sys; assert pyamplicol.__version__ == sys.argv[1], pyamplicol.__version__" "$VERSION"
-      - name: Upload the archive to the GitHub Release
+      - name: Upload the wheels to the GitHub Release
         env:
           GITHUB_TOKEN: ${{ github.token }}
-        run: gh release upload '${{ github.ref_name }}' dist/** --repo '${{ github.repository }}' --clobber
+        run: gh release upload '${{ github.ref_name }}' dist/*.whl --repo '${{ github.repository }}' --clobber
 
   tarball:
     needs:
       - check_version
       - publish_pypi
-      - publish_pypi_pyamplicol
+      - attach_pyamplicol
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -313,8 +227,9 @@ jobs:
           fetch-depth: 0  # full history: create_release.py's authors.md needs it
 
       # The actual wheel filenames built for this release, so create_release.py
-      # can record them in input/.release and install.py can later check
-      # platform/Python availability locally instead of querying PyPI.
+      # can record them in input/.release (with the sha256 of the pyamplicol
+      # wheels, the same files that were attached to the release) and install.py
+      # can later check platform/Python availability locally.
       - name: Download the madspace wheels built for this release
         uses: actions/download-artifact@v5
         with:
@@ -334,7 +249,7 @@ jobs:
           name: pyamplicol-prepared-models
           path: dist
 
-      - name: Collect the pyamplicol wheel names
+      - name: Collect the pyamplicol wheels
         run: find pyamplicol-validated -name 'pyamplicol-*.whl' -exec cp {} wheels/ \;
 
       - name: Build the MadGraph tarball
@@ -360,13 +275,14 @@ jobs:
           done
           test -d madspace/install/madspace
 
-          # Also checks that Symbolica accepts pyamplicol's library key; only the
-          # wheel download is retried, so a rejected key fails the step.
+          # Installs the wheel attached to this release and checks that Symbolica
+          # accepts pyamplicol's library key; only the wheel download is retried,
+          # so a rejected key fails the step.
           for attempt in $(seq 10); do
             if python3 pyamplicol/install.py --bin -y; then status=0; break; else status=$?; fi
             # The wheel installed, so the license check failed: retrying cannot help.
             test -d pyamplicol/install/pyamplicol && break
-            echo "attempt $attempt: pyamplicol==${{ needs.check_version.outputs.version }}.1 not installable yet, retrying..."
+            echo "attempt $attempt: pyamplicol ${{ needs.check_version.outputs.version }}.1 not installable yet, retrying..."
             sleep 15
           done
           test "$status" -eq 0
@@ -389,29 +305,25 @@ jobs:
       - madspace
       - publish_pypi
       - pyamplicol
-      - publish_pypi_pyamplicol
-      - pyamplicol_assets
+      - attach_pyamplicol
       - tarball
     # A skipped job has to count as a failure here: a job whose own guard is
     # false, or one whose dependency was skipped, is neither failure() nor
     # cancelled(), so the old condition let a run in which nothing but
     # check_version executed report success and leave the release published
-    # untested. Each kind of release lists the jobs it must run.
+    # untested.
     if: >-
       always()
-      && (startsWith(github.ref_name, 'v') || startsWith(github.ref_name, 'pyamplicol-v'))
+      && startsWith(github.ref_name, 'v')
       && (contains(needs.*.result, 'failure')
       || contains(needs.*.result, 'cancelled')
       || needs.check_version.result != 'success'
       || needs.require_green_ci.result != 'success'
+      || needs.madspace.result != 'success'
+      || needs.publish_pypi.result != 'success'
       || needs.pyamplicol.result != 'success'
-      || needs.publish_pypi_pyamplicol.result != 'success'
-      || (needs.check_version.outputs.kind == 'pyamplicol'
-          && needs.pyamplicol_assets.result != 'success')
-      || (needs.check_version.outputs.kind != 'pyamplicol'
-          && (needs.madspace.result != 'success'
-              || needs.publish_pypi.result != 'success'
-              || needs.tarball.result != 'success')))
+      || needs.attach_pyamplicol.result != 'success'
+      || needs.tarball.result != 'success')
     runs-on: ubuntu-24.04
     steps:
       - name: Revert the release to draft
