@@ -1503,7 +1503,9 @@ jobs:
     # Acceptance tests that no workflow selected (audit of 2026-11-29).
     # Not here: test_mg7_amplicol (needs pyamplicol, which these jobs do not
     # build), IOExportMadLoopAcceptanceTest.testIO_UnitProcOutputIOTests (the
-    # unit IOTest it inherits, run by IOtest.yml), test_madmatrix_diagram_gpu
+    # unit IOTest it inherits, run by IOtest.yml), TestMadMatrixCppBlasColourSum
+    # (it links a host BLAS, which the self-hosted runners do not have: it
+    # would skip), test_madmatrix_diagram_gpu
     # (GPU); the mg7 ones (complex-mass mg7 output, cluster mode) are in
     # acceptancetest_mg7_uncovered, the CKKW-L cross sections in the ckkwl
     # section of check_xsec_processes_mg7.yml.
@@ -1522,7 +1524,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_standalone_hel_recycling TestMadMatrixCppBlasColourSum TestMadeventRoutedRowConsistency TestMadeventClusteringScaleCrossingXsec TestMadeventVectorCrossingXsec TestMadeventCrossingFinalLegReorder TestMadeventCrossingBaseColorFlow TestCrossingRoutesFinalLegReorder -pA -t0 -l INFO
+            ./tests/test_manager.py test_standalone_hel_recycling TestMadeventRoutedRowConsistency TestMadeventClusteringScaleCrossingXsec TestMadeventVectorCrossingXsec TestMadeventCrossingFinalLegReorder TestMadeventCrossingBaseColorFlow TestCrossingRoutesFinalLegReorder -pA -t0 -l INFO
 
       - name: "standalone and madmatrix: gauge checks, complex mass, polarised propagators, umami"
         if: ${{ !cancelled() }}
