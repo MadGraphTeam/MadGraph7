@@ -714,7 +714,13 @@ class MultiCore(Cluster):
 
         for get_var,set_var in gpu_variables:
             if get_var in os.environ:
-                self.gpus_list = os.environ.get(get_var).split(',')
+                # container runtimes set e.g. NVIDIA_VISIBLE_DEVICES to 'none'
+                # or 'void' when the job has no GPU
+                gpus = [g for g in os.environ.get(get_var).split(',')
+                        if g.strip().lower() not in ('', 'none', 'void')]
+                if not gpus:
+                    continue
+                self.gpus_list = gpus
                 self.gpu_set_var = set_var
                 self.gpus_count = len(self.gpus_list)
                 logger.info('Found %s GPUs: %s' % (self.gpus_count, self.gpus_list))
@@ -754,12 +760,15 @@ class MultiCore(Cluster):
                     if self.stoprequest.isSet():
                         break
                     tag, exe, arg, opt = args
-                    if 'env' not in opt and env2:
-                        opt['env'] = env2
-                    if 'env' in opt and env2:
-                        for key in env2:
-                            if key not in opt['env']:
-                                opt['env'][key] = env2[key]
+                    # a Python function runs in this process and does not take
+                    # an environment (opt is also shared between its tasks)
+                    if isinstance(exe, str):
+                        if 'env' not in opt and env2:
+                            opt['env'] = env2
+                        if 'env' in opt and env2:
+                            for key in env2:
+                                if key not in opt['env']:
+                                    opt['env'][key] = env2[key]
                     # check for executable case
                     if isinstance(exe,str):
                         if os.path.exists(exe) and not exe.startswith('/'):

@@ -53,6 +53,69 @@ class TestMultiCore(unittest.TestCase):
         self.assertIn('non zero status', str(raised[0]))
 
 
+class TestMultiCoreGPUEnv(unittest.TestCase):
+    """A GPU variable of the environment must not break the tasks that are
+    Python functions, and 'none', 'void' or '' mean no GPU."""
+
+    GPU_VARIABLES = ('NVIDIA_VISIBLE_DEVICES', 'CUDA_VISIBLE_DEVICES',
+                     'ROCR_VISIBLE_DEVICES', 'HIP_VISIBLE_DEVICES',
+                     'MG5_GPU_VISIBLE_DEVICES')
+
+    def run_with(self, value):
+        """the argument tuples seen by a Python task of a pool created with
+        NVIDIA_VISIBLE_DEVICES = value (None: unset), and the number of GPUs"""
+        import os
+        import unittest.mock as mock
+        from madgraph.various.cluster import MultiCore
+
+        environ = {k: v for k, v in os.environ.items()
+                   if k not in self.GPU_VARIABLES}
+        if value is not None:
+            environ['NVIDIA_VISIBLE_DEVICES'] = value
+        seen = []
+
+        def task(*args):
+            seen.append(args)
+            return 0
+
+        with mock.patch.dict(os.environ, environ, clear=True):
+            pool = MultiCore(nb_core=1)
+            pool.submit(task, argument=['a', 1])
+            pool.submit(task, argument=['b', 2])
+            pool.wait(None, lambda *args: None)
+        return sorted(seen), len(pool.gpus_list)
+
+    def test_python_tasks_ignore_gpu_variable(self):
+        for value in (None, '0', '0,1', 'none', 'void', 'NONE', ''):
+            seen, _ = self.run_with(value)
+            self.assertEqual(seen, [('a', 1), ('b', 2)], value)
+
+    def test_no_gpu_values(self):
+        for value in ('none', 'void', 'NONE', '', ' none '):
+            self.assertEqual(self.run_with(value)[1], 0, value)
+        self.assertEqual(self.run_with('0,1')[1], 2)
+
+    def test_executable_still_gets_its_gpu(self):
+        import os
+        import tempfile
+        import unittest.mock as mock
+        from madgraph.various.cluster import MultiCore
+
+        environ = {k: v for k, v in os.environ.items()
+                   if k not in self.GPU_VARIABLES}
+        environ['NVIDIA_VISIBLE_DEVICES'] = '3'
+        with tempfile.TemporaryDirectory() as tmp, \
+             mock.patch.dict(os.environ, environ, clear=True):
+            out = os.path.join(tmp, 'out')
+            pool = MultiCore(nb_core=1)
+            pool.submit(sys.executable, ['-c',
+                'import os; print(os.environ["CUDA_VISIBLE_DEVICES"])'],
+                cwd=tmp, stdout=out, stderr=None)
+            pool.wait(None, lambda *args: None)
+            with open(out) as f:
+                self.assertEqual(f.read().strip(), '3')
+
+
 class TestExtraSubmitArgs(unittest.TestCase):
     """cluster_extra_args reaches the submit command of the batch systems"""
 

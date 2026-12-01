@@ -309,6 +309,21 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
 
 
 
+    def get_model_import_name(self):
+        """The argument of 'import model' that reloads the current model: its
+        name if it is in models/, else its path (with the restriction), since a
+        model imported by its path is not found by its name."""
+
+        name = self._curr_model.get('name')
+        try:
+            modelpath = self._curr_model.get('modelpath')
+        except Exception:
+            return name
+        default = os.path.join(MG5DIR, 'models', os.path.basename(modelpath))
+        if os.path.isdir(default) and os.path.samefile(default, modelpath):
+            return name
+        return self._curr_model.get('modelpath+restriction')
+
     def validate_model(self, loop_type='virtual',coupling_type=['QCD'], stop=True):
         """ Upgrade the model sm to loop_sm if needed """
 
@@ -333,7 +348,7 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
             logger.debug('Unmerge particles for loop computations')
             self.exec_cmd('set apply_flavor_grouping False', precmd=False)
             assert self.options['apply_flavor_grouping'] == False
-            model_name = self._curr_model.get('name')
+            model_name = self.get_model_import_name()
             # Preserve user-defined multiparticles: reloading the model triggers
             # add_default_multiparticles which auto-removes the photon from p/j
             # when the plain (non-loop) model has no QED perturbation couplings.
