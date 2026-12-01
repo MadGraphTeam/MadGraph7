@@ -1,0 +1,8 @@
+# SPDX-License-Identifier: 0BSD
+# Sections folded or renamed when the site review was answered.
+"/user/artifacts-and-portability/#prepared-models-and-standalone-process-artifacts": /user/artifacts-and-portability/#three-related-but-different-objects
+"/user/artifacts-and-portability/#common-compatibility-failures": /user/troubleshooting/#loading-an-artifact
+"/user/electroweak-and-madloop/#madloop-process-syntax": /user/one-loop/#madloop-process-syntax
+"/user/electroweak-and-madloop/#refusals": /user/electroweak-and-madloop/#limits-and-refusals
+"/user/loop-sm-and-madloop/#madloop-process-syntax": /user/one-loop/#madloop-process-syntax
+"/user/loop-sm-and-madloop/#refusals": /user/loop-sm-and-madloop/#limits-and-refusals
