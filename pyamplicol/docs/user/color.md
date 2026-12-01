@@ -127,7 +127,7 @@ up to a common factor: strict LC keeps $$N_c^3 X$$, strict NLC
 $$(N_c^3 - N_c) X - N_c$$. The conventions page gives the
 [definition and more examples](../reference/correlation-conventions.md#strict-lc-and-nlc).
 
-## Split by power of N_c
+## Graded output
 
 A strict artifact reports its value split by degree in $$N_c$$, and a
 full-color artifact does so too when generated with `color.graded = true`
