@@ -369,7 +369,10 @@ split into the five stage groups (`stages`). Two things differ from the
 command line. It times the runtime as you loaded it, so pass
 `reduction_unchecked=True` for the optimistic pass; and it runs on the
 runtime's own thread pools, so load it with `threads=1` for the time of one
-core. A loaded one-loop runtime needs its points:
+core. Given an artifact path and a `RunConfig` instead,
+`BenchmarkRunner(config).run(path)` loads the runtime with the configuration's
+`[evaluation]` settings, `threads` and the reduction options included. A
+loaded one-loop runtime needs its points:
 
 ```python
 from math import sqrt
