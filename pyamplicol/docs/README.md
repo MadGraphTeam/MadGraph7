@@ -90,7 +90,7 @@ asks otherwise, as `--color-accuracy full` does here ([Color](user/color.md)).
 | understand and control one-loop values | [One-loop matrix elements](user/one-loop.md) |
 | call pyAmpliCol from Python, C, C++, Fortran, Rust or MadSpace | [Interfaces](user/interfaces.md) |
 | look up a run-card field, an option or a refusal | [Reference](reference/index.md) |
-| see how fast it is | [Benchmark reports](performance_reports/README.md) |
+| measure the speed on your machine, or find the benchmark records | [Profiling](user/profiling-and-benchmarking.md), [Benchmark reports](performance_reports/README.md) |
 | fix an error | [Troubleshooting](user/troubleshooting.md) |
 | contribute to pyAmpliCol | [Development](development/README.md) |
 

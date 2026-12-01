@@ -54,9 +54,7 @@ pyamplicol generate "p p > Z j j" artifacts/zjj --model built-in-sm \
 
 ```text
 |        Generated Processes        |
-+-----------------+-----------------+
 | name            | process         |
-+-----------------+-----------------+
 | p_p_to_z_j_j_1  | d d > z d d     |
 | p_p_to_z_j_j_2  | d d~ > z d d~   |
 | p_p_to_z_j_j_3  | d d~ > z g g    |

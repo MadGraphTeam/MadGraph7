@@ -31,16 +31,14 @@ elsewhere in your program needs its own license. A personal
 `SYMBOLICA_LICENSE` in the environment is left as it is.
 
 ```python
-import sys
-
 import pyamplicol
 from pyamplicol.licensing import detect_symbolica_license
 
-print("symbolica" in sys.modules)
-# True
 print(detect_symbolica_license(suggest=False))
 # SymbolicaLicenseState(licensed=True, restricted=False)
 ```
+
+`pyamplicol doctor` shows the same state in its `symbolica` line.
 
 If the key is expired or rejected, the import still succeeds. pyAmpliCol then
 uses a valid personal license if there is one, and otherwise Symbolica's
@@ -214,21 +212,24 @@ forked while such a step runs raises `SymbolTableForkError` at its first
 reservation: fork before or after the step.
 
 pyAmpliCol fixes its Symbolica mode when it is imported: a license (or
-Symbolica's `set_license_key`) set after the import takes effect for
-pyAmpliCol after a restart, or when it is set before pyAmpliCol is imported.
+Symbolica's `set_license_key`) takes effect for pyAmpliCol when it is set
+before the import, or after a restart.
+
 Without a license, and with pyAmpliCol's key not in effect, Symbolica runs in
 restricted mode: one live process uses Symbolica at a time, on one thread.
-A pyAmpliCol call from a second thread, or from a child forked after
-pyAmpliCol used Symbolica, then raises `SymbolTableError` saying why, before
-Symbolica is touched. A Ctrl-C in the middle of a reservation can leave it
-incomplete, after which every later step raises `SymbolTableError` asking
-for a restart. Any other second user of Symbolica is aborted by Symbolica,
-and pyAmpliCol cannot refuse it: another process started while the first
-lives (spawned, started by a fork server or by `exec`, or unrelated), or
-Symbolica work your own code did first on another thread. In
-restricted mode pyAmpliCol must be the first and only user of Symbolica, in
-one live process, on one thread; the remedy is a license, or to let the
-first process end.
+pyAmpliCol must then be its first and only user:
+
+- a pyAmpliCol call from a second thread, or from a child forked after
+  pyAmpliCol used Symbolica, raises `SymbolTableError` saying why, before
+  Symbolica is touched;
+- a Ctrl-C in the middle of a reservation can leave it incomplete; every
+  later step then raises `SymbolTableError` asking for a restart;
+- any other user of Symbolica is aborted by Symbolica itself, which
+  pyAmpliCol cannot prevent: another process started while the first lives
+  (spawned, started by a fork server or by `exec`, or unrelated), or Symbolica
+  work your own code did first on another thread.
+
+The remedy is a license, or letting the first process end.
 
 ## License and provenance map
 
@@ -251,11 +252,6 @@ licenses:
 The pyAmpliCol project has the Symbolica licensor's express permission to
 redistribute the Symbolica components its native libraries need. That
 permission is not a general grant to redistribute Symbolica separately.
-
-The original Fortran AmpliCol, which
-[profiling campaigns](profiling-campaigns.md) can use as an independent
-reference, is not shipped with pyAmpliCol and is not needed to generate or
-evaluate. pyAmpliCol does not depend on LHAPDF.
 
 ## See also
 

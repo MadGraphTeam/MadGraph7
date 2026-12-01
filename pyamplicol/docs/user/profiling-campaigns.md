@@ -424,7 +424,7 @@ validation.
 - [Profiling](profiling-and-benchmarking.md): time one artifact.
 - [Execution modes and backends](generation-modes-and-evaluators.md): the
   modes a campaign compares.
-- [Benchmark reports](../performance_reports/README.md): published reports.
+- [Benchmark reports](../performance_reports/README.md): which benchmark results exist, and how old they are.
 - The campaign's own
   [README](https://github.com/MadGraphTeam/pyamplicol/blob/main/src/pyamplicol/_profiling_campaign/README.md)
   and

@@ -332,16 +332,12 @@ basis becomes the less verified one (`identity`, then `numerical`, then
 (the `basis` column, here `numerical` for each member, left out):
 
 ```text
-+---------------------+-------------+----------------+--------+---+-------------+
 | process ID          | process     | role           | factor | C | permutation |
-+---------------------+-------------+----------------+--------+---+-------------+
 | d_dbar_to_a_a       | d d~ > a a  | representative |        |   |             |
 | `- u_ubar_to_a_a    | u u~ > a a  | generated      |     16 |   |             |
-+---------------------+-------------+----------------+--------+---+-------------+
 | d_g_to_d_g          | d g > d g   | representative |        |   |             |
 | |- g_u_to_u_g       | g u > u g   | generated      |      1 |   | [1 0 2 3]   |
 | `- dbar_g_to_dbar_g | d~ g > d~ g | generated      |      1 | C |             |
-+---------------------+-------------+----------------+--------+---+-------------+
 ```
 
 `C` marks a conjugated relation; an empty permutation is the identity. A map

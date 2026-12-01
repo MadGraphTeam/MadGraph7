@@ -31,16 +31,13 @@ other actions. `pyamplicol COMMAND --help` prints the options of a command;
 for `model`, `config`, `examples` and `profiling-campaign`, put `--help`
 after the second word.
 
-A setting takes the first value found in this list, from the bottom up:
-
-1. the default;
-2. the run card;
-3. a dedicated option (the tables below);
-4. `--set PATH=VALUE`, in the order given.
-
-pyAmpliCol may then lower a setting to what the host or the Symbolica
-license allows; `config resolve` shows each such adjustment. An unknown
-field is an error.
+A setting comes from the default, the run card, a dedicated option (the
+tables below) and `--set PATH=VALUE` in the order given, a later one winning;
+the annotations of a process in MadGraph syntax come last and must agree with
+them ([Configuration precedence](../user/configuration.md#configuration-precedence)).
+pyAmpliCol may then lower a setting to what the host or the Symbolica license
+allows; `config resolve` shows each such adjustment. An unknown field is an
+error.
 
 Relative paths in a run card are read from the card's folder; relative paths
 on the command line, `--set` values included, from the working directory.
@@ -102,7 +99,7 @@ Generates an artifact. `PROCESS` (MadGraph syntax accepted) sets
 
 | Option and run-card field | Default | Meaning |
 |---|---|---|
-| `--model SOURCE`<br>`model.source` | `built-in-sm` | `built-in-sm`, `built-in-sm-heft`, a shipped model name, a JSON model, a UFO directory, portable model IR or a prepared model ([Models](../user/models.md)) |
+| `--model SOURCE`<br>`model.source` | `built-in-sm` | `built-in-sm`, `built-in-sm-heft`, a shipped model name, a JSON model, a UFO directory, a compiled model or a prepared model ([Models](../user/models.md)) |
 | `--restriction NAME`<br>`model.restriction` | the model's default restriction | a restriction card of the model |
 | `--[no-]simplify`<br>`model.simplify` | on | simplify an external model while compiling it |
 | `--[no-]model-cache`<br>`model.cache` | on | reuse the compiled-model cache |
@@ -145,7 +142,7 @@ A name with `--name` must be given for every process or for none.
 
 | Option and run-card field | Default | Meaning |
 |---|---|---|
-| `--color-accuracy MODE`<br>`color.accuracy` | `lc` | `lc`, `nlc`, `full`, `strict-lc` or `strict-nlc` ([Color](../user/color.md)); at one loop the strict modes are refused |
+| `--color-accuracy MODE`<br>`color.accuracy` | `lc` at tree level, `full` at one loop | `lc`, `nlc`, `full`, `strict-lc` or `strict-nlc` ([Color](../user/color.md)); at one loop the strict modes are refused |
 | `--color-graded`<br>`color.graded` | off | split tree-level values by power of $$N_c$$; implied by the strict modes |
 | `--color-contraction C`<br>`color.contraction` | `auto` | `auto` (FFT where an NLC or full-color recurrence or on-the-fly plan supports it, else direct), `direct` or `symmetric-group-fft` |
 | `--fft BASIS`<br>`color.contraction`, `color.fft_basis` | none | force FFT contraction in the `adjoint` or `trace` basis; needs `nlc` or `full`; not with `--color-contraction` |
@@ -186,7 +183,7 @@ A name with `--name` must be given for every process or for none.
 | `--[no-]loop-induced-probes`<br>`generation.loop_induced_probes` | off | run the finiteness, Ward and Goldstone probes of loop-induced processes at generation; a failure refuses the process |
 | `--[no-]allow-failed-probes`<br>`generation.allow_failed_probes` | off | store a process whose probe failed (with `--loop-induced-probes`), recorded in the artifact |
 | `--[no-]loop-induced-folding`<br>`generation.loop_induced_folding` | on | fold the loop chains of a loop-induced process that are exactly proportional |
-| `--r2-strategy S`<br>`loop.r2_strategy` | `auto` | `auto`, `model` (the model's UV and R2 rules) or `direct` |
+| `--r2-strategy S`<br>`loop.r2_strategy` | `auto` | `auto`, `model` (the model's UV and $$R_2$$ rules) or `direct` |
 | `--loop-reduction B`<br>`loop.reduction` | `auto` | the artifact's default reduction backend: `auto` (TIRust for loop-induced processes, with a NinjaRS fallback per point; NinjaRS for the others), `ninjars` or `tirust` |
 
 What these settings do is on [One-loop matrix elements](../user/one-loop.md)
@@ -212,7 +209,7 @@ and [Numerical stability](../user/one-loop-stability.md).
 | `--cpp-optimization TOKEN`<br>`evaluator.cpp.optimization` | `O3` | the C++ optimization flag |
 | `--cpp-compiler EXE`<br>`evaluator.cpp.compiler` | the system's `c++` | the C++ compiler |
 | `--[no-]cpp-native-arch`<br>`evaluator.cpp.native_arch` | off | compile for the host CPU, recorded in the artifact |
-| `--cpp-extra-flag FLAG`<br>`evaluator.cpp.extra_flags` | none | one more compiler flag; repeat |
+| `--cpp-extra-flag FLAG`<br>`evaluator.cpp.extra_flags` | none | one more compiler flag; only `-fno-math-errno` is accepted; repeat |
 
 ## evaluate
 
@@ -234,7 +231,7 @@ Evaluates an artifact at phase-space points. `ARTIFACT` sets
 | `--helicity ID`<br>`evaluation.helicity_ids` | all | a helicity configuration, such as `h:-1,+1,-1,+1`; repeat |
 | `--color-flow ID`<br>`evaluation.color_flow_ids` | all | a stable color-flow ID or the one-based number `inspect` shows; repeat; LC only |
 | `--[no-]resolved`<br>`evaluation.resolved` | off | the value per helicity and color component |
-| `--[no-]orders`<br>`evaluation.orders` | off | the value split by squared coupling order, with explicitly titled sums |
+| `--[no-]orders`<br>`evaluation.orders` | off | the value split by squared coupling order, with the sums in a separate table |
 | `--precision DIGITS`<br>`evaluation.precision` | `16` | another value evaluates in arbitrary precision with that many digits; at one loop, `--arithmetic arbitrary` alone takes `500` |
 | `--pt-min PT`<br>`evaluation.phase_space.pt_min` | no cut | flat points: the least transverse momentum of each massless final-state parton, photon and charged lepton |
 | `--delta-r-min DR`<br>`evaluation.phase_space.delta_r_min` | no cut | flat points: the least $$\Delta R$$ of each pair of them |
@@ -247,7 +244,7 @@ them (`--set evaluation.phase_space.FIELD=VALUE`):
 |---|---|---|
 | `points` | `2` | the number of points |
 | `seed` | `1` | point $$i$$ is drawn from seed $$\mathrm{seed} + i$$ |
-| `sqrt_s` | the validation convention | the collision energy: for massless beams the larger of 1000 and the sum of the final-state masses plus 100 |
+| `sqrt_s` | massless beams: the larger of 1000 and the final-state masses plus 100 | the collision energy ([Flat phase-space points](../user/configuration.md#flat-phase-space-points)) |
 | `cut_attempts` | `100000` | tries per point before the cuts are refused |
 
 ### One-loop artifacts
@@ -263,7 +260,7 @@ nothing there, and `--arithmetic`, which a tree-level correlated request takes
 | `--mu-r2-file FILE`<br>`evaluation.mu_r2_file` | none | a JSON list of $$\mu_R^2$$, one per point, as numbers or strings |
 | `--arithmetic A`<br>`evaluation.arithmetic` | `double` | `double`, `double-double` or `arbitrary` |
 | `--poles P`<br>`evaluation.poles` | `all` | `all`, `none` (the finite part only), `uv` (the bare loop's UV poles) or `ir` (the IR poles of the renormalized virtual) |
-| `--r2-strategy S`<br>`loop.r2_strategy` | `auto` | an R2 strategy stored in the artifact |
+| `--r2-strategy S`<br>`loop.r2_strategy` | `auto` | an $$R_2$$ strategy stored in the artifact |
 | `--loop-reduction B`<br>`evaluation.reduction` | the artifact's | `auto`, `ninjars` or `tirust`; a named backend has no fallback |
 | `--reduction-target X`<br>`evaluation.reduction_target` | `1e-5` | the relative target accuracy per point |
 | `--[no-]reduction-unchecked`<br>`evaluation.reduction_unchecked` | off | reduce without the backends' own acceptance checks: a timing mode without accuracy certificate |
@@ -276,7 +273,7 @@ nothing there, and `--arithmetic`, which a tree-level correlated request takes
 | `--stability-rotation R`<br>`evaluation.stability_checks.rotations` | none | a rotation check, `x:COS:SIN` (axis `x`, `y` or `z`), `AX,AY,AZ:RADIANS` or `euler:ALPHA,BETA,GAMMA`; repeat |
 | `--[no-]stability-reduction-direction`<br>`evaluation.stability_checks.reduction_direction` | off | reduce every loop numerator again, reversed |
 | `--[no-]stability-rescaled`<br>`evaluation.stability_checks.rescaled` | off | run that check at rescaled inputs, with the master integrals evaluated again |
-| `--stability-floor-weight W`<br>`evaluation.stability_checks.floor_weight` | by loop size | loop-induced estimates: the weight of the rounding floor; `1` up to pentagons, $$2^{-6}$$ for hexagons, $$2^{-12}$$ from heptagons on |
+| `--stability-floor-weight W`<br>`evaluation.stability_checks.floor_weight` | by loop size | loop-induced estimates: the weight of the rounding floor; 1 up to pentagons, $$2^{-6}$$ for hexagons, $$2^{-12}$$ from heptagons on |
 
 The recommended checks are `--stability-rotations 1
 --stability-reduction-direction --stability-rescaled`. These options can
@@ -308,7 +305,7 @@ and [Numerical stability](../user/one-loop-stability.md) for `--stability`.
 | `--process EXPR`<br>`evaluation.process` | the default process | the process timed |
 | `--momenta PATH`<br>`evaluation.momenta` | flat points | the points timed, cycled |
 | `--seed SEED`<br>`evaluation.phase_space.seed` | `1` | the seed of the first flat point |
-| `--sqrt-s ENERGY`<br>`evaluation.phase_space.sqrt_s` | the validation convention | the energy of the flat points |
+| `--sqrt-s ENERGY`<br>`evaluation.phase_space.sqrt_s` | as for `evaluate` | the energy of the flat points ([Flat phase-space points](../user/configuration.md#flat-phase-space-points)) |
 | `--pt-min PT`, `--delta-r-min DR`<br>`evaluation.phase_space.pt_min`, `delta_r_min` | no cut | cuts on the flat points, as for `evaluate` |
 
 Counts given on the command line or in a run card are honored.
@@ -327,7 +324,7 @@ Counts given on the command line or in a run card are honored.
 | `--ground-truth G`<br>`benchmark.ground_truth` | `double-double` | the reference: `double-double`, `arbitrary`, `arbitrary:DIGITS` (default 500 digits) or `none` (estimates only) |
 | `--completion-time DURATION`<br>`benchmark.completion_time` | none | the wall time of the whole profile, in seconds or as `90s`, `10m`, `1h30m`; it overrules every count |
 | `--samples-output PATH`<br>`benchmark.samples_output` | none | write every stability sample's record to a JSON file |
-| `--loop-reduction B`<br>`evaluation.reduction` | both backends | profile this backend only (`auto`: the default backend with its fallback) |
+| `--loop-reduction B`<br>`evaluation.reduction` | unset: the backends `--all-backends` chooses | profile this backend only (`auto`: the default backend with its fallback) |
 | `--reduction-unchecked`<br>`evaluation.reduction_unchecked` | off | the stability run's binary64 calls unchecked too; not with `--checked` |
 | `--[no-]lane-rescue`<br>`evaluation.lane_rescue` | on | the lane rescue in every timed and stability call |
 | `--[no-]checked`<br>`benchmark.checked` | off | time the checked mode instead of the unchecked pass |
@@ -356,7 +353,7 @@ processes must be the stored ones). Guide:
 | `--precision P`<br>`check.precision` | `auto` | `auto` (binary64, then double-double, then arbitrary precision for the rows still not passing), `double` or `double-double` |
 | `--tolerance K`<br>`check.tolerance` | the reduction target | a row passes when its residue is below `K` times its scale |
 | `--arbitrary-digits N`<br>`check.arbitrary_digits` | `64` | the digits of the arbitrary-precision step of `auto` |
-| `--sqrt-s E`<br>`check.sqrt_s` | the validation convention | the energy of a scattering's points |
+| `--sqrt-s E`<br>`check.sqrt_s` | as for `evaluate` | the energy of a scattering's points ([Flat phase-space points](../user/configuration.md#flat-phase-space-points)) |
 | `--model SOURCE`<br>`check.model` | the card's or the artifact's model | the model to regenerate from; it must be the stored one |
 | `--reduction-target X`<br>`evaluation.reduction_target` | `1e-5` | as for `evaluate` |
 | `--kinematics-improvement V`, `--[no-]kinematics-improvement-binary64`<br>`evaluation.kinematics_improvement`, `..._binary64` | `z-shift`, off | as for `evaluate` |
@@ -424,8 +421,9 @@ capabilities and its counts. `SOURCE` sets `model.source`. Options: those of
 pyamplicol model compile [SOURCE] [OUTPUT] [OPTIONS]
 ```
 
-Writes portable model IR, or a prepared model with compiled kernels when
-`OUTPUT` ends with `.pyamplicol-model`. An IR output that does not end with
+Writes a compiled model (`.pyAmplicol-model.json`), or a prepared model with
+compiled kernels when `OUTPUT` ends with `.pyamplicol-model`. A compiled-model
+output that does not end with
 `.pyAmplicol-model.json`, in any letter case, gets that ending appended. Options: those of
 [Model](#model), [Output and generation](#output-and-generation),
 [Validation](#validation), [One-loop generation](#one-loop-generation)

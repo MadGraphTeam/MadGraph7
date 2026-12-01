@@ -6,36 +6,14 @@ has_children: true
 <!-- SPDX-License-Identifier: 0BSD -->
 # Development
 
-This directory contains the stable contracts and decisions that supplement the
-source and tests:
+These pages are for contributors: the contracts and decisions that
+supplement the source and the tests, the design records of the one-loop
+engine, the measurement tools, and below, how to install pyAmpliCol from a
+checkout, build its wheels and run its tests. The one-loop engine's design
+record, `loop_v2/DESIGN.md`, is read
+[in the repository](https://github.com/MadGraphTeam/pyamplicol/blob/main/docs/development/loop_v2/DESIGN.md).
 
-- [`API_CONTRACT.md`](API_CONTRACT.md)
-- [`CONFIG_CONTRACT.md`](CONFIG_CONTRACT.md)
-- [`PACKAGING_CONTRACT.md`](PACKAGING_CONTRACT.md)
-- [`PHYSICS_EXTRACTION_CONTRACT.md`](PHYSICS_EXTRACTION_CONTRACT.md)
-- [`ARCHITECTURE_DECISIONS.md`](ARCHITECTURE_DECISIONS.md)
-- [`ON_THE_FLY_MODE_ARCHITECTURE.md`](ON_THE_FLY_MODE_ARCHITECTURE.md)
-- [`MODEL_ASSET_PROVENANCE.md`](MODEL_ASSET_PROVENANCE.md) and
-  [`model-assets/`](model-assets/README.md)
-
-The one-loop design notes:
-
-- [`loop_v2/DESIGN.md`](https://github.com/MadGraphTeam/pyamplicol/blob/main/docs/development/loop_v2/DESIGN.md), the engine, and
-  [`loop_v2/REQUIREMENTS_ADDENDUM.md`](loop_v2/REQUIREMENTS_ADDENDUM.md)
-- [`LOOP_MODEL_IR.md`](LOOP_MODEL_IR.md), the preparation of a UFO source
-- [`LOOP_SOURCE_COLOR_DATA.md`](LOOP_SOURCE_COLOR_DATA.md) and
-  [`LOOP_RECTANGULAR_FFT.md`](LOOP_RECTANGULAR_FFT.md)
-- [Loop flavour symmetry](loop-flavor-symmetry.md),
-  [physical invariant bindings](LOOP_PHYSICAL_KINEMATICS.md), and
-  [helicity-resolved virtuals](LOOP_RESOLVED_EXECUTION.md)
-- [One-loop engine internals](one-loop-internals.md), the record of the
-  numerical safeguards behind the user page on numerical stability
-
-Measurement tools and records:
-[FullColor FFT profiling](fullcolor-fft-profiling.md) and the
-[one-loop benchmark report](../performance_reports/loop/README.md).
-
-Current behavior is defined by the implementation, tests, and contracts above.
+Current behavior is defined by the implementation, the tests and these contracts.
 Feature plans, audit trails, and milestone ledgers are not maintained here.
 
 ## Install from a checkout
@@ -52,7 +30,7 @@ published Python dependencies of `pyproject.toml` and a release-mode native
 build with the SymJIT pinned in `dependencies/README.md`. It does not use an
 editable installation.
 
-```console
+```sh
 git clone https://github.com/MadGraphTeam/pyamplicol.git
 cd pyamplicol
 just dev-install
@@ -110,7 +88,7 @@ wheel below the PyPI file limit granted to the project). The image digest and
 the toolchain versions below are those of the workflow; take them from there
 when they change.
 
-```console
+```sh
 git clone https://github.com/MadGraphTeam/pyamplicol.git
 cd pyamplicol
 docker run --rm -v "$PWD:/io" -w /io -e PYAMPLICOL_BUILD_MODE=release \
@@ -141,7 +119,7 @@ the container's root user. On macOS, and on a Linux host that provides
 Install the wheel alone in a fresh environment outside the repository; its
 dependencies come from PyPI:
 
-```console
+```sh
 python3.11 -m venv ~/pyamplicol-wheel-venv
 . ~/pyamplicol-wheel-venv/bin/activate
 python -m pip install --upgrade pip
@@ -152,7 +130,7 @@ Then, from a directory outside the repository (with `SYMBOLICA_LICENSE`
 exported if you hold a personal Symbolica license), check the installation
 and run the one-loop examples:
 
-```console
+```sh
 mkdir -p ~/pyamplicol-run && cd ~/pyamplicol-run
 python -c 'import pyamplicol; print(pyamplicol.__version__)'
 pyamplicol self-test
@@ -273,13 +251,12 @@ When `test-outcomes` names a test of your pull request:
 The `loop_nightly` tier runs in no CI job. Run it by hand before a release, with
 the license and the reference models:
 
-```console
+```sh
 PYTHONPATH=src .venv/bin/python -m pytest tests/unit tests/integration -m loop_nightly -q
 ```
 
-The jobs use the pinned `just` of `dependencies/release-lock.toml` (1.46.0, also
-the version to use locally: `cargo install just --locked --version 1.46.0`).
-Ubuntu 24.04's package is too old for the `justfile`. The reference models of the
+The jobs use the pinned `just` of `dependencies/release-lock.toml`, the version
+to use locally too ([Contributor installation](#contributor-installation)). The reference models of the
 tests (UFOmodeldb's and MadGraph5_aMC 3.7.0's `loop_sm` and `sm`) are downloaded,
 pinned by commit and SHA-256, by
 `tools/ci/fetch_loop_reference_ufos.py OUTPUT --github-env FILE`, which also writes

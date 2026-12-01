@@ -372,7 +372,7 @@ the ket applies $$S_K = T_2^a T_2^b$$ and the adjointed bra
 $$S_B^{\dagger} = T_3^a T_1^b$$. Charges on different legs commute, so
 $$S_B^{\dagger} S_K = T_2^a T_3^a\, T_1^b T_2^b = AB$$. Exchanging the two ket
 steps gives $$BA$$. The sum of the two results is the anticommutator, with no
-factor $$\tfrac12$$.
+factor $$\tfrac{1}{2}$$.
 
 ## Color conservation
 
@@ -383,7 +383,9 @@ $$
 \sum_{j \ne i} B_{ij} = -C_i\, B ,
 $$
 
-summed over all colored legs, with $$C_i = C_F$$ or $$C_A$$.
+summed over all colored legs, with $$B_{ij}$$ the dipole correlation
+$$\mathbf{T}_i \cdot \mathbf{T}_j$$, $$B$$ the full-color Born and
+$$C_i = C_F$$ or $$C_A$$.
 
 - After further emissions the same identity holds with the sum over all
   current colored partons: new ones included, retired gluons excluded.
@@ -421,3 +423,11 @@ polarization sums are supplied.
   removed, so $$v = p_i$$ gives zero by construction and tests nothing. A
   part with $$v \cdot p_i \neq 0$$ is not used either; with stability checks,
   its size appears in the estimate as the check `spin-transverse`.
+
+## See also
+
+- [Spin and color correlations](../user/correlations.md): declare, generate
+  and evaluate correlations.
+- [Color](../user/color.md): the color accuracies in practice.
+- [One-loop matrix elements](../user/one-loop.md): correlations of one-loop
+  values.

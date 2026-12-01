@@ -104,7 +104,8 @@ separate choice; one-loop generation uses JIT.
 The color treatment shapes what an artifact returns. At leading color (LC)
 it exposes the physical color flows; at next-to-leading color (NLC) and full
 color it returns one contracted value per helicity; a strict or graded
-artifact returns one value per helicity and power of $$1/N_c$$. The summed
+artifact returns one value per helicity and power of $$N_c$$ (from the
+formal $$1/N_c$$ expansion). The summed
 total and the resolved values per helicity and color are two views of the
 same computation: the sum of the resolved values reproduces the total.
 
@@ -174,7 +175,9 @@ stores each evaluator in the artifact as a SymJIT program, which the
 runtime turns into native code when it loads the artifact, without
 Symbolica. C++ and assembly evaluators need no Symbolica either. Evaluating
 a finished artifact in binary64 therefore needs neither Symbolica nor a
-license, apart from three cases at one loop; higher precision in Python and
+license, apart from three cases at one loop (squared masses or invariants
+below $$10^{-9}$$, a reduction the lane rescue evaluates again, an x86-64 CPU
+without AVX and FMA3); higher precision in Python and
 tree-level correlations in Python use the evaluators' saved Symbolica
 state. pyAmpliCol registers its own Symbolica key when it is imported, so
 generation needs no personal license.
@@ -213,9 +216,9 @@ the one-loop extension is in preparation.
 ## Deeper contracts
 
 The contracts that contributors maintain are under Development:
-[public API](../development/API_CONTRACT.md),
-[configuration](../development/CONFIG_CONTRACT.md),
-[architecture decisions](../development/ARCHITECTURE_DECISIONS.md),
-[packaging](../development/PACKAGING_CONTRACT.md),
-[physics extraction](../development/PHYSICS_EXTRACTION_CONTRACT.md) and the
-[on-the-fly mode](../development/ON_THE_FLY_MODE_ARCHITECTURE.md).
+[Public API contract](../development/API_CONTRACT.md),
+[Configuration contract](../development/CONFIG_CONTRACT.md),
+[Architecture decisions](../development/ARCHITECTURE_DECISIONS.md),
+[Packaging contract](../development/PACKAGING_CONTRACT.md),
+[Physics extraction contract](../development/PHYSICS_EXTRACTION_CONTRACT.md) and
+[On-the-fly mode architecture](../development/ON_THE_FLY_MODE_ARCHITECTURE.md).

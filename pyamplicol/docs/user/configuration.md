@@ -12,6 +12,20 @@ A run card is a TOML file that holds the settings of one pyAmpliCol command;
 this page lists every field, table by table, with its type, its default, its
 meaning and the command-line option that sets it.
 
+| Run-card table | Section |
+|---|---|
+| top level (`schema_version`, `action`) | [Top-level fields](#top-level-fields) |
+| `[model]` | [Model](#model) |
+| `[process]`, `[process.multiparticles]` | [Processes and multiparticles](#processes-and-multiparticles) |
+| `[color]` | [Color](#color) |
+| `[generation]`, `[generation.validation]`, `[generation.relation_discovery]` | [Generation](#generation) |
+| `[evaluator]` and its backend tables | [Execution mode and evaluator backend](#execution-mode-and-evaluator-backend) |
+| `[loop]`, `[loop.model]`, `[loop.preparation]` | [One-loop settings](#one-loop-settings) |
+| `[evaluation]`, `[evaluation.phase_space]`, `[evaluation.stability_checks]` | [Evaluation card](#evaluation-card), [Runtime options](#runtime-options) |
+| `[benchmark]` | [Profiling card](#profiling-card) |
+| `[check]` | [Check card](#check-card) |
+| `[output]`, `[symbolica]` | [Output and progress](#output-and-progress) |
+
 1. TOC
 {:toc}
 
@@ -183,7 +197,7 @@ process groups in [Process grouping](process-grouping.md).
 | `only_unit_multiplier`<br>boolean | `false` | Accept only numerical relations with factor 1. Command line: `--only-unit-multiplier`. |
 | `analyze_process_groups`<br>string | `"none"` | `"numerical"`: after generation, compare the processes at random points and record equal matrix elements up to a rational factor in `process-groups.json`. Command line: `--analyze-process-groups`. |
 | `max_color_sectors`<br>integer | none | Developer setting: cap on the generated color sectors. |
-| `reference_color_order`<br>list of integers | empty | Developer setting: the external-leg order of a reference leading-color sector, which is listed first. It orders and selects nothing. |
+| `reference_color_order`<br>list of integers | empty | Developer setting: the external-leg order of a reference leading-color sector, which is listed first; it changes neither which sectors are generated nor any value. |
 | `selected_color_sector_ids`<br>list of integers | empty: all | Keep only these leading-color sectors at generation; for a one-loop leading-color artifact see [One-loop matrix elements](one-loop.md#helicities-and-color-flows-at-one-loop). |
 | `selected_source_helicities`<br>table of integers | empty | Fix helicities at generation, keyed by one-based leg, `{ "1" = -1, "5" = 1 }`; at one loop see [One-loop matrix elements](one-loop.md#helicities-and-color-flows-at-one-loop). |
 
@@ -344,7 +358,7 @@ a one-loop request computes is explained in
 
 | Field | Default | Meaning |
 |---|---|---|
-| `r2_strategy`<br>string | `"auto"` | The source of the rational terms: `"auto"`, `"model"` (the model's UV and R2 rules) or `"direct"`. `"auto"` selects a complete strategy that the artifact holds. Command line: `--r2-strategy` (`generate`, `evaluate`). |
+| `r2_strategy`<br>string | `"auto"` | The source of the rational terms: `"auto"`, `"model"` (the model's UV and $$R_2$$ rules) or `"direct"`. `"auto"` selects a complete strategy that the artifact holds. Command line: `--r2-strategy` (`generate`, `evaluate`). |
 | `reduction`<br>string | `"auto"` | The reduction backend recorded as the artifact's default: `"auto"` (TIRust for loop-induced, NinjaRS for Born-interfered processes), `"ninjars"` or `"tirust"`. The artifact does not depend on it; `evaluation.reduction` overrides it. Command line: `--loop-reduction` (`generate`). |
 | `external_widths`<br>string | `"model"` | `"zero"` fixes the width of every external particle of the request to 0, unless `[loop.preparation]` fixes it; `"model"` keeps the model's widths. |
 | `alpha_s_parameter`<br>string | none | The model parameter that is $$\alpha_s$$ in the prediction of the QCD infrared poles. Unset: the unique SLHA `SMINPUTS 3` parameter, else no prediction. |
@@ -369,7 +383,7 @@ mass_scheme = "complex-mass"
 |---|---|---|
 | `loop_coupling_orders`<br>list of strings | none | The corrections the declaration covers. |
 | `uv_complete`<br>boolean | none | Declare the UV counterterms complete. |
-| `model_r2_complete`<br>boolean | none | Declare the model's R2 rules complete. |
+| `model_r2_complete`<br>boolean | none | Declare the model's $$R_2$$ rules complete. |
 | `scheme.mass_scheme`<br>string | none (`"real-on-shell"`) | `"real-on-shell"` or `"complex-mass"`. |
 | `scheme.dimensional_regularization`<br>string | none | Label of the regularization scheme, such as `"HV"`. |
 | `scheme.external_states`<br>string | none | Label of the external-state convention. |
@@ -378,7 +392,7 @@ mass_scheme = "complex-mass"
 | `scheme.finite_restoration`<br>string | none | Label of the finite-restoration convention. |
 | `scheme.model_convention`<br>string | none | Free-form label of the model's convention. |
 
-The model's UV and R2 counterterms are taken as declared; pyAmpliCol does
+The model's UV and $$R_2$$ counterterms are taken as declared; pyAmpliCol does
 not check them against the loops.
 
 ### Loop preparation
@@ -492,7 +506,7 @@ pyamplicol evaluate artifacts/gg_tt --card runtime_options.toml --mu-r2 1000000
 What these settings do to the accuracy and the cost of a value is explained
 in [Numerical stability](one-loop-stability.md).
 
-| Key | Default | Meaning |
+| Field | Default | Meaning |
 |---|---|---|
 | `reduction`<br>string | the artifact's `loop.reduction` | The reduction backend: `"auto"`, `"ninjars"` or `"tirust"`. A backend you name that cannot serve the call is refused (`reduction-unavailable`). Command line: `--loop-reduction`. |
 | `reduction_target`<br>number | `1e-5` | The target relative accuracy per point that the backends' acceptance checks follow; finite and positive. Command line: `--reduction-target`. |
@@ -588,7 +602,7 @@ runtime, its load included.
   and negative counts are refused.
 - Values do not depend on the count: they are bitwise the same on one thread
   and on every core.
-- Very small calls, such as one point of a 2 → 2 or 2 → 3 process, gain
+- Very small calls, such as one point of a $$2 \to 2$$ or $$2 \to 3$$ process, gain
   nothing and can be up to about a third slower on several threads: use
   `threads = 1` for them.
 - Every thread holds working memory of its own: size `threads` to the memory
@@ -706,6 +720,10 @@ pyAmpliCol reads these environment variables:
 | `PYAMPLICOL_LOOP_SELECTION_CACHE` | The number of helicity and color-flow selections a one-loop runtime keeps prepared (default 8; `0` keeps none). |
 | `RAYON_NUM_THREADS` | The native threads of a one-loop runtime whose `threads` is unset. |
 | `PYAMPLICOL_NATIVE_SNAPSHOT_ROOT` | A directory tried first for the private copies of the C++ and assembly evaluator libraries a runtime loads; the system's temporary directory is tried next. Set it when that directory is mounted `noexec`. |
+| `SYMBOLICA_LICENSE` | A personal Symbolica license, read when `pyamplicol` is imported ([Symbolica and licensing](symbolica-and-licensing.md)). |
+| `PYAMPLICOL_NATIVE_LIBRARY_KEY` | `off` switches pyAmpliCol's package key off in the native code; a diagnostic ([Symbolica and licensing](symbolica-and-licensing.md)). |
+| `PYAMPLICOL_EXAMPLE_CACHE` | The workspace of `pyamplicol examples run` (default: the user cache). |
+| `RUSTICOL_CONFIG` | The absolute path of `rusticol-config`, for the Makefiles of the generated native drivers ([C, C++, Fortran and Rust](native-apis.md)). |
 | `PYAMPLICOL_GC_PAUSE` | `0` leaves Python's garbage collector running during evaluation calls ([Python](python-api.md#garbage-collector)). |
 
 The caches only save time: an artifact is the same with them on, off, empty

@@ -423,5 +423,5 @@ times a tree-level artifact.
   makes a process faster to evaluate.
 - [Command-line options](../reference/command-line.md#profile): every option of
   `profile`.
-- [Benchmark reports](../performance_reports/README.md): the published
-  measurements.
+- [Benchmark reports](../performance_reports/README.md): which benchmark
+  results exist, and how old they are.

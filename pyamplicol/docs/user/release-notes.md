@@ -8,6 +8,7 @@ redirect_from:
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Release notes
+{: .no_toc }
 
 This page says, for each version, what to do when you upgrade, what is new,
 which values change and which requests are newly refused. It is the only page
@@ -19,17 +20,23 @@ branch, which this documentation describes; it is not published.
 | Version | On PyPI |
 |---|---|
 | [1.0.4](#104) | not published (the `main` branch) |
-| [1.0.3](#103-release) | 30 November 2026 |
+| **[1.0.3](#103-release)** | **30 November 2026: the current release** |
 | [1.0.2](#102-release) | never published; contained in 1.0.3 |
 | [1.0.1](#101-release) | 17 October 2026 |
 | [1.0.0](#100-release) | 4 October 2026 |
 | [0.2.0](#020-release) | 3 September 2026 |
 | [0.1.4](#014-release) | 8 August 2026 |
 
+If you installed pyAmpliCol from PyPI, you are upgrading to 1.0.3: read
+[Upgrading to 1.0.3](#upgrading-to-103).
+
 When you skip versions, read the sections of every version in between. Since
 1.0.2 an artifact (the generated process directory) is read only by the
 version of pyAmpliCol that wrote it: regenerate your artifacts after every
 upgrade.
+
+1. TOC
+{:toc}
 
 ## 1.0.4
 
@@ -54,13 +61,14 @@ needed.
   value) was read from the card's folder. In 1.0.4 it is read from the
   working directory; paths written in the card stay relative to the card
   ([Run card](configuration.md#paths)).
+- **A Python color accuracy at one loop.** In 1.0.3 a `ColorConfig` accuracy
+  in a `RunConfig` was replaced by full color for a request written with
+  brackets (`"g g > t t~ [QCD]"`), without a message. In 1.0.4 it is kept, and
+  for a loop-induced request it is refused (`loop-induced-colour-accuracy`),
+  as from the command line or a card.
 
 ### Fixes
 
-- A color accuracy set in a Python `RunConfig` is kept for a one-loop request
-  written with brackets (`"g g > t t~ [QCD]"`), and refused for a
-  loop-induced one (`loop-induced-colour-accuracy`), as from the command line
-  or a card; 1.0.3 generated at full color without saying so.
 - An artifact generated from Python with `generate(..., model=...)` records
   that model, so `check` and appending work on it; 1.0.3 recorded the built-in
   Standard Model (`check` failed with `tree-only-model`).
@@ -88,9 +96,8 @@ places, sections included.
 
 Version 1.0.3 is the current release: the source tag
 [`v1.0.3`](https://github.com/MadGraphTeam/pyamplicol/tree/v1.0.3) and the
-[PyPI release](https://pypi.org/project/pyamplicol/1.0.3/). The PyPI files
-were built from a later commit of `main` that changes only the documentation
-and the package summary, with their tests. Version 1.0.3 contains 1.0.2,
+[PyPI release](https://pypi.org/project/pyamplicol/1.0.3/). Version 1.0.3
+contains 1.0.2,
 which was not published: coming from 1.0.1, read the
 [1.0.2 section](#102-release) too, which introduces one-loop matrix elements.
 
@@ -121,68 +128,21 @@ earlier build is converted.
 
 Each of these values was returned without a message before 1.0.3.
 
-- **Trees with a three-gluon vertex and a colored particle with a width**, in
-  every execution mode: the complete vertex is now always used. Spin-summed
-  values were up to $$3 \times 10^{-5}$$ off (`t t~ > u u~ g z`), one helicity
-  up to $$6 \times 10^{-3}$$, and depended on the order of the legs; they now
-  equal MadGraph. A spin-correlation vector on a gluon that is not transverse
-  gave a value up to a third off (`g g > g g`).
-- **Color-correlated artifacts generated at LC or NLC** (leading or
-  next-to-leading color): their ordinary value (`evaluate`) was the full-color
-  one. The correlated values were right.
-- **`process.reference_color_order`** changed values in the compiled mode at
-  every accuracy and in the recurrence mode at LC. It now only relabels.
-- **A massive fermion in the initial state**: tree values above binary64 (up
-  to 12 % off, `b~ t > w+ h`) and one-loop values in double-double and
-  arbitrary precision (up to 99 % off, `g b > t w-`); in binary64, a fermion
-  very close to the beam axis.
-- **The electroweak loop models at real masses inside unphysical mass
-  windows** (for example a top quark at 82 GeV with a 4.7 GeV bottom quark):
-  1.5 to 2.8 % off on `g g > t t~` with QED corrections.
-- **Fixed parameters now set the masses of generated points.** Where a
-  `[loop.preparation] fixed_parameters` entry changes an external mass, the
-  validation point and the generation's probe points lay off the shells the
-  amplitude binds, and were returned as
-  `success`; `check` was not affected. Values at momenta you supply are
-  unchanged; in the checked mode, such a point off the bound mass shells is
-  marked `uncertified`.
-- **NinjaRS lanes that lost their digits silently.** At ordinary points a few
-  NinjaRS reduction lanes lost most of their binary64 digits to cancellation
-  while reporting success (122 of 10,000 `g g > g g g` points had fewer than 5
-  correct digits). The checked reduction now measures each lane's
-  cancellation and reduces a lane that misses its target again in higher
-  precision ([Numerical stability](one-loop-stability.md)). This costs about
-  a quarter more on `g g > g g g` and nearly twice as much on
-  `g g > g g g g` (one core). The unchecked reduction gives the values it gave
-  before, at the same cost.
-- **Built-in SM, a Higgs propagator attached to a top-quark line.** Some of
-  these diagrams were dropped, depending on the order of the recursion:
-  `t t~ > t t~` at `{ QCD = 0, QED = 2 }` gave 0.633 instead of 1.563, and
-  `t w- > t w- d d~` was 48 % too large at a test point. They now equal the
-  UFO `sm` and MadGraph; processes without an internal Higgs on a top line
-  are unchanged.
-- **Built-in SM + HEFT, an internal Higgs at the effective gluon vertex.**
-  - A color singlet exchanged between a pure-gluon part of a tree and a quark
-    line (`g g > t t~`, `t g > t g g` with `HIG >= 1`) was projected in color
-    by the compiled and eager modes (the squared Higgs term of `g g > t t~`
-    was $$\tfrac{14}{9}$$ of MadGraph's) and dropped by the others. It is now
-    served at LC, NLC and full color, equal to MadGraph.
-  - A Higgs that the effective vertex joins to another quark line
-    (`d d~ > t t~ g`, `u u~ > d d~ t t~`) was dropped by the compiled and
-    eager modes. The recurrence, on-the-fly and compiled modes now serve it.
-  - The NLC value of three gluons alone in the compiled mode (`g g > h g`,
-    `z z > g g g`) was low (12.5 % for `z z > g g g`).
-  - Default coupling orders follow each order's UFO `expansion_order`, as in
-    MadGraph: a default `t g > t g g` on `built-in-sm-heft` is now its QCD
-    tree. `HIG` has hierarchy 2, so a default request with both a Yukawa and
-    an effective-vertex route (`t t~ > h g`, `g g > h t t~`) keeps both:
-    `t t~ > h g` gave $$8.4 \times 10^{-4}$$ instead of 3.05 at a test point.
-- **Updated reduction libraries** (TIRust, NinjaRS, oneloopmaster). TIRust
-  values move where a lane changes route: by at most $$3.5 \times 10^{-11}$$
-  relative in the regression suite, and by $$2.6 \times 10^{-9}$$ at one point
-  whose own binary64 error is $$7 \times 10^{-9}$$. A scalar box with a soft
-  massless line between two on-shell massive lines at a vanishing channel
-  returned NaN or an unrelated value; it is fixed.
+| What you computed | Before 1.0.3 | From 1.0.3 |
+|---|---|---|
+| a tree with a three-gluon vertex and a colored particle with a width, every execution mode | up to $$3 \times 10^{-5}$$ off spin-summed (`t t~ > u u~ g z`), up to $$6 \times 10^{-3}$$ per helicity, depending on the order of the legs; a non-transverse spin vector on a gluon up to a third off | equal to MadGraph |
+| `evaluate` on a color-correlated artifact generated at LC or NLC | the full-color value (the correlated values were right) | the value at the artifact's accuracy |
+| a run with `process.reference_color_order` | other values in the compiled mode, and in the recurrence mode at LC | the same values: the field only relabels |
+| a massive fermion in the initial state | trees above binary64 up to 12 % off (`b~ t > w+ h`); one loop in double-double and arbitrary precision up to 99 % off (`g b > t w-`); binary64 near the beam axis | correct |
+| the electroweak loop models at real masses inside unphysical windows (a top quark at 82 GeV with a 4.7 GeV bottom quark) | 1.5 to 2.8 % off (`g g > t t~` with QED corrections) | correct |
+| generated points (validation, probes) of a one-loop artifact whose `fixed_parameters` change an external mass | off the mass shells the amplitude binds, reported as `success` | on those shells; a point of your own off them is marked `uncertified` in the checked mode |
+| one-loop values on NinjaRS, checked reduction | some lanes lost most of their digits while reporting success (122 of 10,000 `g g > g g g` points below 5 digits) | such lanes reduced again in higher precision: about a quarter more time on `g g > g g g`, nearly twice on `g g > g g g g` (one core); the unchecked reduction is unchanged |
+| built-in SM, a Higgs propagator on a top-quark line | some diagrams dropped, depending on the order of the recursion (`t t~ > t t~` at `{ QCD = 0, QED = 2 }`: 0.633 instead of 1.563) | equal to the UFO `sm` and MadGraph |
+| built-in SM + HEFT, a color singlet between a pure-gluon part of a tree and a quark line (`g g > t t~` with `HIG >= 1`) | projected in color by the compiled and eager modes (the squared Higgs term $$\tfrac{14}{9}$$ of MadGraph's), dropped by the others | served at LC, NLC and full color, equal to MadGraph |
+| built-in SM + HEFT, a Higgs joined by the effective vertex to another quark line (`d d~ > t t~ g`) | dropped by the compiled and eager modes | served by the recurrence, on-the-fly and compiled modes |
+| built-in SM + HEFT, NLC of three gluons alone in the compiled mode (`z z > g g g`) | up to 12.5 % low | correct |
+| built-in SM + HEFT, default coupling orders | `t t~ > h g` kept one route ($$8.4 \times 10^{-4}$$ instead of 3.05 at a test point) | each order's UFO `expansion_order`, as in MadGraph (`HIG` has hierarchy 2): both routes kept |
+| one-loop values on TIRust (updated reduction libraries) | | move by at most $$3.5 \times 10^{-11}$$ relative over the regression suite; a scalar box with a soft massless line between two on-shell massive lines at a vanishing channel, which returned NaN or an unrelated value, is fixed |
 
 ### Requests newly refused
 
@@ -341,27 +301,12 @@ published release that has them):
   kinematics. Generate each artifact in a fresh process where that matters.
 - Generation in the compiled mode keeps about 24 memory mappings per artifact
   in the process.
-- Artifacts, prepared models and compiled models of earlier builds are not
-  read.
 
 ### Platforms, dependencies and validation
 
-The validated inventory of 1.0.3 is
-one source distribution and three `cp311-abi3` wheels,
-for Python 3.11 or newer:
-
-| Platform | Architecture | Minimum |
-|---|---|---|
-| macOS | Apple silicon | macOS 11 |
-| macOS | x86-64 | macOS 11 |
-| Linux | x86-64 | manylinux 2.28 |
-
-The [release-artifacts workflow](https://github.com/MadGraphTeam/pyamplicol/actions/workflows/release-artifacts.yml)
-installs each wheel into a clean CPython 3.11 environment and exercises the
-Python, C11, C++17, Fortran 2008 and Rust 2021 interfaces. It also runs a
-CPython 3.14 abi3 smoke test, a source preflight and an
-independent Fortran physics oracle.
-Publication uploads these validated files without rebuilding them.
+1.0.3 is one source distribution and three `cp311-abi3` wheels, for Python 3.11
+or newer, on the platforms and with the validation described in
+[Support](support.md#supported-platforms).
 
 Dependencies:
 
@@ -439,6 +384,12 @@ NinjaRS and oneloopmaster for the one-loop reduction.
 
 ## 1.0.1 release
 
+**Upgrading.** The multiparticle expansion of UFO models enumerates multisets
+and drops candidates that violate a charge conserved by every vertex. This
+renumbers the process identifiers of multiprocess requests on compiled
+models: check code that selects processes by identifier. Artifacts written by
+1.0.1 need a 1.0.1 runtime.
+
 **What is new.** Process grouping for multiprocess outputs
 ([Process grouping](process-grouping.md)):
 
@@ -453,12 +404,6 @@ NinjaRS and oneloopmaster for the one-loop reduction.
 - `--analyze-process-groups numerical` and `pyamplicol group-processes` find
   further relations numerically; `pyamplicol inspect` and the generation
   summary show the groups.
-
-**Upgrading.** The multiparticle expansion of UFO models enumerates multisets
-and drops candidates that violate a charge conserved by every vertex. This
-renumbers the process identifiers of multiprocess requests on compiled
-models: check code that selects processes by identifier. Artifacts written by
-1.0.1 need a 1.0.1 runtime.
 
 **Dependencies.** Symbolica 3.0.0, SymJIT 2.26.4, ufo-model-loader 1.0.0.
 

@@ -29,7 +29,10 @@ explains it.
 : The value of a one-loop point that no configured method accepted, from an evaluation without the backends' checks, returned with its refusal and an uncertainty under the status `"best-effort"`. [Numerical stability](../user/one-loop-stability.md#best-effort-values-of-refused-points)
 
 **binary64**
-: IEEE-754 double precision, the default arithmetic.
+: IEEE-754 double precision, the default arithmetic. [Evaluating matrix elements](../user/runtime-and-selectors.md#precision)
+
+**Born-interfered**
+: A one-loop process with a tree-level amplitude, whose result is the virtual correction; the contrast is a loop-induced process. [One-loop matrix elements](../user/one-loop.md)
 
 **built-in models**
 : The Standard Model and the scalar HEFT model written into pyAmpliCol (`built-in-sm`, `built-in-sm-heft`), shipped with prepared kernels. [Models](../user/models.md)
@@ -37,14 +40,23 @@ explains it.
 **Catani's operator**
 : The universal prediction of the infrared poles of a one-loop QCD (and QED) amplitude; `check` compares the computed poles with it. [One-loop matrix elements](../user/one-loop.md)
 
+**color accuracy**
+: Which part of the color sum an artifact computes (`lc`, `nlc`, `full`, `strict-lc`, `strict-nlc`), fixed at generation. [Color](../user/color.md)
+
 **color connection**
 : An ordered list of `EmitGluon` and `SplitGluon` steps applied to an amplitude in a color correlation. [Correlation and color conventions](correlation-conventions.md#color-connections)
 
 **color flow**
 : One color ordering of a leading-color result, named by its word (`flow:2,4,3,1`); the flows sum to the LC total. [Color](../user/color.md)
 
+**color sector**
+: A numbered part of an artifact's leading-color plan, which generation can select (`selected_color_sector_ids`) or cap (`max_color_sectors`); a color flow is selected at evaluation instead. [Run card](../user/configuration.md#processes-and-multiparticles)
+
 **compiled model**
 : The normalized, machine-independent form of a model (`.pyAmplicol-model.json`), written by `pyamplicol model compile`. [Models](../user/models.md)
+
+**complete coverage**
+: An artifact that keeps every helicity and color flow of its process, so that any of them can be selected at evaluation; `inspect` shows it as `complete`. [Quick start: tree level](../user/quick-start.md)
 
 **complex-mass scheme**
 : Unstable particles propagate with complex masses $$\sqrt{m^2 - i m \Gamma}$$ and the couplings become complex; needed for resonances at one loop. [One-loop matrix elements](../user/one-loop.md#complex-mass-scheme)
@@ -60,8 +72,11 @@ explains it.
 
 ## D to K
 
+**DDM basis**
+: The Del Duca–Dixon–Maltoni basis of $$(n-2)!$$ gluon orderings that the FFT contraction uses for Yang–Mills trees. [Color](../user/color.md#fft-contraction)
+
 **double-double**
-: Arithmetic with two binary64 numbers per value, about 32 digits.
+: Arithmetic with two binary64 numbers per value, about 32 digits. [Numerical stability](../user/one-loop-stability.md#make-a-value-more-accurate)
 
 **effective configuration**
 : The settings a command really uses, after defaults, run card, options, `--set` overrides and adjustments (`pyamplicol config resolve`). [Run card](../user/configuration.md)
@@ -101,17 +116,20 @@ explains it.
 **Laurent coefficients**
 : The finite part, the single pole and the double pole of a one-loop value in the dimensional regulator $$\epsilon$$. [One-loop matrix elements](../user/one-loop.md#what-a-result-contains)
 
-**leading color (LC), next-to-leading color (NLC)**
-: Color accuracies that keep the highest power, or the highest powers, of $$N_c$$ in the color sum. [Color](../user/color.md)
-
 **LC flow layout**
 : How a leading-color artifact stores its recursion: fast for one flow summed over helicities (`topology-replay`) or for all flows at one helicity (`all-flow-union`). [Color](../user/color.md#leading-color-flow-layouts)
+
+**leading color (LC)**
+: The color accuracy that keeps the terms of order $$N_c^P$$, $$N_c^P$$ the highest power of the color matrix; at tree level the amplitudes keep their values at $$N_c = 3$$. [Color](../user/color.md)
 
 **loop-induced process**
 : A process without a tree-level amplitude; its leading matrix element is $$\lvert \mathcal{M}^{(1)} \rvert^2$$ (`[noborn=QCD]`). [One-loop matrix elements](../user/one-loop.md)
 
 **multiparticle**
 : A named list of particles (`p`, `j`, `all`), as MadGraph's `define`. [Processes](../user/processes.md#multiparticles)
+
+**next-to-leading color (NLC)**
+: The color accuracy that keeps the powers of $$N_c$$ down to $$N_c^{P-2}$$; with quark lines, the exact coefficient of every color-matrix entry that reaches that order. [Color](../user/color.md)
 
 **on-the-fly (OTF)**
 : An execution mode that stores a compact description and builds the evaluation of a selection at its first use (the warm-up). [Execution modes and backends](../user/generation-modes-and-evaluators.md)
@@ -122,7 +140,7 @@ explains it.
 : Removing a particle from the Born, the loops and the counterterms of a one-loop request (MadGraph's `/ x`). [One-loop matrix elements](../user/one-loop.md#particle-vetoes-at-one-loop)
 
 **pole selection**
-: Which poles a one-loop call returns (`poles=`): all, none, or split into ultraviolet and infrared parts. [One-loop matrix elements](../user/one-loop.md#ultraviolet-and-infrared-poles)
+: The poles a one-loop call returns (`poles=`): those of the renormalized virtual (`"all"`), none (`"none"`), the UV poles of the bare loops (`"uv"`) or the IR poles of the renormalized virtual (`"ir"`). [One-loop matrix elements](../user/one-loop.md#ultraviolet-and-infrared-poles)
 
 **prepared model**
 : A compiled model with compiled kernels for one evaluator backend (`.pyamplicol-model`), needed by the recurrence, on-the-fly and eager modes for a JSON or UFO model. [Models](../user/models.md#prepared-models)
@@ -157,6 +175,12 @@ explains it.
 **run card**
 : The TOML file with the settings of a command; `pyamplicol CARD.toml` runs it. A card with only an `[evaluation]` table is a runtime-options file. [Run card](../user/configuration.md)
 
+**runtime-options file**
+: A run card with only an `[evaluation]` table, read by `Runtime.load(options=...)`, `evaluate --card` and the native interfaces. [Run card](../user/configuration.md#runtime-options)
+
+**Rusticol**
+: The native runtime of pyAmpliCol, written in Rust, which every interface uses to evaluate an artifact. [How pyAmpliCol works](../user/architecture-overview.md)
+
 ## S to Z
 
 **specialization guard**
@@ -166,19 +190,28 @@ explains it.
 : The powers of each coupling in a term of the squared amplitude, e.g. $$\alpha_s^3 \alpha^2$$ (`QCD^6 QED^4` in the output); one-loop results are returned per sector, never summed. [Processes](../user/processes.md#squared-order-sector-selection)
 
 **stability checks**
-: Evaluations of a point again in other frames (a rotation, the reduction reversed and rescaled), whose deviation is the accuracy estimate. [Numerical stability](../user/one-loop-stability.md#ask-for-an-accuracy-estimate)
+: Further evaluations of a point in a rotated frame, with the reduction reversed or rescaled; their deviation is the accuracy estimate. [Numerical stability](../user/one-loop-stability.md#ask-for-an-accuracy-estimate)
 
 **stable ID**
-: The fixed name of a stored process (`p_p_to_z_j_j_3`), in its stored particle order. [Processes](../user/processes.md#process-ids)
+: The fixed name of a stored process (`p_p_to_z_j_j_3`), in its stored particle order; helicities and color flows have IDs of their own (`h:...`, `flow:...`). [Processes](../user/processes.md#process-ids)
 
 **strict LC, strict NLC**
 : The leading degree, or three leading degrees, of the formal $$1/N_c$$ expansion of the whole squared amplitude (tree level). [Correlation and color conventions](correlation-conventions.md#strict-lc-and-nlc)
+
+**SymJIT**
+: The just-in-time compiler that turns the kernels of a JIT artifact into machine code when the artifact is loaded. [Execution modes and backends](../user/generation-modes-and-evaluators.md)
 
 **tagged photon**
 : An external photon that couples with $$\alpha(0)$$ (MadGraph's `!a!`). [One-loop matrix elements](../user/one-loop.md#external-photons-alpha0-per-leg)
 
 **target (artifact)**
 : The platforms an artifact's native code runs on; `portable-64le` loads on any supported 64-bit little-endian host. [Process artifacts and portability](../user/artifacts-and-portability.md)
+
+**UMAMI**
+: The shared-library interface of matrix elements that MadSpace loads; every tree-level artifact carries a provider. [UMAMI and MadSpace](../user/umami-api.md)
+
+**uncertified**
+: A one-loop value returned with the status `"success"` whose accuracy is not established, for example a point off its mass shells. [Numerical stability](../user/one-loop-stability.md#ask-for-an-accuracy-estimate)
 
 **unchecked timing mode**
 : One-loop evaluation without the backends' acceptance checks, for timing only (`reduction_unchecked=True`). [Numerical stability](../user/one-loop-stability.md#unchecked-timing-mode)
@@ -187,4 +220,4 @@ explains it.
 : The one-loop amplitude interfered with the tree-level one, $$2\,\mathrm{Re}\,\langle \mathcal{M}^{(0)} \vert \mathcal{M}^{(1)} \rangle$$, renormalized. [One-loop matrix elements](../user/one-loop.md)
 
 **warm-up**
-: The first evaluation, or an explicit one-point call, that builds the evaluation of an on-the-fly artifact for a selection. [Execution modes and backends](../user/generation-modes-and-evaluators.md#explicit-otf-warm-up)
+: The first evaluation, or an explicit one-point call, that builds what an on-the-fly artifact needs to evaluate a selection. [Execution modes and backends](../user/generation-modes-and-evaluators.md#explicit-otf-warm-up)

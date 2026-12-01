@@ -266,6 +266,6 @@ local.
 - [Color](../user/color.md): exact FFT contraction in a generated artifact.
 - [Profiling campaigns](../user/profiling-campaigns.md): the general
   measurement matrix of an installed package.
-- [Benchmark reports](../performance_reports/README.md): what the published
-  reports measure.
+- [Benchmark reports](../performance_reports/README.md): which benchmark
+  results exist, and how old they are.
 - [Development](README.md): the contributor installation.

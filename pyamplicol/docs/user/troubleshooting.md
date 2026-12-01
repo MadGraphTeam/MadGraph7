@@ -7,13 +7,13 @@ description: "What you see when pyAmpliCol fails or surprises you, why it happen
 # Troubleshooting
 {: .no_toc }
 
-This page starts from what you see: an error at installation, a refused
-request, an artifact that does not load, a value you do not trust. Each entry
-names the cause in a sentence or two, gives the remedy, and links to the page
-that explains the subject. Every typed error and refusal key, with its meaning
-and remedy, is listed in [Refusals and errors](../reference/refusals-and-errors.md);
-the diagnostic codes of UFO models are in
-[UFO model coverage](ufo-model-coverage.md).
+This page starts from what you see: an error at installation, an artifact
+that does not load, an unexpected output, a slow run, a value you do not
+trust. Each entry names the cause in a sentence or two, gives the remedy, and
+links to the page that explains the subject. If you already have a refusal
+key (such as `coloured-width`) or an exception name, look it up in
+[Refusals and errors](../reference/refusals-and-errors.md); the diagnostic
+codes of UFO models are in [UFO model coverage](ufo-model-coverage.md).
 
 1. TOC
 {:toc}
@@ -293,8 +293,9 @@ Momenta have the shape (point, particle, `[E, px, py, pz]`), and the
 particles follow the expression you named, incoming first, also when it
 reorders the stored process. A point with the wrong number of particles is
 refused (`momenta point 0 has 3 external legs, expected 4`), and so are
-booleans, non-finite values and wrong ranks. A `--kinematics` file holds one
-point. `runtime.physics.external_particles`, or the command
+booleans, non-finite values and wrong ranks. A `--momenta` file of
+`pyamplicol evaluate` holds a list of points; the `--kinematics` file of a
+generated `API/` driver holds one point. `runtime.physics.external_particles`, or the command
 `inspect ... --full-physics` above, shows the order
 ([Evaluating matrix elements](runtime-and-selectors.md)).
 
@@ -344,22 +345,13 @@ its quark lines in more than one way, that is not the complete correction of
 order $$\alpha_s$$, and the notice says which request is
 ([One-loop matrix elements](one-loop.md)).
 
-### counterterm-parameter-branch
+### A one-loop request is refused with a key
 
-The one-loop counterterms were generated for a nonzero parameter (most often
-a quark mass), and the card, a run-time value or a point's scale makes it
-zero. Fix the parameter at generation, as the message says
-(`[loop.preparation] fixed_parameters = { MC = "0" }`), or give it a nonzero
-value ([Refusals and errors](../reference/refusals-and-errors.md)).
-
-### A complex-mass request is refused
-
-A request in the complex-mass scheme is refused with a key starting with
-`cms-` when the model or the card does not fit the scheme: for example an
-external particle with a width (`cms-external-width`: set `[loop]
-external_widths = "zero"`) or a massive b quark in the five-flavor
-electroweak models (`cms-five-flavour-massive-b`). Each key and its remedy is
-in [Refusals and errors](../reference/refusals-and-errors.md#widths-and-the-mass-scheme).
+A key such as `counterterm-parameter-branch` (a parameter the counterterms
+need nonzero is zero on the card, at run time or at a point's scale) or one
+starting with `cms-` (the complex-mass scheme) names its cause and its remedy
+in the message; each is in
+[Refusals and errors](../reference/refusals-and-errors.md#one-loop-requests-model-and-process).
 
 ## Profiling campaigns
 
@@ -377,15 +369,5 @@ The common surprises, each answered on [Profiling campaigns](profiling-campaigns
 
 ## Reporting a reproducible issue
 
-Attach the smallest evidence that shows the failure:
-
-```sh
-pyamplicol doctor --json
-pyamplicol inspect artifacts/pp_zjj --json
-pyamplicol config resolve run.toml --json
-```
-
-with the exact command or run card, the complete error message, and the
-execution mode, backend and color accuracy. Do not publish a proprietary UFO
-model, a license key, or an artifact you may not redistribute.
-[Support](support.md) says where to report.
+If these entries do not solve the problem, collect the files
+[Report a problem](support.md#report-a-problem) asks for and file an issue.

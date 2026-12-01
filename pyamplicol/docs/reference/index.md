@@ -7,12 +7,8 @@ description: "Complete lists for lookup: run-card fields, command-line options, 
 <!-- SPDX-License-Identifier: 0BSD -->
 # Reference
 
-These pages list everything, in tables and short entries, for lookup: every
-field of the [run card](../user/configuration.md), every
-[command-line option](command-line.md), the
-[definitions behind correlations and color accuracy](correlation-conventions.md),
-the UFO features pyAmpliCol accepts and refuses
-([UFO model coverage](../user/ufo-model-coverage.md)), every [refusal and error](refusals-and-errors.md) with its remedy,
-the [recurrence export format](recurrence-export.md) and the
-[terms](glossary.md) the guides use. They do not explain how to choose; each
-entry links to the guide that does.
+These pages are tables and short specifications for lookup: run-card fields,
+command-line options, the conventions of correlations and color, the UFO
+features pyAmpliCol accepts, refusal keys, the recurrence export format and
+the terms of the guides. They do not explain how to choose; each entry links
+to the guide that does.

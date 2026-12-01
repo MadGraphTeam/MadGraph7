@@ -17,8 +17,9 @@ when it is raised and what to do about it.
 The diagnostic codes that `pyamplicol model inspect` reports for a UFO model
 (`unsupported-spin`, `form-factors`, ...) are listed on
 [UFO model coverage](../user/ufo-model-coverage.md#preflight-diagnostic-codes).
-Problems that raise no error, such as an inaccurate value or a slow
-generation, are on [Troubleshooting](../user/troubleshooting.md).
+[Troubleshooting](../user/troubleshooting.md) starts from a symptom instead:
+an installation or build error, a missing file, unexpected output, a slow run
+or an inaccurate value.
 
 ## How a refusal reads
 
@@ -66,15 +67,15 @@ from `pyamplicol`. Catch the narrowest type you can handle, and
 | `PyAmpliColError` | `Exception` | the base of all errors below |
 | `ConfigurationError` | `PyAmpliColError`, `ValueError` | a setting is unknown or invalid, or a process expression contradicts the run card; `messages` lists every problem found |
 | `ModelError` | `PyAmpliColError` | a model cannot be loaded or compiled; a refused model source carries its key ([Model sources](#model-sources)) |
-| `GenerationError` | `PyAmpliColError` | a request cannot be generated; a refused one-loop request carries its key |
-| `NoTreeDiagramError` | `GenerationError` | key `no-tree-diagram`; `processes`, `coupling_orders` |
-| `RequestFilterError` | `GenerationError` | key `request-filter`; `processes`, `settings` |
-| `ProcessIdCollisionError` | `GenerationError` | key `process-id-collision`; `process_ids` |
+| `GenerationError` | `PyAmpliColError` | a request cannot be generated; a refused one-loop request carries its key (a [native-export](#one-loop-requests-native-export) refusal is the subclass `NativeExportRefused`) |
+| `NoTreeDiagramError` | `GenerationError` | a tree-level request has no diagram in the model (key `no-tree-diagram`; `processes`, `coupling_orders`) |
+| `RequestFilterError` | `GenerationError` | a setting of the request removed every diagram (key `request-filter`; `processes`, `settings`) |
+| `ProcessIdCollisionError` | `GenerationError` | a name is already taken by a process or an alias of the artifact (key `process-id-collision`; `process_ids`) |
 | `ArtifactError` | `PyAmpliColError` | an artifact is incomplete, damaged or missing |
 | `CompatibilityError` | `ArtifactError` | an artifact or a call does not fit this build, platform or process type, for example an artifact written by another pyAmpliCol build |
-| `ReductionUnavailable` | `CompatibilityError` | key `reduction-unavailable` |
+| `ReductionUnavailable` | `CompatibilityError` | a named reduction backend cannot serve the call (key `reduction-unavailable`) |
 | `EvaluationError` | `PyAmpliColError` | an evaluation cannot be done; with `on_failure="raise"`, a one-loop point no method served (`failures` holds its diagnostics) |
-| `ProcessSelectionError` | `EvaluationError` | key `process-not-served` or `process-ambiguous` |
+| `ProcessSelectionError` | `EvaluationError` | a process name matches no process, or several (key `process-not-served` or `process-ambiguous`) |
 | `DependencyError` | `PyAmpliColError` | a native library or an optional dependency cannot be loaded |
 | `NativePlatformError` | `DependencyError` | this platform cannot load a native library at all, for example a glibc without a version the library needs; `missing`, `required`, `found`, `library` |
 | `ResourceExhaustedError` | `PyAmpliColError` | the process has run out of memory maps (`resource == "memory maps"`) or of memory (`"memory"`) for native code; `in_use`, `limit` |
@@ -124,7 +125,7 @@ in `result.warnings`; `result.emit_warnings()` turns these into one
 | --- | --- | --- |
 | `process-not-served` | `process=` of `Runtime.load` matches no process of the artifact: no ID, alias, expression up to a reordering of each side, or group member. | Name a process that `pyamplicol inspect` lists for the artifact, or generate the process. |
 | `process-ambiguous` | `process=` matches several processes; the message lists their IDs. | Select by one of the IDs. |
-| `reduction-unavailable` | An explicitly requested reduction backend (`reduction="tirust"` or `"ninjars"`) cannot serve the call: missing from this build, not for this arithmetic or artifact. Raised before any point. | Use `reduction="auto"`, which falls back and records why, or a backend and arithmetic that serve the call ([Numerical stability](../user/one-loop-stability.md)). |
+| `reduction-unavailable` | A named reduction backend (`reduction="tirust"` or `"ninjars"`) cannot serve the call: missing from this build, not for this arithmetic or artifact. Raised before any point. | Use `reduction="auto"`, which falls back and records why, or a backend and arithmetic that serve the call ([Numerical stability](../user/one-loop-stability.md)). |
 | `specialisation-guard` (message prefix) | At load, in a parameter update or in a native interface: a value for a parameter that generation kept at its generation value because a term was dropped there (a coupling zero, a quantity real). The message names the parameter; a refused update changes nothing. | Keep the parameter at its generation value, or generate again with the new value ([Evaluating matrix elements](../user/runtime-and-selectors.md#parameter-changes-an-artifact-refuses)). |
 | `counterterm-parameter-branch` | At run time: `set_model_parameters` or a point's scale makes zero a parameter expression that the counterterms took as nonzero. A binding raises; a point fails alone with the refusal as its reason. | Keep the parameter nonzero, or generate again with it fixed at zero (see [Counterterm parameters](#counterterm-parameters)). |
 | `cms-five-flavour-massive-b` | At run time: another value for a bottom mass that a complex-mass artifact fixed to zero. | Keep the bottom mass at zero (see [Widths and the mass scheme](#widths-and-the-mass-scheme)). |
@@ -138,7 +139,7 @@ compiled.
 | --- | --- | --- |
 | `restriction-card-entries` | A selected restriction card gives one SLHA entry two different values; of the shipped cards, `restrict_parallel_test.dat` of `loop_qcd_qed_sm_Gmu`. | Remove one of the two lines from the card, or select another restriction. |
 | `ufo-python2` | The UFO model is Python-2 code. | Convert it with MG5_aMC (`convert model <path>`), or select the shipped copy by its name. |
-| `ufo-value-writes` | For a one-loop request, the UFO writes declared values after their constructors (`X.value[k] += '...'`). | Write each value in its constructor; the source repository's `tools/developer/fold_ufo_value_appends.py` folds such appends. The shipped `loop_qcd_qed_sm_Gmu` is folded already. |
+| `ufo-value-writes` | For a one-loop request, the UFO writes declared values after their constructors (`X.value[k] += '...'`). | Write each value in its constructor instead of appending to it after construction. |
 | `ufo-counterterm-keys` | For a one-loop request, a `particle.counterterm` key has fewer coupling powers than the model has orders, or nonzero powers past them. | Write one power per coupling order, in the order of `coupling_orders.py`, then the loop-group index. |
 
 ## One-loop requests: settings
@@ -150,7 +151,7 @@ decided before any tree is built; a dry run reports them.
 | --- | --- | --- |
 | `loop-model-declaration` | The model has no loop declaration and is not a shipped loop model (a modified copy included). | Add `[loop.model]` and `[loop.model.scheme]` to the run card, or select `loop_sm`, `loop_qcd_qed_sm` or `loop_qcd_qed_sm_Gmu` by name. |
 | `loop-model-corrections` | The corrections are not among those the declaration covers, for example `[QED]` on `loop_sm`. | Request covered corrections, or use `loop_qcd_qed_sm` or `loop_qcd_qed_sm_Gmu` for QED and QCD+QED. |
-| `loop-model-completion` | The declaration does not state complete UV counterterms and complete R2 rules. | Use a model and declaration with `uv_complete` and `model_r2_complete`. |
+| `loop-model-completion` | The declaration does not state complete UV counterterms and complete $$R_2$$ rules. | Use a model and declaration with `uv_complete` and `model_r2_complete`. |
 | `undeclared-corrections` | The model does not expand the requested coupling order perturbatively. | Request corrections the model's NLO UFO provides. |
 | `tree-only-model` | The model is a compiled tree model without its NLO UFO source. | Select the UFO source (`loop_sm`, `loop_qcd_qed_sm`, `loop_qcd_qed_sm_Gmu`, or your own). |
 | `scale-parameter` | The renormalization-scale parameter cannot be identified: it is fixed, or block `LOOP` does not hold exactly one adjustable parameter. | Keep the scale parameter adjustable: not in `fixed_parameters`, not fixed by the restriction. |
@@ -162,7 +163,7 @@ decided before any tree is built; a dry run reports them.
 | `colour-selectors` | Helicity or color selectors at generation (`selected_source_helicities`, `selected_color_sector_ids`, `max_color_sectors`, `reference_color_order`) at NLC or full color. | Use the selectors at LC, or select at evaluation. |
 | `fft-basis-trace` | `color.fft_basis = "trace"` for a one-loop request. | Keep `"adjoint"`, or set `color.contraction = "direct"`. |
 | `process-group-analysis` | `process.analyze_process_groups = "numerical"` for a one-loop request. | Set it to `"none"`; `process.flavor_blind` and permutation aliases serve equal processes ([Process grouping](../user/process-grouping.md)). |
-| `direct-r2` | `loop.r2_strategy = "direct"`. | Use `"model"`: the R2 vertices of the model. |
+| `direct-r2` | `loop.r2_strategy = "direct"`. | Use `"model"`: the $$R_2$$ vertices of the model. |
 | `relation-discovery` | Numerical current relation discovery (`generation.relation_discovery`) for a one-loop request. | Set `generation.relation_discovery.mode = "off"`. |
 | `evaluator-backend` | `evaluator.backend` other than `"jit"` for a one-loop request. | Use `"jit"`. |
 | `evaluator-tuning` | Non-default evaluator tuning (`evaluator.jit`, `.optimization`, `.recurrence`, `output_chunk_size`) for a one-loop request. | Keep the default evaluator settings. |
@@ -285,7 +286,7 @@ structure. No setting lifts these refusals: report the request.
 ## See also
 
 - [UFO model coverage](../user/ufo-model-coverage.md): what a model may contain.
-- [Troubleshooting](../user/troubleshooting.md): symptoms that raise no error.
+- [Troubleshooting](../user/troubleshooting.md): from a symptom to its cause.
 - [One-loop matrix elements](../user/one-loop.md): what a one-loop request needs.
 - [Python](../user/python-api.md): the calls that raise these errors.
 - [Support](../user/support.md): how to report a request the engine refuses.

@@ -359,7 +359,13 @@ given in binary64 can then be served far off with no check flagging it.
 For each point, `diagnostics[i].kinematics` records the improvement applied
 and the relative mass-shell defect of each leg (`mass_shell`). A point
 whose legs miss their masses by more than the target allows is still
-evaluated, but its accuracy is not established.
+evaluated, but its accuracy is not established. An input too far from a
+physical point (a conservation defect above $$10^{-6}$$ of the summed
+energies, a shell defect above $$10^{-2}$$, or an improvement that would move
+it by more than $$10^{-2}$$) is evaluated as given, with the warning
+`kinematics-not-improved`. To use other bounds, improve the point yourself
+with `pyamplicol.kinematics.improve(..., tolerances=...)` and evaluate it with
+`kinematics_improvement="off"`.
 
 ## Best-effort values of refused points
 
@@ -448,7 +454,13 @@ keeps every point ([Command-line options](../reference/command-line.md)).
 - An artifact whose loop numerators exceed rank $$N+2$$ over $$N$$
   propagators (three or more insertions of effective operators) is
   reduced by TIRust alone, and its values carry no correctness claim.
-- Every estimate is sampled, not proven.
+- Every estimate is sampled, not proven. In double-double and arbitrary
+  precision, the estimate that guards a point of `"auto"`'s NinjaRS fallback
+  is not a bound: strongly suppressed helicity rows near exactly forward
+  kinematics can be served beyond their own target.
+- A NinjaRS lane whose cancellation was catastrophic keeps about 8 correct
+  digits when it is rescued in binary64; one that loses more than about 100
+  bits and is not zero comes back near zero, marked `uncertified`.
 
 ## See also
 

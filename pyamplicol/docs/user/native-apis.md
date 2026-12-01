@@ -467,7 +467,8 @@ kinematics-improvement keys only.
   float by its shortest decimal: to compare, give Python `str(Decimal(x))`.
 - `rusticol_virtual_evaluate_selected` selects helicities,
   `rusticol_virtual_evaluate_correlated` serves the declared correlations,
-  `rusticol_virtual_evaluate_refined` takes momenta beyond binary64.
+  `rusticol_virtual_evaluate_refined` takes momenta beyond binary64: each
+  binary64 component plus correction words (Rust: `evaluate_decimal`).
 
 What each control does and costs is on
 [Numerical stability](one-loop-stability.md); every function, argument and
@@ -520,11 +521,11 @@ make -C artifacts/pp_zjj/API/cpp run ARGS="--process 'd d~ > g z g' \
 
 Native calls need no Symbolica license of yours
 ([Symbolica and licensing](symbolica-and-licensing.md)). Tree-level calls and
-binary64 one-loop calls use no Symbolica at all, with two exceptions that
-run under pyAmpliCol's own key: points with a squared mass or invariant
-between 0 and $$10^{-9}$$ in model units, which NinjaRS reduces in exact
-arithmetic, and an x86-64 CPU without AVX and FMA3. Double-double and
-arbitrary precision use it too. On such a CPU, tree-level JIT artifacts are
+binary64 one-loop calls use no Symbolica at all, except in three cases that
+run under pyAmpliCol's own key: squared masses or invariants between 0 and
+$$10^{-9}$$ in model units, a reduction the lane rescue evaluates again, and
+an x86-64 CPU without AVX and FMA3. Double-double and arbitrary precision use
+it too. On such a CPU, tree-level JIT artifacts are
 refused with the reason.
 
 ## Limits

@@ -37,8 +37,8 @@ each release under [Tags](https://github.com/MadGraphTeam/pyamplicol/tags).
 A wheel holds the Python extension, the native SDK for its platform, the
 packaged models, the examples and the profiling-campaign templates. The source
 distribution also holds this user documentation. The
-[Benchmark reports](../performance_reports/README.md) are published with the
-documentation, not in the packages.
+[Benchmark reports](../performance_reports/README.md) say which benchmark
+results exist and how old they are.
 
 ## Dependencies
 
@@ -149,8 +149,12 @@ details in public.
 
 ## See also
 
-- [PyPI](https://pypi.org/project/pyamplicol/)
-- [GitHub releases](https://github.com/MadGraphTeam/pyamplicol/releases)
-- [Issue tracker](https://github.com/MadGraphTeam/pyamplicol/issues)
-- [License](https://github.com/MadGraphTeam/pyamplicol/blob/main/LICENSE)
-- [Third-party notices](https://github.com/MadGraphTeam/pyamplicol/blob/main/THIRD_PARTY_NOTICES.md)
+- [PyPI](https://pypi.org/project/pyamplicol/): the published packages.
+- [GitHub releases](https://github.com/MadGraphTeam/pyamplicol/releases): the
+  tagged versions and their files.
+- [Issue tracker](https://github.com/MadGraphTeam/pyamplicol/issues): report a
+  problem.
+- [License](https://github.com/MadGraphTeam/pyamplicol/blob/main/LICENSE): the
+  BSD Zero Clause License of pyAmpliCol.
+- [Third-party notices](https://github.com/MadGraphTeam/pyamplicol/blob/main/THIRD_PARTY_NOTICES.md):
+  the licenses of the components pyAmpliCol ships.
