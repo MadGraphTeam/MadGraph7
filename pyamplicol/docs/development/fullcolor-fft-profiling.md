@@ -1,51 +1,46 @@
 ---
-title: "FullColor FFT Profiling"
-nav_order: 3
-parent: "Profiling and Benchmarking"
+title: FullColor FFT profiling
+parent: Development
+nav_order: 17
+description: "The source-checkout driver that compares exact full-color implementations, direct and FFT contraction, AmpliCol, a reference FFT and MadGraph, under per-cell resource limits."
+redirect_from:
+  - /user/fullcolor-fft-profiling/
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
+# FullColor FFT profiling
 
-# FullColor FFT Profiling
+A source checkout contains a resumable driver,
+`tools/fft_profiling/fft_profiling.py`, that compares exact full-color
+matrix-element implementations. It delegates generation, profiling,
+validation, plotting and PDF assembly to the existing developer tools; the
+driver owns only selection, scheduling, per-cell resource guards and
+persistent progress. It is meant for a workstation or a cluster node with
+explicit CPU, memory and wall-time budgets.
 
-The source checkout contains a thin, resumable orchestrator for comparing
-exact full-colour matrix-element implementations. It delegates physics
-generation, profiling, validation, plotting, and PDF assembly to the existing
-pyAmpliCol developer tools; the driver owns only selection, scheduling,
-per-child resource guards, and persistent progress.
+Three things share the word FFT:
 
-This workflow is distinct from selecting
-`color.contraction = "symmetric-group-fft"` in an ordinary generated artifact:
+- **symmetric-group FFT contraction** is pyAmpliCol's algorithm for exact
+  NLC and full color in recurrence and on-the-fly execution, selected in an
+  ordinary artifact with `color.contraction` (`--color-contraction`,
+  `--fft adjoint` or `--fft trace`); [Color](../user/color.md) explains it
+  to users;
+- **Reference FFT** is the optional external `AllGluonsMultipletFFT`
+  checkout used for comparison;
+- **the profiling driver** described here measures both, beside direct
+  pyAmpliCol, original AmpliCol and MadGraph where they apply.
 
-- **symmetric-group FFT contraction** is a pyAmpliCol runtime algorithm for
-  exact NLC/full colour in recurrence and on-the-fly execution;
-- **Reference FFT** is the optional external `AllGluonsMultipletFFT` comparison
-  checkout;
-- **the profiling orchestrator** measures those implementations alongside
-  direct pyAmpliCol, original AmpliCol, and MadGraph where applicable.
-
-The orchestrator is source-checkout-only. It is intended for a workstation or
-cluster node with explicit CPU, memory, and wall-time budgets.
-
-For ordinary NLC/full recurrence or on-the-fly generation, the defaults
-`contraction="auto"` and `fft_basis="adjoint"` try exact FFT, with direct
-fallback for unsupported plans. Select `--color-accuracy full` to use this
-policy. This adaptively selects certified two-anchor DDM for pure Yang–Mills
-trees and single-insertion HEFT (`HIG = 1`), retains fundamental chains for
-quarks, and uses exact trace tensors where DDM is unproven. Compare the saved
-`fft_basis_selection` as well as the request: requesting adjoint does not imply
-that every process used DDM or gained a smaller basis. LC, compiled/eager
-execution, and correlators retain direct/trace. Use `--color-contraction direct`
-to opt out, or `--fft adjoint` / `--fft trace` to force FFT and retain errors
-for unsupported plans. Historical curves retain their saved basis settings
-and must not be relabelled. Compare setup and warmed runtime separately for each
-workload.
+When you read the curves, compare the saved `fft_basis_selection` of each
+artifact as well as the request: requesting the adjoint basis does not imply
+that every process used it or gained a smaller basis. Curves keep the basis
+settings they were measured with. Compare setup and warmed runtime
+separately for each workload.
 
 ## Prepare a profiling checkout
 
 Enter the repository's Nix environment when available, then request only the
 optional references needed by the scan:
 
-```console
+```sh
 nix develop
 just dev-install --with-reference-fft --with-legacy-amplicol
 ```
@@ -65,14 +60,14 @@ containing `bin/mg5_aMC` and `VERSION` with `--madgraph-root`.
 The scan has two independent process families:
 
 | Selector | Process family |
-| --- | --- |
+|---|---|
 | `gg` | `g g > g g + gluons` |
 | `ddbar` | `d d~ > d d~ + gluons` |
 
 `--lines` accepts grouped comparison series:
 
 | Selector | Curves requested |
-| --- | --- |
+|---|---|
 | `reference-fft` | External pure-gluon Reference FFT |
 | `amplicol` | Original AmpliCol |
 | `pyamplicol-recurrence` | pyAmpliCol recurrence direct and FFT |
@@ -90,7 +85,7 @@ comparison may require original AmpliCol.
 This fills only Reference FFT for the pure-gluon family at final-state
 multiplicities 2, 3, and 4:
 
-```console
+```sh
 .venv/bin/python tools/fft_profiling/fft_profiling.py \
   --output /path/to/fft-reference-gg \
   --families gg --lines reference-fft \
@@ -109,7 +104,7 @@ The following command requests both process families, every grouped series,
 ten scheduler cores, a 100 GiB per-child memory guard, and a 10-hour per-cell
 time limit in one explicit output directory:
 
-```console
+```sh
 .venv/bin/python tools/fft_profiling/fft_profiling.py \
   --output /path/to/pyamplicol-fft-profile \
   --families gg ddbar \
@@ -127,7 +122,7 @@ time limit in one explicit output directory:
 probe. It can remain on subsequent resumptions; an already valid probe is
 reused.
 
-Resource options have deliberately narrow meanings:
+The resource options mean exactly this:
 
 - `--cores` is the total scheduler slot budget across active children;
 - `--candidate-cores` is one pyAmpliCol child's slot claim and exact
@@ -150,7 +145,7 @@ The default workload evaluates one shared known-nonzero helicity from artifacts
 that retain general helicity coverage. Add `--compare-helicity-sums` for the
 independent complete physical-helicity sum:
 
-```console
+```sh
 .venv/bin/python tools/fft_profiling/fft_profiling.py \
   --output /path/to/pyamplicol-fft-profile-helicity-sum \
   --compare-helicity-sums \
@@ -184,7 +179,7 @@ same `--output`:
 scoped to the current `--families`, `--lines`, and `--multiplicities`:
 
 | Option | Effect |
-| --- | --- |
+|---|---|
 | `--retry` | Rerun selected failed or skipped cells. |
 | `--overwrite` | Rerun every selected cell; keep its old result until that worker actually starts. |
 | `--refresh` | Delete the exact recognized output workspace and restart it from scratch. |
@@ -192,7 +187,7 @@ scoped to the current `--families`, `--lines`, and `--multiplicities`:
 Use targeted overwrite to refine a measured subset without discarding the
 rest of the campaign:
 
-```console
+```sh
 .venv/bin/python tools/fft_profiling/fft_profiling.py \
   --output /path/to/pyamplicol-fft-profile \
   --families ddbar --lines otf-fft \
@@ -200,12 +195,12 @@ rest of the campaign:
   --cores 10 --memory-limit-gib 100 --time-limit-seconds 36000
 ```
 
-`--refresh` is intentionally conservative: it refuses an unrecognized path and
-will not remove a workspace while a coordinated MadGraph writer is active.
+`--refresh` is conservative: it refuses an unrecognized path and does not
+remove a workspace while a coordinated MadGraph writer is active.
 
 Inspect machine-readable progress without launching work:
 
-```console
+```sh
 .venv/bin/python tools/fft_profiling/fft_profiling.py \
   --status --output /path/to/pyamplicol-fft-profile
 ```
@@ -216,7 +211,7 @@ The driver publishes immutable snapshots during a scan. Rendering freezes the
 latest already-published snapshot immediately and never waits for active
 workers:
 
-```console
+```sh
 .venv/bin/python tools/fft_profiling/fft_profiling.py \
   --render --output /path/to/pyamplicol-fft-profile
 ```
@@ -234,9 +229,9 @@ Only the filename matching the run's workload is produced. The same render
 contains six PNGs: setup time, warmed runtime, and peak RSS for each process
 family.
 
-Without a custom output, select the two canonical workspaces explicitly:
+Without a custom output, name the canonical workspace by its workload:
 
-```console
+```sh
 .venv/bin/python tools/fft_profiling/fft_profiling.py --render
 .venv/bin/python tools/fft_profiling/fft_profiling.py \
   --render --compare-helicity-sums
@@ -254,7 +249,7 @@ The plotted *setup time* is method-specific:
 - pyAmpliCol includes artifact generation, fresh load, first requested
   evaluation, and OTF family construction where applicable;
 - Reference FFT includes its build, initialization, and first pass;
-- AmpliCol includes its process/colour-object or raw-library preparation for
+- AmpliCol includes its process/color-object or raw-library preparation for
   the selected workload.
 
 Warmed runtime is measured separately after those setup boundaries. The exact
@@ -268,7 +263,9 @@ local.
 
 ## See also
 
-- [Configuration](configuration.md#color-accuracy-and-lc-layout) — enable exact FFT contraction in a generated artifact.
-- [Command-Line Interface](command-line-interface.md#generate) — direct generation example.
-- [Performance Reports](../performance_reports/README.md) — what the reports measure.
-- [Installation](installation.md#contributor-installation) — optional profiling references.
+- [Color](../user/color.md): exact FFT contraction in a generated artifact.
+- [Profiling campaigns](../user/profiling-campaigns.md): the general
+  measurement matrix of an installed package.
+- [Benchmark reports](../performance_reports/README.md): what the published
+  reports measure.
+- [Development](README.md): the contributor installation.
