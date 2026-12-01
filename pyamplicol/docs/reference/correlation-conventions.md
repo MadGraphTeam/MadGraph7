@@ -8,6 +8,7 @@ redirect_from:
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Correlation and color conventions
+{: .no_toc }
 
 This page defines what pyAmpliCol computes when you ask for a spin or color
 correlation, and what the color accuracies LC, NLC and strict LC/NLC keep.
