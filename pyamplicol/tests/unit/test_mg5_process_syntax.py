@@ -274,6 +274,59 @@ def test_the_python_api_translates_strings_into_its_configuration():
     assert plain == "u u~ > d d~" and unchanged is tree
 
 
+def _one_loop_accuracy(config, expression="g g > t t~ [QCD]") -> str:
+    _, translated = translate_api_request(expression, config)
+    return str(getattr(translated, "effective", translated).color.accuracy)
+
+
+@pytest.mark.parametrize("expression", ("g g > t t~ [QCD]", "g g > h h [noborn=QCD]"))
+def test_the_python_api_keeps_an_explicit_colour_accuracy(tmp_path, expression):
+    # An accuracy the caller set survives the bracket (as on the command line
+    # and in a run card); an accuracy never set takes the one-loop default
+    # (full colour), however the configuration was built, copied or resolved.
+    import copy
+    from dataclasses import replace
+
+    from pyamplicol.config import ColorConfig, load_config
+    from pyamplicol.licensing import (
+        SymbolicaLicenseState,
+        resolve_symbolica_resource_config,
+    )
+
+    card = tmp_path / "card.toml"
+    card.write_text('schema_version = 1\naction = "generate"\n', encoding="utf-8")
+    stated = tmp_path / "stated.toml"
+    stated.write_text(
+        'schema_version = 1\naction = "generate"\n\n[color]\naccuracy = "lc"\n',
+        encoding="utf-8",
+    )
+    default = RunConfig(action=Action.GENERATE)
+    never_set = {
+        "RunConfig": default,
+        "copy.copy": copy.copy(default),
+        "replace": replace(default, schema_version=1),
+        "resolution of a mapping": resolve_config({"action": "generate"}),
+        "resolve_config(card).effective": resolve_config(card).effective,
+        "resolve_config(card)": resolve_config(card),
+        "load_config(card)": load_config(card),
+        # A generator's own resource resolution of its configuration.
+        "resource resolution": resolve_symbolica_resource_config(
+            default, SymbolicaLicenseState(licensed=True, restricted=False)
+        ),
+    }
+    for name, config in never_set.items():
+        assert _one_loop_accuracy(config, expression) == "full", name
+    for accuracy in ("lc", "nlc", "full"):
+        config = RunConfig(action=Action.GENERATE, color=ColorConfig(accuracy=accuracy))
+        assert _one_loop_accuracy(config, expression) == accuracy
+    for config in (
+        resolve_config({"action": "generate", "color": {"accuracy": "lc"}}),
+        resolve_config(stated),
+        load_config(stated),
+    ):
+        assert _one_loop_accuracy(config, expression) == "lc"
+
+
 def test_a_process_request_refuses_with_the_translation():
     from pyamplicol.api import ProcessRequest
 
