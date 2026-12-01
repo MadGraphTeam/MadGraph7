@@ -1,7 +1,7 @@
 ---
 title: "On-the-fly mode architecture"
 nav_order: 8
-parent: "Development Documentation"
+parent: Development
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 

@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: 0BSD
+# Sections of the UFO coverage page, the run card and the command-line page.
+"/user/ufo-model-coverage/#colour-structures-and-colour-accuracy": /user/ufo-model-coverage/#color-structures-and-color-accuracy
+"/user/ufo-model-coverage/#one-loop-v2-generation-refusals": /reference/refusals-and-errors/#one-loop-requests-model-and-process
+"/user/ufo-model-coverage/#related-pages": /user/ufo-model-coverage/#see-also
+"/user/configuration/#external-json-or-ufo-model": /user/models/#trusted-ufo-model
+"/user/configuration/#what-restriction-simplification-specialises": /user/models/#what-restriction-simplification-specializes
+"/user/configuration/#model-caches-and-the-one-loop-preparation-cache": /user/models/#model-caches
+"/user/configuration/#processes-and-multiparticles": /user/processes/#multiparticles
+"/user/configuration/#squared-order-sector-selection": /user/processes/#squared-order-sector-selection
+"/user/configuration/#color-accuracy-and-lc-layout": /user/color/
+"/user/configuration/#resolve-configuration-from-python": /user/python-api/#generate-an-artifact
+"/user/configuration/#further-reading": /user/configuration/#see-also
+"/user/configuration/#accuracy-of-a-binary64-evaluation": /user/one-loop-stability/#accuracy-of-a-binary64-evaluation
+"/user/configuration/#reduction-backend": /user/one-loop-stability/#reduction-backend
+"/user/configuration/#kinematics-improvement-of-the-input-points": /user/one-loop-stability/#kinematics-improvement
+"/user/configuration/#higher-accuracy-input-kinematics": /development/one-loop-internals/#higher-accuracy-input-kinematics
+"/user/configuration/#what-a-loop-artifact-stores": /development/one-loop-internals/#what-a-loop-artifact-stores
+"/user/command-line-interface/#next-steps": /user/command-line-interface/#see-also
+"/user/command-line-interface/#saved-virtual-artifacts": /user/command-line-interface/#evaluate-a-one-loop-artifact
+"/user/command-line-interface/#correlated-born-quantities": /user/correlations/#declare-generate-evaluate
+"/user/command-line-interface/#mg5_amc-process-syntax": /user/processes/#mg5_amc-process-syntax
+"/user/command-line-interface/#models": /user/models/#model-commands
+"/user/command-line-interface/#group-equivalent-subprocesses": /user/process-grouping/

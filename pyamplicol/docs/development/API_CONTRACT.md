@@ -1,7 +1,7 @@
 ---
 title: "Public API Contract"
 nav_order: 1
-parent: "Development Documentation"
+parent: Development
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Public API Contract
@@ -170,7 +170,7 @@ without helicity-specific parity/zero reductions or replay. Partial
 colour/helicity generation, nonidentity process permutations, and append mode
 are unsupported. A previously generated ordinary artifact cannot acquire this
 capability merely by setting spin vectors. See
-[Born Correlations](../correlators.md) for conventions and examples.
+[Born Correlations](../user/correlations.md) for conventions and examples.
 
 ## Runtime
 

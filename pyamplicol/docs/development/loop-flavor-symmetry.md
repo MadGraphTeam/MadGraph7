@@ -1,7 +1,9 @@
 ---
 title: "Loop Flavour Symmetry"
 nav_order: 13
-parent: "Development Documentation"
+parent: Development
+redirect_from:
+  - /loop-flavor-symmetry/
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Loop flavour-symmetry proof
@@ -51,4 +53,4 @@ The present domain is orientation-preserving Dirac species permutations with
 model-supplied R2; charge conjugation is rejected. The proof concerns species
 only. Leg permutations, spin sources and colour histories are mapped by
 `loops/v2/mapping.py`, described in §9 of
-[the engine design](development/loop_v2/DESIGN.md).
+[the engine design](https://github.com/MadGraphTeam/pyamplicol/blob/main/docs/development/loop_v2/DESIGN.md).

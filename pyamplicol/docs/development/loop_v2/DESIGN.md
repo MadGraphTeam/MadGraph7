@@ -1,7 +1,7 @@
 ---
 title: "One-Loop Engine Design"
 nav_order: 9
-parent: "Development Documentation"
+parent: Development
 ---
 # pyAmpliCol one-loop engine v2: final design
 

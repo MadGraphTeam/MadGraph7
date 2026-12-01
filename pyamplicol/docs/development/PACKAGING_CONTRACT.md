@@ -1,7 +1,7 @@
 ---
 title: "Packaging Contract"
 nav_order: 4
-parent: "Development Documentation"
+parent: Development
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Packaging And Release Contract

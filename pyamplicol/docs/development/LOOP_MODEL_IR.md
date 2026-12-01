@@ -1,7 +1,7 @@
 ---
 title: "Exact Loop-Model Preparation"
 nav_order: 10
-parent: "Development Documentation"
+parent: Development
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Exact loop-model preparation
@@ -9,7 +9,7 @@ parent: "Development Documentation"
 The preparation of a UFO source for the one-loop engine: exact scalar data,
 restrictions, the structural model, the prepared counterterm rules and the
 complex-mass view. The engine itself is described in
-[`loop_v2/DESIGN.md`](loop_v2/DESIGN.md).
+[`loop_v2/DESIGN.md`](https://github.com/MadGraphTeam/pyamplicol/blob/main/docs/development/loop_v2/DESIGN.md).
 
 `pyamplicol.loops.model.build_loop_model(raw_sidecar)` prepares exact scalar
 definitions and individual tree/UV/R2 colour × Lorentz × loop-group entries.

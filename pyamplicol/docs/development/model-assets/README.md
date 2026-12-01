@@ -1,7 +1,7 @@
 ---
 title: "Packaged Model Assets"
 nav_order: 7
-parent: "Development Documentation"
+parent: Development
 has_children: true
 ---
 <!-- SPDX-License-Identifier: 0BSD -->

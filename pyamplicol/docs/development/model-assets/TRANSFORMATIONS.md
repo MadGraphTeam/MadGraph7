@@ -2,7 +2,7 @@
 title: "Model Asset Transformations"
 nav_order: 1
 parent: "Packaged Model Assets"
-grand_parent: "Development Documentation"
+grand_parent: Development
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Model Asset Transformations

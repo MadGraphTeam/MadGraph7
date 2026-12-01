@@ -1,7 +1,7 @@
 ---
 title: "Model Asset Provenance"
 nav_order: 6
-parent: "Development Documentation"
+parent: Development
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Model Asset Provenance

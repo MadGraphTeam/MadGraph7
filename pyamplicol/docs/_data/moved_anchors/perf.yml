@@ -1,0 +1,24 @@
+# SPDX-License-Identifier: 0BSD
+# Sections of the profiling, artifacts and campaign pages.
+"/user/profiling-and-benchmarking/#one-loop-artifacts-time-per-stage": /user/profiling-and-benchmarking/#one-loop-artifacts
+"/user/profiling-and-benchmarking/#native-work-counters": /user/profiling-and-benchmarking/#native-timing-attribution
+"/user/profiling-and-benchmarking/#reproducible-campaign-reports": /user/profiling-campaigns/
+"/user/artifacts-and-portability/#why-some-jit-artifacts-are-still-target-specific": /user/artifacts-and-portability/#portability-matrix
+"/user/artifacts-and-portability/#pacbin-evaluator-containers": /user/artifacts-and-portability/#copying-and-archiving
+"/user/artifacts-and-portability/#transactional-writing-and-replacement": /user/artifacts-and-portability/#replacing-and-updating-an-artifact
+"/user/artifacts-and-portability/#campaign-artifacts-are-a-separate-state-layer": /user/profiling-campaigns/#move-or-rename-a-campaign
+"/user/artifacts-and-portability/#related-pages": /user/artifacts-and-portability/#see-also
+"/user/profiling-campaigns/#original-amplicol-is-optional": /user/profiling-campaigns/#create-a-fresh-campaign
+"/user/profiling-campaigns/#related-pages": /user/profiling-campaigns/#see-also
+"/user/profiling-campaign-walkthrough/#create-an-independent-campaign-workspace": /user/profiling-campaigns/#create-a-fresh-campaign
+"/user/profiling-campaign-walkthrough/#first-preview-then-run-a-small-real-cell": /user/profiling-campaigns/#a-deliberately-small-real-run
+"/user/profiling-campaign-walkthrough/#select-the-physics-question-not-individual-shell-jobs": /user/profiling-campaigns/#select-the-physics-question
+"/user/profiling-campaign-walkthrough/#what-one-campaign-cell-actually-does": /user/profiling-campaigns/#resource-controls
+"/user/profiling-campaign-walkthrough/#watch-stop-and-resume-without-losing-completed-work": /user/profiling-campaigns/#dashboard-and-progress
+"/user/profiling-campaign-walkthrough/#what-is-retained-as-evidence": /user/profiling-campaigns/#attempt-retention-and-cleanup
+"/user/profiling-campaign-walkthrough/#turn-current-results-into-the-report": /user/profiling-campaigns/#inspect-and-render
+"/user/profiling-campaign-walkthrough/#find-the-matrices-and-their-evidence": /user/profiling-campaigns/#read-the-report
+"/user/profiling-campaign-walkthrough/#read-one-real-best-vs-amplicol-cell": /user/profiling-campaigns/#read-the-report
+"/user/profiling-campaign-walkthrough/#colours-na-caps-and-failures": /user/profiling-campaigns/#read-the-report
+"/user/profiling-campaign-walkthrough/#read-the-summary-rows": /user/profiling-campaigns/#read-the-report
+"/user/profiling-campaign-walkthrough/#a-campaign-owner-checklist": /user/profiling-campaigns/#recommended-operating-habits

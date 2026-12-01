@@ -1,7 +1,7 @@
 ---
 title: "Rectangular Colour FFT"
 nav_order: 12
-parent: "Development Documentation"
+parent: Development
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Rectangular Born–loop colour contraction

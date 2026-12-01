@@ -1,10 +1,10 @@
 ---
-title: "Development Documentation"
-nav_order: 7
+title: Development
+nav_order: 9
 has_children: true
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
-# Development Documentation
+# Development
 
 This directory contains the stable contracts and decisions that supplement the
 source and tests:
@@ -20,14 +20,14 @@ source and tests:
 
 The one-loop design notes:
 
-- [`loop_v2/DESIGN.md`](loop_v2/DESIGN.md), the engine, and
+- [`loop_v2/DESIGN.md`](https://github.com/MadGraphTeam/pyamplicol/blob/main/docs/development/loop_v2/DESIGN.md), the engine, and
   [`loop_v2/REQUIREMENTS_ADDENDUM.md`](loop_v2/REQUIREMENTS_ADDENDUM.md)
 - [`LOOP_MODEL_IR.md`](LOOP_MODEL_IR.md), the preparation of a UFO source
 - [`LOOP_SOURCE_COLOR_DATA.md`](LOOP_SOURCE_COLOR_DATA.md) and
   [`LOOP_RECTANGULAR_FFT.md`](LOOP_RECTANGULAR_FFT.md)
-- [Loop flavour symmetry](../loop-flavor-symmetry.md),
-  [physical invariant bindings](../LOOP_PHYSICAL_KINEMATICS.md), and
-  [helicity-resolved virtuals](../LOOP_RESOLVED_EXECUTION.md)
+- [Loop flavour symmetry](loop-flavor-symmetry.md),
+  [physical invariant bindings](LOOP_PHYSICAL_KINEMATICS.md), and
+  [helicity-resolved virtuals](LOOP_RESOLVED_EXECUTION.md)
 
 Current behavior is defined by the implementation, tests, and contracts above.
 Feature plans, audit trails, and milestone ledgers are not maintained here.
