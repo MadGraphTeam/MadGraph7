@@ -147,7 +147,7 @@ repository's private security reporting if it is enabled; otherwise contact
 the maintainers through the MadGraphTeam organization, without exploit
 details in public.
 
-## Links
+## See also
 
 - [PyPI](https://pypi.org/project/pyamplicol/)
 - [GitHub releases](https://github.com/MadGraphTeam/pyamplicol/releases)

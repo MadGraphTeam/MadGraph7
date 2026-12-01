@@ -232,7 +232,7 @@ Use `nix-ld`, or add the directory of your GCC runtime library to
 
 [Troubleshooting](troubleshooting.md) covers problems after the installation.
 
-## Next steps
+## Where next
 
 - [Quick start: tree level](quick-start.md): generate, inspect, evaluate and
   time a first process.

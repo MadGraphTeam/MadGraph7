@@ -22,7 +22,7 @@ JIT, suit most work; this page tells you when to choose otherwise.
 | Mode | What generation stores | Choose it for |
 |---|---|---|
 | `recurrence` | an ordered recipe for building and combining the currents of the recursion | general use: what `auto` takes for a tree-level request |
-| `compiled` | machine code for the whole process | a model without a prepared bundle; strict and graded color; backend experiments |
+| `compiled` | machine code for the whole process | a model without a prepared model; strict and graded color; backend experiments |
 | `on-the-fly` (OTF) | a compact recipe; the evaluation for a selection is built at its first use | high-multiplicity LC work where one selection is evaluated many times |
 | `eager` | a list of calls to prepared model kernels | existing eager workflows only |
 
@@ -94,7 +94,7 @@ watchdog if you need a hard memory limit.
 Compiled mode turns the whole process into machine code at generation. It
 costs more generation time and lets the compiler optimize across the whole
 process. It starts from any model, a raw JSON or UFO model included, without
-a prepared bundle, and it is the mode of strict and graded color and of
+a prepared model, and it is the mode of strict and graded color and of
 correlations. The shipped card `generate_pp_zjj_from_ufo_sm.toml` uses it.
 
 ### Eager
@@ -105,7 +105,7 @@ on-the-fly for new work.
 {: .warning }
 
 Eager mode stores a table of calls to the prepared kernels and needs a
-prepared bundle; an eager artifact carries the kernels it uses. It refuses,
+prepared model; an eager artifact carries the kernels it uses. It refuses,
 with an error that names the modes that serve them:
 
 - a selection of color sectors other than the leading sectors $$0, \dots, k-1$$,
@@ -411,7 +411,7 @@ artifacts do not use it. The probe settings are listed in the
 | Goal | Choice |
 |---|---|
 | A first artifact with a built-in model | the defaults: `auto` and JIT |
-| A JSON or UFO model without a prepared bundle | compiled, or prepare a bundle first |
+| A JSON or UFO model without a prepared model | compiled, or prepare the model first |
 | Strict or graded color | compiled (chosen by `auto`) |
 | Spin and color correlations | declare them; generation picks compiled |
 | A compact high-multiplicity LC artifact, one selection evaluated many times | on-the-fly with an explicit warm-up |
@@ -429,7 +429,7 @@ gluons each generation takes a while.
 
 - On-the-fly evaluates in binary64 only, keeps one family per runtime, and
   refuses a selection at generation.
-- Recurrence, on-the-fly and eager need a prepared bundle and never fall back
+- Recurrence, on-the-fly and eager need a prepared model and never fall back
   to the compiled mode.
 - The eager mode refuses the requests listed under [Eager](#eager).
 - Target-native artifacts (JIT levels 0 and 3, C++, assembly) load only on a

@@ -142,7 +142,7 @@ pyamplicol generate 'd d~ > z g g' artifacts/dd_zgg \
 
 or use the compiled execution mode, which takes any model
 (`--execution-mode compiled`). The built-in Standard Model brings its own
-prepared bundle. pyAmpliCol never falls back from one mode to another by
+prepared model. pyAmpliCol never falls back from one mode to another by
 itself ([Execution modes and backends](generation-modes-and-evaluators.md)).
 
 ### The eager mode refuses a request

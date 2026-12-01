@@ -44,7 +44,7 @@ Each feature below carries one status:
 
 | Area | Supported | Rejected or restricted |
 | --- | --- | --- |
-| Input | UFO directories, serialized JSON, compiled models, prepared bundles | anything else |
+| Input | UFO directories, serialized JSON, compiled models, prepared models | anything else |
 | Fields | scalars, Dirac fermions, vectors, massless spin 2; massive spin 2 (experimental) | Majorana fermions, spin 3/2 and higher; ghosts and Goldstone bosons only as internal lines |
 | Color | one SU(3) with $$N_c = 3$$: singlets, triplets, antitriplets, octets; colored external legs are triplet fermions or octet vectors | sextets, other groups, $$d^{abc}$$, $$\epsilon_{ijk}$$ and sextet tensors |
 | Lorentz | `Identity`, `Gamma`, `Gamma5`, `ProjM`, `ProjP`, `Sigma`, `Metric`, `P`, `Epsilon`; `PSlash` in propagators | `C`, `IdentityL`, form factors, functions outside the registry |
@@ -80,7 +80,7 @@ them.
 
 | Feature | Status | Condition and consequence |
 | --- | --- | --- |
-| Source kinds | supported | `built-in-sm`, `built-in-sm-heft`, a UFO directory with an `__init__.py`, a `.json` model in ufo-model-loader's schema, a compiled model `*.pyAmplicol-model.json`, or a prepared bundle `*.pyamplicol-model`. A directory without `__init__.py`, a missing path or unreadable JSON is a `ValueError`. |
+| Source kinds | supported | `built-in-sm`, `built-in-sm-heft`, a UFO directory with an `__init__.py`, a `.json` model in ufo-model-loader's schema, a compiled model `*.pyAmplicol-model.json`, or a prepared model `*.pyamplicol-model`. A directory without `__init__.py`, a missing path or unreadable JSON is a `ValueError`. |
 | Built-in spelling | conditional | Write `built-in-sm`. The run-card reader also accepts `builtin_sm`; the Python model layer does not. |
 | ufo-model-loader | conditional | External UFO and JSON models need the release of ufo-model-loader that is installed with pyAmpliCol; a development build of it is refused with a `RuntimeError`. Built-in models do not use it. |
 | Required UFO attributes | conditional | `all_orders`, `all_parameters`, `all_particles`, `all_lorentz`, `all_couplings` and `all_vertices` must exist. `all_propagators`, `all_functions`, `all_form_factors` and `all_CTparameters` are optional. |
@@ -233,8 +233,8 @@ them.
 | `max_quark_lines` | supported | Bounds the number of external quark–antiquark pairs per subprocess, in every mode, at tree level and one loop. With a UFO model the kept channels keep their process IDs; the built-in model numbers only what it keeps. A request it empties is refused with `RequestFilterError`. |
 | Permutations | supported | One generated process serves every reordering within the incoming and within the outgoing particles ([Processes](processes.md)). |
 | Basis reductions | conditional | Applied only to pure Yang–Mills gluon processes whose structure the model provably has; otherwise the full exact basis is used. |
-| Execution modes | conditional | `compiled` works from a UFO or JSON model directly. `recurrence` (what `auto` chooses for a tree-level request), `on-the-fly` and `eager` need a prepared bundle: `pyamplicol model compile MODEL out.pyamplicol-model --backend jit` ([Execution modes and backends](generation-modes-and-evaluators.md)). |
-| Settings fixed by a bundle | conditional | A prepared bundle fixes the backend and the code-shaping settings; other run-card values are overridden with a warning. |
+| Execution modes | conditional | `compiled` works from a UFO or JSON model directly. `recurrence` (what `auto` chooses for a tree-level request), `on-the-fly` and `eager` need a prepared model: `pyamplicol model compile MODEL out.pyamplicol-model --backend jit` ([Execution modes and backends](generation-modes-and-evaluators.md)). |
+| Settings fixed by a prepared model | conditional | A prepared model fixes the backend and the code-shaping settings; other run-card values are overridden with a warning. |
 | Evaluator backends | supported | `jit`, `asm` and `cpp` for compiled mode; only JIT artifacts support arbitrary precision. |
 | Precision | conditional | `precision=16` needs no Symbolica; higher precision needs Symbolica and a JIT recurrence, compiled or eager artifact, never on-the-fly. |
 | Symbolica | supported | Generation from any model needs Symbolica; binary64 evaluation of a finished artifact does not, with a few exceptions ([Symbolica and licensing](symbolica-and-licensing.md)). |

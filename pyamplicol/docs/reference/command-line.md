@@ -103,7 +103,7 @@ Generates an artifact. `PROCESS` (MadGraph syntax accepted) sets
 
 | Option | Field | Default | Meaning |
 |---|---|---|---|
-| `--model SOURCE` | `model.source` | `built-in-sm` | `built-in-sm`, `built-in-sm-heft`, a shipped model name, a JSON model, a UFO directory, portable model IR or a prepared bundle ([Models](../user/models.md)) |
+| `--model SOURCE` | `model.source` | `built-in-sm` | `built-in-sm`, `built-in-sm-heft`, a shipped model name, a JSON model, a UFO directory, portable model IR or a prepared model ([Models](../user/models.md)) |
 | `--restriction NAME` | `model.restriction` | the model's default restriction | a restriction card of the model |
 | `--[no-]simplify` | `model.simplify` | on | simplify an external model while compiling it |
 | `--[no-]model-cache` | `model.cache` | on | reuse the compiled-model cache |
@@ -425,7 +425,7 @@ capabilities and its counts. `SOURCE` sets `model.source`. Options: those of
 pyamplicol model compile [SOURCE] [OUTPUT] [OPTIONS]
 ```
 
-Writes portable model IR, or a prepared bundle with compiled kernels when
+Writes portable model IR, or a prepared model with compiled kernels when
 `OUTPUT` ends with `.pyamplicol-model`. An IR output that does not end with
 `.pyAmplicol-model.json` gets that ending appended. Options: those of
 [Model](#model), [Output and generation](#output-and-generation),

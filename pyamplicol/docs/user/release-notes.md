@@ -309,7 +309,7 @@ published release that has them):
   kinematics. Generate each artifact in a fresh process where that matters.
 - Generation in the compiled mode keeps about 24 memory mappings per artifact
   in the process.
-- Artifacts, prepared bundles and compiled models of earlier builds are not
+- Artifacts, prepared models and compiled models of earlier builds are not
   read.
 
 ### Platforms, dependencies and validation

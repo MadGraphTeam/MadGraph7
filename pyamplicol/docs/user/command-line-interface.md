@@ -446,7 +446,7 @@ the verdict. The exit code is 0 when every process passes, 1 when one fails,
 
 `model inspect` summarizes a model; `model processes` lists the concrete
 processes of a request without generating; `model compile` writes a model as
-portable model IR, or as a prepared bundle with compiled kernels when the
+portable model IR, or as a prepared model with compiled kernels when the
 output ends with `.pyamplicol-model`:
 
 ```sh

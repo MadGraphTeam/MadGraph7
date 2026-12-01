@@ -24,7 +24,7 @@ identify and check it, and when it can move.
 
 A JSON or UFO model feeds compiled and one-loop generation directly. The
 recurrence mode (what `auto` chooses for an ordinary tree-level request),
-the eager mode and the on-the-fly mode need a prepared bundle; the built-in
+the eager mode and the on-the-fly mode need a prepared model; the built-in
 `built-in-sm` and `built-in-sm-heft` come with theirs.
 [Models](models.md) explains how to make each one.
 
@@ -233,7 +233,7 @@ subcommands, among them a check of the C interface of a tree-level artifact.
 
 ## Artifacts and prepared models of earlier builds
 
-An artifact or a prepared bundle records the format numbers of the
+An artifact or a prepared model records the format numbers of the
 pyAmpliCol build that wrote it. A reader accepts only its own numbers and
 refuses anything else, older or newer; nothing is converted. For an
 artifact, the package version, the runtime version and the format numbers of
@@ -266,7 +266,7 @@ formed by other code is not used ([Models](models.md)).
 
 ## Prepared models and standalone process artifacts
 
-A prepared bundle is an input of generation, not a dependency of the
+A prepared model is an input of generation, not a dependency of the
 artifact: generation copies the kernels, tables and schedules the processes
 need into the artifact. A machine that evaluates the artifact does not need
 the bundle. In a workspace made by `pyamplicol examples copy`:
@@ -345,7 +345,7 @@ whole campaign directory ([Profiling campaigns](profiling-campaigns.md)).
   and evaluate it.
 - [C, C++, Fortran and Rust](native-apis.md): the same artifact from compiled
   languages.
-- [Models](models.md): compiled models, prepared bundles and their caches.
+- [Models](models.md): compiled models, prepared models and their caches.
 - [Troubleshooting](troubleshooting.md): problems by symptom.
 - [Packaging contract](../development/PACKAGING_CONTRACT.md): the contract
   behind artifacts and wheels, for contributors.
