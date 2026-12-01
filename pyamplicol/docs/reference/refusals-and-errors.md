@@ -6,6 +6,7 @@ description: "Every exception type and every refusal key of pyAmpliCol: when it 
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Refusals and errors
+{: .no_toc }
 
 This page lists every exception pyAmpliCol raises and every refusal key, with
 when it is raised and what to do about it.

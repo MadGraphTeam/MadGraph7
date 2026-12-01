@@ -6,6 +6,7 @@ description: "What a UFO or JSON model may contain for pyAmpliCol: each feature 
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # UFO model coverage
+{: .no_toc }
 
 This page lists what a UFO model, or a model serialized as JSON, may contain
 for pyAmpliCol, and what happens to every feature it does not accept.
@@ -51,7 +52,7 @@ Each feature below carries one status:
 | Four-point vertices | color-singlet contacts; the $$ff$$ gauge contact; HEFT $$Hggg$$; one $$T^a$$ with a color-singlet leg | other colored contacts (four-fermion operators, $$\delta$$ couplings, $$d^{abc}$$) |
 | Five points and more | color-singlet contacts of any valence; HEFT $$Hgggg$$ | every other colored contact |
 | Propagators | standard scalar, Dirac, vector and spin-2 propagators with fixed widths; custom UFO propagators that lower exactly | complex masses at tree level; gauges other than Feynman (massless) and unitary (massive) |
-| Parameters | external and internal, real or complex; the function registry; restriction cards; parameter cards at run time | custom function bodies; the finite part only of $$\epsilon$$-expanded values; counterterm vertices at tree level |
+| Parameters | external and internal, real or complex; the function registry; restriction cards; parameter cards at run time | custom function bodies; $$\epsilon$$-expanded values (the finite part is kept); counterterm vertices at tree level |
 | Processes | $$2 \to n$$ and $$1 \to n$$ at tree level, LC, NLC and full color; one-loop and loop-induced requests on loop models | a tree-level request has no loop-induced channels |
 
 ## Preflight diagnostic codes
@@ -224,7 +225,7 @@ them.
 | --- | --- | --- |
 | Models at generation | supported | Any accepted source; restriction and simplification apply only when compiling from UFO or JSON. |
 | Preflight gate | rejected | A model with an error code can neither generate nor list processes. |
-| Process shape | supported | `a b > c d ...` (at least one outgoing particle) or the decay `a > b c ...` (at least two); several requests joined with `\|`. |
+| Process shape | supported | `a b > c d ...` (at least one outgoing particle) or the decay `a > b c ...` (at least two); several requests may share one line, separated by a vertical bar. |
 | Processes without a tree-level diagram | conditional | Inside a multiparticle request such a channel is skipped with a warning. Alone, or when no member has a diagram, it is refused: `NoTreeDiagramError`, or `RequestFilterError` when the request's own limits remove every diagram. A one-loop request serves it as a loop-induced process. |
 | Multiparticle labels | conditional | `all` always exists; `p` and `j` only when the model has massless triplet fermions or octet vectors; define your own labels otherwise. |
 | Repeated particles | conditional | Write `3*g`; the built-in model's shorthands `3g` and `[d g]` are not understood with a generic model. |
@@ -264,7 +265,7 @@ its remedy on [Refusals and errors](../reference/refusals-and-errors.md#one-loop
 | Fermion lines changing color | rejected | `fermion-line-representation`: a vertex joining a colored and a color-singlet fermion (a leptoquark) that the request can use. |
 | Gauge | conditional | Loops without massive vectors keep the compiled gauge. When massive vectors can run in the loops, the model must declare gauge 1 ('t Hooft–Feynman), as MG5_aMC's loop models do, and be compiled from its source (`feynman-gauge`). |
 | Helper functions | conditional | A helper in `function_library.py` must be one literal expression of numbers, parameters, arithmetic, conditional expressions and `cmath` or `math` functions (`model-helper`). |
-| Widths | conditional | In the default real on-shell scheme, colored particles in tree currents need zero widths, and so does every particle of an electroweak request (`coloured-width`, `electroweak-width`). The complex-mass scheme takes real mass and width inputs and refuses models outside its assumptions (keys `cms-...`). |
+| Widths | conditional | In the default real on-shell scheme, colored particles in tree currents need zero widths, and so does every particle of an electroweak request (`coloured-width`, `electroweak-width`). The complex-mass scheme takes real mass and width inputs and refuses models outside its assumptions (the keys starting with `cms-`). |
 | Counterterms that change form | conditional | A `cond` or `reglog` in a counterterm is taken on its nonzero side; a card, a run-time value or a scale that makes it vanish is refused (`counterterm-parameter-branch`). |
 | HC_NLO_X0 | conditional | QCD corrections at full color with `r2_strategy = "model"` and a `[loop.model]` declaration, validated against MadLoop. Give every external parameter explicitly: its restriction cards hold placeholder values. It declares unitary gauge only, so electroweak corrections are refused (`feynman-gauge`). |
 | MG5_aMC process syntax | translated | `[QCD]`, `[virt=QCD]`, `[noborn=QCD]`, amplitude limits such as `QED=2`, `QCD^2==4` and `/ X` become run-card settings ([Processes](processes.md)); what is not served is `madloop-syntax`. |
