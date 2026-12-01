@@ -38,10 +38,42 @@ Version 1.0.4 is the version of the `main` branch and is not yet published:
 
 ### Upgrading to 1.0.4
 
-Generate every artifact again. A 1.0.4 installation refuses an artifact
-written by 1.0.3 with a message that says so; prepared models
-(`.pyamplicol-model`) of 1.0.3 keep working.
+Generate every artifact again. A 1.0.4 installation refuses a process
+artifact written by 1.0.3, and 1.0.3 one written by 1.0.4, with a message that
+says so; the regenerated artifact gives the same values to the last bit.
+Prepared models (`.pyamplicol-model`) of 1.0.3, those shipped for
+`built-in-sm` and `built-in-sm-heft` included, keep working with the same
+values; cached compiled models and one-loop preparations are rebuilt when
+needed.
 {: .important }
+
+### Behavior that changes
+
+- **Command-line paths with a run card.** In 1.0.3 a relative path given on
+  the command line together with a card (the artifact, `--momenta`, a `--set`
+  value) was read from the card's folder. In 1.0.4 it is read from the
+  working directory; paths written in the card stay relative to the card
+  ([Run card](configuration.md#paths)).
+
+### Fixes
+
+- A color accuracy set in a Python `RunConfig` is kept for a one-loop request
+  written with brackets (`"g g > t t~ [QCD]"`), and refused for a
+  loop-induced one (`loop-induced-colour-accuracy`), as from the command line
+  or a card; 1.0.3 generated at full color without saying so.
+- An artifact generated from Python with `generate(..., model=...)` records
+  that model, so `check` and appending work on it; 1.0.3 recorded the built-in
+  Standard Model (`check` failed with `tree-only-model`).
+- `pyamplicol profile --card` works as published with the shipped
+  `u u~ > Z + 6g` cards; 1.0.3 stopped with "no readable validation point".
+- `BenchmarkRunner(config).run(path)` applies `evaluation.threads` to a
+  one-loop artifact it loads.
+- `pyamplicol model compile` no longer appends `.pyAmplicol-model.json` to a
+  name that already ends with it in another letter case.
+- The warning "recurrence generation uses prepared model settings for ..."
+  appears only for a setting the request states.
+- The refusal of a tree-level request on a JSON or UFO model without a
+  prepared model, in the default execution mode, also names the compiled mode.
 
 **Documentation.** The documentation is reorganized around what a user does:
 *Getting started* leads to a first tree-level and a first one-loop matrix
