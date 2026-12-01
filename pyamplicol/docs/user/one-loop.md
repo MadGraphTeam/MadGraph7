@@ -327,6 +327,13 @@ $$N_c$$ dependence of every counterterm; pyAmpliCol ships one for `loop_sm`. A
 request that reaches a counterterm no declaration covers is refused
 (`colour-declaration-coverage`).
 
+On the command line and in a run card, `color.accuracy` applies to a
+bracketed request (`--color-accuracy lc` with `"g g > t t~ [QCD]"`). In
+Python, give the correction in `process.loop_coupling_orders` with the plain
+expression, as in [Helicities and color flows at one loop](#helicities-and-color-flows-at-one-loop):
+a `RunConfig` color accuracy together with a bracketed expression generates
+at full color.
+
 - QED and joint QCD+QED corrections, and every request on the electroweak
   models, are full color only (`lc-electroweak-corrections`).
 - Loop-induced processes are full color only.
