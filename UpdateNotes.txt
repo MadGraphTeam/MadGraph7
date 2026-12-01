@@ -122,6 +122,15 @@ ANNOUNCEMENT:
        C++ destructor after its run directory was gone. A launch now finishes its
        info.json before it returns, also when it fails, and a status file that
        cannot be written is skipped instead of terminating the process.
+   OM: Bug fix: the integration step of (N)LO+PS runs (MINT step 1) stopped each channel
+       once its own error estimate was small enough. With weights that cancel (e+ e- >
+       b b~ b b~ [QCD]) a channel whose first iterations fluctuate up gets a large error and
+       runs on, while one that fluctuates down stops: the cross section was biased low,
+       by 0.58 +- 0.14 % for that process (0.1 % or less for p p > w+ z, b b~). The number
+       of points of step 1 is now fixed from MINT step 0 (with a safety factor 1.5), and
+       step 1 no longer drops iterations with a large fluctuation. For e+ e- > b b~ b b~
+       the result moves up by 0.27 +- 0.09 % (paired seeds) and lies 0.29 +- 0.13 % below
+       the fixed-order one; step 1 takes about 20-35 % more points than before.
    OM: mg7 lhe_npy events keep the mur/muf of the LHE <scales> tag (new mu_r, mu_f1,
        mu_f2 columns), and npy_to_lhe writes them and the MLM pt_clust back. MadSpin
        reads lhe_npy production events directly (with the header.lhe next to them),

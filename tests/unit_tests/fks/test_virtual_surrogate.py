@@ -222,6 +222,7 @@ real(8) :: ymax_virt(0:2),ans(10,0:2),unc(10,0:2),virtual_fraction(2),average_vi
 logical :: use_poly_virtual=.false.,fixed_order=.false.
 real(8) :: channel_moment(2)=0d0
 integer(kind=8) :: channel_moment_calls(2)=0
+real(8) :: mint0_last_rel=0d0,mint0_last_points=0d0
 contains
 ''' + routines + '''
 subroutine close_run_zero_res
