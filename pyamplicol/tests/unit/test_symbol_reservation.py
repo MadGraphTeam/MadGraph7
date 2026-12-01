@@ -4437,7 +4437,9 @@ def test_restricted_mode_text_never_recommends_the_spawn_start_method():
 
     from pyamplicol._internal.physics import reservation
 
-    guide = (ROOT / "docs" / "user" / "python-api.md").read_text(encoding="utf-8")
+    guide = (ROOT / "docs" / "user" / "symbolica-and-licensing.md").read_text(
+        encoding="utf-8"
+    )
     start = guide.index("pyAmpliCol fixes its Symbolica mode when it is imported")
     paragraph = guide[start : guide.index("\n\n", start)]
     assert "one live process uses Symbolica at a time" in paragraph
