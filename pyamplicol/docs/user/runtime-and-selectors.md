@@ -101,8 +101,8 @@ $$
   \left[ \frac{32}{27} \frac{t^2 + u^2}{t u} - \frac{8}{3} \frac{t^2 + u^2}{s^2} \right] ,
 $$
 
-with $$g_s^2 = 4 \pi \alpha_s$$ and the factor $$\tfrac{1}{2}$$ for the two
-gluons:
+with $$g_s^2 = 4 \pi \alpha_s$$ ($$\alpha_s = 0.118$$ in the built-in Standard
+Model) and the factor $$\tfrac{1}{2}$$ for the two gluons:
 
 ```python
 from math import pi
@@ -155,13 +155,7 @@ color flows; the result is the sum over the selected ones, for every point of
 the batch. Give stable IDs, or the typed entries of `runtime.physics`:
 
 ```python
-from pyamplicol import ModelSource, Runtime, generate
-
-generate("u u~ > g g", "artifacts/uu_gg_lc", model=ModelSource.built_in_sm(),
-         mode="replace")
-lc = Runtime.load("artifacts/uu_gg_lc")
-point = [[500, 0, 0, 500], [500, 0, 0, -500],
-         [500, 300, 0, 400], [500, -300, 0, -400]]
+# continues "Total and resolved evaluation"
 for flow in lc.physics.color_flow_ids:
     print(flow, lc.evaluate([point], color_flows=[flow])[0].real)
 # flow:2,3,4,1 0.15025064637097335
@@ -219,13 +213,7 @@ of the batch; points with the same selection are evaluated together and the
 values come back in the order of the points:
 
 ```python
-from pyamplicol import ModelSource, Runtime, generate
-
-generate("u u~ > g g", "artifacts/uu_gg_lc", model=ModelSource.built_in_sm(),
-         mode="replace")
-lc = Runtime.load("artifacts/uu_gg_lc")
-point = [[500, 0, 0, 500], [500, 0, 0, -500],
-         [500, 300, 0, 400], [500, -300, 0, -400]]
+# continues "Total and resolved evaluation"
 flows = lc.physics.color_flow_ids
 mixed = lc.evaluate([point] * 3, color_flow_by_point=[flows[0], flows[1], flows[0]])
 print([value.real for value in mixed])
@@ -260,8 +248,8 @@ print(split.for_order((("QCD", 4),))[0].real)
 # 0.8013367806451906
 ```
 
-`values` has one entry per point and squared order, `total` is the unchanged
-total, and `sectors` lists for each squared order the pairs of amplitude
+The interference `QCD^2 QED^2` is negative here. `values` has one entry per
+point and squared order, `total` is the unchanged total, and `sectors` lists for each squared order the pairs of amplitude
 orders that contribute. Orders count the couplings and omit those at zeroth
 power. `sum_orders()` adds the entries back. The batch-global selectors and
 `precision` work as in `evaluate`. One-loop artifacts split their values by
@@ -270,18 +258,14 @@ squared order in every call ([One-loop matrix elements](one-loop.md)).
 ## Model parameters
 
 The external parameters of the model stay adjustable in an artifact, except
-where generation fixed them. `runtime.physics.model_parameters` lists them, with their defaults and
-whether they can change; the built-in models name them by role, such as
-`particle.6.mass` for the top-quark mass and
-`normalization.alpha_s_me_check` for $$\alpha_s$$:
+where generation fixed them. `runtime.physics.model_parameters` lists them,
+with their defaults and whether they can change. UFO and JSON models keep
+their UFO names (`aS`, `MT`, `MZ`, ...); the built-in models name them by
+role, such as `particle.6.mass` for the top-quark mass and
+`normalization.alpha_s_me_check` for $$\alpha_s$$ (default 0.118):
 
 ```python
-from pyamplicol import ModelSource, Runtime, generate
-
-generate("u u~ > g g", "artifacts/uu_gg_lc", model=ModelSource.built_in_sm(),
-         mode="replace")
-point = [[500, 0, 0, 500], [500, 0, 0, -500],
-         [500, 300, 0, 400], [500, -300, 0, -400]]
+# continues "Total and resolved evaluation"
 lc = Runtime.load("artifacts/uu_gg_lc",
                   model_parameters={"normalization.alpha_s_me_check": 0.13})
 print(lc.evaluate([point])[0].real)
@@ -334,11 +318,9 @@ evaluates a tree-level artifact with its exact evaluators in arbitrary
 precision and returns `Decimal` values:
 
 ```python
+# continues "Total and resolved evaluation"
 from decimal import Decimal
-from pyamplicol import ModelSource, Runtime, generate
 
-generate("u u~ > g g", "artifacts/uu_gg_lc", model=ModelSource.built_in_sm(),
-         mode="replace")
 lc = Runtime.load("artifacts/uu_gg_lc")
 point = [[Decimal(x) for x in momentum] for momentum in
          [[500, 0, 0, 500], [500, 0, 0, -500],
@@ -373,13 +355,18 @@ $$\mu_R^2$$ (`mu_r2=`) and returns Laurent coefficients per squared coupling
 order. [One-loop matrix elements](one-loop.md) explains these results and
 [Numerical stability](one-loop-stability.md) their accuracy.
 
-## Shared handle state
+## Limits
 
-A loaded runtime keeps its parameters and warnings; do not call the same
-runtime from several threads at once. Separate runtimes can run on separate
-threads. Artifacts contain executable code: load only artifacts you
-generated or received through a trusted channel
-([Process artifacts and portability](artifacts-and-portability.md)).
+- Do not call one runtime from several threads at once: it keeps its
+  parameters and warnings. Separate runtimes can run on separate threads.
+- Color flows are selected at LC only; NLC, full and strict accuracies and
+  loop-induced processes select helicities only.
+- Per-point selection applies to `evaluate`; `evaluate_resolved` and
+  `evaluate_orders` take batch-global selectors only, and eager artifacts do
+  not split by order.
+- Artifacts contain executable code: load only artifacts you generated or
+  received through a trusted channel
+  ([Process artifacts and portability](artifacts-and-portability.md)).
 
 ## See also
 

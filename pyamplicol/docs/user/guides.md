@@ -9,6 +9,6 @@ description: "One guide per task: models, processes, color, execution modes, eva
 
 Each guide answers one task, in the order you meet its questions, and
 explains the choices it involves. Read [Quick start: tree level](quick-start.md)
-first if pyAmpliCol is new to you. One-loop matrix elements have their
-[own section](one-loop.md); every setting and option is listed in the
+first if pyAmpliCol is new to you. One-loop matrix elements have their own
+section, [One-loop matrix elements](one-loop.md); every setting and option is listed in the
 [Reference](../reference/index.md).

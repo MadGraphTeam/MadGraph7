@@ -17,7 +17,7 @@ wheel fits, and how to fix the problems you can meet on the way.
 Use Python 3.11 or newer in a fresh virtual environment:
 
 ```sh
-python3 -m venv .venv
+python -m venv .venv
 . .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install pyamplicol
@@ -41,8 +41,9 @@ and every newer version.
 A wheel contains the Python extension and the native SDK for C, C++, Fortran
 and Rust programs. To call pyAmpliCol from one of these languages you need
 only that language's compiler: a C11 or C++17 compiler, a Fortran 2008
-compiler, or the Rust release pinned by the `channel` of the repository's
-`rust-toolchain.toml`; another Rust release fails to link
+compiler, or the Rust release pinned in the repository's
+[`rust-toolchain.toml`](https://github.com/MadGraphTeam/pyamplicol/blob/main/rust-toolchain.toml)
+(1.97.1); another Rust release fails to link
 ([C, C++, Fortran and Rust](native-apis.md#rust-2021)).
 
 ## Check the installation
@@ -57,12 +58,11 @@ pyamplicol self-test
 files, the native extension, the native SDK, the state of Symbolica, and the
 C, C++ and Fortran compilers. `pyamplicol self-test` runs the same checks of
 the installation, then evaluates a tree-level process, a generated one-loop
-process and two prepared one-loop processes and compares them with stored
-reference values (MadLoop for the one-loop ones). Every row of its table
-reads `pass` on a working installation.
-
-`pyamplicol examples list` lists the shipped run cards; the
-[quick start](quick-start.md) continues from there.
+process and two one-loop processes from artifacts shipped in the package, and
+compares them with stored reference values (MadLoop for the one-loop ones).
+It takes under a minute. Every row of its table reads `pass` on a
+working installation. The next step is
+[Quick start: tree level](quick-start.md).
 
 ## Symbolica licensing
 
@@ -78,46 +78,6 @@ personal license (in the environment variable `SYMBOLICA_LICENSE`) permits
 normal operation, and without one the restricted mode limits generation to
 one worker and one Symbolica core. [Symbolica and licensing](symbolica-and-licensing.md) explains the
 cases and how to request a personal license.
-
-## Native libraries and glibc
-
-On Linux, every native library records the glibc versions it needs, and the
-dynamic loader refuses it on an older glibc. The wheels need glibc 2.28 or
-newer. An installation from source links against the glibc of the machine
-that builds it. The native libraries built from a checkout with the
-repository's own toolchain need glibc 2.38 or newer. `ldd --version` shows the
-glibc of a system.
-
-pyAmpliCol checks this before it loads its extension. If the running glibc
-lacks a version the extension needs, the import stops with
-`NativePlatformError`, a `DependencyError`, instead of the loader's raw
-message:
-
-```text
-pyamplicol.api.errors.NativePlatformError: Native library
-.../pyamplicol/_rusticol.so needs the ELF version GLIBC_2.38, which this
-process's glibc 2.36 does not define. Run it on a Linux system or container
-whose glibc defines it (glibc 2.38 or newer); `ldd --version` shows the glibc
-release. Or build pyAmpliCol's native libraries from source on this host so
-that they link against its glibc (see 'Native libraries and glibc' in
-docs/user/installation.md).
-```
-
-The error carries the same facts as attributes: `library`, `missing` (the
-glibc versions the running glibc does not define), `required` (the newest
-glibc release among them) and `found` (the running release). A
-process that does not run on glibc, for example on musl, is named as such.
-The remedy is either a system or container with a new enough glibc, or an
-[installation from source](#install-from-source) on this machine, which links
-against its own glibc.
-
-C, C++ and Fortran programs that link the one-loop SDK library
-`librusticol_loop_sdk.so` meet the same requirement without the Python
-check. Linking on an older glibc fails with an undefined reference such as
-``__isoc23_strtol@GLIBC_2.38``; a program linked on a newer glibc and run on
-an older one stops before `main` with ``version `GLIBC_2.38' not found``.
-Define `RUSTICOL_VIRTUAL_SHARED` when you compile a C or C++ client to get the
-error at compile time instead ([C, C++, Fortran and Rust](native-apis.md)).
 
 ## GMP, MPFR and MPC in the wheels
 
@@ -167,20 +127,53 @@ machine with a newer glibc cannot build; `pyamplicol.host-wheel=true` builds a
 wheel for the glibc of the building machine. The build runs in an isolated
 environment: `pip` fetches the pinned build tools itself.
 
-### Build a wheel from a checkout and run the loop examples
+### Build a release wheel, or work on pyAmpliCol
 
-The published wheels are built in a manylinux 2.28 container by the release
-tooling of the repository; the [development documentation](../development/README.md#build-a-release-wheel-from-a-checkout)
-describes that build. To try such a wheel, install it alone in a fresh
-environment (`python -m pip install dist/pyamplicol-*.whl`) and run the
-one-loop examples as [Examples](examples-gallery.md#one-loop-walkthroughs)
-describes.
+The published wheels are built in a manylinux 2.28 container; that build, the
+contributor installation (`just dev-install`) and the test suite are in the
+[development documentation](../development/README.md#install-from-a-checkout).
+A wheel built that way is installed alone in a fresh environment
+(`python -m pip install dist/pyamplicol-*.whl`).
 
-## Contributor installation
+## Native libraries and glibc
 
-The installation for working on pyAmpliCol itself (`just dev-install`, the
-test suite, the developer builds) is described in the
-[development documentation](../development/README.md).
+On Linux, every native library records the glibc versions it needs, and the
+dynamic loader refuses it on an older glibc. The wheels need glibc 2.28 or
+newer. An installation from source links against the glibc of the machine
+that builds it. The native libraries built from a checkout with the
+repository's own toolchain need glibc 2.38 or newer. `ldd --version` shows the
+glibc of a system.
+
+pyAmpliCol checks this before it loads its extension. If the running glibc
+lacks a version the extension needs, the import stops with
+`NativePlatformError`, a `DependencyError`, instead of the loader's raw
+message:
+
+```text
+pyamplicol.api.errors.NativePlatformError: Native library
+.../pyamplicol/_rusticol.so needs the ELF version GLIBC_2.38, which this
+process's glibc 2.36 does not define. Run it on a Linux system or container
+whose glibc defines it (glibc 2.38 or newer); `ldd --version` shows the glibc
+release. Or build pyAmpliCol's native libraries from source on this host so
+that they link against its glibc (see 'Native libraries and glibc' in
+docs/user/installation.md).
+```
+
+The error carries the same facts as attributes: `library`, `missing` (the
+glibc versions the running glibc does not define), `required` (the newest
+glibc release among them) and `found` (the running release). A
+process that does not run on glibc, for example on musl, is named as such.
+The remedy is either a system or container with a new enough glibc, or an
+[installation from source](#install-from-source) on this machine, which links
+against its own glibc.
+
+C, C++ and Fortran programs that link the one-loop SDK library
+`librusticol_loop_sdk.so` meet the same requirement without the Python
+check. Linking on an older glibc fails with an undefined reference such as
+``__isoc23_strtol@GLIBC_2.38``; a program linked on a newer glibc and run on
+an older one stops before `main` with ``version `GLIBC_2.38' not found``.
+Define `RUSTICOL_VIRTUAL_SHARED` when you compile a C or C++ client to get the
+error at compile time instead ([C, C++, Fortran and Rust](native-apis.md)).
 
 ## Common installation issues
 
@@ -205,12 +198,6 @@ module through its Python:
 . .venv/bin/activate
 python -m pyamplicol --help
 ```
-
-### `NativePlatformError`: a native library needs a newer glibc
-
-The system's glibc is older than a native library needs. See
-[Native libraries and glibc](#native-libraries-and-glibc) for the message and
-the two remedies.
 
 ### Generated native driver cannot find `rusticol-config`
 

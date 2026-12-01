@@ -58,8 +58,8 @@ pyamplicol evaluate artifacts/tree
 ```
 
 The same process at one loop in QCD, on the shipped `loop_sm` model. The
-restriction `no_widths` sets the top width to zero, which the default real
-on-shell scheme needs:
+restriction `no_widths` sets every width to zero, which the default real
+on-shell mass scheme needs for a top quark in the Born:
 
 ```sh
 pyamplicol generate "g g > t t~ [QCD]" artifacts/loop --model loop_sm \
@@ -72,6 +72,11 @@ pyamplicol evaluate artifacts/loop
 | 0     | QCD^6                 | +0.5328865751873291 | -0.25843080806497853 | ...
 | 1     | QCD^6                 | +0.5397029038756515 | -0.2663560099297908  | ...
 ```
+
+Both are summed over helicities and colors, averaged over those of the
+incoming particles, with the couplings included; the one-loop values are at
+$$\mu_R^2 = s$$. A tree-level request is generated at leading color unless it
+asks otherwise, as `--color-accuracy full` does here ([Color](user/color.md)).
 
 ## Where to go next
 

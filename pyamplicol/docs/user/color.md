@@ -22,8 +22,8 @@ The exact definitions of every accuracy are on
 
 | `color.accuracy` | What is kept | Use it for |
 |---|---|---|
-| `lc` (default for trees) | the highest power of $$N_c$$ in the color matrix; amplitudes at $$N_c = 3$$ | event generation with color flows, the fastest evaluation |
-| `nlc` | the two highest powers of $$N_c$$ | a cheaper approximation to full color |
+| `lc` (default for trees) | the highest power $$N_c^P$$ of the color matrix; amplitudes at $$N_c = 3$$ | event generation with color flows, the fastest evaluation |
+| `nlc` | the powers down to $$N_c^{P-2}$$, with $$N_c^P$$ the highest | a cheaper approximation to full color |
 | `full` (default for one loop) | the exact color sum | physics results and comparisons with other programs |
 | `strict-lc` | the leading term of the formal expansion in $$1/N_c$$ | studies of the color expansion, at tree level |
 | `strict-nlc` | the three leading terms of that expansion | the same, one order further |
@@ -89,9 +89,10 @@ only. Selection is explained on
 At `lc` and `nlc` the color matrix is built with a symbolic $$N_c$$ and
 truncated, while the amplitudes keep their values at $$N_c = 3$$, including
 the $$-1/N_c$$ of every $$\mathrm{U}(1)$$ piece of the Fierz identity that
-joins quark lines. LC keeps the highest power $$N_c^P$$ of each matrix entry,
-NLC also $$N_c^{P-1}$$ and $$N_c^{P-2}$$; for a process with quark lines NLC
-keeps the exact coefficient of each entry that reaches that order.
+joins quark lines. With $$N_c^P$$ the highest power of the whole color matrix,
+LC keeps the terms of order $$N_c^P$$ and NLC those down to $$N_c^{P-2}$$; for
+a process with quark lines NLC keeps the exact coefficient of every entry
+whose highest power is at least $$N_c^{P-2}$$.
 
 This is an approximation of the color matrix, not an expansion of the
 result: the LC value of `u d > u d` is above the full one, and color
@@ -169,10 +170,13 @@ FFT contraction, and every execution mode other than `compiled`.
 
 A one-loop request is generated at full color unless you ask otherwise.
 `lc` and `nlc` are served for QCD corrections on a model that declares its
-formal $$N_c$$, such as the shipped `loop_sm`; there they are a projection on
-the leading powers of each squared coupling order. QED and mixed corrections
-at LC or NLC are refused with the key `lc-electroweak-corrections`; strict
-accuracies and graded output are refused for one-loop requests. The accuracy
+formal $$N_c$$, such as the shipped `loop_sm`. There they already expand in
+$$1/N_c$$ as `strict-lc` and `strict-nlc` do at tree level, each squared
+coupling order at its own leading power, which is why the strict accuracies
+and graded output are refused for one-loop requests
+([Correlation and color conventions](../reference/correlation-conventions.md#one-loop)).
+QED and mixed corrections at LC or NLC are refused with the key
+`lc-electroweak-corrections`. The accuracy
 is asked for the same way at one loop as at tree level: `--color-accuracy`,
 `color.accuracy` in a run card, or a `ColorConfig` in Python.
 [One-loop matrix elements](one-loop.md) explains color at one loop.
@@ -230,7 +234,7 @@ direct contraction. Measure before you rely on it.
 Two tuning settings change speed and memory, never results:
 `color.adjoint_dense_max_gluons` (default 12), above which the automatic
 basis prefers the trace basis, and `color.fused_selector_max_sectors`
-(default 128), the number of color sectors up to which an auxiliary lane for
+(default 128), the number of color sectors up to which an auxiliary path for
 helicity selection is built. Both are listed in the
 [Run card](configuration.md).
 

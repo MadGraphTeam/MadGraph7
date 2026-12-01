@@ -140,7 +140,7 @@ explains it.
 : A typed error for a request pyAmpliCol does not serve correctly, named by a short key (`coloured-width`) and given with a remedy. [Refusals and errors](refusals-and-errors.md)
 
 **representative**
-: The one stored process that serves every channel differing from it only by the order of the incoming or of the outgoing particles. [Processes](../user/processes.md)
+: The generated subprocess of a process group, which serves its members. (A stored process also serves every channel that differs from it only by the order of the incoming or of the outgoing particles: [Processes](../user/processes.md).) [Process grouping](../user/process-grouping.md)
 
 **rescue policy**
 : A ladder of precision levels that evaluates again the points whose accuracy estimate misses a target (Python only, `VirtualRescuePolicy`). [Numerical stability](../user/one-loop-stability.md#rescue-policy)

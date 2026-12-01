@@ -9,8 +9,8 @@ description: "What every shipped run card, script and native program shows, and 
 
 The package ships run cards, Python scripts, phase-space points, model files
 and native programs. This page says what each one shows and how to run it.
-The commands assume the copy of step 1 and the environment where pyAmpliCol
-is installed.
+The commands assume the copy made in [Copy, list and run](#copy-list-and-run)
+and the environment where pyAmpliCol is installed.
 
 ## Copy, list and run
 
@@ -25,7 +25,10 @@ pyamplicol examples list
 `examples list` prints the name, the action and a one-line description of
 every card; `--json` gives the same list for scripts. Run a card by its file
 name, `pyamplicol CARD.toml`: the card says the action
-([the primary example](#the-primary-example-p-p--z-j-j) runs four).
+([the primary example](#the-primary-example-p-p--z-j-j) runs four). A card
+used for another action than its own takes the action explicitly,
+`pyamplicol ACTION --card CARD.toml` (or `pyamplicol CARD.toml ACTION`), as
+the generation and profile cards below do.
 
 An evaluation, check or profile card reads the artifact that its generation
 card wrote, so run the generation first. A generation card stops if its
@@ -59,7 +62,7 @@ tree-level amplitudes: p_p_to_z_j_j_8 (g g > Z g g)
 
 | Card | What it shows |
 |---|---|
-| `generate_pp_zjj_from_ufo_sm.toml` | a JSON model, multiparticles, compiled execution; seven representatives cover every channel, and `g g > Z g g`, which has no tree-level amplitude, is skipped |
+| `generate_pp_zjj_from_ufo_sm.toml` | a JSON model, multiparticles, compiled execution; seven stored processes cover every channel, and `g g > Z g g`, which has no tree-level amplitude, is skipped |
 | `evaluate_total.toml` | the summed matrix element, with a parameter card (`data/model_parameters.json`) and a reordered process expression |
 | `evaluate_resolved.toml` | every helicity and color flow, and their sum |
 | `benchmark.toml` | the time per point of one color flow summed over helicities |
@@ -81,7 +84,7 @@ Each card generates a small process; inspect the result with
 | `builtin_sm_heft.toml` | `g g > H g g` in the shipped scalar HEFT model, one effective insertion (`HIG = 1`) |
 | `builtin_sm_on_the_fly.toml` | an on-the-fly (OTF) artifact, which builds its evaluators at the first evaluation |
 | `builtin_sm_eager.toml` | the eager execution mode, which is deprecated |
-| `process_set_mixed_multiplicity.toml` | named 2 → 2 and 2 → 3 processes in one artifact |
+| `process_set_mixed_multiplicity.toml` | named $$2 \to 2$$ and $$2 \to 3$$ processes in one artifact |
 | `external_ufo_sm.toml` | a UFO model loaded from its directory; it runs the model's Python code, so use it only for models you trust |
 | `external_json_scalars.toml`, `external_json_scalar_gravity.toml` | JSON models with scalars, a contact interaction and a massless spin-2 particle |
 
@@ -127,7 +130,7 @@ phase-space point and shows the time and memory this takes; the profile then
 times batches of 128 points. A prepared state can be saved and loaded by a
 later program ([Saving an OTF warm cache](generation-modes-and-evaluators.md#saving-an-otf-warm-cache)).
 
-## Execution modes and LC layouts on `u u~ > Z + 6g`
+## Execution modes and LC layouts on `u u~ > Z 6*g`
 
 These cards are performance workloads: the process has 720 LC color flows.
 Run each as a generation, then a profile:
@@ -199,7 +202,7 @@ run it.
 Every generated tree-level artifact contains standalone drivers in its `API/`
 directory, for Python, C, C++, Fortran and Rust. Each loads the artifact,
 evaluates the resolved values at a stored point, and checks their sum against
-the total:
+the total. On the artifact of the primary example, `artifacts/pp_zjj`:
 
 ```sh
 python artifacts/pp_zjj/API/python/check_standalone.py \
@@ -214,7 +217,7 @@ a C++ and a Fortran program, `make -C native correlated` the correlated ones,
 and `make -C native loop` the one-loop client.
 [C, C++, Fortran and Rust](native-apis.md) explains them.
 
-## See also
+## Where next
 
 - [Quick start: tree level](quick-start.md)
 - [Command line](command-line-interface.md)

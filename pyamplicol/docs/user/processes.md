@@ -27,7 +27,7 @@ d d~ > Z g g
 
 Names are case-insensitive. A process has one incoming particle (a decay) or
 two (a scattering). A repeated particle may be written once with a count,
-`3*scalar_0`. A trailing bracket, a coupling-order limit or a `/` veto is read
+`g g > 3*g`. A trailing bracket, a coupling-order limit or a `/` veto is read
 as an [MG5_aMC annotation](#mg5_amc-process-syntax).
 
 One artifact can hold several requests, each with an optional name:
@@ -41,8 +41,14 @@ entries = [
 ```
 
 On the command line, the first process is an argument and each further one
-an option, `--process 'u u~ > Z g g'`; each `--name`, in order, names one
-process. In Python,
+an option; each `--name`, in order, names one process:
+
+```sh
+pyamplicol generate 'u u~ > Z g' artifacts/uu_z --model built-in-sm \
+  --process 'u u~ > Z g g' --name uu_Zg --name uu_Zgg
+```
+
+In Python,
 pass a `ProcessSet` of `ProcessRequest.parse(expression, name=...)`
 ([Python](python-api.md)).
 
@@ -177,10 +183,11 @@ pyamplicol model processes 'p p > z j j' --model built-in-sm \
 
 It runs the generation's own planning, with the execution mode, color accuracy,
 selections, coupling orders, grouping and every filter, and refuses what the
-generation would refuse, with the same error. Its `entries` are the processes
-the artifact stores; with flavor grouping, `served` lists the processes served
-through a stored one ([Process grouping](process-grouping.md)). For a one-loop
-request, `skipped` lists the Born-less processes the request skips. Options of the
+generation would refuse, with the same error. It prints the counts and the
+lists; with `--json`, `entries` are the processes the artifact stores, `served`
+the processes served through a stored one by flavor grouping
+([Process grouping](process-grouping.md)), and, for a one-loop request,
+`skipped` the Born-less processes the request skips. Options of the
 generation that `model processes` does not have go in `--set`, for example
 `--set evaluator.execution_mode=compiled` for a UFO model without prepared
 kernels.
@@ -238,8 +245,10 @@ decay chains, `$` and `$$` s-channel exclusions, `@N` tags, and `==` or `>` on
 amplitude orders. A translated setting that the run card, an option or `--set`
 gives another value is refused with a `ProcessSyntaxConflict` naming both.
 Several process entries must carry the same annotations, since the settings
-apply to the whole run. A plain `ProcessRequest` takes plain expressions only
-and refuses annotations, naming the translation.
+apply to the whole run. A `ProcessRequest` (`ProcessRequest.parse`) takes
+plain expressions only and refuses annotations (`madloop-syntax`), naming the
+translation: give an annotated expression to `generate` as a string, or the
+setting in the `RunConfig`.
 
 What a one-loop request returns, and how loop-induced members of a mixed
 request are served (`process.loop_induced`), is on
@@ -410,8 +419,10 @@ selected = runtime.evaluate([point], helicities=[helicity], color_flows=[flow])
 ```
 
 The resolved values (`evaluate_resolved`) carry the same IDs and sum to the
-value of `evaluate`. Their components, and `runtime.physics.helicity_ids`,
-are listed in the stored process's order: select by ID, not by position. Color flows can be selected at leading color
+value of `evaluate`. Inside each ID the legs follow the order you requested,
+but the list `runtime.physics.helicity_ids` and the components of
+`evaluate_resolved` stay in the stored process's order: select by ID, not by
+position. Legs in IDs are counted from 1. Color flows can be selected at leading color
 only; [Evaluating matrix elements](runtime-and-selectors.md) explains the
 selectors.
 
@@ -437,19 +448,11 @@ what a member returns and the parameters it cannot follow.
 - An alias of a request names one concrete process. A request with an alias
   that expands to several concrete processes is refused before anything is
   written.
+- `inspect` alone does not resolve a permuted expression or a group member:
+  give the ID, or add `--full-physics`.
 
-## Failure guide
-
-| Message or symptom | Cause | Remedy |
-|---|---|---|
-| several candidate IDs are listed | the expression matches more than one stored process, or more than one group member | select the intended ID |
-| no process matches | the artifact does not hold these particles, or a particle crossed `>` | run `pyamplicol inspect ARTIFACT` and correct the selector |
-| `inspect process selector ... add --full-physics` | `inspect` alone does not resolve permuted expressions or members | use the ID, or add `--full-physics` |
-| wrong number of momenta per point | the point does not follow the selector's particle order | follow `runtime.physics.external_particles` |
-| unknown helicity or flow ID | the ID was read from another order or process | read IDs from the runtime loaded with this selector |
-| color-flow selection refused | the artifact is not at leading color | select helicities only, or generate at leading color |
-
-Every refusal key is listed on
+What an error at selection means, and its remedy, is on
+[Troubleshooting](troubleshooting.md#evaluation); every refusal key is on
 [Refusals and errors](../reference/refusals-and-errors.md).
 
 ## See also

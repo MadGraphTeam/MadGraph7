@@ -67,8 +67,9 @@ pyamplicol generate "p p > Z j j" artifacts/zjj --model built-in-sm \
 Generation takes a little while, because it builds and checks the evaluators
 once; evaluation is then fast. The request expands into all partonic
 channels. Channels that differ only by the order of the incoming or of the
-outgoing particles share one stored *representative*, so seven processes
-cover them all. The channel `g g > Z g g` has no tree-level amplitude and is
+outgoing particles share one stored process, so seven processes cover them
+all; the numbers keep a gap where a process is dropped
+([Processes](processes.md#multiparticles)), so the others keep their IDs. The channel `g g > Z g g` has no tree-level amplitude and is
 not generated. Without a color option, a tree-level process is generated at
 leading color (LC).
 
@@ -102,14 +103,12 @@ tables; the first two answer most questions:
 | `concrete process` | the particles in the order in which the process is stored |
 | `color` | the color accuracy: `lc`, `nlc` or `full` |
 | `helicities` | the helicity configurations, and in brackets how many are computed; the others vanish identically or are obtained from computed ones |
-| `color outputs` | the color flows of an LC process; one summed color result at NLC and full color |
-| `coverage (hel./color)` | `complete / complete` when every helicity and color flow can be selected at evaluation |
 
 Add `--process p_p_to_z_j_j_3` to see one process only, and `--full-physics`
 to list its particles, helicities, color flows and model parameters. The
 artifact is a directory: move it as a whole, never single files. It contains
 executable code, so load only artifacts you generated or got from a source
-you trust ([Artifacts and portability](artifacts-and-portability.md)).
+you trust ([Process artifacts and portability](artifacts-and-portability.md)).
 
 ## 4. Evaluate one subprocess
 
@@ -129,7 +128,9 @@ pyamplicol evaluate artifacts/zjj --process 'd d~ > g z g' \
 
 The value is the squared matrix element, summed over helicities and colors,
 averaged over those of the incoming particles, and with the symmetry factor
-of the two identical gluons. The stored process is
+of the two identical gluons. It is a leading-color value (step 2): to compare
+with MadGraph standalone or another exact color sum, generate with
+`--color-accuracy full` ([Color](color.md)). The stored process is
 `d d~ > z g g`; pyAmpliCol reorders the momenta to match it. You may reorder
 the particles within the incoming side and within the outgoing side, never
 move one across `>`; an expression that could mean several stored processes
@@ -162,7 +163,7 @@ pyamplicol evaluate artifacts/zjj --process 'd d~ > g z g' \
 The resolved values sum to the total of step 4. Each row is labeled by a
 helicity ID, with one helicity per particle in the order of `--process`, and
 an LC color-flow ID. Select either at evaluation, by ID or, for a color flow,
-by its number:
+by its number in the list of `inspect --full-physics`, counted from 1:
 
 ```sh
 pyamplicol evaluate artifacts/zjj --process 'd d~ > g z g' \
@@ -200,7 +201,8 @@ pyamplicol profile artifacts/zjj --process 'd d~ > g z g' \
 `profile` evaluates batches of 128 points for about one second and reports
 the time per point with its standard error, then a breakdown by stage.
 Without `--helicity` and `--color-flow` it times the workload the artifact is
-laid out for: at LC with the default layout, one color flow summed over
+laid out for: at LC with the default
+[flow layout](color.md#leading-color-flow-layouts), one color flow summed over
 helicities. Pass the same selectors as in your application to time exactly
 that ([Profiling](profiling-and-benchmarking.md)).
 
@@ -287,8 +289,9 @@ pyamplicol config resolve zjj.toml --set generation.workers=2
 ```
 
 It prints the requested configuration (your values on top of the defaults)
-and the effective one (what generation will use, for example
-`evaluator.execution mode` `auto` resolved to `recurrence`), and any
+and the effective one (what generation will use: for example the row
+`evaluator.execution mode` shows `auto` in the first and `recurrence` in the
+second), and any
 adjustment between them. Evaluation and profiling have cards too:
 `evaluate_total.toml` in the copied examples evaluates the artifact that
 `generate_pp_zjj_from_ufo_sm.toml` writes ([Examples](examples-gallery.md)). Every field is described in

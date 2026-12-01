@@ -26,7 +26,9 @@ JIT, suit most work; this page tells you when to choose otherwise.
 | `on-the-fly` (OTF) | a compact recipe; the evaluation for a selection is built at its first use | high-multiplicity LC work where one selection is evaluated many times |
 | `eager` | a list of calls to prepared model kernels | existing eager workflows only |
 
-The default, `auto`, takes `recurrence` for a tree-level request, `compiled`
+The default, `auto`, takes `recurrence` for a tree-level request (on a JSON or
+UFO model without a [prepared model](#prepared-models) that request is
+refused: pass `--execution-mode compiled` or prepare the model), `compiled`
 for strict or graded color ([Color](color.md#strict-expansion)), and the
 one-loop engine (recorded as `loop_recurrence`) for a one-loop request, which
 takes no other mode. Set the mode and the backend in the `[evaluator]` table
@@ -212,7 +214,8 @@ The assembly backend writes Symbolica's assembly evaluator. Like C++, it is
 mainly a backend of the compiled mode and is tied to the machine's target.
 
 Where an artifact can go after generation is shown by `inspect` as its
-`target`: `portable-64le` for a compiled artifact with JIT at level 1 or 2,
+`target`: `portable-64le` (any 64-bit little-endian host, x86-64 or AArch64)
+for a compiled artifact with JIT at level 1 or 2,
 and for recurrence and on-the-fly artifacts built on a prepared model with JIT kernels;
 the machine's target for JIT levels 0 and 3, C++ and assembly.
 [Process artifacts and portability](artifacts-and-portability.md) explains
@@ -238,24 +241,18 @@ pyamplicol generate "g g > g g" artifacts/otf_gg_gg --model built-in-sm \
 ```
 
 ```python
-import sys
-
 from pyamplicol import Runtime
-from pyamplicol.reporting import close_progress_sink, progress_sink
 
-point = ((500.0, 0.0, 0.0, 500.0), (500.0, 0.0, 0.0, -500.0),
-         (500.0, 300.0, 0.0, 400.0), (500.0, -300.0, 0.0, -400.0))
+point = [[500, 0, 0, 500], [500, 0, 0, -500],
+         [500, 300, 0, 400], [500, -300, 0, -400]]
 runtime = Runtime.load("artifacts/otf_gg_gg")
-flow = runtime.physics.color_flows[0]
-progress = progress_sink("auto", stream=sys.stderr)
-try:
-    result = runtime.warm_up((point,), color_flows=(flow,), n_cores=2,
-                             progress=progress)
-finally:
-    close_progress_sink(progress)
+flow = runtime.physics.color_flow_ids[0]
+result = runtime.warm_up([point], color_flows=[flow], n_cores=2)
 print(result.already_warm, result.warmed_query_count)
 # False 16
 ```
+
+The 16 queries built are the 16 helicities of the flow.
 
 - The batch holds exactly one point, and `precision` is 16; anything else is
   refused.
@@ -305,19 +302,19 @@ later program (here the artifact `artifacts/otf_gg_gg` of the warm-up above):
 ```python
 from pyamplicol import Runtime
 
-point = ((500.0, 0.0, 0.0, 500.0), (500.0, 0.0, 0.0, -500.0),
-         (500.0, 300.0, 0.0, 400.0), (500.0, -300.0, 0.0, -400.0))
+point = [[500, 0, 0, 500], [500, 0, 0, -500],
+         [500, 300, 0, 400], [500, -300, 0, -400]]
 runtime = Runtime.load("artifacts/otf_gg_gg")
-selection = {"color_flows": (runtime.physics.color_flow_ids[0],)}
-runtime.warm_up((point,), **selection)
+selection = {"color_flows": [runtime.physics.color_flow_ids[0]]}
+runtime.warm_up([point], **selection)
 runtime.save("gg.otf-cache")
 
 restored = Runtime.load("artifacts/otf_gg_gg")
 restored.load_cache("gg.otf-cache")
-report = restored.warm_up((point,), **selection)
+report = restored.warm_up([point], **selection)
 print(report.already_warm, report.warmed_query_count)
 # True 0
-print(restored.evaluate((point, point), **selection)[0].real)
+print(restored.evaluate([point, point], **selection)[0].real)
 # 1.4225140273605525
 ```
 
@@ -355,7 +352,7 @@ selected_color_sector_ids = [0]           # keep one color sector
 `selected_color_sector_ids` are zero-based sectors of the generation's
 leading-color plan, ordered by `reference_color_order`; they are not the
 one-based flow numbers of `--color-flow`. `selected_source_helicities` maps
-leg labels to helicities. `inspect` then reports the coverage as `selected`
+leg labels, counted from 1 (`"1"`, `"2"`, ...), to helicities. `inspect` then reports the coverage as `selected`
 and the runtime selectors as `generation-specialized`. Take the shipped
 cards `benchmark_z6g_generation_specialized_*.toml` as worked examples
 rather than guessing sector numbers.
@@ -378,7 +375,7 @@ The numerical checks are set in `[generation.validation]`:
 | `seed` | `12345` | seed of the sample points |
 | `relative_tolerance`, `absolute_tolerance` | `1e-12`, `1e-300` | agreement required |
 | `post_build_validation` | `false` | reopen the written artifact and evaluate it again |
-| `max_resolved_components` | `1000000` | post-build, compiled mode: components checked one by one; above, one slice; `null`: all |
+| `max_resolved_components` | `1000000` | in the post-build validation of the compiled mode, the most components checked one by one; above it one slice is checked; `null`: all |
 
 Post-build validation (`--post-build-validation`) is off because it can cost
 more than the generation of a large process. For a one-loop request it also

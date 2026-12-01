@@ -239,8 +239,8 @@ Such a member is recorded with basis `exact-loop-flavor` and factor 1, and its
 value is bitwise the representative's at the permuted momenta, correlations
 included. A permuted process is folded only when the declared correlations are
 closed under its permutation (with the initial legs swapped,
-$$\mathbf{T}_1 \cdot \mathbf{T}_2$$ needs $$\mathbf{T}_2 \cdot \mathbf{T}_1$$
-too); otherwise
+$$\mathbf{T}_1 \cdot \mathbf{T}_3$$ needs $$\mathbf{T}_2 \cdot \mathbf{T}_3$$
+too; correlation legs are counted from 1); otherwise
 it is generated on its own. Every other process is generated on its own as
 well: a substitution the proof refuses (`u` for `s`, whose charges differ),
 a request with an explicit alias, and every charge-conjugate subprocess, which
@@ -248,11 +248,11 @@ one-loop grouping does not relate whatever `process.consider_charge_conjugation`
 says.
 
 A mapped process (a member, an alias or a permuted expression) is selected as
-its own process. Its helicity IDs, its leading-color flows and the ordinals
-that `color_flows=` takes are those of a separate artifact of that
-expression, and every evaluation call, resolved and selected ones included,
-returns what that artifact would. When the request fixed or capped color
-sectors so that the mapped process would publish other flows, an ordinal is
+its own process. Its helicity IDs and its leading-color flows, with their
+positions in its lists, are those of a separate artifact of that expression,
+and every evaluation call, resolved and selected ones included, returns what
+that artifact would. When the request fixed or capped color sectors so that
+the mapped process would publish other flows, a flow given by its position is
 refused with a `CompatibilityError`; select the flow by ID. The numerical
 analysis is refused for one-loop requests (`process-group-analysis`).
 
@@ -265,13 +265,11 @@ with each other and merges the groups it relates. Routed flavor-blind members
 are not compared: loading one evaluates its representative.
 
 Each representative is compared with the earlier ones that kept their own
-group and have the same particle types and color accuracy. The candidate leg
-mappings are the profile mappings, then the conjugated ones, then a fallback
-that pairs legs by type and PDG code. Both subprocesses are evaluated in
+group and have the same particle types and color accuracy, under the leg
+mappings their flavor profiles allow. Both subprocesses are evaluated in
 binary64 at three on-shell phase-space points, with every external model
-parameter other than masses and widths varied by a factor in $$[0.9, 1.1]$$
-that depends only on its name, the point and the seed. Every resolved
-component (per helicity and per color flow or color component) is compared
+parameter other than masses and widths varied by a factor in $$[0.9, 1.1]$$.
+Every resolved component (per helicity and per color flow or color component) is compared
 through the mapping:
 
 | Rule | Value |
@@ -281,7 +279,6 @@ through the mapping:
 | one common ratio at the three points | relative $$10^{-9}$$, imaginary part at most $$10^{-9}$$ of its modulus |
 | recorded factor | the simplest rational number within relative $$10^{-9}$$ |
 | `--only-unit-multiplier` | only factor 1 is accepted |
-| seed | `20260917`, recorded in the map |
 
 The first earlier group and mapping that pass absorb the subprocess, with basis
 `numerical`. A representative stays in its own group, with a warning, when it
@@ -406,28 +403,6 @@ conjugation and $$u \leftrightarrow d$$ turn into a `d`. Generating all 486
 subprocesses without `--flavor-blind` and analyzing them numerically finds the
 same 23 groups with factor 1, but takes much longer.
 
-## Limits
-
-- `--flavor-blind` at tree level is an assumption, and its warning comes from
-  a per-vertex check that can warn about a relation that holds.
-- A representative that turns out to have no tree-level amplitude is skipped,
-  and its members with it; the warning gives their number, not their names.
-- Tree-level correlations through a member are served only when the composed
-  permutation is the identity and the relation is not conjugated; other
-  selections are refused with an error naming the member and its
-  representative. One-loop members serve correlations with any permutation.
-- For conjugated members with several open quark lines, the reversed LC flow
-  IDs may list the lines in another order than a separate generation would;
-  values and selections agree.
-- The numerical analysis is a test at three binary64 points, not a proof. It
-  covers rational factors, leg permutations within each side and charge
-  conjugation with unchanged helicities; not CP relations or crossing.
-- Subprocesses generated with selected helicities or color flows are never
-  grouped numerically. Numerical relations do not shrink the artifact or the
-  UMAMI export.
-- An append to an artifact never reuses a public ID: an appended subprocess
-  named like a routed member is refused with `ProcessIdCollisionError`.
-
 ## The `process-groups.json` file
 
 Every artifact holds `process-groups.json` at its root, declared in
@@ -484,6 +459,28 @@ always generated. An append keeps the stored groups and adds the new
 subprocesses. The file is checked against its size and SHA-256 in
 `artifact.json` before a member is served; a file changed by hand is refused
 (restore it, or regenerate the artifact).
+
+## Limits
+
+- `--flavor-blind` at tree level is an assumption, and its warning comes from
+  a per-vertex check that can warn about a relation that holds.
+- A representative that turns out to have no tree-level amplitude is skipped,
+  and its members with it; the warning gives their number, not their names.
+- Tree-level correlations through a member are served only when the composed
+  permutation is the identity and the relation is not conjugated; other
+  selections are refused with an error naming the member and its
+  representative. One-loop members serve correlations with any permutation.
+- For conjugated members with several open quark lines, the reversed LC flow
+  IDs may list the lines in another order than a separate generation would;
+  values and selections agree.
+- The numerical analysis is a test at three binary64 points, not a proof. It
+  covers rational factors, leg permutations within each side and charge
+  conjugation with unchanged helicities; not CP relations or crossing.
+- Subprocesses generated with selected helicities or color flows are never
+  grouped numerically. Numerical relations do not shrink the artifact or the
+  UMAMI export.
+- An append to an artifact never reuses a public ID: an appended subprocess
+  named like a routed member is refused with `ProcessIdCollisionError`.
 
 ## See also
 
