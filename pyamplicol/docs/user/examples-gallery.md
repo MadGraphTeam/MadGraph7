@@ -217,8 +217,8 @@ make -C artifacts/pp_zjj/API/c run \
 The `cpp`, `fortran` and `rust` directories take the same `make` command.
 The `native/` directory holds hand-written programs: `make -C native` builds
 a C++ and a Fortran program, `make -C native correlated` the correlated ones,
-and `make -C native loop` the one-loop client. [C, C++, Fortran and
-Rust](native-apis.md) explains them.
+and `make -C native loop` the one-loop client.
+[C, C++, Fortran and Rust](native-apis.md) explains them.
 
 ## See also
 
