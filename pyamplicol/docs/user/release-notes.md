@@ -34,8 +34,14 @@ upgrade.
 ## 1.0.4
 
 Version 1.0.4 is the version of the `main` branch and is not yet published:
-`pip install pyamplicol` installs 1.0.3. So far it changes the documentation
-only.
+`pip install pyamplicol` installs 1.0.3.
+
+### Upgrading to 1.0.4
+
+Generate every artifact again. A 1.0.4 installation refuses an artifact
+written by 1.0.3 with a message that says so; prepared model bundles
+(`.pyamplicol-model`) of 1.0.3 keep working.
+{: .important }
 
 **Documentation.** The documentation is reorganized around what a user does:
 *Getting started* leads to a first tree-level and a first one-loop matrix
