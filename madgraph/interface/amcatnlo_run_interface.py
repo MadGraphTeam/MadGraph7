@@ -1750,8 +1750,10 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
         # Source that way) has no run_card loaded: the parent reads the card,
         # and RunCardNLO.write_include_file finds the process on disk.
         if isinstance(getattr(self, 'run_card', None), banner_mod.RunCardNLO):
-            # The resolved negative-weight settings (negweight_reduction).
-            if os.path.isfile(pjoin(self.me_dir, 'SubProcesses', 'subproc.mg')):
+            # The resolved negative-weight settings (negweight_reduction), which
+            # only MC@NLO runs use: other modes are not stopped by them.
+            if mode in ['aMC@NLO', 'noshower'] and \
+                    os.path.isfile(pjoin(self.me_dir, 'SubProcesses', 'subproc.mg')):
                 try:
                     self.set_negweight_carriers()
                 except ValueError as error:
@@ -1914,9 +1916,11 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
             elif shower.startswith('PYTHIA6'):
                 cite.cite('Torrielli:2010aw', 'MC@NLO matching to PYTHIA6')
             delta = bool(rc['mcatnlo_delta']) if 'mcatnlo_delta' in rc else False
+            # The resolved settings: the launch cites before they reach the
+            # run_card (compile, run).
             try:
-                folded = bool(rc['fold_tiling_on']) if 'fold_tiling_on' in rc else False
-            except (KeyError, TypeError, ValueError):
+                folded = self.negweight_settings()['fold_tiling']
+            except (KeyError, TypeError, ValueError, OSError):
                 folded = False
             if delta or folded:
                 cite.cite('Frederix:2020trv',
@@ -6249,7 +6253,8 @@ RESTART = %(mint_mode)s
         if all([os.path.exists(pjoin(self.me_dir, 'SubProcesses', p_dir, exe)) \
                 for p_dir in p_dirs]) and options['nocompile']:
             self.check_real_channels_nocompile(p_dirs,exe)
-            self.check_negweight_nocompile()
+            if exe == 'madevent_mintMC':
+                self.check_negweight_nocompile()
             return
 
         # rm links to lhapdflib/ PDFsets if exist

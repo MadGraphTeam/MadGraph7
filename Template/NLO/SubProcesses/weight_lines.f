@@ -372,18 +372,22 @@ c packed group lists, scale weights, and any optional legacy snapshots.
 ! sharing its radiation measure (unwgt_SV) and the other non-virtual
 ! terms (unwgt_noB), for learning the Born-spreading tables.
          integer, intent(in) :: nfolds
-         if(memory_enabled)call budget_weight_lines(size(pdg,1),max_contr,max_wgt,max_iproc,
+c (A parked store has no pdg, nor anything to budget.)
+         if(memory_enabled.and.allocated(pdg))call budget_weight_lines(size(pdg,1),
+     $        max_contr,max_wgt,max_iproc,
      $        max(nfolds,born_spread_fold_capacity),allocated(icontr_sum))
          if (.not.allocated(unwgt_B)) then
             allocate(unwgt_B(max_iproc,nfolds))
             allocate(unwgt_SV(max_iproc,nfolds))
             allocate(unwgt_noB(max_iproc,nfolds))
             born_spread_fold_capacity=nfolds
-         elseif (nfolds.gt.born_spread_fold_capacity) then
+         elseif (nfolds.gt.born_spread_fold_capacity .or.
+     $           size(unwgt_B,1).lt.max_iproc) then
+c (rows too: a store parked by a native cohort may have had none)
+            born_spread_fold_capacity=max(nfolds,born_spread_fold_capacity)
             call grow(unwgt_B)
             call grow(unwgt_SV)
             call grow(unwgt_noB)
-            born_spread_fold_capacity=nfolds
          endif
          unwgt_B=0d0
          unwgt_SV=0d0
@@ -392,9 +396,9 @@ c packed group lists, scale weights, and any optional legacy snapshots.
          subroutine grow(a)
          double precision, allocatable, intent(inout) :: a(:,:)
          double precision, allocatable :: temp(:,:)
-         allocate(temp(max_iproc,nfolds))
+         allocate(temp(max(max_iproc,size(a,1)),born_spread_fold_capacity))
          temp=0d0
-         temp(:,1:born_spread_fold_capacity)=a
+         temp(1:size(a,1),1:size(a,2))=a
          call move_alloc(temp,a)
          end subroutine grow
          end subroutine allocate_born_spread_lines
@@ -448,19 +452,23 @@ c unwgt
          temp2(1:max_iproc,1:max_contr)=unwgt
          call move_alloc(temp2,unwgt)
 c Born-spreading decomposition is allocated only while learning.
+c (copying the rows the arrays have, which may be fewer than max_iproc)
          if (allocated(unwgt_B)) then
             allocate(temp2(n_proc,born_spread_fold_capacity))
-            temp2(1:max_iproc,1:born_spread_fold_capacity)=unwgt_B
+            temp2=0d0
+            temp2(1:size(unwgt_B,1),1:size(unwgt_B,2))=unwgt_B
             call move_alloc(temp2,unwgt_B)
          endif
          if (allocated(unwgt_SV)) then
             allocate(temp2(n_proc,born_spread_fold_capacity))
-            temp2(1:max_iproc,1:born_spread_fold_capacity)=unwgt_SV
+            temp2=0d0
+            temp2(1:size(unwgt_SV,1),1:size(unwgt_SV,2))=unwgt_SV
             call move_alloc(temp2,unwgt_SV)
          endif
          if (allocated(unwgt_noB)) then
             allocate(temp2(n_proc,born_spread_fold_capacity))
-            temp2(1:max_iproc,1:born_spread_fold_capacity)=unwgt_noB
+            temp2=0d0
+            temp2(1:size(unwgt_noB,1),1:size(unwgt_noB,2))=unwgt_noB
             call move_alloc(temp2,unwgt_noB)
          endif
 c parton_pdf

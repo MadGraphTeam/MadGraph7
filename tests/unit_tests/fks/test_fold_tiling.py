@@ -52,6 +52,26 @@ class TestFoldTiling(unittest.TestCase):
         self.assertIn('automatic folding chooses 2 2 1 (  4 folds)', out)
 
 
+@unittest.skipUnless(shutil.which('gfortran'), 'requires gfortran')
+class TestProbeRows(unittest.TestCase):
+    def test_probe_rows_regrow_after_parked_native_stores(self):
+        # vector_size > 1: the fold-tiling probes run after the MINT0 cohorts
+        # have parked their weight-line stores (max_iproc 0); the
+        # Born-spreading rows must regrow with the first contribution.
+        with tempfile.TemporaryDirectory(prefix='mg5_probe_rows_') as tmp:
+            executable = Path(tmp) / 'check_probe_rows'
+            result = subprocess.run(
+                [shutil.which('gfortran'), '-O0', '-fcheck=all', '-ffixed-line-length-none',
+                 str(TEMPLATE / 'mc_context_memory.f90'), str(TEMPLATE / 'weight_lines.f'),
+                 str(ROOT / 'tests/input_files/check_weight_lines_probe_rows.f90'),
+                 '-o', str(executable)], cwd=tmp, capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            result = subprocess.run([str(executable)], cwd=tmp, capture_output=True,
+                                    text=True, timeout=60)
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertIn('PASS probe rows', result.stdout)
+
+
 class TestNegweightSettings(unittest.TestCase):
     """The run_card's negweight_reduction (and #BornSpreading,
     #FoldTilingProbes of FKS_params.dat)."""
@@ -145,6 +165,41 @@ class TestNegweightSettings(unittest.TestCase):
                                                     negweight_reduction='1')),
                          (1, True, [1, 1, 1], 0, False))
 
+    def include_settings(self, card, fks_params):
+        """The negative-weight settings of the run_card.inc that card writes
+        into the Source directory of a process with this FKS_params.dat."""
+        import re
+        with tempfile.TemporaryDirectory() as temporary:
+            me_dir = Path(temporary)
+            for d in ('Cards', 'Source', 'SubProcesses/P0_test'):
+                (me_dir / d).mkdir(parents=True)
+            (me_dir / 'SubProcesses' / 'subproc.mg').write_text('P0_test\n')
+            (me_dir / 'Cards' / 'FKS_params.dat').write_text(fks_params)
+            shutil.copy(ROOT / 'Template/NLO/Source/run.inc', me_dir / 'Source' / 'run.inc')
+            card.write_include_file(str(me_dir / 'Source'))
+            text = (me_dir / 'Source' / 'run_card.inc').read_text()
+        return tuple(re.search(r'%s\s*=\s*(\S+)' % name, text).group(1)
+                     for name in ('BORN_SPREADING', 'FOLD_AUTO_MAX', 'FOLD_TILING_ON'))
+
+    def test_include_of_a_card_without_path(self):
+        # A card loaded from a banner has no path: the include file still
+        # carries the settings of the process it is written for.
+        import madgraph.various.banner as banner
+        card = banner.RunCardNLO()
+        self.assertEqual(self.include_settings(card, '#BornSpreading\n.false.\n'),
+                         ('.FALSE.', '0', '.FALSE.'))
+        card.set('negweight_reduction', '0', user=True)
+        self.assertEqual(self.include_settings(card, '#BornSpreading\n.true.\n'),
+                         ('.TRUE.', '0', '.FALSE.'))
+        card.set('negweight_reduction', 'auto', user=True)
+        self.assertEqual(self.include_settings(card, '#BornSpreading\nauto\n'),
+                         ('.TRUE.', '64', '.TRUE.'))
+        # Settings that only MC@NLO refuses (before it compiles) do not stop
+        # the other modes: the include then has standard MC@NLO.
+        card.set('negweight_reduction', '8', user=True)
+        self.assertEqual(self.include_settings(card, '#FKSSectorLearning\n.true.\n'),
+                         ('.FALSE.', '0', '.FALSE.'))
+
     def test_loonly_processes_do_not_fold(self):
         with tempfile.TemporaryDirectory() as temporary:
             lo = Path(temporary) / 'P0_lo'
@@ -173,26 +228,64 @@ class TestNegweightSettings(unittest.TestCase):
                     self.settings(text)
 
     def test_older_run_cards(self):
-        # Their old defaults (folding 1,1,1, born_spreading True) are the
-        # default 1.
-        s = self.settings(folding=[1, 1, 1], born_spreading=True)
-        self.assertEqual((self.summary(s), s['warnings']), ((1, True, [1, 1, 1], 0, False), []))
-        # Other values replace the default, as the number of folds they amount to.
+        # Their born_spreading says nothing (False was main's default, True
+        # this branch's earlier one): it is ignored.
+        for spread in (False, True):
+            s = self.settings(folding=[1, 1, 1], born_spreading=spread)
+            self.assertEqual((self.summary(s), s['warnings']), ((1, True, [1, 1, 1], 0, False), []))
+        # A folding other than 1, 1, 1 gives the number of folds ...
         s = self.settings(folding=[2, 2, 1], born_spreading=False)
-        self.assertEqual(self.summary(s), (4, False, [2, 2, 1], 0, True))
+        self.assertEqual(self.summary(s), (4, True, [2, 2, 1], 0, True))
         self.assertEqual(len(s['warnings']), 1)
-        self.assertEqual(self.summary(self.settings(born_spreading=False)),
-                         (0, False, [1, 1, 1], 0, False))
         self.assertEqual(self.summary(self.settings(folding=[8, 1, 1])),
                          (8, True, [2, 2, 2], 0, True))
         with self.assertRaisesRegex(ValueError, 'folding = 8, 8, 2'):
             self.settings(folding=[8, 8, 2])
-        # Any other negweight_reduction wins.
-        s = self.settings(folding=[2, 2, 1], negweight_reduction='8')
-        self.assertEqual(self.summary(s), (8, True, [2, 2, 2], 0, True))
-        self.assertIn('ignored', s['warnings'][0])
-        s = self.settings(born_spreading=False, negweight_reduction='auto')
-        self.assertEqual(self.summary(s), ('auto', True, 'auto', 64, True))
+        # ... unless the card sets negweight_reduction, which wins, 1 too.
+        for value, expected in (('8', (8, True, [2, 2, 2], 0, True)),
+                                ('1', (1, True, [1, 1, 1], 0, False)),
+                                ('auto', ('auto', True, 'auto', 64, True))):
+            with self.subTest(value=value):
+                s = self.settings(folding=[2, 2, 1], negweight_reduction=value)
+                self.assertEqual(self.summary(s), expected)
+                self.assertIn('ignored', s['warnings'][0])
+
+    def test_older_run_card_files_are_migrated(self):
+        # Checking a card moves an older folding into negweight_reduction and
+        # drops it, so that the card written back means the same.
+        import madgraph.various.banner as banner
+        card = banner.RunCardNLO(' 2, 2, 1 = folding\n False = born_spreading\n',
+                                 consistency=False)
+        card.migrate_negweight_folding()
+        self.assertEqual((card['negweight_reduction'], card['folding']), ('4', [1, 1, 1]))
+        self.assertIn('negweight_reduction', card.user_set)
+        self.assertNotIn('folding', card.user_set)
+        self.assertEqual(self.summary(self.settings(**{'negweight_reduction': '4'})),
+                         (4, True, [2, 2, 1], 0, True))
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / 'run_card.dat'
+            card.write(str(path))
+            text = path.read_text()
+        self.assertRegex(text, r'(?m)^\s*4\s*=\s*negweight_reduction\b')
+        self.assertNotRegex(text, r'(?m)=\s*folding\b')
+        # The card sets negweight_reduction: the folding is dropped.
+        card = banner.RunCardNLO(' 2, 2, 1 = folding\n 0 = negweight_reduction\n',
+                                 consistency=False)
+        card.migrate_negweight_folding()
+        self.assertEqual((card['negweight_reduction'], card['folding']), ('0', [1, 1, 1]))
+        card = banner.RunCardNLO(' 8, 8, 2 = folding\n', consistency=False)
+        with self.assertRaisesRegex(banner.InvalidRunCard, '128 folds'):
+            card.migrate_negweight_folding()
+
+    def test_born_spreading_entry_read_as_the_fortran_does(self):
+        # FKSParamReader reads it into a character variable (quotes are
+        # dropped) and takes any value starting with auto as auto.
+        for text, value in (("'auto'", 'auto'), ('automatic', 'auto'), ('"T"', True),
+                            ('.FALSE.', False), ("1*'auto'", 'auto')):
+            with self.subTest(text=text):
+                self.assertEqual(self.settings('#BornSpreading\n%s\n' % text,
+                                               negweight_reduction='1')['born_spreading'],
+                                 value != False)
 
     def test_summary_line(self):
         from madgraph.various.mcatnlo_shower import negweight_summary
@@ -306,6 +399,31 @@ class TestFoldStrings(unittest.TestCase):
             (grid / 'fold_choice.dat').write_text('2 x\n')
             with self.assertRaises(aMCatNLOError):
                 command.mint_fold_string(job)
+
+    def test_folded_runs_are_cited(self):
+        # The launch cites before the settings reach the run_card: it
+        # resolves them itself.
+        import madgraph.interface.common_run_interface as common_run
+
+        class Citations(object):
+            def __init__(self):
+                self.keys = []
+
+            def cite(self, key, why):
+                self.keys.append(key)
+
+        saved = common_run.citation
+        try:
+            with tempfile.TemporaryDirectory() as temporary:
+                for value, cited in (('1', False), ('8', True), ('auto', True)):
+                    with self.subTest(value=value):
+                        command = self.command(Path(temporary), value)
+                        command.proc_characteristics = {'loop_induced': False}
+                        common_run.citation = Citations()
+                        command.cite_nlo_run_options('aMC@NLO')
+                        self.assertEqual('Frederix:2020trv' in common_run.citation.keys, cited)
+        finally:
+            common_run.citation = saved
 
     def test_nocompile_needs_the_compiled_settings(self):
         from madgraph.interface.amcatnlo_run_interface import aMCatNLOError

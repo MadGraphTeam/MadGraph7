@@ -34,7 +34,8 @@ class TestSampledTiming(unittest.TestCase):
             'integer,parameter :: ndimmax=2,nintegrals=2\n'
             'integer :: ndim=2,imode=0,ifold(2)=1\n'
             'logical :: fixed_order=.false.\n'
-            'type evaluation_mode\nlogical :: all_folds=.false.\nend type\n'
+            'type evaluation_mode\nlogical :: all_folds=.false.,learning_probe=.false.,'
+            'fold_probe=.false.\nend type\n'
             'type(evaluation_mode) :: point_evaluation\n'
             'real(8) :: f(2)\ncontains\n' + routine +
             '\nsubroutine nextlexi(folds,indices,iret)\n'

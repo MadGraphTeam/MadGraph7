@@ -66,6 +66,9 @@ program check_fold_tiling
      ! a small one gains 25% (yes).
      call decide(64,[2000d0,400d0,1000d0,20d0],.true.,[1,1,1],'small gain')
      call decide(2,[200d0,60d0,100d0,20d0],.false.,[1,2,1],'capped, large gain')
+     ! A job whose signed integral is not positive (|weight| 120, 70
+     ! negative) is not folded, although its probes could cancel weight.
+     call decide(64,[100d0,60d0,20d0,10d0],.false.,[1,1,1],'signed integral not positive')
      ! A doubling from n to 2n folds must gain max(5%, 2% n).
      do i=0,5
         if (abs(fold_tiling_doubling_gain(i)-max(0.05d0,0.02d0*2**i)).gt.1d-12) &

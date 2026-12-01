@@ -290,9 +290,25 @@ contains
 !-----------------------------------------------------------------------
 ! Fit
 !-----------------------------------------------------------------------
+  logical function probe_in(np,parity)
+! Whether the np-th probe of a channel is in the set: parity 0 the even
+! probes, 1 the odd ones, 2 all, 3 and 4 the two halves of the odd ones
+! (np = 1 and 3 mod 4).
+    integer, intent(in) :: np,parity
+    select case(parity)
+    case(0,1)
+       probe_in=mod(np,2).eq.parity
+    case(3)
+       probe_in=mod(np,4).eq.1
+    case(4)
+       probe_in=mod(np,4).eq.3
+    case default
+       probe_in=.true.
+    end select
+  end function probe_in
+
   subroutine select_probes(ch,parity)
-! sel(k,t) for the probes of channel ch (parity 0: even probes, 1: odd
-! ones, 2: all).
+! sel(k,t) for the probes of channel ch in the set parity (probe_in).
     integer, intent(in) :: ch,parity
     integer :: p,np,k,j,t
     nsel=0
@@ -300,7 +316,7 @@ contains
     do p=1,nprobe
        if (probe_chan(p).ne.ch) cycle
        np=np+1
-       if (parity.lt.2.and.mod(np,2).ne.parity) cycle
+       if (.not.probe_in(np,parity)) cycle
        nsel=nsel+probe_nfl(p)
     enddo
     if (allocated(sel)) deallocate(sel)
@@ -310,7 +326,7 @@ contains
     do p=1,nprobe
        if (probe_chan(p).ne.ch) cycle
        np=np+1
-       if (parity.lt.2.and.mod(np,2).ne.parity) cycle
+       if (.not.probe_in(np,parity)) cycle
        do j=1,probe_nfl(p)
           k=k+1
           do t=0,ft_tiles-1
@@ -357,9 +373,10 @@ contains
 ! probes).
     integer, intent(in) :: min_probes
     integer, parameter :: nstart=4
-    integer :: ch,np,is,n,c,start,iq
+    integer :: ch,np,is,n,c,start,ihalf
     integer :: best(0:ft_tiles-1),trial(0:ft_tiles-1),std(0:ft_tiles-1)
-    double precision :: cbest,cost,learned_odd,std_odd,best_std,win_cost
+    integer :: learned_t(0:ft_tiles-1)
+    double precision :: cbest,cost,learned_odd,best_std,win_cost,cv_cost
     integer :: best_cfg
     logical :: win_learned,best_q
     integer(kind=8) :: seed
@@ -407,31 +424,23 @@ contains
           ! standard ones of all foldings with n folds (and their quarter-
           ! shift phi variants). Any of them serves every folding with n
           ! folds, so the one with the least negative weight is used by all.
-          call select_probes(ch,1)
-          learned_odd=selected_cost(n,best)
-          win_learned=.true.
-          win_cost=learned_odd
-          best_std=huge(1d0)
-          best_cfg=0
-          best_q=.false.
-          do c=1,ncfg
-             if (product(cfg_n(:,c)).ne.n) cycle
-             do iq=0,merge(1,0,cfg_n(3,c).eq.2)
-                call standard_tiles(cfg_n(:,c),iq.eq.1,std)
-                std_odd=selected_cost(n,std)
-                if (std_odd.lt.best_std) then
-                   best_std=std_odd
-                   best_cfg=c
-                   best_q=iq.eq.1
-                endif
-                if (std_odd.lt.win_cost) then
-                   win_cost=std_odd
-                   win_learned=.false.
-                   best=std
-                endif
-             enddo
+          ! The negative weight that this choice leaves, for the automatic
+          ! folding, is cross-validated: the winner on one half of the odd
+          ! probes is measured on the other half, both ways (the minimum
+          ! over the candidates on the probes that measure it would be
+          ! biased low).
+          learned_t=best
+          cv_cost=0d0
+          do ihalf=3,4
+             call select_probes(ch,ihalf)
+             call compete(n,learned_t,trial,win_cost,win_learned,best_std,best_cfg,best_q)
+             call select_probes(ch,7-ihalf)
+             cv_cost=cv_cost+selected_cost(n,trial)
           enddo
-          heldout(is,ch)=win_cost
+          call select_probes(ch,1)
+          learned_odd=selected_cost(n,learned_t)
+          call compete(n,learned_t,best,win_cost,win_learned,best_std,best_cfg,best_q)
+          heldout(is,ch)=cv_cost
           if (win_learned) then
              call select_probes(ch,2)
              call local_search(n,best,cost)
@@ -451,6 +460,43 @@ contains
     enddo
     fold_tiling_ready=.true.
   end subroutine fold_tiling_fit
+
+  subroutine compete(n,learned_t,winner,win_cost,win_learned,best_std,best_cfg,best_q)
+! On the selected probes, the learned partition learned_t against the
+! standard ones of all foldings with n folds and their quarter-shift phi
+! variants: the one with the least negative weight wins (winner, its cost
+! win_cost, whether it is the learned one), and the best standard one
+! (best_std, of folding best_cfg, quarter-shift if best_q).
+    integer, intent(in) :: n,learned_t(0:ft_tiles-1)
+    integer, intent(out) :: winner(0:ft_tiles-1),best_cfg
+    double precision, intent(out) :: win_cost,best_std
+    logical, intent(out) :: win_learned,best_q
+    integer :: c,iq,std(0:ft_tiles-1)
+    double precision :: std_cost
+    winner=learned_t
+    win_cost=selected_cost(n,learned_t)
+    win_learned=.true.
+    best_std=huge(1d0)
+    best_cfg=0
+    best_q=.false.
+    do c=1,ncfg
+       if (product(cfg_n(:,c)).ne.n) cycle
+       do iq=0,merge(1,0,cfg_n(3,c).eq.2)
+          call standard_tiles(cfg_n(:,c),iq.eq.1,std)
+          std_cost=selected_cost(n,std)
+          if (std_cost.lt.best_std) then
+             best_std=std_cost
+             best_cfg=c
+             best_q=iq.eq.1
+          endif
+          if (std_cost.lt.win_cost) then
+             win_cost=std_cost
+             win_learned=.false.
+             winner=std
+          endif
+       enddo
+    enddo
+  end subroutine compete
 
   subroutine fold_tiling_clear_probes
 ! The probes are not needed after the fit and the folding choice.
@@ -561,9 +607,16 @@ contains
        ! probes evaluated
        nfold(k)=neg(k)*dble(nrec)/dble(nodd)/dble(nattempted)
     enddo
+    ! (sigma/|sigma|)^2 measures no gain for a job whose signed integral is
+    ! not positive: it is not folded.
+    if (a.le.2d0*n) then
+       write(*,'(a)') ' Fold tiling: automatic folding: 1 fold (signed integral not positive)'
+       return
+    endif
     do k=0,kmax
-       ! folding cannot remove more negative weight than the job has
-       removed=min(nfold(0)-nfold(k),n)
+       ! folding cannot remove more negative weight than the job has, nor
+       ! more than its positive weight
+       removed=min(nfold(0)-nfold(k),n,a-n)
        an=a-2d0*removed
        ratio(k)=(a/an)**2
        fneg(k)=(n-removed)/an
@@ -621,7 +674,7 @@ contains
     do p=1,nprobe
        if (probe_chan(p).ne.ch) cycle
        np=np+1
-       if (parity.lt.2.and.mod(np,2).ne.parity) cycle
+       if (.not.probe_in(np,parity)) cycle
        count_probes=count_probes+1
     enddo
   end function count_probes

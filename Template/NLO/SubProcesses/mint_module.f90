@@ -1380,7 +1380,9 @@ contains
 ! accuracy estimate back over its target.
     if (imode.eq.0 .and. born_spread_learning) then
        if (iterations_done) born_spread_converged=.true.
-       if (born_spread_converged) then
+       ! (After a grid reset the latch is clear again, and step 0 needs its
+       ! minimum number of iterations on the new grids.)
+       if (born_spread_converged .and. nit_included.ge.min_it) then
           iterations_done=.true.
           if (born_spread_more_data .and. nit.lt.itmax .and. &
                born_spread_extra_iterations.lt.born_spread_max_extra_iterations) then
@@ -1754,6 +1756,9 @@ contains
           call reset_MC_grid  ! reset the grid for the integers
           if (fixed_order) call initplot  ! Also reset all the plots
           call setup_common
+          ! Step 0 starts over: its Born-spreading convergence too.
+          born_spread_converged=.false.
+          born_spread_extra_iterations=0
           bad_iteration=.false.
        else
           bad_iteration=.true.

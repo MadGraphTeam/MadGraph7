@@ -3633,14 +3633,16 @@ c various FKS configurations can be summed together.
      &     etoi(maxproc,fks_configs),maxproc_found
       common/cproc_combination/iproc_save,eto,etoi,maxproc_found
 c Only ordinary MINT0 points give Born-spreading rows (not learning probes).
-c Fold-tiling probes record the S weights of their folds the same way.
+c Fold-tiling probes record the S weights of their folds the same way. The
+c rows are sized by the subprocesses of the contributions, so only a point
+c with contributions sizes them (a parked native store has none).
+      if (icontr.eq.0) return
       collect_born_spread=(born_spread_learning.and.
      $     point_evaluation%integration).or.point_evaluation%fold_probe
       if (collect_born_spread) then
          nfolds=product(ifold(1:ndim))
          call allocate_born_spread_lines(nfolds)
       endif
-      if (icontr.eq.0) return
 c Find the contribution to sum all the S-event ones. This should be one
 c that has a soft singularity. We set it to 'i_soft'.
       i_soft=0

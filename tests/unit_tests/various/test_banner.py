@@ -1148,27 +1148,41 @@ class TestRunCard(unittest.TestCase):
         self.assertEqual((card['born_spreading_on'], card['fold_tiling_on']), (True, False))
 
     def test_nlo_folding_rejects_dressed_lepton_beams(self):
-        card = bannermod.RunCardNLO()
-        card.user_set.update(card)
+        """Folding needs event projection, which dressed-lepton beams lack: a
+        number of folds is refused for them, also one from an older run
+        card's folding; a card that sets negweight_reduction drops that."""
+        import madgraph.various.mcatnlo_shower as mcatnlo_shower
         for lpp in (-4, -3, 3, 4):
             for beam in (1, 2):
                 for folding in ([2, 1, 1], [1, 2, 1], [1, 1, 2]):
                     with self.subTest(lpp=lpp, beam=beam, folding=folding):
+                        card = bannermod.RunCardNLO()
                         card['lpp1'], card['lpp2'] = abs(lpp), -abs(lpp)
                         card['lpp%d' % beam] = lpp
                         card['pdlabel'] = 'emela'
-                        card['folding'] = folding
-                        with self.assertRaisesRegex(bannermod.InvalidRunCard,
-                                                    'Folding requires event projection'):
-                            card.check_validity()
-                        card['folding'] = [1, 1, 1]
+                        card.set('folding', folding, user=True)
                         card.check_validity()
+                        self.assertEqual((card['negweight_reduction'], card['folding']),
+                                         ('2', [1, 1, 1]))
+                        with self.assertRaisesRegex(ValueError, 'dressed-lepton'):
+                            mcatnlo_shower.negweight_settings(None, card)
+                        card.set('negweight_reduction', '1', user=True)
+                        self.assertFalse(mcatnlo_shower.negweight_settings(
+                            None, card)['born_spreading'])
+        card = bannermod.RunCardNLO()
+        card['lpp1'], card['lpp2'] = 3, -3
+        card['pdlabel'] = 'emela'
+        card.set('negweight_reduction', '0', user=True)
+        card.set('folding', [2, 2, 1], user=True)
+        card.check_validity()
+        self.assertEqual((card['negweight_reduction'], card['folding']), ('0', [1, 1, 1]))
         for beams in ((1, 1), (0, 0)):
             with self.subTest(beams=beams):
+                card = bannermod.RunCardNLO()
                 card['lpp1'], card['lpp2'] = beams
-                card['folding'] = [2, 2, 1]
+                card.set('folding', [2, 2, 1], user=True)
                 card.check_validity()
-    
+                self.assertEqual(card['negweight_reduction'], '4')
 
     def setUp(self):
         self.debugging = getattr(unittest, 'debug', False)

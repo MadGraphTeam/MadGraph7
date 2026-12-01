@@ -119,11 +119,12 @@ _FORTRAN_REAL = re.compile(
     r'([+-]?(?:\d+\.?\d*|\.\d+))(?:[eEdDqQ]([+-]?\d+)|([+-]\d+))?$')
 
 
-def _fks_param_items(path, name):
+def _fks_param_items(path, name, character=False):
     """The values of '#name' in an FKS_params.dat card as FKSParamReader
     reads them: the key is the first item of a record and its value the
-    first item of the next non-blank record, without a repeat count 'r*'.
-    Null values, which keep the previous one, are left out."""
+    first item of the next non-blank record, without a repeat count 'r*'
+    (and, read into a character variable, without quotes). Null values,
+    which keep the previous one, are left out."""
     if not path or not os.path.isfile(path):
         return
     with open(path) as card:
@@ -136,12 +137,14 @@ def _fks_param_items(path, name):
                     break
             else:
                 return
-            item = _list_directed_item(record)
+            item = _list_directed_item(record, character)
             repeat = re.match(r'(\d+)\*(.*)$', item)
             if repeat:
                 if int(repeat.group(1)) == 0:
                     raise ValueError('#%s has a zero repeat count: %r' % (name, item))
                 item = repeat.group(2)
+                if character:
+                    item = _list_directed_item(item, character)
             if item:
                 yield item
 
@@ -161,12 +164,14 @@ def read_fks_logical(path, name, default):
 
 
 def read_fks_choice(path, name, default='auto'):
-    """'#name' of an FKS_params.dat card that is 'auto' or a logical: returns
-    'auto', True or False. A repeated key takes its last value; any other
+    """'#name' of an FKS_params.dat card that is 'auto' or a logical, read
+    as FKSParamReader does (a character value, auto_or_logical): 'auto' for
+    a value starting with auto, else True or False for an optional '.' then
+    T or F, in either case. A repeated key takes its last value; any other
     value raises ValueError."""
     value = default
-    for item in _fks_param_items(path, name):
-        if item.lower() == 'auto':
+    for item in _fks_param_items(path, name, character=True):
+        if item.lower().startswith('auto'):
             value = 'auto'
             continue
         match = re.match(r'\.?([tTfF])', item)
@@ -241,10 +246,10 @@ def negweight_settings(fks_params, run_card, subprocess_dirs=()):
     folds. A number of folds that cannot be used raises ValueError, as do
     an explicit #BornSpreading .true. for dressed-lepton beams and
     unreadable cards; every message names its card. A run_card from before
-    negweight_reduction may set 'folding' or 'born_spreading': a value other
-    than their old default replaces the default negweight_reduction = 1 (as
-    the number it amounts to), with a warning. The run interface and
-    RunCardNLO (for the include file) both use it."""
+    negweight_reduction may set 'folding': other than 1, 1, 1 it gives the
+    number of folds, with a warning, unless the card sets
+    negweight_reduction. Its 'born_spreading' is ignored. The run interface
+    and RunCardNLO (for the include file) both use it."""
     def get(name, default):
         try:
             return run_card[name] if name in run_card else default
@@ -268,20 +273,18 @@ def negweight_settings(fks_params, run_card, subprocess_dirs=()):
         os.path.exists(os.path.join(d, 'parton_lum_0.f')) for d in subprocess_dirs)
     warnings = []
 
-    # Older run_cards: folding and born_spreading.
+    # An older run_card's folding (RunCardNLO.migrate_negweight_folding moves
+    # it into negweight_reduction when the card is checked): other than
+    # 1, 1, 1 it gives the number of folds, unless the card sets
+    # negweight_reduction, which wins. Its born_spreading says nothing on its
+    # own (False was main's default, True this branch's earlier one) and is
+    # ignored.
     source = 'negweight_reduction = %s' % reduction
-    spread_default = reduction != 0
-    old_spread = not ('born_spreading' in user_set and not get('born_spreading', True))
     old_folding = [int(f) for f in get('folding', [1, 1, 1])] \
         if 'folding' in user_set else [1, 1, 1]
-    if not old_spread or old_folding != [1, 1, 1]:
-        old = []
-        if not old_spread:
-            old.append('born_spreading = False')
-        if old_folding != [1, 1, 1]:
-            old.append('folding = %s' % ', '.join(map(str, old_folding)))
-        old = ' and '.join(old)
-        if reduction != 1:
+    if old_folding != [1, 1, 1]:
+        old = 'folding = %s' % ', '.join(map(str, old_folding))
+        if 'negweight_reduction' in user_set:
             warnings.append('%s in the run_card is ignored: negweight_reduction = %s '
                             'replaces it.' % (old, reduction))
         else:
@@ -290,13 +293,11 @@ def negweight_settings(fks_params, run_card, subprocess_dirs=()):
                 raise ValueError('%s in the run_card asks for %d folds, more than the %d '
                                  'possible: set negweight_reduction instead.'
                                  % (old, folds, NEGWEIGHT_MAX_FOLDS))
-            reduction = folds if folds >= 2 else int(old_spread)
-            spread_default = old_spread
+            reduction = folds
             source = old
-            warnings.append('%s in the run_card is used as negweight_reduction = %d%s; '
-                            'set negweight_reduction instead.'
-                            % (old, reduction, '' if old_spread or folds < 2 else
-                               ' without Born spreading'))
+            warnings.append('%s in the run_card is used as negweight_reduction = %d; '
+                            'set negweight_reduction instead.' % (old, folds))
+    spread_default = reduction != 0
 
     # Numbers of folds that cannot be used.
     if dressed and reduction != 'auto' and reduction >= 2:

@@ -32,13 +32,16 @@ Two expert entries in `Cards/FKS_params.dat` go with it:
 | `#BornSpreading` | `auto` | `auto` follows `negweight_reduction` (on unless it is 0); `.true.` or `.false.` overrides it |
 | `#FoldTilingProbes` | 200 | stencil probes per job, which learn the tiling and choose the automatic folding |
 
-The switch replaces the run-card entries `folding` and `born_spreading`,
-whose old defaults amount to the default 1. An older run card that still
-sets them works. A value other than their old default replaces
-`negweight_reduction = 1`, as the number of folds it amounts to, with a
-warning: `folding = 2, 2, 1` becomes 4 folds, and `born_spreading = False`
-without folding becomes 0. Any other value of `negweight_reduction` wins
-over them.
+The switch replaces the run-card entries `folding` and `born_spreading`.
+An older run card still works:
+- A `folding` other than `1, 1, 1` gives its number of folds, with a
+  warning: checking the card moves it into `negweight_reduction`
+  (`folding = 2, 2, 1` becomes 4), so a card written back means the same.
+  A card that sets `negweight_reduction` keeps that value, and the
+  `folding` entry is dropped.
+- `born_spreading` is ignored: `main` wrote `False` into every card, and
+  this branch's earlier versions `True`, so the entry says nothing about
+  what the user wanted.
 
 Folding is not available everywhere:
 - dressed-lepton beams (`lpp` = ±3, ±4) have no event projection, and no
@@ -134,11 +137,12 @@ folding.
 - **Weights.** During the last MINT0 iteration the job records the absolute
   and negative weight of its points.
 - **Probes.** The fold-tiling probes measure the negative weight that its S
-  events keep with n folds, on the held-out probes and with the partition
-  that n folds would use. A learned partition is refined on all probes
-  after its validation, so its held-out cost from before the refinement is
-  used. The probes are drawn like MINT0 points, so their averages estimate
-  the same integrals. They see neither the H events nor the separately
+  events keep with n folds, on the held-out probes. The partition that
+  wins on one half of them is measured on the other half, both ways, so
+  that picking the best of the candidates does not make the estimate look
+  better than it is. (A learned partition is refined on all probes only
+  after that.) The probes are drawn like MINT0 points, so their averages
+  estimate the same integrals. They see neither the H events nor the separately
   unweighted virtual residual, so the folding is credited only with what it
   can remove. For top pair and W+bb, about half of the negative S weight is
   virtual residual.
@@ -152,7 +156,9 @@ folding.
   the doubling must gain 2% per added evaluation, and at least 5%.
 - **Skipping.** A job is not probed, and does not fold, when cancelling all
   its negative S weight would not gain 5%. Processes with nearly positive S
-  events (Drell–Yan or top pair with Born spreading) then pay nothing.
+  events (Drell–Yan or top pair with Born spreading) then pay nothing. A
+  job whose signed integral is not positive does not fold either:
+  (σ/|σ|)² measures no gain for it.
 
 The choice is written to `fold_choice.dat` in the channel directory. The run
 interface passes it to MINT1 and to the generation jobs, including split
@@ -160,38 +166,39 @@ ones. MINT0's log shows the estimates, for example:
 
 ```text
  Negative weights: Born spreading T, automatic folding up to 64 folds, tiled folding T
- Fold tiling: automatic folding: foldable negative S weight 0.7663 of the negative weight; a doubling n -> 2n must gain max( 0.050, 0.020 n)
- Fold tiling: automatic folding:  1 folds, negative fraction 0.2453, relative efficiency 1.00000
- Fold tiling: automatic folding:  2 folds, negative fraction 0.2092, relative efficiency 1.30363
- Fold tiling: automatic folding:  4 folds, negative fraction 0.1850, relative efficiency 1.52940
- Fold tiling: automatic folding:  8 folds, negative fraction 0.1676, relative efficiency 1.70300
- Fold tiling: automatic folding: 16 folds, negative fraction 0.1577, relative efficiency 1.80615
- Fold tiling: automatic folding: 32 folds, negative fraction 0.1559, relative efficiency 1.82577
- Fold tiling: automatic folding: 64 folds, negative fraction 0.1537, relative efficiency 1.84885
+ Fold tiling: automatic folding: foldable negative S weight 0.7047 of the negative weight; a doubling n -> 2n must gain max( 0.050, 0.020 n)
+ Fold tiling: automatic folding:  1 folds, negative fraction 0.2038, relative efficiency 1.00000
+ Fold tiling: automatic folding:  2 folds, negative fraction 0.1713, relative efficiency 1.23157
+ Fold tiling: automatic folding:  4 folds, negative fraction 0.1473, relative efficiency 1.41812
+ Fold tiling: automatic folding:  8 folds, negative fraction 0.1255, relative efficiency 1.59928
+ Fold tiling: automatic folding: 16 folds, negative fraction 0.1321, relative efficiency 1.54303
+ Fold tiling: automatic folding: 32 folds, negative fraction 0.1269, relative efficiency 1.58736
+ Fold tiling: automatic folding: 64 folds, negative fraction 0.1163, relative efficiency 1.67822
  Fold tiling: automatic folding chooses 2 2 2 (  8 folds)
 ```
 
-This excerpt is from W+jet, job `P0_gu_vedep/GF2.0`.
-- About 77% of the job's negative weight is in S events that folding can
+This excerpt is from W+jet, job `P0_dxu_veepg/GF2.0` (seed 161803).
+- About 70% of the job's negative weight is in S events that folding can
   cancel; the rest is H events and the virtual residual.
-- Its efficiency grows by 30%, 17% and 11% with the doublings up to 8
+- Its efficiency grows by 23%, 15% and 13% with the doublings up to 8
   folds, more than the 5%, 5% and 8% they require.
-- 16 folds would gain 6% more, short of the 16% that this doubling
-  requires, and 64 folds 9%. The job folds 8 times.
+- Beyond 8 folds the estimates gain less than the doublings require: 16
+  folds even look worse than 8, which an out-of-sample estimate can show.
+  The job folds 8 times.
 
-Job `P0_ug_vedep/GF1.0` of the same run has 38% of its negative weight in
-foldable S events. It gains 15% and 7% up to 4 folds, then 4% from 4 to 8
-folds, short of 8%, so it folds 4 times.
+Most jobs of the run stop at 4 folds. Job `P0_ug_vedep/GF1.0`, for
+example, gains 24% and 12% up to 4 folds, then 6.5% from 4 to 8 folds,
+short of 8%.
 
 Every folding gives an unbiased result, so a choice affects only the
 efficiency and the CPU time, not the cross section. Its inputs are the
 job's own points, so the choice follows the seed.
 
-The estimate is slightly optimistic. The best of about ten candidate
-partitions is picked on the same held-out probes that measure it. On
-probes of pure noise, where no partition is better than another, this
-understates the negative weight by 3% with 2 folds and 6% with 4 folds.
-The required gains leave room for this.
+Measuring the winner of about ten candidate partitions on the probes that
+picked it would understate the negative weight. On probes of pure noise,
+where no partition is better than another, it did so by 3% with 2 folds
+and 6% with 4 folds. The cross-validation over the two halves of the
+held-out probes removes that bias, at the price of a little more noise.
 
 ## Measured effect
 
@@ -222,7 +229,7 @@ both batches, and `auto` gives the events of `1` where no job folds.
 | 4 | 16.37% | 10.30% | 0.731 | 1.72 | all 4 |
 | 8 | 15.57% | 8.53% | 0.705 | 2.60 | all 8 |
 | 16 | 15.37% | 8.23% | 0.694 | 4.57 | all 16 |
-| `auto` | 16.19% | 9.88% | 0.725 | 1.97 | 2: 3, 4: 28, 8: 5 |
+| `auto` | 16.25% | 10.00% | 0.727 | 1.91 | 2: 4, 4: 27, 8: 5 |
 
 **Z+jet**
 
@@ -231,7 +238,7 @@ both batches, and `auto` gives the events of `1` where no job folds.
 | 1 | 21.39% | 20.54% | 1 | 1 | – |
 | 4 | 16.76% | 11.67% | 0.743 | 2.05 | all 4 |
 | 8 | 16.04% | 9.87% | 0.707 | 3.37 | all 8 |
-| `auto` | 16.68% | 11.47% | 0.738 | 2.33 | 2: 23, 4: 104, 8: 16, 16: 1 |
+| `auto` | 16.66% | 11.41% | 0.738 | 2.10 | 2: 25, 4: 102, 8: 16, 16: 1 |
 
 **t-channel single top**
 
@@ -239,7 +246,7 @@ both batches, and `auto` gives the events of `1` where no job folds.
 |---:|---:|---:|---:|---:|---|
 | 1 | 27.38% | 1.97% | 1 | 1 | – |
 | 4 | 26.92% | 0.28% | 0.966 | 2.34 | all 4 |
-| `auto` | 27.35% | 1.91% | 0.998 | 1.06 | 1: 11, 2: 1 |
+| `auto` | 27.35% | 1.91% | 0.998 | 1.02 | 1: 11, 2: 1 |
 
 **W+bb**
 
@@ -247,7 +254,7 @@ both batches, and `auto` gives the events of `1` where no job folds.
 |---:|---:|---:|---:|---:|---|
 | 1 | 14.62% | 5.43% | 1 | 1 | – |
 | 4 | 13.80% | 3.64% | 0.967 | 3.82 | all 4 |
-| `auto` | 14.54% | 4.98% | 0.989 | 1.00 | 1: 9, 2: 2, 4: 1 |
+| `auto` | 14.60% | 5.13% | 0.994 | 1.04 | 1: 10, 2: 1, 4: 1 |
 
 For W+bb the CPU column compares the second and third seeds only. In the
 first seed of every run, MadLoop's one-time initialisation adds about
@@ -259,23 +266,24 @@ first seed of every run, MadLoop's one-time initialisation adds about
 |---:|---:|---:|---:|---:|---|
 | DY 1 | 3.26% | 0.08% | 1 | 1 | – |
 | DY 4 | 3.29% | 0.01% | 0.997 | 2.33 | all 4 |
-| DY `auto` | 3.26% | 0.08% | 1 | 0.98 | 1: 24 |
+| DY `auto` | 3.26% | 0.08% | 1 | 1.02 | 1: 24 |
 | tt̄ 1 | 19.58% | 1.58% | 1 | 1 | – |
 | tt̄ 4 | 19.18% | 0.62% | 0.966 | 2.41 | all 4 |
-| tt̄ `auto` | 19.58% | 1.58% | 1 | 0.99 | 1: 15 |
+| tt̄ `auto` | 19.58% | 1.58% | 1 | 1.00 | 1: 15 |
 
 The results show the following:
 - **Where folding helps, `auto` buys fewer events for CPU at the rate of
-  the uniform foldings.** W+jet needs 27.5% fewer events for 1.97 times the
+  the uniform foldings.** W+jet needs 27.3% fewer events for 1.91 times the
   CPU, between exactly 4 (26.9% fewer for 1.72) and 8 folds (29.5% fewer
-  for 2.60). Z+jet needs 26.2% fewer for 2.33 times the CPU. Most jobs fold 4
+  for 2.60). Z+jet needs 26.2% fewer for 2.10 times the CPU, a little more
+  than exactly 4 folds save for about the same CPU. Most jobs fold 4
   times; the ones with the most foldable negative weight fold 8 times. The
   saving in events outweighs the extra CPU once processing an event
   downstream (shower, detector simulation, analysis) costs more than about
-  1.6 (W+jet) to 2.7 (Z+jet) times its generation.
+  1.4 (W+jet) to 2.1 (Z+jet) times its generation.
 - **Where folding does not help, `auto` spends nothing.** Drell–Yan and
   top pair give the same events as `1`: no job is probed or folded. Over
-  the three seeds, single top folds 1 of its 12 jobs twice, and W+bb 3 of
+  the three seeds, single top folds 1 of its 12 jobs twice, and W+bb 2 of
   12. Exactly 4 folds cost these processes 2.3 to 2.4 times the CPU, and
   W+bb, whose real emission dominates its CPU, 3.8 times, for at most 3.4%
   fewer events.
@@ -293,8 +301,8 @@ in their cohorts with the same tiles. One seed (271828), 10,000 events:
 
 | Process | `negweight_reduction` | `vector_size` | σ (pb) | Negative events | Negative S events | Jobs by folds |
 |---|---|---:|---:|---:|---:|---|
-| W+jet | `auto` | 1 | 5840 ± 30 | 16.29% | 10.10% | 2: 1, 4: 10, 8: 1 |
-| W+jet | `auto` | 4 | 5843 ± 36 | 16.62% | 10.74% | 2: 1, 4: 9, 8: 2 |
+| W+jet | `auto` | 1 | 5848 ± 30 | 16.49% | 10.53% | 2: 2, 4: 9, 8: 1 |
+| W+jet | `auto` | 4 | 5853 ± 36 | 16.45% | 10.66% | 2: 1, 4: 8, 8: 3 |
 | W+jet | 4 | 4 | 5843 ± 36 | 16.38% | 10.49% | 4: all |
 | Drell–Yan | `auto` | 1 | 2266 ± 8 | 3.35% | 0.11% | 1: 8 |
 | Drell–Yan | `auto` | 4 | 2263 ± 7 | 3.53% | 0.11% | 1: 8 |
