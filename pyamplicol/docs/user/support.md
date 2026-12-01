@@ -29,8 +29,9 @@ native interfaces pass the release tests on it.
 
 Each release is built and tested once: the release workflow installs every
 wheel into a clean environment and exercises the Python interface and the
-C, C++, Fortran and Rust consumers. Publication uploads exactly these tested
-files to PyPI, without rebuilding them. The workflow runs are under
+C, C++, Fortran and Rust consumers. It also compares reference physics values
+with an independent Fortran physics oracle. Publication uploads exactly these
+tested files to PyPI, without rebuilding them. The workflow runs are under
 [Actions](https://github.com/MadGraphTeam/pyamplicol/actions), the source of
 each release under [Tags](https://github.com/MadGraphTeam/pyamplicol/tags).
 
