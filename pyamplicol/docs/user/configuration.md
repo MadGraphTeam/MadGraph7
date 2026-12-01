@@ -105,11 +105,10 @@ error: unknown configuration field 'evaluation.redution';
 
 ## Paths
 
-A relative path in a run card is read from the directory of the card. When a
-command also has a card, the relative paths of its command-line options and
-`--set` overrides are read from the card's directory too; without a card,
-from the current directory. A card and the files it names can therefore move
-together.
+A relative path in a run card is read from the directory of the card; the
+relative paths of command-line options and `--set` overrides are read from
+the current directory, with or without a card. A card and the files it names
+can therefore move together.
 
 The path fields are `model.source` (when it is a path), `model.cache_dir`,
 `generation.output`, `evaluation.artifact`, `evaluation.momenta`,

@@ -42,9 +42,8 @@ pyAmpliCol may then lower a setting to what the host or the Symbolica
 license allows; `config resolve` shows each such adjustment. An unknown
 field is an error.
 
-Relative paths in a run card are read from the card's folder. When a card is
-given, relative paths on the command line are read from the card's folder
-too; without a card, from the working directory.
+Relative paths in a run card are read from the card's folder; relative paths
+on the command line, `--set` values included, from the working directory.
 
 In the tables, `--[no-]name` stands for the pair `--name` and `--no-name`.
 Under an option stands the run-card field it sets: the same setting can come

@@ -101,9 +101,9 @@ pyamplicol config template pyamplicol.toml
 ```
 
 Relative paths in a run card are read from the card's folder, so a copied
-workspace keeps working. When you give a card, relative paths on the command
-line (the artifact, `--momenta`, ...) are read from the card's folder too.
-Without a card they are read from the working directory.
+workspace keeps working. Relative paths on the command line (the artifact,
+`--momenta`, `--set` values, ...) are read from the working directory, with
+or without a card.
 
 ### One card, the action on the command line
 
