@@ -1,273 +1,193 @@
 ---
-title: "Process Grouping"
-nav_order: 3.5
-parent: "Configuration"
+title: Process grouping
+parent: Guides
+nav_order: 3
+description: "Find subprocesses with equal matrix elements, generate one per flavor class, and read the process-group map of an artifact."
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Process grouping
 
-A multiprocess request such as `p p > j j j j` expands into many subprocesses,
-but many of them have the same matrix element once their legs are relabelled.
-In the built-in Standard Model with five massless flavours, the 486
-subprocesses of `p p > j j j j` fall into 23 classes. Within a class, all
-subprocesses are related by a permutation of quark flavours, and possibly by
-charge conjugation.
-pyAmpliCol records such relations in the artifact, can skip generating the
-redundant subprocesses, can find relations numerically, and exports the
-skipped subprocesses to UMAMI through their representative.
+A multiparticle request such as `p p > j j j j` expands into many
+subprocesses, and many of them have the same matrix element once their
+flavors are relabeled. In the built-in Standard Model with five massless
+flavors, the 486 subprocesses of `p p > j j j j` fall into 23 classes.
+pyAmpliCol records such relations in every artifact (the generated process
+directory), can generate one subprocess per class and serve the others through
+it, and can find relations numerically.
 
-| Mechanism | What it does | Status of the relation | Generated subprocesses |
-| --- | --- | --- | --- |
-| Every generation | Writes `process-groups.json`; each subprocess is its own group | Identity | All |
-| `--flavor-blind` | Keeps one representative per flavour class, records the others as its members | Trees: **assumed**, with a warning when the model may break it; one loop: exact ([below](#one-loop-virtual-artifacts)) | Representatives only |
-| `--analyze-process-groups numerical`, `pyamplicol group-processes` | Merges generated subprocesses whose resolved components agree up to a rational factor | Tested numerically at three points | All, unchanged |
-| UFO conserved-charge filter | Drops expansion candidates that cannot have a tree amplitude | Exact | Not applicable |
+| Mechanism | What it does | The relation is | Subprocesses generated |
+|---|---|---|---|
+| every generation | writes `process-groups.json`, each subprocess its own group | the identity | all |
+| `--flavor-blind` | generates one representative per flavor class and serves the other members through it | assumed at tree level (with a warning where the model may break it); exact at one loop | representatives only |
+| `--analyze-process-groups numerical`, `pyamplicol group-processes` | merges generated subprocesses whose components agree up to a rational factor | tested at three points | all, unchanged |
 
-The sections below define the relation, explain how candidate subprocesses
-and leg mappings are found, and describe each mechanism, the file format and
-the UMAMI export. A [worked example](#worked-example-p-p--j-j-j-j) with
-`p p > j j j j` closes the page.
+Dropping subprocesses that cannot have an amplitude because they violate a
+conserved charge is part of the expansion, on
+[Processes](processes.md#conserved-charges-in-ufo-expansion).
 
 ## The relation between two subprocesses
 
-A group has one **representative**, which is always a generated subprocess,
-and any number of **members**. Each member carries a relation to the
-representative:
+A group has one **representative**, always a generated subprocess, and any
+number of **members**. A member's matrix element is the representative's at
+permuted momenta, times a factor:
 
-```text
-ME_member(p[0], ..., p[n-1]) = factor * ME_representative(q[0], ..., q[n-1])
-q[r] = p[permutation[r]]
-```
+$$
+\mathrm{ME}_{\mathrm{member}}(p_0, \dots, p_{n-1}) = c\,\mathrm{ME}_{\mathrm{rep}}(q_0, \dots, q_{n-1}) ,
+\qquad q_r = p_{\pi(r)} .
+$$
 
-- Legs are counted from 0 in the public order of the process expression,
-  incoming legs first. Momenta are four-vectors in that order.
-- `permutation[r]` is the member leg that plays the role of representative leg
-  `r`. This is the convention of `ProcessAlias.particle_permutation` and of
-  the UMAMI momentum permutation.
-- A permutation never moves a leg across `>`. It may exchange the two incoming
-  legs, as between `d g > d g` and `g u > u g`.
-- `factor` is a signed rational number: the simplest rational within the
-  comparison tolerance of the measured ratio. `--flavor-blind` records factor 1; a
-  flavour-blind member gets another factor only when its group is later merged
-  numerically. A member that was not generated is evaluated through its
-  representative and must have a positive factor; a map that would give one a
-  non-positive factor is rejected when it is written.
-- `conjugated` marks a relation that includes charge conjugation (see
-  [Charge conjugation](#charge-conjugation)).
-- Helicities follow the legs: the member's helicity on leg `permutation[r]`
-  equals the representative's helicity on leg `r`. This also holds for
-  conjugated relations.
+- Legs are counted from 0 in the order of the process expression, incoming
+  legs first. $$\pi(r)$$, the field `permutation`, is the member leg that
+  plays the role of representative leg $$r$$; this is also the convention of
+  `ProcessAlias` and of the UMAMI export.
+- A permutation never moves a leg across `>`; it may exchange the two
+  incoming legs, as between `d g > d g` and `g u > u g`.
+- $$c$$, the field `factor`, is a rational number. Flavor-blind generation
+  records 1. A member that is not generated needs $$c > 0$$.
+- `conjugated` marks a relation that includes
+  [charge conjugation](#charge-conjugation).
+- Helicities follow the legs: the member's helicity on leg $$\pi(r)$$ is the
+  representative's helicity on leg $$r$$.
 
-For example, the relation between `u u~ > d u d~ u~` and its representative
-`d d~ > d u d~ u~` has permutation `[0, 1, 3, 2, 5, 4]`:
+For example, `u u~ > d u d~ u~` is related to `d d~ > d u d~ u~` by
+$$\pi = (0, 1, 3, 2, 5, 4)$$: representative leg 2, the outgoing `d`, takes
+the momentum of member leg 3, the outgoing `u`. The relabeling is
+$$u \leftrightarrow d$$ on every leg.
 
-```text
-ME(u u~ > d u d~ u~)(p0, p1, p2, p3, p4, p5)
-    = ME(d d~ > d u d~ u~)(p0, p1, p3, p2, p5, p4)
-```
+## Which subprocesses are related
 
-Representative leg 2 (the outgoing `d`) takes the momentum of member leg 3
-(the outgoing `u`), so the relabelling is `u <-> d`, applied to every leg.
+### Particle types
 
-## Particle types
-
-A relabelling may only exchange particles that the dynamics cannot tell
-apart. pyAmpliCol summarises everything a relabelling must preserve in a
-**particle type**:
+A relabeling may only exchange particles that the dynamics cannot tell
+apart. pyAmpliCol compares them through their **particle type**:
 
 | Component | Meaning |
-| --- | --- |
-| spin | `2S+1`: 1 for scalars, 2 for fermions, 3 for vectors |
-| colour | dimension of the SU(3) representation: 1, 3 or 8 (triplet and antitriplet are not distinguished) |
+|---|---|
+| spin | $$2S+1$$: 1 for scalars, 2 for fermions, 3 for vectors |
+| color | dimension of the SU(3) representation: 1, 3 or 8 |
 | mass | the name of the mass parameter, or `ZERO` |
 | width | the name of the width parameter, or `ZERO` |
 | self-conjugate | whether the particle is its own antiparticle |
 
-A particle and its antiparticle share one type. Masses and widths are compared
-by **parameter name**, after compile-time resolution. A parameter that the
-model or its restriction fixes to zero at compile time counts as `ZERO`. Two
-different parameters with equal numerical values are never identified.
+A particle and its antiparticle share a type. Masses and widths are compared
+by parameter name after the restriction is applied: a parameter the
+restriction sets to zero counts as `ZERO`, and two different parameters with
+equal values are never identified. In the built-in Standard Model `d`, `u`,
+`s`, `c` and `b` share one type and the top has its own. In the shipped
+`sm.json` with its default restriction, the `b` (`MB`) and the top have their
+own types; the massless charged leptons and the neutrinos share one.
 
-Examples:
+### Flavor profiles
 
-- Built-in SM: `d`, `u`, `s`, `c` and `b` share one type (massless fermion
-  triplet), and the top quark has its own (`mass_6`, `width_6`).
-- Shipped `sm.json`, default restriction: `d`, `u`, `s` and `c` share one
-  type. The `b` quark (`MB`) and the top (`MT`, `WT`) each have their own.
-- In `sm.json`, the massless leptons `e-` and `mu-` and the three neutrinos all
-  have the same type (massless colour-singlet fermion), while `ta-` (`MTA`)
-  has its own. `W+` and `W-` share a type. The photon and the `Z` do not,
-  because the `Z` mass and width differ from `ZERO`.
+Equal types are not enough: a flavor must be renamed the same way on every
+leg where it appears. Each flavor $$f$$ of a subprocess has a **profile**, the
+numbers of initial particles, initial antiparticles, final particles and final
+antiparticles of that flavor. Two subprocesses are related by a flavor
+relabeling exactly when they have the same number of incoming legs and the
+same collection of (type, profile) pairs. So `d d~ > u u~` and `d d~ > d d~`,
+which have equal types, are never related: the second has a $$t$$-channel
+diagram the first lacks, and their profiles differ. The leg permutation is
+read off by pairing legs of equal type and profile.
 
-The sorted list of particle types of each side is the **coarse key** of a
-subprocess. Only subprocesses with equal coarse keys are ever compared.
+### Charge conjugation
 
-## Flavour profiles
+Charge conjugation replaces every particle by its antiparticle. By default
+(`--consider-charge-conjugation`), two subprocesses are also related when one
+matches the conjugate of the other, as `u~ g > u~ g g g` and `d g > d g g g`.
+In a conjugated relation helicities move with the legs unchanged, and
+leading-color (LC) flow words are relabeled and reversed, because every quark
+line runs the other way.
 
-Equal types are necessary but not sufficient. The relabelling must also be
-**consistent**: a flavour must be renamed the same way on every leg where it
-appears. pyAmpliCol describes each flavour `f` of a subprocess by its
-**profile**, the four counts
-
-```text
-profile(f) = (initial particles, initial antiparticles,
-              final particles,   final antiparticles)
-```
-
-Self-conjugate particles are counted as particles. Two subprocesses are
-related by a type-preserving flavour relabelling exactly when they have the
-same number of incoming legs and the same multiset of `(type, profile)` pairs.
-
-### Why sorting by PDG code fails
-
-**A related pair that a positional pairing breaks.** Compare
-`u u~ > d u d~ u~` with `d d~ > d u d~ u~`:
-
-| Subprocess | profile of `u` | profile of `d` |
-| --- | --- | --- |
-| `u u~ > d u d~ u~` | (1, 1, 1, 1) | (0, 0, 1, 1) |
-| `d d~ > d u d~ u~` | (0, 0, 1, 1) | (1, 1, 1, 1) |
-
-The `(type, profile)` multisets agree, so the relabelling `u <-> d` relates
-the two. Ordering each side by type, then profile, then flavour, and pairing
-the ordered legs gives the permutation `[0, 1, 3, 2, 5, 4]` shown above.
-Sorting each side by signed PDG code instead pairs the incoming `u` with the
-incoming `d`, but the outgoing `u` with the outgoing `u`. No relabelling does
-that, and evaluating the representative at those momenta computes a different
-function.
-
-**An unrelated pair that a type-only comparison merges.** `d d~ > u u~` and
-`d d~ > d d~` have the same particle types on each side. The first has only
-the s-channel gluon exchange. The second also has the t-channel exchange and
-the interference between the two. Their profiles differ: in `d d~ > u u~`,
-`d` has `(1, 1, 0, 0)` and `u` has `(0, 0, 1, 1)`, while in `d d~ > d d~`, `d`
-has `(1, 1, 1, 1)`. `--flavor-blind` therefore never puts them in one class.
-
-When several flavours of a subprocess share a type and a profile (`s` and `c`
-in `d d~ > s c s~ c~`), each pairing of them is a valid leg mapping. The first
-mapping pairs them by increasing `|PDG|`. The numerical analysis tries every
-such mapping, then every conjugated one.
-
-## Charge conjugation
-
-Charge conjugation replaces every particle by its antiparticle, which
-exchanges the particle and antiparticle entries of each profile. With
-`--consider-charge-conjugation` (the default), two subprocesses are also
-related when one matches the conjugate of the other. Examples are
-`u~ g > u~ g g g` and `d g > d g g g`, or `d u~ > d u u~ u~` and
-`d u~ > d d d~ u~`. The relation is stored with `"conjugated": true`, and it
-means:
-
-- helicity values move with the legs **unchanged**: no helicity is flipped;
-- leading-colour (LC) flow words are relabelled and **reversed**, because
-  every quark line runs in the opposite direction.
-
-Charge conjugation with unchanged helicities is a symmetry of vector-like
-interactions such as QCD and QED. It is not a symmetry of chiral couplings
-such as those of the `W` and `Z`. Relations that also need a helicity flip
-(CP-type relations) are not pursued. For example, `u d~ > W+ a` and
-`d u~ > W- a` have equal helicity-summed matrix elements by CP, but their
-helicity components differ, so the numerical analysis never groups them.
-`--flavor-blind` does put them in one class, with a warning that a chiral
-electroweak vertex breaks charge conjugation.
-
+Conjugation with unchanged helicities is a symmetry of vector-like
+interactions such as QCD and QED, not of the chiral W and Z couplings.
+Relations that also flip helicities (CP) are not pursued.
 `--no-consider-charge-conjugation` (`process.consider_charge_conjugation =
-false`) disables conjugated relations. The setting only matters together with
-`--flavor-blind` or the numerical analysis, and only at tree level: one-loop
-flavour grouping does not relate charge-conjugate subprocesses yet (see
-[One-loop artifacts](#one-loop-virtual-artifacts)).
+false`) turns conjugated relations off. It matters only with `--flavor-blind`
+or the numerical analysis, and only at tree level.
 
-## Flavour-blind generation
+## Flavor-blind generation
 
 `--flavor-blind` (`process.flavor_blind = true`) states an **assumption**:
-every subprocess in a flavour class has the same matrix element as the class
-representative. A flavour class contains the subprocesses related by a
-type-preserving flavour relabelling and, unless
-`--no-consider-charge-conjugation`, by charge conjugation.
+every subprocess of a flavor class has the representative's matrix element. A
+class holds the subprocesses related by a type-preserving relabeling and,
+unless conjugation is off, by charge conjugation.
 
-Generation then proceeds as follows:
-
-1. The request is expanded and checked exactly as without the flag.
-   Subprocesses are named at this stage, so a generated subprocess has the
-   same process ID with or without `--flavor-blind`.
-2. The expanded subprocesses are partitioned into flavour classes. The
-   representative is the canonical member: it has the smallest `|PDG|`
-   codes, and particles come before antiparticles. For example, `d d~ > g g`
+1. The request is expanded and checked as without the flag, and the
+   subprocesses are named: a generated subprocess has the same ID with or
+   without `--flavor-blind`.
+2. The subprocesses are sorted into classes. The representative is the member
+   with the smallest PDG codes, particles before antiparticles: `d d~ > g g`
    represents `u u~ > g g`, and `d g > d g` represents `u~ g > u~ g`.
-3. Only representatives are generated. Each other member is recorded in
-   `process-groups.json` with factor 1, basis `flavor-blind`,
-   `"generated": false`, and the leg permutation of the first flavour mapping.
-   A non-conjugated mapping is preferred; a conjugated one is used only when
-   no non-conjugated mapping exists.
+3. Only representatives are generated. Every other member is recorded in
+   `process-groups.json` with factor 1, basis `flavor-blind` and its
+   permutation; a relation without conjugation is preferred where both exist.
 
-A subprocess with an explicit `ProcessAlias` keeps its own artifact entry and
-is not folded into a class.
+A subprocess with an explicit alias keeps its own entry. The summary of
+`generate` has a `process grouping` row; for `p p > j j` on the built-in
+Standard Model:
 
-The summary table printed at the end has a `process grouping` row with the
-outcome of step 3; see the [worked example](#worked-example-p-p--j-j-j-j).
-`--log-level debug` also logs it before any representative is generated.
+```sh
+pyamplicol generate 'p p > j j' artifacts/pp_jj_blind --model built-in-sm \
+  --flavor-blind
+```
 
-Members stay selectable. Every SDK (`Runtime.load(..., process=...)`,
-`pyamplicol evaluate --process`, `rusticol_runtime_load` and the C++, Fortran
-and Rust wrappers) resolves a member ID or expression, in any side order,
-through `process-groups.json` to its representative. The representative is
-evaluated at the permuted momenta and every output is multiplied by the
-recorded factor. Helicity and colour-flow IDs are reported in the member's leg
-order: an LC flow's ID is its canonical spelling on the member's legs (open
-lines ordered by their fundamental label, a trace from its smallest label),
-the ID a single-process artifact of that expression gives it, also for a
-stored expression in another side order or an alias, and every selector
-takes it, as well as the stored flow
-word relabelled in the stored block order. IDs are stable across spellings; positions are those of the stored
-process on tree artifacts: the listing order, the per-point selector
-indices, the resolved output's order and a reference colour order are read
-in the stored process's listing (the one-loop runtime lists a mapped process
-as a single-process artifact does). For a conjugated member each LC flow
-word is reversed (with several open lines, not re-sorted:
-[Limitations](#limitations)), and colour-flow selectors given in member IDs are
-translated back. A selector no process matches raises
-`ProcessSelectionError` with a `key`. See
-[Process-group members](process-selection-and-permutations.md#process-group-members).
+```text
+process grouping   96 subprocesses -> 9 groups: 9 generated, 87 routed
+                   87 flavor-blind relations (20 charge-conjugated); 0 warnings
+```
+
+A **routed** member has no runtime process of its own and is evaluated
+through its representative. `pyamplicol model processes` and the dry run show
+the classes before anything is generated
+([Processes](processes.md#list-the-processes-of-a-request)).
+
+### Select and evaluate a member
+
+A member is selected like a stored process, by its ID or its expression in any
+order within each side, in Python, on the command line and in the C, C++,
+Fortran and Rust interfaces:
 
 ```python
 from pyamplicol import Runtime
 
-runtime = Runtime.load("artifacts/pp_4j_blind", process="d u~ > d u u~ u~")
-runtime.representative_process_key  # the generated representative
-runtime.process_group_factor  # Fraction(1, 1)
-runtime.charge_conjugated  # True for this member
-values = runtime.evaluate(points)  # points in the member's leg order
+# the artifact of the command above
+member = Runtime.load("artifacts/pp_jj_blind", process="u~ g > u~ g")
+print(member.representative_process_key, member.process_group_factor,
+      member.charge_conjugated)
+# p_p_to_j_j_16 1 True
+point = [[500, 0, 0, 500], [500, 0, 0, -500],
+         [500, 300, 0, 400], [500, -300, 0, -400]]
+print(member.evaluate([point])[0].real)
+# 450.21598406336506
 ```
 
-The UMAMI export applies this mapping automatically (see
-[UMAMI export](#umami-export-of-flavour-blind-members)).
+The representative is evaluated at the permuted momenta, and every output
+(totals, resolved and selected components, arbitrary-precision values,
+profiles) is multiplied by the factor. `runtime.physics` reports the member's
+own particles, ID and expression. Helicity and LC flow IDs are written on the
+member's legs, as a separate artifact of that expression would name them, and
+the selectors take them; for a conjugated member each flow word is reversed.
+The native interfaces report the relation in their runtime metadata
+(`process_group_member_of`, `process_group_factor`, `charge_conjugated`).
+
+A member uses its representative's model parameters, and its relation was
+fixed at generation. Changing a parameter that tells their flavors apart (a
+mass, a width, a Yukawa coupling) invalidates it: generate the process
+explicitly when it must follow its own parameter values.
+{: .warning }
 
 ### Warnings
 
 The assumption is not verified. Generation checks whether each relation is a
-**symmetry of the model vertices that the representative is generated with**.
-A vertex is allowed when its coupling orders fit `max_coupling_orders` and,
-under the default `minimal` coupling-order policy, the representative's
-minimal coupling-order envelope. The check works as follows:
+symmetry of the model vertices the representative can contain: those within
+`max_coupling_orders` and, under the default minimal coupling-order policy,
+within the representative's coupling orders. The relabeling must map each
+such vertex onto one with the same structure and coupling; a conjugated
+relation also needs every such vertex to couple fermions vector-like.
 
-- The relabelling is completed to a permutation of the model's particles.
-  Flavours that the relabelling moves but that occur in only one of the two
-  subprocesses are paired by particle type. Every
-  allowed vertex that the permutation moves must have an allowed image with
-  the same particles in the same order and the same structure and coupling.
-  For compiled (UFO or JSON) models, structure and coupling mean the Lorentz
-  and colour expressions and the resolved coupling. For the built-in SM, they
-  mean the vertex kind and its coupling.
-- A conjugated relation also requires that the conjugate of every allowed
-  vertex is allowed, and that no allowed vertex couples fermions chirally. A
-  Lorentz structure is chiral when exchanging its left- and right-handed
-  projectors changes it, or when it contains `gamma5`. A built-in electroweak
-  current is chiral when its left- and right-handed couplings differ.
-
-A member that fails the check gets a warning, stored as its `warning` field in
-`process-groups.json`. The warnings are also logged once on the
-`pyamplicol.generation` logger, with their count and up to three examples.
-For `pyamplicol generate "p p > z j" OUT --model built-in-sm --flavor-blind`:
+A member that fails gets a `warning`, stored in `process-groups.json` and
+logged once with the count and up to three examples. For
+`pyamplicol generate 'p p > z j' OUT --model built-in-sm --flavor-blind`:
 
 ```text
 'u u~ > g z' assumed equal to 'd d~ > g z', but relabelling d->u, u->d changes
@@ -278,347 +198,242 @@ the allowed vertex [d a d] and charge conjugation is broken by the chiral
 allowed vertex [d z d] (coupling orders: QCD<=1, QED<=1)
 ```
 
-The check inspects vertices, not diagrams, and completes the relabelling in
-one fixed way, so it can warn about a relation that holds. In the same run,
-`s s~ > g z` is equal to `d d~ > g z` at tree level, but it still warns:
-`d <-> s` alone moves the allowed `W` vertex `[d w+ u]`, although also
-exchanging `u <-> c` would restore it.
+The check looks at vertices, not diagrams, and can warn about a relation that
+holds: `s s~ > g z` equals `d d~ > g z` at tree level, but exchanging `d` and
+`s` alone moves the W vertex `[d w+ u]`.
 
 ### When to use it
 
-Equal matrix elements within a class are **your responsibility**. The flag is
-safe when the interactions that can appear are blind to the relabelled
-flavours. The typical case is pure-QCD jets with massless quarks under the
-default `minimal` coupling-order policy: `p p > j j`, `p p > j j j` and
-`p p > j j j j` produce no warnings.
-
-It is not safe when photons, `Z` or `W` bosons can couple to the relabelled
-flavours:
+Equal matrix elements within a class are your responsibility. The flag is safe
+when the interactions that can appear do not distinguish the relabeled
+flavors: pure-QCD jets with massless quarks under the default coupling-order
+policy (`p p > j j`, `p p > j j j`, `p p > j j j j`) give no warning. It is not
+safe when photons, Z or W bosons couple to the relabeled flavors:
 
 - `p p > z j`, `p p > a j`, `p p > e+ e- j`: up- and down-type quarks have
-  different electric charges and `Z` couplings, and the chiral `Z` and `W`
-  couplings break charge conjugation;
-- jets with electroweak orders allowed explicitly, for example
+  different charges and Z couplings, and the chiral couplings break charge
+  conjugation;
+- jets with electroweak orders allowed, such as
   `--coupling-order-policy explicit --max-coupling-order QED=2`;
-- requests that mix charged leptons and neutrinos: in massless-lepton models
-  they share a type, so `p p > e+ e-` and `p p > ve ve~` would fall into one
-  class.
+- requests that mix charged leptons and neutrinos, which share a type in
+  massless-lepton models.
 
-To check an assumption, generate the subprocesses in question without
-`--flavor-blind` and run the
-[numerical analysis](#numerical-analysis): it merges exactly the relations
-that hold. For example, with `u u~ > a a` and `d d~ > a a` it finds
-`ME(u u~ > a a) = 16 ME(d d~ > a a)`, the ratio `(Q_u / Q_d)^4` of the
-quark charges. `--flavor-blind` would have assumed factor 1.
+To test an assumption, generate the subprocesses without `--flavor-blind` and
+run the [numerical analysis](#numerical-analysis): it merges exactly the
+relations that hold. For `u u~ > a a` and `d d~ > a a` it finds the factor 16,
+the ratio $$(Q_u/Q_d)^4$$ of the quark charges, where `--flavor-blind` would
+have assumed 1.
 
-### One-loop (virtual) artifacts
+### One-loop artifacts
 
-For a one-loop request `--flavor-blind` is not an assumption: a process is
-served by an earlier generated one only when the relation is exact. It may
-be
+For a one-loop request, `--flavor-blind` is exact: a process is served by a
+generated one only when the relation is proved. It may be
 
-- a species substitution proved on the representative's retained source plan
-  (couplings, counterterms, masses, widths and charges unchanged under the
-  substitution), such as `s s~ > g g` of `d d~ > g g`;
-- a permutation of legs within each side that carry the same particles, such
-  as `g d > g d` of `d g > d g` (a relabelling, always exact);
-- both together, such as `s~ s > g g` of `d d~ > g g` or `u u~ > g s s~` of
-  `u u~ > d d~ g`.
+- a substitution of species that leaves couplings, counterterms, masses,
+  widths and charges unchanged, such as `s s~ > g g` served by `d d~ > g g`;
+- a permutation of legs with the same particles within a side, such as
+  `g d > g d` served by `d g > d g`;
+- both, such as `s~ s > g g` served by `d d~ > g g`.
 
-A permuted process is folded only when the declared correlations are closed
-under its permutation: the representative must store the relabelled image of
-every declared colour history and spin class (for example all `T_i . T_j` of
-the permuted legs, or `T_1 . T_2` together with `T_2 . T_1` when the initial
-legs swap). Otherwise the process is generated on its own and serves every
-declared correlation, as without `--flavor-blind`.
+Such a member is recorded with basis `exact-loop-flavor` and factor 1, and its
+value is bitwise the representative's at the permuted momenta, correlations
+included. A permuted process is folded only when the declared correlations are
+closed under its permutation (with the initial legs swapped,
+$$\mathbf{T}_1 \cdot \mathbf{T}_2$$ needs $$\mathbf{T}_2 \cdot \mathbf{T}_1$$
+too); otherwise
+it is generated on its own. Every other process is generated on its own as
+well: a substitution the proof refuses (`u` for `s`, whose charges differ),
+a request with an explicit alias, and every charge-conjugate subprocess, which
+one-loop grouping does not relate whatever `process.consider_charge_conjugation`
+says.
 
-Such a member is recorded in `process-groups.json` with basis
-`exact-loop-flavor`, factor 1 and its permutation; every other process is
-generated on its own (a substitution the proof refuses, such as `u -> s`,
-whose charges differ, a declaration not closed under the permutation, or a
-request with an explicit `ProcessAlias`). The member is evaluated by its
-representative at the permuted momenta, bitwise equal to the representative's
-own evaluation there, including correlations: a declared colour history or
-spin class is read on the member's legs and relabelled onto the
-representative's. Explicit `ProcessAlias` records are published with their
-one-loop process and served the same way, and so is an expression equal to a
-stored one up to a permutation within each side; for these explicit
-relabellings a declared history or spin class whose relabelled image the
-stored process does not store is not served (`available_color_correlations()`
-lists the served histories; a call for another one is refused).
-
-A mapped process (a member, an alias or a permuted expression) is selected
-and resolved as its own process. With multiparticle labels this is the usual
-case: the stored leg order is the expansion's canonical one, so `g u > g u`
-is served by the stored `u G > u G` and `u d > u d` by `d u > d u`.
-
-- `physics.helicities` lists its own helicity rows, in the order and with the
-  IDs (`h<i>`) a single-process artifact generated for that spelling lists
-  them; `helicities=` takes these IDs and `h:<values in leg order>`.
-- At leading colour `physics.born_anchored_color_components` lists its own
-  flows: each stored flow read on its legs and written as the tree engine
-  writes a flow word (open lines ordered by their fundamental label, a trace
-  starting at its smallest label), in that artifact's plan order. So the IDs
-  and the ordinals that `color_flows=` takes are those of a single-process
-  artifact of that spelling. A flow keeps the stored process's Born basis
-  element, so the resolved output's colour IDs (`basis-<b>`) are the stored
-  process's. Colour selectors of the request (`reference_color_order`,
-  `max_color_sectors`, `selected_color_sector_ids`) name the legs and plan
-  positions of the spelling they are written for. When a fresh artifact of
-  the mapped spelling generated with the same card publishes the same flows
-  as the mapped process, the flows are listed in its order and an ordinal
-  selects what it selects there; when it publishes other flows (a sector cap
-  or fixed sector ids that keep another flow on the mapped legs), an ordinal
-  is refused (`CompatibilityError`) and the flows are selected by ID, which
-  keep their meaning. The card's selectors are recorded with the request
-  (see [Artifact identity](artifacts-and-portability.md#artifact-identity)).
-- Every call that takes or returns per-helicity, per-flow or resolved values
-  follows: `evaluate(helicities=..., color_flows=...)`,
-  `evaluate_resolved(...)` with or without a selection and `evaluate_orders`
-  with a selection, on every reduction backend. A selection returns what the
-  same selection returns on a single-process artifact of that spelling, up to
-  the rounding of a calculation in another leg order (bitwise where the
-  stored leg order is the requested one).
-
-A selector that no stored process, alias, permuted expression or member
-matches is refused with `ProcessSelectionError` (an `EvaluationError`) whose
-`key` is `"process-not-served"` (`"process-ambiguous"` when several match;
-the message lists their IDs). The native one-loop SDK (`rusticol_virtual.h`
-and its C++, Fortran, Rust and UMAMI wrappers) opens a mapped process the
-same way; see [Native APIs](native-apis.md#one-process-expression-in-all-five-languages).
-The numerical analysis is refused for one-loop requests
-(`process-group-analysis`), and a loaded one-loop artifact refuses a
-process-group member of any other basis.
-
-The one-loop dry run decides the same grouping without generating: each
-process record of `estimated_coverage.processes` that a generation serves
-through an earlier one names it under `served_by`, and
-`stored_process_count` / `served_process_count` count both kinds
-(`pyamplicol model processes` lists them as `entries` and `served`).
-
-Charge conjugation is not among the one-loop relations yet: a
-charge-conjugate subprocess (`u~ g > u~ g` of `u g > u g`) is generated on its
-own, whatever `process.consider_charge_conjugation` says, and its value is its
-own generation's. With `--flavor-blind` and the setting on (its default) the
-dry run reports this in `estimated_coverage.charge_conjugate_grouping` and the
-generation logs it once.
-
-## Conserved charges in UFO expansion
-
-When generating with a UFO or other compiled model, a multiparticle request is
-expanded in four steps:
-
-1. Each side of `>` is filled as a **multiset** of particles, so two
-   candidates never differ only by an ordering within one side.
-2. Candidates that violate an **additive charge conserved by every vertex**
-   are dropped.
-3. The colour-readiness probe runs on the remaining candidates.
-4. Tree amplitudes are constructed. With `--flavor-blind`, the flavour classes
-   are formed just before this step.
-
-A conserved charge assigns a rational value to every particle, the opposite
-value to its antiparticle and zero to self-conjugate particles. The values on
-every vertex term sum to zero. The conserved charges are a basis of the
-rational nullspace of the vertex/particle incidence matrix, computed from the
-model's vertex list alone. No quantum numbers are hard-coded.
-
-Every vertex conserves these charges, so every tree graph does too. A
-candidate whose incoming and outgoing totals differ can have no tree
-amplitude, whatever the coupling orders. The filter therefore removes nothing
-that amplitude construction would have kept; it only drops early the
-candidates that would have failed later. A request with no candidate left is
-rejected with an error. For the shipped `sm.json`
-with its default restriction, the basis has nine charges, spanning electric
-charge, one quark number per generation (the CKM matrix is diagonal), one
-lepton number per generation and two ghost numbers. With a non-diagonal CKM
-matrix, the three quark numbers reduce to baryon number.
-
-`process.max_quark_lines` applies to every model, at tree level and at one
-loop, and in `pyamplicol model processes`: a concrete process with more
-external quark lines than the limit (colour triplet-antitriplet pairs, every
-leg counted as outgoing) is dropped, the other processes keep their names, and
-a request it empties is refused with an error that names the setting. The
-built-in SM also keeps its own catalogue prefilter `flavor_scheme`.
-`pyamplicol model processes` lists exactly what generation stores, with
-these filters and the amplitude checks (see
-[Models and Processes](models-and-processes.md#multiparticles)). See
-[Models and Processes](models-and-processes.md#multiparticles)
-for the expansion syntax.
+A mapped process (a member, an alias or a permuted expression) is selected as
+its own process. Its helicity IDs, its leading-color flows and the ordinals
+that `color_flows=` takes are those of a separate artifact of that
+expression, and every evaluation call, resolved and selected ones included,
+returns what that artifact would. When the request fixed or capped color
+sectors so that the mapped process would publish other flows, an ordinal is
+refused with a `CompatibilityError`; select the flow by ID. The numerical
+analysis is refused for one-loop requests (`process-group-analysis`).
 
 ## Numerical analysis
 
 `--analyze-process-groups numerical` (`process.analyze_process_groups =
-"numerical"`) runs after the artifact is written. `pyamplicol group-processes`
-runs the same analysis on an existing artifact. The analysis looks for
-relations among the **generated group representatives** and merges the
-groups it relates. Flavour-blind members are not analysed: they have no
-runtime process of their own, and loading one only evaluates its
-representative.
+"numerical"`) runs after the artifact is written; `pyamplicol group-processes`
+runs it on an existing artifact. It compares the generated representatives
+with each other and merges the groups it relates. Routed flavor-blind members
+are not compared: loading one evaluates its representative.
 
-### Procedure
+Each representative is compared with the earlier ones that kept their own
+group and have the same particle types and color accuracy. The candidate leg
+mappings are the profile mappings, then the conjugated ones, then a fallback
+that pairs legs by type and PDG code. Both subprocesses are evaluated in
+binary64 at three on-shell phase-space points, with every external model
+parameter other than masses and widths varied by a factor in $$[0.9, 1.1]$$
+that depends only on its name, the point and the seed. Every resolved
+component (per helicity and per color flow or color component) is compared
+through the mapping:
 
-1. Representatives are visited in canonical order. Each one is compared with
-   the earlier representatives that kept their own group and have the same
-   coarse key and the same colour accuracy.
-2. The candidate leg mappings are, in order: the flavour-profile mappings,
-   then (with charge conjugation) the conjugated profile mappings, then a
-   fallback that pairs the legs of each side by type and signed PDG code.
-3. Three **phase-space points** are used, in f64. At each point, the model
-   inputs are varied independently and deterministically. Each mutable
-   parameter of kind `external` or `normalization`, other than a particle
-   mass or width, is multiplied by a factor in `[0.9, 1.1]`. The factor
-   depends only on the parameter name, the point and the seed, so both
-   processes of a comparison always see the same values. Couplings and other
-   derived parameters follow from the varied inputs. Masses and widths are
-   never varied. A derived mass, such as `MW` computed from `Gf`, `aEWM1` and
-   `MZ` in `sm.json`, is read back from the runtime after the variation.
-4. Each point is **on shell** for the resolved masses. It is generated in the
-   centre-of-mass frame with the beams along the z axis (massive beams are
-   supported), at `sqrt(s) = max(1000, 2 * threshold)` in the model's energy
-   unit. The threshold is the larger of the sum of the beam masses and the sum
-   of the final-state masses. The final state is a massive RAMBO point. A
-   `2 > 1` process uses `sqrt(s)` equal to the final mass, and a decay is
-   evaluated at rest.
-5. The representative is evaluated at its points, and the candidate member at
-   the permuted points `p[permutation[r]] = q[r]`. All surviving mappings are
-   evaluated in one batch per point.
-6. Every resolved component is compared through the mapping. At LC, a
-   component is a helicity configuration times a colour flow. Helicity values
-   are permuted. Flow words are relabelled, and reversed for a conjugated
-   mapping; they are compared as sets of open colour lines, or as one adjoint
-   trace up to cyclic rotation. At NLC and full colour, a component is a
-   helicity configuration times a contracted colour component.
-
-A mapping is accepted when one common ratio `member / representative`
-describes every component at all three points:
-
-| Quantity | Rule |
-| --- | --- |
-| zero components | below `1e-12` times the largest component at that point; a zero on one side must be a zero on the other |
-| agreement of a non-zero component | relative `1e-9`, never tighter than `1e-9 * 1e-4` times the largest component |
-| common ratio across points | relative `1e-9` |
-| a point that vanishes entirely on either side | no relation |
-| imaginary part of the ratio | at most `1e-9` of its modulus |
-| recorded factor | the simplest rational within `1e-9` relative (no bound on numerator or denominator) |
+| Rule | Value |
+|---|---|
+| a component counts as zero | below $$10^{-12}$$ times the largest component at that point, on both sides |
+| two non-zero components agree | relative $$10^{-9}$$ |
+| one common ratio at the three points | relative $$10^{-9}$$, imaginary part at most $$10^{-9}$$ of its modulus |
+| recorded factor | the simplest rational number within relative $$10^{-9}$$ |
 | `--only-unit-multiplier` | only factor 1 is accepted |
 | seed | `20260917`, recorded in the map |
 
-The search stops at the first earlier group and mapping that pass. The
-subprocess's group is then merged into that group with basis `numerical`.
-
-A representative is **skipped**, and stays its own group, in any of these
-cases:
-
-- it was generated with selected helicities (incomplete helicity coverage);
-- it was generated with selected colour flows or sectors;
-- its masses leave no on-shell phase space;
-- its runtime raises an error.
-
-Each skip is logged as a warning and listed in the summary.
+The first earlier group and mapping that pass absorb the subprocess, with basis
+`numerical`. A representative stays in its own group, with a warning, when it
+was generated with selected helicities, color flows or sectors, when its
+masses leave no on-shell phase space, or when its evaluation fails.
 
 ## The `group-processes` command
 
-```console
-pyamplicol group-processes ARTIFACT \
-  [--analyze-process-groups {none,numerical}] \
-  [--only-unit-multiplier] \
-  [--consider-charge-conjugation | --no-consider-charge-conjugation]
+```sh
+pyamplicol generate 'd d~ > a a' artifacts/grouping_demo --model built-in-sm \
+  --process 'u u~ > a a' --process 'd g > d g' --process 'd~ g > d~ g' \
+  --process 'g u > u g'
+pyamplicol group-processes artifacts/grouping_demo
 ```
 
-| Option | Default | Meaning |
-| --- | --- | --- |
-| `--analyze-process-groups` | `numerical` | `none` only writes the trivial map when the artifact has no `process-groups.json` |
-| `--only-unit-multiplier` | off | accept only new relations with factor 1 |
-| `--[no-]consider-charge-conjugation` | on | also try conjugated mappings |
+`group-processes` runs the numerical analysis by default (the run-card
+default of `process.analyze_process_groups`, used by `generate`, is `none`),
+merges the new relations and rewrites `process-groups.json` in place. The
+artifact ID and the UMAMI files do not change. Running it again with the same
+settings adds nothing; a run with relaxed settings, for example without
+`--only-unit-multiplier`, can add relations. Its options are on
+[Command-line options](../reference/command-line.md).
 
-The `numerical` default belongs to the subcommand, and it takes precedence
-over a `--card` value. Pass `--analyze-process-groups none` or
-`--set process.analyze_process_groups=none` to change it. The schema default
-of `process.analyze_process_groups`, used by generation, remains `none`.
+The Python equivalent is `group_processes`, with the keywords
+`analysis="numerical"`, `only_unit_multiplier=False` and
+`consider_charge_conjugation=True`:
 
-The command reads the stored map, analyses its representatives, merges the
-new relations, and rewrites `process-groups.json` in place. The rewrite runs
-under the lock that also serializes generation and appends. The file's
-payload record in
-`artifact.json` is updated, but the artifact ID is unchanged, because the
-`process-groups` role is not part of the runtime identity. UMAMI files are
-never touched. The command prints a summary; add `--json` for
-machine-readable output. For the five subprocesses of the
-[file example](#the-process-groupsjson-file), generated without analysis:
+```python
+from pyamplicol import ModelSource, ProcessSet, generate, group_processes
 
-```console
-pyamplicol group-processes artifacts/grouping_demo --json
+five = ProcessSet.from_expressions(
+    ["d d~ > a a", "u u~ > a a", "d g > d g", "d~ g > d~ g", "g u > u g"])
+generate(five, "artifacts/grouping_python", model=ModelSource.built_in_sm(),
+         mode="replace")
+summary = group_processes("artifacts/grouping_python")
+for relation in summary["new_relations"]:
+    print(relation["process"], "=", relation["factor"], "x",
+          relation["representative"])
+# u u~ > a a = 16 x d_dbar_to_a_a
+# d~ g > d~ g = 1 x d_g_to_d_g
+# g u > u g = 1 x d_g_to_d_g
 ```
 
-```json
-{
-  "analysis": "numerical",
-  "artifact": "/path/to/artifacts/grouping_demo",
-  "groups_after": 2,
-  "groups_before": 5,
-  "new_relations": [
-    {"conjugated": false, "factor": "16", "permutation": [0, 1, 2, 3],
-     "process": "u u~ > a a", "process_id": "u_ubar_to_a_a",
-     "representative": "d_dbar_to_a_a"},
-    {"conjugated": true, "factor": "1", "permutation": [0, 1, 2, 3],
-     "process": "d~ g > d~ g", "process_id": "dbar_g_to_dbar_g",
-     "representative": "d_g_to_d_g"},
-    {"conjugated": false, "factor": "1", "permutation": [1, 0, 2, 3],
-     "process": "g u > u g", "process_id": "g_u_to_u_g",
-     "representative": "d_g_to_d_g"}
-  ],
-  "processes_analysed": 5,
-  "skipped": []
-}
+When two groups merge, the smaller representative in canonical order stays,
+and every member of the absorbed group is re-expressed through the new link:
+factors multiply, permutations compose, two conjugations cancel, and the
+basis becomes the less verified one (`identity`, then `numerical`, then
+`flavor-blind`).
+
+`pyamplicol inspect ARTIFACT` shows the map in its `Process groups` section
+(the `basis` column, here `numerical` for each member, left out):
+
+```text
++---------------------+-------------+----------------+--------+---+-------------+
+| process ID          | process     | role           | factor | C | permutation |
++---------------------+-------------+----------------+--------+---+-------------+
+| d_dbar_to_a_a       | d d~ > a a  | representative |        |   |             |
+| `- u_ubar_to_a_a    | u u~ > a a  | generated      |     16 |   |             |
++---------------------+-------------+----------------+--------+---+-------------+
+| d_g_to_d_g          | d g > d g   | representative |        |   |             |
+| |- g_u_to_u_g       | g u > u g   | generated      |      1 |   | [1 0 2 3]   |
+| `- dbar_g_to_dbar_g | d~ g > d~ g | generated      |      1 | C |             |
++---------------------+-------------+----------------+--------+---+-------------+
 ```
 
-`representative` is the group the subprocess joined. A second run reports
-`groups_before: 2`, `processes_analysed: 2` and no new relation.
+`C` marks a conjugated relation; an empty permutation is the identity. A map
+of more than 80 subprocesses is shown as one grid of members per group;
+`--process REPRESENTATIVE` lists one group row by row, and `--process MEMBER
+--full-physics` adds a `Process Group` table for that member. `--json` gives
+the whole map.
 
-When two groups merge, the canonically smaller representative stays. Every
-member of the absorbed group, including its flavour-blind members, is
-re-expressed through the new link:
+## UMAMI export of flavor-blind members
 
-- factors multiply;
-- permutations compose;
-- the `conjugated` flags combine (two conjugations cancel);
-- the basis becomes the least verified of the two links, in the order
-  `identity`, `numerical`, `flavor-blind`;
-- a warning is kept.
+The UMAMI export serves every flavor-blind member through its representative's
+runtime. The momentum permutation of a member may exchange the incoming legs,
+but the member keeps its own incoming PDG codes for the parton densities. A
+conjugated member uses the representative's color flows reversed, with its own
+color tags and helicity labels. The provider records the assumption in
+`grouping.assumptions`; the warnings stay in `process-groups.json`.
+Numerically grouped subprocesses are generated and exported as usual.
+[UMAMI and MadSpace](umami-api.md) describes the layout.
 
-The analysis settings are appended to `analyses` unless an identical entry
-is already there. Rerunning with the same settings is deterministic and adds
-nothing. A later run with relaxed settings, for example without
-`--only-unit-multiplier`, can add relations.
+## Worked example: `p p > j j j j`
 
-The Python equivalent is `pyamplicol.group_processes` (also available as
-`pyamplicol.api.group_processes`). It takes the same options as keyword
-arguments: `analysis="numerical"`, `only_unit_multiplier=False` and
-`consider_charge_conjugation=True`. See
-[Python API](python-api.md#group-equivalent-subprocesses).
+With the built-in Standard Model at the default `flavor_scheme = 5`:
+
+| Options | Subprocesses generated |
+|---|---:|
+| none | 486 |
+| `--flavor-blind --no-consider-charge-conjugation` | 33 |
+| `--flavor-blind` | 23 |
+
+A dry run shows the classes without generating; then generate and analyze the
+representatives in one step:
+
+```sh
+pyamplicol generate 'p p > j j j j' artifacts/pp_4j_blind --model built-in-sm \
+  --flavor-blind --dry-run
+pyamplicol generate 'p p > j j j j' artifacts/pp_4j_blind --model built-in-sm \
+  --flavor-blind --analyze-process-groups numerical
+```
+
+```text
+process grouping   486 subprocesses -> 23 groups: 23 generated, 463 routed
+                   463 flavor-blind relations (140 charge-conjugated); 0 warnings
+                   numerical analysis: 3 points, tolerance 1e-09
+```
+
+The coupling orders are pure QCD, so no relation warns, and the analysis finds
+no further relation among the 23 representatives. Three members show the kinds
+of relation:
+
+| Member | Representative | `permutation` | `conjugated` |
+|---|---|---|---|
+| `u u~ > d u d~ u~` | `d d~ > d u d~ u~` | `[0, 1, 3, 2, 5, 4]` | false |
+| `d u~ > d u u~ u~` | `d u~ > d d d~ u~` | `[1, 0, 4, 5, 3, 2]` | true |
+| `u~ g > u~ g g g` | `d g > d g g g` | `[0, 1, 2, 3, 4, 5]` | true |
+
+The second exchanges the incoming legs and conjugates: representative leg 0,
+the incoming `d`, takes the momentum of member leg 1, the incoming `u~`, which
+conjugation and $$u \leftrightarrow d$$ turn into a `d`. Generating all 486
+subprocesses without `--flavor-blind` and analyzing them numerically finds the
+same 23 groups with factor 1, but takes much longer.
+
+## Limits
+
+- `--flavor-blind` at tree level is an assumption, and its warning comes from
+  a per-vertex check that can warn about a relation that holds.
+- A representative that turns out to have no tree-level amplitude is skipped,
+  and its members with it; the warning gives their number, not their names.
+- Tree-level correlations through a member are served only when the composed
+  permutation is the identity and the relation is not conjugated; other
+  selections are refused with an error naming the member and its
+  representative. One-loop members serve correlations with any permutation.
+- For conjugated members with several open quark lines, the reversed LC flow
+  IDs may list the lines in another order than a separate generation would;
+  values and selections agree.
+- The numerical analysis is a test at three binary64 points, not a proof. It
+  covers rational factors, leg permutations within each side and charge
+  conjugation with unchanged helicities; not CP relations or crossing.
+- Subprocesses generated with selected helicities or color flows are never
+  grouped numerically. Numerical relations do not shrink the artifact or the
+  UMAMI export.
+- An append to an artifact never reuses a public ID: an appended subprocess
+  named like a routed member is refused with `ProcessIdCollisionError`.
 
 ## The `process-groups.json` file
 
-Every generation lane (compiled, eager, recurrence, on-the-fly and one-loop) writes
-`process-groups.json` at the artifact root, declared in `artifact.json` with
-payload role `process-groups` and media type `application/json`. Without
-`--flavor-blind` and without numerical analysis, each generated subprocess is
-its own group with factor 1. An append keeps the stored groups and adds the
-new subprocesses. An append never reuses a public process ID: a process, an
-alias, or a member served through a representative keeps what it serves, so
-an appended subprocess named like a served member, even the same
-subprocess, is refused before anything is written (`ProcessIdCollisionError`);
-generate it under another name, or into a new artifact.
-
-The example below comes from
-
-```console
-pyamplicol generate "d d~ > a a" artifacts/grouping_demo --model built-in-sm \
-  --process "u u~ > a a" --process "d g > d g" --process "d~ g > d~ g" \
-  --process "g u > u g" --analyze-process-groups numerical
-```
-
-(lists are folded onto one line for readability):
+Every artifact holds `process-groups.json` at its root, declared in
+`artifact.json` with the payload role `process-groups`. For the five
+subprocesses above, generated with `--analyze-process-groups numerical`
+(abridged to the second group, lists folded):
 
 ```json
 {
@@ -631,21 +446,6 @@ pyamplicol generate "d d~ > a a" artifacts/grouping_demo --model built-in-sm \
   ],
   "groups": [
     {
-      "representative": {"process_id": "d_dbar_to_a_a", "process": "d d~ > a a"},
-      "members": [
-        {"process_id": "d_dbar_to_a_a", "process": "d d~ > a a",
-         "pdgs": [1, -1, 22, 22], "initial_count": 2,
-         "factor": {"numerator": 1, "denominator": 1},
-         "permutation": [0, 1, 2, 3], "conjugated": false,
-         "basis": "identity", "generated": true},
-        {"process_id": "u_ubar_to_a_a", "process": "u u~ > a a",
-         "pdgs": [2, -2, 22, 22], "initial_count": 2,
-         "factor": {"numerator": 16, "denominator": 1},
-         "permutation": [0, 1, 2, 3], "conjugated": false,
-         "basis": "numerical", "generated": true}
-      ]
-    },
-    {
       "representative": {"process_id": "d_g_to_d_g", "process": "d g > d g"},
       "members": [
         {"process_id": "d_g_to_d_g", "process": "d g > d g",
@@ -653,11 +453,6 @@ pyamplicol generate "d d~ > a a" artifacts/grouping_demo --model built-in-sm \
          "factor": {"numerator": 1, "denominator": 1},
          "permutation": [0, 1, 2, 3], "conjugated": false,
          "basis": "identity", "generated": true},
-        {"process_id": "dbar_g_to_dbar_g", "process": "d~ g > d~ g",
-         "pdgs": [-1, 21, -1, 21], "initial_count": 2,
-         "factor": {"numerator": 1, "denominator": 1},
-         "permutation": [0, 1, 2, 3], "conjugated": true,
-         "basis": "numerical", "generated": true},
         {"process_id": "g_u_to_u_g", "process": "g u > u g",
          "pdgs": [21, 2, 2, 21], "initial_count": 2,
          "factor": {"numerator": 1, "denominator": 1},
@@ -669,243 +464,31 @@ pyamplicol generate "d d~ > a a" artifacts/grouping_demo --model built-in-sm \
 }
 ```
 
-Reading it:
-
-- `u u~ > a a` is 16 times `d d~ > a a` at equal momenta.
-- `d~ g > d~ g` is the charge conjugate of `d g > d g`, leg by leg.
-- `g u > u g` at `(p0, p1, p2, p3)` equals `d g > d g` at
-  `(p1, p0, p2, p3)`: representative leg 0, the incoming quark, takes the
-  momentum of member leg 1.
-- All five subprocesses remain generated: numerical grouping records
-  relations but removes nothing.
-
 | Field | Meaning |
-| --- | --- |
-| `kind`, `schema_version` | `pyamplicol-process-groups`, version 1 |
+|---|---|
+| `kind`, `schema_version` | `pyamplicol-process-groups`, 1 |
 | `analyses` | one entry per distinct numerical-analysis setting applied |
-| `groups` | sorted by representative process ID |
-| `representative` | process ID and expression of the group's generated representative |
-| `members` | the representative first (identity relation), then every member |
-| `pdgs`, `initial_count` | signed PDG codes in public leg order, number of incoming legs |
-| `factor` | `ME_member = factor * ME_representative`, as a reduced fraction |
-| `permutation` | `q[r] = p[permutation[r]]`, representative leg to member leg |
+| `groups` | sorted by representative ID |
+| `representative` | ID and expression of the group's generated representative |
+| `members` | the representative first (identity), then every member |
+| `pdgs`, `initial_count` | signed PDG codes in leg order, number of incoming legs |
+| `factor` | $$c$$ as a reduced fraction |
+| `permutation` | $$\pi$$: representative leg $$r$$ takes the momentum of member leg $$\pi(r)$$ |
 | `conjugated` | the relation includes charge conjugation |
-| `basis` | `identity`, `flavor-blind` (assumed), `numerical` (tested) or, in one-loop artifacts, `exact-loop-flavor` (exact) |
-| `generated` | whether the member has its own runtime process in the artifact |
-| `warning` | present only for a flavour-blind relation that may not be a model symmetry |
+| `basis` | `identity`, `flavor-blind` (assumed), `numerical` (tested) or `exact-loop-flavor` (one loop, exact) |
+| `generated` | whether the member has its own runtime process |
+| `warning` | present only on a flavor-blind relation that may not be a model symmetry |
 
-Every subprocess of the artifact appears exactly once as a generated member,
-and a representative is always generated.
+Every subprocess of the artifact appears exactly once, and a representative is
+always generated. An append keeps the stored groups and adds the new
+subprocesses. The file is checked against its size and SHA-256 in
+`artifact.json` before a member is served; a file changed by hand is refused
+(restore it, or regenerate the artifact).
 
-`pyamplicol inspect` shows the map in its `Process groups` section (colours
-omitted here). For the five subprocesses above:
+## See also
 
-```text
-Process groups
-
-+--------+--------------+-----------+--------+------------+-------------+-------------+-----------+----------+
-| groups | subprocesses | generated | routed | conjugated | factor != 1 | bases       | analyses  | warnings |
-+--------+--------------+-----------+--------+------------+-------------+-------------+-----------+----------+
-|      2 |            5 |         5 |      0 |          1 |           1 | numerical 3 | numerical |        0 |
-+--------+--------------+-----------+--------+------------+-------------+-------------+-----------+----------+
-
-+---------------------+-------------+----------------+--------+---+-------------+-----------+
-| process ID          | process     | role           | factor | C | permutation | basis     |
-+---------------------+-------------+----------------+--------+---+-------------+-----------+
-| d_dbar_to_a_a       | d d~ > a a  | representative |        |   |             |           |
-| `- u_ubar_to_a_a    | u u~ > a a  | generated      |     16 |   |             | numerical |
-+---------------------+-------------+----------------+--------+---+-------------+-----------+
-| d_g_to_d_g          | d g > d g   | representative |        |   |             |           |
-| |- g_u_to_u_g       | g u > u g   | generated      |      1 |   | [1 0 2 3]   | numerical |
-| `- dbar_g_to_dbar_g | d~ g > d~ g | generated      |      1 | C |             | numerical |
-+---------------------+-------------+----------------+--------+---+-------------+-----------+
-
-C: charge-conjugated relation; factor F: ME = F x ME(representative)
-permutation p: representative leg r takes the momentum of member leg p[r]
-numerical analysis: 3 points, tolerance 1e-09
-```
-
-A `generated` member has its own runtime process, and a `routed` member is
-evaluated through its representative. The permutation column is empty for the
-identity. The factor, `C` and permutation columns appear only when some member
-needs them, and a `note` column with `[n]` references to the warnings printed
-below the table appears when a member has a warning. Maps with more than 80
-subprocesses list each group's members as a grid of process strings instead;
-see [Inspect and select a process](command-line-interface.md#inspect-and-select-a-process).
-An artifact without grouping prints one line, `Process groups: none; each of
-the N processes is its own group`.
-
-The summary printed by this `generate` command reports the same map in its
-`process grouping` row, `5 subprocesses -> 2 groups: 5 generated, 0 routed`,
-followed by `3 numerical relations (1 charge-conjugated, 1 with factor != 1);
-0 warnings` and the analysis settings. Its `Generated Processes` table lists
-`u u~ > a a` as `member of d_dbar_to_a_a (x16)` and `d~ g > d~ g` as
-`member of d_g_to_d_g (C)`.
-
-## UMAMI export of flavour-blind members
-
-The UMAMI provider exports every flavour-blind member, although it has no
-runtime process:
-
-- A member adds flavour selectors that evaluate its **representative's
-  runtime**, with no `runtime_processes` row of its own. Its
-  `members[].runtime` names the representative.
-- The momentum permutation is the composition of the recorded relation with
-  the runtime ordering. It may exchange the incoming legs, but the selector
-  keeps the member's physical incoming PDG codes for the PDF weights, so this
-  is not a beam-exchange assumption.
-- A conjugated member uses the representative's colour flows reversed. Its
-  LHE colour tags and helicity labels are those of the member.
-- The member's factor (1 for flavour-blind relations) multiplies the runtime
-  factor.
-- Every provider exporting such members records an additional
-  `grouping.assumptions` entry:
-
-  ```text
-  flavor-blind matrix elements: ungenerated process-group members are
-  evaluated through their relabelled representative (assumed, not proven)
-  ```
-
-A member whose relabelling moves unequal masses between legs, or maps a
-restricted helicity selection onto a different set, is exported by a separate
-provider that loads the representative's runtime. Warnings stay in
-`process-groups.json`; they are not copied into the UMAMI metadata.
-Numerically grouped subprocesses are generated and keep their ordinary
-export; `group-processes` does not change the UMAMI files. See
-[UMAMI and MadSpace](umami-api.md#flavour-blind-members) for the selector
-layout.
-
-## Worked example: `p p > j j j j`
-
-Preview the flavour classes with a dry run, which prints the subprocesses
-that would be generated:
-
-```console
-pyamplicol generate "p p > j j j j" artifacts/pp_4j_blind \
-  --model built-in-sm --flavor-blind --dry-run
-```
-
-With the built-in SM at the default `flavor_scheme = 5`, the request has:
-
-| Setting | Generated subprocesses |
-| --- | --- |
-| no `--flavor-blind` | 486 |
-| `--flavor-blind --no-consider-charge-conjugation` | 33 |
-| `--flavor-blind` | 23 |
-
-Charge conjugation merges, for example, the `d~ d~` and `d~ g` initial
-states into the `d d` and `d g` classes, and `d u~ > d u u~ u~` into the
-class of `d u~ > d d d~ u~`. Generate the artifact and analyse the
-representatives in one step:
-
-```console
-pyamplicol generate "p p > j j j j" artifacts/pp_4j_blind \
-  --model built-in-sm --flavor-blind --analyze-process-groups numerical
-```
-
-The final summary reads the written map back (abridged, colours omitted):
-
-```text
-| processes              | 23 requests                                                                              |
-| process grouping       | 486 subprocesses -> 23 groups: 23 generated, 463 routed                                  |
-|                        | 463 flavor-blind relations (140 charge-conjugated); 0 warnings                           |
-|                        | numerical analysis: 3 points, tolerance 1e-09                                            |
-...
-+--------------------+------------------+-----------------------------+
-| name               | process          | group                       |
-+--------------------+------------------+-----------------------------+
-| p_p_to_j_j_j_j_1   | d d > d d d d~   | 10 subprocesses (9 routed)  |
-| p_p_to_j_j_j_j_2   | d d > d d u u~   | 40 subprocesses (39 routed) |
-...
-| p_p_to_j_j_j_j_486 | g g > g g g g    |                             |
-+--------------------+------------------+-----------------------------+
-```
-
-The minimal coupling-order envelope is pure QCD, so no relation warns. The
-artifact contains 23 runtime processes, and `process-groups.json` has 23
-groups covering all 486 subprocesses: 463 flavour-blind members, 140 of them
-conjugated. The numerical analysis finds no further relation among the 23
-representatives. Some of the classes:
-
-| Representative | Process ID | Class size | Conjugated members | Incoming legs exchanged |
-| --- | --- | --- | --- | --- |
-| `d d~ > d u d~ u~` | `p_p_to_j_j_j_j_32` | 20 | 0 | 0 |
-| `d u > d u s s~` | `p_p_to_j_j_j_j_9` | 60 | 30 | 0 |
-| `d u~ > d d d~ u~` | `p_p_to_j_j_j_j_52` | 40 | 20 | 20 |
-| `d g > d g g g` | `p_p_to_j_j_j_j_81` | 10 | 5 | 0 |
-| `d d~ > g g g g` | `p_p_to_j_j_j_j_51` | 5 | 0 | 0 |
-| `g g > g g g g` | `p_p_to_j_j_j_j_486` | 1 | 0 | 0 |
-
-Three members illustrate the relations:
-
-| Member | Representative | `permutation` | `conjugated` |
-| --- | --- | --- | --- |
-| `u u~ > d u d~ u~` | `d d~ > d u d~ u~` | `[0, 1, 3, 2, 5, 4]` | false |
-| `d u~ > d u u~ u~` | `d u~ > d d d~ u~` | `[1, 0, 4, 5, 3, 2]` | true |
-| `u~ g > u~ g g g` | `d g > d g g g` | `[0, 1, 2, 3, 4, 5]` | true |
-
-The second relation exchanges the incoming legs and conjugates. Its
-representative leg 0, the incoming `d`, takes the momentum of member leg 1,
-the incoming `u~`, which conjugation and the relabelling `u <-> d` turn into a
-`d`. Loaded by its own expression, each of these three members agrees with a
-separately generated copy of the same subprocess to about `1e-14`.
-
-`pyamplicol inspect artifacts/pp_4j_blind` summarises the 23 classes and lists
-the members of each, grouped into non-conjugated and conjugated blocks, with
-`g g > g g g g` listed as `ungrouped`.
-`--process p_p_to_j_j_j_j_52` lists one class member by member, with
-permutations, and `--process 'd u~ > d u u~ u~' --full-physics` adds a
-`Process Group` table with that member's representative, factor, conjugation
-and permutation.
-
-The UMAMI provider in `API/umami` has 23 `runtime_processes` rows. Its
-`members` cover all 486 subprocess IDs, and its `grouping.assumptions` list
-contains the flavour-blind entry.
-
-To check the assumption itself, generate all 486 subprocesses without
-`--flavor-blind` and let the numerical analysis group them:
-
-```console
-pyamplicol generate "p p > j j j j" artifacts/pp_4j \
-  --model built-in-sm --analyze-process-groups numerical
-```
-
-This generates all 486 runtime processes, so it takes much longer. The
-analysis then finds the same 23 groups, with the same representatives,
-permutations and conjugation flags, all with factor 1, now with basis
-`numerical`.
-
-## Limitations
-
-- `--flavor-blind` is an assumption. Its warning comes from a per-vertex check
-  and can be raised for a relation that holds (see [Warnings](#warnings)).
-- A flavour-blind representative that later turns out to have no tree-level
-  amplitude is skipped as unsupported, and its members disappear with it. The
-  skip warning gives only their number, not their names.
-- A routed member uses its representative's model parameters, so its value
-  follows the representative's flavours. Changing a parameter that
-  distinguishes their flavours (a mass, width or Yukawa coupling) invalidates
-  the relation; generate the process explicitly if it must follow independent
-  parameter values.
-- Correlated evaluation through a tree member is supported only when the
-  composed permutation (relation and requested order) is the identity and the
-  relation is not conjugated; the factor is then applied. Other selections fail
-  with an error naming the member and its representative. One-loop members
-  compose correlations with any permutation (see
-  [One-loop artifacts](#one-loop-virtual-artifacts)).
-- For conjugated members with several open quark lines, the reversed LC flow
-  IDs may list the open lines in another order than a separate generation of
-  the same subprocess would; values and flow selection agree.
-- The numerical analysis is a test at three f64 points, not a proof: two
-  matrix elements that agree at those points within `1e-9` are grouped.
-- The search covers only relations with a rational factor (the simplest
-  rational within the tolerance), a leg permutation within each side, and
-  optional charge conjugation with unchanged helicities. It does not cover
-  CP-type relations or crossing between the initial and final states.
-- Subprocesses generated with selected helicities or colour flows are never
-  grouped numerically.
-- Relations are only searched between subprocesses with equal particle types
-  per side, so two different mass parameters with equal values are never
-  identified.
-- Numerical relations do not shrink the artifact or the UMAMI export: both
-  subprocesses stay generated.
+- [Processes](processes.md): expansion, IDs and run-time selection.
+- [Command-line options](../reference/command-line.md): `generate` and
+  `group-processes`.
+- [UMAMI and MadSpace](umami-api.md): the export of members.
+- [Run card](configuration.md): the `[process]` grouping fields.
