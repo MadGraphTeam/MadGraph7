@@ -139,18 +139,15 @@ scatter. The attribution never replaces the headline `outer wall`.
 - Rows marked "(inclusive)" contain other rows; rows marked "do not add" are
   a further split of an inclusive row. The exclusive rows add up to
   `Profile wall (paired profiled pass)`.
-- `Other Rusticol core` is what the exclusive rows leave of that wall time.
-  The timer is already inside the native runtime, so it is bookkeeping, not
-  hidden Python overhead.
+- `Other Rusticol core` is the rest of that wall time inside the native
+  runtime (Rusticol): bookkeeping, not hidden Python overhead.
 - Rows whose measured mean is exactly zero are left out.
-- In compiled mode with the Direct-Arena engine, the row
-  `Direct-Arena runtime envelope` covers setup, kernels, reduction and
+- In compiled mode, the row `Direct-Arena runtime envelope` covers setup, kernels, reduction and
   orchestration together; it is not a kernel-only time.
 
 The work counters below it report volume rather than time: input bytes,
 values moved, kernel calls and rows, allocations. Movement and
 materialization are per point; calls and allocations are per runtime call.
-An inconsistent set of counters is refused rather than printed.
 
 An on-the-fly artifact also reports one observation of its preparation: the
 first evaluation of the selected workload over a full batch, before the
@@ -204,7 +201,8 @@ two backends differ is explained on [Numerical stability](one-loop-stability.md)
 ### The optimistic pass
 
 By default each point is evaluated once, in binary64, for the finite part
-only: the backend's unchecked reduction, no stability checks, no rescue
+only: the backend's unchecked reduction
+([unchecked timing mode](one-loop-stability.md#unchecked-timing-mode)), no stability checks, no rescue
 policy and no best-effort re-evaluation. A reduction lane that the backend
 still refuses is reduced again in a higher precision inside the timed call
 (the header says "refused lanes rescued"; see
@@ -215,7 +213,7 @@ optimistic baseline: the fastest a point can be served.
 |---|---|
 | `--checked` | times the checked mode: the backends' own acceptance checks, a refused point served best-effort, the default backend as `auto` with its per-point fallback |
 | `--no-lane-rescue` | times pure binary64 calls; a point with a refused lane gets no value and is counted as failed |
-| `--reduction-unchecked` | loads the runtime unchecked, which also makes the binary64 calls of the stability run unchecked; not with `--checked` |
+| `--reduction-unchecked` | makes the binary64 calls of the `--stability` run unchecked too (the timing pass already is); not with `--checked` |
 | `--mu-r2 VALUE` | sets the scale; by default each point's $$\mu_R^2$$ is the squared invariant mass of its initial state |
 
 With `--checked`, columns `best-effort` and `lanes` appear when some points
@@ -254,7 +252,7 @@ so no extra timer runs:
 | `trees` | the tree-level currents that feed the loops, and the counterterm amplitudes |
 | `dressing` | attaching loop propagators and vertices (seeds, factors and dressing of a virtual correction; the dressing of a loop-induced process) |
 | `scatter` | collecting the loop numerators |
-| `reduction` | the tensor-integral reduction, master integrals included: the backend |
+| `reduction` | the loop reduction of the backend (integrand reduction on NinjaRS, tensor integrals on TIRust), master integrals included |
 | `rest` | everything else in the call, its Python part included |
 
 The groups add up to the time per point, and the last column gives the
@@ -264,8 +262,8 @@ ratio between the two backends per group.
 
 `--runtime-threads N` times each call with $$N$$ native threads working
 inside it. The time per point is then that of a call on $$N$$ threads, not
-the cost of one core; a muted `(xS vs 1 thread)` next to it gives the gain
-against a short one-thread timing of the same calls. A Monte Carlo run that
+the cost of one core; a muted `(xS vs 1 thread)` next to it gives the speedup
+$$S$$ against a short one-thread timing of the same calls. A Monte Carlo run that
 gives each worker one core should keep the default, 1.
 
 ### Peak memory

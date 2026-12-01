@@ -307,10 +307,11 @@ orders, the automatic catalog and precision.
 | export the recurrence programs of a leading-color process | `runtime.export_recurrence()` | [Recurrence export format](../reference/recurrence-export.md) |
 | time a runtime | `BenchmarkRunner(BenchmarkConfig(...)).run(runtime, points=...)` | [Profiling](profiling-and-benchmarking.md) |
 
-For example, timing the tree-level runtime of "Evaluate a tree-level process"
-for about half a second:
+For example, timing the tree-level runtime `tree` of "Evaluate a tree-level
+process" at its point `point(0.0)` for about half a second:
 
 ```python
+# continues "Evaluate a tree-level process"
 from pyamplicol import BenchmarkConfig, BenchmarkRunner
 
 config = BenchmarkConfig(target_runtime=0.5, batch_size=16)
@@ -362,6 +363,15 @@ pyAmpliCol uses Symbolica and reserves some of its symbols. If your program
 also loads Symbolica expressions or states itself, call
 `pyamplicol.reserve_symbols()` before doing so
 ([Symbolica and licensing](symbolica-and-licensing.md)).
+
+## Limits
+
+- A `Runtime` keeps state (parameters, warnings): do not call one runtime
+  from several threads at once; load one runtime per thread.
+- An artifact is read only by the pyAmpliCol version that wrote it
+  ([Process artifacts and portability](artifacts-and-portability.md#artifacts-and-prepared-models-of-earlier-builds)).
+- Artifacts contain executable code: load only artifacts you generated or
+  received through a channel you trust.
 
 ## See also
 

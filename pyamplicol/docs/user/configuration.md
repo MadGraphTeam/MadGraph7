@@ -705,6 +705,7 @@ pyAmpliCol reads these environment variables:
 | `PYAMPLICOL_LOOP_PREPARATION_CACHE` | `0`, `false`, `no` or `off` turn the one-loop preparation cache off, whatever the card says; a true value changes nothing; any other value is refused. |
 | `PYAMPLICOL_LOOP_SELECTION_CACHE` | The number of helicity and color-flow selections a one-loop runtime keeps prepared (default 8; `0` keeps none). |
 | `RAYON_NUM_THREADS` | The native threads of a one-loop runtime whose `threads` is unset. |
+| `PYAMPLICOL_NATIVE_SNAPSHOT_ROOT` | A directory tried first for the private copies of the C++ and assembly evaluator libraries a runtime loads; the system's temporary directory is tried next. Set it when that directory is mounted `noexec`. |
 | `PYAMPLICOL_GC_PAUSE` | `0` leaves Python's garbage collector running during evaluation calls ([Python](python-api.md#garbage-collector)). |
 
 The caches only save time: an artifact is the same with them on, off, empty

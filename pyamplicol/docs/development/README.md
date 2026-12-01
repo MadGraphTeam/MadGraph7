@@ -176,6 +176,49 @@ manylinux wheels of the dependencies (NumPy) need `libstdc++.so.6` on the
 loader path: use `nix-ld`, or export `LD_LIBRARY_PATH` with the GCC runtime
 library directory.
 
+## Profiling-campaign dashboard
+
+A checkout installed with the dashboard component shows a live colored view of
+a running campaign (release wheels run without it, as with `--no-dashboard`).
+`Esc` then stops the campaign as `Ctrl-C` does, once no drawer is open, and
+another terminal can take a read-only snapshot (`--instance ID_OR_PREFIX` when
+several campaigns are active):
+
+```sh
+./steer_performance_campaign.py dashboard-snapshot --live --width 160 --height 48
+```
+
+## Checking an artifact for portability
+
+`tools/loop_artifact_portability.py` checks an artifact for portability.
+`scan` looks for absolute paths, user and host names in every file and
+checks the target; `check` also evaluates the artifact and a moved copy in
+fresh interpreters with other working, home and temporary directories, and
+reports any generation that loading started:
+
+```sh
+python tools/loop_artifact_portability.py scan artifacts/gg_ttx_loop
+python tools/loop_artifact_portability.py check artifacts/gg_ttx_loop \
+  --process g_g_to_t_tbar --scratch scratch
+```
+
+To compare two machines, record values on one, copy the artifact and the
+points, record them on the other, and compare the two records bitwise:
+
+```sh
+python tools/loop_artifact_portability.py points --legs 5 --count 2 \
+  --out points.json
+python tools/loop_artifact_portability.py evaluate artifacts/gg_ggg \
+  --process g_g_to_g_g_g --points points.json --out here.json
+# on the other machine, the same evaluate command with --out there.json
+python tools/loop_artifact_portability.py compare here.json there.json
+```
+
+`evaluate` and `check` take `--arithmetic double-double`, or
+`--arithmetic arbitrary --precision 32`, for one-loop processes.
+`python tools/loop_artifact_portability.py --help` lists the other
+subcommands, among them a check of the C interface of a tree-level artifact.
+
 ## Linux source-test wheels
 
 The contributor installer and `just source-runtime` build a host-compatible

@@ -373,7 +373,7 @@ The common surprises, each answered on [Profiling campaigns](profiling-campaigns
 - a measurement is `unverified`:
   [Selection and numerical-authority closure](profiling-campaigns.md#selection-and-numerical-authority-closure);
 - you want to reset a campaign's state:
-  [What `--force` resets](profiling-campaigns.md#what---force-resets).
+  [Create a fresh campaign](profiling-campaigns.md#create-a-fresh-campaign).
 
 ## Reporting a reproducible issue
 

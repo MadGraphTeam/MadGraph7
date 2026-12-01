@@ -15,6 +15,20 @@ it. The library evaluates through the same native runtime as the
 [C, C++, Fortran and Rust](native-apis.md) interfaces and needs neither Python
 nor the pyAmpliCol installation at run time.
 
+## The calls at a glance
+
+| Step | Call |
+|---|---|
+| open the library's process | `umami_initialize` |
+| what it reads, needs and returns | `umami_supported_inputs`, `umami_required_inputs`, `umami_supported_outputs`, `umami_get_meta` |
+| change a model parameter | `umami_set_parameter`, `umami_get_parameter` |
+| evaluate a batch of events | `umami_matrix_element` |
+| close | `umami_free` |
+| one-loop artifacts | `pyamplicol_umami_virtual_v1_evaluate` ([Versioned virtual extension](#versioned-virtual-extension)) |
+
+Every call returns a `UmamiStatus`: check it, and stop on any value but
+`UMAMI_SUCCESS`.
+
 ## Generate and build
 
 Generation writes the UMAMI sources into `API/umami` by default; `make` builds
@@ -32,6 +46,10 @@ make -C artifacts/gg_ggg/API/umami run
 {"provider":"p0","channel":0,"flavour":0,"matrix_element":0.1449634342885866,
  "helicity_label":24}
 ```
+
+The driver prints the provider that served the event
+([Providers](#providers-and-generated-metadata)), the channel and flavor
+indices it evaluated, the matrix element and the sampled helicity.
 
 The build takes its headers and link arguments from `rusticol-config` of the
 active pyAmpliCol environment, so activate it first
@@ -104,7 +122,8 @@ Momenta are $$(E, p_x, p_y, p_z)$$ in GeV, in UMAMI's column-major layout:
 momenta[event + stride * (particle + particle_count * component)]
 ```
 
-`umami_matrix_element` evaluates `count` events starting at `offset`, with
+`umami_matrix_element(handle, count, stride, offset, ...)` evaluates `count`
+events starting at `offset` in arrays of `stride` events, with
 `offset + count <= stride`. Scalar inputs and outputs use the same event
 index, and nothing outside that slice is written.
 Inputs must be finite and indices valid; check every returned `UmamiStatus`.
@@ -117,6 +136,7 @@ void const *inputs[] = {momenta, &channel, &flavour, &random};
 UmamiOutputKey output_keys[] = {UMAMI_OUT_MATRIX_ELEMENT,
                                 UMAMI_OUT_HELICITY_INDEX};
 void *outputs[] = {&value, &helicity};
+/* count 1, stride 1, offset 0; 4 inputs, 2 outputs */
 check(umami_matrix_element(handle, 1, 1, 0, 4, input_keys, inputs, 2, output_keys,
                            outputs), "evaluate");
 ```
@@ -142,7 +162,7 @@ symmetry factor of identical final-state particles; do not apply them again.
 At leading color (LC) each channel is one additive color contribution. At
 next-to-leading color (NLC) and full color the color is contracted: a channel
 returns the full result, and there is no color flow to sample or to write
-into an LHE file. The integration multiplicities of the metadata are not
+into an LHE file. The integration factors of the metadata are not
 included in `UMAMI_OUT_MATRIX_ELEMENT`: the integrator applies them once.
 
 Besides the matrix element, the library outputs the helicity index (an index
@@ -163,9 +183,11 @@ strong coupling: an explicit mapping, or the standard UFO external parameter
 of block `SMINPUTS`, entry 3. It is never guessed from particle names or
 coupling powers. The built-in models have no such declaration, so their
 libraries refuse the input with `UMAMI_ERROR_UNSUPPORTED_INPUT` and use the
-saved couplings; a suitable UFO model provides a running coupling.
-`umami_set_parameter("normalization.alpha_s_me_check", ...)` rescales each
-coupling order and refuses a value outside its range ([Models](models.md#limits)).
+saved couplings; a suitable UFO model provides a running coupling. On the
+built-in models, change the fixed coupling with
+`umami_set_parameter("normalization.alpha_s_me_check", ...)`, their name for
+$$\alpha_s$$, which rescales each coupling order and refuses a value outside
+its range ([Models](models.md#limits)).
 
 `UMAMI_META_MASSES` holds the saved default masses of the external particles,
 the same for every handle. If you change a mass parameter, change your
@@ -269,7 +291,7 @@ does not.
 One-loop artifacts are served by a pyAmpliCol extension of UMAMI, shipped in
 the SDK (`include/pyamplicol_umami_virtual_v1.h` and
 `umami/pyamplicol_umami_virtual_v1.c`; generated `API/umami` folders do not
-include it). It keeps UMAMI's batch layout (offset, count, stride) and
+include it). It keeps UMAMI's batch layout (count, stride, offset) and
 returns, per event, every Born and virtual squared coupling order, the three
 Laurent coefficients (the finite part, the single pole and the double pole)
 and a status that you must read, as well as the helicity-resolved and the
@@ -277,7 +299,7 @@ color- and spin-correlated outputs the artifact stores. One call evaluates a
 batch.
 
 - A handle serves one process of the artifact, named as in
-  [C, C++, Fortran and Rust](native-apis.md#one-process-expression-in-all-five-languages);
+  [C, C++, Fortran and Rust](native-apis.md#evaluate-from-your-program);
   the standard channel and flavor inputs are not supported.
 - Values follow the handle's pole selection and arithmetic (binary64,
   double-double or arbitrary precision), equal to the Python interface's in
@@ -290,7 +312,13 @@ batch.
 - Helicities and colors are never sampled, since virtual values are signed,
   and `UMAMI_OUT_MATRIX_ELEMENT` is not replaced by the finite part.
 
-Its functions and keys are described in the
+A program opens the process with `rusticol_virtual_open` of the one-loop SDK
+([C, C++, Fortran and Rust](native-apis.md#one-loop-matrix-elements)), then
+calls `pyamplicol_umami_virtual_v1_evaluate(handle, count, stride, offset,
+...)` with its input and output keys, and reads the status output of every
+event before its values; `pyamplicol_umami_virtual_v1_last_error_message`
+explains a failed call. Its functions, keys and array layouts are described
+in the
 [UMAMI virtual extension reference](https://github.com/MadGraphTeam/pyamplicol/blob/main/rust/loop-reduction/sdk/umami/README.md).
 
 ## Limits

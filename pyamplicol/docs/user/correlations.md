@@ -310,7 +310,8 @@ print(t13.born_values[0][0].real, t13.values[0][0].finite.real)
 ```
 
 (The `no_widths` restriction sets the top width to zero, which the default
-scheme requires for this process; see [Python](python-api.md#evaluate-a-one-loop-process).)
+scheme requires for this process; see
+[Widths and the mass scheme](one-loop.md#widths-and-the-mass-scheme).)
 Each entry is a `VirtualEvaluation`, the type the ordinary `evaluate` of a
 one-loop artifact returns, with complex values. The `"born"` entry is the
 ordinary virtual correction. Pole selections (`poles=`), stability checks
@@ -318,7 +319,8 @@ ordinary virtual correction. Pole selections (`poles=`), stability checks
 `evaluate` ([Numerical stability](one-loop-stability.md)); a rescue policy
 does not apply to correlated calls.
 
-A loop-induced process returns the correlated square of the loop amplitude:
+A loop-induced process returns the correlated square of the loop amplitude;
+it has no tree-level currents, so it needs no `no_widths` restriction:
 
 ```python
 # continues the example above

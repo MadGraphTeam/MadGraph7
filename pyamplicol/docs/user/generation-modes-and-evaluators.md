@@ -335,7 +335,7 @@ print(restored.evaluate((point, point), **selection)[0].real)
   unfinished build.
 
 The C, C++, Fortran and Rust interfaces have the same warm-up, save and
-restore ([Saving and restoring an OTF cache](native-apis.md#saving-and-restoring-an-otf-cache)).
+restore ([On-the-fly warm-up and caches](native-apis.md#on-the-fly-warm-up-and-caches)).
 
 ## Specialize generation to a selection
 

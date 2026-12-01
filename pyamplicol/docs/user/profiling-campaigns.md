@@ -9,14 +9,14 @@ redirect_from:
 <!-- SPDX-License-Identifier: 0BSD -->
 # Profiling campaigns
 
-A profiling campaign answers, for your machine: for each process,
-multiplicity, color treatment and workload, which execution mode of
-pyAmpliCol is numerically validated and fastest, and how it compares with the
+A profiling campaign answers, for your machine and for tree-level processes:
+for each process, multiplicity, color treatment and workload, which execution
+mode of pyAmpliCol is numerically validated and fastest, and how it compares with the
 original AmpliCol and, where it applies, with MadGraph. It generates many
 artifacts, checks them against independent references, times the accepted
-ones with matched workloads, and fills the tables of a PDF report. To time
-one artifact you already have, use `pyamplicol profile`
-([Profiling](profiling-and-benchmarking.md)).
+ones with matched workloads, and fills the tables of a PDF report. It has no
+one-loop cells: to time one artifact, a one-loop one included, use
+`pyamplicol profile` ([Profiling](profiling-and-benchmarking.md)).
 
 A campaign is a directory copied from the installed package: the catalog of
 measurements, the report sources and a `campaign_artifacts/` folder in which
@@ -65,6 +65,14 @@ Every attempt, generated artifact, result pointer, log and lock lives below
 `campaign_artifacts/`. The tables of a fresh copy are templates: they start
 empty or `N/A` and are filled from measurements on your machine.
 
+`profiling-campaign copy DEST --force` over an existing campaign replaces the
+template files and resets `campaign_artifacts/`, the `pyAmpliCol.pdf` it
+manages, `campaign_summary_ids/`, the measurement lineage and the known LaTeX
+by-products. Other files in the directory, and the recorded AmpliCol and
+MadGraph paths unless you give new ones, are kept. Stop the campaign's
+controller first: a reset of an active campaign fails without removing
+anything. Use another copy for another machine, compiler or experiment.
+
 Two optional external programs extend the comparisons. Record their paths
 when you copy, or give them for one run with `run --original-amplicol PATH`
 and `run --madgraph PATH`:
@@ -88,7 +96,7 @@ pyamplicol profiling-campaign copy ./my-full-campaign \
 Without these paths, every selection that does not name the engine
 `amplicol` or a MadGraph reference runs as usual.
 
-## A deliberately small real run
+## A small first run
 
 Preview first, then measure one cell: the recurrence mode for `d d~ > Z`,
 final-state multiplicity one, at leading color with one selected flow.
@@ -106,12 +114,8 @@ final-state multiplicity one, at leading color with one selected flow.
 
 The dry run separates the cells you selected from the dependencies the
 controller adds, and prints for each runnable cell the `pyamplicol` commands
-that reproduce it. The real run is an installation check, not an estimate of
-how long a broad campaign takes.
-
-Release wheels do not include the optional terminal dashboard, so the
-controller runs without it, as with `--no-dashboard`. A contributor
-installation with the dashboard component shows a live colored view.
+that reproduce it, with the process each cell generates. The real run is an
+installation check, not an estimate of how long a broad campaign takes.
 
 ## Select the physics question
 
@@ -129,7 +133,11 @@ The catalog is a matrix; each selector chooses values along one of its axes:
 | `--cell-id`, `--cell-id-file` | exact cells | IDs printed by `inspect` and in the summary files |
 
 Values of one selector are alternatives; different selectors combine. An
-omitted selector means all its values. This preview selects multiplicity 3
+omitted selector means all its values. `run --help` lists the tables; the
+process numbers follow the report's process list, and a dry run prints the
+process of every cell it selects. Note the names: `--generation-engine` selects
+pyAmpliCol's execution mode (or the original AmpliCol), and
+`--generation-mode` the workload. This preview selects multiplicity 3
 or 4, recurrence or compiled, built-in or UFO Standard Model:
 
 ```sh
@@ -138,7 +146,7 @@ or 4, recurrence or compiled, built-in or UFO Standard Model:
   --model built_in sm_ufo
 ```
 
-The workloads are those of leading color:
+The three workloads:
 
 | Campaign name | What is timed | Flow layout of the artifact |
 |---|---|---|
@@ -157,11 +165,12 @@ A timing is published only for a validated result. By default the
 controller adds to each selected cell the cells that validate it:
 
 ```text
-original AmpliCol (diagnostic)  ->  recurrence (authority)  ->  compiled, eager
+validated by:   recurrence  ->  compiled, eager, on-the-fly
+                MadGraph    ->  the full-color UFO Standard Model cells
+compared with:  original AmpliCol (timing denominator and diagnostic only)
 ```
 
-MadGraph is the independent full-color reference of the UFO Standard Model
-cells. For leading-color on-the-fly cells up to $$n = 4$$, the matching
+ For leading-color on-the-fly cells up to $$n = 4$$, the matching
 recurrence cell checks every resolved helicity and flow component, not only
 their sum. Original AmpliCol is a diagnostic and the performance
 denominator, never the authority on correctness.
@@ -214,21 +223,12 @@ authority, times the accepted workload, and then seals the attempt and makes
 it the cell's current result in one step. A timing ratio is published only
 between results on the same point whose validation passed.
 
-## Dashboard and progress
+## Stop and resume
 
 `Ctrl-C` stops a campaign in order: it stops dispatching, ends each worker
 and its child programs, keeps the completed results, writes the summary
-files and exits with status 130. In the dashboard, `Esc` does the same once
-no drawer is open. There is no pause command: stop, and run the same
-command again later.
-
-With the dashboard component installed, another terminal can take a
-read-only snapshot of the running campaign (`--instance ID_OR_PREFIX` when
-several are active):
-
-```sh
-./steer_performance_campaign.py dashboard-snapshot --live --width 160 --height 48
-```
+files and exits with status 130. There is no pause command: stop, and run the
+same command again later.
 
 ## Reuse and source revisions
 
@@ -324,20 +324,6 @@ shell or `cd` through the new path first: the controller compares the
 logical and the physical working directory (`pwd`, `pwd -P`) and refuses to
 start when they disagree.
 
-## What `--force` resets
-
-```sh
-pyamplicol profiling-campaign copy ./pyamplicol-profiling-campaign --force
-```
-
-replaces the template files and resets `campaign_artifacts/`, the
-`pyAmpliCol.pdf` it manages, `campaign_summary_ids/`, the measurement lineage
-and the known LaTeX by-products. Other files in the directory, and the
-recorded AmpliCol and MadGraph paths unless you give new ones, are kept. Stop
-the campaign's controller first: a reset of an active campaign fails without
-removing anything. Use another `profiling-campaign copy` for another
-machine, compiler or experiment.
-
 ## Inspect and render
 
 `inspect` shows coverage, statuses and the comparisons with AmpliCol;
@@ -391,12 +377,12 @@ then all flows at one helicity:
 
 - a mode code names the winner: `(r)` recurrence JIT O2, `(c)` compiled JIT
   O3, `(e)` eager JIT O2, `(o)` on-the-fly JIT O2;
-- `xW`, colored, is the ratio of wall times, pyAmpliCol over AmpliCol: the
-  performance result; a muted `[xS]` before it compares internal clocks and
-  is a diagnostic only;
-- an on-the-fly generation entry reads `[G] G+W` in seconds: $$G$$ is the
-  generation of the compact process, $$G + W$$ adds the first evaluation of
-  the complete campaign batch. The generation ratios divide by AmpliCol's
+- the colored ratio `x...` divides the wall time of pyAmpliCol by that of
+  AmpliCol: the performance result; a muted ratio `[x...]` before it
+  compares internal clocks and is a diagnostic only;
+- an on-the-fly generation entry gives two times in seconds, in brackets the
+  generation of the compact process and after it the generation plus the
+  first evaluation of the complete campaign batch. The generation ratios divide by AmpliCol's
   library generation time; the all-flow generation is shown in seconds only,
   because AmpliCol's direct setup is a different operation.
 
@@ -404,12 +390,9 @@ then all flows at one helicity:
 for $$x < 1$$ (the candidate is faster), orange for $$1 \le x < 2$$, red
 for $$x \ge 2$$. Colors describe time, not accuracy. An orange token such as
 `>5h` or `>40GB` is a resource limit; a red token is a failure or a failed
-validation. `N/A` is an unavailable entry, `not applicable` a process family
-undefined at that multiplicity, `not run` a cell outside the measured
-selection, `static N/A` a known limitation of the catalog. `not exposed`
-means that the mode does not record that internal clock; its wall time
-exists. A token such as `N out.[5d35ae]` is a shortened status: `inspect` or
-`campaign_summary_ids/` give the exact cell and outcome.
+validation; `N/A` is an unavailable entry. Every other token is explained in
+the campaign's `TABLE_FILLING.md`, and `inspect` or `campaign_summary_ids/`
+give the exact cell and outcome behind it.
 
 **Summary rows.** Below each multiplicity block, the mode mix
 `r:… | c:… | e:… | o:…` counts the winners per mode, a zero included. Each
@@ -426,25 +409,15 @@ primary wall ratios only, keep the two workloads apart, and leave out cells
 that are not applicable, capped, unsupported, unverified, unlinked or failed
 validation.
 
-## Recommended operating habits
+## Limits
 
-1. Use one copied directory per machine and measurement policy.
-2. Record AmpliCol or MadGraph paths only when you need those comparisons.
-3. Run `run --dry-run` before a broad selection.
-4. Set workers, cores, time and RAM limits for the actual machine before
-   widening the scan.
-5. Stop with `Ctrl-C` (or `Esc` in the dashboard); resume by repeating the
-   command.
-6. Read `inspect` and `campaign_summary_ids/` before forcing a refresh, and
-   prefer the selective retry options.
-7. Keep compact retention; use `--retain-workspaces` only for a bounded
-   debugging run.
-8. Use `--continue-across-revisions` only when you extend a campaign across
-   source changes on purpose.
-9. Never commit `campaign_artifacts/`, raw results, logs, locks or LaTeX
-   by-products.
-10. Read a ratio with its workload, mode code, validation status and machine;
-    no timing is universal.
+- Campaigns measure tree-level processes only.
+- A ratio holds for its workload, mode, validation status and machine; no
+  timing is universal.
+- The original AmpliCol and MadGraph comparisons need their own installations;
+  AmpliCol is a timing denominator, never a correctness reference.
+- `campaign_artifacts/`, raw results, logs, locks and LaTeX by-products are
+  your machine's state: do not commit them to a repository.
 
 ## See also
 

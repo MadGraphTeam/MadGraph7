@@ -34,6 +34,20 @@ has completed, and is read back with `runtime.load_cache(path)` into a
 runtime of the same artifact. It is not an artifact and cannot be loaded on
 its own ([Saving an OTF warm cache](generation-modes-and-evaluators.md#saving-an-otf-warm-cache)).
 
+A prepared model is an input of generation, not a dependency of the
+artifact: generation copies the kernels, tables and schedules the processes
+need into the artifact. A machine that evaluates the artifact does not need
+the prepared model. In a workspace made by `pyamplicol examples copy`:
+
+```sh
+pyamplicol model compile models/json/sm/sm.json models/sm-jit-o2.pyamplicol-model \
+  --backend jit --jit-optimization-level 2
+pyamplicol generate 'd d~ > z g g' artifacts/dd_zgg \
+  --model models/sm-jit-o2.pyamplicol-model --execution-mode recurrence
+```
+
+The artifact `artifacts/dd_zgg` loads and evaluates with the prepared model removed.
+
 ## Process-artifact layout
 
 A tree-level artifact of the built-in model looks like this:
@@ -156,10 +170,16 @@ a machine like the one that generated them.
 | Compiled mode, JIT at optimization level 1 or 2 (the default) | `portable-64le` | yes |
 | Recurrence, eager or on-the-fly mode with a prepared model of JIT kernels at level 2 | `portable-64le` | yes |
 | One-loop artifact (virtual correction or loop-induced) | `portable-64le` | yes: it holds no native code |
-| Prepared model of JIT kernels at level 2 | portable | yes |
+| Prepared model of JIT kernels at level 2 | portable (64-bit little-endian) | yes |
 | Compiled model (`.pyAmplicol-model.json`) | none | yes |
 | Compiled mode, JIT at level 0 or 3 | the generating machine | no: generate again on the destination |
 | C++ or assembly evaluators, as artifact or prepared model | the generating machine and its CPU features | no |
+
+`inspect` shows the target of an artifact bound to its machine as that
+machine's target triple, for example `x86_64-unknown-linux-gnu`. Only JIT
+levels 1 and 2 store SymJIT's portable form of a kernel, which each machine
+compiles when it loads the artifact; the other levels and the C++ and
+assembly backends store code for the generating machine.
 
 To get the most out of one machine with JIT level 3 or native C++ code,
 generate on a machine of the same kind as the one that evaluates.
@@ -203,45 +223,18 @@ artifacts behave the same way.
 
 ### Checking portability
 
-A source checkout contains a tool that checks an artifact for portability.
-`scan` looks for absolute paths, user and host names in every file and
-checks the target; `check` also evaluates the artifact and a moved copy in
-fresh interpreters with other working, home and temporary directories, and
-reports any generation that loading started:
-
-```sh
-python tools/loop_artifact_portability.py scan artifacts/gg_ttx_loop
-python tools/loop_artifact_portability.py check artifacts/gg_ttx_loop \
-  --process g_g_to_t_tbar --scratch scratch
-```
-
-To compare two machines, record values on one, copy the artifact and the
-points, record them on the other, and compare the two records bitwise:
-
-```sh
-python tools/loop_artifact_portability.py points --legs 5 --count 2 \
-  --out points.json
-python tools/loop_artifact_portability.py evaluate artifacts/gg_ggg \
-  --process g_g_to_g_g_g --points points.json --out here.json
-# on the other machine, the same evaluate command with --out there.json
-python tools/loop_artifact_portability.py compare here.json there.json
-```
-
-`evaluate` and `check` take `--arithmetic double-double`, or
-`--arithmetic arbitrary --precision 32`, for one-loop processes.
-`python tools/loop_artifact_portability.py --help` lists the other
-subcommands, among them a check of the C interface of a tree-level artifact.
+A source checkout has a tool that scans an artifact for absolute paths, user
+and host names and compares the values of two machines bitwise
+([Development](../development/README.md#checking-an-artifact-for-portability)).
 
 ## Artifacts and prepared models of earlier builds
 
 An artifact or a prepared model records the format numbers of the
 pyAmpliCol build that wrote it. A reader accepts only its own numbers and
-refuses anything else, older or newer; nothing is converted. For an
-artifact, the package version, the runtime version and the format numbers of
-the Python interface, the run card, the compiled model, the artifact, the
-runtime physics and the C interface are compared. For a prepared model, the
-runtime physics version, its format, the kernel interfaces and its compiled
-model are compared.
+refuses anything else, older or newer; nothing is converted. For an artifact
+these include the package version, so every artifact is read only by the
+version that wrote it; a prepared model is compared by the format of its
+kernels and its compiled model only, so it can outlive a version.
 
 An artifact is refused wherever it is opened: `Runtime.load`, `inspect`,
 `evaluate`, `profile`, `check` and the native interfaces. A prepared model is
@@ -264,22 +257,6 @@ The caches are keyed on the code that formed their entries, and on the
 restriction card for the model cache. The key holds no path, host or
 target, so a compiled model cached on Linux is read on macOS; an entry
 formed by other code is not used ([Models](models.md)).
-
-## Prepared models and standalone process artifacts
-
-A prepared model is an input of generation, not a dependency of the
-artifact: generation copies the kernels, tables and schedules the processes
-need into the artifact. A machine that evaluates the artifact does not need
-the prepared model. In a workspace made by `pyamplicol examples copy`:
-
-```sh
-pyamplicol model compile models/json/sm/sm.json models/sm-jit-o2.pyamplicol-model \
-  --backend jit --jit-optimization-level 2
-pyamplicol generate 'd d~ > z g g' artifacts/dd_zgg \
-  --model models/sm-jit-o2.pyamplicol-model --execution-mode recurrence
-```
-
-The artifact `artifacts/dd_zgg` loads and evaluates with the prepared model removed.
 
 ## Replacing and updating an artifact
 
@@ -323,22 +300,29 @@ keeps its `loop-runtime.pacbin` open and reads from it when needed, each read
 checked against its stored digest. Moving, deleting or replacing the artifact
 after `Runtime.load` changes no result; rewriting the loaded file in place is
 detected and refused (load the artifact again). The native libraries of C++
-and assembly evaluators are snapshotted below `PYAMPLICOL_NATIVE_SNAPSHOT_ROOT`,
-whose file system must allow executable mappings.
+and assembly evaluators are loaded from a private copy in the system's
+temporary directory, which must allow executable files; where it is mounted
+`noexec`, set `PYAMPLICOL_NATIVE_SNAPSHOT_ROOT` to another directory
+([Caches and environment variables](configuration.md#caches-and-environment-variables)).
 
 A profiling campaign keeps its artifacts with the rest of its state; move the
 whole campaign directory ([Profiling campaigns](profiling-campaigns.md)).
 
-## Common compatibility failures
+## Limits
 
-| Message or symptom | Meaning | What to do |
-|---|---|---|
-| Target triple mismatch | A target-specific artifact was moved to another architecture or system. | Generate it there, or generate a portable artifact (JIT level 1 or 2). |
-| Required CPU feature unavailable | The artifact was specialized for a newer CPU, or the CPU lacks AVX and FMA3. | Generate with settings the destination supports, for example C++ evaluators. |
-| `this artifact was written by pyAmpliCol ...` | Another build wrote it. | Generate it again with the installed pyAmpliCol ([earlier builds](#artifacts-and-prepared-models-of-earlier-builds)). |
-| `specialisation-guard: binding ...`, `counterterm-parameter-branch: ...` | A model parameter was changed that generation fixed in the artifact. | Keep the parameter at its generation value, or generate at the new one ([Evaluating matrix elements](runtime-and-selectors.md)). |
-| Size or digest mismatch in the audit | Files changed or the transfer was incomplete. | Copy again from a trusted source, or generate again. |
-| Loading uses a lot of memory | The evaluator container is held in memory while the runtime lives. | Size the job's memory for the artifact, or generate a smaller, specialized artifact. |
+- An artifact is read only by the pyAmpliCol version that wrote it
+  ([earlier builds](#artifacts-and-prepared-models-of-earlier-builds)).
+- An artifact whose target is not `portable-64le` runs only on a machine of
+  the generating machine's architecture and CPU features; JIT kernels need AVX
+  and FMA3 on x86-64.
+- A model parameter that generation fixed in the artifact keeps its value:
+  changing it is refused (`specialisation-guard`, `counterterm-parameter-branch`;
+  [Evaluating matrix elements](runtime-and-selectors.md)).
+- Artifacts are executable inputs: load only those you generated or received
+  through a channel you trust.
+
+What a refusal at load means, symptom by symptom, is in
+[Troubleshooting](troubleshooting.md#loading-an-artifact).
 
 ## See also
 
