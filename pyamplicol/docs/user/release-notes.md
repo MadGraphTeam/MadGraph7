@@ -66,8 +66,7 @@ earlier build is converted.
   compiled models of earlier builds are refused with a message that says so
   ([Process artifacts and portability](artifacts-and-portability.md),
   [Troubleshooting](troubleshooting.md)). This includes development builds
-  that called themselves 1.0.3 and builds of the first position of the tag
-  `v1.0.3`, which was moved once before publication.
+  that called themselves 1.0.3.
 - **Move off the eager execution mode.** It is deprecated; what it does
   not serve is a typed error. Use `recurrence`, `compiled` or `on-the-fly`.
 - **A refused one-loop point no longer raises.** The default of `on_failure`
@@ -104,9 +103,8 @@ Each of these values was returned without a message before 1.0.3.
   1.5 to 2.8 % off on `g g > t t~` with QED corrections.
 - **Fixed parameters now set the masses of generated points.** Where a
   `[loop.preparation] fixed_parameters` entry changes an external mass, the
-  validation point and the generation's probe points (in builds of the first
-  position of the tag `v1.0.3` also the flat points of `evaluate` and
-  `profile`) lay off the shells the amplitude binds, and were returned as
+  validation point and the generation's probe points lay off the shells the
+  amplitude binds, and were returned as
   `success`; `check` was not affected. Values at momenta you supply are
   unchanged; in the checked mode, such a point off the bound mass shells is
   marked `uncertified`.
