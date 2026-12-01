@@ -46,10 +46,10 @@ Relative paths in a run card are read from the card's folder. When a card is
 given, relative paths on the command line are read from the card's folder
 too; without a card, from the working directory.
 
-In the tables, `--[no-]name` stands for the pair `--name` and `--no-name`. A
-"Field" is the run-card field the option sets: the same setting can come
-from the card or from `--set`. A field shown as "–" belongs to the command
-line only.
+In the tables, `--[no-]name` stands for the pair `--name` and `--no-name`.
+Under an option stands the run-card field it sets: the same setting can come
+from the card or from `--set`. An option without a field belongs to the
+command line only.
 
 ## Options of every command
 
