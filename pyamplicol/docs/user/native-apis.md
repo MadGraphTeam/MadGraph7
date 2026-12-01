@@ -17,15 +17,15 @@ MadSpace or another program as a shared library, use
 
 ## The calls at a glance
 
-| Task | C | C++, Fortran | Rust |
-|---|---|---|---|
-| load a process | `rusticol_runtime_load` | `Runtime`, `load` | `Runtime::load` |
-| total | `rusticol_runtime_evaluate_f64` | `evaluate` | `evaluate_f64` |
-| per helicity and color | `rusticol_runtime_evaluate_resolved_f64` | `evaluate_resolved` | `evaluate_resolved_f64` |
-| selected helicities, color flows | `rusticol_runtime_evaluate_selected_f64` | `evaluate_selected` | `evaluate_selected_f64` |
-| split by coupling order | `rusticol_runtime_evaluate_orders_f64` | `evaluate_orders` | `evaluate_orders_f64` |
-| correlations | `rusticol_runtime_evaluate_correlated_many_f64` | `evaluate_correlated_many` | `evaluate_correlated_many_f64` |
-| one loop | `rusticol_virtual_open`, `rusticol_virtual_evaluate` | `VirtualRuntime`, `rusticol_virtual.f90` | `virtual_amplitudes::Runtime` |
+| Task | C | C++, Fortran (Rust: with `_f64`) |
+|---|---|---|
+| load a process | `rusticol_runtime_load` | `Runtime`, `load` (Rust `Runtime::load`) |
+| total | `rusticol_runtime_evaluate_f64` | `evaluate` |
+| per helicity and color | `rusticol_runtime_evaluate_resolved_f64` | `evaluate_resolved` |
+| selected helicities, color flows | `rusticol_runtime_evaluate_selected_f64` | `evaluate_selected` |
+| split by coupling order | `rusticol_runtime_evaluate_orders_f64` | `evaluate_orders` |
+| correlations | `rusticol_runtime_evaluate_correlated_many_f64` | `evaluate_correlated_many` |
+| one loop | `rusticol_virtual_open`, `rusticol_virtual_evaluate` | `rusticol_virtual.hpp`, `.f90` (Rust `virtual_amplitudes`) |
 
 ## What you need
 
