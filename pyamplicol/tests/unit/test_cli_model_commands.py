@@ -345,3 +345,56 @@ def test_default_model_processes_lists_the_generation_expansion() -> None:
     entry = result["entries"][0]
     assert entry["process"] == "d d~ > z"
     assert entry["ir"]["outgoing_pdgs"] == [-1, 1, 23]
+
+
+def test_the_compiled_model_ending_is_added_once_in_any_case(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    # Python's CompiledModel.write and `model compile` add the ending
+    # .pyAmplicol-model.json only to a name that lacks it in any case.
+    from pyamplicol.api import ModelSource
+    from pyamplicol.api.models import _compiled_model_payload
+    from pyamplicol.models import loading
+
+    compiled = ModelSource.built_in_sm().compile(use_cache=False)
+    names = {
+        "sm": "sm.pyAmplicol-model.json",
+        "sm.pyAmplicol-model.json": "sm.pyAmplicol-model.json",
+        "sm.pyamplicol-model.json": "sm.pyamplicol-model.json",
+        "sm.PYAMPLICOL-MODEL.JSON": "sm.PYAMPLICOL-MODEL.JSON",
+        "sm.compiled-model.json": "sm.compiled-model.json",
+        "sm.Compiled-Model.JSON": "sm.Compiled-Model.JSON",
+    }
+    for given, written in names.items():
+        folder = tmp_path / "python" / given
+        assert compiled.write(folder / given) == folder / written
+        assert [path.name for path in folder.iterdir()] == [written]
+        assert loading.load_compiled_model(folder / written).name == compiled.name
+
+    monkeypatch.setattr(
+        loading,
+        "compile_model_source",
+        lambda _source, **_options: _compiled_model_payload(compiled),
+    )
+    for given, written in names.items():
+        folder = tmp_path / "cli" / given
+        invocation = parse_cli(("model", "compile", "built-in-sm", str(folder / given)))
+        result = DefaultCliServices().model_compile(
+            invocation.resolve().effective, NullProgressSink()
+        )
+        assert result["output"] == str(folder / written)
+        assert [path.name for path in folder.iterdir()] == [written]
+
+    # A folder that cannot be written: the error names the file asked for.
+    locked = tmp_path / "locked"
+    locked.mkdir()
+    locked.chmod(0o500)
+    try:
+        for given, written in names.items():
+            with pytest.raises(PermissionError) as refused:
+                compiled.write(locked / given)
+            assert refused.value.filename == str(locked / written)
+            assert list(locked.iterdir()) == []
+    finally:
+        locked.chmod(0o700)

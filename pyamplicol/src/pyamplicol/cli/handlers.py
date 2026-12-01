@@ -897,7 +897,9 @@ class DefaultCliServices:
             "capabilities": dict(compiled.capabilities),
         }
         if not prepared_output:
-            output = compiled.write(requested_output)
+            from pyamplicol.api.models import _write_compiled_model
+
+            output = _write_compiled_model(compiled.write, requested_output)
             result["output"] = str(output)
             return result
 
