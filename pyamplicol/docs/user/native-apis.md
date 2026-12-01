@@ -502,13 +502,16 @@ later calls. The C++, Fortran and Rust wrappers name them without the prefix
 - Without stability checks a value has no accuracy estimate. For TIRust set
   one rotation with the reduction-direction check and its rescaled variant
   (Python's default for TIRust).
-- The rescue policy is Python's alone. Natively, under `"auto"` a point
-  TIRust refuses is evaluated again on NinjaRS.
+- The rescue policy is Python's alone; under `"auto"` a point TIRust refuses
+  is evaluated again on NinjaRS.
 - Under `"best-effort"` every call succeeds: read the point statuses
   (`RUSTICOL_VIRTUAL_FAILED` 3, `RUSTICOL_VIRTUAL_BEST_EFFORT` 5, ...) and
   `rusticol_virtual_result_copy_uncertainties`.
 - The diagnostics JSON of a result holds the estimates, the backend used,
   failures and warnings.
+- The SDK reads a binary64 input as its exact value, Python a float by its
+  shortest decimal: to compare, give Python `str(Decimal(x))`, else the last
+  digits may differ.
 - `rusticol_virtual_evaluate_selected` selects helicities,
   `rusticol_virtual_evaluate_correlated` serves the declared correlations,
   `rusticol_virtual_evaluate_refined` takes momenta beyond binary64.
