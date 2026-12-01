@@ -23,6 +23,8 @@ changes is recorded in
 
 ## A first request
 
+Save this card as `dy.toml`:
+
 ```toml
 action = "generate"
 

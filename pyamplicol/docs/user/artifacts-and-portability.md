@@ -61,9 +61,10 @@ names: `artifact.json` lists every file that matters at run time and its
 role.
 
 `pyamplicol inspect` summarizes an artifact without running any of its
-evaluators:
+evaluators. For the artifact above:
 
 ```sh
+pyamplicol generate "g g > g g g" artifacts/gg_ggg --model built-in-sm
 pyamplicol inspect artifacts/gg_ggg
 pyamplicol inspect artifacts/gg_ggg --json
 ```
@@ -82,7 +83,7 @@ from pyamplicol import Runtime
 
 runtime = Runtime.load("artifacts/gg_ggg")
 print(runtime.artifact_id)
-# 89fcdffb1dd9dbadf7bbb13576a4477e43299c13a0609f8b156833181c7cf6a6
+# 64 hexadecimal digits, for example 89fcdffb1dd9dbad...
 ```
 
 It leaves out what cannot change a result: the requested and effective

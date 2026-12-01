@@ -15,6 +15,8 @@ usual flavor schemes.
 
 ## A first request
 
+Save this card as `dy_jet.toml`:
+
 ```toml
 action = "generate"
 
