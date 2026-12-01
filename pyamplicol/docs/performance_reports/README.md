@@ -1,15 +1,16 @@
 ---
-title: "Performance Reports"
-nav_order: 2
-parent: "Profiling and Benchmarking"
+title: Benchmark reports
+parent: About
+nav_order: 5
+description: "The published benchmark reports of pyAmpliCol and how they are made."
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
-# Performance Reports
+# Benchmark reports
 
-See [FullColor FFT Profiling](../user/fullcolor-fft-profiling.md) for the
+See [FullColor FFT profiling](../development/fullcolor-fft-profiling.md) for the
 source-checkout driver, cluster resource limits, incremental top-ups,
 targeted overwrite, and render-at-any-time workflow that produces the
-FullColor FFT reports, and [Profiling Campaigns](../user/profiling-campaigns.md)
+FullColor FFT reports, and [Profiling campaigns](../user/profiling-campaigns.md)
 for the general host reports. The one-loop benchmark report is
 [loop/](loop/README.md).
 
