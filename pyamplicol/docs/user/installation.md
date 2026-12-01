@@ -169,7 +169,7 @@ environment: `pip` fetches the pinned build tools itself.
 ### Build a wheel from a checkout and run the loop examples
 
 The published wheels are built in a manylinux 2.28 container by the release
-tooling of the repository; the [development documentation](../development/README.md)
+tooling of the repository; the [development documentation](../development/README.md#build-a-release-wheel-from-a-checkout)
 describes that build. To try such a wheel, install it alone in a fresh
 environment (`python -m pip install dist/pyamplicol-*.whl`) and run the
 one-loop examples as [Examples](examples-gallery.md#one-loop-walkthroughs)
