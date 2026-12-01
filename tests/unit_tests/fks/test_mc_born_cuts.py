@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 
+from madgraph.various.misc import detect_cpp_std_lib_dependence
 from tests.unit_tests.fks.test_momentum_maps import ROOT, TEMPLATE, fortran_routine
 
 
@@ -54,7 +55,9 @@ class TestMCBornCuts(unittest.TestCase):
                  str(work / 'cuts.f'),
                  str(ROOT / 'tests/input_files/check_mc_born_cuts.f90'),
                  str(TEMPLATE / 'fastjet_wrapper.f'),
-                 'fastjetfortran_madfks_core.o', 'fjcore.o', '-lstdc++',
+                 'fastjetfortran_madfks_core.o', 'fjcore.o',
+                 # the C++ library of g++ (libc++ where it is clang, as on macOS)
+                 detect_cpp_std_lib_dependence('g++'),
                  '-o', str(executable)],
                 [str(executable)],
             ]

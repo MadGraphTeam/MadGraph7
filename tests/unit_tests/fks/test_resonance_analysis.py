@@ -9,6 +9,8 @@ import subprocess
 import tempfile
 import unittest
 
+from madgraph.various.misc import detect_cpp_std_lib_dependence
+
 
 ROOT = Path(__file__).resolve().parents[3]
 TEMPLATE = ROOT / "Template/NLO/SubProcesses"
@@ -37,7 +39,9 @@ class TestResonanceAnalysis(unittest.TestCase):
                  str(ROOT / "tests/input_files/analysis_HwU_resonance_recoil.f"),
                  str(ROOT / "tests/input_files/resonance_recoil_cuts.f"),
                  str(TEMPLATE / "fastjet_wrapper.f"),
-                 "fastjetfortran_madfks_core.o", "fjcore.o", "-lstdc++",
+                 "fastjetfortran_madfks_core.o", "fjcore.o",
+                 # the C++ library of g++ (libc++ where it is clang, as on macOS)
+                 detect_cpp_std_lib_dependence("g++"),
                  "-o", str(work / "check_analysis")],
                 [str(work / "check_analysis")],
             ]
