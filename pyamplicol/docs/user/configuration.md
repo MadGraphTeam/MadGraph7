@@ -433,9 +433,11 @@ evaluation and `arithmetic` the carrier of correlated evaluations
 (`"arbitrary"` or `"double-double"`).
 
 Table `[evaluation.stability]` accepts only its defaults (an empty `higher`,
-no tolerances, `verify_successful = false`) and refuses any other value. The
-rescue of inaccurate one-loop points is a Python option
-([Numerical stability](one-loop-stability.md#rescue-policy)).
+no tolerances, `verify_successful = false`) and refuses any other value.
+The [rescue policy](one-loop-stability.md#rescue-policy) exists in Python only
+(`VirtualRescuePolicy`); the command line, the run card and the C, C++,
+Fortran and Rust interfaces return the estimate and leave a re-evaluation in
+higher precision to the caller.
 
 ### Flat phase-space points
 

@@ -521,8 +521,9 @@ fails that row with a hint: check again on a stable spectrum, for example with
 - No loop diagram is listed: the loops are computed by recursion.
 - Loop-induced processes are full color, without color-flow selection, and
   take the pole selections `"all"` and `"none"` only.
-- The rescue policy of [Numerical stability](one-loop-stability.md) does not
-  apply to correlated evaluations.
+- The rescue policy of [Numerical stability](one-loop-stability.md#rescue-policy)
+  exists in Python only and does not apply to resolved or correlated
+  evaluations.
 - A numerical process-group analysis of a one-loop request is refused
   (`process-group-analysis`); permutations and exact flavor members are served
   ([Process grouping](process-grouping.md)).

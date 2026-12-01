@@ -478,8 +478,10 @@ keeps every point ([Command-line options](../reference/command-line.md)).
 
 ## Limits
 
-- The rescue policy exists in Python only, and not for resolved or
-  correlated calls.
+- The rescue policy exists in Python only (`VirtualRescuePolicy`); the command
+  line, the run card and the C, C++, Fortran and Rust interfaces return the
+  estimate and leave a re-evaluation in higher precision to the caller; it does
+  not apply to resolved or correlated calls.
 - An artifact whose loop numerators exceed rank $$N+2$$ over $$N$$
   propagators (three or more insertions of effective operators) is
   reduced by TIRust alone, and its values carry no correctness claim.

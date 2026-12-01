@@ -89,9 +89,11 @@ trust.
 `Runtime.load` loads one process of an artifact. Momenta are in GeV and come
 as a batch: one list per phase-space point, one `[E, px, py, pz]` per
 particle, incoming particles first, in the order of the process you load.
-`evaluate` returns one complex number per point: the squared matrix element,
-averaged over initial-state spins and colors and with the symmetry factors of
-identical particles; its imaginary part is zero.
+`evaluate` returns one complex number per point, whose real part is the
+squared matrix element: summed over final-state and averaged over
+initial-state helicities and colors, with the symmetry factor of identical
+final-state particles
+([Evaluating matrix elements](runtime-and-selectors.md#what-a-value-contains)).
 
 ```python
 from math import sqrt
@@ -229,6 +231,10 @@ rescued = loop.evaluate([point(173.0)], mu_r2=1000**2,
 print(rescued.statuses)
 # ('success',)
 ```
+
+The rescue policy exists in Python only; the command line, the run card and
+the C, C++, Fortran and Rust interfaces return the estimate and leave a re-
+evaluation in higher precision to the caller.
 
 When no method accepts a point, `on_failure=` decides: `"best-effort"` (the
 default) returns the best value with the status `"best-effort"`, `"return"`
