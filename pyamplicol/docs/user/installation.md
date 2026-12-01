@@ -218,7 +218,8 @@ where the SDK is, belongs to the installed wheel. Activate the environment of
 that wheel before you run `make`, or point `RUSTICOL_CONFIG` to the command:
 
 ```sh
-export RUSTICOL_CONFIG="$(python -c 'import sys; print(sys.prefix + "/bin/rusticol-config")')"
+prefix="$(python -c 'import sys; print(sys.prefix)')"
+export RUSTICOL_CONFIG="$prefix/bin/rusticol-config"
 make -C artifacts/pp_zjj/API/c run
 ```
 

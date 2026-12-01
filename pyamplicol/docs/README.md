@@ -46,7 +46,8 @@ $$\sqrt{s} = 1$$ TeV.
 python -m venv .venv && . .venv/bin/activate
 python -m pip install pyamplicol
 
-pyamplicol generate "g g > t t~" artifacts/tree --model built-in-sm --color-accuracy full
+pyamplicol generate "g g > t t~" artifacts/tree --model built-in-sm \
+  --color-accuracy full
 pyamplicol evaluate artifacts/tree
 ```
 
@@ -61,14 +62,15 @@ restriction `no_widths` sets the top width to zero, which the default real
 on-shell scheme needs:
 
 ```sh
-pyamplicol generate "g g > t t~ [QCD]" artifacts/loop --model loop_sm --restriction no_widths
+pyamplicol generate "g g > t t~ [QCD]" artifacts/loop --model loop_sm \
+  --restriction no_widths
 pyamplicol evaluate artifacts/loop
 ```
 
 ```text
-| point | virtual squared order | finite [0]          | single pole [-1]     | double pole [-2]     |
-| 0     | QCD^6                 | +0.5328865751873291 | -0.25843080806497853 | -0.1415641898922143  |
-| 1     | QCD^6                 | +0.5397029038756515 | -0.2663560099297908  | -0.14454151758722586 |
+| point | virtual squared order | finite [0]          | single pole [-1]     | ...
+| 0     | QCD^6                 | +0.5328865751873291 | -0.25843080806497853 | ...
+| 1     | QCD^6                 | +0.5397029038756515 | -0.2663560099297908  | ...
 ```
 
 ## Where to go next

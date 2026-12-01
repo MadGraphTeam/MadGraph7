@@ -90,8 +90,8 @@ tables; the first two answer most questions:
 | default process | p_p_to_z_j_j_1                 |
 | contents        | 7 processes, 0 aliases         |
 ...
-| default | stable ID      | concrete process | color |    helicities | color outputs | ...
-|         | p_p_to_z_j_j_3 | d d~ > z g g     |   lc  | 48 (24 eval.) |             2 | ...
+| default | stable ID      | concrete process | color |    helicities | ...
+|         | p_p_to_z_j_j_3 | d d~ > z g g     |   lc  | 48 (24 eval.) | ...
 ```
 
 | Field | What it tells you |
@@ -189,12 +189,12 @@ pyamplicol profile artifacts/zjj --process 'd d~ > g z g' \
 ```
 
 ```text
-| process              | p_p_to_z_j_j_3 (d d~ > g z g)                         |
-| execution mode       | recurrence                                            |
-| color workload       | selected 1/2 physical LC flows: flow:2,3,5,1          |
-| helicity workload    | all 48 generated helicity configurations; 24 structural zeros |
+| process           | p_p_to_z_j_j_3 (d d~ > g z g)
+| execution mode    | recurrence
+| color workload    | selected 1/2 physical LC flows: flow:2,3,5,1
+| helicity workload | all 48 generated helicity configurations; 24 structural zeros
 ...
-| outer wall           | ... us/point (standard error)                         |
+| outer wall        | ... us/point (standard error)
 ```
 
 `profile` evaluates batches of 128 points for about one second and reports
