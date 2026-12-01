@@ -10493,6 +10493,50 @@ class UFO_model_to_mg4_Test(unittest.TestCase):
         finally:
             shutil.rmtree(tmpdir)
 
+    def test_create_intparam_loop(self):
+        """Long CT-parameter definitions go to separate subroutines/files.
+
+        create_intparam_loop writes [mp_]intparam_loop.f, which calls the
+        subroutines [mp_]intparam_loop<n> (one file each, with at most
+        intparam_loop_size characters of definitions, in the original order),
+        and lists their object files for makeinc.inc.
+        """
+        opt = {'export_format': 'madevent', 'mp': True,
+               'complex_mass': False, 'loop_induced': False,
+               'output_options': {}}
+        tmpdir = tempfile.mkdtemp()
+        try:
+            mg4_model = export_v4.UFO_model_to_mg4(self.mymodel, tmpdir, opt)
+            mg4_model.intparam_loop_size = 60
+            mg4_model.intparam_loop_files = []
+            defs = ['MDL_CT%d = %s\n' % (i, '+'.join(['MDL_MZ'] * 5))
+                    for i in range(5)]
+            mg4_model.create_intparam_loop(defs)
+            mg4_model.create_intparam_loop(defs, mp=True)
+            # 40 characters each: one definition per subroutine
+            self.assertEqual(mg4_model.intparam_loop_files,
+                ['intparam_loop.o'] +
+                ['intparam_loop%d.o' % i for i in range(1, 6)] +
+                ['mp_intparam_loop.o'] +
+                ['mp_intparam_loop%d.o' % i for i in range(1, 6)])
+            for prefix in ['', 'mp_']:
+                driver = open(os.path.join(tmpdir,
+                                     '%sintparam_loop.f' % prefix)).read()
+                calls = re.findall(r'CALL (\w+)\(\)', driver)
+                self.assertEqual(calls, ['%sINTPARAM_LOOP%d' %
+                                (prefix.upper(), i) for i in range(1, 6)])
+                for i in range(1, 6):
+                    text = open(os.path.join(tmpdir,
+                                 '%sintparam_loop%d.f' % (prefix, i))).read()
+                    self.assertIn('SUBROUTINE %sINTPARAM_LOOP%d()' %
+                                  (prefix.upper(), i), text)
+                    self.assertIn('MDL_CT%d = ' % (i - 1), text)
+                    self.assertIn("INCLUDE 'coupl.inc'", text)
+                    self.assertEqual("INCLUDE 'mp_coupl.inc'" in text,
+                                     prefix == 'mp_')
+        finally:
+            shutil.rmtree(tmpdir)
+
     def test_create_mod_coupl_without_running_coupling(self):
         """coupl.f90 compiles when the process has no running coupling.
 
