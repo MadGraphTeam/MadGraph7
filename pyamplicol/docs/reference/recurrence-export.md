@@ -2,281 +2,560 @@
 title: Recurrence export format
 parent: Reference
 nav_order: 6
-description: "The JSON format of exported leading-color recurrence programs: identity, programs, instructions, the bit-exact arithmetic order, golden vectors and reference values."
+description: "The JSON file that pyamplicol export-recurrence writes: every field, table by table, the arithmetic that evaluates it bit for bit, and a worked example to check an implementation against."
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Recurrence export format
+{: .no_toc }
 
-`pyamplicol export-recurrence LC_DIR -o capture.json` exports the portable
-batched binary64 program of a leading-color (LC) recurrence artifact. It does not evaluate a
-phase-space point. By default the command exports every stored process,
-alias, and process-group member, with every public color flow. Select subsets
-with repeated `--process ID` or `--color-flow ID` options. Color-flow IDs are
-per process (they name leg permutations of that process), and `--color-flow`
-applies to every selected process: on a multi-process artifact, combine it with
-`--process`. An ID that a selected process lacks is refused with an error that
-names the process and lists its flow IDs.
+This page specifies the JSON file in which pyAmpliCol exports the
+leading-color (LC) recurrence programs of an artifact, so that you can
+evaluate the matrix element in your own code, for example on a GPU, and get
+the same binary64 bits as pyAmpliCol.
 
-The command writes compact JSON by default; `--indent 2` writes readable
-output for inspection. The layout of schema 2 is not interchangeable with
-that of schema 1.
+1. TOC
+{:toc}
 
-Use `--model-parameters parameters.json` to supply the same JSON parameter
-mapping accepted by `Runtime.load`. Resolution happens after these values are
-applied. In Python, `runtime.export_recurrence(color_flows=None)` returns a
-dictionary for the selected process. Rust callers use
-`NativeRuntime::export_recurrence(colours)` or `export_recurrence_json(colours)`.
-The API is available in ordinary builds; no capture feature, environment
-variable, or recording session is needed.
+## Export a process
 
-The supported executor set is the portable JIT backend and Rusticol's built-in
-intrinsics. A native C++ or assembly executor has no stored portable
-operation stream and is refused with a request to regenerate with the JIT
-backend. Contracted color, one-loop artifacts and the other execution modes
-are outside this format.
+The export reads a leading-color artifact (the generated process directory)
+in the recurrence execution mode, generated with the JIT backend. One command
+writes every process, alias, group member and color flow of the artifact to
+one file:
+
+```sh
+pyamplicol export-recurrence artifacts/uu_gg -o uu_gg.json
+```
+
+Its options (selecting processes and color flows, changing model parameters,
+adding reference values, indenting) are listed under
+[export-recurrence](command-line.md#export-recurrence) on the command-line
+reference. In Python, a loaded runtime returns the same document for its own
+process as a dictionary:
+
+```python
+from pyamplicol import Runtime
+
+runtime = Runtime.load("artifacts/uu_gg")
+export = runtime.export_recurrence()
+print(export["schema_version"], [p["colour_id"] for p in export["programs"]])
+# 2 ['flow:2,3,4,1', 'flow:2,4,3,1']
+```
+
+`runtime.export_recurrence(color_flows=..., reference_momenta=...)` selects
+color flows and adds [reference values](#optional-reference-values). Rust
+code calls `NativeRuntime::export_recurrence` or `export_recurrence_json`.
+The export evaluates no phase-space point unless you ask for reference
+values, and it is the same before and after evaluations: the number of
+points and the batch size do not change the program.
+
+## The file at a glance
+
+One file holds a header, the model parameters, one program per process and
+color flow, and the compiled kernels the programs call:
+
+```text
+export
+├── schema_version, execution_semantics, rusticol_version, artifact_id
+├── parameters[]          {name, value}
+├── programs[]            one per process and color flow
+│   ├── process_key, process, colour_id, legs, caller_legs, crossing
+│   ├── momentum_forms[]  signed sums of leg momenta
+│   ├── currents[], current_component_count, amplitude_count
+│   ├── helicity_outputs[]
+│   ├── body[]            the instructions, shared by every run
+│   ├── kernel_bindings[]
+│   ├── runs[]            {sources[], reduction[]}
+│   ├── group_factor, alpha_s
+│   └── reference_values  only when requested
+└── kernels[]             {sha256, application_base64}
+```
+
+An evaluator reads the header and decodes the kernels once, then for each
+program computes the momentum forms, executes the body once per run, adds
+each run's reduction into the helicity outputs, and applies the group factor.
 
 ## Identity and numbers
 
-Consumers must check `schema_version` (`2` for this format) and
-`execution_semantics` before interpreting instructions. `rusticol_version`
-identifies the producer. `artifact_id` is the original artifact identity.
-`parameters` records the model values used to resolve the programs. Complex
-numbers are objects with `re` and `im` binary64 values. A reader must preserve
-binary64 round trips, including signed zero. Every number is finite: JSON has no NaN or
-infinity, so an export whose resolved values include one (for example from a
-model parameter) is refused with an error that names the quantity, such as a
-parameter or a program's `body[12].factor.re`.
+The top-level object has these fields.
 
-`kernels` contains each referenced saved `.plane.symjit` application, deduplicated
-by its `sha256`. `application_base64` contains the original saved application
-encoded with standard padded base64, without recompilation or transformation.
-Decode it to obtain a binary `.plane.symjit` file. The saved application's
-operations, including its FMA operations, determine kernel arithmetic.
+| Field | Type | Meaning |
+|---|---|---|
+| `schema_version` | integer | `2` for the layout on this page; check it before reading further |
+| `execution_semantics` | string | `"rusticol-batched-f64-v1"`: the arithmetic contract of [Arithmetic order](#arithmetic-order); check it too |
+| `rusticol_version` | string | the version of Rusticol, the Rust runtime of pyAmpliCol, that wrote the file |
+| `artifact_id` | string | the identity of the exported artifact |
+| `parameters` | array of `{name, value}` | the model parameters at which every value of the file was resolved; `value` is complex |
+| `programs` | array | the programs, described below |
+| `kernels` | array of `{sha256, application_base64}` | each compiled kernel a program calls, once |
+
+Numbers follow four rules:
+
+- A complex number is an object `{"re": ..., "im": ...}` of two binary64
+  values.
+- Read every number so that it round-trips to the same binary64 value,
+  signed zero included.
+- Every number is finite. An export whose resolved values contain an
+  infinity or a NaN (for example from a model parameter) is refused, and the
+  error names the quantity, such as `body[12].factor.re` of a program.
+- Every index (legs, components, amplitudes, forms, sources, bindings,
+  outputs) starts at 0.
+
+A kernel is a saved [SymJIT](https://github.com/siravan/symjit) application:
+`application_base64` is the unmodified `.plane.symjit` file in standard
+padded base64, and `sha256` is its hash. Its own operations, including its
+fused multiply-adds, define its arithmetic. A program calls a kernel for a
+vertex or propagator that has no named Rusticol formula. A file whose
+programs need none, as in the [worked example](#worked-example), has an empty
+`kernels` array.
 
 ## Programs and storage
 
-Each element of `programs` identifies a `process_key` and `colour_id`. It also
-records the process expression, its representative, `legs` in program leg
-order, and `caller_legs` in caller leg order. Each leg has `pdg`, `name`, and
-`role` (`initial` or `final`). `external_count` gives the leg count. All array
-indices and leg indices are zero based.
+Each element of `programs` is one color flow of one process.
 
-The command emits a full program for each needed representative. An alias or
-process-group member instead has `program_reference`, an object with the
-representative program's `process_key` and `colour_id`. Its own identity,
-caller legs, crossing, group factor, and helicity output descriptors remain
-on that entry. Resolve the reference to obtain the body, momentum forms,
-storage layout, kernel bindings, and reductions; use the member entry's
-crossing and group factor and label outputs with its helicity descriptors.
-These replace the representative's corresponding fields. Referenced
-representatives are included even when `--process` selects only a member.
-The Python and Rust per-runtime APIs return a full selected-process program.
+| Field | Type | Meaning |
+|---|---|---|
+| `process_key` | string | the process ID in the artifact |
+| `process` | string | its expression, such as `u u~ > g g` |
+| `colour_id` | string | the stable color-flow ID, such as `flow:2,3,4,1`; IDs are per process |
+| `representative_process_key`, `representative_colour_id` | string | the stored program that implements this entry; equal to the entry's own for a stored program |
+| `external_count` | integer | the number of legs |
+| `legs` | array of leg | the legs in program order; the momentum forms refer to these |
+| `caller_legs` | array of leg | the legs in the order of the momenta you pass |
+| `crossing` | array or null | maps program legs to caller legs; null when the two orders agree |
+| `momentum_forms` | array of arrays of `{leg, coefficient}` | the momenta the program uses, as signed sums of leg momenta |
+| `currents` | array | the currents and where they live in the arena (informative) |
+| `current_component_count` | integer | the size of the current arena, in complex components |
+| `amplitude_count` | integer | the number of complex amplitudes |
+| `scales`, `factors` | arrays of complex | the resolved parameter values and constant factors of the program (informative: every instruction carries its own values) |
+| `helicity_outputs` | array of `{id, helicities}` | the output axis: a stable ID such as `h:-1,+1,-1,+1` and the helicity of every leg |
+| `body` | array of instructions | executed once per run |
+| `kernel_bindings` | array | how kernel rows feed and read the kernels |
+| `runs` | array of `{sources, reduction}` | one execution of the body each |
+| `group_factor` | `{numerator, denominator}` | an exact rational factor of a process-group member, applied at the end |
+| `alpha_s` | object or null | the strong coupling, see [Couplings and model parameters](#couplings-and-model-parameters) |
+| `reference_values` | object, optional | values of the runtime at given points, see [Optional reference values](#optional-reference-values) |
 
-`crossing`, when present, maps every `program_leg` to a `caller_leg` and a
-momentum `sign`. Apply it before constructing momentum forms. The forms
-already incorporate the selected flow's replay permutation. Every form is an
-ordered list of `(leg, coefficient)` terms. Evaluate each Lorentz component
-from positive zero, preserving term order.
+A leg is `{pdg, name, role}`: its PDG code, its particle name and `"initial"`
+or `"final"`.
 
-`currents` describes semantic currents, their physical component range,
-component count, initial state, and lifetime. Physical ranges can overlap
-because the scheduler reuses storage after a current's last use. Instructions
-address physical complex component offsets, not semantic current IDs. Allocate
-`current_component_count` complex components and `amplitude_count` complex
-amplitudes for a run. `current_component_count` includes the fanout scratch
-suffix. Those temporary components are absent from `currents`; vertices or
-kernels write them and subsequent scatters read them. The body explicitly
-clears live destinations before accumulating into them. `physical_type` is
-null when the stored binding does
-not identify it; the component count and instruction operands remain
-authoritative.
+**Aliases and group members.** The command writes a full program only for
+each stored representative. An alias or a process-group member gets a short
+entry: its own `process_key`, `process`, `colour_id`, the two
+`representative_` fields, `caller_legs`, `crossing`, `group_factor`,
+`helicity_outputs` and, if requested, `reference_values`, plus
+`program_reference`, an object `{process_key, colour_id}` naming the full
+program. Take every other field from that program, and keep the entry's own
+crossing, group factor and helicity outputs. A representative is included
+even when `--process` selects only a member. The Python call returns full
+programs.
 
-`first_use` and `last_use` are inclusive dependency-stage events. Sources
-start at zero; a current supported on `k` external legs starts at `k - 1`.
-Its last use is the latest child stage that reads it, or the final closure
-event, one past the largest current stage. These values describe the stored
-plan's conservative liveness; they do not index plan rows or exported body
-instructions, and fanout expansion does not renumber them.
+**Crossing.** Each element of `crossing` is
+`{program_leg, caller_leg, sign}`: the momentum of program leg $$\ell$$ is
+`sign` times the momentum of caller leg `caller_leg`. Apply it before the
+momentum forms. Momenta follow the usual convention: GeV,
+`[E, px, py, pz]` per leg, metric $$(+,-,-,-)$$.
 
-`scales` and `factors` contain resolved complex values. Instruction operands
-also carry their resolved values, so a consumer never evaluates a model
-expression. `alpha_s` identifies the strong-coupling parameter and its value
-when known. The name comes from the model's explicit alpha_s declaration,
-its external SLHA `SMINPUTS[3]` parameter, or provider metadata, when that
-names a parameter of the runtime. Otherwise, a runtime that defines
-`normalization.alpha_s_me_check` names it: the built-in models, compiled or
-not, apply $$(4\pi\alpha_s)^p$$ through that parameter's normalization, which is
-part of every reduction `weight`. `squared_amplitude_power` is
-present for a homogeneous QCD order; null means no single exponent was
-established. The parameter's name and value remain available in that case.
+**Momentum forms.** A form is an ordered list of terms `{leg, coefficient}`
+referring to program legs. The forms treat every leg as outgoing: an incoming
+leg enters with coefficient $$-1$$, so the source of an incoming leg reads a
+momentum of negative energy. The forms already include the leg permutation
+of the selected color flow.
+
+**Currents.** The arena holds `current_component_count` complex components
+and `amplitude_count` complex amplitudes. Instructions address components by
+their offset in the arena, not by current. The scheduler reuses storage after
+a current's last use, so the ranges of different currents can overlap. The
+arena also holds scratch components at its end, which appear in no entry of
+`currents`. The entries describe the plan and are not needed to evaluate it.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `semantic_id` | integer | the current's identity in the plan |
+| `current`, `component_count` | integers | its first component in the arena and its number of components |
+| `physical_type` | string or null | the source family for a source current; null when the stored plan does not name it |
+| `initial_state` | string | `"source"` (written by a source), `"zero"` (a `clear` covers it) or `"first_instruction"` (its first write sets it) |
+| `stage` | integer | its dependency stage: 0 for a source, $$k - 1$$ for a current built from $$k$$ external legs |
+| `first_use`, `last_use` | integers | the first and last dependency stage at which it is live, inclusive; the final closure counts as one stage past the largest |
 
 ## Runs and instructions
 
-Initialize every helicity output to positive zero. `body` is stored once per
-program. For each entry of `runs`, execute that body, using the run's `sources`
-table, then execute its `reduction`. A `source` instruction's `source` index
-selects a complete source descriptor from that run's table. Only the source
-variants and reductions vary between union runs.
+The body is stored once per program; each element of `runs` executes it with
+its own sources and then adds its own reduction terms. A program that
+replays one color flow has one run; a program that evaluates all flows in
+one pass has one run per computed helicity configuration. Runs may share one arena
+and execute in sequence, or be concatenated into one stream in their order:
+the clears and initializing writes of the body define everything a run
+reads.
 
-Runs may reuse one arena and execute in sequence: the exported clears and
-initializing writes establish every component that a run reads. A consumer
-may concatenate the runs into one execution stream while preserving their
-order and source-table selections. Outputs are in `helicity_outputs` order;
-each descriptor includes the stable helicity ID and every external leg's
-helicity. Structural zeros
-remain in this axis even when they require no instructions.
+### Sources
 
-| Instruction | Operation |
-| --- | --- |
-| `clear` | Write positive complex zero to the specified component range. |
-| `clear_amplitude` | Write positive complex zero to the amplitude. |
-| `source` | Read the indexed descriptor from the run's `sources`, evaluate its wavefunction, then store with its factor and embedding. |
-| `vertex` | Evaluate the named versioned intrinsic with its input currents and momenta, coupling, and factor. `mode` specifies set or add. |
-| `propagator` | Apply the named versioned propagator in place. |
-| `scale` | Multiply each component in place by the given complex factor. |
-| `copy` | Multiply the source range by its factor and store in the destination range. |
-| `scatter` | Scale a fanout representative and set or add its result with the runtime's specialized factor arithmetic. |
-| `closure` | Accumulate the ordered component contraction into an amplitude. |
-| `kernel` | Read the indexed shared binding, resolve its relative inputs and outputs against the row's operands, evaluate the saved application, then apply its storage adapter. |
+A `source` instruction names an element of its run's `sources` by index.
 
-Source families are `scalar`, `weyl`, `dirac`, `vector`, and `spin2`.
-Orientations are `particle`, `antiparticle`, and `self_conjugate`. Source
-helicity and chirality have already been crossed. Source formulas use
-`mass.re`; `mass.im` records the parameter's imaginary component but is not
-used by these wavefunctions. A nonempty `embedding` scatters the source
-formula's components into the arena; a null
-`source_component` writes positive zero. Its factors already include the
-crossing phase. Use the versioned Rusticol wavefunction formulas in
-[`wavefunctions.rs`](https://github.com/MadGraphTeam/pyamplicol/blob/main/rust/crates/rusticol-core/src/wavefunctions.rs) and the
-source adapter
-[`recurrence_source_direct.rs`](https://github.com/MadGraphTeam/pyamplicol/blob/main/rust/crates/rusticol-core/src/evaluator/recurrence_source_direct.rs).
+| Field | Type | Meaning |
+|---|---|---|
+| `current`, `component_count` | integers | where the wavefunction is written |
+| `family` | string | `"scalar"`, `"weyl"`, `"dirac"`, `"vector"` or `"spin2"` |
+| `orientation` | string | `"particle"`, `"antiparticle"` or `"self_conjugate"`, of the outgoing leg |
+| `leg` | integer | the program leg it represents (informative) |
+| `momentum_form` | integer | the form that gives its momentum |
+| `helicity`, `chirality` | integers | already crossed |
+| `mass` | complex | the wavefunctions use `mass.re` only |
+| `factor` | complex | multiplies every component |
+| `embedding` | array | empty for an ordinary source; otherwise `{component, source_component, factor}` entries that place the wavefunction's components |
 
-Each program's `kernel_bindings` stores every distinct binding once, including
-the saved application's SHA-256, relative `inputs` and `outputs`, and `direct`.
-A kernel instruction names its `binding` ID and explicitly supplies
-`destination`, `amplitude`, `left`, `right`, `left_momentum`,
-`right_momentum`, `mode`, and `factor`. `amplitude` distinguishes an amplitude
-destination from a current component base; null parents and momentum forms
-are absent operands.
+The wavefunction is the versioned Rusticol formula of its family: a scalar is
+1; a Weyl source is the two-component massless spinor of an outgoing quark
+(`particle`) or antiquark (`antiparticle`); a Dirac source the four-component
+spinor of mass `mass.re`; a vector source the polarization vector of a
+massless or massive vector boson; a spin-2 source its polarization tensor.
+The formulas are in Rusticol's
+[wavefunction source](https://github.com/MadGraphTeam/pyamplicol/blob/main/rust/crates/rusticol-core/src/wavefunctions.rs)
+and their adapter in the
+[source executor](https://github.com/MadGraphTeam/pyamplicol/blob/main/rust/crates/rusticol-core/src/evaluator/recurrence_source_direct.rs).
 
-Binding inputs are in saved-application input order. A `parent` projection
-selects operand 0 (`left`) or 1 (`right`), plus a component offset and a real
-or imaginary plane. A `destination` projection selects a component offset
-from the row's destination. `momentum` selects operand 0 or 1's momentum
-form and a Lorentz component. `literal` holds a resolved real value; `factor`
-selects the real or imaginary part of the row factor. Outputs use relative
-current/amplitude projections in application output order. Snapshot inputs
-before writing aliased outputs.
+### Instructions
 
-With `direct: true`, store the kernel's outputs unscaled, whatever the row's
-factor; `mode` still applies, setting or adding those outputs. Otherwise
-multiply each complex output by the factor before setting or adding it.
-This distinction matters even for unit factors because arithmetic on signed
-zeros can differ. Rusticol sets `direct` only on finalization rows whose
-factor is exactly `(1, +0)` and whose outputs overlap neither the inputs nor
-each other; such rows always use `mode: "set"`.
+Every instruction is an object with a `kind`. In the table, $$c_k$$ is
+component $$k$$ of the current arena, $$a_m$$ amplitude $$m$$, $$f$$ the
+instruction's `factor`, and products are the complex products of
+[Arithmetic order](#arithmetic-order). `mode` is `"set"` (overwrite) or
+`"add"` (accumulate).
+
+| `kind` | Fields | Operation |
+|---|---|---|
+| `clear` | `current`, `component_count` | write $$+0$$ to the components of the range |
+| `clear_amplitude` | `amplitude` | write $$+0$$ to the amplitude |
+| `source` | `source` | evaluate the indexed source of the run and write $$f \cdot \psi_k$$ to its components |
+| `vertex` | `vertex`, `current`, `mode`, `left`, `right`, `left_momentum`, `right_momentum`, `coupling`, `factor` | evaluate the named vertex on the two parent currents and momentum forms, multiply by $$g \cdot f$$ with $$g$$ the `coupling`, set or add |
+| `propagator` | `propagator`, `current`, `component_count`, `momentum_form`, `factor` | apply the named propagator in place, with $$f$$ |
+| `scale` | `current`, `component_count`, `factor` | $$c_k \leftarrow f \cdot c_k$$ in place |
+| `copy` | `current`, `source`, `component_count`, `factor` | write $$c_{s+k} \cdot f$$, with $$s$$ the `source`, to the destination range; a zero factor writes $$+0$$ |
+| `scatter` | `current`, `source`, `component_count`, `mode`, `factor` | set or add the scaled scratch range, with the shortcuts of [Arithmetic order](#arithmetic-order) |
+| `closure` | `amplitude`, `left`, `right`, `component_factors`, `factor` | add the component-wise product of two currents to the amplitude |
+| `kernel` | `binding`, `destination`, `amplitude`, `left`, `right`, `left_momentum`, `right_momentum`, `mode`, `factor` | evaluate a kernel through its binding, see [Kernel bindings](#kernel-bindings) |
+
+`left`, `right` and `current` are first components in the arena; a null
+operand is absent. The named vertices and propagators are versioned
+Rusticol formulas, listed in the
+[intrinsic executor](https://github.com/MadGraphTeam/pyamplicol/blob/main/rust/crates/rusticol-core/src/evaluator/recurrence_intrinsic_direct.rs).
+A vertex computes its base result from the parents first and multiplies it by
+$$g \cdot f$$ afterwards. Fanout is explicit: a vertex or kernel writes its
+result into scratch components, and `scatter` instructions then distribute
+it.
+
+### Kernel bindings
+
+Each program's `kernel_bindings` stores every distinct binding once.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `id` | integer | the binding a `kernel` instruction names |
+| `sha256` | string | the kernel in `kernels` |
+| `inputs` | array of projections | the kernel's real inputs, in the application's input order |
+| `outputs` | array of projections | where its real outputs go, in output order, real and imaginary part of each complex output in turn |
+| `direct` | boolean | store the outputs unscaled |
+
+A projection is relative to the operands of the `kernel` instruction that
+uses the binding. Its `kind` is one of:
+
+| `kind` | Fields | Reads or writes |
+|---|---|---|
+| `parent` | `parent` (0 or 1), `component`, `imaginary` | a component of `left` (0) or `right` (1), real or imaginary part |
+| `destination` | `component`, `imaginary`, `amplitude` | a component of `destination`: of the current arena, or of the amplitudes when `amplitude` is true |
+| `momentum` | `operand` (0 or 1), `component` | Lorentz component 0 to 3 of `left_momentum` or `right_momentum` |
+| `literal` | `value` | a resolved real value |
+| `factor` | `imaginary` | the real or imaginary part of the instruction's `factor` |
+
+To execute a `kernel` instruction, read all inputs before writing any output
+(outputs may alias inputs), evaluate the application, and for each complex
+output $$o$$ write $$o$$ (when `direct` is true) or $$o \cdot f$$ (otherwise),
+set or added according to `mode`. The `amplitude` field of the instruction
+says whether `destination` is an amplitude or a current component. Rusticol
+sets `direct` only on finalization rows (those in the place of a propagator)
+whose factor is exactly $$(1, +0)$$ and whose outputs overlap neither the
+inputs nor each other; such rows use `"set"`.
+
+### Reduction
+
+Each element of a run's `reduction` adds one squared amplitude to one output.
+
+| Field | Type | Meaning |
+|---|---|---|
+| `helicity_output` | integer | the index in `helicity_outputs` |
+| `amplitude` | integer | the amplitude to square |
+| `amplitude_scale` | complex | a phase or multiplicity of a replayed amplitude |
+| `apply_amplitude_scale` | boolean | multiply by `amplitude_scale` first, even when it is $$(1, 0)$$ |
+| `weight` | binary64 | the term's weight: the coefficients of the color flow and of the helicity configuration, the averages over initial spins and colors, the symmetry factor and, for built-in models, the coupling constants |
+
+The terms keep the runtime's order. Outputs without terms keep their initial
+zero: structural zeros stay on the helicity axis.
+
+## Couplings and model parameters
+
+Every value in the file is resolved at the model parameters listed in
+`parameters`: couplings, factors, masses and literals. An evaluator never
+evaluates a model expression. To export at other values, pass
+`--model-parameters FILE`, or load the runtime with `model_parameters=` (the
+same mapping as on
+[Evaluating matrix elements](../user/runtime-and-selectors.md#model-parameters)),
+and export again.
+
+Where the coupling constants sit depends on the model:
+
+- **Built-in models**: the vertex couplings are normalized constants without
+  $$g_s$$ or $$e$$. The coupling constants are in every reduction `weight`,
+  which is proportional to $$\alpha_s^{p}\,\alpha^{q}$$ through the parameters
+  `normalization.alpha_s_me_check` and `normalization.alpha_ew`; the body
+  does not depend on them.
+- **UFO models**: the vertex couplings and the `literal` inputs of kernels
+  are the model's resolved couplings, $$g_s$$ included, and the weights hold
+  no coupling constant.
+
+`alpha_s` identifies the strong coupling, when the runtime knows it:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `parameter` | string | the parameter's name: the model's declaration of $$\alpha_s$$, its SLHA input `SMINPUTS[3]`, the name given by the provider, or `normalization.alpha_s_me_check` for a built-in model |
+| `value` | complex | its value in this export |
+| `squared_amplitude_power` | integer or null | the power $$p$$ of $$\alpha_s$$ of the squared amplitude, for a process of one QCD order; null when the orders are mixed |
+
+When $$\alpha_s$$ enters only through $$g_s$$, a tree-level result of one QCD
+order is proportional to $$\alpha_s^{p}$$, and `squared_amplitude_power` lets
+you rescale it to another value of $$\alpha_s$$. Any other parameter change
+needs a new export.
+
+## Evaluating a program
+
+For one program and one phase-space point $$p_j$$ (caller leg $$j$$), an
+evaluator performs these steps.
+
+1. Check `schema_version` and `execution_semantics`. For an entry with
+   `program_reference`, take the referenced program and replace its
+   `crossing`, `group_factor` and `helicity_outputs` by the entry's own.
+2. Cross the momenta. With a crossing element
+   $$(\ell \to j, s)$$, the momentum of program leg $$\ell$$ is
+   $$q_\ell = s\, p_j$$; without crossing, $$q_\ell = p_\ell$$.
+3. Evaluate each momentum form $$F$$ with terms
+   $$(\ell_1, c_1), (\ell_2, c_2), \dots$$ component by component, from
+   positive zero, in term order:
+
+   $$
+   P_F^\mu = \Bigl(\bigl((+0) + q_{\ell_1}^\mu c_1\bigr) + q_{\ell_2}^\mu c_2\Bigr) + \cdots
+   $$
+
+4. Allocate the arena ($$c_0, \dots$$, `current_component_count` complex
+   values) and the amplitudes ($$a_0, \dots$$, `amplitude_count` values), and
+   set every helicity output $$R_h$$ to $$+0$$.
+5. For each run, in order: execute every instruction of `body`, top to
+   bottom, with the run's `sources`; then, for each term of the run's
+   `reduction`, in order, take $$a = a_m$$, multiply it by the
+   `amplitude_scale` $$\sigma$$ when `apply_amplitude_scale` is true, and add
+
+   $$
+   R_h \leftarrow R_h + \mathrm{fma}\bigl(\mathrm{Re}\,a,\ \mathrm{Re}\,a,\ (\mathrm{Im}\,a)^2\bigr)\, w ,
+   $$
+
+   with $$w$$ the `weight` and $$\mathrm{fma}(x, y, z) = xy + z$$ rounded
+   once.
+6. After all runs, if the `group_factor` $$n/d$$ has $$n \neq d$$, set
+   $$R_h \leftarrow (R_h\, n)/d$$, converting $$n$$ and $$d$$ to binary64
+   first; never multiply by a precomputed ratio.
+7. $$R_h$$ is the leading-color value of this color flow and helicity
+   configuration. The LC matrix element of the process is the sum over its
+   color flows (its programs) and helicity outputs:
+
+   $$
+   \lvert \mathcal{M} \rvert^2_{\mathrm{LC}} = \sum_{\text{flows}} \sum_h R_h .
+   $$
+
+A batch of points runs the same steps for every point; points do not
+interact.
 
 ## Arithmetic order
 
-Do not reassociate sums or introduce fast-math contractions. Ordinary complex
-multiplication means `(ar*br - ai*bi, ar*bi + ai*br)` with separate operations.
-An explicit FMA is one fused operation. Intrinsic names include their version
-and refer to the formulas in
-[`recurrence_intrinsic_direct.rs`](https://github.com/MadGraphTeam/pyamplicol/blob/main/rust/crates/rusticol-core/src/evaluator/recurrence_intrinsic_direct.rs).
-Changing the operation order of those formulas requires a new execution
-semantics version; the golden vectors below enforce this.
+The format is bit exact: an evaluator that follows these rules reproduces
+pyAmpliCol's binary64 values to the last bit. Do not reassociate sums, and
+do not let the compiler contract products and sums into fused multiply-adds
+(no fast-math). The only fused operation outside kernels is the one in the
+reduction.
 
-A vertex first computes `scale = complex_multiply(coupling, factor)`, then
-evaluates the named intrinsic's base result, multiplies that result by
-`scale`, and sets or adds it. The exported coupling already includes the
-runtime's coupling-resolution arithmetic. Do not apply another unit scale.
-In-place `scale` uses factor-first multiplication
-`(fr*vr - fi*vi, fr*vi + fi*vr)`. Certified `copy` and kernel adapters use
-value-first multiplication. Sources use factor-first multiplication after
-the wavefunction formula (or the precombined embedding factor for union
-sources). Operand order also matters for signed zeros.
+A product of complex numbers is the ordinary one, with four products, one
+subtraction and one addition, each rounded:
 
-For a closure, process `component_factors` in order. First multiply the
-component factor by the row factor. Multiply the left component by the right
-component without conjugation. Multiply that result by the combined factor,
-then add it to the amplitude. Each multiplication is the ordinary complex
-multiplication above. Accumulate into the amplitude separately for every
-component; summing the contraction first changes rounding.
+$$
+x \cdot y = \bigl(x_r y_r - x_i y_i ,\ x_r y_i + x_i y_r\bigr) .
+$$
 
-Fanout is explicit: an intrinsic or kernel computes its representative into
-scratch components, followed by ordered `scatter` instructions. A scatter
-with a real factor uses componentwise multiplication, with unit and minus-unit
-factors handled by copy and negate. A purely imaginary factor maps `(re, im)`
-to `(-im*k, re*k)`; otherwise use ordinary complex multiplication. Preserve
-these shortcuts and the scatter's set/add mode. Certified `copy` instructions
-use ordinary complex multiplication, except a zero factor overwrites with
-positive complex zero.
+The grouping of products is part of the format:
 
-Reduction terms preserve the runtime's amplitude and helicity-orbit order.
-When `apply_amplitude_scale` is true, apply the term's replay amplitude scale
-even if it is `(1,0)`. Otherwise leave the amplitude untouched. Calculate
-`fma(real, real, imaginary*imaginary)`, multiply by its weight, and add to its
-helicity output. After all runs, apply `group_factor` once: if numerator and
-denominator differ, multiply each output by the numerator converted to
-binary64, then divide by the denominator converted to binary64. Equal values require no
-arithmetic. Precomputing a ratio would change rounding.
+| Instruction | Arithmetic |
+|---|---|
+| `source` | $$c_k \leftarrow f \cdot \psi_k$$; with an embedding, $$c_{k} \leftarrow \phi \cdot \psi_{k'}$$ with the entry's factor $$\phi$$, or $$+0$$ when `source_component` is null |
+| `vertex` | $$\sigma = g \cdot f$$ first, then each output $$V_k \cdot \sigma$$ |
+| `scale` | $$f \cdot c_k$$ |
+| `copy` | $$c_{s+k} \cdot f$$; when both parts of $$f$$ are zero, $$+0$$ |
+| `closure` | for each component $$k$$ in order: $$a_m \leftarrow a_m + (l_k \cdot r_k) \cdot (\kappa_k \cdot f)$$, with $$\kappa_k$$ the $$k$$-th of `component_factors`; one addition to the amplitude per component |
+| `kernel` | $$o \cdot f$$, or $$o$$ unchanged when `direct` |
+| reduction | $$a \cdot \sigma$$, then the fused multiply-add of step 5, then the product by $$w$$, then the addition |
 
-This export describes batched execution. The one-point path may use different
-native interaction rewrites. Use batched `evaluate_resolved_f64` as the
-reference when comparing consumers. Exporting before or after evaluation does
-not change the static program; point counts and tile sizes do not specialize
-its body.
+A `scatter` keeps the runtime's shortcuts, which differ from the ordinary
+product for signed zeros. With $$v$$ the scratch value and
+$$f = (f_r, f_i)$$:
 
-## Golden vectors
+| Factor | Result |
+|---|---|
+| $$f_i = 0$$, $$f_r = 1$$ | $$v$$ |
+| $$f_i = 0$$, $$f_r = -1$$ | $$(-v_r, -v_i)$$ |
+| $$f_i = 0$$, other $$f_r$$ | $$(v_r f_r,\ v_i f_r)$$ |
+| $$f_i \neq 0$$, $$f_r = 0$$ | $$(-v_i f_i,\ v_r f_i)$$ |
+| otherwise | $$v \cdot f$$ |
 
-`execution_semantics` is a bit-exact contract, and committed golden vectors
-enforce it. The fixture
-[`recurrence_export_golden.json`](https://github.com/MadGraphTeam/pyamplicol/blob/main/rust/crates/rusticol-core/tests/fixtures/recurrence_export_golden.json)
-records, for the current `execution_semantics`, the inputs and the expected
-output bits of every exported instruction kind that carries arithmetic: each
-vertex and propagator template, every source family and orientation (massless
-and massive, positive and negative energy, the axis and rest branches, and an
-embedded source), `scale`, `copy`, every `scatter` factor shortcut in both
-modes, `closure`, the kernel input projections and output adapter (direct and
-scaled, set and add, current and amplitude destinations), momentum forms with
-and without crossing, reductions, and group factors. Binary64 values are IEEE-754
-bit patterns written as 16 hexadecimal digits. Instruction cases execute one
-instruction on shared initial arenas and momentum forms over five points, so
-both the paired and the single-point paths are pinned, and list the arena
-slots whose bits change. Kernel cases use identity kernels (`identity-N`
-copies N complex inputs to N complex outputs; `identity-N-to-M` copies the
-first M), so they pin the projections and the adapter rather than any saved
-application.
+The result is then set or added according to `mode`. Each named vertex,
+propagator and wavefunction has a fixed operation order, given by its
+source; a change of that order changes `execution_semantics`.
 
-Replay the fixture to check an external runner: every case gives its inputs
-and the expected output bits. How the fixture is kept in step with the
-execution semantics is described in
-[Recurrence export: tests and golden vectors](../development/recurrence-export-tests.md).
+The arithmetic consists of binary64 additions, subtractions,
+multiplications, divisions, square roots, sign changes and the reduction's
+fused multiply-add. These are correctly rounded on every IEEE-754 platform,
+and no transcendental function is involved, so the bits do not depend on the
+platform. Kernels follow the operations of their saved application.
 
-The pinned arithmetic is binary64 addition, subtraction, multiplication,
-division, square root, sign operations, and the reduction's explicit FMA. These
-are correctly rounded on every IEEE-754 platform; Rust never contracts
-expressions into FMAs, and no transcendental library function is involved.
-Every pinned input and output is finite, so platform-specific NaN payloads do
-not occur. The bits are therefore platform independent.
-Golden vectors detect formula changes that alter the bits of their inputs. The
-inputs have full mantissas and cover every branch to make an undetected change
-unlikely, but they are samples rather than a proof.
+## Worked example
+
+The process `u u~ > g g` of the built-in Standard Model at leading color has
+two color flows and uses only named formulas. Generate and export it:
+
+```sh
+pyamplicol generate "u u~ > g g" artifacts/uu_gg --model built-in-sm \
+  --color-accuracy lc
+pyamplicol export-recurrence artifacts/uu_gg -o uu_gg.json
+```
+
+Each of the two programs has one run, 16 helicity outputs, 4 amplitudes and
+44 instructions: 4 `clear_amplitude`, 6 `source`, 10 `clear`, 14 `vertex`,
+6 `propagator` and 4 `closure`. An evaluator for it needs these named
+formulas:
+
+| Kind | Name or family |
+|---|---|
+| sources | `weyl` (massless quarks), `vector` with zero mass (gluons) |
+| vertices | `rusticol.recurrence-intrinsic.weyl-vector-to-weyl-b.v1`, `rusticol.recurrence-intrinsic.color-ordered-three-vector-full.v1` |
+| propagators | `rusticol.recurrence-intrinsic.weyl-propagator-a.v1`, `rusticol.recurrence-intrinsic.vector-propagator-feynman.v1` |
+
+The vertex couplings are $$1/\sqrt{2}$$ and $$i/\sqrt{2}$$, and every
+reduction weight is $$\tfrac{27}{72}\,(4\pi\alpha_s)^2 = 0.8245462300846093$$
+at $$\alpha_s = 0.118$$. At the point
+
+```text
+u   [500,    0,    0,  500]
+u~  [500,    0,    0, -500]
+g   [500,  300,  240,  320]
+g   [500, -300, -240, -320]
+```
+
+the evaluation gives:
+
+| Color flow | Helicities $$(h_u, h_{\bar u}, h_g, h_g)$$ | $$R_h$$ |
+|---|---|---|
+| `flow:2,3,4,1` | $$(-,+,-,+)$$ and $$(+,-,+,-)$$ | 0.12170302356048836 each |
+| `flow:2,3,4,1` | $$(-,+,+,-)$$ and $$(+,-,-,+)$$ | 0.00586433367543103 each |
+| `flow:2,4,3,1` | $$(-,+,-,+)$$ and $$(+,-,+,-)$$ | 2.525713365496061 each |
+| `flow:2,4,3,1` | $$(-,+,+,-)$$ and $$(+,-,-,+)$$ | 0.1217030235604884 each |
+| sum over flows and helicities | | 5.549967492584938 |
+
+The other twelve outputs of each flow are 0 or below $$10^{-31}$$. The sum
+is the value the runtime returns:
+
+```python
+from pyamplicol import Runtime
+
+runtime = Runtime.load("artifacts/uu_gg")
+point = [[500, 0, 0, 500], [500, 0, 0, -500],
+         [500, 300, 240, 320], [500, -300, -240, -320]]
+print(runtime.evaluate([point])[0].real)
+# 5.549967492584938
+```
+
+For your own process and points, ask the export for
+[reference values](#optional-reference-values) and compare bit for bit.
 
 ## Optional reference values
 
-`--reference-points FILE` adds reference outputs using caller-order momenta.
-The JSON input is either a shared batch shaped `[point][leg][E,px,py,pz]`, or
-an object mapping exported `process_key` values to such batches, even when
-`--process` selects an expression. Each selected batch must be a nonempty
-JSON array. In Python, pass
-`reference_momenta=batch` to `runtime.export_recurrence()`. Evaluation occurs
-only when these values are requested. A single input point is internally
-duplicated to select batched arithmetic, and only the requested point is
-retained in the export.
+`--reference-points FILE` adds the runtime's binary64 values at given points
+to each selected program, so that an implementation can be checked without
+pyAmpliCol. The file holds either one batch for every process,
 
-Each selected program or member entry gets `reference_values` with `momenta`,
-`helicity_ids`, and `values` shaped `[point][helicity]`. The helicity axis
-matches that entry's `helicity_outputs`. These binary64 values let a consumer test
-its implementation on a machine without Rusticol. The field is absent from
-ordinary static exports.
+```json
+[[[500, 0, 0, 500], [500, 0, 0, -500],
+  [500, 300, 240, 320], [500, -300, -240, -320]]]
+```
+
+shaped `[point][leg][E, px, py, pz]` in caller leg order, or an object that
+maps each exported `process_key` to its own batch. A batch must not be empty.
+In Python, pass `reference_momenta=batch` to `runtime.export_recurrence()`.
+Each selected program or member entry then carries:
+
+| Field | Type | Meaning |
+|---|---|---|
+| `momenta` | array | the points, as given |
+| `helicity_ids` | array of strings | the IDs of the entry's `helicity_outputs`, in order |
+| `values` | array of arrays | $$R_h$$ for each point and helicity output, `[point][helicity]` |
+
+The values come from the batched path that this format describes; a single
+point is evaluated twice internally to take that path, and one copy is kept.
+An ordinary evaluation of one point can differ in the last bits. The field is
+absent from an export without reference points.
+
+## Golden vectors
+
+The
+[golden-vector file](https://github.com/MadGraphTeam/pyamplicol/blob/main/rust/crates/rusticol-core/tests/fixtures/recurrence_export_golden.json)
+pins the arithmetic of the current `execution_semantics` instruction by
+instruction. It gives shared initial arenas and momentum forms at five
+points, then cases with their inputs and the expected bits of every arena
+slot they change. The cases cover every vertex and propagator, every source family and orientation (massless and
+massive, positive and negative energy, the axis and rest branches, an
+embedded source), `scale`, `copy`, every `scatter` shortcut in both modes,
+`closure`, the kernel projections and output adapter, momentum forms with and
+without crossing, reductions and group factors. Each binary64 value is its
+IEEE-754 bit pattern in 16 hexadecimal digits. Kernel cases use identity
+kernels (`identity-N` copies $$N$$ complex inputs to $$N$$ outputs,
+`identity-N-to-M` copies the first $$M$$), so they pin the projections and
+the adapter, not a saved application.
+
+Replay every case through your implementation and compare the bits. The
+vectors are samples with full mantissas that cover every branch: they make an
+undetected change of formula unlikely, but they are not a proof. How the file
+is kept in step with the code is described in
+[Recurrence export: tests and golden vectors](../development/recurrence-export-tests.md).
+
+## Limits
+
+- Only leading color is exported. An artifact at NLC or full color is
+  refused (`recurrence export requires LC colour accuracy`); regenerate it
+  with `--color-accuracy lc`.
+- Only the recurrence execution mode is exported; compiled, on-the-fly and
+  eager artifacts, contracted color and one-loop artifacts are refused.
+- Only portable executors are exported: an artifact generated with the C++
+  or assembly backend is refused with a request to regenerate it with the
+  JIT backend.
+- A color-flow ID that a selected process lacks is refused with an error
+  that lists the process's flow IDs. IDs are per process: on an artifact with
+  several processes, combine `--color-flow` with `--process`.
+- Kernels are SymJIT applications: an evaluator of a UFO-model export must
+  run them, through SymJIT or an implementation of their operations.
+- The file holds the values of one parameter point; see
+  [Couplings and model parameters](#couplings-and-model-parameters).
+
+## See also
+
+- [Command-line options: export-recurrence](command-line.md#export-recurrence):
+  every option of the command.
+- [Execution modes and backends](../user/generation-modes-and-evaluators.md):
+  the recurrence mode and the JIT backend.
+- [Process grouping](../user/process-grouping.md): aliases, flavor-blind
+  members and their group factors.
+- [Color](../user/color.md): leading color and color flows.
+- [Recurrence export: tests and golden vectors](../development/recurrence-export-tests.md):
+  for maintainers of the export.
