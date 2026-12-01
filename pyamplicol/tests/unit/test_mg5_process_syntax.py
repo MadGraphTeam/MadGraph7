@@ -464,6 +464,51 @@ def test_flat_points_scattering_with_masses(tmp_path):
         draw_flat_points(artifact, process=None, points=1, seed=1, sqrt_s=300.0)
 
 
+def test_flat_points_take_a_process_expression(tmp_path, monkeypatch):
+    # A card's evaluation.process is an expression, not the stable ID the
+    # validation point is stored under: the points are drawn on the binding
+    # of the runtime it selects, in the expression's own leg order (here the
+    # massive leg moved from third to fourth), as evaluate draws them.
+    from types import SimpleNamespace
+
+    from pyamplicol.api import Runtime
+    from pyamplicol.cli.flat_points import draw_flat_points
+
+    stored = [
+        ["500", "0", "0", "500"],
+        ["500", "0", "0", "-500"],
+        ["500", "0", "0", "300"],
+        ["300", "0", "0", "-300"],
+    ]
+    artifact = _fake_artifact(tmp_path / "a", "u u~ > z g", stored)
+    reordered = [stored[0], stored[1], stored[3], stored[2]]
+    selected = []
+
+    def load(path, *, process=None, **_options):
+        selected.append(process)
+        return SimpleNamespace(
+            validation_momenta=lambda: [reordered],
+            _tree_kinematics_masses=lambda point, _precision: (
+                [_mass2([float(x) for x in leg]) for leg in point],
+                2,
+            ),
+            physics=SimpleNamespace(process_id="p"),
+        )
+
+    monkeypatch.setattr(Runtime, "load", load)
+    flat = draw_flat_points(
+        artifact, process="u u~ > g Z", points=2, seed=7, sqrt_s=None
+    )
+    assert selected == ["u u~ > g Z"] and flat.process_id == "p"
+    assert flat.masses[2] == 0.0 and flat.masses[3] == pytest.approx(400.0)
+    for point in flat.points:
+        assert _mass2(point[2]) == pytest.approx(0.0, abs=1e-6)
+        assert _mass2(point[3]) == pytest.approx(400.0**2, rel=1e-9)
+    # The stored ID: its own validation point, no runtime loaded.
+    by_id = draw_flat_points(artifact, process="p", points=1, seed=7, sqrt_s=None)
+    assert selected == ["u u~ > g Z"] and by_id.masses[2] == pytest.approx(400.0)
+
+
 def test_flat_points_decay_and_two_to_one(tmp_path):
     from pyamplicol.cli.flat_points import draw_flat_points
 
