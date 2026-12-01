@@ -117,6 +117,7 @@ one call. All momenta use `[point][external particle][E,px,py,pz]`.
 
 For example, using the registered `"T13"` dipole from the correlation guide:
 
+<!-- {% raw %} -->
 ```cpp
 // runtime and flattened momenta have already been prepared.
 std::vector<rusticol::SpinCorrelationVector> vectors{
@@ -130,6 +131,7 @@ runtime.set_spin_correlation_vectors(vectors);
 auto inherited = runtime.evaluate_correlated(momenta, point_count, "T13");
 runtime.set_spin_correlation_vectors();  // Clear defaults.
 ```
+<!-- {% endraw %} -->
 
 ```fortran
 type(rusticol_correlated_request) :: requests(2)

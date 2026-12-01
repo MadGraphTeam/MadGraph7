@@ -1013,7 +1013,7 @@ carrier the lanes it served (`lanes`, e.g. `(("double-double", 3),)`,
 counted over the point's evaluations), `moments` the same for a
 loop-induced checked call's term-scale moments (counted apart), `count` and
 the highest `carrier`; the lane's `detail` adds "lane rescue: N lanes in
-<carrier>" (with checks: "its estimate includes the rescaled
+&lt;carrier&gt;" (with checks: "its estimate includes the rescaled
 reduction-direction check").
 A lane refused at every rescue carrier leaves the point failed exactly as
 before (its reason ends with each carrier's status), and the mechanisms
@@ -1334,8 +1334,8 @@ processes.
 ### Helicity selection of Born-interfered virtuals
 
 A Born-interfered virtual selects its Born helicity rows at every colour
-accuracy, with the tree engine's helicity IDs (`h:<values in leg
-order>`) or the runtime's `h<index>`:
+accuracy, with the tree engine's helicity IDs
+(`h:<values in leg order>`) or the runtime's `h<index>`:
 
 ```python
 one = runtime.evaluate(points, mu_r2=scales, helicities=["h3"])
