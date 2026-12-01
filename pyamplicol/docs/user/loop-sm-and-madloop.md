@@ -9,9 +9,10 @@ description: "Run one-loop QCD corrections and loop-induced processes on the shi
 
 pyAmpliCol ships MadGraph's one-loop Standard Model `loop_sm` with all its
 restriction cards, unmodified. A one-loop QCD request runs on it with no
-`[loop.model]` table and no color setting. This page gives the recipe, maps
-MadLoop's syntax to pyAmpliCol's, and lists the restriction cards for the
-usual flavor schemes.
+`[loop.model]` table and no color setting. This page gives the recipe, what
+the model brings, and the restriction cards for the usual flavor schemes; the
+MadLoop syntax in general is on
+[One-loop matrix elements](one-loop.md#madloop-process-syntax).
 
 ## A first request
 
@@ -42,8 +43,10 @@ pyamplicol evaluate artifacts/dy_jet
 
 The widths are fixed to zero because the default mass scheme is real on-shell
 ([Widths and the mass scheme](one-loop.md#widths-and-the-mass-scheme)).
+`import model loop_sm-no_b_mass` becomes `source` and `restriction`, and
+`[virt=QCD]` becomes `loop_coupling_orders`, as the comments say.
 
-What comes with the model:
+## What the model brings
 
 - **Scheme declaration.** A UFO model states its counterterms but not their
   scheme. pyAmpliCol ships `loop_sm`'s declaration: QCD corrections, complete
@@ -66,35 +69,22 @@ What comes with the model:
 shipped `loop_sm` (`u u~ > e- e+ / Z [virt=QCD]` on `loop_sm-no_b_mass`) and
 compares it with MadLoop.
 
-Before you use a value:
+## Restriction recipes
 
-- A `[QCD]` request is not the complete order-$$\alpha_s$$ correction where
-  the Born joins its quark lines in more than one way (`u d > u d h`,
-  `u s > d c g`); a notice says so
-  ([What a [QCD] request contains](one-loop.md#what-a-qcd-request-contains)).
-- An evaluation without stability checks makes no statement about its
-  accuracy ([Numerical stability](one-loop-stability.md)).
-- Artifacts of earlier builds are refused at load: generate them again.
-
-## MadLoop process syntax
-
-| MadLoop | pyAmpliCol |
+| Flavor scheme | Recipe |
 |---|---|
-| `import model loop_sm-no_b_mass` | `[model] source = "loop_sm"`, `restriction = "no_b_mass"` |
-| `generate u u~ > d d~ g [virt=QCD]` | `expression = "u u~ > d d~ g"`, `process.loop_coupling_orders = ["QCD"]` |
-| `[noborn=QCD]` | `process.loop_induced = "only"`; the default `"auto"` serves a request without a Born as loop-induced anyway |
-| `QED=2` (Born order) | `process.max_coupling_orders = { QED = 2 }` |
-| `QCD^2==4` (squared order) | `process.squared_coupling_orders = ["QCD^2==4"]`; without it every squared order is a separate result |
-| `/ z` | `/ Z` in the expression, or `generation.particle_veto = ["Z"]`, in the model's spelling |
-| `p p > t t~` | the same: one artifact entry per subprocess |
-| `set complex_mass_scheme True` | `[loop.model.scheme] mass_scheme = "complex-mass"`, with `WW = "0"` fixed ([Complex-mass scheme](one-loop.md#complex-mass-scheme)) |
-| `t > b w+ [virt=QCD]` | the same expression, with the top width fixed: `fixed_parameters = { WT = "0" }` |
-| `$ x`, `$$ x`, decay chains, `@N`, `[real=QCD]` | refused (`madloop-syntax`) |
+| four flavors, with tops (massive b) | `restriction = "no_widths"`: every width zero, $$m_b = 4.7$$ GeV |
+| five flavors (massless b) | `restriction = "no_b_mass"`, with `fixed_parameters = { WT = "0" }` whenever a top propagates in a tree current |
+| five flavors with a b and a t on one fermion line (`u d~ > t b~`, `g b > t w-`, `b b~ > w+ w-`) | as above; the default restriction with `{ MB = "0", ymb = "0", WT = "0" }` gives the same virtual |
+| massive charm | `restriction = "c_mass"` |
+| non-diagonal CKM | `restriction = "zeromass_ckm"` or `"ckm"` |
 
-The annotations `[virt=QCD]` (or `[QCD]`), `[noborn=QCD]`, `QED=2`, `QCD^2==4`
-and `/ Z` may be written in the expression, as on a MadGraph line; they set
-the run-card fields above, and a coupling-order constraint also sets
-`process.coupling_order_policy = "explicit"` ([Processes](processes.md)).
+The other restrictions (`default`, `no_masses`, `no_tau_mass`,
+`lepton_masses`) load the same way. A W boson that joins a massive and a
+massless quark (the top and a massless b, or quarks of different masses
+through the CKM matrix) is served at tree level and at one loop.
+
+## Multiparticle requests
 
 A multiparticle request generates one entry per subprocess, each equal to its
 own single-process generation. `p` and `j` are the model's massless quarks and
@@ -117,33 +107,18 @@ print(top_pair.physics.process)
 # G G > t t~
 ```
 
-`loop_sm`'s W mass is derived from other parameters, so in the complex-mass
-scheme its width must be fixed to zero (`cms-internal-mass`).
+## Limits and refusals
 
-## Restriction recipes
+- In the default real on-shell scheme the top's width must be zero in every
+  tree current (`coloured-width`): every restriction but `no_widths` needs
+  `fixed_parameters = { WT = "0" }`, also for a decay `t > b w+ [virt=QCD]`.
+- In the complex-mass scheme the W's width must be fixed to zero, because its
+  mass is derived from other parameters (`cms-internal-mass`).
+- A `[QCD]` request is not the complete order-$$\alpha_s$$ correction where
+  the Born joins its quark lines in more than one way
+  ([What a [QCD] request contains](one-loop.md#what-a-qcd-request-contains)).
 
-| Flavor scheme | Recipe |
-|---|---|
-| four flavors, with tops (massive b) | `restriction = "no_widths"`: every width zero, $$m_b = 4.7$$ GeV |
-| five flavors (massless b) | `restriction = "no_b_mass"`, with `fixed_parameters = { WT = "0" }` whenever a top propagates in a tree current |
-| five flavors with a b and a t on one fermion line (`u d~ > t b~`, `g b > t w-`, `b b~ > w+ w-`) | as above; the default restriction with `{ MB = "0", ymb = "0", WT = "0" }` gives the same virtual |
-| massive charm | `restriction = "c_mass"` |
-| non-diagonal CKM | `restriction = "zeromass_ckm"` or `"ckm"` |
-
-The other restrictions (`default`, `no_masses`, `no_tau_mass`,
-`lepton_masses`) load the same way. A W boson that joins a massive and a
-massless quark (the top and a massless b, or quarks of different masses
-through the CKM matrix) is served at tree level and at one loop.
-
-In the default real on-shell scheme, a colored particle with a width in a
-tree current is refused with `coloured-width`: the top at every restriction
-except `no_widths`. The message names the remedies: fix the width to zero,
-take `no_widths`, or take the complex-mass scheme.
-
-## Refusals
-
-A request outside what is served fails with a typed error whose message
-starts with a key and names the remedy. On `loop_sm` you meet mostly these:
+The keys you meet most on `loop_sm`:
 
 | Key | Cause | Remedy |
 |---|---|---|

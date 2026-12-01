@@ -12,28 +12,24 @@ correction $$2\,\mathrm{Re}\,\langle \mathcal{M}^{(0)} \vert \mathcal{M}^{(1)} \
 of a process with a tree-level amplitude, and the square
 $$\lvert \mathcal{M}^{(1)} \rvert^2$$ of a loop-induced process, which has none.
 This page says how to request them, what a result contains and which
-conventions it follows, and how to check a request. How accurate a value is,
-and how to control that, is on [Numerical stability](one-loop-stability.md).
-
-In this section:
-
-- [Quick start: one loop](one-loop-quick-start.md) (under Getting started): a
-  first one-loop process.
-- [Numerical stability](one-loop-stability.md): accuracy and its control.
-- [One-loop QCD with loop_sm](loop-sm-and-madloop.md): the shipped QCD model.
-- [One-loop QCD+QED (electroweak)](electroweak-and-madloop.md): the shipped
-  electroweak models.
+conventions it follows, and how to check a request. A first one-loop process
+is on [Quick start: one loop](one-loop-quick-start.md). How accurate a value
+is, and how to control that, is on
+[Numerical stability](one-loop-stability.md): without stability checks a
+value carries no statement about its accuracy.
 
 ## Request a one-loop matrix element
 
 Write the correction in brackets after the process, as in MadGraph, or set
-`process.loop_coupling_orders` in the run card:
+`process.loop_coupling_orders` in the run card: `g g > t t~ [QCD]` gives the
+virtual correction with its Born, `u u~ > e+ e- [QCD QED]` the joint QCD and
+electroweak correction, and `g g > h h [noborn=QCD]` the
+$$\lvert \mathcal{M}^{(1)} \rvert^2$$ of a loop-induced process
+([MadLoop process syntax](#madloop-process-syntax)).
 
-| Process expression | Run card | Result |
-|---|---|---|
-| `g g > t t~ [QCD]` (also `[virt=QCD]`) | `loop_coupling_orders = ["QCD"]` | the virtual correction, with the Born |
-| `u u~ > e+ e- [QCD QED]` | `loop_coupling_orders = ["QCD", "QED"]` | the joint QCD and electroweak virtual correction |
-| `g g > h h [noborn=QCD]` | `loop_coupling_orders = ["QCD"]`, `loop_induced = "only"` | $$\lvert \mathcal{M}^{(1)} \rvert^2$$ of a loop-induced process |
+The restriction `no_widths` below sets every width to zero, which the default
+mass scheme needs for a top quark in the Born
+([Widths and the mass scheme](#widths-and-the-mass-scheme)):
 
 ```toml
 action = "generate"
@@ -66,6 +62,32 @@ Only the virtual part of an NLO calculation is computed: `[real=QCD]` is
 refused, and the real emission is an ordinary tree-level request. One-loop
 decays (`t > b w+ [virt=QCD]`) are served, averaged over the helicities and
 colors of the decaying particle, whose own width must be zero.
+
+### MadLoop process syntax
+
+A MadLoop process line works as written: on the command line, in a card or in
+Python. pyAmpliCol translates its annotations into the run-card settings
+below and prints the translation
+(`process   g g > t t~ [QCD]  ->  g g > t t~  (loop_coupling_orders QCD)`).
+
+| MadLoop | pyAmpliCol |
+|---|---|
+| `import model loop_sm-no_b_mass` | `[model] source = "loop_sm"`, `restriction = "no_b_mass"` |
+| `[QCD]`, `[virt=QCD]`, `[QCD QED]`, `[virt=QED]` | `process.loop_coupling_orders = ["QCD"]`, `["QCD", "QED"]`, `["QED"]` |
+| `[noborn=QCD]`, `[sqrvirt=QCD]` | the same, and `process.loop_induced = "only"`; the default `"auto"` serves a request without a Born as loop-induced anyway |
+| `QED=2`, `QED<=2` (amplitude order) | `process.max_coupling_orders = { QED = 2 }`, and `coupling_order_policy = "explicit"` |
+| `QCD^2==4`, `QED^2<=4` (squared order) | `process.squared_coupling_orders = ["QCD^2==4"]`; without it every squared order is a separate result |
+| `/ z` | `/ Z` in the expression, or `generation.particle_veto = ["Z"]`, in the model's spelling ([Particle vetoes](#particle-vetoes-at-one-loop)) |
+| `!a!` (a tagged photon) | `[loop] external_photons` ([External photons](#external-photons-alpha0-per-leg)) |
+| `p p > t t~` | the same: one artifact entry per subprocess |
+| `set complex_mass_scheme True` | `[loop.model.scheme] mass_scheme = "complex-mass"` ([Complex-mass scheme](#complex-mass-scheme)) |
+| `[real=QCD]`, `[LOonly=QCD]`, decay chains, `$`, `$$`, `@N` | refused (`madloop-syntax`) |
+
+MadLoop's default selection drops, for a process with Born amplitudes of
+several orders, the squared order of highest power in $$\alpha$$ unless the
+squared orders are given; pyAmpliCol returns every squared order within the
+request's limits, so compare sector by sector. [Processes](processes.md) gives
+the full syntax and the coupling-order rules.
 
 ## What the model must provide
 
@@ -106,15 +128,17 @@ $$d = 4 - 2\epsilon$$:
 
 $$
 2\,\mathrm{Re}\,\langle \mathcal{M}^{(0)} \vert \mathcal{M}^{(1)} \rangle
-= \frac{c_{-2}}{\epsilon^2} + \frac{c_{-1}}{\epsilon} + c_0 + \mathcal{O}(\epsilon) ,
+= C_\epsilon \left( \frac{c_{-2}}{\epsilon^2} + \frac{c_{-1}}{\epsilon} + c_0
+  + \mathcal{O}(\epsilon) \right) ,
+\qquad C_\epsilon = \frac{(4\pi)^\epsilon}{\Gamma(1-\epsilon)} ,
 $$
 
 returned as `LaurentCoefficients(finite, single_pole, double_pole)`, that is
 $$c_0$$, $$c_{-1}$$ and $$c_{-2}$$. The conventions are those of MadLoop:
 
 - the virtual is renormalized, with the model's UV and $$R_2$$ counterterms;
-- the factor $$C_\epsilon = (4\pi)^\epsilon / \Gamma(1-\epsilon)$$ is taken
-  out of the expansion;
+- the factor $$C_\epsilon$$ stands outside the coefficients, as above, and the
+  coefficients include every coupling of the model;
 - the scheme is the model's declaration: for the shipped models
   't Hooft-Veltman, four-dimensional external states and real on-shell masses;
 - averages over initial-state spins and colors and the symmetry factors of
@@ -150,9 +174,17 @@ the other attributes. A loop-induced result has the same type: `contribution` is
 the Born fields are empty, and its sectors pair two loop orders. Its poles
 vanish; the computed ones are rounding.
 
-The command line prints the same as tables; `--json` adds the coefficients'
-powers of $$\epsilon$$ and the normalization. Neither sums the sectors or
-divides by the Born.
+From the command line, with `points.json` holding this point
+(`[[[500, 0, 0, 500], [500, 0, 0, -500], ...]]`):
+
+```sh
+pyamplicol evaluate artifacts/gg_ttx --momenta points.json --mu-r2 1000000
+```
+
+It prints the same as tables; `--json` adds the coefficients' powers of
+$$\epsilon$$ and the normalization. Neither sums the sectors or divides by the
+Born. `--arithmetic`, `--threads` and every other option are on
+[Command-line options](../reference/command-line.md#one-loop-artifacts).
 
 ## The renormalization scale
 
@@ -181,21 +213,25 @@ The finite part is the same under every selection.
 | `"uv"` | the UV poles of the bare one-loop amplitude interfered with the Born; the double pole is zero |
 | `"ir"` | the infrared poles of the renormalized virtual, the ones Catani's operator predicts |
 
-With `"uv"` and `"ir"` every pole is split by origin,
-$$c_{-1} = c_{-1}^{\mathrm{UV}} + c_{-1}^{\mathrm{IR}}$$, and the parts of each
-component are returned in `pole_parts`, read with `pole_part(origin,
-component)`. The components are `virtual`, `bare`, `r2`, `uv_local` (the
-model's coupling and mass counterterms), `uv_external_fields` (the on-shell
-field factors) and `uv` (the sum of the last two):
+With `"uv"` or `"ir"` the single pole of each component of the virtual is
+also split by origin, ultraviolet and infrared. Read a piece with
+`pole_part(origin, component)`: `origin` is `"uv"` or `"ir"`, and `component`
+is `virtual` (the renormalized total), `bare` (the loops), `r2`, `uv_local`
+(the model's coupling and mass counterterms), `uv_external_fields` (the
+on-shell field factors) or `uv` (the sum of the last two). Under `"uv"`,
+`values` holds the UV pole of the bare loops, so that you can see it cancel
+against the counterterms:
 
 ```python
 # continues "What a result contains"
 uv = virtual.evaluate([point], mu_r2=1000**2, poles="uv")
-print(uv.values[0][0].single_pole, uv.pole_part("uv", "uv")[0][0].single_pole)
-# 0.2639333597181394 -0.2639333597181394
+bare = uv.values[0][0].single_pole
+counterterms = uv.pole_part("uv", "uv")[0][0].single_pole
+print(f"bare loops {bare:+.6f}, counterterms {counterterms:+.6f}")
+# bare loops +0.263933, counterterms -0.263933
 ```
 
-The UV poles of the bare loop and of the counterterms cancel. On the shipped
+The two cancel. On the shipped
 QCD model this holds by construction; on the electroweak models, whose
 counterterms carry their own UV and IR regulators, it is a check of the model.
 An incomplete UV renormalization shows in the `"ir"` and `"all"` poles, which
@@ -206,6 +242,48 @@ Catani's QCD prediction needs the strong coupling of the model: the parameter
 named by `[loop] alpha_s_parameter`, else the unique adjustable parameter at
 `SMINPUTS 3`. Without one the virtual is unchanged, but no QCD pole prediction
 is made.
+
+## Check a one-loop request
+
+`pyamplicol check` tests the physics of a request at a few phase-space points.
+The target is a run card, here the card of the first section saved as
+`gg_ttx.toml`, or an artifact, whether generated from a card, the command
+line or Python:
+
+```sh
+pyamplicol check gg_ttx.toml --points 4
+pyamplicol check artifacts/gg_ttx_card
+```
+
+`check` generates the request again in memory, writes nothing, and runs:
+
+| Check | What it compares |
+|---|---|
+| `poles` | the poles of a virtual correction against Catani's operator, per sector; the vanishing poles of a loop-induced process |
+| `ward` | the value with the polarization of every external gluon and photon replaced by its momentum, which must vanish |
+| `goldstone` | the amplitudes of a massive vector boson and of its Goldstone boson, in 't Hooft-Feynman gauge (loop-induced processes) |
+
+Each row passes when its residue is below the tolerance (default $$10^{-5}$$,
+`--tolerance`) relative to the physical size of the compared quantities.
+Precision rises from binary64 to double-double and arbitrary precision for a
+row that does not pass. The exit code is 0 when every process passed, 1 on a
+failure, 4 when a result is inconclusive, and 3 when nothing could be checked.
+A check costs about one generation of the request.
+
+```python
+from pyamplicol.api import check
+
+report = check("gg_ttx.toml", points=2)
+print(report.processes[0].status, report.exit_code)
+# passed 0
+```
+
+In the real on-shell scheme, an external particle that can decay at its own
+mass (a top quark with electroweak corrections) violates the Ward identity in
+the finite part by about $$\Gamma/m$$, where $$\Gamma$$ is its physical width,
+although the values are right. `check`
+fails that row with a hint: check again on a stable spectrum, for example with
+`MW` and `MZ` above the top mass in `fixed_parameters`.
 
 ## Squared coupling orders
 
@@ -233,15 +311,15 @@ print(view.orders, view.sum_orders()[0].finite)
 
 ## What a [QCD] request contains
 
-A `[QCD]` request computes the loops of the model's QCD loop particles, as
-MadLoop's `[virt=QCD]`. Where the Born of a sector joins its quark lines in
+A `[QCD]` request computes only the loops of the model's QCD loop particles,
+as MadLoop's `[virt=QCD]`. Where the Born of a sector joins its quark lines in
 more than one way (`u d > u d h` at `QCD=0`, with a Z or a W between the
-lines; `u s > d c g`, with the gluon on either line), that is not the complete
-order-$$\alpha_s$$ correction of the sector. The dry run, generation, `check`
-and `inspect` print a notice for such a request.
+lines; `u s > d c g`, with the gluon on either line), loops with electroweak
+particles contribute to the same squared order, so `[QCD]` is not the
+complete order-$$\alpha_s$$ correction of that sector. The dry run,
+generation, `check` and `inspect` print a notice for such a request.
 
-The complete correction needs the electroweak particles in the loops as well:
-for the Standard Model, the joint `["QCD", "QED"]` correction of
+The complete correction: for the Standard Model, the joint `["QCD", "QED"]` correction of
 `loop_qcd_qed_sm` at full color, with the squared order selected. For the
 `QCD^2 QED^6` sector of `u d > u d h`:
 
@@ -250,7 +328,6 @@ action = "generate"
 
 [model]
 source = "loop_qcd_qed_sm"
-restriction = "default"
 
 [process]
 entries = [{ expression = "u d > u d h", name = "vbf" }]
@@ -268,53 +345,6 @@ accuracy = "full"
 [generation]
 output = "artifacts/vbf"
 ```
-
-## Helicities and color flows at one loop
-
-A virtual correction selects its Born helicities at every color accuracy, by
-the runtime's identifiers (`"h5"`) or by their values (`"h:-1,+1,-1,+1"`, in
-leg order). The selected value is the sum of the selected helicities; all of
-them together give the unselected value. Color flows exist at leading color
-only, with the identifiers listed in
-`runtime.physics.born_anchored_color_components`; at next-to-leading and full
-color the color is contracted, and a color-flow selection is refused with a
-`CompatibilityError`.
-
-```python
-from pyamplicol import ColorConfig, ModelSource, RunConfig, Runtime, generate
-
-loop_sm = ModelSource.from_path("loop_sm", restriction="no_widths")
-lc = RunConfig(action="generate", color=ColorConfig(accuracy="lc"))
-generate("g g > t t~ [QCD]", "artifacts/gg_ttx_lc", model=loop_sm, config=lc,
-         mode="replace")
-leading = Runtime.load("artifacts/gg_ttx_lc")
-for flow in leading.physics.born_anchored_color_components:
-    value = leading.evaluate([point], mu_r2=1000**2, color_flows=[flow.id])
-    print(flow.id, value.values[0][0].finite)
-# flow:3,1,2,4 1.0615958608390228
-# flow:3,2,1,4 0.03981789744070025
-```
-
-(`point` is the point of "What a result contains".) A selection is evaluated
-from the stored artifact without regeneration, and costs at most one
-inclusive evaluation. The runtime keeps the eight most recently used
-selections ready; the environment variable `PYAMPLICOL_LOOP_SELECTION_CACHE`
-sets another count, and `Runtime.clear()` releases them.
-
-At generation, `process.selected_source_helicities` and
-`process.selected_color_sector_ids` (leading color only) generate only the
-selection, which is cheaper still. A selection without a leading flow
-(`subleading-colour-flows`), or one that drops a flow interfering with a
-selected one (`interfering-colour-flows`), is refused: select the flows
-together, or at evaluation.
-
-A loop-induced process selects helicities only, and its resolved evaluation
-can split each helicity into the elements of the amplitude's color basis
-(`evaluate_resolved(..., color_resolution="amplitude-basis")`). Correlated
-evaluations take no selection; artifacts with declared correlations refuse
-generation-time selections (`selected-correlators`).
-[Evaluating matrix elements](runtime-and-selectors.md) explains selectors in
-general.
 
 ## Color at one loop
 
@@ -341,6 +371,53 @@ The color accuracy of a one-loop request is set as at tree level:
 [Color](color.md) explains the accuracies;
 [Correlation and color conventions](../reference/correlation-conventions.md#one-loop)
 defines them at one loop.
+
+## Helicities and color flows at one loop
+
+A virtual correction selects its Born helicities at every color accuracy, by
+the runtime's identifiers (`"h5"`) or by their values (`"h:-1,+1,-1,+1"`, in
+leg order). The selected value is the sum of the selected helicities; all of
+them together give the unselected value. Color flows exist at leading color
+only, with the identifiers listed in
+`runtime.physics.born_anchored_color_components`; at next-to-leading and full
+color the color is contracted, and a color-flow selection is refused with a
+`CompatibilityError`.
+
+```python
+# continues "What a result contains"
+from pyamplicol import ColorConfig, RunConfig
+
+lc = RunConfig(action="generate", color=ColorConfig(accuracy="lc"))
+generate("g g > t t~ [QCD]", "artifacts/gg_ttx_lc", model=loop_sm, config=lc,
+         mode="replace")
+leading = Runtime.load("artifacts/gg_ttx_lc")
+for flow in leading.physics.born_anchored_color_components:
+    value = leading.evaluate([point], mu_r2=1000**2, color_flows=[flow.id])
+    print(flow.id, value.values[0][0].finite)
+# flow:3,1,2,4 1.0615958608390228
+# flow:3,2,1,4 0.03981789744070025
+```
+
+A selection is evaluated
+from the stored artifact without regeneration, and costs at most one
+inclusive evaluation; the runtime keeps the most recent selections ready
+([Caches and environment variables](configuration.md#caches-and-environment-variables)).
+
+At generation, `process.selected_source_helicities` and
+`process.selected_color_sector_ids` (leading color only) generate only the
+selection, which is cheaper still. At one loop a Born color flow can still
+interfere with other flows through the loop, so a generation-time selection
+must contain a leading flow (else `subleading-colour-flows`) and every flow
+that interferes with one it contains (else `interfering-colour-flows`).
+Select those flows together, or select at evaluation.
+
+A loop-induced process selects helicities only, and its resolved evaluation
+can split each helicity into the elements of the amplitude's color basis
+(`evaluate_resolved(..., color_resolution="amplitude-basis")`). Correlated
+evaluations take no selection; artifacts with declared correlations refuse
+generation-time selections (`selected-correlators`).
+[Evaluating matrix elements](runtime-and-selectors.md) explains selectors in
+general.
 
 ## Widths and the mass scheme
 
@@ -373,7 +450,7 @@ mass_scheme = "complex-mass"
 ```
 
 Every particle with a nonzero width then propagates with its complex mass
-$$\sqrt{M^2 - i M \Gamma}$$, which the couplings and counterterms read too.
+$$\sqrt{m^2 - i m \Gamma}$$, which the couplings and counterterms read too.
 Masses and widths stay real inputs; a width that is zero on the card stays
 zero. The scheme refuses an external particle with a width
 (`cms-external-width`: use `external_widths = "zero"`), a width-carrying
@@ -406,9 +483,9 @@ MadGraph's convention, $$-2 n\, \delta_{G_\mu,\alpha(0)}$$ times the Born. A
 tagged photon needs a $$G_\mu$$ model with an adjustable $$1/\alpha(0)$$:
 `loop_qcd_qed_sm_Gmu` with `restriction = "a0"`. Otherwise the request is
 refused (`external-photon-scheme`); `external_photons = "none"` runs on every
-model. Only requests with the electromagnetic correction convert photons.
-`[loop] alpha0_conversion_parameter` and `alpha0_inverse_parameter` rename the
-two model parameters.
+model. Only requests with the electromagnetic correction convert photons;
+another model names its two parameters in `[loop]`
+([Run card](configuration.md#one-loop-settings)).
 
 ## Particle vetoes at one loop
 
@@ -449,89 +526,14 @@ fixed_parameters = { MB = "0", MC = "0" }
 
 To serve both a zero and a nonzero mass, generate two artifacts.
 
-## Accuracy
-
-An evaluation without stability checks makes no statement about the accuracy
-of its value: its status is `success` also where binary64 has lost digits, at
-strongly forward points and in strongly boosted frames. Ask for the
-recommended stability checks and evaluate events in their center-of-mass
-frame; [Numerical stability](one-loop-stability.md) explains the estimates,
-the higher precisions and the rescue of points that miss their target.
-
-## Saved virtual artifacts
-
-`pyamplicol evaluate` reads a one-loop artifact like any other, with the
-scale added:
-
-```sh
-pyamplicol evaluate artifacts/gg_ttx --momenta points.json --mu-r2 1000000 \
-  --poles uv --orders
-```
-
-Here `points.json` holds the point of "What a result contains",
-`[[[500, 0, 0, 500], [500, 0, 0, -500], ...]]`. `--arithmetic` chooses
-`double` (the default), `double-double` or `arbitrary` (with `--precision`
-digits), `--json` gives the machine-readable result, and `--threads` bounds the
-native threads. Every option is on
-[Command-line options](../reference/command-line.md); the same settings can
-come from the `[evaluation]` table of a run card
-([Run card](configuration.md#runtime-options)).
-
-## Check a one-loop request
-
-`pyamplicol check` tests the physics of a request at a few phase-space points.
-The target is a run card, here the card of the first section saved as
-`gg_ttx.toml`, or an artifact, whether generated from a card, the command
-line or Python:
-
-```sh
-pyamplicol check gg_ttx.toml --points 4
-pyamplicol check artifacts/gg_ttx_card
-```
-
-`check` generates the request again in memory, writes nothing, and runs:
-
-| Check | What it compares |
-|---|---|
-| `poles` | the poles of a virtual correction against Catani's operator, per sector; the vanishing poles of a loop-induced process |
-| `ward` | the value with the polarization of every external gluon and photon replaced by its momentum, which must vanish |
-| `goldstone` | the amplitudes of a massive vector boson and of its Goldstone boson, in 't Hooft-Feynman gauge (loop-induced processes) |
-
-Each row passes when its residue is below the tolerance (default $$10^{-5}$$,
-`--tolerance`) relative to the physical size of the compared quantities.
-Precision rises from binary64 to double-double and arbitrary precision for a
-row that does not pass. The exit code is 0 when every process passed, 1 on a
-failure, 4 when a result is inconclusive, and 3 when nothing could be checked.
-A check costs about one generation of the request.
-
-```python
-from pyamplicol.api import check
-
-report = check("gg_ttx.toml", points=2)
-print(report.processes[0].status, report.exit_code)
-# passed 0
-```
-
-In the real on-shell scheme, an external particle that can decay at its own
-mass (a top quark with electroweak corrections) violates the Ward identity in
-the finite part by about $$\Gamma/m$$, although the values are right. `check`
-fails that row with a hint: check again on a stable spectrum, for example with
-`MW` and `MZ` above the top mass in `fixed_parameters`.
-
 ## Limits
 
-- Only the virtual part is computed: `[real=...]`, decay chains, `$` and `@N`
-  are refused (`madloop-syntax`).
-- No loop diagram is listed: the loops are computed by recursion.
-- Loop-induced processes are full color, without color-flow selection, and
-  take the pole selections `"all"` and `"none"` only.
-- The rescue policy of [Numerical stability](one-loop-stability.md#rescue-policy)
-  exists in Python only and does not apply to resolved or correlated
-  evaluations.
+- Only the virtual part is computed; the real emission is a tree-level
+  request.
+- No loop diagram is listed: the loops are a recursion.
 - A numerical process-group analysis of a one-loop request is refused
   (`process-group-analysis`); permutations and exact flavor members are served
   ([Process grouping](process-grouping.md)).
-- Artifacts of earlier builds are refused at load: generate them again.
 
 Every refusal key with its remedy is on
 [Refusals and errors](../reference/refusals-and-errors.md).

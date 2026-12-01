@@ -187,7 +187,7 @@ pyAmpliCol keeps some Symbolica symbols at fixed internal identifiers, so
 that what it generates does not depend on what the process computed before.
 It reserves them once per process, at the first one-loop generation, `check`,
 model compilation or load of a stored Symbolica state; this takes about
-$$2.4\ \mathrm{s}$$ and $$340\ \mathrm{MB}$$, which those calls spend anyway.
+2.4 s and 340 MB, which those calls spend anyway.
 A binary64 evaluation and a tree-level generation on the built-in Standard
 Model never reserve; a tree-level generation on the scalar HEFT model and the
 first evaluation above 16 digits do.

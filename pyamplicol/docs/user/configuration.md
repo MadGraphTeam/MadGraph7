@@ -519,7 +519,7 @@ reduction-direction check, as in the example above.
 
 | Field | Default | Meaning |
 |---|---|---|
-| `rotations`<br>list of strings | empty | Rotation checks by exact rotation: `"x:3/5:4/5"` (an axis `x`, `y` or `z`, then the cosine and the sine) or `"ax,ay,az:radians"`. Avoid the beam axis. Command line: `--stability-rotation` (repeat). |
+| `rotations`<br>list of strings | empty | Rotation checks by exact rotation: `"x:3/5:4/5"` (an axis `x`, `y` or `z`, then the cosine and the sine) `"ax,ay,az:radians"` (an axis and an angle) or `"euler:alpha,beta,gamma"` (Euler angles in radians). Avoid the beam axis. Command line: `--stability-rotation` (repeat). |
 | `rotation_count`<br>integer | `0` | Number of rotation checks about default generic axes, instead of a list. Command line: `--stability-rotations`. |
 | `reduction_direction`<br>boolean | `false` | Reduce every loop numerator again in a reversed frame. Command line: `--stability-reduction-direction`, `--no-stability-reduction-direction`. |
 | `rescaled`<br>boolean | `false` | Run that check at rescaled inputs, which evaluates the master integrals again. Needs `reduction_direction`. Command line: `--stability-rescaled`, `--no-stability-rescaled`. |
@@ -622,7 +622,7 @@ target_runtime = 1.0
 
 | Field | Default | Meaning |
 |---|---|---|
-| `target_runtime`<br>number | `10.0` | Seconds of timing aimed at. Command line: `--target-runtime`. |
+| `target_runtime`<br>number | `10.0` | Seconds of timing aimed at; at one loop the default is shared by all backends, a value you give is per backend. Command line: `--target-runtime`. |
 | `batch_size`<br>integer | `128` | Points per timed call. Command line: `--batch-size` (`profile`). |
 | `precision`<br>integer | `16` | Decimal digits of the Python evaluator of a tree-level artifact. Command line: `--precision` (`profile`). |
 | `warmup_runs`<br>integer | `2` | Calls before timing starts. Command line: `--warmup-runs`. |

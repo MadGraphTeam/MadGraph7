@@ -73,12 +73,12 @@ momenta = "point.json"
 pyamplicol uu_gg.toml
 ```
 
-A setting can come from four places; a later one wins:
-
-1. the defaults;
-2. the run card, given first or with `--card CARD`;
-3. the dedicated options, such as `--color-accuracy nlc`;
-4. the `--set PATH=VALUE` overrides, in the order given.
+A setting can come from the defaults, the run card (given first or with
+`--card CARD`), the dedicated options (such as `--color-accuracy nlc`) and the
+`--set PATH=VALUE` overrides, in the order given; a later one wins. The
+annotations of a process written in MadGraph syntax and the command's own
+adjustments come last
+([Configuration precedence](configuration.md#configuration-precedence)).
 
 `--set` reaches every field of the run card by its path, so you change a
 card's setting without editing the card. `generate` refuses to overwrite an
@@ -140,17 +140,9 @@ run-card settings that express them and prints the translation:
 process   g g > t t~ [QCD]  ->  g g > t t~  (loop_coupling_orders QCD)
 ```
 
-| MadGraph | Meaning | Setting |
-|---|---|---|
-| `[QCD]`, `[virt=QCD]`, `[QCD QED]` | the virtual correction | `process.loop_coupling_orders` |
-| `[noborn=QCD]`, `[sqrvirt=QCD]` | a loop-induced process | the same, and `process.loop_induced = "only"` |
-| `QED=2`, `QED<=2` | a limit on an amplitude order | `process.max_coupling_orders` |
-| `QCD^2<=4`, `QED^2==6` | a squared-order sector | `process.squared_coupling_orders` |
-| `/ z` | a particle veto | `generation.particle_veto` |
-
-Real emission (`[real=QCD]`), `[LOonly=QCD]`, decay chains, `$` exclusions
-and `@N` tags are refused with the key `madloop-syntax`. [Processes](processes.md)
-gives the full syntax, the coupling-order rules and multiparticles.
+[Processes](processes.md) gives the tree-level syntax and the coupling-order
+rules; [One-loop matrix elements](one-loop.md#madloop-process-syntax) the
+one-loop annotations and what is refused.
 
 ## Generate
 
@@ -162,13 +154,9 @@ pyamplicol generate "u u~ > g g" artifacts/uu_gg --model built-in-sm
 
 ```text
 ...
-+----------------------------+
 |    Generated Processes     |
-+---------------+------------+
 | name          | process    |
-+---------------+------------+
 | u_ubar_to_g_g | u u~ > g g |
-+---------------+------------+
 ```
 
 The summary above this table lists the output, the processes, the files,
@@ -255,7 +243,7 @@ and the group map, and how `inspect` displays it.
 `evaluate` reads points from a JSON file: a list of phase-space points, each
 a list of `[E, px, py, pz]` per particle in GeV, incoming particles first, in
 the order of the process. This `point.json` holds one point at
-$$\sqrt{s} = 1\,\mathrm{TeV}$$:
+$$\sqrt{s} = 1$$ TeV:
 
 ```json
 [[[500, 0, 0, 500], [500, 0, 0, -500], [500, 300, 0, 400], [500, -300, 0, -400]]]
@@ -266,13 +254,9 @@ pyamplicol evaluate artifacts/uu_gg --momenta point.json
 ```
 
 ```text
-+--------------------------------+
 |       Summed Evaluation        |
-+-------+------------------------+
 | point |         matrix element |
-+-------+------------------------+
 |     0 | +1.232055300241981e+01 |
-+-------+------------------------+
 ```
 
 The same call takes these options, explained in
@@ -304,8 +288,8 @@ space, beams along the $$z$$ axis, with RAMBO on diet
 | `seed` | `1` | the seed of the first point |
 | `sqrt_s` | see below | the collision energy of a $$2 \to n$$ process |
 
-The default energy is the larger of $$1000$$ and the final-state threshold
-(the sum of the final-state masses) plus $$100$$, in the model's mass unit
+The default energy is the larger of 1000 and the final-state threshold
+(the sum of the final-state masses) plus 100, in the model's mass unit
 (GeV for the shipped models), for massless beams; for massive beams it is
 twice the larger of the initial and final thresholds. A decay is drawn in the rest frame of the decaying particle.
 The masses are those of the loaded artifact, with `--model-parameters`
@@ -347,13 +331,9 @@ with `tt_point.json` the same 1 TeV point for top quarks of mass 173 GeV:
 ```
 
 ```text
-+--------------------------------------------------+
 |                Born contributions                |
-+-------+--------------------+---------------------+
 | point | Born squared order | Born                |
-+-------+--------------------+---------------------+
 | 0     | QCD^4              | +2.1999075333190716 |
-+-------+--------------------+---------------------+
 ...
 ```
 
@@ -361,39 +341,30 @@ The next table, `Born-loop interference`, gives the virtual correction of
 the squared order `QCD^6` as its three Laurent coefficients: the finite part
 `+0.7171999700928999`, the single pole `-0.5676332035131346` and the double
 pole `-0.24788932005716266`. Every Born and every virtual squared order has
-its own row; nothing is summed or divided by the Born.
-[One-loop matrix elements](one-loop.md) explains what they contain. Without
+its own row; nothing is summed or divided by the Born
+([One-loop matrix elements](one-loop.md#what-a-result-contains)). Without
 stability checks the accuracy of a value is not estimated (`accuracy
-established: no` in the diagnostics table). The recommended
-checks add an estimate per point:
-
-```sh
-pyamplicol evaluate artifacts/gg_tt_loop --momenta tt_point.json --mu-r2 1000000 \
-  --stability-rotations 1 --stability-reduction-direction --stability-rescaled
-```
-
-A table `Stability estimates` then gives the relative estimate of each point,
-here `4.349e-14`, and the deviation found by each check. The arithmetic, the reduction backend, the target accuracy, the checks, the
-treatment of points that fail them (`--on-failure`, by default
-`best-effort`) and the threads are options of `evaluate`
-([Command-line options](../reference/command-line.md#evaluate)); what they do
-is on [Numerical stability](one-loop-stability.md). They can also come from
-a runtime-options file, a run card with only an `[evaluation]` table, given
-with `--card`; an option on the command line overrides the file
-([Run card](configuration.md#runtime-options)).
+established: no` in the diagnostics table); the checks, the arithmetic, the
+reduction backend and the threads are options of `evaluate`
+([Command-line options](../reference/command-line.md#evaluate)), explained on
+[Numerical stability](one-loop-stability.md). They can also come from a
+runtime-options file, a run card with only an `[evaluation]` table, given
+with `--card` ([Run card](configuration.md#runtime-options)).
 
 ### Correlated requests
 
 An artifact generated with `--correlators` evaluates named spin and color
-correlations from a request file:
+correlations from a request file. With the artifact `gg_correlated_cli`, the
+point file `points.json` and the request file `requests.json` of
+[Spin and color correlations](correlations.md#several-correlations-and-points-at-once):
 
 ```sh
 pyamplicol evaluate artifacts/gg_correlated_cli --momenta points.json \
   --correlated-requests requests.json
 ```
 
-The request format and the declarations are on
-[Spin and color correlations](correlations.md#several-correlations-and-points-at-once).
+On a tree-level artifact, a correlated request also takes `--arithmetic`
+(`arbitrary` or `double-double`).
 
 ## Profile
 
@@ -412,7 +383,7 @@ double-double:
 
 ```sh
 pyamplicol profile artifacts/gg_tt_loop
-pyamplicol profile artifacts/gg_tt_loop --stability --stability-points 32 --n_core 4
+pyamplicol profile artifacts/gg_tt_loop --stability --stability-points 32 --n-core 4
 ```
 
 `Ctrl-C` stops a profile and prints what was measured so far.
@@ -549,9 +520,11 @@ An artifact at NLC or full color is refused. The format is on
   ([Process artifacts and portability](artifacts-and-portability.md)).
 - `--correlators` does not combine with `--dry-run`; `--resolved` and
   `--color-flow` do not combine with `--correlated-requests`.
-- The one-loop options of `evaluate` (`--mu-r2`, `--arithmetic`,
-  `--loop-reduction`, `--threads`, ...) are refused on a tree-level artifact;
-  a tree-level evaluation chooses its precision with `--precision`.
+- The one-loop options of `evaluate` (`--mu-r2`, `--poles`,
+  `--loop-reduction`, `--threads`, the stability checks, ...) are refused on a
+  tree-level artifact, and so is `--arithmetic` except with
+  `--correlated-requests`; a tree-level evaluation chooses its precision with
+  `--precision`.
 - `export-recurrence` serves leading-color artifacts only.
 
 ## See also

@@ -18,8 +18,10 @@ loop-induced processes alike; what a one-loop result contains is on
 
 ## The controls at a glance
 
-A one-loop point passes four safeguards in this order; each acts only on what
-the previous one left.
+The loop numerators are reduced to master integrals by one of two backends,
+NinjaRS (integrand reduction) and TIRust (tensor-integral reduction)
+([Reduction backend](#reduction-backend)). A point then passes four
+safeguards in this order; each acts only on what the previous one left.
 
 | Safeguard | What it does | Default | Cost |
 |---|---|---|---|
@@ -30,17 +32,19 @@ the previous one left.
 
 A point that no safeguard accepts is returned with its best available value
 and the status `"best-effort"` ([Best-effort values of refused points](#best-effort-values-of-refused-points)).
-The switches of each control (off for the first two, on for the others):
+The first two are on and are switched off; the last two are off and are
+switched on:
 
 | Safeguard | Python | `evaluate` option | Run card `[evaluation]` |
 |---|---|---|---|
-| Reduction checks | `reduction_unchecked=True` | `--reduction-unchecked` | `reduction_unchecked = true` |
-| Lane rescue | `lane_rescue=False` | `--no-lane-rescue` | `lane_rescue = false` |
-| Stability checks | `stability_checks=` | `--stability-...` | `[evaluation.stability_checks]` |
-| Rescue policy | `stability=` | none | none |
+| Reduction checks | off: `reduction_unchecked=True` | off: `--reduction-unchecked` | off: `reduction_unchecked = true` |
+| Lane rescue | off: `lane_rescue=False` | off: `--no-lane-rescue` | off: `lane_rescue = false` |
+| Stability checks | on: `stability_checks=` | on: `--stability-...` | on: `[evaluation.stability_checks]` |
+| Rescue policy | on: `stability=` | none | none |
 
-The [C, C++, Fortran and Rust](native-apis.md) interfaces have the first
-three, with the same defaults, and leave a higher precision to the caller.
+The [C, C++, Fortran and Rust](native-apis.md#one-loop-matrix-elements)
+interfaces have the first three, with the same defaults, and leave a higher
+precision to the caller.
 
 ## Accuracy of a binary64 evaluation
 
@@ -54,12 +58,19 @@ That happens in extreme kinematics:
   $$10^{-7}$$;
 - frames boosted by $$\gamma \gtrsim 200$$ relative to the center of mass;
 - nearly degenerate configurations: a pair near its threshold, a nearly
-  planar $$2 \to 3$$ point, many external gluons.
+  planar $$2 \to 3$$ point, many external gluons;
+- light internal masses (squared masses or invariants below $$10^{-9}$$ in the
+  model's units): keep the rescaled check, and use double-double where
+  binary64 fails;
+- strongly suppressed helicity rows of `evaluate_resolved` ($$10^{-13}$$ to
+  $$10^{-21}$$ of the largest row): evaluate them with 60 digits or more.
 
 What to do: ask for the stability checks, evaluate events in their
 center-of-mass frame, and evaluate a flagged point again in double-double or
 arbitrary precision, by hand or with a rescue policy. The checks flag such
-points; at the points measured, the estimate was larger than the error.
+points; at the points measured, the estimate was larger than the error. With
+an explicit `reduction="ninjars"`, which has no per-point fallback, always ask
+for the checks on nearly planar $$2 \to 3$$ points.
 
 ## Ask for an accuracy estimate
 
@@ -92,6 +103,7 @@ print(f"{estimate.relative:.1e}", [name for name, _ in estimate.checks])
 # 4.3e-14 ['rotation-0', 'reduction-rescaled']
 ```
 
+
 The same checks from the command line, with `points.json` holding the point
 above (`[[[500, 0, 0, 500], [500, 0, 0, -500], ...]]`), and as a run-card table
 that `evaluate --card`, `Runtime.load(options=...)` and the native interfaces
@@ -120,8 +132,10 @@ The command line prints the same numbers in a table "Stability estimates".
 | `absolute`, `magnitude`, `scale` | per sector the absolute estimate $$E$$ and the scale $$S$$ of what cancelled; their largest ratio |
 
 A coefficient with $$\lvert c \rvert \le E$$ is zero within the estimate;
-zeros of loop-induced processes (Landau-Yang, Furry) are reported this way. For a loop-induced process the
-pole estimates are $$E/S$$, because the poles vanish.
+zeros of loop-induced processes (Landau-Yang, Furry) are reported this way.
+For a loop-induced process the pole estimates are $$E/S$$, because the poles
+vanish, and the estimate includes a rounding floor for what no check samples
+(`floor_weight`, [Run card](configuration.md#stability-checks)).
 
 Rules for choosing checks:
 
@@ -139,17 +153,14 @@ Rules for choosing checks:
 - An estimate is not a bound: about 0.1 % of binary64 points lie above
   their estimate with the recommended set.
 
-For a loop-induced process the estimate includes a rounding floor for what
-no check samples. Its weight (`floor_weight=`, run-card key
-`stability_checks.floor_weight`, `--stability-floor-weight`) is by default
-1 for processes whose largest loop is at most a pentagon, $$2^{-6}$$ with
-hexagons and $$2^{-12}$$ from heptagons on; 1 is the calibrated coverage, 0
-leaves the checks alone. The weight changes no value.
-
 `result.diagnostics[i].accuracy_established` stays `False` under checks
-alone (the detail reads "accuracy is estimated only by the requested
-stability checks"); a rescue policy sets it to `True` when the estimate meets
-the target.
+alone; a rescue policy sets it to `True` when the estimate meets the target.
+Some points stay `False` whatever the estimate: a point off its mass shells
+([Kinematics improvement](#kinematics-improvement)), or a part of the value
+that cancels to nothing within its own rounding (the Born-zero helicity rows
+of a resolved `g g > g g`). `diagnostics[i].uncertified` names the reason,
+and a rescue policy evaluates such a point at its next level instead of
+accepting it.
 
 ## Make a value more accurate
 
@@ -174,6 +185,34 @@ Above binary64 the point is first made exactly physical in that arithmetic
 consistent, not more accurate. To go beyond binary64 accuracy, give momenta
 on shell and conserving to the digits you want: `Decimal` values or decimal
 strings in Python, JSON numbers with all their digits in a `--momenta` file.
+
+## Reduction backend
+
+NinjaRS reduces each loop numerator by integrand reduction; TIRust reduces
+with tensor integrals, serving every helicity and color amplitude of a loop
+family with one set, which suits loop-induced processes. Both serve both
+process types and every arithmetic. Choose one with `reduction=` on
+`Runtime.load` or `evaluate`, `--loop-reduction`, or `reduction` in
+`[evaluation]`; the default is the artifact's `[loop] reduction`, itself
+`"auto"` by default.
+
+- `"auto"` takes TIRust for a loop-induced process and NinjaRS for a virtual
+  correction. A point TIRust refuses or fails is evaluated again on NinjaRS
+  (the per-point fallback), and its diagnostic says so.
+- `"ninjars"` or `"tirust"` uses that backend for every point, with no
+  fallback. A backend that cannot serve the call is refused before any point
+  is evaluated (`ReductionUnavailable`, key `reduction-unavailable`).
+
+`diagnostics[i].reduction` records the requested and effective backend.
+
+**Target accuracy.** `reduction_target=` (`--reduction-target`,
+`[evaluation] reduction_target`; default `1e-5`) is the relative accuracy the
+backends aim for when they accept or reduce again a part of a point, every
+squared-order sector against its own size. It is a calibrated acceptance, not
+a certificate. Binary64 values keep a reduction error of up to about
+$$10^{-7}$$, so a tighter target can be missed in binary64; a target far below
+what any arithmetic reaches makes refused parts climb every precision and
+costs time. A value that is not a finite positive number is refused.
 
 ## Rescue policy
 
@@ -227,7 +266,7 @@ The result's `statuses` read `"success"` (accepted at the first level),
 met, and every attempt with its estimate and backend; `rescue_counts` counts
 the points per level, plus `"not met"`, `"best-effort"` and `"failed"`.
 
-Build your own ladder from `VirtualRescueLevel`s, in non-decreasing
+Build your own policy from `VirtualRescueLevel`s, in non-decreasing
 precision:
 
 ```python
@@ -261,67 +300,31 @@ together with `arithmetic=`, a non-default `precision=` or
 `stability_checks=VirtualStabilityChecks()` asks for one plain call. A
 virtual correction is rescued with every pole selection, helicity selection
 and, at leading color, color-flow selection; a loop-induced process with
-`poles="all"` or `"none"` and helicity selections. Never time a benchmark
+`poles="all"` or `"none"` and helicity selections. An amplitude that vanishes
+at every point (loop-induced `g g > z`) fails on NinjaRS in arbitrary
+precision: keep TIRust, or use the `"scale"` metric. Never time a benchmark
 with a policy.
-
-## Reduction backend
-
-Two backends reduce the loop numerators: NinjaRS (integrand reduction) and
-TIRust (tensor-integral reduction, which serves every helicity and color
-amplitude of a loop family with one set of tensor integrals and so suits
-loop-induced processes). Both serve both process types and every
-arithmetic. Choose one with `reduction=` on `Runtime.load` or `evaluate`,
-`--loop-reduction`, or `reduction` in `[evaluation]`; the default is the
-artifact's `[loop] reduction`, itself `"auto"` by default.
-
-- `"auto"` takes TIRust for a loop-induced process and NinjaRS for a virtual
-  correction. On TIRust, a point TIRust refuses or fails is evaluated again
-  on NinjaRS (the per-point fallback), and its diagnostic says so. In
-  double-double and arbitrary precision such a point must pass a rotation
-  re-test within the target or $$10^{-5}$$, whichever is larger.
-- `"ninjars"` or `"tirust"` uses that backend for every point, with no
-  fallback. A backend that cannot serve the call is refused before any point
-  is evaluated (`ReductionUnavailable`, key `reduction-unavailable`).
-
-`diagnostics[i].reduction` records the requested and effective backend.
-
-**Target accuracy.** `reduction_target=` (`--reduction-target`,
-`[evaluation] reduction_target`; default `1e-5`) is the relative accuracy
-asked of each point's result, every squared-order sector against its own
-size. TIRust accepts the values of its fallback methods against it, and
-NinjaRS re-reduces in double-double every part of a point whose estimated
-error exceeds $$\text{target}/64$$. The target is a calibrated acceptance,
-not a certificate. Values that pass TIRust's conditioning tests carry binary64's
-own reduction error, up to about $$10^{-7}$$ relative, so a tighter target
-can be missed; a target far below what any arithmetic reaches makes refused parts
-climb every precision and costs time. A value that is not a finite positive
-number is refused.
 
 ## Lane rescue
 
-A point is reduced in lanes, one per loop family and Laurent coefficient.
-When a backend refuses a lane in binary64, the lane rescue reduces it alone again in double-double, then at 500 digits, with its
-kinematics rebuilt in that precision; every other lane, and every point
-without a refused lane, keeps its value bit for bit. It is on by default, in
-the checked and the unchecked reduction. A lane refused at every precision
-fails its point, and the per-point fallback, the rescue policy or the
-best-effort value then act as usual.
+A backend reduces a point in parts called lanes, one per loop family and
+Laurent coefficient ([Glossary](../reference/glossary.md#l-to-o)). When it
+refuses a lane in binary64, the lane rescue reduces that lane alone again in
+double-double, then at 500 digits; every other lane, and every point without
+a refused lane, keeps its value bit for bit. It is on by default. A lane
+refused at every precision fails its point, and the per-point fallback, the
+rescue policy or the best-effort value then act as usual.
 
 - A rescued lane is about as accurate as an accepted binary64 lane, not
-  double-double accurate. When the call's checks lack the
-  reduction-direction check, a point with rescued lanes is evaluated again
-  with the rescaled check added, so that its estimate covers the rescue.
-- Lanes a backend accepts are never rescued, however inaccurate: their
-  accuracy is what the estimate says, and a rescue policy raises it.
-- The first refused lane of a runtime builds the rescue engines, which takes
-  from a fraction of a second up to about half a minute (NinjaRS at 500
-  digits, six gluons) and up to about 640 MB.
+  double-double accurate; the point's estimate covers the rescue.
+- The first rescue of a runtime prepares the higher-precision reduction, once:
+  from a fraction of a second up to about half a minute, and up to about
+  640 MB of memory.
 - `lane_rescue=False` (`--no-lane-rescue`, `lane_rescue = false`) gives pure
-  binary64 evaluations, refused points included, for instance to time
-  binary64 alone.
+  binary64 evaluations, for instance to time binary64 alone; a point with a
+  refused lane then fails.
 
-`diagnostics[i].lane_rescue` gives the lanes served per precision, and the
-detail adds "lane rescue: N lanes in ...".
+`diagnostics[i].lane_rescue` gives the lanes served per precision.
 
 ## Kinematics improvement
 
@@ -353,13 +356,10 @@ Do not switch the improvement off above binary64: a nearly forward point
 given in binary64 can then be served far off with no check flagging it.
 {: .warning }
 
-Each lane records what happened in `diagnostics[i].kinematics`. The typed
-warnings `kinematics-not-improved` (evaluated as given) and
-`kinematics-inexact` (the produced point misses exactness) are records, not
-failures. Every lane also records the relative shell defect of each leg
-(`mass_shell`); a leg off the mass the evaluation binds by more than the
-target allows is served, but its point is marked as not established
-(below).
+For each point, `diagnostics[i].kinematics` records the improvement applied
+and the relative mass-shell defect of each leg (`mass_shell`). A point
+whose legs miss their masses by more than the target allows is still
+evaluated, but its accuracy is not established.
 
 ## Best-effort values of refused points
 
@@ -372,7 +372,7 @@ under the status `"best-effort"`.
 | `on_failure` | A refused point |
 |---|---|
 | `"best-effort"` (default) | returned with its best available value and an uncertainty |
-| `"return"` | returned as a failed lane without value, at no extra cost |
+| `"return"` | returned as `"failed"`, without a value, at no extra cost |
 | `"raise"` | raises `EvaluationError` |
 
 `diagnostics[i].reduction.best_effort` is a `VirtualBestEffort` with the
@@ -390,33 +390,14 @@ and have no best-effort value: model parameters the artifact cannot take
 refuse the call, and a point whose scale crosses a counterterm branch is
 failed.
 
-## Values without accuracy evidence
-
-Some values are returned with the status `"success"` but without accuracy
-evidence: a reduction lane that vanishes within the resolution of its own
-terms (as the Born-zero helicity rows of a resolved `g g > g g`), a lane
-outside NinjaRS's rescue domain, or a point off its mass shells (above).
-`diagnostics[i].uncertified` names the reasons, the detail adds "accuracy not
-established", and `accuracy_established` stays `False` whatever the
-estimate says. A rescue policy never accepts a level whose result has such a
-lane: it escalates, or returns the point with the reason. The command
-line's JSON, `profile` and the native diagnostics carry the reasons too.
-
-In arbitrary precision a NinjaRS point whose lanes kept too few exact bits
-fails ("NinjaRS tracked precision"), and a rescue policy moves it on. An
-amplitude that vanishes at every point (loop-induced `g g > z`) fails this
-test: keep TIRust, or use the `"scale"` metric of a rescue level.
-
 ## Unchecked timing mode
 
 `reduction_unchecked=True` (`--reduction-unchecked`, `[evaluation]
 reduction_unchecked = true`; default off) drops the backends' own acceptance
 and refusal checks, as the most optimistic settings of other one-loop
-providers do. Each backend then serves every point it can give a finite
-value for; only points without a finite value, and lanes NinjaRS's
-conditioning bound refuses, still fail. The
-lane rescue, the per-point fallback, your stability checks and a rescue
-policy keep working on the unchecked values.
+providers do. Each backend then serves almost every point it can give a
+finite value for. The lane rescue, the per-point fallback, your stability
+checks and a rescue policy keep working on the unchecked values.
 
 Use it to time the fastest path, never for physics without checks: unchecked
 values have been measured off by up to $$10^{-2}$$ on TIRust and by many
@@ -426,25 +407,6 @@ orders of magnitude on NinjaRS.
 `pyamplicol profile` times this mode by default, with the lane rescue on;
 `--checked` times the checked mode ([Profiling](profiling-and-benchmarking.md)).
 
-## Kinematics that need care
-
-Besides the forward, boosted and threshold points
-[above](#accuracy-of-a-binary64-evaluation):
-
-- **Strongly suppressed helicity rows** (in `evaluate_resolved`, rows
-  $$10^{-13}$$ to $$10^{-21}$$ of the largest at a boosted near-forward
-  point) need about $$\log_{10}(\text{largest}/\text{row})$$ plus the
-  conditioning plus the target's digits of working precision: use 60 digits
-  or more there; the recommended checks flag rows served too coarsely.
-- **Nearly planar $$2 \to 3$$ points** with all-vector quark loops
-  (loop-induced `g g > z z z`, `g g > z g g`, ...) can give NinjaRS finite but
-  wrong values. A conditioning bound refuses such lanes, and the checks flag
-  the values it misses; with an explicit `reduction="ninjars"`, which has no
-  fallback guard, request stability checks.
-- **Light internal masses** (squared masses or invariants below $$10^{-9}$$
-  in the model's units) can still lose digits in binary64: use the rescaled
-  check, and double-double where binary64 fails.
-
 ## Measure accuracy over a sample
 
 `pyamplicol profile --stability` measures how many digits a process keeps in
@@ -453,7 +415,7 @@ double-double reference:
 
 ```sh
 pyamplicol profile artifacts/stability_ttx --stability \
-  --stability-points 50 --n_core 2
+  --stability-points 50 --n-core 2
 ```
 
 ```text

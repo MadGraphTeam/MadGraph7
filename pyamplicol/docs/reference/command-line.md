@@ -247,7 +247,7 @@ them (`--set evaluation.phase_space.FIELD=VALUE`):
 |---|---|---|
 | `points` | `2` | the number of points |
 | `seed` | `1` | point $$i$$ is drawn from seed $$\mathrm{seed} + i$$ |
-| `sqrt_s` | the validation convention | the collision energy: for massless beams the larger of $$1000$$ and the sum of the final-state masses plus $$100$$ |
+| `sqrt_s` | the validation convention | the collision energy: for massless beams the larger of 1000 and the sum of the final-state masses plus 100 |
 | `cut_attempts` | `100000` | tries per point before the cuts are refused |
 
 ### One-loop artifacts
@@ -273,7 +273,7 @@ nothing there, and `--arithmetic`, which a tree-level correlated request takes
 | `--[no-]kinematics-improvement-binary64`<br>`evaluation.kinematics_improvement_binary64` | off | improve binary64 points as well |
 | `--on-failure F`<br>`evaluation.on_failure` | `best-effort` | a point no method accepts: `best-effort` returns its best value marked `best-effort`, `return` a row without value, `raise` stops |
 | `--stability-rotations N`<br>`evaluation.stability_checks.rotation_count` | `0` | rotation checks with `N` default rotations |
-| `--stability-rotation R`<br>`evaluation.stability_checks.rotations` | none | a rotation check, `x:COS:SIN` (axis `x`, `y` or `z`) or `AX,AY,AZ:RADIANS`; repeat |
+| `--stability-rotation R`<br>`evaluation.stability_checks.rotations` | none | a rotation check, `x:COS:SIN` (axis `x`, `y` or `z`), `AX,AY,AZ:RADIANS` or `euler:ALPHA,BETA,GAMMA`; repeat |
 | `--[no-]stability-reduction-direction`<br>`evaluation.stability_checks.reduction_direction` | off | reduce every loop numerator again, reversed |
 | `--[no-]stability-rescaled`<br>`evaluation.stability_checks.rescaled` | off | run that check at rescaled inputs, with the master integrals evaluated again |
 | `--stability-floor-weight W`<br>`evaluation.stability_checks.floor_weight` | by loop size | loop-induced estimates: the weight of the rounding floor; `1` up to pentagons, $$2^{-6}$$ for hexagons, $$2^{-12}$$ from heptagons on |
@@ -299,7 +299,7 @@ and [Numerical stability](../user/one-loop-stability.md) for `--stability`.
 
 | Option and run-card field | Default | Meaning |
 |---|---|---|
-| `--target-runtime SECONDS`<br>`benchmark.target_runtime` | `10` | the timing budget (one loop: per backend) |
+| `--target-runtime SECONDS`<br>`benchmark.target_runtime` | `10` | the timing budget; at one loop the default 10 s is shared by all backends, a value you give is per backend |
 | `--batch-size POINTS`<br>`benchmark.batch_size` | `128` | points per timed call |
 | `--warmup-runs N`<br>`benchmark.warmup_runs` | `2` | untimed calls first |
 | `--minimum-samples N`<br>`benchmark.minimum_samples` | `5` | the least number of timed blocks |

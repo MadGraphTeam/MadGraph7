@@ -484,7 +484,7 @@ check(rusticol_virtual_result_copy_virtual(result, values, info.virtual_values),
 `scales` holds $$\mu_R^2$$ per point. The client reads a text file: the
 numbers of points and legs, then per point $$\mu_R^2$$ and the momenta
 (`examples/python/loop_walkthrough.py` writes one). For the point of the
-[Python](python-api.md) page, with $$\mu_R^2 = 10^6\ \mathrm{GeV}^2$$,
+[Python](python-api.md) page, with $$\mu_R^2 = 10^6$$ GeV²,
 `ggtt.txt` reads:
 
 ```text
