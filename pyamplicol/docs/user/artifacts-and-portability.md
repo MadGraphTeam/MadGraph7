@@ -19,7 +19,7 @@ identify and check it, and when it can move.
 | Object | File | What it is |
 |---|---|---|
 | Compiled model | `.pyAmplicol-model.json` | the normalized model: particles, parameters, couplings, expressions; independent of the machine |
-| Prepared model bundle | `.pyamplicol-model` | a compiled model plus prepared kernels for the recurrence, eager and on-the-fly execution modes |
+| Prepared model | `.pyamplicol-model` | a compiled model plus prepared kernels for the recurrence, eager and on-the-fly execution modes |
 | Process artifact | a directory with `artifact.json` | the generated processes, their evaluators, the model parameters and, optionally, the source code of the native interfaces |
 
 A JSON or UFO model feeds compiled and one-loop generation directly. The
@@ -153,12 +153,12 @@ a machine like the one that generated them.
 | Artifact or model | Target | Moves to another machine |
 |---|---|---|
 | Compiled mode, JIT at optimization level 1 or 2 (the default) | `portable-64le` | yes |
-| Recurrence, eager or on-the-fly mode with a prepared JIT bundle at level 2 | `portable-64le` | yes |
+| Recurrence, eager or on-the-fly mode with a prepared model of JIT kernels at level 2 | `portable-64le` | yes |
 | One-loop artifact (virtual correction or loop-induced) | `portable-64le` | yes: it holds no native code |
-| Prepared JIT bundle at level 2 | portable | yes |
+| Prepared model of JIT kernels at level 2 | portable | yes |
 | Compiled model (`.pyAmplicol-model.json`) | none | yes |
 | Compiled mode, JIT at level 0 or 3 | the generating machine | no: generate again on the destination |
-| C++ or assembly evaluators, as artifact or bundle | the generating machine and its CPU features | no |
+| C++ or assembly evaluators, as artifact or prepared model | the generating machine and its CPU features | no |
 
 To get the most out of one machine with JIT level 3 or native C++ code,
 generate on a machine of the same kind as the one that evaluates.
@@ -238,12 +238,12 @@ pyAmpliCol build that wrote it. A reader accepts only its own numbers and
 refuses anything else, older or newer; nothing is converted. For an
 artifact, the package version, the runtime version and the format numbers of
 the Python interface, the run card, the compiled model, the artifact, the
-runtime physics and the C interface are compared. For a bundle, the runtime
-physics version, the bundle format, the kernel interfaces and its compiled
+runtime physics and the C interface are compared. For a prepared model, the
+runtime physics version, its format, the kernel interfaces and its compiled
 model are compared.
 
 An artifact is refused wherever it is opened: `Runtime.load`, `inspect`,
-`evaluate`, `profile`, `check` and the native interfaces. A bundle is
+`evaluate`, `profile`, `check` and the native interfaces. A prepared model is
 refused by `pyamplicol model inspect` and by generation, before anything is
 written. The message names the build that wrote it, and starts with
 `this artifact was written by pyAmpliCol` or
@@ -254,8 +254,8 @@ their run-time error status with the message as the last error.
 | You have | Do |
 |---|---|
 | A process artifact (tree level, one loop or loop-induced) of another build | Generate it again. |
-| A `.pyamplicol-model` bundle of another build | `pyamplicol model compile SOURCE MODEL.pyamplicol-model` |
-| The built-in `built-in-sm` or `built-in-sm-heft` | Nothing: the package ships both bundles, for x86-64 and AArch64. |
+| A refused prepared model (`.pyamplicol-model`) | `pyamplicol model compile SOURCE MODEL.pyamplicol-model` |
+| The built-in `built-in-sm` or `built-in-sm-heft` | Nothing: the package ships both prepared models, for x86-64 and AArch64. |
 | A compiled-model file (`.pyAmplicol-model.json`) of another build | Compile the model again; the file is refused with "regenerate the model". |
 | Cached compiled models, counterterm lowerings or one-loop preparations | Nothing: they are rebuilt when needed. |
 
@@ -269,7 +269,7 @@ formed by other code is not used ([Models](models.md)).
 A prepared model is an input of generation, not a dependency of the
 artifact: generation copies the kernels, tables and schedules the processes
 need into the artifact. A machine that evaluates the artifact does not need
-the bundle. In a workspace made by `pyamplicol examples copy`:
+the prepared model. In a workspace made by `pyamplicol examples copy`:
 
 ```sh
 pyamplicol model compile models/json/sm/sm.json models/sm-jit-o2.pyamplicol-model \
@@ -278,7 +278,7 @@ pyamplicol generate 'd d~ > z g g' artifacts/dd_zgg \
   --model models/sm-jit-o2.pyamplicol-model --execution-mode recurrence
 ```
 
-The artifact `artifacts/dd_zgg` loads and evaluates with the bundle removed.
+The artifact `artifacts/dd_zgg` loads and evaluates with the prepared model removed.
 
 ## Replacing and updating an artifact
 

@@ -130,7 +130,7 @@ model compile .../sm.json MODEL.pyamplicol-model --backend jit
 ```
 
 The recurrence, eager and on-the-fly execution modes run on a prepared model
-(a `.pyamplicol-model` bundle). A UFO directory or a JSON model is not one.
+(a `.pyamplicol-model` file). A UFO directory or a JSON model is not one.
 Compile it once and generate with it:
 
 ```sh
@@ -227,7 +227,7 @@ not read it: regenerate the artifact with pyAmpliCol ...
 Regenerate the artifact with the installed pyAmpliCol; nothing is converted.
 This holds for tree-level, one-loop and loop-induced artifacts and for every
 reader (Python, C, C++, Fortran, Rust, UMAMI). Models follow the same rule:
-compile a refused `.pyamplicol-model` bundle again with
+compile a refused prepared model (`.pyamplicol-model`) again with
 `pyamplicol model compile`, and a refused compiled model (`regenerate the
 model`) from its source. The model caches rebuild their entries by
 themselves.

@@ -1,5 +1,5 @@
 ---
-title: "Packaged Model Assets"
+title: "Packaged model assets"
 nav_order: 7
 parent: Development
 has_children: true

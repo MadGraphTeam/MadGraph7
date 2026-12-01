@@ -1,5 +1,5 @@
 ---
-title: "Architecture Decisions"
+title: "Architecture decisions"
 nav_order: 3
 parent: Development
 ---

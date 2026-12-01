@@ -125,7 +125,7 @@ explains it.
 : Which poles a one-loop call returns (`poles=`): all, none, or split into ultraviolet and infrared parts. [One-loop matrix elements](../user/one-loop.md#ultraviolet-and-infrared-poles)
 
 **prepared model**
-: A compiled model with compiled kernels for one evaluator backend (`.pyamplicol-model`), needed by the recurrence, on-the-fly and eager modes for a JSON or UFO model. [Models](../user/models.md#prepared-kernel-bundles)
+: A compiled model with compiled kernels for one evaluator backend (`.pyamplicol-model`), needed by the recurrence, on-the-fly and eager modes for a JSON or UFO model. [Models](../user/models.md#prepared-models)
 
 **process group, member**
 : Subprocesses whose matrix elements are equal up to a factor and a reordering of particles; one representative is generated, the members are evaluated through it. [Process grouping](../user/process-grouping.md)

@@ -1,5 +1,5 @@
 ---
-title: "Model Asset Provenance"
+title: "Model asset provenance"
 nav_order: 6
 parent: Development
 ---

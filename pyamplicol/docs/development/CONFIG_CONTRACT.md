@@ -1,5 +1,5 @@
 ---
-title: "Configuration Contract"
+title: "Configuration contract"
 nav_order: 2
 parent: Development
 ---

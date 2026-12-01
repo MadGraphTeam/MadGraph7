@@ -216,7 +216,7 @@ takes widths through complex masses ([One-loop matrix elements](../user/one-loop
 | `antiparticle-metadata` | A particle and its antiparticle disagree in spin, mass, width, propagation, Goldstone flag, PDG sign, color or charges. | Correct the model's antiparticle records. |
 | `fermion-line-representation` | The request can use a vertex joining a colored and a color-singlet fermion (a leptoquark). | Veto a particle of the vertex, or bound its coupling order. |
 | `loop-vertex-outside-tree-model` | A loop of the request uses a vertex that the restricted tree model removed, while its couplings do not vanish at the restriction. | Choose a restriction that keeps the vertex or makes its couplings vanish exactly, or keep it out of the loops with `particle_veto` or coupling-order limits. |
-| `feynman-gauge` | Massive vectors can run in the loops, and the model does not declare 't Hooft–Feynman gauge, or is a bundle prepared in another gauge. | Use an NLO UFO that declares gauge 1, as MG5_aMC's loop models do, compiled from its source. |
+| `feynman-gauge` | Massive vectors can run in the loops, and the model does not declare 't Hooft–Feynman gauge, or is a model prepared in another gauge. | Use an NLO UFO that declares gauge 1, as MG5_aMC's loop models do, compiled from its source. |
 
 ### Particle vetoes
 

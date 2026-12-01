@@ -1,5 +1,5 @@
 ---
-title: "Physical Invariant Bindings"
+title: "Physical invariant bindings"
 nav_order: 14
 parent: Development
 redirect_from:

@@ -1,5 +1,5 @@
 ---
-title: "Exact Loop-Model Preparation"
+title: "Exact loop-model preparation"
 nav_order: 10
 parent: Development
 ---

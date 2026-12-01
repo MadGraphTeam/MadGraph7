@@ -544,8 +544,8 @@ An artifact at NLC or full color is refused. The format is on
 
 ## Limits
 
-- An artifact or a prepared model bundle written by another build of
-  pyAmpliCol is refused: generate or compile it again
+- An artifact or a prepared model whose format numbers differ from those of
+  the installed pyAmpliCol is refused: generate or compile it again
   ([Process artifacts and portability](artifacts-and-portability.md)).
 - `--correlators` does not combine with `--dry-run`; `--resolved` and
   `--color-flow` do not combine with `--correlated-requests`.

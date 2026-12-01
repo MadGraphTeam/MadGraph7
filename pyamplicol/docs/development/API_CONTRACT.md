@@ -1,5 +1,5 @@
 ---
-title: "Public API Contract"
+title: "Public API contract"
 nav_order: 1
 parent: Development
 ---

@@ -1,5 +1,5 @@
 ---
-title: "Helicity-Resolved Virtuals"
+title: "Helicity-resolved virtuals"
 nav_order: 15
 parent: Development
 redirect_from:

@@ -74,7 +74,7 @@ one finished process, not a folder to mix plans in.
 Recurrence stores the recursion of currents as a compact recipe and runs it
 through the prepared kernels of the model. It serves LC, NLC and full color,
 every selection at evaluation, the FFT color contraction and the
-coupling-order split. It needs a [prepared model bundle](#prepared-model-bundles),
+coupling-order split. It needs a [prepared model](#prepared-models),
 which the built-in models ship.
 
 Large batches of points are cut into tiles to bound the temporary memory:
@@ -131,7 +131,7 @@ multiplicity.
   at low multiplicity; their first build grows fast with the number of
   partons.
 - OTF evaluates in binary64 only (`precision=16`) and needs a prepared
-  bundle.
+  model.
 - It has no stored LC flow layout and refuses a selection at generation:
   the selection at evaluation defines what is built.
 - `evaluator.optimization.cores` (`--cores`) sets how many workers build a
@@ -149,18 +149,20 @@ numerical current reuse off, whatever the run card asks. The requested color
 accuracy still decides the color matrices. A selection at generation and the
 `append` output mode are refused.
 
-## Prepared model bundles
+## Prepared models
 
-Recurrence, on-the-fly and eager run the kernels of a *prepared model
-bundle*, a file ending in `.pyamplicol-model` that holds the compiled model
-and one compiled set of local kernels. The built-in models `built-in-sm`
+Recurrence, on-the-fly and eager run the kernels of a *prepared model*,
+a file ending in `.pyamplicol-model` that holds the compiled model and one
+compiled set of local kernels. The built-in models `built-in-sm`
 and `built-in-sm-heft` ship one, which these modes use without any setting.
-For any other model, prepare a bundle once with `pyamplicol model compile`
+For any other model, prepare one once with `pyamplicol model compile`
 ([Models](models.md)) and pass it as the model, or use the compiled mode.
 
-A missing or incompatible bundle stops generation with an error: a mode never
-falls back to another. A bundle written by another build of pyAmpliCol is
-refused in every mode: compile it again.
+A missing or incompatible prepared model stops generation with an error: a
+mode never falls back to another. A prepared model whose format numbers
+differ from those of the installed pyAmpliCol is refused in every mode:
+compile it again
+([Process artifacts and portability](artifacts-and-portability.md#artifacts-and-prepared-models-of-earlier-builds)).
 
 ## Choose an evaluator backend
 
@@ -170,7 +172,7 @@ refused in every mode: compile it again.
 | `cpp` | a generated C++ library, compiled with your C++ compiler | the machine's target |
 | `asm` | a Symbolica assembly library | the machine's target |
 
-Prepared JIT bundles always use optimization level 2; C++ and assembly are
+Prepared JIT kernels always use optimization level 2; C++ and assembly are
 mainly backends of the compiled mode. Generation with any backend
 needs Symbolica; binary64 evaluation of the finished artifact does not
 ([Symbolica and licensing](symbolica-and-licensing.md)).
@@ -211,7 +213,7 @@ mainly a backend of the compiled mode and is tied to the machine's target.
 
 Where an artifact can go after generation is shown by `inspect` as its
 `target`: `portable-64le` for a compiled artifact with JIT at level 1 or 2,
-and for recurrence and on-the-fly artifacts built on a prepared JIT bundle;
+and for recurrence and on-the-fly artifacts built on a prepared model with JIT kernels;
 the machine's target for JIT levels 0 and 3, C++ and assembly.
 [Process artifacts and portability](artifacts-and-portability.md) explains
 moving artifacts between machines.
@@ -415,7 +417,7 @@ artifacts do not use it. The probe settings are listed in the
 | Strict or graded color | compiled (chosen by `auto`) |
 | Spin and color correlations | declare them; generation picks compiled |
 | A compact high-multiplicity LC artifact, one selection evaluated many times | on-the-fly with an explicit warm-up |
-| An artifact to move to other machines | JIT at level 1 or 2 (compiled), or recurrence or on-the-fly on a prepared JIT bundle |
+| An artifact to move to other machines | JIT at level 1 or 2 (compiled), or recurrence or on-the-fly on a prepared model with JIT kernels |
 | Experiments on one machine | compiled with JIT level 3, C++ (also with `native_arch`) or assembly, timed against the default |
 | A quick check of the written artifact | `--post-build-validation` |
 

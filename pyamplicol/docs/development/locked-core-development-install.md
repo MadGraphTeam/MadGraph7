@@ -1,5 +1,5 @@
 ---
-title: "Install With a Community Wheel"
+title: "Install with a Community wheel"
 nav_order: 16
 parent: Development
 redirect_from:

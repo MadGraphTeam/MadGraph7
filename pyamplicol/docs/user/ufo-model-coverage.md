@@ -94,7 +94,7 @@ them.
 | Restriction of built-in and compiled models | rejected | `restriction` and `simplify = false` apply to UFO and JSON sources only. `built-in-sm-heft` accepts a `restriction` naming one of the packaged SM's `restrict_<name>.json` cards (a name, not a path). |
 | Compiled-model cache | supported | Compiled models are cached, keyed by everything that can change the result; editing the model, its restriction or the options compiles again ([Models](models.md)). |
 | Dry run | conditional | `generate --dry-run` never compiles a UFO or JSON model, shipped ones included. Compile or inspect the model first, else the dry run fails and says so. |
-| Compiled models and bundles | conditional | Tied to the pyAmpliCol build that wrote them. A bundle is checked member by member at every load; one from another build is refused: run `pyamplicol model compile` again. |
+| Compiled and prepared models | conditional | Tied to the format numbers of the pyAmpliCol build that wrote them. A prepared model is checked member by member at every load; one with other format numbers is refused: run `pyamplicol model compile` again. |
 | Parameter card | supported | `CompiledModel.write_parameter_card()` writes the adjustable external parameters as `{name: [re, im]}`. Parameters the restriction fixed to zero are absent and cannot be set. |
 | Model commands | supported | `model inspect` loads even unsupported models and lists every issue; `model compile` and `model processes` refuse unsupported ones. |
 

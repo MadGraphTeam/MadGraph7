@@ -1,5 +1,5 @@
 ---
-title: "Loop Flavour Symmetry"
+title: "Loop flavor symmetry"
 nav_order: 13
 parent: Development
 redirect_from:

@@ -1,5 +1,5 @@
 ---
-title: "Packaging Contract"
+title: "Packaging contract"
 nav_order: 4
 parent: Development
 ---

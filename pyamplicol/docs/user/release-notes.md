@@ -39,7 +39,7 @@ Version 1.0.4 is the version of the `main` branch and is not yet published:
 ### Upgrading to 1.0.4
 
 Generate every artifact again. A 1.0.4 installation refuses an artifact
-written by 1.0.3 with a message that says so; prepared model bundles
+written by 1.0.3 with a message that says so; prepared models
 (`.pyamplicol-model`) of 1.0.3 keep working.
 {: .important }
 
@@ -68,7 +68,7 @@ Regenerate every artifact and prepare every model again. Nothing written by an
 earlier build is converted.
 {: .important }
 
-- **Regenerate.** Artifacts, prepared `.pyamplicol-model` bundles and saved
+- **Regenerate.** Artifacts, prepared models (`.pyamplicol-model`) and saved
   compiled models of earlier builds are refused with a message that says so
   ([Process artifacts and portability](artifacts-and-portability.md),
   [Troubleshooting](troubleshooting.md)). This includes development builds
@@ -363,7 +363,7 @@ of 1.0.3.
 
 **Upgrading.** Artifacts written by 1.0.1 are refused: from this version on,
 an artifact is read only by the version that wrote it. Regenerate artifacts,
-compiled models and prepared `.pyamplicol-model` bundles.
+compiled models and prepared models (`.pyamplicol-model`).
 
 **What is new.**
 

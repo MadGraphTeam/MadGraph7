@@ -1,5 +1,5 @@
 ---
-title: "Source Colour Data"
+title: "Source color data"
 nav_order: 11
 parent: Development
 ---

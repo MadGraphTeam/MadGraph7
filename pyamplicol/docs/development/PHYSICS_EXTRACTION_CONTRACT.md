@@ -1,5 +1,5 @@
 ---
-title: "Physics Extraction Contract"
+title: "Physics extraction contract"
 nav_order: 5
 parent: Development
 ---
