@@ -426,7 +426,7 @@ pyamplicol model compile [SOURCE] [OUTPUT] [OPTIONS]
 
 Writes portable model IR, or a prepared model with compiled kernels when
 `OUTPUT` ends with `.pyamplicol-model`. An IR output that does not end with
-`.pyAmplicol-model.json` gets that ending appended. Options: those of
+`.pyAmplicol-model.json`, in any letter case, gets that ending appended. Options: those of
 [Model](#model), [Output and generation](#output-and-generation),
 [Validation](#validation), [One-loop generation](#one-loop-generation)
 without `--r2-strategy` and `--loop-reduction`, and
