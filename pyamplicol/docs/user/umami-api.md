@@ -105,8 +105,8 @@ momenta[event + stride * (particle + particle_count * component)]
 ```
 
 `umami_matrix_element` evaluates `count` events starting at `offset`, with
-$$\mathrm{offset} + \mathrm{count} \le \mathrm{stride}$$; scalar inputs and
-outputs use the same event index, and nothing outside that slice is written.
+`offset + count <= stride`. Scalar inputs and outputs use the same event
+index, and nothing outside that slice is written.
 Inputs must be finite and indices valid; check every returned `UmamiStatus`.
 The generated driver evaluates one event like this:
 
