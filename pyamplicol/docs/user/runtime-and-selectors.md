@@ -20,9 +20,11 @@ renormalization scale, the Laurent coefficients, accuracy controls) is on
 
 `pyamplicol inspect` lists what an artifact holds without loading it: its
 processes with their stable IDs, the model, the color accuracy, the helicity
-and color coverage, the execution mode and the LC flow layout.
+and color coverage, the execution mode and the LC flow layout. The examples
+of this page use an artifact of `u u~ > g g`:
 
 ```sh
+pyamplicol generate "u u~ > g g" artifacts/uu_gg --model built-in-sm
 pyamplicol inspect artifacts/uu_gg
 pyamplicol inspect artifacts/uu_gg --process 'u u~ > g g' --json
 ```
@@ -64,14 +66,14 @@ order of the loaded process. The metric is $$(+,-,-,-)$$. Components may be
 numbers or `Decimal` values; `Decimal` keeps digits beyond binary64 when you
 evaluate in higher [precision](#precision).
 
-The command line reads the same layout from a JSON file:
+The command line reads the same layout from a JSON file, here saved as
+`points.json`:
 
 ```json
 [[[500, 0, 0, 500], [500, 0, 0, -500], [500, 300, 0, 400], [500, -300, 0, -400]]]
 ```
 
 ```sh
-pyamplicol generate "u u~ > g g" artifacts/uu_gg --model built-in-sm
 pyamplicol evaluate artifacts/uu_gg --momenta points.json
 ```
 
