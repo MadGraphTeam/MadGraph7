@@ -247,7 +247,7 @@ them (`--set evaluation.phase_space.FIELD=VALUE`):
 |---|---|---|
 | `points` | `2` | the number of points |
 | `seed` | `1` | point $$i$$ is drawn from seed $$\mathrm{seed} + i$$ |
-| `sqrt_s` | the validation convention | the collision energy: the larger of $$1000$$ and the final threshold plus $$100$$ for massless beams |
+| `sqrt_s` | the validation convention | the collision energy: for massless beams the larger of $$1000$$ and the sum of the final-state masses plus $$100$$ |
 | `cut_attempts` | `100000` | tries per point before the cuts are refused |
 
 ### One-loop artifacts

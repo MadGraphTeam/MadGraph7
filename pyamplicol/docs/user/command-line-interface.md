@@ -300,14 +300,14 @@ space, beams along the $$z$$ axis, with RAMBO on diet
 
 | Field | Default | Meaning |
 |---|---|---|
-| `points` | `2` | number of points; point $$i$$ is drawn from seed $$s + i$$, reproducibly |
-| `seed` | `1` | the seed $$s$$ |
+| `points` | `2` | number of points; point $$i$$ is drawn from `seed` plus $$i$$, reproducibly |
+| `seed` | `1` | the seed of the first point |
 | `sqrt_s` | see below | the collision energy of a $$2 \to n$$ process |
 
 The default energy is the larger of $$1000$$ and the final-state threshold
-plus $$100$$ (in the model's mass unit, GeV for the shipped models) for
-massless beams, and twice the larger of the initial and final thresholds for
-massive ones. A decay is drawn in the rest frame of the decaying particle.
+(the sum of the final-state masses) plus $$100$$, in the model's mass unit
+(GeV for the shipped models), for massless beams; for massive beams it is
+twice the larger of the initial and final thresholds. A decay is drawn in the rest frame of the decaying particle.
 The masses are those of the loaded artifact, with `--model-parameters`
 applied. A one-loop evaluation takes $$\mu_R^2 = s$$ per point unless
 `--mu-r2` or `evaluation.mu_r2` is given.
