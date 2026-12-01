@@ -115,10 +115,14 @@ The path fields are `model.source` (when it is a path), `model.cache_dir`,
 
 ## Top-level fields
 
+Two fields stand outside every table:
+
 | Field | Default | Meaning |
 |---|---|---|
 | `action`<br>string | required | The command the card runs (table below). With `pyamplicol COMMAND --card run.toml` the command sets it. |
 | `schema_version`<br>integer | `1` | The configuration schema; `1` is the only value. |
+
+The values of `action` and the commands they run:
 
 | `action` | Command |
 |---|---|
@@ -150,8 +154,9 @@ model, restrictions and caches are explained in [Models](models.md).
 | `cache_dir`<br>path | none | The model cache. Unset: `$PYAMPLICOL_CACHE_DIR/models`, else the `models` directory of the per-user cache. Command line: `--model-cache-dir`. |
 | `loop_preparation_cache`<br>boolean | `true` | Reuse the prepared models of one-loop requests, kept in the `loop-preparations` directory of the model cache. Off also when `cache` is off or `PYAMPLICOL_LOOP_PREPARATION_CACHE` is false. Command line: `--loop-preparation-cache`, `--no-loop-preparation-cache`. |
 
-UFO models execute Python code when they are loaded: use only models you
+A UFO model executes Python code when it is loaded: use only models you
 trust.
+{: .warning }
 
 ## Processes and multiparticles
 
@@ -166,10 +171,10 @@ process groups in [Process grouping](process-grouping.md).
 | `flavor_scheme`<br>integer | `5` | Number of active quark flavors. Command line: `--flavor-scheme`. |
 | `max_quark_lines`<br>integer | none | Largest number of quark lines of a generated process. Command line: `--max-quark-lines`. |
 | `coupling_order_policy`<br>string | `"minimal"` | `"minimal"`: the lowest coupling orders, by the model's coupling hierarchy; `"explicit"`: every order within `max_coupling_orders`. A coupling-order constraint in the process sets `"explicit"`. Command line: `--coupling-order-policy`. |
-| `max_coupling_orders`<br>table of integers | empty | Upper limits by coupling order, `{ QCD = 2, QED = 1 }`, with the model's order names. Command line: `--max-coupling-order NAME=N`; syntax `QED=2`. |
-| `loop_coupling_orders`<br>list of strings | none | The one-loop corrections, `["QCD"]` or `["QCD", "QED"]`. Set, the request is a one-loop request. Command line: `--loop-coupling-order` (repeat); syntax `[QCD]`. |
-| `loop_induced`<br>string | `"auto"` | How one-loop processes without a tree-level amplitude are served: `"auto"`, `"skip"`, `"only"`, `"include"` (table below). Command line: `--loop-induced`; syntax `[noborn=QCD]`. |
-| `squared_coupling_orders`<br>list of strings | empty: every sector | The squared-coupling-order sectors a one-loop request serves, as MadGraph constraints: `"QCD^2<=4"`, also with `==`, `<`, `>`, `>=`. Command line: syntax `QCD^2<=4`. |
+| `max_coupling_orders`<br>table of integers | empty | Upper limits by coupling order, `{ QCD = 2, QED = 1 }`, with the model's order names. Command line: `--max-coupling-order NAME=N`; in the process, `QED=2`. |
+| `loop_coupling_orders`<br>list of strings | none | The one-loop corrections, `["QCD"]` or `["QCD", "QED"]`. Set, the request is a one-loop request. Command line: `--loop-coupling-order` (repeat); in the process, `[QCD]`. |
+| `loop_induced`<br>string | `"auto"` | How one-loop processes without a tree-level amplitude are served: `"auto"`, `"skip"`, `"only"`, `"include"` (table below). Command line: `--loop-induced`; in the process, `[noborn=QCD]` sets `"only"`. |
+| `squared_coupling_orders`<br>list of strings | empty: every sector | The squared-coupling-order sectors a one-loop request serves, as MadGraph constraints: `"QCD^2<=4"`, also with `==`, `<`, `>`, `>=`. Set in the process as `QCD^2<=4`. |
 | `flavor_blind`<br>boolean | `false` | Generate one representative per class of processes related by a flavor relabeling, and record the others as its members, assumed equal. Command line: `--flavor-blind`. |
 | `consider_charge_conjugation`<br>boolean | `true` | Also relate processes by charge conjugation, for `flavor_blind` and numerical grouping. Tree-level requests only. Command line: `--consider-charge-conjugation`, `--no-consider-charge-conjugation`. |
 | `only_unit_multiplier`<br>boolean | `false` | Accept only numerical relations with factor 1. Command line: `--only-unit-multiplier`. |
@@ -225,7 +230,7 @@ generation options of one-loop requests.
 | `mode`<br>string | `"error"` | What happens when `output` exists: `"error"` refuses, `"replace"` replaces it atomically, `"append"` adds to a compatible artifact. Command line: `--mode`; `--force` sets `"replace"`. |
 | `workers`<br>`"auto"` or integer | `"auto"` | Processes generated in parallel, at most one per process. `"auto"`: one per core. Command line: `--workers`. |
 | `emit_api_bundle`<br>boolean | `true` | Write the Python, Rust, C, C++, Fortran and UMAMI interface bundle into the artifact. One-loop artifacts carry none. Command line: `--emit-api-bundle`, `--no-emit-api-bundle`. |
-| `particle_veto`<br>list of strings | empty | One loop: remove these particles, with their antiparticles, from every vertex of the Born, the loops and the counterterms. Command line: `--particle-veto` (repeat); syntax `/ t`. |
+| `particle_veto`<br>list of strings | empty | One loop: remove these particles, with their antiparticles, from every vertex of the Born, the loops and the counterterms. Command line: `--particle-veto` (repeat); in the process, `/ t`. |
 | `allow_anomalous_veto`<br>boolean | `false` | One loop: accept a `particle_veto` that keeps Levi-Civita counterterms from cancelling, which is refused otherwise. Command line: `--allow-anomalous-veto`, `--no-allow-anomalous-veto`. |
 | `loop_induced_probes`<br>boolean | `false` | Loop-induced processes: run the finiteness, Ward and Goldstone probes at generation; a failed probe refuses the process. Command line: `--loop-induced-probes`, `--no-loop-induced-probes`. |
 | `allow_failed_probes`<br>boolean | `false` | Loop-induced processes: store a process whose probe failed, with the failure recorded. Acts only with `loop_induced_probes`. Command line: `--allow-failed-probes`, `--no-allow-failed-probes`. |
@@ -303,7 +308,8 @@ evaluators.
 
 ### JIT and C++ backends
 
-Tables `[evaluator.jit]` and `[evaluator.cpp]`.
+Tables `[evaluator.jit]` and `[evaluator.cpp]`, written here with the table
+name in front of each field:
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -429,7 +435,6 @@ Table `[evaluation.stability]` accepts only its defaults (an empty `higher`,
 no tolerances, `verify_successful = false`) and refuses any other value. The
 rescue of inaccurate one-loop points is a Python option
 ([Numerical stability](one-loop-stability.md#rescue-policy)).
-{: .note }
 
 ### Flat phase-space points
 
@@ -661,14 +666,15 @@ Without `evaluation.artifact` the card's own request is checked.
 | `arbitrary_digits`<br>integer | none (64) | Digits of the arbitrary-precision step of `"auto"`. Command line: `--arbitrary-digits`. |
 | `tolerance`<br>number | none | The factor $$K$$ of the rule that a row passes when its residue $$R \lt K P$$, with $$P$$ its physical reference. Unset: `evaluation.reduction_target` (`1e-5`). The generation-time probes use it too. Command line: `--tolerance`. |
 | `model`<br>string | none | The model to regenerate the request from. Unset: `model.source`, or for an artifact the source it records, which must match the stored model. Command line: `--model` (`check`). |
-| `sqrt_s`<br>number | none | $$\sqrt{s}$$ of a scattering's points, above the final-state threshold. Unset: as `evaluation.phase_space.sqrt_s`. Command line: `--sqrt-s` (`check`). |
+| `sqrt_s`<br>number | none | $$\sqrt{s}$$ of a scattering's points, above the final-state threshold. Unset: the convention of `evaluation.phase_space.sqrt_s`. Command line: `--sqrt-s` (`check`). |
 
 `check` also reads `evaluation.reduction_target`, the kinematics improvement
 and the cuts `pt_min` and `delta_r_min`.
 
 ## Output and progress
 
-Tables `[output]` and `[symbolica]`.
+Tables `[output]` and `[symbolica]`, written here with the table name in
+front of each field:
 
 | Field | Default | Meaning |
 |---|---|---|
@@ -683,6 +689,8 @@ colors. Ctrl-C during `profile` keeps the timing blocks already completed and
 marks the result partial.
 
 ## Caches and environment variables
+
+These environment variables act whatever the card says:
 
 | Variable | Effect |
 |---|---|
