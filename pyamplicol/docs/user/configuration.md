@@ -690,7 +690,7 @@ marks the result partial.
 
 ## Caches and environment variables
 
-These environment variables act whatever the card says:
+pyAmpliCol reads these environment variables:
 
 | Variable | Effect |
 |---|---|
