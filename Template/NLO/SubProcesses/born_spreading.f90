@@ -1197,7 +1197,7 @@ contains
     integer, parameter :: lun=71
     open(unit=lun,file='born_spreading.dat',status='old',iostat=ios)
     if (ios.ne.0) call table_error( &
-         'Cannot open born_spreading.dat; rerun integration step 0 or set born_spreading = False')
+         'Cannot open born_spreading.dat; rerun integration step 0 or set negweight_reduction = 0')
     read(lun,*,iostat=ios) tag,version
     if (ios.ne.0) call table_error('Unsupported born_spreading.dat format; rerun integration step 0')
     if (trim(tag).ne.'BORN_SPREAD'.or.version.ne.born_spread_version) &

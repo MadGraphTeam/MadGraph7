@@ -77,6 +77,8 @@ module mint_module
   use mint_evaluation
   ! FKSSectorLearning; its hooks into the grids and the integrand are below.
   use sector_learning
+  ! Tiled folding of the S events; its probes are below.
+  use fold_tiling
   implicit none
   integer, parameter, private :: nintervals=32    ! max number of intervals in the integration grids
   integer, parameter, public  :: ndimmax=60       ! max number of dimensions of the integral
@@ -945,7 +947,9 @@ contains
     if (present(evaluate_cohort)) then
        if (fixed_order.or..not.present(capacity)) error stop 'Native MC cohort requires an explicit capacity'
        if (capacity<1) error stop 'Invalid native MC cohort capacity'
-       ! Probes and map refits run between scalar MINT0 points only.
+       ! Probes and map refits run between scalar MINT0 points only. The
+       ! fold-tiling probes run after the last cohort, through the scalar
+       ! integrand.
        if (sector_learning_active) error stop 'FKSSectorLearning requires vector_size = 1'
        allocate(draws(capacity))
     endif
@@ -1016,9 +1020,68 @@ contains
        call born_spread_finish_learning
        call born_spread_write_table
     endif
+    ! With the final grids and Born-spreading tables (written to mint_grids).
+    if (imode.eq.0 .and. fold_tiling_active) call fold_tiling_probe_pass(fun)
     if(sl_train)call sl_epoch_replay_finish()
     call finalise_mint
   end subroutine mint
+
+  subroutine fold_tiling_probe_pass(fun)
+    ! Stencil probes for the fold tiling: each evaluates one Born point at
+    ! the same relative position in the 64 tiles of a 4x4x4 split of the
+    ! flat xi/y/phi coordinates (folding 4,4,4), S weights only, as a side
+    ! evaluation with the probes' own random numbers; then the partitions
+    ! are fitted.
+    double precision,external :: fun
+    type(mint_point_state) :: saved
+    integer :: folds(ndimmax),iprobe
+    double precision :: x(ndimmax),vol
+    ! The job's momentum-check diagnostics (xmom_compare) count points only.
+    double precision :: xratmax,xratmax_saved
+    integer :: i_momcmp_count,momcmp_saved
+    common/ccheckcnt/xratmax,i_momcmp_count
+    integer, parameter :: min_probes=50
+    integer :: nprobes
+    real :: cpu_start,cpu_probes,cpu_fit
+    if (mod(nint_used,ft_axis).ne.0) then
+       write(*,*) 'Tiled folding needs a multiple of 4 grid intervals:',nint_used
+       stop 1
+    endif
+    call cpu_time(cpu_start)
+    ! A job whose S events cannot gain enough from folding is not probed.
+    nprobes=ft_probes
+    if (.not.fold_tiling_worth_probing()) nprobes=0
+    write(*,*) 'Fold tiling:',nprobes,' stencil probes'
+    call save_point_state(saved)
+    xratmax_saved=xratmax
+    momcmp_saved=i_momcmp_count
+    do iprobe=1,nprobes
+       ifold=1
+       ifold(ndim-2:ndim)=ft_axis
+       even_rn=.false.
+       point_evaluation=fold_probe_evaluation
+       new_point=.true.
+       call swap_probe_random_numbers()
+       call get_channel
+       call get_random_x(x,vol,folds)
+       call fold_tiling_begin_probe(ichan)
+       call compute_integrand(fun,x,vol)
+       call swap_probe_random_numbers()
+    enddo
+    xratmax=xratmax_saved
+    i_momcmp_count=momcmp_saved
+    call restore_point_state(saved)
+    write(*,*) 'Fold tiling: probes recorded',fold_tiling_nprobe()
+    call cpu_time(cpu_probes)
+    call fold_tiling_fit(min_probes)
+    ! With negweight_reduction auto: the folding of MINT1 and event
+    ! generation, from the points of the last iteration and the probes.
+    call fold_tiling_decide(ncalls*kpoint_iter,nprobes)
+    call fold_tiling_clear_probes
+    call cpu_time(cpu_fit)
+    write(*,'(a,f9.2,a,f7.2,a)') ' Fold tiling: CPU time of the probes',cpu_probes-cpu_start, &
+         ' s, of the fit',cpu_fit-cpu_probes,' s'
+  end subroutine fold_tiling_probe_pass
 
   subroutine collect_mint_draw(point,stream)
     use mc_decision_ledger, only: current_draw
@@ -2035,7 +2098,8 @@ contains
     double precision, external :: fun
     ! Select once per complete point; never consume physics random numbers.
     ! Learning probes are side evaluations: not points of the timing profile.
-    if (.not.point_evaluation%learning_probe) call timing_begin_point()
+    if (.not.(point_evaluation%learning_probe.or.point_evaluation%fold_probe)) &
+         call timing_begin_point()
     ! contribution to integral
     ifirst=0
     fold=1
@@ -2067,7 +2131,8 @@ contains
        dummy=fun(x,vol,ifirst,f1)
        f(1:nintegrals)=f1(1:nintegrals)
     endif
-    if (.not.point_evaluation%learning_probe) call timing_end_point()
+    if (.not.(point_evaluation%learning_probe.or.point_evaluation%fold_probe)) &
+         call timing_end_point()
   end subroutine compute_integrand
 
   
@@ -2181,6 +2246,8 @@ contains
     integer :: kdim,k_ord_virt,nintcurr
     integer, dimension(ndimmax) :: kfold
     double precision :: vol,dx
+    integer :: tiled_cell(3)
+    logical :: tiled
     double precision, dimension(ndimmax) :: x
 !    call get_channel
 ! find random x, and its random cell
@@ -2198,10 +2265,19 @@ contains
     kfold(1:ndim)=1
     entry get_random_x_next_fold(x,vol,kfold)
     vol=1d0/vol_chan * wgt_mult
+! Folded, the folds of xi, y and phi are the tiles of the point's orbit.
+    tiled=fold_tiling_ready.and.ft_n.ge.2.and.imode.ge.1.and. &
+         .not.point_evaluation%fold_probe
+    if (tiled) call fold_tiling_cells(ichan,nint_used,ncell(ndim-2:ndim), &
+         kfold(ndim-2:ndim),tiled_cell)
 ! convert 'flat x' ('rand') to 'vegas x' ('x') and include jacobian ('vol')
     do kdim=1,ndim
        nintcurr=nint_used/ifold(kdim)
-       icell(kdim)=ncell(kdim)+(kfold(kdim)-1)*nintcurr
+       if (tiled.and.kdim.ge.ndim-2) then
+          icell(kdim)=tiled_cell(kdim-ndim+3)
+       else
+          icell(kdim)=ncell(kdim)+(kfold(kdim)-1)*nintcurr
+       endif
        dx=xgrid(icell(kdim),kdim,ichan)-xgrid(icell(kdim)-1,kdim,ichan)
        vol=vol*dx*nintcurr
        x(kdim)=xgrid(icell(kdim)-1,kdim,ichan)+rand(kdim)*dx
@@ -2227,6 +2303,7 @@ contains
     call check_evenly_random_numbers
     if (imode.eq.0) then
        call reset_accumulated_grids_for_updating
+       call fold_tiling_reset_masses
     else
        ! Start MINT1 with a fresh iteration-rejection flag.
        reset=.false.
@@ -2504,6 +2581,8 @@ contains
     ! it would be used.
     if(sector_learning_active.and.(any(ans(1,1:nchans).ne.0d0).or. &
          any(unc(1,1:nchans).ne.0d0)))call sl_epoch_replay_write_table(12)
+    ! The learned fold partitions (FTL records, after all others).
+    call fold_tiling_write(12,nchans)
     close (12)
   end subroutine write_grids_to_file
   
@@ -2601,6 +2680,11 @@ contains
        if(sector_learning_active)then
           call sl_epoch_replay_read_table(12)
           call sl_verify_grid
+       endif
+       ! The fold partitions of this step's folding (MINT1, generation).
+       if(fold_tiling_active.and.imode.ge.1)then
+          rewind(12)
+          call fold_tiling_read(12,nchans)
        endif
     endif
     close (12)

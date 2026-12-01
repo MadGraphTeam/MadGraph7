@@ -3633,8 +3633,9 @@ c various FKS configurations can be summed together.
      &     etoi(maxproc,fks_configs),maxproc_found
       common/cproc_combination/iproc_save,eto,etoi,maxproc_found
 c Only ordinary MINT0 points give Born-spreading rows (not learning probes).
-      collect_born_spread=born_spread_learning.and.
-     $     point_evaluation%integration
+c Fold-tiling probes record the S weights of their folds the same way.
+      collect_born_spread=(born_spread_learning.and.
+     $     point_evaluation%integration).or.point_evaluation%fold_probe
       if (collect_born_spread) then
          nfolds=product(ifold(1:ndim))
          call allocate_born_spread_lines(nfolds)
@@ -3973,7 +3974,7 @@ c on the imode we should or should not include the virtual corrections.
       implicit none
       include 'nexternal.inc'
       include 'orders.inc'
-      integer i,j,ict,iamp,ithree,isix
+      integer i,j,ict,iamp,ithree,isix,imass
       integer ifold_sample,nfolds,n_sproc
       logical found_s_sample
       double precision f(nintegrals),sigint,sigint1,sigint_ABS
@@ -4080,7 +4081,22 @@ c do not depend on the FKS sector.
 ! Reject before the Born-spreading observations as well as before MINT.
       if (.not.all(ieee_is_finite(f)).or.
      $    .not.ieee_is_finite(n1body_wgt)) goto 900
+c Absolute and negative weight of the S and H events of the MINT0 points
+c (fold_tiling: the automatic folding and whether to probe).
+      if (ft_collect_masses.and.imode.eq.0.and.
+     $     point_evaluation%integration) then
+         do i=1,icontr
+            if (group_size(i).eq.0) cycle
+            imass=1
+            if (H_event(i)) imass=3
+            do j=1,niproc(i)
+               ft_mass(imass)=ft_mass(imass)+abs(unwgt(j,i))
+               ft_mass(imass+1)=ft_mass(imass+1)+max(0d0,-unwgt(j,i))
+            enddo
+         enddo
+      endif
       call sector_learning_split_close(f(1))
+      if (point_evaluation%fold_probe) call record_fold_probe
       if (born_spread_learning.and.point_evaluation%integration) then
          found_s_sample=.false.
          do i=1,icontr
@@ -4105,6 +4121,21 @@ c do not depend on the FKS sector.
       f=0d0
       n1body_wgt=0d0
       return
+      contains
+      subroutine record_fold_probe
+c The S weights (without the virtual residual) of every fold of a
+c fold-tiling probe, per grouped subprocess of the S event.
+      integer i,nfl,nf
+      do i=1,icontr
+         if (H_event(i).or.group_size(i).eq.0) cycle
+         nfl=niproc(i)
+         nf=product(ifold(1:ndim))
+         call fold_tiling_record_probe(nfl,nf,
+     $        unwgt_B(1:nfl,1:nf)+unwgt_SV(1:nfl,1:nf)
+     $        +unwgt_noB(1:nfl,1:nf))
+         return
+      enddo
+      end subroutine record_fold_probe
       end
 
 

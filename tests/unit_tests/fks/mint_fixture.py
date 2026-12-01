@@ -18,4 +18,5 @@ def mint_runtime_modules(work):
             str(TEMPLATES / "mc_batch_trace.f90"),
             str(TEMPLATES / "born_spreading.f90"),
             str(TEMPLATES / "mint_evaluation.f90"),
-            str(TEMPLATES / "sector_learning.f90")]
+            str(TEMPLATES / "sector_learning.f90"),
+            str(TEMPLATES / "fold_tiling.f90")]

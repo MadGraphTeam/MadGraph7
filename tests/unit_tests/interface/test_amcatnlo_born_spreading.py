@@ -8,7 +8,7 @@ from madgraph.interface.amcatnlo_run_interface import aMCatNLOCmd
 
 
 class TestBornSpreadingJobOutputs(unittest.TestCase):
-    def required(self, loonly, spreading=True):
+    def required(self, loonly, spreading=True, fold_auto_max=0):
         with tempfile.TemporaryDirectory() as me_dir:
             p_dir = os.path.join(me_dir, 'SubProcesses', 'P0_test')
             os.makedirs(p_dir)
@@ -18,7 +18,9 @@ class TestBornSpreadingJobOutputs(unittest.TestCase):
             command.stop_for_runweb = True
             command.me_dir = me_dir
             command.options = {'run_mode': 2, 'cluster_temp_path': None}
-            command.run_card = {'born_spreading': spreading}
+            # The settings that the run interface resolved (negweight_settings).
+            command.run_card = {'born_spreading_on': spreading,
+                                'fold_auto_max': fold_auto_max}
             command.get_pdf_input_filename = lambda: ''
             # Step 0 of the NLO+PS channel 1 (GF1), unsplit.
             return command.getIO_ajob('ajob1', p_dir, ['1', 'F', '0', '0'])[2]
@@ -26,6 +28,11 @@ class TestBornSpreadingJobOutputs(unittest.TestCase):
     def test_step0_requires_the_table_it_writes(self):
         self.assertIn('GF1/born_spreading.dat', self.required(loonly=False))
         self.assertNotIn('GF1/born_spreading.dat', self.required(loonly=False, spreading=False))
+
+    def test_step0_returns_the_folding_it_chooses(self):
+        self.assertIn('GF1/fold_choice.dat', self.required(loonly=False, fold_auto_max=64))
+        self.assertNotIn('GF1/fold_choice.dat', self.required(loonly=False, fold_auto_max=0))
+        self.assertNotIn('GF1/fold_choice.dat', self.required(loonly=True, fold_auto_max=64))
 
     def test_loonly_step0_writes_no_table(self):
         # [LOonly] subprocesses integrate the Born alone, without spreading.
@@ -39,7 +46,10 @@ class TestMint0Accuracy(unittest.TestCase):
         # step1_acc: the req_acc that run() passes on; card: the run_card.
         command = object.__new__(aMCatNLOCmd)
         command.stop_for_runweb = True
-        command.run_card = dict(card)
+        card = dict(card)
+        if 'born_spreading' in card:          # as the run interface resolved it
+            card['born_spreading_on'] = card.pop('born_spreading')
+        command.run_card = card
         return command.mint0_accuracy(step1_acc, run_mode)
 
     def test_default_without_born_spreading(self):

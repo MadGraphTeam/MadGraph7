@@ -72,6 +72,8 @@ c Vegas stuff
       character*7 event_norm
       common /event_normalisation/event_norm
       integer ixi_i,iphi_i,iy_ij,vn
+      integer fold_auto_job
+      logical fold_tiling_learn
       logical putonshell
       logical unwgt
       double precision evtsgn
@@ -232,6 +234,24 @@ c     Prepare the MINT folding
       ifold(ifold_energy)=ixi_i
       ifold(ifold_phi)=iphi_i
       ifold(ifold_yij)=iy_ij
+c Negative weights, as the run interface resolved them (run.inc): tiled
+c folding, and with fold_auto_max > 1 the folding of step 1 and event
+c generation chosen by step 0, which runs unfolded. Step 0 probes the S
+c events for both (fold_tiling.f90); step 1 and generation use the tile
+c partitions of their folding.
+      fold_tiling_learn=fold_tiling_on.and.abrv.eq.'all'.and.
+     $     .not.only_virt
+      fold_auto_job=0
+      if (fold_auto_max.ge.2.and.imode.le.0.and.abrv.eq.'all'.and.
+     $     .not.only_virt) fold_auto_job=fold_auto_max
+      call fold_tiling_configure(fold_tiling_learn.or.
+     $     fold_auto_job.ge.2,maxchannels,FoldTilingProbes)
+      call fold_tiling_set_mode(fold_tiling_learn,fold_auto_job,
+     $     imode.le.0)
+      call fold_tiling_set_folding(ixi_i,iy_ij,iphi_i)
+      write(*,'(a,l2,a,i3,a,l2)') ' Negative weights: Born spreading',
+     $     born_spreading,', automatic folding up to',fold_auto_max,
+     $     ' folds, tiled folding',fold_tiling_on
 
       ! initialise the global, but process dependent, information in the process module.
       call init_process_module_global(shower_mc,abrv,nexternal,nincoming
@@ -239,10 +259,12 @@ c     Prepare the MINT folding
       ! Also put all the n-body process dependent stuff here. It does
       ! not depend on PS point or FKS config, so all global information.
       call init_process_module_nbody_wrapper()
-c Learning probes evaluate sl_nodes folds of one point during MINT0.
+c Learning probes evaluate sl_nodes folds of one point during MINT0, and
+c fold-tiling probes the 64 tiles (ft_tiles folds).
       call init_scale_module(nexternal,shower_scale_factor,fks_configs,
      $     max(product(ifold(1:ndim)),
-     $     merge(sl_nodes,1,sector_learning_active)))
+     $     merge(sl_nodes,1,sector_learning_active),
+     $     merge(ft_tiles,1,fold_tiling_active)))
       if(native_mc_capacity.gt.1)then
 c The cohort interleaves its lanes between real-emission waves. Give
 c each lane its own Born cache slots so a resumed lane finds its Born.
@@ -284,6 +306,9 @@ c*************************************************************
          else
             call mint(sigintF,evaluate_native_cohort,native_mc_capacity)
          endif
+c The folding of step 1 and event generation (negweight_reduction auto).
+         if (fold_auto_job.ge.2) call fold_tiling_write_choice(
+     $        'fold_choice.dat')
          call deallocate_weight_lines
          open(unit=58,file='results.dat',status='unknown')
          write(58,*) ans(1,1),unc(2,1),0d0,0,0,0,0,0d0,0d0,ans(2,1)

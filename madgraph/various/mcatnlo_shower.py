@@ -160,6 +160,190 @@ def read_fks_logical(path, name, default):
     return value
 
 
+def read_fks_choice(path, name, default='auto'):
+    """'#name' of an FKS_params.dat card that is 'auto' or a logical: returns
+    'auto', True or False. A repeated key takes its last value; any other
+    value raises ValueError."""
+    value = default
+    for item in _fks_param_items(path, name):
+        if item.lower() == 'auto':
+            value = 'auto'
+            continue
+        match = re.match(r'\.?([tTfF])', item)
+        if not match:
+            raise ValueError('#%s must be auto, .true. or .false., not %r' % (name, item))
+        value = match.group(1) in 'tT'
+    return value
+
+
+def read_fks_int(path, name, default):
+    """The integer '#name' of an FKS_params.dat card, read list-directed as
+    FKSParamReader does. A repeated key takes its last value; a value that
+    is not an integer raises ValueError."""
+    value = default
+    for item in _fks_param_items(path, name):
+        if not re.match(r'[+-]?\d+$', item):
+            raise ValueError('#%s must be an integer, not %r' % (name, item))
+        value = int(item)
+    return value
+
+
+# The run_card's negweight_reduction: 0 standard MC@NLO, 1 Born spreading,
+# n = 2, 4, ..., 64 Born spreading and exactly n folds of the S events,
+# 'auto' (or -1) Born spreading and as many folds as each integration job
+# still gains from (chosen at the end of its step 0, up to 64).
+NEGWEIGHT_MAX_FOLDS = 64
+# The layout (xi, y, phi) of n folds. The folding is always tiled, and a
+# tiled folding depends on the number of folds only (docs/fold_tiling.md).
+FOLD_LAYOUTS = {1: (1, 1, 1), 2: (1, 2, 1), 4: (2, 2, 1), 8: (2, 2, 2),
+                16: (4, 2, 2), 32: (4, 4, 2), 64: (4, 4, 4)}
+
+
+def read_negweight_reduction(value):
+    """The run_card's negweight_reduction: 'auto' (also for -1), or the
+    number 0, 1, 2, 4, ..., 64. Any other value raises ValueError."""
+    text = str(value).strip().lower()
+    if text in ('auto', '-1'):
+        return 'auto'
+    if re.match(r'\+?\d+$', text):
+        number = int(text)
+        if number in (0, 1) or number in FOLD_LAYOUTS:
+            return number
+    raise ValueError('negweight_reduction (run_card) must be auto (or -1), 0, 1 or a number '
+                     'of folds 2, 4, 8, 16, 32 or 64, not %r' % value)
+
+
+def negweight_settings(fks_params, run_card, subprocess_dirs=()):
+    """The methods against negative MC@NLO weights, from the run_card's
+    negweight_reduction and the #BornSpreading of FKS_params.dat:
+
+      reduction       'auto' or the number in use: 0 standard MC@NLO, 1 Born
+                      spreading, n Born spreading and exactly n folds
+      born_spreading  Born spreading of the Born (and soft-virtual) contribution
+                      over the radiation variables; #BornSpreading .true. or
+                      .false. overrides negweight_reduction
+      folding         the folding [xi, y, phi] of step 1 and event generation,
+                      or 'auto': each job chooses it at the end of step 0
+      fold_auto_max   with 'auto', the most folds a job may choose (64), else 0
+      fold_tiling     the folding is tiled (learned in step 0): always when the
+                      S events are folded
+      fold_probes     #FoldTilingProbes
+      no_folding      with 'auto', why the S events are not folded ('' if they
+                      are)
+      warnings        messages for the user (older run_card entries)
+
+    'auto' folds where folding is available: not for dressed-lepton beams
+    (lpp = +-3 or +-4, no event projection; nor Born spreading there),
+    FKSSectorLearning, or when every subprocess is [LOonly]. Any vector_size
+    folds.
+    An explicit number that cannot be used raises ValueError, as do
+    unreadable cards; every message names its card. A run_card from before
+    negweight_reduction may set 'folding' or 'born_spreading': a value other
+    than their old default replaces negweight_reduction = auto (as the
+    number it amounts to), with a warning. The run interface and RunCardNLO
+    (for the include file) both use it."""
+    def get(name, default):
+        try:
+            return run_card[name] if name in run_card else default
+        except TypeError:
+            return default
+    user_set = getattr(run_card, 'user_set', None)
+    if user_set is None:            # a plain mapping: all its entries are set
+        user_set = set(run_card)
+    try:
+        sector_learning = read_fks_logical(fks_params, 'FKSSectorLearning', False)
+        spread_choice = read_fks_choice(fks_params, 'BornSpreading', 'auto')
+        probes = read_fks_int(fks_params, 'FoldTilingProbes', 200)
+    except ValueError as error:
+        raise ValueError('Cards/FKS_params.dat: %s' % error)
+    if probes < 0:
+        raise ValueError('Cards/FKS_params.dat: #FoldTilingProbes must be a non-negative '
+                         'integer, not %s' % probes)
+    reduction = read_negweight_reduction(get('negweight_reduction', 'auto'))
+    dressed = any(abs(int(get(lpp, 1))) in (3, 4) for lpp in ('lpp1', 'lpp2'))
+    lo_only = bool(subprocess_dirs) and all(
+        os.path.exists(os.path.join(d, 'parton_lum_0.f')) for d in subprocess_dirs)
+    warnings = []
+
+    # Older run_cards: folding and born_spreading.
+    source = 'negweight_reduction = %s' % reduction
+    spread_default = reduction != 0
+    old_spread = not ('born_spreading' in user_set and not get('born_spreading', True))
+    old_folding = [int(f) for f in get('folding', [1, 1, 1])] \
+        if 'folding' in user_set else [1, 1, 1]
+    if not old_spread or old_folding != [1, 1, 1]:
+        old = []
+        if not old_spread:
+            old.append('born_spreading = False')
+        if old_folding != [1, 1, 1]:
+            old.append('folding = %s' % ', '.join(map(str, old_folding)))
+        old = ' and '.join(old)
+        if reduction != 'auto':
+            warnings.append('%s in the run_card is ignored: negweight_reduction = %s '
+                            'replaces it.' % (old, reduction))
+        else:
+            folds = old_folding[0] * old_folding[1] * old_folding[2]
+            if folds > NEGWEIGHT_MAX_FOLDS:
+                raise ValueError('%s in the run_card asks for %d folds, more than the %d '
+                                 'possible: set negweight_reduction instead.'
+                                 % (old, folds, NEGWEIGHT_MAX_FOLDS))
+            reduction = folds if folds >= 2 else int(old_spread)
+            spread_default = old_spread
+            source = old
+            warnings.append('%s in the run_card is used as negweight_reduction = %d%s; '
+                            'set negweight_reduction instead.'
+                            % (old, reduction, '' if old_spread or folds < 2 else
+                               ' without Born spreading'))
+
+    # Explicit numbers that cannot be used.
+    if dressed and reduction != 'auto' and reduction >= 1:
+        raise ValueError('%s (run_card) is not available for dressed-lepton beams (lpp = +-3 '
+                         'or +-4), which have no event projection: set negweight_reduction '
+                         'to 0 or auto.' % source)
+    if dressed and spread_choice is True:
+        raise ValueError('Cards/FKS_params.dat: #BornSpreading .true. is not available for '
+                         'dressed-lepton beams (lpp = +-3 or +-4): set it to auto or .false.')
+    if reduction != 'auto' and reduction >= 2 and not lo_only:
+        if sector_learning:
+            raise ValueError('FKSSectorLearning (Cards/FKS_params.dat) cannot be combined with '
+                             'folding (%s in the run_card): set negweight_reduction to 0, 1 '
+                             'or auto.' % source)
+
+    spread = spread_default if spread_choice == 'auto' else spread_choice
+    spread = bool(spread) and not dressed
+    no_folding = ''
+    if reduction == 'auto':
+        no_folding = ('dressed-lepton beams' if dressed else
+                      'FKSSectorLearning' if sector_learning else
+                      'only [LOonly] subprocesses' if lo_only else '')
+        folding = [1, 1, 1] if no_folding else 'auto'
+    elif reduction >= 2 and not lo_only:
+        folding = list(FOLD_LAYOUTS[reduction])
+    else:
+        folding = [1, 1, 1]
+    return {'reduction': reduction, 'born_spreading': spread, 'folding': folding,
+            'fold_auto_max': NEGWEIGHT_MAX_FOLDS if folding == 'auto' else 0,
+            'fold_tiling': folding != [1, 1, 1], 'fold_probes': probes,
+            'no_folding': no_folding, 'warnings': warnings}
+
+
+def negweight_summary(settings):
+    """One line describing the resolved settings."""
+    parts = ['Born spreading %s' % ('on' if settings['born_spreading'] else 'off')]
+    if settings['folding'] == 'auto':
+        parts.append('tiled folding of the S events, as many folds as each job still '
+                     'gains from (up to %d)' % settings['fold_auto_max'])
+    elif settings['folding'] != [1, 1, 1]:
+        folds = settings['folding'][0] * settings['folding'][1] * settings['folding'][2]
+        parts.append('tiled folding of the S events, %d folds' % folds)
+    elif settings.get('no_folding'):
+        parts.append('no folding (not available with %s)' % settings['no_folding'])
+    else:
+        parts.append('no folding')
+    return 'Negative weights (negweight_reduction = %s): %s.' % (settings['reduction'],
+                                                                 ', '.join(parts))
+
+
 def read_fks_real(path, name, default):
     """The real '#name' of an FKS_params.dat card, read list-directed as
     FKSParamReader does (Fortran exponents such as 2d-1 included). A

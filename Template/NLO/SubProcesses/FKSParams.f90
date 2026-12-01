@@ -29,6 +29,13 @@ module FKSParams
   ! Tiled S-event integral: learned sector radiation tile maps.
   logical :: FKSSectorLearning=.false.
   real*8 :: FKSSectorLearningBudget=0.20d0
+  ! Negative weights (fold_tiling.f90). BornSpreading as written ('auto' or
+  ! a logical): the run interface resolves it with the run_card's
+  ! negweight_reduction and passes the result in run.inc (born_spreading,
+  ! fold_auto_max, fold_tiling_on).
+  character(len=16) :: BornSpreading='auto'
+  ! Stencil probes per job of the fold tiling and the automatic folding.
+  integer :: FoldTilingProbes=200
   real*8 :: Pythia8MMaxGamma=10d0
 
 contains
@@ -122,6 +129,18 @@ contains
              ! Checked below, and only with learning on.
              budget_unreadable=ios.ne.0
              if(budget_unreadable)FKSSectorLearningBudget=0.20d0
+          else if (buff .eq. '#BornSpreading') then
+             read(68,*,end=999,iostat=ios) BornSpreading
+             if(ios.ne.0.or..not.auto_or_logical(BornSpreading))then
+                write(*,*) 'BornSpreading must be auto, .true. or .false.'
+                stop 1
+             endif
+          else if (buff .eq. '#FoldTilingProbes') then
+             read(68,*,end=999,iostat=ios) FoldTilingProbes
+             if(ios.ne.0.or.FoldTilingProbes.lt.0)then
+                write(*,*) 'FoldTilingProbes must be a non-negative integer.'
+                stop 1
+             endif
           else if (buff .eq. '#MCExplicitKLSum') then
              read(68,*,end=999) MCExplicitKLSum
           else if (buff .eq. '#MCSubtractionAtFixedFlow') then
@@ -280,6 +299,8 @@ contains
        write(*,*) ' > Pythia8MMaxGamma           = ',Pythia8MMaxGamma
        write(*,*) ' > FKSSectorLearning         = ',FKSSectorLearning
        if(FKSSectorLearning)write(*,*) ' > FKSSectorLearningBudget   = ',FKSSectorLearningBudget
+       write(*,*) ' > BornSpreading             = ',trim(BornSpreading)
+       write(*,*) ' > FoldTilingProbes          = ',FoldTilingProbes
        write(*,*) ' > MCExplicitKLSum           = ',MCExplicitKLSum
        write(*,*) ' > MCSubtractionAtFixedFlow  = ',MCSubtractionAtFixedFlow
        write(*,*) ' > FKSExplicitSum            = ',FKSExplicitSum
@@ -293,6 +314,21 @@ contains
     HasReadOnce=.TRUE.
 901 continue
   end subroutine FKSParamReader
+
+  logical function auto_or_logical(value)
+    ! 'auto', or a logical as list-directed input reads it (an optional '.',
+    ! then T or F in either case), as the run interface reads the card.
+    character(len=*), intent(in) :: value
+    character(len=len(value)) :: v
+    integer :: i
+    v=adjustl(value)
+    do i=1,len(v)
+       if (v(i:i).ge.'A'.and.v(i:i).le.'Z') v(i:i)=achar(iachar(v(i:i))+32)
+    enddo
+    i=1
+    if (v(1:1).eq.'.') i=2
+    auto_or_logical=v(1:4).eq.'auto'.or.v(i:i).eq.'t'.or.v(i:i).eq.'f'
+  end function auto_or_logical
 
   subroutine DefaultFKSParam() 
     ! Sets the default parameters
@@ -312,6 +348,8 @@ contains
     FKSISRMapping=0
     FKSSectorLearning=.false.
     FKSSectorLearningBudget=0.20d0
+    BornSpreading='auto'
+    FoldTilingProbes=200
     Pythia8MMaxGamma=10d0
     MCExplicitKLSum=.false.
     MCSubtractionAtFixedFlow=.true.

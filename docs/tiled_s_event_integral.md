@@ -71,9 +71,10 @@ In `Cards/FKS_params.dat`:
 ```
 
 It requires `FKSExplicitSum` and `MCSubtractionAtFixedFlow` (both `.true.`
-by default) and, in `Cards/run_card.dat`, `folding = 1, 1, 1` and
+by default) and, in `Cards/run_card.dat`, unfolded S events
+(`negweight_reduction` 0, 1 or `auto`, which then does not fold) and
 `vector_size = 1`, the default (checked before MINT0 starts): its probes
-and map refits run between scalar MINT0 points, not in native cohorts. It combines with `born_spreading = True`: the Born
+and map refits run between scalar MINT0 points, not in native cohorts. It combines with Born spreading: the Born
 part keeps the sampled radiation point, where it is multiplied by its
 Born-spreading factor, while every outer sector is moved by its map. The
 probes see the spread Born, and the Born-spreading tables are learned from

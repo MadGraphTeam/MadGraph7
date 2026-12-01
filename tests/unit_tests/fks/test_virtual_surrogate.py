@@ -266,7 +266,7 @@ end program
 use virt_surrogate
 implicit none
 integer :: VirtTrickSurrogate=2
-logical :: sector_learning_active=.false.
+logical :: sector_learning_active=.false.,fold_tiling_active=.false.
 integer :: ifold(4)=1
 integer,parameter :: nintervals=4,nintervals_virt=2,ndim=4,n_ord_virt=2,maxchannels=2,nintegrals=10
 integer :: nchans=2,imode=0,ncalls0=100,itmax=7,nhits_in_grids(2)=[20,30]
@@ -290,6 +290,13 @@ error stop 'learning grid unexpectedly entered surrogate-only fixture'
 end subroutine
 subroutine sl_require_matched111
 error stop 'learning check unexpectedly entered surrogate-only fixture'
+end subroutine
+subroutine fold_tiling_write(unit,n)
+integer :: unit,n
+end subroutine
+subroutine fold_tiling_read(unit,n)
+integer :: unit,n
+error stop 'fold tiling read unexpectedly entered surrogate-only fixture'
 end subroutine
 subroutine close_run_zero_res
 error stop 'unexpected zero result'

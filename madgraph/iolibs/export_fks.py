@@ -842,6 +842,7 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                      'mint_module.f90',
                      'mint_evaluation.f90',
                      'sector_learning.f90',
+                     'fold_tiling.f90',
                      'mc_decision_ledger.f90',
                      'mc_batch_trace.f90',
                      'mc_point_state.f',

@@ -6489,11 +6489,25 @@ class RunCardNLO(RunCard):
                        include=False)
 
         #technical
-        self.add_param('folding', [1,1,1], include=False)
-        self.add_param('born_spreading', True, fortran_name='born_spreading',
-            comment="Redistribute the Born (and soft-virtual) contribution over the FKS "
-                    "radiation variables to reduce negative S-event weights. The normalized "
-                    "tables are learned from the points of integration step 0.")
+        # Negative weights (MC@NLO): one switch, resolved with the
+        # #BornSpreading of Cards/FKS_params.dat by
+        # mcatnlo_shower.negweight_settings.
+        self.add_param('negweight_reduction', 'auto', include=False,
+            allowed=['auto', '-1', '0', '1', '2', '4', '8', '16', '32', '64'],
+            comment="Reduction of negative MC@NLO weights: 0 = standard MC@NLO, 1 = Born "
+                    "spreading, n = 2, 4, ..., 64 = Born spreading and exactly n (tiled) folds "
+                    "of the S events, auto (or -1) = Born spreading and as many folds as each "
+                    "integration job still gains from (a doubling from n to 2n folds must make "
+                    "its events at least max(5, 2n)% more efficient).")
+        # Replaced by negweight_reduction. Still read from older run_cards: a
+        # value other than the old default replaces negweight_reduction =
+        # auto, with a warning.
+        self.add_param('folding', [1,1,1], include=False, hidden=True)
+        self.add_param('born_spreading', True, include=False, hidden=True)
+        # The resolved settings, for the Fortran (run.inc).
+        self.add_param('born_spreading_on', True, fortran_name='born_spreading', system=True)
+        self.add_param('fold_auto_max', 0, system=True)
+        self.add_param('fold_tiling_on', False, system=True)
 
         #bias
         self.add_param('flavour_bias',[5,1], hidden=True, comment="Example: '5,100' means that the probability to generate an event with a bottom (or anti-bottom) quark is increased by a factor 100, but the weight of those events is reduced by a factor 100. Requires that the 'event_norm' is set to 'bias'.")
@@ -6736,7 +6750,7 @@ class RunCardNLO(RunCard):
         if len(self['rw_fscale']) != len(set(self['rw_fscale'])):
                 raise InvalidRunCard("'rw_fscale' has two or more identical entries. They have to be all different for the code to work correctly.")
 
-    # Check the folding parameters
+    # Check the folding parameters (older run_cards; see negweight_reduction)
         if len(self['folding']) != 3:
             raise InvalidRunCard("'folding' should contain exactly three integers")
         for ifold in self['folding']:
@@ -6748,13 +6762,9 @@ class RunCardNLO(RunCard):
                                  "always available for dressed-lepton beams "
                                  "(lpp=+/-3 or +/-4). Set folding to [1, 1, 1].")
     # Born spreading assumes the quadratic xi measure of the Born terms.
-    # Without event projection, dressed-lepton beams sample xi towards
-    # a resonance with another measure, which would bias the result.
-        if self['born_spreading'] and any(
-                abs(lpp) in (3, 4) for lpp in (self['lpp1'], self['lpp2'])):
-            logger.warning("born_spreading is not available for dressed-lepton beams "
-                           "(lpp=+/-3 or +/-4): it has been set to False.")
-            self['born_spreading'] = False
+    # Without event projection, dressed-lepton beams sample xi towards a
+    # resonance with another measure, which would bias the result: the
+    # resolved settings (mcatnlo_shower.negweight_settings) leave it off.
     # Check MC@NLO-Delta
         if self['mcatnlo_delta'] and not self['parton_shower'].lower() == 'pythia8':
             raise InvalidRunCard("MC@NLO-DELTA only possible with matching to Pythia8")
@@ -6865,6 +6875,11 @@ class RunCardNLO(RunCard):
             self.load_me_frame_process(output_dir)
         if not self['me_frame_ninitial']:
             self.check_me_frame_initial_legs()
+        # The negative-weight settings of the process the include file is
+        # written for (output_dir is its Source directory).
+        if output_dir:
+            self.update_negweight_carriers(
+                os.path.dirname(os.path.abspath(output_dir)))
         return super(RunCardNLO, self).write_include_file(output_dir,
                                                           output_file)
 
@@ -6971,7 +6986,43 @@ class RunCardNLO(RunCard):
             'do not radiate%s.'
             % (me_frame, unsafe, hint))
 
+    def update_negweight_carriers(self, me_dir=None):
+        """The negative-weight settings that reach the Fortran (born_spreading_on,
+        fold_auto_max, fold_tiling_on), resolved from negweight_reduction and
+        the FKS_params.dat and subprocesses of the process in me_dir (by
+        default the one of this card, Cards/run_card.dat; without one, the
+        defaults of FKS_params.dat): the include file then always carries what
+        the cards say, however the card was loaded."""
+        if me_dir is None:
+            path = getattr(self, 'path', None)
+            if path and isinstance(path, str):
+                me_dir = os.path.dirname(os.path.dirname(os.path.abspath(path)))
+        fks_params, p_dirs = None, []
+        if me_dir:
+            if os.path.isfile(os.path.join(me_dir, 'Cards', 'FKS_params.dat')):
+                fks_params = os.path.join(me_dir, 'Cards', 'FKS_params.dat')
+            subproc = os.path.join(me_dir, 'SubProcesses', 'subproc.mg')
+            if os.path.isfile(subproc):
+                with open(subproc) as stream:
+                    p_dirs = [os.path.join(me_dir, 'SubProcesses', d)
+                              for d in stream.read().split()]
+        if MADEVENT:
+            import internal.mcatnlo_shower as mcatnlo_shower
+        else:
+            import madgraph.various.mcatnlo_shower as mcatnlo_shower
+        try:
+            settings = mcatnlo_shower.negweight_settings(fks_params, self, p_dirs)
+        except ValueError as error:
+            raise InvalidRunCard(str(error))
+        for name, value in (('born_spreading_on', settings['born_spreading']),
+                            ('fold_auto_max', settings['fold_auto_max']),
+                            ('fold_tiling_on', settings['fold_tiling'])):
+            self.set(name, value, user=False)
+
     def update_system_parameter_for_include(self):
+
+        # The resolved negative-weight settings (negweight_reduction).
+        self.update_negweight_carriers()
 
         # polarization: rest-frame in which to evaluate the matrix-element.
         # Same encoding as at LO (see mapid in cluster.f): bit n of frame_id is

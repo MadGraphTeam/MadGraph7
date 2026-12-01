@@ -1131,21 +1131,21 @@ class TestRunCard(unittest.TestCase):
 
     def test_nlo_born_spreading_off_for_dressed_lepton_beams(self):
         """Without event projection, dressed-lepton beams sample xi with another
-        measure than the quadratic one Born spreading assumes."""
-        card = bannermod.RunCardNLO()
-        card.user_set.update(card)
+        measure than the quadratic one Born spreading assumes: the resolved
+        settings leave it off (and do not fold)."""
         for lpp in (-4, -3, 3, 4):
             with self.subTest(lpp=lpp):
+                card = bannermod.RunCardNLO()
                 card['lpp1'], card['lpp2'] = lpp, -lpp
                 card['pdlabel'] = 'emela'
-                card['born_spreading'] = True
                 card.check_validity()
-                self.assertFalse(card['born_spreading'])
-        card['lpp1'], card['lpp2'] = 1, 1
-        card['pdlabel'] = 'lhapdf'
-        card['born_spreading'] = True
+                card.update_negweight_carriers()
+                self.assertEqual((card['born_spreading_on'], card['fold_tiling_on']),
+                                 (False, False))
+        card = bannermod.RunCardNLO()
         card.check_validity()
-        self.assertTrue(card['born_spreading'])
+        card.update_negweight_carriers()
+        self.assertEqual((card['born_spreading_on'], card['fold_tiling_on']), (True, True))
 
     def test_nlo_folding_rejects_dressed_lepton_beams(self):
         card = bannermod.RunCardNLO()
@@ -1252,24 +1252,39 @@ class TestRunCard(unittest.TestCase):
                         card['ickkw'] = mode
                     self.assertEqual(card['ickkw'], initial_mode)
 
-    def test_born_spreading_option(self):
-        """Born spreading is on by default, is written to the card and can be disabled."""
+    def test_negweight_reduction_option(self):
+        """negweight_reduction is written to the card; folding and
+        born_spreading, which it replaces, are still read from an older card.
+        The Fortran gets the resolved settings (born_spreading_on,
+        fold_auto_max, fold_tiling_on)."""
         run_card = bannermod.RunCardNLO()
-        self.assertTrue(run_card['born_spreading'])
-        self.assertEqual(run_card.fortran_name.get('born_spreading'),
-                         'born_spreading')
-        card_path = pjoin(self.tmpdir, 'born_spreading_run_card.dat')
+        self.assertEqual(run_card['negweight_reduction'], 'auto')
+        self.assertEqual(run_card.fortran_name.get('born_spreading_on'), 'born_spreading')
+        for name in ('born_spreading_on', 'fold_auto_max', 'fold_tiling_on'):
+            self.assertIn(name, run_card.includepath[True])
+        for name in ('born_spreading', 'folding', 'negweight_reduction'):
+            self.assertNotIn(name, run_card.includepath[True])
+        card_path = pjoin(self.tmpdir, 'negweight_run_card.dat')
         with open(card_path, 'w') as output:
             run_card.write(output)
         with open(card_path) as card:
-            self.assertRegex(card.read(), r'(?m)^\s*True\s*=\s*born_spreading\b')
-        self.assertTrue(bannermod.RunCard(card_path, consistency=False)['born_spreading'])
-        run_card['born_spreading'] = False
-        self.assertFalse(run_card['born_spreading'])
-        with open(card_path, 'w') as output:
-            run_card.write(output)
-        saved_card = bannermod.RunCard(card_path, consistency=False)
-        self.assertFalse(saved_card['born_spreading'])
+            text = card.read()
+        self.assertRegex(text, r'(?m)^\s*auto\s*=\s*negweight_reduction\b')
+        self.assertNotRegex(text, r'(?m)=\s*(folding|born_spreading)\b')
+        self.assertNotIn('2002.12716)', text)
+        with open(card_path, 'a') as output:
+            output.write(' False = born_spreading\n 2, 2, 1 = folding\n')
+        older = bannermod.RunCardNLO(card_path, consistency=False)
+        self.assertFalse(older['born_spreading'])
+        self.assertEqual(older['folding'], [2, 2, 1])
+        self.assertIn('folding', older.user_set)
+        # 0, 1, a number of folds 2, ..., 64, or auto (-1); others keep the value.
+        for value in ('0', '1', '8', '64', '-1', 'auto'):
+            run_card.set('negweight_reduction', value, user=True)
+            self.assertEqual(run_card['negweight_reduction'], value)
+        for value in ('3', '128', 'yes'):
+            run_card.set('negweight_reduction', value, user=True)
+            self.assertEqual(run_card['negweight_reduction'], 'auto')
 
 
     def test_herwig7_legacy_run_card(self):

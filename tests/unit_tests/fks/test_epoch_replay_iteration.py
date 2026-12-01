@@ -502,7 +502,7 @@ class TestSectorLearningCards(unittest.TestCase):
             good={'folding':[1,1,1],'born_spreading':False}
             card.write_text('! Learning\n#FKSSectorLearning\n.true.\n! Default :: .false.\n')
             self.assertIsNone(sector_learning_card_error(str(card),good))
-            self.assertIn('folding = 1, 1, 1',sector_learning_card_error(str(card),dict(good,folding=[2,2,1])))
+            self.assertIn('cannot be combined with folding',sector_learning_card_error(str(card),dict(good,folding=[2,2,1])))
             # Born spreading combines with the learned maps.
             self.assertIsNone(sector_learning_card_error(str(card),dict(good,born_spreading=True)))
             # Probes run between scalar MINT0 points: no native cohorts.
@@ -519,7 +519,7 @@ class TestSectorLearningCards(unittest.TestCase):
             self.assertIn('MCSubtractionAtFixedFlow',sector_learning_card_error(str(card),good,[str(lo),str(nlo)]))
             # A repeated entry takes its last value, as FKSParamReader does.
             card.write_text('#FKSSectorLearning\n.false.\n#FKSSectorLearning\n.true.\n')
-            self.assertIn('folding = 1, 1, 1',sector_learning_card_error(str(card),bad))
+            self.assertIn('cannot be combined with folding',sector_learning_card_error(str(card),bad))
             card.write_text('#FKSSectorLearning\n.true.\n#FKSSectorLearning\n.false.\n')
             self.assertIsNone(sector_learning_card_error(str(card),bad))
             card.write_text('#FKSSectorLearning\nF\n')
@@ -540,7 +540,7 @@ class TestSectorLearningCards(unittest.TestCase):
             for text in ('#FKSSectorLearning\n1*T\n','#FKSSectorLearning\n\n  .TRUE.\n',
                          '#FKSSectorLearning ! learn the maps\ntrue\n'):
                 card.write_text(text)
-                self.assertIn('folding = 1, 1, 1',sector_learning_card_error(str(card),bad))
+                self.assertIn('cannot be combined with folding',sector_learning_card_error(str(card),bad))
             # A null value keeps the default; a value the Fortran rejects,
             # such as a comment line, stops the launch instead of every job.
             card.write_text('#FKSSectorLearning\n,\n')
@@ -568,7 +568,7 @@ class TestSectorLearningCards(unittest.TestCase):
             command.me_dir=str(me_dir)
             command.run_card={'folding':[2,2,1],'vector_size':1}
             for mode in ('aMC@NLO','noshower'):
-                with self.assertRaisesRegex(aMCatNLOError,'folding = 1, 1, 1'):
+                with self.assertRaisesRegex(aMCatNLOError,'cannot be combined with folding'):
                     command.check_sector_learning_cards(mode)
             for mode in ('aMC@LO','noshowerLO','NLO','LO'):
                 command.check_sector_learning_cards(mode)
