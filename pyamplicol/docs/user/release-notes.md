@@ -310,8 +310,9 @@ published release that has them):
 
 ### Platforms, dependencies and validation
 
-The validated inventory of 1.0.3 is one source distribution and three
-`cp311-abi3` wheels, for Python 3.11 or newer:
+The validated inventory of 1.0.3 is
+one source distribution and three `cp311-abi3` wheels,
+for Python 3.11 or newer:
 
 | Platform | Architecture | Minimum |
 |---|---|---|
@@ -322,9 +323,9 @@ The validated inventory of 1.0.3 is one source distribution and three
 The [release-artifacts workflow](https://github.com/MadGraphTeam/pyamplicol/actions/workflows/release-artifacts.yml)
 installs each wheel into a clean CPython 3.11 environment and exercises the
 Python, C11, C++17, Fortran 2008 and Rust 2021 interfaces. It also runs a
-CPython 3.14 abi3 smoke test, a source preflight and an independent Fortran
-physics oracle. Publication uploads these validated files without rebuilding
-them.
+CPython 3.14 abi3 smoke test, a source preflight and an
+independent Fortran physics oracle.
+Publication uploads these validated files without rebuilding them.
 
 Dependencies:
 
