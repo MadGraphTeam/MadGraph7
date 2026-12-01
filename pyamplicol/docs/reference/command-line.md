@@ -441,7 +441,10 @@ pyamplicol model processes [PROCESS] [OPTIONS]
 ```
 
 Lists the concrete processes of a request without generating them. Options:
-those of [Model](#model) and [Process](#process).
+those of [Model](#model) and [Process](#process). The command has no
+`--execution-mode`: for a JSON or UFO model without a prepared kernel pack,
+which the default execution mode needs, add
+`--set evaluator.execution_mode=compiled`.
 
 ## config template
 

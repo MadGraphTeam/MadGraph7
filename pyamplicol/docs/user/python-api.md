@@ -295,7 +295,7 @@ orders, the automatic catalog and precision.
 
 | Task | Call | Guide |
 |---|---|---|
-| check the poles and gauge invariance of a one-loop request | `pyamplicol.api.check(card_or_artifact, points=3)` | [One-loop matrix elements](one-loop.md) |
+| check the poles and gauge invariance of a one-loop request | `pyamplicol.api.check("run.toml", points=3)` with the request's run card | [One-loop matrix elements](one-loop.md) |
 | find subprocesses with equal matrix elements | `group_processes(artifact)` | [Process grouping](process-grouping.md) |
 | keep the warm state of an on-the-fly runtime | `runtime.save(path)`, then `runtime.load_cache(path)` in a later program | [Execution modes and backends](generation-modes-and-evaluators.md#saving-an-otf-warm-cache) |
 | export the recurrence programs of a leading-color process | `runtime.export_recurrence()` | [Recurrence export format](../reference/recurrence-export.md) |
@@ -313,6 +313,11 @@ print(f"{timing.wall_time_per_point:.1e} s per point")
 # 2.0e-06 s per point
 ```
 
+A one-loop runtime is timed as you loaded it: load it with
+`reduction_unchecked=True` and `threads=1` to time what `pyamplicol profile`
+times, the unchecked reduction on one core
+([Profiling](profiling-and-benchmarking.md#python-api)).
+
 ## Errors and warnings
 
 Every error pyAmpliCol raises derives from `PyAmpliColError`. Catch the
@@ -322,14 +327,16 @@ narrowest type you can handle:
 |---|---|
 | `ConfigurationError` | a setting is unknown or invalid |
 | `ModelError` | a model cannot be loaded or compiled |
-| `GenerationError` | a request cannot be generated; a refused one-loop request carries the refusal in `key` |
+| `GenerationError` | a request cannot be generated; a refused one-loop request carries its refusal key in `key` |
 | `NoTreeDiagramError`, `RequestFilterError` | a tree-level request has no diagram, or its settings remove every diagram (both are `GenerationError`) |
 | `ArtifactError` | an artifact is incomplete or damaged |
 | `CompatibilityError` | an artifact or a call does not fit this build, this platform or this process type |
 | `EvaluationError` | an evaluation cannot be done; `ProcessSelectionError` when `process=` matches no process or several |
 | `DependencyError` | a native library or dependency cannot be loaded, for example `NativePlatformError` for a too old glibc |
 
-Every refusal key and its remedy is listed in
+A process written in MadGraph syntax that pyAmpliCol does not serve (a decay
+chain, `[real=QCD]`, ...) raises a `PyAmpliColError` with the key
+`madloop-syntax`. Every refusal key and its remedy is listed in
 [Refusals and errors](../reference/refusals-and-errors.md).
 
 Numerical problems of single points do not raise by default: a one-loop
