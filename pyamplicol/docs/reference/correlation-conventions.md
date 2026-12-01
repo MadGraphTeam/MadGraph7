@@ -44,8 +44,10 @@ evaluated exactly, as complex rational numbers, at generation. The correlated
 matrix element is
 
 $$
-R_{BK} = \mathcal{N} \sum_h \sum_{c,d} A_{h,c}^{*}\, K^{BK}_{cd}\, A_{h,d}
-       = \mathcal{N} \sum_h \braket{S_B\, \mathcal{M}_h}{S_K\, \mathcal{M}_h} .
+\begin{aligned}
+R_{BK} &= \mathcal{N} \sum_h \sum_{c,d} A_{h,c}^{*}\, K^{BK}_{cd}\, A_{h,d} \\
+       &= \mathcal{N} \sum_h \braket{S_B\, \mathcal{M}_h}{S_K\, \mathcal{M}_h} .
+\end{aligned}
 $$
 
 The correlation `"born"` has empty connections, $$K_{cd} = \braket{C_c}{C_d}$$,
@@ -71,9 +73,11 @@ receives the correlated Born $$R^{(0)}_{BK}$$, defined as above with
 $$\mathcal{M}^{(0)}$$, and the correlated virtual
 
 $$
+\begin{aligned}
 R^{(1)}_{BK} = \mathcal{N} \sum_h \Bigl(
-  \braket{S_B\, \mathcal{M}^{(0)}_h}{S_K\, \mathcal{M}^{(1)}_h}
-+ \braket{S_B\, \mathcal{M}^{(1)}_h}{S_K\, \mathcal{M}^{(0)}_h} \Bigr) ,
+  &\braket{S_B\, \mathcal{M}^{(0)}_h}{S_K\, \mathcal{M}^{(1)}_h} \\
++ &\braket{S_B\, \mathcal{M}^{(1)}_h}{S_K\, \mathcal{M}^{(0)}_h} \Bigr) ,
+\end{aligned}
 $$
 
 returned as its Laurent coefficients in $$\epsilon$$. For `"born"` this is the
@@ -119,8 +123,10 @@ applied at run time.
 The NLO color correlation is the dipole
 
 $$
-B_{ij} = \mathcal{N} \sum_h \bra{\mathcal{M}_h}\, \mathbf{T}_i \cdot \mathbf{T}_j \,\ket{\mathcal{M}_h}
-       = \mathcal{N} \sum_{h,a} \braket{T_i^a\, \mathcal{M}_h}{T_j^a\, \mathcal{M}_h} ,
+\begin{aligned}
+B_{ij} &= \mathcal{N} \sum_h \bra{\mathcal{M}_h}\, \mathbf{T}_i \cdot \mathbf{T}_j \,\ket{\mathcal{M}_h} \\
+       &= \mathcal{N} \sum_{h,a} \braket{T_i^a\, \mathcal{M}_h}{T_j^a\, \mathcal{M}_h} ,
+\end{aligned}
 $$
 
 declared as `ColorCorrelator.dipole("Tij", i, j)`. It is the color factor of
@@ -263,13 +269,13 @@ polynomial identities in $$\Nc$$, so they hold degree by degree and therefore
 exactly within each strict truncation.
 
 Color-summed squared amplitudes, up to a factor that does not depend on
-$$\Nc$$, with $$X = (t^2 + u^2)/s^2$$:
+$$\Nc$$, writing $$N$$ for $$\Nc$$ and $$X = (t^2 + u^2)/s^2$$:
 
-| Process | Full | `lc` | `strict-lc` | `strict-nlc` |
+| Process | Full | LC | Strict LC | Strict NLC |
 |---|---|---|---|---|
-| `u d > u d` | $$\tfrac{1}{4}(\Nc^2 - 1)$$ | $$\tfrac{1}{4}(\Nc^2 + 1)$$ | $$\tfrac{1}{4}\Nc^2$$ | full |
-| `u u~ > g g` | $$\Nc^3 X - \Nc (X + 1) + \Nc^{-1}$$ | $$\Nc^3 X$$ | $$\Nc^3 X$$ | $$(\Nc^3 - \Nc) X - \Nc$$ |
-| `g g > g g` | $$\Nc^4 - \Nc^2$$ | $$\Nc^4$$ | $$\Nc^4$$ | full |
+| `u d > u d` | $$\tfrac{1}{4}(N^2 - 1)$$ | $$\tfrac{1}{4}(N^2 + 1)$$ | $$\tfrac{1}{4}N^2$$ | full |
+| `u u~ > g g` | $$N^3 X - N (X + 1) + \tfrac{1}{N}$$ | $$N^3 X$$ | $$N^3 X$$ | $$(N^3 - N) X - N$$ |
+| `g g > g g` | $$N^4 - N^2$$ | $$N^4$$ | $$N^4$$ | full |
 
 (`nlc` of `u u~ > g g` keeps both open-line entries exactly, that is full
 color.)
