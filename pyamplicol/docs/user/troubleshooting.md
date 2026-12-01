@@ -130,7 +130,7 @@ Compile it once and generate with it:
 ```sh
 pyamplicol model compile models/json/sm/sm.json \
   models/sm-jit-o2.pyamplicol-model --backend jit --jit-optimization-level 2
-pyamplicol generate 'd d~ > z g g' artifacts/ddbar_zgg \
+pyamplicol generate 'd d~ > z g g' artifacts/dd_zgg \
   --model models/sm-jit-o2.pyamplicol-model --execution-mode recurrence
 ```
 
