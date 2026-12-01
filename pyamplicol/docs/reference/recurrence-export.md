@@ -18,10 +18,10 @@ the same binary64 bits as pyAmpliCol.
 
 ## Export a process
 
-The export reads an artifact (the generated process directory) of
-leading color, execution mode recurrence, generated with the JIT backend or
-with a built-in model. One command writes every process, alias, group member
-and color flow of the artifact to one file:
+The export reads a leading-color artifact (the generated process directory)
+in the recurrence execution mode, generated with the JIT backend. One command
+writes every process, alias, group member and color flow of the artifact to
+one file:
 
 ```sh
 pyamplicol export-recurrence artifacts/uu_gg -o uu_gg.json
@@ -230,7 +230,7 @@ instruction's `factor`, and products are the complex products of
 | `vertex` | `vertex`, `current`, `mode`, `left`, `right`, `left_momentum`, `right_momentum`, `coupling`, `factor` | evaluate the named vertex on the two parent currents and momentum forms, multiply by $$g \cdot f$$ with $$g$$ the `coupling`, set or add |
 | `propagator` | `propagator`, `current`, `component_count`, `momentum_form`, `factor` | apply the named propagator in place, with $$f$$ |
 | `scale` | `current`, `component_count`, `factor` | $$c_k \leftarrow f \cdot c_k$$ in place |
-| `copy` | `current`, `source`, `component_count`, `factor` | write $$c_{s+k} \cdot f$$ to the destination range; a zero factor writes $$+0$$ |
+| `copy` | `current`, `source`, `component_count`, `factor` | write $$c_{s+k} \cdot f$$, with $$s$$ the `source`, to the destination range; a zero factor writes $$+0$$ |
 | `scatter` | `current`, `source`, `component_count`, `mode`, `factor` | set or add the scaled scratch range, with the shortcuts of [Arithmetic order](#arithmetic-order) |
 | `closure` | `amplitude`, `left`, `right`, `component_factors`, `factor` | add the component-wise product of two currents to the amplitude |
 | `kernel` | `binding`, `destination`, `amplitude`, `left`, `right`, `left_momentum`, `right_momentum`, `mode`, `factor` | evaluate a kernel through its binding, see [Kernel bindings](#kernel-bindings) |
