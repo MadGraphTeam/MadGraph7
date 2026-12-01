@@ -1,0 +1,25 @@
+# SPDX-License-Identifier: 0BSD
+# Sections of the former correlators.md and correlator-conventions.md.
+"/correlators/#generate-and-evaluate": /user/correlations/#declare-generate-evaluate
+"/correlators/#several-requests-and-several-phase-space-points": /user/correlations/#several-correlations-and-points-at-once
+"/correlators/#spin-vectors-and-joint-classes": /user/correlations/#spin-vectors
+"/correlators/#decimal-inputs-and-double-double-arithmetic": /user/correlations/#precision
+"/correlators/#automatically-register-every-colour-correlation-through-nklo": /user/correlations/#higher-order-color-connections
+"/correlators/#ordered-colour-connections": /user/correlations/#higher-order-color-connections
+"/correlators/#json-and-command-line": /user/correlations/#declare-generate-evaluate
+"/correlators/#native-correlated-evaluations": /user/correlations/#precision
+"/correlators/#colour-accuracy-and-execution-scope": /user/correlations/#color-accuracy
+"/correlators/#served-processes": /user/correlations/#limits
+"/correlators/#references": /reference/correlation-conventions/#the-madnklo-notes-convention
+"/correlator-conventions/#amplitudes-basis-tensors-and-correlated-matrices": /reference/correlation-conventions/#correlated-matrix-elements
+"/correlator-conventions/#colour-accuracy": /reference/correlation-conventions/#color-accuracy
+"/correlator-conventions/#strict-colour-the-formal-1n_c-expansion": /reference/correlation-conventions/#strict-lc-and-nlc
+"/correlator-conventions/#colour-charges-indices-and-crossing": /reference/correlation-conventions/#color-charges
+"/correlator-conventions/#ordered-connections-and-auxiliary-labels": /reference/correlation-conventions/#color-connections
+"/correlator-conventions/#automatic-generic-catalogue": /reference/correlation-conventions/#automatic-catalogue
+"/correlator-conventions/#translating-the-notes-non-conjugated-convention": /reference/correlation-conventions/#the-madnklo-notes-convention
+"/correlator-conventions/#products-and-anticommutators-with-a-shared-colour-line": /reference/correlation-conventions/#products-of-charges-on-a-shared-line
+"/correlator-conventions/#colour-coherence-checks": /reference/correlation-conventions/#color-conservation
+"/correlator-conventions/#spin-contractions-and-ward-identities": /reference/correlation-conventions/#spin-contractions
+"/user/python-api/#evaluate-born-correlations": /user/correlations/
+"/user/python-api/#observables-of-loop-induced-processes": /user/correlations/#one-loop-correlations

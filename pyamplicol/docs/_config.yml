@@ -57,9 +57,15 @@ gh_edit_source: docs
 gh_edit_view_mode: edit
 
 callouts:
-  tip:
-    title: Tip
+  note:
+    title: Note
     color: blue
+  warning:
+    title: Warning
+    color: red
   important:
     title: Important
     color: purple
+  tip:
+    title: Tip
+    color: blue
