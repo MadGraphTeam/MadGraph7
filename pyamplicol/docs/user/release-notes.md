@@ -62,35 +62,36 @@ needed.
   working directory; paths written in the card stay relative to the card
   ([Run card](configuration.md#paths)).
 - **A Python color accuracy at one loop.** In 1.0.3 a `ColorConfig` accuracy
-  in a `RunConfig` was replaced by full color for a request written with
-  brackets (`"g g > t t~ [QCD]"`), without a message. In 1.0.4 it is kept, and
-  for a loop-induced request it is refused (`loop-induced-colour-accuracy`),
-  as from the command line or a card.
+  was silently replaced by full color for a request with brackets
+  (`"g g > t t~ [QCD]"`). In 1.0.4 it is kept, and for a loop-induced request
+  it is refused (`loop-induced-colour-accuracy`), as from the command line or
+  a card. An accuracy never stated still gives full color.
 
 ### Fixes
 
 - An artifact generated from Python with `generate(..., model=...)` records
   that model, so `check` and appending work on it; 1.0.3 recorded the built-in
   Standard Model (`check` failed with `tree-only-model`).
-- `pyamplicol profile --card` works as published with the shipped
-  `u u~ > Z + 6g` cards; 1.0.3 stopped with "no readable validation point".
+- A `Generator` keeps the model and expression settings of one call for that
+  call only; in 1.0.3, plain calls after a `[QCD]` call ran at one loop.
+- `profile --card` works with the shipped `u u~ > Z + 6g` cards; 1.0.3 stopped with "no readable validation point".
+  `profile --process` takes an expression in any leg order, or an alias, with
+  points in that order, as `evaluate`.
 - `BenchmarkRunner(config).run(path)` applies `evaluation.threads` to a
   one-loop artifact it loads.
-- `pyamplicol model compile` no longer appends `.pyAmplicol-model.json` to a
-  name that already ends with it in another letter case.
+- `model compile` and `CompiledModel.write` no longer append
+  `.pyAmplicol-model.json` to a name ending with it or `.compiled-model.json`
+  in another letter case; a write error names the file asked for.
 - The warning "recurrence generation uses prepared model settings for ..."
   appears only for a setting the request states.
 - The refusal of a tree-level request on a JSON or UFO model without a
   prepared model, in the default execution mode, also names the compiled mode.
 
-**Documentation.** The documentation is reorganized around what a user does:
-*Getting started* leads to a first tree-level and a first one-loop matrix
-element; each *Guide* treats one subject; one-loop matrix elements have their
-own section, with a page on [Numerical stability](one-loop-stability.md); the
-*Reference* lists every run-card field, command-line option and refusal key
-in tables; mathematics is typeset. These release notes and
-[Support](support.md) are separate pages. Old addresses forward to the new
-places, sections included.
+**Documentation.** Reorganized around what a user does: *Getting started*
+leads to a first tree-level and one-loop matrix element, each *Guide* treats
+one subject, one-loop matrix elements have their own section, and the
+*Reference* is in tables. Old addresses, sections included, forward to the
+new places.
 
 ## 1.0.3 release
 

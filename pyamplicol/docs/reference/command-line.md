@@ -423,8 +423,9 @@ pyamplicol model compile [SOURCE] [OUTPUT] [OPTIONS]
 
 Writes a compiled model (`.pyAmplicol-model.json`), or a prepared model with
 compiled kernels when `OUTPUT` ends with `.pyamplicol-model`. A compiled-model
-output that does not end with
-`.pyAmplicol-model.json`, in any letter case, gets that ending appended. Options: those of
+output that ends neither with `.pyAmplicol-model.json` nor with
+`.compiled-model.json`, in any letter case, gets `.pyAmplicol-model.json`
+appended. Options: those of
 [Model](#model), [Output and generation](#output-and-generation),
 [Validation](#validation), [One-loop generation](#one-loop-generation)
 without `--r2-strategy` and `--loop-reduction`, and

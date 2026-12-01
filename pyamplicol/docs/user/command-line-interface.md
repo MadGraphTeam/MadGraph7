@@ -431,8 +431,9 @@ pyamplicol generate "u u~ > g g" artifacts/uu_gg_prepared \
 ```
 
 The model paths are those of an examples workspace (`examples copy`). An IR
-output whose name does not end with `.pyAmplicol-model.json`, in any letter
-case, gets that ending appended. [Models](models.md) explains the two forms, the model
+output whose name ends neither with `.pyAmplicol-model.json` nor with
+`.compiled-model.json`, in any letter case, gets `.pyAmplicol-model.json`
+appended. [Models](models.md) explains the two forms, the model
 caches and their options.
 
 ## Examples and installed workspaces

@@ -308,7 +308,8 @@ run-time parameters, and the changes an artifact refuses, in full.
 | `model processes REQUEST` | lists the concrete processes a generation of `REQUEST` would store ([Processes](processes.md#list-the-processes-of-a-request)) |
 
 A compiled model is written with the suffix `.pyAmplicol-model.json`, which
-`model compile` adds when the output path lacks it:
+`model compile` and `CompiledModel.write` add when the output path has
+neither it nor `.compiled-model.json`, in any letter case:
 
 ```sh
 pyamplicol model compile models/json/sm/sm.json models/sm.pyAmplicol-model.json
