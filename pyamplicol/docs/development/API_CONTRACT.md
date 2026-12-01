@@ -325,7 +325,7 @@ access `values(point,request)`. The SDKs do not expose Python's arbitrary
 precision or double-double arithmetic; a Rust program linking `rusticol-core`
 with its `symbolica-runtime` feature has
 `NativeRuntime::evaluate_correlated_many_with_precision`. Recurrence, eager, on-the-fly and FFT
-correlated evaluation remain unsupported. See [Native APIs](../user/native-apis.md#correlated-born-evaluations)
+correlated evaluation remain unsupported. See [Native APIs](../user/native-apis.md#spin-and-color-correlations)
 for the typed SDK request and spin-vector conventions.
 
 `Runtime.set_model_parameters(mapping)` validates the complete update before
