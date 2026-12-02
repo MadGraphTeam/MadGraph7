@@ -91,7 +91,9 @@ def ensure_commit(cwd: Path, sha: str) -> None:
 
 
 def changed_paths(cwd: Path, base: str) -> list[str]:
-    output = _git_output(cwd, "diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--")
+    output = _git_output(
+        cwd, "diff", "--no-renames", "--name-only", "-z", base, "HEAD", "--"
+    )
     return [path for path in output.split("\0") if path]
 
 
@@ -109,7 +111,7 @@ def workflow_file(workflow_ref: str, repository: str) -> str:
         raise FullRun("the repository name is malformed")
     prefix = f"{repository}/.github/workflows/"
     path = workflow_ref.split("@", 1)[0]
-    name = path[len(prefix):] if path.startswith(prefix) else ""
+    name = path[len(prefix) :] if path.startswith(prefix) else ""
     if not WORKFLOW_FILE.fullmatch(name):
         raise FullRun("the workflow file cannot be read from the workflow reference")
     return name
@@ -172,7 +174,9 @@ def decide(env: Mapping[str, str], cwd: Path, fetch_json: FetchJson) -> tuple[st
 
     paths = changed_paths(cwd, base)
     if not readme_only(paths):
-        shown = ", ".join(paths[:10]) + (f" and {len(paths) - 10} more" if len(paths) > 10 else "")
+        shown = ", ".join(paths[:10]) + (
+            f" and {len(paths) - 10} more" if len(paths) > 10 else ""
+        )
         raise FullRun(f"{len(paths)} changed path(s) against {base}: {shown or 'none'}")
     if event == "workflow_dispatch":
         run = green_run(
@@ -212,7 +216,11 @@ def main(
     try:
         base, what = decide(env, Path.cwd() if cwd is None else cwd, fetch_json)
     except Exception as error:  # Fail safe: any doubt runs every job.
-        reason = str(error) if isinstance(error, FullRun) else f"{type(error).__name__}: {error}"
+        reason = (
+            str(error)
+            if isinstance(error, FullRun)
+            else f"{type(error).__name__}: {error}"
+        )
         outputs = {"readme_only": "false", "base": ""}
         title, message = "Full run", f"{reason}; every job runs"
     else:

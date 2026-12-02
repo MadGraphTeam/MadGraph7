@@ -228,6 +228,17 @@ manual dispatch. A pull request runs every test of the suite except the
 The loop jobs need the `SYMBOLICA_LICENSE` secret, which GitHub does not pass to
 pull requests from forks; there they skip, and `test-outcomes` fails.
 
+A change to the root `README.md` alone skips the heavy jobs (`release-runtime`,
+the loop jobs, `tir` and `test-outcomes`) and the run ends green. The light jobs
+still run, and so does `readme-only`, which runs the tests that read
+`README.md`. The first job, `changes` (`tools/ci/change_set.py`), decides: a
+pull request is compared with its base, a push with the commit before it. Any
+other changed file, or any doubt, gives the full run. A manual run is a full run
+unless you give it `unchanged_since`: the full commit id of an earlier commit
+whose pull-request or manual run of this workflow was green and complete (its
+`test-outcomes` job passed). If the commit you run differs from it in
+`README.md` only, the heavy jobs are skipped.
+
 `test-outcomes` closes the run (not on pushes). Each test job records the outcome
 of every test it ran, and this job collects the suite and fails unless each
 collected test was executed in some job or is named in
