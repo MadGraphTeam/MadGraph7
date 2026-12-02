@@ -102,7 +102,7 @@ class LoopExporterFortran(object):
                         'SubProc_prefix': 'P',
                         'output_dependencies': 'external',
                         'compute_color_flows': False,
-                        'loop_optimized_tensor_ops': False,
+                        'loop_optimized_tensor_ops': True,
                         'mode':'',
                         'vector_size':0})
 
@@ -2775,7 +2775,7 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         output of processes with a Born. Subclasses with other templates or
         build recipes keep the dense updaters.
         """
-        if not self.opt.get('loop_optimized_tensor_ops'):
+        if not self.opt.get('loop_optimized_tensor_ops', True):
             return {}
         from madgraph.iolibs import export_fks
         if (type(self) not in (LoopProcessOptimizedExporterFortranSA,

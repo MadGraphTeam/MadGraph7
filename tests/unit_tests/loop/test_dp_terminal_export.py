@@ -91,16 +91,27 @@ class DPTerminalSelectionTest(unittest.TestCase):
         matrix.get_max_loop_vertex_rank.return_value = 1
         return exporter, matrix
 
-    def test_disabled_and_unspecified_skip_the_terminal_graph(self):
+    def test_disabled_skips_the_terminal_graph(self):
         from madgraph.iolibs.export_fks import ProcessOptimizedExporterFortranFKS
         for cls in (Exporter, ProcessOptimizedExporterFortranFKS):
-            for options in ({}, {'loop_optimized_tensor_ops': False}):
-                with self.subTest(exporter=cls.__name__, options=options):
-                    exporter, matrix = self.exporter(cls)
-                    exporter.opt = options
-                    with patch.object(Writer, 'get_terminal_wavefunctions') as graph:
-                        self.assertEqual(exporter.get_dp_terminal_wavefunctions(matrix), {})
-                        graph.assert_not_called()
+            with self.subTest(exporter=cls.__name__):
+                exporter, matrix = self.exporter(cls)
+                exporter.opt = {'loop_optimized_tensor_ops': False}
+                with patch.object(Writer, 'get_terminal_wavefunctions') as graph:
+                    self.assertEqual(exporter.get_dp_terminal_wavefunctions(matrix), {})
+                    graph.assert_not_called()
+
+    def test_unspecified_uses_the_terminal_graph(self):
+        from madgraph.iolibs.export_fks import ProcessOptimizedExporterFortranFKS
+        self.assertTrue(Exporter.default_opt['loop_optimized_tensor_ops'])
+        for cls in (Exporter, ProcessOptimizedExporterFortranFKS):
+            with self.subTest(exporter=cls.__name__):
+                exporter, matrix = self.exporter(cls)
+                exporter.opt = {}
+                with patch.object(Writer, 'get_terminal_wavefunctions',
+                                  return_value={}) as graph:
+                    self.assertEqual(exporter.get_dp_terminal_wavefunctions(matrix), {})
+                    graph.assert_called_once_with(matrix)
 
     def test_only_qualified_shape_is_selected(self):
         exporter, matrix = self.exporter()

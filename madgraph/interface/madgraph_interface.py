@@ -4354,7 +4354,7 @@ class MadGraphCmd(HelpToCmd, CheckValidForCmd, CompleteForCmd, CmdExtended):
                           'auto_gauge': True,
                           'stdout_level':None,
                           'loop_optimized_output':True,
-                          'loop_optimized_tensor_ops': False,
+                          'loop_optimized_tensor_ops': True,
                           'loop_color_flows':False,
                           'max_npoint_for_channel': 0, # 0 means automatically adapted
                           'default_unset_couplings': 99, # 99 means infinity
@@ -13065,12 +13065,13 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
             self.do_set('loop_color_flows False',log=False)
 
     def set2_loop_optimized_tensor_ops(self, args, log=True):
-        """set loop_optimized_tensor_ops True|False (default False)
+        """set loop_optimized_tensor_ops True|False (default True)
 
         In optimized standalone MadLoop and MC@NLO output with a Born amplitude,
         compute only the diagonal of eligible double-precision terminal loop
-        updates. Enabling this runs an extra check of the generated sources at
-        output time and can speed up evaluation of the virtual matrix element.
+        updates. This runs an extra check of the generated sources at output
+        time and can speed up evaluation of the virtual matrix element. Set it
+        to False to skip the check and keep the dense updates.
         """
         return self.set_default('loop_optimized_tensor_ops', args, log=log)
 

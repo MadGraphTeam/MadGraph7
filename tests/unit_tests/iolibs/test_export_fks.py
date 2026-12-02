@@ -1241,13 +1241,16 @@ class TestFKSOutput(unittest.TestCase):
 #    @test_manager.bypass_for_py3
     def test_z_nlo_gen_qcd(self):
         """check that the new (memory and cpu efficient) and old generation
-        mode at NLO give the same results for p p > e+ e- [QCD]
+        mode at NLO give the same results for p p > e+ e- [QCD], and that
+        loop_optimized_tensor_ops False skips the DP terminal proof and keeps
+        the dense updaters
         """
         from unittest.mock import patch
         with patch('madgraph.loop.dp_terminal_proof.validate_dp_terminal_wavefunctions',
-                   side_effect=AssertionError('Default output ran the DP terminal proof')):
+                   side_effect=AssertionError('Disabled output ran the DP terminal proof')):
             outputs = self.output_both_modes(
-                    ['define p3 = d s b d~ s~ b~',
+                    ['set loop_optimized_tensor_ops False --no_save',
+                     'define p3 = d s b d~ s~ b~',
                      'generate p3 p3 > e+ e- QED^2=4 QCD^2=0 [QCD]'], 'Z')
         self.assert_same_output(*outputs)
         polynomials = glob.glob(os.path.join(outputs[0], 'SubProcesses', 'P*', 'V*',
