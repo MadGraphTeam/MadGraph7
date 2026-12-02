@@ -1068,7 +1068,7 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
         # keep the private DP terminal updaters only where the rendered proof
         # succeeds (optimized output), before the export is packed below.
         finalize_dp_terminal = getattr(self, 'finalize_dp_terminal_updates', None)
-        if finalize_dp_terminal:
+        if finalize_dp_terminal and getattr(self, '_dp_terminal_pending', None):
             finalize_dp_terminal()
 
         old_pos = os.getcwd()

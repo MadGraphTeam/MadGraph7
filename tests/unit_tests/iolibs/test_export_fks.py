@@ -899,6 +899,8 @@ class IOExportFKSTest(IOTests.IOTestManager):
                                precmd=True, postcmd=True)
 
         interface = MGCmd.MasterCmd()
+        # The archived virtual loop sources include the guarded terminal updaters.
+        interface.options['loop_optimized_tensor_ops'] = True
         # The archived exporter fixtures describe grouped physical-flavour tables.
         interface._experimental_nlo_flavor_grouping = True
         
@@ -1182,7 +1184,8 @@ class TestFKSOutput(unittest.TestCase):
         processes writing the directories leave for the parent to prove
         """
         outputs = self.output_both_modes(
-                ['generate p p > e+ ve QED^2=4 QCD^2=0 [QCD]'], 'W')
+                ['set loop_optimized_tensor_ops True --no_save',
+                 'generate p p > e+ ve QED^2=4 QCD^2=0 [QCD]'], 'W')
         for output in outputs:
             batches = glob.glob(os.path.join(output, 'SubProcesses', 'P*', 'V*',
                                              'coef_construction_*.f'))
@@ -1240,9 +1243,21 @@ class TestFKSOutput(unittest.TestCase):
         """check that the new (memory and cpu efficient) and old generation
         mode at NLO give the same results for p p > e+ e- [QCD]
         """
-        self.assert_same_output(*self.output_both_modes(
-                ['define p3 = d s b d~ s~ b~',
-                 'generate p3 p3 > e+ e- QED^2=4 QCD^2=0 [QCD]'], 'Z'))
+        from unittest.mock import patch
+        with patch('madgraph.loop.dp_terminal_proof.validate_dp_terminal_wavefunctions',
+                   side_effect=AssertionError('Default output ran the DP terminal proof')):
+            outputs = self.output_both_modes(
+                    ['define p3 = d s b d~ s~ b~',
+                     'generate p3 p3 > e+ e- QED^2=4 QCD^2=0 [QCD]'], 'Z')
+        self.assert_same_output(*outputs)
+        polynomials = glob.glob(os.path.join(outputs[0], 'SubProcesses', 'P*', 'V*',
+                                             'polynomial.f'))
+        self.assertTrue(polynomials)
+        for path in polynomials:
+            with open(path) as stream:
+                source = stream.read()
+            self.assertIn('SUBROUTINE UPDATE_WL_1_1(', source)
+            self.assertNotIn('DP_TERMINAL_WL_', source)
 
 #    @test_manager.bypass_for_py3
     def test_wj_loonly_gen(self):

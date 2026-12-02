@@ -82,7 +82,7 @@ class DPTerminalProposalTest(unittest.TestCase):
 class DPTerminalSelectionTest(unittest.TestCase):
     def exporter(self, cls=Exporter):
         exporter = object.__new__(cls)
-        exporter.opt = {}
+        exporter.opt = {'loop_optimized_tensor_ops': True}
         exporter.get_context = lambda matrix: {'MadEventOutput': False}
         matrix = Mock()
         matrix.rep_dict = {'proc_prefix': 'TEST_', 'max_lwf_size': 4}
@@ -90,6 +90,17 @@ class DPTerminalSelectionTest(unittest.TestCase):
         matrix.get_max_loop_rank.return_value = 2
         matrix.get_max_loop_vertex_rank.return_value = 1
         return exporter, matrix
+
+    def test_disabled_and_unspecified_skip_the_terminal_graph(self):
+        from madgraph.iolibs.export_fks import ProcessOptimizedExporterFortranFKS
+        for cls in (Exporter, ProcessOptimizedExporterFortranFKS):
+            for options in ({}, {'loop_optimized_tensor_ops': False}):
+                with self.subTest(exporter=cls.__name__, options=options):
+                    exporter, matrix = self.exporter(cls)
+                    exporter.opt = options
+                    with patch.object(Writer, 'get_terminal_wavefunctions') as graph:
+                        self.assertEqual(exporter.get_dp_terminal_wavefunctions(matrix), {})
+                        graph.assert_not_called()
 
     def test_only_qualified_shape_is_selected(self):
         exporter, matrix = self.exporter()

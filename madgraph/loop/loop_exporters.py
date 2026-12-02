@@ -102,6 +102,7 @@ class LoopExporterFortran(object):
                         'SubProc_prefix': 'P',
                         'output_dependencies': 'external',
                         'compute_color_flows': False,
+                        'loop_optimized_tensor_ops': False,
                         'mode':'',
                         'vector_size':0})
 
@@ -2626,7 +2627,8 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         self.write_global_specs(matrix_element)
         # Model, ALOHA and shared include sources now exist. Until this final
         # rendered proof succeeds, every DP batch retains the ordinary call.
-        self.finalize_dp_terminal_updates()
+        if getattr(self, '_dp_terminal_pending', None):
+            self.finalize_dp_terminal_updates()
     
 
     
@@ -2773,6 +2775,8 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         output of processes with a Born. Subclasses with other templates or
         build recipes keep the dense updaters.
         """
+        if not self.opt.get('loop_optimized_tensor_ops'):
+            return {}
         from madgraph.iolibs import export_fks
         if (type(self) not in (LoopProcessOptimizedExporterFortranSA,
                                export_fks.ProcessOptimizedExporterFortranFKS) or

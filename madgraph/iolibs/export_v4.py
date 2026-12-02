@@ -19813,6 +19813,7 @@ def ExportV4Factory(cmd, noclean, output_type='default', group_subprocesses=True
       'output_dependencies':cmd.options['output_dependencies'],
       'SubProc_prefix':'P',
       'compute_color_flows':cmd.options['loop_color_flows'],
+      'loop_optimized_tensor_ops':cmd.options.get('loop_optimized_tensor_ops', False),
       'mode': 'reweight' if cmd._export_format == "standalone_rw" else '',
       'cluster_local_path': cmd.options['cluster_local_path'],
       'cvmfs_lhapdf_path': cmd.options.get('cvmfs_lhapdf_path',
