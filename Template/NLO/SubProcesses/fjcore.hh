@@ -228,6 +228,7 @@ FJCORE_END_NAMESPACE
 #ifndef __FJCORE_SHARED_PTR_HH__
 #define __FJCORE_SHARED_PTR_HH__
 #include <cstdlib>  // for NULL!!!
+#include <memory>
 #ifdef __FJCORE_USETR1SHAREDPTR
 #include <tr1/memory>
 #endif // __FJCORE_USETR1SHAREDPTR
@@ -1368,7 +1369,7 @@ class ClusterSequence {
   inline void plugin_associate_extras(Extras * extras_in) {
     _extras.reset(extras_in);
   }
-  inline void plugin_associate_extras(std::auto_ptr<Extras> extras_in) {
+  inline void plugin_associate_extras(std::unique_ptr<Extras> extras_in) {
     _extras.reset(extras_in.release());
   }
   inline bool plugin_activated() const {return _plugin_activated;}
