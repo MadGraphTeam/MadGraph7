@@ -864,7 +864,8 @@ class DPTerminalConsumerProofTest(unittest.TestCase):
                 first, prefix, expected, _fks_inventories=inventories))
             self.assertFalse(validate_dp_terminal_wavefunctions(
                 second, prefix, expected, _fks_inventories=inventories))
-            inventory.assert_called_once_with(first.parents[2])
+            # The proof resolves the export (/var is /private/var on macOS).
+            inventory.assert_called_once_with(first.parents[2].resolve())
 
         # A subsequent export to the same path must discover new sources.
         (source / 'another.f').write_text('      COMMON /WL/ X\n')

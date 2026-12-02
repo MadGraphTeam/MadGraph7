@@ -275,6 +275,33 @@ class DPTerminalFinalizeTest(unittest.TestCase):
             exporter._dp_terminal_pending = {str(root): ('TEST_', unknown)}
             exporter.finalize_dp_terminal_updates()
             self.assertEqual(path.read_text(), batch())
+            # A selected wavefunction that another updater reads, or that
+            # never reaches CREATE_LOOP_COEFS, is not terminal: keep dense.
+            reader = ('      CALL TEST_UPDATE_WL_2_1(WL(1,0,1,3),4,COEFS,4,4,\n'
+                      '     $ WL(1,0,1,5))\n')
+            create = '      CALL TEST_CREATE_LOOP_COEFS(WL(1,0,1,3),2,4,1)\n'
+            for source in (batch().replace(create, reader + create),
+                           batch().replace(create, '')):
+                with self.subTest(source=source):
+                    path.write_text(source)
+                    exporter._dp_terminal_pending = {str(root): ('TEST_', EXPECTED)}
+                    exporter.finalize_dp_terminal_updates()
+                    self.assertEqual(path.read_text(), source)
+
+    def test_terminal_check_of_the_batches(self):
+        check = Exporter.dp_terminal_selection_is_terminal
+        self.assertTrue(check([batch()], 'TEST_', EXPECTED))
+        self.assertTrue(check([batch('')], '', EXPECTED))
+        # The consumer may sit in another batch than the producer.
+        create = '      CALL TEST_CREATE_LOOP_COEFS(WL(1,0,1,3),2,4,1)\n'
+        self.assertTrue(check([batch().replace(create, ''), create], 'TEST_', EXPECTED))
+        reader = '      CALL TEST_UPDATE_WL_2_1(WL(1,0,1,3),4,COEFS,4,4,WL(1,0,1,5))\n'
+        other = '      CALL OTHER(WL(1,0,1,3))\n'
+        for source in (batch().replace(create, reader + create),
+                       batch().replace(create, other + create),
+                       batch().replace(create, '')):
+            with self.subTest(source=source):
+                self.assertFalse(check([source], 'TEST_', EXPECTED))
 
     def test_failed_proof_restores_every_original_byte(self):
         for behavior in ('false', 'error'):

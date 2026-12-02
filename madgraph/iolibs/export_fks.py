@@ -6142,7 +6142,9 @@ class ProcessOptimizedExporterFortranFKS(loop_exporters.LoopProcessOptimizedExpo
     # this exporter (no subclass, see get_dp_terminal_wavefunctions) renders
     # them from the repository templates, where nothing else reads the loop
     # COMMON.  prepare_dp_terminal_batch must still recognize every producer
-    # call.  Template or writer drift is caught by the proof in
+    # call, and dp_terminal_selection_is_terminal checks, in the batches of
+    # each loop directory, that no updater reads a selected wavefunction and
+    # that each reaches CREATE_LOOP_COEFS.  Other template or writer drift is caught by the proof in
     # test_export_fks.test_w_nlo_gen_qcd rather than at every output: across
     # all the V directories it was quadratic in the process count.  With
     # loop_optimized_tensor_ops False nothing is selected, so only the dense

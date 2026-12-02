@@ -211,11 +211,6 @@
 #! Set what OLP to use for the loop ME generation
 # OLP = MadLoop
 
-#! Check eligible double-precision terminal loop updates at output time to speed
-#! up virtual matrix element evaluation in optimized MadLoop and MC@NLO output.
-#! Set it to False to skip that check and keep the dense updates.
-# loop_optimized_tensor_ops = True
-
 #! Set the PJFRy++ directory containing pjfry's library
 #! if auto: try to find it automatically on the system (default)
 #! if '' or None: disabling pjfry

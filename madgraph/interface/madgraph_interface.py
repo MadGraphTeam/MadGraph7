@@ -13069,9 +13069,12 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
 
         In optimized standalone MadLoop and MC@NLO output with a Born amplitude,
         compute only the diagonal of eligible double-precision terminal loop
-        updates. This runs an extra check of the generated sources at output
-        time and can speed up evaluation of the virtual matrix element. Set it
-        to False to skip the check and keep the dense updates.
+        updates, which can speed up evaluation of the virtual matrix element.
+        Standalone output keeps them only after a check of the generated
+        sources at output time. MC@NLO output skips that check (its cost grows
+        with the number of processes) and only checks, in each loop directory,
+        that every selected update is terminal. Set it to False to keep the
+        dense updates everywhere.
         """
         return self.set_default('loop_optimized_tensor_ops', args, log=log)
 

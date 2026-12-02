@@ -2868,15 +2868,58 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
             raise ValueError('Unknown DP terminal batch scope')
         return candidate, found
 
+    @staticmethod
+    def dp_terminal_selection_is_terminal(sources, prefix, expected):
+        """Whether every selected wavefunction is terminal in the rendered
+        coefficient batches: only its own producer call and the diagonal
+        consumer CREATE_LOOP_COEFS name it, and it reaches that consumer.
+
+        A cheap subset of the rendered proof (dp_terminal_proof.py), local to
+        one loop directory, for the exporters that skip the full proof. It
+        catches a disagreement between the HELAS graph selection and the
+        batches actually written.
+        """
+        statements = []
+        for source in sources:
+            for raw in source.splitlines():
+                if not raw.strip() or raw[0] in 'cC*!':
+                    continue
+                text = re.sub(r'\s+', '', raw[6:]).upper()
+                if len(raw) > 5 and raw[5] not in ' 0' and statements:
+                    statements[-1] += text
+                else:
+                    statements.append(text)
+        stem = re.escape(prefix.upper())
+        reference = re.compile(r'WL\(1,0,1,(-?\d+)\)')
+        updater = re.compile(r'CALL' + stem + r'(?:UPDATE_WL|DP_TERMINAL_WL)_\d+_\d+'
+                             r'\(WL\(1,0,1,(-?\d+)\),.*,WL\(1,0,1,(\d+)\)'
+                             r'(?:,WL_ENTRY_INEXACT)?\)')
+        create = re.compile(r'CALL' + stem + r'CREATE_LOOP_COEFS\(WL\(1,0,1,(\d+)\),')
+        selected, consumed = set(expected), set()
+        for text in statements:
+            numbers = [int(number) for number in reference.findall(text)]
+            if selected.isdisjoint(numbers):
+                continue
+            producer = updater.fullmatch(text)
+            if producer and len(numbers) == 2 and int(producer[1]) not in selected:
+                continue
+            consumer = create.match(text)
+            if consumer and len(numbers) == 1:
+                consumed.add(int(consumer[1]))
+                continue
+            return False
+        return consumed >= selected
+
     def finalize_dp_terminal_updates(self):
-        """Promote the private calls once every producer is recognized and,
-        with dp_terminal_rendered_proof, the rendered proof accepts the
-        export; otherwise restore dense bytes."""
+        """Promote the private calls once every producer is recognized and
+        the rendered proof (with dp_terminal_rendered_proof) or else the
+        terminal check of the batches accepts the export; otherwise restore
+        dense bytes."""
         pending = getattr(self, '_dp_terminal_pending', {})
         self._dp_terminal_pending = {}
         fks_inventories = {}
         for directory, (prefix, expected) in sorted(pending.items()):
-            original, proposals, selected = {}, {}, set()
+            original, proposals, selected, texts = {}, {}, set(), []
             accepted = False
             try:
                 if os.path.realpath(directory) != os.path.abspath(directory):
@@ -2887,6 +2930,7 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
                     with open(filename, 'rb') as stream:
                         source_bytes = stream.read()
                     source = source_bytes.decode('utf-8')
+                    texts.append(source)
                     candidate, found = self.prepare_dp_terminal_batch(source, prefix, expected)
                     if selected.intersection(found):
                         raise ValueError('Repeated DP terminal producer across batches')
@@ -2903,7 +2947,7 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
                     accepted = validate_dp_terminal_wavefunctions(
                         directory, prefix, expected, _fks_inventories=fks_inventories)
                 else:
-                    accepted = True
+                    accepted = self.dp_terminal_selection_is_terminal(texts, prefix, expected)
             except (ImportError, OSError, ValueError, KeyError, TypeError):
                 accepted = False
             finally:
