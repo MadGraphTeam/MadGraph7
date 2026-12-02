@@ -29,7 +29,7 @@ mninjars.o: mninjars.f90 | preflight
 compiler-runtime:
 	@test "$$(uname -s)" = Linux || { echo 'NinjaRS is currently supported on Linux with GNU Fortran'; exit 1; }
 	@$(FC) --version | head -n 1 | grep -q 'GNU Fortran' || { echo 'NinjaRS currently validates compiler-runtime isolation with GNU Fortran on Linux'; exit 1; }
-	@case "$$($(FC) -dumpmachine)" in *-linux-*) ;; *) echo 'NinjaRS compiler-runtime isolation is currently validated on Linux'; exit 1 ;; esac
+	@case "$$($(FC) -dumpmachine)" in *-linux|*-linux-*) ;; *) echo 'NinjaRS compiler-runtime isolation is currently validated on Linux'; exit 1 ;; esac
 	@runtime_archive="$$($(FC) -print-file-name=libgcc.a)"; \
 	  test -f "$$runtime_archive" || { echo 'GNU Fortran did not locate its libgcc.a runtime'; exit 1; }; \
 	  printf '%q %s\n' "$$runtime_archive" '-lgcc_s' > ninjars-link-before.txt
