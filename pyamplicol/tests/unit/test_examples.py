@@ -102,6 +102,9 @@ _VIRTUAL_ONLY_LEAVES = frozenset(
     }
 )
 _VIRTUAL_ONLY_SECTIONS = ("loop.model.", "loop.preparation")
+# Left to its default on purpose: an active accuracy would be kept for a
+# one-loop card made from the template, which is full color by default.
+_DEFAULT_ONLY_LEAVES = frozenset({"color.accuracy"})
 
 
 def _is_virtual_only(path: str) -> bool:
@@ -118,9 +121,33 @@ def test_all_options_is_an_exhaustive_commented_registry_snapshot() -> None:
     assert active <= set(FIELD_REGISTRY)
     assert documented == set(FIELD_REGISTRY)
     commented_only = documented - active
-    assert not {path for path in commented_only if not _is_virtual_only(path)}
+    assert _DEFAULT_ONLY_LEAVES <= commented_only
+    assert not {
+        path
+        for path in commented_only - _DEFAULT_ONLY_LEAVES
+        if not _is_virtual_only(path)
+    }
     for path in FIELD_REGISTRY:
         assert f"# {path}:" in text, f"missing all-options comment for {path}"
+
+
+def test_all_options_color_accuracy_follows_the_request_default() -> None:
+    card = EXAMPLES / "all_options.toml"
+    assert "accuracy" not in _read_toml(card)["color"]  # type: ignore[operator]
+
+    tree = resolve_config(card).effective
+    assert not tree.process.loop_coupling_orders
+    assert tree.color.accuracy.value == "lc"
+
+    one_loop = resolve_config(
+        card,
+        overrides=(
+            'process.entries=[{ expression = "u u~ > Z g [QCD]" }]',
+            'evaluator.execution_mode="auto"',
+        ),
+    ).effective
+    assert one_loop.process.loop_coupling_orders == ("QCD",)
+    assert one_loop.color.accuracy.value == "full"
 
 
 def test_example_parameter_card_uses_serialized_ufo_pair_shape() -> None:
