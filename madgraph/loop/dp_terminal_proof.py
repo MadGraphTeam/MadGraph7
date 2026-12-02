@@ -61,6 +61,24 @@ def _inside(path, root):
 _LAUNCH_GENERATED = ('Source/run_card.inc', 'Source/param_card.inc')
 
 
+def _under(text, root):
+    """Path(text).is_relative_to(Path(root)) for normalized absolute path
+    strings: the same lexical test without building a Path per parent."""
+    return text == root or text.startswith(root.rstrip(os.sep) + os.sep)
+
+
+def _below(text, trees):
+    """Whether the normalized absolute path ``text`` is one of ``trees`` (a
+    set of such strings) or lies under one."""
+    while True:
+        if text in trees:
+            return True
+        parent = os.path.dirname(text)
+        if parent == text:
+            return False
+        text = parent
+
+
 def _launch_generated(path, export):
     return not path.exists() and path.resolve() in [
         (export / item).resolve() for item in _LAUNCH_GENERATED]
@@ -277,15 +295,17 @@ def _foreign_scan(export, directory, prefix, files):
     # Include lookup is stable during this read-only scan. Keep the folder in
     # the key so the same spelling in two search directories is checked twice.
     searched = set()
+    # Containment on resolved path strings: one Path per parent level, for
+    # every queued file and loop directory, dominated large exports.
+    inside, hidden = str(export), {str(tree) for tree in files.hidden}
     while pending:
         path = pending.pop()
         target = path.resolve()
-        _need(target.is_relative_to(export) and
-              files.hidden.isdisjoint((target, *target.parents)),
-              'Foreign source outside the scanned program')
         # Includes resolve relative to the referencing path as well.
         if (target, path.parent) in seen:
             continue
+        _need(_under(str(target), inside) and not _below(str(target), hidden),
+              'Foreign source outside the scanned program')
         seen.add((target, path.parent))
         if _launch_generated(target, export):
             continue
@@ -463,15 +483,20 @@ def _fks_build_inputs(export, directory, recipe_paths):
                   re.fullmatch(r'%s:(?: %s)+' % (objects, objects), line),
                   'Unknown Born support build input')
         rendered.add(providers.resolve())
-    excluded = [export / 'Source' / name for name in _TRUSTED_SOURCE_TREES]
+    # _inside(path, tree), with each tree and the export resolved only once.
+    excluded = {str((export / 'Source' / name).resolve()) for name in _TRUSTED_SOURCE_TREES}
+    inside, verbatim = str(export.resolve()), set()
     for path in recipe_paths:
-        if any(_inside(path, tree) for tree in excluded) or not path.is_file():
+        target = path.resolve()
+        if _below(str(target), excluded) or not path.is_file():
             continue
-        if path.resolve() in rendered:
+        if target in rendered or target in verbatim:
             continue
-        _need(_inside(path, export) and
+        _need(_under(str(target), inside) and
               sha256(path.read_bytes()).hexdigest() in _recipe_templates(),
               'Modified build recipe')
+        # Links to one recipe (every P* makefile) are read once.
+        verbatim.add(target)
     # The P* makefile includes proc_characteristics before make_opts; its
     # generated settings must not assign any variable that the recipes read.
     recipes = '\n'.join(text.read_text() for text in (subprocesses / 'makefile_fks_dir',
