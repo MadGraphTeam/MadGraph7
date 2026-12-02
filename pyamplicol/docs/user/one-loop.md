@@ -358,9 +358,10 @@ request that reaches a counterterm no declaration covers is refused
 
 The color accuracy is set as at tree level (`--color-accuracy lc`,
 `color.accuracy` in a run card, a `ColorConfig`), and a stated one is kept:
-drop the `accuracy = "lc"` of a card from `pyamplicol config template` or a
-tree-level card for full color
+for full color, drop the `accuracy = "lc"` of a tree-level card
 ([Helicities and color flows at one loop](#helicities-and-color-flows-at-one-loop)).
+The card from `pyamplicol config template` leaves the accuracy unset, so a
+one-loop card made from it is full color.
 
 - QED and joint QCD+QED corrections, and every request on the electroweak
   models, are full color only (`lc-electroweak-corrections`).
