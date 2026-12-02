@@ -121,7 +121,7 @@ def test_all_options_is_an_exhaustive_commented_registry_snapshot() -> None:
     assert active <= set(FIELD_REGISTRY)
     assert documented == set(FIELD_REGISTRY)
     commented_only = documented - active
-    assert _DEFAULT_ONLY_LEAVES <= commented_only
+    assert commented_only >= _DEFAULT_ONLY_LEAVES
     assert not {
         path
         for path in commented_only - _DEFAULT_ONLY_LEAVES
