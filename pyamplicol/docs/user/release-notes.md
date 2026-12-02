@@ -14,21 +14,20 @@ This page says, for each version, what to do when you upgrade, what is new,
 which values change and which requests are newly refused. It is the only page
 of the documentation that names versions.
 
-The published release is 1.0.3. Version 1.0.4 is the version of the `main`
-branch, which this documentation describes; it is not published.
+The published release is 1.0.4, which this documentation describes.
 
 | Version | On PyPI |
 |---|---|
-| [1.0.4](#104) | not published (the `main` branch) |
-| **[1.0.3](#103-release)** | **30 November 2026: the current release** |
+| **[1.0.4](#104)** | **2 December 2026: the current release** |
+| [1.0.3](#103-release) | 30 November 2026 |
 | [1.0.2](#102-release) | never published; contained in 1.0.3 |
 | [1.0.1](#101-release) | 17 October 2026 |
 | [1.0.0](#100-release) | 4 October 2026 |
 | [0.2.0](#020-release) | 3 September 2026 |
 | [0.1.4](#014-release) | 8 August 2026 |
 
-If you installed pyAmpliCol from PyPI, you are upgrading to 1.0.3: read
-[Upgrading to 1.0.3](#upgrading-to-103).
+If you installed pyAmpliCol from PyPI, you are upgrading to 1.0.4: read
+[Upgrading to 1.0.4](#upgrading-to-104).
 
 When you skip versions, read the sections of every version in between. Since
 1.0.2 an artifact (the generated process directory) is read only by the
@@ -40,8 +39,11 @@ upgrade.
 
 ## 1.0.4
 
-Version 1.0.4 is the version of the `main` branch and is not yet published:
-`pip install pyamplicol` installs 1.0.3.
+Version 1.0.4 is the current release: the source tag
+[`v1.0.4`](https://github.com/MadGraphTeam/pyamplicol/tree/v1.0.4) and the
+[PyPI release](https://pypi.org/project/pyamplicol/1.0.4/). Its platforms,
+dependencies and format versions are those of 1.0.3
+([Platforms, dependencies and validation](#platforms-dependencies-and-validation)).
 
 ### Upgrading to 1.0.4
 
@@ -96,7 +98,7 @@ sections included, forward to the new places.
 
 ## 1.0.3 release
 
-Version 1.0.3 is the current release: the source tag
+Version 1.0.3 was published on 30 November 2026: the source tag
 [`v1.0.3`](https://github.com/MadGraphTeam/pyamplicol/tree/v1.0.3) and the
 [PyPI release](https://pypi.org/project/pyamplicol/1.0.3/). Version 1.0.3
 contains 1.0.2,
