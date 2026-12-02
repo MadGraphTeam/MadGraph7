@@ -315,38 +315,20 @@ C ----------
       DO IHEL=1,NCOMB
         IF (GOODHEL(IHEL,HEL_INDEX) .OR.
      $      NTRY(HEL_INDEX) .LT. 2) THEN
-          IF (NTRY(HEL_INDEX).LT.2) THEN
-C for the first ps-point, check for helicities that give
-C identical matrix elements
-            call MATRIX_%(proc_prefix)s(P,NHEL(1,IHEL),FLAV_IDX,T)
-            DO I=0,NSQAMPSO
-                T_SAVE(IHEL,I,HEL_INDEX)=T(I)
-            ENDDO
-            T_IDENT(IHEL,HEL_INDEX)=-1
-            DO I=1,IHEL-1
-               IF (T(0).EQ.0D0) EXIT
-               IF (T_SAVE(I,0,HEL_INDEX).EQ.0D0) CYCLE
-                do j = 0, nsqampso
-                  IF (ABS(T(j)/T_SAVE(I,j,HEL_INDEX)-1D0)
-     $                .GT. 1D-12) goto 444
-                enddo
-                T_IDENT(IHEL,HEL_INDEX) = I
- 444            continue
-            ENDDO
-          ELSE
-            IF (T_IDENT(IHEL,HEL_INDEX).GT.0) THEN
-C if two helicity states are identical, dont recompute
+          IF (NTRY(HEL_INDEX).GE.2 .AND.
+     $        T_IDENT(IHEL,HEL_INDEX).GT.0) THEN
+C the mirror of an earlier helicity (every helicity negated): the
+C same |M|^2 at every point and in every frame, see
+C REALMIRROR%(proc_prefix)s
             DO I=0,NSQAMPSO
               T(I)=T_SAVE(T_IDENT(IHEL,HEL_INDEX),I,HEL_INDEX)
-              T_SAVE(IHEL,I,HEL_INDEX)=T(I)
             ENDDO
-            ELSE
-              CALL MATRIX_%(proc_prefix)s(P,NHEL(1,IHEL),FLAV_IDX,T)
-              DO I=0,NSQAMPSO
-                T_SAVE(IHEL,I,HEL_INDEX)=T(I)
-              ENDDO
-            ENDIF
+          ELSE
+            CALL MATRIX_%(proc_prefix)s(P,NHEL(1,IHEL),FLAV_IDX,T)
           ENDIF
+          DO I=0,NSQAMPSO
+            T_SAVE(IHEL,I,HEL_INDEX)=T(I)
+          ENDDO
 C add to the sum of helicities
 	  DO I=1,NSQAMPSO !keep loop from 1!!
              ANS(I)=ANS(I)+T(I)
@@ -357,8 +339,13 @@ C add to the sum of helicities
           ENDIF
         ENDIF
       ENDDO
+C for the first ps-point, every helicity was computed: pair the good
+C helicities with their mirrors, if all the pairs agree
+      IF (NTRY(HEL_INDEX).LT.2) CALL REALMIRROR%(proc_prefix)s(NHEL,
+     $     GOODHEL(1,HEL_INDEX),T_SAVE(1,0,HEL_INDEX),
+     $     T_IDENT(1,HEL_INDEX))
 C the diagram weights sum over the helicities computed after the
-C first point (good ones, not identical to an earlier one), also
+C first point (good ones, not the mirror of an earlier one), also
 C at the first point, so that they depend on P only
       IF (NTRY(HEL_INDEX).LT.2 .AND. get_real_diagram_weights) THEN
         real_amp2(:)=0d0
@@ -483,6 +470,84 @@ C
       DATA GOODHEL/THEL*.FALSE./
       DATA T_IDENT/THEL*-1/
       DATA HELREADY/HEL_CONFIGS*.FALSE./
+      END
+
+
+      SUBROUTINE REALMIRROR%(proc_prefix)s(NHEL,GOODHEL,T_SAVE,T_IDENT)
+C Helicity reuse of SMATRIX%(proc_prefix)s_SPLITORDERS(_VEC),
+C set from the |M|^2 of every helicity at one point (T_SAVE).
+C Only exact mirrors are paired: helicity IHEL gets
+C T_IDENT(IHEL) = J < IHEL when every helicity of J is the
+C opposite of the one of IHEL. For an amplitude that conserves
+C parity, the two have the same |M|^2 (summed over colours) at
+C every point and in every frame, massive legs included, whereas
+C two other helicities can agree at one point by accident (for a
+C massive vector, this need not hold after a boost).
+C The pairing is all or nothing: it is used only if every good
+C helicity has a good mirror with the same |M|^2 in every squared
+C split order, so that a process that violates parity (e.g.
+C through the Z couplings) keeps the full helicity sum.
+      IMPLICIT NONE
+      include 'nexternal.inc'
+      INTEGER     NCOMB
+      PARAMETER ( NCOMB=%(ncomb)d)
+      INTEGER NSQAMPSO
+      PARAMETER (NSQAMPSO=%(nSqAmpSplitOrders)d)
+C relative tolerance of a pair, and tolerance with respect to
+C the largest |M|^2 below which two rows count as equal
+C (rounding of the rows that vanish analytically)
+      REAL*8 TOLREL,TOLABS
+      PARAMETER (TOLREL=1D-10,TOLABS=1D-13)
+      INTEGER NHEL(NEXTERNAL,NCOMB),T_IDENT(NCOMB)
+      LOGICAL GOODHEL(NCOMB)
+      REAL*8 T_SAVE(NCOMB,0:NSQAMPSO)
+      INTEGER IHEL,J,K,I,MIRROR(NCOMB)
+      LOGICAL PAIRED
+      REAL*8 TMAX,D
+      TMAX=0D0
+      DO IHEL=1,NCOMB
+        T_IDENT(IHEL)=-1
+        IF (GOODHEL(IHEL)) THEN
+          DO I=1,NSQAMPSO
+            TMAX=MAX(TMAX,ABS(T_SAVE(IHEL,I)))
+          ENDDO
+        ENDIF
+      ENDDO
+      PAIRED=.TRUE.
+      DO IHEL=1,NCOMB
+        MIRROR(IHEL)=0
+        IF (.NOT.GOODHEL(IHEL)) CYCLE
+        DO J=1,NCOMB
+          DO K=1,NEXTERNAL
+            IF (NHEL(K,J).NE.-NHEL(K,IHEL)) GOTO 10
+          ENDDO
+          MIRROR(IHEL)=J
+          EXIT
+ 10       CONTINUE
+        ENDDO
+        J=MIRROR(IHEL)
+        IF (J.EQ.0 .OR. J.EQ.IHEL) THEN
+          PAIRED=.FALSE.
+        ELSEIF (.NOT.GOODHEL(J)) THEN
+C a mirror that vanished exactly: fine if this row vanishes
+C up to rounding as well (it is then computed, not paired)
+          MIRROR(IHEL)=IHEL
+          DO I=1,NSQAMPSO
+            IF (ABS(T_SAVE(IHEL,I)).GT.TOLABS*TMAX) PAIRED=.FALSE.
+          ENDDO
+        ELSE
+          DO I=1,NSQAMPSO
+            D=ABS(T_SAVE(IHEL,I)-T_SAVE(J,I))
+            IF (D.GT.TOLREL*(ABS(T_SAVE(IHEL,I))+ABS(T_SAVE(J,I)))
+     $          .AND. D.GT.TOLABS*TMAX) PAIRED=.FALSE.
+          ENDDO
+        ENDIF
+      ENDDO
+      IF (.NOT.PAIRED) RETURN
+      DO IHEL=1,NCOMB
+        IF (GOODHEL(IHEL) .AND. MIRROR(IHEL).LT.IHEL)
+     $       T_IDENT(IHEL)=MIRROR(IHEL)
+      ENDDO
       END
 
 
