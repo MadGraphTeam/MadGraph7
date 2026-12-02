@@ -347,7 +347,9 @@ _COMPILED_MODEL_ENDING = ".pyAmplicol-model.json"
 _COMPILED_MODEL_ENDINGS = (".pyamplicol-model.json", ".compiled-model.json")
 
 
-def _write_compiled_model(writer: Callable[[Path], object], target: Path) -> Path:
+def _write_compiled_model(
+    writer: Callable[[Path], os.PathLike[str] | str], target: Path
+) -> Path:
     """Write a compiled model with ``writer`` (the payload's ``write``, which
     adds the file ending ``.pyAmplicol-model.json`` unless ``target`` ends in
     exactly that spelling) to ``target``, adding the ending only when the name
