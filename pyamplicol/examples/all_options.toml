@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: 0BSD
 # Exhaustive TOML schema-v1 reference. Every current registry leaf is active,
-# except virtual-only settings that this tree card cannot combine; those are
-# commented example assignments directly below their descriptions.
+# except virtual-only settings that this tree card cannot combine and
+# color.accuracy, which is left to its default; those are commented example
+# assignments directly below their descriptions.
 # This card is for resolution/documentation, not as a recommended physics run.
 
 # action: Required command action. Choices are generate, evaluate, benchmark,
@@ -183,7 +184,10 @@ alpha0_conversion_parameter = "eCoup_DGmua0_UV_EW"
 # strict-lc/strict-nlc the formal 1/N_c expansion (leading degree, or three
 # degrees); one-loop lc/nlc are the loop engine's formal-N_c projection, and
 # one-loop requests refuse strict-lc/strict-nlc and color.graded.
-accuracy = "lc"
+# This card does not set it, so the default applies: lc for this tree request,
+# full color if the card is turned into a one-loop request. Uncomment the line
+# below to state an accuracy; a stated one is kept at one loop too.
+# accuracy = "lc"
 # color.contraction: "auto", "direct" or "symmetric-group-fft". Default auto:
 # exact FFT where the plan supports it (NLC/full with recurrence or on-the-fly
 # execution), direct contraction otherwise. This card sets direct.
