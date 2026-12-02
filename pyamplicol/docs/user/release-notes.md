@@ -14,10 +14,12 @@ This page says, for each version, what to do when you upgrade, what is new,
 which values change and which requests are newly refused. It is the only page
 of the documentation that names versions.
 
-The published release is 1.0.4, which this documentation describes.
+The published release is 1.0.4. This documentation describes the `main`
+branch, which differs from 1.0.4 as listed under [After 1.0.4](#after-104).
 
 | Version | On PyPI |
 |---|---|
+| [After 1.0.4](#after-104) | not published (the `main` branch) |
 | **[1.0.4](#104)** | **2 December 2026: the current release** |
 | [1.0.3](#103-release) | 30 November 2026 |
 | [1.0.2](#102-release) | never published; contained in 1.0.3 |
@@ -36,6 +38,16 @@ upgrade.
 
 1. TOC
 {:toc}
+
+## After 1.0.4
+
+The `main` branch differs from 1.0.4 in one point and is not published:
+`pip install pyamplicol` installs 1.0.4.
+
+- **The run-card template.** The card written by `pyamplicol config template`
+  no longer states `accuracy = "lc"`; the line is there, commented out. A
+  one-loop card made from the template is full color, the one-loop default; a
+  tree card made from it is leading color, as before.
 
 ## 1.0.4
 
