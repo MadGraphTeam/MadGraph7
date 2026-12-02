@@ -333,6 +333,10 @@ class Dialect:
         '''The text one copy of an external wavefunction turns into.'''
         return self.apply_args(line, [wav.args])
 
+    def render_internal(self, line, wav):
+        '''The text one copy of an internal wavefunction turns into.'''
+        return self.apply_args(line, [wav.args])
+
     # -- the amplitude split (P1N) -------------------------------------------
     def render_amplitudes(self, line, new_amps, gauge, amp_splt):
         '''The whole text one amplitude call turns into once unfolded over the
@@ -568,6 +572,10 @@ class CppDialect(Dialect):
 
     _AMP_TAG = re.compile(r'//\s*HRAMP\s+(\d+)(?:\s+(\d+(?:,\d+)*))?'
                           r'(?:\s+flv=(0x[0-9a-fA-F]+))?')
+    # the grouped flavours an internal wavefunction is needed for, when not all
+    # of them: the exporter writes it after the call (MadMatrix
+    # super_get_matrix_element_calls), see render_internal
+    _WF_TAG = re.compile(r'\s*//\s*HRWF\s+flv=(0x[0-9a-fA-F]+)')
     # the runtime test of a grouped flavour mask of one 64-bit word
     FLAVOUR_GUARD = 'if( ( 0x%xULL >> iflavor ) & 0x1ULL ) {'
 
@@ -987,6 +995,25 @@ class CppDialect(Dialect):
             out = ['%s%s' % (indent, guard)] + \
                   ['  ' + text for text in out] + ['%s}' % indent]
         return '\n'.join(out) + '\n'
+
+    def render_internal(self, line, wav):
+        '''One copy of an internal wavefunction. In a flavour-merged process a
+        wavefunction that only some flavours need (flv= on its //HRWF tag, the
+        OR of the masks of the amplitudes and wavefunctions it feeds) is
+        guarded with their mask, every copy, as the plain calls guard it: the
+        amplitudes that read it are skipped at the other flavours anyway, and
+        without the guard the recycled block computed every wavefunction of
+        the union at every flavour (d d~ > w+ s c~ of p p > w+ j j: 1.25x the
+        time of its dedicated matrix element).'''
+        match = self._WF_TAG.search(line)
+        if not match:
+            return self.apply_args(line, [wav.args])
+        text = self.apply_args(line[:match.start()] + line[match.end():], [wav.args])
+        mask = match.group(1)
+        nwords = max(1, (len(mask) - 2 + 15) // 16)
+        indent = re.match(r'\s*', text).group(0)
+        return '%s%s\n  %s\n%s}' % (indent, self.flavour_guard(int(mask, 16), nwords),
+                                     text, indent)
 
     def render_external(self, line, wav):
         '''One copy of an external: the call, then -- under crossing -- the NSF
@@ -1688,7 +1715,7 @@ class HelicityRecycler():
         if nature == 'internal':
             new_objs = Internal.generate_wavfuncs(line, self.dag)
             for obj in new_objs:
-                obj.line = self.dialect.apply_args(line, [obj.args])
+                obj.line = self.dialect.render_internal(line, obj)
                 obj.linkdag = []
                 for name in obj.args:
                     if name in name2dep:

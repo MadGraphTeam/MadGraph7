@@ -452,6 +452,39 @@ class TestCppDialect(unittest.TestCase):
             self.AMPLITUDE, [FakeAmp(1, args)], gauge='U', amp_splt=False)
         self.assertNotIn('iflavor', plain)
 
+    def test_a_masked_wavefunction_is_guarded_every_copy(self):
+        """An internal wavefunction only some merged flavours need carries
+        their mask on a //HRWF tag after the call, and each of its copies is
+        rendered under the guard the plain calls use, the tag dropped; one
+        without a tag is the call alone, as before."""
+
+        class FakeWav(object):
+            def __init__(self, args):
+                self.args = args
+
+        args = self.dialect.arguments(self.CURRENT)
+        plain = self.dialect.render_internal(self.CURRENT, FakeWav(args))
+        self.assertEqual(plain, self.CURRENT)
+        line = self.CURRENT + ' //HRWF flv=0xa88'
+        rendered = self.dialect.render_internal(line, FakeWav(args)).split('\n')
+        self.assertEqual(rendered[0].strip(),
+                         'if( ( 0xa88ULL >> iflavor ) & 0x1ULL ) {')
+        self.assertEqual(rendered[1].strip(), self.CURRENT.strip())
+        self.assertEqual(rendered[-1].strip(), '}')
+        self.assertEqual(len(rendered), 3)
+        self.assertNotIn('HRWF', '\n'.join(rendered))
+        # the arguments of the copy, not those of the original line
+        copy = list(args)
+        copy[0] = 'aloha_obj[9]'
+        self.assertIn('( aloha_obj[9],', self.dialect.render_internal(line, FakeWav(copy)))
+        # a mask of several words keeps its words
+        mask = (1 << 3) | (1 << 70)
+        text = hel_recycle.CppDialect.flavour_mask_text(mask, 2)
+        rendered = self.dialect.render_internal(self.CURRENT + ' //HRWF flv=' + text,
+                                                FakeWav(args))
+        self.assertEqual(rendered.split('\n')[0].strip(),
+                         hel_recycle.CppDialect.flavour_guard(mask, 2))
+
     def test_a_mask_of_more_than_64_flavour_groups_is_several_words(self):
         """A subprocess of more than 64 flavour groups (p p > j j j j QCD=0:
         116 in q q~ > q q q~ q~) has masks of several 64-bit words: the tag
