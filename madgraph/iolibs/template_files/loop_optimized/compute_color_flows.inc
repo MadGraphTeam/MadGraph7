@@ -1235,6 +1235,17 @@ C     (matrix_standalone_msP_v4.inc / msF).
       DOUBLE PRECISION BEAMPOL(2)
       COMMON/TO_BEAMPOL/BEAMPOL
 
+C     Legs of the density matrix, read by the PS point precision
+C     improvement (improve_ps.f): the leg absorbing the momentum
+C     conservation residual must not be one of them, otherwise
+C     HELAS can see a ~1e-15 p_T on a leg along z and twist its
+C     helicity frame by a random azimuth. 
+C     DENS_NPOS=0 outside GET_DENSITY (zero-filled common block) = 
+C     no constraint.
+
+      INTEGER DENS_NPOS, DENS_POS(NEXTERNAL)
+      COMMON/%(proc_prefix)sDENSITY_POS/DENS_NPOS, DENS_POS
+
 C
 C     local
 C
@@ -1246,7 +1257,12 @@ c     Maybe should be a .or. ?
         call UPDATE_AS_PARAM2(SCALE2, ALPHAS)
       ENDIF
 
+      DENS_NPOS = MIN(N_CHANGING, NEXTERNAL)
+      DO I = 1, DENS_NPOS
+        DENS_POS(I) = POS(I)
+      ENDDO
       CALL %(proc_prefix)sSLOOPMATRIX(P, AUX)
+      DENS_NPOS = 0
 
       do I = 1, N_COMB*(N_COMB+1)/2
         INTER(I) = 0D0
