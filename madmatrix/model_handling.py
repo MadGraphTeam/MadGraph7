@@ -4555,8 +4555,8 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
         # same guard (its table is not cleared between pages: once an
         # amplitude is skipped, its stale entry must not be read). The
         # wavefunction masks go on a //HRWF tag after the call, and the recycler
-        # guards every copy of the wavefunction with it
-        # (hel_recycle.CppDialect.render_internal): without them the recycled
+        # puts all the copies of the wavefunction under one guard with it
+        # (hel_recycle.CppDialect.internal_guard): without them the recycled
         # block computed every wavefunction of the union at every flavour.
         diag_group_mask, wf_group_mask = self._compute_group_masks(matrix_element)
 
