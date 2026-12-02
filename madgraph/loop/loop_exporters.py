@@ -2863,6 +2863,7 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         """Promote only complete rendered proofs; otherwise restore dense bytes."""
         pending = getattr(self, '_dp_terminal_pending', {})
         self._dp_terminal_pending = {}
+        fks_inventories = {}
         for directory, (prefix, expected) in sorted(pending.items()):
             original, proposals, selected = {}, {}, set()
             accepted = False
@@ -2887,7 +2888,8 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
                 for filename, source in proposals.items():
                     with open(filename, 'wb') as stream:
                         stream.write(source)
-                accepted = validate_dp_terminal_wavefunctions(directory, prefix, expected)
+                accepted = validate_dp_terminal_wavefunctions(
+                    directory, prefix, expected, _fks_inventories=fks_inventories)
             except (ImportError, OSError, ValueError, KeyError, TypeError):
                 accepted = False
             finally:

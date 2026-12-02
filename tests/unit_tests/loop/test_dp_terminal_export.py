@@ -212,7 +212,8 @@ class DPTerminalFinalizeTest(unittest.TestCase):
         exporter = object.__new__(Exporter)
         exporter._dp_terminal_pending = {str(directory): ('TEST_', EXPECTED)}
         module = types.ModuleType('madgraph.loop.dp_terminal_proof')
-        module.validate_dp_terminal_wavefunctions = validator
+        module.validate_dp_terminal_wavefunctions = (
+            lambda directory, prefix, expected, **kwargs: validator(directory, prefix, expected))
         with patch.dict(sys.modules, {'madgraph.loop.dp_terminal_proof': module}):
             exporter.finalize_dp_terminal_updates()
         self.assertEqual(exporter._dp_terminal_pending, {})
