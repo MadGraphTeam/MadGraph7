@@ -46,7 +46,7 @@ pinned 1.97.1), a C/C++ toolchain, `make`, `m4`, `git` and network access
 ([guide](https://madgraph.org/pyamplicol/user/installation/)):
 
 ```sh
-git clone --branch v1.0.3 --depth 1 https://github.com/MadGraphTeam/pyamplicol.git
+git clone --branch v1.0.4 --depth 1 https://github.com/MadGraphTeam/pyamplicol.git
 cd pyamplicol
 python -m pip install .                                                # macOS
 python -m pip install . --config-settings pyamplicol.host-wheel=true   # Linux
