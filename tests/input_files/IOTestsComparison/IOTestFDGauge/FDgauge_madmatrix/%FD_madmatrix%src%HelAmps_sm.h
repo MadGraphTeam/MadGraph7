@@ -1276,8 +1276,8 @@ namespace madmatrix
              const ALOHAOBJ  & F2,
              const FLV_COUPLING_VIEW &MCOUP,
              const fptype Ccoeff,
-             const fptype & M3,
-             const fptype & W3,
+             const fptype_denom & dM3,
+             const fptype_denom & dW3,
              ALOHAOBJ  & V3 ) ALWAYS_INLINE;
 
   //--------------------------------------------------------------------------
@@ -1289,8 +1289,8 @@ namespace madmatrix
            const ALOHAOBJ  & F2,
            const FLV_COUPLING_VIEW &MCOUP,
            const fptype Ccoeff,
-           const fptype & M3,
-           const fptype & W3,
+           const fptype_denom & dM3,
+           const fptype_denom & dW3,
            ALOHAOBJ  & V3 ) ALWAYS_INLINE;
 
   //--------------------------------------------------------------------------
@@ -1303,8 +1303,8 @@ namespace madmatrix
              const fptype Ccoeff1,
              const FLV_COUPLING_VIEW &MCOUP2,
              const fptype Ccoeff2,
-             const fptype & M3,
-             const fptype & W3,
+             const fptype_denom & dM3,
+             const fptype_denom & dW3,
              ALOHAOBJ  & V3 ) ALWAYS_INLINE;
 
   //--------------------------------------------------------------------------
@@ -1339,8 +1339,8 @@ namespace madmatrix
            const ALOHAOBJ  & V3,
            const FLV_COUPLING_VIEW &MCOUP,
            const fptype Ccoeff,
-           const fptype & M2,
-           const fptype & W2,
+           const fptype_denom & dM2,
+           const fptype_denom & dW2,
            ALOHAOBJ  & F2 ) ALWAYS_INLINE;
 
   //--------------------------------------------------------------------------
@@ -1363,8 +1363,8 @@ namespace madmatrix
            const ALOHAOBJ  & F2,
            const FLV_COUPLING_VIEW &MCOUP,
            const fptype Ccoeff,
-           const fptype & M3,
-           const fptype & W3,
+           const fptype_denom & dM3,
+           const fptype_denom & dW3,
            ALOHAOBJ  & V3 ) ALWAYS_INLINE;
 
   //--------------------------------------------------------------------------
@@ -1893,14 +1893,16 @@ namespace madmatrix
              const ALOHAOBJ  & F2,
              const FLV_COUPLING_VIEW &MCOUP,
              const fptype Ccoeff,
-             const fptype & M3,
-             const fptype & W3,
+             const fptype_denom & dM3,
+             const fptype_denom & dW3,
              ALOHAOBJ  & V3 )
   {
     mgDebug( 0, __FUNCTION__ );
     const cxtype_amp_sv* wF1 = W_ACCESS::kernelAccessConst( F1.w );
     const cxtype_amp_sv* wF2 = W_ACCESS::kernelAccessConst( F2.w );
     cxtype_sv COUP;
+    [[maybe_unused]] const fptype M3 = static_cast<fptype>( dM3 );
+    [[maybe_unused]] const fptype W3 = static_cast<fptype>( dW3 );
     cxtype_amp_sv* wV3 = W_ACCESS::kernelAccess( V3.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
     const cxtype_amp_sv cI = cxmake( 0., 1. );
@@ -1930,7 +1932,7 @@ namespace madmatrix
       return;
     }
     COUP = C_ACCESS::kernelAccessConst( MCOUP.value + C_ACCESS::flv_stride*flv_index1 );
-    const cxtype_amp_sv denom = madmatrix::denom_timelike( Ccoeff, COUP, dP3, M3, W3 );
+    const cxtype_amp_sv denom = madmatrix::denom_timelike( Ccoeff, COUP, dP3, dM3, dW3 );
     wV3[0] = denom * ( -cI ) * ( wF2[2] * wF1[0] + wF2[3] * wF1[1] + wF2[0] * wF1[2] + wF2[1] * wF1[3] );
     wV3[1] = denom * ( -cI ) * ( -wF2[3] * wF1[0] - wF2[2] * wF1[1] + wF2[1] * wF1[2] + wF2[0] * wF1[3] );
     wV3[2] = denom * ( -cI ) * ( -cI * ( wF2[3] * wF1[0] + wF2[0] * wF1[3] ) + cI * ( wF2[2] * wF1[1] + wF2[1] * wF1[2] ) );
@@ -1955,14 +1957,16 @@ namespace madmatrix
            const ALOHAOBJ  & F2,
            const FLV_COUPLING_VIEW &MCOUP,
            const fptype Ccoeff,
-           const fptype & M3,
-           const fptype & W3,
+           const fptype_denom & dM3,
+           const fptype_denom & dW3,
            ALOHAOBJ  & V3 )
   {
     mgDebug( 0, __FUNCTION__ );
     const cxtype_amp_sv* wF1 = W_ACCESS::kernelAccessConst( F1.w );
     const cxtype_amp_sv* wF2 = W_ACCESS::kernelAccessConst( F2.w );
     cxtype_sv COUP;
+    [[maybe_unused]] const fptype M3 = static_cast<fptype>( dM3 );
+    [[maybe_unused]] const fptype W3 = static_cast<fptype>( dW3 );
     cxtype_amp_sv* wV3 = W_ACCESS::kernelAccess( V3.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
     const cxtype_amp_sv cI = cxmake( 0., 1. );
@@ -1992,7 +1996,7 @@ namespace madmatrix
       return;
     }
     COUP = C_ACCESS::kernelAccessConst( MCOUP.value + C_ACCESS::flv_stride*flv_index1 );
-    const cxtype_amp_sv denom = madmatrix::denom_timelike( Ccoeff, COUP, dP3, M3, W3 );
+    const cxtype_amp_sv denom = madmatrix::denom_timelike( Ccoeff, COUP, dP3, dM3, dW3 );
     wV3[0] = denom * ( -cI ) * ( wF2[0] * wF1[2] + wF2[1] * wF1[3] );
     wV3[1] = denom * ( -cI ) * ( wF2[1] * wF1[2] + wF2[0] * wF1[3] );
     wV3[2] = denom * ( -cI ) * ( +cI * ( wF2[1] * wF1[2] ) - cI * ( wF2[0] * wF1[3] ) );
@@ -2018,8 +2022,8 @@ namespace madmatrix
              const fptype Ccoeff1,
              const FLV_COUPLING_VIEW &MCOUP2,
              const fptype Ccoeff2,
-             const fptype & M3,
-             const fptype & W3,
+             const fptype_denom & dM3,
+             const fptype_denom & dW3,
              ALOHAOBJ  & V3 )
   {
     mgDebug( 0, __FUNCTION__ );
@@ -2027,6 +2031,8 @@ namespace madmatrix
     const cxtype_amp_sv* wF2 = W_ACCESS::kernelAccessConst( F2.w );
     cxtype_sv COUP1;
     cxtype_sv COUP2;
+    [[maybe_unused]] const fptype M3 = static_cast<fptype>( dM3 );
+    [[maybe_unused]] const fptype W3 = static_cast<fptype>( dW3 );
     cxtype_amp_sv* wV3 = W_ACCESS::kernelAccess( V3.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
     const cxtype_amp_sv cI = cxmake( 0., 1. );
@@ -2061,12 +2067,12 @@ namespace madmatrix
     else { COUP1 = C_ACCESS::kernelAccessConst( MCOUP1.value + C_ACCESS::flv_stride*flv_sel1 ); }
     if(flv_sel2 == -1) { COUP2 = cxzero_sv(); }
     else { COUP2 = C_ACCESS::kernelAccessConst( MCOUP2.value + C_ACCESS::flv_stride*flv_sel2 ); }
-    const cxtype_amp_sv denom1 = madmatrix::denom_timelike( Ccoeff1, COUP1, dP3, M3, W3 );
+    const cxtype_amp_sv denom1 = madmatrix::denom_timelike( Ccoeff1, COUP1, dP3, dM3, dW3 );
     wV3[0] = wV3[0] + denom1 * ( -cI ) * ( wF2[0] * wF1[2] + wF2[1] * wF1[3] );
     wV3[1] = wV3[1] + denom1 * ( -cI ) * ( wF2[1] * wF1[2] + wF2[0] * wF1[3] );
     wV3[2] = wV3[2] + denom1 * ( -cI ) * ( +cI * ( wF2[1] * wF1[2] ) - cI * ( wF2[0] * wF1[3] ) );
     wV3[3] = wV3[3] + denom1 * ( -cI ) * ( wF2[0] * wF1[2] - wF2[1] * wF1[3] );
-    const cxtype_amp_sv denom2 = madmatrix::denom_timelike( Ccoeff2, COUP2, dP3, M3, W3 );
+    const cxtype_amp_sv denom2 = madmatrix::denom_timelike( Ccoeff2, COUP2, dP3, dM3, dW3 );
     wV3[0] = wV3[0] + denom2 * ( -cI ) * ( wF2[2] * wF1[0] + wF2[3] * wF1[1] );
     wV3[1] = wV3[1] + denom2 * ( -cI ) * ( -wF2[3] * wF1[0] - wF2[2] * wF1[1] );
     wV3[2] = wV3[2] + denom2 * ( -cI ) * ( -cI * ( wF2[3] * wF1[0] ) + cI * ( wF2[2] * wF1[1] ) );
@@ -2174,14 +2180,16 @@ namespace madmatrix
            const ALOHAOBJ  & V3,
            const FLV_COUPLING_VIEW &MCOUP,
            const fptype Ccoeff,
-           const fptype & M2,
-           const fptype & W2,
+           const fptype_denom & dM2,
+           const fptype_denom & dW2,
            ALOHAOBJ  & F2 )
   {
     mgDebug( 0, __FUNCTION__ );
     const cxtype_amp_sv* wF1 = W_ACCESS::kernelAccessConst( F1.w );
     const cxtype_amp_sv* wV3 = W_ACCESS::kernelAccessConst( V3.w );
     cxtype_sv COUP;
+    [[maybe_unused]] const fptype M2 = static_cast<fptype>( dM2 );
+    [[maybe_unused]] const fptype W2 = static_cast<fptype>( dW2 );
     cxtype_amp_sv* wF2 = W_ACCESS::kernelAccess( F2.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
     const cxtype_amp_sv cI = cxmake( 0., 1. );
@@ -2207,7 +2215,7 @@ namespace madmatrix
     COUP = C_ACCESS::kernelAccessConst( MCOUP.value + C_ACCESS::flv_stride*flv_index1 );
     constexpr fptype_amp one( 1. );
     constexpr fptype_denom oned( 1. );
-    const cxtype_amp_sv denom = madmatrix::denom_timelike( Ccoeff, COUP, dP2, M2, W2 );
+    const cxtype_amp_sv denom = madmatrix::denom_timelike( Ccoeff, COUP, dP2, dM2, dW2 );
     wF2[0] = denom * cI * ( wF1[0] * ( P2[0] * ( wV3[0] + wV3[3] ) + ( P2[1] * ( -one ) * ( wV3[1] + cI * wV3[2] ) + ( P2[2] * ( +cI * wV3[1] - wV3[2] ) - P2[3] * ( wV3[0] + wV3[3] ) ) ) ) + wF1[1] * ( P2[0] * ( wV3[1] - cI * wV3[2] ) + ( P2[1] * ( -wV3[0] + wV3[3] ) + ( P2[2] * ( +cI * wV3[0] - cI * wV3[3] ) + P2[3] * ( -wV3[1] + cI * wV3[2] ) ) ) ) );
     wF2[1] = denom * cI * ( wF1[0] * ( P2[0] * ( wV3[1] + cI * wV3[2] ) + ( P2[1] * ( -one ) * ( wV3[0] + wV3[3] ) + ( P2[2] * ( -one ) * ( +cI * ( wV3[0] + wV3[3] ) ) + P2[3] * ( wV3[1] + cI * wV3[2] ) ) ) ) + wF1[1] * ( P2[0] * ( wV3[0] - wV3[3] ) + ( P2[1] * ( -wV3[1] + cI * wV3[2] ) + ( P2[2] * ( -one ) * ( +cI * wV3[1] + wV3[2] ) + P2[3] * ( wV3[0] - wV3[3] ) ) ) ) );
     wF2[2] = denom * -cI * M2 * ( wF1[0] * ( -one ) * ( wV3[0] + wV3[3] ) + wF1[1] * ( -wV3[1] + cI * wV3[2] ) );
@@ -2274,14 +2282,16 @@ namespace madmatrix
            const ALOHAOBJ  & F2,
            const FLV_COUPLING_VIEW &MCOUP,
            const fptype Ccoeff,
-           const fptype & M3,
-           const fptype & W3,
+           const fptype_denom & dM3,
+           const fptype_denom & dW3,
            ALOHAOBJ  & V3 )
   {
     mgDebug( 0, __FUNCTION__ );
     const cxtype_amp_sv* wF1 = W_ACCESS::kernelAccessConst( F1.w );
     const cxtype_amp_sv* wF2 = W_ACCESS::kernelAccessConst( F2.w );
     cxtype_sv COUP;
+    [[maybe_unused]] const fptype M3 = static_cast<fptype>( dM3 );
+    [[maybe_unused]] const fptype W3 = static_cast<fptype>( dW3 );
     cxtype_amp_sv* wV3 = W_ACCESS::kernelAccess( V3.w );
     cxtype_amp_sv CZERO = cxzero_sv<cxtype_amp_sv>(); 
     const cxtype_amp_sv cI = cxmake( 0., 1. );
@@ -2311,7 +2321,7 @@ namespace madmatrix
       return;
     }
     COUP = C_ACCESS::kernelAccessConst( MCOUP.value + C_ACCESS::flv_stride*flv_index1 );
-    const cxtype_amp_sv denom = madmatrix::denom_timelike( Ccoeff, COUP, dP3, M3, W3 );
+    const cxtype_amp_sv denom = madmatrix::denom_timelike( Ccoeff, COUP, dP3, dM3, dW3 );
     wV3[0] = denom * ( -cI ) * ( wF2[2] * wF1[0] + wF2[3] * wF1[1] );
     wV3[1] = denom * ( -cI ) * ( -wF2[3] * wF1[0] - wF2[2] * wF1[1] );
     wV3[2] = denom * ( -cI ) * ( -cI * ( wF2[3] * wF1[0] ) + cI * ( wF2[2] * wF1[1] ) );

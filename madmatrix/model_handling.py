@@ -168,6 +168,12 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
 
     propagator_parameters = {}
 
+    @staticmethod
+    def is_denom_mass(format, name):
+        """Real mass/width argument: d<name> at denominator precision, <name> in the body."""
+        # FP32 M in P^2 - M^2 shifts a zero-width pole (v: vbs_wwjj_fd 1.5e-2).
+        return format == 'double' and re.fullmatch(r'[MW]\d+', name) is not None
+
     def define_argument_list(self, couplings=None):
         args = super().define_argument_list(couplings)
         args.extend(('double', name) for name in self.model_parameter_args())
@@ -252,6 +258,9 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
             else:
                 type = self.type2def[format] + ' ' + self.type2def['aloha_ref']
                 list_arg = ''
+                if self.is_denom_mass(format, argname):
+                    type = 'fptype_denom ' + self.type2def['aloha_ref']
+                    argname = 'd' + argname
             if argname.startswith('COUP'):
                 type = self.type2def['double'] # AV from cxtype_sv to fptype array (running alphas #373)
                 if 'M' in self.tag:
@@ -340,6 +349,8 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
                     out.write('    cxtype_sv %s;\n' % name )
                 else:
                     out.write('    const cxtype_sv %s = C_ACCESS::kernelAccessConst( all%s );\n' % ( name, name ) )
+            if self.is_denom_mass(type, name):
+                out.write('    [[maybe_unused]] const fptype %s = static_cast<fptype>( d%s );\n' % ( name, name ) )
         if not self.offshell:
             vname = 'vertex'
             access = 'A_ACCESS'
@@ -1001,8 +1012,9 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
             if name in running:
                 return 'static_cast<cxtype_denom_sv>(static_cast<cxtype_sv>(%s))' % name
             if re.fullmatch(r'[MW]\d+', name):
-                dtype = 'cxtype_denom_sv' if aloha.complex_mass and name.startswith('M') else 'fptype_denom'
-                return 'static_cast<%s>(%s)' % (dtype, name)
+                if aloha.complex_mass and name.startswith('M'):
+                    return 'static_cast<cxtype_denom_sv>(%s)' % name
+                return 'd' + name
             parameter_type = self.model_parameter_types.get(model_parameter_name(name))
             if parameter_type:
                 return 'static_cast<%s>(%s)' % (
@@ -1022,7 +1034,7 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
         parents = [i for i in range(1, 4) if i != self.outgoing]
         signs = self.get_momentum_conservation_sign()
         arguments = ['%s%d.pvec' % (self.particles[i-1], i) for i in parents]
-        arguments += ['M%d' % self.outgoing, 'W%d' % self.outgoing]
+        arguments += ['dM%d' % self.outgoing, 'dW%d' % self.outgoing]
         arguments += ['-1.' if signs[i-1] == '-' else '1.' for i in parents]
         return 'madmatrix::virtuality_sum2( dP%d, %s )' % (
             self.outgoing, ', '.join(arguments))
@@ -1227,7 +1239,7 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
                     if arith_doubleexpansion:
                         out.write('\n#ifndef MADARITH_DOUBLEEXPANSION\n')
                     # complex-mass scheme: M is complex and carries the width
-                    mass = 'M%(i)s' % mydict if aloha.complex_mass else 'M%(i)s, W%(i)s' % mydict
+                    mass = 'M%(i)s' % mydict if aloha.complex_mass else 'dM%(i)s, dW%(i)s' % mydict
                     if (not arith_doubleexpansion and not aloha.loop_mode
                             and not fd_gauge and not aloha.complex_mass
                             and tuple(self.routine.spins) == (3, 3, 3)):
@@ -1444,7 +1456,8 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
         data['addon'] = ''.join(self.tag) + '_%s' % self.offshell
 
         # how to call the routine
-        argument = [name for format, name in self.define_argument_list(new_couplings)]
+        argument = ['d' + name if self.is_denom_mass(format, name) else name
+                    for format, name in self.define_argument_list(new_couplings)]
         index = argument.index('COUP1')
         data['before_coup'] = ','.join(' ' + arg for arg in argument[:index])
         data['after_coup'] = ','.join(argument[index + len(lor_names) + 1:])
@@ -2406,17 +2419,17 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
             # members cannot express
             def slot(param, prefix):
                 if param.endswith(IMAG_SLOT):
-                    return '(fptype)%s%s.imag()' % (prefix, param[:-len(IMAG_SLOT)])
+                    return '(fptype_denom)%s%s.imag()' % (prefix, param[:-len(IMAG_SLOT)])
                 if param + IMAG_SLOT in params:
-                    return '(fptype)%s%s.real()' % (prefix, param)
-                return '(fptype)%s%s' % (prefix, param)
-            replace_dict['cipdassign'] = 'const fptype tIPD[nIPD] = { %s };\n    setIndependentParams( tIPD );' \
+                    return '(fptype_denom)%s%s.real()' % (prefix, param)
+                return '(fptype_denom)%s%s' % (prefix, param)
+            replace_dict['cipdassign'] = 'const fptype_denom tIPD[nIPD] = { %s };\n    setIndependentParams( tIPD );' \
                                          % ', '.join(slot(p, 'm_pars->') for p in params)
         elif len(params) > 0:
             replace_dict['cipdassign'] = ('static constexpr double Parameters::* const cIPD_members[nIPD] = {\n'
                                            '      &Parameters::' + ',\n      &Parameters::'.join(params) + '\n'
                                            '    };\n'
-                                           '    fptype tIPD[nIPD];\n'
+                                           '    fptype_denom tIPD[nIPD];\n'
                                            '    gatherFptype( m_pars.get(), cIPD_members, tIPD );\n'
                                            '    setIndependentParams( tIPD );')
         else:
@@ -2539,7 +2552,7 @@ class OneProcessExporterMadMatrix(export_mg7.OneProcessExporterMG7):
         # (CDPF_ACCESS is HostAccessCouplings on the CPU, see calculate_jamps)
         ('const FLV_COUPLING_ARRAY<nDPF, nMF, HostAccessCouplings::flv_stride>&'
          ' flvCOUPs_dep', 'flvCOUPs_dep'),
-        ('const fptype* cIPD', 'cIPD'),
+        ('const fptype_denom* cIPD', 'cIPD'),
         ('const short ( *cFlavors )[npar]', 'cFlavors'),
         ('const fptype cBWCUTOFF', 'cBWCUTOFF'),
     ]
