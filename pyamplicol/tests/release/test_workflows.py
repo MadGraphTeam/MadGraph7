@@ -200,8 +200,14 @@ def test_automatic_tests_cover_generation_config_provenance() -> None:
         "  release-runtime:\n",
         maxsplit=1,
     )[1]
-    assert "    if: github.event_name != 'push'\n" in runtime_job
-    assert "    needs: [python-compatibility, source-contracts]\n" in runtime_job
+    # It skips on pushes and on a README-only change (the changes job).
+    assert (
+        "    if: github.event_name != 'push' && "
+        "needs.changes.outputs.readme_only != 'true'\n"
+    ) in runtime_job
+    assert (
+        "    needs: [changes, python-compatibility, source-contracts]\n"
+    ) in runtime_job
     assert "PYAMPLICOL_BUILD_MODE: release" in runtime_job
     assert "PYAMPLICOL_BUILD_MODE: candidate" not in workflow
     assert "--candidate" not in runtime_job

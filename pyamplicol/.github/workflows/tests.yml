@@ -5,6 +5,15 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      unchanged_since:
+        description: >-
+          Optional full commit id with a green pull-request or manual run of
+          this workflow; if this commit differs from it in README.md only, the
+          heavy jobs are skipped. Empty: every job runs.
+        required: false
+        default: ""
+        type: string
 
 permissions:
   contents: read
@@ -14,6 +23,73 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # A change to the root README.md alone (tools/ci/change_set.py decides; any
+  # doubt or error gives a full run): the heavy jobs below, from
+  # release-runtime to test-outcomes, are skipped; python-compatibility,
+  # source-contracts and readme-only run, and the run ends green. Pull
+  # requests compare with their base, pushes with the commit before them,
+  # manual runs with the input unchanged_since (a commit with a full green
+  # pull-request or manual run).
+  changes:
+    name: Change set
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      readme_only: ${{ steps.changes.outputs.readme_only }}
+      base: ${{ steps.changes.outputs.base }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          fetch-depth: 2
+          persist-credentials: false
+      - name: Decide whether only README.md changed
+        id: changes
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          UNCHANGED_SINCE: ${{ inputs.unchanged_since }}
+          REPOSITORY: ${{ github.repository }}
+          WORKFLOW_REF: ${{ github.workflow_ref }}
+          GH_TOKEN: ${{ github.token }}
+        run: python3 tools/ci/change_set.py
+
+  # The tests that read the root README.md and run from a plain checkout with
+  # pytest alone: on a README-only change they are the only tests the change
+  # can break. tests/release/test_ci_change_set.py fails when another test
+  # reads that file and is not listed here.
+  readme-only:
+    name: "README-only change: heavy jobs skipped"
+    needs: changes
+    if: needs.changes.outputs.readme_only == 'true'
+    runs-on: ubuntu-24.04
+    env:
+      PYTHONDONTWRITEBYTECODE: "1"
+    steps:
+      - name: Name the commit compared with
+        env:
+          BASE: ${{ needs.changes.outputs.base }}
+        run: echo "::notice title=Heavy jobs skipped::only README.md differs from $BASE; the light jobs and the README tests run"
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
+        with:
+          python-version: "3.11"
+          cache: pip
+          cache-dependency-path: pyproject.toml
+      - name: Install the test dependency
+        run: python -m pip install "pytest>=8.3,<9"
+      - name: Run the tests that read README.md
+        env:
+          PYTHONPATH: ${{ github.workspace }}/src
+        run: >-
+          python -m pytest
+          tests/unit/test_examples.py::test_readme_states_current_release_boundary_and_public_surfaces
+          tests/unit/test_examples.py::test_user_docs_and_examples_exclude_retired_workflows
+          -q
+
   python-compatibility:
     name: Python ${{ matrix.python-version }} lightweight API
     runs-on: ubuntu-24.04
@@ -116,8 +192,8 @@ jobs:
 
   release-runtime:
     name: Published-dependency generation, runtime, and native SDK
-    if: github.event_name != 'push'
-    needs: [python-compatibility, source-contracts]
+    if: github.event_name != 'push' && needs.changes.outputs.readme_only != 'true'
+    needs: [changes, python-compatibility, source-contracts]
     runs-on: ubuntu-24.04
     env:
       CARGO_INCREMENTAL: "0"
@@ -336,9 +412,9 @@ jobs:
   # own env:. Fork pull requests get no secret: the gate below then says so
   # and the licensed jobs skip their build and test steps; on pushes,
   # same-repository pull requests and dispatches an empty secret fails here.
-  # The jobs that report results run unless the run is cancelled and fail
-  # when a job they need did not succeed (a skipped job would read as
-  # passed in a required status check).
+  # The jobs that report results run unless the run is cancelled (or the
+  # change is README-only, see changes) and fail when a job they need did not
+  # succeed (a skipped job would read as passed in a required status check).
   # Their memory watchdog limit is what the 16 GB ubuntu-24.04 runner holds:
   # 12 GiB of process-tree RSS (shared pages counted per process, so at most
   # as much physical memory), leaving the OS and the runner service ~3 GiB of
@@ -349,6 +425,8 @@ jobs:
   # native build 5.9 GiB.
   licence:
     name: Symbolica licence gate (loop jobs)
+    needs: changes
+    if: needs.changes.outputs.readme_only != 'true'
     runs-on: ubuntu-24.04
     outputs:
       licensed: ${{ steps.licence.outputs.licensed }}
@@ -374,7 +452,8 @@ jobs:
   # loop SDK; the loop SDK tests link its shared library) and staged by each.
   loop-runtime:
     name: Loop native runtime (published dependencies)
-    needs: licence
+    needs: [changes, licence]
+    if: needs.changes.outputs.readme_only != 'true'
     runs-on: ubuntu-24.04
     env:
       CARGO_INCREMENTAL: "0"
@@ -439,7 +518,8 @@ jobs:
   # A skipped test fails its shard (none skips in this tier with its inputs).
   loop-shard:
     name: Loop default tier (shard ${{ matrix.shard }})
-    needs: [licence, loop-runtime]
+    needs: [changes, licence, loop-runtime]
+    if: needs.changes.outputs.readme_only != 'true'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -620,8 +700,8 @@ jobs:
 
   loop:
     name: loop (licensed loop Python default tier)
-    needs: [licence, loop-shard]
-    if: ${{ !cancelled() }}
+    needs: [changes, licence, loop-shard]
+    if: ${{ !cancelled() && needs.changes.outputs.readme_only != 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Require the licence gate and the loop shards
@@ -668,8 +748,8 @@ jobs:
   # a LOOP_MARKERS marker (which no job would run) fails.
   loop-induced:
     name: loop-induced (licensed loop-induced default tier)
-    needs: [licence, loop-runtime]
-    if: ${{ !cancelled() }}
+    needs: [changes, licence, loop-runtime]
+    if: ${{ !cancelled() && needs.changes.outputs.readme_only != 'true' }}
     runs-on: ubuntu-24.04
     env:
       PYAMPLICOL_BUILD_MODE: release
@@ -795,8 +875,8 @@ jobs:
   # run without the secret, with a restricted Symbolica (ca602436's rule).
   tir:
     name: tir (TIRust-linking crates without the default tir feature)
-    needs: licence
-    if: ${{ !cancelled() }}
+    needs: [changes, licence]
+    if: ${{ !cancelled() && needs.changes.outputs.readme_only != 'true' }}
     runs-on: ubuntu-24.04
     env:
       CARGO_INCREMENTAL: "0"
@@ -899,8 +979,8 @@ jobs:
   # main run fewer jobs (release-runtime is pull-request only): not judged.
   test-outcomes:
     name: Every collected test ran in a pull-request job
-    needs: [python-compatibility, source-contracts, release-runtime, licence, loop-runtime, loop-shard, loop-induced]
-    if: ${{ always() && github.event_name != 'push' }}
+    needs: [changes, python-compatibility, source-contracts, release-runtime, licence, loop-runtime, loop-shard, loop-induced]
+    if: ${{ always() && github.event_name != 'push' && needs.changes.outputs.readme_only != 'true' }}
     runs-on: ubuntu-24.04
     env:
       PYAMPLICOL_BUILD_MODE: release
