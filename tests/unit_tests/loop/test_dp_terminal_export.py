@@ -254,6 +254,28 @@ class DPTerminalFinalizeTest(unittest.TestCase):
             self.assertEqual(len(seen), 1)
             self.assertIn('DP_TERMINAL_WL_1_1', path.read_text())
 
+    def test_mcatnlo_keeps_recognized_calls_without_rendered_proof(self):
+        from madgraph.iolibs.export_fks import ProcessOptimizedExporterFortranFKS
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary).resolve()
+            path = root/'coef_construction_1.f'
+            path.write_text(batch())
+            exporter = object.__new__(ProcessOptimizedExporterFortranFKS)
+            exporter._dp_terminal_pending = {str(root): ('TEST_', EXPECTED)}
+            module = types.ModuleType('madgraph.loop.dp_terminal_proof')
+            module.validate_dp_terminal_wavefunctions = \
+                lambda *args, **kwargs: self.fail('MC@NLO output reached the rendered proof')
+            with patch.dict(sys.modules, {'madgraph.loop.dp_terminal_proof': module}):
+                exporter.finalize_dp_terminal_updates()
+            self.assertIn('DP_TERMINAL_WL_1_1', path.read_text())
+            # An unrecognized producer still keeps every dense call.
+            path.write_text(batch())
+            unknown = dict(EXPECTED)
+            unknown[9] = dict(EXPECTED[3], out=9)
+            exporter._dp_terminal_pending = {str(root): ('TEST_', unknown)}
+            exporter.finalize_dp_terminal_updates()
+            self.assertEqual(path.read_text(), batch())
+
     def test_failed_proof_restores_every_original_byte(self):
         for behavior in ('false', 'error'):
             with self.subTest(behavior=behavior), tempfile.TemporaryDirectory() as temporary:
