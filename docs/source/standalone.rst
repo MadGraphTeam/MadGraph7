@@ -32,8 +32,8 @@ builds coexist::
 ``FPTYPE``
     ``d`` (double precision everywhere), ``f`` (single), ``m`` (amplitudes in
     double precision, colour algebra in single precision), ``v`` (the default:
-    single-precision amplitudes with double-precision momenta and denominators),
-    ``e`` (double-word expansion). Compare them with ``check precision``.
+    single-precision amplitudes with double-precision momenta and denominators).
+    Compare them with ``check precision``.
 
 The flags are ``-O3 -std=c++20 -ffast-math`` (``OPTFLAGS`` for the optimisation
 level); the compiler is ``CXX`` (``c++`` by default).

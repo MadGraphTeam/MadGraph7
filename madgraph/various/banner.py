@@ -7257,7 +7257,7 @@ DEFAULT_MERGING_PDGS = [21, 1, 2, 3, 4, 5, 6]
 
 
 # the FPTYPEs of [run] validation (madtrex_driver, madmatrix.mk SUPPORTED_FPTYPES)
-VALIDATION_FPTYPES = ('all64', 'all32', 'color32', 'denom64', 'd', 'f', 'm', 'e', 'v')
+VALIDATION_FPTYPES = ('all64', 'all32', 'color32', 'denom64', 'd', 'f', 'm', 'v')
 
 
 def split_validation(value):
