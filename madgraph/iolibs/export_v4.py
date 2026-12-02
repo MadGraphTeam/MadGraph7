@@ -17065,11 +17065,18 @@ C
             chunks[-1].append(line)
             size += len(line)
 
+        # coupl.inc declares arrays of size VECSIZE_MEMMAX when the output is
+        # vectorised (e.g. loop-induced, vector_size=1): include vector.inc
+        # before it, as in create_couplings_part
         header = """subroutine %(name)s()
           use model_object
           implicit none
           include \'model_functions.inc\'
-          double precision PI, ZERO
+          """
+        if self.vector_size:
+            header += """include \'../vector.inc\'
+          """
+        header += """double precision PI, ZERO
           parameter  (PI=3.141592653589793d0)
           parameter  (ZERO=0d0)
           include \'input.inc\'

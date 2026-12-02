@@ -10534,6 +10534,35 @@ class UFO_model_to_mg4_Test(unittest.TestCase):
                     self.assertIn("INCLUDE 'coupl.inc'", text)
                     self.assertEqual("INCLUDE 'mp_coupl.inc'" in text,
                                      prefix == 'mp_')
+                    # no vectorisation: no vector.inc
+                    self.assertNotIn("INCLUDE '../vector.inc'", text)
+        finally:
+            shutil.rmtree(tmpdir)
+
+    def test_create_intparam_loop_vector(self):
+        """With a vectorised output (loop-induced: vector_size=1) coupl.inc
+        declares arrays of size VECSIZE_MEMMAX, so each [mp_]intparam_loop<n>
+        subroutine includes ../vector.inc before coupl.inc."""
+        opt = {'export_format': 'madevent', 'mp': True,
+               'complex_mass': False, 'loop_induced': True,
+               'output_options': {'vector_size': 1}}
+        tmpdir = tempfile.mkdtemp()
+        try:
+            mg4_model = export_v4.UFO_model_to_mg4(self.mymodel, tmpdir, opt)
+            self.assertEqual(mg4_model.vector_size, 1)
+            mg4_model.intparam_loop_size = 60
+            mg4_model.intparam_loop_files = []
+            defs = ['MDL_CT%d = %s\n' % (i, '+'.join(['MDL_MZ'] * 5))
+                    for i in range(2)]
+            mg4_model.create_intparam_loop(defs)
+            mg4_model.create_intparam_loop(defs, mp=True)
+            for prefix in ['', 'mp_']:
+                for i in range(1, 3):
+                    text = open(os.path.join(tmpdir,
+                                 '%sintparam_loop%d.f' % (prefix, i))).read()
+                    self.assertEqual(text.count("INCLUDE '../vector.inc'"), 1)
+                    self.assertLess(text.index("INCLUDE '../vector.inc'"),
+                                    text.index("INCLUDE 'coupl.inc'"))
         finally:
             shutil.rmtree(tmpdir)
 
