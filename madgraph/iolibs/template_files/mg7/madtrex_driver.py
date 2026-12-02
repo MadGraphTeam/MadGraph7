@@ -542,7 +542,7 @@ def _check_stored_matrix_elements(events_path: str, init_meta, process_directory
     two as its weight over the event weight. rel_tol leaves room for an MLM
     run's stored matrix elements, which are the first evaluation rescaled to
     the event's alpha_s rather than evaluated again: about 1e-7 apart with
-    FP64 amplitudes (fptype d, m), a few 1e-6 with FP32 ones (f, v); the
+    FP64 amplitudes (fptype d, m, dd), a few 1e-6 with FP32 ones (f, v); the
     default rel_tol is 1e-6, resp. 1e-5."""
     if rel_tol is None:
         rel_tol = 1e-5 if fptype in ("f", "v") else 1e-6
@@ -719,7 +719,7 @@ def _read_default_pdf_set(process_directory: str, events_path: str | None = None
 
 
 # [run] precision -> FPTYPE, as launch.py's fptype_of()
-_PRECISION_2_FPTYPE = {"all64": "d", "all32": "f", "color32": "m", "denom64": "v"}
+_PRECISION_2_FPTYPE = {"all64": "d", "all32": "f", "color32": "m", "denom64": "v", "doubledouble": "dd"}
 
 
 def _read_run_fptype(process_directory: str, events_path: str | None = None) -> str | None:

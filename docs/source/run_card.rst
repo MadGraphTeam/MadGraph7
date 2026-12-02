@@ -77,6 +77,7 @@ settings differs from its default, and ``[custom_functions]`` once a function ha
     single precision throughout. ``color32`` evaluates the color algebra in single precision
     and everything else in double precision. ``denom64``, the default, keeps the momenta and
     propagator denominators in double precision and uses single precision elsewhere.
+    ``doubledouble`` is a double-double reference, built for the ``scalar`` cpu mode only.
 
 ``precision_check`` (``0``)
     Fraction of the events evaluated again with the matrix elements in ``all64``, to check

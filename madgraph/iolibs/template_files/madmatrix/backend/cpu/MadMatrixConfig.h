@@ -33,7 +33,11 @@
 
 // Complex type in C++: cxsmpl by default, or std::complex (CHOOSE ONLY ONE)
 //#define MADMATRIX_CPPCXTYPE_STDCOMPLEX 1 // ~8% slower on float, same on double
+#ifdef MADMATRIX_DOUBLEDOUBLE
+#include "Arithmetics/CompleXDW/XDW.h" // FPTYPE=q: DW<double> reals, cxdd complexes (Arithmetics/MadMatrixDouble.h)
+#else
 #define MADMATRIX_CPPCXTYPE_CXSMPL 1 // default
+#endif
 
 // SANITY CHECKS
 #if defined MADMATRIX_FPTYPE_DOUBLE and defined MADMATRIX_FPTYPE_FLOAT
@@ -53,14 +57,18 @@
 namespace madmatrix
 {
   // Floating point type (for everything but color algebra #537): fptype
-#if defined MADMATRIX_FPTYPE_DOUBLE
+#if defined MADMATRIX_DOUBLEDOUBLE
+  typedef DW<double> fptype; // double-double (16 bytes)
+#elif defined MADMATRIX_FPTYPE_DOUBLE
   typedef double fptype; // double precision (8 bytes, fp64)
 #elif defined MADMATRIX_FPTYPE_FLOAT
   typedef float fptype;  // single precision (4 bytes, fp32)
 #endif
 
   // Floating point type (for color algebra alone #537): fptype2
-#if defined MADMATRIX_FPTYPE2_DOUBLE
+#if defined MADMATRIX_DOUBLEDOUBLE
+  typedef DW<double> fptype2; // double-double (16 bytes)
+#elif defined MADMATRIX_FPTYPE2_DOUBLE
   typedef double fptype2; // double precision (8 bytes, fp64)
 #elif defined MADMATRIX_FPTYPE2_FLOAT
   typedef float fptype2; // single precision (4 bytes, fp32)

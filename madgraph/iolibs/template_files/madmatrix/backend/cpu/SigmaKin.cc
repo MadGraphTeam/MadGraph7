@@ -311,6 +311,16 @@ namespace madmatrix
     return t;
   }
 
+#ifdef MADMATRIX_DOUBLEDOUBLE
+  // FPTYPE=dd: a normalized double-double is zero, infinite or NaN through its high word.
+  inline bool
+  selectable_total( const fptype total ) { return selectable_total( total.hi() ); }
+
+  template<>
+  inline fptype
+  quiet_nan_bits<fptype>() { return fptype( quiet_nan_bits<double>(), 0. ); }
+#endif
+
   // Whether an event's flavor id names a flavor of this process: an index of
   // cFlavors or, with crossing, an extended id whose crossing-table row exists.
   // An id past the table is a process that does not exist: |M|^2 = 0, as in the
