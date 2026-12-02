@@ -989,16 +989,22 @@ def model_aware_helicity_filter(lines):
 
 
 def optimize_real_helicities(lines):
-    """Keep zero-helicity filtering, without empirical equal-helicity reuse.
+    """Key the helicity filter of the real on the model state.
 
     Equal squared helicity amplitudes at one momentum are not necessarily
-    equal after a boost or at another point. In particular the real template's
-    T_IDENT shortcut can change a massive-vector helicity sum under a boost.
+    equal after a boost or at another point: an equality found at one point
+    (the T_IDENT shortcut of older templates, removed here if present) can
+    change a massive-vector helicity sum under a boost. The template only
+    reuses exact mirrors (every helicity negated), and only when every good
+    helicity pairs with its mirror (REALMIRROR<N>): that equality is the
+    parity of the amplitude, which holds at every point and in every frame.
+    The pairing is relearned with the zero-helicity mask.
     """
     indexed = any(re.search(r'(?i)\bntry\s*\(\s*hel_index\s*\)', line) for line in lines)
     state = 'helicity_model_state(hel_index)' if indexed else 'helicity_model_state'
     ntry = 'ntry(hel_index)' if indexed else 'ntry'
     goodhel = 'goodhel(:,hel_index)' if indexed else 'goodhel'
+    tident = 't_ident(:,hel_index)'
     result = []
     i = 0
     while i < len(lines):
@@ -1028,10 +1034,8 @@ def optimize_real_helicities(lines):
         line = re.sub(r'(?i),\s*t_save\(ncomb,0:nsqampso\)', '', line)
         line = re.sub(r'(?i)^(\s*integer\s+ihel\s*,\s*iden\s*,\s*i)\s*,\s*j\s*$', r'\1', line)
         # MG7 replays the learned helicities once to make the first-point
-        # diagram weights follow the same mask as later calls. Native output
-        # computes every good helicity, so no equal-helicity tie is excluded.
-        line = re.sub(r'(?i)(goodhel\(ihel(?:,hel_index)?\))\s*\.and\.\s*t_ident\(ihel(?:,hel_index)?\)\s*\.le\.\s*0',
-                      r'\1', line)
+        # diagram weights follow the same mask as later calls: the good
+        # helicities that are not the mirror of an earlier one.
         if re.match(r'(?i)\s*implicit\s+none\s*$', line):
             result += ['use mc_born_types,only:BornModelState,born_helicity_state_equal', line,
                        'type(BornModelState),save::helicity_current_state']
@@ -1042,7 +1046,11 @@ def optimize_real_helicities(lines):
                 result += ['if(.not.allocated(helicity_model_state))allocate(helicity_model_state(hel_configs))']
             result += ['call mc_capture_model_state(helicity_current_state)',
                        'if(.not.born_helicity_state_equal('+state+',helicity_current_state))then',
-                       ntry+'=0', goodhel+'=.false.',
+                       ntry+'=0', goodhel+'=.false.']
+            # the mirror pairing is relearned with the mask (the T_IDENT of a
+            # legacy template is removed above)
+            result += [tident+'=-1'] if indexed else []
+            result += [
                        state+'%configuration_epoch=helicity_current_state%configuration_epoch',
                        state+'%real_values=helicity_current_state%real_values',
                        state+'%complex_values=helicity_current_state%complex_values',
