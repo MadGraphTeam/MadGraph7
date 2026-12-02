@@ -117,6 +117,34 @@ def _payload_text(artifact: Path, relative: str) -> str:
         raise OSError(str(exc)) from exc
 
 
+def _selector_binding(artifact: Path, process: str | None) -> FlatBinding | None:
+    """For a selector that is not a stored process ID (a process expression,
+    as a card's ``evaluation.process``, possibly in another leg order, or an
+    alias ID): the binding of the runtime it selects (``runtime_binding``),
+    the masses in the selector's own leg order, as ``evaluate`` draws on it
+    (Rusticol owns process selection; an unknown one is refused there).
+    None for no selector or a stored ID, whose validation point is in its
+    own order."""
+
+    if process is None:
+        return None
+    try:
+        manifest = json.loads((artifact / "artifact.json").read_text())
+    except (OSError, ValueError) as exc:
+        raise ConfigurationError(f"cannot read the artifact {artifact}: {exc}") from exc
+    if any(process == entry["id"] for entry in manifest.get("processes", ())):
+        return None
+    from pyamplicol.api import Runtime
+
+    binding = runtime_binding(Runtime.load(artifact, process=process))
+    if binding is None:
+        raise ConfigurationError(
+            f"no flat points for {process!r}: the runtime it selects binds no "
+            "masses; give evaluation.momenta (--momenta)"
+        )
+    return binding
+
+
 def _validation_record(artifact: Path, process_id: str) -> dict:
     path = artifact / "processes" / process_id / "validation-momenta.json"
     try:
@@ -327,6 +355,8 @@ def draw_flat_points(
     from pyamplicol.generation.phase_space import flat_final_states
     from pyamplicol.generation.phase_space_cuts import CutsError, draw_accepted
 
+    if binding is None:
+        binding = _selector_binding(artifact, process)
     process_id = (
         _process_id(artifact, process) if binding is None else binding.process_id
     )

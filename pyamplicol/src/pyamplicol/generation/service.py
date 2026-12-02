@@ -9518,7 +9518,10 @@ class GenerationBackend:
                 f"{execution_mode} generation requires a prepared model kernel "
                 "pack; run: "
                 f"pyamplicol model compile {source} MODEL.pyamplicol-model "
-                f"--backend {backend}"
+                f"--backend {backend} and generate from MODEL.pyamplicol-model, "
+                "or generate without one in the compiled mode "
+                "(--execution-mode compiled, evaluator.execution_mode = "
+                '"compiled")'
             )
         pack = compiled.prepared_bundle.kernel_pack
         recurrence_family = execution_mode in {"recurrence", "on-the-fly"}
@@ -9637,11 +9640,28 @@ class GenerationBackend:
         self._configuration = _GenerationConfigProvenance.from_config(updated)
         self._config = updated.effective
         if not self._prepared_pack_warning_emitted:
-            rendered = ", ".join(clamp.path for clamp in prepared_clamps)
-            _LOGGER.warning(
+            # A warning only for a setting the request states (not at its
+            # default): replacing a default is the expected course, logged
+            # at info level (both are recorded as adjustments).
+            from pyamplicol.config.registry import default_values
+
+            def plain(value: object) -> object:
+                # A list setting reads back as a list, its default is a tuple.
+                return tuple(value) if isinstance(value, (list, tuple)) else value
+
+            defaults = default_values()
+            requested = config_to_dict(resolution.requested)
+            stated = [
+                clamp.path
+                for clamp in prepared_clamps
+                if plain(_nested_config_value(requested, clamp.path))
+                != plain(defaults.get(clamp.path))
+            ]
+            _LOGGER.log(
+                logging.WARNING if stated else logging.INFO,
                 "%s generation uses prepared model settings for: %s",
                 execution_mode,
-                rendered,
+                ", ".join(stated or [clamp.path for clamp in prepared_clamps]),
             )
             self._prepared_pack_warning_emitted = True
 

@@ -188,15 +188,16 @@ alpha0_conversion_parameter = "eCoup_DGmua0_UV_EW"
 # degrees); one-loop lc/nlc are the loop engine's formal-N_c projection, and
 # one-loop requests refuse strict-lc/strict-nlc and color.graded.
 accuracy = "lc"
-# color.contraction: "direct" or "symmetric-group-fft". Default direct.
-# The FFT method requires NLC/full with recurrence or on-the-fly execution.
+# color.contraction: "auto", "direct" or "symmetric-group-fft". Default auto:
+# exact FFT where the plan supports it (NLC/full with recurrence or on-the-fly
+# execution), direct contraction otherwise. This card sets direct.
 contraction = "direct"
-# color.fft_basis: "trace" or "adjoint". Default trace.
+# color.fft_basis: "trace" or "adjoint". Default adjoint.
 # Adjoint adaptively selects certified DDM (Yang-Mills or single-insertion
 # HEFT), fundamental chains/products for quarks, or exact trace otherwise.
 # Saved fft_basis_selection reports the actual representation and reason.
 # It requires FFT contraction and does not support correlated generation.
-# The schema default shown here remains trace.
+# This card sets trace.
 fft_basis = "trace"
 # color.lc_flow_layout: "topology-replay" or "all-flow-union". Default
 # topology-replay. The all-flow union is LC-only and cannot be combined with
@@ -313,8 +314,10 @@ seed = 1348026701
 [evaluator]
 # evaluator.backend: "jit", "asm", or "cpp". Default jit.
 backend = "jit"
-# evaluator.execution_mode: "compiled", "eager", "recurrence", or
-# "on-the-fly". Default recurrence. Eager, recurrence, and on-the-fly
+# evaluator.execution_mode: "auto", "compiled", "eager", "recurrence", or
+# "on-the-fly". Default auto: recurrence for an ordinary tree request, the
+# one-loop engine for a one-loop request. This card sets compiled. Eager,
+# recurrence, and on-the-fly
 # built-in-sm use the wheel-owned JIT O2 pack; other packs need an explicit
 # .pyamplicol-model source. On-the-fly supports LC and contracted NLC/full in
 # native f64.

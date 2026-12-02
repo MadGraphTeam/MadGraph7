@@ -274,6 +274,59 @@ def test_the_python_api_translates_strings_into_its_configuration():
     assert plain == "u u~ > d d~" and unchanged is tree
 
 
+def _one_loop_accuracy(config, expression="g g > t t~ [QCD]") -> str:
+    _, translated = translate_api_request(expression, config)
+    return str(getattr(translated, "effective", translated).color.accuracy)
+
+
+@pytest.mark.parametrize("expression", ("g g > t t~ [QCD]", "g g > h h [noborn=QCD]"))
+def test_the_python_api_keeps_an_explicit_colour_accuracy(tmp_path, expression):
+    # An accuracy the caller set survives the bracket (as on the command line
+    # and in a run card); an accuracy never set takes the one-loop default
+    # (full colour), however the configuration was built, copied or resolved.
+    import copy
+    from dataclasses import replace
+
+    from pyamplicol.config import ColorConfig, load_config
+    from pyamplicol.licensing import (
+        SymbolicaLicenseState,
+        resolve_symbolica_resource_config,
+    )
+
+    card = tmp_path / "card.toml"
+    card.write_text('schema_version = 1\naction = "generate"\n', encoding="utf-8")
+    stated = tmp_path / "stated.toml"
+    stated.write_text(
+        'schema_version = 1\naction = "generate"\n\n[color]\naccuracy = "lc"\n',
+        encoding="utf-8",
+    )
+    default = RunConfig(action=Action.GENERATE)
+    never_set = {
+        "RunConfig": default,
+        "copy.copy": copy.copy(default),
+        "replace": replace(default, schema_version=1),
+        "resolution of a mapping": resolve_config({"action": "generate"}),
+        "resolve_config(card).effective": resolve_config(card).effective,
+        "resolve_config(card)": resolve_config(card),
+        "load_config(card)": load_config(card),
+        # A generator's own resource resolution of its configuration.
+        "resource resolution": resolve_symbolica_resource_config(
+            default, SymbolicaLicenseState(licensed=True, restricted=False)
+        ),
+    }
+    for name, config in never_set.items():
+        assert _one_loop_accuracy(config, expression) == "full", name
+    for accuracy in ("lc", "nlc", "full"):
+        config = RunConfig(action=Action.GENERATE, color=ColorConfig(accuracy=accuracy))
+        assert _one_loop_accuracy(config, expression) == accuracy
+    for config in (
+        resolve_config({"action": "generate", "color": {"accuracy": "lc"}}),
+        resolve_config(stated),
+        load_config(stated),
+    ):
+        assert _one_loop_accuracy(config, expression) == "lc"
+
+
 def test_a_process_request_refuses_with_the_translation():
     from pyamplicol.api import ProcessRequest
 
@@ -409,6 +462,51 @@ def test_flat_points_scattering_with_masses(tmp_path):
     assert flat.mu_r2()[0] == repr(flat.sqrt_s * flat.sqrt_s)
     with pytest.raises(ValueError, match="below the threshold"):
         draw_flat_points(artifact, process=None, points=1, seed=1, sqrt_s=300.0)
+
+
+def test_flat_points_take_a_process_expression(tmp_path, monkeypatch):
+    # A card's evaluation.process is an expression, not the stable ID the
+    # validation point is stored under: the points are drawn on the binding
+    # of the runtime it selects, in the expression's own leg order (here the
+    # massive leg moved from third to fourth), as evaluate draws them.
+    from types import SimpleNamespace
+
+    from pyamplicol.api import Runtime
+    from pyamplicol.cli.flat_points import draw_flat_points
+
+    stored = [
+        ["500", "0", "0", "500"],
+        ["500", "0", "0", "-500"],
+        ["500", "0", "0", "300"],
+        ["300", "0", "0", "-300"],
+    ]
+    artifact = _fake_artifact(tmp_path / "a", "u u~ > z g", stored)
+    reordered = [stored[0], stored[1], stored[3], stored[2]]
+    selected = []
+
+    def load(path, *, process=None, **_options):
+        selected.append(process)
+        return SimpleNamespace(
+            validation_momenta=lambda: [reordered],
+            _tree_kinematics_masses=lambda point, _precision: (
+                [_mass2([float(x) for x in leg]) for leg in point],
+                2,
+            ),
+            physics=SimpleNamespace(process_id="p"),
+        )
+
+    monkeypatch.setattr(Runtime, "load", load)
+    flat = draw_flat_points(
+        artifact, process="u u~ > g Z", points=2, seed=7, sqrt_s=None
+    )
+    assert selected == ["u u~ > g Z"] and flat.process_id == "p"
+    assert flat.masses[2] == 0.0 and flat.masses[3] == pytest.approx(400.0)
+    for point in flat.points:
+        assert _mass2(point[2]) == pytest.approx(0.0, abs=1e-6)
+        assert _mass2(point[3]) == pytest.approx(400.0**2, rel=1e-9)
+    # The stored ID: its own validation point, no runtime loaded.
+    by_id = draw_flat_points(artifact, process="p", points=1, seed=7, sqrt_s=None)
+    assert selected == ["u u~ > g Z"] and by_id.masses[2] == pytest.approx(400.0)
 
 
 def test_flat_points_decay_and_two_to_one(tmp_path):

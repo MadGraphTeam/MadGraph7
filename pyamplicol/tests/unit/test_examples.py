@@ -487,17 +487,19 @@ def test_typed_external_model_example_selects_process_local_compiled_jit() -> No
 
 def test_readme_states_current_release_boundary_and_public_surfaces() -> None:
     readme = (ROOT / "README.md").read_text(encoding="utf-8")
-    status = (ROOT / "docs/user/release-and-support.md").read_text(encoding="utf-8")
+    status = (ROOT / "docs/user/release-notes.md").read_text(encoding="utf-8")
+    support = (ROOT / "docs/user/support.md").read_text(encoding="utf-8")
     assert "https://madgraph.org/pyamplicol/" in readme
     assert "https://github.com/MadGraphTeam/pyamplicol/wiki" not in readme
-    assert "Generator(GenerationConfig(workers=4))" in readme
-    assert "p p > Z j j" in readme
+    assert 'pyamplicol generate "g g > t t~" artifacts/tree' in readme
+    assert 'generate("g g > t t~ [QCD]"' in readme
     assert "Runtime.load" in readme
     assert "pyamplicol examples copy" in readme
+    assert "profiling-campaign" not in readme
     for interface in ("Python", "C11", "C++17", "Fortran 2008", "Rust 2021"):
         assert interface in readme
     assert "one source distribution and three `cp311-abi3` wheels" in status
-    assert "independent Fortran physics oracle" in status
+    assert "independent Fortran physics oracle" in support
 
 
 def test_user_docs_and_examples_exclude_retired_workflows() -> None:

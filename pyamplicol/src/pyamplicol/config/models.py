@@ -4,6 +4,7 @@ from __future__ import annotations
 import math
 import os
 import re
+import weakref
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from decimal import DecimalException
@@ -96,8 +97,9 @@ class LoopInducedPolicy(StrEnum):
 class ColorAccuracy(StrEnum):
     # Trees: the inherited (non-strict) colour approximation, the colour matrix
     # truncated in N_c while amplitude coefficients, including the 1/3 of
-    # U(1)-subtraction pieces, stay at N_c = 3 (``docs/correlator-conventions.md``,
-    # "Colour accuracy"). One loop: the loop engine's formal-N_c projection
+    # U(1)-subtraction pieces, stay at N_c = 3
+    # (``docs/reference/correlation-conventions.md``, "Color accuracy"). One
+    # loop: the loop engine's formal-N_c projection
     # (U(1)-subtraction pieces graded, each squared coupling-order sector
     # truncated at its own leading degree; ``loops.v2.colour``, "Projection").
     LC = "lc"
@@ -860,7 +862,32 @@ class ProcessConfig:
         )
 
 
-@dataclass(frozen=True, slots=True)
+# The ``ColorConfig`` objects whose accuracy ``RunConfig`` filled in from
+# the request kind's default (``color.accuracy`` unset), by identity.
+_DEFAULTED_COLOR: weakref.WeakValueDictionary[int, ColorConfig] = (
+    weakref.WeakValueDictionary()
+)
+
+
+def color_accuracy_defaulted(color: ColorConfig) -> bool:
+    """Whether ``color.accuracy`` is the request kind's default that a
+    ``RunConfig`` resolved, rather than an accuracy the caller set."""
+
+    return _DEFAULTED_COLOR.get(id(color)) is color
+
+
+def _rebuilt_color(color: ColorConfig, **changes: object) -> ColorConfig:
+    """``replace(color, **changes)`` for a rebuild by the configuration code
+    itself that leaves the accuracy alone: a defaulted accuracy stays
+    defaulted (``color_accuracy_defaulted``)."""
+
+    rebuilt = replace(color, **changes)  # type: ignore[arg-type]
+    if color_accuracy_defaulted(color) and rebuilt.accuracy is color.accuracy:
+        _DEFAULTED_COLOR[id(rebuilt)] = rebuilt
+    return rebuilt
+
+
+@dataclass(frozen=True, slots=True, weakref_slot=True)
 class ColorConfig:
     # None: the request kind's default, resolved by ``RunConfig`` (leading
     # colour for tree requests, full colour for one-loop requests: MadLoop's
@@ -2485,14 +2512,15 @@ class RunConfig:
         if self.color.accuracy is None:
             # The request kind's colour default (user ruling 2026-10-28 Q1):
             # one-loop requests full colour, as MadLoop; tree requests LC.
-            object.__setattr__(
-                self,
-                "color",
-                replace(
-                    self.color,
-                    accuracy=ColorAccuracy.FULL if virtual else ColorAccuracy.LC,
-                ),
+            color = replace(
+                self.color,
+                accuracy=ColorAccuracy.FULL if virtual else ColorAccuracy.LC,
             )
+            # Remembered (not a setting) so that a request kind changed later
+            # by the process expression can tell this default from an
+            # explicit accuracy.
+            _DEFAULTED_COLOR[id(color)] = color
+            object.__setattr__(self, "color", color)
         if virtual and mode not in {
             EvaluatorExecutionMode.AUTO,
             EvaluatorExecutionMode.LOOP_RECURRENCE,
@@ -2619,7 +2647,7 @@ class RunConfig:
                 }
             )
         ):
-            return replace(
+            return _rebuilt_color(
                 color,
                 contraction=ColorContraction.DIRECT,
                 fft_basis=ColorFFTBasis.TRACE,

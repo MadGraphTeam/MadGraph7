@@ -2989,7 +2989,8 @@ def _profile_runtime(
 ) -> Any:
     """The runtime a profile loads from ``artifact``: ``evaluation.
     process`` (``process`` overrides it), ``reduction``,
-    ``reduction_target``, ``reduction_unchecked`` and ``lane_rescue``, at
+    ``reduction_target``, ``reduction_unchecked``, ``lane_rescue`` and
+    ``threads``, at
     the artifact's own model parameters (a configuration setting
     ``evaluation.model_parameters`` is refused, ``require_artifact_
     parameters``)."""
@@ -3008,6 +3009,8 @@ def _profile_runtime(
             options["reduction_unchecked"] = True
         if not evaluation.lane_rescue:
             options["lane_rescue"] = False
+        if evaluation.threads is not None:
+            options["threads"] = evaluation.threads
     if process is None and evaluation is not None:
         process = evaluation.process
     return Runtime.load(
