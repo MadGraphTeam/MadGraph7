@@ -14,6 +14,8 @@ from madgraph.various.misc import detect_cpp_std_lib_dependence
 
 ROOT = Path(__file__).resolve().parents[3]
 TEMPLATE = ROOT / "Template/NLO/SubProcesses"
+# fjcore and its MadFKS interface, built into lib/libfjcore.a by Source
+FJCORE = ROOT / "Template/NLO/Source/FJCORE"
 
 
 @unittest.skipUnless(shutil.which("gfortran") and shutil.which("g++"),
@@ -30,8 +32,8 @@ class TestResonanceAnalysis(unittest.TestCase):
                 "      common /test_cuts/ jetradius,jetalgo,ptj,etaj\n")
             commands = [
                 ["g++", "-O1", "-std=c++11", "-c",
-                 str(TEMPLATE / "fastjetfortran_madfks_core.cc"),
-                 str(TEMPLATE / "fjcore.cc")],
+                 str(FJCORE / "fastjetfortran_madfks_core.cc"),
+                 str(FJCORE / "fjcore.cc")],
                 ["gfortran", str(TEMPLATE.parent / 'Source/timing.f'), "-O2", "-fcheck=all", "-fbacktrace",
                  "-ffixed-line-length-none", "-I", str(work),
                  "-I", str(TEMPLATE),

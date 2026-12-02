@@ -211,7 +211,8 @@ ANNOUNCEMENT:
        the constructors of ClosestPair2D after its Point, which libc++ needs complete.
    RW: fjcore, the part of FastJet that the NLO outputs use without a FastJet installation,
        is that of FastJet 3.5.3 instead of the patched one of FastJet 3.1.3. The jets of the
-       MadFKS wrapper are bitwise the same.
+       MadFKS wrapper are bitwise the same. fjcore and the wrapper are compiled once, in
+       Source/FJCORE into lib/libfjcore.a, instead of in every P* directory.
    OM: output warns when zerowidth_external (on by default) drops the width of an internal
        propagator that can go on shell inside phase space, e.g. the final-state W- > d u~ of
        p p > w+ w+ j j QCD=0 (the W+ being external, every internal W loses its width): the

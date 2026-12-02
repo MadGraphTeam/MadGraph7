@@ -1049,7 +1049,7 @@ class DPTerminalConsumerProofTest(unittest.TestCase):
 
     def test_mcatnlo_c_units_must_be_generator_templates(self):
         template = (Path(__file__).resolve().parents[3] /
-                    'Template/NLO/SubProcesses/fastjetfortran_madfks_core.cc')
+                    'Template/NLO/Source/FJCORE/fastjetfortran_madfks_core.cc')
         fixture = self.fks_fixture()
         (fixture[0].parent / template.name).write_bytes(template.read_bytes())
         self.assertTrue(self.validate(fixture))
