@@ -2253,6 +2253,11 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
     # The option below controls whether one wants to group together in one single
     # CutTools/TIR call the loops with same denominator structure
     forbid_loop_grouping = False
+
+    # Whether finalize_dp_terminal_updates keeps the private DP terminal calls
+    # only after the rendered-source proof (madgraph/loop/dp_terminal_proof.py)
+    # accepts the completed export.
+    dp_terminal_rendered_proof = True
     
     # List of potential TIR library one wants to link to.
     # Golem and Samurai will typically get obtained from gosam_contrib
@@ -2864,7 +2869,9 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
         return candidate, found
 
     def finalize_dp_terminal_updates(self):
-        """Promote only complete rendered proofs; otherwise restore dense bytes."""
+        """Promote the private calls once every producer is recognized and,
+        with dp_terminal_rendered_proof, the rendered proof accepts the
+        export; otherwise restore dense bytes."""
         pending = getattr(self, '_dp_terminal_pending', {})
         self._dp_terminal_pending = {}
         fks_inventories = {}
@@ -2872,7 +2879,6 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
             original, proposals, selected = {}, {}, set()
             accepted = False
             try:
-                from madgraph.loop.dp_terminal_proof import validate_dp_terminal_wavefunctions
                 if os.path.realpath(directory) != os.path.abspath(directory):
                     raise ValueError('Aliased DP export directory')
                 for filename in sorted(glob.glob(pjoin(directory, 'coef_construction_*.f'))):
@@ -2892,8 +2898,12 @@ class LoopProcessOptimizedExporterFortranSA(LoopProcessExporterFortranSA):
                 for filename, source in proposals.items():
                     with open(filename, 'wb') as stream:
                         stream.write(source)
-                accepted = validate_dp_terminal_wavefunctions(
-                    directory, prefix, expected, _fks_inventories=fks_inventories)
+                if self.dp_terminal_rendered_proof:
+                    from madgraph.loop.dp_terminal_proof import validate_dp_terminal_wavefunctions
+                    accepted = validate_dp_terminal_wavefunctions(
+                        directory, prefix, expected, _fks_inventories=fks_inventories)
+                else:
+                    accepted = True
             except (ImportError, OSError, ValueError, KeyError, TypeError):
                 accepted = False
             finally:

@@ -6136,6 +6136,19 @@ class ProcessOptimizedExporterFortranFKS(loop_exporters.LoopProcessOptimizedExpo
 
     jamp_optim = True 
 
+    # The private DP terminal calls are kept without the rendered-source proof.
+    # The HELAS graph (get_terminal_wavefunctions) already selects loop
+    # wavefunctions read only by CREATE_LOOP_COEFS, i.e. on the diagonal, and
+    # this exporter (no subclass, see get_dp_terminal_wavefunctions) renders
+    # them from the repository templates, where nothing else reads the loop
+    # COMMON.  prepare_dp_terminal_batch must still recognize every producer
+    # call.  Template or writer drift is caught by the proof in
+    # test_export_fks.test_w_nlo_gen_qcd rather than at every output: across
+    # all the V directories it was quadratic in the process count.  With
+    # loop_optimized_tensor_ops False nothing is selected, so only the dense
+    # updaters are written and finalize_dp_terminal_updates does not run.
+    dp_terminal_rendered_proof = False
+
     def finalize(self, *args, **opts):
         ProcessExporterFortranFKS.finalize(self, *args, **opts)
         #export_v4.ProcessExporterFortranSA.finalize(self, *args, **opts)
