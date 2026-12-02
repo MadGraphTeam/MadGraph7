@@ -39,7 +39,7 @@ ifneq ($(words $(filter $(BACKEND), $(SUPPORTED_BACKENDS))),1)
 endif
 
 # 3 precision macros: amp (MADMATRIX_FPTYPE_*), colour (MADMATRIX_FPTYPE2_*), momenta/denom (MADMATRIX_FPTYPE_MOMENTA_*)
-# 5 modes: d=all64, f=all32, m=color32 (colour FP32, momenta+amp FP64), v=denom64 (momenta/denom FP64, colour+amp FP32), dd=double-double reference (CompleXDW, scalar only)
+# 5 modes: d=all64, f=all32, m=color32 (colour FP32, momenta+amp FP64), v=denom64 (momenta/denom FP64, colour+amp FP32), dd=double-double reference (CompleXDW)
 override SUPPORTED_FPTYPES = d f m v dd
 ifneq ($(words $(filter $(FPTYPE), $(SUPPORTED_FPTYPES))),1)
   $(error Invalid fptype FPTYPE='$(FPTYPE)': supported fptypes are $(foreach fptype,$(SUPPORTED_FPTYPES),'$(fptype)'))
@@ -646,8 +646,8 @@ else
   endif
 endif
 ifeq ($(FPTYPE),dd)
-  ifneq ($(BACKEND),scalar)
-    $(error FPTYPE='$(FPTYPE)' (CompleXDW) supports only BACKEND='scalar', not '$(BACKEND)')
+  ifneq ($(GPUCC),)
+    $(error FPTYPE='$(FPTYPE)' (CompleXDW) supports only CPU backends, not '$(BACKEND)')
   endif
 endif
 # CompleXDW needs hardware FMA, absent from x86-64 baseline.
@@ -663,7 +663,7 @@ endif
 
 # Set the build flags appropriate to each FPTYPE choice (example: "make FPTYPE=f")
 # 3 precision macros: amp (MADMATRIX_FPTYPE_*), colour (MADMATRIX_FPTYPE2_*), momenta/denom (MADMATRIX_FPTYPE_MOMENTA_*)
-# 5 modes: d=all64, f=all32, m=color32 (colour FP32, momenta+amp FP64), v=denom64 (momenta/denom FP64, colour+amp FP32), dd=double-double reference (CompleXDW, scalar only)
+# 5 modes: d=all64, f=all32, m=color32 (colour FP32, momenta+amp FP64), v=denom64 (momenta/denom FP64, colour+amp FP32), dd=double-double reference (CompleXDW)
 $(info FPTYPE='$(FPTYPE)')
 ifeq ($(FPTYPE),d) # all64
   CXXFLAGS += -DMADMATRIX_FPTYPE_DOUBLE -DMADMATRIX_FPTYPE2_DOUBLE

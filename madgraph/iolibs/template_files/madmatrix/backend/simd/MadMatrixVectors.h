@@ -9,6 +9,9 @@
 
 #include "MadMatrixCxtypes.h"
 #include "MadMatrixFptypes.h"
+#ifdef MADMATRIX_DOUBLEDOUBLE
+#include "Arithmetics/MadMatrixDoubleSIMD.h"
+#endif
 
 #include <cassert>
 #include <iostream>
@@ -48,7 +51,9 @@ namespace madmatrix
   // --- Type definition (using vector compiler extensions: need -march=...)
   // For gcc: https://gcc.gnu.org/onlinedocs/gcc/Vector-Extensions.html
   // For clang: https://clang.llvm.org/docs/LanguageExtensions.html#vectors-and-extended-vectors
-#ifdef __clang__
+#ifdef MADMATRIX_DOUBLEDOUBLE
+  typedef dd_v fptype_v;
+#elif defined __clang__
   typedef fptype fptype_v __attribute__( ( ext_vector_type( neppV ) ) ); // RRRR
 #else
   typedef fptype fptype_v __attribute__( ( vector_size( neppV * sizeof(fptype) ), aligned( neppV * sizeof(fptype) ) ) ); // RRRR
@@ -98,6 +103,9 @@ namespace madmatrix
 #endif
 
   // --- Type definition (using vector compiler extensions: need -march=...)
+#ifdef MADMATRIX_DOUBLEDOUBLE
+  typedef cxdd_v cxtype_v;
+#else
   class cxtype_v // no need for "class alignas(2*sizeof(fptype_v)) cxtype_v"
   {
   public:
@@ -145,6 +153,7 @@ namespace madmatrix
   private:
     fptype_v m_real, m_imag; // RRRRIIII
   };
+#endif
 
 #ifdef MADMATRIX_SIMD_DENOM64
   // complex type to hold 2x the SIMD lane, operators work on both halves (autovector) narrow to cxtype
@@ -263,6 +272,7 @@ namespace madmatrix
   }
 #endif
 
+#ifndef MADMATRIX_DOUBLEDOUBLE
   inline std::ostream&
   operator<<( std::ostream& out, const cxtype_v& v )
   {
@@ -276,6 +286,7 @@ namespace madmatrix
     out << " }";
     return out;
   }
+#endif
 
   inline std::ostream&
   operator<<( std::ostream& out, const uint_v& v )
@@ -288,6 +299,7 @@ namespace madmatrix
 
   //--------------------------------------------------------------------------
 
+#ifndef MADMATRIX_DOUBLEDOUBLE
   // Functions and operators for fptype_v
 
   inline fptype_v
@@ -690,6 +702,7 @@ namespace madmatrix
     return cxtype_v( outr, outi );
 #endif
   }
+#endif
 
   /*
   inline bool
@@ -937,7 +950,7 @@ namespace madmatrix
   inline __host__ __device__ T
   cxpow( const T& base, const fptype n )
   {
-    const int k = (int)n;
+    const int k = (int)(double)n;
     assert( (fptype)k == n && k >= 1 ); // only positive integer powers are supported
     T out = base;
     for( int i = 1; i < k; i++ ) out = out * base;

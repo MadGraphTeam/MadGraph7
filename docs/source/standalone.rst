@@ -33,7 +33,7 @@ builds coexist::
     ``d`` (double precision everywhere), ``f`` (single), ``m`` (amplitudes in
     double precision, colour algebra in single precision), ``v`` (the default:
     single-precision amplitudes with double-precision momenta and denominators),
-    ``dd`` (double-double reference, ``BACKEND=scalar`` only). Compare them
+    ``dd`` (double-double reference, CPU backends only). Compare them
     with ``check precision``.
 
 The flags are ``-O3 -std=c++20 -ffast-math`` (``OPTFLAGS`` for the optimisation

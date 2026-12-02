@@ -281,7 +281,7 @@ class ProcessExporterMadMatrix(export_cpp.ProcessExporterMG7):
                 os.makedirs(arithmetics_dst, exist_ok=True)
             except os.error:
                 pass
-            for f in ['Invariant.h', 'MadMatrixDouble.h']:
+            for f in ['Invariant.h', 'MadMatrixDouble.h', 'MadMatrixDoubleSIMD.h']:
                 files.cp(pjoin(arithmetics_src, f), arithmetics_dst)
             shutil.copytree(pjoin(arithmetics_src, 'CompleXDW'), pjoin(arithmetics_dst, 'CompleXDW'), dirs_exist_ok=True)
 
@@ -495,7 +495,7 @@ class ProcessExporterMadMatrixNLOReal(ProcessExporterMadMatrix):
         arithmetics_dst = pjoin(self.dir_path, 'src', 'Arithmetics')
         if os.path.isdir(arithmetics_src):
             os.makedirs(arithmetics_dst, exist_ok=True)
-            for name in ('Invariant.h', 'MadMatrixDouble.h'):
+            for name in ('Invariant.h', 'MadMatrixDouble.h', 'MadMatrixDoubleSIMD.h'):
                 files.cp(pjoin(arithmetics_src, name),
                          pjoin(arithmetics_dst, name))
             shutil.copytree(pjoin(arithmetics_src, 'CompleXDW'), pjoin(arithmetics_dst, 'CompleXDW'), dirs_exist_ok=True)
