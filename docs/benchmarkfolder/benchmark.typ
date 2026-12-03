@@ -496,7 +496,7 @@ with TIRust 08cca00 (huashengshao/TIRust\#58, stacked on \#56, now in the
 pin). The old pin `1c130a81` had no raised powers, and MadGraph refused the
 P-wave output with it; the pin `6ba4b53` has them (@pin6ba).
 
-#block(breakable: false)[#figure(caption: [The angular average of the finite part against Wang, Ma and Chao, in double precision with MadLoop's stability test (`CTModeRun` −1, threshold $10^(-3)$; every node returns 213) and in quadruple precision (`CTModeRun` 4; 120). "dev." is relative, green within $10^(-6)$ in double precision, the target of the other $e^+ e^-$ references (or MadLoop's accuracy estimate, "acc.", the largest over the nodes, when that is larger), and within $10^(-12)$ in quadruple precision. "poles" is the largest $|c_1|$, $|c_2|$ over the nodes in double (top) and quadruple precision; the prediction is 0.])[
+#block(breakable: false)[#figure(caption: [The angular average of the finite part against Wang, Ma and Chao, in double precision with MadLoop's stability test (`CTModeRun` −1, threshold $10^(-3)$; every node returns 213) and in quadruple precision (`CTModeRun` 4; 120). "dev." is relative, green within $10^(-6)$ in double precision, MadLoop's accuracy estimate ("acc.", the largest over the nodes) when that is larger, and within $10^(-12)$ in quadruple precision. "poles" is the largest $|c_1|$, $|c_2|$ over the nodes in double (top) and quadruple precision; the prediction is 0.])[
   #tstyle(table(columns: (auto, auto, auto, auto, auto, auto, auto, auto, auto),
     column-gutter: 3pt,
     stroke: tstroke, fill: thead-fill, align: (left, right, right, right, right, right, right, right, right),
@@ -1208,9 +1208,10 @@ and two doubled lines.
   configuration. A bound-state output therefore uses TIRust alone by default,
   and its `SLOOPMATRIX` reports the result of any other library as unstable
   (return code `4x0`), whatever its estimated accuracy; the libraries remain
-  selectable for cross-checks. The relative-momentum diagnostic, whose
-  integrals are ordinary ones, and leptonia, where no QCD loop holds both
-  constituents, are exempt. Separately, IREGI drops the loop of the
+  selectable for cross-checks. Exempt are leptonia, where no QCD loop holds
+  both constituents, and the relative-momentum diagnostic of S-wave outputs,
+  whose integrals are ordinary ones. A P-wave output stays guarded at any
+  relative momentum: only TIRust adds the integrals of its doubled lines. Separately, IREGI drops the loop of the
   leptonium process at its scale ($M = 2 m_e$; also at $M = 20$ MeV, while it is
   right at 2 GeV) and reports it stable: a limitation of IREGI at small
   scales, outside the default chain. The TIRust column is the pin `6ba4b53`
@@ -1353,8 +1354,10 @@ propagators. MadGraph's bridge is unchanged apart from the pin.
 - *The tables on the pin.* @analytic, @tab:mg255 and the TIRust column of
   @tab:reducers are rerun on it. The records of the old pin are kept as
   `data/raw/v16all/pinned1c130a81_*`, and @tab:v16all compares with them.
-  - $e^+ e^- -> J\/psi thin eta_c$: every point is stable (code 213), and the
-    results are bit-identical to those of 08cca00 and da7902b.
+  - $e^+ e^- -> J\/psi thin eta_c$: every point is stable (code 213). On
+    2026-11-27 the results were bit-identical to those of 08cca00 and
+    da7902b. The rerun of @analytic at `feb08a8fb2`, after the threshold snap
+    `d5d9eb6f83`, is within $8 dot 10^(-9)$ of them and closer to Gong and Wang.
   - The 2.5.5 comparison: all #mg.map(c => c.stable).sum() points are stable (one rescued in quadruple precision), against
     123 with the old pin. The near-threshold points the old pin refused are
     within MadLoop's estimate. The largest deviation is $3.4 dot 10^(-7)$, at
@@ -1872,7 +1875,7 @@ with a PASSED/FAILED verdict at `#OniaIRPoleCheckThreshold` (plan item F).
   `eda7d7fe04`. The timing campaign compares the results of every process.
 - Model: `tools/make_onia_model.py models/loop_sm models/loop_sm_onia`.
 - Validation (2026-12-03, at `feb08a8fb2`, the pin `6ba4b53`; `data/raw/validate.json`, `data/raw/pwave/validate_pwave21.json`, the points saved):
-  `tools/onia_loop_validate.py --work DIR --cases swave --libs 9 --npoints 100 --jobs 11 --json validate.json`, and `--cases pwave` for the $2 -> 1$ P waves
+  `tools/onia_loop_validate.py --work DIR --cases swave --libs 9 --npoints 100 --jobs 11 --json validate.json`, and `--cases pwave` for the $2 -> 1$ P waves; `collect.py` with `--git $(git rev-parse --short=10 HEAD) --date YYYY-MM-DD` stamps the revision
   (cases and references in the tool, `research/literature.md` and `research/ee_refs`; `--momenta validate.json` evaluates the saved points again; MadGraph scripts of each process in `commands/`).
 - Reducers (`data/raw/reducers.json`): the same with `--libs 9 3 8 6 7 1 --npoints 10 --timeout 120`; NinjaRS (8) on the $2 -> 2$ cases with `--timeout 900 --momenta reducers.json`.
 - Before 2026-12-03 (records kept): validation and reducers in one campaign at 10 points (`--libs 9 3 8 6 7 1 --npoints 10`).

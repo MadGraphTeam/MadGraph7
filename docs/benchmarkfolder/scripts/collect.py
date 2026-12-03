@@ -90,8 +90,9 @@ STATUS_LINES = [
     'such points were reported unstable, not wrong. The pin rescues them, and serves '
     '$g g -> J\\/psi thin g$ just above threshold in double precision (280 points at '
     '3.02–3.8 GeV; @pin6ba).',
-    '*P-wave, one bound state* (@pwave): with TIRust 48958d1 (its PRs now pinned) the $2 -> 1$ '
-    'literature values reproduced to $10^(-12)$, the poles as predicted with the $P -> S$ term '
+    '*P-wave, one bound state* (@pwave): on the pin `6ba4b53` at 100 points the $2 -> 1$ '
+    'literature values reproduced to $10^(-10)$ (the 8-digit $gamma g$ values to their '
+    'precision), the poles as predicted with the $P -> S$ term '
     'of the soft current, also for $u overline(u) -> chi_(c 0) g$ and $g u -> chi_(c 0) u$.',
     '*An S-wave and a P-wave state* ($e^+ e^- -> J\\/psi thin chi_(c J)$, @sp): with TIRust '
     '08cca00 (its PRs now pinned) the poles vanish as predicted, and the angular average of the '
@@ -232,10 +233,23 @@ PERF_NOTE = ('*Where the time goes* (`research/perf_audit.md`, $g g -> t overlin
              'breaks tests that pin full clearing), and the opt-in `-march` builds.')
 
 
+def failed_records(cases):
+    """tools/onia_loop_validate.py records a case that failed as a whole
+    (no 'source', no libraries): report and skip it."""
+    ok = []
+    for c in cases:
+        if 'source' not in c or not c.get('libs'):
+            print('WARNING: case %s failed in the campaign: %s'
+                  % (c.get('name'), c.get('status', 'failed')))
+        else:
+            ok.append(c)
+    return ok
+
+
 def summarize_validation(cases):
     refs = current_references()
     out = []
-    for c in cases:
+    for c in failed_records(cases):
         entry = dict(name=c['name'], label=LABELS.get(c['name'], '"%s"' % c['name']),
                      process=c['process'], source=c['source'], reference=c['reference'],
                      ref_short=REFSHORT.get(c['name'], ''),
@@ -318,7 +332,7 @@ def summarize_reducers(cases):
     libraries other than TIRust), and 'flagged' when MadLoop's own tests
     caught every wrong point."""
     out = []
-    for c in cases:
+    for c in failed_records(cases):
         entry = dict(name=c['name'], label=LABELS.get(c['name'], '"%s"' % c['name']),
                      reference=c['reference'], libs={})
         tirust = c['libs'].get('9', {})
@@ -747,15 +761,24 @@ def summarize_v16all(folder):
     new = J(folder, 'validate.json')
     old = dict((c['name'], c) for c in J(folder, 'pinned1c130a81_validate.json'))
     a = [(c['libs']['9'], old[c['name']]['libs']['9']) for c in new]
+    names = [c['name'] for c in new]
+    refs = current_references()
 
-    def dev(r):
-        # finite part against the reference, or the poles against the prediction
-        return max(r.get('max_deviation') or 0., r.get('max_pole_deviation') or 0.)
+    def dev(name, r):
+        # finite part against the reference (recomputed against the current
+        # references, at the stable points), or the poles against the prediction
+        d = r.get('max_deviation') or 0.
+        if name in refs and r.get('points'):
+            ref = refs[name][0]
+            d = max([max(abs(p['finite_norm'] - ref[0]) / max(abs(ref[0]), 1.),
+                         abs(p['single_norm'] - ref[1]), abs(p['double_norm'] - ref[2]))
+                     for p in r['points'] if ok(p['ret_code'])] or [0.])
+        return max(d, r.get('max_pole_deviation') or 0.)
     rows.append(dict(key='analytic', processes=len(a), points=sum(len(n['points']) for n, _ in a),
                      stable_before=sum(o['stable_points'] for _, o in a),
                      stable_now=sum(n['stable_points'] for n, _ in a),
-                     dev_before=max(dev(o) for _, o in a if o['stable_points']),
-                     dev_now=max(dev(n) for n, _ in a),
+                     dev_before=max(dev(m, o) for m, (_, o) in zip(names, a) if o['stable_points']),
+                     dev_now=max(dev(m, n) for m, (n, _) in zip(names, a)),
                      moved=max(rel(x['finite'], y['finite']) for n, o in a
                                for x, y in zip(n['points'], o['points'])
                                if ok(x['ret_code']) and ok(y['ret_code']))))

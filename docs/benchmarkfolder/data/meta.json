@@ -1,5 +1,5 @@
 {
- "revision": "9b466c0e3b",
+ "revision": "d28e908175",
  "date": "2026-12-03",
  "host": "AMD EPYC 9754 (shared host)",
  "baseline": "5c5b573794",
@@ -555,6 +555,14 @@
   [
    "9b466c0e3b",
    "MadLoop onia: loop-induced two-P-wave poles from the unrotated pass"
+  ],
+  [
+   "96cb8ee674",
+   "docs: the onia report at 9b466c0e3b, with the 2026-12-03 campaigns"
+  ],
+  [
+   "d28e908175",
+   "Onia follow-up: fixes from the review of the day's changes"
   ]
  ],
  "decisions": [
@@ -577,7 +585,7 @@
   "*TIRust pin `6ba4b53`* (since 2026-11-27, MadGraph7 PR \\#557; before `1c130a81`, @pin6ba): it has PRs \\#47, \\#55, \\#56 and \\#58. Every point of @analytic and @tab:mg255 is stable on it, and the examples of @v16all give the same return codes as on da7902b.",
   "*Two bound states* ($e^+ e^- -> J\\/psi thin eta_c$): stable on the pin, within $5 dot 10^(-9)$ of Gong and Wang's $K_1$ at full precision, and equal to it to $1.5 dot 10^(-14)$ in quadruple precision ($b$, $t$ excluded from the loops); the old pin refused lanes there (@analytic).",
   "*QP rescue and threshold:* the old pin's binary128 path refused the threshold lanes, so such points were reported unstable, not wrong. The pin rescues them, and serves $g g -> J\\/psi thin g$ just above threshold in double precision (280 points at 3.02\u20133.8 GeV; @pin6ba).",
-  "*P-wave, one bound state* (@pwave): with TIRust 48958d1 (its PRs now pinned) the $2 -> 1$ literature values reproduced to $10^(-12)$, the poles as predicted with the $P -> S$ term of the soft current, also for $u overline(u) -> chi_(c 0) g$ and $g u -> chi_(c 0) u$.",
+  "*P-wave, one bound state* (@pwave): on the pin `6ba4b53` at 100 points the $2 -> 1$ literature values reproduced to $10^(-10)$ (the 8-digit $gamma g$ values to their precision), the poles as predicted with the $P -> S$ term of the soft current, also for $u overline(u) -> chi_(c 0) g$ and $g u -> chi_(c 0) u$.",
   "*An S-wave and a P-wave state* ($e^+ e^- -> J\\/psi thin chi_(c J)$, @sp): with TIRust 08cca00 (its PRs now pinned) the poles vanish as predicted, and the angular average of the finite part reproduces the closed form of Wang, Ma and Chao to $10^(-7)$ in double precision and $10^(-15)$ in quadruple precision ($b$, $t$ excluded from the loops; as heavy quarks at 10\u2013100 TeV they left a floor of $10^(-7)$, @tab:qpfloor).",
   "*S-wave onium + jet against MG5 2.5.5* (@mg255): every point stable on the pin, within MadLoop's estimate of the reference ($b$, $t$ excluded from the loops): $4 dot 10^(-9)$ at the points the old pin served, up to $3.4 dot 10^(-7)$ at the near-threshold points it refused ($1.4 dot 10^(-8)$ on da7902b). With the $b$, $t$ at $10^4$ GeV, the earlier setup, the old pin was within $2.3 dot 10^(-6)$: their counterterm rounding.",
   "*Stability profiles* (@stability, after appendix C of arXiv:1604.01363), charmonium and bottomonium: S waves steep, apart from points the old pin refused (3% at 1 TeV) and a tail of true double-precision errors in 1\u20132% of the $J\\/psi$, $Upsilon$ points; the P-wave singlets lose digits in double precision at 1 TeV, not at 20 GeV, through TIRust's pentagons with a doubled line. TIRust 5025e12 (PR \\#56) with the bridge patch for its relation tiers and a binary64 gate (MadGraph7\\#528) fixes all three: no point of any process above $10^(-3)$, no S wave above $10^(-6)$, no rescue at 1 TeV, 18\u201349% more time for the P waves at 20 GeV (@stability). The P-wave octets $e^+ e^- -> Q overline(Q) thin [n^((8))] thin g$ stay below $10^(-4)$ even with 48958d1. On the pin `6ba4b53` (@stability-pin) no point is refused and no S wave is at or above $10^(-3)$, but MadGraph's bridge has neither the gate nor the relation tiers: the $J\\/psi$, $Upsilon$ tail stays (1.9% and 1.7% at 1 TeV), and the P-wave estimates are those of 48958d1 and 370b632.",
