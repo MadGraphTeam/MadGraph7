@@ -36,6 +36,7 @@ namespace madmatrix
 
   namespace ddsimd
   {
+#if __has_builtin( __builtin_shufflevector )
     template<std::size_t... I>
     inline ddhalf_v evens( const ddpair_v& z, std::index_sequence<I...> ) { return __builtin_shufflevector( z, z, ( 2 * I )... ); }
 
@@ -47,6 +48,19 @@ namespace madmatrix
     {
       return __builtin_shufflevector( h, l, ( I % 2 ? neppVdd + I / 2 : I / 2 )... );
     }
+#else // gcc < 12
+    template<std::size_t... I>
+    inline ddhalf_v evens( const ddpair_v& z, std::index_sequence<I...> ) { return ddhalf_v{ z[2 * I]... }; }
+
+    template<std::size_t... I>
+    inline ddhalf_v odds( const ddpair_v& z, std::index_sequence<I...> ) { return ddhalf_v{ z[2 * I + 1]... }; }
+
+    template<std::size_t... I>
+    inline ddpair_v zip( const ddhalf_v& h, const ddhalf_v& l, std::index_sequence<I...> )
+    {
+      return ddpair_v{ ( I % 2 ? l[I / 2] : h[I / 2] )... };
+    }
+#endif
   }
 
   class dd_v

@@ -565,6 +565,13 @@ ifeq ($(HASBLAS),)
     override HASBLAS = hasNoBlas
   endif
 endif
+# No double-double GEMM in cuBLAS/hipBLAS.
+ifeq ($(FPTYPE),dd)
+  ifeq ($(HASBLAS),hasBlas)
+    $(info FPTYPE=dd: HASBLAS forced to hasNoBlas)
+    override HASBLAS = hasNoBlas
+  endif
+endif
 
 #-------------------------------------------------------------------------------
 
@@ -647,7 +654,7 @@ else
 endif
 ifeq ($(FPTYPE),dd)
   ifneq ($(GPUCC),)
-    $(error FPTYPE='$(FPTYPE)' (CompleXDW) supports only CPU backends, not '$(BACKEND)')
+    $(error FPTYPE='$(FPTYPE)' (CompleXDW) is not yet validated on BACKEND='$(BACKEND)')
   endif
 endif
 # CompleXDW needs hardware FMA, absent from x86-64 baseline.
@@ -680,6 +687,7 @@ else ifeq ($(FPTYPE),v) # denom64: momenta/denom FP64, colour+amp FP32
   CXXFLAGS += -DMADMATRIX_FPTYPE_FLOAT -DMADMATRIX_FPTYPE2_FLOAT -DMADMATRIX_FPTYPE_MOMENTA_DOUBLE
 else ifeq ($(FPTYPE),dd) # double-double reference: CompleXDW DW<double>/XDW<double> everywhere, sloppy add, unnormalized mul, Div2
   CXXFLAGS += -DMADMATRIX_FPTYPE_DOUBLE -DMADMATRIX_FPTYPE2_DOUBLE -DMADMATRIX_DOUBLEDOUBLE -DXDW_ADD_MODE=S -DXDW_NORM_MODE=U -DXDW_DIV_MODE=2
+  GPUFLAGS += -DMADMATRIX_FPTYPE_DOUBLE -DMADMATRIX_FPTYPE2_DOUBLE -DMADMATRIX_DOUBLEDOUBLE -DXDW_ADD_MODE=S -DXDW_NORM_MODE=U -DXDW_DIV_MODE=2
 else
   $(error Unknown FPTYPE='$(FPTYPE)': supported fptypes are $(foreach fptype,$(SUPPORTED_FPTYPES),'$(fptype)'))
 endif

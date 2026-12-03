@@ -207,16 +207,16 @@ namespace
     }
 
     const double component = g_ew_in && qed_power
-      ? matrix_elements[i_event] * pow( g_ew_in[i_event + offset] / reference_ew, qed_power )
-      : matrix_elements[i_event];
+      ? static_cast<double>( matrix_elements[i_event] ) * pow( g_ew_in[i_event + offset] / reference_ew, qed_power )
+      : static_cast<double>( matrix_elements[i_event] );
     if( m2_out ) m2_out[i_event + offset] = component;
     if( squared_orders_out ) squared_orders_out[i_event + offset] = component;
     if( amp2_out )
     {
-      double denominator = denominators[i_event];
+      double denominator = static_cast<double>( denominators[i_event] );
       for( int i_diag = 0; i_diag < ProcessData::ndiagrams; ++i_diag )
       {
-        amp2_out[stride * i_diag + i_event + offset] = channel_amp2( numerators[numeratorsIndex( i_event, i_diag )], denominator );
+        amp2_out[stride * i_diag + i_event + offset] = channel_amp2( static_cast<double>( numerators[numeratorsIndex( i_event, i_diag )] ), denominator );
       }
     }
     if( diagram_out ) diagram_out[i_event + offset] = diagram_index[i_event] - 1;
@@ -632,7 +632,8 @@ extern "C"
     instance->deviceParams.update( instance->process.parameters() );
 
     const std::vector<fptype>& masses = instance->process.getMasses();
-    g_externalMasses.assign( masses.begin(), masses.end() );
+    g_externalMasses.clear();
+    for( const fptype& mass : masses ) g_externalMasses.push_back( static_cast<double>( mass ) );
     reset_good_helicities( instance.get() ); // keep_every_helicity
 
     *handle = instance.release();
@@ -673,7 +674,8 @@ extern "C"
     instance->process.refreshIndependentParams();
     instance->deviceParams.update( instance->process.parameters() );
     const std::vector<fptype>& masses = instance->process.getMasses();
-    g_externalMasses.assign( masses.begin(), masses.end() );
+    g_externalMasses.clear();
+    for( const fptype& mass : masses ) g_externalMasses.push_back( static_cast<double>( mass ) );
     // A helicity may vanish with some parameters and not with others: choose again
     reset_good_helicities( instance );
     return UMAMI_SUCCESS;

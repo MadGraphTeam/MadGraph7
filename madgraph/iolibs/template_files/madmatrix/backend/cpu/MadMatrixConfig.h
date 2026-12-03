@@ -34,7 +34,7 @@
 // Complex type in C++: cxsmpl by default, or std::complex (CHOOSE ONLY ONE)
 //#define MADMATRIX_CPPCXTYPE_STDCOMPLEX 1 // ~8% slower on float, same on double
 #ifdef MADMATRIX_DOUBLEDOUBLE
-#include "Arithmetics/CompleXDW/XDW.h" // FPTYPE=q: DW<double> reals, cxdd complexes (Arithmetics/MadMatrixDouble.h)
+#include "Arithmetics/CompleXDW/XDW.h" // FPTYPE=dd: DW<double> reals, cxdd complexes (Arithmetics/MadMatrixDouble.h)
 #else
 #define MADMATRIX_CPPCXTYPE_CXSMPL 1 // default
 #endif
