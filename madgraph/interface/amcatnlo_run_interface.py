@@ -1980,7 +1980,7 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
             integration_step=-1
             jobs_to_run,jobs_to_collect,integration_step = self.create_jobs_to_run(options,p_dirs, \
                                 req_acc,mode_dict[mode],integration_step,mode,fixed_order=True)
-            self.prepare_directories(jobs_to_run,mode)
+            self.prepare_directories(jobs_to_run,mode,step=integration_step+1)
 
             # loop over the integration steps. After every step, check
             # if we have the required accuracy. If this is the case,
@@ -2290,10 +2290,15 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                 self.append_the_results(jobs_to_collect,integration_step)
         return jobs_to_run,jobs_to_collect,integration_step
 
-    def prepare_directories(self,jobs_to_run,mode,fixed_order=True):
-        """Set-up the G* directories for running"""
+    def prepare_directories(self,jobs_to_run,mode,fixed_order=True,step=0):
+        """Set-up the G* directories for running. step: the fixed-order
+        integration step the jobs run next, which offsets their random-number
+        streams (RNG_STEP), so that a job does not restart from the stream of
+        its previous step."""
         name_suffix={'born' :'B' , 'all':'F'}
         for job in jobs_to_run:
+            if fixed_order:
+                job['rng_step'] = max(int(step), 0)
             if job['split'] == 0:
                 if fixed_order :
                     dirname=pjoin(self.me_dir,'SubProcesses',job['p_dir'],
@@ -2344,8 +2349,9 @@ SPLIT = %(split)s
 WGT_MULT= %(wgt_mult)s
 RUN_MODE = %(run_mode)s
 RESTART = %(mint_mode)s
+RNG_STEP = %(rng_step)s
 """ \
-              % job
+              % dict(job, rng_step=job.get('rng_step', 0))
             if job.get('channel_type', 0) == 1:
                 content = content.replace('\nCHANNEL =', '\nCHANNEL_TYPE = 1\nCHANNEL =')
         else:
@@ -2476,7 +2482,8 @@ RESTART = %(mint_mode)s
             if fixed_order and self.run_card['req_acc_FO'] > 0:
                 jobs_to_run_new,jobs_to_collect= \
                     self.split_jobs_fixed_order(jobs_to_run_new,jobs_to_collect)
-            self.prepare_directories(jobs_to_run_new,mode,fixed_order)
+            self.prepare_directories(jobs_to_run_new,mode,fixed_order,
+                                     step=integration_step+1)
             jobs_to_collect_new=jobs_to_collect
         if fixed_order:
             # Write the jobs_to_collect directory to file so that we

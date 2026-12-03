@@ -23,6 +23,14 @@ c     18/6/2012 tjs promoted to integer*8 to avoid overflow for iseed > 60K
 c------
       integer*8       iseed
       common /to_seed/iseed
+c     Fixed-order runs (driver_mintFO.f, set before the first random
+c     number): the first channel of the job (plus 15000 for a hard real
+c     channel) and the integration step, so that the jobs of the channel
+c     groups of one P directory, and the successive steps of a job, do
+c     not start from the same RANMAR stream. Zero for MC@NLO runs.
+      integer random_offset_channel, random_offset_step
+      common /c_random_offset_fo/ random_offset_channel,
+     &     random_offset_step
 c
 c     Data
 c
@@ -58,14 +66,19 @@ c
          call get_moffset(joffset)
          joffset = joffset * 3157
          iseed = iseed * 31300       
-         ij=1802+jconfig + mod(iseed,30081)
+         ij=1802+jconfig+random_offset_channel + mod(iseed,30081)
          kl=9373+(iseed/30081)+ioffset + joffset     !Switched to 30081
+     &        + 1009*random_offset_step
                                                      !20/6/12 to avoid
                                                      !dupes in range
                                                      !30082-31328
          write(*,'(a,i6,a3,i6,a3,i6)') 'Using random seed offsets:'
      &        ,jconfig," , ",ioffset," , ",joffset
          write(*,*) ' with seed', iseed/31300
+         if (random_offset_channel.ne.0 .or. random_offset_step.ne.0)
+     &        write(*,'(a,i6,a3,i6)')
+     &        'Fixed-order channel and step offsets:',
+     &        random_offset_channel,' , ',random_offset_step
          do while (ij .gt. 31328)
             ij = ij - 31328
          enddo

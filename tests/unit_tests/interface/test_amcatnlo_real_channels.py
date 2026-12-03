@@ -129,6 +129,30 @@ class TestRealChannelJobs(unittest.TestCase):
         with open(os.path.join(self.subprocess, 'input_app.txt')) as stream:
             self.assertNotIn('CHANNEL_TYPE', stream.read())
 
+    def test_fixed_order_input_random_step(self):
+        """Every fixed-order job input names the integration step it runs
+        (RNG_STEP), which driver_mintFO.f adds to the RANMAR seeds together
+        with the first channel of the job: before, the channel groups of a P
+        directory and the successive steps of a job all restarted from the
+        same random-number stream."""
+        self.write_channels(['1.0', '2.0'], ['1'])
+        for step, expected in ((None, 0), (0, 0), (3, 3)):
+            jobs = self.create_jobs()
+            if step is None:
+                self.command.prepare_directories(jobs, 'NLO')
+            else:
+                self.command.prepare_directories(jobs, 'NLO', step=step)
+            self.assertGreater(len(jobs), 1)
+            for job in jobs:
+                with open(os.path.join(job['dirname'], 'input_app.txt')) as stream:
+                    text = stream.read()
+                self.assertIn('\nRNG_STEP = %d\n' % expected, text)
+        job = self.create_jobs()[0]
+        job['dirname'] = self.subprocess
+        self.command.write_input_file(job, fixed_order=True)   # no rng_step: step 0
+        with open(os.path.join(self.subprocess, 'input_app.txt')) as stream:
+            self.assertIn('\nRNG_STEP = 0\n', stream.read())
+
     def test_nocompile_rejects_setting_changes(self):
         for previous, requested in ((-1., .1), (.1, -1.), (.1, .2), (.2, .1)):
             self.write_compiled_setting('%sd0' % previous)

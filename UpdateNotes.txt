@@ -10,6 +10,12 @@ ANNOUNCEMENT:
        the run sets it to zero again in param_card.inc if the card given to it has one
        (LO and NLO, unless --keepwidth). The constituents are on shell in the NRQCD
        projection; a width in the top propagators next to them spoils it.
+   HS: fixed-order NLO runs: the jobs of the channel groups of a P directory (ordinary and
+       hard real channels) and the successive integration steps of a job no longer start
+       from the same RANMAR random-number stream: the seeds take the first channel of the
+       job, its type and the step (RNG_STEP in input_app.txt) besides the P-directory and
+       split offsets. Before, those jobs had correlated samples, which the combination
+       of channels and steps treats as independent. MC@NLO runs are unchanged.
    HS: MadLoop computes the one-loop QCD virtual of processes with S-wave bound states
        (quarkonia, leptonia; colour singlets and octets of any J) in the final state with
        elementary particles, e.g. "generate g g > Jpsi(1|3S11) g [virt=QCD]" with the new

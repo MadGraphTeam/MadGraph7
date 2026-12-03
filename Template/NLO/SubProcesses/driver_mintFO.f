@@ -735,12 +735,16 @@ c
       common/mc_int2/volh,mc_hel,ihel,fillh
       integer random_offset_split
       common /c_random_offset_split/ random_offset_split
+      integer random_offset_channel, random_offset_step
+      common /c_random_offset_fo/ random_offset_channel,
+     &     random_offset_step
       logical done
       character*4096 buffer
 c-----
 c  Begin Code
 c-----
       unwgt=.false.
+      random_offset_step=0
       open (unit=83,file='input_app.txt',status='old')
       done=.false.
       nchans=0
@@ -851,6 +855,10 @@ c-----
          elseif(buffer(1:5).eq.'SPLIT') then
             read(buffer(8:),*) random_offset_split
             write (*,*) 'Splitting channel:',random_offset_split
+         elseif(buffer(1:8).eq.'RNG_STEP') then
+            read(buffer(11:),*) random_offset_step
+            write (*,*) 'Integration step (random numbers):',
+     $           random_offset_step
          elseif(buffer(1:8).eq.'WGT_MULT') then
             read(buffer(11:),*) wgt_mult
             write (*,*) 'Weight multiplier:',wgt_mult
@@ -884,6 +892,16 @@ c-----
  222     done=.true.
       enddo
       close(83)
+c     The channel groups of a P directory run as separate jobs with the
+c     same seed, P-directory offset (iproc.dat) and split offset: their
+c     first channel (and its type) separates their random-number
+c     streams, which ranmar.f's channel offset (iconfig, still zero at
+c     the first random number) does not.
+      if (nchans.gt.0) then
+         random_offset_channel=iconfigs(1)+15000*real_channel_type
+      else
+         random_offset_channel=0
+      endif
       if (real_channel_type.eq.1) then
          if (ickkw.ne.0.or.abrv.eq.'born'.or.abrv.eq.'bovi'.or.
      $       abrv.eq.'bosk'.or.abrv(1:2).eq.'vi') then
