@@ -1178,8 +1178,8 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
                 else:
                     mydict['pre_coup'] = 'static_cast<fptype_denom>(%s' % mydict['pre_coup']
                     mydict['post_coup'] = '%s)' % mydict['post_coup']
-                # Custom denominators: divided at denom precision.
-                prop = lambda den: 'static_cast<cxtype_amp_sv>( %s%s%s / %s )' % (mydict['pre_coup'], coup_name, mydict['post_coup'], den)
+                # Custom denominator: evaluated at denom precision, divided at vertex precision (as madmatrix::denom).
+                prop_coup = 'static_cast<fptype_amp>( %s ) * %s' % (ccoeff, coup_vertex) if has_coup else 'fptype_amp( 1 )'
                 # Standard propagator: madmatrix::denom keeps only P^2 - Re(m^2) at denom precision.
                 # Qualified: the local variable is also called denom. Without coupling (one): 1 / ( P^2 - m^2 ).
                 coup_args = '%s, %s, ' % (ccoeff, coup_vertex) if has_coup else ''
@@ -1234,9 +1234,10 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
                         # Not momenta only (M, W, FCTs: polarised, SMEFTsim top): expand all in denom precision.
                         if (promoted == denominator
                                 or any(self.propagator_parameters.get(tag) for tag in self.tag)):
-                            promoted = self.running_denominator_in_denom_precision()
-                        mydict['denom'] = promoted
-                        out.write('    %s = %s;\n' % (mydict['declnamedenom'], prop('( %s )' % mydict['denom'])))
+                            narrowed = 'static_cast<cxtype_amp_sv>( %s )' % self.running_denominator_in_denom_precision()
+                        else:
+                            narrowed = 'fpamp_of_mom( %s )' % promoted
+                        out.write('    %s = %s / %s;\n' % (mydict['declnamedenom'], prop_coup, narrowed))
                 else:
                     if arith_doubleexpansion:
                         out.write('\n#ifndef MADARITH_DOUBLEEXPANSION\n')
