@@ -105,24 +105,35 @@ class TestNLOFOBornReuse(unittest.TestCase):
         program = '''      module probe_state
       implicit none
       integer calls,iextra_cnt
-      double precision cache,model
-      logical calculatedBorn
+      double precision cache,model,saved_p,saved_model
+      logical calculatedBorn,keep_cache,check_amps
       end module
       program probe
       use probe_state
       implicit none
-      integer hook,site
-      do hook=0,1
+      integer hook,site,mode,changed
+c mode 0: refresh_born_cache discards the cached amplitudes;
+c mode 1: it keeps them and the next Born checks them first.
+c hook 1 changes the model and discards the cache itself;
+c hook 2 changes the model only, leaving it to the next refresh.
+      do mode=0,1
+      do hook=0,2
       do site=1,4
          calls=0
          iextra_cnt=hook
+         keep_cache=mode.eq.1
+         check_amps=.false.
+         saved_p=-1d0
+         saved_model=-1d0
          cache=-999d0
          model=1d0
          calculatedBorn=.false.
          call exercise(site)
-         if (calls.ne.2+2*hook) stop 1
-         if (cache.ne.3d0*(1d0+hook)) stop 2
+         changed=min(hook,1)
+         if (calls.ne.2+2*changed) stop 1
+         if (cache.ne.3d0*(1d0+changed)) stop 2
          if (.not.calculatedBorn) stop 3
+      enddo
       enddo
       enddo
       print *, 'PASS'
@@ -163,20 +174,40 @@ class TestNLOFOBornReuse(unittest.TestCase):
             program += '      endif\n'
         program += '''      end
       subroutine refresh_born_cache()
-c Its branch without a coupling record (born_checks_amps false): the
-c cached Born amplitudes are discarded, so the next Born is recomputed.
+c Both branches of the real routine. With a coupling record
+c (born_checks_amps true) the next Born may reuse the cached
+c amplitudes after checking its momenta and couplings against them;
+c without one they are discarded and the next Born is recomputed.
       use probe_state
       implicit none
-      calculatedBorn=.false.
+      if (keep_cache) then
+         check_amps=.true.
+      else
+         calculatedBorn=.false.
+      endif
       end
       subroutine sborn_amp_frame(p,a,j,s,c,w,b,h)
       use probe_state
       implicit none
       double precision p(0:3,3),a(1),j(0:1),s(1),w
       double complex c(1,2,2),b(2,2),h(1,2)
-      if (calculatedBorn) stop 4
-      calls=calls+1
-      cache=p(0,1)*model
+      logical reuse
+c Cached amplitudes may be used only after a refresh asked for the
+c check, and only for the momenta and model they were computed with.
+      reuse=calculatedBorn
+      if (reuse) then
+         if (.not.check_amps) stop 4
+         reuse=p(0,1).eq.saved_p.and.model.eq.saved_model
+      endif
+      check_amps=.false.
+      if (reuse) then
+         cache=saved_p*saved_model
+      else
+         calls=calls+1
+         cache=p(0,1)*model
+         saved_p=p(0,1)
+         saved_model=model
+      endif
       a=cache
       j=cache
       s=cache
@@ -196,11 +227,12 @@ c cached Born amplitudes are discarded, so the next Born is recomputed.
       if (any(c.ne.dcmplx(2d0,-2d0))) stop 6
       if (any(bc.ne.dcmplx(3d0,-3d0))) stop 7
       if (any(cc.ne.dcmplx(3d0,-3d0))) stop 8
-c A custom hook is allowed to change model and cache state.
+c A custom hook is allowed to change model and cache state. Hook 2
+c leaves the stale amplitudes flagged as computed.
       if (iextra_cnt.gt.0) then
          model=2d0
          cache=-777d0
-         calculatedBorn=.false.
+         if (iextra_cnt.eq.1) calculatedBorn=.false.
       endif
       end
       subroutine sreal_store_buffered(p,x,y,w,r,real,born,b,c,h,coll,bc,cc,hc)
