@@ -13,6 +13,7 @@
 !/docs/benchmarkfolder/scripts/
 !/docs/benchmarkfolder/research/
 !/docs/benchmarkfolder/figures/
+!/docs/benchmarkfolder/commands/
 vendor/tirust/target/
 vendor/tirust/*.so
 vendor/tirust/smoke
