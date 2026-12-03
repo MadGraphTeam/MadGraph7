@@ -333,6 +333,17 @@ class Dialect:
         '''The text one copy of an external wavefunction turns into.'''
         return self.apply_args(line, [wav.args])
 
+    def render_internal(self, line, wav):
+        '''The text one copy of an internal wavefunction turns into.'''
+        return self.apply_args(line, [wav.args])
+
+    def internal_guard(self, line):
+        '''The opening of the block every copy of an internal wavefunction
+        goes in, or None. The copies of one call are written next to each
+        other, and the recycler puts the ones that survive the pruning under
+        that one opening (HelicityRecycler.join_calls).'''
+        return None
+
     # -- the amplitude split (P1N) -------------------------------------------
     def render_amplitudes(self, line, new_amps, gauge, amp_splt):
         '''The whole text one amplitude call turns into once unfolded over the
@@ -568,6 +579,10 @@ class CppDialect(Dialect):
 
     _AMP_TAG = re.compile(r'//\s*HRAMP\s+(\d+)(?:\s+(\d+(?:,\d+)*))?'
                           r'(?:\s+flv=(0x[0-9a-fA-F]+))?')
+    # the grouped flavours an internal wavefunction is needed for, when not all
+    # of them: the exporter writes it after the call (MadMatrix
+    # super_get_matrix_element_calls), see internal_guard
+    _WF_TAG = re.compile(r'\s*//\s*HRWF\s+flv=(0x[0-9a-fA-F]+)')
     # the runtime test of a grouped flavour mask of one 64-bit word
     FLAVOUR_GUARD = 'if( ( 0x%xULL >> iflavor ) & 0x1ULL ) {'
 
@@ -988,6 +1003,32 @@ class CppDialect(Dialect):
                   ['  ' + text for text in out] + ['%s}' % indent]
         return '\n'.join(out) + '\n'
 
+    def render_internal(self, line, wav):
+        '''One copy of an internal wavefunction: the call, without the //HRWF
+        tag of a masked one (see internal_guard).'''
+        match = self._WF_TAG.search(line)
+        if match:
+            line = line[:match.start()] + line[match.end():]
+        return self.apply_args(line, [wav.args])
+
+    def internal_guard(self, line):
+        '''In a flavour-merged process a wavefunction that only some flavours
+        need (flv= on its //HRWF tag, the OR of the masks of the amplitudes
+        and wavefunctions it feeds) is guarded with their mask, as the plain
+        calls guard it: the amplitudes that read it are skipped at the other
+        flavours anyway, and without the guard the recycled block computed
+        every wavefunction of the union at every flavour (d d~ > w+ s c~ of
+        p p > w+ j j: 1.25x the time of its dedicated matrix element). One
+        guard for all the copies of the call, as for an amplitude: one per
+        copy would triple the statements the copies count for
+        (hel_recycling_max, the chunk sizes).'''
+        match = self._WF_TAG.search(line)
+        if not match:
+            return None
+        mask = match.group(1)
+        nwords = max(1, (len(mask) - 2 + 15) // 16)
+        return self.flavour_guard(int(mask, 16), nwords)
+
     def render_external(self, line, wav):
         '''One copy of an external: the call, then -- under crossing -- the NSF
         blend that finishes it, told which helicity this copy is and which slot
@@ -1139,6 +1180,9 @@ class MathsObject:
         self.dead = False
         self.nb_used = 0
         self.linkdag = []
+        # (call, opening) of the block the copies of one guarded internal call
+        # share (Dialect.internal_guard), None outside one
+        self.guard = None
 
     def set_name(self, *args):
         # what the name was made of, which is more than the name itself can
@@ -1446,6 +1490,9 @@ class HelicityRecycler():
         Internal.num_internals = 0
 
         Amplitude.max_amp_num = 0
+        # the internal calls read so far, which tells the guard blocks of two
+        # of them apart (unfold_helicities, join_calls)
+        self.nb_guarded_calls = 0
         self.last_category = None
         self.good_elements = good_elements
         # Only ever asked "is it in there": sets, not the lists the callers
@@ -1687,8 +1734,16 @@ class HelicityRecycler():
             
         if nature == 'internal':
             new_objs = Internal.generate_wavfuncs(line, self.dag)
+            opening = self.dialect.internal_guard(line)
+            # keyed by the call too: two neighbouring calls with the same mask
+            # keep a block each, so that a block stays as small as the copies
+            # of one call and the chunker (which only cuts outside a block)
+            # can still cut between them
+            self.nb_guarded_calls += 1
+            guard = (self.nb_guarded_calls, opening) if opening else None
             for obj in new_objs:
-                obj.line = self.dialect.apply_args(line, [obj.args])
+                obj.line = self.dialect.render_internal(line, obj)
+                obj.guard = guard
                 obj.linkdag = []
                 for name in obj.args:
                     if name in name2dep:
@@ -1838,11 +1893,32 @@ class HelicityRecycler():
 
         
         
+        self.template_dict['helas_calls'] = self.join_calls(
+            self.template_dict['helas_calls'])
+
+    def join_calls(self, objs):
+        '''The text of the recycled calls, the pruned ones left out. The
+        copies of one guarded internal call (obj.guard, see
+        Dialect.internal_guard) are next to each other and go in one block,
+        opened once before the first copy that survived and closed after the
+        last: a call none of whose copies survived leaves no empty block.'''
         comment = self.dialect.comment
-        self.template_dict['helas_calls'] = '\n'.join(
-            ['%s %s' % (obj.line.rstrip(), comment('count %d' % obj.nb_used))
-             for obj in self.template_dict['helas_calls']
-             if obj.nb_used > 0 and obj.line])
+        out, guard, indent = [], None, ''
+        for obj in objs:
+            if not (obj.nb_used > 0 and obj.line):
+                continue
+            if obj.guard != guard:
+                if guard is not None:
+                    out.append('%s}' % indent)
+                guard = obj.guard
+                if guard is not None:
+                    indent = re.match(r'\s*', obj.line).group(0)
+                    out.append(indent + guard[1])
+            text = '%s %s' % (obj.line.rstrip(), comment('count %d' % obj.nb_used))
+            out.append(text if guard is None else '  ' + text)
+        if guard is not None:
+            out.append('%s}' % indent)
+        return '\n'.join(out)
 
     def amp2_blocks(self):
         """The madevent driver's AMP2 (multi-channel weight) accumulation.

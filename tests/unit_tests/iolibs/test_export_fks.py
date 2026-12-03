@@ -899,6 +899,8 @@ class IOExportFKSTest(IOTests.IOTestManager):
                                precmd=True, postcmd=True)
 
         interface = MGCmd.MasterCmd()
+        # The archived virtual loop sources include the guarded terminal updaters.
+        interface.options['loop_optimized_tensor_ops'] = True
         # The archived exporter fixtures describe grouped physical-flavour tables.
         interface._experimental_nlo_flavor_grouping = True
         
@@ -1179,17 +1181,39 @@ class TestFKSOutput(unittest.TestCase):
         """check that the new (memory and cpu efficient) and old generation
         mode at NLO give the same results for p p > e+ ve [QCD], including
         the private DP terminal updaters of the loop directories, which the
-        processes writing the directories leave for the parent to prove
+        processes writing the directories leave for the parent to promote.
+        The MC@NLO output keeps them without the rendered-source proof: run
+        that proof here, so that a template or writer change that adds a
+        reader of the loop storage fails this test.
         """
+        from madgraph.loop.dp_terminal_proof import validate_dp_terminal_wavefunctions
         outputs = self.output_both_modes(
-                ['generate p p > e+ ve QED^2=4 QCD^2=0 [QCD]'], 'W')
+                ['set loop_optimized_tensor_ops True --no_save',
+                 'generate p p > e+ ve QED^2=4 QCD^2=0 [QCD]'], 'W')
+        call = re.compile(r'CALLDP_TERMINAL_WL_(\d)_1\(WL\(1,0,1,(-?\d+)\),4,COEFS,4,4,'
+                          r'WL\(1,0,1,(\d+)\),WL_ENTRY_INEXACT\)')
         for output in outputs:
-            batches = glob.glob(os.path.join(output, 'SubProcesses', 'P*', 'V*',
-                                             'coef_construction_*.f'))
-            self.assertTrue(batches)
-            for batch in batches:
-                with open(batch) as stream:
-                    self.assertIn('CALL DP_TERMINAL_WL_1_1(', stream.read(), batch)
+            loops = glob.glob(os.path.join(output, 'SubProcesses', 'P*', 'V*'))
+            self.assertTrue(loops)
+            inventories = {}
+            for loop in loops:
+                batches = glob.glob(os.path.join(loop, 'coef_construction_*.f'))
+                self.assertTrue(batches, loop)
+                expected = {}
+                for batch in batches:
+                    with open(batch) as stream:
+                        text = stream.read()
+                    self.assertIn('CALL DP_TERMINAL_WL_1_1(', text, batch)
+                    # Join the fixed-form continuations, drop the blanks.
+                    statements = re.sub(r'\s+', '', text.replace('\n     $', ''))
+                    for rank, mother, out in call.findall(statements):
+                        expected[int(out)] = dict(
+                            loop_mother_rank=int(rank), vertex_rank=1,
+                            loop_mother_number=int(mother), lcut_size=4, in_size=4,
+                            out_size=4, out=int(out))
+                self.assertTrue(expected, loop)
+                self.assertTrue(validate_dp_terminal_wavefunctions(
+                    loop, '', expected, _fks_inventories=inventories), loop)
         self.assert_same_output(*outputs)
 
 
@@ -1238,11 +1262,26 @@ class TestFKSOutput(unittest.TestCase):
 #    @test_manager.bypass_for_py3
     def test_z_nlo_gen_qcd(self):
         """check that the new (memory and cpu efficient) and old generation
-        mode at NLO give the same results for p p > e+ e- [QCD]
+        mode at NLO give the same results for p p > e+ e- [QCD], and that
+        loop_optimized_tensor_ops False skips the DP terminal proof and keeps
+        the dense updaters
         """
-        self.assert_same_output(*self.output_both_modes(
-                ['define p3 = d s b d~ s~ b~',
-                 'generate p3 p3 > e+ e- QED^2=4 QCD^2=0 [QCD]'], 'Z'))
+        from unittest.mock import patch
+        with patch('madgraph.loop.dp_terminal_proof.validate_dp_terminal_wavefunctions',
+                   side_effect=AssertionError('Disabled output ran the DP terminal proof')):
+            outputs = self.output_both_modes(
+                    ['set loop_optimized_tensor_ops False --no_save',
+                     'define p3 = d s b d~ s~ b~',
+                     'generate p3 p3 > e+ e- QED^2=4 QCD^2=0 [QCD]'], 'Z')
+        self.assert_same_output(*outputs)
+        polynomials = glob.glob(os.path.join(outputs[0], 'SubProcesses', 'P*', 'V*',
+                                             'polynomial.f'))
+        self.assertTrue(polynomials)
+        for path in polynomials:
+            with open(path) as stream:
+                source = stream.read()
+            self.assertIn('SUBROUTINE UPDATE_WL_1_1(', source)
+            self.assertNotIn('DP_TERMINAL_WL_', source)
 
 #    @test_manager.bypass_for_py3
     def test_wj_loonly_gen(self):

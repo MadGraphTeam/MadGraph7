@@ -129,7 +129,8 @@ namespace
       if( is_good_hel[ihel] ) instance->good_hel[ihel] = true;
     for( std::size_t i = 0; i < nflavorhel; i++ )
       if( is_good_hel_flavor[i] ) instance->good_hel_flavor[i] = true;
-    instance->good_hel_by_flavor = true;
+    // per-flavor rows only without split amplitude orders (see sigmaKin_setGoodHel)
+    instance->good_hel_by_flavor = ProcessData::nampso == 1;
     // one C-parity verdict for every scan of the instance
     if( sigmaKin_csymScanBad() ) instance->csym_bad = true;
     sigmaKin_setCsymVerdict( instance->csym_bad );

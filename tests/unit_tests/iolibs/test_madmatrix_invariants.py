@@ -139,6 +139,7 @@ int main() {
       dP1[k]=-V2.pvec[k]+V3.pvec[k];
     }
     const fptype M1=mass, W1=1.25;
+    const fptype_denom dM1=M1, dW1=W1;
     const cxtype_denom cId(0,1);
     const cxtype_amp_sv value = '''+expression+''';
     const auto real=cxreal(value), imag=cximag(value);
@@ -232,6 +233,7 @@ cxtype_amp_sv probe(const fptype_momenta_sv* input) {
   for(int k=0;k<4;++k) { V2.pvec[k]=input[k]; V3.pvec[k]=input[k+4]; V1.pvec[k]=V2.pvec[k]+V3.pvec[k]; }
   const fptype_denom_sv dP1[4]={-V1.pvec[0],-V1.pvec[1],-V1.pvec[2],-V1.pvec[3]};
   const fptype M1=64, W1=1;
+  [[maybe_unused]] const fptype_denom dM1=M1, dW1=W1;
   const cxtype_denom cId(0,1);
 #if defined(MADMATRIX_FPTYPE_DOUBLE) && !defined(MADMATRIX_SIMD_DENOM64)
   const cxtype_amp_sv value = '''+expression+''';

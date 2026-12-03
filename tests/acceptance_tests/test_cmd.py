@@ -249,6 +249,7 @@ class TestCmdShell1(unittest.TestCase):
                     'lhapdf_py2': None,
                     'lhapdf_py3': None,  
                     'loop_optimized_output': True,
+                    'loop_optimized_tensor_ops': True,
                     'fastjet': 'fastjet-config',
                     'notification_center':True,
                     'timeout': 60,

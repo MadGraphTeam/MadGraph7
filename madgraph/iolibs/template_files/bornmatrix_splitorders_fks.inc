@@ -1354,6 +1354,12 @@ C
 C FUNCTION
 C
       INTEGER SQSOINDEXB
+C     squared split-order index of each amplitude-order pair (M,N),
+C     filled on the first call: it depends only on the process
+      INTEGER SQSO_MN(NAMPSO,NAMPSO)
+      LOGICAL SQSO_MN_SET
+      SAVE SQSO_MN, SQSO_MN_SET
+      DATA SQSO_MN_SET /.FALSE./
 
 %(ij_lines)s
 C  
@@ -1364,6 +1370,14 @@ C ----------
 C BEGIN CODE
 C ----------
       IF (FORCE_IJGLU_ZERO) BORN_CACHE_OK=.FALSE.
+      IF (.NOT.SQSO_MN_SET) THEN
+        DO I = 1, NAMPSO
+          DO J = 1, NAMPSO
+            SQSO_MN(I,J) = SQSOINDEXB(I,J)
+          ENDDO
+        ENDDO
+        SQSO_MN_SET = .TRUE.
+      ENDIF
       jamp(:,:) = (0d0,0d0)
 ! For a massive father (glu_ij=0), only one JAMPH row is filled.
 ! Its unused spin interference must not retain another sector's values.
@@ -1447,7 +1461,7 @@ C        ret_saveamp(:,:) = saveamp(:,:)
             ZTEMP = ZTEMP + CF(CF_INDEX)*JAMP(J,M)
           ENDDO
 	      DO N = 1, NAMPSO
-              BORNS(2-(1+back_hel*ihel)/2,SQSOINDEXB(M,N))=BORNS(2-(1+back_hel*ihel)/2,SQSOINDEXB(M,N))+ZTEMP*DCONJG(JAMP(I,N))   
+              BORNS(2-(1+back_hel*ihel)/2,SQSO_MN(M,N))=BORNS(2-(1+back_hel*ihel)/2,SQSO_MN(M,N))+ZTEMP*DCONJG(JAMP(I,N))   
           ENDDO
         ENDDO
     ENDDO
@@ -1468,18 +1482,21 @@ C        ret_saveamp(:,:) = saveamp(:,:)
       borns(2,0)=borns(2,0)+borns(2,i)
       ans(1,i) = borns(1,i) + borns(2,i)
       enddo
+C     Spin-correlated Born: accumulate each (M,N) pair in a register,
+C     starting from ANS(2,K), so each squared order K receives the same
+C     additions in the same order as an element-wise accumulation.
       DO M = 1, NAMPSO
+      DO N = 1, NAMPSO
+      ZTEMP = ANS(2,SQSO_MN(M,N))
       CF_INDEX = 0
       DO I = 1, NCOLOR
-        ZTEMP = (0.D0,0.D0)
         DO J = I, NCOLOR
           CF_INDEX = CF_INDEX +1
-          DO  N = 1, NAMPSO
-             ANS(2,SQSOINDEXB(M,N))= ANS(2,SQSOINDEXB(M,N)) + CF(CF_INDEX)*(JAMPH(2,J,M)*DCONJG(JAMPH(1,I,N))+JAMPH(2,I,M)*DCONJG(JAMPH(1,J,N)))
-          ENDDO
+          ZTEMP = ZTEMP + CF(CF_INDEX)*(JAMPH(2,J,M)*DCONJG(JAMPH(1,I,N))+JAMPH(2,I,M)*DCONJG(JAMPH(1,J,N)))
         ENDDO
       ENDDO
-
+      ANS(2,SQSO_MN(M,N)) = ZTEMP
+      ENDDO
       ENDDO
       ANS(2,:) = ANS(2,:)/(2d0*DENOM)
       if (glu_ij.ne.0) nhel(glu_ij) = back_hel
@@ -1553,6 +1570,12 @@ C
 C FUNCTION
 C
       INTEGER SQSOINDEXB
+C     squared split-order index of each amplitude-order pair (M,N),
+C     filled on the first call: it depends only on the process
+      INTEGER SQSO_MN(NAMPSO,NAMPSO)
+      LOGICAL SQSO_MN_SET
+      SAVE SQSO_MN, SQSO_MN_SET
+      DATA SQSO_MN_SET /.FALSE./
 
 %(ij_lines)s
 C  
@@ -1562,6 +1585,14 @@ C
 C ----------
 C BEGIN CODE
 C ----------
+      IF (.NOT.SQSO_MN_SET) THEN
+        DO I = 1, NAMPSO
+          DO J = 1, NAMPSO
+            SQSO_MN(I,J) = SQSOINDEXB(I,J)
+          ENDDO
+        ENDDO
+        SQSO_MN_SET = .TRUE.
+      ENDIF
       jamp(:,:) = (0d0,0d0)
       jamph(:,:,:) = (0d0,0d0)
       borns(:,:) =0d0
@@ -1637,7 +1668,7 @@ C        endif
             ZTEMP = ZTEMP + CF(CF_INDEX)*JAMP(J,M)
           ENDDO
 	      DO N = 1, NAMPSO
-              BORNS(2-(1+back_hel*ihel)/2,SQSOINDEXB(M,N))=BORNS(2-(1+back_hel*ihel)/2,SQSOINDEXB(M,N))+ZTEMP*DCONJG(JAMP(I,N))
+              BORNS(2-(1+back_hel*ihel)/2,SQSO_MN(M,N))=BORNS(2-(1+back_hel*ihel)/2,SQSO_MN(M,N))+ZTEMP*DCONJG(JAMP(I,N))
           ENDDO
         ENDDO
     ENDDO
@@ -1658,18 +1689,21 @@ C        endif
       borns(2,0)=borns(2,0)+borns(2,i)
       ans(1,i) = borns(1,i) + borns(2,i) 
       enddo
+C     Spin-correlated Born: accumulate each (M,N) pair in a register,
+C     starting from ANS(2,K), so each squared order K receives the same
+C     additions in the same order as an element-wise accumulation.
       DO M = 1, NAMPSO
+      DO N = 1, NAMPSO
+      ZTEMP = ANS(2,SQSO_MN(M,N))
       CF_INDEX = 0
       DO I = 1, NCOLOR
-        ZTEMP = (0.D0,0.D0)
         DO J = I, NCOLOR
           CF_INDEX = CF_INDEX +1
-          DO  N = 1, NAMPSO
-             ANS(2,SQSOINDEXB(M,N))= ANS(2,SQSOINDEXB(M,N)) + CF(CF_INDEX)*(JAMPH(2,J,M)*DCONJG(JAMPH(1,I,N))+JAMPH(2,I,M)*DCONJG(JAMPH(1,J,N)))
-          ENDDO
+          ZTEMP = ZTEMP + CF(CF_INDEX)*(JAMPH(2,J,M)*DCONJG(JAMPH(1,I,N))+JAMPH(2,I,M)*DCONJG(JAMPH(1,J,N)))
         ENDDO
       ENDDO
-
+      ANS(2,SQSO_MN(M,N)) = ZTEMP
+      ENDDO
       ENDDO
       ANS(2,:) = ANS(2,:)/(2d0*DENOM)
       if (glu_ij.ne.0) NHEL(glu_ij) = back_hel
