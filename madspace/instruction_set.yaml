@@ -711,6 +711,46 @@ boost_beam_inverse:
       desc: "momenta in the partonic center-of-mass frame"
   desc: "Inverse of `boost_beam`: boosts lab-frame momenta back to the partonic center-of-mass frame."
 
+boost_beam_event_masses:
+  inputs:
+    - name: p1
+      type: [float, n, 4]
+      desc: "momenta in the partonic center-of-mass frame"
+    - name: masses
+      type: [float, n]
+      desc: "mass of each particle per event, or a negative value to read it off its momentum"
+    - name: x1
+      type: [float]
+      desc: "momentum fraction of beam 1"
+    - name: x2
+      type: [float]
+      desc: "momentum fraction of beam 2"
+  outputs:
+    - name: p_out
+      type: [float, n, 4]
+      desc: "momenta in the lab frame"
+  desc: "`boost_beam` with the masses per event. See @ref PhaseSpaceMapping."
+
+boost_beam_event_masses_inverse:
+  inputs:
+    - name: p1
+      type: [float, n, 4]
+      desc: "momenta in the lab frame"
+    - name: masses
+      type: [float, n]
+      desc: "mass of each particle per event, or a negative value to read it off its momentum"
+    - name: x1
+      type: [float]
+      desc: "momentum fraction of beam 1"
+    - name: x2
+      type: [float]
+      desc: "momentum fraction of beam 2"
+  outputs:
+    - name: p_out
+      type: [float, n, 4]
+      desc: "momenta in the partonic center-of-mass frame"
+  desc: "Inverse of `boost_beam_event_masses`."
+
 com_p_in:
   inputs:
     - name: e_cm
