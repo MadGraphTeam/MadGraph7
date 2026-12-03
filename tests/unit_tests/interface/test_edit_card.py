@@ -21,6 +21,7 @@ import madgraph.interface.master_interface as mgcmd
 import madgraph.interface.extended_cmd as ext_cmd
 import madgraph.interface.madevent_interface as mecmd
 import madgraph.interface.common_run_interface as runcmd
+import madgraph.models.check_param_card as check_param_card
 import madgraph.iolibs.files as files
 import madgraph.various.misc as misc
 import os
@@ -510,13 +511,66 @@ class TestEditCardCmd(unittest.TestCase):
                                     mode='auto', mother_interface=fakemother)
         ldme = cmd.onia_card['ldme'].param_dict
         for line in ('onia_card ldme 441 1.0', 'ldme 441 1.0',
-                     'onia_card onium_mass 441 2.98', 'onia_card ldme_decay 443 1.0',
-                     'ldme_decay 443 1.0', 'onia_card ldme 441 default'):
+                     'onia_card onium_mass 441 2.98', 'onia_card ldme_decay 441 1.0',
+                     'ldme_decay 441 1.0', 'onia_card ldme 441 default'):
             with self.assertLogs('madgraph.stdout', 'WARNING') as logs:
                 cmd.do_set(line)
             self.assertIn('is ignored', logs.output[0])
         self.assertEqual(sorted(ldme), [(443,)])
         self.assertEqual(ldme[(443,)].value, 1.16)
+        # the decay LDME of a colour singlet of Block ldme is linked to it,
+        # <O^H>/(2J+1), while Block ldme_decay has no entry for it: setting it
+        # adds the entry (unlinked), 'default' removes it again (linked)
+        self.assertFalse(cmd.onia_card.has_param('ldme_decay', (443,)))
+        cmd.do_set('onia_card ldme_decay 443 0.4')
+        self.assertEqual(cmd.onia_card['ldme_decay'].get((443,)).value, 0.4)
+        cmd.do_set('ldme_decay 443 0.41')
+        self.assertEqual(cmd.onia_card['ldme_decay'].get((443,)).value, 0.41)
+        cmd.do_set('onia_card ldme_decay 443 default')
+        self.assertFalse(cmd.onia_card.has_param('ldme_decay', (443,)))
+        self.assertIn('ldme_decay', cmd.onia_card)
+        # the total widths of the bound states are DECAY blocks of the onia
+        # card: 'set onia_card decay', or 'set decay|width' for a bound state
+        # the param_card has no width for, with an energy unit if wanted
+        cmd.do_set('onia_card decay 443 9.26e-5')
+        self.assertEqual(cmd.onia_card['decay'].get((443,)).value, 9.26e-5)
+        cmd.do_set('decay 443 92.7 keV')
+        self.assertAlmostEqual(cmd.onia_card['decay'].get((443,)).value, 9.27e-5, 15)
+        cmd.do_set('width 443 9.28e-5')
+        self.assertEqual(cmd.onia_card['decay'].get((443,)).value, 9.28e-5)
+        self.assertFalse(cmd.param_card.has_param('decay', (443,)))
+        # a radiative daughter, not in the process, through the named card only
+        cmd.do_set('onia_card decay 20443 8.4e-4')
+        self.assertEqual(cmd.onia_card['decay'].get((20443,)).value, 8.4e-4)
+        for line in ('onia_card decay 443 auto', 'onia_card decay 443 -1e-4',
+                     'onia_card decay 443 0', 'onia_card decay 443 abc'):
+            self.assertRaises(madgraph.InvalidCmd, cmd.do_set, line)
+        self.assertEqual(cmd.onia_card['decay'].get((443,)).value, 9.28e-5)
+        # 'default': a width the default card does not have is removed
+        cmd.do_set('onia_card decay 20443 default')
+        self.assertFalse(cmd.onia_card.has_param('decay', (20443,)))
+        # the onia card first, also when the param_card has a DECAY for the code
+        cmd.param_card['decay'].append(check_param_card.Parameter(
+            block='decay', lhacode=[443], value=1e-3))
+        cmd.do_set('decay 443 9.29e-5')
+        self.assertEqual(cmd.onia_card['decay'].get((443,)).value, 9.29e-5)
+        self.assertEqual(cmd.param_card['decay'].get((443,)).value, 1e-3)
+        cmd.param_card['decay'].remove((443,))
+        # a hadron the card lists only as a commented line (no default width)
+        with open('/tmp/edit_card/Cards/onia_card_default.dat', 'a') as fsock:
+            fsock.write('#DECAY      541   <width>   # Bc+(1|1S01): no default width\n')
+        cmd.do_set('decay 541 1.3e-12')
+        self.assertEqual(cmd.onia_card['decay'].get((541,)).value, 1.3e-12)
+        # the width of a bound state the process does not have, in a script
+        # shared between processes: a warning, as for the other onia settings
+        for line in ('decay 100443 2.9e-4', 'width 100443 2.9e-4'):
+            with self.assertLogs('madgraph.stdout', 'WARNING') as logs:
+                cmd.do_set(line)
+            self.assertIn('is ignored', logs.output[0])
+        # a negative LDME is refused; an octet is never linked
+        for line in ('onia_card ldme 443 -1', 'onia_card ldme_decay 443 -0.1'):
+            self.assertRaises(madgraph.InvalidCmd, cmd.do_set, line)
+        self.assertFalse(cmd.link_onia_decay_ldme((9940003,), 0.1))
         # a wrong command is still an error
         for line in ('onia_card ldm 443 1.0', 'onia_card ldme 443 abc',
                      'onia_card ldme abc 1.0', 'onia_card ldme 1.0'):

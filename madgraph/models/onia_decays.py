@@ -19,12 +19,13 @@ al., Int. J. Mod. Phys. A 41, 2630011 (2026), the Listings: OUR FIT / AVERAGE /
 EVALUATION): the measured radiative transitions between onia and the lepton
 pairs of the vector states. Keyed by the PDG codes of the bound states.
 
-MadSpin uses them for radiative E1/M1 transitions (e.g. "decay chic1 > Jpsi a,
-Jpsi > mu+ mu-") and the decays that end them, wherever the param_card of the
-events has no DECAY width or BR line of its own. A model may ship its own
-values, all_boundstate_decays in its boundstates.py (the same format), which
-take precedence over these; a DECAY block or a BR line of the param_card
-always wins.
+'output' writes the total widths into the onia card (DECAY blocks, without
+BR lines), and MadSpin uses the branching fractions for radiative E1/M1
+transitions (e.g. "decay chic1 > Jpsi a, Jpsi > mu+ mu-") and the decays that
+end them, wherever the onia card of the events has no DECAY width or BR line
+of its own. A model may ship its own values, all_boundstate_decays in its
+boundstates.py (the same format), which take precedence over these; a DECAY
+block or a BR line of the onia card always wins.
 """
 from __future__ import absolute_import
 

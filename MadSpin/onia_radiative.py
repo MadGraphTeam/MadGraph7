@@ -490,9 +490,39 @@ def direct_octet(chain):
     return getattr(chain, 'boson', GAMMA) == GLUON and isinstance(chain.sub, Terminal)
 
 
+SELF_CONJUGATE = (21, 22, 23, 25)
+
+
+def conjugate_ids(ids):
+    """The pdg codes of the charge-conjugate products (g, photon, Z, H kept;
+    the neutral onia have positive codes and are not conjugated here, since
+    they never appear negative)."""
+    return [i if abs(i) in SELF_CONJUGATE else -i for i in ids]
+
+
+def table_entry(decay_block, pdg, ids):
+    """The BR line of the decay of pdg into ids, in the DECAY block (its
+    decay_table keyed by the positive code): the products are matched sorted
+    or as given; for an antiparticle (pdg < 0, e.g. the B_c-) the table is
+    that of the particle, with the products charge-conjugated. None without
+    such a line."""
+    table = decay_block.decay_table.get(abs(pdg))
+    if not table:
+        return None
+    candidates = [conjugate_ids(ids), list(ids)] if pdg < 0 else [list(ids)]
+    for cand in candidates:
+        for order in (sorted(cand), list(cand)):
+            try:
+                return table.get(tuple([len(order)] + list(order))).value
+            except KeyError:
+                continue
+    return None
+
+
 def branching_ratio(chain, decay_block, defaults=None, used=None, lo_widths=None):
     """The product of the BR lines of the chain's steps in the DECAY blocks of
-    the param_card; a step without a BR line takes the default branching
+    the onia card (decay_block: the DECAY block of the banner's param_card,
+    to which MadSpin adds them); a step without a BR line takes the default branching
     fraction (defaults: {pdg: (width, {sorted products: fraction})}, the PDG
     values of madgraph/models/onia_decays.py or the model's own), noted in
     used as (what, fraction); raises ValueError naming a line that neither
@@ -501,13 +531,9 @@ def branching_ratio(chain, decay_block, defaults=None, used=None, lo_widths=None
     LO partial width (lo_widths: {process: width}) over the total width, as
     MadSpin does for the decays of the colour singlet."""
     def line(pdg, ids, what):
-        table = decay_block.decay_table.get(abs(pdg))
-        if table:
-            for order in (sorted(ids), list(ids)):
-                try:
-                    return table.get(tuple([len(order)] + list(order))).value
-                except KeyError:
-                    continue
+        value = table_entry(decay_block, pdg, ids)
+        if value is not None:
+            return value
         if defaults:
             # the table of the particle; that of the antiparticle conjugated
             entry = defaults.get(pdg)
@@ -520,9 +546,10 @@ def branching_ratio(chain, decay_block, defaults=None, used=None, lo_widths=None
                     used.append((what, entry[1][key]))
                 return entry[1][key]
         raise ValueError(
-            "MadSpin: no branching ratio for %s, in the param_card or the PDG values. A radiative "
+            "MadSpin: no branching ratio for %s, in the onia card or the PDG values. A radiative "
             "transition is non-perturbative: give its BR line (and those of the decays that "
-            "follow) in the DECAY block, e.g.\n   DECAY %d <total width>\n      <BR>  %d  %s" % (
+            "follow) in the DECAY block of the onia card of the production, e.g.\n"
+            "   DECAY %d <total width>\n      <BR>  %d  %s" % (
                 what, abs(pdg), len(ids), '  '.join(str(i) for i in sorted(ids))))
     br = 1.0
     for step in chain.steps():
@@ -537,15 +564,7 @@ def branching_ratio(chain, decay_block, defaults=None, used=None, lo_widths=None
         # a radiative chain the decay that ends it has its BR line or the
         # default, as for the colour singlet
         if lo_widths is not None and term.process in lo_widths and direct_octet(chain):
-            table = decay_block.decay_table.get(abs(pdg))
-            explicit = None
-            if table:
-                for order in (sorted(term.products), list(term.products)):
-                    try:
-                        explicit = table.get(tuple([len(order)] + list(order))).value
-                        break
-                    except KeyError:
-                        continue
+            explicit = table_entry(decay_block, pdg, term.products)
             if explicit is not None:
                 br *= explicit
             else:
@@ -927,6 +946,9 @@ def set_onium_masses(onia_card_text, masses):
         head = re.match(r'\s*block\s+(\w+)', line, re.I)
         if head:
             block = head.group(1).lower()
+        elif re.match(r'\s*decay\b', line, re.I):
+            # a DECAY block (the width of a bound state, then its BR lines)
+            block = 'decay'
         elif block == 'onium_mass':
             fields = line.split('#')[0].split()
             if len(fields) >= 2 and fields[0].lstrip('-').isdigit() and abs(int(fields[0])) in masses:
@@ -936,12 +958,15 @@ def set_onium_masses(onia_card_text, masses):
     return '\n'.join(out) + '\n'
 
 
-def build_library(mg5cmd, terminals, path, param_card_text, masses, menum=4, nb_core=1):
+def build_library(mg5cmd, terminals, path, param_card_text, masses, menum=4, nb_core=1,
+                  banner=None):
     """output standalone_fortran --density of the terminal decays, compiled
     as all_matrix<menum>py and loaded; sets the order of every Terminal.
-    The onia card is the one of the output (the decay LDMEs of the decaying
-    states), at the masses of the chains. Returns the module (None without
-    terminal decays)."""
+    The onia card is that of the events (banner: its LDMEs, so that the LO
+    partial widths of the decays that end the chains of colour octets are
+    those of the madevent decays of the colour singlets), completed by the
+    output's own (the decaying states the production lacks), at the masses
+    of the chains. Returns the module (None without terminal decays)."""
     import os
     import glob
     import importlib.util
@@ -971,6 +996,9 @@ def build_library(mg5cmd, terminals, path, param_card_text, masses, menum=4, nb_
     with open(os.path.join(cards, 'param_card.dat'), 'w') as f:
         f.write(param_card_text)
     onia_card = os.path.join(cards, 'onia_card.dat')
+    if banner is not None:
+        from MadSpin.onia_madspin import OniaRegistry
+        OniaRegistry.write_onia_card(banner, cards)
     if os.path.exists(onia_card):
         text = set_onium_masses(open(onia_card).read(), masses)
         with open(onia_card, 'w') as f:

@@ -151,6 +151,41 @@ ANNOUNCEMENT:
          > ..." and the particles of other decay lines). Bound states, their aliases and
          labels, and the particles of radiative and colour-octet chains (e.g. the photon
          "A") are now matched exactly, else ignoring case (test_decay_lines_ignore_case).
+       - The decay LDME of a colour-singlet quarkonium is linked to its production LDME:
+         without an entry in Block ldme_decay it is <O^H>/(2J_H+1) of Block ldme (vacuum
+         saturation, exact at LO in v), which then also lists the decaying colour singlets;
+         "set onia_card ldme_decay 443 0.40" adds an entry (unlinked), the value "default"
+         removes it. Colour octets keep their own entries; leptonia their Coulomb LDME (not
+         in the card). Block ldme_decay is now always written: a production-only card had
+         none, and MadSpin's decay of the produced quarkonium then took a decay LDME of 1
+         (the reader's default). MadSpin also writes the production's onia card into the
+         madevent directories that measure the LO partial widths behind its branching
+         ratios (they had the default masses and LDMEs of their own output), and into the
+         library of its radiative and colour-octet chains, and completes it from the
+         defaults of each decay directory (e.g. the colour singlet of a production of
+         octets only); a reused ms_dir records the LDMEs and masses of the onia card
+         (test_onia_card_widths_and_decay_ldmes).
+       - The total widths of the bound states are DECAY blocks of the onia card, like their
+         masses (Block onium_mass), keyed by the PDG code of the hadron (its colour-singlet
+         Fock state), with optional BR lines; they travel in the event banner (<MGOniaCard>).
+         'output' writes the PDG 2026 width (or the model's all_boundstate_decays) of each
+         hadron of the process, without BR lines (MadSpin then computes the LO partial
+         widths), and a commented line where there is none (leptonia, B_c, unmeasured
+         widths). "set onia_card decay 443 9.26e-5" (or "set decay 443 92.6 keV" for a bound
+         state the param_card has no width for) sets or adds one; "auto" and non-positive
+         values are refused. MadSpin reads them in place of a DECAY block of the param_card
+         for the same code (with a warning if they differ); a DECAY block of a bound state in
+         the param_card alone (older event files) is still used, with a warning. The readers
+         of the onia card stop at DECAY lines, MadSpin's "import model NAME CARD" keeps the
+         masses and widths of the bound states, and add_time_of_flight takes their widths
+         from the onia card. The BR lines of a charged bound state serve its antiparticle
+         with the products conjugated (B_c-); a DECAY block given twice for one code keeps
+         the later one (the card is no longer reset to its default); a DECAY block of the
+         onia card for a particle of the model is ignored; "set decay <pdg>" for a code
+         that is neither a particle of the model nor a bound state of the process warns,
+         as the other settings of the onia card do (test_onia_card_widths,
+         test_onia_card_widths_antiparticles, test_madspin_onium_*,
+         test_madspin_leptonium_decay).
        - Bug fix (DiscreteSampler, all processes): a grid of grouped subprocesses whose bins
          were all filtered out as zero at the end of an iteration counted as initialized,
          and madevent picked a point from the empty grid (IEEE_INVALID_FLAG, "no point could

@@ -38,6 +38,16 @@ pjoin = os.path.join
 #===============================================================================
 # TestCmd
 #===============================================================================
+
+
+def set_onia_decays(card, text):
+    """The DECAY blocks of text (widths and BR lines of bound states) in
+    place of those of the onia card for the same codes."""
+    body = open(card).read()
+    for code in re.findall(r'(?im)^\s*DECAY\s+(-?\d+)', text):
+        body = re.sub(r'(?ims)^\s*DECAY\s+%s\s.*?(?=^\s*(?:DECAY|BLOCK)\b|\Z)' % code, '', body)
+    open(card, 'w').write(body.rstrip('\n') + '\n' + text)
+
 class TestMadSpin(unittest.TestCase):
     """test that we can launch everything from a single file"""
 
@@ -66,8 +76,9 @@ class TestMadSpin(unittest.TestCase):
         into mu+ mu- goes as 1 + cos^2(theta) in the J/psi rest frame (theta
         from the beam), and as 1 with spinmode none. The onia card travels
         in the banner (onium_mass 3.1 = 2 m_c), the total width is the DECAY
-        block of the J/psi in the param_card, and the branching ratio is the
-        LO partial width over it, or a BR line of that block."""
+        block of the J/psi in the onia card ("set onia_card decay 443 92.6
+        keV"), and the branching ratio is the LO partial width over it, or a
+        BR line of that block."""
 
         if not misc.default_f2py():
             raise unittest.SkipTest('no f2py')
@@ -88,15 +99,23 @@ class TestMadSpin(unittest.TestCase):
         card = pjoin(self.run_dir, 'Cards', 'onia_card.dat')
         text = re.sub(r'(?m)^(\s*443\s+)[0-9.Ee+-]+(\s+# mass for)', r'\g<1>3.1\2', open(card).read())
         open(card, 'w').write(text)
-        with open(pjoin(self.run_dir, 'Cards', 'param_card.dat'), 'a') as fsock:
-            fsock.write('\nDECAY  443  9.26e-05\n')
+        # the PDG width is the default: set another one first, to see the command at work
+        set_onia_decays(card, 'DECAY  443  1.0e-04\n')
         madgraph('launch.mg', ['launch %s' % self.run_dir, 'set nevents 400',
+                               'set onia_card decay 443 92.6 keV',
                                'set pdlabel nn23lo1', 'set iseed 31'])
         events = pjoin(self.run_dir, 'Events', 'run_01', 'unweighted_events.lhe.gz')
         production = lhe_parser.EventFile(events).cross
         lhe = pjoin(self.path, 'jpsi.lhe.gz')
         shutil.copy(events, lhe)
-        self.assertIn('<MGOniaCard>', gzip.open(lhe, 'rt').read())
+        banner = gzip.open(lhe, 'rt').read().split('</header>')[0]
+        self.assertIn('<MGOniaCard>', banner)
+        onia_card = banner.split('<MGOniaCard>')[1].split('</MGOniaCard>')[0]
+        width = re.search(r'(?im)^\s*DECAY\s+443\s+(\S+)', onia_card)
+        self.assertIsNotNone(width)
+        self.assertAlmostEqual(float(width.group(1)), 9.26e-05, 12)
+        slha = banner.split('<slha>')[1].split('</slha>')[0]
+        self.assertIsNone(re.search(r'(?im)^\s*DECAY\s+443\s', slha))
 
         def decay(spinmode, tag):
             script = pjoin(self.path, 'ms_%s' % tag)
@@ -141,6 +160,66 @@ class TestMadSpin(unittest.TestCase):
         cross, m2, err, n = decay('none', 'none')
         self.assertLess(abs(m2 - 1. / 3), 4 * err, (m2, err))
 
+    def test_madspin_leptonium_decay(self):
+        """A leptonium from its production to its MadSpin decay: e+ e- >
+        (mu+ mu-)[1S0] a at 1 GeV, then 'decay mumu(1|1S0) > a a'. The decay
+        LDME of a leptonium is that of its Coulomb wave function (not in the
+        onia card, for production and decay), so that MadSpin's LO partial
+        width is the textbook alpha^5 m_mu / 2; the total width is the DECAY
+        block of the onia card ('set onia_card decay 99033001 ...', twice
+        that value), so that the branching ratio is 1/2. The decayed
+        leptonium keeps its code (status 2) with two photons."""
+
+        if not misc.default_f2py():
+            raise unittest.SkipTest('no f2py')
+
+        def madgraph(name, lines):
+            script = pjoin(self.path, name)
+            with open(script, 'w') as fsock:
+                fsock.write('set automatic_html_opening False\n' + '\n'.join(lines) + '\n')
+            subprocess.call([pjoin(MG5DIR, 'bin', 'madgraph'), script], cwd=self.path,
+                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                            stdin=subprocess.DEVNULL)
+
+        alpha, m_mu = 1 / 132.507, 0.10566
+        width_lo = alpha ** 5 * m_mu / 2
+        madgraph('output.mg', ['import model sm_onia-lepton_masses',
+                               'generate e+ e- > mumu(1|1S0) a',
+                               'output madevent %s -f -nojpeg' % self.run_dir])
+        card = open(pjoin(self.run_dir, 'Cards', 'onia_card.dat')).read()
+        self.assertIsNone(re.search(r'(?im)^\s*block\s+ldme\s*$', card))
+        self.assertIn('99033001', card)
+        madgraph('launch.mg', ['launch %s' % self.run_dir, 'set nevents 200',
+                               'set lpp1 0', 'set lpp2 0', 'set ebeam1 0.5', 'set ebeam2 0.5',
+                               'set pta 0', 'set etaa -1',
+                               'set onia_card decay 99033001 %.12e' % (2 * width_lo),
+                               'set iseed 61'])
+        events = pjoin(self.run_dir, 'Events', 'run_01', 'unweighted_events.lhe.gz')
+        production = lhe_parser.EventFile(events).cross
+        self.assertGreater(production, 0)
+        shutil.copy(events, pjoin(self.path, 'mumu.lhe.gz'))
+        script = pjoin(self.path, 'ms_mumu')
+        with open(script, 'w') as fsock:
+            fsock.write('import mumu.lhe.gz\nset seed 7\ndecay mumu(1|1S0) > a a\nlaunch\n')
+        subprocess.call([pjoin(MG5DIR, 'MadSpin', 'madspin'), script], cwd=self.path,
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                        stdin=subprocess.DEVNULL)
+        out = pjoin(self.path, 'mumu_decayed.lhe.gz')
+        self.assertTrue(os.path.exists(out))
+        decayed = lhe_parser.EventFile(out)
+        cross = decayed.cross
+        n = 0
+        for event in decayed:
+            onium = [p for p in event if p.pdg == 99033001]
+            self.assertEqual(len(onium), 1)
+            self.assertEqual(onium[0].status, 2)
+            self.assertAlmostEqual(onium[0].mass, 2 * m_mu, 4)
+            photons = [p for p in event if p.pdg == 22 and p.status == 1]
+            self.assertEqual(len(photons), 3)
+            n += 1
+        self.assertEqual(n, 200)
+        self.assertLess(abs(cross / production - 0.5), 1e-3, (cross, production))
+
     def test_madspin_onium_octet_decay(self):
         """Spin-correlated decay of a hadron produced as colour octets, by
         heavy-quark spin symmetry: g g > Jpsi(1|3PJ8) (J = 0, 1, 2 with the
@@ -169,9 +248,9 @@ class TestMadSpin(unittest.TestCase):
         madgraph('output.mg', ['import model sm_onia-c_mass',
                                'generate g g > Jpsi(1|3PJ8)',
                                'output madevent %s -f -nojpeg' % self.run_dir])
-        with open(pjoin(self.run_dir, 'Cards', 'param_card.dat'), 'a') as fsock:
-            fsock.write('\nDECAY  443  9.26e-05\n')
+        # the J/psi, which the octets decay into, has its width in the onia card
         madgraph('launch.mg', ['launch %s' % self.run_dir, 'set nevents 3000',
+                               'set onia_card decay 443 9.26e-05',
                                'set pdlabel nn23lo1', 'set iseed 21'])
         events = pjoin(self.run_dir, 'Events', 'run_01', 'unweighted_events.lhe.gz')
         production = lhe_parser.EventFile(events).cross
@@ -256,8 +335,8 @@ class TestMadSpin(unittest.TestCase):
         madgraph('output.mg', ['import model sm_onia-c_mass',
                                'generate p p > psi(2|3S11) QCD=0 / z h',
                                'output madevent %s -f -nojpeg' % self.run_dir])
-        with open(pjoin(self.run_dir, 'Cards', 'param_card.dat'), 'a') as fsock:
-            fsock.write('\nDECAY 100443 2.94e-04\n   9.75e-02  2  20443  22\n   9.36e-02  2  445  22\n'
+        set_onia_decays(pjoin(self.run_dir, 'Cards', 'onia_card.dat'),
+                        'DECAY 100443 2.94e-04\n   9.75e-02  2  20443  22\n   9.36e-02  2  445  22\n'
                         'DECAY  20443 8.40e-04\n   3.43e-01  2  443  22\n'
                         'DECAY    445 1.94e-03\n   1.90e-01  2  443  22\n'
                         'DECAY    443 9.26e-05\n   5.961e-02  2  13  -13\n')
@@ -295,8 +374,12 @@ class TestMadSpin(unittest.TestCase):
         # fractions are the PDG 2026 values (madgraph/models/onia_decays.py)
         import madgraph.models.onia_decays as onia_decays
         defaults = onia_decays.PDG_2026
-        stripped = re.sub(r'(?ims)^\s*DECAY\s+(100443|20443|445|443)\s.*?(?=^\s*(?:DECAY|BLOCK)\s|</slha>)',
-                          '', text)
+        head, onia_card = text.split('<MGOniaCard>', 1)
+        onia_card, tail = onia_card.split('</MGOniaCard>', 1)
+        onia_card = re.sub(r'(?ims)^\s*DECAY\s+(100443|20443|445|443)\s.*?(?=^\s*(?:DECAY|BLOCK)\s|\]\]>|\Z)',
+                           '', onia_card)
+        stripped = head + '<MGOniaCard>' + onia_card + '</MGOniaCard>' + tail
+        self.assertIsNone(re.search(r'(?im)^\s*DECAY\s+(100443|20443|445|443)\s', onia_card))
         slha = stripped.split('</slha>')[0].split('<slha>')[-1]
         self.assertIsNone(re.search(r'(?im)^\s*DECAY\s+(100443|20443|445|443)\s', slha))
         self.assertIsNotNone(re.search(r'(?im)^\s*DECAY\s+23\s', slha))
@@ -350,7 +433,8 @@ class TestMadSpin(unittest.TestCase):
         jet: every event is decayed (the momentum reshuffling of a strongly
         boosted event works at the precision of the event record), and the
         cross section is the production one times the BR line of the DECAY
-        block, with no Breit-Wigner truncation (the onium decays on shell)."""
+        block of the onia card, with no Breit-Wigner truncation (the onium
+        decays on shell)."""
 
         if not misc.default_f2py():
             raise unittest.SkipTest('no f2py')
@@ -369,8 +453,7 @@ class TestMadSpin(unittest.TestCase):
         card = pjoin(self.run_dir, 'Cards', 'onia_card.dat')
         text = re.sub(r'(?m)^(\s*443\s+)[0-9.Ee+-]+(\s+# mass for)', r'\g<1>3.1\2', open(card).read())
         open(card, 'w').write(text)
-        with open(pjoin(self.run_dir, 'Cards', 'param_card.dat'), 'a') as fsock:
-            fsock.write('\nDECAY  443  9.26e-05\n   5.961e-02  2  13  -13\n')
+        set_onia_decays(card, 'DECAY  443  9.26e-05\n   5.961e-02  2  13  -13\n')
         madgraph('launch.mg', ['launch %s' % self.run_dir, 'set nevents 2000', 'set ptj 5',
                                'set pdlabel nn23lo1', 'set iseed 41'])
         events = pjoin(self.run_dir, 'Events', 'run_01', 'unweighted_events.lhe.gz')

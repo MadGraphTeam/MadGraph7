@@ -1357,7 +1357,13 @@ class MadSpinInterface(extended_cmd.Cmd):
             # checking that all parameter of the old param card are present in 
             #the new one with the same value
             try:
-                diff = self.banner.param_card.create_diff(param_card)
+                # the param_card of the events as written: the in-memory one
+                # also holds the masses and widths of the bound states (onia
+                # card), which no param_card has
+                original = self.banner.param_card
+                if getattr(self, 'onia', None) and dict.get(self.banner, 'slha'):
+                    original = check_param_card.ParamCard(self.banner['slha'].split('\n'))
+                diff = original.create_diff(param_card)
             except Exception:
                 raise self.InvalidCmd('''The two param_card seems very different. 
     So we prefer not to proceed. If you are sure about what you are doing, 
@@ -1378,6 +1384,14 @@ class MadSpinInterface(extended_cmd.Cmd):
         if hasattr(self.banner, 'param_card'):
             del self.banner.param_card
         self.banner.charge_card('slha')
+        if getattr(self, 'onia', None):
+            # the masses and widths of the bound states (onia card), which
+            # the new param_card does not have
+            self.onia.add_masses_to_banner(self.banner)
+            try:
+                self.onia.add_widths_to_banner(self.banner)
+            except ValueError as error:
+                raise self.InvalidCmd(str(error))
                 
 
 
@@ -3036,6 +3050,11 @@ class MadSpinInterface(extended_cmd.Cmd):
             self.onia.register_aliases(self.mg5cmd)
             self.model = self.onia.bookkeeping_model(base_model)
             self.onia.add_masses_to_banner(self.banner)
+            # the widths of the bound states: DECAY blocks of the onia card
+            try:
+                self.onia.add_widths_to_banner(self.banner)
+            except ValueError as error:
+                raise self.InvalidCmd(str(error))
 
     # Whether the mg7 backend can run here at all. Memoised on the class: it
     # answers a question about the installation, which does not change during a
@@ -3303,6 +3322,28 @@ class MadSpinInterface(extended_cmd.Cmd):
             logger.debug('could not record the version of %s: %s',
                          directory, error)
 
+    @staticmethod
+    def _stamp_with_onia_card(card, onia_text):
+        """A copy of the param_card with the blocks ldme, ldme_decay and
+        onium_mass of the onia card, as onia_ldme, onia_ldme_decay and
+        onia_onium_mass (its widths are already in the param_card's DECAY
+        block, OniaRegistry.add_widths_to_banner)."""
+        import copy
+        try:
+            onia = check_param_card.ParamCard(onia_text.split('\n'))
+        except Exception:
+            return card
+        out = copy.deepcopy(card)
+        for name in ('ldme', 'ldme_decay', 'onium_mass'):
+            if name not in onia:
+                continue
+            block = check_param_card.Block('onia_%s' % name)
+            for param in onia[name]:
+                block.append(check_param_card.Parameter(block='onia_%s' % name,
+                                                        lhacode=param.lhacode, value=param.value))
+            out.append(block)
+        return out
+
     def _check_reused_param_card(self):
         """Refuse to reuse a directory that was built with other parameters.
 
@@ -3350,6 +3391,12 @@ class MadSpinInterface(extended_cmd.Cmd):
         if not hasattr(self.banner, 'param_card'):
             self.banner.charge_card('param_card')
         current = self.banner.param_card
+        # bound states: the decays (their partial widths, measured with the
+        # onia card of the events) also depend on the LDMEs and masses of
+        # the onia card, which the stamp records as blocks onia_<name>
+        onia_text = dict.get(self.banner, 'mgoniacard')
+        if onia_text:
+            current = self._stamp_with_onia_card(current, onia_text)
         if reusing and os.path.exists(stamp):
             try:
                 previous = check_param_card.ParamCard(stamp)
@@ -3800,6 +3847,9 @@ class MadSpinInterface(extended_cmd.Cmd):
                     run_card.write(pjoin(decay_dir, "Cards", "run_card.dat"))
                     param_card = self.banner['slha']
                     open(pjoin(decay_dir, "Cards", "param_card.dat"),"w").write(param_card)
+                    # the onia card of the production (masses, LDMEs, widths):
+                    # the partial width measured here is that of the events
+                    onia_madspin.OniaRegistry.write_onia_card(self.banner, pjoin(decay_dir, 'Cards'))
                     self.options['seed'] += 1
                     self.seed = self.options['seed'] 
                     # actually creation
@@ -3891,6 +3941,7 @@ class MadSpinInterface(extended_cmd.Cmd):
                 run_card.write(pjoin(decay_dir, "Cards", "run_card.dat"))
                 param_card = self.banner['slha']
                 open(pjoin(decay_dir, "Cards", "param_card.dat"),"w").write(param_card)
+                onia_madspin.OniaRegistry.write_onia_card(self.banner, pjoin(decay_dir, 'Cards'))
                 me5_cmd.exec_cmd("generate_events %s -f" % run_name)
                 if output_width:
                     channel_widths[i] = me5_cmd.results.current['cross']
@@ -4276,7 +4327,7 @@ class MadSpinInterface(extended_cmd.Cmd):
                     onia and job['kind'] == 'simple') else None
                 if card_br is not None:
                     # a bound state with BR lines in its DECAY block
-                    logger.info('MadSpin: branching ratio of %s from the param_card: %s '
+                    logger.info('MadSpin: branching ratio of %s from the BR lines of the onia card: %s '
                                 '(the LO partial width would give %s)',
                                 self.model.get_particle(pdg).get_name(), card_br,
                                 pwidth / totwidth)

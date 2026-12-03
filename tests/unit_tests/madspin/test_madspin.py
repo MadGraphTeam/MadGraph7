@@ -15607,6 +15607,148 @@ DECAY 443 9.26e-05
         self.assertAlmostEqual(R.branching_ratio(radiative, card['decay'], {443: (9.26e-05, {(-11, 11): 0.05971})},
                                                  lo_widths={ee: 1e-6}), 0.343 * 0.05971, 12)
 
+    def test_onia_card_widths(self):
+        """The widths of the bound states are DECAY blocks of the onia card,
+        with their BR lines: the readers of its blocks stop at them
+        (onia_block, set_onium_masses), MadSpin adds them to the DECAY block
+        of the banner's param_card in place of a DECAY block of the param_card
+        for the same code (one of the param_card alone is still used), and
+        the onia card of a decay directory takes the entries the production
+        card lacks from the defaults of that directory, without rewriting the
+        values of the production."""
+        import madgraph.various.banner as banner_mod
+        import MadSpin.onia_madspin as onia_madspin
+        R = self.R
+        onia = ('Block ldme\n'
+                '       443  1.16   # LDME for Jpsi(1|3S11)\n'
+                'DECAY   443   9.26e-05   # Jpsi\n'
+                '   5.961e-02  2  13  -13\n'
+                '   1          2  443  22\n'
+                'Block onium_mass\n'
+                '       443  3.1   # mass for Jpsi(1|3S11)\n'
+                'DECAY 100443 2.94e-04\n'
+                '   9.75e-02  2  20443  22\n')
+        Reg = onia_madspin.OniaRegistry
+        self.assertEqual(Reg.onia_block(onia, 'ldme'), {443: 1.16})
+        self.assertEqual(Reg.onia_masses(onia), {443: 3.1})
+        moved = R.set_onium_masses(onia, {443: 3.0969, 1: 5.})
+        self.assertEqual(Reg.onia_masses(moved), {443: 3.0969})
+        self.assertIn('   1          2  443  22', moved)
+        self.assertIn('DECAY 100443 2.94e-04', moved)
+
+        # the onia card of a decay directory: the production card, completed
+        defaults = ('Block ldme\n       443  1.0   # LDME for Jpsi(1|3S11)\n'
+                    '      9940003  0.009   # LDME for Jpsi(1|3S18)\n'
+                    'Block ldme_decay\n   9940003  0.003   # decay LDME for Jpsi(1|3S18)\n'
+                    'Block onium_mass\n       443  3.0   # mass for Jpsi(1|3S11)\n'
+                    'DECAY  443  1.0e-04\nDECAY  553  5.402e-05\n')
+        merged = Reg.merge_onia_cards(onia, defaults)
+        for line in onia.splitlines():
+            self.assertIn(line, merged.splitlines())
+        import madgraph.models.check_param_card as check_param_card
+        card = check_param_card.ParamCard(merged.split('\n'))
+        self.assertEqual(card['ldme'].get((443,)).value, 1.16)
+        self.assertEqual(card['ldme'].get((9940003,)).value, 0.009)
+        self.assertEqual(card['ldme_decay'].get((9940003,)).value, 0.003)
+        self.assertEqual(card['onium_mass'].get((443,)).value, 3.1)
+        self.assertEqual(card['decay'].get((443,)).value, 9.26e-05)
+        self.assertEqual(card['decay'].get((553,)).value, 5.402e-05)
+        self.assertEqual(Reg.merge_onia_cards(merged, defaults), merged)
+
+        # the widths in MadSpin: the onia card, else a DECAY block of the param_card
+        reg = self.registry()
+        banner = banner_mod.Banner()
+        banner['slha'] = ('BLOCK MASS\n   23  9.118800e+01\n'
+                          'DECAY  23  2.441404e+00\n'
+                          'DECAY 443  1.0e-04\n   1.0e-01  2  13  -13\n'
+                          'DECAY 553  5.4e-05\n')
+        banner['mgoniacard'] = onia
+        with self.assertLogs('decay.stdout', 'WARNING') as logs:
+            used = reg.add_widths_to_banner(banner)
+        self.assertEqual(used, set([443, 100443]))
+        decay = banner.param_card['decay']
+        self.assertEqual(decay.get((443,)).value, 9.26e-05)
+        self.assertEqual(decay.get((100443,)).value, 2.94e-04)
+        self.assertEqual(decay.get((553,)).value, 5.4e-05)
+        self.assertEqual(decay.get((23,)).value, 2.441404)
+        table = dict((tuple(p.lhacode), p.value) for p in decay.decay_table[443])
+        self.assertEqual(table, {(2, -13, 13): 5.961e-02, (2, 22, 443): 1.})
+        text = '\n'.join(logs.output)
+        self.assertIn('DECAY 443 block of the param_card of the events is ignored', text)
+        self.assertIn('553', text)
+        # the BR lines of the onia card give the branching ratios of a chain
+        chain = R.parse_chain(reg, 'psi(2S) > chic1 a, chic1 > Jpsi a, Jpsi > mu+ mu-',
+                              {'mu+': -13, 'mu-': 13, 'a': 22})
+        self.assertAlmostEqual(R.branching_ratio(chain, decay, {20443: (8.4e-4, {(22, 443): 0.343})}),
+                               9.75e-2 * 0.343 * 5.961e-2, 15)
+        # a width that is no number
+        banner = banner_mod.Banner()
+        banner['slha'] = 'BLOCK MASS\n   23  9.118800e+01\n'
+        banner['mgoniacard'] = 'Block onium_mass\n   443  3.1\nDECAY 443 auto\n'
+        self.assertRaises(ValueError, reg.add_widths_to_banner, banner)
+
+    def test_onia_card_widths_antiparticles(self):
+        """The BR lines of a charged bound state serve its antiparticle with
+        the products conjugated (B_c-: those of the B_c+); a DECAY block of
+        the antiparticle's code is that of the particle, conjugated; a DECAY
+        block of the onia card for a particle of the model is ignored, one
+        given twice for a code keeps the later; the ms_dir stamp records the
+        LDMEs and masses of the onia card."""
+        import madgraph.various.banner as banner_mod
+        import madgraph.models.check_param_card as check_param_card
+        import MadSpin.onia_madspin as onia_madspin
+        import MadSpin.interface_madspin as interface_madspin
+        R = self.R
+
+        class Cmd(object):
+            pass
+        cmd = Cmd()
+        bc = self.F(name='Bc+(1|1S01)', pdg_code=541, spin=1, orbital=0, J=0, color=1,
+                    principal=1, charge=1, particles=['c', 'b~'])
+        anti = self.F(name='Bc-(1|1S01)', pdg_code=-541, spin=1, orbital=0, J=0, color=1,
+                      principal=1, charge=-1, particles=['b', 'c~'])
+        cmd._fockstates = [bc, anti, self.jpsi]
+        cmd._boundstates = {}
+        reg = onia_madspin.OniaRegistry(cmd)
+        self.assertEqual(R.conjugate_ids([-15, 16, 22, 21]), [15, -16, 22, 21])
+
+        def banner(onia):
+            b = banner_mod.Banner()
+            b['slha'] = 'BLOCK MASS\n   23  9.118800e+01\nDECAY  23  2.441404e+00\n'
+            b['mgoniacard'] = onia
+            return b
+        b = banner('Block onium_mass\n   541  6.27\n'
+                   'DECAY 541 1.29e-12\n   2.4e-02  2  -15  16\n'
+                   'DECAY 443 9.26e-05\nDECAY 443 1.0e-04\n   5.961e-02  2  13  -13\n'
+                   'DECAY 23 3.0\n')
+        with self.assertLogs('decay.stdout', 'WARNING') as logs:
+            reg.add_widths_to_banner(b)
+        decay = b.param_card['decay']
+        self.assertEqual(decay.get((23,)).value, 2.441404)
+        self.assertEqual(decay.get((443,)).value, 1e-4)
+        self.assertEqual(R.table_entry(decay, 443, [13, -13]), 5.961e-02)
+        self.assertEqual(R.table_entry(decay, 541, [-15, 16]), 2.4e-02)
+        self.assertEqual(R.table_entry(decay, -541, [15, -16]), 2.4e-02)
+        self.assertIsNone(R.table_entry(decay, -541, [11, -12]))
+        text = '\n'.join(logs.output)
+        self.assertIn('"DECAY 23" of the onia card is no bound state', text)
+        self.assertIn('DECAY 443 is given twice', text)
+        # the antiparticle's code only: the particle's table, conjugated
+        b = banner('Block onium_mass\n   541  6.27\nDECAY -541 1.29e-12\n   2.4e-02  2  15  -16\n')
+        reg.add_widths_to_banner(b)
+        decay = b.param_card['decay']
+        self.assertEqual(decay.get((541,)).value, 1.29e-12)
+        self.assertEqual(R.table_entry(decay, 541, [-15, 16]), 2.4e-02)
+        self.assertEqual(R.table_entry(decay, -541, [15, -16]), 2.4e-02)
+        # the reuse stamp: the param_card with the blocks of the onia card
+        card = check_param_card.ParamCard('BLOCK MASS\n   23  9.118800e+01\n'.split('\n'))
+        stamped = interface_madspin.MadSpinInterface._stamp_with_onia_card(
+            card, 'Block ldme\n   443  1.16\nBlock ldme_decay\nBlock onium_mass\n   443  3.1\n')
+        self.assertEqual(stamped['onia_ldme'].get((443,)).value, 1.16)
+        self.assertEqual(stamped['onia_onium_mass'].get((443,)).value, 3.1)
+        self.assertIn('onia_ldme_decay', stamped)
+        self.assertNotIn('onia_ldme', card)
+
     def test_decay_lines_ignore_case(self):
         """The bound states and particles of a MadSpin decay line are matched
         as MadGraph matches those of a process: exactly, else ignoring case

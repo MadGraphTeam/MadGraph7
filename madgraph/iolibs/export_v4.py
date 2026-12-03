@@ -4769,12 +4769,18 @@ param_card.inc: ../Cards/param_card.dat\n\t../bin/madevent --allow-stdin treatca
 
             (onia_info, onia_ids) = self.get_onia_info(matrix_elements)
             # A produced onium takes its production LDME (Block ldme), a
-            # decaying quarkonium its decay LDME (Block ldme_decay), colour
-            # singlet or octet. The LDME of a leptonium is computed in the
-            # matrix element from its Coulomb wave function, for production
-            # and decay (get_ldme_perturbative): it is not in the card.
-            prod_ids = [row[0] for row in onia_info if row[4] and not row[6]]
-            decay_ids = [row[0] for row in onia_info if row[5] and not row[6]]
+            # decaying quarkonium its decay LDME (Block ldme_decay). For a
+            # colour singlet the decay LDME is linked to the production one,
+            # <O_n>_H = <O^H_n>/(2J_H+1) (vacuum saturation, exact at LO in v),
+            # unless Block ldme_decay has an entry for it: Block ldme then also
+            # holds the decaying colour singlets. A colour octet has its own
+            # decay LDME. The LDME of a leptonium is computed in the matrix
+            # element from its Coulomb wave function, for production and decay
+            # (get_ldme_perturbative): it is not in the card.
+            quarkonium = [row for row in onia_info if not row[6]]
+            decay_ids = [row[0] for row in quarkonium if row[5]]
+            linked_ids = [row[0] for row in quarkonium if row[5] and row[7] == 1]
+            prod_ids = [row[0] for row in quarkonium if row[4] or row[0] in linked_ids]
 
             self.create_onia_card(onia_info)
 
@@ -4784,7 +4790,7 @@ param_card.inc: ../Cards/param_card.dat\n\t../bin/madevent --allow-stdin treatca
 
             filename = pjoin(self.dir_path, 'Source', 'MODEL', 'onia_read.inc')
             self.write_onia_read(writers.FortranWriter(filename),
-                         onia_ids, decay_ids, prod_ids)
+                         onia_ids, decay_ids, prod_ids, linked_ids)
 
             filename = pjoin(self.dir_path, 'Cards', 'ident_card.dat')
             self.extend_ident_card(filename, onia_ids, decay_ids, prod_ids)
@@ -4820,18 +4826,22 @@ param_card.inc: ../Cards/param_card.dat\n\t../bin/madevent --allow-stdin treatca
 
     def create_onia_card(self, onia_info):
         """Write Cards/onia_card.dat: the production LDMEs (Block ldme), the
-        decay LDMEs of the decaying quarkonia (Block ldme_decay) and the
-        masses (Block onium_mass), the same for production and decay.
+        decay LDMEs of the decaying quarkonia (Block ldme_decay, always
+        written; a colour singlet without an entry takes <O^H>/(2J_H+1) of
+        Block ldme), the masses (Block onium_mass), the same for production
+        and decay, and the total widths of the hadrons (DECAY blocks, for
+        MadSpin).
         onia_info rows are [pdg, name, mass, production LDME, produced,
         decaying, leptonium] (get_onia_info).
 
-        The decay LDME <O_n>_H of a quarkonium Fock state is a parameter of
-        its own: for colour octets it is not related to the production one.
-        Its default is the vacuum-saturation value <O^H_n>/(2J_H+1), exact at
-        LO in v for colour singlets (2J_H+1 is the last digit of the PDG
-        code). The LDME of a leptonium is computed from its Coulomb wave
-        function (get_ldme_perturbative), for production and decay: it is
-        not in the card, which only says so."""
+        The decay LDME <O_n>_H of a colour-singlet quarkonium is linked to
+        its production LDME, <O^H_n>/(2J_H+1) (vacuum saturation, exact at LO
+        in v; 2J_H+1 is the last digit of the PDG code), unless Block
+        ldme_decay has an entry for it (onia_read.inc). A colour octet has its
+        own entry, not related to the production LDME, whose default is the
+        same expression (a convention). The LDME of a leptonium is computed
+        from its Coulomb wave function (get_ldme_perturbative), for production
+        and decay: it is not in the card, which only says so."""
 
         shutil.copy(pjoin(self.mgme_dir, 'Template/Common/Cards/onia_card.dat'),
                                pjoin(self.dir_path,'Cards'))
@@ -4843,25 +4853,35 @@ param_card.inc: ../Cards/param_card.dat\n\t../bin/madevent --allow-stdin treatca
                     with open(pjoin(self.dir_path, 'Cards',card + '_default.dat'), 'w') as f:
                         with open(pjoin(self.dir_path, 'Cards',card + '.dat'),'r') as source:
                             shutil.copyfileobj(source, f)
-                        in_ldme = lambda row: row[4] and not row[6]
+                        # Block ldme: the produced quarkonia, and the decaying
+                        # colour singlets, whose decay LDME is linked to it
+                        in_ldme = lambda row: not row[6] and (row[4] or (row[5] and row[7] == 1))
+                        quarkonia = [row for row in onia_info if not row[6]]
                         if any(in_ldme(onium_info) for onium_info in onia_info):
                             f.write('#*********************************************************************\n')
                             f.write('# Long distance matrix elements (LDME)                               *\n')
+                            f.write('#  <O^H_n> of production; for a colour singlet <O^H_n>/(2J_H+1) is   *\n')
+                            f.write('#  also its decay LDME, unless Block ldme_decay gives one            *\n')
                             f.write('#*********************************************************************\n')
                             f.write('Block ldme\n')
                             for onium_info in onia_info:
                                 if in_ldme(onium_info):
                                     f.write('   {id:7}  {value:.16f}   # LDME for {name}\n'.format(id=onium_info[0],name=onium_info[1],value=onium_info[3]))
-                        if any(row[5] and not row[6] for row in onia_info):
+                        if quarkonia:
+                            # always written, so that a later decay (MadSpin) of
+                            # the produced quarkonia finds it in the card
                             f.write('#*********************************************************************\n')
                             f.write('# Decay LDMEs <O_n>_H of the decaying quarkonia                     *\n')
-                            f.write('#  (independent of the production LDMEs; the default is the vacuum- *\n')
-                            f.write('#   saturation value <O^H_n>/(2J_H+1), exact at LO in v for colour  *\n')
-                            f.write('#   singlets)                                                       *\n')
+                            f.write('#  colour singlets: <O^H_n>/(2J_H+1) of Block ldme (vacuum          *\n')
+                            f.write('#   saturation, exact at LO in v), unless an entry is given here,   *\n')
+                            f.write('#   e.g. "   443  0.40" ("set onia_card ldme_decay 443 0.40"; the   *\n')
+                            f.write('#   value "default" links it again)                                 *\n')
+                            f.write('#  colour octets: their own entry (default <O^H_n>/(2J_H+1), a      *\n')
+                            f.write('#   convention)                                                     *\n')
                             f.write('#*********************************************************************\n')
                             f.write('Block ldme_decay\n')
-                            for onium_info in onia_info:
-                                if onium_info[5] and not onium_info[6]:
+                            for onium_info in quarkonia:
+                                if onium_info[5] and onium_info[7] != 1:
                                     f.write('   {id:7}  {value:.16f}   # decay LDME for {name}\n'.format(
                                         id=onium_info[0], name=onium_info[1],
                                         value=onium_info[3] / (onium_info[0] % 10)))
@@ -4875,12 +4895,91 @@ param_card.inc: ../Cards/param_card.dat\n\t../bin/madevent --allow-stdin treatca
                         f.write('Block onium_mass\n')
                         for onium_info in onia_info:
                             f.write('   {id:7}  {value:.16f}   # mass for {name}\n'.format(id=onium_info[0],name=onium_info[1],value=onium_info[2]))
+                        f.write(self.onia_card_widths(onia_info))
                     shutil.copy(pjoin(self.dir_path, 'Cards',card + '_default.dat'),
                                    pjoin(self.dir_path, 'Cards', card + '.dat'))
                 except IOError:
                     logger.warning("Failed to copy " + card + ".dat to default")
 
 
+
+    def onia_hadrons(self, onia_info):
+        """The hadrons of the bound states of an output: [(pdg, name, source)]
+        of the colour-singlet Fock states of the hadrons that the Fock states
+        of onia_info (get_onia_info) belong to, sorted by pdg. A colour octet
+        belongs to the hadron of the same name and principal number
+        ('Jpsi(1|3S18)': 'Jpsi(1|3S11)', 443), found among the Fock states of
+        the model; a leptonium and a colour singlet are their own."""
+        import re
+        import madgraph.models.import_boundstates as import_boundstates
+        fock_re = re.compile(r'([^(]+)\((\d+)\|')
+        model = getattr(self, 'onia_model', None)
+        states = []
+        if model is not None:
+            try:
+                states = import_boundstates.get_boundstates_ufo(model)
+            except Exception:
+                states = []
+        singlets = {}
+        for state in states:
+            name = getattr(state, 'name', '')
+            found = fock_re.match(name)
+            if found and getattr(state, 'color', None) == 1:
+                singlets.setdefault((found.group(1), int(found.group(2))),
+                                    (abs(state.pdg_code), name))
+        out = {}
+        for row in onia_info:
+            name = row[8] if len(row) > 8 and row[8] else row[1]
+            if row[7] == 1 or row[6]:
+                out.setdefault(row[0], name)
+                continue
+            found = fock_re.match(name)
+            hadron = singlets.get((found.group(1), int(found.group(2)))) if found else None
+            if hadron is not None:
+                out.setdefault(hadron[0], hadron[1])
+        return sorted(out.items())
+
+    def onia_card_widths(self, onia_info):
+        """The DECAY section of the onia card: the total widths (GeV) of the
+        hadrons of the bound states of the output (onia_hadrons), keyed by the
+        PDG code of the colour-singlet Fock state, which MadSpin uses when it
+        decays them. The default is the value of the model
+        (all_boundstate_decays of its boundstates.py) or of the PDG 2026
+        (madgraph/models/onia_decays.py), without BR lines: MadSpin then
+        computes the LO partial width of each decay. A hadron without a
+        default (a leptonium, the B_c, a state whose width is not measured)
+        has a commented line to fill in."""
+        import madgraph.models.onia_decays as onia_decays
+        model = getattr(self, 'onia_model', None)
+        defaults = onia_decays.boundstate_decays(model)
+        try:
+            import madgraph.models.import_boundstates as import_boundstates
+            own = import_boundstates.get_boundstate_decays_ufo(model) if model is not None else {}
+        except Exception:
+            own = {}
+        hadrons = self.onia_hadrons(onia_info)
+        if not hadrons:
+            return ''
+        text = ['#*********************************************************************',
+                '# Total widths (GeV) of the bound states, used by MadSpin            *',
+                '#  "DECAY <pdg> <width>", keyed by the PDG code of the hadron (its   *',
+                '#  colour-singlet Fock state; the colour octets decay into it),      *',
+                '#  "set onia_card decay 443 9.26e-5". Optional BR lines below a      *',
+                '#  DECAY line ("<BR>  <n>  <pdg_1> ... <pdg_n>") give branching      *',
+                '#  ratios; without them MadSpin computes the LO partial width of     *',
+                '#  each decay. Defaults: the PDG 2026 values (or the model\'s own).   *',
+                '#  Edit a DECAY line rather than adding a second one for its code    *',
+                '#  (the later one would be kept).                                    *',
+                '#*********************************************************************']
+        for pdg, name in hadrons:
+            width = (defaults.get(pdg) or (None, {}))[0]
+            if width:
+                source = 'model' if pdg in own and own[pdg][0] else 'PDG 2026'
+                text.append('DECAY %9d   %.6e   # %s (%s)' % (pdg, width, name, source))
+            else:
+                text.append('#DECAY %8d   <width>   # %s: no default width, give it for MadSpin'
+                            % (pdg, name))
+        return '\n'.join(text) + '\n'
 
     @staticmethod
     def iter_onia_matrix_elements(matrix_elements):
@@ -4900,9 +4999,11 @@ param_card.inc: ../Cards/param_card.dat\n\t../bin/madevent --allow-stdin treatca
 
     def get_onia_info(self, matrix_elements):
         """The bound states of an output, as rows [pdg, name, mass,
-        production LDME, produced, decaying, leptonium] sorted by pdg
-        (produced and decaying tell whether the Fock state appears in the
-        final or initial state of some process), and their pdg codes."""
+        production LDME, produced, decaying, leptonium, colour, Fock-state
+        name] sorted by pdg (produced and decaying tell whether the Fock state
+        appears in the final or initial state of some process; colour is 1 or
+        8; the name keeps its charge, which the second entry drops), and their
+        pdg codes."""
 
         rows = {}
         for me in self.iter_onia_matrix_elements(matrix_elements):
@@ -4914,7 +5015,10 @@ param_card.inc: ../Cards/param_card.dat\n\t../bin/madevent --allow-stdin treatca
                             row = rows.setdefault(pdg, [pdg,
                                 onium.get('name').replace('+','').replace('-',''),
                                 onium.get('mass'), onium.get('ldme'), False, False,
-                                abs(leg.get('id')) in (11, 13, 15)])
+                                abs(leg.get('id')) in (11, 13, 15), onium.get('C'),
+                                onium.get('name')])
+                            if getattr(self, 'onia_model', None) is None:
+                                self.onia_model = proc.get('model')
                             if leg.get('state'):
                                 row[4] = True
                             else:
@@ -4956,9 +5060,13 @@ param_card.inc: ../Cards/param_card.dat\n\t../bin/madevent --allow-stdin treatca
 
 
 
-    def write_onia_read(self, writer, onia_ids, decay_ids=(), prod_ids=None):
+    def write_onia_read(self, writer, onia_ids, decay_ids=(), prod_ids=None,
+                        linked_ids=()):
         """write onia_read.inc: the LDMEs of Block ldme (by default of all the
-        onia), the decay LDMEs of the decaying quarkonia and the masses"""
+        onia), the decay LDMEs of the decaying quarkonia and the masses. The
+        decay LDME of a colour singlet in linked_ids, without an entry in
+        Block ldme_decay, is <O^H>/(2J_H+1) of Block ldme (2J_H+1 is the last
+        digit of the PDG code); an entry of Block ldme_decay overrides it."""
 
         if prod_ids is None:
             prod_ids = onia_ids
@@ -4966,7 +5074,12 @@ param_card.inc: ../Cards/param_card.dat\n\t../bin/madevent --allow-stdin treatca
         for onium_id in prod_ids:
             lines.append("CALL LHA_GET_REAL(NONIA,ONIA,VALUE,'LDME_{id}',LDME_{id},1D0)".format(id=onium_id))
         for onium_id in decay_ids:
-            lines.append("CALL LHA_GET_REAL(NONIA,ONIA,VALUE,'LDMED_{id}',LDMED_{id},1D0)".format(id=onium_id))
+            if onium_id in linked_ids:
+                lines.append("CALL LHA_GET_REAL_SILENT(NONIA,ONIA,VALUE,'LDMED_{id}',LDMED_{id},-1D0)".format(id=onium_id))
+                lines.append("IF (LDMED_{id}.LT.0D0) LDMED_{id} = LDME_{id}/{n}D0".format(
+                    id=onium_id, n=abs(onium_id) % 10))
+            else:
+                lines.append("CALL LHA_GET_REAL(NONIA,ONIA,VALUE,'LDMED_{id}',LDMED_{id},1D0)".format(id=onium_id))
 
         for onium_id in onia_ids:
             lines.append("CALL LHA_GET_REAL(NONIA,ONIA,VALUE,'mdl_M{id}',mdl_M{id},-1D0)".format(id=onium_id))

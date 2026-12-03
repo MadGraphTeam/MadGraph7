@@ -2659,7 +2659,7 @@ class TestMECmdShell(unittest.TestCase):
     def _onia_card_value(card, block, key):
         """A value of the onia card (Block <block>, entry <key>)."""
         text = open(card).read()
-        body = re.search(r'(?ims)^block\s+%s\b(.*?)(?=^block|\Z)' % block, text).group(1)
+        body = re.search(r'(?ims)^block\s+%s\b(.*?)(?=^\s*(?:block|decay)\b|\Z)' % block, text).group(1)
         return float(re.search(r'^\s*%s\s+([0-9.Ee+-]+)' % key, body, re.M).group(1))
 
     def test_onium_decay_width(self):
@@ -2689,8 +2689,11 @@ class TestMECmdShell(unittest.TestCase):
         open(card, 'w').write(text)
         self.do('generate_events -f')
         width = self.cmd_line.results.current['cross']
-        # the decay LDME of the eta_c (J_H = 0): <O_1>_H = N_[1] |R(0)|^2 / (4 pi)
-        r2 = self._onia_card_value(card, 'ldme_decay', 441) * 4 * math.pi / 6
+        # the decay LDME of the eta_c (J_H = 0): <O_1>_H = N_[1] |R(0)|^2 / (4 pi),
+        # linked to its production LDME, <O^H>/(2J_H+1) of Block ldme (Block
+        # ldme_decay has no entry for a colour singlet)
+        self.assertRaises(AttributeError, self._onia_card_value, card, 'ldme_decay', 441)
+        r2 = self._onia_card_value(card, 'ldme', 441) / 1 * 4 * math.pi / 6
         expected = 12 * (2. / 3) ** 4 * alpha ** 2 * r2 / M ** 2
         self.assertLess(abs(width - expected) / expected, 1e-4,
                         '%s against %s' % (width, expected))
