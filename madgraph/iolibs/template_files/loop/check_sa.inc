@@ -23,8 +23,16 @@ C OniaNRQCDScale of MadLoopParams.dat, and the sum with it
       REAL*8 %(proc_prefix)sONIA_NRQCD_SCALE
       LOGICAL %(proc_prefix)sONIA_NRQCD_CT_INCLUDED, ONIA_INCLUDED
 ## }
+## if(Onia) {
+C Bound states: the infrared poles that ONIA_IR_POLES predicts, MadLoop's
+C and the predicted ones relative to born*ao2pi, their deviation and the
+C verdict (1 passed, 0 failed, -1 not checked)
+      REAL*8 ONIA_PRED(2), ONIA_ML(2), ONIA_PR(2), ONIA_PNORM, ONIA_DEV
+      INTEGER ONIA_PCHECK
+      LOGICAL ONIA_POLES_COMPUTED
+## }
 
-C integer nexternal and number particles (incoming+outgoing) in the me 
+C integer nexternal and number particles (incoming+outgoing) in the me
       INTEGER NEXTERNAL, NINCOMING
 	  PARAMETER (NEXTERNAL=%(nexternal)d,NINCOMING=%(nincoming)d)
 
@@ -35,6 +43,9 @@ C     INCLUDE FILES
 C     
 C the include file with the values of the parameters and masses      
       INCLUDE "coupl.inc"
+## if(Onia) {
+      INCLUDE 'MadLoopParams.inc'
+## }
 C particle masses
       REAL*8 PMASS(NEXTERNAL)
 C integer    n_max_cg
@@ -335,6 +346,57 @@ C OniaNRQCDCounterterm the matrix element above includes it already
       ENDIF
       write (*,*) "---------------------------------"
 ## }
+## if(Onia) {
+C Bound states: MadLoop's infrared poles against those that ONIA_IR_POLES
+C predicts at this point (colour-linked Borns; P -> S and dipole-dipole
+C terms), relative to born*ao2pi. PASSED when the deviation is below
+C OniaIRPoleCheckThreshold (MadLoopParams.dat; negative: no verdict). Not
+C checked when MadLoop does not compute the whole poles (LoopPoleMode 1 to
+C 3, or COLLIER without its IR poles).
+      CALL %(proc_prefix)sONIA_IR_POLES(P,ONIA_PRED)
+## if(OniaPwave2) {
+      IF (ONIA_INCLUDED) ONIA_PRED(1:2)=ONIA_PRED(1:2)+ONIA_CT(2:3)
+## }
+      ONIA_PCHECK=-1
+      ONIA_DEV=-1.0d0
+      ONIA_ML(1:2)=0.0d0
+      ONIA_PR(1:2)=0.0d0
+      IF (MATELEM(0,0).NE.0.0d0) THEN
+        ONIA_PNORM=MATELEM(0,0)*AO2PI
+      ELSE
+        ONIA_PNORM=AO2PI
+      ENDIF
+      ONIA_ML(1:2)=MATELEM(2:3,0)/ONIA_PNORM
+      ONIA_PR(1:2)=ONIA_PRED(1:2)/ONIA_PNORM
+      ONIA_DEV=(ABS(ONIA_ML(1)-ONIA_PR(1))+ABS(ONIA_ML(2)-ONIA_PR(2)))
+     &  /MAX(1.0d0,ABS(ONIA_PR(1))+ABS(ONIA_PR(2)))
+      ONIA_POLES_COMPUTED=(LoopPoleMode.EQ.-1.OR.LoopPoleMode.EQ.0)
+      IF (ANY(MLReductionLib.EQ.7).AND..NOT.COLLIERComputeIRpoles)
+     &  ONIA_POLES_COMPUTED=.FALSE.
+      IF (ONIA_POLES_COMPUTED.AND.OniaIRPoleCheckThreshold.GE.0.0d0) THEN
+        IF (ONIA_DEV.LT.OniaIRPoleCheckThreshold) THEN
+          ONIA_PCHECK=1
+        ELSE
+          ONIA_PCHECK=0
+        ENDIF
+      ENDIF
+      write (*,*) "Predicted IR poles (ONIA_IR_POLES):"
+      write (*,*) "1eps   / (born*ao2pi) = ", ONIA_PR(1)
+      write (*,*) "2eps   / (born*ao2pi) = ", ONIA_PR(2)
+      IF (ONIA_PCHECK.EQ.1) THEN
+        write (*,*) "IR pole check PASSED: deviation =", ONIA_DEV,
+     &   " threshold =", OniaIRPoleCheckThreshold
+      ELSEIF (ONIA_PCHECK.EQ.0) THEN
+        write (*,*) "IR pole check FAILED: deviation =", ONIA_DEV,
+     &   " threshold =", OniaIRPoleCheckThreshold
+      ELSE
+        write (*,*) "IR pole check not done: deviation =", ONIA_DEV
+      ENDIF
+      IF (HUNDREDS.EQ.4) THEN
+        write (*,*) " (MadLoop reports this point unstable)"
+      ENDIF
+      write (*,*) "---------------------------------"
+## }
       open(69, file="result.dat", err=976, action='WRITE')
       do i=1,nexternal      
           write (69,'(a2,1x,5ES30.15E3)') 'PS',P(0,i),P(1,i),P(2,i),P(3,i)
@@ -372,6 +434,14 @@ C     (1 when the matrix element includes the counterterm, FIN = SUM_FIN)
       write (69,'(a,1x,1ES30.15E3)') 'SUM_FIN',ONIA_SUM(1)/ONIA_NORM
       write (69,'(a,1x,1ES30.15E3)') 'SUM_1EPS',ONIA_SUM(2)/ONIA_NORM
       write (69,'(a,1x,1ES30.15E3)') 'SUM_2EPS',ONIA_SUM(3)/ONIA_NORM
+## }
+## if(Onia) {
+C     Bound states: the poles that ONIA_IR_POLES predicts (normalised as
+C     1EPS, 2EPS), their deviation from MadLoop's and the verdict
+      write (69,'(a,1x,1ES30.15E3)') 'ONIA_PRED_1EPS',ONIA_PR(1)
+      write (69,'(a,1x,1ES30.15E3)') 'ONIA_PRED_2EPS',ONIA_PR(2)
+      write (69,'(a,1x,1ES30.15E3)') 'ONIA_POLE_DEV',ONIA_DEV
+      write (69,'(a,1x,1ES30.15E3)') 'ONIA_POLE_CHECK',DBLE(ONIA_PCHECK)
 ## }
       write (69,'(a6,1x,1ES30.15E3)') 'ASO2PI',AO2PI
       write (69,*) 'Export_Format Default'

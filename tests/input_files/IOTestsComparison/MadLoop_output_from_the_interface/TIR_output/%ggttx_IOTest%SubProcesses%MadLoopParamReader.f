@@ -53,6 +53,8 @@
              if (OniaNRQCDScale.eq.0.0d0) then
                stop 'OniaNRQCDScale must not be zero'
              endif
+           else if (buff .eq. '#OniaIRPoleCheckThreshold') then
+             read(666,*,end=999) OniaIRPoleCheckThreshold
            else if (buff .eq. '#TIRustGlobalCache') then
              read(666,*,end=999) TIRustGlobalCache
              if (TIRustGlobalCache.lt.-1) then
@@ -319,6 +321,8 @@ C     than the uninitialized local string used only while parsing that entry.
       write(*,*) ' > OniaNRQCDCounterterm      = ',
      &OniaNRQCDCounterterm
       write(*,*) ' > OniaNRQCDScale            = ',OniaNRQCDScale
+      write(*,*) ' > OniaIRPoleCheckThreshold  = ',
+     &OniaIRPoleCheckThreshold
       write(*,*) ' > MLStabThres               = ',MLStabThres
       write(*,*) ' > NRotations_DP             = ',NRotations_DP
       write(*,*) ' > NRotations_QP             = ',NRotations_QP
@@ -383,6 +387,7 @@ C     than the uninitialized local string used only while parsing that entry.
       PWaveExtendedPrecision=.FALSE.
       OniaNRQCDCounterterm=.FALSE.
       OniaNRQCDScale=-1.0d0
+      OniaIRPoleCheckThreshold=1.0d-5
       IREGIMODE=2
       IREGIRECY=.TRUE.
       COLLIERComputeIRpoles = .TRUE.
@@ -519,4 +524,5 @@ C     as a request for partial tensors or replace caller-selected old values.
       DATA PWaveExtendedPrecision/.FALSE./
       DATA OniaNRQCDCounterterm/.FALSE./
       DATA OniaNRQCDScale/-1.0d0/
+      DATA OniaIRPoleCheckThreshold/1.0d-5/
       END

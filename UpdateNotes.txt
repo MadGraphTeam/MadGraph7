@@ -116,6 +116,15 @@ ANNOUNCEMENT:
        with bound states did not read the onia card (zero LDMEs, |M|^2 = 0). SLOOPMATRIX
        and its other callers were not affected. A [virt=QCD] process whose Born vanishes by
        colour is refused at output (use [sqrvirt=QCD]).
+   HS: MadLoop, bound states: check_sa prints the IR poles that ONIA_IR_POLES predicts
+       next to MadLoop's and a PASSED/FAILED verdict at the new MadLoopParams.dat option
+       #OniaIRPoleCheckThreshold (default 1.0d-5; negative: none); result.dat gets
+       ONIA_PRED_1EPS, ONIA_PRED_2EPS, ONIA_POLE_DEV and ONIA_POLE_CHECK, which
+       parse_check_output reads.
+   HS: Bug fix (MadLoop, loop-induced processes with bound states): the COLLIER default of
+       loop-induced outputs (MLReductionLib 7|6|1, no IR poles) replaced the TIRust default
+       of bound states, so that their threshold integrals were reported unstable and the
+       poles of two P-wave states were dropped; they now default to TIRust (9).
    HS: MadLoop, bound states: 'generate ... [virt=QCD]' warns when a constituent has a
        nonzero width (toponium with the DECAY 6 1.4915 of the loop_sm restrict cards):
        the tree-level propagators carry it, the loop propagators the real mass, so the

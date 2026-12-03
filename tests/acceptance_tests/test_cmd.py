@@ -4999,6 +4999,41 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
                                 max(5e-9, r['accuracy']), process)
                 self.assertAlmostEqual(r['single_norm'], single, 8, process)
                 self.assertAlmostEqual(r['double_norm'], double, 8, process)
+            if process.startswith('g g > etac(1|1S01)'):
+                self.check_onia_pole_check(outdir, pdir, single, double)
+
+    def check_onia_pole_check(self, outdir, pdir, single, double):
+        """check_sa of an output with bound states: the IR poles that
+        ONIA_IR_POLES predicts (single, double, per Born * alpha_s/(2 pi)),
+        MadLoop's, and the verdict at OniaIRPoleCheckThreshold: PASSED at
+        the default 1e-5, FAILED at 0, none when it is negative."""
+        import sys
+        sys.path.insert(0, pjoin(MG5DIR, 'tools'))
+        import onia_loop_check
+        import madgraph.various.process_checks as process_checks
+
+        subprocess.call(['make', 'check'], cwd=pdir, stdout=subprocess.DEVNULL,
+                        stderr=subprocess.DEVNULL)
+        self.assertTrue(os.path.isfile(pjoin(pdir, 'check')), './check did not build')
+        try:
+            for threshold, verdict, line in (('1.0d-5', 1., 'IR pole check PASSED'),
+                                             ('0.0d0', 0., 'IR pole check FAILED'),
+                                             ('-1.0d0', -1., 'IR pole check not done')):
+                onia_loop_check.set_reduction(outdir, [9],
+                                              {'OniaIRPoleCheckThreshold': threshold})
+                out = subprocess.run(['./check'], cwd=pdir, stdin=subprocess.DEVNULL,
+                                     stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                                     universal_newlines=True, timeout=600).stdout
+                self.assertIn(line, out)
+                with open(pjoin(pdir, 'result.dat')) as f:
+                    res = process_checks.LoopMatrixElementEvaluator.parse_check_output(
+                        f.read(), format='dict')
+                self.assertEqual(res['onia_pole_check'], verdict)
+                self.assertAlmostEqual(res['onia_pred_1eps'], single, 12)
+                self.assertAlmostEqual(res['onia_pred_2eps'], double, 12)
+                self.assertLess(res['onia_pole_dev'], 1e-10)
+        finally:
+            onia_loop_check.set_reduction(outdir, [9], {'OniaIRPoleCheckThreshold': '1.0d-5'})
 
     def test_quarkonium_decay_loop_standalone(self):
         """MadLoop one-loop QCD virtuals of bound-state decays (a colour
@@ -5317,6 +5352,9 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
         self.assertEqual((off['nrqcd_included'], on['nrqcd_included']), (0., 1.))
         for r in (off, on):
             self.assertLess(abs(r['nrqcd_mu_l'] / mu_l - 1.), 1e-12)
+            # check_sa's IR pole check against ONIA_IR_POLES (with the
+            # counterterm's poles when it is included)
+            self.assertEqual(r['onia_pole_check'], 1.)
         if reference is not None:
             self.assertLess(abs(off['finite'] / reference - 1.), 1e-12)
         size = abs(off['finite'])

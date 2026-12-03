@@ -36,6 +36,20 @@ of a bound state is `m1 + m2`, the sum of its constituent masses, as in
 points, several reduction libraries, JSON output) drive the output. The LDMEs
 are read from `Cards/onia_card.dat`.
 
+`check_sa` also prints the poles that `ONIA_IR_POLES` predicts at the point,
+relative to Born x alpha_s/(2 pi) (loop-induced: to the finite part), and an
+"IR pole check PASSED" or "FAILED" line. The verdict compares them with
+MadLoop's 1/eps and 1/eps^2 at `#OniaIRPoleCheckThreshold` (below). The
+deviation is the summed difference of both poles, divided by
+max(1, |predicted 1/eps| + |predicted 1/eps^2|). There is no verdict when
+MadLoop does not compute the whole poles (`LoopPoleMode` 1 to 3, or COLLIER
+without `COLLIERComputeIRpoles`). With `OniaNRQCDCounterterm`, the predicted
+poles include the counterterm's. `result.dat` gets the keys `ONIA_PRED_1EPS`
+and `ONIA_PRED_2EPS` (normalised as `1EPS` and `2EPS`), `ONIA_POLE_DEV`, and
+`ONIA_POLE_CHECK` (1 passed, 0 failed, -1 not checked).
+`parse_check_output` returns them as `onia_pred_1eps`, `onia_pred_2eps`,
+`onia_pole_dev` and `onia_pole_check`.
+
 The sum over the polarisations of a bound state can be restricted with
 `ONIA_SELECT_JZ(K, NJZ, JZS)`: bound state K (in the order of the process)
 then takes only the NJZ values `JZS(1:NJZ)` of J_z (NJZ = 0 restores the
@@ -147,7 +161,7 @@ polynomial.f), not static: g g > chic0 chic0 has 0.8 GB of static data
 load. Their loop numerators reach rank R+2, and the
 polynomial routines are written for that rank (`loop_onia.loop_rank_increase`).
 
-**Options.** Three entries of an output's `Cards/MadLoopParams.dat` belong to
+**Options.** Four entries of an output's `Cards/MadLoopParams.dat` belong to
 the onia layer (other outputs ignore them; MadLoop prints their values with
 the others at its first call):
 
@@ -156,10 +170,11 @@ the others at its first call):
 | `#PWaveExtendedPrecision` | `.FALSE.` | one P-wave bound state, TIRust with extended inputs | the double-precision passes in extended (80-bit) precision ("Extended precision" in How it works) |
 | `#OniaNRQCDCounterterm` | `.FALSE.` | two P-wave bound states, virtual or loop-induced | SLOOPMATRIX (and SLOOPMATRIX_THRES, SLOOPMATRIXHEL, ...) adds the MS-bar NRQCD counterterm `ONIA_NRQCD_CT`, of the dipole-dipole exchange for a virtual and of the whole infrared pole for a loop-induced process (the dipole-dipole exchange and the P -> S terms, of a colour-octet P-wave state for example) ("Two P-wave states" in How it works; "Infrared pole of two P waves" for loop-induced processes); `.FALSE.`: the plain QCD result |
 | `#OniaNRQCDScale` | `-1.0d0` | the same | the NRQCD scale mu_L of that counterterm and of the one `check_sa` prints: in GeV if positive, -OniaNRQCDScale x MU_R if negative (-1: mu_L = MU_R); not zero (MadLoop stops) |
+| `#OniaIRPoleCheckThreshold` | `1.0d-5` | every output with bound states | the threshold of `check_sa`'s IR pole check against `ONIA_IR_POLES` (see Usage); negative: no verdict |
 
-The card's comments say the same; `banner.MadLoopParam` knows the three
+The card's comments say the same; `banner.MadLoopParam` knows the four
 entries. In a program, `ONIA_NRQCD_CT_INCLUDED()` and `ONIA_NRQCD_SCALE()` (two
-P-wave outputs) return the last two, and `SLOOPMATRIX_NRQCD(P, MU_L, ANS)` adds
+P-wave outputs) return the two NRQCD entries, and `SLOOPMATRIX_NRQCD(P, MU_L, ANS)` adds
 the counterterm at any MU_L whatever the card says.
 
 Refused with an explanatory error:

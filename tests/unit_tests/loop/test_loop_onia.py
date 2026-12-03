@@ -1003,6 +1003,32 @@ class TestOniaMadLoopDefaults(unittest.TestCase):
         self.assertEqual(str(card['MLReductionLib']), '7')
         self.assertEqual(card['HelicityFilterLevel'], 2)
 
+    def card_defaults(self, has_onia, has_loop_induced):
+        """The card after LoopProcessExporterFortranSA.set_madloop_card_defaults."""
+        exporter = self.Exporter({'tirust': True, 'collier': True})
+        exporter.has_onia = has_onia
+        exporter.has_loop_induced = has_loop_induced
+        cls = loop_exporters.LoopProcessExporterFortranSA
+        for name in ('set_onia_reduction_library', 'set_onia_madloop_defaults',
+                     'set_default_reduction_library'):
+            setattr(exporter, name, getattr(cls, name).__get__(exporter))
+        card = self.card()
+        cls.set_madloop_card_defaults(exporter, card)
+        return card
+
+    def test_loop_induced_with_bound_states(self):
+        """Loop-induced outputs with bound states keep TIRust and the IR poles:
+        the COLLIER default of loop-induced processes (7|6|1, no poles) came
+        after the bound-state defaults and replaced them."""
+        card = self.card_defaults(True, True)
+        self.assertEqual(str(card['MLReductionLib']), '9')
+        self.assertEqual(card['HelicityFilterLevel'], 0)
+        self.assertIs(card['COLLIERComputeIRpoles'], True)
+        # ordinary loop-induced processes keep COLLIER
+        card = self.card_defaults(False, True)
+        self.assertEqual(str(card['MLReductionLib']), '7|6|1')
+        self.assertIs(card['COLLIERComputeIRpoles'], False)
+
 
     def test_extended_precision_default(self):
         # off by default (#PWaveExtendedPrecision, onia_ep.py)

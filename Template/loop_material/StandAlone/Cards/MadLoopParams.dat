@@ -85,6 +85,15 @@
 !     that check_sa prints: in GeV if positive; if negative, -OniaNRQCDScale
 !     times the renormalisation scale MU_R (-1: mu_L = MU_R). Not zero.
 
+#OniaIRPoleCheckThreshold
+!1.0d-5
+! Default :: 1.0d-5
+!     Outputs with bound states only: check_sa compares MadLoop's 1/eps and
+!     1/eps^2 with those that ONIA_IR_POLES predicts, both relative to
+!     Born*alpha_s/(2 pi) (loop-induced: to the finite part), and prints
+!     PASSED when they agree within this threshold, else FAILED. Negative:
+!     no verdict. Other outputs ignore it.
+
 !     When using quadruple precision with Ninja, NinjaRS, TIRust or CutTools, the reduction will
 !     always be done in quadruple precision, but the parameters below allow you to
 !     chose if you want to also recompute the *integrand* in quadruple precision.
