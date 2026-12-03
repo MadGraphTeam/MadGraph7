@@ -43,7 +43,7 @@ MadLoop's 1/eps and 1/eps^2 at `#OniaIRPoleCheckThreshold` (below). The
 deviation is the summed difference of both poles, divided by
 max(1, |predicted 1/eps| + |predicted 1/eps^2|). There is no verdict when
 MadLoop does not compute the whole poles (`LoopPoleMode` 1 to 3, or COLLIER
-without `COLLIERComputeIRpoles`). With `OniaNRQCDCounterterm`, the predicted
+at `LoopPoleMode` -1 without `COLLIERComputeUVpoles` or `COLLIERComputeIRpoles`). With `OniaNRQCDCounterterm`, the predicted
 poles include the counterterm's. `result.dat` gets the keys `ONIA_PRED_1EPS`
 and `ONIA_PRED_2EPS` (normalised as `1EPS` and `2EPS`), `ONIA_POLE_DEV`, and
 `ONIA_POLE_CHECK` (1 passed, 0 failed, -1 not checked).
@@ -670,7 +670,9 @@ precision. With the old pin 1c130a81 it was reported unstable.
 **Diagnostic.** `ONIA_SET_RELATIVE_MOMENTUM(Q)` gives the constituents the
 relative momentum `+-q` in the rest frame of the pair (`--relmom` of
 `tools/onia_loop_check.py`). The integrals are then ordinary ones, which any
-library reduces; the Coulomb singularity `C pi^2/v` appears in the finite
+library reduces for S waves. A P-wave output still needs TIRust for the
+integrals of its doubled lines, and reports other libraries as unstable at
+any q. The Coulomb singularity `C pi^2/v` appears in the finite
 part (`C = C_F` for a singlet, `C_F - C_A/2` for an octet). Subtracted and
 extrapolated to `v = 0`, it gives an independent check of the threshold
 value (`relmom_check` of `tools/onia_loop_validate.py`).
