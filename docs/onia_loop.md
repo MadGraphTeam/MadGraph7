@@ -26,7 +26,8 @@ here). With a nonzero width, the infrared poles do not cancel against
 `ONIA_IR_POLES`, and the result depends on the gauge of the external gluons:
 boosts change it, rotations do not. An example is toponium with the top's
 `DECAY 6 1.4915` of the `loop_sm` restrict cards; set `DECAY 6 0` instead.
-Charm and bottom have zero width in `loop_sm_onia`.
+`generate` warns when a constituent's width is not zero. Charm and bottom
+have zero width in `loop_sm_onia`.
 
 The public MadLoop routines (`SLOOPMATRIX`, `SLOOPMATRIX_THRES`) take the
 momenta of the physical process, with one momentum per bound state. The mass

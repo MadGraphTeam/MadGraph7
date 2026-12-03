@@ -116,6 +116,15 @@ ANNOUNCEMENT:
        with bound states did not read the onia card (zero LDMEs, |M|^2 = 0). SLOOPMATRIX
        and its other callers were not affected. A [virt=QCD] process whose Born vanishes by
        colour is refused at output (use [sqrvirt=QCD]).
+   HS: MadLoop, bound states: 'generate ... [virt=QCD]' warns when a constituent has a
+       nonzero width (toponium with the DECAY 6 1.4915 of the loop_sm restrict cards):
+       the tree-level propagators carry it, the loop propagators the real mass, so the
+       infrared poles do not cancel and the virtual is not gauge invariant.
+   HS: Bug fix: the muon and tau leptonia of loop_sm_onia named their constituents m-/tt-
+       (loop_sm's UFO names), which a MadGraph session renames mu-/ta-; generating them
+       stopped with an AttributeError. tools/make_onia_model.py now uses the session
+       names. The build_restrict.py of downloaded MG5-layout models (sm_onia) finds
+       models.build_restriction_lib again, so 'customize_model' sees their options.
    HS: MadLoop: ONIA_SELECT_JZ(K,NJZ,JZS) restricts a bound state to chosen J_z (its
        helicity in the frame of the momenta): polarised one-loop virtuals, e.g. the
        transverse and longitudinal J/psi of g g > Jpsi g.

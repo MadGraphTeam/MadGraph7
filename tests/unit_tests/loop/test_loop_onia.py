@@ -320,6 +320,46 @@ class TestLoopOniaGeneration(unittest.TestCase):
         self.assertFalse(loop_onia.has_initial_onia(me))
         self.assertEqual(loop_onia.octet_leg(loop_onia.onia_loop_info(me)['onia'][0]), 3)
 
+    def test_constituent_width_warning(self):
+        """A constituent with a nonzero width (here the charm given the top's
+        mdl_WT = 1.4915) is warned about at generation; zero widths are not."""
+        import logging
+
+        class Capture(logging.Handler):
+            def __init__(self):
+                logging.Handler.__init__(self, logging.WARNING)
+                self.messages = []
+
+            def emit(self, record):
+                self.messages.append(record.getMessage())
+
+        def width_warnings():
+            handler = Capture()
+            log = logging.getLogger('cmdprint')
+            log.addHandler(handler)
+            try:
+                self.generate('g g > etac(1|1S01) [virt=QCD]')
+            finally:
+                log.removeHandler(handler)
+            return [m for m in handler.messages if 'nonzero width' in m]
+
+        self.assertEqual(width_warnings(), [])
+        pdict = self.cmd._curr_model.get('particle_dict')
+        width_t = pdict[6].get('width')
+        saved = [(pdict[pdg], pdict[pdg].get('width')) for pdg in (4, -4)]
+        try:
+            for part, _ in saved:
+                part.set('width', width_t)
+            warnings = width_warnings()
+        finally:
+            for part, width in saved:
+                part.set('width', width)
+        self.assertEqual(len(warnings), 1, warnings)
+        self.assertIn('etac(1|1S01)', warnings[0])
+        # the card entry of the width parameter (here the top's)
+        self.assertIn("'DECAY 6 0'", warnings[0])
+        self.assertIn('1.4915', warnings[0])
+
     def test_massless_constituents_are_refused(self):
         cmd = MGCmd.MasterCmd()
         cmd.no_notification()
