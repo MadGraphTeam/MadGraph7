@@ -7291,7 +7291,10 @@ c         the dressed-lepton densities read 1-x from OMX_EE, not from x
             if not hasattr(me, 'get_all_wavefunctions'):
                 return False
             procs = me.get('processes')
-            legs = [l for l in procs[0].get('legs')] if procs else []
+            # numbered as the wavefunctions (with the decays expanded), as in
+            # set_onshell_particles_width_to_zero
+            legs = list(procs[0].get_legs_with_decays() if hasattr(procs[0], 'get_legs_with_decays')
+                        else procs[0].get('legs')) if procs else []
             numbers = set(l.get('number') for l in legs)
             constituents = set(l.get('number') for l in legs if l.get('onium'))
             sides = {}
