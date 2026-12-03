@@ -15,8 +15,10 @@ ifdef fastjet_config
     FJLIBS += $(shell $(FASTJET_CONFIG) --libs --plugins ) $(STDLIB)
     fastjetfortran_madfks=fastjetfortran_madfks_full.o fastjet_wrapper.o
 else
-    fastjetfortran_madfks=fastjetfortran_madfks_core.o fjcore.o fastjet_wrapper.o
-    FJLIBS += $(STDLIB)
+    # fjcore and its interface are built once, in Source/FJCORE
+    fastjetfortran_madfks=fastjet_wrapper.o
+    FJLIBS += -L$(LIBDIR) -lfjcore $(STDLIB)
+    FJLIB = $(LIBDIR)libfjcore.a
 endif
 
 NLOLIBS=-L$(LIBDIR) $(libmadloop) $(libcuttools) $(libOLP)
@@ -27,7 +29,7 @@ NLOLIBS=-L$(LIBDIR) $(libmadloop) $(libcuttools) $(libOLP)
 LINKLIBS = -L$(LIBDIR) -ldhelas -lgeneric -lmodel -lpdf -lgammaUPC -lcernlib $(llhapdf)
 LINKLIBSSUD = -L$(LIBDIR) -ldhelas -lgeneric -lmodel -lcernlib 
 LIBS = $(LIBDIR)libdhelas.a $(LIBDIR)libgeneric.a $(LIBDIR)libmodel.a	\
-$(LIBDIR)libpdf.a $(LIBDIR)libcernlib.a
+$(LIBDIR)libpdf.a $(LIBDIR)libcernlib.a $(FJLIB)
 
 # Search beside a scratch-staged executable and relative to an output P* dir.
 # These flags apply only to the support DSO; executables remain ordinary links.
