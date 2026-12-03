@@ -1141,22 +1141,35 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
         # get_mass_from_id)
         onia_mes = fks_onia.OniaRecord.load_all(pjoin(self.dir_path, 'SubProcesses'))
         if onia_mes:
-            # the processes with an elementary top (external, or a W and a b in
-            # the final state: a possible top resonance) in any P directory, for
-            # the top width of toponium (export_v4.zero_constituent_widths)
+            # the P directories with an elementary top, for the top width of
+            # toponium (export_v4.zero_constituent_widths): an external top
+            # (born_support.json, physical legs: a bound state has its own PDG),
+            # or a top propagator in a phase-space channel of the Born or a
+            # real (configs_and_props_info.dat, S and T lines; the channels of a
+            # process with bound states are built on their physical legs, so
+            # the constituent lines are not there)
             self.elementary_top_processes = []
-            for path in sorted(glob.glob(pjoin(self.dir_path, 'SubProcesses', 'P*',
-                                               'born_support.json'))):
+            for pdir in sorted(glob.glob(pjoin(self.dir_path, 'SubProcesses', 'P*'))):
+                name = os.path.basename(pdir)
                 try:
-                    record = json.load(open(path))
+                    record = json.load(open(pjoin(pdir, 'born_support.json')))
                 except (IOError, ValueError):
-                    continue
-                for pids in record.get('born_pdgs', []):
-                    final = set(abs(p) for p in pids[record.get('nincoming', 2):])
-                    if 6 in final or set([5, 24]) <= final:
-                        self.elementary_top_processes.append(
-                            '%s (%s)' % (' '.join(str(p) for p in pids),
-                                         os.path.basename(os.path.dirname(path))))
+                    record = {}
+                external = [pids for pids in record.get('born_pdgs', [])
+                            if any(abs(p) == 6 for p in pids)]
+                internal = False
+                try:
+                    for line in open(pjoin(pdir, 'configs_and_props_info.dat')):
+                        words = line.split()
+                        if len(words) == 5 and words[0] in ('S', 'T') and abs(int(words[4])) == 6:
+                            internal = True
+                            break
+                except (IOError, ValueError):
+                    pass
+                if external or internal:
+                    self.elementary_top_processes.append(
+                        '%s (%s)' % (' '.join(str(p) for p in external[0]) if external
+                                     else 'top propagator', name))
             self.export_onia_files(onia_mes)
         self.onia_constituents = {}
         for me in onia_mes:

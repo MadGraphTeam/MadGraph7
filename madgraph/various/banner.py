@@ -2119,9 +2119,10 @@ class ProcCharacteristic(ConfigFile):
         # the P directories written in another gauge than 'gauge', as
         # 'P1_uux_wpwm=FD' (an output whose processes are in two gauges)
         self.add_param('gauge_of_dirs', [], typelist=str)
-        # PDG codes whose width the run sets to zero in param_card.inc (unless
-        # --keepwidth): the on-shell constituents of the bound states, i.e.
-        # the top of toponium (export_v4.zero_constituent_widths)
+        # PDG codes whose width the run sets to zero in param_card.inc: the
+        # on-shell constituents of the bound states, i.e. the top of toponium,
+        # when no process of the output has an elementary top
+        # (export_v4.zero_constituent_widths)
         self.add_param('zero_width_pdgs', [], typelist=int)
         # single power of alpha_s in |M|^2 when it is the same for every diagram
         # (a "single value of alpha_s" process); -1 when it is not uniform. Used

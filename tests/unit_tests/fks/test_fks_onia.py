@@ -1040,6 +1040,28 @@ class TestFKSOniaHelpers(unittest.TestCase):
             self.assertTrue(np.allclose(sum(tt[a] @ q88[a] for a in range(8)),
                                         (1 / r - r) / 2 * ca * octet))
 
+    def test_constituent_propagator_widths(self):
+        """zerowidth_external (HelasMatrixElement.set_onshell_particles_width_to_zero)
+        with bound states: the constituents of an onium are not asymptotic
+        states, so a propagator of their field drops its width only when it is
+        a line of the bound states (constituents on both of its sides): all six
+        top propagators of g g > etat g, five of etat > b b~ w+ w-, whose two
+        t > b w+ resonances keep the width (before, all seven were zeroed)."""
+        import madgraph.core.helas_objects as helas_objects
+        cmd = MGCmd.MasterCmd()
+        cmd.no_notification()
+        cmd.exec_cmd('set automatic_html_opening False --no_save')
+        cmd.exec_cmd('import model loop_sm_onia')
+        for process, zero, kept in (('g g > etat(1|1S01) g', 6, 0),
+                                    ('etat(1|1S01) > b b~ w+ w-', 5, 2)):
+            cmd.exec_cmd('generate %s' % process)
+            me, = helas_objects.HelasMultiProcess(cmd._curr_amps).get_matrix_elements()
+            me.set_onshell_particles_width_to_zero()
+            tops = [wf for wf in me.get_all_wavefunctions()
+                    if wf.get('mothers') and abs(wf.get('pdg_code')) == 6]
+            dropped = sum(1 for wf in tops if getattr(wf, 'onshell_zero_width', False))
+            self.assertEqual((dropped, len(tops) - dropped), (zero, kept), process)
+
     def test_zero_constituent_widths(self):
         """Toponium in the initial or final state: the output sets DECAY 6 to
         zero in Cards/param_card.dat and param_card_default.dat (comment kept,

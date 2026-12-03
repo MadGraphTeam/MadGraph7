@@ -5674,11 +5674,23 @@ class HelasMatrixElement(base_objects.PhysicsObject):
         # them). Using the core legs would wrongly flag the resonance's field.
         external_pdgs = set()
         offshell_pdgs = set()
+        # The constituents of a bound state (leg['onium']) are on shell inside
+        # its projection, not asymptotic states of the process: a propagator
+        # of their field drops its width only when it is a line of the bound
+        # states (constituents on both sides of it), not when one side of it
+        # has no constituent and it can resonate (the t~ > b~ w- of
+        # g g > etat t b~ w-), see below.
+        constituent_pdgs = set()
+        constituent_numbers = set()
         for proc in self.get('processes'):
             legs = proc.get_legs_with_decays() \
                 if hasattr(proc, 'get_legs_with_decays') else proc.get('legs')
             for leg in legs:
-                external_pdgs.add(abs(leg.get('id')))
+                if leg.get('onium'):
+                    constituent_pdgs.add(abs(leg.get('id')))
+                    constituent_numbers.add(leg.get('number'))
+                else:
+                    external_pdgs.add(abs(leg.get('id')))
             # A leg tagged off-shell (the "particle*" syntax -> leg['offshell'])
             # is deliberately NOT treated as an asymptotic on-shell state: it
             # stands for an off-shell resonance whose Breit-Wigner width must be
@@ -5711,6 +5723,27 @@ class HelasMatrixElement(base_objects.PhysicsObject):
                     if part.get('goldstone') \
                             and part.get('mass') in ext_vector_masses:
                         external_pdgs.add(abs(part.get('pdg_code')))
+        sides = {}
+
+        def side(wf):
+            # the external leg numbers on the mothers' side of a wavefunction
+            key = id(wf)
+            if key not in sides:
+                mothers = wf.get('mothers')
+                sides[key] = frozenset([wf.get('number_external')]) if not mothers \
+                    else frozenset().union(*[side(m) for m in mothers])
+            return sides[key]
+
+        all_numbers = set(n for proc in self.get('processes')[:1]
+                          for n in (l.get('number') for l in (
+                              proc.get_legs_with_decays() if hasattr(proc, 'get_legs_with_decays')
+                              else proc.get('legs'))))
+
+        def bound_state_line(wf):
+            here = side(wf)
+            return bool(here & constituent_numbers) and \
+                bool((all_numbers - here) & constituent_numbers)
+
         dropped = False
         for wf in self.get_all_wavefunctions():
             # a wavefunction with no mothers is an external leg (no propagator,
@@ -5721,7 +5754,9 @@ class HelasMatrixElement(base_objects.PhysicsObject):
             # while the other is final).
             if wf.get('mothers') and wf.get('width') != 'ZERO' \
                     and wf.get('onshell') is not True \
-                    and abs(wf.get_pdg_code()) in external_pdgs:
+                    and (abs(wf.get_pdg_code()) in external_pdgs
+                         or (abs(wf.get_pdg_code()) in constituent_pdgs
+                             and bound_state_line(wf))):
                 wf.onshell_zero_width = True
                 dropped = True
         return dropped

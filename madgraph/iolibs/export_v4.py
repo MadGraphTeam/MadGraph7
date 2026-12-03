@@ -7282,30 +7282,34 @@ c         the dressed-lepton densities read 1-x from OMX_EE, not from x
         if not pdgs:
             return []
 
-        def onium_of(wf):
-            try:
-                return bool(wf.get('onium'))
-            except Exception:
-                return False
-
-        memo = {}
-
-        def from_onium(wf):
-            # does this wavefunction come from a constituent of a bound state?
-            key = id(wf)
-            if key not in memo:
-                memo[key] = False
-                mothers = wf.get('mothers')
-                memo[key] = onium_of(wf) if not mothers else any(from_onium(m) for m in mothers)
-            return memo[key]
-
         def internal_top(me, constituents_allowed):
+            # a tree-level top propagator of an elementary top: in a matrix
+            # element with bound states, one that is not a line of the bound
+            # states (external constituents on both of its sides), i.e. one
+            # that can resonate, as HelasMatrixElement.
+            # set_onshell_particles_width_to_zero decides for its width
             if not hasattr(me, 'get_all_wavefunctions'):
                 return False
+            procs = me.get('processes')
+            legs = [l for l in procs[0].get('legs')] if procs else []
+            numbers = set(l.get('number') for l in legs)
+            constituents = set(l.get('number') for l in legs if l.get('onium'))
+            sides = {}
+
+            def side(wf):
+                key = id(wf)
+                if key not in sides:
+                    mothers = wf.get('mothers')
+                    sides[key] = frozenset([wf.get('number_external')]) if not mothers \
+                        else frozenset().union(*[side(m) for m in mothers])
+                return sides[key]
+
             for wf in me.get_all_wavefunctions():
                 if wf.get('is_loop') or not wf.get('mothers') or abs(wf.get('pdg_code')) not in pdgs:
                     continue
-                if not constituents_allowed or not from_onium(wf):
+                here = side(wf)
+                if not constituents_allowed or not (here & constituents and
+                                                    (numbers - here) & constituents):
                     return True
             return False
 
@@ -7367,7 +7371,8 @@ c         the dressed-lepton densities read 1-x from OMX_EE, not from x
                            'this output, and %d process(es) also have an elementary top quark: %s. '
                            'The run uses the width of the card as given: generate toponium and '
                            'these processes in separate outputs, or set DECAY 6 back in the card '
-                           'for them (the toponium processes then see it too).',
+                           'for them (at NLO the toponium processes then see it too; at LO the lines '
+                           'of the bound states keep a zero width).',
                            len(mixed), '; '.join(mixed[:5]) + (' ...' if len(mixed) > 5 else ''))
         return pdgs
 
