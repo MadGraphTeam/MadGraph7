@@ -18,6 +18,7 @@ from madgraph.various import misc
 from madgraph.various.banner import RunCardMG7
 from madgraph.models.check_param_card import ParamCard
 from madgraph.models.model_reader import Alphas_Runner
+from madgraph.mg7 import gridpack_madspin
 from madgraph.mg7 import helicity_choice as helicity_choice_module
 from madgraph.mg7 import hwu_output
 from madgraph.mg7 import lepton_density as lepton_density_module
@@ -43,7 +44,7 @@ from madgraph.mg7.subprocess_amplicol import (
     AmplicolSubprocess, amplicol_parameters, amplicol_subproc_args, event_flavors,
     is_amplicol, lc_flavor_mode, quark_lines,
 )
-from madgraph.mg7.subprocess_madmatrix import MadgraphSubprocess, PhaseSpace, build_multi_channel_data
+from madgraph.mg7.subprocess_madmatrix import MadgraphSubprocess, PhaseSpace, SurveyEstimate, build_multi_channel_data
 
 # From this many subprocess directories to compile, the standard headers are
 # precompiled once ('make PCH=1', see madmatrix.mk): each file of a small process
@@ -300,6 +301,9 @@ class MadgraphProcess:
     # set by a cluster job, which only writes the data/ of a gridpack: the rest
     # is the same for all of them, and written once for the merged gridpack
     gridpack_data_only = False
+    # the madspin switch of the launch (True/False), None when not known: what
+    # [gridpack] include_madspin = auto follows (see gridpack_madspin)
+    madspin_switch = None
 
     def __init__(self, extra_make_args=(), split_flavors=False, run_card_path=None,
                  steering_only=False):
@@ -2014,14 +2018,6 @@ class MadgraphProcess:
         # run-card entries hel_recycling_max_mb / hel_recycling_row_color_sum
         # (else HRMAXMB / HRNOBLAS from the environment), passed to make.
         hr_args = self.hel_recycling_make_args()
-        if recycled and len(gpu_backends) < len(resolved):
-            limit = hr_args[0].split("=", 1)[1]
-            logger.info(
-                "--hel_recycling: %s use the recycled matrix element on the cpu "
-                "unless its tables exceed %s MB per SIMD page (run.hel_recycling_max_mb, "
-                "0 for no limit)", ", ".join(recycled),
-                {"": "10 (default)", "0": "<no limit>"}.get(limit, limit)
-            )
         hr_flags = ":".join(arg.split("=", 1)[1] for arg in hr_args)
         # the good helicities are chosen on a CPU build (helicity_choice()):
         # the CPU one of the run, else one in scalar double precision
@@ -2290,7 +2286,10 @@ class MadgraphProcess:
         if len(ps_filtered) == 0:
             return None
         event_generator = self.build_event_generator(ps_filtered)
+        # the sampling alone, for the madnis.enable = "auto" estimate
+        survey_start = time.perf_counter()
         event_generator.survey(survey_pass)
+        self.survey_seconds = time.perf_counter() - survey_start
         return event_generator
 
     def survey(self) -> None:
@@ -2327,32 +2326,68 @@ class MadgraphProcess:
             raise ValueError("Unknown phasespace mode")
 
         channel_status = self.event_generator.channel_status()
+        # inputs of the madnis.enable = "auto" cost estimate (SurveyEstimate)
+        survey_samples = sum(status.count for status in channel_status)
+        sample_seconds = self.survey_seconds / survey_samples if survey_samples else 0.
+        # MadNIS trains on the first device (see train_madnis)
+        train_threads = (
+            0 if self.device_types[0] in ("cuda", "hip")
+            else self.event_generator.cpu_thread_count()
+        )
+        total_abs = sum(status.mean_abs for status in channel_status)
+        n_events = self.run_card["generation"]["events"]
         chan_offset = 0
         madnis_enabled = False
         for subproc, ps in zip(self.subprocesses, self.phasespaces):
             mean = 0.
             variance = 0.
             count_opt = 0
-            for status in channel_status[chan_offset:chan_offset + len(ps.channels)]:
+            # sum over channels of mean_abs * (1 + rel_std_dev^2): what the
+            # unweighting efficiency of VEGAS alone goes with
+            second_moment = 0.
+            chan_slice = slice(chan_offset, chan_offset + len(ps.channels))
+            for status in channel_status[chan_slice]:
                 mean += status.mean_abs
                 variance += status.error_abs**2
                 count_opt += status.count_opt
+                second_moment += status.mean_abs * (1. + status.rel_std_dev**2)
             # A subprocess whose matrix element is identically zero (an FCNC
             # channel with every Wilson coefficient at zero, say) integrates to
             # exactly zero, so there is no relative spread to speak of. Report 0
             # rather than dividing by it: that asks for the smallest networks and
             # leaves MadNIS off, which is what an empty subprocess wants.
             rsd = (variance * count_opt)**0.5 / mean if mean else 0.
+            if phasespace_mode == "flat":
+                train_channels = len(ps.channels)
+            else:
+                # "auto" folds the small channels into a flat one once
+                # MadNIS is on, as "both" does
+                kept = (
+                    subproc.kept_channels(
+                        ps, [status.mean_abs for status in channel_status[chan_slice]]
+                    )
+                    if phasespace_mode != "multichannel" else None
+                )
+                train_channels = len(ps.channels) if kept is None else len(kept) + 1
+            survey = SurveyEstimate(
+                weight_spread=second_moment / mean if mean else 0.,
+                sample_seconds=sample_seconds,
+                events=n_events * mean / total_abs if total_abs else 0.,
+                train_channels=train_channels,
+                train_threads=train_threads,
+            )
             subproc.set_madnis_auto_settings(
                 rsd,
                 min(
                     (channel.phasespace_mapping.random_dim() for channel in ps.channels),
                     default=0,
                 ),
+                survey,
             )
             chan_offset += len(ps.channels)
             if subproc.madnis_settings["enable"]:
                 madnis_enabled = True
+        self.log_madnis_auto_decision()
         if not (
             phasespace_mode == "both" or (phasespace_mode == "auto" and madnis_enabled)
         ):
@@ -2386,6 +2421,38 @@ class MadgraphProcess:
             # multichannel pass (pass 0) into this resurvey must not share its
             # seed stream with that earlier pass.
             self.event_generator = self.survey_phasespaces(self.phasespaces, 1)
+
+    def log_madnis_auto_decision(self) -> None:
+        """One line on what madnis.enable = "auto" chose, and why."""
+        estimates = [
+            (subproc, subproc.madnis_estimate)
+            for subproc in self.subprocesses
+            if getattr(subproc, "madnis_estimate", None) is not None
+        ]
+        if not estimates:
+            return
+        trained = [
+            (training, saved) for subproc, (training, saved) in estimates
+            if subproc.madnis_settings["enable"]
+        ]
+        skipped = [
+            (training, saved) for subproc, (training, saved) in estimates
+            if not subproc.madnis_settings["enable"]
+        ]
+        if trained:
+            logger.info(
+                "MadNIS (auto): training %d of %d subprocesses, ~%.3g s "
+                "estimated, to save ~%.3g s of event generation",
+                len(trained), len(estimates),
+                sum(t for t, _ in trained), sum(s for _, s in trained),
+            )
+        if skipped:
+            logger.info(
+                "MadNIS (auto): not training %d subprocess(es): ~%.3g s of "
+                "training would save ~%.3g s of event generation "
+                "(set [madnis] enable = true to train anyway)",
+                len(skipped), sum(t for t, _ in skipped), sum(s for _, s in skipped),
+            )
 
     def train_madnis(self) -> None:
         madnis_args = self.run_card["madnis"]
@@ -2863,8 +2930,12 @@ class MadgraphProcess:
         incoming = data["incoming"]
         flavor0 = event_flavors(data, self)[0]["options"][0]
         init_pdgs = flavor0[:len(incoming)]
-        beam_pdgs = [pdg if abs(code) in (81, 82) else code
-                     for code, pdg in zip(incoming, init_pdgs)]
+        merged = data.get(
+            "merged_incoming",
+            [abs(code) in (81, 82, 83) for code in incoming])
+        beam_pdgs = [pdg if is_merged else code
+                     for code, pdg, is_merged in zip(
+                         incoming, init_pdgs, merged)]
         return beam_pdgs, list(self.beam_energies)
 
     def _lhapdf_id(self, beam=1):
@@ -2992,7 +3063,21 @@ class MadgraphProcess:
         self.write_gridpack_shell(
             gridpack_path, self.run_card, self.backends, self.custom_function_paths,
             self.subprocess_data, self.gridpack_run_mode)
+        self.add_gridpack_madspin(gridpack_path)
         self.compress_gridpack(gridpack_path, self.run_card)
+
+    def add_gridpack_madspin(self, gridpack_path: str) -> None:
+        """Prepare MadSpin in the gridpack when [gridpack] include_madspin
+        asks for it (see gridpack_madspin): from the events of this run when
+        it wrote LHE events, else from a sample the gridpack generates."""
+        if not gridpack_madspin.madspin_wanted(self.run_card, self.madspin_switch):
+            return
+        events = None
+        if self.gridpack_run_mode == "regular":
+            events = getattr(self, "events_path", None)
+        gridpack_madspin.add_madspin(
+            gridpack_path, self.run_seed, events, str(_INSTALL_DIR),
+            self.run_card["run"]["cpu_thread_pool_size"])
 
     def write_gridpack_data(self, gridpack_path: str) -> None:
         """The data/ of a gridpack: what the integration of the selected

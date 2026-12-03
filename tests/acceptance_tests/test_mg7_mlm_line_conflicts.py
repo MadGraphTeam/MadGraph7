@@ -1,8 +1,10 @@
 """The MLM clustering of a sample whose diagrams join the same legs by a gluon
-and by an electroweak boson (p p > j j QED<=2): the history over all diagrams
-cannot tell those lines apart, so the affected subprocesses are warned about
-and clustered along one diagram per event, exactly as clustering_history =
-diagram does (MadgraphSubprocess.check_mlm_line_conflicts).
+and by an electroweak boson (p p > j j QED<=2): the history over all diagrams,
+which the default history ("madevent") keeps whenever it calls as many
+merging jets as the picked diagram, cannot tell those lines apart, so the
+affected subprocesses are warned about and clustered along one diagram per
+event, exactly as clustering_history = diagram does
+(MadgraphSubprocess.check_mlm_line_conflicts).
 
 Run with test_manager.py test_mg7_mlm_line_conflicts -pA -t0. Requires
 source-built MadSpace; uses the run card's default PDF.
@@ -92,14 +94,16 @@ class MG7MLMLineConflictTest(unittest.TestCase):
         self.assertIn('g/', default_log)
         diagram, diagram_log = self.launch(run_dir, 'diagram', 'diagram')
         self.assertNotIn('MLM clustering of', diagram_log)
-        union, union_log = self.launch(run_dir, 'union', 'all_diagrams')
-        self.assertNotIn(_FALLBACK, union_log)
-        self.assertIn('Kept as the run card asks', union_log)
+        # the card's default value, written in the card: kept, with the warning
+        kept, kept_log = self.launch(run_dir, 'madevent', 'madevent')
+        self.assertNotIn(_FALLBACK, kept_log)
+        self.assertIn('Kept as the run card asks', kept_log)
 
         # Per subprocess, the same seed and the same clustering give the very
         # same numbers: the four-quark subprocesses, which have a W, Z or
         # photon next to the gluon, are clustered as under "diagram", the
-        # others (no electroweak diagram at QED<=2) as under "all_diagrams".
+        # others (no electroweak diagram at QED<=2) as under the default
+        # "madevent".
         with (run_dir / 'SubProcesses/subprocesses.json').open() as stream:
             metadata = json.load(stream)
         conflicting = {index for index, meta in enumerate(metadata)
@@ -113,13 +117,13 @@ class MG7MLMLineConflictTest(unittest.TestCase):
                 sums[index] = sums.get(index, 0.) + channel['mean']
             return sums
 
-        default, diagram, union = (per_subprocess(info)
-                                   for info in (default, diagram, union))
+        default, diagram, kept = (per_subprocess(info)
+                                  for info in (default, diagram, kept))
         self.assertEqual(set(default), set(range(len(metadata))))
         for index in default:
-            reference = diagram if index in conflicting else union
+            reference = diagram if index in conflicting else kept
             self.assertEqual(default[index], reference[index], index)
-        self.assertTrue(any(default[i] != union[i] for i in conflicting))
+        self.assertTrue(any(default[i] != kept[i] for i in conflicting))
 
 if __name__ == '__main__':
     unittest.main()

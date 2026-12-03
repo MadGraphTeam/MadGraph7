@@ -260,6 +260,25 @@ def describe_line_conflicts(conflicts, external_pdg_ids, limit=3):
     return text
 
 
+def mlm_diagram_weight(run_card, amplitudes=True):
+    """How a per-diagram MLM history (clustering_history diagram or madevent)
+    picks the diagram of an event: "amplitude" (|A_i|^2 of the matrix element)
+    or "propagator" (the propagator denominators, drawn by the clustering).
+    amplitudes: whether the matrix element has single-diagram weights, which
+    "auto" uses where it has them; [amplicol] has none. A card without the
+    key gets the run card default, "propagator"."""
+    weight = run_card["beam"].get("clustering_diagram_weight", "propagator")
+    if weight == "auto":
+        return "amplitude" if amplitudes else "propagator"
+    if weight == "amplitude" and not amplitudes:
+        raise RuntimeError(
+            "clustering_diagram_weight = \"amplitude\" needs the single-diagram "
+            "weights of a matrix element with Feynman diagrams, which [amplicol] "
+            "has not: use \"propagator\" (or \"auto\")"
+        )
+    return weight
+
+
 def interference_helicities_summed(run_card):
     """Whether [generation] interference_helicity is "summed".
 

@@ -154,6 +154,7 @@ class IOExportMadLoopUnitTest(IOTests.IOTestManager):
                               _proc_file_path,
                               {'clean':False, 'complex_mass':False, 
                                'export_format':'madloop','mp':True,
+                               'loop_optimized_tensor_ops':True,
                                'loop_dir':_loop_file_path,
                                'cuttools_dir':_cuttools_file_path,
                                'fortran_compiler':'gfortran',
@@ -173,7 +174,10 @@ class IOExportMadLoopUnitTest(IOTests.IOTestManager):
            not hasattr(self, 'loop_exporters'):\
            
             self.models = { \
-                'loop_sm' : import_ufo.import_model('loop_sm') 
+                # These IO tests construct physical Leg IDs directly rather
+                # than going through the command interface's flavour mapping.
+                'loop_sm' : import_ufo.import_model(
+                    'loop_sm', options={'apply_flavor_grouping': False})
                           }
             self.fortran_models = {
                 'fortran_model' : helas_call_writers.FortranUFOHelasCallWriter(\
