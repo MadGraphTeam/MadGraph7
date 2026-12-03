@@ -1163,7 +1163,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
                 continue
             if param.value != 0:
                 logger.warning('For the NRQCD projection of the bound state, the width of %s '
-                               'has been set to zero (to keep it: treatcards --keepwidth, or '
+                               'has been set to zero (to keep the width of the card: '
                                'zero_width_pdgs = [] in SubProcesses/proc_characteristics).', name)
                 param.value = 0
 

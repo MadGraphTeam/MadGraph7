@@ -7251,40 +7251,68 @@ c         the dressed-lepton densities read 1-x from OMX_EE, not from x
     ZERO_WIDTH_CONSTITUENTS = (6,)
 
     def zero_constituent_widths(self, matrix_elements):
-        """Set to zero the width of the constituents in ZERO_WIDTH_CONSTITUENTS
-        of the bound states of the output (initial or final state), with a
-        warning, in Cards/param_card.dat and param_card_default.dat and in the
-        default cards of bin/internal/ufomodel (which give the run a value
-        missing from its card). Returns the PDG codes concerned.
+        """Set to zero, with a warning, the width of the constituents in
+        ZERO_WIDTH_CONSTITUENTS of the bound states of the output (initial or
+        final state) in Cards/param_card.dat and param_card_default.dat.
+        Returns the PDG codes concerned.
 
-        The card is shared by the whole output. When another matrix element
-        has an elementary top (external, in a decay chain or as a propagator,
-        e.g. p p > t t~, t > b w+ next to g g > etat), that process needs the
-        width: a second warning lists such processes, and the run keeps the
-        width of its card. Otherwise the codes go to proc_characteristics
-        (zero_width_pdgs), and the run sets these widths to zero in
-        param_card.inc even when the card given to it has one (unless
-        treatcards --keepwidth, or zero_width_pdgs = [] in
-        SubProcesses/proc_characteristics)."""
+        The card is shared by the whole output. When a process of the output
+        also has an elementary top (an external top, or a tree-level top
+        propagator that does not come from the constituents of a bound state,
+        e.g. p p > t t~, t > b w+ or g g > etat t b~ w-; for FKS outputs the
+        processes with an external top or a W and a b, from the born_support
+        records of every P directory, in elementary_top_processes), that top
+        needs the width: a second warning lists such processes, and the run
+        keeps the width of its card. Otherwise the codes go to
+        proc_characteristics (zero_width_pdgs), and the run sets these widths
+        to zero in param_card.inc even when the card given to it has one or
+        lacks it (zero_width_pdgs = [] in SubProcesses/proc_characteristics
+        keeps the width of the card). The default cards of bin/internal/ufomodel
+        are left alone: the run restricts its copy of the model with them."""
 
-        pdgs = set()
-        others = []
+        pdgs, others, toponium = set(), [], []
         for me in self.iter_onia_matrix_elements(matrix_elements):
             found = set(abs(leg.get('id'))
                         for proc in me.get('processes') for leg in proc.get('legs')
                         if leg.get('onium')
                         and abs(leg.get('id')) in self.ZERO_WIDTH_CONSTITUENTS)
             pdgs |= found
-            if not found:
-                others.append(me)
+            (toponium if found else others).append(me)
         pdgs = sorted(pdgs)
         if not pdgs:
             return []
 
-        def elementary(proc):
+        def onium_of(wf):
+            try:
+                return bool(wf.get('onium'))
+            except Exception:
+                return False
+
+        memo = {}
+
+        def from_onium(wf):
+            # does this wavefunction come from a constituent of a bound state?
+            key = id(wf)
+            if key not in memo:
+                memo[key] = False
+                mothers = wf.get('mothers')
+                memo[key] = onium_of(wf) if not mothers else any(from_onium(m) for m in mothers)
+            return memo[key]
+
+        def internal_top(me, constituents_allowed):
+            if not hasattr(me, 'get_all_wavefunctions'):
+                return False
+            for wf in me.get_all_wavefunctions():
+                if wf.get('is_loop') or not wf.get('mothers') or abs(wf.get('pdg_code')) not in pdgs:
+                    continue
+                if not constituents_allowed or not from_onium(wf):
+                    return True
+            return False
+
+        def external_top(proc):
             legs = list(proc.get('legs'))
             for chain in proc.get('decay_chains') or []:
-                legs += [l for p in [chain] for l in p.get('legs')]
+                legs += list(chain.get('legs'))
             return any(abs(l.get('id')) in pdgs and not l.get('onium') for l in legs)
 
         def label(proc):
@@ -7295,14 +7323,12 @@ c         the dressed-lepton densities read 1-x from OMX_EE, not from x
                 return ' '.join(str(l.get('id')) for l in proc.get('legs'))
 
         mixed = []
-        for me in others:
-            internal = False
-            if hasattr(me, 'get_all_wavefunctions'):
-                internal = any(abs(wf.get('pdg_code')) in pdgs and wf.get('mothers')
-                               for wf in me.get_all_wavefunctions())
+        for me, allowed in [(me, False) for me in others] + [(me, True) for me in toponium]:
+            internal = internal_top(me, allowed)
             for proc in me.get('processes'):
-                if internal or elementary(proc):
+                if internal or external_top(proc):
                     mixed.append(label(proc))
+        mixed += list(getattr(self, 'elementary_top_processes', []))
         if not mixed and hasattr(self, 'proc_characteristic'):
             self.proc_characteristic['zero_width_pdgs'] = sorted(
                 set(self.proc_characteristic['zero_width_pdgs']) | set(pdgs))
@@ -7310,9 +7336,7 @@ c         the dressed-lepton densities read 1-x from OMX_EE, not from x
         decay = re.compile(r'^(\s*DECAY\s+)([+-]?\d+)(\s+)(\S+)', re.I)
         changed = []
         for path in (pjoin(self.dir_path, 'Cards', 'param_card.dat'),
-                     pjoin(self.dir_path, 'Cards', 'param_card_default.dat'),
-                     pjoin(self.dir_path, 'bin', 'internal', 'ufomodel', 'restrict_default.dat'),
-                     pjoin(self.dir_path, 'bin', 'internal', 'ufomodel', 'param_card.dat')):
+                     pjoin(self.dir_path, 'Cards', 'param_card_default.dat')):
             if not os.path.isfile(path) or os.path.islink(path):
                 continue
             with open(path) as fsock:
@@ -7336,12 +7360,11 @@ c         the dressed-lepton densities read 1-x from OMX_EE, not from x
                 changed.append(path)
         if changed:
             logger.warning('For the NRQCD projection of toponium, the width of the top quark '
-                           '(DECAY %s) has been set to zero in Cards/param_card.dat%s.',
-                           ', '.join(str(p) for p in pdgs),
-                           '' if mixed else '; the run keeps it at zero')
+                           '(DECAY %s) has been set to zero in Cards/param_card.dat.',
+                           ', '.join(str(p) for p in pdgs))
         if mixed:
             logger.warning('The top width of Cards/param_card.dat is shared by every process of '
-                           'this output, and %d other process(es) have an elementary top quark: %s. '
+                           'this output, and %d process(es) also have an elementary top quark: %s. '
                            'The run uses the width of the card as given: generate toponium and '
                            'these processes in separate outputs, or set DECAY 6 back in the card '
                            'for them (the toponium processes then see it too).',

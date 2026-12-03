@@ -1141,6 +1141,22 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
         # get_mass_from_id)
         onia_mes = fks_onia.OniaRecord.load_all(pjoin(self.dir_path, 'SubProcesses'))
         if onia_mes:
+            # the processes with an elementary top (external, or a W and a b in
+            # the final state: a possible top resonance) in any P directory, for
+            # the top width of toponium (export_v4.zero_constituent_widths)
+            self.elementary_top_processes = []
+            for path in sorted(glob.glob(pjoin(self.dir_path, 'SubProcesses', 'P*',
+                                               'born_support.json'))):
+                try:
+                    record = json.load(open(path))
+                except (IOError, ValueError):
+                    continue
+                for pids in record.get('born_pdgs', []):
+                    final = set(abs(p) for p in pids[record.get('nincoming', 2):])
+                    if 6 in final or set([5, 24]) <= final:
+                        self.elementary_top_processes.append(
+                            '%s (%s)' % (' '.join(str(p) for p in pids),
+                                         os.path.basename(os.path.dirname(path))))
             self.export_onia_files(onia_mes)
         self.onia_constituents = {}
         for me in onia_mes:

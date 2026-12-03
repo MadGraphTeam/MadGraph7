@@ -1042,14 +1042,15 @@ class TestFKSOniaHelpers(unittest.TestCase):
 
     def test_zero_constituent_widths(self):
         """Toponium in the initial or final state: the output sets DECAY 6 to
-        zero in Cards/param_card.dat, param_card_default.dat and the default
-        cards of bin/internal/ufomodel (comment kept, other widths untouched)
-        and records 6 in proc_characteristics' zero_width_pdgs, which the run
-        sets to zero again in param_card.inc, also when the card lacks the line
-        (common_run_interface.zero_constituent_widths); nothing for
-        charmonium. With another process with an elementary top in the output
-        (p p > t t~), the card is still zeroed but nothing is recorded: the run
-        keeps the width of its card."""
+        zero in Cards/param_card.dat and param_card_default.dat (comment kept,
+        other widths untouched; the default card of bin/internal/ufomodel is
+        left alone) and records 6 in proc_characteristics' zero_width_pdgs,
+        which the run sets to zero again in param_card.inc, also when the card
+        lacks the line (common_run_interface.zero_constituent_widths); nothing
+        for charmonium. With an elementary top in the output, in another
+        process (g g > t t~) or in the toponium process itself, the card is
+        still zeroed but nothing is recorded: the run keeps the width of its
+        card."""
         import shutil
         import tempfile
         import madgraph.core.base_objects as MG
@@ -1078,14 +1079,20 @@ class TestFKSOniaHelpers(unittest.TestCase):
         try:
             os.mkdir(pjoin(tmp, 'Cards'))
             os.makedirs(pjoin(tmp, 'bin', 'internal', 'ufomodel'))
-            cards = [pjoin(tmp, 'Cards', 'param_card.dat'), pjoin(tmp, 'Cards', 'param_card_default.dat'),
-                     pjoin(tmp, 'bin', 'internal', 'ufomodel', 'restrict_default.dat')]
+            cards = [pjoin(tmp, 'Cards', 'param_card.dat'), pjoin(tmp, 'Cards', 'param_card_default.dat')]
+            ufo = pjoin(tmp, 'bin', 'internal', 'ufomodel', 'restrict_default.dat')
             ttbar = MG.LegList([MG.Leg({'id': pid, 'number': n, 'state': n > 2})
                                 for n, pid in enumerate([21, 21, 6, -6], 1)])
             continuum = [{'processes': [MG.Process({'legs': ttbar})]}]
-            for quark, initial, zero, extra in ((6, False, True, []), (6, True, True, []),
-                                                (4, False, False, []), (6, False, True, continuum)):
-                for path in cards:
+            onium = dict(base, id=661)
+            same = MG.LegList([MG.Leg({'id': pid, 'number': n, 'state': n > 2, 'onium': o})
+                               for n, (pid, o) in enumerate([(21, {}), (21, {}), (6, onium), (-6, onium),
+                                                             (6, {}), (-6, {})], 1)])
+            in_process = [{'processes': [MG.Process({'legs': same})]}]
+            for quark, initial, zero, extra, mixed in (
+                    (6, False, True, [], False), (6, True, True, [], False), (4, False, False, [], False),
+                    (6, False, True, continuum, True), (6, False, True, in_process, True)):
+                for path in cards + [ufo]:
                     with open(path, 'w') as fsock:
                         fsock.write(card)
                 exporter = object.__new__(export_v4.ProcessExporterFortran)
@@ -1094,12 +1101,14 @@ class TestFKSOniaHelpers(unittest.TestCase):
                 self.assertEqual(exporter.zero_constituent_widths(mes(quark, initial) + extra),
                                  [6] if zero else [])
                 self.assertEqual(exporter.proc_characteristic['zero_width_pdgs'],
-                                 [6] if zero and not extra else [])
+                                 [6] if zero and not mixed else [])
                 for path in cards:
                     with open(path) as fsock:
                         text = fsock.read()
                     self.assertEqual(text, card.replace('6 1.491500e+00', '6 0.000000e+00')
                                      if zero else card, (quark, initial, path))
+                with open(ufo) as fsock:
+                    self.assertEqual(fsock.read(), card)
 
             # the run: a width given by the user is set to zero again
             import types
