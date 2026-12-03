@@ -19,9 +19,12 @@ import subprocess
 import tempfile
 
 from madgraph import MadGraph5Error, MG5DIR
+from madgraph.various import cargo_build
 
 logger = logging.getLogger('madgraph.tirust_install')
 CONFIG_NAME = 'tirust-config.json'
+# Fixed build workspace under the installation prefix (see cargo_build).
+WORKSPACE_NAME = '.tirust-workspace'
 ABI_VERSION = 1
 UPSTREAM_URL = "https://github.com/huashengshao/TIRust"
 UPSTREAM_REVISION = "1c130a81c4d1145ad5368664b580070eab9ebd7c"
@@ -233,7 +236,7 @@ def _copy_source(source, destination, required):
         if not (source / filename).is_file():
             raise MadGraph5Error("Invalid source checkout %s: missing %s" %
                                  (source, filename))
-    shutil.copytree(source, destination, ignore=shutil.ignore_patterns(
+    cargo_build.copy_tree(source, destination, ignore=shutil.ignore_patterns(
         '.git', 'target', 'references', '__pycache__', '.direnv'))
     revision = None
     # Do not report an enclosing MadGraph checkout's HEAD for an extracted
@@ -278,12 +281,12 @@ def _dependency_provenance(bridge):
                                        key=lambda item: (item['name'], item['source']))}
 
 
-def _prepare_overrides(bridge, stage, options):
+def _prepare_overrides(bridge, workspace, options):
     """Create Cargo patches pointing only inside the isolated build directory."""
     patches = []
     provenance = {}
     if options.source:
-        target = stage / 'sources' / 'tirust'
+        target = workspace / 'sources' / 'tirust'
         provenance['tirust'] = _copy_source(options.source, target, [
             'Cargo.toml', 'crates/iregi-rust/Cargo.toml',
             'crates/iregi-masters/Cargo.toml'])
@@ -292,7 +295,7 @@ def _prepare_overrides(bridge, stage, options):
             patches.append('%s = { path = %s }' % (
                 name, json.dumps(str(target / 'crates' / name))))
     if options.oneloop_source:
-        target = stage / 'sources' / 'oneloopmaster'
+        target = workspace / 'sources' / 'oneloopmaster'
         provenance['oneloopmaster'] = _copy_source(
             options.oneloop_source, target, ['Cargo.toml'])
         patches.extend([
@@ -457,8 +460,6 @@ def install(mg_root, prefix, arguments=(), fortran_compiler=None, jobs=None,
     old installation and alias backups are discarded. Its failure rolls back
     publication. It also runs when reusing an already validated installation.
     """
-    from madgraph.various import rust_dependency_notices
-
     try:
         options = build_parser().parse_args(list(arguments))
     except SystemExit as error:
@@ -499,25 +500,36 @@ def install(mg_root, prefix, arguments=(), fortran_compiler=None, jobs=None,
     check_toolchain(Path(mg_root) / 'vendor' / 'tirust', compiler)
 
     prefix.mkdir(parents=True, exist_ok=True)
+    # Cargo's build-dir may be keyed on the workspace path: build at a fixed one.
+    with cargo_build.build_workspace(prefix, WORKSPACE_NAME,
+                                     (options.source, options.oneloop_source)) as workspace:
+        return _build_and_publish(mg_root, prefix, destination, options, compiler,
+                                  jobs, workspace, on_publish)
+
+
+def _build_and_publish(mg_root, prefix, destination, options, compiler, jobs,
+                       workspace, on_publish):
+    """Build in workspace, smoke-test in a staging directory, then publish."""
+    from madgraph.various import rust_dependency_notices
+
     stage = Path(tempfile.mkdtemp(prefix='.tirust-build-', dir=str(prefix)))
-    bridge = stage / 'bridge'
+    bridge = workspace / 'bridge'
     installed = stage / 'install'
     log = stage / 'install.log'
-    shutil.copytree(Path(mg_root) / 'vendor' / 'tirust', bridge,
-                   ignore=shutil.ignore_patterns(
-                       'target', '.git', '*.o', '*.mod', '*.a', '*.so', '*.dylib', 'build.log',
-                       'tirust-native-libs.txt', 'tirust-link-before.txt', 'smoke'))
+    cargo_build.copy_tree(Path(mg_root) / 'vendor' / 'tirust', bridge,
+                          ignore=shutil.ignore_patterns(
+                              'target', '.git', '*.o', '*.mod', '*.a', '*.so', '*.dylib',
+                              'build.log', 'tirust-native-libs.txt', 'tirust-link-before.txt',
+                              'smoke'))
     environment = os.environ.copy()
     environment['CARGO_BUILD_JOBS'] = str(jobs)
-    # Honor an explicitly selected Cargo cache. By default keep it under the
-    # installation prefix so retries can reuse compiled pinned dependencies.
-    environment['CARGO_TARGET_DIR'] = str(Path(
-        environment.get('CARGO_TARGET_DIR', prefix / '.tirust-build-cache')
-    ).expanduser().resolve())
-    # Cargo's build-dir (CARGO_BUILD_BUILD_DIR, or build.build-dir in a Cargo
-    # configuration) is left to the user's environment: shared build hosts may
-    # require Cargo intermediates in a site cache. Without one, Cargo keeps
-    # them in CARGO_TARGET_DIR.
+    # By default, keep the target directory under the installation prefix so
+    # later installations reuse compiled pinned dependencies. Cargo's build-dir
+    # (CARGO_BUILD_BUILD_DIR, or build.build-dir in a Cargo configuration) is
+    # left to the user's environment: shared build hosts may require Cargo
+    # intermediates in a site cache. Without one, Cargo keeps them in the
+    # target directory.
+    cargo_build.select_target_dir(bridge, environment, prefix / '.tirust-build-cache')
     fetched_source = not options.source
     if fetched_source:
         upstream = stage / 'upstream'
@@ -527,10 +539,10 @@ def install(mg_root, prefix, arguments=(), fortran_compiler=None, jobs=None,
              upstream, log, environment)
         _run(['git', 'checkout', '--detach', 'FETCH_HEAD'], upstream, log, environment)
         options.source = str(upstream)
-    provenance = _prepare_overrides(bridge, stage, options)
+    provenance = _prepare_overrides(bridge, workspace, options)
     if fetched_source:
         provenance['tirust']['source'] = UPSTREAM_URL
-    source = stage / 'sources' / 'tirust'
+    source = workspace / 'sources' / 'tirust'
     patch = bridge / 'patches' / '0001-direct-poles-only.patch'
     kernels = bridge / 'pole-kernels'
     if not patch.is_file() or not (kernels / 'Cargo.toml').is_file():

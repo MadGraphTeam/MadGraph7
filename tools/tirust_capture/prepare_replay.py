@@ -145,7 +145,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--workspace", type=Path, required=True)
     source = parser.add_mutually_exclusive_group(required=True)
-    source.add_argument("--sources", type=Path, help="patched TIRust tree (e.g. a snapshot of the installer stage)")
+    source.add_argument("--sources", type=Path, help="patched TIRust tree (e.g. a copy of <prefix>/.tirust-workspace/sources/tirust "
+                        "taken during installation)")
     source.add_argument("--fetch", action="store_true", help="fetch and patch the pinned upstream revision")
     parser.add_argument("--variant", required=True)
     parser.add_argument("--dd-headroom", type=int, help="override double_double_headroom_bits (default: production)")

@@ -18,7 +18,7 @@ from madgraph import MadGraph5Error, MG5DIR
 from madgraph.interface.madgraph_interface import MadGraphCmd
 from madgraph.iolibs.export_fks import ProcessOptimizedExporterFortranFKS
 from madgraph.loop.loop_exporters import LoopProcessOptimizedExporterFortranSA
-from madgraph.various import banner, ninjars_install, rust_dependency_notices
+from madgraph.various import banner, cargo_build, ninjars_install, rust_dependency_notices
 
 
 class TestNinjaRSInstaller(unittest.TestCase):
@@ -26,6 +26,10 @@ class TestNinjaRSInstaller(unittest.TestCase):
         notice_patch = mock.patch.object(rust_dependency_notices, 'package', side_effect=self.fake_notices)
         notice_patch.start()
         self.addCleanup(notice_patch.stop)
+        # No Cargo configuration is visible unless a test provides one.
+        directories_patch = mock.patch.object(cargo_build, 'cargo_directories', return_value=None)
+        self.cargo_directories = directories_patch.start()
+        self.addCleanup(directories_patch.stop)
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
         self.root = Path(self.temporary.name)
@@ -178,6 +182,51 @@ source = "git+https://github.com/alphal00p/oneloopmaster.git?rev=bbbbbbbbbbbbbbb
                 self.assertTrue(run.call_args_list)
                 for call in run.call_args_list:
                     self.assertEqual(call.args[3].get('CARGO_BUILD_BUILD_DIR'), build_dir)
+
+    def test_fixed_workspace_and_target_dir_from_cargo_configuration(self):
+        # A Cargo build-dir keyed on the workspace path is reused by later installs.
+        prefix = self.prefix.resolve()
+        workspace = prefix / ninjars_install.WORKSPACE_NAME
+        oneloop = self.root / 'reference-oneloop'
+        oneloop.mkdir()
+        (oneloop / 'Cargo.toml').write_text('[package]\nname = "oneloop"\n')
+        legacy = prefix / '.ninjars-build-cache/build/release/deps'
+        legacy.mkdir(parents=True)
+        builds = []
+        def run(command, cwd, log, environment):
+            if command[0] == 'make':
+                builds.append((Path(cwd), environment['CARGO_TARGET_DIR'],
+                               (Path(cwd) / '.cargo/config.toml').read_text()))
+                copies = [p for p in workspace.rglob('*') if p.is_file()]
+                self.assertIn(workspace / 'sources/oneloopmaster/Cargo.toml', copies)
+                for path in copies:
+                    self.assertGreater(path.stat().st_mtime, 1e9 + 1, path)
+            self.fake_build(command, cwd, log, environment)
+        site = cargo_build.CargoDirectories(self.root / 'site-target', self.root / 'site-build',
+                                            workspace / 'bridge')
+        unconfigured = cargo_build.CargoDirectories(workspace / 'bridge/target',
+                                                    workspace / 'bridge/target', workspace / 'bridge')
+        # Old timestamps: at a fixed path, Cargo must still see every copy as new.
+        for path in list(self.bridge.rglob('*')) + list(oneloop.rglob('*')):
+            os.utime(path, (1e9, 1e9))
+        with mock.patch.dict(os.environ), \
+                mock.patch.object(ninjars_install.shutil, 'which', return_value='/bin/tool'), \
+                mock.patch.object(ninjars_install, '_run', side_effect=run):
+            os.environ.pop('CARGO_TARGET_DIR', None)
+            os.environ.pop('CARGO_BUILD_TARGET_DIR', None)
+            for directories in (site, unconfigured):
+                self.cargo_directories.return_value = directories
+                ninjars_install.install(self.root, self.prefix,
+                                        ['--update', '--oneloop-source', str(oneloop)])
+                self.assertEqual(self.cargo_directories.call_args.args[0], workspace / 'bridge')
+                # Removed only once the default target directory is in use.
+                self.assertEqual(legacy.exists(), directories is site)
+        self.assertEqual([(cwd, target) for cwd, target, _ in builds],
+                         [(workspace / 'bridge', str(site.target)),
+                          (workspace / 'bridge', str(prefix / '.ninjars-build-cache'))])
+        for _, _, patches in builds:
+            self.assertIn(json.dumps(str(workspace / 'sources/oneloopmaster')), patches)
+        self.assertFalse(workspace.exists())
 
     def test_update_rebuilds_installed_backend_with_current_checkout_pins(self):
         previous = self.previous_install()
