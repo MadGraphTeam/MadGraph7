@@ -229,3 +229,39 @@ def test_a_failure_inside_the_handler_of_an_allocation_failure_keeps_its_error(
     explicit.__cause__ = allocation
     with pytest.raises(ResourceExhaustedError, match="memory maps exhausted"):
         _load_raising(explicit)()
+
+
+COMPILE_FAILURE = (
+    "<built-in function compile> returned NULL without setting an exception"
+)
+
+
+def test_an_untyped_compile_failure_at_the_map_limit_is_typed(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """The first import of a module without cached bytecode compiles its
+    source; with every map in use CPython's compile() can fail without an
+    exception, which Python reports as this SystemError."""
+
+    _counts(monkeypatch, AT_LIMIT)
+    failure = SystemError(COMPILE_FAILURE)
+    with pytest.raises(ResourceExhaustedError) as caught:
+        _generate_raising(monkeypatch, failure)()
+    assert caught.value.resource == "memory maps"
+    assert caught.value.__cause__ is failure
+
+
+@pytest.mark.parametrize(
+    ("failure", "counts"),
+    [
+        (SystemError(COMPILE_FAILURE), AWAY),
+        (SystemError("bad argument to internal function"), AT_LIMIT),
+    ],
+)
+def test_other_system_errors_pass_unchanged(
+    monkeypatch: pytest.MonkeyPatch, failure: BaseException, counts
+) -> None:
+    _counts(monkeypatch, counts)
+    with pytest.raises(SystemError) as caught:
+        _generate_raising(monkeypatch, failure)()
+    assert caught.value is failure

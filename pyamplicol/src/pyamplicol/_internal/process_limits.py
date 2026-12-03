@@ -9,7 +9,10 @@ generates or loads many artifacts can therefore reach the limit. Every later
 mapping then fails, and the failure surfaces wherever it happens: a
 Symbolica ``PanicException`` (not even an ``Exception``), a SymJIT
 "unable to make memory readable+executable ... os error 12" error, a
-``MemoryError``. :func:`resource_exhaustion` recognises these and returns
+``MemoryError``, or CPython's own ``SystemError`` "returned NULL without
+setting an exception" from compiling a module's source for its first
+import (without cached bytecode). :func:`resource_exhaustion` recognises
+these and returns
 the typed :class:`pyamplicol.api.errors.ResourceExhaustedError` to raise in
 their place, and only when the process's map count corroborates it.
 """
@@ -43,6 +46,12 @@ _ENOMEM_TEXT = (
     "Cannot allocate memory",
     "failed to map segment from shared object",
 )
+# CPython's report of a C function that failed without setting an
+# exception: compile() of a module's source (the first import of a module
+# without cached bytecode) ends so when the parser cannot get memory. It is
+# an allocation failure only in that sense, so it is claimed as exhausted
+# maps only when the map count corroborates it, never as "memory".
+_NULL_WITHOUT_EXCEPTION = "returned NULL without setting an exception"
 # The map count corroborates exhaustion within this many maps of the limit.
 _MARGIN = 64
 
@@ -80,9 +89,11 @@ def _chain(exc: BaseException) -> list[BaseException]:
 
 def _allocation_failure(exc: BaseException) -> bool:
     """Whether ``exc`` (or an error in its chain) is a failure to allocate or
-    map memory: a ``MemoryError``, an ``OSError`` with errno ENOMEM, or, for
-    an error without structured information, the ENOMEM text of native
-    code. An ``OSError`` with another errno (a missing file) is not."""
+    map memory: a ``MemoryError``, an ``OSError`` with errno ENOMEM, a
+    ``SystemError`` of a C function that returned NULL without setting an
+    exception, or, for an error without structured information, the ENOMEM
+    text of native code. An ``OSError`` with another errno (a missing file)
+    is not."""
 
     for error in _chain(exc):
         if isinstance(error, MemoryError):
@@ -94,6 +105,8 @@ def _allocation_failure(exc: BaseException) -> bool:
         text = ""
         with contextlib.suppress(Exception):  # a broken __str__ adds nothing
             text = str(error)
+        if isinstance(error, SystemError) and _NULL_WITHOUT_EXCEPTION in text:
+            return True
         if any(signature in text for signature in _ENOMEM_TEXT):
             return True
     return False
