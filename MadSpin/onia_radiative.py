@@ -409,10 +409,16 @@ def parse_chain(registry, line, name2pdg):
         fock = registry.fock_of_name(name)
         return registry.singlet_of(fock) if fock is not None else None
 
+    from MadSpin.onia_madspin import model_pdg
+
+    def is_photon(name):
+        # the photon of the model, under any case ('a', 'A')
+        return model_pdg(name2pdg, name) == 22
+
     def radiative_pair(products):
-        if len(products) != 2 or products.count('a') != 1:
+        if len(products) != 2 or sum(1 for p in products if is_photon(p)) != 1:
             return None
-        other = [p for p in products if p != 'a'][0]
+        other = [p for p in products if not is_photon(p)][0]
         return onium(other)
 
     parent = onium(steps[0][0])
@@ -445,14 +451,14 @@ def parse_chain(registry, line, name2pdg):
             sub = build(daughter, step[1])
             if sub is None:
                 names = step[1]
-                bad = [n for n in names if n not in name2pdg]
+                bad = [n for n in names if model_pdg(name2pdg, n) is None]
                 if bad:
                     raise ValueError(
                         "MadSpin: the decay of %s at the end of a radiative chain takes particles "
                         "of the model only, one final state per decay line (not %s)"
                         % (daughter.get('name'), ', '.join(bad)))
                 sub = Terminal(daughter, '%s > %s' % (alias(daughter.get('name')), ' '.join(names)),
-                               [name2pdg[n] for n in names])
+                               [model_pdg(name2pdg, n) for n in names])
         return Chain(fock, daughter, kind, sub, line)
 
     chain = build(parent, steps[0][1])

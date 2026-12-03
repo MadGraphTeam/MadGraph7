@@ -15607,6 +15607,33 @@ DECAY 443 9.26e-05
         self.assertAlmostEqual(R.branching_ratio(radiative, card['decay'], {443: (9.26e-05, {(-11, 11): 0.05971})},
                                                  lo_widths={ee: 1e-6}), 0.343 * 0.05971, 12)
 
+    def test_decay_lines_ignore_case(self):
+        """The bound states and particles of a MadSpin decay line are matched
+        as MadGraph matches those of a process: exactly, else ignoring case
+        ('decay jpsi > mu+ mu-', 'decay CHIC1 > JPSI A'); the names of the
+        chain keep their Fock states."""
+        import MadSpin.onia_madspin as onia_madspin
+        R = self.R
+        reg = self.registry()
+        for name in ('Jpsi', 'jpsi', 'JPSI', 'Jpsi(1|3S11)', 'jpsi(1|3s11)', 'Jpsi_1_3S11',
+                     'jpsi_1_3s11'):
+            self.assertIs(reg.fock_of_name(name), self.jpsi, name)
+        self.assertIs(reg.fock_of_name('PSI(2S)'), self.psi2)
+        self.assertIsNone(reg.fock_of_name('jpsi2'))
+        self.assertEqual(reg.rewrite_decay_line('jpsi > mu+ mu-'), 'Jpsi_1_3S11 > mu+ mu-')
+        self.assertEqual(reg.rewrite_decay_line('JPSI(1|3S11) > MU+ MU-'), 'Jpsi_1_3S11 > MU+ MU-')
+        name2pdg = {'mu+': -13, 'mu-': 13, 'a': 22, 'e+': -11, 'e-': 11}
+        self.assertEqual(onia_madspin.model_pdg(name2pdg, 'A'), 22)
+        self.assertEqual(onia_madspin.model_pdg(name2pdg, 'MU-'), 13)
+        self.assertIsNone(onia_madspin.model_pdg(name2pdg, 'l+'))
+        exact = R.parse_chain(reg, 'psi(2S) > chic1 a, chic1 > Jpsi a, Jpsi > mu+ mu-', name2pdg)
+        for line in ('PSI(2S) > CHIC1 A, CHIC1 > JPSI A, JPSI > MU+ MU-',
+                     'psi(2s) > chic1 A, chic1 > jpsi a, jpsi > mu+ mu-'):
+            chain = R.parse_chain(reg, line, name2pdg)
+            self.assertEqual(chain.order(), exact.order(), line)
+            self.assertEqual([s.kind for s in chain.steps()], ['E1', 'E1'])
+            self.assertIs(chain.parent, self.psi2)
+
     def test_model_defaults(self):
         """The PDG 2026 widths and branching fractions of the onia
         (madgraph/models/onia_decays.py), a model's own values in place of

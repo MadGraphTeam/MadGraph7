@@ -146,6 +146,11 @@ ANNOUNCEMENT:
          colour factor vanishes between colour-singlet pairs, and were silently zero; a
          photon or a Z joins the pairs at tree level, with the coupling orders given
          explicitly (e.g. QCD=0) (test_onia_colour_forbidden_warning).
+       - Bug fix: MadSpin matched the bound states of a decay line case-sensitively ("decay
+         jpsi > mu+ mu-" was not recognised as a bound state, unlike "generate jpsi(1|3s11)
+         > ..." and the particles of other decay lines). Bound states, their aliases and
+         labels, and the particles of radiative and colour-octet chains (e.g. the photon
+         "A") are now matched exactly, else ignoring case (test_decay_lines_ignore_case).
        - Bug fix (DiscreteSampler, all processes): a grid of grouped subprocesses whose bins
          were all filtered out as zero at the end of an iteration counted as initialized,
          and madevent picked a point from the empty grid (IEEE_INVALID_FLAG, "no point could

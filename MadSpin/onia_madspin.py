@@ -43,6 +43,21 @@ def alias(name):
     return name.replace('(', '_').replace('|', '_').replace(')', '')
 
 
+def model_pdg(name2pdg, name):
+    """The pdg code of a particle name of a decay line, matched as MadGraph
+    matches the names of a process: exactly, else ignoring case ('A', 'MU+').
+    None if the model has no such particle."""
+    if name in name2pdg:
+        return name2pdg[name]
+    lower = name.lower()
+    if lower in name2pdg:
+        return name2pdg[lower]
+    for key, pdg in name2pdg.items():
+        if key.lower() == lower:
+            return pdg
+    return None
+
+
 # ------------------------------------------------- spin of colour octets --
 def clebsch_gordan(j1, m1, j2, m2, J, M):
     """<j1 m1; j2 m2 | J M> for integer angular momenta (Condon-Shortley,
@@ -164,10 +179,18 @@ class OniaRegistry(object):
         self.by_name = {}
         self.by_pdg = {}
         self.by_alias = {}
+        # the names of a decay line ignore case, as those of a process do
+        # ('generate jpsi(1|3s11) > ...'): exact matches first, then these
+        self.by_lower = {}
         for f in self.fockstates:
             self.by_name[f.get('name')] = f
             self.by_pdg[f.get('pdg_code')] = f
             self.by_alias[alias(f.get('name'))] = f
+            for key in (f.get('name'), alias(f.get('name'))):
+                self.by_lower.setdefault(key.lower(), f)
+        self.labels_lower = {}
+        for label in self.labels:
+            self.labels_lower.setdefault(label.lower(), label)
         # radiative transitions (onia_radiative): decay-line text -> Chain
         self.radiative = {}
         self.radiative_evaluator = None
@@ -218,11 +241,17 @@ class OniaRegistry(object):
 
     def fock_of_name(self, name):
         """A Fock state from a decay-line name: a Fock-state name or alias, or
-        a hadron label of the generator ('Jpsi': its colour-singlet state)."""
+        a hadron label of the generator ('Jpsi': its colour-singlet state),
+        matched exactly, else ignoring case ('jpsi', 'JPSI(1|3S11)')."""
         if name in self.by_name:
             return self.by_name[name]
         if name in self.by_alias:
             return self.by_alias[name]
+        if name not in self.labels:
+            lower = name.lower()
+            if lower in self.by_lower:
+                return self.by_lower[lower]
+            name = self.labels_lower.get(lower, name)
         if name in self.labels:
             states = [self.by_name[s] for s in self.labels[name] if s in self.by_name]
             singlets = [s for s in states if s.get('color') == 1]
@@ -584,13 +613,14 @@ class OniaRegistry(object):
                 process = ms._split_group_tag(branch)[0] if hasattr(ms, '_split_group_tag') else branch
                 rhs = process.split('>', 1)[1]
                 names = rhs.split()
-                bad = [n for n in names if n not in name2pdg]
+                bad = [n for n in names if model_pdg(name2pdg, n) is None]
                 if bad or ',' in rhs:
                     raise ms.InvalidCmd(
                         "MadSpin: %s is produced as a colour octet, which decays through its hadron "
                         "and a soft gluon; the decay of the hadron then takes particles of the model "
                         "only, one final state per decay line (not '%s')" % (singlet.get('name'), branch))
-                sub = onia_radiative.Terminal(singlet, process.strip(), [name2pdg[n] for n in names])
+                sub = onia_radiative.Terminal(singlet, process.strip(),
+                                              [model_pdg(name2pdg, n) for n in names])
             text = '%s > %s g, %s' % (alias(octet.get('name')), alias(singlet.get('name')), branch)
             self.radiative[text] = onia_radiative.Chain(octet, singlet, kind, sub, text,
                                                         boson=onia_radiative.GLUON, uncoupled=uncoupled)
@@ -974,9 +1004,8 @@ class OniaRegistry(object):
             names = [t for t in final.split() if '=' not in t and t not in ('/', '$', '$$')]
             if '/' in final or '$' in final:
                 names = [t for t in final.split('/')[0].split('$')[0].split() if '=' not in t]
-            try:
-                ids = [name2pdg[n] for n in names]
-            except KeyError:
+            ids = [model_pdg(name2pdg, n) for n in names]
+            if None in ids:
                 return None
             entry = None
             for order in (sorted(ids), ids):
