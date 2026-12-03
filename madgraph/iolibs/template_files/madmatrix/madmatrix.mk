@@ -653,7 +653,7 @@ else
   endif
 endif
 ifeq ($(FPTYPE),dd)
-  ifneq ($(GPUCC),)
+  ifeq ($(BACKEND),hip)
     $(error FPTYPE='$(FPTYPE)' (CompleXDW) is not yet validated on BACKEND='$(BACKEND)')
   endif
 endif

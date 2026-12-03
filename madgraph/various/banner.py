@@ -7539,7 +7539,7 @@ class RunCardMG7(RunCard):
             comment="SIMD width of the phase-space sampling on cpu devices; simd_128 is ARM only")
         self.add_toml_param('run', 'precision', "denom64", gridpack=True,
             allowed=['all64', 'all32', 'color32', 'denom64', 'doubledouble'],
-            comment="matrix element precision: all64, all32, color32 (FP32 color sum), denom64 (FP64 momenta and propagator denominators) or doubledouble (double-double reference, cpu only)")
+            comment="matrix element precision: all64, all32, color32 (FP32 color sum), denom64 (FP64 momenta and propagator denominators) or doubledouble (double-double reference, cpu and cuda)")
         # The precision check (madgraph/mg7/precision_check.py): a fraction of
         # the events evaluated again in all64, for a precision other than all64.
         # Off by default: it builds every subprocess a second time (in all64);
