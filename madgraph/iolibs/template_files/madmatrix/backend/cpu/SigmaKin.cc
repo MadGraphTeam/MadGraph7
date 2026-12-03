@@ -673,7 +673,7 @@ namespace madmatrix
     // The parameters of the process, under the names EvaluateDiagrams.inc uses. The
     // independent parameters are copied: a local array cannot alias the buffers written
     // below, so that they are not read again after every store.
-    fptype cIPD[ProcessParameters::nIPD];
+    fptype_denom cIPD[ProcessParameters::nIPD];
     for( int i = 0; i < ProcessParameters::nIPD; i++ ) cIPD[i] = params.IPD[i];
     const fptype* cIPC = params.IPC;
     const int* cIPF_partner1 = params.IPF_partner1;
@@ -915,7 +915,7 @@ namespace madmatrix
     using F_ACCESS = HostAccessIflavorVec;
     mgDebug( 0, __FUNCTION__ );
     // The parameters of the process, under the names the recycled calls use (as in calculate_jamps)
-    fptype cIPD[ProcessParameters::nIPD];
+    fptype_denom cIPD[ProcessParameters::nIPD];
     for( int i = 0; i < ProcessParameters::nIPD; i++ ) cIPD[i] = params.IPD[i];
     const fptype* cIPC = params.IPC;
     const int* cIPF_partner1 = params.IPF_partner1;
