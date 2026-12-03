@@ -1046,16 +1046,22 @@
       COMMON /C_BORN_CACHE/ BORN_CACHE_OK, BORN_CACHE_NFKS
       INTEGER SQSOINDEXB
       INTEGER SQSO_MN(NAMPSO,NAMPSO)
+      LOGICAL SQSO_MN_SET
+      SAVE SQSO_MN, SQSO_MN_SET
+      DATA SQSO_MN_SET /.FALSE./
       INTEGER IJ_VALUES(10)
       DATA IJ_VALUES /1, 1, 2, 2, 4, 4, 1, 1, 2, 2/
       DATA DENOM/1/
       DATA (CF(I),I=  1,  1) /3/
       IF (FORCE_IJGLU_ZERO) BORN_CACHE_OK=.FALSE.
-      DO I = 1, NAMPSO
-        DO J = 1, NAMPSO
-          SQSO_MN(I,J) = SQSOINDEXB(I,J)
+      IF (.NOT.SQSO_MN_SET) THEN
+        DO I = 1, NAMPSO
+          DO J = 1, NAMPSO
+            SQSO_MN(I,J) = SQSOINDEXB(I,J)
+          ENDDO
         ENDDO
-      ENDDO
+        SQSO_MN_SET = .TRUE.
+      ENDIF
       JAMP(:,:) = (0D0,0D0)
       JAMPH(:,:,:) = (0D0,0D0)
       BORNS(:,:) =0D0
@@ -1107,7 +1113,7 @@
             CALL IXXXXX(P(0,2),ZERO,NHEL(2),+1, FLAVOR(2),W(2))
             CALL OXXXXX(P(0,3),ZERO,NHEL(3),+1, FLAVOR(3),W(3))
             CALL IXXXXX(P(0,4),ZERO,NHEL(4),-1, FLAVOR(4),W(4))
-            CALL FFV2MP0_3(W(2),W(1),FLV_269,DCMPLX(CMASS_MDL_MW),W(5))
+            CALL FFV2MP0_3(W(2),W(1),FLV_335,DCMPLX(CMASS_MDL_MW),W(5))
             CALL FFV2_0(W(4),W(3),W(5),GC_124,AMP(1))
             DO I=1,NGRAPHS
               IF(IHEL.EQ.BACK_HEL)THEN
@@ -1228,15 +1234,21 @@
       LOGICAL COND_IJ
       INTEGER SQSOINDEXB
       INTEGER SQSO_MN(NAMPSO,NAMPSO)
+      LOGICAL SQSO_MN_SET
+      SAVE SQSO_MN, SQSO_MN_SET
+      DATA SQSO_MN_SET /.FALSE./
       INTEGER IJ_VALUES(10)
       DATA IJ_VALUES /1, 1, 2, 2, 4, 4, 1, 1, 2, 2/
       DATA DENOM/1/
       DATA (CF(I),I=  1,  1) /3/
-      DO I = 1, NAMPSO
-        DO J = 1, NAMPSO
-          SQSO_MN(I,J) = SQSOINDEXB(I,J)
+      IF (.NOT.SQSO_MN_SET) THEN
+        DO I = 1, NAMPSO
+          DO J = 1, NAMPSO
+            SQSO_MN(I,J) = SQSOINDEXB(I,J)
+          ENDDO
         ENDDO
-      ENDDO
+        SQSO_MN_SET = .TRUE.
+      ENDIF
       JAMP(:,:) = (0D0,0D0)
       JAMPH(:,:,:) = (0D0,0D0)
       BORNS(:,:) =0D0
@@ -1278,7 +1290,7 @@
           CALL IXXXXX(P(0,2),ZERO,NHEL(2),+1, FLAVOR(2),W(2))
           CALL OXXXXX(P(0,3),ZERO,NHEL(3),+1, FLAVOR(3),W(3))
           CALL IXXXXX(P(0,4),ZERO,NHEL(4),-1, FLAVOR(4),W(4))
-          CALL FFV2MP0_3(W(2),W(1),FLV_269,DCMPLX(CMASS_MDL_MW),W(5))
+          CALL FFV2MP0_3(W(2),W(1),FLV_335,DCMPLX(CMASS_MDL_MW),W(5))
           CALL FFV2_0(W(4),W(3),W(5),GC_124,AMP(1))
           DO I=1,NGRAPHS
             IF(IHEL.EQ.BACK_HEL)THEN

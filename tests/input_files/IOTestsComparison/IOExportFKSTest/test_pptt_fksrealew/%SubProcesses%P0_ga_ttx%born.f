@@ -1054,16 +1054,22 @@
       COMMON /C_BORN_CACHE/ BORN_CACHE_OK, BORN_CACHE_NFKS
       INTEGER SQSOINDEXB
       INTEGER SQSO_MN(NAMPSO,NAMPSO)
+      LOGICAL SQSO_MN_SET
+      SAVE SQSO_MN, SQSO_MN_SET
+      DATA SQSO_MN_SET /.FALSE./
       INTEGER IJ_VALUES(11)
       DATA IJ_VALUES /1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1/
       DATA DENOM/1/
       DATA (CF(I),I=  1,  1) /4/
       IF (FORCE_IJGLU_ZERO) BORN_CACHE_OK=.FALSE.
-      DO I = 1, NAMPSO
-        DO J = 1, NAMPSO
-          SQSO_MN(I,J) = SQSOINDEXB(I,J)
+      IF (.NOT.SQSO_MN_SET) THEN
+        DO I = 1, NAMPSO
+          DO J = 1, NAMPSO
+            SQSO_MN(I,J) = SQSOINDEXB(I,J)
+          ENDDO
         ENDDO
-      ENDDO
+        SQSO_MN_SET = .TRUE.
+      ENDIF
       JAMP(:,:) = (0D0,0D0)
       JAMPH(:,:,:) = (0D0,0D0)
       BORNS(:,:) =0D0
@@ -1238,15 +1244,21 @@
       LOGICAL COND_IJ
       INTEGER SQSOINDEXB
       INTEGER SQSO_MN(NAMPSO,NAMPSO)
+      LOGICAL SQSO_MN_SET
+      SAVE SQSO_MN, SQSO_MN_SET
+      DATA SQSO_MN_SET /.FALSE./
       INTEGER IJ_VALUES(11)
       DATA IJ_VALUES /1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1/
       DATA DENOM/1/
       DATA (CF(I),I=  1,  1) /4/
-      DO I = 1, NAMPSO
-        DO J = 1, NAMPSO
-          SQSO_MN(I,J) = SQSOINDEXB(I,J)
+      IF (.NOT.SQSO_MN_SET) THEN
+        DO I = 1, NAMPSO
+          DO J = 1, NAMPSO
+            SQSO_MN(I,J) = SQSOINDEXB(I,J)
+          ENDDO
         ENDDO
-      ENDDO
+        SQSO_MN_SET = .TRUE.
+      ENDIF
       JAMP(:,:) = (0D0,0D0)
       JAMPH(:,:,:) = (0D0,0D0)
       BORNS(:,:) =0D0

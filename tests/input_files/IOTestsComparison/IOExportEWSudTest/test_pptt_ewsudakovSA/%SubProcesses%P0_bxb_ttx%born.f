@@ -1524,8 +1524,12 @@ C
 C     FUNCTION
 C     
       INTEGER SQSOINDEXB
-C     squared split-order index of each amplitude-order pair (M,N)
+C     squared split-order index of each amplitude-order pair (M,N),
+C     filled on the first call: it depends only on the process
       INTEGER SQSO_MN(NAMPSO,NAMPSO)
+      LOGICAL SQSO_MN_SET
+      SAVE SQSO_MN, SQSO_MN_SET
+      DATA SQSO_MN_SET /.FALSE./
 
       INTEGER IJ_VALUES(1)
       DATA IJ_VALUES / 0 /
@@ -1541,11 +1545,14 @@ C     ----------
 C     BEGIN CODE
 C     ----------
       IF (FORCE_IJGLU_ZERO) BORN_CACHE_OK=.FALSE.
-      DO I = 1, NAMPSO
-        DO J = 1, NAMPSO
-          SQSO_MN(I,J) = SQSOINDEXB(I,J)
+      IF (.NOT.SQSO_MN_SET) THEN
+        DO I = 1, NAMPSO
+          DO J = 1, NAMPSO
+            SQSO_MN(I,J) = SQSOINDEXB(I,J)
+          ENDDO
         ENDDO
-      ENDDO
+        SQSO_MN_SET = .TRUE.
+      ENDIF
       JAMP(:,:) = (0D0,0D0)
 C     For a massive father (glu_ij=0), only one JAMPH row is filled.
 C     Its unused spin interference must not retain another sector's
@@ -1768,8 +1775,12 @@ C
 C     FUNCTION
 C     
       INTEGER SQSOINDEXB
-C     squared split-order index of each amplitude-order pair (M,N)
+C     squared split-order index of each amplitude-order pair (M,N),
+C     filled on the first call: it depends only on the process
       INTEGER SQSO_MN(NAMPSO,NAMPSO)
+      LOGICAL SQSO_MN_SET
+      SAVE SQSO_MN, SQSO_MN_SET
+      DATA SQSO_MN_SET /.FALSE./
 
       INTEGER IJ_VALUES(1)
       DATA IJ_VALUES / 0 /
@@ -1784,11 +1795,14 @@ C     1 T(1,4) T(3,2)
 C     ----------
 C     BEGIN CODE
 C     ----------
-      DO I = 1, NAMPSO
-        DO J = 1, NAMPSO
-          SQSO_MN(I,J) = SQSOINDEXB(I,J)
+      IF (.NOT.SQSO_MN_SET) THEN
+        DO I = 1, NAMPSO
+          DO J = 1, NAMPSO
+            SQSO_MN(I,J) = SQSOINDEXB(I,J)
+          ENDDO
         ENDDO
-      ENDDO
+        SQSO_MN_SET = .TRUE.
+      ENDIF
       JAMP(:,:) = (0D0,0D0)
       JAMPH(:,:,:) = (0D0,0D0)
       BORNS(:,:) =0D0
