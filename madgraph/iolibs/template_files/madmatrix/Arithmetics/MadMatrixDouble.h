@@ -10,6 +10,7 @@
 
 #include "CompleXDW/XDW.h"
 
+#include <cfloat>
 #include <concepts>
 #include <iostream>
 #include <limits>
@@ -25,6 +26,13 @@ XDW_CUDA_CALLABLE inline DW<double>
 copysign( const DW<double>& x, const DW<double>& y )
 {
   return signbit( x ) == signbit( y ) ? x : -x;
+}
+
+// amp2 of umami: one rounding of the double-double ratio, not of rounded numerator and denominator.
+XDW_CUDA_CALLABLE inline double
+channel_amp2( const DW<double>& numerator, const DW<double>& denominator )
+{
+  return static_cast<double>( numerator / ( denominator + DBL_MIN ) );
 }
 
 #if defined __CUDACC__ || defined __HIPCC__

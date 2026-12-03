@@ -213,10 +213,10 @@ namespace
     if( squared_orders_out ) squared_orders_out[i_event + offset] = component;
     if( amp2_out )
     {
-      double denominator = static_cast<double>( denominators[i_event] );
+      const fptype_amp denominator = denominators[i_event];
       for( int i_diag = 0; i_diag < ProcessData::ndiagrams; ++i_diag )
       {
-        amp2_out[stride * i_diag + i_event + offset] = channel_amp2( static_cast<double>( numerators[numeratorsIndex( i_event, i_diag )] ), denominator );
+        amp2_out[stride * i_diag + i_event + offset] = channel_amp2( numerators[numeratorsIndex( i_event, i_diag )], denominator );
       }
     }
     if( diagram_out ) diagram_out[i_event + offset] = diagram_index[i_event] - 1;
