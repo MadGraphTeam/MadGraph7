@@ -51,9 +51,9 @@ state may also decay (@decays), and processes whose lowest order is one loop
 are computed with bound states too (@li).
 
 #let analytic = val.filter(c => c.reference != none and c.at("status", default: "ok") == "ok")
-// The target: 1e-8, the precision of the published value (e+ e- K factors),
-// or MadLoop's own accuracy estimate when that is larger.
-#let target(c) = calc.max(if c.name.starts-with("ee_") and c.name != "ee_jpsi" { 1e-6 } else { 1e-8 }, c.at("accuracy", default: 0))
+// The target: 1e-8 (the case's tolerance in tools/onia_loop_validate.py), or
+// MadLoop's own accuracy estimate when that is larger.
+#let target(c) = calc.max(c.at("tolerance", default: 1e-8), c.at("accuracy", default: 0))
 #let passed = analytic.filter(c => c.max_deviation != none and c.max_deviation <= target(c))
 #let rm-cases = val.filter(c => c.at("relmom", default: none) != none)
 #let worst-pole = calc.max(..rm-cases.map(c => c.max_pole_deviation))
@@ -153,14 +153,15 @@ integrals with one doubled propagator, reduced by TIRust
 
 = Validation against analytic results <analytic>
 
-Deterministic points of `tools/tirust_benchmark_points.py` (2 → 1: the rest
-frame and longitudinal boosts with rapidity in $[-2, 2]$), charm mass
+100 deterministic points per process of `tools/tirust_benchmark_points.py`
+(2 → 1: the rest frame and longitudinal boosts with rapidity in $[-2, 2]$),
+saved with the results (`data/raw/validate.json`, at `feb08a8fb2`), charm mass
 $m_c = 1.55$ GeV unless stated, $mu = M$, TIRust in double precision with
 MadLoop's stability checks. Coefficients in units of the Born times
 $alpha_s\/2pi$; literature values in units of $alpha_s\/pi$ doubled (sources in
 @sources and `research/literature.md`).
 
-#figure(caption: [Finite part $c_0$ and poles $c_1$, $c_2$ of the virtual against the analytic results. "dev." is the largest deviation over the points (relative for $c_0$, absolute for the poles), green within the target: $10^(-8)$, the precision of the published value, or MadLoop's own accuracy estimate ("acc.", the largest over the points) when that is larger.])[
+#figure(caption: [Finite part $c_0$ and poles $c_1$, $c_2$ of the virtual against the analytic results. "dev." is the largest deviation over the points (relative for $c_0$, absolute for the poles), green within the target: $10^(-8)$, or MadLoop's own accuracy estimate ("acc.", the largest over the points) when that is larger. The $e^+ e^-$ references are evaluated at full precision (`research/ee_refs`).])[
   #tstyle(table(columns: (auto, 1fr, auto, auto, auto, auto, auto, auto, auto),
     stroke: tstroke, fill: thead-fill, align: (left, left, right, right, right, right, right, center, right),
     [Process], [Reference], [$c_0$ ref.], [$c_0$ MadLoop], [$c_1$, $c_2$], [dev.], [acc.], [stable], [ms/pt],
@@ -194,10 +195,13 @@ $alpha_s\/2pi$; literature values in units of $alpha_s\/pi$ doubled (sources in
   the earlier 370b632), both merged into TIRust's main branch on 2026-11-24
   and in the pin.
   - *Double precision.* Every point is stable (code 213). The poles are zero to
-    $1.7 dot 10^(-13)$, and the finite part is within $5.3 dot 10^(-8)$ of Gong
-    and Wang, whose value has seven digits. The pin and the two revisions agree
-    to $3 dot 10^(-16)$ at every point.
-  - *Quadruple precision* gives 24.53642097 at every point (@sp).
+    $3.4 dot 10^(-13)$. The finite part is within $5.1 dot 10^(-9)$ of Gong and
+    Wang's $K_1$ (their appendix A, evaluated at full precision in
+    `research/ee_refs`, converted to $n_l = 3$). The two candidate revisions ran
+    before the threshold snap `d5d9eb6f83` and are within $1.3 dot 10^(-8)$,
+    below their accuracy estimate $3.7 dot 10^(-8)$.
+  - *Quadruple precision* gives 24.536420973905 at every point (@sp). This is
+    Gong and Wang's value, 24.536420973905365, to $1.5 dot 10^(-14)$.
   - *The earlier run* kept $b$ and $t$ in the loops, at 10 and 100 TeV, with
     370b632. Its poles were zero only to $1.3 dot 10^(-7)$ and its finite part
     was $3.1 dot 10^(-7)$ off: the rounding of @tab:qpfloor.
@@ -375,12 +379,14 @@ Those soft points are rescued in quadruple precision.
 
 = P-wave bound states <pwave>
 
-The P-wave results use TIRust 48958d1 (in huashengshao/TIRust PR \#56, stacked on
-\#47 and \#55; these PRs are in the pin `6ba4b53`, @pin6ba). That revision serves every integral
+The $2 -> 1$ P-wave processes run on the pin `6ba4b53` at 100 saved points
+(`tools/onia_loop_validate.py --cases pwave`, `data/raw/pwave/validate_pwave21.json`,
+at `feb08a8fb2`); the $2 -> 2$ ones on TIRust 48958d1 (in huashengshao/TIRust PR \#56, stacked on
+\#47 and \#55; these PRs are in the pin, @pin6ba). 48958d1 serves every integral
 of the $2 -> 1$ processes at zero relative momentum, including the Coulomb box
 with its gluon line doubled. Earlier revisions refuse that box, and the point is
 then reported unstable (`H = 4`). The settings are $mu = M = 2 m_c = 3.1$ GeV,
-$n_l = 3$, four points per process (2 → 1: the rest frame and longitudinal
+$n_l = 3$, four points per $2 -> 2$ process (2 → 1: the rest frame and longitudinal
 boosts), in units of the Born times $alpha_s\/2pi$, with the literature values
 converted by section B.5 of `research/literature.md`.
 
@@ -539,7 +545,7 @@ P-wave output with it; the pin `6ba4b53` has them (@pin6ba).
 - "parts" is the largest over the nodes of $(|"counterterms"| + sum |"loop group"|) \/ |"total"|$.
 - "rounded" is MadLoop's angular average, with every loop group rounded to double precision.
 - "QP sum" adds the same loop groups in quadruple precision (a patch of the output).
-- For $chi_(c 2)$, both are compared with the reference. For $J\/psi thin eta_c$, whose reference has seven digits, the last column is the difference between the two.])[
+- For $chi_(c 2)$, both are compared with the reference. For $J\/psi thin eta_c$ the last column is the difference between the two.])[
   #tstyle(table(columns: (auto, auto, auto, auto, auto, auto),
     stroke: tstroke, fill: thead-fill, align: (right, right, right, right, right, right),
     [$m_b$, $m_t$ (TeV)], [$chi_(c 2)$: parts], [rounded], [QP sum], [$J\/psi thin eta_c$: parts], [rounded − QP sum],
@@ -644,6 +650,22 @@ the derivation's own tree amplitudes, with no MadLoop code.
       sci(calc.max(tp1(e).double_dev, tp2(e).double_dev)), dec(tp1(e).finite, 6),
       if e.at("4", default: none) == none [—] else { sci(e.at("4").single_dev) })).flatten()))
 ] <tab:ee2p>]
+
+#box-note[
+  *Frames* (2026-12-03, pin `6ba4b53`, `research/two_pwave/frames.py`,
+  `research/two_pwave/data/frames_ee_chic0_hc.json`; $Z$, $b$, $t$ excluded
+  from the loops). Four centre-of-mass points at 10.58 GeV, with
+  $mu = sqrt(s)$, were evaluated in five frames: the points themselves, a
+  generic rotation, a boost along $z$ with rapidity 1.2, a generic boost, and
+  that boost after the rotation.
+  - *Quadruple precision* (`CTModeRun` 4, one point): the Born, the finite
+    part and both poles agree across the frames to $5.6 dot 10^(-15)$.
+  - *Double precision* (`CTModeRun` 1): the Born agrees to $5 dot 10^(-15)$,
+    the finite part to $2 dot 10^(-9)$, and the 1/ε to $1.4 dot 10^(-7)$ (the
+    $z$ boost). In each frame the 1/ε deviates from the prediction of
+    `ONIA_IR_POLES` by as much as it does from the first frame, so the spread
+    is the rounding of the boosted double precision, not a frame dependence.
+]
 
 #block(breakable: false)[#figure(caption: [$g g -> chi_(c 0) thin chi_(c 0)$ (all three parts of the pole) with TIRust 4f1b06c, at the points of `qp_check.py` (seed 1, the same angles at every energy; point 1 is 9.7° from the beam): the relative deviation of the computed 1/ε from the prediction in both loop directions, the largest deviation of the 1/ε² from −6, the finite part per Born $alpha_s\/2pi$, the agreement of the two directions, and the return code and accuracy estimate of MadLoop's stability test at its default threshold $10^(-3)$.])[
   #tstyle(table(columns: (auto, auto, auto, auto, auto, auto, auto, auto),
@@ -1779,17 +1801,20 @@ bit and are now on `onia_loop`:
 - *B2:* split-order tables in `CREATE_LOOP_COEFS`;
 - *D:* the IEEE rounding and halting modes, which the private DP-terminal updaters need, checked once per coefficient batch instead of in every call. The fail-closed proof of these updaters certifies the new caller statements: a canonical block at the top level of the batch, no jump target between it and the private calls, its result ANDed into each captured INEXACT flag. Combined with the batch check, the updaters' frozen IEEE admission corpus (384 000 trials, every rounding mode and trap) gives the same answers as before;
 - *E:* the `DHELAS` and `MODEL` libraries of the standalone output at `-O2` (`ALOHA_FLAG`, `MODEL_FLAG` in `make_opts`, which the proof admits with exactly that value).
-The final campaign ran at `4ba297a911`, after all the bound-state work of this
-report. Paired alternating runs on this shared host (AMD EPYC 9754, load about
-250 of 384 threads), 15 pairs per process, each process pinned to a core that
+The final campaign ran on 2026-12-03 at `9b466c0e3b`, the code of this report,
+on the pin `6ba4b53` (the earlier one, at `4ba297a911`, is kept in
+`data/raw/timing_4ba297a911`; its upper bounds were 0.67–0.86). Paired
+alternating runs on this shared host (AMD EPYC 9754, shared with other
+users' jobs), 15 pairs per process, each process pinned to a core that
 was idle when it started: the median time per point after the initialisation,
 ratio of the candidate to the frozen baseline `5c5b573794` (ordinary processes)
 or to `onia_loop` before these changes, `a56ca387a3` (bound states), with the
 upper bound of the 95% confidence interval of the geometric-mean ratio. Every
 checkout links the same TIRust library. The ordinary processes give identical
-results. The two bound-state processes give the same virtual bit for bit. Their
-Born differs by at most $1.1 dot 10^(-15)$, because the projected Born is now
-contracted in the basis of the colour flows (`54a0c4cac1`).
+results. The two bound-state processes agree to $2.6 dot 10^(-15)$ (Born, poles
+and finite part), the rounding of the projected Born, now contracted in the
+basis of the colour flows (`54a0c4cac1`), and of the threshold snap of the
+loop invariants (`d5d9eb6f83`).
 
 #block(breakable: false)[#figure(caption: [Time per phase-space point, baseline and candidate, and their ratio. Acceptance: upper 95% bound ≤ 1.05, and results identical or within $3 dot 10^(-6)$ for a stated reason (the last column gives the largest relative difference of the Born, poles and finite part).])[
   #tstyle(table(columns: (1fr, auto, auto, auto, auto, auto, auto, auto),
@@ -1804,6 +1829,36 @@ contracted in the basis of the colour flows (`54a0c4cac1`).
 
 #eval(meta.perf_note, mode: "markup")
 
+= Independent code audit <audit>
+
+The plan's independent audit of the bound-state layer ran on 2026-12-03. It
+covered the projection, the colour normalisation, the LDME factors and the
+quadruple-precision path; each finding was checked by a separate skeptic. Six
+of ten findings were confirmed, none of them in the colour normalisation.
+- *Loop-induced outputs* with bound states defaulted to COLLIER (`7|6|1`,
+  without IR poles): the loop-induced default came after the bound-state one.
+  Results at threshold were reported unstable. With P waves they were wrong:
+  a factor 29 in `chib2 > hc a`, without the doubled lines and the poles.
+  Every check of this report sets TIRust explicitly, which hid it. They now
+  default to TIRust (`273813bd5e`).
+- *The quadruple-precision rescue of S waves* with
+  `UseQPIntegrandForTIRust = .FALSE.` handed TIRust the binary64 rounding of
+  the improved point, off threshold. The integrand of bound states is now
+  always in quadruple precision. The default, `.TRUE.`, was right
+  (`3589ede99c`).
+- *Loop-induced processes with two P waves*: with the rotation test of
+  MadLoop's stability check (`NRotations` ≥ 1), the predicted pole and the
+  NRQCD counterterm used the amplitudes of the rotated pass. In `chib2 > hc a`
+  the pole came out with the wrong sign, and the result with the counterterm
+  was 9% off. They now use the unrotated pass. The default, no rotation, was
+  right.
+- *P waves with other libraries* under the relative-momentum diagnostic
+  missed the doubled-line integrals (TIRust only), reported stable; they are
+  now reported unstable. Two normalisation notes are documented in
+  `docs/onia_loop.md`.
+`check_sa` now also prints the poles of `ONIA_IR_POLES` next to MadLoop's,
+with a PASSED/FAILED verdict at `#OniaIRPoleCheckThreshold` (plan item F).
+
 = Open items <open>
 
 #meta.open_items.map(l => [- #eval(l, mode: "markup")]).join()
@@ -1811,16 +1866,18 @@ contracted in the basis of the colour flows (`54a0c4cac1`).
 = Sources and reproducibility <sources>
 
 #set text(9pt)
-- Campaign revisions: validation and reducers at `a82b34d314`, timing at `4ba297a911`
-  (the final campaign; the earlier one, at `5aadddcbd8`, had 9 pairs and gave upper
+- Campaign revisions: validation and reducers at `feb08a8fb2` (before 2026-12-03: `a82b34d314`), timing at `9b466c0e3b`
+  (the final campaign; the earlier ones, at `4ba297a911` with 15 pairs and at `5aadddcbd8` with 9 pairs, gave upper
   bounds ≤ 0.86 too), the 2.5.5 comparison at `8effaa7a29`, the P-wave checks at
   `eda7d7fe04`. The timing campaign compares the results of every process.
 - Model: `tools/make_onia_model.py models/loop_sm models/loop_sm_onia`.
-- Validation and reducers (one campaign, `data/raw/validate.json`):
-  `tools/onia_loop_validate.py --work DIR --libs 9 3 8 6 7 1 --npoints 10 --timeout 120 --json validate.json`
-  (cases and references in the tool and `research/literature.md`).
+- Validation (2026-12-03, at `feb08a8fb2`, the pin `6ba4b53`; `data/raw/validate.json`, `data/raw/pwave/validate_pwave21.json`, the points saved):
+  `tools/onia_loop_validate.py --work DIR --cases swave --libs 9 --npoints 100 --jobs 11 --json validate.json`, and `--cases pwave` for the $2 -> 1$ P waves
+  (cases and references in the tool, `research/literature.md` and `research/ee_refs`; `--momenta validate.json` evaluates the saved points again; MadGraph scripts of each process in `commands/`).
+- Reducers (`data/raw/reducers.json`): the same with `--libs 9 3 8 6 7 1 --npoints 10 --timeout 120`; NinjaRS (8) on the $2 -> 2$ cases with `--timeout 900 --momenta reducers.json`.
+- Before 2026-12-03 (records kept): validation and reducers in one campaign at 10 points (`--libs 9 3 8 6 7 1 --npoints 10`).
   The two $e^+ e^-$ cases with $b$, $t$ excluded from the loops were rerun on 2026-11-24 at `344dfcaa9a` (`--cases ee_etac_a ee_psi_etac`, the same libraries) and replace the earlier entries. The second $e^+ e^- -> J\/psi thin eta_c$ row: the same with `--cases ee_psi_etac --libs 9 --tirust LIB --tirust-label '08cca00 (PR #58 on #56, candidate)' --json data/raw/validate_tirust08cca00.json`, `LIB` the TIRust 08cca00 installation of @sp. The third row (2026-11-27, at `86b1b68571`): `--tirust-label 'da7902b + v16 (PR #71, candidate)' --json data/raw/validate_tirustda7902b.json`, `LIB` the TIRust da7902b installation with the bridge patch v16 of @twopw16. The TIRust column (`--libs 9`, every case) was rerun on 2026-11-27 at `47557d1af4` with the pin `6ba4b53` and replaces the earlier one; the records of the old pin `1c130a81` are `data/raw/v16all/pinned1c130a81_validate.json`.
-- Timing (`data/raw/timing/`): `tools/onia_loop_timing.py --root base=... --root cand=... --process ... --pairs 9`, settings as in @perf.
+- Timing (`data/raw/timing/`): `tools/onia_loop_timing.py --root base=... --root cand=... --process ... --pairs 15`, settings as in @perf.
 - One process: `tools/onia_loop_check.py --model loop_sm_onia-c_mass --process "g g > etac(1|1S01) [virt=QCD]" --out DIR --libs 9`.
 - S-wave onium + jet against MG5 2.5.5 (`research/mg255_swave/data`): `build_ref.sh`,
   `gen.py`, `compare.py <case>` of `research/mg255_swave` (README there), with `REGEN=1` and the
@@ -1849,7 +1906,7 @@ contracted in the basis of the colour flows (`54a0c4cac1`).
   (finite differences), `helac_psiY.py` (HELAC-Onia 2.8.9 built in a scratch copy,
   README there) and the pole predictions that `li_check.py` prints
   (`pw2_poles_predicted.txt`, at `c031ffb7a7`).
-- This report: `python3 scripts/collect.py ... --validation-extra data/raw/validate_tirust08cca00.json data/raw/validate_tirustda7902b.json --two-pwave data/raw/two_pwave --v16all data/raw/v16all --mg255 research/mg255_swave/data --pwave data/raw/pwave --decays research/onium_decay/data --loop-induced research/loop_induced/data; typst compile benchmark.typ benchmark.pdf`.
+- This report: `python3 scripts/collect.py --validation data/raw/validate.json --validation-extra data/raw/validate_tirust08cca00.json data/raw/validate_tirustda7902b.json --reducers data/raw/reducers.json --timing data/raw/timing --two-pwave data/raw/two_pwave --v16all data/raw/v16all --mg255 research/mg255_swave/data --pwave data/raw/pwave --decays research/onium_decay/data --loop-induced research/loop_induced/data; typst compile benchmark.typ benchmark.pdf`.
 - References: Petrelli, Cacciari, Greco, Maltoni, Mangano, hep-ph/9707223;
   Hagiwara, Sumino, Yokoya, 0804.1014; Sang, Chen, 0910.4071; Gong, Wang,
   0712.4220; Catani, Dittmaier, Trócsányi, hep-ph/0011222; quarkonium in

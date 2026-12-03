@@ -13,60 +13,64 @@
   "energy": 3.1,
   "mu": null,
   "lib": "9",
-  "npoints": 10,
+  "npoints": 100,
   "status": "ok",
-  "finite": -6.753597065940426,
-  "single": 7.123225317776582e-16,
+  "finite": -6.75359706594043,
+  "single": 0.0,
   "double": 0.0,
-  "max_deviation": 4.803089071415067e-14,
-  "max_pole_deviation": 4.803089071415067e-14,
-  "stable": 10,
-  "time_ms": 0.30707100000000004,
+  "max_deviation": 6.17074833242817e-13,
+  "max_pole_deviation": 6.17074833242817e-13,
+  "stable": 100,
+  "time_ms": 0.2355205,
   "accuracy": 8.3619e-11,
   "return_codes": [
    213
-  ]
+  ],
+  "tolerance": 1e-08,
+  "revision": "feb08a8fb2"
  },
  {
   "name": "ee_etac_a",
   "label": "e^+ e^- -> eta_c gamma",
   "process": "e+ e- > etac(1|1S01) a / z t t~ b b~ [virt=QCD]",
-  "source": "Sang & Chen 0910.4071 C(r) at sqrt(s) = 10.58, m_c = 1.5 (literature.md C.1), b and t excluded from the loops",
+  "source": "Sang & Chen 0910.4071 C(r) at sqrt(s) = 10.58, m_c = 1.5, full precision (research/ee_refs), b and t excluded from the loops",
   "reference": [
-   -5.14606,
+   -5.146058743173598,
    0.0,
    0.0
   ],
-  "ref_short": "Sang, Chen (C.1)",
+  "ref_short": "Sang, Chen (C.1), full precision",
   "energy": 10.58,
   "mu": null,
   "lib": "9",
-  "npoints": 10,
+  "npoints": 100,
   "status": "ok",
-  "finite": -5.146058743173569,
-  "single": 3.202785976150157e-15,
+  "finite": -5.146058743173551,
+  "single": 6.004411531315406e-15,
   "double": 0.0,
-  "max_deviation": 2.442308374335503e-07,
-  "max_pole_deviation": 2.8849114787230046e-14,
-  "stable": 10,
-  "time_ms": 0.5450929999999999,
-  "accuracy": 3.5327e-12,
+  "max_deviation": 6.764761143432936e-14,
+  "max_pole_deviation": 6.764761143432936e-14,
+  "stable": 100,
+  "time_ms": 0.4969925,
+  "accuracy": 3.554e-12,
   "return_codes": [
    213
   ],
+  "tolerance": 1e-08,
+  "revision": "feb08a8fb2",
   "relmom": {
    "9": {
-    "intercept": -5.146063669319441,
+    "intercept": -5.146063669314352,
     "v0": -5.14605874317356,
-    "relative": 9.572657690860585e-07,
-    "coulomb": 1.3333333316655371,
+    "relative": 9.572647802955256e-07,
+    "coulomb": 1.3333333316656073,
     "expected": 1.3333333333333333
    },
    "7": {
-    "intercept": -5.146063324417169,
+    "intercept": -5.146063324414082,
     "v0": -5.14605874317356,
-    "relative": 8.90243162388226e-07,
-    "coulomb": 1.333333332476056,
+    "relative": 8.902425624517812e-07,
+    "coulomb": 1.333333332475994,
     "expected": 1.3333333333333333
    }
   },
@@ -96,47 +100,51 @@
   "energy": 3.1,
   "mu": null,
   "lib": "9",
-  "npoints": 10,
+  "npoints": 100,
   "status": "ok",
   "finite": -10.666666666666666,
   "single": 7.237326193692754e-16,
   "double": 0.0,
   "max_deviation": 1.7369582864862635e-14,
   "max_pole_deviation": 1.7369582864862635e-14,
-  "stable": 10,
-  "time_ms": 0.0504405,
+  "stable": 100,
+  "time_ms": 0.046375,
   "accuracy": 3.5402e-13,
   "return_codes": [
    213
-  ]
+  ],
+  "tolerance": 1e-08,
+  "revision": "feb08a8fb2"
  },
  {
   "name": "ee_psi_etac",
   "label": "e^+ e^- -> J\\/psi thin eta_c",
   "process": "e+ e- > Jpsi(1|3S11) etac(1|1S01) / z t t~ b b~ QED=2 [virt=QCD]",
-  "source": "Gong & Wang 0712.4220 K1, n_l = 3 decoupling scheme, mu = 2 m_c (literature.md C.4), b and t excluded from the loops",
+  "source": "Gong & Wang 0712.4220 K1 (appendix A), n_l = 3 decoupling scheme, mu = 2 m_c, full precision (research/ee_refs), b and t excluded from the loops",
   "reference": [
-   24.53642,
+   24.536420973905365,
    0.0,
    0.0
   ],
-  "ref_short": "Gong, Wang (C.4), \u03bc = 2m_c",
+  "ref_short": "Gong, Wang (C.4), \u03bc = 2m_c, full precision",
   "energy": 10.58,
   "mu": 3.0,
   "lib": "9",
-  "npoints": 10,
+  "npoints": 100,
   "status": "ok",
-  "finite": 24.536421098040233,
-  "single": -1.6297799560328953e-15,
+  "finite": 24.536421098040016,
+  "single": -2.117606860901676e-14,
   "double": 0.0,
-  "max_deviation": 5.252961793767625e-08,
-  "max_pole_deviation": 1.6638631372057734e-13,
-  "stable": 10,
-  "time_ms": 10.782630000000001,
-  "accuracy": 3.7252e-08,
+  "max_deviation": 5.059219864002933e-09,
+  "max_pole_deviation": 3.409063258614702e-13,
+  "stable": 100,
+  "time_ms": 8.041609,
+  "accuracy": 3.0355e-08,
   "return_codes": [
    213
-  ]
+  ],
+  "tolerance": 1e-08,
+  "revision": "feb08a8fb2"
  },
  {
   "name": "ee_psi_etac",
@@ -144,11 +152,11 @@
   "process": "e+ e- > Jpsi(1|3S11) etac(1|1S01) / z t t~ b b~ QED=2 [virt=QCD]",
   "source": "Gong & Wang 0712.4220 K1, n_l = 3 decoupling scheme, mu = 2 m_c (literature.md C.4), b and t excluded from the loops",
   "reference": [
-   24.53642,
+   24.536420973905365,
    0.0,
    0.0
   ],
-  "ref_short": "Gong, Wang (C.4), \u03bc = 2m_c; TIRust 08cca00 (PR #58 on #56, candidate)",
+  "ref_short": "Gong, Wang (C.4), \u03bc = 2m_c, full precision; TIRust 08cca00 (PR #58 on #56, candidate)",
   "energy": 10.58,
   "mu": 3.0,
   "lib": "9",
@@ -157,7 +165,7 @@
   "finite": 24.536421098040236,
   "single": -1.6297799560328937e-15,
   "double": 0.0,
-  "max_deviation": 5.252961822726321e-08,
+  "max_deviation": 1.2837382043466237e-08,
   "max_pole_deviation": 1.6638631372057737e-13,
   "stable": 10,
   "time_ms": 10.058466000000001,
@@ -165,6 +173,7 @@
   "return_codes": [
    213
   ],
+  "tolerance": 1e-08,
   "tirust": "08cca00 (PR #58 on #56, candidate)"
  },
  {
@@ -173,11 +182,11 @@
   "process": "e+ e- > Jpsi(1|3S11) etac(1|1S01) / z t t~ b b~ QED=2 [virt=QCD]",
   "source": "Gong & Wang 0712.4220 K1, n_l = 3 decoupling scheme, mu = 2 m_c (literature.md C.4), b and t excluded from the loops",
   "reference": [
-   24.53642,
+   24.536420973905365,
    0.0,
    0.0
   ],
-  "ref_short": "Gong, Wang (C.4), \u03bc = 2m_c; TIRust da7902b + v16 (PR #71, candidate)",
+  "ref_short": "Gong, Wang (C.4), \u03bc = 2m_c, full precision; TIRust da7902b + v16 (PR #71, candidate)",
   "energy": 10.58,
   "mu": 3.0,
   "lib": "9",
@@ -186,7 +195,7 @@
   "finite": 24.536421098040233,
   "single": -1.6297799560328953e-15,
   "double": 0.0,
-  "max_deviation": 5.252961793767625e-08,
+  "max_deviation": 1.2837381753879286e-08,
   "max_pole_deviation": 1.6638631372057734e-13,
   "stable": 10,
   "time_ms": 7.745312,
@@ -194,6 +203,7 @@
   "return_codes": [
    213
   ],
+  "tolerance": 1e-08,
   "tirust": "da7902b + v16 (PR #71, candidate)"
  },
  {
@@ -210,19 +220,21 @@
   "energy": 3.1,
   "mu": null,
   "lib": "9",
-  "npoints": 10,
+  "npoints": 100,
   "status": "ok",
-  "finite": 14.05080953569361,
+  "finite": 14.050809535693611,
   "single": -9.0,
-  "double": -6.000000000000001,
-  "max_deviation": 3.5349501104064984e-13,
-  "max_pole_deviation": 3.517186542012496e-13,
-  "stable": 10,
-  "time_ms": 1.4825415,
-  "accuracy": 2.1434e-10,
+  "double": -6.0,
+  "max_deviation": 8.473222123939195e-13,
+  "max_pole_deviation": 8.65085780787922e-13,
+  "stable": 100,
+  "time_ms": 1.2293299999999998,
+  "accuracy": 2.1972e-10,
   "return_codes": [
    213
-  ]
+  ],
+  "tolerance": 1e-08,
+  "revision": "feb08a8fb2"
  },
  {
   "name": "gg_etac8",
@@ -238,19 +250,21 @@
   "energy": 3.1,
   "mu": null,
   "lib": "9",
-  "npoints": 10,
+  "npoints": 100,
   "status": "ok",
-  "finite": 12.648606234876464,
-  "single": -12.0,
+  "finite": 12.648606234876414,
+  "single": -11.999999999999996,
   "double": -5.999999999999999,
-  "max_deviation": 1.5276668818842154e-13,
-  "max_pole_deviation": 1.438849039914203e-13,
-  "stable": 10,
-  "time_ms": 2.2015884999999997,
-  "accuracy": 9.3244e-11,
+  "max_deviation": 4.4941828036826337e-13,
+  "max_pole_deviation": 4.3520742565306136e-13,
+  "stable": 100,
+  "time_ms": 1.1674005,
+  "accuracy": 1.2066e-10,
   "return_codes": [
    213
-  ]
+  ],
+  "tolerance": 1e-08,
+  "revision": "feb08a8fb2"
  },
  {
   "name": "gg_etac8_g",
@@ -262,32 +276,33 @@
   "energy": 20.0,
   "mu": null,
   "lib": "9",
-  "npoints": 10,
+  "npoints": 100,
   "status": "ok",
-  "finite": 75.45188508159774,
-  "single": -14.456880076926073,
-  "double": -9.0,
+  "finite": 74.86603894195528,
+  "single": -14.996504175281581,
+  "double": -9.000000000000004,
   "max_deviation": null,
-  "max_pole_deviation": 1.1652900866465643e-12,
-  "stable": 10,
-  "time_ms": 65.672265,
-  "accuracy": 6.0612e-11,
+  "max_pole_deviation": 4.686029342337861e-11,
+  "stable": 100,
+  "time_ms": 77.994315,
+  "accuracy": 4.5463e-10,
   "return_codes": [
    213
   ],
+  "revision": "feb08a8fb2",
   "relmom": {
    "9": {
-    "intercept": 76.30494787420469,
-    "v0": 76.30494674095878,
-    "relative": 1.4851539131515596e-08,
-    "coulomb": -0.16666666650971626,
+    "intercept": 76.30494787421249,
+    "v0": 76.30494674095884,
+    "relative": 1.4851640631040198e-08,
+    "coulomb": -0.16666666650971512,
     "expected": -0.16666666666666674
    },
    "7": {
-    "intercept": 76.3049515926097,
-    "v0": 76.30494674095878,
-    "relative": 6.35823904101097e-08,
-    "coulomb": -0.16666666969780158,
+    "intercept": 76.30495159260467,
+    "v0": 76.30494674095884,
+    "relative": 6.358232373702743e-08,
+    "coulomb": -0.16666666969779706,
     "expected": -0.16666666666666674
    }
   },
@@ -301,7 +316,7 @@
    0.015,
    0.02
   ],
-  "relmom_libs_agree": 8.319037568736732e-07
+  "relmom_libs_agree": 8.319037556852182e-07
  },
  {
   "name": "gg_psi8_g",
@@ -313,32 +328,33 @@
   "energy": 20.0,
   "mu": null,
   "lib": "9",
-  "npoints": 10,
+  "npoints": 100,
   "status": "ok",
-  "finite": 57.803412527368295,
-  "single": -13.798216362728141,
-  "double": -9.000000000000007,
+  "finite": 57.20996174745646,
+  "single": -14.448425453016778,
+  "double": -8.999999999999995,
   "max_deviation": null,
-  "max_pole_deviation": 1.3198331316743861e-11,
-  "stable": 10,
-  "time_ms": 119.87339999999999,
-  "accuracy": 2.1728e-09,
+  "max_pole_deviation": 2.127080733771436e-10,
+  "stable": 100,
+  "time_ms": 125.97360000000002,
+  "accuracy": 9.4527e-09,
   "return_codes": [
    213
   ],
+  "revision": "feb08a8fb2",
   "relmom": {
    "9": {
-    "intercept": 58.750011318796126,
-    "v0": 58.75000296563218,
-    "relative": 1.4218150684806723e-07,
-    "coulomb": -0.16666667639580207,
+    "intercept": 58.75000415700283,
+    "v0": 58.75000281909462,
+    "relative": 2.277290459421618e-08,
+    "coulomb": -0.166666666243748,
     "expected": -0.16666666666666674
    },
    "7": {
-    "intercept": 58.75000418883117,
-    "v0": 58.75000296563218,
-    "relative": 2.0820407336437177e-08,
-    "coulomb": -0.16666666633396018,
+    "intercept": 58.7500041888289,
+    "v0": 58.75000281909462,
+    "relative": 2.3314625010721224e-08,
+    "coulomb": -0.16666666633395916,
     "expected": -0.16666666666666674
    }
   },
@@ -352,7 +368,7 @@
    0.015,
    0.02
   ],
-  "relmom_libs_agree": 3.26070806992329e-08
+  "relmom_libs_agree": 3.046676073005936e-09
  },
  {
   "name": "gg_psi_g",
@@ -364,32 +380,33 @@
   "energy": 20.0,
   "mu": null,
   "lib": "9",
-  "npoints": 10,
+  "npoints": 100,
   "status": "ok",
-  "finite": -4.188339576062138,
-  "single": -18.47646547728231,
-  "double": -8.99999999999999,
+  "finite": -4.589117301510271,
+  "single": -18.752340933271828,
+  "double": -9.000000000000004,
   "max_deviation": null,
-  "max_pole_deviation": 2.617994709908089e-11,
-  "stable": 10,
-  "time_ms": 194.50234999999998,
-  "accuracy": 6.6786e-09,
+  "max_pole_deviation": 2.3549944216938457e-09,
+  "stable": 100,
+  "time_ms": 121.52104999999999,
+  "accuracy": 7.631e-07,
   "return_codes": [
    213
   ],
+  "revision": "feb08a8fb2",
   "relmom": {
    "9": {
-    "intercept": -3.801875628533311,
-    "v0": -3.801868327984374,
-    "relative": 1.920252966995791e-06,
-    "coulomb": 1.3333333309696287,
+    "intercept": -3.801875628527262,
+    "v0": -3.801868327984372,
+    "relative": 1.920251376536008e-06,
+    "coulomb": 1.3333333309696926,
     "expected": 1.3333333333333333
    },
    "7": {
-    "intercept": -3.801919216060653,
-    "v0": -3.801868327984374,
-    "relative": 1.3385018072428753e-05,
-    "coulomb": 1.3333333381333308,
+    "intercept": -3.8019192160491873,
+    "v0": -3.801868327984372,
+    "relative": 1.3385015057143149e-05,
+    "coulomb": 1.3333333381333492,
     "expected": 1.3333333333333333
    }
   },
@@ -403,7 +420,7 @@
    0.015,
    0.02
   ],
-  "relmom_libs_agree": 1.919489580377399e-08
+  "relmom_libs_agree": 1.9194895803774e-08
  },
  {
   "name": "uu_ps",
@@ -419,19 +436,21 @@
   "energy": 0.001022,
   "mu": null,
   "lib": "9",
-  "npoints": 10,
+  "npoints": 100,
   "status": "ok",
   "finite": 2.4928058681191434,
-  "single": -3.999999999999999,
+  "single": -4.0,
   "double": -2.666666666666666,
-  "max_deviation": 3.019806626980426e-14,
-  "max_pole_deviation": 2.398081733190338e-14,
-  "stable": 10,
-  "time_ms": 0.0519745,
-  "accuracy": 9.7333e-12,
+  "max_deviation": 4.04121180963557e-14,
+  "max_pole_deviation": 3.419486915845482e-14,
+  "stable": 100,
+  "time_ms": 0.046446,
+  "accuracy": 1.5622e-11,
   "return_codes": [
    213
-  ]
+  ],
+  "tolerance": 1e-08,
+  "revision": "feb08a8fb2"
  },
  {
   "name": "uu_psi8",
@@ -447,18 +466,20 @@
   "energy": 3.1,
   "mu": null,
   "lib": "9",
-  "npoints": 10,
+  "npoints": 100,
   "status": "ok",
-  "finite": 7.955603598257004,
-  "single": -7.000000000000715,
-  "double": -2.666666666666665,
-  "max_deviation": 1.0900717464608735e-08,
-  "max_pole_deviation": 2.3989699116100383e-12,
-  "stable": 10,
-  "time_ms": 0.275071,
-  "accuracy": 5.0024e-08,
+  "finite": 7.955603598242503,
+  "single": -7.0000000000007105,
+  "double": -2.6666666666666665,
+  "max_deviation": 3.4133383681826334e-12,
+  "max_pole_deviation": 2.97895041967422e-12,
+  "stable": 100,
+  "time_ms": 0.206621,
+  "accuracy": 8.2174e-10,
   "return_codes": [
    213
-  ]
+  ],
+  "tolerance": 1e-08,
+  "revision": "feb08a8fb2"
  }
 ]

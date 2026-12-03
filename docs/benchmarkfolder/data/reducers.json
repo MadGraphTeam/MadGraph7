@@ -18,19 +18,19 @@
     "return_codes": [
      213
     ],
-    "time_ms": 0.30707100000000004
+    "time_ms": 0.254411
    },
    "3": {
     "status": "ok",
     "state": "flagged",
     "max_deviation": 2182700227.271005,
-    "max_pole_deviation": 405740049.1922751,
+    "max_pole_deviation": 405740049.19227505,
     "stable": 0,
     "npoints": 10,
     "return_codes": [
      410
     ],
-    "time_ms": 1.5841315
+    "time_ms": 2.2942495
    },
    "8": {
     "status": "ok",
@@ -42,7 +42,7 @@
     "return_codes": [
      420
     ],
-    "time_ms": 43.05410499999999
+    "time_ms": 91.685165
    },
    "6": {
     "status": "ok",
@@ -54,19 +54,19 @@
     "return_codes": [
      420
     ],
-    "time_ms": 7.032387
+    "time_ms": 6.303147
    },
    "7": {
     "status": "ok",
     "state": "flagged",
-    "max_deviation": 1.480692422476868e+39,
-    "max_pole_deviation": 4.622549450358841e+24,
+    "max_deviation": 1.4806924224768682e+39,
+    "max_pole_deviation": 4.6225494503588416e+24,
     "stable": 0,
     "npoints": 10,
     "return_codes": [
      410
     ],
-    "time_ms": 1.9290225
+    "time_ms": 1.9855440000000002
    },
    "1": {
     "status": "timeout"
@@ -78,7 +78,7 @@
   "name": "ee_etac_a",
   "label": "e^+ e^- -> eta_c gamma",
   "reference": [
-   -5.14606,
+   -5.146058743173598,
    0.0,
    0.0
   ],
@@ -86,74 +86,74 @@
    "9": {
     "status": "ok",
     "state": "ok",
-    "max_deviation": 2.442308374335503e-07,
+    "max_deviation": 2.8849114787230046e-14,
     "max_pole_deviation": 2.8849114787230046e-14,
     "stable": 10,
     "npoints": 10,
     "return_codes": [
      213
     ],
-    "time_ms": 0.5450929999999999
+    "time_ms": 0.484927
    },
    "3": {
     "status": "ok",
     "state": "flagged",
-    "max_deviation": 2.501122042743685e+40,
-    "max_pole_deviation": 5.2434429718882875e+39,
+    "max_deviation": 2.5011226535948963e+40,
+    "max_pole_deviation": 5.24344297188829e+39,
     "stable": 0,
     "npoints": 10,
     "return_codes": [
      410
     ],
-    "time_ms": 2.5633255
+    "time_ms": 2.647386
    },
    "8": {
     "status": "ok",
     "state": "flagged",
-    "max_deviation": 3.264956861359905,
+    "max_deviation": 3.2649579029940288,
     "max_pole_deviation": 2.666666666666672,
     "stable": 0,
     "npoints": 10,
     "return_codes": [
      420
     ],
-    "time_ms": 68.36236
+    "time_ms": 112.53845
    },
    "6": {
     "status": "ok",
     "state": "flagged",
-    "max_deviation": 6.587088199779735e+32,
-    "max_pole_deviation": 5.984730871645652e+32,
+    "max_deviation": 6.587089808550015e+32,
+    "max_pole_deviation": 5.984730871645653e+32,
     "stable": 0,
     "npoints": 10,
     "return_codes": [
      420
     ],
-    "time_ms": 22.266885
+    "time_ms": 45.803845
    },
    "7": {
     "status": "ok",
     "state": "flagged",
-    "max_deviation": 3.613906481619296e+53,
+    "max_deviation": 3.613907364246819e+53,
     "max_pole_deviation": 1.1569999008667044e+29,
     "stable": 0,
     "npoints": 10,
     "return_codes": [
      410
     ],
-    "time_ms": 1.2171455
+    "time_ms": 1.3337499999999998
    },
    "1": {
     "status": "ok",
     "state": "flagged",
-    "max_deviation": 3.0482856232983616e+39,
-    "max_pole_deviation": 3.70704114706552e+38,
+    "max_deviation": 3.04828636778381e+39,
+    "max_pole_deviation": 3.7070411470655205e+38,
     "stable": 0,
     "npoints": 10,
     "return_codes": [
      420
     ],
-    "time_ms": 49.15871
+    "time_ms": 94.79330999999999
    }
   },
   "against": "analytic"
@@ -177,7 +177,7 @@
     "return_codes": [
      213
     ],
-    "time_ms": 0.0504405
+    "time_ms": 0.04825
    },
    "3": {
     "status": "ok",
@@ -189,7 +189,7 @@
     "return_codes": [
      410
     ],
-    "time_ms": 0.199946
+    "time_ms": 0.20595549999999999
    },
    "8": {
     "status": "ok",
@@ -201,7 +201,7 @@
     "return_codes": [
      420
     ],
-    "time_ms": 1.4694155000000002
+    "time_ms": 1.26165
    },
    "6": {
     "status": "ok",
@@ -213,19 +213,19 @@
     "return_codes": [
      420
     ],
-    "time_ms": 1.1043440000000002
+    "time_ms": 0.916309
    },
    "7": {
     "status": "ok",
     "state": "guarded",
-    "max_deviation": 353315064.28002745,
-    "max_pole_deviation": 110284951.9930821,
+    "max_deviation": 353315064.2800276,
+    "max_pole_deviation": 110284951.99308214,
     "stable": 0,
     "npoints": 10,
     "return_codes": [
      410
     ],
-    "time_ms": 0.0736705
+    "time_ms": 0.06566
    },
    "1": {
     "status": "timeout"
@@ -237,7 +237,7 @@
   "name": "ee_psi_etac",
   "label": "e^+ e^- -> J\\/psi thin eta_c",
   "reference": [
-   24.53642,
+   24.536420973905365,
    0.0,
    0.0
   ],
@@ -245,14 +245,14 @@
    "9": {
     "status": "ok",
     "state": "ok",
-    "max_deviation": 5.252961793767625e-08,
-    "max_pole_deviation": 1.6638631372057734e-13,
+    "max_deviation": 5.05921783689427e-09,
+    "max_pole_deviation": 1.537476636580195e-13,
     "stable": 10,
     "npoints": 10,
     "return_codes": [
      213
     ],
-    "time_ms": 10.782630000000001
+    "time_ms": 8.4492755
    },
    "3": {
     "status": "failed"
@@ -260,38 +260,38 @@
    "8": {
     "status": "ok",
     "state": "flagged",
-    "max_deviation": 6.126730430008948,
-    "max_pole_deviation": 6.126730430008948,
+    "max_deviation": 6.126730430008946,
+    "max_pole_deviation": 6.126730430008946,
     "stable": 0,
     "npoints": 10,
     "return_codes": [
      420
     ],
-    "time_ms": 834.9398500000001
+    "time_ms": 1402.665
    },
    "6": {
     "status": "ok",
     "state": "flagged",
-    "max_deviation": 1.64961244229088e+68,
-    "max_pole_deviation": 1.64961244229088e+68,
+    "max_deviation": 1.6496124422908798e+68,
+    "max_pole_deviation": 1.6496124422908798e+68,
     "stable": 0,
     "npoints": 10,
     "return_codes": [
      420
     ],
-    "time_ms": 410.91044999999997
+    "time_ms": 752.9781499999999
    },
    "7": {
     "status": "ok",
     "state": "flagged",
-    "max_deviation": 1.104438750654202e+56,
-    "max_pole_deviation": 1.104438750654202e+56,
+    "max_deviation": 1.1044387506542018e+56,
+    "max_pole_deviation": 1.1044387506542018e+56,
     "stable": 0,
     "npoints": 10,
     "return_codes": [
      410
     ],
-    "time_ms": 19.46651
+    "time_ms": 19.946064999999997
    },
    "1": {
     "status": "failed"
@@ -318,7 +318,7 @@
     "return_codes": [
      213
     ],
-    "time_ms": 1.4825415
+    "time_ms": 1.2245050000000002
    },
    "3": {
     "status": "ok",
@@ -330,7 +330,7 @@
     "return_codes": [
      410
     ],
-    "time_ms": 5.0052695
+    "time_ms": 5.274472
    },
    "8": {
     "status": "ok",
@@ -342,7 +342,7 @@
     "return_codes": [
      420
     ],
-    "time_ms": 158.10645
+    "time_ms": 292.57115
    },
    "6": {
     "status": "ok",
@@ -354,7 +354,7 @@
     "return_codes": [
      420
     ],
-    "time_ms": 33.16815
+    "time_ms": 50.19320999999999
    },
    "7": {
     "status": "ok",
@@ -366,7 +366,7 @@
     "return_codes": [
      410
     ],
-    "time_ms": 3.699369
+    "time_ms": 3.9977320000000005
    },
    "1": {
     "status": "timeout"
@@ -393,7 +393,7 @@
     "return_codes": [
      213
     ],
-    "time_ms": 2.2015884999999997
+    "time_ms": 1.2001950000000001
    },
    "3": {
     "status": "ok",
@@ -405,7 +405,7 @@
     "return_codes": [
      410
     ],
-    "time_ms": 5.0259345
+    "time_ms": 5.0268559999999995
    },
    "8": {
     "status": "ok",
@@ -417,7 +417,7 @@
     "return_codes": [
      420
     ],
-    "time_ms": 169.36214999999999
+    "time_ms": 295.6585
    },
    "6": {
     "status": "ok",
@@ -429,7 +429,7 @@
     "return_codes": [
      420
     ],
-    "time_ms": 33.847825
+    "time_ms": 58.044675000000005
    },
    "7": {
     "status": "ok",
@@ -441,7 +441,7 @@
     "return_codes": [
      410
     ],
-    "time_ms": 3.7159545
+    "time_ms": 3.9644215000000007
    },
    "1": {
     "status": "timeout"
@@ -464,43 +464,43 @@
     "return_codes": [
      213
     ],
-    "time_ms": 65.672265
+    "time_ms": 93.93223
    },
    "3": {
     "status": "ok",
     "state": "flagged",
-    "max_deviation": 2.0737856327869729e+52,
-    "max_pole_deviation": 2.0737856327869729e+52,
+    "max_deviation": 2.0737856327869723e+52,
+    "max_pole_deviation": 2.0737856327869723e+52,
     "stable": 0,
     "npoints": 10,
     "return_codes": [
      410
     ],
-    "time_ms": 194.34425
+    "time_ms": 310.3703
    },
    "8": {
     "status": "ok",
     "state": "flagged",
-    "max_deviation": 1.270711182831938e+53,
-    "max_pole_deviation": 1.270711182831938e+53,
+    "max_deviation": 1.2707111828319371e+53,
+    "max_pole_deviation": 1.2707111828319371e+53,
     "stable": 0,
     "npoints": 10,
     "return_codes": [
      420
     ],
-    "time_ms": 6319.515
+    "time_ms": 26702.204999999998
    },
    "6": {
     "status": "ok",
     "state": "flagged",
-    "max_deviation": 5.0166111675909343e+64,
-    "max_pole_deviation": 5.0166111675909343e+64,
+    "max_deviation": 5.016611167590937e+64,
+    "max_pole_deviation": 5.016611167590937e+64,
     "stable": 0,
     "npoints": 10,
     "return_codes": [
      420
     ],
-    "time_ms": 2146.4249999999997
+    "time_ms": 2725.184
    },
    "7": {
     "status": "ok",
@@ -512,19 +512,19 @@
     "return_codes": [
      410
     ],
-    "time_ms": 125.08235
+    "time_ms": 191.38244999999998
    },
    "1": {
     "status": "ok",
     "state": "flagged",
-    "max_deviation": 3.326662269594801e+64,
-    "max_pole_deviation": 3.326662269594801e+64,
+    "max_deviation": 3.3266622695948004e+64,
+    "max_pole_deviation": 3.3266622695948004e+64,
     "stable": 0,
     "npoints": 10,
     "return_codes": [
      420
     ],
-    "time_ms": 3428.2045
+    "time_ms": 4393.9645
    }
   },
   "against": "TIRust"
@@ -544,67 +544,67 @@
     "return_codes": [
      213
     ],
-    "time_ms": 119.87339999999999
+    "time_ms": 170.14355
    },
    "3": {
     "status": "ok",
     "state": "flagged",
-    "max_deviation": 3.07740423631419e+51,
-    "max_pole_deviation": 3.07740423631419e+51,
+    "max_deviation": 3.0774042363141874e+51,
+    "max_pole_deviation": 3.0774042363141874e+51,
     "stable": 0,
     "npoints": 10,
     "return_codes": [
      410
     ],
-    "time_ms": 230.49655
+    "time_ms": 396.97795
    },
    "8": {
     "status": "ok",
     "state": "flagged",
-    "max_deviation": 4.422367165998958e+90,
-    "max_pole_deviation": 4.422367165998958e+90,
+    "max_deviation": 4.422367165998959e+90,
+    "max_pole_deviation": 4.422367165998959e+90,
     "stable": 0,
     "npoints": 10,
     "return_codes": [
      420
     ],
-    "time_ms": 8250.596000000001
+    "time_ms": 32015.190000000002
    },
    "6": {
     "status": "ok",
     "state": "flagged",
-    "max_deviation": 2.7916723031743093e+100,
-    "max_pole_deviation": 2.7916723031743093e+100,
+    "max_deviation": 2.7916723031743116e+100,
+    "max_pole_deviation": 2.7916723031743116e+100,
     "stable": 0,
     "npoints": 10,
     "return_codes": [
      420
     ],
-    "time_ms": 3860.9289999999996
+    "time_ms": 4900.697
    },
    "7": {
     "status": "ok",
     "state": "flagged",
-    "max_deviation": 1.0409063040767064e+39,
-    "max_pole_deviation": 1.0409063040767064e+39,
+    "max_deviation": 1.0409063040767067e+39,
+    "max_pole_deviation": 1.0409063040767067e+39,
     "stable": 0,
     "npoints": 10,
     "return_codes": [
      410
     ],
-    "time_ms": 169.3285
+    "time_ms": 262.91935
    },
    "1": {
     "status": "ok",
     "state": "flagged",
-    "max_deviation": 1.3121316449704406e+97,
-    "max_pole_deviation": 1.3121316449704406e+97,
+    "max_deviation": 1.3121316449704408e+97,
+    "max_pole_deviation": 1.3121316449704408e+97,
     "stable": 0,
     "npoints": 10,
     "return_codes": [
      420
     ],
-    "time_ms": 5157.629
+    "time_ms": 6906.1235
    }
   },
   "against": "TIRust"
@@ -624,7 +624,7 @@
     "return_codes": [
      213
     ],
-    "time_ms": 194.50234999999998
+    "time_ms": 151.3853
    },
    "3": {
     "status": "ok",
@@ -636,55 +636,55 @@
     "return_codes": [
      410
     ],
-    "time_ms": 236.97145
+    "time_ms": 396.01745
    },
    "8": {
     "status": "ok",
     "state": "flagged",
-    "max_deviation": 1.0582509552947534e+93,
-    "max_pole_deviation": 1.0582509552947534e+93,
+    "max_deviation": 1.0582509552947548e+93,
+    "max_pole_deviation": 1.0582509552947548e+93,
     "stable": 0,
     "npoints": 10,
     "return_codes": [
      420
     ],
-    "time_ms": 7361.884
+    "time_ms": 28341.929999999997
    },
    "6": {
     "status": "ok",
     "state": "flagged",
-    "max_deviation": 9.146460178819518e+102,
+    "max_deviation": 9.146460178819512e+102,
     "max_pole_deviation": 6.151449198166594e+102,
     "stable": 0,
     "npoints": 10,
     "return_codes": [
      420
     ],
-    "time_ms": 3718.8585000000003
+    "time_ms": 4832.4615
    },
    "7": {
     "status": "ok",
     "state": "flagged",
-    "max_deviation": 4.793062349805821e+41,
-    "max_pole_deviation": 4.793062349805821e+41,
+    "max_deviation": 4.793062349805819e+41,
+    "max_pole_deviation": 4.793062349805819e+41,
     "stable": 0,
     "npoints": 10,
     "return_codes": [
      410
     ],
-    "time_ms": 170.59815
+    "time_ms": 281.33985
    },
    "1": {
     "status": "ok",
     "state": "flagged",
-    "max_deviation": 3.735830231344916e+101,
-    "max_pole_deviation": 3.735830231344916e+101,
+    "max_deviation": 3.7358302313449205e+101,
+    "max_pole_deviation": 3.7358302313449205e+101,
     "stable": 0,
     "npoints": 10,
     "return_codes": [
      420
     ],
-    "time_ms": 4929.2175
+    "time_ms": 6597.4295
    }
   },
   "against": "TIRust"
@@ -708,7 +708,7 @@
     "return_codes": [
      213
     ],
-    "time_ms": 0.0519745
+    "time_ms": 0.044109999999999996
    },
    "3": {
     "status": "ok",
@@ -720,31 +720,31 @@
     "return_codes": [
      213
     ],
-    "time_ms": 0.13589
+    "time_ms": 0.12483550000000002
    },
    "8": {
     "status": "ok",
     "state": "ok",
     "max_deviation": 5.219746156336043e-14,
-    "max_pole_deviation": 2.7977620220553945e-14,
+    "max_pole_deviation": 2.842170943040401e-14,
     "stable": 10,
     "npoints": 10,
     "return_codes": [
      212
     ],
-    "time_ms": 0.045405499999999994
+    "time_ms": 0.036025
    },
    "6": {
     "status": "ok",
     "state": "ok",
-    "max_deviation": 4.3520742565306136e-14,
-    "max_pole_deviation": 4.3520742565306136e-14,
+    "max_deviation": 4.263256414560601e-14,
+    "max_pole_deviation": 4.263256414560601e-14,
     "stable": 10,
     "npoints": 10,
     "return_codes": [
      216
     ],
-    "time_ms": 0.04564
+    "time_ms": 0.039406
    },
    "7": {
     "status": "ok",
@@ -756,19 +756,19 @@
     "return_codes": [
      217
     ],
-    "time_ms": 0.0647305
+    "time_ms": 0.0617055
    },
    "1": {
     "status": "ok",
     "state": "ok",
-    "max_deviation": 9.085564982018369e-14,
+    "max_deviation": 9.121194648614519e-14,
     "max_pole_deviation": 4.884981308350689e-14,
     "stable": 10,
     "npoints": 10,
     "return_codes": [
      211
     ],
-    "time_ms": 0.07088499999999999
+    "time_ms": 0.06532500000000001
    }
   },
   "against": "analytic"
@@ -785,14 +785,14 @@
    "9": {
     "status": "ok",
     "state": "ok",
-    "max_deviation": 1.0900717464608735e-08,
+    "max_deviation": 2.8043319968070767e-12,
     "max_pole_deviation": 2.3989699116100383e-12,
     "stable": 10,
     "npoints": 10,
     "return_codes": [
      213
     ],
-    "time_ms": 0.275071
+    "time_ms": 0.20855100000000001
    },
    "3": {
     "status": "ok",
@@ -804,7 +804,7 @@
     "return_codes": [
      410
     ],
-    "time_ms": 0.823113
+    "time_ms": 0.8339535
    },
    "8": {
     "status": "ok",
@@ -816,7 +816,7 @@
     "return_codes": [
      420
     ],
-    "time_ms": 23.60359
+    "time_ms": 76.1284
    },
    "6": {
     "status": "ok",
@@ -828,7 +828,7 @@
     "return_codes": [
      420
     ],
-    "time_ms": 4.803989499999999
+    "time_ms": 5.210447
    },
    "7": {
     "status": "ok",
@@ -840,7 +840,7 @@
     "return_codes": [
      410
     ],
-    "time_ms": 0.5448365000000001
+    "time_ms": 0.646208
    },
    "1": {
     "status": "timeout"
