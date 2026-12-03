@@ -124,5 +124,7 @@ models/*
 !models/MSSM_SLHA2/
 !models/taudecay_UFO/
 !models/hgg_plugin/
+# alias for the build_restrict.py of downloaded models (MG5 layout)
+!models/build_restriction_lib.py
 
 debug

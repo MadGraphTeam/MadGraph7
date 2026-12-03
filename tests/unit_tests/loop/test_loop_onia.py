@@ -96,6 +96,34 @@ class TestLoopSmOniaModel(unittest.TestCase):
         self.assertIn('ta+', constituents)
         self.assertNotIn('m-', constituents)
 
+    def test_build_restriction_lib_alias(self):
+        """models.build_restriction_lib (the MG5 location, imported by the
+        build_restrict.py of sm_onia) is madgraph's library."""
+        import madgraph.models.build_restriction_lib as lib
+        import models.build_restriction_lib as alias
+        self.assertIs(alias, lib)
+
+    @_pyunittest.skipUnless(os.path.isfile(os.path.join(_model_dir, 'sm_onia', 'build_restrict.py')),
+                            'needs the sm_onia model in models/')
+    def test_sm_onia_build_restrict_loads(self):
+        """sm_onia loaded by its full path (as 'import model sm_onia' does) has
+        its build_restrict, with madgraph's library: its __init__.py silences
+        the ImportError of 'import models.build_restriction_lib'. A fresh
+        interpreter, so that no earlier import provides the 'models' package."""
+        import subprocess
+        script = (
+            'import sys, cmath, math\n'
+            'sys.path.insert(0, %r)\n'
+            'import madgraph.models as M\n'
+            'import madgraph.models.build_restriction_lib as lib\n'
+            'm = M.load_model(%r)\n'
+            'br = getattr(m, "build_restrict", None)\n'
+            'print(br is not None and br.build_restrict_lib is lib)\n'
+            % (os.path.abspath(mg_root), os.path.join(_model_dir, 'sm_onia')))
+        out = subprocess.run([sys.executable, '-B', '-c', script], cwd=self.tmpdir,
+                             capture_output=True, text=True)
+        self.assertEqual(out.stdout.strip().splitlines()[-1:], ['True'], out.stderr[-2000:])
+
     def test_boundstates_load(self):
         """The Fock states load from the UFO directory, with their quantum
         numbers."""
