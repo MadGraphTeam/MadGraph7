@@ -311,18 +311,32 @@ class CommonLoopInterface(mg_interface.MadGraphCmd):
 
     def get_model_import_name(self):
         """The argument of 'import model' that reloads the current model: its
-        name if it is in models/, else its path (with the restriction), since a
-        model imported by its path is not found by its name."""
+        name when the name alone finds this model again (models/, then the
+        PYTHONPATH directories, as import_ufo.find_ufo_path searches), else its
+        path with the restriction, spaces escaped for the command line."""
 
         name = self._curr_model.get('name')
         try:
             modelpath = self._curr_model.get('modelpath')
         except Exception:
             return name
-        default = os.path.join(MG5DIR, 'models', os.path.basename(modelpath))
-        if os.path.isdir(default) and os.path.samefile(default, modelpath):
-            return name
-        return self._curr_model.get('modelpath+restriction')
+
+        def loaded_as(path):
+            # the directory import_ufo records in version_tag for a model
+            # imported from path
+            return os.path.realpath(os.path.join(
+                os.path.dirname(os.path.realpath(path)), os.path.basename(path)))
+
+        base = os.path.basename(modelpath)
+        candidates = [os.path.join(MG5DIR, 'models', base)]
+        candidates += [os.path.join(MG5DIR, p, base)
+                       for p in os.environ.get('PYTHONPATH', '').split(':') if p]
+        for path in candidates:
+            if os.path.isdir(path):
+                if loaded_as(path) == os.path.realpath(modelpath):
+                    return name
+                break
+        return self._curr_model.get('modelpath+restriction').replace(' ', '\\ ')
 
     def validate_model(self, loop_type='virtual',coupling_type=['QCD'], stop=True):
         """ Upgrade the model sm to loop_sm if needed """

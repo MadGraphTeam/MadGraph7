@@ -62,5 +62,40 @@ class TestModelImportName(unittest.TestCase):
                 self.assertEqual(self.import_name(name, path),
                                  os.path.join(tmp, name))
 
+    def test_symlinked_model_keeps_its_name(self):
+        """models/<name> may be a link to a directory of another name, next
+        to a different model of that name: the name finds the right one"""
+        import unittest.mock as mock
+        with tempfile.TemporaryDirectory() as tmp:
+            os.mkdir(os.path.join(tmp, 'models'))
+            os.mkdir(os.path.join(tmp, 'ext'))
+            os.mkdir(os.path.join(tmp, 'ext', 'foo_v2'))
+            os.mkdir(os.path.join(tmp, 'ext', 'foo'))
+            os.symlink(os.path.join(tmp, 'ext', 'foo_v2'), os.path.join(tmp, 'models', 'foo'))
+            # import_ufo records dirname(realpath(path)) + basename(path): ext/foo
+            with mock.patch.object(loop_interface, 'MG5DIR', tmp):
+                self.assertEqual(self.import_name('foo-no_b_mass', os.path.join(tmp, 'ext', 'foo')),
+                                 'foo-no_b_mass')
+
+    def test_pythonpath_model_keeps_its_name(self):
+        import unittest.mock as mock
+        with tempfile.TemporaryDirectory() as tmp:
+            directory = os.path.join(tmp, 'My Models')
+            os.makedirs(os.path.join(directory, 'zz_test_pp'))
+            with mock.patch.dict(os.environ, {'PYTHONPATH': directory}):
+                self.assertEqual(
+                    self.import_name('zz_test_pp-no_b_mass', os.path.join(directory, 'zz_test_pp')),
+                    'zz_test_pp-no_b_mass')
+
+    def test_path_with_spaces_is_escaped(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            path = os.path.join(tmp, 'My Models', 'zz_test_sp')
+            os.makedirs(path)
+            name = self.import_name('zz_test_sp-no_b_mass', path)
+            self.assertEqual(name, os.path.join(tmp, 'My\\ Models', 'zz_test_sp-no_b_mass'))
+            from madgraph.interface.extended_cmd import Cmd
+            self.assertEqual(Cmd.split_arg('model ' + name)[1],
+                             os.path.join(tmp, 'My Models', 'zz_test_sp-no_b_mass'))
+
     def test_unknown_path_falls_back_to_name(self):
         self.assertEqual(self.import_name('sm', None), 'sm')
