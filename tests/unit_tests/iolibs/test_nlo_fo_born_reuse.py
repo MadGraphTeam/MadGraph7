@@ -82,18 +82,26 @@ class TestNLOFOBornReuse(unittest.TestCase):
         source = (Path(MG5DIR)/'Template/NLO/SubProcesses/driver_mintFO.f').read_text()
         sites = list(re.finditer(r'(?im)^ *call sreal_deg_buffered\(', source))
         self.assertEqual(len(sites), 4)
+        refresh = 'call refresh_born_cache()'
         blocks = []
         for site in sites:
-            # Retain both the original preparation and the post-degenerate
-            # refresh through the actual collinear consumer call.
-            start = source.rfind('calculatedBorn=.false.', 0, site.start())
-            start = source.rfind('calculatedBorn=.false.', 0, start)
+            # Retain both the original preparation (a cache refresh before
+            # each of the two Borns) and the post-degenerate refresh through
+            # the actual collinear consumer call.
+            start = source.rfind(refresh, 0, site.start())
+            self.assertGreaterEqual(start, 0)
+            start = source.rfind(refresh, 0, start)
+            self.assertGreaterEqual(start, 0)
             start = source.rfind('\n', 0, start)+1
             end = source.index('call sreal_store_buffered(', site.end())
             end = source.index('\n', end)+1
             while source[end:end+6].strip() == '$':
                 end = source.index('\n', end)+1
-            blocks.append(source[start:end])
+            block = source[start:end]
+            # A stale anchor must fail here, not compile an empty block.
+            self.assertEqual(block.count(refresh), 4, block)
+            self.assertEqual(block.count('call sborn_amp_frame('), 4, block)
+            blocks.append(block)
         program = '''      module probe_state
       implicit none
       integer calls,iextra_cnt
@@ -154,6 +162,13 @@ class TestNLOFOBornReuse(unittest.TestCase):
 '''
             program += '      endif\n'
         program += '''      end
+      subroutine refresh_born_cache()
+c Its branch without a coupling record (born_checks_amps false): the
+c cached Born amplitudes are discarded, so the next Born is recomputed.
+      use probe_state
+      implicit none
+      calculatedBorn=.false.
+      end
       subroutine sborn_amp_frame(p,a,j,s,c,w,b,h)
       use probe_state
       implicit none
