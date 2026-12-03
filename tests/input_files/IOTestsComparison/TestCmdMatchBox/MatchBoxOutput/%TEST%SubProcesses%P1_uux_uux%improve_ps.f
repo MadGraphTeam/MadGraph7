@@ -4,9 +4,9 @@ C     routines below read DENS_NPOS for every output (FKS V0 dirs,
 C     MatchBox, standalone), but only GET_DENSITY assigns it.
       IMPLICIT NONE
       INTEGER    NEXTERNAL
-      PARAMETER (NEXTERNAL=%(nexternal)d)
+      PARAMETER (NEXTERNAL=4)
       INTEGER DENS_NPOS, DENS_POS(NEXTERNAL)
-      COMMON/%(proc_prefix)sDENSITY_POS/DENS_NPOS, DENS_POS
+      COMMON/MG5_1_DENSITY_POS/DENS_NPOS, DENS_POS
       DATA DENS_NPOS/0/
       END
 
