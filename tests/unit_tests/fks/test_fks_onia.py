@@ -1009,3 +1009,65 @@ class TestFKSOniaHelpers(unittest.TestCase):
             self.assertTrue(np.allclose(sum(tt[a] @ q81[a] for a in range(8)), 0))
             self.assertTrue(np.allclose(sum(tt[a] @ q88[a] for a in range(8)),
                                         (1 / r - r) / 2 * ca * octet))
+
+    def test_zero_constituent_widths(self):
+        """Toponium in the initial or final state: the output sets DECAY 6 to
+        zero in Cards/param_card.dat and param_card_default.dat (comment
+        kept, other widths untouched) and records 6 in proc_characteristics'
+        zero_width_pdgs, which the run sets to zero again in param_card.inc
+        (common_run_interface.zero_constituent_widths); nothing for
+        charmonium."""
+        import shutil
+        import tempfile
+        import madgraph.core.base_objects as MG
+        import madgraph.interface.common_run_interface as common_run
+        import madgraph.iolibs.export_v4 as export_v4
+        import madgraph.models.check_param_card as check_param_card
+        import madgraph.various.banner as banner_mod
+
+        card = ('BLOCK MASS #\n      6 1.730000e+02 # MT\n'
+                'DECAY   6 1.491500e+00 # WT\n'
+                'DECAY  23 2.441404e+00 # WZ\n'
+                'DECAY 600 1.000000e+00 # not the top\n')
+        base = {'name': 'x', 'N': 1, 'S': 1, 'L': 0, 'J': 1, 'C': 1, 'charge': 0.,
+                'mass': 345.2, 'ldme': 1., 'index': 0}           # S, J as 2S+1, 2J+1
+
+        def mes(quark, initial):
+            onium = dict(base, id=661 if quark == 6 else 441)
+            spec = [(quark, onium), (-quark, onium), (21, {}), (21, {})] if initial else \
+                   [(21, {}), (21, {}), (quark, onium), (-quark, onium)]
+            legs = MG.LegList([MG.Leg({'id': pid, 'number': n, 'state': (n > 2) != initial,
+                                       'onium': o}) for n, (pid, o) in enumerate(spec, 1)])
+            self.assertTrue(legs[0]['onium'] or legs[2]['onium'])
+            return [{'processes': [MG.Process({'legs': legs})]}]
+
+        tmp = tempfile.mkdtemp()
+        try:
+            os.mkdir(pjoin(tmp, 'Cards'))
+            for quark, initial, zero in ((6, False, True), (6, True, True), (4, False, False)):
+                for name in ('param_card.dat', 'param_card_default.dat'):
+                    with open(pjoin(tmp, 'Cards', name), 'w') as fsock:
+                        fsock.write(card)
+                exporter = object.__new__(export_v4.ProcessExporterFortran)
+                exporter.dir_path = tmp
+                exporter.proc_characteristic = banner_mod.ProcCharacteristic()
+                self.assertEqual(exporter.zero_constituent_widths(mes(quark, initial)),
+                                 [6] if zero else [])
+                self.assertEqual(exporter.proc_characteristic['zero_width_pdgs'],
+                                 [6] if zero else [])
+                for name in ('param_card.dat', 'param_card_default.dat'):
+                    with open(pjoin(tmp, 'Cards', name)) as fsock:
+                        text = fsock.read()
+                    self.assertEqual(text, card.replace('6 1.491500e+00', '6 0.000000e+00')
+                                     if zero else card, (quark, initial, name))
+
+            # the run: a width given by the user is set to zero again
+            import types
+            run = types.SimpleNamespace(proc_characteristics=banner_mod.ProcCharacteristic())
+            run.proc_characteristics['zero_width_pdgs'] = [6]
+            param_card = check_param_card.ParamCard(card)
+            common_run.CommonRunCmd.zero_constituent_widths(run, param_card)
+            self.assertEqual(param_card['decay'].get((6,)).value, 0)
+            self.assertEqual(param_card['decay'].get((23,)).value, 2.441404)
+        finally:
+            shutil.rmtree(tmp)

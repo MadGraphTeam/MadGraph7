@@ -1130,7 +1130,29 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
                                      part.name,'$MG:BOLD')
                         param.value = 0
 
+            if not keepwidth:
+                self.zero_constituent_widths(param_card)
             param_card.write_inc_file(outfile, ident_card, default)
+
+    def zero_constituent_widths(self, param_card):
+        """Set to zero the widths of proc_characteristics' zero_width_pdgs:
+        the on-shell constituents of the bound states of the output (the top
+        of toponium, export_v4.zero_constituent_widths), also when the
+        param_card given to the run has a width for them."""
+
+        try:
+            pdgs = self.proc_characteristics['zero_width_pdgs']
+        except (AttributeError, KeyError):
+            return
+        for pdg in pdgs:
+            try:
+                param = param_card['decay'].get((pdg,))
+            except KeyError:
+                continue
+            if param.value != 0:
+                logger.info('The width of PDG %d (a constituent of a bound state of the '
+                            'process) has been set to zero.', pdg, '$MG:BOLD')
+                param.value = 0
 
     def get_model(self):
         """return the model related to this process"""

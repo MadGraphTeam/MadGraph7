@@ -5,6 +5,11 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   HS: outputs with toponium (a bound state of top constituents) in the initial or final
+       state set the top width to zero in Cards/param_card.dat and param_card_default.dat;
+       the run sets it to zero again in param_card.inc if the card given to it has one
+       (LO and NLO, unless --keepwidth). The constituents are on shell in the NRQCD
+       projection; a width in the top propagators next to them spoils it.
    HS: MadLoop computes the one-loop QCD virtual of processes with S-wave bound states
        (quarkonia, leptonia; colour singlets and octets of any J) in the final state with
        elementary particles, e.g. "generate g g > Jpsi(1|3S11) g [virt=QCD]" with the new

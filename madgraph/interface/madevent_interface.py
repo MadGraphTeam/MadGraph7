@@ -3456,7 +3456,9 @@ Beware that MadGraph7 now changes your runtime options to a multi-core mode with
 
                 default = pjoin(self.me_dir,'bin','internal','ufomodel','param_card.dat')
 
-            need_mp = self.proc_characteristics['loop_induced']                
+            need_mp = self.proc_characteristics['loop_induced']
+            if '--keepwidth' not in line:
+                self.zero_constituent_widths(param_card)
             param_card.write_inc_file(outfile, ident_card, default, need_mp=need_mp)
       
       

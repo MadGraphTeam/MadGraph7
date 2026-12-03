@@ -7200,6 +7200,7 @@ c         the dressed-lepton densities read 1-x from OMX_EE, not from x
             decay_ids = [row[0] for row in onia_info if row[5] and not row[6]]
 
             self.create_onia_card(onia_info)
+            self.zero_constituent_widths(matrix_elements)
 
             filename = pjoin(self.dir_path, 'Source', 'MODEL', 'ldme.inc')
             self.write_ldme_file(writers.FortranWriter(filename),
@@ -7240,6 +7241,64 @@ c         the dressed-lepton densities read 1-x from OMX_EE, not from x
         ln(model_path + '/ldme.inc', self.dir_path + '/SubProcesses')
 
 
+
+    # Constituents of a bound state whose width is set to zero: the top of
+    # toponium. The constituents are on shell in the NRQCD projection, so a
+    # width in the propagators of their lines (e.g. the top exchanged between
+    # the two constituents of g g > etat) breaks the projection and gauge
+    # invariance; the decay of the top is part of the bound-state dynamics,
+    # not of these amplitudes. Charm and bottom have zero widths anyway.
+    ZERO_WIDTH_CONSTITUENTS = (6,)
+
+    def zero_constituent_widths(self, matrix_elements):
+        """Set to zero, in Cards/param_card.dat and param_card_default.dat,
+        the width of the constituents in ZERO_WIDTH_CONSTITUENTS of the bound
+        states of the output (initial or final state), and record them in
+        proc_characteristics (zero_width_pdgs), so that the run sets them to
+        zero again in param_card.inc (unless --keepwidth). Returns the PDG
+        codes concerned."""
+
+        pdgs = sorted(set(abs(leg.get('id'))
+                          for me in self.iter_onia_matrix_elements(matrix_elements)
+                          for proc in me.get('processes')
+                          for leg in proc.get('legs')
+                          if leg.get('onium')
+                          and abs(leg.get('id')) in self.ZERO_WIDTH_CONSTITUENTS))
+        if not pdgs:
+            return []
+        if hasattr(self, 'proc_characteristic'):
+            self.proc_characteristic['zero_width_pdgs'] = sorted(
+                set(self.proc_characteristic['zero_width_pdgs']) | set(pdgs))
+
+        decay = re.compile(r'^(\s*DECAY\s+)([+-]?\d+)(\s+)(\S+)', re.I)
+        changed = []
+        for name in ('param_card.dat', 'param_card_default.dat'):
+            path = pjoin(self.dir_path, 'Cards', name)
+            if not os.path.isfile(path):
+                continue
+            with open(path) as fsock:
+                lines = fsock.read().split('\n')
+            modified = False
+            for i, line in enumerate(lines):
+                m = decay.match(line)
+                if not m or abs(int(m.group(2))) not in pdgs:
+                    continue
+                try:
+                    if float(m.group(4).lower().replace('d', 'e')) == 0:
+                        continue
+                except ValueError:
+                    pass                      # e.g. Auto
+                lines[i] = '%s%s%s%s%s' % (m.group(1), m.group(2), m.group(3),
+                                           '0.000000e+00', line[m.end():])
+                modified = True
+            if modified:
+                with open(path, 'w') as fsock:
+                    fsock.write('\n'.join(lines))
+                changed.append(name)
+        if changed:
+            logger.info('Bound state of on-shell constituents (toponium): DECAY %s set to zero '
+                        'in Cards/param_card.dat.', ', '.join(str(p) for p in pdgs))
+        return pdgs
 
     def create_onia_card(self, onia_info):
         """Write Cards/onia_card.dat: the production LDMEs (Block ldme), the
