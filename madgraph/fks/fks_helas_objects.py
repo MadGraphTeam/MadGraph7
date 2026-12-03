@@ -867,6 +867,14 @@ class FKSHelasProcess(object):
         if selftag != othertag:
             return False
 
+        # bound states: the tag does not see the Fock states (see
+        # fks_onia.fock_signature), which must agree
+        def fock(me):
+            processes = me.born_me.get('processes')
+            return fks_onia.fock_signature(processes[0]) if processes else ()
+        if fock(self) != fock(other):
+            return False
+
         # now the virtuals
         if self.virt_matrix_element and other.virt_matrix_element: 
             virttag = helas_objects.IdentifyMETag.\

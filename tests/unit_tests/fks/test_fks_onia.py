@@ -790,6 +790,36 @@ class TestFKSOniaGeneration(unittest.TestCase):
             self.assertEqual(fks_onia.soft_current_vanishes(born.born_amp['process']['legs'], model),
                              zero, line)
 
+    def test_born_providers_per_fock_state(self):
+        """Native Born support (born_support.prepare): two Fock states with
+        the same constituent legs and diagrams (g g > chic0(1|3P01) g and
+        g g > Jpsi(1|3P08) g; g g > etac(1|1S08) g and g g > Jpsi(1|3S18) g)
+        keep their own FKS matrix elements and Born providers. Before, the
+        Born amplitude rebuilt by the HELAS matrix element (no Fock state on
+        its diagram legs) gave both the same tag: g g > Jpsi(1|3S18) g was
+        merged into the matrix element of g g > etac(1|1S08) g, and the chi_c0
+        directory took the Jpsi(1|3P08) Born provider (test_ME failed with
+        fraction 1)."""
+        import madgraph.fks.fks_helas_objects as fks_helas
+        import madgraph.iolibs.born_support as born_support
+        import madgraph.iolibs.export_fks as export_fks
+        exporter = export_fks.ProcessExporterFortranFKS()
+        for first, second in (('g g > chic0(1|3P01) g', 'g g > Jpsi(1|3P08) g'),
+                              ('g g > etac(1|1S08) g', 'g g > Jpsi(1|3S18) g')):
+            self.cmd.exec_cmd('generate %s [real=QCD]' % first)
+            self.cmd.exec_cmd('add process %s [real=QCD]' % second)
+            multi = fks_helas.FKSHelasMultiProcess(self.cmd._fks_multi_proc)
+            mes = multi.get('matrix_elements')
+            self.assertEqual(len(mes), 2, first)
+            records = [('P%d' % i,) + born_support.context_record(exporter, me)
+                       for i, me in enumerate(mes)]
+            born_support.prepare(exporter, records)
+            registry = exporter.born_support_registry
+            self.assertEqual(sorted(entry['provider'] for entry in registry.values()), [1, 2],
+                             first)
+            self.assertEqual({name: entry['source'] for name, entry in registry.items()},
+                             {'P0': 'P0', 'P1': 'P1'}, first)
+
     def test_decay_born_onia(self):
         """born_onia.f of a decaying P wave: ISV = -1 (incoming orbital
         polarisation vectors, the sign of -P in the cross vectors and the

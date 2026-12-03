@@ -388,6 +388,24 @@ def physical_pdgs(legs):
     return [onium_of(l)['id'] if onium_of(l) else l.get('id') for l in physical_legs(legs)]
 
 
+def fock_signature(process):
+    """The Fock states of the bound states of process (state, PDG, N, L, S,
+    J, colour per onium, sorted), empty without onia. Matrix elements with
+    different signatures are different, also when their HELAS tags agree:
+    the Born amplitude that a HelasMatrixElement rebuilds from its diagrams
+    has no Fock state on its legs, so its tag is the same for e.g.
+    g g > etac(1|1S08) g and g g > Jpsi(1|3S18) g, or g g > chic0(1|3P01) g
+    and g g > Jpsi(1|3P08) g."""
+    states = {}
+    for leg in process.get('legs'):
+        onium = onium_of(leg)
+        if onium:
+            states[onium.get('index')] = (bool(leg.get('state')), onium.get('id'),
+                                          onium.get('N'), onium.get('L'), onium.get('S'),
+                                          onium.get('J'), onium.get('C'))
+    return tuple(sorted(states.values()))
+
+
 def to_physical_fks(real_legs, model, fks_infos, fks_j_from_i, colors, particle_tags, charges):
     """Translate the FKS information of a real-emission process with bound
     states from constituent numbering (the Python FKS objects) to physical

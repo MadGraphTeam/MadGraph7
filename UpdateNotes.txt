@@ -16,6 +16,14 @@ ANNOUNCEMENT:
        job, its type and the step (RNG_STEP in input_app.txt) besides the P-directory and
        split offsets. Before, those jobs had correlated samples, which the combination
        of channels and steps treats as independent. MC@NLO runs are unchanged.
+   HS: NLO with bound states: Fock states of the same constituents and diagrams in one
+       output (e.g. "add process g g > Jpsi(1|3S18) g [QCD]" next to "g g > etac(1|1S08) g",
+       or chi_c0[1] next to Jpsi(1|3P08)) were identified: the HELAS tag of the Born that a
+       matrix element rebuilds from its diagrams has no Fock state on its legs. The second
+       process was merged into the first one's matrix element (and lost), or its directory
+       took the other's Born from the shared native Born support (test_ME failed). Matrix
+       elements and Born providers now also compare the Fock states (fks_onia.fock_signature).
+       Outputs with a single Fock state per external structure were not affected.
    HS: MadLoop computes the one-loop QCD virtual of processes with S-wave bound states
        (quarkonia, leptonia; colour singlets and octets of any J) in the final state with
        elementary particles, e.g. "generate g g > Jpsi(1|3S11) g [virt=QCD]" with the new
