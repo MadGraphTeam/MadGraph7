@@ -568,8 +568,8 @@ class TestPropagatorDenominators(unittest.TestCase):
         carry a custom denominator with the pole q^2 - M^2 + i M Gamma. It is
         written by write_obj like every other expression (cI, one), not by
         str(), which printed the Python literal '(-0+1j)' and did not
-        compile; with the mass and the width in it, it is not moved to
-        denominator precision."""
+        compile. Like the standard pole, it is evaluated in denominator
+        precision, from the momenta, dM and dW."""
         routines = self.routines([(('FFV2',), ['P1L'], 3),
                                   (('FFV2',), ['P1T'], 3),
                                   (('FFV2',), ['P1A'], 3)])
@@ -583,9 +583,9 @@ class TestPropagatorDenominators(unittest.TestCase):
                 r' / \( (.*) \) \);', body)
             self.assertTrue(found, name)
             denominator = found.group(1)
-            for piece in ('cI', 'M3', 'W3'):
+            for piece in ('cxsmpl<fptype_denom>(0., 1.)', 'dP3[0]', 'dM3', 'dW3'):
                 self.assertIn(piece, denominator, name)
-            self.assertNotIn('dTMP', denominator, name)
+            self.assertIsNone(re.search(r'\b(?:TMP\d+|M3|W3)\b', denominator), name)
 
     def test_fd_polarised_propagator(self):
         """FD gauge: a polarised propagator ('w+{0}' decayed further) is the

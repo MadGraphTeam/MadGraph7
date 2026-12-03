@@ -130,7 +130,7 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
 
     # AV - modify C++ code from aloha_writers.ALOHAWriterForGPU
     ###ci_definition = 'cxtype cI = cxtype(0., 1.);\n'
-    ci_definition = 'const cxtype_amp_sv cI = cxmake( 0., 1. );\n'
+    ci_definition = 'const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );\n'
     ###realoperator = '.real()'
     ###imagoperator = '.imag()'
     realoperator = 'cxreal' # NB now a function
@@ -1230,10 +1230,12 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
                         # str() prints a complex coefficient as a Python
                         # literal ('(-0+1j)'), which does not compile
                         denominator = self.write_obj(self.routine.denominator)
-                        if any(self.propagator_parameters.get(tag) for tag in self.tag):
-                            denominator = self.running_denominator_in_denom_precision()
-                        mydict['denom'] = self.denominator_in_denom_precision(
-                                               denominator)
+                        promoted = self.denominator_in_denom_precision(denominator)
+                        # Not momenta only (M, W, FCTs: polarised, SMEFTsim top): expand all in denom precision.
+                        if (promoted == denominator
+                                or any(self.propagator_parameters.get(tag) for tag in self.tag)):
+                            promoted = self.running_denominator_in_denom_precision()
+                        mydict['denom'] = promoted
                         out.write('    %s = %s;\n' % (mydict['declnamedenom'], prop('( %s )' % mydict['denom'])))
                 else:
                     if arith_doubleexpansion:
@@ -4219,8 +4221,8 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
                 if imag not in alias:
                     alias[imag] = len(alias)
                 call = call.replace('m_pars->%s%s' % (sign, coup),
-                                    '%scxmake( %s[%s], %s[%s] )' % (sign, name, alias[coup],
-                                                                   name, alias[imag]))
+                                    '%scxmake( (fptype)%s[%s], (fptype)%s[%s] )' % (sign, name, alias[coup],
+                                                                                   name, alias[imag]))
             elif name == 'cIPD':
                 call = call.replace('m_pars->%s%s' % (sign, coup),
                                     '%s%s[%s]' % (sign, name, alias[coup]))                        
