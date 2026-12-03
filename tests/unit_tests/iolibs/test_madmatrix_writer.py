@@ -482,7 +482,7 @@ class TestPropagatorDenominators(unittest.TestCase):
         for name in ('FFV2_3', 'FFV1P0_3'):
             body = routines[name]
             self.assertIn('const cxtype_amp_sv denom = '
-                          'madmatrix::denom( Ccoeff, COUP, dP3, M3, W3 );', body, name)
+                          'madmatrix::denom( Ccoeff, COUP, dP3, dM3, dW3 );', body, name)
             self.assertIn('wV3[0] = denom * ', body, name)
             for old in ('cxtype_denom_sv denom', 'cId',
                         'static_cast<cxtype_amp_sv>(denom)'):
@@ -495,9 +495,9 @@ class TestPropagatorDenominators(unittest.TestCase):
         routines = self.routines([(('FFV2',), [], 3), (('FFV2', 'FFV4'), [], 3)],
                                  t_channel_width=False)
         self.assertIn('const cxtype_amp_sv denom = madmatrix::denom_timelike'
-                      '( Ccoeff, COUP, dP3, M3, W3 );', routines['FFV2_3'])
+                      '( Ccoeff, COUP, dP3, dM3, dW3 );', routines['FFV2_3'])
         self.assertIn('const cxtype_amp_sv denom = madmatrix::denom_timelike'
-                      '( dP3, M3, W3 );', routines['FFV2_4_3'])
+                      '( dP3, dM3, dW3 );', routines['FFV2_4_3'])
         for body in routines.values():
             self.assertNotIn('madmatrix::denom(', body)
 
@@ -508,13 +508,13 @@ class TestPropagatorDenominators(unittest.TestCase):
         routines = self.routines([(('FFV2', 'FFV4'), [], 3),
                                   (('FFV2', 'FFV4'), [], 1)])
         body = routines['FFV2_4_3']
-        self.assertIn('const cxtype_amp_sv denom = madmatrix::denom( dP3, M3, W3 );', body)
+        self.assertIn('const cxtype_amp_sv denom = madmatrix::denom( dP3, dM3, dW3 );', body)
         self.assertIn('Ccoeff1 * static_cast<cxtype_amp_sv>( COUP1 )', body)
         self.assertIn('Ccoeff2 * static_cast<cxtype_amp_sv>( COUP2 )', body)
-        self.assertIn('const cxtype_amp_sv denom = madmatrix::denom( dP1, M1, W1 );',
+        self.assertIn('const cxtype_amp_sv denom = madmatrix::denom( dP1, dM1, dW1 );',
                       routines['FFV2_4_1'])
         # the two structures alone keep their coupling in the propagator
-        self.assertIn('madmatrix::denom( Ccoeff, COUP, dP3, M3, W3 )', routines['FFV2_3'])
+        self.assertIn('madmatrix::denom( Ccoeff, COUP, dP3, dM3, dW3 )', routines['FFV2_3'])
 
     def test_complex_mass_scheme(self):
         """The mass is a cxtype that carries the width: madmatrix::denom gets it
