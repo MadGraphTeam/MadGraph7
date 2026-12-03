@@ -116,6 +116,11 @@ namespace madmatrix
     template<typename FP2>
     cxtype_v( const madmatrix::cxsmpl<FP2>& c ) // broadcast a scalar complex (amp precision)
       : m_real( fptype_v{} + fptype( c.real() ) ), m_imag( fptype_v{} + fptype( c.imag() ) ) {}
+#ifdef MADMATRIX_CPPCXTYPE_STDCOMPLEX
+    template<typename FP2>
+    cxtype_v( const std::complex<FP2>& c )
+      : m_real( fptype_v{} + fptype( c.real() ) ), m_imag( fptype_v{} + fptype( c.imag() ) ) {}
+#endif
     cxtype_v& operator=( const cxtype_v& ) = default;
     cxtype_v& operator=( cxtype_v&& ) = default;
     cxtype_v& operator+=( const cxtype_v& c )
@@ -157,6 +162,10 @@ namespace madmatrix
     explicit cxtype_denom_sv( const cxtype_v& c ) : m_real( fpdenom_widen( c.real() ) ), m_imag( fpdenom_widen( c.imag() ) ) {} // COUP (FP32 complex)
     template<typename FP2>
     cxtype_denom_sv( const madmatrix::cxsmpl<FP2>& c ) : m_real( fpdenom_bcast( c.real() ) ), m_imag( fpdenom_bcast( c.imag() ) ) {} // scalar complex
+#ifdef MADMATRIX_CPPCXTYPE_STDCOMPLEX
+    template<typename FP2>
+    cxtype_denom_sv( const std::complex<FP2>& c ) : m_real( fpdenom_bcast( c.real() ) ), m_imag( fpdenom_bcast( c.imag() ) ) {}
+#endif
     const fptype_denom_sv& real() const { return m_real; }
     const fptype_denom_sv& imag() const { return m_imag; }
     explicit operator cxtype_v() const { return cxtype_v( fpdenom_narrow( m_real ), fpdenom_narrow( m_imag ) ); }

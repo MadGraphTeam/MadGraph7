@@ -130,7 +130,7 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
 
     # AV - modify C++ code from aloha_writers.ALOHAWriterForGPU
     ###ci_definition = 'cxtype cI = cxtype(0., 1.);\n'
-    ci_definition = 'const cxtype_amp_sv cI = cxmake( 0., 1. );\n'
+    ci_definition = 'const cxtype_amp_sv cI = cxmake( fptype_amp( 0 ), fptype_amp( 1 ) );\n'
     ###realoperator = '.real()'
     ###imagoperator = '.imag()'
     realoperator = 'cxreal' # NB now a function
@@ -1178,8 +1178,8 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
                 else:
                     mydict['pre_coup'] = 'static_cast<fptype_denom>(%s' % mydict['pre_coup']
                     mydict['post_coup'] = '%s)' % mydict['post_coup']
-                # Custom denominators: divided at denom precision.
-                prop = lambda den: 'static_cast<cxtype_amp_sv>( %s%s%s / %s )' % (mydict['pre_coup'], coup_name, mydict['post_coup'], den)
+                # Custom denominator: evaluated at denom precision, divided at vertex precision (as madmatrix::denom).
+                prop_coup = 'static_cast<fptype_amp>( %s ) * %s' % (ccoeff, coup_vertex) if has_coup else 'fptype_amp( 1 )'
                 # Standard propagator: madmatrix::denom keeps only P^2 - Re(m^2) at denom precision.
                 # Qualified: the local variable is also called denom. Without coupling (one): 1 / ( P^2 - m^2 ).
                 coup_args = '%s, %s, ' % (ccoeff, coup_vertex) if has_coup else ''
@@ -1230,11 +1230,14 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
                         # str() prints a complex coefficient as a Python
                         # literal ('(-0+1j)'), which does not compile
                         denominator = self.write_obj(self.routine.denominator)
-                        if any(self.propagator_parameters.get(tag) for tag in self.tag):
-                            denominator = self.running_denominator_in_denom_precision()
-                        mydict['denom'] = self.denominator_in_denom_precision(
-                                               denominator)
-                        out.write('    %s = %s;\n' % (mydict['declnamedenom'], prop('( %s )' % mydict['denom'])))
+                        promoted = self.denominator_in_denom_precision(denominator)
+                        # Not momenta only (M, W, FCTs: polarised, SMEFTsim top): expand all in denom precision.
+                        if (promoted == denominator
+                                or any(self.propagator_parameters.get(tag) for tag in self.tag)):
+                            narrowed = 'static_cast<cxtype_amp_sv>( %s )' % self.running_denominator_in_denom_precision()
+                        else:
+                            narrowed = 'fpamp_of_mom( %s )' % promoted
+                        out.write('    %s = %s / %s;\n' % (mydict['declnamedenom'], prop_coup, narrowed))
                 else:
                     if arith_doubleexpansion:
                         out.write('\n#ifndef MADARITH_DOUBLEEXPANSION\n')
@@ -4219,8 +4222,8 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
                 if imag not in alias:
                     alias[imag] = len(alias)
                 call = call.replace('m_pars->%s%s' % (sign, coup),
-                                    '%scxmake( %s[%s], %s[%s] )' % (sign, name, alias[coup],
-                                                                   name, alias[imag]))
+                                    '%scxmake( (fptype)%s[%s], (fptype)%s[%s] )' % (sign, name, alias[coup],
+                                                                                   name, alias[imag]))
             elif name == 'cIPD':
                 call = call.replace('m_pars->%s%s' % (sign, coup),
                                     '%s%s[%s]' % (sign, name, alias[coup]))                        
