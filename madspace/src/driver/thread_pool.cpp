@@ -2,9 +2,28 @@
 
 #include <stdexcept>
 
+#ifdef __linux__
+#include <sched.h>
+#endif
+
 #include "madspace/util.hpp"
 
 using namespace madspace;
+
+namespace {
+
+// hardware_concurrency ignores the affinity mask, oversubscribing pinned jobs.
+int available_cpu_count() {
+#ifdef __linux__
+    cpu_set_t cpus;
+    if (sched_getaffinity(0, sizeof(cpus), &cpus) == 0) {
+        return CPU_COUNT(&cpus);
+    }
+#endif
+    return std::thread::hardware_concurrency();
+}
+
+} // namespace
 
 ThreadPool::ThreadPool(int thread_count) { set_thread_count(thread_count); }
 
@@ -13,7 +32,7 @@ ThreadPool::~ThreadPool() { set_thread_count(0); }
 void ThreadPool::set_thread_count(int new_count) {
     {
         std::unique_lock<std::mutex> lock(_mutex);
-        _thread_count = new_count < 0 ? std::thread::hardware_concurrency() : new_count;
+        _thread_count = new_count < 0 ? available_cpu_count() : new_count;
     }
 
     // the per-thread resources grow before the new threads can run a job
