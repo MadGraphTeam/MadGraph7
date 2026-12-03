@@ -933,6 +933,60 @@ class TestFKSOniaGeneration(unittest.TestCase):
             self.assertEqual([float(x.lower().replace('d', 'e')) for x in data('PARTICLE_CHARGE_D')],
                              charges + [0.], process)
 
+    def test_loonly_onia_files(self):
+        """[LOonly=QCD] with bound states: the fake real of leshouche_info.dat
+        and configs_and_props_info.dat is written over the physical particles
+        (an onium once, as nexternal counts them), with the fake -21 attached
+        to the j of the fake FKS configuration (loonly_onia_fks_j). Before, the
+        leshouche writer stopped (tuple assignment on the onia colour flows)
+        and the configs used the constituent legs (a top line between the two
+        constituents of toponium, read as an elementary top)."""
+        import re
+        import shutil
+        import tempfile
+        import madgraph.fks.fks_helas_objects as fks_helas
+        import madgraph.iolibs.export_fks as export_fks
+        exporter = export_fks.ProcessExporterFortranFKS()
+        for line, ids, j, nflows in (
+                ('p p > Jpsi(1|3S11) j [LOonly=QCD]', [21, 21, 443, 21, -21], 4, 2),
+                ('e+ e- > Jpsi(1|3S11) etac(1|1S01) / z h QED=2 QCD=2 [LOonly=QCD]',
+                 [-11, 11, 443, 441, -21], 4, 1)):
+            self.generate(line)
+            multi = fks_helas.FKSHelasMultiProcess(self.cmd._fks_multi_proc)
+            fme = multi.get('matrix_elements')[0]
+            self.assertEqual(fme.get_fks_info_list(), [], line)
+            bornproc = fme.born_me.get('processes')[0]
+            self.assertEqual(exporter.loonly_onia_fks_j(bornproc), j, line)
+            tmp = tempfile.mkdtemp()
+            try:
+                lpath = os.path.join(tmp, 'leshouche_info.dat')
+                exporter.write_leshouche_info_file(lpath, fme)
+                cpath = os.path.join(tmp, 'configs_and_props_info.dat')
+                exporter.write_configs_and_props_info_file(cpath, fme)
+                leshouche = open(lpath).read().splitlines()
+                configs = open(cpath).read().splitlines()
+            finally:
+                shutil.rmtree(tmp)
+            first = [l.split() for l in leshouche if l.startswith('I ')][0]
+            self.assertEqual([int(x) for x in first[3:]], ids, line)
+            colours = [l.split() for l in leshouche if l.startswith('C ')]
+            self.assertEqual(len(colours), 2 * nflows, line)
+            for c in colours:
+                # C, configuration, colour or anticolour, flow, then one per particle
+                self.assertEqual(len(c), 4 + len(ids), line)
+            if nflows > 1 or any(int(x) for c in colours for x in c[4:]):
+                # every colour label appears twice over (colour, anticolour)
+                for k in range(nflows):
+                    col = [int(x) for x in colours[2 * k][4:]]
+                    acol = [int(x) for x in colours[2 * k + 1][4:]]
+                    labels = [x for x in col + acol if x]
+                    self.assertTrue(all(labels.count(x) == 2 for x in labels), (line, col, acol))
+            daughters = [int(l.split()[1]) for l in configs if l.startswith('D ')]
+            self.assertTrue(daughters, line)
+            self.assertLessEqual(max(daughters), len(ids), line)
+            splitting = [l.split() for l in configs if l.startswith('D ')][:2]
+            self.assertEqual([int(splitting[0][1]), int(splitting[1][1])], [len(ids), j], line)
+
     def test_colour_forbidden_born(self):
         """q q~ > chi_c0[1] has an empty projected colour basis: zero colour
         flows (not a colourless process) and zero colour links, while g g >

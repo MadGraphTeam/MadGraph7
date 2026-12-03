@@ -1948,6 +1948,15 @@ As a result, the default card will not be tailored to the process generated.""")
                 if col != 1:
                     fks_j = cpos+1
                     fks_j_id = [l.get('id') for l in bornproc.get('legs')][cpos]
+            onia = fks_onia.has_onia(bornproc.get('legs'))
+            if onia:
+                # bound states: physical numbering (an onium counts once, as in
+                # nexternal), the j of the fake FKS configuration of
+                # fks_info.inc, and the channels of the diagrams over the
+                # physical legs (get_fks_s_and_t_channels), not the constituent
+                # ones (no constituent-line propagator)
+                fks_j = self.loonly_onia_fks_j(bornproc)
+                fks_j_id = fks_onia.physical_pdgs(bornproc.get('legs'))[fks_j - 1]
 
             # for the moment, if j is initial-state, we do nothing
             if fks_j > ninitial:
@@ -1978,8 +1987,12 @@ As a result, the default card will not be tailored to the process generated.""")
 
                     # Need to reorganize the topology so that we start with all
                     # final state external particles and work our way inwards
-                    schannels, tchannels = helas_diag.get('amplitudes')[0].\
-                        get_s_and_t_channels(ninitial, model, 990)
+                    if onia:
+                        schannels, tchannels = self.get_fks_s_and_t_channels(
+                            born_me, helas_diag, ninitial, model)
+                    else:
+                        schannels, tchannels = helas_diag.get('amplitudes')[0].\
+                            get_s_and_t_channels(ninitial, model, 990)
         
                     s_and_t_channels.append([schannels, tchannels])
 
@@ -2040,7 +2053,10 @@ As a result, the default card will not be tailored to the process generated.""")
                 for iconf, configs in enumerate(s_and_t_channels):
                     lines2.append("M   %4d   %4d   %4d   %10d " % \
                                     (iFKS,-1, iconf + 1, fks_j_id))
-                    pow_part = 1 + int(particle_dict[fks_j_id].is_boson())
+                    # an onium j (a bound state, not a particle of the model)
+                    # is a boson
+                    pow_part = 2 if fks_j_id not in particle_dict else \
+                        1 + int(particle_dict[fks_j_id].is_boson())
                     lines2.append("P   %4d   %4d   %4d   %4d " % \
                                     (iFKS,-1, iconf + 1, pow_part))
                     for vertex in configs[0] + configs[1][:-1]:
@@ -5453,11 +5469,9 @@ Parameters              %(params)s\n\
             if len(colors) == 4:
                 fks_j = 2
             elif fks_onia.has_onia(blegs):
-                # an exclusive process with bound states (no FKS configuration,
-                # Born + virtual only): j in the final state, as for any
-                # process with fixed shat, e.g. the eta_c of
-                # e+ e- > J/psi eta_c, not the charged incoming e-
-                fks_j = max(n for n, (_, l) in enumerate(plegs, 1) if l.get('state'))
+                # bound states (an exclusive process, or [LOonly=QCD]): see
+                # loonly_onia_fks_j, which the leshouche and configs files use
+                fks_j = self.loonly_onia_fks_j(bornproc)
 
             replace_dict['fks_i_values'] = str(fks_i)
             replace_dict['fks_j_values'] = str(fks_j)
@@ -6172,6 +6186,79 @@ Parameters              %(params)s\n\
         return lines, nproc, nflow
 
 
+    @staticmethod
+    def loonly_onia_fks_j(bornproc):
+        """The j of the fake FKS configuration of a Born with bound states and
+        no real emission ([LOonly=QCD], or an exclusive process with Born +
+        virtual only), in physical numbering (an onium counts once): the
+        final-state leg of a 2 -> 1 Born (or 1 -> 2 decay) as for elementary
+        particles (leg 2), else the last final-state physical leg, as for any
+        process with fixed shat (e.g. the eta_c of e+ e- > J/psi eta_c, not
+        the charged incoming e-). write_fks_info_file, the leshouche and the
+        configs files take the same j."""
+        blegs = bornproc.get('legs')
+        second = dict(fks_onia.onium_pairs(blegs))
+        plegs = [l for pos, l in enumerate(blegs) if pos not in second.values()]
+        if len(plegs) == 3:
+            return 2
+        return max(n for n, l in enumerate(plegs, 1) if l.get('state'))
+
+    def get_leshouche_lines_dummy_onia(self, matrix_element, ime):
+        """get_leshouche_lines_dummy for a Born with bound states: the physical
+        particles (fks_onia.leshouche_view, one per onium) and the fake -21 of
+        the fake FKS configuration, colour-connected to its j
+        (loonly_onia_fks_j), or to the last coloured particle when that j is
+        colourless; trivial flows without colour."""
+        procs = matrix_element.get('processes')
+        # physical numbering: a decaying onium is one incoming particle
+        ninitial = len([l for l in fks_onia.physical_legs(procs[0].get_legs_with_decays())
+                        if not l.get('state')])
+        lines = []
+        nflow = 1
+        for iproc, proc in enumerate(procs):
+            ids, flows = fks_onia.leshouche_view(
+                proc, matrix_element.get('color_basis') if iproc == 0 else None, ninitial)
+            nexternal = len(ids) + 1
+            lines.append("I   %4d   %4d       %s" % \
+                         (ime, iproc + 1, " ".join([str(i) for i in ids + [-21]])))
+            for i in [1, 2]:
+                lines.append("M   %4d   %4d   %4d      %s" % \
+                         (ime, i, iproc + 1,
+                          " ".join([ "%3d" % 0 ] * ninitial + \
+                                   [ "%3d" % i ] * (nexternal - ninitial))))
+            if iproc:
+                continue
+            if not flows:
+                for i in [1, 2]:
+                    lines.append("C   %4d   %4d   1      %s" % \
+                             (ime, i, " ".join([ "%3d" % 0 ] * nexternal)))
+                continue
+            fks_j = self.loonly_onia_fks_j(proc)
+            for cf_i, flow in enumerate(flows):
+                flow = [list(f) for f in flow]
+                j = fks_j - 1
+                if flow[j] == [0, 0]:
+                    coloured = [n for n, f in enumerate(flow) if f != [0, 0]]
+                    j = coloured[-1] if coloured else None
+                if j is None:
+                    fake = [0, 0]
+                else:
+                    maxicol = max(max(f) for f in flow)
+                    # the fake gluon is emitted by j: it takes over j's colour
+                    # (or anticolour) and passes a new one to j
+                    if flow[j][0] == 0:
+                        fake = [maxicol + 1, flow[j][1]]
+                        flow[j][1] = maxicol + 1
+                    else:
+                        fake = [flow[j][0], maxicol + 1]
+                        flow[j][0] = maxicol + 1
+                flow.append(fake)
+                for i in [0, 1]:
+                    lines.append("C   %4d   %4d   %4d      %s" % \
+                         (ime, i + 1, cf_i + 1, " ".join(["%3d" % f[i] for f in flow])))
+            nflow = len(flows)
+        return lines, len(procs), nflow
+
     def get_leshouche_lines_dummy(self, matrix_element, ime):
         #test written
         """As get_leshouche_lines, but for 'fake' real emission processes (LOonly
@@ -6179,6 +6266,8 @@ Parameters              %(params)s\n\
         """
 
         bornproc = matrix_element.get('processes')[0]
+        if fks_onia.has_onia(bornproc.get_legs_with_decays()):
+            return self.get_leshouche_lines_dummy_onia(matrix_element, ime)
         colors = [l.get('color') for l in bornproc.get('legs')] 
 
         fks_i = len(colors)

@@ -5,6 +5,13 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   HS: [LOonly=QCD] with bound states (e.g. g g > etat(1|1S01) [LOonly=QCD] or
+       p p > Jpsi(1|3S11) j [LOonly=QCD]) stopped at output with "TypeError: 'tuple' object
+       does not support item assignment" in get_leshouche_lines_dummy. The fake real
+       configuration (leshouche_info.dat, configs_and_props_info.dat, fks_info.inc) now uses
+       the physical legs (an onium counts once, as in nexternal), the same j in the three
+       files, and the channels of get_fks_s_and_t_channels. Exclusive processes with bound
+       states (Born + virtual only) go through the same code and give the same results.
    HS: outputs with toponium (a bound state of top constituents) in the initial or final
        state set the top width to zero, with a warning, in Cards/param_card.dat; the run sets
        it to zero again in param_card.inc if the card given to it has one or lacks it (LO and
