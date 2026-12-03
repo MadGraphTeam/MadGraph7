@@ -25,6 +25,8 @@ mg_root = os.path.join(root_path, os.path.pardir, os.path.pardir)
 sys.path.append(mg_root)
 sys.path.append(os.path.join(mg_root, 'tools'))
 
+import unittest as _pyunittest
+
 import tests.unit_tests as unittest
 
 import make_onia_model
@@ -78,16 +80,21 @@ class TestLoopSmOniaModel(unittest.TestCase):
         self.assertIn('arXiv:2510.26773', init)
 
     def test_constituents_are_particles_of_the_model(self):
-        """Every constituent is a particle of loop_sm, the leptonia renamed by
-        PDG code (loop_sm calls the muon and tau m- and tt-)."""
-        names = set(make_onia_model.particle_pdgs(os.path.join(self.loop_sm, 'particles.py')))
+        """Every constituent is a particle of loop_sm under the name a MadGraph
+        session gives it: loop_sm calls the muon and tau m- and tt-, a session
+        renames them mu- and ta- (input/particles_name_default.txt) before it
+        reads the Fock states."""
+        pdgs = make_onia_model.particle_pdgs(os.path.join(self.loop_sm, 'particles.py'))
+        session = make_onia_model.session_names()
+        names = set(session.get(pdg, name) for name, pdg in pdgs.items())
         header, blocks = make_onia_model.boundstate_blocks(
             os.path.join(self.loop_sm_onia, 'boundstates.py'))
         self.assertEqual(len(blocks), 192)
         constituents = set(p for c, _, _ in blocks for p in c)
         self.assertTrue(constituents <= names, constituents - names)
-        self.assertIn('m-', constituents)
-        self.assertIn('tt+', constituents)
+        self.assertIn('mu-', constituents)
+        self.assertIn('ta+', constituents)
+        self.assertNotIn('m-', constituents)
 
     def test_boundstates_load(self):
         """The Fock states load from the UFO directory, with their quantum
@@ -112,6 +119,73 @@ import madgraph.interface.master_interface as MGCmd
 import madgraph.loop.loop_helas_objects as loop_helas_objects
 import madgraph.loop.loop_onia as loop_onia
 import madgraph.core.color_amp as color_amp
+
+
+class TestLoopSmOniaFockStates(unittest.TestCase):
+    """The Fock states of loop_sm_onia through the command line: 'display', and
+    the same states from 'add model sm_onia --fock_states_only' over loop_sm."""
+
+    @staticmethod
+    def constituent_pdgs(cmd):
+        """{Fock state: (its PDG code, the PDG codes of its constituents)}; the
+        constituents are looked up by name in the current model."""
+        particles = cmd._curr_model['particles']
+        out = {}
+        for fock in cmd._fockstates:
+            pdgs = []
+            for name in fock.get('particles'):
+                part = particles.find_name(name)
+                if part is None:
+                    pdgs.append(None)
+                elif part.get('name') == name:
+                    pdgs.append(part.get('pdg_code'))
+                else:
+                    pdgs.append(-part.get('pdg_code'))
+            out[fock.get('name')] = (fock.get('pdg_code'), tuple(pdgs))
+        return out
+
+    @staticmethod
+    def display(cmd, what):
+        import contextlib
+        import io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            cmd.exec_cmd('display %s' % what, printcmd=False)
+        return buf.getvalue()
+
+    def test_display_states(self):
+        """'import model loop_sm_onia-c_mass': 'display fockstates' lists the
+        192 states, 'display boundstates' the labels, and every constituent
+        is a particle of the model."""
+        cmd = MGCmd.MasterCmd()
+        cmd.no_notification()
+        cmd.exec_cmd('import model loop_sm_onia-c_mass', printcmd=False)
+        fock = self.display(cmd, 'fockstates')
+        self.assertIn('Current model contains 192 Fock states:', fock)
+        for name in ('etac(1|1S01)', 'Jpsi(1|3S18)', 'chic0(1|3P01)', 'mumu(1|3S1)'):
+            self.assertIn(name, fock.split())
+        labels = self.display(cmd, 'boundstates')
+        self.assertIn('Bound state labels:', labels)
+        self.assertGreater(len([l for l in labels.splitlines()[1:] if l.strip()]), 0)
+        pdgs = self.constituent_pdgs(cmd)
+        self.assertEqual(len(pdgs), 192)
+        self.assertEqual([n for n, (_, c) in pdgs.items() if None in c], [])
+        self.assertEqual(pdgs['mumu(1|3S1)'][1], (13, -13))
+
+    @_pyunittest.skipUnless(os.path.isfile(os.path.join(_model_dir, 'sm_onia', 'boundstates.py')),
+                            'needs the sm_onia model in models/')
+    def test_fock_states_only_over_loop_sm(self):
+        """'import model loop_sm' + 'add model sm_onia --fock_states_only' gives
+        the Fock states of loop_sm_onia: names, PDG codes and constituents
+        (by PDG code: loop_sm_onia writes the muon m-, sm_onia mu-)."""
+        ref = MGCmd.MasterCmd()
+        ref.no_notification()
+        ref.exec_cmd('import model loop_sm_onia', printcmd=False)
+        cmd = MGCmd.MasterCmd()
+        cmd.no_notification()
+        cmd.exec_cmd('import model loop_sm', printcmd=False)
+        cmd.exec_cmd('add model sm_onia --fock_states_only', printcmd=False)
+        self.assertEqual(self.constituent_pdgs(cmd), self.constituent_pdgs(ref))
 
 
 class TestLoopOniaGeneration(unittest.TestCase):
