@@ -290,9 +290,9 @@ Values (eval.):
 
 | sqrt(s) | m_c | r | C (alpha_s/pi) | c0 |
 |---|---|---|---|---|
-| 10.58 | 1.5 | 0.0804025 | **-2.573030** | -5.146061 |
+| 10.58 | 1.5 | 0.0804028 | **-2.5730294** | -5.1460587 |
 | 10.6 | 1.5 | 0.0801000 | -2.568533 | -5.137066 |
-| 10.6 | 1.4 | 0.0697757 | -2.404183 | -4.808366 |
+| 10.6 | 1.4 | 0.0697757 | -2.4041789 | -4.8083578 |
 
 Validation:
 - Sang-Chen Table I: -18.4% at alpha_s = 0.24 (m = 1.4) implies C = -2.409.
@@ -388,7 +388,7 @@ Conversion to the implementation's scheme `[DERIVED]` (n_l = 3, decoupled charm,
 
     a^(3) = K1/6 + (2/3) ln2 + beta0^(3) ln(mu/(2m_c)),   beta0^(3) = 9
 
-At sqrt(s) = 10.58, m = 1.5, mu = 2m: a = **12.268210**, c0 = **24.53642**. In the original n_f = 4 scheme: a = 11.806107.
+At sqrt(s) = 10.58, m = 1.5, mu = 2m: a = **12.268210**, c0 = **24.53642**. In the original n_f = 4 scheme: a = 11.806112 (11.806107 here before 2026-12-03 was 4.6e-7 off). Full-precision values: `research/ee_refs/` (c0 = 24.536420973905365, equal to MadLoop's quadruple precision to 1.5e-14).
 
 In MadLoop the b and t quarks are excluded from the loops (`/ t t~ b b~`), the limit m_b, m_t -> infinity of the decoupling scheme. Masses of 10 and 100 TeV instead leave a remainder of order 1e-9 and, through the cancellation of their counterterms against their loop groups, a rounding floor of about 1e-8 in quadruple precision (`research/pwave_fd/README.md`).
 
@@ -569,10 +569,10 @@ The paper verified these formulas analytically for q qbar -> c cbar[n] g (12 Foc
 | q qbar -> 3S1[8] | c2 = -8/3, c1 = -7, c0 = 2(B - 8/9) - 4pi^2/9 = 11.3498769 - (10/9) n_l (8.0165435 at n_l = 3) | heavy loop included (decoupling) | eqs. (132)-(133) + 0804.1014 erratum; 0812.0353 |
 | gamma g -> 1S0/3P0/3P2(hel 2) [8] | c2 = -3, c1 = -beta0/2 - 3, c0 = 2.2464029 / 3.3575140 / 10.7171815 | Q = mu = M | 2211.08838 eq. (122); 2501.04188 Sec. 6 |
 | gg -> 3S1[8] (loop-induced) | F^(1) = C_A(pi^2/8 - 5/12 - ln2/2) + C_F(1/2 - pi^2/4 + 2ln2) - T_F n_l/6 + T_F n_h(pi^2/8 - 7/6); \|M\|^2 ∝ (1 - 0.1243619 n_l)^2 | J_z = 0, lambda1 = lambda2 only | 2501.04188 App. |
-| e+e- -> eta_c gamma | a = C(r); sqrt(s) = 10.58, m = 1.5: -2.573030 (c0 = -5.146061) | photon only; angle independent | 0910.4071 eqs. (32), (64) |
+| e+e- -> eta_c gamma | a = C(r); sqrt(s) = 10.58, m = 1.5: -2.5730294 (c0 = -5.1460587; full precision in research/ee_refs) | photon only; angle independent | 0910.4071 eqs. (32), (64) |
 | e+e- -> chi_cJ gamma | R_J(x) from C_J^lambda; 10.58/1.5: chi_c0 2.192370; chi_c1(x = 0) -3.307172; chi_c2(x = 0) -9.212407 | per helicity; C_2^{+-2} printed/r^2 | 0910.4071 eqs. (50), (67)-(69) |
 | e gamma -> e eta_c (gamma* gamma TFF) | a = 2C_F f1(Q^2/m^2); tau = 4: -3.063464; tau = 10: -2.747144 | spacelike, finite | 1505.02665 eqs. (4)-(6) |
-| e+e- -> J/psi eta_c | a = K1(s^)/6 + (2/3)ln2 + 9 ln(mu/2m) (n_l = 3, decoupled); 10.58/1.5, mu = 2m: 12.268210 (c0 = 24.53642); n_f = 4 MSbar: 11.806107 | angle independent | 0712.4220 eqs. (9), (11) |
+| e+e- -> J/psi eta_c | a = K1(s^)/6 + (2/3)ln2 + 9 ln(mu/2m) (n_l = 3, decoupled); 10.58/1.5, mu = 2m: 12.268210 (c0 = 24.536420973905365, research/ee_refs); n_f = 4 MSbar: 11.806112 | angle independent | 0712.4220 eqs. (9), (11) |
 | e+e- -> J/psi J/psi | integrated K = -11.190 at s^ = 12.484 | integrated only | 0801.0648 eq. (6) + text |
 | IR poles (any process) | CDT I-operator; onium octet = massive adjoint; P-wave extra terms | HV = CDR | hep-ph/0011222 eqs. (8)-(20); 2402.19221 eqs. (215)-(222) |
 

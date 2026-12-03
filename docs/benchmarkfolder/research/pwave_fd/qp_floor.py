@@ -37,7 +37,7 @@ import psi_chic_ref as ref
 from psi_chic import NODES, EXACT, momenta, exact_momenta, fit
 
 DECL = "      REAL*16 QF_SUM(3),QF_ABS,QF_CT(3)\n      COMMON/QFLOOR/QF_SUM,QF_ABS,QF_CT\n"
-ETAC_C0 = 2 * 12.268210  # literature.md C.4: sqrt(s) = 10.58, m_c = 1.5, mu = 2 m_c, n_l = 3
+ETAC_C0 = 2 * 12.268210486952683  # research/ee_refs (Gong-Wang K1): sqrt(s) = 10.58, m_c = 1.5, mu = 2 m_c, n_l = 3
 
 
 def patch(pdir):
