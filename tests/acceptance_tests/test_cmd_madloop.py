@@ -2020,6 +2020,7 @@ class IOTestMadLoopOutputFromInterface(IOTests.IOTestManager):
         
         # the Tensor Integral libraries are fixed (see pinned_tir_libraries)
         with pinned_tir_libraries():
+            run_cmd('set loop_optimized_tensor_ops True --no_save')
             run_cmd('generate g g > t t~ [virt=QCD]')
             interface.onecmd('output %s -f' % str(pjoin(self.IOpath,'ggttx_IOTest')))
 
