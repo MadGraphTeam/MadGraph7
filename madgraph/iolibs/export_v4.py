@@ -7296,8 +7296,10 @@ c         the dressed-lepton densities read 1-x from OMX_EE, not from x
                     fsock.write('\n'.join(lines))
                 changed.append(name)
         if changed:
-            logger.info('Bound state of on-shell constituents (toponium): DECAY %s set to zero '
-                        'in Cards/param_card.dat.', ', '.join(str(p) for p in pdgs))
+            logger.warning('The process has a bound state of top quarks (toponium): the top '
+                           'width (DECAY %s) has been set to zero in Cards/param_card.dat; the '
+                           'run keeps it at zero (constituents on shell in the NRQCD '
+                           'projection).', ', '.join(str(p) for p in pdgs))
         return pdgs
 
     def create_onia_card(self, onia_info):

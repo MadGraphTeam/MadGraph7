@@ -1150,8 +1150,8 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
             except KeyError:
                 continue
             if param.value != 0:
-                logger.info('The width of PDG %d (a constituent of a bound state of the '
-                            'process) has been set to zero.', pdg, '$MG:BOLD')
+                logger.warning('The width of PDG %d (a constituent of a bound state of the '
+                               'process, e.g. the top of toponium) has been set to zero.', pdg)
                 param.value = 0
 
     def get_model(self):
