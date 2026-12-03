@@ -127,7 +127,10 @@ def load_model(name, decay=False):
         except Exception:
             continue
 
-    with misc.TMP_variable(sys, 'path', [os.sep.join(path_split[:-1]),os.sep.join(path_split)]):
+    # MG5DIR last, as for a model given by name: a model's build_restrict.py
+    # may import models.build_restriction_lib (models/build_restriction_lib.py)
+    with misc.TMP_variable(sys, 'path', [os.sep.join(path_split[:-1]), os.sep.join(path_split),
+                                         MG5DIR]):
         try:
             __import__(path_split[-1])
         except Exception as error:

@@ -248,9 +248,13 @@ C ----------
 
 C Decide whether to really compute the integrand in quadruple precision or to fake it and copy the double precision computation in the quadruple precision variables.
 COMPUTE_INTEGRAND_IN_QP = ((MLREDUCTIONLIB(LIBINDEX).eq.6.AND.UseQPIntegrandForNinja) .OR. (MLREDUCTIONLIB(LIBINDEX).eq.1.AND.UseQPIntegrandForCutTools) .OR. (MLREDUCTIONLIB(LIBINDEX).eq.8.AND.UseQPIntegrandForNinjaRS) .OR. (MLREDUCTIONLIB(LIBINDEX).eq.9.AND.UseQPIntegrandForTIRust))
-## if(OniaPwave) {
-C A P-wave bound state: the integrand is always computed in quadruple
-C precision (its derivative has no double-precision copy here)
+## if(Onia) {
+C Bound states: the integrand is always computed in quadruple precision.
+C The QP pass exists to put the constituents exactly at threshold (the
+C improved point, split in quadruple precision); a double-precision
+C integrand would hand TIRust the binary64 rounding of it, off threshold
+C (UseQPIntegrandForTIRust=.FALSE.). A P wave's derivative has no
+C double-precision copy here either.
 COMPUTE_INTEGRAND_IN_QP = .TRUE.
 ## }
 

@@ -7729,7 +7729,8 @@ This implies that with decay chains:
                 "Bound states are not supported in the '%s' loop mode: MadLoop "
                 "computes the one-loop virtual of processes with a Born, use "
                 "'[virt=QCD]', and the one-loop amplitude squared of loop-induced "
-                "processes (S-wave bound states), '[sqrvirt=QCD]'." % loop_option)
+                "processes (S-wave and at most two P-wave bound states), "
+                "'[sqrvirt=QCD]'." % loop_option)
         others = [o for o in perturbation_couplings if o != 'QCD']
         if others:
             raise self.InvalidCmd(
@@ -7738,6 +7739,7 @@ This implies that with decay chains:
                 % ' '.join(perturbation_couplings))
         pdict = self._curr_model.get('particle_dict')
         pwave = set()
+        widths = {}
         for leg in legs:
             onium = leg.get('onium')
             if not onium:
@@ -7764,6 +7766,35 @@ This implies that with decay chains:
                     "loop a bound state needs massive constituents (M = m1 + m2), "
                     "e.g. 'import model loop_sm_onia-c_mass' for charmonia."
                     % (onium.get('name'), part.get('name')))
+            if part.get('width').lower() != 'zero':
+                widths.setdefault(abs(part.get('pdg_code')),
+                                  (part.get('name'), part.get('width'), onium.get('name')))
+        self.warn_onium_constituent_widths(widths)
+
+    def warn_onium_constituent_widths(self, widths):
+        """Warn about constituents of bound states with a nonzero width,
+        {pdg: (particle name, width parameter, bound state)}. In the one-loop
+        virtual the tree-level propagators carry the width and the loop
+        propagators the real mass: the infrared poles do not cancel against
+        ONIA_IR_POLES and gauge invariance is broken (toponium with the
+        DECAY 6 = 1.4915 of the loop_sm restrict cards)."""
+        for pdg in sorted(widths):
+            name, width, state = widths[pdg]
+            try:
+                param = self._curr_model.get_parameter(width)
+                value = param.value
+                code = param.lhacode[0] if getattr(param, 'lhacode', None) else pdg
+            except Exception:
+                value, code = None, pdg
+            if value == 0:
+                continue
+            logger.warning(
+                "The constituent %s of %s has a nonzero width (%s = %s): the "
+                "one-loop virtual puts the width in its tree-level propagators and "
+                "the real mass in its loop propagators, so its infrared poles do not "
+                "cancel and it is not gauge invariant. Set the width to zero ('DECAY "
+                "%i 0' in the restrict card or the param_card)."
+                % (name, state, width, 'internal' if value is None else value, code))
 
     def extract_process(self, line, proc_number = 0, overall_orders = {},
                         avoid_squared_orders=False):

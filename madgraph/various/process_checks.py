@@ -905,13 +905,19 @@ class LoopMatrixElementEvaluator(MatrixElementEvaluator):
         the matrix element includes the counterterm (nrqcd_included), the
         NRQCD counterterm of the dipole-dipole exchange nrqcd_ct_finite,
         nrqcd_ct_1eps, nrqcd_ct_2eps and the sum with it nrqcd_sum_finite,
-        nrqcd_sum_1eps, nrqcd_sum_2eps (normalised as finite, 1eps, 2eps)."""
+        nrqcd_sum_1eps, nrqcd_sum_2eps (normalised as finite, 1eps, 2eps).
+        With bound states it has the poles that ONIA_IR_POLES predicts,
+        onia_pred_1eps and onia_pred_2eps (normalised as 1eps, 2eps), their
+        deviation from MadLoop's onia_pole_dev and the verdict
+        onia_pole_check (1. passed, 0. failed, -1. not checked)."""
 
         nrqcd_keys = {'NRQCD_MU_L': 'nrqcd_mu_l', 'NRQCD_INCLUDED': 'nrqcd_included',
                       'CT_FIN': 'nrqcd_ct_finite',
                       'CT_1EPS': 'nrqcd_ct_1eps', 'CT_2EPS': 'nrqcd_ct_2eps',
                       'SUM_FIN': 'nrqcd_sum_finite', 'SUM_1EPS': 'nrqcd_sum_1eps',
-                      'SUM_2EPS': 'nrqcd_sum_2eps'}
+                      'SUM_2EPS': 'nrqcd_sum_2eps',
+                      'ONIA_PRED_1EPS': 'onia_pred_1eps', 'ONIA_PRED_2EPS': 'onia_pred_2eps',
+                      'ONIA_POLE_DEV': 'onia_pole_dev', 'ONIA_POLE_CHECK': 'onia_pole_check'}
         res_dict = {'res_p':[],
                     'born':0.0,
                     'finite':0.0,

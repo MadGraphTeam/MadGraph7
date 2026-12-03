@@ -283,13 +283,22 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
         
 
         MLCard = banner_mod.MadLoopParam(pjoin(self.dir_path, 'Cards', 'MadLoopParams.dat'))
+        self.set_madloop_card_defaults(MLCard)
+        MLCard.write(pjoin(self.dir_path, 'Cards', 'MadLoopParams_default.dat'))
+        MLCard.write(pjoin(self.dir_path, 'Cards', 'MadLoopParams.dat'))
+            
+    def set_madloop_card_defaults(self, MLCard):
+        """The MadLoopParams.dat defaults of the output: bound states
+        (set_onia_madloop_defaults), loop-induced processes, others."""
         if getattr(self, 'has_onia', False):
             self.set_onia_madloop_defaults(MLCard)
         elif not self.has_loop_induced:
             self.set_default_reduction_library(MLCard)
         # For loop-induced processes and *only* when summing over all helicity configurations
         # (which is the default for standalone usage), COLLIER is faster than Ninja.
-        if self.has_loop_induced:
+        # Not with bound states: their threshold integrals need TIRust
+        # (set_onia_madloop_defaults), and two P waves have infrared poles.
+        if self.has_loop_induced and not getattr(self, 'has_onia', False):
             MLCard['MLReductionLib'] = "7|6|1"
             # Computing the poles with COLLIER also unnecessarily slows down the code
             # It should only be set to True for checks and it's acceptable to remove them
@@ -299,9 +308,6 @@ class LoopProcessExporterFortranSA(LoopExporterFortran,
             MLCard['COLLIERComputeUVpoles'] = False
             MLCard['COLLIERComputeIRpoles'] = False
 
-        MLCard.write(pjoin(self.dir_path, 'Cards', 'MadLoopParams_default.dat'))
-        MLCard.write(pjoin(self.dir_path, 'Cards', 'MadLoopParams.dat'))
-            
     def set_onia_reduction_library(self, card):
         """With bound states the constituents carry equal momenta: the Gram
         determinants of every loop with both constituents vanish and the

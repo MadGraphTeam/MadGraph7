@@ -3,7 +3,7 @@
 MadLoop computes the one-loop QCD virtual of processes with S-wave bound
 states (quarkonia, leptonia) in the final state, colour singlets and octets of
 any total angular momentum J, together with elementary particles. A process
-may also have one P-wave bound state (see below), and the bound state may be
+may also have one or two P-wave bound states (see below), and the bound state may be
 the decaying particle (see "Decays"). The bound states are those of the
 tree-level implementation (arXiv:2510.26773, arXiv:2607.26739), projected the
 same way.
@@ -20,6 +20,14 @@ output standalone gg_etac
 `tools/make_onia_model.py models/loop_sm models/loop_sm_onia`, which works for
 other loop UFO models too. The constituents of a bound state must be massive:
 `loop_sm_onia-c_mass` has massive charm, bottom and top (3-flavour scheme).
+Their width must be zero. Tree-level propagators carry the width parameter,
+while loop propagators carry the real mass (there is no complex-mass scheme
+here). With a nonzero width, the infrared poles do not cancel against
+`ONIA_IR_POLES`, and the result depends on the gauge of the external gluons:
+boosts change it, rotations do not. An example is toponium with the top's
+`DECAY 6 1.4915` of the `loop_sm` restrict cards; set `DECAY 6 0` instead.
+`generate` warns when a constituent's width is not zero. Charm and bottom
+have zero width in `loop_sm_onia`.
 
 The public MadLoop routines (`SLOOPMATRIX`, `SLOOPMATRIX_THRES`) take the
 momenta of the physical process, with one momentum per bound state. The mass
@@ -27,6 +35,20 @@ of a bound state is `m1 + m2`, the sum of its constituent masses, as in
 `pmass.inc`. `check_sa.f` and `tools/onia_loop_check.py` (deterministic
 points, several reduction libraries, JSON output) drive the output. The LDMEs
 are read from `Cards/onia_card.dat`.
+
+`check_sa` also prints the poles that `ONIA_IR_POLES` predicts at the point,
+relative to Born x alpha_s/(2 pi) (loop-induced: to the finite part), and an
+"IR pole check PASSED" or "FAILED" line. The verdict compares them with
+MadLoop's 1/eps and 1/eps^2 at `#OniaIRPoleCheckThreshold` (below). The
+deviation is the summed difference of both poles, divided by
+max(1, |predicted 1/eps| + |predicted 1/eps^2|). There is no verdict when
+MadLoop does not compute the whole poles (`LoopPoleMode` 1 to 3, or COLLIER
+without `COLLIERComputeIRpoles`). With `OniaNRQCDCounterterm`, the predicted
+poles include the counterterm's. `result.dat` gets the keys `ONIA_PRED_1EPS`
+and `ONIA_PRED_2EPS` (normalised as `1EPS` and `2EPS`), `ONIA_POLE_DEV`, and
+`ONIA_POLE_CHECK` (1 passed, 0 failed, -1 not checked).
+`parse_check_output` returns them as `onia_pred_1eps`, `onia_pred_2eps`,
+`onia_pole_dev` and `onia_pole_check`.
 
 The sum over the polarisations of a bound state can be restricted with
 `ONIA_SELECT_JZ(K, NJZ, JZS)`: bound state K (in the order of the process)
@@ -87,7 +109,9 @@ of rank 7:
   The processes with a jet (rank-7 pentagons) were not rerun on it. With the
   old pin 1c130a81 the virtual was reported unstable.
 - **With the TIRust candidate da7902b and the bridge patch v16** (TIRust PR
-  #71, not yet in MadGraph). It serves every integral of the processes
+  #71, merged into TIRust main as 654045f on 2026-11-28, but not in
+  MadGraph's pin, whose bridge also refuses loops with more than six
+  propagators or rank above 6). It serves every integral of the processes
   below. The earlier candidate 4f1b06c (TIRust main) with the bridge patch v9
   serves `e+ e- > chic0 hc` and `g g > chic0 chic0`, the processes of the
   report's tables.
@@ -154,7 +178,7 @@ keep the built-in or user virtual. The FKS output adds the NRQCD (LDME and
 eight-quark) counterterms itself (`bsv_onia`), so `#OniaNRQCDCounterterm`
 below must stay `.FALSE.` there.
 
-**Options.** Three entries of an output's `Cards/MadLoopParams.dat` belong to
+**Options.** Four entries of an output's `Cards/MadLoopParams.dat` belong to
 the onia layer (other outputs ignore them; MadLoop prints their values with
 the others at its first call):
 
@@ -163,10 +187,11 @@ the others at its first call):
 | `#PWaveExtendedPrecision` | `.FALSE.` | one P-wave bound state, TIRust with extended inputs | the double-precision passes in extended (80-bit) precision ("Extended precision" in How it works) |
 | `#OniaNRQCDCounterterm` | `.FALSE.` | two P-wave bound states, virtual or loop-induced | SLOOPMATRIX (and SLOOPMATRIX_THRES, SLOOPMATRIXHEL, ...) adds the MS-bar NRQCD counterterm `ONIA_NRQCD_CT`, of the dipole-dipole exchange for a virtual and of the whole infrared pole for a loop-induced process (the dipole-dipole exchange and the P -> S terms, of a colour-octet P-wave state for example) ("Two P-wave states" in How it works; "Infrared pole of two P waves" for loop-induced processes); `.FALSE.`: the plain QCD result |
 | `#OniaNRQCDScale` | `-1.0d0` | the same | the NRQCD scale mu_L of that counterterm and of the one `check_sa` prints: in GeV if positive, -OniaNRQCDScale x MU_R if negative (-1: mu_L = MU_R); not zero (MadLoop stops) |
+| `#OniaIRPoleCheckThreshold` | `1.0d-5` | every output with bound states | the threshold of `check_sa`'s IR pole check against `ONIA_IR_POLES` (see Usage); negative: no verdict |
 
-The card's comments say the same; `banner.MadLoopParam` knows the three
+The card's comments say the same; `banner.MadLoopParam` knows the four
 entries. In a program, `ONIA_NRQCD_CT_INCLUDED()` and `ONIA_NRQCD_SCALE()` (two
-P-wave outputs) return the last two, and `SLOOPMATRIX_NRQCD(P, MU_L, ANS)` adds
+P-wave outputs) return the two NRQCD entries, and `SLOOPMATRIX_NRQCD(P, MU_L, ANS)` adds
 the counterterm at any MU_L whatever the card says.
 
 Refused with an explanatory error:
@@ -178,7 +203,9 @@ Refused with an explanatory error:
 - `[virt=QED]`;
 - massless constituents;
 - the option `loop_color_flows`;
-- a Born with more than one squared split order.
+- a Born with more than one squared split order;
+- polarised bound states (`{T}`, `{L}`, ...; `ONIA_SELECT_JZ` below selects
+  their J_z instead).
 
 ## Loop-induced processes
 
@@ -573,8 +600,11 @@ unstable itself, with a warning on the first such point.
 direction, which leaves the counterterm amplitudes unchanged. Bound-state
 outputs therefore add a counterterm rounding estimate: the double-precision
 accuracy is at least `epsilon sqrt(sum t^2) / |c0|`, over the terms t of the
-counterterm interference (`ONIA_CTSQ` of `loop_matrix.f`). A point beyond
-`MLStabThres` is rescued in quadruple precision, which computes the
+counterterm interference (`ONIA_CTSQ` of `loop_matrix.f`). The terms t are
+taken before the average over the initial spins and colours and the
+identical-particle factor (IDEN), and c0 after it, so the estimate carries
+the factor IDEN (256 for g g); the calibration below includes it. A point
+beyond `MLStabThres` is rescued in quadruple precision, which computes the
 counterterms in quadruple precision too. The estimate is conservative: in the
 comparison below it exceeds the real error by 40 to 6e3.
 
@@ -648,9 +678,10 @@ it at MadLoop's default, 0.
 
 **Precision rescue.** The quadruple-precision rescue improves the physical
 momenta, each bound state on its mass shell, and splits the bound states
-again (`MP_IMPROVE_PS_POINT_PRECISION` of `onia_loop.f`). TIRust's binary128
-path does not yet reduce the threshold integrals, so a point that fails the
-double-precision tests is reported unstable.
+again (`MP_IMPROVE_PS_POINT_PRECISION` of `onia_loop.f`). With the TIRust
+pin 6ba4b53, TIRust's binary128 path reduces the threshold integrals, so a
+point that fails the double-precision tests is rescued in quadruple
+precision. With the old pin 1c130a81 it was reported unstable.
 
 **Diagnostic.** `ONIA_SET_RELATIVE_MOMENTUM(Q)` gives the constituents the
 relative momentum `+-q` in the rest frame of the pair (`--relmom` of
@@ -823,7 +854,11 @@ SLOOPMATRIX itself adds the counterterm with the options of
 
 (`ONIA_NRQCD_CT_INCLUDED()` and `ONIA_NRQCD_SCALE()` return them;
 `SLOOPMATRIX_NRQCD` and `SLOOPMATRIX_THRES_NRQCD` add the counterterm at their
-own MU_L whatever OniaNRQCDCounterterm, which they suspend during their call.)
+own MU_L whatever OniaNRQCDCounterterm, which they suspend during their call.
+The counterterm is that of the result summed over the polarisations: after
+`SLOOPMATRIXHEL`, whose configuration stays selected for later calls, these
+routines add it to one configuration, which is not meaningful. Use them with
+the polarisation sum.)
 
 `check_sa` of both two-P-wave outputs prints, after the matrix element, the
 counterterm at the NRQCD scale of OniaNRQCDScale and the result with it (with

@@ -25,6 +25,8 @@ mg_root = os.path.join(root_path, os.path.pardir, os.path.pardir)
 sys.path.append(mg_root)
 sys.path.append(os.path.join(mg_root, 'tools'))
 
+import unittest as _pyunittest
+
 import tests.unit_tests as unittest
 
 import make_onia_model
@@ -78,16 +80,49 @@ class TestLoopSmOniaModel(unittest.TestCase):
         self.assertIn('arXiv:2510.26773', init)
 
     def test_constituents_are_particles_of_the_model(self):
-        """Every constituent is a particle of loop_sm, the leptonia renamed by
-        PDG code (loop_sm calls the muon and tau m- and tt-)."""
-        names = set(make_onia_model.particle_pdgs(os.path.join(self.loop_sm, 'particles.py')))
+        """Every constituent is a particle of loop_sm under the name a MadGraph
+        session gives it: loop_sm calls the muon and tau m- and tt-, a session
+        renames them mu- and ta- (input/particles_name_default.txt) before it
+        reads the Fock states."""
+        pdgs = make_onia_model.particle_pdgs(os.path.join(self.loop_sm, 'particles.py'))
+        session = make_onia_model.session_names()
+        names = set(session.get(pdg, name) for name, pdg in pdgs.items())
         header, blocks = make_onia_model.boundstate_blocks(
             os.path.join(self.loop_sm_onia, 'boundstates.py'))
         self.assertEqual(len(blocks), 192)
         constituents = set(p for c, _, _ in blocks for p in c)
         self.assertTrue(constituents <= names, constituents - names)
-        self.assertIn('m-', constituents)
-        self.assertIn('tt+', constituents)
+        self.assertIn('mu-', constituents)
+        self.assertIn('ta+', constituents)
+        self.assertNotIn('m-', constituents)
+
+    def test_build_restriction_lib_alias(self):
+        """models.build_restriction_lib (the MG5 location, imported by the
+        build_restrict.py of sm_onia) is madgraph's library."""
+        import madgraph.models.build_restriction_lib as lib
+        import models.build_restriction_lib as alias
+        self.assertIs(alias, lib)
+
+    @_pyunittest.skipUnless(os.path.isfile(os.path.join(_model_dir, 'sm_onia', 'build_restrict.py')),
+                            'needs the sm_onia model in models/')
+    def test_sm_onia_build_restrict_loads(self):
+        """sm_onia loaded by its full path (as 'import model sm_onia' does) has
+        its build_restrict, with madgraph's library: its __init__.py silences
+        the ImportError of 'import models.build_restriction_lib'. A fresh
+        interpreter, so that no earlier import provides the 'models' package."""
+        import subprocess
+        script = (
+            'import sys, cmath, math\n'
+            'sys.path.insert(0, %r)\n'
+            'import madgraph.models as M\n'
+            'import madgraph.models.build_restriction_lib as lib\n'
+            'm = M.load_model(%r)\n'
+            'br = getattr(m, "build_restrict", None)\n'
+            'print(br is not None and br.build_restrict_lib is lib)\n'
+            % (os.path.abspath(mg_root), os.path.join(_model_dir, 'sm_onia')))
+        out = subprocess.run([sys.executable, '-B', '-c', script], cwd=self.tmpdir,
+                             capture_output=True, text=True)
+        self.assertEqual(out.stdout.strip().splitlines()[-1:], ['True'], out.stderr[-2000:])
 
     def test_boundstates_load(self):
         """The Fock states load from the UFO directory, with their quantum
@@ -112,6 +147,73 @@ import madgraph.interface.master_interface as MGCmd
 import madgraph.loop.loop_helas_objects as loop_helas_objects
 import madgraph.loop.loop_onia as loop_onia
 import madgraph.core.color_amp as color_amp
+
+
+class TestLoopSmOniaFockStates(unittest.TestCase):
+    """The Fock states of loop_sm_onia through the command line: 'display', and
+    the same states from 'add model sm_onia --fock_states_only' over loop_sm."""
+
+    @staticmethod
+    def constituent_pdgs(cmd):
+        """{Fock state: (its PDG code, the PDG codes of its constituents)}; the
+        constituents are looked up by name in the current model."""
+        particles = cmd._curr_model['particles']
+        out = {}
+        for fock in cmd._fockstates:
+            pdgs = []
+            for name in fock.get('particles'):
+                part = particles.find_name(name)
+                if part is None:
+                    pdgs.append(None)
+                elif part.get('name') == name:
+                    pdgs.append(part.get('pdg_code'))
+                else:
+                    pdgs.append(-part.get('pdg_code'))
+            out[fock.get('name')] = (fock.get('pdg_code'), tuple(pdgs))
+        return out
+
+    @staticmethod
+    def display(cmd, what):
+        import contextlib
+        import io
+        buf = io.StringIO()
+        with contextlib.redirect_stdout(buf):
+            cmd.exec_cmd('display %s' % what, printcmd=False)
+        return buf.getvalue()
+
+    def test_display_states(self):
+        """'import model loop_sm_onia-c_mass': 'display fockstates' lists the
+        192 states, 'display boundstates' the labels, and every constituent
+        is a particle of the model."""
+        cmd = MGCmd.MasterCmd()
+        cmd.no_notification()
+        cmd.exec_cmd('import model loop_sm_onia-c_mass', printcmd=False)
+        fock = self.display(cmd, 'fockstates')
+        self.assertIn('Current model contains 192 Fock states:', fock)
+        for name in ('etac(1|1S01)', 'Jpsi(1|3S18)', 'chic0(1|3P01)', 'mumu(1|3S1)'):
+            self.assertIn(name, fock.split())
+        labels = self.display(cmd, 'boundstates')
+        self.assertIn('Bound state labels:', labels)
+        self.assertGreater(len([l for l in labels.splitlines()[1:] if l.strip()]), 0)
+        pdgs = self.constituent_pdgs(cmd)
+        self.assertEqual(len(pdgs), 192)
+        self.assertEqual([n for n, (_, c) in pdgs.items() if None in c], [])
+        self.assertEqual(pdgs['mumu(1|3S1)'][1], (13, -13))
+
+    @_pyunittest.skipUnless(os.path.isfile(os.path.join(_model_dir, 'sm_onia', 'boundstates.py')),
+                            'needs the sm_onia model in models/')
+    def test_fock_states_only_over_loop_sm(self):
+        """'import model loop_sm' + 'add model sm_onia --fock_states_only' gives
+        the Fock states of loop_sm_onia: names, PDG codes and constituents
+        (by PDG code: loop_sm_onia writes the muon m-, sm_onia mu-)."""
+        ref = MGCmd.MasterCmd()
+        ref.no_notification()
+        ref.exec_cmd('import model loop_sm_onia', printcmd=False)
+        cmd = MGCmd.MasterCmd()
+        cmd.no_notification()
+        cmd.exec_cmd('import model loop_sm', printcmd=False)
+        cmd.exec_cmd('add model sm_onia --fock_states_only', printcmd=False)
+        self.assertEqual(self.constituent_pdgs(cmd), self.constituent_pdgs(ref))
 
 
 class TestLoopOniaGeneration(unittest.TestCase):
@@ -220,6 +322,46 @@ class TestLoopOniaGeneration(unittest.TestCase):
         me = self.matrix_element('g g > etac(1|1S01) [virt=QCD]')
         self.assertFalse(loop_onia.has_initial_onia(me))
         self.assertEqual(loop_onia.octet_leg(loop_onia.onia_loop_info(me)['onia'][0]), 3)
+
+    def test_constituent_width_warning(self):
+        """A constituent with a nonzero width (here the charm given the top's
+        mdl_WT = 1.4915) is warned about at generation; zero widths are not."""
+        import logging
+
+        class Capture(logging.Handler):
+            def __init__(self):
+                logging.Handler.__init__(self, logging.WARNING)
+                self.messages = []
+
+            def emit(self, record):
+                self.messages.append(record.getMessage())
+
+        def width_warnings():
+            handler = Capture()
+            log = logging.getLogger('cmdprint')
+            log.addHandler(handler)
+            try:
+                self.generate('g g > etac(1|1S01) [virt=QCD]')
+            finally:
+                log.removeHandler(handler)
+            return [m for m in handler.messages if 'nonzero width' in m]
+
+        self.assertEqual(width_warnings(), [])
+        pdict = self.cmd._curr_model.get('particle_dict')
+        width_t = pdict[6].get('width')
+        saved = [(pdict[pdg], pdict[pdg].get('width')) for pdg in (4, -4)]
+        try:
+            for part, _ in saved:
+                part.set('width', width_t)
+            warnings = width_warnings()
+        finally:
+            for part, width in saved:
+                part.set('width', width)
+        self.assertEqual(len(warnings), 1, warnings)
+        self.assertIn('etac(1|1S01)', warnings[0])
+        # the card entry of the width parameter (here the top's)
+        self.assertIn("'DECAY 6 0'", warnings[0])
+        self.assertIn('1.4915', warnings[0])
 
     def test_massless_constituents_are_refused(self):
         cmd = MGCmd.MasterCmd()
@@ -863,6 +1005,32 @@ class TestOniaMadLoopDefaults(unittest.TestCase):
         self.apply({'tirust': True}, card)
         self.assertEqual(str(card['MLReductionLib']), '7')
         self.assertEqual(card['HelicityFilterLevel'], 2)
+
+    def card_defaults(self, has_onia, has_loop_induced):
+        """The card after LoopProcessExporterFortranSA.set_madloop_card_defaults."""
+        exporter = self.Exporter({'tirust': True, 'collier': True})
+        exporter.has_onia = has_onia
+        exporter.has_loop_induced = has_loop_induced
+        cls = loop_exporters.LoopProcessExporterFortranSA
+        for name in ('set_onia_reduction_library', 'set_onia_madloop_defaults',
+                     'set_default_reduction_library'):
+            setattr(exporter, name, getattr(cls, name).__get__(exporter))
+        card = self.card()
+        cls.set_madloop_card_defaults(exporter, card)
+        return card
+
+    def test_loop_induced_with_bound_states(self):
+        """Loop-induced outputs with bound states keep TIRust and the IR poles:
+        the COLLIER default of loop-induced processes (7|6|1, no poles) came
+        after the bound-state defaults and replaced them."""
+        card = self.card_defaults(True, True)
+        self.assertEqual(str(card['MLReductionLib']), '9')
+        self.assertEqual(card['HelicityFilterLevel'], 0)
+        self.assertIs(card['COLLIERComputeIRpoles'], True)
+        # ordinary loop-induced processes keep COLLIER
+        card = self.card_defaults(False, True)
+        self.assertEqual(str(card['MLReductionLib']), '7|6|1')
+        self.assertIs(card['COLLIERComputeIRpoles'], False)
 
 
     def test_extended_precision_default(self):

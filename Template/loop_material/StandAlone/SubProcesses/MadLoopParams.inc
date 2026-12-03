@@ -20,7 +20,7 @@
       integer*8 TIRustCacheMaxBytes
       logical TIRustComputeFinite,UseQPIntegrandForTIRust
       logical PWaveExtendedPrecision
-      real*8 OniaNRQCDScale
+      real*8 OniaNRQCDScale,OniaIRPoleCheckThreshold
       logical OniaNRQCDCounterterm
       logical UseQPIntegrandForNinjaRS
 	  logical COLLIERUseCacheForPoles,COLLIERUseInternalStabilityTest
@@ -37,4 +37,5 @@
      &WriteOutFilters,UseQPIntegrandForNinja,UseQPIntegrandForCutTools,
      &UseQPIntegrandForNinjaRS,TIRustComputeFinite,
      &UseQPIntegrandForTIRust,TIRustCacheMaxBytes,OniaNRQCDScale,
+     &OniaIRPoleCheckThreshold,
      &PWaveExtendedPrecision,OniaNRQCDCounterterm

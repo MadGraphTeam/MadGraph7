@@ -150,8 +150,15 @@ C     they give is reported unstable (H=4, U=0) whatever its accuracy.
 C     With a relative momentum (diagnostic) the integrals are ordinary ones,
 C     and without coloured constituents (leptonia) no QCD loop holds both
 C     constituents of a bound state.
+## if(OniaPwave) {
+C     A P wave: the other libraries also miss the integrals of its doubled
+C     lines (ONIA_PW_DOUBLED, TIRust only) at any relative momentum.
+      IF ((RET_CODE_H.EQ.2.OR.RET_CODE_H.EQ.3)
+     &  .AND.ONIA_THRESHOLD_LOOPS) THEN
+## } else {
       IF ((RET_CODE_H.EQ.2.OR.RET_CODE_H.EQ.3).AND.ALL(QREST.EQ.0D0)
      &  .AND.ONIA_THRESHOLD_LOOPS) THEN
+## }
         LIB=ML_GET_RET_CODE_LIBRARY()
         IF (LIB.NE.9) THEN
           IF (.NOT.WARNED) THEN

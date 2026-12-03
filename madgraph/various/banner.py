@@ -10514,6 +10514,9 @@ class MadLoopParam(ConfigFile):
         # the NRQCD scale OniaNRQCDScale (GeV; negative: times MU_R)
         self.add_param("OniaNRQCDCounterterm", False)
         self.add_param("OniaNRQCDScale", -1.0)
+        # outputs with bound states: check_sa's verdict on the IR poles
+        # against ONIA_IR_POLES (negative: none)
+        self.add_param("OniaIRPoleCheckThreshold", 1.0e-5)
         self.add_param("UseQPIntegrandForCutTools", True)
         self.add_param("COLLIERMode", 1)
         self.add_param("COLLIERComputeUVpoles", True)

@@ -13,8 +13,10 @@
 ################################################################################
 """Validation campaign of the one-loop virtuals of quarkonium processes.
 
-    tools/onia_loop_validate.py --work WORKDIR [--cases NAME ...] [--libs 9 3]
-                                [--npoints 10] [--tirust LIB --tirust-label REV]
+    tools/onia_loop_validate.py --work WORKDIR [--cases NAME|swave|pwave ...]
+                                [--libs 9 3] [--npoints 100] [--jobs N]
+                                [--momenta earlier.json]
+                                [--tirust LIB --tirust-label REV]
                                 --json results.json
 
 Each case is a process of loop_sm_onia generated through the MadGraph CLI and
@@ -23,7 +25,11 @@ its reference: the finite part c0 and the poles c1, c2 of the virtual in
 units of Born * alpha_s/(2 pi) (MadLoop/BLHA normalisation, 't Hooft-Veltman
 scheme, (4 pi)^eps/Gamma(1-eps) (mu^2/Q^2)^eps with Q = mu). Literature
 values in units of alpha_s/pi are doubled. The references and their
-conventions are collected in docs/benchmarkfolder/research/literature.md.
+conventions are collected in docs/benchmarkfolder/research/literature.md
+(full-precision e+ e- values: docs/benchmarkfolder/research/ee_refs).
+The points are deterministic (tools/tirust_benchmark_points.py; the first 10
+of 100 are those of a 10-point run) and saved with the results, with the
+revision of the repository.
 """
 
 import argparse
@@ -91,15 +97,15 @@ CASES = {
     'ee_etac_a': dict(
         process='e+ e- > etac(1|1S01) a / z t t~ b b~ [virt=QCD]', relmom=True, onium_legs=[2],
         colour=1, masses={4: 1.5}, energy=10.58,
-        ref=(2 * -2.573030, 0., 0.), tolerance=1e-6,
-        source='Sang & Chen 0910.4071 C(r) at sqrt(s) = 10.58, m_c = 1.5 '
-               '(literature.md C.1), b and t excluded from the loops'),
+        ref=(2 * -2.5730293715867993, 0., 0.), tolerance=1e-8,
+        source='Sang & Chen 0910.4071 C(r) at sqrt(s) = 10.58, m_c = 1.5, full precision '
+               '(research/ee_refs), b and t excluded from the loops'),
     'ee_psi_etac': dict(
         process='e+ e- > Jpsi(1|3S11) etac(1|1S01) / z t t~ b b~ QED=2 [virt=QCD]',
         masses={4: 1.5}, energy=10.58, mu=3.0,
-        ref=(2 * 12.268210, 0., 0.), tolerance=1e-6,
-        source='Gong & Wang 0712.4220 K1, n_l = 3 decoupling scheme, mu = 2 m_c '
-               '(literature.md C.4), b and t excluded from the loops'),
+        ref=(2 * 12.268210486952683, 0., 0.), tolerance=1e-8,
+        source='Gong & Wang 0712.4220 K1 (appendix A), n_l = 3 decoupling scheme, '
+               'mu = 2 m_c, full precision (research/ee_refs), b and t excluded from the loops'),
     'gg_psi_g': dict(
         process='g g > Jpsi(1|3S11) g [virt=QCD]', energy=20.,
         relmom=True, onium_legs=[2], colour=1,
@@ -113,6 +119,53 @@ CASES = {
         relmom=True, onium_legs=[2], colour=8,
         ref=None, source='poles: arXiv:2402.19221 eq. (217)'),
 }
+
+
+def petrelli_gg(b, c1):
+    """c0, c1, c2 of g g -> P-wave onium at mu = M from Petrelli's B
+    (research/literature.md B.5)."""
+    return (2 * b - CA * PI2 / 3, c1, -2 * CA)
+
+
+# 2 -> 1 processes with one P-wave bound state (TIRust with raised powers);
+# the references are those of the report (docs/benchmarkfolder/scripts/
+# collect.py PWAVE_21), research/pwave_fd/README.md
+PWAVE_CASES = {
+    'aa_chic0': dict(
+        process='a a > chic0(1|3P01) [virt=QCD]',
+        ref=(2 * CF * (PI2 / 4 - 7. / 3), 0., 0.),
+        source='chi_c0 -> gamma gamma: 1511.06288 eq. (7), 2 C_F (pi^2/4 - 7/3)'),
+    'aa_chic2': dict(
+        process='a a > chic2(1|3P21) [virt=QCD]', ref=(-8 * CF, 0., 0.),
+        source='chi_c2 -> gamma gamma: 1511.06288 eq. (8b), -8 C_F'),
+    'gg_chic0': dict(
+        process='g g > chic0(1|3P01) [virt=QCD]',
+        ref=petrelli_gg(CF * (-7. / 3 + PI2 / 4) + CA * (1. / 3 + 5 * PI2 / 12), -9.),
+        source='Petrelli et al. hep-ph/9707223 eq. (126)'),
+    'gg_chic2': dict(
+        process='g g > chic2(1|3P21) [virt=QCD]',
+        ref=petrelli_gg(-4 * CF + CA * (1. / 3 + 5. / 3 * LOG2 + PI2 / 6), -9.),
+        source='Petrelli et al. hep-ph/9707223 eq. (127)'),
+    'gg_3p08': dict(
+        process='g g > Jpsi(1|3P08) [virt=QCD]',
+        ref=petrelli_gg(CF * (-7. / 3 + PI2 / 4) + CA * (2. / 3 + 7 * PI2 / 24), -12.),
+        source='recomputed (onia_fks); Petrelli (130) differs'),
+    'gg_3p28': dict(
+        process='g g > Jpsi(1|3P28) [virt=QCD]',
+        ref=petrelli_gg(-4 * CF + CA * (11. / 12 + 4. / 3 * LOG2 + 5 * PI2 / 12), -12.),
+        source='recomputed (onia_fks); Petrelli (131) differs'),
+    'ag_3p08': dict(
+        process='a g > Jpsi(1|3P08) [virt=QCD]', ref=(3.3575140, -7.5, -3.), tolerance=1e-7,
+        source='2501.04188 H^(1) (8 digits)'),
+    'ag_3p28': dict(
+        process='a g > Jpsi(1|3P28) [virt=QCD]', ref=(10.7171815, -7.5, -3.), tolerance=1e-7,
+        source='2501.04188 H^(1) (8 digits)'),
+    'gg_1p18': dict(
+        process='g g > etac(1|1P18) [virt=QCD]',
+        ref=petrelli_gg(CF * (PI2 / 2 - 5 - 4 * LOG2) + CA * (1 + LOG2 + PI2 / 6), -18.),
+        source='onia_fks (CDR, Larin gamma_5)'),
+}
+ALL_CASES = dict(CASES, **PWAVE_CASES)
 
 
 def coulomb_coefficient(case_colour):
@@ -148,9 +201,12 @@ def relmom_check(name, case, outdir, pdir, masses, v0_point, energy, timeout,
     return res
 
 
-def run_case(name, case, work, libs, npoints, timeout, tirust=None, tirust_label=None):
+def run_case(name, case, work, libs, npoints, timeout, tirust=None, tirust_label=None,
+             momenta=None, revision=None):
     # tirust: another TIRust build (its lib folder) than the pinned one, for
-    # candidate revisions; the output is then regenerated with it
+    # candidate revisions; the output is then regenerated with it.
+    # momenta: the saved points of an earlier run (its 'momenta'), evaluated
+    # instead of new ones
     extra = ['set tirust %s --no_save' % tirust] if tirust else []
     outdir = olc.output_process(case.get('model', 'loop_sm_onia-c_mass'), case['process'],
                                 os.path.join(work, name), extra=extra, regenerate=bool(tirust))
@@ -161,12 +217,16 @@ def run_case(name, case, work, libs, npoints, timeout, tirust=None, tirust_label
     masses = olc.driver_masses(pdir)
     final = masses[2:]
     energy = case.get('energy', 1000.) if len(final) > 1 else final[0]
-    points = olc.points_lib.generate_points(final, count=npoints, energy=energy,
-                                            incoming_masses=tuple(masses[:2]))
-    momenta = [p['momenta'] for p in points]
+    if momenta is None:
+        points = olc.points_lib.generate_points(final, count=npoints, energy=energy,
+                                                incoming_masses=tuple(masses[:2]))
+        momenta = [p['momenta'] for p in points]
+    # the points are saved with the results (JSON floats round-trip exactly),
+    # so that --momenta evaluates the same ones again
     res = dict(name=name, process=case['process'], source=case['source'],
-               reference=case['ref'], masses=masses, energy=energy,
-               mu=case.get('mu'), libs={})
+               reference=case['ref'], tolerance=case.get('tolerance', 1e-8),
+               masses=masses, energy=energy, mu=case.get('mu'), npoints=len(momenta),
+               revision=revision, momenta=momenta, libs={})
     if tirust:
         res['tirust'] = tirust_label or 'unpinned build'
     for lib in libs:
@@ -203,24 +263,77 @@ def run_case(name, case, work, libs, npoints, timeout, tirust=None, tirust_label
     return res
 
 
+def _run_case_job(job):
+    """run_case for a process pool; a failed case is recorded, not raised."""
+    name, kwargs = job
+    try:
+        return run_case(name, ALL_CASES[name], **kwargs)
+    except Exception as error:
+        print('%-12s failed: %s' % (name, str(error)[:200]), flush=True)
+        return dict(name=name, process=ALL_CASES[name]['process'],
+                    status='failed: %s' % str(error)[:500], libs={})
+
+
+def git_revision():
+    import subprocess
+    try:
+        return subprocess.run(['git', 'rev-parse', '--short=10', 'HEAD'], cwd=ROOT,
+                              capture_output=True, text=True).stdout.strip() or None
+    except OSError:
+        return None
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     parser.add_argument('--work', required=True)
-    parser.add_argument('--cases', nargs='+', default=sorted(CASES))
+    parser.add_argument('--cases', nargs='+', default=sorted(CASES),
+                        help='case names; "swave" (the default) and "pwave" stand for '
+                             'the S-wave cases and the 2 -> 1 P-wave cases')
     parser.add_argument('--libs', nargs='+', default=['9'])
-    parser.add_argument('--npoints', type=int, default=10)
+    parser.add_argument('--npoints', type=int, default=100)
+    parser.add_argument('--momenta', help='results JSON of an earlier run: evaluate its '
+                        'saved points (momenta) of each case again')
+    parser.add_argument('--jobs', type=int, default=1,
+                        help='cases evaluated in parallel (each in its own output)')
     parser.add_argument('--timeout', type=float, default=1800)
     parser.add_argument('--tirust', help='lib folder of a TIRust build to use instead of '
                         'the pinned one (set tirust)')
     parser.add_argument('--tirust-label', help='its revision, recorded in the results')
     parser.add_argument('--json', required=True)
     args = parser.parse_args(argv)
-    results = []
+    names = []
     for name in args.cases:
-        results.append(run_case(name, CASES[name], args.work, args.libs,
-                                args.npoints, args.timeout, args.tirust, args.tirust_label))
+        names.extend(sorted(CASES) if name == 'swave' else
+                     sorted(PWAVE_CASES) if name == 'pwave' else [name])
+    unknown = [n for n in names if n not in ALL_CASES]
+    if unknown:
+        parser.error('unknown cases %s' % ', '.join(unknown))
+    saved = {}
+    if args.momenta:
+        saved = dict((r['name'], r['momenta']) for r in json.load(open(args.momenta))
+                     if r.get('momenta'))
+    revision = git_revision()
+    jobs = [(name, dict(work=args.work, libs=args.libs, npoints=args.npoints,
+                        timeout=args.timeout, tirust=args.tirust,
+                        tirust_label=args.tirust_label, momenta=saved.get(name),
+                        revision=revision)) for name in names]
+    results = {}
+
+    def write():
         with open(args.json, 'w') as f:
-            json.dump(results, f, indent=1)
+            json.dump([results[n] for n in names if n in results], f, indent=1)
+
+    if args.jobs <= 1:
+        for job in jobs:
+            results[job[0]] = _run_case_job(job)
+            write()
+    else:
+        from concurrent.futures import ProcessPoolExecutor, as_completed
+        with ProcessPoolExecutor(max_workers=args.jobs) as pool:
+            futures = dict((pool.submit(_run_case_job, job), job[0]) for job in jobs)
+            for future in as_completed(futures):
+                results[futures[future]] = future.result()
+                write()
 
 
 if __name__ == '__main__':

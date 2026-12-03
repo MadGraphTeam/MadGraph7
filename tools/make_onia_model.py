@@ -107,6 +107,23 @@ def particle_pdgs(particles_py):
     return pdgs
 
 
+def session_names(path=None):
+    """{pdg: name} of input/particles_name_default.txt: the names a MadGraph
+    session gives these particles when it imports a model (without
+    -modelname), whatever the model calls them."""
+    path = path or os.path.join(ROOT, 'input', 'particles_name_default.txt')
+    names = {}
+    for line in open(path):
+        args = line.split()
+        if len(args) != 2 or args[0].startswith('#'):
+            continue
+        try:
+            names[int(args[0])] = args[1].lower()
+        except ValueError:
+            continue
+    return names
+
+
 def boundstate_blocks(boundstates_py):
     """Split a boundstates.py into its header (imports) and one block per
     Boundstate(...) assignment: (constituent names, source lines, position
@@ -174,19 +191,24 @@ def make_onia_model(source, destination, boundstates=None, force=False):
         open(objlib, 'a').write(BOUNDSTATE_CLASS)
 
     # boundstates.py: the Fock states whose constituents the model has. The
-    # constituents are matched by PDG code, so a model naming them otherwise
-    # (loop_sm: m-, tt- for mu-, ta-) keeps its leptonia.
+    # constituents are matched by PDG code and named as in a MadGraph session.
+    # The session renames the particles listed in input/particles_name_default.txt
+    # (loop_sm's m-, tt- become mu-, ta-) before it reads the Fock states, so a
+    # constituent takes that name, else the name of the model.
     model_pdgs = particle_pdgs(os.path.join(destination, 'particles.py'))
     model_names = dict((pdg, name) for name, pdg in model_pdgs.items())
     reference_pdgs = reference_pdgs or model_pdgs
+    session = session_names()
+    session_pdgs = dict((name, pdg) for pdg, name in session.items())
     kept = []
     for constituents, text, where in blocks:
         if not constituents:
             continue
-        renamed = [p if p in model_pdgs else model_names.get(reference_pdgs.get(p))
-                   for p in constituents]
-        if None in renamed:
+        pdgs = [reference_pdgs.get(p, session_pdgs.get(p, model_pdgs.get(p)))
+                for p in constituents]
+        if any(pdg not in model_names for pdg in pdgs):
             continue
+        renamed = [session.get(pdg, model_names[pdg]) for pdg in pdgs]
         if renamed != constituents:
             text = rename_constituents(text, where, renamed)
         kept.append(''.join(text) + '\n')
