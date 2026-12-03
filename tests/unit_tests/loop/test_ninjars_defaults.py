@@ -23,7 +23,7 @@ spec = importlib.util.spec_from_file_location('private_default_ninjars_install',
 install = importlib.util.module_from_spec(spec); spec.loader.exec_module(install)
 export_tree = ast.parse((CANDIDATE / 'madgraph/loop/loop_exporters.py').read_text())
 export_class = next(n for n in export_tree.body if isinstance(n, ast.ClassDef) and n.name == 'LoopProcessExporterFortranSA')
-methods = [n for n in export_class.body if isinstance(n, ast.FunctionDef) and n.name in ('finalize', 'set_default_reduction_library')]
+methods = [n for n in export_class.body if isinstance(n, ast.FunctionDef) and n.name in ('finalize', 'set_madloop_card_defaults', 'set_default_reduction_library')]
 optimized_class = next(n for n in export_tree.body if isinstance(n, ast.ClassDef) and n.name == 'LoopProcessOptimizedExporterFortranSA')
 methods.append(next(n for n in optimized_class.body if isinstance(n, ast.FunctionDef) and n.name == 'link_TIR'))
 namespace = {'ninjars_install': install, 'getattr': getattr, 'pjoin': os.path.join, 'banner_mod': banner,
@@ -52,6 +52,7 @@ class NinjaRSDefault(unittest.TestCase):
         owner = SimpleNamespace(has_loop_induced=has_loop_induced,
             tir_available_dict={'ninjars': available}, ninjars_dir=str(self.lib), dir_path=str(directory or self.root / 'output'))
         owner.set_default_reduction_library = MethodType(namespace['set_default_reduction_library'], owner)
+        owner.set_madloop_card_defaults = MethodType(namespace['set_madloop_card_defaults'], owner)
         return owner
 
     def template(self, directory=None, selection=None):

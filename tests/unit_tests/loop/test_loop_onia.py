@@ -334,13 +334,22 @@ class TestLoopOniaGeneration(unittest.TestCase):
                 self.messages.append(record.getMessage())
 
         def width_warnings():
+            # earlier tests of a full run may leave the logger muted
+            # (its level, disabled, or logging.disable): undo for the call
             handler = Capture()
             log = logging.getLogger('cmdprint')
+            saved = (log.level, log.disabled, logging.root.manager.disable)
             log.addHandler(handler)
+            log.setLevel(logging.WARNING)
+            log.disabled = False
+            logging.disable(logging.NOTSET)
             try:
                 self.generate('g g > etac(1|1S01) [virt=QCD]')
             finally:
                 log.removeHandler(handler)
+                log.setLevel(saved[0])
+                log.disabled = saved[1]
+                logging.disable(saved[2])
             return [m for m in handler.messages if 'nonzero width' in m]
 
         self.assertEqual(width_warnings(), [])

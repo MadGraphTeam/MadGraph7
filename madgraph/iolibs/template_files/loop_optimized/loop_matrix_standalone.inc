@@ -1040,6 +1040,9 @@ MP_PS_SET=.FALSE.
 STAB_INDEX=0
 DOING_QP_EVALS=.FALSE.
 EVAL_DONE(1)=.TRUE.
+## if(OniaPwave2 and LoopInduced) {
+CALL %(proc_prefix)sONIA_LI_ROTATED(.FALSE.)
+## }
 DO I=2,MAXSTABILITYLENGTH
   EVAL_DONE(I)=.FALSE.
 ENDDO
@@ -2145,6 +2148,11 @@ C     If some TIR library would not support the loop direction test (they all do
   IF(.NOT.EVAL_DONE(3).AND. ((DOING_QP_EVALS.AND.NRotations_QP.GE.1).OR.((.NOT.DOING_QP_EVALS).AND.NRotations_DP.GE.1)) ) THEN
 	EVAL_DONE(3)=.TRUE.
 	CALL %(proc_prefix)sROTATE_PS(PS,P,1)
+## if(OniaPwave2 and LoopInduced) {
+C	the projected amplitudes of rotated passes are not those of P
+C	(ONIA_IR_POLES keeps those of the unrotated ones, ONIA_LI_COPY)
+	CALL %(proc_prefix)sONIA_LI_ROTATED(.TRUE.)
+## }
 	IF (DOING_QP_EVALS) CALL %(proc_prefix)sMP_ROTATE_PS(MP_PS,MP_P,1)
 ## if(OniaPwaveEP) {
 	IF (.NOT.DOING_QP_EVALS.AND.EP_PS_SET) CALL %(proc_prefix)sEP_ROTATE_PS(EP_PS,EP_P,1)
@@ -2155,6 +2163,11 @@ C     If some TIR library would not support the loop direction test (they all do
   IF(.NOT.EVAL_DONE(4).AND. ((DOING_QP_EVALS.AND.NRotations_QP.GE.2).OR.((.NOT.DOING_QP_EVALS).AND.NRotations_DP.GE.2)) ) THEN
 	EVAL_DONE(4)=.TRUE.
 	CALL %(proc_prefix)sROTATE_PS(PS,P,2)
+## if(OniaPwave2 and LoopInduced) {
+C	the projected amplitudes of rotated passes are not those of P
+C	(ONIA_IR_POLES keeps those of the unrotated ones, ONIA_LI_COPY)
+	CALL %(proc_prefix)sONIA_LI_ROTATED(.TRUE.)
+## }
 	IF (DOING_QP_EVALS) CALL %(proc_prefix)sMP_ROTATE_PS(MP_PS,MP_P,2)
 ## if(OniaPwaveEP) {
 	IF (.NOT.DOING_QP_EVALS.AND.EP_PS_SET) CALL %(proc_prefix)sEP_ROTATE_PS(EP_PS,EP_P,2)
@@ -2164,6 +2177,11 @@ C     If some TIR library would not support the loop direction test (they all do
 
   CALL %(proc_prefix)sROTATE_PS(PS,P,0)
   IF (DOING_QP_EVALS) CALL %(proc_prefix)sMP_ROTATE_PS(MP_PS,MP_P,0)
+## if(OniaPwave2 and LoopInduced) {
+C  the projected amplitudes of rotated passes are not those of P
+C	(ONIA_IR_POLES keeps those of the unrotated ones, ONIA_LI_COPY)
+  CALL %(proc_prefix)sONIA_LI_ROTATED(.FALSE.)
+## }
 ## if(OniaPwaveEP) {
   IF (EP_PS_SET) CALL %(proc_prefix)sEP_ROTATE_PS(EP_PS,EP_P,0)
 ## }

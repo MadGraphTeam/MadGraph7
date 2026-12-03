@@ -5283,7 +5283,7 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
                 if name in ('onia_li_pw2', 'onia_li_pw8'):
                     # check_sa at rest, mu_R = the decaying mass
                     self.check_two_pwave_check_sa_option(outdir, pdir, 0.5 * masses[0],
-                                                         reference)
+                                                         reference, rotations=True)
             hel = onia_loop_check.run_points_hel(pdir, points[:1], mu=masses[0])[0]
             self.assertLess(abs(sum(c['finite'] for c in hel['configs']) / hel['helavg'] /
                                 hel['sum']['finite'] - 1.), 1e-12, proc)
@@ -5296,7 +5296,7 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
         self.assertIn('vanishes by the colour projection', log)
 
     def check_two_pwave_check_sa_option(self, outdir, pdir, mu_l, reference=None,
-                                        ps_point=None):
+                                        ps_point=None, rotations=False):
         """check_sa of an output with two P-wave bound states (check_sa.inc
         of a virtual, check_sa_loop_induced.inc), run without and with
         OniaNRQCDCounterterm, both at OniaNRQCDScale = -0.5 (mu_L = 0.5 MU_R,
@@ -5310,7 +5310,11 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
         evaluates one point (NPSPOINTS = 1; result.dat has the last one);
         with ps_point (the physical momenta), it reads that point from
         PS.input (READPS) instead of its own (RAMBO at 1 TeV for a 2 -> 2
-        process, slow in quadruple precision with bound states)."""
+        process, slow in quadruple precision with bound states). With
+        rotations (loop-induced outputs) MadLoop's stability test also
+        evaluates the point rotated (NRotations_DP 1): the predicted pole and
+        the counterterm use the amplitudes of the unrotated pass
+        (ONIA_LI_ROTATED), so the verdict still passes."""
         import sys
         sys.path.insert(0, pjoin(MG5DIR, 'tools'))
         import onia_loop_check
@@ -5336,7 +5340,8 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
             for included in (False, True):
                 onia_loop_check.set_reduction(outdir, [9], {
                     'OniaNRQCDCounterterm': '.TRUE.' if included else '.FALSE.',
-                    'OniaNRQCDScale': '-0.5d0'})
+                    'OniaNRQCDScale': '-0.5d0',
+                    'NRotations_DP': '1' if rotations else '0'})
                 out = subprocess.run(['./check'], cwd=pdir, stdin=subprocess.DEVNULL,
                                      stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                                      universal_newlines=True, timeout=1800).stdout
@@ -5347,7 +5352,8 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
                         f.read(), format='dict')
         finally:
             onia_loop_check.set_reduction(outdir, [9], {'OniaNRQCDCounterterm': '.FALSE.',
-                                                        'OniaNRQCDScale': '-1.0d0'})
+                                                        'OniaNRQCDScale': '-1.0d0',
+                                                        'NRotations_DP': '0'})
         off, on = res[False], res[True]
         self.assertEqual((off['nrqcd_included'], on['nrqcd_included']), (0., 1.))
         for r in (off, on):
