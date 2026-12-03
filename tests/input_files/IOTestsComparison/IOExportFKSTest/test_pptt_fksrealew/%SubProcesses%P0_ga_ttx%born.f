@@ -1053,11 +1053,23 @@
       INTEGER BORN_CACHE_NFKS
       COMMON /C_BORN_CACHE/ BORN_CACHE_OK, BORN_CACHE_NFKS
       INTEGER SQSOINDEXB
+      INTEGER SQSO_MN(NAMPSO,NAMPSO)
+      LOGICAL SQSO_MN_SET
+      SAVE SQSO_MN, SQSO_MN_SET
+      DATA SQSO_MN_SET /.FALSE./
       INTEGER IJ_VALUES(11)
       DATA IJ_VALUES /1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1/
       DATA DENOM/1/
       DATA (CF(I),I=  1,  1) /4/
       IF (FORCE_IJGLU_ZERO) BORN_CACHE_OK=.FALSE.
+      IF (.NOT.SQSO_MN_SET) THEN
+        DO I = 1, NAMPSO
+          DO J = 1, NAMPSO
+            SQSO_MN(I,J) = SQSOINDEXB(I,J)
+          ENDDO
+        ENDDO
+        SQSO_MN_SET = .TRUE.
+      ENDIF
       JAMP(:,:) = (0D0,0D0)
       JAMPH(:,:,:) = (0D0,0D0)
       BORNS(:,:) =0D0
@@ -1149,7 +1161,7 @@
                 ZTEMP = ZTEMP + CF(CF_INDEX)*JAMP(J,M)
               ENDDO
               DO N = 1, NAMPSO
-                BORNS(2-(1+BACK_HEL*IHEL)/2,SQSOINDEXB(M,N))=BORNS(2            -(1+BACK_HEL*IHEL)/2,SQSOINDEXB(M,N))+ZTEMP            *DCONJG(JAMP(I,N))
+                BORNS(2-(1+BACK_HEL*IHEL)/2,SQSO_MN(M,N))=BORNS(2-(1            +BACK_HEL*IHEL)/2,SQSO_MN(M,N))+ZTEMP*DCONJG(JAMP(I,N)            )
               ENDDO
             ENDDO
           ENDDO
@@ -1171,15 +1183,16 @@
         ANS(1,I) = BORNS(1,I) + BORNS(2,I)
       ENDDO
       DO M = 1, NAMPSO
-        CF_INDEX = 0
-        DO I = 1, NCOLOR
-          ZTEMP = (0.D0,0.D0)
-          DO J = I, NCOLOR
-            CF_INDEX = CF_INDEX +1
-            DO  N = 1, NAMPSO
-              ANS(2,SQSOINDEXB(M,N))= ANS(2,SQSOINDEXB(M,N)) +           CF(CF_INDEX)*(JAMPH(2,J,M)*DCONJG(JAMPH(1,I,N))          +JAMPH(2,I,M)*DCONJG(JAMPH(1,J,N)))
+        DO N = 1, NAMPSO
+          ZTEMP = ANS(2,SQSO_MN(M,N))
+          CF_INDEX = 0
+          DO I = 1, NCOLOR
+            DO J = I, NCOLOR
+              CF_INDEX = CF_INDEX +1
+              ZTEMP = ZTEMP + CF(CF_INDEX)*(JAMPH(2,J,M)          *DCONJG(JAMPH(1,I,N))+JAMPH(2,I,M)*DCONJG(JAMPH(1,J,N)))
             ENDDO
           ENDDO
+          ANS(2,SQSO_MN(M,N)) = ZTEMP
         ENDDO
       ENDDO
       ANS(2,:) = ANS(2,:)/(2D0*DENOM)
@@ -1230,10 +1243,22 @@
       INTEGER STEP_HEL
       LOGICAL COND_IJ
       INTEGER SQSOINDEXB
+      INTEGER SQSO_MN(NAMPSO,NAMPSO)
+      LOGICAL SQSO_MN_SET
+      SAVE SQSO_MN, SQSO_MN_SET
+      DATA SQSO_MN_SET /.FALSE./
       INTEGER IJ_VALUES(11)
       DATA IJ_VALUES /1, 0, 0, 1, 1, 1, 1, 1, 1, 1, 1/
       DATA DENOM/1/
       DATA (CF(I),I=  1,  1) /4/
+      IF (.NOT.SQSO_MN_SET) THEN
+        DO I = 1, NAMPSO
+          DO J = 1, NAMPSO
+            SQSO_MN(I,J) = SQSOINDEXB(I,J)
+          ENDDO
+        ENDDO
+        SQSO_MN_SET = .TRUE.
+      ENDIF
       JAMP(:,:) = (0D0,0D0)
       JAMPH(:,:,:) = (0D0,0D0)
       BORNS(:,:) =0D0
@@ -1299,7 +1324,7 @@
                 ZTEMP = ZTEMP + CF(CF_INDEX)*JAMP(J,M)
               ENDDO
               DO N = 1, NAMPSO
-                BORNS(2-(1+BACK_HEL*IHEL)/2,SQSOINDEXB(M,N))=BORNS(2            -(1+BACK_HEL*IHEL)/2,SQSOINDEXB(M,N))+ZTEMP            *DCONJG(JAMP(I,N))
+                BORNS(2-(1+BACK_HEL*IHEL)/2,SQSO_MN(M,N))=BORNS(2-(1            +BACK_HEL*IHEL)/2,SQSO_MN(M,N))+ZTEMP*DCONJG(JAMP(I,N)            )
               ENDDO
             ENDDO
           ENDDO
@@ -1321,15 +1346,16 @@
         ANS(1,I) = BORNS(1,I) + BORNS(2,I)
       ENDDO
       DO M = 1, NAMPSO
-        CF_INDEX = 0
-        DO I = 1, NCOLOR
-          ZTEMP = (0.D0,0.D0)
-          DO J = I, NCOLOR
-            CF_INDEX = CF_INDEX +1
-            DO  N = 1, NAMPSO
-              ANS(2,SQSOINDEXB(M,N))= ANS(2,SQSOINDEXB(M,N)) +           CF(CF_INDEX)*(JAMPH(2,J,M)*DCONJG(JAMPH(1,I,N))          +JAMPH(2,I,M)*DCONJG(JAMPH(1,J,N)))
+        DO N = 1, NAMPSO
+          ZTEMP = ANS(2,SQSO_MN(M,N))
+          CF_INDEX = 0
+          DO I = 1, NCOLOR
+            DO J = I, NCOLOR
+              CF_INDEX = CF_INDEX +1
+              ZTEMP = ZTEMP + CF(CF_INDEX)*(JAMPH(2,J,M)          *DCONJG(JAMPH(1,I,N))+JAMPH(2,I,M)*DCONJG(JAMPH(1,J,N)))
             ENDDO
           ENDDO
+          ANS(2,SQSO_MN(M,N)) = ZTEMP
         ENDDO
       ENDDO
       ANS(2,:) = ANS(2,:)/(2D0*DENOM)
