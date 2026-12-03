@@ -584,8 +584,11 @@ unstable itself, with a warning on the first such point.
 direction, which leaves the counterterm amplitudes unchanged. Bound-state
 outputs therefore add a counterterm rounding estimate: the double-precision
 accuracy is at least `epsilon sqrt(sum t^2) / |c0|`, over the terms t of the
-counterterm interference (`ONIA_CTSQ` of `loop_matrix.f`). A point beyond
-`MLStabThres` is rescued in quadruple precision, which computes the
+counterterm interference (`ONIA_CTSQ` of `loop_matrix.f`). The terms t are
+taken before the average over the initial spins and colours and the
+identical-particle factor (IDEN), and c0 after it, so the estimate carries
+the factor IDEN (256 for g g); the calibration below includes it. A point
+beyond `MLStabThres` is rescued in quadruple precision, which computes the
 counterterms in quadruple precision too. The estimate is conservative: in the
 comparison below it exceeds the real error by 40 to 6e3.
 
@@ -835,7 +838,11 @@ SLOOPMATRIX itself adds the counterterm with the options of
 
 (`ONIA_NRQCD_CT_INCLUDED()` and `ONIA_NRQCD_SCALE()` return them;
 `SLOOPMATRIX_NRQCD` and `SLOOPMATRIX_THRES_NRQCD` add the counterterm at their
-own MU_L whatever OniaNRQCDCounterterm, which they suspend during their call.)
+own MU_L whatever OniaNRQCDCounterterm, which they suspend during their call.
+The counterterm is that of the result summed over the polarisations: after
+`SLOOPMATRIXHEL`, whose configuration stays selected for later calls, these
+routines add it to one configuration, which is not meaningful. Use them with
+the polarisation sum.)
 
 `check_sa` of both two-P-wave outputs prints, after the matrix element, the
 counterterm at the NRQCD scale of OniaNRQCDScale and the result with it (with

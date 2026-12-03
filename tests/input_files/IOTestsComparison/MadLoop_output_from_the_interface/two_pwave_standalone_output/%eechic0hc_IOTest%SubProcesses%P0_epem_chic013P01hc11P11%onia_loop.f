@@ -13,7 +13,8 @@ C      onto
 C     the bound states as at tree level (arXiv:2510.26773): the colour
 C     projector is in the colour factors, the spin projector is the
 C      sum over
-C     the constituent helicities h weighted by PROJ(h,J_z) (ONIA_PROJ).
+C     the constituent helicities h weighted by PROJ(h,J_z)
+C      (ONIA_LOOP_PROJ).
 C     The projected interference with the Born is MadLoop's ordinary
 C      one
 C     with the Born amplitudes A(h) replaced by the effective Born
@@ -117,7 +118,10 @@ C      ones,
 C     and without coloured constituents (leptonia) no QCD loop holds
 C      both
 C     constituents of a bound state.
-      IF ((RET_CODE_H.EQ.2.OR.RET_CODE_H.EQ.3).AND.ALL(QREST.EQ.0D0)
+C     A P wave: the other libraries also miss the integrals of its
+C      doubled
+C     lines (ONIA_PW_DOUBLED, TIRust only) at any relative momentum.
+      IF ((RET_CODE_H.EQ.2.OR.RET_CODE_H.EQ.3)
      &  .AND.ONIA_THRESHOLD_LOOPS) THEN
       LIB=ML_GET_RET_CODE_LIBRARY()
       IF (LIB.NE.9) THEN
