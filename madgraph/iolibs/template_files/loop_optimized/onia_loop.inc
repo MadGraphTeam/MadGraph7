@@ -5934,14 +5934,27 @@ C     (O,T) (ONIA_LI_COPY of S waves)
       INTEGER T, O
 ## if(OniaPwave2){
 C     (the precision of the projected amplitudes squared last, for the
-C     predicted poles: 1 double, 2 quadruple precision)
+C     predicted poles: 1 double, 2 quadruple precision; and those of the
+C     last unrotated pass, which ONIA_IR_POLES uses: the passes of the
+C     rotation test, ONIA_LI_ROTATED, are not at the point of the call)
       INTEGER LIPREC
       COMMON/%(proc_prefix)sONIA_LI_PREC/LIPREC
+      %(complex_dp_format)s BL0(3,NLOOPAMPS,ONIA_NOTHERS,ONIA_NJZT)
+      COMMON/%(proc_prefix)sONIA_LI_AMPS0/BL0
+      INTEGER LIPREC0
+      LOGICAL ROTATED
+      COMMON/%(proc_prefix)sONIA_LI_ROT/LIPREC0,ROTATED
       LIPREC=1
 ## }
       O=MOD(IP-1,ONIA_NOTHERS)+1
       T=(IP-1)/ONIA_NOTHERS+1
       AMPL(1:3,1:NLOOPAMPS)=SQRT(FACT)*BL(1:3,1:NLOOPAMPS,O,T)
+## if(OniaPwave2){
+      IF (.NOT.ROTATED) THEN
+        BL0(1:3,1:NLOOPAMPS,O,T)=BL(1:3,1:NLOOPAMPS,O,T)
+        LIPREC0=1
+      ENDIF
+## }
       END
 
       SUBROUTINE %(proc_prefix)sMP_ONIA_LI_COPY(IP,AMPL)
@@ -5960,14 +5973,26 @@ C     (O,T) (ONIA_LI_COPY of S waves) in quadruple precision
       INTEGER T, O
 ## if(OniaPwave2){
 C     (the precision of the projected amplitudes squared last, for the
-C     predicted poles: 1 double, 2 quadruple precision)
+C     predicted poles: 1 double, 2 quadruple precision; and those of the
+C     last unrotated pass, ONIA_LI_COPY)
       INTEGER LIPREC
       COMMON/%(proc_prefix)sONIA_LI_PREC/LIPREC
+      %(complex_mp_format)s MPBL0(3,NLOOPAMPS,ONIA_NOTHERS,ONIA_NJZT)
+      COMMON/%(proc_prefix)sMP_ONIA_LI_AMPS0/MPBL0
+      INTEGER LIPREC0
+      LOGICAL ROTATED
+      COMMON/%(proc_prefix)sONIA_LI_ROT/LIPREC0,ROTATED
       LIPREC=2
 ## }
       O=MOD(IP-1,ONIA_NOTHERS)+1
       T=(IP-1)/ONIA_NOTHERS+1
       AMPL(1:3,1:NLOOPAMPS)=SQRT(FACT)*BL(1:3,1:NLOOPAMPS,O,T)
+## if(OniaPwave2){
+      IF (.NOT.ROTATED) THEN
+        MPBL0(1:3,1:NLOOPAMPS,O,T)=BL(1:3,1:NLOOPAMPS,O,T)
+        LIPREC0=2
+      ENDIF
+## }
       END
 
       SUBROUTINE %(proc_prefix)sONIA_LI_RESET()
@@ -5984,6 +6009,21 @@ C     sum over the constituent helicity configurations
       BL=(0D0,0D0)
       MPBL=(0.0E0_16,0.0E0_16)
       END
+
+## if(OniaPwave2){
+      SUBROUTINE %(proc_prefix)sONIA_LI_ROTATED(FLAG)
+C     loop_matrix.f: .TRUE. while it evaluates the point rotated (the
+C     rotation test of the stability check), .FALSE. otherwise.
+C     ONIA_LI_COPY then keeps the projected amplitudes of the unrotated
+C     passes only, for ONIA_IR_POLES and ONIA_NRQCD_CT.
+      IMPLICIT NONE
+      LOGICAL FLAG
+      INTEGER LIPREC0
+      LOGICAL ROTATED
+      COMMON/%(proc_prefix)sONIA_LI_ROT/LIPREC0,ROTATED
+      ROTATED=FLAG
+      END
+## }
 
       INTEGER FUNCTION %(proc_prefix)sONIA_LI_NPROJ()
 C     The number of pairs (O,T) of ONIA_LI_COPY
@@ -6233,12 +6273,14 @@ C     accepted in).
       COMMON/%(proc_prefix)sONIA_LI_FACT/FACT
       %(complex_dp_format)s EPS1(0:3,3), EPS2(0:3,3)
       COMMON/%(proc_prefix)sPW2_EPS/EPS1,EPS2
-      %(complex_dp_format)s BL(3,NLOOPAMPS,ONIA_NOTHERS,ONIA_NJZT)
-      COMMON/%(proc_prefix)sONIA_LI_AMPS/BL
-      %(complex_mp_format)s MPBL(3,NLOOPAMPS,ONIA_NOTHERS,ONIA_NJZT)
-      COMMON/%(proc_prefix)sMP_ONIA_LI_AMPS/MPBL
-      INTEGER LIPREC
-      COMMON/%(proc_prefix)sONIA_LI_PREC/LIPREC
+C     the projected loop amplitudes of the last unrotated pass (ONIA_LI_COPY)
+      %(complex_dp_format)s BL0(3,NLOOPAMPS,ONIA_NOTHERS,ONIA_NJZT)
+      COMMON/%(proc_prefix)sONIA_LI_AMPS0/BL0
+      %(complex_mp_format)s MPBL0(3,NLOOPAMPS,ONIA_NOTHERS,ONIA_NJZT)
+      COMMON/%(proc_prefix)sMP_ONIA_LI_AMPS0/MPBL0
+      INTEGER LIPREC0
+      LOGICAL ROTATED
+      COMMON/%(proc_prefix)sONIA_LI_ROT/LIPREC0,ROTATED
       %(real_dp_format)s P_REST(0:3,NEXTERNAL_PHYS), P(0:3,NEXTERNAL)
       %(real_dp_format)s CMASS(NEXTERNAL), PMASS(NEXTERNAL_PHYS), GMET(0:3), NC
       PARAMETER (NC=3D0)
@@ -6349,12 +6391,12 @@ C     decaying) pairs
       DO O=1,ONIA_NOTHERS
         DO T=1,ONIA_NJZT
 C         the finite part of the projected loop amplitudes, in loop flows
-          IF (LIPREC.EQ.2) THEN
+          IF (LIPREC0.EQ.2) THEN
             DO I=1,NLOOPAMPS
-              AL(I)=CMPLX(MPBL(1,I,O,T),KIND=8)
+              AL(I)=CMPLX(MPBL0(1,I,O,T),KIND=8)
             ENDDO
           ELSE
-            AL(1:NLOOPAMPS)=BL(1,1:NLOOPAMPS,O,T)
+            AL(1:NLOOPAMPS)=BL0(1,1:NLOOPAMPS,O,T)
           ENDIF
           CALL %(proc_prefix)sONIA_COLOUR_FLOWS(PLI_LF_MPTR(1),PLI_LF_MPTR(2)-1,
      &     PLI_LF_MA,PLI_LF_MF,PLI_LF_MC_RE,PLI_LF_MC_IM,PLI_LF_NF(1),AL,JL)

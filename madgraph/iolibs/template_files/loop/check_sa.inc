@@ -32,7 +32,7 @@ C verdict (1 passed, 0 failed, -1 not checked)
       LOGICAL ONIA_POLES_COMPUTED
 ## }
 
-C integer nexternal and number particles (incoming+outgoing) in the me
+C integer nexternal and number particles (incoming+outgoing) in the me 
       INTEGER NEXTERNAL, NINCOMING
 	  PARAMETER (NEXTERNAL=%(nexternal)d,NINCOMING=%(nincoming)d)
 
@@ -352,7 +352,7 @@ C predicts at this point (colour-linked Borns; P -> S and dipole-dipole
 C terms), relative to born*ao2pi. PASSED when the deviation is below
 C OniaIRPoleCheckThreshold (MadLoopParams.dat; negative: no verdict). Not
 C checked when MadLoop does not compute the whole poles (LoopPoleMode 1 to
-C 3, or COLLIER without its IR poles).
+C 3, or COLLIER at LoopPoleMode -1 without its UV or IR poles).
       CALL %(proc_prefix)sONIA_IR_POLES(P,ONIA_PRED)
 ## if(OniaPwave2) {
       IF (ONIA_INCLUDED) ONIA_PRED(1:2)=ONIA_PRED(1:2)+ONIA_CT(2:3)
@@ -371,7 +371,10 @@ C 3, or COLLIER without its IR poles).
       ONIA_DEV=(ABS(ONIA_ML(1)-ONIA_PR(1))+ABS(ONIA_ML(2)-ONIA_PR(2)))
      &  /MAX(1.0d0,ABS(ONIA_PR(1))+ABS(ONIA_PR(2)))
       ONIA_POLES_COMPUTED=(LoopPoleMode.EQ.-1.OR.LoopPoleMode.EQ.0)
-      IF (ANY(MLReductionLib.EQ.7).AND..NOT.COLLIERComputeIRpoles)
+C     (as ML_LOOP_POLE_FLAGS: with LoopPoleMode -1, COLLIER computes the
+C     UV and IR poles only if COLLIERComputeUVpoles and IRpoles are set)
+      IF (LoopPoleMode.EQ.-1.AND.ANY(MLReductionLib.EQ.7).AND.
+     &  (.NOT.COLLIERComputeIRpoles.OR..NOT.COLLIERComputeUVpoles))
      &  ONIA_POLES_COMPUTED=.FALSE.
       IF (ONIA_POLES_COMPUTED.AND.OniaIRPoleCheckThreshold.GE.0.0d0) THEN
         IF (ONIA_DEV.LT.OniaIRPoleCheckThreshold) THEN

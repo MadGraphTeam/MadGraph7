@@ -257,9 +257,14 @@ def run_case(name, case, work, libs, npoints, timeout, tirust=None, tirust_label
             entry['max_pole_deviation'], entry['stable_points'], len(out),
             sorted(set(r['ret_code'] for r in out))), flush=True)
     if case.get('relmom') and res['libs'].get('9', {}).get('status') == 'ok':
-        res['relmom'] = relmom_check(name, case, outdir, pdir, masses,
-                                     res['libs']['9']['points'][0]['finite_norm'],
-                                     energy, timeout)
+        # a failure of this check keeps the results above
+        try:
+            res['relmom'] = relmom_check(name, case, outdir, pdir, masses,
+                                         res['libs']['9']['points'][0]['finite_norm'],
+                                         energy, timeout)
+        except Exception as error:
+            res['relmom_status'] = 'failed: %s' % str(error)[:200]
+            print('%-12s relmom failed: %s' % (name, str(error)[:120]), flush=True)
     return res
 
 

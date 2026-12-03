@@ -10,7 +10,7 @@ states and the loop-induced processes with bound states.
 |---|---|
 | `benchmark.typ`, `style.typ` | the report (Typst 0.15), in the style of the pyAmpliCol one-loop report |
 | `data/*.json` | the tables of the report, written by `scripts/collect.py` |
-| `data/raw/` | the campaign records behind them (`validate.json`, its TIRust column on the pin 6ba4b53 since 2026-11-27; `validate_before_guard.json`, the first three cases before the bound-state reducer guard; `timing/*.json`: changes A to E; `timing_A_B_B2/`: the first three alone; `pwave/`: `pw_check.py` and `ps_term.py` of the P-wave cases, and the J/psi chi_cJ runs; `two_pwave/`: the two-P-wave comparison and runs, and `appb_*` of `research/two_pwave/appendix_b.py` and `research/pwave_fd/unequal_mass.py` against app. B of the two-P-wave manuscript; `validate_tirust*.json`: the J/psi eta_c case on unpinned TIRust builds; `v16all/`: every example rerun on TIRust da7902b + bridge v16, with the 2.5.5 points also in quadruple precision and with the heavy quarks excluded from the loops, and `pinned1c130a81_*`, the validation and 2.5.5 records of the old pin; `pin6ba/`: the pin 6ba4b53, its scratch build script, the v16all campaign on it with `compare_v16.py` against the da7902b records, and the near-threshold g g > Jpsi g points of `onia_fks`), scratch paths replaced by `WORK` |
+| `data/raw/` | the campaign records behind them (`validate.json`: TIRust, 100 saved points per case, at feb08a8fb2 on the pin 6ba4b53, 2026-12-03; `reducers.json`: every library, 10 points; `pwave/validate_pwave21.json`: the 2 -> 1 P waves, 100 saved points; `validate_before_guard.json`, the first three cases before the bound-state reducer guard; `timing/*.json`: changes A to E, timed at 9b466c0e3b on 2026-12-03 (15 pairs, each process on an idle core; `timing_4ba297a911/`: the campaign before); `timing_A_B_B2/`: the first three alone; `pwave/`: `pw_check.py` and `ps_term.py` of the P-wave cases, and the J/psi chi_cJ runs; `two_pwave/`: the two-P-wave comparison and runs, and `appb_*` of `research/two_pwave/appendix_b.py` and `research/pwave_fd/unequal_mass.py` against app. B of the two-P-wave manuscript; `validate_tirust*.json`: the J/psi eta_c case on unpinned TIRust builds; `v16all/`: every example rerun on TIRust da7902b + bridge v16, with the 2.5.5 points also in quadruple precision and with the heavy quarks excluded from the loops, and `pinned1c130a81_*`, the validation and 2.5.5 records of the old pin; `pin6ba/`: the pin 6ba4b53, its scratch build script, the v16all campaign on it with `compare_v16.py` against the da7902b records, and the near-threshold g g > Jpsi g points of `onia_fks`), scratch paths replaced by `WORK` |
 | `scripts/collect.py` | campaign results to `data/*.json` |
 | `research/literature.md` | analytic references and their conventions |
 | `research/perf_audit.md`, `research/perf_audit_results/` | the MadLoop Fortran performance audit |
@@ -30,17 +30,25 @@ TIRust installed (`install tirust`):
 
 ```sh
 source tools/tirust_env.sh
-# validation and reducers: every case, every library, 10 points each
-python3 tools/onia_loop_validate.py --work WORK/validate --libs 9 3 8 6 7 1 \
-    --npoints 10 --timeout 120 --json WORK/validate.json
+# validation: every S-wave case and the 2 -> 1 P waves, TIRust, 100 saved points
+python3 tools/onia_loop_validate.py --work WORK/val --cases swave --libs 9 \
+    --npoints 100 --jobs 11 --json WORK/validate.json
+python3 tools/onia_loop_validate.py --work WORK/val --cases pwave --libs 9 \
+    --npoints 100 --jobs 9 --json WORK/validate_pwave21.json
+# reducers: every S-wave case, every library, 10 points each
+python3 tools/onia_loop_validate.py --work WORK/red --cases swave --libs 9 3 8 6 7 1 \
+    --npoints 10 --timeout 120 --jobs 11 --json WORK/reducers.json
 # timing: one call per process, baseline checkout first (see the report)
 python3 tools/onia_loop_timing.py --root base=BASELINE_CHECKOUT --root cand=. \
     --model loop_sm --process "g g > t t~ [virt=QCD]" --work WORK/gg_ttx \
-    --libs "6|7|1" --npoints 100 --pairs 9 --json WORK/timing/gg_ttx.json
-# the report
+    --libs "6|7|1" --npoints 100 --pairs 15 --json WORK/timing/gg_ttx.json
+# the report (data/raw/ holds the records of the report; copy WORK/*.json there)
 cd docs/benchmarkfolder
-python3 scripts/collect.py --validation WORK/validate.json --reducers WORK/validate.json \
-    --timing WORK/timing --mg255 research/mg255_swave/data --pwave data/raw/pwave \
+python3 scripts/collect.py --validation data/raw/validate.json \
+    --validation-extra data/raw/validate_tirust08cca00.json data/raw/validate_tirustda7902b.json \
+    --reducers data/raw/reducers.json --timing data/raw/timing \
+    --two-pwave data/raw/two_pwave --v16all data/raw/v16all \
+    --mg255 research/mg255_swave/data --pwave data/raw/pwave \
     --decays research/onium_decay/data --loop-induced research/loop_induced/data \
     --git $(git rev-parse --short=10 HEAD) --date YYYY-MM-DD
 typst compile benchmark.typ benchmark.pdf

@@ -28,6 +28,22 @@ import statistics
 HERE = os.path.dirname(os.path.abspath(__file__))
 DATA = os.path.join(os.path.dirname(HERE), 'data')
 
+
+def current_references():
+    """{case: (reference, tolerance)} of tools/onia_loop_validate.py: the
+    deviations of every record, older ones included, are recomputed against
+    them (the e+ e- references were truncated literature values before
+    2026-12-03)."""
+    import sys
+    sys.path.insert(0, os.path.join(os.path.dirname(os.path.dirname(os.path.dirname(HERE))),
+                                    'tools'))
+    try:
+        import onia_loop_validate as olv
+    except Exception:
+        return {}
+    return dict((n, (tuple(c['ref']), c.get('tolerance', 1e-8)))
+                for n, c in olv.ALL_CASES.items() if c.get('ref'))
+
 # Typst math labels of the cases (spectroscopic notation ^(2S+1)L_J^([c]))
 LABELS = {
     'aa_etac': r'gamma gamma -> eta_c thin [""^1 S_0^((1))]',
@@ -51,14 +67,14 @@ REFSHORT = {
     'gg_etac8': 'Petrelli et al. (128)',
     'uu_psi8': 'Petrelli et al. (133) + heavy-quark bubbles',
     'uu_ps': 'Drell–Yan vertex',
-    'ee_etac_a': 'Sang, Chen (C.1)',
-    'ee_psi_etac': 'Gong, Wang (C.4), μ = 2m_c',
+    'ee_etac_a': 'Sang, Chen (C.1), full precision',
+    'ee_psi_etac': 'Gong, Wang (C.4), μ = 2m_c, full precision',
 }
 
 STATUS_LINES = [
     '*S-wave, one bound state* (singlet or octet, any $J$) with elementary particles: the '
-    'analytic $2 -> 1$ and $e^+ e^-$ results reproduced to $10^(-8)$, the published precision '
-    'or MadLoop\'s accuracy estimate (@analytic); $2 -> 2$ poles as predicted, finite parts '
+    'analytic $2 -> 1$ and $e^+ e^-$ results reproduced to $10^(-8)$ or MadLoop\'s accuracy '
+    'estimate at 100 saved points each (@analytic); $2 -> 2$ poles as predicted, finite parts '
     'confirmed by the $v -> 0$ extrapolation of ordinary integrals (@twotwo).',
     '*TIRust in double precision*, stable points in every frame. The other libraries fail '
     'at threshold, not always detected by MadLoop\'s tests: their results are now reported '
@@ -66,15 +82,17 @@ STATUS_LINES = [
     '*TIRust pin `6ba4b53`* (since 2026-11-27, MadGraph7 PR \\#557; before `1c130a81`, @pin6ba): '
     'it has PRs \\#47, \\#55, \\#56 and \\#58. Every point of @analytic and @tab:mg255 is '
     'stable on it, and the examples of @v16all give the same return codes as on da7902b.',
-    '*Two bound states* ($e^+ e^- -> J\\/psi thin eta_c$): stable on the pin, Gong–Wang '
-    'reproduced to its seven digits ($5 dot 10^(-8)$; $b$, $t$ excluded from the loops), '
-    'bit-identical to 08cca00 and da7902b; the old pin refused lanes there (@analytic).',
+    '*Two bound states* ($e^+ e^- -> J\\/psi thin eta_c$): stable on the pin, within '
+    '$5 dot 10^(-9)$ of Gong and Wang\'s $K_1$ at full precision, and equal to it to '
+    '$1.5 dot 10^(-14)$ in quadruple precision ($b$, $t$ excluded from the loops); the old pin '
+    'refused lanes there (@analytic).',
     '*QP rescue and threshold:* the old pin\'s binary128 path refused the threshold lanes, so '
     'such points were reported unstable, not wrong. The pin rescues them, and serves '
     '$g g -> J\\/psi thin g$ just above threshold in double precision (280 points at '
     '3.02–3.8 GeV; @pin6ba).',
-    '*P-wave, one bound state* (@pwave): with TIRust 48958d1 (its PRs now pinned) the $2 -> 1$ '
-    'literature values reproduced to $10^(-12)$, the poles as predicted with the $P -> S$ term '
+    '*P-wave, one bound state* (@pwave): on the pin `6ba4b53` at 100 points the $2 -> 1$ '
+    'literature values reproduced to $10^(-10)$ (the 8-digit $gamma g$ values to their '
+    'precision), the poles as predicted with the $P -> S$ term '
     'of the soft current, also for $u overline(u) -> chi_(c 0) g$ and $g u -> chi_(c 0) u$.',
     '*An S-wave and a P-wave state* ($e^+ e^- -> J\\/psi thin chi_(c J)$, @sp): with TIRust '
     '08cca00 (its PRs now pinned) the poles vanish as predicted, and the angular average of the '
@@ -215,9 +233,23 @@ PERF_NOTE = ('*Where the time goes* (`research/perf_audit.md`, $g g -> t overlin
              'breaks tests that pin full clearing), and the opt-in `-march` builds.')
 
 
-def summarize_validation(cases):
-    out = []
+def failed_records(cases):
+    """tools/onia_loop_validate.py records a case that failed as a whole
+    (no 'source', no libraries): report and skip it."""
+    ok = []
     for c in cases:
+        if 'source' not in c or not c.get('libs'):
+            print('WARNING: case %s failed in the campaign: %s'
+                  % (c.get('name'), c.get('status', 'failed')))
+        else:
+            ok.append(c)
+    return ok
+
+
+def summarize_validation(cases):
+    refs = current_references()
+    out = []
+    for c in failed_records(cases):
         entry = dict(name=c['name'], label=LABELS.get(c['name'], '"%s"' % c['name']),
                      process=c['process'], source=c['source'], reference=c['reference'],
                      ref_short=REFSHORT.get(c['name'], ''),
@@ -239,6 +271,14 @@ def summarize_validation(cases):
                          time_ms=1e3 * statistics.median(p['time'] for p in pts),
                          accuracy=max(p['accuracy'] for p in pts),
                          return_codes=sorted(set(p['ret_code'] for p in pts)))
+            if c['name'] in refs:
+                ref, tol = refs[c['name']]
+                entry.update(reference=list(ref), tolerance=tol, max_deviation=max(
+                    max(abs(p['finite_norm'] - ref[0]) / max(abs(ref[0]), 1.),
+                        abs(p['single_norm'] - ref[1]), abs(p['double_norm'] - ref[2]))
+                    for p in pts))
+            if c.get('revision'):
+                entry['revision'] = c['revision']
         if 'relmom' in c:
             rm = c['relmom']
             entry['relmom'] = dict((lib, dict(intercept=x['intercept'], v0=x['v0'],
@@ -292,7 +332,7 @@ def summarize_reducers(cases):
     libraries other than TIRust), and 'flagged' when MadLoop's own tests
     caught every wrong point."""
     out = []
-    for c in cases:
+    for c in failed_records(cases):
         entry = dict(name=c['name'], label=LABELS.get(c['name'], '"%s"' % c['name']),
                      reference=c['reference'], libs={})
         tirust = c['libs'].get('9', {})
@@ -503,11 +543,18 @@ def summarize_pwave(folder):
             ps_term=[min(t), max(t)], energy=terms[name]['energy'],
             accuracy=max(p['accuracy'] for p in pts))
 
+    # the 2 -> 1 processes at the 100 saved points of tools/onia_loop_validate.py
+    # (--cases pwave, TIRust of the pin), when present; else pw_check_<case>.json
+    v21 = os.path.join(folder, 'validate_pwave21.json')
+    new21 = dict((c['name'], c) for c in json.load(open(v21))) if os.path.isfile(v21) else {}
     two_one = []
     for name, label, ref, source, target in PWAVE_21:
-        pts = load(name)
+        run = new21.get(name, {}).get('libs', {}).get('9', {})
+        pts = run['points'] if run.get('status') == 'ok' else load(name)
         entry = dict(name=name, label=label, reference=list(ref), source=source,
                      target=target, **common(name, pts))
+        if run.get('status') == 'ok':
+            entry['revision'] = new21[name].get('revision')
         entry['max_deviation'] = max(
             max(abs(p['finite_norm'] - ref[0]) / max(abs(ref[0]), 1.),
                 abs(p['single_norm'] - ref[1]), abs(p['double_norm'] - ref[2])) for p in pts)
@@ -714,15 +761,24 @@ def summarize_v16all(folder):
     new = J(folder, 'validate.json')
     old = dict((c['name'], c) for c in J(folder, 'pinned1c130a81_validate.json'))
     a = [(c['libs']['9'], old[c['name']]['libs']['9']) for c in new]
+    names = [c['name'] for c in new]
+    refs = current_references()
 
-    def dev(r):
-        # finite part against the reference, or the poles against the prediction
-        return max(r.get('max_deviation') or 0., r.get('max_pole_deviation') or 0.)
+    def dev(name, r):
+        # finite part against the reference (recomputed against the current
+        # references, at the stable points), or the poles against the prediction
+        d = r.get('max_deviation') or 0.
+        if name in refs and r.get('points'):
+            ref = refs[name][0]
+            d = max([max(abs(p['finite_norm'] - ref[0]) / max(abs(ref[0]), 1.),
+                         abs(p['single_norm'] - ref[1]), abs(p['double_norm'] - ref[2]))
+                     for p in r['points'] if ok(p['ret_code'])] or [0.])
+        return max(d, r.get('max_pole_deviation') or 0.)
     rows.append(dict(key='analytic', processes=len(a), points=sum(len(n['points']) for n, _ in a),
                      stable_before=sum(o['stable_points'] for _, o in a),
                      stable_now=sum(n['stable_points'] for n, _ in a),
-                     dev_before=max(dev(o) for _, o in a if o['stable_points']),
-                     dev_now=max(dev(n) for n, _ in a),
+                     dev_before=max(dev(m, o) for m, (_, o) in zip(names, a) if o['stable_points']),
+                     dev_now=max(dev(m, n) for m, (n, _) in zip(names, a)),
                      moved=max(rel(x['finite'], y['finite']) for n, o in a
                                for x, y in zip(n['points'], o['points'])
                                if ok(x['ret_code']) and ok(y['ret_code']))))
