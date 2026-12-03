@@ -1150,8 +1150,9 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
             except KeyError:
                 continue
             if param.value != 0:
-                logger.warning('The width of PDG %d (a constituent of a bound state of the '
-                               'process, e.g. the top of toponium) has been set to zero.', pdg)
+                logger.warning('For the NRQCD projection of the bound state, the width of %s '
+                               'has been set to zero.',
+                               {6: "the top quark 't'"}.get(pdg, 'PDG %d' % pdg))
                 param.value = 0
 
     def get_model(self):
