@@ -605,78 +605,25 @@ namespace madmatrix
   inline cxtype_v
   cxternary( const bool_v& mask, const cxtype_v& a, const cxtype_v& b )
   {
-#ifdef MADMATRIX_HAS_CPPCXTYPEV_BRK
-    cxtype_v out;
-    //for( int i = 0; i < neppV; i++ ) out[i] = ( mask[i] ? a[i] : b[i] ); // OLD error-prone depends on "cxtype_ref& operator=( cxtype_ref&& c )"
-    for( int i = 0; i < neppV; i++ ) out[i] = cxtype( mask[i] ? a[i] : b[i] );
-    return out;
-#else
-    fptype_v outr = {}; // see #594
-    fptype_v outi = {}; // see #594
-    for( int i = 0; i < neppV; i++ )
-    {
-      outr[i] = ( mask[i] ? a.real()[i] : b.real()[i] );
-      outi[i] = ( mask[i] ? a.imag()[i] : b.imag()[i] );
-    }
-    return cxtype_v( outr, outi );
-#endif
+    return cxtype_v( fpternary( mask, a.real(), b.real() ), fpternary( mask, a.imag(), b.imag() ) );
   }
 
   inline cxtype_v
   cxternary( const bool_v& mask, const cxtype_v& a, const cxtype& b )
   {
-#ifdef MADMATRIX_HAS_CPPCXTYPEV_BRK
-    cxtype_v out;
-    for( int i = 0; i < neppV; i++ ) out[i] = ( mask[i] ? a[i] : b );
-    return out;
-#else
-    fptype_v outr = {}; // see #594
-    fptype_v outi = {}; // see #594
-    for( int i = 0; i < neppV; i++ )
-    {
-      outr[i] = ( mask[i] ? a.real()[i] : b.real() );
-      outi[i] = ( mask[i] ? a.imag()[i] : b.imag() );
-    }
-    return cxtype_v( outr, outi );
-#endif
+    return cxtype_v( fpternary( mask, a.real(), b.real() ), fpternary( mask, a.imag(), b.imag() ) );
   }
 
   inline cxtype_v
   cxternary( const bool_v& mask, const cxtype& a, const cxtype_v& b )
   {
-#ifdef MADMATRIX_HAS_CPPCXTYPEV_BRK
-    cxtype_v out;
-    for( int i = 0; i < neppV; i++ ) out[i] = ( mask[i] ? a : b[i] );
-    return out;
-#else
-    fptype_v outr = {}; // see #594
-    fptype_v outi = {}; // see #594
-    for( int i = 0; i < neppV; i++ )
-    {
-      outr[i] = ( mask[i] ? a.real() : b.real()[i] );
-      outi[i] = ( mask[i] ? a.imag() : b.imag()[i] );
-    }
-    return cxtype_v( outr, outi );
-#endif
+    return cxtype_v( fpternary( mask, a.real(), b.real() ), fpternary( mask, a.imag(), b.imag() ) );
   }
 
   inline cxtype_v
   cxternary( const bool_v& mask, const cxtype& a, const cxtype& b )
   {
-#ifdef MADMATRIX_HAS_CPPCXTYPEV_BRK
-    cxtype_v out;
-    for( int i = 0; i < neppV; i++ ) out[i] = ( mask[i] ? a : b );
-    return out;
-#else
-    fptype_v outr = {}; // see #594
-    fptype_v outi = {}; // see #594
-    for( int i = 0; i < neppV; i++ )
-    {
-      outr[i] = ( mask[i] ? a.real() : b.real() );
-      outi[i] = ( mask[i] ? a.imag() : b.imag() );
-    }
-    return cxtype_v( outr, outi );
-#endif
+    return cxtype_v( fpternary( mask, a.real(), b.real() ), fpternary( mask, a.imag(), b.imag() ) );
   }
 
   /*
