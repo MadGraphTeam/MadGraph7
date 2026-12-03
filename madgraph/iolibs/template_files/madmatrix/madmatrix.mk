@@ -652,9 +652,10 @@ else
     override AVXFLAGS = -march=skylake-avx512 -DMADMATRIX_PVW512 # AVX512 with 512 width (zmm registers)
   endif
 endif
+# HIP's __dadd_rn/__dmul_rn are plain +/*: contraction into FMA breaks CompleXDW error-free ops.
 ifeq ($(FPTYPE),dd)
   ifeq ($(BACKEND),hip)
-    $(error FPTYPE='$(FPTYPE)' (CompleXDW) is not yet validated on BACKEND='$(BACKEND)')
+    GPUFLAGS += -ffp-contract=off
   endif
 endif
 # CompleXDW needs hardware FMA, absent from x86-64 baseline.
