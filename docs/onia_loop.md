@@ -3,7 +3,7 @@
 MadLoop computes the one-loop QCD virtual of processes with S-wave bound
 states (quarkonia, leptonia) in the final state, colour singlets and octets of
 any total angular momentum J, together with elementary particles. A process
-may also have one P-wave bound state (see below), and the bound state may be
+may also have one or two P-wave bound states (see below), and the bound state may be
 the decaying particle (see "Decays"). The bound states are those of the
 tree-level implementation (arXiv:2510.26773, arXiv:2607.26739), projected the
 same way.
@@ -20,6 +20,13 @@ output standalone gg_etac
 `tools/make_onia_model.py models/loop_sm models/loop_sm_onia`, which works for
 other loop UFO models too. The constituents of a bound state must be massive:
 `loop_sm_onia-c_mass` has massive charm, bottom and top (3-flavour scheme).
+Their width must be zero. Tree-level propagators carry the width parameter,
+while loop propagators carry the real mass (there is no complex-mass scheme
+here). With a nonzero width, the infrared poles do not cancel against
+`ONIA_IR_POLES`, and the result depends on the gauge of the external gluons:
+boosts change it, rotations do not. An example is toponium with the top's
+`DECAY 6 1.4915` of the `loop_sm` restrict cards; set `DECAY 6 0` instead.
+Charm and bottom have zero width in `loop_sm_onia`.
 
 The public MadLoop routines (`SLOOPMATRIX`, `SLOOPMATRIX_THRES`) take the
 momenta of the physical process, with one momentum per bound state. The mass
@@ -87,7 +94,9 @@ of rank 7:
   The processes with a jet (rank-7 pentagons) were not rerun on it. With the
   old pin 1c130a81 the virtual was reported unstable.
 - **With the TIRust candidate da7902b and the bridge patch v16** (TIRust PR
-  #71, not yet in MadGraph). It serves every integral of the processes
+  #71, merged into TIRust main as 654045f on 2026-11-28, but not in
+  MadGraph's pin, whose bridge also refuses loops with more than six
+  propagators or rank above 6). It serves every integral of the processes
   below. The earlier candidate 4f1b06c (TIRust main) with the bridge patch v9
   serves `e+ e- > chic0 hc` and `g g > chic0 chic0`, the processes of the
   report's tables.
@@ -162,7 +171,9 @@ Refused with an explanatory error:
 - `[virt=QED]`;
 - massless constituents;
 - the option `loop_color_flows`;
-- a Born with more than one squared split order.
+- a Born with more than one squared split order;
+- polarised bound states (`{T}`, `{L}`, ...; `ONIA_SELECT_JZ` below selects
+  their J_z instead).
 
 ## Loop-induced processes
 
@@ -632,9 +643,10 @@ it at MadLoop's default, 0.
 
 **Precision rescue.** The quadruple-precision rescue improves the physical
 momenta, each bound state on its mass shell, and splits the bound states
-again (`MP_IMPROVE_PS_POINT_PRECISION` of `onia_loop.f`). TIRust's binary128
-path does not yet reduce the threshold integrals, so a point that fails the
-double-precision tests is reported unstable.
+again (`MP_IMPROVE_PS_POINT_PRECISION` of `onia_loop.f`). With the TIRust
+pin 6ba4b53, TIRust's binary128 path reduces the threshold integrals, so a
+point that fails the double-precision tests is rescued in quadruple
+precision. With the old pin 1c130a81 it was reported unstable.
 
 **Diagnostic.** `ONIA_SET_RELATIVE_MOMENTUM(Q)` gives the constituents the
 relative momentum `+-q` in the rest frame of the pair (`--relmom` of

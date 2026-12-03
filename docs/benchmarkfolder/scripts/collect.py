@@ -157,16 +157,6 @@ OPEN_ITEMS = [
     'the true double-precision errors of the $J\\/psi$, $Upsilon$ tail (@stability). A bridge '
     'patch with the gate and the relation tiers together exists; neither is on `onia_loop`\'s '
     'bridge yet, and the tail stays on the pin (@stability-pin).',
-    '*Soft jets:* TIRust refuses the Coulomb triangle and boxes and pentagons with a jet of '
-    '$p_T$ below about 0.05 GeV (charmonium) to 0.9 GeV ($g g -> eta_b\\/Upsilon thin g$); such '
-    'points are reported unstable. TIRust 08edee3 serves them, and MadLoop\'s double precision '
-    'is then silently wrong at the softest: the R2 counterterms of heavy quarks ($M^2$-enhanced; '
-    '22% at a 1.5 MeV gluon with the $10^4$ GeV $b$, $t$ of the comparison, $1.7 dot 10^(-4)$ '
-    'with physical masses), which MadLoop\'s loop-direction test does not vary. Fixed: bound-state '
-    'outputs now estimate the rounding of the counterterm interference and rescue such points in '
-    'quadruple precision (every point right). da7902b serves them too: the $J\\/psi$, $Upsilon$ '
-    'ones are rescued in quadruple precision, the $eta_c$, $eta_b$ ones are within $10^(-5)$ in '
-    'double precision (@v16all).',
     '*FKS integration* on `onia_fks` (its `BinothLHA` can call this virtual, decays '
     'included). The bound-state loop outputs have no Python (f2py) wrapper: `check_sa` and the '
     'points driver of `tools/onia_loop_check.py` only.',
@@ -204,10 +194,14 @@ DECISIONS = [
 
 
 def commits(base):
-    """[sha, subject] of the commits of the branch since `base`, oldest first."""
+    """[sha, subject] of the commits of the branch since `base`, oldest first.
+
+    First parent only: the commits of a merged branch (onia_decay) appear as
+    their merge commit, not as onia_loop's own."""
     import subprocess
     root = os.path.dirname(os.path.dirname(os.path.dirname(HERE)))
-    out = subprocess.run(['git', 'log', '--reverse', '--format=%h|%s', '%s..HEAD' % base],
+    out = subprocess.run(['git', 'log', '--first-parent', '--reverse', '--format=%h|%s',
+                          '%s..HEAD' % base],
                          cwd=root, capture_output=True, text=True).stdout
     return [line.split('|', 1) for line in out.splitlines() if '|' in line]
 

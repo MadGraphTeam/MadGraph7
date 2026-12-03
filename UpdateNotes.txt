@@ -11,21 +11,40 @@ ANNOUNCEMENT:
        model loop_sm_onia (loop_sm with the Fock states of sm_onia; tools/make_onia_model.py
        adds them to any loop UFO model). The constituent loop amplitudes are projected
        through an effective Born per constituent helicity; the threshold integrals are
-       reduced by TIRust (default reduction chain 9|3 for these outputs); the IR poles are
-       predicted from colour-linked projected Borns. 't Hooft-Veltman scheme, Coulomb term
-       dropped at zero relative velocity. Processes without a Born and FKS modes are
-       refused for now. See docs/onia_loop.md and docs/benchmarkfolder.
-   HS: MadLoop: one P-wave bound state per process at one loop ("generate g g >
-       chic0(1|3P01) [virt=QCD]"). The derivative in the relative momentum is computed in
+       reduced by TIRust (default reduction chain 9, TIRust alone, for these outputs; with
+       coloured constituents the results of other libraries are reported unstable at zero
+       relative velocity); the IR poles are predicted from colour-linked projected Borns.
+       't Hooft-Veltman scheme, Coulomb term dropped at zero relative velocity. FKS modes
+       are refused (MadFKS: branch onia_fks); processes without a Born are loop-induced,
+       [sqrvirt=QCD] (below). See docs/onia_loop.md and docs/benchmarkfolder.
+   HS: MadLoop: a P-wave bound state at one loop ("generate g g > chic0(1|3P01)
+       [virt=QCD]"; two P-wave states: next entry). The derivative in the relative momentum is computed in
        dual numbers: dual HELAS and loop vertex routines (ALOHA dual mode, now also for the
        L routines), the loop polynomials with their derivative, and the propagator
        derivatives as tensor integrals with one doubled propagator reduced by TIRust
        (raised propagator powers, new in vendor/tirust: tirust_tensor_evaluate_powers).
        Double and quadruple precision (MP_Dual numbers, aloha mp_dual_variables.f and
        aloha_functions_mp_dual.f; the QP rescue of MadLoop's stability tests). The
-       Coulomb box with a doubled gluon is not yet reduced by TIRust at threshold: such a
-       point is reported unstable in every CTModeRun mode. The pole prediction includes
-       the P -> S pole of the soft current (arXiv:2402.19221, appendix B).
+       Coulomb box with a doubled gluon at threshold needs the TIRust pin 6ba4b53
+       (huashengshao/TIRust #56); with the earlier pin such a point was reported unstable.
+       The pole prediction includes the P -> S pole of the soft current (arXiv:2402.19221,
+       appendix B).
+   HS: MadLoop: two P-wave bound states per process ("generate e+ e- > chic0(1|3P01)
+       hc(1|1P11) [virt=QCD]", "g g > chic0(1|3P01) chic0(1|3P01) [virt=QCD]"; more are
+       refused). The two derivatives and the mixed one come from a Leibniz expansion over
+       four dual components, with the TIRust integrals of a line doubled per state, a
+       tripled line and two doubled lines, in double and quadruple precision.
+       ONIA_IR_POLES adds the P -> S terms of each state and the dipole-dipole exchange of
+       He, Kniehl and Wang (arXiv:1809.07993); ONIA_NRQCD_CT is its MS-bar NRQCD
+       counterterm (options below). The TIRust pin 6ba4b53 serves e+ e- > chic0 hc,
+       g g > chic0 chic0 and u u~ > chic0 Jpsi(1|3P08); processes with a jet need the
+       rank-7 pentagons of TIRust PR #71, which MadGraph's bridge does not serve yet.
+   HS: MadLoop: #PWaveExtendedPrecision in MadLoopParams.dat (default .FALSE.) runs the
+       double-precision passes of an output with one P-wave bound state in 80-bit extended
+       precision (SELECTED_REAL_KIND(18); binary128 where there is no x87 format), with
+       code that madgraph/loop/onia_ep.py derives from the quadruple-precision code. It
+       needs a TIRust installation with extended inputs (raised_power_extended_inputs, not
+       yet in MadGraph's bridge); otherwise the switch is ignored with a warning.
    HS: MadLoop: outputs with bound states put a loop invariant of two massive lines that lies
        within the rounding of its momentum components of its threshold (m_i+m_j)^2 exactly on
        it before a double-precision TIRust call (TIRUST_SNAP_THRESHOLDS): the heavy-quark

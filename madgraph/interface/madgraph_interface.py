@@ -7732,7 +7732,8 @@ This implies that with decay chains:
                 "Bound states are not supported in the '%s' loop mode: MadLoop "
                 "computes the one-loop virtual of processes with a Born, use "
                 "'[virt=QCD]', and the one-loop amplitude squared of loop-induced "
-                "processes (S-wave bound states), '[sqrvirt=QCD]'." % loop_option)
+                "processes (S-wave and at most two P-wave bound states), "
+                "'[sqrvirt=QCD]'." % loop_option)
         others = [o for o in perturbation_couplings if o != 'QCD']
         if others:
             raise self.InvalidCmd(

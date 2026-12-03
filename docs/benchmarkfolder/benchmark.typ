@@ -1382,9 +1382,11 @@ propagators. MadGraph's bridge is unchanged apart from the pin.
   and 370b632: at 1 TeV 75% of the $u overline(u) -> chi_(c 0) thin g$
   points still need the quadruple-precision rescue.
 - *Still outside the pin:* TIRust PR \#71 (da7902b, the rank-7 pentagons
-  without Gram determinants) and the bridge patch v16 (the 80-bit switch,
-  @ep, with the gate and the relation tiers). TIRust main has moved on
-  (PRs \#76, \#77), for a later pin.
+  without Gram determinants; merged into TIRust main as 654045f on
+  2026-11-28) and the bridge patch v16 (the 80-bit switch, @ep, with the
+  gate and the relation tiers). MadGraph's bridge refuses loops with more
+  than six propagators or rank above 6. TIRust main has moved on (PRs \#76,
+  \#77, \#93), for a later pin.
 
 = Stability profiles <stability>
 
