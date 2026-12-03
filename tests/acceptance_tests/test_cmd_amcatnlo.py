@@ -1577,6 +1577,120 @@ class TestOniaFixedOrder(unittest.TestCase):
                                ['req_acc_FO 0.05', 'ebeam1 50', 'ebeam2 50', 'ptj 5', 'etaj 4'])
         self.check(sig, err, ONIA_REF['jpsi8j'][0], ONIA_REF['jpsi8j'][1])
 
+    def test_onia_fo_soft_current_identities(self):
+        """Identities of the P-wave soft current at Born points (born_onia.f,
+        arXiv:2402.19221 sect. 3.1), for g g > chi_c0 g (P[1] -> S[8]) and
+        g g > Jpsi(1|3P08) g (P[8] -> S[1], S[8]) in one output:
+        - colour conservation, sum_K VEC(K) = 0 over the coloured legs (the
+          octet onium included), and transversality, K.VEC(k) = 0;
+        - -g_mu nu TEN^mu nu = sum_S' C_eff(S') BAUX(S');
+        - BAUX(S') = (d_C'/d_C) <O_P>/<O_S'> |M_LO(S')|^2 for J = 0, d_1 =
+          2 N_c and d_8 = N_c^2 - 1 (the colour normalisations of the LDMEs),
+          against the LO standalone S-wave |M|^2 at the same momenta;
+        - the FKS Born (numerical derivative) equals the LO standalone P-wave
+          |M|^2 (dual numbers).
+        Driver: tests/input_files/onia_fks/born_onia_identities.f."""
+        processes = {'chic0': 'g g > chic0(1|3P01) g', 'p08': 'g g > Jpsi(1|3P08) g',
+                     's18': 'g g > Jpsi(1|3S18) g', 's11': 'g g > Jpsi(1|3S11) g'}
+        lines = ['set automatic_html_opening False --no_save',
+                 'set notification_center False --no_save',
+                 'import model sm_onia-c_mass',
+                 'generate %s [real=QCD]' % processes['chic0'],
+                 'add process %s [real=QCD]' % processes['p08'],
+                 'output %s' % self.path]
+        for tag, process in processes.items():
+            lines += ['generate %s' % process,
+                      'output standalone_fortran %s' % pjoin(self.tmpdir, 'sa_' + tag)]
+        open(pjoin(self.tmpdir, 'cmd'), 'w').write('\n'.join(lines) + '\n')
+        interface = MGCmd.MasterCmd()
+        interface.no_notification()
+        interface.exec_cmd('import command %s' % pjoin(self.tmpdir, 'cmd'))
+        card = pjoin(self.path, 'Cards', 'run_card.dat')
+        text = open(card).read()
+        open(card, 'w').write(re.sub(r'^(\s*)\S+(\s*=\s*pdlabel\b)', r'\1nn23nlo\2', text,
+                                     flags=re.M))
+        open(pjoin(self.tmpdir, 'compile'), 'w').write(
+            'set automatic_html_opening False\ncompile FO -f\n')
+        subprocess.run([pjoin(self.path, 'bin', 'aMCatNLO'), pjoin(self.tmpdir, 'compile')],
+                       cwd=self.path, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                       stderr=subprocess.DEVNULL, check=True)
+
+        def ldme(output, pdg):
+            for line in open(pjoin(output, 'Cards', 'onia_card.dat')):
+                words = line.split()
+                if len(words) > 1 and words[0] == str(pdg):
+                    return float(words[1])
+            raise AssertionError('no LDME for %s in %s' % (pdg, output))
+
+        def standalone(tag, momenta):
+            pdir = glob.glob(pjoin(self.tmpdir, 'sa_' + tag, 'SubProcesses', 'P*'))[0]
+            if not os.path.exists(pjoin(pdir, 'check')):
+                subprocess.run(['make'], cwd=pdir, stdout=subprocess.DEVNULL,
+                               stderr=subprocess.DEVNULL, check=True)
+            with open(pjoin(pdir, 'PS.input'), 'w') as fsock:
+                for p in momenta:
+                    fsock.write(' '.join('%.17e' % x for x in p) + '\n')
+            out = subprocess.run(['./check'], cwd=pdir, capture_output=True, text=True).stdout
+            return float(re.search(r'Matrix element\s*=\s*(\S+)', out).group(1).replace('D', 'E'))
+
+        def points(pdir):
+            shutil.copy(pjoin(_pickle_path, 'onia_fks', 'born_onia_identities.f'), pdir)
+            shutil.copy(pjoin(_pickle_path, 'onia_fks', 'born_onia_identities.mk'), pdir)
+            subprocess.run(['make', '-f', 'born_onia_identities.mk', 'born_onia_identities'],
+                           cwd=pdir, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           check=True)
+            out = subprocess.run(['./born_onia_identities'], cwd=pdir, input='3 0\n',
+                                 capture_output=True, text=True).stdout
+            pts = []
+            for line in out.splitlines():
+                w = line.split()
+                if not w:
+                    continue
+                if w[0] == 'POINT':
+                    pts.append(dict(mom={}, vec={}, ten={}, aux=[]))
+                elif not pts:
+                    continue
+                elif w[0] == 'MOM':
+                    pts[-1]['mom'][int(w[1])] = [float(x) for x in w[2:6]]
+                elif w[0] == 'BORN':
+                    pts[-1]['born'] = float(w[1])
+                elif w[0] == 'AUX':
+                    pts[-1]['aux'].append((w[2], float(w[3]), float(w[4])))
+                elif w[0] == 'VEC':
+                    pts[-1]['vec'][int(w[1])] = [float(x) for x in w[2:6]]
+                elif w[0] == 'TEN':
+                    pts[-1]['ten'][int(w[1])] = [float(x) for x in w[2:6]]
+            self.assertEqual(len(pts), 3, pdir)
+            return pts
+
+        def dot(a, b):
+            return a[0] * b[0] - a[1] * b[1] - a[2] * b[2] - a[3] * b[3]
+
+        colour_dim = {'1': 6., '8': 8.}
+        for tag, pdg, pdir, aux_tags in (
+                ('chic0', 10441, 'P0_gg_chic013P01g', {'18': ('s18', 9940003)}),
+                ('p08', 9943003, 'P0_gg_Jpsi13P08g', {'81': ('s11', 443),
+                                                       '88': ('s18', 9940003)})):
+            pts = points(pjoin(self.path, 'SubProcesses', pdir))
+            for pt in pts:
+                momenta = [pt['mom'][k] for k in sorted(pt['mom'])]
+                onium = pt['mom'][3]
+                scale = max(abs(x) for v in pt['vec'].values() for x in v)
+                for mu in range(4):
+                    self.assertLess(abs(sum(v[mu] for v in pt['vec'].values())), 1e-10 * scale)
+                for v in pt['vec'].values():
+                    self.assertLess(abs(dot(onium, v)), 1e-8 * onium[0] * scale)
+                ten = pt['ten']
+                trace = -(ten[0][0] - ten[1][1] - ten[2][2] - ten[3][3])
+                self.assertAlmostEqual(trace / sum(c * b for _, c, b in pt['aux']), 1., delta=1e-10)
+                self.assertAlmostEqual(pt['born'] / standalone(tag, momenta), 1., delta=1e-7)
+                for label, ceff, baux in pt['aux']:
+                    stag, spdg = aux_tags[label]
+                    expected = colour_dim[label[1]] / colour_dim[label[0]] * \
+                        ldme(self.path, pdg) / ldme(pjoin(self.tmpdir, 'sa_' + stag), spdg) * \
+                        standalone(stag, momenta)
+                    self.assertAlmostEqual(baux / expected, 1., delta=1e-9, msg=(tag, label))
+
     def test_onia_fo_leptonium(self):
         """p p > ditauonium(3S1) at NLO: the light-quark form factor"""
         sig, err = self.run_fo('p p > tata(1|3S1) [QCD]', 3.554, ['req_acc_FO 0.01'])
