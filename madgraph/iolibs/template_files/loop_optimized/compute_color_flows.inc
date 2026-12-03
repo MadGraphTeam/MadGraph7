@@ -1240,8 +1240,8 @@ C     improvement (improve_ps.f): the leg absorbing the momentum
 C     conservation residual must not be one of them, otherwise
 C     HELAS can see a ~1e-15 p_T on a leg along z and twist its
 C     helicity frame by a random azimuth. 
-C     DENS_NPOS=0 outside GET_DENSITY (zero-filled common block) = 
-C     no constraint.
+C     DENS_NPOS=0 outside GET_DENSITY (initialised by BLOCK DATA
+C     DENSITY_POS_INIT in improve_ps.f) = no constraint.
 
       INTEGER DENS_NPOS, DENS_POS(NEXTERNAL)
       COMMON/%(proc_prefix)sDENSITY_POS/DENS_NPOS, DENS_POS

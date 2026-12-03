@@ -1,5 +1,19 @@
+      BLOCK DATA DENSITY_POS_INIT
+C     No density legs unless GET_DENSITY fills it. The improve_ps
+C     routines below read DENS_NPOS for every output (FKS V0 dirs,
+C     MatchBox, standalone), but only GET_DENSITY assigns it.
+      IMPLICIT NONE
+      INTEGER    NEXTERNAL
+      PARAMETER (NEXTERNAL=3)
+      INTEGER DENS_NPOS, DENS_POS(NEXTERNAL)
+      COMMON/DENSITY_POS/DENS_NPOS, DENS_POS
+      DATA DENS_NPOS/0/
+      END
+
+
       SUBROUTINE IMPROVE_PS_POINT_PRECISION(KEEP_OFFSHELL_MASS, P)
       IMPLICIT NONE
+      EXTERNAL DENSITY_POS_INIT
 C     
 C     CONSTANTS
 C     
@@ -105,7 +119,9 @@ C     Now restore the precision
         CALL MP_ORIG_IMPROVE_PS_POINT_PRECISION(NEWP,ERRCODE,WARNED)
       ENDIF
       IF (ERRCODE.NE.0) THEN
-        IF (WARNED.LT.20) THEN
+C       ERRCODE=600: ORIG declined since its P1 is a density leg.
+C       Expected fallback to PSMC, so no message and no WARNED count.
+        IF ((ERRCODE.NE.600).AND.(WARNED.LT.20)) THEN
           WRITE(*,*) 'INFO:: Attempting to rescue the precision'
      $     //' improvement with an alternative method.'
           WARNED=WARNED+1
