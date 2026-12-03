@@ -16437,6 +16437,7 @@ class UFO_model_to_mg4(object):
         
         #write the definition of the parameter
         self.create_input()
+        self.intparam_loop_files = []
         self.create_intparam_def(dp=True,mp=False)
         if self.opt['mp']:
             self.create_intparam_def(dp=False,mp=True)
@@ -17040,6 +17041,76 @@ C
         fsock.write(template % masses)                 
         fsock.close()
 
+    # maximal size (in characters of the Fortran expressions) of the
+    # CT-parameter definitions put in one subroutine (and one file), see
+    # create_intparam_loop
+    intparam_loop_size = 20000
+
+    def create_intparam_loop(self, defs, mp=False):
+        """ create [mp_]intparam_loop.f, with the subroutine [mp_]intparam_loop
+        which computes the CT parameters (the parameters updated for the
+        loops) from their definitions defs (Fortran assignments), and
+        [mp_]intparam_loop<n>.f with the subroutines that it calls, each one
+        with at most intparam_loop_size characters of expressions. Several small files compile much faster than the same
+        expressions inlined in the routines of couplings.f, and they can be
+        compiled in parallel. The object files are added to makeinc.inc."""
+
+        prefix = 'mp_' if mp else ''
+        chunks = [[]]
+        size = 0
+        for line in defs:
+            if chunks[-1] and size + len(line) > self.intparam_loop_size:
+                chunks.append([])
+                size = 0
+            chunks[-1].append(line)
+            size += len(line)
+
+        # coupl.inc declares arrays of size VECSIZE_MEMMAX when the output is
+        # vectorised (e.g. loop-induced, vector_size=1): include vector.inc
+        # before it, as in create_couplings_part
+        header = """subroutine %(name)s()
+          use model_object
+          implicit none
+          include \'model_functions.inc\'
+          """
+        if self.vector_size:
+            header += """include \'../vector.inc\'
+          """
+        header += """double precision PI, ZERO
+          parameter  (PI=3.141592653589793d0)
+          parameter  (ZERO=0d0)
+          include \'input.inc\'
+          include \'coupl.inc\'
+          """
+        if mp:
+            header += """%s MP__PI, MP__ZERO
+                         parameter (MP__PI=3.1415926535897932384626433832795e0_16)
+                         parameter (MP__ZERO=0e0_16)
+                         include \'mp_input.inc\'
+                         include \'mp_coupl.inc\'
+                         """ % self.mp_real_format
+
+        names = ['%sintparam_loop%d' % (prefix, i + 1) for i in range(len(chunks))]
+        fsock = self.open('%sintparam_loop.f' % prefix, format='fortran')
+        fsock.writelines("""subroutine %sintparam_loop()
+          implicit none
+          """ % prefix)
+        for name in names:
+            fsock.writelines('call %s()\n' % name)
+        fsock.writelines('end\n')
+        fsock.close()
+        for name, chunk in zip(names, chunks):
+            fsock = self.open('%s.f' % name, format='fortran')
+            fsock.writelines(header % {'name': name})
+            for line in chunk:
+                fsock.writelines(line)
+            fsock.writelines('end\n')
+            fsock.close()
+
+        if not hasattr(self, 'intparam_loop_files'):
+            self.intparam_loop_files = []
+        self.intparam_loop_files += ['%s.o' % n for n in ['%sintparam_loop' % prefix] + names]
+
     def create_intparam_def(self, dp=True, mp=False):
         """ create intparam_definition.inc setting the internal parameters.
         Output the double precision and/or the multiple precision parameters
@@ -17103,14 +17174,25 @@ C
 
         # do not skip the evaluation of these parameters in MP
         if not mp and ct_params: fsock.writelines('if (updateloop) then')
+        ct_defs = []
         for param in ct_params:
             if dp:
-                fsock.writelines("%s = %s\n" % (param.name,
+                ct_defs.append("%s = %s\n" % (param.name,
                                             self.p_to_f.parse(param.expr)))
             elif mp:
-                fsock.writelines("%s%s = %s\n" % (self.mp_prefix,param.name,
+                ct_defs.append("%s%s = %s\n" % (self.mp_prefix,param.name,
                                             self.mp_p_to_f.parse(param.expr)))
-
+        # This file is included in several routines of couplings.f. Long CT
+        # expressions (e.g. the UV counterterms of the EW loop models) are
+        # computed in separate subroutines instead (see create_intparam_loop),
+        # otherwise compiling them in each of those routines takes most of the
+        # compilation time.
+        if sum(len(d) for d in ct_defs) > self.intparam_loop_size:
+            fsock.writelines('call %sintparam_loop()\n' % ('mp_' if mp and not dp else ''))
+            self.create_intparam_loop(ct_defs, mp=mp and not dp)
+        else:
+            for d in ct_defs:
+                fsock.writelines(d)
         if not mp and ct_params: fsock.writelines('endif')
 
         fsock.write_comments("\nDefinition of the EW coupling used in the write out of aqed\n")
@@ -19414,6 +19496,9 @@ c         segments from -DABS(tiny*Ga) to Ga
             couplings_files+=['mp_couplings%s.o' % (i+1) \
                                 for i in range(nb_coup_dep + nb_coup_indep) ]
         text += ' '.join(couplings_files)
+        # CT parameters, see create_intparam_loop
+        if getattr(self, 'intparam_loop_files', None):
+            text += ' ' + ' '.join(self.intparam_loop_files)
         fsock.writelines(text)
         
     def create_param_write(self):
