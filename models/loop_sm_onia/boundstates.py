@@ -2840,11 +2840,6 @@ tata_23p2 = Boundstate(
     texname = 'tata23P2'
 )
 
-
-#=======================================================================
-#  Toponia (madfks_onia: n=1 family, M = 2 m_t = 345.2 GeV, LDME = 1 GeV^(3+2L))
-#=======================================================================
-
 etat_11s01 = Boundstate(
     pdg_code = 661,
     name = 'etat(1|1S01)',
@@ -3114,3 +3109,4 @@ chit2_13s18 = Boundstate(
     ldme = 1.0,
     texname = 'chit213S18'
 )
+

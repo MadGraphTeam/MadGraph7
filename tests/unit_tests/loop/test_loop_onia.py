@@ -35,6 +35,13 @@ import madgraph.models.import_boundstates as import_boundstates
 _model_dir = os.path.join(os.path.abspath(mg_root), 'models')
 
 
+# onia_fks: loop_sm_onia also has the 18 toponium Fock states asked for by the toponium session (REQ-001,
+# 2026-11-30: etat, psit, ht, chit0/1/2, n = 1, constituents t t~), which sm_onia (and so the onia_loop branch)
+# does not have
+N_TOPONIUM = 18
+N_FOCK = 192 + N_TOPONIUM
+
+
 class TestLoopSmOniaModel(unittest.TestCase):
     """models/loop_sm_onia is models/loop_sm plus the Fock states of sm_onia,
     as written by tools/make_onia_model.py."""
@@ -57,7 +64,7 @@ class TestLoopSmOniaModel(unittest.TestCase):
         out = os.path.join(self.tmpdir, 'loop_sm_onia')
         kept, dropped = make_onia_model.make_onia_model(
             self.loop_sm, out, os.path.join(self.loop_sm_onia, 'boundstates.py'))
-        self.assertEqual((kept, dropped), (192, 0))
+        self.assertEqual((kept, dropped), (N_FOCK, 0))
         self.assertEqual(self.tracked_files(out), self.tracked_files(self.loop_sm_onia))
         for name in self.tracked_files(out):
             new = open(os.path.join(out, name)).read().splitlines()
@@ -89,7 +96,7 @@ class TestLoopSmOniaModel(unittest.TestCase):
         names = set(session.get(pdg, name) for name, pdg in pdgs.items())
         header, blocks = make_onia_model.boundstate_blocks(
             os.path.join(self.loop_sm_onia, 'boundstates.py'))
-        self.assertEqual(len(blocks), 192)
+        self.assertEqual(len(blocks), N_FOCK)
         constituents = set(p for c, _, _ in blocks for p in c)
         self.assertTrue(constituents <= names, constituents - names)
         self.assertIn('mu-', constituents)
@@ -128,7 +135,7 @@ class TestLoopSmOniaModel(unittest.TestCase):
         """The Fock states load from the UFO directory, with their quantum
         numbers."""
         states = import_boundstates.get_boundstates_ufo(self.loop_sm_onia)
-        self.assertEqual(len(states), 192)
+        self.assertEqual(len(states), N_FOCK)
         etac = [s for s in states if s.name == 'etac(1|1S01)'][0]
         self.assertEqual((etac.pdg_code, etac.particles, etac.spin, etac.orbital, etac.J,
                           etac.color), (441, ['c', 'c~'], 1, 0, 0, 1))
@@ -189,14 +196,14 @@ class TestLoopSmOniaFockStates(unittest.TestCase):
         cmd.no_notification()
         cmd.exec_cmd('import model loop_sm_onia-c_mass', printcmd=False)
         fock = self.display(cmd, 'fockstates')
-        self.assertIn('Current model contains 192 Fock states:', fock)
+        self.assertIn('Current model contains %d Fock states:' % N_FOCK, fock)
         for name in ('etac(1|1S01)', 'Jpsi(1|3S18)', 'chic0(1|3P01)', 'mumu(1|3S1)'):
             self.assertIn(name, fock.split())
         labels = self.display(cmd, 'boundstates')
         self.assertIn('Bound state labels:', labels)
         self.assertGreater(len([l for l in labels.splitlines()[1:] if l.strip()]), 0)
         pdgs = self.constituent_pdgs(cmd)
-        self.assertEqual(len(pdgs), 192)
+        self.assertEqual(len(pdgs), N_FOCK)
         self.assertEqual([n for n, (_, c) in pdgs.items() if None in c], [])
         self.assertEqual(pdgs['mumu(1|3S1)'][1], (13, -13))
 
@@ -213,7 +220,12 @@ class TestLoopSmOniaFockStates(unittest.TestCase):
         cmd.no_notification()
         cmd.exec_cmd('import model loop_sm', printcmd=False)
         cmd.exec_cmd('add model sm_onia --fock_states_only', printcmd=False)
-        self.assertEqual(self.constituent_pdgs(cmd), self.constituent_pdgs(ref))
+        # without the toponium states of loop_sm_onia, which sm_onia lacks (N_TOPONIUM)
+        ref_pdgs = self.constituent_pdgs(ref)
+        toponium = [n for n, (_, c) in ref_pdgs.items() if sorted(c) == [-6, 6]]
+        self.assertEqual(len(toponium), N_TOPONIUM)
+        self.assertEqual(self.constituent_pdgs(cmd),
+                         dict((n, v) for n, v in ref_pdgs.items() if n not in toponium))
 
 
 class TestLoopOniaGeneration(unittest.TestCase):
