@@ -1790,18 +1790,23 @@ class TestCmdShell2(unittest.TestCase,
         (madmatrix) output, which is what the mg7 output runs. Its custom
         denominator carries the width term i M Gamma, which madmatrix used to
         write as the Python literal '(-0+1j)': the output did not compile.
-        Both drivers evaluate the same RAMBO point, and the mixed-precision
-        madmatrix build is within 1e-6 of the double-precision Fortran one."""
+        Both drivers evaluate the same RAMBO point: the double-precision
+        madmatrix build (FPTYPE=d) agrees with the Fortran one to 1e-10, the
+        default mixed-precision one (FPTYPE=v, which compiles too) to 1e-5:
+        it divides the custom denominator at vertex precision."""
         self.do('import model sm')
         for proc in ('e+ e- > w+{0} w-, w+ > mu+ vm',
                      't > w+{A} b, w+ > ta+ vt'):
             self.do('generate %s' % proc)
-            madmatrix = self._standalone_me('standalone')
+            double = self._standalone_me('standalone', ('FPTYPE=d',))
+            default = self._standalone_me('standalone')
             fortran = self._standalone_me('standalone_fortran')
             self.assertNotEqual(fortran, 0., proc)
-            self.assertAlmostEqual(madmatrix / fortran, 1., delta=1e-6,
-                                   msg='%s: madmatrix %r vs Fortran %r'
-                                   % (proc, madmatrix, fortran))
+            for build, value, delta in (('FPTYPE=d', double, 1e-10),
+                                        ('default', default, 1e-5)):
+                self.assertAlmostEqual(value / fortran, 1., delta=delta,
+                                       msg='%s: madmatrix (%s) %r vs Fortran %r'
+                                       % (proc, build, value, fortran))
 
     def test_fd_polarised_propagator_madmatrix_vs_fortran(self):
         """FD gauge: the polarised propagators (the ordinary FD wavefunction

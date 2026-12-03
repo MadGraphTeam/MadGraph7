@@ -5,10 +5,6 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
-   OM: madmatrix (standalone and mg7 outputs): a polarised massive vector propagator
-       ('w+{0}', 'w+{T}', 'w+{A}', ...) did not compile with the default mixed precision
-       (FPTYPE=v): its denominator q^2 - M^2 + i M W divided a double by single-precision
-       momentum products. It is now built from the momenta in double precision.
    OM: MC@NLO shower on macOS: the split-job histograms could be replaced by the AppleDouble
        ._ files that macOS tar adds for files with extended attributes.
    TH: AmpliCol, a second matrix-element backend of the mg7 output: 'generate p p > j j j
