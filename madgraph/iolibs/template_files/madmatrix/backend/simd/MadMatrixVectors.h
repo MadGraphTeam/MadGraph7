@@ -293,15 +293,12 @@ namespace madmatrix
   inline fptype_v
   fpsqrt( const volatile fptype_v& v ) // volatile fixes #736
   {
-    // See https://stackoverflow.com/questions/18921049/gcc-vector-extensions-sqrt
+    const fptype_v w = v;
+    const bool_v positive = w > 0;
+    const fptype_v safe = positive ? w : fptype_v{} + 1; // fast-math sqrt may be x*rsqrt(x), 0*inf at x == 0
     fptype_v out = {}; // avoid warning 'out' may be used uninitialized: see #594
-    for( int i = 0; i < neppV; i++ )
-    {
-      volatile fptype outi = 0; // volatile fixes #736
-      if( v[i] > 0 ) outi = fpsqrt( (fptype)v[i] );
-      out[i] = outi;
-    }
-    return out;
+    for( int i = 0; i < neppV; i++ ) out[i] = fpsqrt( safe[i] );
+    return positive ? out : fptype_v{}; // 0 in lanes with v <= 0 or NaN
   }
 
   inline fptype_v
@@ -314,11 +311,9 @@ namespace madmatrix
   }
 
   inline bool_v
-  fpsignbit( const fptype_v& v ) // per-lane std::signbit
+  fpsignbit( const fptype_v& v )
   {
-    bool_v out = {};
-    for( int i = 0; i < neppV; i++ ) out[i] = std::signbit( v[i] );
-    return out;
+    return v < 0; // -0.0 not negative, as std::signbit under -ffast-math: no 0/0 in helas at pp == 0
   }
 
   //--------------------------------------------------------------------------
@@ -580,38 +575,31 @@ namespace madmatrix
   //--------------------------------------------------------------------------
 
   // Functions and operators for bool_v (ternary and masks)
+  // Masks are comparison results (0 or -1): gcc selects on mask != 0, clang on the sign bit.
 
 
   inline fptype_v
   fpternary( const bool_v& mask, const fptype_v& a, const fptype_v& b )
   {
-    fptype_v out = {}; // see #594
-    for( int i = 0; i < neppV; i++ ) out[i] = ( mask[i] ? a[i] : b[i] );
-    return out;
+    return mask ? a : b;
   }
 
   inline fptype_v
   fpternary( const bool_v& mask, const fptype_v& a, const fptype& b )
   {
-    fptype_v out = {}; // see #594
-    for( int i = 0; i < neppV; i++ ) out[i] = ( mask[i] ? a[i] : b );
-    return out;
+    return mask ? a : ( fptype_v{} + b );
   }
 
   inline fptype_v
   fpternary( const bool_v& mask, const fptype& a, const fptype_v& b )
   {
-    fptype_v out = {}; // see #594
-    for( int i = 0; i < neppV; i++ ) out[i] = ( mask[i] ? a : b[i] );
-    return out;
+    return mask ? ( fptype_v{} + a ) : b;
   }
 
   inline fptype_v
   fpternary( const bool_v& mask, const fptype& a, const fptype& b )
   {
-    fptype_v out = {}; // see #594
-    for( int i = 0; i < neppV; i++ ) out[i] = ( mask[i] ? a : b );
-    return out;
+    return mask ? ( fptype_v{} + a ) : ( fptype_v{} + b );
   }
 
   inline cxtype_v
