@@ -1058,7 +1058,7 @@ jobs:
         if: ${{ !cancelled() }}
         run: |
             cd $GITHUB_WORKSPACE
-            ./tests/test_manager.py test_add_wgt_calls_pass_all_arguments test_bornsoftvirtual_recomputes_link_borns test_fks_wavefunction_calls_exist_without_loops test_tir_library_paths_are_available_at_runtime LoopCutFlavorTest PartonShowerGaugePropagatorTest test_UFO_fortran_direct_flavor_mask_uses_row_bits test_io_flavour_identifiers test_madmatrix_components test_madmatrix_invariants test_nlo_fo_born_reuse test_nlo_mc_born_partition test_nlo_mc_mapping_cache test_nlo_real_commonlib_once test_nlo_single_lane_preparation -t0
+            ./tests/test_manager.py test_add_wgt_calls_pass_all_arguments test_bornsoftvirtual_recomputes_link_borns test_fks_wavefunction_calls_exist_without_loops test_tir_library_paths_are_available_at_runtime LoopCutFlavorTest PartonShowerGaugePropagatorTest test_UFO_fortran_direct_flavor_mask_uses_row_bits test_io_flavour_identifiers test_madmatrix_components test_madmatrix_invariants test_nlo_fo_born_reuse test_nlo_mc_born_partition test_nlo_mc_mapping_cache test_nlo_real_commonlib_once test_nlo_single_lane_preparation test_create_intparam_loop test_create_intparam_loop_vector -t0
 
       - name: "unittest_loop_madspin_various_uncovered_3"
         if: ${{ !cancelled() }}
