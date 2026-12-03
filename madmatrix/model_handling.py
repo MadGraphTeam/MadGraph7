@@ -4567,11 +4567,11 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
         # rows mode the color flows of hr_row read the amplitude under the
         # same guard (its table is not cleared between pages: once an
         # amplitude is skipped, its stale entry must not be read). The
-        # wavefunction guards are left out of the hr_orig calls (a
-        # wavefunction reaches the color flows only through the amplitudes).
+        # wavefunction masks go on a //HRWF tag after the call, and the recycler
+        # puts all the copies of the wavefunction under one guard with it
+        # (hel_recycle.CppDialect.internal_guard): without them the recycled
+        # block computed every wavefunction of the union at every flavour.
         diag_group_mask, wf_group_mask = self._compute_group_masks(matrix_element)
-        if self.hr_orig:
-            wf_group_mask = {}
 
         def _guard_open(group_mask):
             # Emit the opening of an `if` guard for a non-full grouped mask.
@@ -4604,7 +4604,12 @@ class MadMatrixUFOHelasCallWriter(helas_call_writers.GPUFOHelasCallWriter,
                 call = self.get_wavefunction_call(wf)
                 if call and call[-1] == '\n': call = call[:-1]
                 gmask = wf_group_mask.get(id(wf))
-                if gmask is not None:
+                if gmask is not None and self.hr_orig:
+                    import madgraph.madevent.hel_recycle as hel_recycle
+                    res.append('%s //HRWF flv=%s' % (
+                        call, hel_recycle.CppDialect.flavour_mask_text(
+                            gmask, self.flavour_mask_nwords)))
+                elif gmask is not None:
                     res.append(_guard_open(gmask))
                     res.append(call)
                     res.append('}')
