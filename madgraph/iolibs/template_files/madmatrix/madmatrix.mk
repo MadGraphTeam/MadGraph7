@@ -857,7 +857,13 @@ endif
 # their own so that they build in parallel (see HelRecyclingChunks.h). CPU only:
 # the GPU backend ignores the recycled build, and so does the warm-up probe.
 ifeq ($(GPUCC),)
-ifneq ($(HRPROBE),1)
+ifeq ($(FPTYPE),dd)
+ifneq ($(wildcard HelRecycling.inc),)
+ifeq ($(filter clean cleanall cleancommon cleanallcommon,$(MAKECMDGOALS)),)
+$(info INFO: --hel_recycling is off for FPTYPE=dd: this build of $(notdir $(CURDIR)) is the plain matrix element (see backend/{cpu,simd}/SigmaKin.cc))
+endif
+endif
+else ifneq ($(HRPROBE),1)
 objects_lib += $(patsubst %%.cc,$(BUILDDIR)/%%.o,$(wildcard HelRecyclingChunks_*.cc))
 endif
 # HRMAXMB=<n>: the table size per SIMD page above which the build takes the
