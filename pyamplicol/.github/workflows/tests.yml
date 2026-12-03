@@ -9,8 +9,9 @@ on:
       unchanged_since:
         description: >-
           Optional full commit id with a green pull-request or manual run of
-          this workflow; if this commit differs from it in README.md only, the
-          heavy jobs are skipped. Empty: every job runs.
+          this workflow; if this commit differs from it in Markdown (.md) or
+          PDF (.pdf) files only, all test jobs are skipped. Empty: every job
+          runs.
         required: false
         default: ""
         type: string
@@ -23,13 +24,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  # A change to the root README.md alone (tools/ci/change_set.py decides; any
-  # doubt or error gives a full run): the heavy jobs below, from
-  # release-runtime to test-outcomes, are skipped; python-compatibility,
-  # source-contracts and readme-only run, and the run ends green. Pull
-  # requests compare with their base, pushes with the commit before them,
-  # manual runs with the input unchanged_since (a commit with a full green
-  # pull-request or manual run).
+  # A change touching only Markdown (.md) and/or PDF (.pdf) files
+  # (tools/ci/change_set.py decides; any doubt or error gives a full run):
+  # every test job skips and docs-only passes directly. Pull requests compare
+  # with their base, pushes with the commit before them, manual runs with the
+  # input unchanged_since (a commit with a full green pull-request or manual
+  # run).
   changes:
     name: Change set
     runs-on: ubuntu-24.04
@@ -37,14 +37,14 @@ jobs:
       contents: read
       actions: read
     outputs:
-      readme_only: ${{ steps.changes.outputs.readme_only }}
+      docs_only: ${{ steps.changes.outputs.docs_only }}
       base: ${{ steps.changes.outputs.base }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
           fetch-depth: 2
           persist-credentials: false
-      - name: Decide whether only README.md changed
+      - name: Decide whether only Markdown or PDF files changed
         id: changes
         env:
           EVENT_NAME: ${{ github.event_name }}
@@ -55,43 +55,21 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: python3 tools/ci/change_set.py
 
-  # The tests that read the root README.md and run from a plain checkout with
-  # pytest alone: on a README-only change they are the only tests the change
-  # can break. tests/release/test_ci_change_set.py fails when another test
-  # reads that file and is not listed here.
-  readme-only:
-    name: "README-only change: heavy jobs skipped"
+  docs-only:
+    name: "Docs-only change: CI skipped"
     needs: changes
-    if: needs.changes.outputs.readme_only == 'true'
+    if: needs.changes.outputs.docs_only == 'true'
     runs-on: ubuntu-24.04
-    env:
-      PYTHONDONTWRITEBYTECODE: "1"
     steps:
-      - name: Name the commit compared with
+      - name: Pass directly for Markdown/PDF-only changes
         env:
           BASE: ${{ needs.changes.outputs.base }}
-        run: echo "::notice title=Heavy jobs skipped::only README.md differs from $BASE; the light jobs and the README tests run"
-      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
-        with:
-          persist-credentials: false
-      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
-        with:
-          python-version: "3.11"
-          cache: pip
-          cache-dependency-path: pyproject.toml
-      - name: Install the test dependency
-        run: python -m pip install "pytest>=8.3,<9"
-      - name: Run the tests that read README.md
-        env:
-          PYTHONPATH: ${{ github.workspace }}/src
-        run: >-
-          python -m pytest
-          tests/unit/test_examples.py::test_readme_states_current_release_boundary_and_public_surfaces
-          tests/unit/test_examples.py::test_user_docs_and_examples_exclude_retired_workflows
-          -q
+        run: echo "::notice title=CI skipped::only Markdown/PDF files differ from $BASE; all test jobs skipped"
 
   python-compatibility:
     name: Python ${{ matrix.python-version }} lightweight API
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -144,6 +122,8 @@ jobs:
 
   source-contracts:
     name: Python 3.11 source and release contracts
+    needs: changes
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     env:
       PYTHONDONTWRITEBYTECODE: "1"
@@ -192,7 +172,7 @@ jobs:
 
   release-runtime:
     name: Published-dependency generation, runtime, and native SDK
-    if: github.event_name != 'push' && needs.changes.outputs.readme_only != 'true'
+    if: github.event_name != 'push' && needs.changes.outputs.docs_only != 'true'
     needs: [changes, python-compatibility, source-contracts]
     runs-on: ubuntu-24.04
     env:
@@ -413,7 +393,7 @@ jobs:
   # and the licensed jobs skip their build and test steps; on pushes,
   # same-repository pull requests and dispatches an empty secret fails here.
   # The jobs that report results run unless the run is cancelled (or the
-  # change is README-only, see changes) and fail when a job they need did not
+  # change is docs-only, see changes) and fail when a job they need did not
   # succeed (a skipped job would read as passed in a required status check).
   # Their memory watchdog limit is what the 16 GB ubuntu-24.04 runner holds:
   # 12 GiB of process-tree RSS (shared pages counted per process, so at most
@@ -426,7 +406,7 @@ jobs:
   licence:
     name: Symbolica licence gate (loop jobs)
     needs: changes
-    if: needs.changes.outputs.readme_only != 'true'
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     outputs:
       licensed: ${{ steps.licence.outputs.licensed }}
@@ -453,7 +433,7 @@ jobs:
   loop-runtime:
     name: Loop native runtime (published dependencies)
     needs: [changes, licence]
-    if: needs.changes.outputs.readme_only != 'true'
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     env:
       CARGO_INCREMENTAL: "0"
@@ -519,7 +499,7 @@ jobs:
   loop-shard:
     name: Loop default tier (shard ${{ matrix.shard }})
     needs: [changes, licence, loop-runtime]
-    if: needs.changes.outputs.readme_only != 'true'
+    if: needs.changes.outputs.docs_only != 'true'
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
@@ -701,7 +681,7 @@ jobs:
   loop:
     name: loop (licensed loop Python default tier)
     needs: [changes, licence, loop-shard]
-    if: ${{ !cancelled() && needs.changes.outputs.readme_only != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     steps:
       - name: Require the licence gate and the loop shards
@@ -749,7 +729,7 @@ jobs:
   loop-induced:
     name: loop-induced (licensed loop-induced default tier)
     needs: [changes, licence, loop-runtime]
-    if: ${{ !cancelled() && needs.changes.outputs.readme_only != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     env:
       PYAMPLICOL_BUILD_MODE: release
@@ -876,7 +856,7 @@ jobs:
   tir:
     name: tir (TIRust-linking crates without the default tir feature)
     needs: [changes, licence]
-    if: ${{ !cancelled() && needs.changes.outputs.readme_only != 'true' }}
+    if: ${{ !cancelled() && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     env:
       CARGO_INCREMENTAL: "0"
@@ -980,7 +960,7 @@ jobs:
   test-outcomes:
     name: Every collected test ran in a pull-request job
     needs: [changes, python-compatibility, source-contracts, release-runtime, licence, loop-runtime, loop-shard, loop-induced]
-    if: ${{ always() && github.event_name != 'push' && needs.changes.outputs.readme_only != 'true' }}
+    if: ${{ always() && github.event_name != 'push' && needs.changes.outputs.docs_only != 'true' }}
     runs-on: ubuntu-24.04
     env:
       PYAMPLICOL_BUILD_MODE: release

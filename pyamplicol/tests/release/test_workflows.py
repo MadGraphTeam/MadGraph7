@@ -200,10 +200,10 @@ def test_automatic_tests_cover_generation_config_provenance() -> None:
         "  release-runtime:\n",
         maxsplit=1,
     )[1]
-    # It skips on pushes and on a README-only change (the changes job).
+    # It skips on pushes and on a docs-only change (the changes job).
     assert (
         "    if: github.event_name != 'push' && "
-        "needs.changes.outputs.readme_only != 'true'\n"
+        "needs.changes.outputs.docs_only != 'true'\n"
     ) in runtime_job
     assert (
         "    needs: [changes, python-compatibility, source-contracts]\n"
