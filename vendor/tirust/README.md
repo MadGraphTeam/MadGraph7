@@ -36,8 +36,11 @@ remain unchanged and do not qualify the new source automatically.
 
 ## Numerical contract
 
-The qualified first version accepts one through six propagators and cumulative
-tensor ranks zero through six, ordinary undotted integrals in D=4-2 epsilon.
+The bridge accepts one through seven propagators and cumulative tensor ranks
+zero through seven in D=4-2 epsilon (raised powers through the `_powers`
+entries, where TIRust's direct engine reduces them: since this version also
+at seven propagators). The qualified first version accepted one through six
+propagators and ranks zero through six.
 Shifts are time-first, the metric is (+,-,-,-), and denominators are
 `(q+p_i)^2-m_i^2`. Exact supplied invariants, squared masses with nonpositive
 imaginary parts, and positive real mu squared are required.
@@ -114,6 +117,19 @@ both directions repeat it. With the method choice, Zggg tensors were up to
 4e-14), and forward e+e- > mu+mu- at a scattering angle of 5e-4 was 2.8e-5 off
 while MadLoop reported 1e-15. On MadLoop's Zggg traces the tiers cost about
 5% (check profile) to 22% (default card) more TIRust time per point.
+
+The binary64 pass accepts a lane only if its conditioning, raised to the
+recursion depth, is at least 1e-10 (`DP_GATE`, TIRust's
+`EmbedderOptions::gate`). TIRust's default, 1e-12, admits rounding amplified
+by up to about 1e12. The Gram systems are built from the supplied invariants,
+which every frame and both loop directions share, so MadLoop's checks repeat a
+binary64 error there rather than measure it. With 1e-12, a triangle of
+g g > Upsilon g with a 10 MeV gluon (legs nearly back to back, conditioning
+4.9e-12 at depth 2) was 6e-5 off, and tensors of Zggg's check-profile trace
+were up to 6e-3 off, all returned as successful. With 1e-10 those lanes go to
+the double-double tier, and the largest binary64 error left on the Zggg
+traces is 6e-8. The tighter gate costs about 23% (check profile) to 35%
+(default card) more TIRust time per point; 1e-8 would cost 48% to 64%.
 
 MadLoop's binary64 check pass reads its invariants multiplied by 1 +- 2^-52,
 which moves each by one or two units in its last place. The sign is a fixed
@@ -246,3 +262,73 @@ generated code must only reference them when the metadata advertises them.
 One raised power is the derivative of the integrand in that propagator's
 squared mass. P-wave quarkonium uses it at rank R+1 for the derivative in the
 relative momentum.
+
+### Low words of raised-power results
+
+Installations that advertise `raised_power_low_words: true`
+(`tirust_install.supports_raised_power_low_words(libdir)`) add
+`ml_tirust_evaluate_dp_powers_dd` and the Fortran
+`tirust_tensor_evaluate_powers_dd(n, rank, powers, shifts, invariants, masses,
+mu2, coefs, coefs_lo, route, status, ...)`. They take the arguments of the
+binary64 `tirust_tensor_evaluate_powers` and also return two things:
+- `coefs_lo`, in the shape of `coefs`: per entry, the part of the value that
+  binary64 cannot hold. `coefs + coefs_lo` carries the value of the precision
+  tier that computed it to about 106 bits, for a host that contracts in more
+  than binary64. `coefs` is bit for bit that of
+  `tirust_tensor_evaluate_powers`.
+- `route`: how the result was computed.
+  - `TIRUST_ROUTE_BINARY64` (0): the binary64 pass. `coefs_lo` is zero, and the
+    result is good to binary64 only.
+  - `TIRUST_ROUTE_DOUBLE_DOUBLE` (2), `TIRUST_ROUTE_256` (3) and
+    `TIRUST_ROUTE_512` (4): a precision tier.
+  - `TIRUST_ROUTE_NONE` (5): no result.
+
+Raised-power workspaces keep these low words (TIRust's
+`EmbedderOptions::low_words`). The cost is one subtraction per entry of each
+tier lane, and values and routes are unchanged. Unit powers keep none, so
+their `coefs_lo` is zero.
+
+The tier's value is that of the binary64 inputs as supplied, so
+`coefs + coefs_lo` does not include their rounding. On onia_loop's u u~ >
+chi_c0 g pentagons at 1 TeV (40 calls, both passes), every call went to the
+double-double tier. Against 512 bits on the same inputs, `coefs` alone was
+1.2e-17 to 6.8e-17 off (relative to the tensor's largest entry), and
+`coefs + coefs_lo` was 2.8e-32 to 6.9e-23 off.
+
+### Inputs as hi + lo words
+
+Installations that advertise `raised_power_extended_inputs: true`
+(`tirust_install.supports_raised_power_extended_inputs(libdir)`) add
+`ml_tirust_evaluate_dp_powers_ext` and the Fortran
+`tirust_tensor_evaluate_powers_ext(n, rank, powers, shifts, shifts_lo,
+invariants, invariants_lo, input_bits, masses, mu2, coefs, coefs_lo, route,
+status, ...)`. They take the inputs as hi + lo words:
+- `shifts_lo` and `invariants_lo` are in the shapes of `shifts` and
+  `invariants`;
+- `input_bits` (54 to 106) is the precision that hi + lo carries: 64 for
+  `real(10)` values split as `hi = dble(x)`, `lo = dble(x - hi)`, and 106 for
+  such a split of binary128 values;
+- masses and `mu2` stay binary64 parameters.
+
+A call whose low words are not all zero is never served by the binary64 pass,
+which reads the hi words and decides at binary64 rounding. The precision tiers
+evaluate hi + lo from double-double up
+(TIRust's `TensorWorkspace::reduce_batch_with_low_inputs`) and decide
+relations, thresholds and on-shell conditions at the rounding of
+`input_bits`. An offset that hi + lo resolves is therefore evaluated as such:
+for example, a Coulomb triangle 2^-80 off threshold is at threshold for 64-bit
+inputs, but is refused when declared at 106 bits.
+
+`coefs + coefs_lo` is then the tier's value of the extended inputs, and
+`coefs` its binary64 rounding. `route` is 2, 3 or 4, or 5 if every tier
+refuses. The DP cache keys include the low words. Zero low words give the
+result of `tirust_tensor_evaluate_powers_dd` bit for bit.
+
+The check pass shifts hi + lo by 1 +- 2^-(input_bits - 1), the analogue for
+the declared precision of the binary64 check pass's 2^-52: 2^-63 for 64-bit
+inputs, 2^-105 for 106-bit ones. Its comparison then measures how far the
+extended inputs determine the result. A shift of 2^-52 would be 2048 times the
+rounding of 64-bit inputs: in MadLoop's 80-bit P-wave mode at 1 TeV, the
+reversed pass of u u~ > chi_c0 g was then 3.2e-6 off QP at worst, against
+2.2e-8 for the forward pass. Zero low words keep the binary64 shift with the
+rest of `tirust_tensor_evaluate_powers_dd`'s result.
