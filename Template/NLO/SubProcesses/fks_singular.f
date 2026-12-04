@@ -1321,6 +1321,10 @@ c set --> if they are both equal to -1, consider icol1 and icol2 equal
       logical function momenta_equal(p1,p2)
 c Returns .true. only if the momenta p1 and p2 are equal. To save time,
 c it only checks the 0th and 3rd components (energy and z-direction).
+c A component that is not finite only equals another one that is not
+c finite: such momenta never equal finite ones, but they equal themselves
+c (the groupings of the contributions compare each one with itself).
+      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
       implicit none
       include 'nexternal.inc'
       integer i,j
@@ -1329,7 +1333,14 @@ c it only checks the 0th and 3rd components (energy and z-direction).
       momenta_equal=.true.
       do i=1,nexternal
          do j=0,3,3
-            if (p1(j,i).eq.0d0 .or. p2(j,i).eq.0d0) then
+            if (.not.(ieee_is_finite(p1(j,i)).and.
+     $           ieee_is_finite(p2(j,i)))) then
+               if (ieee_is_finite(p1(j,i)).or.
+     $              ieee_is_finite(p2(j,i))) then
+                  momenta_equal=.false.
+                  return
+               endif
+            elseif (p1(j,i).eq.0d0 .or. p2(j,i).eq.0d0) then
                if (abs(p1(j,i)-p2(j,i)).gt.vtiny) then
                   momenta_equal=.false.
                   return
@@ -4244,10 +4255,16 @@ c is chosen in the pick_unweight_contr() subroutine)
          ict=group_member(i,icontr_picked)
 c Check if the current set of momenta are already available in the
 c momenta_str array. If not, add it. Each slot (k=1: Born-type, k=2:
-c real-emission momenta) is looked up on its own; a slot without
-c momenta gets the label 0.
+c real-emission momenta) is looked up on its own. A real-emission slot
+c without valid momenta (no positive energy, also NaN) gets the label 0:
+c only contributions that are no real emission can have one, since a
+c real emission without valid momenta has no finite weight. The
+c Born-type slot is stored even without valid momenta (the artificial
+c record of special_check_SoftSing after a rejected last phase-space
+c point): lhe_parser.py takes the momenta of every contribution but the
+c real emission from this label, and it builds no event for the label 0.
          do k=1,2
-            if (momenta_m(0,1,k,ict).le.0d0) then
+            if (k.eq.2 .and. .not.(momenta_m(0,1,k,ict).gt.0d0)) then
                momenta_conf(k)=0
                cycle
             endif
@@ -8382,7 +8399,7 @@ c Map the Born descendants back to the real external numbering.
       include 'nexternal.inc'
       include 'run.inc'
       integer ic,dd,i,j
-      double precision c_mu2_r,c_mu2_f,muR,muF,pp(0:3,nexternal)
+      double precision c_mu2_r,c_mu2_f,muR,muF(2),pp(0:3,nexternal)
       if (dd.eq.1) then
          c_mu2_r=scales2(2,ic)
          c_mu2_f=scales2(3,ic)
@@ -8397,7 +8414,7 @@ c need to recompute the scales using the momenta
          call set_ren_scale(pp,muR)
          c_mu2_r=muR**2
          call set_fac_scale(pp,muF)
-         c_mu2_f=muF**2
+         c_mu2_f=muF(1)**2
 c     reset the default dynamical_scale_choice
          dynamical_scale_choice=dyn_scale(1)
       endif
