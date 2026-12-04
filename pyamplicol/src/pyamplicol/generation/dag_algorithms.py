@@ -1079,8 +1079,12 @@ def _closure_totals_from_color_plan(
     color_order_mask_pruning: bool = True,
     ignored_particle_ids: Iterable[int] | None = None,
     ignored_vertex_kinds: Iterable[int] | None = None,
+    color_order_masks: Callable[
+        [CanonicalProcessIR, GenericColorPlan, Model], frozenset[int] | None
+    ] = _lc_color_order_reachable_masks,
 ) -> tuple[CouplingOrders, ...]:
-    """Coupling-order totals of the closures reachable within the limits."""
+    """Coupling-order totals of the closures reachable within the limits.
+    ``color_order_masks`` computes the LC segment masks (a caller may memoise it)."""
 
     color_engine = ColorEngine(color_plan, model)
     full_mask = _labels_mask(leg.label for leg in process_ir.legs)
@@ -1095,7 +1099,7 @@ def _closure_totals_from_color_plan(
         else None
     )
     color_order_reachable_masks = (
-        _lc_color_order_reachable_masks(process_ir, color_plan, model)
+        color_order_masks(process_ir, color_plan, model)
         if color_order_mask_pruning
         else None
     )
@@ -1124,6 +1128,9 @@ def has_model_supported_amplitudes(
     model: Model,
     color_plan: GenericColorPlan,
     max_coupling_orders: Mapping[str, int] | None = None,
+    color_order_masks: Callable[
+        [CanonicalProcessIR, GenericColorPlan, Model], frozenset[int] | None
+    ] = _lc_color_order_reachable_masks,
 ) -> bool:
     """Whether any tree-level closure of the process exists in the model.
 
@@ -1137,6 +1144,7 @@ def has_model_supported_amplitudes(
             model=model,
             color_plan=color_plan,
             max_coupling_orders=max_coupling_orders,
+            color_order_masks=color_order_masks,
         )
     )
 

@@ -153,6 +153,10 @@ from .dag_equivalence import (
     dynamic_color_projection_not_applicable_report,
     project_rectangular_dynamic_color_classes,
 )
+from .dag_ordering import (
+    _known_color_representation,
+    _lc_color_order_reachable_masks,
+)
 from .dag_types import GenericDAG
 from .eager_columnar import (
     EAGER_LOWERING_INPUT_ABI,
@@ -6843,22 +6847,49 @@ class GenerationBackend:
         all_totals: dict[
             int, tuple[CanonicalProcessIR, tuple[dict[str, int], ...]]
         ] = {}
+        # Equal sector tuples share one object, so their cached words are
+        # computed once (the members of a request have few colour plans).
+        shared_sectors: dict[tuple[Any, ...], tuple[Any, ...]] = {}
 
         def color_plan(process: CanonicalProcessIR) -> GenericColorPlan:
             assert model is not None
             found = color_plans.get(id(process))
             if found is None or found[0] is not process:
-                found = color_plans[id(process)] = (
+                plan = build_color_plan(
                     process,
-                    build_color_plan(
-                        process,
-                        color_accuracy=self._color_accuracy,
-                        fold_trace_reflections=(
-                            model.lc_trace_reflection_equivalence_is_proven(process)
-                        ),
+                    color_accuracy=self._color_accuracy,
+                    fold_trace_reflections=(
+                        model.lc_trace_reflection_equivalence_is_proven(process)
                     ),
                 )
+                sectors = shared_sectors.setdefault(plan.sectors, plan.sectors)
+                if sectors is not plan.sectors:
+                    plan = replace(plan, sectors=sectors)
+                found = color_plans[id(process)] = (process, plan)
             return found[1]
+
+        # The LC segment masks read only the labels, their colour
+        # representations and the (shared, kept alive) sectors.
+        order_masks: dict[tuple[object, ...], frozenset[int] | None] = {}
+
+        def color_order_masks(
+            process: CanonicalProcessIR, plan: GenericColorPlan, model: Model
+        ) -> frozenset[int] | None:
+            key = (
+                id(plan.sectors),
+                tuple(
+                    (
+                        leg.label,
+                        None
+                        if leg.outgoing_pdg is None
+                        else _known_color_representation(model, int(leg.outgoing_pdg)),
+                    )
+                    for leg in process.legs
+                ),
+            )
+            if key not in order_masks:
+                order_masks[key] = _lc_color_order_reachable_masks(process, plan, model)
+            return order_masks[key]
 
         def has_diagram(
             process: CanonicalProcessIR, limits: Mapping[str, int] | None
@@ -6875,6 +6906,7 @@ class GenerationBackend:
                 model=model,
                 color_plan=color_plan(process),
                 max_coupling_orders=limits,
+                color_order_masks=color_order_masks,
             )
 
         requests: dict[str, ProcessRequest] = {}
@@ -6905,7 +6937,10 @@ class GenerationBackend:
                     )
                 else:
                     raw = _closure_totals_from_color_plan(
-                        process, model=model, color_plan=color_plan(process)
+                        process,
+                        model=model,
+                        color_plan=color_plan(process),
+                        color_order_masks=color_order_masks,
                     )
                 found = all_totals[id(process)] = (
                     process,

@@ -734,11 +734,11 @@ def _lc_color_order_reachable_masks(
         else:
             singlet_labels.add(leg.label)
 
-    allowed: set[int] = set()
-
     if not colored_labels:
         return frozenset(_nonzero_submasks(full_mask))
 
+    # Every sector is checked before any word is walked: one mismatch
+    # anywhere disables the pruning.
     for sector in color_plan.sectors:
         sector_colored_labels = {
             label for group in sector.coloured_label_groups for label in group
@@ -747,42 +747,44 @@ def _lc_color_order_reachable_masks(
             return None
         if set(sector.singlet_labels) != singlet_labels:
             return None
+
+    bits = {label: 1 << (label - 1) for label in colored_labels}
+    every_mask = (1 << full_mask.bit_count()) - 1
+    allowed: set[int] = set()
+    walked: set[tuple[tuple[int, ...], tuple[int, ...]]] = set()
+    singlet_submasks: dict[tuple[int, ...], tuple[int, ...]] = {}
+    for sector in color_plan.sectors:
+        if len(allowed) == every_mask:
+            # Every non-empty submask is allowed already.
+            break
+        singlets = sector.singlet_labels
+        submasks = singlet_submasks.get(singlets)
+        if submasks is None:
+            submasks = singlet_submasks[singlets] = _submasks_for_labels(singlets)
         # A current of colour singlets alone: on open lines a boson exchanged
         # between them, in a trace or singlet sector a singlet that a
         # colour-identity vertex joins to two gluons (the HEFT H g g with an
         # internal Higgs, g g > z z, g g > h h).
-        for singlet_submask in _submasks_for_labels(sector.singlet_labels):
-            if singlet_submask:
-                allowed.add(singlet_submask)
+        allowed.update(submask for submask in submasks if submask)
         for raw_word in sector.admissible_traversal_words:
-            word = tuple(label for label in raw_word if label in colored_labels)
+            word = tuple(bits[label] for label in raw_word if label in bits)
+            if (word, singlets) in walked:
+                continue
+            walked.add((word, singlets))
+            # Each segment of the word, with any subset of the singlets
+            # (the empty one included), on open lines too.
             for start in range(len(word)):
                 segment_mask = 0
-                for stop in range(start, len(word)):
-                    segment_mask |= 1 << (word[stop] - 1)
-                    allowed.add(segment_mask)
-                    segment_labels = tuple(word[start : stop + 1])
-                    line_singlets = _line_local_singlet_labels_for_segment(
-                        sector,
-                        segment_labels,
-                    )
-                    for singlet_submask in _submasks_for_labels(line_singlets):
-                        allowed.add(segment_mask | singlet_submask)
+                for bit in word[start:]:
+                    segment_mask |= bit
+                    for submask in submasks:
+                        allowed.add(segment_mask | submask)
 
     for label in colored_labels:
         allowed.add(1 << (label - 1))
     for label in singlet_labels:
         allowed.add(1 << (label - 1))
     return frozenset(mask for mask in allowed if mask & full_mask)
-
-
-def _line_local_singlet_labels_for_segment(
-    sector: LCColorSector,
-    colored_segment: Iterable[int],
-) -> tuple[int, ...]:
-    if sector.kind != "open-lines":
-        return sector.singlet_labels
-    return sector.singlet_labels
 
 
 def _submasks_for_labels(labels: Iterable[int]) -> tuple[int, ...]:
