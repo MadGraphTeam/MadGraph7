@@ -4243,14 +4243,16 @@ c is chosen in the pick_unweight_contr() subroutine)
       do i=1,group_size(icontr_picked)
          ict=group_member(i,icontr_picked)
 c Check if the current set of momenta are already available in the
-c momenta_str array. If not, add it.
-         found=.false.
+c momenta_str array. If not, add it. Each slot (k=1: Born-type, k=2:
+c real-emission momenta) is looked up on its own; a slot without
+c momenta gets the label 0.
          do k=1,2
+            if (momenta_m(0,1,k,ict).le.0d0) then
+               momenta_conf(k)=0
+               cycle
+            endif
+            found=.false.
             do j=1,n_mom_conf
-               if (momenta_m(0,1,k,ict).le.0d0) then
-                  momenta_conf(k)=0
-                  cycle
-               endif
                if (momenta_equal(momenta_str(0,1,j),
      &                           momenta_m(0,1,k,ict))) then
                   momenta_conf(k)=j
