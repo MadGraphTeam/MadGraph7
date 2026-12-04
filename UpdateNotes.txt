@@ -73,6 +73,23 @@ ANNOUNCEMENT:
        Drell-Yan unchanged with auto (exactly 4 folds: 2.3-3.8x the CPU for at most 3.4%
        fewer events). negweight_reduction = 0 gives standard MC@NLO (W+jet: 1.61x the
        events of 1).
+   RF: MC@NLO generation cuts: the (1-P)R part of the S events now takes the generation
+       cuts of its Born, like the MC counterterm it stands in for, instead of those of the
+       real emission. Where the Born of an FKS history passes the cuts and its real
+       emission fails them, the real emission is evaluated for the S event only, and no H
+       event is generated (real emission, MC counterterm and G-function replacements).
+       Before, the shower emissions of the S events into configurations that fail the cuts
+       were left uncancelled at O(alpha_s): showered W+jet and Z+jet fell short by up to
+       35% within a few GeV of a 10 GeV jet cut (now 7-9%, the effect of the generation cut
+       beyond NLO), also with MC@NLO-Delta, and were unchanged away from the cut. Negative
+       events for p p > e+ ve j [QCD] with ptj = 10 GeV: 21.3% -> 16.7%, at the same CPU.
+       The sum of the weights, i.e. the reported cross section, now exceeds the fixed-order
+       NLO cross section with the same cuts by the weight of these H events: +14% for W+jet
+       with ptj = 10 GeV, +6% for p p > z{0} j with ptj = 30 GeV. Observables within the
+       generation cuts are unchanged at O(alpha_s). Cuts that regulate a singularity that
+       FKS does not subtract (photon isolation, user cuts in dummy_cuts) still follow the
+       real emission. The reasoning for every contribution is a comment in
+       prepare_native_NLOPS_weights (fks_singular.f).
    TH: AmpliCol, a second matrix-element backend of the mg7 output: 'generate p p > j j j
        [amplicol]' takes colour-ordered matrix elements from pyAmpliCol, alone or mixed with
        madmatrix processes in one output (#291). pyAmpliCol is now part of the repository
