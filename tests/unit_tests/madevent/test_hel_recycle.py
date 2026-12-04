@@ -487,7 +487,10 @@ class TestCppDialect(unittest.TestCase):
         """Recycled, the copies of a masked current go in ONE block, as the
         copies of a masked amplitude do: a guard per copy made each copy three
         statements, which counts against hel_recycling_max and the chunk
-        sizes. Two neighbouring calls with the same mask keep a block each."""
+        sizes. Two neighbouring calls keep a block each. The guard is what the
+        copies' own consumers need (copy_masks), here narrower than the 0x5
+        of the //HRWF tags: FFV1_2 feeds only the 0x1 amplitude and FFV1_1
+        only the 0x4 one."""
         calls = [
             '      ixxxxx<M_ACCESS, W_ACCESS>( momenta, 0., cHel[ihel][0], +1,'
             ' cFlavors[iflavor][0], aloha_obj[0], 0 );',
@@ -530,11 +533,12 @@ class TestCppDialect(unittest.TestCase):
         finally:
             shutil.rmtree(tmpdir)
         lines = [line.strip() for line in text.split('\n') if line.strip()]
-        guard = 'if( ( 0x5ULL >> iflavor ) & 0x1ULL ) {'
+        guards = {'FFV1_2': 'if( ( 0x1ULL >> iflavor ) & 0x1ULL ) {',
+                  'FFV1_1': 'if( ( 0x4ULL >> iflavor ) & 0x1ULL ) {'}
+        self.assertNotIn('if( ( 0x5ULL >> iflavor ) & 0x1ULL ) {', lines)
         # one block per call, each holding its four copies (two helicities of
         # each of its two inputs)
-        self.assertEqual(lines.count(guard), 2)
-        for name in ('FFV1_2', 'FFV1_1'):
+        for name, guard in guards.items():
             first = [i for i, line in enumerate(lines) if line.startswith(name)]
             self.assertEqual(len(first), 4)
             self.assertEqual(lines[first[0] - 1], guard)
@@ -542,6 +546,93 @@ class TestCppDialect(unittest.TestCase):
             self.assertTrue(lines[first[-1] + 1].startswith('}'))
         self.assertNotIn('HRWF', text)
         self.assertEqual(text.count('{'), text.count('}'))
+
+    def test_a_copy_only_masked_amplitudes_read_is_guarded(self):
+        """A helicity copy of a wavefunction whose every consumer is masked is
+        guarded with their mask, even when its call is needed by every flavour
+        (an external, or an untagged internal), as in u c > u c of
+        p p > j j: the leg-3 helicity -1 spinor feeds the t-channel diagram
+        only at the row where that diagram vanishes, and the masked u-channel
+        one otherwise. The other copies of the same call stay unguarded."""
+        calls = [
+            '      ixxxxx<M_ACCESS, W_ACCESS>( momenta, 0., cHel[ihel][0], +1,'
+            ' cFlavors[iflavor][0], aloha_obj[0], 0 );',
+            '      ixxxxx<M_ACCESS, W_ACCESS>( momenta, 0., cHel[ihel][1], +1,'
+            ' cFlavors[iflavor][1], aloha_obj[1], 1 );',
+            '      oxxxxx<M_ACCESS, W_ACCESS>( momenta, 0., cHel[ihel][2], +1,'
+            ' cFlavors[iflavor][2], aloha_obj[2], 2 );',
+            '      oxxxxx<M_ACCESS, W_ACCESS>( momenta, 0., cHel[ihel][3], +1,'
+            ' cFlavors[iflavor][3], aloha_obj[3], 3 );',
+            '      FFV1P0_3<W_ACCESS, CD_ACCESS>( aloha_obj[0], aloha_obj[2], COUPs[2],'
+            ' 1.0, 0., 0., aloha_obj[4] );',
+            '      FFV1_0<W_ACCESS, A_ACCESS, CD_ACCESS>( aloha_obj[1], aloha_obj[3],'
+            ' aloha_obj[4], COUPs[2], 1.0, &amp_fp[0] ); //HRAMP 1 2,2,3',
+            '//HRFOLD 1', 'jamp_sv[0] += amp_sv[0];', '//HRENDFOLD',
+            '      FFV1P0_3<W_ACCESS, CD_ACCESS>( aloha_obj[0], aloha_obj[3], COUPs[2],'
+            ' 1.0, 0., 0., aloha_obj[5] ); //HRWF flv=0x1',
+            '      FFV1_0<W_ACCESS, A_ACCESS, CD_ACCESS>( aloha_obj[1], aloha_obj[2],'
+            ' aloha_obj[5], COUPs[2], 1.0, &amp_fp[0] ); //HRAMP 2 2,2,3 flv=0x1',
+            '//HRFOLD 2', 'jamp_sv[0] += amp_sv[0];', '//HRENDFOLD']
+        hels = [(a, b, c, d) for a in (-1, 1) for b in (-1, 1)
+                for c in (-1, 1) for d in (-1, 1)]
+        good = [(1, 1, 1, 1), (1, -1, -1, 1), (1, -1, 1, -1)]
+        # helicity conservation: diagram 1 vanishes at the second row, 2 at the third
+        bad = [(hels.index((1, -1, -1, 1)) + 1, 1), (hels.index((1, -1, 1, -1)) + 1, 2)]
+        tmpdir = tempfile.mkdtemp()
+        try:
+            orig, tmpl, out = [os.path.join(tmpdir, name)
+                               for name in ('orig.cc', 'tmpl.cc', 'out.cc')]
+            with open(orig, 'w') as fsock:
+                fsock.write('\n'.join(calls) + '\n')
+            with open(tmpl, 'w') as fsock:
+                fsock.write('${helicity_lines}\n//CALLS\n${helas_calls}\n')
+            recycler = hel_recycle.HelicityRecycler(
+                [str(hels.index(h) + 1) for h in good], [], bad,
+                dialect=hel_recycle.CppDialect())
+            recycler.hel_filt = True
+            recycler.amp_splt = False
+            recycler.amp_filt = True
+            recycler.set_input(orig)
+            recycler.set_output(out)
+            recycler.set_template(tmpl)
+            recycler.set_helicity_table(hels)
+            recycler.generate_output_file()
+            with open(out) as fsock:
+                text = fsock.read().split('//CALLS', 1)[1]
+        finally:
+            shutil.rmtree(tmpdir)
+        lines = [line.strip() for line in text.split('\n') if line.strip()]
+        guard = 'if( ( 0x1ULL >> iflavor ) & 0x1ULL ) {'
+        leg2 = [i for i, line in enumerate(lines)
+                if line.startswith('oxxxxx') and 'cFlavors[iflavor][2]' in line]
+        self.assertEqual(len(leg2), 2)
+        plus, minus = sorted(leg2, key=lambda i: '+ -1' in lines[i])
+        self.assertIn('+ -1', lines[minus])
+        self.assertEqual(lines[minus - 1], guard)
+        self.assertTrue(lines[minus + 1].startswith('}'))
+        self.assertNotEqual(lines[plus - 1], guard)
+        # the leg-3 copies are read by the unmasked diagram at some row
+        for i, line in enumerate(lines):
+            if line.startswith('oxxxxx') and 'cFlavors[iflavor][3]' in line:
+                self.assertNotEqual(lines[i - 1], guard)
+        # the masked current keeps its guard, the unmasked one has none
+        currents = [i for i, line in enumerate(lines) if line.startswith('FFV1P0_3')]
+        self.assertEqual(len(currents), 2)
+        for i in currents:
+            slot = re.findall(r'aloha_obj\[\d+\]', lines[i])[-1]
+            masked = any(line.startswith('FFV1_0') and 'flv=0x1' in line and slot in line
+                         for line in lines)
+            self.assertEqual(lines[i - 1] == guard, masked)
+        self.assertEqual(text.count('{'), text.count('}'))
+
+    def test_the_fortran_dialect_guards_no_copy(self):
+        """A language without flavour masks (the base Dialect, Fortran) gets
+        no guard from copy_masks."""
+        self.assertIsNone(hel_recycle.Dialect().amplitude_flavour_mask(
+            self.AMPLITUDE + ' //HRAMP 2 2,2,3 flv=0x1'))
+        self.assertIsNone(hel_recycle.Dialect().copy_guard(0x1, 1))
+        self.assertEqual(self.dialect.copy_guard(0x1, 1),
+                         'if( ( 0x1ULL >> iflavor ) & 0x1ULL ) {')
 
     def test_join_calls_leaves_no_empty_block(self):
         """The block of a guarded call opens at its first surviving copy and
