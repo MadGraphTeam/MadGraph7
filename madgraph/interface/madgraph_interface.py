@@ -4793,7 +4793,7 @@ This implies that with decay chains:
                                                 " coupling orders constraints.")                    
             else:
                 line, backend = split_backend_line(line)
-                if backend and self.has_fock_state(self.split_arg(line)):
+                if backend and self.line_has_bound_state(line):
                     # (before extract_process, which would add every
                     # combination of Fock states but the last)
                     raise self.InvalidCmd(
@@ -4802,6 +4802,12 @@ This implies that with decay chains:
                         "it." % backend)
                 myprocdef = self.extract_process(line, proc_number=nb_proc)
                 set_process_gauge(myprocdef, self.process_gauge_tag())
+                if backend and self.procdef_has_onium(myprocdef):
+                    # (a spelling line_has_bound_state did not foresee)
+                    raise self.InvalidCmd(
+                        "[%s] does not handle bound states (it would compute "
+                        "the open heavy quarks): generate the process without "
+                        "it." % backend)
                 if backend:
                     self.add_backend_process(myprocdef, backend, warning_duplicate)
                     self._line_ranges.append((first_amp, first_amp, False))
@@ -4992,6 +4998,7 @@ This implies that with decay chains:
             # a bare onium label adds a process definition per combination
             # of Fock states
             nb_defs, nb_ranges = len(self._curr_proc_defs), len(self._line_ranges)
+            npwave = list(aloha.npwave)
             with misc.TMP_variable(self, '_curr_model', model), \
                  misc.TMP_variable(self, '_line_gauge', gauge), \
                  misc.TMP_variable(self, '_auto_gauge_replay', True):
@@ -5005,6 +5012,7 @@ This implies that with decay chains:
                 del self._curr_amps[nb_amps:]
                 del self._curr_proc_defs[nb_defs:]
                 del self._line_ranges[nb_ranges:]
+                aloha.npwave = npwave
                 raise self.InvalidCmd('--gauge=FD: the FD gauge is not available '
                     'for this process (spin above one or bound state).')
         if not self._auto_gauge_replay:
@@ -10130,6 +10138,15 @@ This implies that with decay chains:
             "fixed_extra_scale / mue_ref_fixed / mue_over_ref say. Only alpha_s "
             "runs. Use 'output madevent' to include the running."
             % (', '.join(sorted(used)), self._export_format))
+
+    def line_has_bound_state(self, line):
+        """True if a particle of the process line (without a decay chain) is
+        a bound state (has_fock_state), whatever the spacing around '@',
+        '/', '$' and '>': the process number and the orders after '@', and
+        the orders 'QCD=2', 'QED^2<=4', are not particles."""
+
+        particles = re.sub(r'[/$>]', ' ', line.split('@')[0]).split()
+        return self.has_fock_state([p for p in particles if '=' not in p])
 
     def has_fock_state(self, args):
         """True if one of the process tokens names a Fock state or a bound-state

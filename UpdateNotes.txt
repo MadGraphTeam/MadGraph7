@@ -21,8 +21,8 @@ ANNOUNCEMENT:
        state in a decay chain (check gauge evaluates none), and [amplicol] refuses bound
        states (it computed the open heavy quarks). The combinations of a line make one range
        of amplitudes for the automatic choice of the gauge (one per combination switched it
-       off for the session), and a refused --gauge=FD line leaves no process definition
-       behind. The FKS warning about unequal-mass bound states is given once per
+       off for the session), and a refused --gauge=FD line leaves nothing behind (process
+       definitions, P waves). The FKS warning about unequal-mass bound states is given once per
        extract_process ('check' included), not once per combination.
    HS: fixed-order NLO with bound states: 'generate ... [QCD]' gives MadLoop's warning about
        two bound states with constituents of unequal masses (loop_onia.

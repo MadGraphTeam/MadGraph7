@@ -1426,11 +1426,28 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
                       self._refusal('add process g g > etac g --gauge=FD'))
         self.assertEqual((len(cmd._curr_amps), len(cmd._curr_proc_defs),
                           list(cmd._line_ranges)), before)
+        # nor the P waves of its combinations (aloha.npwave decides the
+        # HELAS routines written and refuses a session in two gauges)
+        import aloha
+        with misc.TMP_variable(aloha, 'npwave', [0]):
+            self._refusal('add process g g > chic1 g --gauge=FD')
+            self.assertEqual(aloha.npwave, [0])
         for line in ('add process g g > Jpsi g [amplicol]',
-                     'add process g g > Jpsi(1|3S11) g [amplicol]'):
+                     'add process g g > Jpsi(1|3S11) g [amplicol]',
+                     # glued to '@', '/', '$'
+                     'add process g g > g Jpsi(1|3S11)@3 [amplicol]',
+                     'add process g g > g Jpsi@3 [amplicol]',
+                     'add process g g > g Jpsi/z [amplicol]',
+                     'add process g g > g Jpsi$z [amplicol]'):
             self.assertIn('[amplicol] does not handle bound states', self._refusal(line))
             self.assertEqual(len(cmd._curr_amps), 5)
             self.assertEqual(len(cmd._curr_proc_defs), before[1])
+        # a process number or an order is no particle (443: the pdg code of
+        # Jpsi(1|3S11))
+        self.assertFalse(cmd.line_has_bound_state('u u~ > t t~ @ 443 QCD=2'))
+        self.assertFalse(cmd.line_has_bound_state('u u~ > t t~ QED^2<=4 @443'))
+        self.assertTrue(cmd.line_has_bound_state('u u~ > 443 g'))
+        self.assertTrue(cmd.line_has_bound_state('u u~ > g psi(2S)$$z'))
 
     def _refusal(self, line):
         import madgraph
