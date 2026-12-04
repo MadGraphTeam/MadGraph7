@@ -52,6 +52,14 @@ integer channel,k
 double precision x(1),v,b
 observed(k,ivec)=v*b
 end subroutine
+! Without FKS sector learning the ABS weight goes to the sampled cells.
+subroutine add_abs_weight(acc)
+double precision acc(:,:,:)
+integer kdim
+do kdim=1,ndim
+acc(icell(kdim),kdim,ichan)=acc(icell(kdim),kdim,ichan)+f(1)
+enddo
+end subroutine
 ''' + training + '''end module
 program main
 use probe_state
@@ -160,7 +168,16 @@ end program
         bsv = source[source.index('      subroutine bornsoftvirtual('):]
         start = bsv.index('      if (first_virtual_evaluation) then\n         vs_vcomp=.false.')
         block = bsv[start:bsv.index("      if (abrv(1:4).ne.'virt') then", start)]
-        probe = '''      program probe
+        # Phases 1 and 2 are side evaluations (sector-learning probes), which
+        # keep the approximate virtual but never compute the one-loop residual.
+        probe = '''      module probe_evaluation
+      type evaluation_mode
+         logical :: integration=.true.
+      end type
+      type(evaluation_mode) :: point_evaluation
+      end module
+
+      program probe
       implicit none
       integer first,lane,phase,ncalls
       common /probe_calls/ncalls
@@ -183,10 +200,11 @@ end program
  20   end
 
       subroutine evaluate(first_virtual_evaluation,input,abrv,fraction,
-     $     born_spread_phase,average,virt_wgt_save,amp_split_virt_save,
+     $     phase,average,virt_wgt_save,amp_split_virt_save,
      $     result,component)
+      use probe_evaluation
       implicit none
-      integer amp_split_size,ichan,iamp,born_spread_phase
+      integer amp_split_size,ichan,iamp,phase
       parameter(amp_split_size=2)
       integer timing_virtual
       parameter(timing_virtual=4)
@@ -217,6 +235,7 @@ end program
       amp_split_born_for_virt=1d0
       ave_ratio=average
       virtual_fraction=fraction
+      point_evaluation%integration=phase.ne.1.and.phase.ne.2
 ''' + block + '''      result=virt_wgt
       component=amp_split_virt
       end

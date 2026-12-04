@@ -50,14 +50,23 @@ class TestMCEventColours(unittest.TestCase):
                 shutil.copyfile(TEMPLATE / name, work / name)
             (work / 'contexts.f90').write_text(
                 'module mc_native_context\ninteger :: history_flavours(1,1)=1\nend module\n'
-                'module mint_module\ninteger :: imode=0,born_spread_phase=0\n'
-                'integer :: ndim=1,ifold(1)=1\nlogical :: only_virt=.false.\nend module\n')
+                'module mint_module\ninteger :: imode=0\n'
+                'logical :: born_spread_learning=.false.\n'
+                'integer :: ndim=1,ifold(1)=1\nlogical :: only_virt=.false.\n'
+                'type evaluation_mode\nlogical :: integration=.true.,learning_probe=.false.,'
+                'fold_probe=.false.\nend type\n'
+                'type(evaluation_mode) :: point_evaluation\nend module\n'
+                'subroutine sector_learning_add_contribution(i,f,j,v)\ninteger i,f,j\ndouble precision v\n'
+                'error stop "no learning probes in the colour test"\nend subroutine\n'
+                # Without learned maps the grid split ignores every contribution.
+                'subroutine sector_learning_split_add(i,j,v)\ninteger i,j\ndouble precision v\nend subroutine\n')
             routines = [('driver_mintMC.f', 'init_process_module_n1body_wrapper'),
                         ('driver_mintMC.f', 'init_process_module_n1body_flow'),
                         ('add_write_info.f', 'fill_icolor_H'),
                         ('add_write_info.f', 'fill_icolor_S'),
                         ('fks_singular.f', 'pick_unweight_contr'),
                         ('fks_singular.f', 'sum_identical_contributions'),
+                        ('fks_singular.f', 'born_spread_sv_type'),
                         ('fks_singular.f', 'pdg_equal'),
                         ('fks_singular.f', 'momenta_equal')]
             (work / 'colours.f').write_text('\n'.join(

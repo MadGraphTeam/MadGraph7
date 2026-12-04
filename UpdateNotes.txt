@@ -5,6 +5,74 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   RF: born_spreading is now on by default (FKSSectorLearning stays off). It
+       learns its tables from the ordinary MINT step-0 points instead of
+       1M extra calibration points followed by a restart of step 0. After every
+       iteration, the candidate tables fitted to the earlier iterations are scored on
+       the new iteration's points (as large as all earlier ones together), the best is
+       refitted to all points and applied in the next iteration: the resolution grows
+       with the data and no separate training or validation points are thrown. The
+       candidates are 1 to 64 cells per axis (aspect ratio up to two), with cell edges
+       (k/n)^2 or (k/n)^3 in the Born-measure coordinates, i.e. finer towards the soft
+       and collinear limits, and with or without the other S terms of the Born
+       radiation measure spread with the Born (integrated counterterms, approximate
+       virtual and EW Sudakov records); per Born FKS sector, the table applied is kept
+       while it stays within one standard error of the best (MINT0 adapts its grids to
+       it), and is otherwise replaced by the coarsest candidate within one standard
+       error, the errors summing all rows of a MINT point. The one-loop residual is
+       never spread: it is unweighted as separate events. Born spreading is switched off
+       for dressed-lepton beams (lpp=+/-3, +/-4), which sample xi with another measure.
+       Every table is the exact minimum of the sampled negative S mass (water filling),
+       with factors at most 100. The effort
+       follows the process and the requested accuracy: step 0 adds up to two iterations
+       while the last doubling of its points still reduced the negative S mass by more
+       than 2%*(acc/0.03)^2 of the absolute integral, acc being its accuracy, which is
+       0.03 up to 1e5 events (or req_acc down to 0.003) and 0.03*sqrt(1e5/nevents),
+       down to 0.3%, beyond. While learning, the convergence of step 0 uses the chi^2
+       of the signed integral, which the tables do not change. Tables are written as
+       born_spreading.dat version 4: rerun step 0 for tables of earlier versions.
+       Measured with 20k events (LHE, means of three seeds; spreading off / previous /
+       new): negative events for p p > e+ e- [QCD] 6.9% / 3.5% / 3.2%, p p > t t~ [QCD]
+       21.7% / 19.3% / 19.4%, p p > e+ ve j [QCD] 27.2% / 21.8% / 21.3%; total CPU of
+       the three MINT steps 39 / 686 / 54 s, 95 / 1199 / 113 s and 303 / 2719 / 412 s.
+       With 500k events (spreading off / new), p p > e+ ve j [QCD] has 27.5% / 21.0%
+       negative events for 5868 / 5848 s, p p > t t~ [QCD] 21.5% / 19.2% for 1557 /
+       1760 s (the unweighting efficiency is somewhat lower with spreading).
+       It now also runs together with FKSSectorLearning (Cards/FKS_params.dat),
+       which no longer requires born_spreading = False. Their gains do not add
+       up: for Drell-Yan, top pair, W+jet, single top and W+bb, both together
+       give no fewer negative weights than the better of the two alone
+       (docs/tiled_s_event_integral.md). With vector_size > 1 each native
+       MINT draw carries its folds' Born-spreading state; FKSSectorLearning
+       requires vector_size = 1.
+   RF: One run_card switch for the negative MC@NLO weights, negweight_reduction (default
+       1): 0 = standard MC@NLO, 1 = Born spreading, n = 2, 4, ..., 64 = Born spreading
+       and exactly n folds of the S events, auto (or -1) = Born spreading and, per
+       integration job, as many folds as still help (docs/fold_tiling.md). It replaces the
+       run_card's folding and born_spreading: an older run_card's folding other than
+       1, 1, 1 becomes its number of folds, its born_spreading is ignored.
+       With auto, every job of step 0 chooses its own number of folds: from the absolute
+       and negative weight of its S and H events and from stencil probes of its S events,
+       it estimates (cross-validated on held-out probes) the efficiency (1-2f)^2 of its
+       events for 1, 2, 4, ..., 64 folds and takes the fewest that more folds do not beat
+       by the gains their doublings require: a doubling from n to 2n folds adds n
+       evaluations per point and must gain max(5, 2n)%. Jobs whose S events cannot gain
+       5%, or whose signed integral is not positive, do not fold (e.g. Drell-Yan and top
+       pair). The folding is always tiled: the flat xi/y/phi
+       coordinates are split in 4x4x4 tiles, a folding with n folds is a partition of the
+       tiles in orbits of n (the standard folding is the one in shifted tiles; every
+       partition is unbiased), and the probes learn, per channel and n, the partition with
+       the least negative S weight, used if it beats on held-out probes the standard ones
+       and their quarter-shift phi variants (which cancel the cos(2 phi) term of the gluon
+       splittings' azimuthal correlations). Any vector_size folds. Cards/FKS_params.dat:
+       #BornSpreading (overrides the switch) and #FoldTilingProbes. Measured with 50k
+       events and three seeds per run (events needed for equal precision and CPU, relative
+       to negweight_reduction = 1, the default): W+jet 0.727 and 1.91x with auto
+       (negative events 21.2% -> 16.3%), 0.731 and 1.72x with exactly 4 folds, 0.705 and
+       2.60x with 8; Z+jet 0.738 and 2.10x with auto; single top, W+bb, top pair and
+       Drell-Yan unchanged with auto (exactly 4 folds: 2.3-3.8x the CPU for at most 3.4%
+       fewer events). negweight_reduction = 0 gives standard MC@NLO (W+jet: 1.61x the
+       events of 1).
    TH: AmpliCol, a second matrix-element backend of the mg7 output: 'generate p p > j j j
        [amplicol]' takes colour-ordered matrix elements from pyAmpliCol, alone or mixed with
        madmatrix processes in one output (#291). pyAmpliCol is now part of the repository

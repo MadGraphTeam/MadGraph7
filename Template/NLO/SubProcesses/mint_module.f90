@@ -71,6 +71,14 @@ module mint_module
   use virt_surrogate, only: vs_begin_point,vs_vcomp,vs_ratio_set,vs_ratio, &
        vs_reset,vs_solve,vs_write_grids,vs_read_grids,surrogate_point,capture_surrogate_point,restore_surrogate_point
   use iso_fortran_env, only: int64
+  ! Born spreading (tables, learning and their public state) is re-exported.
+  use born_spreading
+  ! Integration points and side evaluations (point_evaluation).
+  use mint_evaluation
+  ! FKSSectorLearning; its hooks into the grids and the integrand are below.
+  use sector_learning
+  ! Tiled folding of the S events; its probes are below.
+  use fold_tiling
   implicit none
   integer, parameter, private :: nintervals=32    ! max number of intervals in the integration grids
   integer, parameter, public  :: ndimmax=60       ! max number of dimensions of the integral
@@ -80,13 +88,13 @@ module mint_module
   integer, parameter, private :: min_inter=4      ! minimal number of intervals
   integer, parameter, private :: min_it0=4        ! minimal number of iterations in the mint step 0 phase
   integer, parameter, private :: min_it1=5        ! minimal number of iterations in the mint step 1 phase
-  integer, parameter, public :: max_fold=512     ! 8*8*8 is max folding for the three variables
+  integer, parameter, public :: max_fold=born_spread_max_fold ! 8*8*8 is max folding for the three variables
   integer, parameter, private :: max_points=100000! maximum number of points to trow per iteration if not enough non-zero points can be found.
   integer, parameter, public  :: maxchannels=20 ! set as least as large as in amcatnlo_run_interface
-  integer, parameter, public :: born_spread_nxi=40,born_spread_ny=40
-  integer, parameter, private :: born_spread_nbins=born_spread_nxi*born_spread_ny
-  integer, parameter, private :: born_spread_train_points=800000
-  integer, parameter, private :: born_spread_validation_points=200000
+  ! At most this many MINT0 iterations beyond its own convergence are added
+  ! while they still reduce the negative S mass of the Born-spreading table
+  ! noticeably (see update_accumulated_results).
+  integer, parameter, private :: born_spread_max_extra_iterations=2
   ! Total exploration share, divided equally over all integration channels.
   double precision, parameter, private :: channel_exploration=0.05d0
   ! Note that the number of intervals in the integration grids, 'nintervals', cannot be arbitrarily large.
@@ -110,32 +118,25 @@ module mint_module
   double precision, dimension(0:n_ave_virt), public :: virt_wgt_mint,born_wgt_mint,polyfit
   double precision, dimension(maxchannels), public :: virtual_fraction
   double precision, dimension(nintegrals,0:maxchannels), public :: ans,unc
-  logical, public :: born_spread_active=.false.,born_spread_ready=.false.
-  logical, private :: born_spread_calibrating=.false.
-  integer, public :: born_spread_phase=0,born_spread_current_bin=1
-  integer, public :: born_spread_bin_fold(max_fold)=1
-  integer, public :: born_spread_current_sector=1
-  integer, public :: born_spread_sector_fold(max_fold)=1
-  integer, private :: born_spread_nexternal=0,born_spread_nincoming=0
-  integer, private :: born_spread_nfks=0,born_spread_ndim=0
-  integer, private :: born_spread_restart_ncalls=0
-  integer, private :: born_spread_training_count=0
-  integer, private :: born_spread_validation_count=0
-  double precision, public :: born_spread_x=0d0,born_spread_y=0d0
-  ! Each sampled Born FKS sector carries its own unit normalization.
-  double precision, allocatable, public :: born_spread_factor(:,:,:)
-  double precision, private :: born_spread_mean_delta=0d0
-  double precision, private :: born_spread_m2_delta=0d0
-  double precision, private :: born_spread_base_total=0d0
-  double precision, private :: born_spread_spread_total=0d0
-  double precision, private :: born_spread_point_base=0d0
-  double precision, private :: born_spread_point_spread=0d0
-  double precision, allocatable, private :: born_spread_deriv0(:,:)
-  ! Flatten (bin,sector) here so one sort groups all sector fits.
-  integer, dimension(:), allocatable, private :: born_spread_break_bin
-  double precision, dimension(:), allocatable, private :: born_spread_break
-  double precision, dimension(:), allocatable, private :: born_spread_jump
-  integer, private :: born_spread_nbreak=0,born_spread_capacity=0
+  logical, private :: born_spread_more_data=.false.
+  ! Step 0 reached its accuracy while learning: later iterations only
+  ! refine the Born-spreading tables.
+  logical, private :: born_spread_converged=.false.
+  integer, private :: born_spread_extra_iterations=0
+
+  ! The per-point state a side evaluation between two integration points
+  ! leaves as the last point set it (save_point_state, restore_point_state).
+  type,private :: mint_point_state
+     integer :: ifold(ndimmax),ncell(ndimmax),icell(ndimmax),ichan,iconfig,sl_current
+     double precision :: f(nintegrals),rand(ndimmax),vol_chan,hwu_values(2)
+     double precision :: average_virtual(0:n_ave_virt,maxchannels),polyfit(0:n_ave_virt)
+     logical :: even_rn,pass_cuts_check,new_point
+     type(evaluation_mode) :: evaluation
+  end type mint_point_state
+  ! The learning probes' own ranmar state (swap_probe_random_numbers).
+  double precision,private :: probe_ranu(97)=0d0,probe_ranc=0d0,probe_rancd=0d0,probe_rancm=0d0
+  integer,private :: probe_iranmr=0,probe_jranmr=0
+  logical,private :: probe_rng_ready=.false.
   logical :: only_virt,new_point,pass_cuts_check
   integer,allocatable :: mint_schannel_order(:)
 
@@ -179,7 +180,6 @@ module mint_module
                                                    'B 15         ', & ! 36
                                                    'V 16         ', & ! 37
                                                    'B 16         '/)  ! 38
-
 
   integer, private :: nit,nit_included,kpoint_iter,nint_used,nint_used_virt,min_it,ncalls,pass_cuts_point,ng,npg,k
   integer, dimension(ndimmax), private :: icell,ncell
@@ -231,9 +231,10 @@ module mint_module
      logical :: first=.true., passed_cuts=.false., complete=.false.
      type(surrogate_point) :: surrogate
      integer, allocatable :: schannel_order(:)
-     integer :: spread_bin=1, spread_sector=1
-     double precision :: spread_x=0d0, spread_y=0d0
-     integer, allocatable :: spread_by_fold(:,:)
+     ! Born spreading per fold: the Born sector, the radiation coordinates
+     ! (u,v) and the factors applied to the Born and the soft-virtual terms.
+     integer, allocatable :: spread_sector(:)
+     double precision, allocatable :: spread_fold(:,:)
   end type
 
   abstract interface
@@ -253,12 +254,12 @@ module mint_module
 ! functions and subroutines:
   public :: mint,gen,read_grids_from_file,mint_vec,get_ave_virt
   public :: get_mint_wgt
-  public :: born_spread_configure,born_spread_set_point
-  public :: born_spread_observe_sample,born_spread_get_factor
-  public :: born_spread_load_table,born_spread_write_table
+  public :: sector_learning_begin_point,sector_learning_select_slot
+  public :: sector_learning_add_contribution,sector_learning_reject_point
+  public :: sector_learning_tile_displacement
   private :: initialise_mint,setup_basic_mint &
        &,update_accumulated_results,prepare_next_iteration &
-       &,check_desired_accuracy,update_integration_grids &
+       &,check_desired_accuracy,use_last_three_iterations,update_integration_grids &
        &,combine_final_three_iterations &
        &,print_results_accumulated_three_iterations &
        &,update_virtual_fraction,combine_iterations &
@@ -281,7 +282,595 @@ module mint_module
        &,increase_gen_counters_middle,check_upper_bound &
        &,get_random_cell_flat,get_weighted_cell,initialise_mint_gen &
        &,print_gen_counters
+
 contains
+
+  subroutine sl_require_matched111()
+    ! Learned maps act on the unfolded radiation coordinates of one point.
+    ! Born spreading combines with them: the Born keeps the sampled point
+    ! (and its factor) while every outer sector is moved by its map.
+    if(any(ifold(1:ndim).ne.1)) &
+         error stop 'Sector learning requires folding 1 1 1'
+  end subroutine sl_require_matched111
+
+  subroutine flat_grid_position(x,kdim,cell,width,u)
+    ! Adaptive-grid cell of x in dimension kdim of the current channel, its
+    ! width, and the flat (unit-measure) coordinate u of x.
+    double precision,intent(in) :: x
+    integer,intent(in) :: kdim
+    integer,intent(out) :: cell
+    double precision,intent(out) :: width,u
+    integer :: upper,middle
+    ! First cell whose upper edge reaches x (the grid is increasing).
+    cell=1;upper=nint_used
+    do while(cell.lt.upper)
+       middle=(cell+upper)/2
+       if(xgrid(middle,kdim,ichan).ge.x)then
+          upper=middle
+       else
+          cell=middle+1
+       endif
+    enddo
+    width=xgrid(cell,kdim,ichan)-xgrid(cell-1,kdim,ichan)
+    u=(cell-1+(x-xgrid(cell-1,kdim,ichan))/width)/nint_used
+  end subroutine flat_grid_position
+
+  subroutine sector_learning_tile_displacement(x_original,geometry,permutation,delta)
+    double precision,intent(in) :: x_original(ndimmax)
+    integer,intent(in) :: geometry(3),permutation(sl_nodes)
+    double precision,intent(out) :: delta(3)
+    integer :: digit(3),target(3),axis,kdim,cell,node,remainder
+    double precision :: width,u
+    if(any(geometry.lt.1).or.product(geometry).ne.sl_nodes)error stop 'Invalid learned tile geometry'
+    digit=0
+    delta=0d0
+    do axis=1,3
+       if(geometry(axis).eq.1)cycle
+       kdim=ndim-3+axis
+       call flat_grid_position(x_original(kdim),kdim,cell,width,u)
+       if(width.le.0d0)error stop 'Invalid adaptive grid for learned tile'
+       digit(axis)=min(int(u*geometry(axis)),geometry(axis)-1)
+    enddo
+    node=1+(digit(1)*geometry(2)+digit(2))*geometry(3)+digit(3)
+    remainder=permutation(node)-1
+    if(remainder.lt.0.or.remainder.ge.sl_nodes)error stop 'Invalid production learned tile'
+    do axis=3,1,-1
+       target(axis)=mod(remainder,geometry(axis))
+       remainder=remainder/geometry(axis)
+    enddo
+    delta=dble(target-digit)/dble(geometry)
+  end subroutine sector_learning_tile_displacement
+
+  subroutine sector_learning_begin_point()
+    ! Ordinary MINT0 points split their ABS weight over the grid (sl_split_*);
+    ! learning probes record their Born and sector parts (sl_point_*).
+    sl_split_point=sector_learning_active.and.imode.eq.0.and.point_evaluation%integration
+    sl_split_valid=.false.
+    if(sl_split_point)then
+       if(allocated(sl_split_b))sl_split_b=0d0
+       if(allocated(sl_split_r))sl_split_r=0d0
+       if(allocated(sl_split_h))sl_split_h=0d0
+       if(allocated(sl_split_cell))sl_split_cell=0
+       sl_split_h0=0d0
+       sl_split_abs=0d0
+    endif
+    if(.not.point_evaluation%learning_probe)return
+    if(allocated(sl_point_b))sl_point_b=0d0
+    if(allocated(sl_point_r))sl_point_r=0d0
+    sl_point_slot=0
+    sl_point_flavours=0
+    sl_point_rejected=.false.
+  end subroutine sector_learning_begin_point
+
+  subroutine sector_learning_reject_point()
+    sl_split_valid=.false.
+    if(point_evaluation%learning_probe)sl_point_rejected=.true.
+  end subroutine sector_learning_reject_point
+
+  subroutine add_abs_weight(acc)
+    ! Add the point's ABS weight f(1) to the grid accumulator acc, in the
+    ! sampled cells; with learned maps, in the xi/y dimensions the Born
+    ! part there and each sector's part where that sector was evaluated.
+    double precision,intent(inout) :: acc(0:,:,:)
+    integer :: kdim,i,cell
+    do kdim=1,ndim
+       if(sl_split_valid.and.(kdim.eq.ndim-2.or.kdim.eq.ndim-1))then
+          acc(icell(kdim),kdim,ichan)=acc(icell(kdim),kdim,ichan)+sl_split_share0
+          do i=1,size(sl_entries(sl_current)%ids)
+             if(sl_split_share(i).eq.0d0)cycle
+             cell=sl_split_cell(kdim-ndim+3,i)
+             if(cell.lt.1)cell=icell(kdim)
+             acc(cell,kdim,ichan)=acc(cell,kdim,ichan)+sl_split_share(i)
+          enddo
+       else
+          acc(icell(kdim),kdim,ichan)=acc(icell(kdim),kdim,ichan)+f(1)
+       endif
+    enddo
+  end subroutine add_abs_weight
+
+  subroutine sector_learning_select_slot(slot)
+    integer,intent(in) :: slot
+    integer :: i
+    if(.not.sector_learning_active)return
+    sl_current=0
+    if(allocated(sl_entries))then
+       do i=1,size(sl_entries)
+          if(sl_entries(i)%slot.eq.slot)sl_current=i
+       enddo
+    endif
+    if(sl_current.eq.0)error stop 'Unregistered learned sector Born slot'
+    if(point_evaluation%learning_probe)then
+       if(sl_point_slot.ne.0.and.sl_point_slot.ne.sl_current)error stop 'Learning orbit changes Born slot'
+       sl_point_slot=sl_current
+    endif
+  end subroutine sector_learning_select_slot
+
+  subroutine sector_learning_add_contribution(owner,fold,canonical_flavour,value)
+    ! A probe's S contribution at one fold; owner is its outer sector, 0
+    ! for the Born part (learning_owner).
+    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+    integer,intent(in) :: owner,fold,canonical_flavour
+    double precision,intent(in) :: value
+    double precision,allocatable :: grown_b(:,:),grown_r(:,:,:)
+    integer :: nf,ns,previous_f,previous_s,i
+    if(.not.point_evaluation%learning_probe)return
+    if(sl_current.eq.0.or.owner.lt.0.or.fold.lt.1.or.fold.gt.sl_nodes.or.canonical_flavour.lt.1.or. &
+         .not.ieee_is_finite(value))error stop 'Invalid learned sector contribution'
+    nf=canonical_flavour
+    ns=size(sl_entries(sl_current)%ids)
+    previous_f=0
+    previous_s=0
+    if(allocated(sl_point_b))then
+       previous_f=size(sl_point_b,1)
+       previous_s=size(sl_point_r,3)
+    endif
+    if(nf.gt.previous_f.or.ns.gt.previous_s)then
+       allocate(grown_b(max(nf,previous_f),sl_nodes),source=0d0)
+       allocate(grown_r(max(nf,previous_f),sl_nodes,max(ns,previous_s)),source=0d0)
+       if(previous_f.gt.0)then
+          grown_b(1:previous_f,:)=sl_point_b
+          grown_r(1:previous_f,:,1:previous_s)=sl_point_r
+       endif
+       call move_alloc(grown_b,sl_point_b)
+       call move_alloc(grown_r,sl_point_r)
+    endif
+    sl_point_flavours=max(sl_point_flavours,nf)
+    if(owner.eq.0)then
+       sl_point_b(nf,fold)=sl_point_b(nf,fold)+value
+    else
+       i=sl_sector_index(owner)
+       if(i.eq.0)error stop 'Unknown learned sector contribution owner'
+       sl_point_r(nf,fold,i)=sl_point_r(nf,fold,i)+value
+    endif
+  end subroutine sector_learning_add_contribution
+
+  subroutine sl_unified_add_phase(sector,shift,x_original)
+    integer,intent(in) :: sector
+    double precision,intent(out) :: shift(2)
+    double precision,intent(in) :: x_original(ndimmax)
+    integer :: index
+    double precision :: delta(3)
+    if(sl_current.lt.1)error stop 'Missing unified Born slot'
+    index=sl_sector_index(sector)
+    if(index.eq.0)error stop 'Unknown unified outer sector'
+    shift=dble(unified_slots(sl_current)%qcodes(:,index))/4d0
+    if(point_evaluation%learning_probe)return
+    if(imode.ne.0.and..not.sl_ready)error stop 'Missing frozen unified map in production'
+    call sector_learning_tile_displacement(x_original,[4,4,1],sl_entries(sl_current)%permutations(:,index),delta)
+    shift=modulo(shift+delta(1:2),1d0)
+  end subroutine sl_unified_add_phase
+
+  subroutine sl_epoch_replay_begin_iteration()
+    type(epoch_replay_bank_entry),allocatable :: current(:)
+    integer :: i,n,nf,nt
+    call sl_unified_ensure()
+    n=0
+    if(allocated(sl_entries))n=size(sl_entries)
+    allocate(current(n))
+    do i=1,n
+       nf=sl_entries(i)%nflavours;nt=sl_entries(i)%ntrain
+       if(nt.eq.0.or.nf.eq.0)cycle
+       current(i)%nf=nf;current(i)%nt=nt
+       current(i)%b=sl_entries(i)%b(1:nf,:,1:nt)
+       current(i)%r=sl_entries(i)%r(1:nf,:,:,1:nt)
+    enddo
+    ! This also replaces positive history by empty after an empty epoch.
+    call move_alloc(current,epoch_replay_previous)
+    ! Open the new epoch: snapshot the grid, reset the probe banks.
+    if(online_epoch.eq.0)then
+       online_budget=FKSSectorLearningBudget
+       write(*,*)'ONLINE MINT0: mixed-map ABS summaries are TRAINING heuristics; MINT1 recomputes final normalization.'
+       write(*,*)'ONLINE policy: (4,4,1) probes; budget:',online_budget,' probe cost:',sl_probe_cost, &
+            ' ordinary points; stride16 warmup64.'
+       if(sector_learning_archive)open(newunit=online_unit,file='sector_learning_online.bin', &
+            access='stream',form='unformatted',status='replace')
+    endif
+    online_epoch=online_epoch+1
+    online_nint_before=nint_used
+    ! The grid accounting exists only for the archive audit, which checks
+    ! that ordinary points alone feed the grid.
+    if(sector_learning_archive)then
+       online_grid_before=xgrid(0:nint_used,1:ndim,1:nchans)
+       online_base_acc=xacc(0:nint_used,1:ndim,1:nchans)
+       online_base_hits=nhits(1:nint_used,1:ndim,1:nchans)
+       if(allocated(online_ordinary_acc))deallocate(online_ordinary_acc,online_ordinary_hits)
+       allocate(online_ordinary_acc(0:nint_used,ndim,nchans),online_ordinary_hits(nint_used,ndim,nchans))
+       online_ordinary_acc=0d0
+       online_ordinary_hits=0
+    endif
+    if(allocated(sl_entries))then
+       do i=1,size(sl_entries)
+          if(allocated(sl_entries(i)%b))deallocate(sl_entries(i)%b,sl_entries(i)%r)
+          sl_entries(i)%ntrain=0
+          sl_entries(i)%nflavours=0
+          online_slots(i)%before=sl_entries(i)%permutations
+          online_slots(i)%oldgx=online_slots(i)%gx
+          online_slots(i)%oldgy=online_slots(i)%gy
+       enddo
+    endif
+    if(.not.allocated(unified_slots))return
+    do i=1,size(unified_slots)
+       unified_slots(i)%fit_status=0;unified_slots(i)%selected_orientation=0
+       unified_slots(i)%primary_gx=0;unified_slots(i)%primary_gy=0;unified_slots(i)%primary_selected=0
+       unified_slots(i)%alternative_gx=0;unified_slots(i)%alternative_gy=0;unified_slots(i)%alternative_selected=0
+       unified_slots(i)%primary=unified_fit_attempt()
+       unified_slots(i)%alternative=unified_fit_attempt()
+    enddo
+  end subroutine sl_epoch_replay_begin_iteration
+
+  subroutine sl_epoch_replay_fit_epoch()
+    integer :: i,nf,nt,ns,gx,gy,k
+    integer,allocatable :: a(:,:),bmap(:,:)
+    double precision :: before,aa,bb,dummy
+    double precision,allocatable :: fit_b(:,:,:),fit_r(:,:,:,:)
+    call sl_unified_ensure()
+    if(sector_learning_archive)then
+       if(any(xgrid(0:online_nint_before,1:ndim,1:nchans).ne.online_grid_before)) &
+            error stop 'Grid changed inside online iteration'
+       online_total_acc=xacc(0:nint_used,1:ndim,1:nchans)
+       online_total_hits=nhits(1:nint_used,1:ndim,1:nchans)
+       if(any(online_total_hits.ne.online_base_hits+online_ordinary_hits)) &
+            error stop 'Unified grid hit accounting differs'
+       if(maxval(abs(online_total_acc-online_base_acc-online_ordinary_acc)).gt. &
+            1d-10*max(1d0,maxval(abs(online_total_acc))))error stop 'Unified grid accounting differs'
+    endif
+    if(.not.allocated(sl_entries))return
+    do i=1,size(sl_entries)
+       nf=sl_entries(i)%nflavours;nt=sl_entries(i)%ntrain;ns=size(sl_entries(i)%ids)
+       online_slots(i)%total_samples=online_slots(i)%total_samples+nt
+       online_slots(i)%loss_before=0d0;online_slots(i)%loss_after=0d0
+       online_slots(i)%alternative_x=0d0;online_slots(i)%alternative_y=0d0
+       if(nt.eq.0.or.nf.eq.0)cycle
+       unified_slots(i)%fit_status=1
+       gx=online_slots(i)%gx;gy=online_slots(i)%gy;k=gx*gy
+       if(nt.ge.64.and.online_epoch.ge.3)then
+          gx=4;gy=4
+       elseif(nt.ge.32.and.online_epoch.ge.2.and.k.lt.8)then
+          gx=4;gy=2
+       elseif(nt.ge.16.and.k.lt.4)then
+          gx=2;gy=2
+       endif
+       ! Each capacity needs four probes per tile. A slot without a fit
+       ! builds its replay bank only for the archive's loss diagnostic.
+       if(gx*gy.lt.4.or.nt.lt.4*gx*gy)then
+          if(sector_learning_archive)then
+             call sl_epoch_replay_build_bank(i,fit_b,fit_r)
+             block
+               double precision :: losses(size(fit_b,3))
+               call sl_tile_losses_unchecked(fit_b,fit_r,sl_entries(i)%permutations,losses)
+               online_slots(i)%loss_before=sum(losses);online_slots(i)%loss_after=sum(losses)
+             end block
+             deallocate(fit_b,fit_r)
+          endif
+          cycle
+       endif
+       call sl_epoch_replay_build_bank(i,fit_b,fit_r)
+       allocate(a(sl_nodes,ns),bmap(sl_nodes,ns))
+       unified_slots(i)%fit_status=2;unified_slots(i)%selected_orientation=1
+       unified_slots(i)%primary_gx=gx;unified_slots(i)%primary_gy=gy
+       call sector_learning_unified_fit(fit_b,fit_r, &
+            sl_entries(i)%permutations,gx,gy,unified_slots(i)%qcodes,a,before,aa, &
+            unified_slots(i)%primary_selected,unified_slots(i)%primary)
+       online_slots(i)%loss_before=before
+       if(gx*gy.eq.8.and.k.lt.8)then
+          unified_slots(i)%alternative_gx=2;unified_slots(i)%alternative_gy=4
+          call sector_learning_unified_fit(fit_b,fit_r, &
+               sl_entries(i)%permutations,2,4,unified_slots(i)%qcodes,bmap,dummy,bb, &
+               unified_slots(i)%alternative_selected,unified_slots(i)%alternative)
+          online_slots(i)%alternative_x=aa;online_slots(i)%alternative_y=bb
+          if(bb.lt.aa)then
+             gx=2;gy=4;a=bmap;aa=bb;unified_slots(i)%selected_orientation=2
+          endif
+       endif
+       online_slots(i)%gx=gx;online_slots(i)%gy=gy
+       online_slots(i)%loss_after=aa;sl_entries(i)%permutations=a
+       deallocate(a,bmap,fit_b,fit_r)
+    enddo
+  end subroutine sl_epoch_replay_fit_epoch
+
+  subroutine sl_epoch_replay_write_epoch()
+    integer :: i,nf,ns,nt,nlegs
+    if(.not.allocated(sl_entries))return
+    if(.not.sector_learning_archive)goto 10
+    write(online_unit)73110620,sl_format_version,sl_method_id,online_epoch,online_nint_before,nint_used, &
+         ndim,nchans,size(sl_entries),online_ordinary_calls,online_probes,online_record_rejections
+    write(online_unit)online_grid_before,xgrid(0:nint_used,1:ndim,1:nchans)
+    write(online_unit)online_base_acc,online_total_acc,online_ordinary_acc
+    write(online_unit)online_base_hits,online_total_hits,online_ordinary_hits
+    do i=1,size(sl_entries)
+       nf=sl_entries(i)%nflavours;ns=size(sl_entries(i)%ids);nt=sl_entries(i)%ntrain
+       nlegs=size(sl_entries(i)%pdgs,2)
+       ! The final 0 is the (always empty) legacy tile-trace length.
+       write(online_unit)sl_entries(i)%slot,nf,ns,nt,nlegs,online_slots(i)%oldgx,online_slots(i)%oldgy, &
+            online_slots(i)%gx,online_slots(i)%gy,online_slots(i)%total_samples,0
+       write(online_unit)sl_entries(i)%ids,sl_entries(i)%providers,sl_entries(i)%groups,sl_entries(i)%pdgs, &
+            online_slots(i)%before,sl_entries(i)%permutations
+       write(online_unit)online_slots(i)%loss_before,online_slots(i)%loss_after, &
+            online_slots(i)%alternative_x,online_slots(i)%alternative_y
+       call sl_unified_write_extension(online_unit,i)
+       if(nt.gt.0)write(online_unit)sl_entries(i)%b(1:nf,:,1:nt),sl_entries(i)%r(1:nf,:,:,1:nt)
+    enddo
+    flush(online_unit)
+10  continue
+    write(*,*)'ONLINE epoch:',online_epoch,' ordinary/probes/rejects:',online_ordinary_calls, &
+         online_probes,online_record_rejections
+  end subroutine sl_epoch_replay_write_epoch
+
+  subroutine sl_epoch_replay_finish()
+    integer :: i
+    call sl_unified_ensure()
+    if(.not.allocated(sl_entries))error stop 'Online MINT0 observed no Born layouts'
+    if(sector_learning_archive)then
+       write(online_unit)-73110620
+       close(online_unit);online_unit=0
+    endif
+    sl_grid_nint=nint_used;sl_grid_ndim=ndim;sl_grid_nchans=nchans
+    sl_grid_snapshot=xgrid(0:nint_used,1:ndim,1:nchans)
+    sl_ready=.true.
+    do i=1,size(sl_entries)
+       if(allocated(sl_entries(i)%b))deallocate(sl_entries(i)%b,sl_entries(i)%r)
+    enddo
+    write(*,*)'ONLINE frozen final map; no separate calibration; normalization deferred to MINT1.'
+  end subroutine sl_epoch_replay_finish
+
+  subroutine sl_epoch_replay_read_table(unit)
+    use,intrinsic :: ieee_arithmetic,only:ieee_is_finite
+    integer,intent(in) :: unit
+    character(len=8192) :: line
+    character(len=64) :: marker,tag
+    integer :: ios,version,mode,count_entries,i,s,slot,ns,nlegs,nf,gx,gy,total,read_slot,read_index,node,c,d,n
+    integer :: warm,stride,cost
+    double precision :: budget
+    integer :: gauge,gauge_version,phase_passes,tile_passes,selection_version,expected_gauge
+    integer,allocatable :: expected_q(:,:)
+    rewind(unit)
+    do
+       read(unit,'(a)',iostat=ios)line
+       if(ios.ne.0)error stop 'Missing SCL10 header'
+       line=adjustl(line)
+       if(index(line,'SCL10 H').eq.1)exit
+       if(index(line,'SCL').eq.1)error stop 'Unexpected learning metadata before SCL10'
+    enddo
+    ! The version comes first: another version may have another layout.
+    read(line,*,iostat=ios)marker,tag,version
+    if(ios.ne.0)error stop 'Malformed SCL10 header'
+    ! Expected after a code update, so reported like a setting mismatch.
+    if(version.ne.sl_format_version)then
+       write(*,*)'ERROR: SCL10 table from another code version; rerun MINT0.'
+       stop 1
+    endif
+    call sl_epoch_replay_validate_line(line,'H',18)
+    read(line,*,iostat=ios)marker,tag,version,mode,count_entries,sl_grid_nint,sl_grid_ndim,sl_grid_nchans, &
+         online_epoch,online_ordinary_calls,online_probes,online_record_rejections, &
+         warm,stride,gauge_version,phase_passes,tile_passes,selection_version
+    if(ios.ne.0.or.mode.ne.sl_method_id.or.count_entries.lt.1.or. &
+         sl_grid_nint.ne.nintervals.or.sl_grid_ndim.ne.ndim.or.sl_grid_nchans.ne.nchans.or. &
+         min(online_epoch,online_ordinary_calls,online_record_rejections).lt.0.or. &
+         online_record_rejections.gt.online_probes.or.count_entries.gt.100000.or. &
+         warm.ne.64.or.stride.ne.16) &
+         error stop 'Malformed SCL10 header'
+    if(gauge_version.ne.1.or.phase_passes.ne.3.or.tile_passes.ne.3.or.selection_version.ne.1) &
+         error stop 'Unknown unified map convention'
+    read(unit,'(a)',iostat=ios)line
+    if(ios.ne.0)error stop 'Missing SCL10 budget'
+    call sl_epoch_replay_validate_line(line,'B',4)
+    read(line,*,iostat=ios)marker,tag,budget,cost
+    if(ios.ne.0.or..not.ieee_is_finite(budget).or..not.(budget.gt.0d0.and.budget.le.1d0).or. &
+         cost.ne.sl_probe_cost) &
+         error stop 'Malformed SCL10 budget'
+    ! The budget only steered the MINT0 probes; keep the training value.
+    online_budget=budget
+    if(allocated(sl_entries))deallocate(sl_entries)
+    if(allocated(online_slots))deallocate(online_slots)
+    if(allocated(unified_slots))deallocate(unified_slots)
+    allocate(sl_entries(count_entries),online_slots(count_entries),unified_slots(count_entries))
+    do i=1,count_entries
+       read(unit,'(a)',iostat=ios)line
+       if(ios.ne.0)error stop 'Missing SCL10 slot'
+       call sl_epoch_replay_validate_line(line,'L',10)
+       read(line,*,iostat=ios)marker,tag,slot,ns,nlegs,nf,gx,gy,total,gauge
+       if(ios.ne.0.or.min(slot,ns,nlegs).lt.1.or. &
+            min(nf,total).lt.0.or..not.((gx.eq.1.and.gy.eq.1).or.sl_valid_capacity(gx,gy))) &
+            error stop 'Malformed SCL10 slot'
+       if(gauge.ne.0.and.gauge.ne.1)error stop 'Malformed unified gauge kind'
+       unified_slots(i)%gauge=gauge
+       allocate(unified_slots(i)%qcodes(2,ns))
+       if(i.gt.1)then
+          if(any(sl_entries(1:i-1)%slot.eq.slot))error stop 'Duplicate SCL10 slot'
+       endif
+       sl_entries(i)%slot=slot;sl_entries(i)%nflavours=nf
+       online_slots(i)%gx=gx;online_slots(i)%gy=gy;online_slots(i)%total_samples=total
+       allocate(sl_entries(i)%ids(ns),sl_entries(i)%providers(ns),sl_entries(i)%groups(ns), &
+            sl_entries(i)%pdgs(ns,nlegs),sl_entries(i)%permutations(sl_nodes,ns))
+       do s=1,ns
+          read(unit,'(a)',iostat=ios)line
+          if(ios.ne.0)error stop 'Missing SCL10 sector'
+          call sl_epoch_replay_validate_line(line,'R',9+nlegs)
+          read(line,*,iostat=ios)marker,tag,read_slot,read_index,sl_entries(i)%ids(s), &
+               sl_entries(i)%providers(s),sl_entries(i)%groups(s),sl_entries(i)%pdgs(s,:),unified_slots(i)%qcodes(:,s)
+          if(ios.ne.0.or.read_slot.ne.slot.or.read_index.ne.s.or. &
+               min(sl_entries(i)%ids(s),sl_entries(i)%providers(s),sl_entries(i)%groups(s)).lt.1) &
+               error stop 'Malformed SCL10 sector'
+          read(unit,'(a)',iostat=ios)line
+          if(ios.ne.0)error stop 'Missing SCL10 permutation'
+          call sl_epoch_replay_validate_line(line,'P',20)
+          read(line,*,iostat=ios)marker,tag,read_slot,read_index,sl_entries(i)%permutations(:,s)
+          if(ios.ne.0.or.read_slot.ne.slot.or.read_index.ne.s) &
+               error stop 'Malformed SCL10 permutation'
+          if(.not.sl_is_bijection(sl_entries(i)%permutations(:,s)))error stop 'SCL10 map not bijective'
+          if(gx.eq.1.and.gy.eq.1)then
+             if(any(sl_entries(i)%permutations(:,s).ne.[(node,node=1,sl_nodes)])) &
+                  error stop 'Nonidentity SCL10 map with identity capacity'
+          elseif(.not.sl_map_representable(sl_entries(i)%permutations(:,s),gx,gy))then
+             error stop 'SCL10 capacity does not represent map'
+          endif
+       enddo
+       if(any([(count(sl_entries(i)%ids.eq.sl_entries(i)%ids(s)).ne.1,s=1,ns)])) &
+            error stop 'Duplicate SCL10 sector'
+       call sl_unified_check_groups(sl_entries(i)%ids,sl_entries(i)%providers, &
+            sl_entries(i)%pdgs,sl_entries(i)%groups)
+       allocate(expected_q(2,ns))
+       call sector_learning_unified_gauge(sl_entries(i)%ids,expected_gauge,expected_q)
+       if(expected_gauge.ne.gauge.or.any(expected_q.ne.unified_slots(i)%qcodes)) &
+            error stop 'Saved unified gauge differs from outer IDs'
+       deallocate(expected_q)
+       online_slots(i)%before=sl_entries(i)%permutations
+    enddo
+    if(allocated(sl_grid_snapshot))deallocate(sl_grid_snapshot)
+    allocate(sl_grid_snapshot(0:sl_grid_nint,sl_grid_ndim,sl_grid_nchans))
+    do c=1,sl_grid_nchans
+       do d=1,sl_grid_ndim
+          read(unit,'(a)',iostat=ios)line
+          if(ios.ne.0)error stop 'Missing SCL10 grid'
+          call sl_epoch_replay_validate_line(line,'G',sl_grid_nint+6)
+          read(line,*,iostat=ios)marker,tag,read_slot,read_index,n,sl_grid_snapshot(:,d,c)
+          ! Check n before it indexes the row: Fortran does not short-circuit.
+          if(ios.ne.0.or.read_slot.ne.c.or.read_index.ne.d.or. &
+               n.ne.sl_grid_nint)error stop 'Malformed SCL10 grid'
+          if(.not.all(ieee_is_finite(sl_grid_snapshot(:,d,c))).or. &
+               sl_grid_snapshot(0,d,c).ne.0d0.or.sl_grid_snapshot(n,d,c).ne.1d0.or. &
+               any(sl_grid_snapshot(1:n,d,c).le.sl_grid_snapshot(0:n-1,d,c)))error stop 'Malformed SCL10 grid'
+       enddo
+    enddo
+    do
+       read(unit,'(a)',iostat=ios)line
+       if(ios.lt.0)exit
+       if(ios.ne.0.or.len_trim(line).ne.0)error stop 'Trailing unified learning metadata'
+    enddo
+    sl_ready=.true.;rewind(unit)
+  end subroutine sl_epoch_replay_read_table
+
+  subroutine sl_online_observe_ordinary()
+    ! Called once an ordinary MINT0 point is accumulated.
+    integer :: d
+    online_ordinary_calls=online_ordinary_calls+1
+    if(.not.sector_learning_archive)return
+    ! The same per-cell split as the grid (add_point_to_grids).
+    call add_abs_weight(online_ordinary_acc)
+    do d=1,ndim
+       online_ordinary_hits(icell(d),d,ichan)=online_ordinary_hits(icell(d),d,ichan)+1
+    enddo
+  end subroutine sl_online_observe_ordinary
+
+  subroutine save_point_state(state)
+    type(mint_point_state),intent(out) :: state
+    state%ifold=ifold;state%ncell=ncell;state%icell=icell;state%ichan=ichan
+    state%iconfig=iconfig;state%sl_current=sl_current;state%f=f;state%rand=rand
+    state%vol_chan=vol_chan;state%hwu_values=HwU_values
+    state%average_virtual=average_virtual;state%polyfit=polyfit;state%even_rn=even_rn
+    state%pass_cuts_check=pass_cuts_check;state%new_point=new_point
+    state%evaluation=point_evaluation
+  end subroutine save_point_state
+
+  subroutine restore_point_state(state)
+    type(mint_point_state),intent(in) :: state
+    ifold=state%ifold;ncell=state%ncell;icell=state%icell;ichan=state%ichan
+    iconfig=state%iconfig;sl_current=state%sl_current;f=state%f;rand=state%rand
+    vol_chan=state%vol_chan;HwU_values=state%hwu_values
+    average_virtual=state%average_virtual;polyfit=state%polyfit;even_rn=state%even_rn
+    pass_cuts_check=state%pass_cuts_check;new_point=state%new_point
+    point_evaluation=state%evaluation
+  end subroutine restore_point_state
+
+  subroutine swap_probe_random_numbers()
+    ! Exchange the ranmar state (ran2) with the learning probes' own stream.
+    ! That stream is seeded once, from the ordinary stream at the first
+    ! probe (a fixed number of ordinary points into MINT0), so the run's
+    ! seed fixes both streams.
+    double precision :: ranu(97),ranc,rancd,rancm,su(97),sc,scd,scm
+    integer :: iranmr,jranmr,si,sj
+    common/raset1/ranu,ranc,rancd,rancm
+    common/raset2/iranmr,jranmr
+    if(.not.probe_rng_ready)then
+       probe_ranu=ranu;probe_ranc=ranc;probe_rancd=rancd;probe_rancm=rancm
+       probe_iranmr=iranmr;probe_jranmr=jranmr
+       call rmarin(int(ranu(1)*31328d0),int(ranu(2)*30081d0))
+       su=ranu;ranu=probe_ranu;probe_ranu=su
+       sc=ranc;ranc=probe_ranc;probe_ranc=sc
+       scd=rancd;rancd=probe_rancd;probe_rancd=scd
+       scm=rancm;rancm=probe_rancm;probe_rancm=scm
+       si=iranmr;iranmr=probe_iranmr;probe_iranmr=si
+       sj=jranmr;jranmr=probe_jranmr;probe_jranmr=sj
+       probe_rng_ready=.true.
+    endif
+    su=ranu;ranu=probe_ranu;probe_ranu=su
+    sc=ranc;ranc=probe_ranc;probe_ranc=sc
+    scd=rancd;rancd=probe_rancd;probe_rancd=scd
+    scm=rancm;rancm=probe_rancm;probe_rancm=scm
+    si=iranmr;iranmr=probe_iranmr;probe_iranmr=si
+    sj=jranmr;jranmr=probe_jranmr;probe_jranmr=sj
+  end subroutine swap_probe_random_numbers
+
+  subroutine sl_unified_maybe_probe(fun)
+    double precision,external :: fun
+    type(mint_point_state) :: saved
+    integer :: folds(ndimmax)
+    double precision :: x(ndimmax),vol
+    ! The job's momentum-check diagnostics (xmom_compare) count points only.
+    double precision :: xratmax,xratmax_saved
+    integer :: i_momcmp_count,momcmp_saved
+    common/ccheckcnt/xratmax,i_momcmp_count
+    if(online_ordinary_calls.lt.64.or.mod(online_ordinary_calls,16).ne.0)return
+    ! Admission counts points only, so the probes, maps, grids and events
+    ! are fixed by the seed: a probe costs sl_probe_cost ordinary points.
+    if(sl_probe_cost*online_probes.ge.online_budget*online_ordinary_calls)return
+    if(mod(nint_used,4).ne.0.or.mod(nint_used_virt,4).ne.0)return
+    ! The probe leaves the per-point state as the last ordinary point set it.
+    call save_point_state(saved)
+    ifold=1; ifold(ndim-2:ndim)=[4,4,1]; even_rn=.false.
+    point_evaluation=learning_probe_evaluation; new_point=.true.
+    ! Probes draw from their own stream: the ordinary points' random numbers
+    ! do not depend on how many probes the budget admits.
+    call swap_probe_random_numbers()
+    call get_channel
+    call get_random_x(x,vol,folds)
+    xratmax_saved=xratmax
+    momcmp_saved=i_momcmp_count
+    call compute_integrand(fun,x,vol)
+    xratmax=xratmax_saved
+    i_momcmp_count=momcmp_saved
+    call swap_probe_random_numbers()
+    online_probes=online_probes+1
+    if(sl_point_rejected)then
+       online_record_rejections=online_record_rejections+1
+    else
+       call sl_append_orbit()
+    endif
+    call restore_point_state(saved)
+  end subroutine sl_unified_maybe_probe
+
+  subroutine sl_verify_grid()
+    if(.not.sector_learning_active)return
+    if(.not.sl_ready.or..not.allocated(sl_grid_snapshot))error stop 'Missing learned grid provenance'
+    ! read_grids_from_file consumes the full fixed-size file grid before
+    ! either MINT1 or GEN initializes nint_used in its fresh process.
+    ! Verify the dimensions that were actually read, without changing
+    ! the legacy startup state or accepting a partial training grid.
+    if(sl_grid_nint.ne.nintervals.or.sl_grid_ndim.ne.ndim.or.sl_grid_nchans.ne.nchans) &
+         error stop 'Learned adaptive grid dimensions differ from saved setup'
+    if(any(sl_grid_snapshot.ne.xgrid(0:nintervals,1:ndim,1:nchans))) &
+         error stop 'Learned phase table belongs to a different adaptive grid'
+  end subroutine sl_verify_grid
 
   subroutine read_mc_job_header(unit,mode,capacity,label,events)
     use iso_fortran_env, only: iostat_end
@@ -329,7 +918,6 @@ contains
     use mc_decision_ledger, only: decision_begin_draw
     call decision_begin_draw()
     issued_draws=issued_draws+1
-    if (born_spread_calibrating) calibration_draws=calibration_draws+1
     call trace_mc_draw('DRAW')
   end subroutine
 
@@ -355,16 +943,33 @@ contains
     integer, optional, intent(in) :: capacity
     type(mint_draw), allocatable :: draws(:)
     integer :: active,lane
-    logical :: enough_points,channel_loop_done
+    logical :: enough_points,channel_loop_done,sl_train
     if (present(evaluate_cohort)) then
        if (fixed_order.or..not.present(capacity)) error stop 'Native MC cohort requires an explicit capacity'
        if (capacity<1) error stop 'Invalid native MC cohort capacity'
+       ! Probes and map refits run between scalar MINT0 points only. The
+       ! fold-tiling probes run after the last cohort, through the scalar
+       ! integrand.
+       if (sector_learning_active) error stop 'FKSSectorLearning requires vector_size = 1'
        allocate(draws(capacity))
     endif
     call initialise_mint
-10  continue
+    ! Step 0 learns the Born-spreading tables from its own points.
+    if (imode.eq.0 .and. born_spread_active) then
+       born_spread_learning=.true.
+       born_spread_more_data=.false.
+       born_spread_converged=.false.
+       born_spread_extra_iterations=0
+    endif
+    ! Sector maps are trained only in MINT0; later steps use the frozen table.
+    sl_train=sector_learning_active.and.imode.eq.0
+    if(sector_learning_active)then
+       call sl_require_matched111()
+       if(imode.eq.0.and.sl_ready)error stop 'A trained sector table cannot be refitted in a MINT0 restart'
+    endif
     do while (nit.lt.itmax)
        call start_iteration
+       if(sl_train)call sl_epoch_replay_begin_iteration()
 2      kpoint_iter=kpoint_iter+1
        if (present(evaluate_cohort)) then
           do kpoint=1,ncalls,size(draws)
@@ -390,12 +995,16 @@ contains
           call compute_integrand(fun,x,vol)
           call accumulate_the_point(x)
           if (.not.fixed_order) call trace_mc_draw('COMMIT')
+          if(sl_train)then
+             call sl_online_observe_ordinary()
+             call sl_unified_maybe_probe(fun)
+          endif
         enddo
        endif
        call get_amount_of_points(enough_points)
        if (.not.enough_points) goto 2
-       ! Only a grid reset installs the unit channel markers for this scan.
-       ! A calibrated restart retains its grids; bad-iteration recovery does not.
+       ! Only a grid reset installs the unit channel markers for this scan
+       ! (as in bad-iteration recovery).
        if (initial_channel_scan_pending) then
           call check_for_special_channels_loop(channel_loop_done)
           if (.not.channel_loop_done) goto 2
@@ -403,26 +1012,76 @@ contains
        else
           call combine_results_channels
        endif
+       if(sl_train)call sl_epoch_replay_fit_epoch()
        call update_accumulated_results
+       if(sl_train)call sl_epoch_replay_write_epoch()
     enddo
-    if (imode.eq.0 .and. born_spread_active .and. &
-         .not.born_spread_ready) then
-       call calibrate_born_spreading(fun,evaluate_cohort,capacity)
+    if (imode.eq.0 .and. born_spread_active) then
+       call born_spread_finish_learning
        call born_spread_write_table
-       born_spread_ready=.true.
-       born_spread_phase=3
-       if (double_events) born_spread_restart_ncalls= &
-            80*ndim*(nchans/3+1)
-       ncalls0=born_spread_restart_ncalls
-       call setup_common
-       call reset_MC_grid
-       call reset_accumulated_grids_for_updating
-       if (even_rn) call initialize_even_random_numbers
-       write(*,*) 'Restarting MINT with the normalized born-spreading table'
-       goto 10
     endif
+    ! With the final grids and Born-spreading tables (written to mint_grids).
+    if (imode.eq.0 .and. fold_tiling_active) call fold_tiling_probe_pass(fun)
+    if(sl_train)call sl_epoch_replay_finish()
     call finalise_mint
   end subroutine mint
+
+  subroutine fold_tiling_probe_pass(fun)
+    ! Stencil probes for the fold tiling: each evaluates one Born point at
+    ! the same relative position in the 64 tiles of a 4x4x4 split of the
+    ! flat xi/y/phi coordinates (folding 4,4,4), S weights only, as a side
+    ! evaluation with the probes' own random numbers; then the partitions
+    ! are fitted.
+    double precision,external :: fun
+    type(mint_point_state) :: saved
+    integer :: folds(ndimmax),iprobe
+    double precision :: x(ndimmax),vol
+    ! The job's momentum-check diagnostics (xmom_compare) count points only.
+    double precision :: xratmax,xratmax_saved
+    integer :: i_momcmp_count,momcmp_saved
+    common/ccheckcnt/xratmax,i_momcmp_count
+    integer, parameter :: min_probes=50
+    integer :: nprobes
+    real :: cpu_start,cpu_probes,cpu_fit
+    if (mod(nint_used,ft_axis).ne.0) then
+       write(*,*) 'Tiled folding needs a multiple of 4 grid intervals:',nint_used
+       stop 1
+    endif
+    call cpu_time(cpu_start)
+    ! A job whose S events cannot gain enough from folding is not probed.
+    nprobes=ft_probes
+    if (.not.fold_tiling_worth_probing()) nprobes=0
+    write(*,*) 'Fold tiling:',nprobes,' stencil probes'
+    call save_point_state(saved)
+    xratmax_saved=xratmax
+    momcmp_saved=i_momcmp_count
+    do iprobe=1,nprobes
+       ifold=1
+       ifold(ndim-2:ndim)=ft_axis
+       even_rn=.false.
+       point_evaluation=fold_probe_evaluation
+       new_point=.true.
+       call swap_probe_random_numbers()
+       call get_channel
+       call get_random_x(x,vol,folds)
+       call fold_tiling_begin_probe(ichan)
+       call compute_integrand(fun,x,vol)
+       call swap_probe_random_numbers()
+    enddo
+    xratmax=xratmax_saved
+    i_momcmp_count=momcmp_saved
+    call restore_point_state(saved)
+    write(*,*) 'Fold tiling: probes recorded',fold_tiling_nprobe()
+    call cpu_time(cpu_probes)
+    call fold_tiling_fit(min_probes)
+    ! With negweight_reduction auto: the folding of MINT1 and event
+    ! generation, from the points of the last iteration and the probes.
+    call fold_tiling_decide(ncalls*kpoint_iter,nprobes)
+    call fold_tiling_clear_probes
+    call cpu_time(cpu_fit)
+    write(*,'(a,f9.2,a,f7.2,a)') ' Fold tiling: CPU time of the probes',cpu_probes-cpu_start, &
+         ' s, of the fit',cpu_fit-cpu_probes,' s'
+  end subroutine fold_tiling_probe_pass
 
   subroutine collect_mint_draw(point,stream)
     use mc_decision_ledger, only: current_draw
@@ -466,16 +1125,15 @@ contains
     point%surrogate=surrogate_point()
     if (born_spread_active) then
        count=product(ifold(:ndim))
-       if (count<1.or.count>max_fold) error stop 'Invalid fold count collecting native draw'
-       if (allocated(point%spread_by_fold)) then
-          if (size(point%spread_by_fold,2)/=count) deallocate(point%spread_by_fold)
+       if (count<1.or.count>max_fold) &
+            error stop 'Invalid fold count collecting native draw'
+       if (allocated(point%spread_sector)) then
+          if (size(point%spread_sector)/=count) deallocate(point%spread_sector,point%spread_fold)
        endif
-       if (.not.allocated(point%spread_by_fold)) allocate(point%spread_by_fold(2,count))
-       point%spread_by_fold=1
-       point%spread_bin=1
+       if (.not.allocated(point%spread_sector)) allocate(point%spread_sector(count),point%spread_fold(4,count))
        point%spread_sector=1
-       point%spread_x=0d0
-       point%spread_y=0d0
+       point%spread_fold(1:2,:)=0d0
+       point%spread_fold(3:4,:)=1d0
     endif
     call capture_draw_cells(point)
   end subroutine
@@ -521,13 +1179,12 @@ contains
     born_wgt_mint=point%born_weight
     call restore_surrogate_point(point%surrogate)
     if (born_spread_active) then
-       count=size(point%spread_by_fold,2)
-       born_spread_current_bin=point%spread_bin
-       born_spread_current_sector=point%spread_sector
-       born_spread_x=point%spread_x
-       born_spread_y=point%spread_y
-       born_spread_bin_fold(:count)=point%spread_by_fold(1,:)
-       born_spread_sector_fold(:count)=point%spread_by_fold(2,:)
+       count=size(point%spread_sector)
+       born_spread_sector_fold(:count)=point%spread_sector
+       born_spread_u_fold(:count)=point%spread_fold(1,:)
+       born_spread_v_fold(:count)=point%spread_fold(2,:)
+       born_spread_applied_b(:count)=point%spread_fold(3,:)
+       born_spread_applied_sv(:count)=point%spread_fold(4,:)
     endif
   end subroutine
 
@@ -565,13 +1222,12 @@ contains
     point%born_weight=born_wgt_mint
     call capture_surrogate_point(point%surrogate)
     if (born_spread_active) then
-       count=size(point%spread_by_fold,2)
-       point%spread_bin=born_spread_current_bin
-       point%spread_sector=born_spread_current_sector
-       point%spread_x=born_spread_x
-       point%spread_y=born_spread_y
-       point%spread_by_fold(1,:)=born_spread_bin_fold(:count)
-       point%spread_by_fold(2,:)=born_spread_sector_fold(:count)
+       count=size(point%spread_sector)
+       point%spread_sector=born_spread_sector_fold(:count)
+       point%spread_fold(1,:)=born_spread_u_fold(:count)
+       point%spread_fold(2,:)=born_spread_v_fold(:count)
+       point%spread_fold(3,:)=born_spread_applied_b(:count)
+       point%spread_fold(4,:)=born_spread_applied_sv(:count)
     endif
     call capture_draw_cells(point)
   end subroutine
@@ -638,665 +1294,6 @@ contains
     enddo
     call finalise_mint
   end subroutine mint_vec
-  subroutine calibrate_born_spreading(fun,evaluate_cohort,capacity)
-    implicit none
-    double precision, external :: fun
-    procedure(mc_evaluate_cohort), optional :: evaluate_cohort
-    integer,intent(in), optional :: capacity
-    logical :: old_even_rn
-    born_spread_phase=1
-    born_spread_calibrating=.true.
-    born_spread_training_count=0
-    born_spread_validation_count=0
-    born_spread_mean_delta=0d0
-    born_spread_m2_delta=0d0
-    born_spread_base_total=0d0
-    born_spread_spread_total=0d0
-    born_spread_point_base=0d0
-    born_spread_point_spread=0d0
-    born_spread_deriv0=0d0
-    born_spread_nbreak=0
-    old_even_rn=even_rn
-    even_rn=.false.
-    write(*,*) 'Training born-spreading table with ', &
-         born_spread_train_points,' independent phase-space points'
-    call sample_born_calibration(born_spread_train_points,fun,evaluate_cohort,capacity)
-    call solve_born_spreading_table
-    born_spread_phase=2
-    write(*,*) 'Validating born-spreading table with ', &
-         born_spread_validation_points,' independent phase-space points'
-    call sample_born_calibration(born_spread_validation_points,fun,evaluate_cohort,capacity)
-    born_spread_calibrating=.false.
-    even_rn=old_even_rn
-    call finish_born_spreading_validation
-    call deallocate_born_spread_lines
-    if (allocated(born_spread_break_bin)) deallocate(born_spread_break_bin)
-    if (allocated(born_spread_break)) deallocate(born_spread_break)
-    if (allocated(born_spread_jump)) deallocate(born_spread_jump)
-    born_spread_nbreak=0
-    born_spread_capacity=0
-  end subroutine calibrate_born_spreading
-
-  subroutine sample_born_calibration(number,fun,evaluate_cohort,capacity)
-    double precision, external :: fun
-    procedure(mc_evaluate_cohort), optional :: evaluate_cohort
-    integer,intent(in), optional :: capacity
-    integer,intent(in) :: number
-    integer :: ipoint,lane,active,kfold(ndimmax)
-    double precision :: x(ndimmax),vol
-    type(mint_draw),allocatable :: draws(:)
-    if (present(evaluate_cohort)) then
-       allocate(draws(capacity))
-       do ipoint=1,number,capacity
-          active=min(capacity,number-ipoint+1)
-          do lane=1,active
-             call collect_mint_draw(draws(lane),-1)
-          enddo
-          call record_native_cohort(active)
-          call evaluate_cohort(draws(:active))
-          do lane=1,active
-             if (.not.draws(lane)%complete) error stop 'Incomplete native calibration sample'
-             call activate_mint_draw(draws(lane))
-             call trace_mc_draw('COMMIT')
-          enddo
-       enddo
-    else
-       do ipoint=1,number
-          call begin_mc_draw()
-          new_point=.true.
-          call get_random_x(x,vol,kfold)
-          call compute_integrand(fun,x,vol)
-          call trace_mc_draw('COMMIT')
-       enddo
-    endif
-  end subroutine sample_born_calibration
-
-  subroutine solve_born_spreading_table
-    implicit none
-    integer :: isector,first,last
-    if (born_spread_nbreak.gt.1) &
-         call born_spread_sort_breaks(1,born_spread_nbreak)
-    first=1
-    do isector=1,born_spread_nfks
-       last=first-1
-       do while (last.lt.born_spread_nbreak)
-          if (born_spread_break_bin(last+1).gt.isector*born_spread_nbins) exit
-          last=last+1
-       enddo
-       call solve_born_spreading_sector(isector,first,last)
-       first=last+1
-    enddo
-  end subroutine solve_born_spreading_table
-
-  subroutine solve_born_spreading_sector(isector,first_break,last_break)
-    implicit none
-    integer, intent(in) :: isector,first_break,last_break
-    integer, allocatable :: seg_bin(:)
-    double precision, allocatable :: seg_slope(:),seg_length(:)
-    double precision, dimension(born_spread_nbins) :: caps,bin_area
-    double precision :: deriv,prev,turn,jump_total,length,remaining
-    double precision :: group_slope,cap_total,low,high,mid,trial,total_add
-    double precision :: max_factor,weighted_norm,slope_scale
-    integer :: ibin,k,j,nseg,iseg,first,last,pass,global_bin,capacity
-    capacity=last_break-first_break+1+born_spread_nbins
-    allocate(seg_bin(capacity),seg_slope(capacity),seg_length(capacity))
-    nseg=0
-    k=first_break
-    do ibin=1,born_spread_nbins
-       global_bin=(isector-1)*born_spread_nbins+ibin
-       bin_area(ibin)=born_spread_bin_area()
-       max_factor=1d0/bin_area(ibin)
-       deriv=born_spread_deriv0(ibin,isector)
-       slope_scale=abs(deriv)
-       j=k
-       do while (j.le.last_break)
-          if (born_spread_break_bin(j).ne.global_bin) exit
-          slope_scale=slope_scale+born_spread_jump(j)
-          j=j+1
-       enddo
-       prev=0d0
-       do while (k.le.last_break)
-          if (born_spread_break_bin(k).ne.global_bin) exit
-          turn=born_spread_break(k)
-          jump_total=0d0
-          j=k
-          do while (j.le.last_break)
-             if (born_spread_break_bin(j).ne.global_bin) exit
-             if (.not.born_spread_same_break(turn, &
-                  born_spread_break(j))) exit
-             jump_total=jump_total+born_spread_jump(j)
-             j=j+1
-          enddo
-          if (turn.gt.prev.and.prev.lt.max_factor) then
-             length=min(turn-prev,max_factor-prev)
-             if (length.gt.0d0) then
-                nseg=nseg+1
-                seg_bin(nseg)=ibin
-                seg_slope(nseg)=deriv/bin_area(ibin)
-                if (abs(deriv).le.1d-13*slope_scale) seg_slope(nseg)=0d0
-                seg_length(nseg)=length
-             endif
-          endif
-          deriv=deriv+jump_total
-          prev=max(prev,turn)
-          k=j
-       enddo
-       if (prev.lt.max_factor) then
-          nseg=nseg+1
-          seg_bin(nseg)=ibin
-          seg_slope(nseg)=deriv/bin_area(ibin)
-          ! Cancelling the initial slope against its jumps can leave a tiny
-          ! residual. A truly flat tail must participate in the closest-to-
-          ! one tie break, rather than attract an entire sector's mass.
-          if (abs(deriv).le.1d-13*slope_scale) seg_slope(nseg)=0d0
-          seg_length(nseg)=max_factor-prev
-       endif
-    enddo
-    if (nseg.le.0) then
-       born_spread_factor(:,:,isector)=1d0
-       deallocate(seg_bin,seg_slope,seg_length)
-       return
-    endif
-    if (nseg.gt.1) call born_spread_sort_segments( &
-         seg_slope,seg_bin,seg_length,1,nseg)
-    born_spread_factor(:,:,isector)=0d0
-    remaining=1d0
-    iseg=1
-    do while (iseg.le.nseg.and.remaining.gt.1d-12)
-       first=iseg
-       group_slope=seg_slope(iseg)
-       do while (iseg.le.nseg)
-          if (.not.born_spread_same_slope(group_slope, &
-               seg_slope(iseg))) exit
-          iseg=iseg+1
-       enddo
-       last=iseg-1
-       caps=0d0
-       do j=first,last
-          caps(seg_bin(j))=caps(seg_bin(j))+seg_length(j)
-       enddo
-       cap_total=sum(caps*bin_area)
-       if (remaining.ge.cap_total-1d-12) then
-          do ibin=1,born_spread_nbins
-             if (caps(ibin).gt.0d0) then
-                j=(ibin-1)/born_spread_nxi+1
-                k=ibin-(j-1)*born_spread_nxi
-                born_spread_factor(k,j,isector)=born_spread_factor(k,j,isector)+caps(ibin)
-             endif
-          enddo
-          remaining=max(0d0,remaining-cap_total)
-       else
-          low=-maxval(1d0/bin_area)
-          high=maxval(1d0/bin_area)
-          do pass=1,100
-             mid=(low+high)/2d0
-             total_add=0d0
-             do ibin=1,born_spread_nbins
-                if (caps(ibin).le.0d0) cycle
-                j=(ibin-1)/born_spread_nxi+1
-                k=ibin-(j-1)*born_spread_nxi
-                trial=max(born_spread_factor(k,j,isector), &
-                     min(born_spread_factor(k,j,isector)+caps(ibin),1d0+mid))
-                total_add=total_add+bin_area(ibin)* &
-                     (trial-born_spread_factor(k,j,isector))
-             enddo
-             if (total_add.lt.remaining) then
-                low=mid
-             else
-                high=mid
-             endif
-          enddo
-          mid=(low+high)/2d0
-          do ibin=1,born_spread_nbins
-             if (caps(ibin).le.0d0) cycle
-             j=(ibin-1)/born_spread_nxi+1
-             k=ibin-(j-1)*born_spread_nxi
-             trial=max(born_spread_factor(k,j,isector), &
-                  min(born_spread_factor(k,j,isector)+caps(ibin),1d0+mid))
-             born_spread_factor(k,j,isector)=trial
-          enddo
-          remaining=0d0
-       endif
-    enddo
-    if (remaining.gt.1d-7) then
-       write(*,*) 'ERROR: born-spreading optimizer could not satisfy', &
-            ' its normalization constraint',remaining
-       stop 1
-    endif
-    weighted_norm=0d0
-    do ibin=1,born_spread_nbins
-       j=(ibin-1)/born_spread_nxi+1
-       k=ibin-(j-1)*born_spread_nxi
-       weighted_norm=weighted_norm+bin_area(ibin)* &
-            born_spread_factor(k,j,isector)
-    enddo
-    if (weighted_norm.le.0d0.or.abs(weighted_norm-1d0).gt.1d-7) then
-       write(*,*) 'ERROR: born-spreading optimizer produced invalid ', &
-            'normalization',weighted_norm
-       stop 1
-    endif
-    born_spread_factor(:,:,isector)=born_spread_factor(:,:,isector)/weighted_norm
-    deallocate(seg_bin,seg_slope,seg_length)
-  end subroutine solve_born_spreading_sector
-
-  pure double precision function born_spread_bin_area()
-    implicit none
-    ! The Born prefactor contains the radiation Jacobians. The table
-    ! coordinates are uniform in that measure, not in the raw MINT x's.
-    born_spread_bin_area=1d0/born_spread_nbins
-  end function born_spread_bin_area
-
-  subroutine born_spread_solver_self_test
-    implicit none
-    integer :: ibin,ix,iy
-    double precision :: expected,bval(1),cval(1),area
-    born_spread_deriv0=0d0
-    born_spread_nbreak=0
-    born_spread_phase=1
-    do ibin=1,born_spread_nbins
-       born_spread_current_bin=ibin
-       area=born_spread_bin_area()
-       ix=mod(ibin-1,born_spread_nxi)+1
-       bval(1)=area
-       cval(1)=-2d0*area
-       if (ix.gt.born_spread_nxi/2) then
-          bval(1)=-area
-          cval(1)=-area
-       endif
-       call born_spread_observe_sample(bval,cval,1)
-    enddo
-    born_spread_phase=0
-    call solve_born_spreading_table
-    do ibin=1,born_spread_nbins
-       iy=(ibin-1)/born_spread_nxi+1
-       ix=ibin-(iy-1)*born_spread_nxi
-       expected=0d0
-       if (ix.le.born_spread_nxi/2) expected=2d0
-       if (abs(born_spread_factor(ix,iy,1)-expected).gt.1d-10) then
-          write(*,*) 'ERROR: born-spreading optimizer self-test failed'
-          stop 1
-       endif
-    enddo
-    born_spread_deriv0=0d0
-    born_spread_nbreak=0
-    born_spread_training_count=0
-    call solve_born_spreading_table
-    if (maxval(abs(born_spread_factor-1d0)).gt.1d-10) then
-       write(*,*) 'ERROR: born-spreading tie-break self-test failed'
-       stop 1
-    endif
-    born_spread_factor=1d0
-    born_spread_deriv0=0d0
-    born_spread_current_bin=1
-    born_spread_nbreak=0
-    born_spread_capacity=0
-    if (allocated(born_spread_break_bin)) deallocate(born_spread_break_bin)
-    if (allocated(born_spread_break)) deallocate(born_spread_break)
-    if (allocated(born_spread_jump)) deallocate(born_spread_jump)
-  end subroutine born_spread_solver_self_test
-
-  subroutine finish_born_spreading_validation
-    implicit none
-    double precision :: validation_error,improvement,required
-    validation_error=0d0
-    if (born_spread_validation_count.gt.1) &
-         validation_error=sqrt(max(0d0,born_spread_m2_delta/ &
-         (born_spread_validation_count-1)/born_spread_validation_count))
-    improvement=born_spread_base_total-born_spread_spread_total
-    required=2d0*validation_error*born_spread_validation_count
-    if (born_spread_validation_count.lt.2.or. &
-         born_spread_base_total.le.0d0.or.improvement.le.required) then
-       born_spread_factor=1d0
-       write(*,*) 'Born spreading validation found no significant reduction; ', &
-            'using the normalized unit table'
-    else
-       write(*,*) 'Born spreading validation reduced sampled negative mass by ', &
-            improvement,' +/- ',validation_error*born_spread_validation_count
-    endif
-  end subroutine finish_born_spreading_validation
-
-  recursive subroutine born_spread_sort_breaks(left,right)
-    implicit none
-    integer, intent(in) :: left,right
-    integer :: i,j,pivot_bin,temp_bin
-    double precision :: pivot_turn,temp_turn,temp_jump
-    i=left
-    j=right
-    pivot_bin=born_spread_break_bin((left+right)/2)
-    pivot_turn=born_spread_break((left+right)/2)
-    do
-       do while (born_spread_break_bin(i).lt.pivot_bin.or. &
-            (born_spread_break_bin(i).eq.pivot_bin.and. &
-            born_spread_break(i).lt.pivot_turn))
-          i=i+1
-       enddo
-       do while (born_spread_break_bin(j).gt.pivot_bin.or. &
-            (born_spread_break_bin(j).eq.pivot_bin.and. &
-            born_spread_break(j).gt.pivot_turn))
-          j=j-1
-       enddo
-       if (i.le.j) then
-          temp_bin=born_spread_break_bin(i)
-          born_spread_break_bin(i)=born_spread_break_bin(j)
-          born_spread_break_bin(j)=temp_bin
-          temp_turn=born_spread_break(i)
-          born_spread_break(i)=born_spread_break(j)
-          born_spread_break(j)=temp_turn
-          temp_jump=born_spread_jump(i)
-          born_spread_jump(i)=born_spread_jump(j)
-          born_spread_jump(j)=temp_jump
-          i=i+1
-          j=j-1
-       endif
-       if (i.gt.j) exit
-    enddo
-    if (left.lt.j) call born_spread_sort_breaks(left,j)
-    if (i.lt.right) call born_spread_sort_breaks(i,right)
-  end subroutine born_spread_sort_breaks
-
-  pure recursive subroutine born_spread_sort_segments(slopes,bins,lengths,left,right)
-    implicit none
-    integer, intent(in) :: left,right
-    integer, intent(inout) :: bins(:)
-    double precision, intent(inout) :: slopes(:),lengths(:)
-    integer :: i,j,temp_bin
-    double precision :: pivot,temp_slope,temp_length
-    i=left
-    j=right
-    pivot=slopes((left+right)/2)
-    do
-       do while (slopes(i).lt.pivot)
-          i=i+1
-       enddo
-       do while (slopes(j).gt.pivot)
-          j=j-1
-       enddo
-       if (i.le.j) then
-          temp_slope=slopes(i)
-          slopes(i)=slopes(j)
-          slopes(j)=temp_slope
-          temp_length=lengths(i)
-          lengths(i)=lengths(j)
-          lengths(j)=temp_length
-          temp_bin=bins(i)
-          bins(i)=bins(j)
-          bins(j)=temp_bin
-          i=i+1
-          j=j-1
-       endif
-       if (i.gt.j) exit
-    enddo
-    if (left.lt.j) call born_spread_sort_segments( &
-         slopes,bins,lengths,left,j)
-    if (i.lt.right) call born_spread_sort_segments( &
-         slopes,bins,lengths,i,right)
-  end subroutine born_spread_sort_segments
-
-  pure logical function born_spread_same_break(a,b)
-    implicit none
-    double precision, intent(in) :: a,b
-    born_spread_same_break=(a.eq.b)
-  end function born_spread_same_break
-
-  pure logical function born_spread_same_slope(a,b)
-    implicit none
-    double precision, intent(in) :: a,b
-    double precision :: scale
-    scale=max(abs(a),abs(b),1d-300)
-    born_spread_same_slope=abs(a-b).le.1d-13*scale
-  end function born_spread_same_slope
-
-  subroutine born_spread_configure(enabled,nexternal,nincoming,nfks,ndim_in)
-    implicit none
-    logical, intent(in) :: enabled
-    integer, intent(in) :: nexternal,nincoming,nfks,ndim_in
-    born_spread_active=enabled
-    born_spread_ready=.false.
-    born_spread_calibrating=.false.
-    born_spread_phase=0
-    if (allocated(born_spread_factor)) deallocate(born_spread_factor)
-    if (allocated(born_spread_deriv0)) deallocate(born_spread_deriv0)
-    if (nfks.lt.1) call born_spread_table_error('Invalid Born-spreading sector count')
-    allocate(born_spread_factor(born_spread_nxi,born_spread_ny,nfks))
-    allocate(born_spread_deriv0(born_spread_nbins,nfks))
-    born_spread_factor=1d0
-    born_spread_x=0d0
-    born_spread_y=0d0
-    born_spread_current_bin=1
-    born_spread_current_sector=1
-    born_spread_nexternal=nexternal
-    born_spread_bin_fold=1
-    born_spread_sector_fold=1
-    born_spread_nincoming=nincoming
-    born_spread_nfks=nfks
-    born_spread_ndim=ndim_in
-    born_spread_restart_ncalls=0
-    born_spread_training_count=0
-    born_spread_validation_count=0
-    born_spread_mean_delta=0d0
-    born_spread_m2_delta=0d0
-    born_spread_base_total=0d0
-    born_spread_spread_total=0d0
-    born_spread_point_base=0d0
-    born_spread_point_spread=0d0
-    born_spread_deriv0=0d0
-    born_spread_nbreak=0
-    born_spread_capacity=0
-    if (allocated(born_spread_break_bin)) deallocate(born_spread_break_bin)
-    if (allocated(born_spread_break)) deallocate(born_spread_break)
-    if (allocated(born_spread_jump)) deallocate(born_spread_jump)
-    if (enabled) call born_spread_solver_self_test
-  end subroutine born_spread_configure
-
-  subroutine born_spread_set_point(x,y)
-    implicit none
-    double precision, intent(in) :: x,y
-    integer :: ix,iy
-    born_spread_x=max(0d0,min(x,1d0))
-    born_spread_y=max(0d0,min(y,1d0))
-    ix=min(int(born_spread_x*born_spread_nxi)+1,born_spread_nxi)
-    iy=min(int(born_spread_y*born_spread_ny)+1,born_spread_ny)
-    born_spread_current_bin=(iy-1)*born_spread_nxi+ix
-  end subroutine born_spread_set_point
-
-  double precision function born_spread_get_factor()
-    implicit none
-    integer :: ix,iy
-    iy=(born_spread_current_bin-1)/born_spread_nxi+1
-    ix=born_spread_current_bin-(iy-1)*born_spread_nxi
-    born_spread_get_factor=born_spread_factor(ix,iy,born_spread_current_sector)
-  end function born_spread_get_factor
-
-  subroutine born_spread_observe_sample(bvals,cvals,nvals,point_complete)
-    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
-    implicit none
-    integer, intent(in) :: nvals
-    double precision, intent(in) :: bvals(*),cvals(*)
-    logical, intent(in), optional :: point_complete
-    integer :: j,ibin,isector
-    double precision :: b,c,turn,base_neg,spread_neg,delta,old_mean
-    if (born_spread_phase.eq.1) then
-       if (.not.present(point_complete)) then
-          born_spread_training_count=born_spread_training_count+1
-       elseif (point_complete) then
-          born_spread_training_count=born_spread_training_count+1
-       endif
-       ibin=born_spread_current_bin
-       isector=born_spread_current_sector
-       do j=1,nvals
-          b=bvals(j)
-          c=cvals(j)
-          if (.not.ieee_is_finite(b) .or. .not.ieee_is_finite(c)) cycle
-          if (b.eq.0d0) cycle
-          if (c.lt.0d0.or.(c.eq.0d0.and.b.lt.0d0)) &
-               born_spread_deriv0(ibin,isector)=born_spread_deriv0(ibin,isector)-b
-          turn=-c/b
-          if (.not.ieee_is_finite(turn)) cycle
-          if (turn.eq.0d0.and.c.lt.0d0.and.b.gt.0d0) &
-               born_spread_deriv0(ibin,isector)=born_spread_deriv0(ibin,isector)+b
-          if (turn.gt.0d0.and.turn.lt.1d0/born_spread_bin_area())call &
-               born_spread_append((isector-1)*born_spread_nbins+ibin,turn,abs(b))
-       enddo
-    elseif (born_spread_phase.eq.2) then
-       base_neg=0d0
-       spread_neg=0d0
-       do j=1,nvals
-          b=bvals(j)
-          c=cvals(j)
-          if (.not.ieee_is_finite(b) .or. .not.ieee_is_finite(c)) cycle
-          base_neg=base_neg+max(0d0,-(b+c))
-          spread_neg=spread_neg+max(0d0,-(b*born_spread_get_factor()+c))
-       enddo
-       born_spread_point_base=born_spread_point_base+base_neg
-       born_spread_point_spread=born_spread_point_spread+spread_neg
-       if (present(point_complete)) then
-          if (point_complete) then
-             born_spread_validation_count=born_spread_validation_count+1
-             delta=born_spread_point_spread-born_spread_point_base
-             old_mean=born_spread_mean_delta
-             born_spread_mean_delta=old_mean+ &
-                  (delta-old_mean)/born_spread_validation_count
-             born_spread_m2_delta=born_spread_m2_delta+ &
-                  (delta-old_mean)*(delta-born_spread_mean_delta)
-             born_spread_base_total=born_spread_base_total+ &
-                  born_spread_point_base
-             born_spread_spread_total=born_spread_spread_total+ &
-                  born_spread_point_spread
-             born_spread_point_base=0d0
-             born_spread_point_spread=0d0
-          endif
-       else
-! Preserve the standalone observer contract for single-fold callers.
-          born_spread_validation_count=born_spread_validation_count+1
-          delta=born_spread_point_spread-born_spread_point_base
-          old_mean=born_spread_mean_delta
-          born_spread_mean_delta=old_mean+ &
-               (delta-old_mean)/born_spread_validation_count
-          born_spread_m2_delta=born_spread_m2_delta+ &
-               (delta-old_mean)*(delta-born_spread_mean_delta)
-          born_spread_base_total=born_spread_base_total+ &
-               born_spread_point_base
-          born_spread_spread_total=born_spread_spread_total+ &
-               born_spread_point_spread
-          born_spread_point_base=0d0
-          born_spread_point_spread=0d0
-       endif
-    endif
-  end subroutine born_spread_observe_sample
-
-  subroutine born_spread_append(ibin,turn,jump)
-    implicit none
-    integer, intent(in) :: ibin
-    double precision, intent(in) :: turn,jump
-    integer, allocatable :: itemp(:)
-    double precision, allocatable :: dtemp(:)
-    integer :: new_capacity
-    if (born_spread_nbreak.eq.born_spread_capacity) then
-       new_capacity=max(1024,2*born_spread_capacity)
-       allocate(itemp(new_capacity))
-       if (born_spread_nbreak.gt.0) &
-            itemp(1:born_spread_nbreak)=born_spread_break_bin
-       call move_alloc(itemp,born_spread_break_bin)
-       allocate(dtemp(new_capacity))
-       if (born_spread_nbreak.gt.0) &
-            dtemp(1:born_spread_nbreak)=born_spread_break
-       call move_alloc(dtemp,born_spread_break)
-       allocate(dtemp(new_capacity))
-       if (born_spread_nbreak.gt.0) &
-            dtemp(1:born_spread_nbreak)=born_spread_jump
-       call move_alloc(dtemp,born_spread_jump)
-       born_spread_capacity=new_capacity
-    endif
-    born_spread_nbreak=born_spread_nbreak+1
-    born_spread_break_bin(born_spread_nbreak)=ibin
-    born_spread_break(born_spread_nbreak)=turn
-    born_spread_jump(born_spread_nbreak)=jump
-  end subroutine born_spread_append
-
-  subroutine born_spread_load_table
-    use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
-    implicit none
-    integer :: ios,version,nxi,ny,nexternal,nincoming,nfks,ndim_in
-    integer :: i,j,isector
-    character(len=32) :: tag
-    integer, parameter :: lun=71
-    open(unit=lun,file='born_spreading.dat',status='old',iostat=ios)
-    if (ios.ne.0) call born_spread_table_error( &
-         'Cannot open born_spreading.dat; rerun integration step 0 or set born_spreading = False')
-    read(lun,*,iostat=ios) tag,version
-    if (ios.ne.0) &
-         call born_spread_table_error('Unsupported born_spreading.dat format')
-    if (trim(tag).ne.'BORN_SPREAD'.or.version.ne.3) &
-         call born_spread_table_error('Unsupported born_spreading.dat format; rerun integration step 0')
-    read(lun,*,iostat=ios) nxi,ny,nexternal,nincoming,nfks,ndim_in
-    if (ios.ne.0) call born_spread_table_error('Corrupt born_spreading.dat signature')
-    if (nxi.ne.born_spread_nxi.or.ny.ne.born_spread_ny.or. &
-         nexternal.ne.born_spread_nexternal.or. &
-         nincoming.ne.born_spread_nincoming.or. &
-         nfks.ne.born_spread_nfks.or.ndim_in.ne.born_spread_ndim) &
-         call born_spread_table_error( &
-         'born_spreading.dat belongs to an incompatible process; rerun step 0')
-    read(lun,*,iostat=ios) born_spread_training_count, &
-         born_spread_validation_count
-    if (ios.ne.0) call born_spread_table_error('Corrupt born_spreading.dat statistics')
-    read(lun,*,iostat=ios) born_spread_base_total, &
-         born_spread_spread_total,born_spread_mean_delta,born_spread_m2_delta
-    if (ios.ne.0) call born_spread_table_error('Corrupt born_spreading.dat statistics')
-    do isector=1,born_spread_nfks
-       do j=1,born_spread_ny
-          read(lun,*,iostat=ios) (born_spread_factor(i,j,isector),i=1,born_spread_nxi)
-          if (ios.ne.0) call born_spread_table_error('Corrupt born_spreading.dat table')
-       enddo
-    enddo
-    close(lun)
-    if (any(.not.ieee_is_finite(born_spread_factor)).or. &
-         any(born_spread_factor.lt.0d0)) &
-         call born_spread_table_error('born_spreading.dat contains invalid factors')
-    do isector=1,born_spread_nfks
-       if (abs(born_spread_normalization(isector)-1d0).gt.1d-7) &
-            call born_spread_table_error('born_spreading.dat violates a sector normalization constraint')
-    enddo
-    born_spread_ready=.true.
-    born_spread_phase=3
-    write(*,*) 'Loaded normalized born-spreading table from born_spreading.dat'
-  end subroutine born_spread_load_table
-
-  pure double precision function born_spread_normalization(isector)
-    implicit none
-    integer, intent(in) :: isector
-    born_spread_normalization=sum(born_spread_bin_area()*born_spread_factor(:,:,isector))
-  end function born_spread_normalization
-
-  subroutine born_spread_write_table
-    implicit none
-    integer :: ios,i,j,isector
-    integer, parameter :: lun=72
-    open(unit=lun,file='born_spreading.dat',status='replace',iostat=ios)
-    if (ios.ne.0) then
-       write(*,*) 'ERROR: cannot write born_spreading.dat'
-       stop 1
-    endif
-    write(lun,*) 'BORN_SPREAD',3
-    write(lun,*) born_spread_nxi,born_spread_ny,born_spread_nexternal, &
-         born_spread_nincoming,born_spread_nfks,born_spread_ndim
-    write(lun,*) born_spread_training_count,born_spread_validation_count
-    write(lun,'(4(1x,es24.16))') born_spread_base_total, &
-         born_spread_spread_total,born_spread_mean_delta,born_spread_m2_delta
-    do isector=1,born_spread_nfks
-       do j=1,born_spread_ny
-          write(lun,'(40(1x,es24.16))') &
-               (born_spread_factor(i,j,isector),i=1,born_spread_nxi)
-       enddo
-    enddo
-    close(lun)
-  end subroutine born_spread_write_table
-
-  subroutine born_spread_table_error(message)
-    implicit none
-    character(len=*), intent(in) :: message
-    write(*,*) 'ERROR: ',trim(message)
-    stop 1
-  end subroutine born_spread_table_error
 
   subroutine initialise_mint
     implicit none
@@ -1340,20 +1337,29 @@ contains
     endif
     reset=.false.
     ncalls=0  ! # PS points (updated below)
-    if (imode.eq.0.and.born_spread_active.and. &
-         born_spread_restart_ncalls.eq.0) &
-         born_spread_restart_ncalls=ncalls0
   end subroutine setup_basic_mint
 
   subroutine update_accumulated_results
     implicit none
     double precision, dimension(nintegrals) :: efrac
-    logical :: iterations_done
+    double precision :: gain_threshold
+    logical :: iterations_done,last_three
     call compute_fractional_uncertainty(efrac)
     call print_results_current_iteration(efrac)
 ! Keep sampling information even from an iteration rejected for a large
 ! fluctuation: these observations identify channels needing more points.
     call update_channel_sampling
+! Points of a rejected iteration are still valid Born-spreading rows.
+! Extra iterations pay off when the last doubling of the points reduced the
+! negative S mass by more than 2% of the ABS integral for the default step-0
+! accuracy of 3%. Later steps take (0.03/accuracy)**2 times more points for
+! larger event samples, so the threshold decreases as accuracy**2.
+    if (imode.eq.0 .and. born_spread_learning) then
+       gain_threshold=2d-2
+       if (accuracy.gt.0d0) gain_threshold=2d-2*min(1d0,accuracy/0.03d0)**2
+       call born_spread_end_iteration(nit,nint(iteration_points(1),kind=8), &
+            vtot(1,0),gain_threshold,born_spread_more_data)
+    endif
     call check_fractional_uncertainty(efrac)
     if (reset) return ! iteration was not accurate enough: do not include it
     call bootstrap_virtual_envelopes
@@ -1367,7 +1373,28 @@ contains
        call update_virtual_fraction
        call update_integration_grids
     endif
-    call check_desired_accuracy(iterations_done)
+    call check_desired_accuracy(iterations_done,last_three)
+! Once step 0 has converged, it adds iterations only while the last doubling
+! of the points still improved the Born-spreading table noticeably (at most
+! born_spread_max_extra_iterations), even if such an iteration moves the
+! accuracy estimate back over its target.
+    if (imode.eq.0 .and. born_spread_learning) then
+       if (iterations_done) born_spread_converged=.true.
+       ! (After a grid reset the latch is clear again, and step 0 needs its
+       ! minimum number of iterations on the new grids.)
+       if (born_spread_converged .and. nit_included.ge.min_it) then
+          iterations_done=.true.
+          if (born_spread_more_data .and. nit.lt.itmax .and. &
+               born_spread_extra_iterations.lt.born_spread_max_extra_iterations) then
+             born_spread_extra_iterations=born_spread_extra_iterations+1
+             write (*,*) 'Born spreading: one more iteration to refine the tables'
+             iterations_done=.false.
+          endif
+       endif
+    endif
+! The results of the last three iterations replace the combined ones only
+! when the iterations really end.
+    if (iterations_done .and. last_three) call use_last_three_iterations
     if (.not. iterations_done) then
        call prepare_next_iteration
     else
@@ -1399,28 +1426,42 @@ contains
     endif
   end subroutine prepare_next_iteration
   
-  subroutine check_desired_accuracy(iterations_done)
+  subroutine check_desired_accuracy(iterations_done,last_three)
+! last_three: the accuracy was found in the last three iterations, whose
+! results should then replace the combined ones (use_last_three_iterations).
     implicit none
-    logical :: iterations_done
-    integer :: i
+    logical :: iterations_done,last_three
+    integer :: ichi
+! While step 0 refines its Born-spreading tables, the ABS integrand changes
+! between iterations by design, but the signed integral does not: take the
+! consistency of the iterations from the latter.
+    ichi=1
+    if (imode.eq.0 .and. born_spread_learning) ichi=2
 ! Quit if the desired accuracy has been reached
     iterations_done=.false.
+    last_three=.false.
     if (nit_included.ge.min_it .and. accuracy.gt.0d0) then
-       if (unc(1,0)/ans(1,0)*max(1d0,chi2(1,0)/dble(nit_included-1)).lt.accuracy) then
+       if (unc(1,0)/ans(1,0)*max(1d0,chi2(ichi,0)/dble(nit_included-1)).lt.accuracy) then
           write (*,*) 'Found desired accuracy'
           iterations_done=.true.
-       elseif(unc_l3(1)/ans_l3(1)*max(1d0,chi2_l3(1)).lt.accuracy) then
+       elseif(unc_l3(1)/ans_l3(1)*max(1d0,chi2_l3(ichi)).lt.accuracy) then
           write (*,*) 'Found desired accuracy in last 3 iterations'
           iterations_done=.true.
-          ! overwrite results with the results from the last three iterations
-          do i=1,nintegrals
-             ans(i,0)=ans_l3(i)
-             unc(i,0)=unc_l3(i)
-             chi2(i,0)=chi2_l3(i)*dble(nit_included-1)
-          enddo
+          last_three=.true.
        endif
     endif
   end subroutine check_desired_accuracy
+
+  subroutine use_last_three_iterations
+    ! overwrite results with the results from the last three iterations
+    implicit none
+    integer :: i
+    do i=1,nintegrals
+       ans(i,0)=ans_l3(i)
+       unc(i,0)=unc_l3(i)
+       chi2(i,0)=chi2_l3(i)*dble(nit_included-1)
+    enddo
+  end subroutine use_last_three_iterations
   
   subroutine update_integration_grids
     implicit none
@@ -1519,7 +1560,6 @@ contains
     endif
   end subroutine combine_final_three_iterations
 
-
   subroutine print_results_accumulated_three_iterations
     implicit none
     integer :: i
@@ -1539,7 +1579,6 @@ contains
     write(*,'(a,1x,e10.4)') 'accumulated result over the last 3 iterations Chi^2 per DoF =' &
          ,chi2_l3(1)
   end subroutine print_results_accumulated_three_iterations
-
 
   
   subroutine update_virtual_fraction
@@ -1717,6 +1756,9 @@ contains
           call reset_MC_grid  ! reset the grid for the integers
           if (fixed_order) call initplot  ! Also reset all the plots
           call setup_common
+          ! Step 0 starts over: its Born-spreading convergence too.
+          born_spread_converged=.false.
+          born_spread_extra_iterations=0
           bad_iteration=.false.
        else
           bad_iteration=.true.
@@ -1894,9 +1936,7 @@ contains
     double precision, dimension(ndimmax) :: x
     double precision :: virtual,born,ratio
 ! accumulate the function in xacc(icell(kdim),kdim) to adjust the grid later
-    do kdim=1,ndim
-       xacc(icell(kdim),kdim,ichan) = xacc(icell(kdim),kdim,ichan) + f(1)
-    enddo
+    call add_abs_weight(xacc)
 ! Set the Born contribution (to compute the average_virtual) to zero if
 ! the virtual was not computed for this phase-space point. Compensate by
 ! including the virtual_fraction.
@@ -2062,11 +2102,13 @@ contains
     double precision, dimension(ndimmax) :: x
     double precision, external :: fun
     ! Select once per complete point; never consume physics random numbers.
-    call timing_begin_point()
+    ! Learning probes are side evaluations: not points of the timing profile.
+    if (.not.(point_evaluation%learning_probe.or.point_evaluation%fold_probe)) &
+         call timing_begin_point()
     ! contribution to integral
     ifirst=0
     fold=1
-    if(imode.eq.0) then
+    if(imode.eq.0.and..not.point_evaluation%all_folds) then
        if (.not.fixed_order) call decision_context(current_draw,fold,stage_physics)
        dummy=fun(x,vol,ifirst,f1)
        if (.not.fixed_order) then
@@ -2094,7 +2136,8 @@ contains
        dummy=fun(x,vol,ifirst,f1)
        f(1:nintegrals)=f1(1:nintegrals)
     endif
-    call timing_end_point()
+    if (.not.(point_evaluation%learning_probe.or.point_evaluation%fold_probe)) &
+         call timing_end_point()
   end subroutine compute_integrand
 
   
@@ -2157,26 +2200,59 @@ contains
     double precision, dimension(ndimmax),intent(in) :: x
     double precision,intent(out) :: vol
     integer :: kdim,icell
-    double precision :: dx
+    double precision :: dx,u
     ! This assumes we are in channel 'ichan'
     vol=1d0/vol_chan * wgt_mult
     do kdim=1,ndim
-       ! determine the cell
-       icell=1
-       do while (xgrid(icell,kdim,ichan).lt.x(kdim))
-          icell=icell+1
-       enddo
-       ! compute wgt
-       dx=xgrid(icell,kdim,ichan)-xgrid(icell-1,kdim,ichan)
+       call flat_grid_position(x(kdim),kdim,icell,dx,u)
        vol=vol*dx*nint_used/ifold(kdim)
     enddo
   end subroutine get_mint_wgt
+
+  subroutine resample_sector_radiation(x_in,x_out,weight_ratio,sector_id)
+    ! Give an outer FKS sector its own radiation sample: translate the flat
+    ! adaptive-grid xi/y coordinates by the sector's static quarter-period
+    ! Sobol gauge composed with its learned tile map. The translation is a
+    ! function of the latent MINT coordinates, with no additional RNG, and
+    ! the exact binary offsets preserve the integration measure.
+    implicit none
+    double precision,intent(in) :: x_in(ndimmax)
+    double precision,intent(out) :: x_out(ndimmax),weight_ratio
+    integer,intent(in) :: sector_id
+    integer :: kdim,old_cell,new_cell
+    double precision :: old_dx,new_dx,shift(2),u,fraction
+    integer :: index
+    x_out=x_in
+    weight_ratio=1d0
+    ! The sector's gauge offset composed with its learned tile displacement.
+    call sl_unified_add_phase(sector_id,shift,x_in)
+    index=0
+    if(sl_split_point)then
+       call sl_split_ensure(0)
+       index=sl_split_index(sector_id)
+    endif
+    do kdim=ndim-2,ndim-1
+       call flat_grid_position(x_in(kdim),kdim,old_cell,old_dx,u)
+       if(index.gt.0)sl_split_cell(kdim-ndim+3,index)=old_cell
+       ! Preserve a zero-shift sector exactly, including endpoints.
+       if(shift(kdim-ndim+3).eq.0d0)cycle
+       u=modulo(u+shift(kdim-ndim+3),1d0)
+       new_cell=min(int(u*nint_used)+1,nint_used)
+       fraction=u*nint_used-(new_cell-1)
+       new_dx=xgrid(new_cell,kdim,ichan)-xgrid(new_cell-1,kdim,ichan)
+       x_out(kdim)=xgrid(new_cell-1,kdim,ichan)+fraction*new_dx
+       weight_ratio=weight_ratio*new_dx/old_dx
+       if(index.gt.0)sl_split_cell(kdim-ndim+3,index)=new_cell
+    enddo
+  end subroutine resample_sector_radiation
   
   subroutine get_random_x(x,vol,kfold)
     implicit none
     integer :: kdim,k_ord_virt,nintcurr
     integer, dimension(ndimmax) :: kfold
     double precision :: vol,dx
+    integer :: tiled_cell(3)
+    logical :: tiled
     double precision, dimension(ndimmax) :: x
 !    call get_channel
 ! find random x, and its random cell
@@ -2194,14 +2270,23 @@ contains
     kfold(1:ndim)=1
     entry get_random_x_next_fold(x,vol,kfold)
     vol=1d0/vol_chan * wgt_mult
+! Folded, the folds of xi, y and phi are the tiles of the point's orbit.
+    tiled=fold_tiling_ready.and.ft_n.ge.2.and.imode.ge.1.and. &
+         .not.point_evaluation%fold_probe
+    if (tiled) call fold_tiling_cells(ichan,nint_used,ncell(ndim-2:ndim), &
+         kfold(ndim-2:ndim),tiled_cell)
 ! convert 'flat x' ('rand') to 'vegas x' ('x') and include jacobian ('vol')
     do kdim=1,ndim
        nintcurr=nint_used/ifold(kdim)
-       icell(kdim)=ncell(kdim)+(kfold(kdim)-1)*nintcurr
+       if (tiled.and.kdim.ge.ndim-2) then
+          icell(kdim)=tiled_cell(kdim-ndim+3)
+       else
+          icell(kdim)=ncell(kdim)+(kfold(kdim)-1)*nintcurr
+       endif
        dx=xgrid(icell(kdim),kdim,ichan)-xgrid(icell(kdim)-1,kdim,ichan)
        vol=vol*dx*nintcurr
        x(kdim)=xgrid(icell(kdim)-1,kdim,ichan)+rand(kdim)*dx
-       if(imode.eq.0.and..not.born_spread_calibrating) &
+       if(imode.eq.0.and.point_evaluation%integration) &
             nhits(icell(kdim),kdim,ichan)= &
             nhits(icell(kdim),kdim,ichan)+1
     enddo
@@ -2223,6 +2308,7 @@ contains
     call check_evenly_random_numbers
     if (imode.eq.0) then
        call reset_accumulated_grids_for_updating
+       call fold_tiling_reset_masses
     else
        ! Start MINT1 with a fresh iteration-rejection flag.
        reset=.false.
@@ -2494,6 +2580,14 @@ contains
     enddo
     if (use_poly_virtual) call save_polyfit(12)
     if (VirtTrickSurrogate.ge.1) call vs_write_grids(12,nchans)
+    ! Learned sector maps also act during MINT0 training: store the frozen
+    ! table at every step. A zero-result grid (close_run_zero_res, possibly
+    ! before training ends) has none: read_grids_from_file stops before
+    ! it would be used.
+    if(sector_learning_active.and.(any(ans(1,1:nchans).ne.0d0).or. &
+         any(unc(1,1:nchans).ne.0d0)))call sl_epoch_replay_write_table(12)
+    ! The learned fold partitions (FTL records, after all others).
+    call fold_tiling_write(12,nchans)
     close (12)
   end subroutine write_grids_to_file
   
@@ -2506,10 +2600,11 @@ contains
     double precision :: saved_moment
     character(len=3) :: dummy
     character(len=4096) :: marker
-    logical :: saved_surrogate
+    logical :: saved_surrogate,saved_learning,zero_result
     character(len=512) :: channel_info
     open (unit=12, file='mint_grids',status='old')
     saved_surrogate=.false.
+    saved_learning=.false.
     call vs_reset
     do
        read(12,'(a)',iostat=ios) marker
@@ -2520,7 +2615,10 @@ contains
        endif
        marker=adjustl(marker)
        if (marker(1:3).eq.'VSU') saved_surrogate=.true.
+       ! Any learning metadata marks a learned grid; its table is checked strictly.
+       if (marker(1:3).eq.'SCL') saved_learning=.true.
     enddo
+    if(sector_learning_active)call sl_require_matched111()
     rewind(12)
     ans(1,0)=0d0
     unc(1,0)=0d0
@@ -2576,10 +2674,28 @@ contains
     ! Older grids have no VSU rows and keep the grid/polynomial fallback.
     ! Consume saved rows even when the fitted surrogate has been disabled.
     if (saved_surrogate) call vs_read_grids(12,nchans,VirtTrickSurrogate.ge.1)
+    zero_result=imode.ne.0.and.ans(1,0).eq.0d0.and.unc(1,0).eq.0d0
+    ! Zero-result grids carry no frozen sector table (write_grids_to_file).
+    if(.not.zero_result)then
+       if(saved_learning.neqv.sector_learning_active)then
+          write(*,*) 'FKSSectorLearning differs from the saved MINT training.'
+          write(*,*) 'Rerun integration and grid setup before restarting.'
+          stop 1
+       endif
+       if(sector_learning_active)then
+          call sl_epoch_replay_read_table(12)
+          call sl_verify_grid
+       endif
+       ! The fold partitions of this step's folding (MINT1, generation).
+       if(fold_tiling_active.and.imode.ge.1)then
+          rewind(12)
+          call fold_tiling_read(12,nchans)
+       endif
+    endif
     close (12)
 ! check for zero cross-section: if restoring grids corresponding to
 ! sigma=0, just terminate the run
-    if (imode.ne.0.and.ans(1,0).eq.0d0.and.unc(1,0).eq.0d0) then
+    if (zero_result) then
        call initplot()
        call close_run_zero_res
        stop 0
@@ -2817,7 +2933,6 @@ contains
     ave_virt_acc(1:nint_used_virt,1:ndim-3,k_ord_virt,1:nchans)=0d0
   end subroutine regrid_ave_virt
 
-
   subroutine double_ave_virt(k_ord_virt)
     implicit none
     integer :: kdim,i,k_ord_virt,kchan
@@ -2850,7 +2965,6 @@ contains
        enddo
     enddo
   end subroutine double_ave_virt
-
 
   subroutine update_channel_sampling
     implicit none
@@ -2939,7 +3053,6 @@ contains
     endif
   end subroutine get_channel
 
-
   subroutine close_run_zero_res
     implicit none
     integer :: kchan
@@ -3019,7 +3132,6 @@ contains
        endif
     endif
   end function get_ran
-
 
 
   subroutine gen(fun,gen_mode,vn,x)

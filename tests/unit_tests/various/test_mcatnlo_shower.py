@@ -570,5 +570,46 @@ class TestPythia8Installation(unittest.TestCase):
                     self.assertEqual(info['mismatches'], [mismatch])
 
 
+
+class TestFKSParamsListDirected(unittest.TestCase):
+    """FKS_params.dat values as gfortran's list-directed reads give them."""
+
+    def card(self, text):
+        handle = tempfile.NamedTemporaryFile('w', suffix='.dat', delete=False)
+        handle.write(text)
+        handle.close()
+        self.addCleanup(os.remove, handle.name)
+        return handle.name
+
+    def test_reals(self):
+        for item, value in (('2.0-1', .2), ('1+1', 10.), ('2d-1', .2), ('.5', .5),
+                            ('5.', 5.), ('3*0.5', .5)):
+            with self.subTest(item=item):
+                path = self.card('#FKSSectorLearningBudget\n%s\n' % item)
+                self.assertAlmostEqual(mcatnlo_shower.read_fks_real(
+                    path, 'FKSSectorLearningBudget', .2), value)
+        # Kind parameters, zero repeat counts and text are read errors.
+        for item in ('0.2_8', '0*0.2', '20%'):
+            with self.subTest(item=item):
+                path = self.card('#FKSSectorLearningBudget\n%s\n' % item)
+                with self.assertRaises(ValueError):
+                    mcatnlo_shower.read_fks_real(path, 'FKSSectorLearningBudget', .2)
+
+    def test_logicals_and_quoted_keys(self):
+        for item, value in (('.T', True), ('Tuesday', True), ('.false.', False)):
+            with self.subTest(item=item):
+                path = self.card('#FKSSectorLearning\n%s\n' % item)
+                self.assertIs(mcatnlo_shower.read_fks_logical(
+                    path, 'FKSSectorLearning', not value), value)
+        for item in ("'.true.'", 'x'):
+            with self.subTest(item=item):
+                path = self.card('#FKSSectorLearning\n%s\n' % item)
+                with self.assertRaises(ValueError):
+                    mcatnlo_shower.read_fks_logical(path, 'FKSSectorLearning', False)
+        # The key is read as characters: its quotes are delimiters.
+        path = self.card("'#FKSSectorLearning' comment\n.true.\n")
+        self.assertTrue(mcatnlo_shower.read_fks_logical(path, 'FKSSectorLearning', False))
+
+
 if __name__ == '__main__':
     unittest.main()

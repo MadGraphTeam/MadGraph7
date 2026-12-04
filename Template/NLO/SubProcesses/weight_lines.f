@@ -32,7 +32,7 @@
      $        ,:),wgt(:,:),wgt_ME_tree(:,:),bjx(:,:),scales2(:,:)
      $        ,g_strong(:),wgts(:,:),parton_iproc(:,:),y_bst(:)
      $        ,cpower(:),plot_wgts(:,:),shower_scale(:),unwgt(:,:)
-     $        ,unwgt_B(:,:),unwgt_noB(:,:)
+     $        ,unwgt_B(:,:),unwgt_SV(:,:),unwgt_noB(:,:)
      $        ,bias_wgt(:)
 ! Transfer the live contribution store between the legacy evaluator and
 ! one point. Each allocatable retains its shape, lower bounds and optional
@@ -65,7 +65,7 @@
      $        ,:),wgt(:,:),wgt_ME_tree(:,:),bjx(:,:),scales2(:,:)
      $        ,g_strong(:),wgts(:,:),parton_iproc(:,:),y_bst(:)
      $        ,cpower(:),plot_wgts(:,:),shower_scale(:),unwgt(:,:)
-     $        ,unwgt_B(:,:),unwgt_noB(:,:)
+     $        ,unwgt_B(:,:),unwgt_SV(:,:),unwgt_noB(:,:)
      $        ,bias_wgt(:)
          end type
 ! Stores of finished native points, kept at their grown capacity for the
@@ -88,7 +88,7 @@ c Linear contribution arrays counted by their element types. Include
 c the zero-indexed PDG columns, double momentum triplets, PDF rows,
 c packed group lists, scale weights, and any optional legacy snapshots.
          bytes=4*(24*c+2*n*(c+1)+2*n*p*c+n*c)
-     $        +8*(12*n*c+16*c+2*w*c+2*p*c+2*p*f)
+     $        +8*(12*n*c+16*c+2*w*c+2*p*c+3*p*f)
          largest=max(8*8*n*c,8*w*c,8*p*c,8*p*f,4*n*p*c)
          if(legacy)then
             bytes=bytes+4*(n*p*c+(c+1)*c+2*n*c)
@@ -143,6 +143,7 @@ c packed group lists, scale weights, and any optional legacy snapshots.
          call move_alloc(shower_scale,state%shower_scale)
          call move_alloc(unwgt,state%unwgt)
          call move_alloc(unwgt_B,state%unwgt_B)
+         call move_alloc(unwgt_SV,state%unwgt_SV)
          call move_alloc(unwgt_noB,state%unwgt_noB)
          call move_alloc(bias_wgt,state%bias_wgt)
          state%max_contr=max_contr
@@ -224,6 +225,7 @@ c packed group lists, scale weights, and any optional legacy snapshots.
          call move_alloc(state%shower_scale,shower_scale)
          call move_alloc(state%unwgt,unwgt)
          call move_alloc(state%unwgt_B,unwgt_B)
+         call move_alloc(state%unwgt_SV,unwgt_SV)
          call move_alloc(state%unwgt_noB,unwgt_noB)
          call move_alloc(state%bias_wgt,bias_wgt)
          max_contr=state%max_contr
@@ -300,6 +302,20 @@ c packed group lists, scale weights, and any optional legacy snapshots.
          if (event_nFKS(ict).gt.0) event_owner=event_nFKS(ict)
          end function event_owner
 
+         integer function learning_owner(ict)
+! The outer FKS sector whose radiation a contribution depends on, for
+! FKSSectorLearning: 0 for the Born-level types (Born, integrated
+! counterterms, virtual, average-Born virt-trick term, EW Sudakov), which
+! are made before the sector loop; the event owner otherwise.
+         integer, intent(in) :: ict
+         if (itype(ict).eq.2 .or. itype(ict).eq.3 .or. itype(ict).eq.14
+     $        .or. itype(ict).eq.15 .or. itype(ict).ge.20) then
+            learning_owner=0
+         else
+            learning_owner=event_owner(ict)
+         endif
+         end function learning_owner
+
          subroutine add_group_member(igroup,ict)
          integer, intent(in) :: igroup,ict
          group_size(igroup)=group_size(igroup)+1
@@ -352,41 +368,48 @@ c packed group lists, scale weights, and any optional legacy snapshots.
          end function picked_scale_contr
 
          subroutine allocate_born_spread_lines(nfolds)
+! S events split per fold into the Born (unwgt_B), the soft-virtual terms
+! sharing its radiation measure (unwgt_SV) and the other non-virtual
+! terms (unwgt_noB), for learning the Born-spreading tables.
          integer, intent(in) :: nfolds
-         double precision, allocatable :: temp(:,:)
-         if(memory_enabled)call budget_weight_lines(size(pdg,1),max_contr,max_wgt,max_iproc,
+c (A parked store has no pdg, nor anything to budget.)
+         if(memory_enabled.and.allocated(pdg))call budget_weight_lines(size(pdg,1),
+     $        max_contr,max_wgt,max_iproc,
      $        max(nfolds,born_spread_fold_capacity),allocated(icontr_sum))
          if (.not.allocated(unwgt_B)) then
             allocate(unwgt_B(max_iproc,nfolds))
+            allocate(unwgt_SV(max_iproc,nfolds))
             allocate(unwgt_noB(max_iproc,nfolds))
             born_spread_fold_capacity=nfolds
-         elseif (nfolds.gt.born_spread_fold_capacity) then
-            allocate(temp(max_iproc,nfolds))
-            temp(:,1:born_spread_fold_capacity)=unwgt_B
-            call move_alloc(temp,unwgt_B)
-            allocate(temp(max_iproc,nfolds))
-            temp(:,1:born_spread_fold_capacity)=unwgt_noB
-            call move_alloc(temp,unwgt_noB)
-            born_spread_fold_capacity=nfolds
+         elseif (nfolds.gt.born_spread_fold_capacity .or.
+     $           size(unwgt_B,1).lt.max_iproc) then
+c (rows too: a store parked by a native cohort may have had none)
+            born_spread_fold_capacity=max(nfolds,born_spread_fold_capacity)
+            call grow(unwgt_B)
+            call grow(unwgt_SV)
+            call grow(unwgt_noB)
          endif
          unwgt_B=0d0
+         unwgt_SV=0d0
          unwgt_noB=0d0
+         contains
+         subroutine grow(a)
+         double precision, allocatable, intent(inout) :: a(:,:)
+         double precision, allocatable :: temp(:,:)
+         allocate(temp(max(max_iproc,size(a,1)),born_spread_fold_capacity))
+         temp=0d0
+         temp(1:size(a,1),1:size(a,2))=a
+         call move_alloc(temp,a)
+         end subroutine grow
          end subroutine allocate_born_spread_lines
 
          subroutine release_born_spread_lines
          if (allocated(unwgt_B)) deallocate(unwgt_B)
+         if (allocated(unwgt_SV)) deallocate(unwgt_SV)
          if (allocated(unwgt_noB)) deallocate(unwgt_noB)
          born_spread_fold_capacity=0
          end subroutine release_born_spread_lines
       end module weight_lines
-
-      subroutine deallocate_born_spread_lines
-      use weight_lines, only: release_born_spread_lines
-      implicit none
-      call release_born_spread_lines
-      return
-      end
-
 
       subroutine weight_lines_allocated(nexternal,n_contr,n_wgt,n_proc)
       use weight_lines
@@ -428,15 +451,24 @@ c unwgt
          allocate(temp2(n_proc,max_contr))
          temp2(1:max_iproc,1:max_contr)=unwgt
          call move_alloc(temp2,unwgt)
-c Born-spreading decomposition is allocated only during calibration.
+c Born-spreading decomposition is allocated only while learning.
+c (copying the rows the arrays have, which may be fewer than max_iproc)
          if (allocated(unwgt_B)) then
             allocate(temp2(n_proc,born_spread_fold_capacity))
-            temp2(1:max_iproc,1:born_spread_fold_capacity)=unwgt_B
+            temp2=0d0
+            temp2(1:size(unwgt_B,1),1:size(unwgt_B,2))=unwgt_B
             call move_alloc(temp2,unwgt_B)
+         endif
+         if (allocated(unwgt_SV)) then
+            allocate(temp2(n_proc,born_spread_fold_capacity))
+            temp2=0d0
+            temp2(1:size(unwgt_SV,1),1:size(unwgt_SV,2))=unwgt_SV
+            call move_alloc(temp2,unwgt_SV)
          endif
          if (allocated(unwgt_noB)) then
             allocate(temp2(n_proc,born_spread_fold_capacity))
-            temp2(1:max_iproc,1:born_spread_fold_capacity)=unwgt_noB
+            temp2=0d0
+            temp2(1:size(unwgt_noB,1),1:size(unwgt_noB,2))=unwgt_noB
             call move_alloc(temp2,unwgt_noB)
          endif
 c parton_pdf

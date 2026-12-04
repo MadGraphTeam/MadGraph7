@@ -161,6 +161,8 @@ class TestMintUncertainty(unittest.TestCase):
     def test_reset_clears_weight_state_and_accuracy_uses_propagated_error(self):
         result = self.run_case('accuracy')
         self.assertEqual(result['ACCURACY'], [0., 1.])
+        self.assertEqual(result['LASTTHREE'], [1., 1., 1.])
+        self.assertEqual(result['USED'], [2., 0.])
         self.assertEqual(result['RESET'], [0., 0., 0.])
         self.assertEqual(result['RESTART'], [3., 2., 2.])
 
@@ -224,7 +226,8 @@ use mint_module
 implicit none
 character(len=16) :: mode
 integer :: j,count,pattern
-logical :: done1,done2
+logical :: done1,done2,done3,last3
+double precision :: saved_ans
 double precision :: means(5),errors(5),first_channel(5),e1,e2,total,total_squared,noise
 call get_command_argument(1,mode)
 fixed_order=.true.
@@ -382,10 +385,21 @@ if(mode.eq.'accuracy') then
  ans_l3(1)=1d0
  unc_l3(1)=1d99
  accuracy=(iteration_weight_unc(1)+unc(1,0))/(2d0*ans(1,0))
- call check_desired_accuracy(done1)
+ call check_desired_accuracy(done1,last3)
  accuracy=2d0*unc(1,0)/ans(1,0)
- call check_desired_accuracy(done2)
+ call check_desired_accuracy(done2,last3)
  write(*,*) 'CHECK ACCURACY',merge(1,0,done1),merge(1,0,done2)
+ ! Accuracy found only in the last three iterations: their results replace
+ ! the combined ones only when the iterations end (use_last_three_iterations).
+ saved_ans=ans(1,0)
+ ans_l3(1)=2d0*ans(1,0)
+ unc_l3(1)=0d0
+ chi2_l3(1)=0d0
+ accuracy=0.1d0*unc(1,0)/ans(1,0)
+ call check_desired_accuracy(done3,last3)
+ write(*,*) 'CHECK LASTTHREE',merge(1,0,done3),merge(1,0,last3),ans(1,0)/saved_ans
+ call use_last_three_iterations
+ write(*,*) 'CHECK USED',ans(1,0)/saved_ans,unc(1,0)
  call setup_common
  write(*,*) 'CHECK RESET',iteration_weight_unc(2),ans(2,0),unc(2,0)
  nit=1

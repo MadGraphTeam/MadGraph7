@@ -220,11 +220,14 @@ $ion_pdf
 #***********************************************************************
  %(pineappl)s = pineappl ! PineAPPL switch 
 #***********************************************************************
-# Folding parameters for S-events to reduce the number of negatively   *
-# weighted events. Allowed values are 1, 2, 4 or 8 for each of the     *
-# three variables. Typically, folding in xi_i or y_ij results in the   *
-# largest reduction of negatively weighted events. (arXiv:2002.12716)  *
+# Reduction of the number of negatively weighted events (MC@NLO):      *
+#  0    standard MC@NLO                                                *
+#  1    Born spreading (the default)                                   *
+#  n    Born spreading and exactly n folds of the S events, n = 2, 4,  *
+#       8, 16, 32 or 64: fewer negative weights, more CPU time         *
+#  auto Born spreading and, per integration job, as many folds as      *
+#       still help: a doubling from n to 2n folds must make its events *
+#       at least max(5, 2n) percent more efficient (-1 is the same)    *
 #***********************************************************************
- %(born_spreading)s = born_spreading ! Fit a normalized 40x40 table in step 0 (adds 1M calibration points)
- %(folding)s = folding ! correspond to folding in xi_i, y_ij, and phi_i
+ %(negweight_reduction)s = negweight_reduction ! 0, 1, 2, 4, ..., 64 or auto
 #***********************************************************************

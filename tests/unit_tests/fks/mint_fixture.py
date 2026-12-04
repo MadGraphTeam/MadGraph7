@@ -12,5 +12,11 @@ def mint_runtime_modules(work):
     declarations = driver[:driver.index("public :: allocate_storage")]
     data = work / "driver_storage.f90"
     data.write_text(declarations + "\nend module driver_vec\n")
+    # mint_module also imports Born spreading, the point evaluations and
+    # FKS sector learning; none of them imports another module.
     return [str(data), str(TEMPLATES / "mc_decision_ledger.f90"),
-            str(TEMPLATES / "mc_batch_trace.f90")]
+            str(TEMPLATES / "mc_batch_trace.f90"),
+            str(TEMPLATES / "born_spreading.f90"),
+            str(TEMPLATES / "mint_evaluation.f90"),
+            str(TEMPLATES / "sector_learning.f90"),
+            str(TEMPLATES / "fold_tiling.f90")]

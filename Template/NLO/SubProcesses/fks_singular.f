@@ -621,14 +621,20 @@ c elements leave a pending request, after both cuts and the FKS gates.
      $     error stop 'Outstanding native real emission at prepare'
       if (f_r.eq.0d0) return
 ! Do not evaluate a real matrix element whose only records are discarded.
-      if (mc_H_only.and.sudakov_damp.le.0d0) return
-      if (mc_S_only.and.sudakov_damp.ge.1d0) return
+      if (emission%born_cuts_only) then
+! Real kinematics outside the cuts: only the S part (1-P)R is kept.
+         if (mc_H_only.or.sudakov_damp.ge.1d0) return
+      else
+         if (mc_H_only.and.sudakov_damp.le.0d0) return
+         if (mc_S_only.and.sudakov_damp.ge.1d0) return
+      endif
       s_ev = fks_Sij(p,i_fks,j_fks,xi_i_fks_ev,y_ij_fks_ev)
       if (s_ev.le.0.d0) return
       call sreal_prepare(p,xi_i_fks_ev,y_ij_fks_ev,fx_ev,
      $     emission%request)
       if(emission%request%status.eq.real_idle)then
-         call assemble_real_emission(p,sudakov_damp,s_ev)
+         call assemble_real_emission(p,sudakov_damp,s_ev,
+     $        emission%born_cuts_only)
       else
          emission%sector_fraction=s_ev
          emission%sudakov=sudakov_damp
@@ -648,10 +654,13 @@ c The caller reactivates the point and native record context first.
 c add_wgt retains the unregulated total for ME reweighting.
       wgt_me_real=emission%request%total
       call assemble_real_emission(emission%request%p,emission%sudakov,
-     $     emission%sector_fraction)
+     $     emission%sector_fraction,emission%born_cuts_only)
       end
 
-      subroutine assemble_real_emission(p,sudakov_damp,s_ev)
+      subroutine assemble_real_emission(p,sudakov_damp,s_ev,
+     $     born_cuts_only)
+c born_cuts_only: the real kinematics fail the cuts and the Born passes;
+c only the S record (1-P)R is added (see prepare_native_NLOPS_weights).
       use extra_weights
       use mint_module, only: fixed_order
       implicit none
@@ -660,6 +669,7 @@ c add_wgt retains the unregulated total for ME reweighting.
       include 'orders.inc'
       include 'run.inc'
       integer orders(nsplitorders),iamp,get_orders_tag
+      logical born_cuts_only
       double precision p(0:3,nexternal),sudakov_damp,s_ev,wgt1,
      $     real_channel_soft_fraction
       double precision f_r,f_s,f_c,f_dc,f_sc,f_dsc(4)
@@ -681,7 +691,7 @@ c from Sudakov damping, whose complement uses n-body kinematics.
      $      real_channels_x0.lt.1d0) then
            wgt1=wgt1*real_channel_soft_fraction(p)
         endif
-        if (sudakov_damp.gt.0d0) then
+        if (sudakov_damp.gt.0d0 .and. .not.born_cuts_only) then
           call add_wgt(1,orders,wgt1*sudakov_damp,0d0,0d0)
         endif
         if (sudakov_damp.lt.1d0) then
@@ -1056,15 +1066,86 @@ c Other consumers, including flow sums, drain this same staged calculation.
       include 'run.inc'
       double precision p(0:3,nexternal),p_cms(0:3,nexternal),probne,replace_MC_subt
       type(native_real_emission),intent(inout) :: emission
-      logical passcuts_nbody,passcuts_n1body,h_only_save,s_only_save
+      logical passcuts_nbody,passcuts_n1body,h_only_save,s_only_save,
+     $     born_cuts_only,s_only_cuts
+      logical passcuts_nonfks_regulators
+      external passcuts_nonfks_regulators
       integer counter_pass,ncounter_passes
       character*4 abrv
       common /to_abrv/ abrv
 
+c Generation cuts. This history comes with two decisions on the same
+c set of generation cuts (any IR-safe set: jets, leptons, photons,
+c invariant masses, isolation, the FxFx resolution): passcuts_nbody on
+c its Born, i.e. the soft counter-event p1_cnt(0,1,0), and
+c passcuts_n1body on its real-emission kinematics p. Write th_B and th_R
+c for them, F for the Born, virtual and integrated counterterms, X for
+c the local FKS counterterms (with the xi-local ISR remnants), MC for
+c the MC counterterm (with its G replacement), P for the no-emission
+c probability (bogus P, or Delta in MC@NLO-Delta) and R for the real
+c emission in this sector. The S and H contributions of the history are
+c
+c     S = th_B [ F - X + P*MC + (1-P)*R ]
+c     H = th_R [ R - th_B (P*MC + (1-P)*R) ]
+c
+c for the following reasons.
+c  - F and X carry th_B: the integrated counterterms are computed
+c    analytically at fixed Born, so the local counterterms must have the
+c    same cut, and R*th_R - X*th_B is integrable because the cuts are IR
+c    safe. One Born decision is exact for all counter-events: for IR-safe
+c    cuts the soft, collinear and soft-collinear counter-events have the
+c    Born's lab-frame final state, up to a zero-energy parton, a
+c    collinear pair or a parton along a beam (both ISR maps keep the Born
+c    Bjorken x of the non-emitting beam and set x_j=xbar_j/(1-xi) at
+c    y=+-1).
+c  - MC, its G replacement and P carry th_B, in S and in H: the shower
+c    acts on the S events, which exist only where the Born passes, and
+c    does not know the cuts; the MC term has to cancel its first emission
+c    off exactly those events. Without an S event (th_B=0) there is no MC
+c    term and P stays 1, so that H = th_R R.
+c  - (1-P)*R in S carries th_B, not th_R. It takes the place of the part
+c    (1-P)*MC of the MC term that P removes, so it must have the cut of
+c    the MC term. (Cut on the real instead, it would vanish where the
+c    shower emission off the S event that it replaces does not, leaving
+c    that emission uncancelled at O(alpha_s): close to the cuts the
+c    prediction falls short, by up to 35% within a few GeV of a 10 GeV
+c    jet cut in W+jet and Z+jet.) This needs R to be integrable where
+c    th_B=1 and th_R=0. IR safety guarantees it near the FKS limits,
+c    where th_R=th_B, but a cut can also be the only regulator of a
+c    singularity that FKS does not subtract: the photon isolation (the
+c    quark-photon collinear singularity of [QCD] corrections) or a user
+c    cut. If the real fails such a cut (passcuts_nonfks_regulators in
+c    cuts.f), the history keeps S = F - X + P*MC and H = -P*MC, without
+c    the real emission.
+c  - Otherwise H events whose real kinematics fail the cuts (th_R=0) are
+c    not generated. An observable can only be predicted with generation
+c    cuts if it vanishes wherever they fail (O(B)=0 if th_B=0, O(R)=0 if
+c    th_R=0); such observables receive nothing from these events at
+c    O(alpha_s), and the events only carried the negative weight
+c    -P*MC-(1-P)*R. Consequently the sum of the weights, i.e. the cross
+c    section reported, exceeds the fixed-order NLO cross section with
+c    the same cuts by int th_B (1-th_R) (P*MC + (1-P)*R), e.g. by 14% in
+c    W+jet with ptj = 10 GeV. Nothing changes for cuts the real alone
+c    cannot fail (e.g. no Born jets, or only an invariant mass of the
+c    colour-singlet system), and FxFx merging vetoes the affected region.
+c Implementation: born_cuts_only (th_B=1, th_R=0, and the real passes
+c passcuts_nonfks_regulators) evaluates the real for its S part only
+c (emission%born_cuts_only), and the H records of the MC term and of the
+c G replacement are suppressed through mc_S_only.
+      born_cuts_only=passcuts_nbody.and.(.not.passcuts_n1body).and.
+     $     abrv.ne.'real'
+      if (born_cuts_only) then
+         call set_cms_stuff(-100)
+         born_cuts_only=passcuts_nonfks_regulators(p)
+      endif
       probne=1d0
       gfactsf=1d0
       gfactcl=1d0
       gfactazi=0d0
+c An H-only evaluation has nothing to add for such a history.
+      if (born_cuts_only.and.mc_H_only) return
+      s_only_cuts=mc_S_only
+      if (born_cuts_only) mc_S_only=.true.
       if (passcuts_nbody .and. abrv.ne.'real') then
          pass_cuts_check=.true.
          call set_cms_stuff(-100)
@@ -1111,14 +1192,16 @@ c Other consumers, including flow sums, drain this same staged calculation.
          mc_H_only=h_only_save
          mc_S_only=s_only_save
       endif
-      if (passcuts_n1body) then
+      if (passcuts_n1body.or.born_cuts_only) then
          pass_cuts_check=.true.
          call set_cms_stuff(-100)
          if (ickkw.eq.3) call set_FxFx_scale(-3,p)
          call set_alphaS(p)
          call include_multichannel_enhance(2)
+         emission%born_cuts_only=born_cuts_only
          call compute_real_emission_prepare(p,probne,emission)
       endif
+      mc_S_only=s_only_cuts
       end
 
       subroutine compute_MC_subt_term(p,p_cms,probne)
@@ -3626,18 +3709,23 @@ c various FKS configurations can be summed together.
       include 'fks_info.inc'
       integer i,j,ii,jj,i_soft,nfolds,ifold_sample
       logical momenta_equal,pdg_equal,equal,found_S,colour_con_equal
-      logical collect_born_spread
+      logical collect_born_spread,born_spread_sv_type
       external momenta_equal,pdg_equal,colour_con_equal
+      external born_spread_sv_type
       integer iproc_save(fks_configs),eto(maxproc,fks_configs),
      &     etoi(maxproc,fks_configs),maxproc_found
       common/cproc_combination/iproc_save,eto,etoi,maxproc_found
-      collect_born_spread=(born_spread_phase.eq.1.or.
-     $                     born_spread_phase.eq.2)
+c Only ordinary MINT0 points give Born-spreading rows (not learning probes).
+c Fold-tiling probes record the S weights of their folds the same way. The
+c rows are sized by the subprocesses of the contributions, so only a point
+c with contributions sizes them (a parked native store has none).
+      if (icontr.eq.0) return
+      collect_born_spread=(born_spread_learning.and.
+     $     point_evaluation%integration).or.point_evaluation%fold_probe
       if (collect_born_spread) then
          nfolds=product(ifold(1:ndim))
          call allocate_born_spread_lines(nfolds)
       endif
-      if (icontr.eq.0) return
 c Find the contribution to sum all the S-event ones. This should be one
 c that has a soft singularity. We set it to 'i_soft'.
       i_soft=0
@@ -3717,24 +3805,35 @@ c will be updated later
             do j=1,niproc(i_soft)
                do jj=1,iproc_save(nFKS(i))
                   if (eto(jj,nFKS(i)).eq.j) then
+c Record the final routed signed scalar BEFORE grouping or ABS. The
+c contribution's stored fold and outer-owner tag survive native histories;
+c j is precisely the canonical flavour used by the existing S route.
+                     if(point_evaluation%learning_probe.and.
+     $                    itype(i).ne.14)
+     $                    call sector_learning_add_contribution(
+     $                    learning_owner(i),ifold_cnt(i),j,
+     $                    parton_iproc(jj,i))
 c When computing upper bounding envelope (imode.eq.1) do not include the
 c virtual corrections. Exception: when computing only the virtual, do
 c include it here!
                      if (itype(i).eq.14 .and. imode.eq.1 .and. .not.
      $                    only_virt) exit
+                     call sector_learning_split_add(learning_owner(i),j,
+     $                    parton_iproc(jj,i))
                      unwgt(j,i_soft)=unwgt(j,i_soft)+parton_iproc(jj,i)
-                     if (itype(i).eq.2) then
-                        if (collect_born_spread) then
-                           ifold_sample=ifold_cnt(i)
+c Residual virtual S events are unweighted separately (and never
+c spread): they enter neither part of the Born-spreading rows.
+                     if (collect_born_spread.and.itype(i).ne.14) then
+                        ifold_sample=ifold_cnt(i)
+                        if (itype(i).eq.2) then
                            unwgt_B(j,ifold_sample)=
      $                          unwgt_B(j,ifold_sample)+
      $                          parton_iproc(jj,i)
-                        endif
-                     elseif (itype(i).ne.14) then
-c Residual virtual S events are unweighted separately. They are constant
-c in the spreading factor and must not cancel the fitted nonvirtual row.
-                        if (collect_born_spread) then
-                           ifold_sample=ifold_cnt(i)
+                        elseif (born_spread_sv_type(itype(i))) then
+                           unwgt_SV(j,ifold_sample)=
+     $                          unwgt_SV(j,ifold_sample)+
+     $                          parton_iproc(jj,i)
+                        else
                            unwgt_noB(j,ifold_sample)=
      $                          unwgt_noB(j,ifold_sample)+
      $                          parton_iproc(jj,i)
@@ -3754,9 +3853,8 @@ c in the spreading factor and must not cancel the fitted nonvirtual row.
 c Use coordinates uniform in the Born radiation measure. For a massive
 c final-state emitter only the first solution, 0 < xxi < rat_xi, carries
 c a Born term. Its prefactor contains 2*xxi/rat_xi**2, not 2*xxi.
-c Save this bin before the real-emission maps overwrite active point data.
-      use mint_module, only: born_spread_active,born_spread_set_point,
-     $     born_spread_current_bin,born_spread_bin_fold
+c Save the point before the real-emission maps overwrite active data.
+      use mint_module, only: born_spread_active,born_spread_set_point
       use fks_phase_space_data, only: xinorm_ev,xiimax_ev
       implicit none
       include 'nexternal.inc'
@@ -3769,29 +3867,48 @@ c Save this bin before the real-emission maps overwrite active point data.
       xi_range=1d0
       if (j_fks.gt.nincoming.and.pmass(j_fks).gt.0d0)
      $     xi_range=xiimax_ev/xinorm_ev
-      call born_spread_set_point((xxi/xi_range)**2,xy**2)
-      born_spread_bin_fold(ifl)=born_spread_current_bin
+      call born_spread_set_point(ifl,(xxi/xi_range)**2,xy**2)
+      end
+
+
+      logical function born_spread_sv_type(itype_in)
+c S terms with the Born radiation measure besides the Born itself:
+c integrated counterterms (3), the approximate virtual (15) and the EW
+c Sudakov records (20-22). The one-loop residual (14) is not included.
+      implicit none
+      integer itype_in
+      born_spread_sv_type=itype_in.eq.3.or.itype_in.eq.15.or.
+     $     (itype_in.ge.20.and.itype_in.le.22)
       end
 
 
       subroutine apply_born_spread_weight(ifl)
-c Apply the fitted factor before PDF/scale variations and event grouping.
+c Apply the fitted factor before PDF/scale variations and event grouping:
+c to the Born and, when the sector's table spreads them, to the other S
+c terms with the Born radiation measure. Record the applied factors: the
+c learning rows are stored without them.
       use weight_lines
       use mint_module, only: born_spread_active,born_spread_ready,
-     $     born_spread_get_factor,born_spread_current_bin,
-     $     born_spread_bin_fold,born_spread_current_sector,
-     $     born_spread_sector_fold
+     $     born_spread_factor,born_spread_spreads_sv,
+     $     born_spread_applied_b,born_spread_applied_sv
       implicit none
       integer ifl,i
-      double precision factor
-      if (.not.born_spread_active.or..not.born_spread_ready) return
-      born_spread_current_bin=born_spread_bin_fold(ifl)
-      born_spread_current_sector=born_spread_sector_fold(ifl)
-      factor=born_spread_get_factor()
+      double precision factor,factor_sv
+      logical born_spread_sv_type
+      external born_spread_sv_type
+      if (.not.born_spread_active) return
+      factor=born_spread_factor(ifl)
+      factor_sv=1d0
+      if (born_spread_spreads_sv(ifl)) factor_sv=factor
+      born_spread_applied_b(ifl)=factor
+      born_spread_applied_sv(ifl)=factor_sv
+      if (.not.born_spread_ready) return
       do i=1,icontr
-         if (.not.H_event(i).and.itype(i).eq.2.and.
-     $        ifold_cnt(i).eq.ifl) then
+         if (H_event(i).or.ifold_cnt(i).ne.ifl) cycle
+         if (itype(i).eq.2) then
             wgt(1:3,i)=wgt(1:3,i)*factor
+         elseif (born_spread_sv_type(itype(i))) then
+            wgt(1:3,i)=wgt(1:3,i)*factor_sv
          endif
       enddo
       return
@@ -3854,8 +3971,9 @@ c configuration.
             ifl=ifold_cnt(ict)
             if ( itype(ict).ne.2 .and. itype(ict).ne.3 .and.
      $           itype(ict).ne.14 .and.
-     $           itype(ict).ne.15) then
-                  ! do not include the "born" or "nbody_noborn"
+     $           itype(ict).ne.15 .and. itype(ict).lt.20) then
+                  ! do not include the "born", "nbody_noborn" or the
+                  ! Born-level EW Sudakov records (itype 20 and above)
                wgt_fold_fks(nFKS(ict),ifl) = 
      $                 wgt_fold_fks(nFKS(ict),ifl)+wgts(1,ict)
             else
@@ -3941,7 +4059,7 @@ c on the imode we should or should not include the virtual corrections.
       implicit none
       include 'nexternal.inc'
       include 'orders.inc'
-      integer i,j,ict,iamp,ithree,isix
+      integer i,j,ict,iamp,ithree,isix,imass
       integer ifold_sample,nfolds,n_sproc
       logical found_s_sample
       double precision f(nintegrals),sigint,sigint1,sigint_ABS
@@ -3963,11 +4081,15 @@ c on the imode we should or should not include the virtual corrections.
             sigint=sigint+wgts(1,i)
             max_weight=max(max_weight,abs(wgts(1,i)))
             if (group_size(i).eq.0) cycle
+            tmp_wgt=0d0
             do j=1,niproc(i)
                sigint_ABS=sigint_ABS+abs(unwgt(j,i))
                sigint1=sigint1+unwgt(j,i) ! for consistency check
                max_weight=max(max_weight,abs(unwgt(j,i)))
+               tmp_wgt=tmp_wgt+abs(unwgt(j,i))
             enddo
+            if (H_event(i)) call sector_learning_split_add_h(
+     $           learning_owner(i),tmp_wgt)
          enddo
 ! Check before the consistency test: overflow is a rejected numerical
 ! point, not evidence of an inconsistent subtraction prescription.
@@ -4011,8 +4133,11 @@ c n1body_wgt is used for the importance sampling over FKS directories
             tmp_wgt=0d0
             do j=1,group_size(i)
                ict=group_member(j,i)
+c n-body terms, including the EW Sudakov records (itype 20 and above),
+c do not depend on the FKS sector.
                if ( itype(ict).ne.2  .and. itype(ict).ne.3 .and.
-     $              itype(ict).ne.14 .and. itype(ict).ne.15)
+     $              itype(ict).ne.14 .and. itype(ict).ne.15 .and.
+     $              itype(ict).lt.20)
      $                              tmp_wgt=tmp_wgt+wgts(1,ict)
             enddo
             n1body_wgt=n1body_wgt+abs(tmp_wgt)
@@ -4041,7 +4166,23 @@ c n1body_wgt is used for the importance sampling over FKS directories
 ! Reject before the Born-spreading observations as well as before MINT.
       if (.not.all(ieee_is_finite(f)).or.
      $    .not.ieee_is_finite(n1body_wgt)) goto 900
-      if (born_spread_phase.eq.1.or.born_spread_phase.eq.2) then
+c Absolute and negative weight of the S and H events of the MINT0 points
+c (fold_tiling: the automatic folding and whether to probe).
+      if (ft_collect_masses.and.imode.eq.0.and.
+     $     point_evaluation%integration) then
+         do i=1,icontr
+            if (group_size(i).eq.0) cycle
+            imass=1
+            if (H_event(i)) imass=3
+            do j=1,niproc(i)
+               ft_mass(imass)=ft_mass(imass)+abs(unwgt(j,i))
+               ft_mass(imass+1)=ft_mass(imass+1)+max(0d0,-unwgt(j,i))
+            enddo
+         enddo
+      endif
+      call sector_learning_split_close(f(1))
+      if (point_evaluation%fold_probe) call record_fold_probe
+      if (born_spread_learning.and.point_evaluation%integration) then
          found_s_sample=.false.
          do i=1,icontr
             if (H_event(i).or.group_size(i).eq.0) cycle
@@ -4049,17 +4190,15 @@ c n1body_wgt is used for the importance sampling over FKS directories
             found_s_sample=.true.
             exit
          enddo
-         nfolds=product(ifold(1:ndim))
-         if (.not.found_s_sample) n_sproc=0
-         do ifold_sample=1,nfolds
-            born_spread_current_bin=born_spread_bin_fold(ifold_sample)
-            born_spread_current_sector=
-     $           born_spread_sector_fold(ifold_sample)
-            call born_spread_observe_sample(
-     $           unwgt_B(1:max(1,n_sproc),ifold_sample),
-     $           unwgt_noB(1:max(1,n_sproc),ifold_sample),n_sproc,
-     $           ifold_sample.eq.nfolds)
-         enddo
+         if (found_s_sample) then
+            nfolds=product(ifold(1:ndim))
+            do ifold_sample=1,nfolds
+               call born_spread_observe(ifold_sample,
+     $              unwgt_B(1:n_sproc,ifold_sample),
+     $              unwgt_SV(1:n_sproc,ifold_sample),
+     $              unwgt_noB(1:n_sproc,ifold_sample),n_sproc)
+            enddo
+         endif
       endif
       return
  900  continue
@@ -4067,6 +4206,21 @@ c n1body_wgt is used for the importance sampling over FKS directories
       f=0d0
       n1body_wgt=0d0
       return
+      contains
+      subroutine record_fold_probe
+c The S weights (without the virtual residual) of every fold of a
+c fold-tiling probe, per grouped subprocess of the S event.
+      integer i,nfl,nf
+      do i=1,icontr
+         if (H_event(i).or.group_size(i).eq.0) cycle
+         nfl=niproc(i)
+         nf=product(ifold(1:ndim))
+         call fold_tiling_record_probe(nfl,nf,
+     $        unwgt_B(1:nfl,1:nf)+unwgt_SV(1:nfl,1:nf)
+     $        +unwgt_noB(1:nfl,1:nf))
+         return
+      enddo
+      end subroutine record_fold_probe
       end
 
 
@@ -7078,7 +7232,6 @@ c     helicity contributions for the Q-terms of collinear limit.
  547  continue
       collect_surrogate=VirtTrickSurrogate.ge.1.and.
      $     first_virtual_evaluation
-     $     .and.born_spread_phase.ne.1.and.born_spread_phase.ne.2
       if (first_virtual_evaluation) call vs_clear_links
 c Separate virtual events need only the colour links from this loop.
       if (abrv.eq.'virt'.and.(.not.collect_surrogate.or.
@@ -7121,7 +7274,7 @@ C wgt includes the gs/w^2
                      if (collect_surrogate.and.iord.eq.qcd_pos)
      $                    call vs_add_link(p_born,QES2,i_fks,m,n,wgt)
                      if (abrv.eq.'virt') cycle
-                     call eikonal_Ireg(p,m,n,xicut_used,eikIreg)
+                     call cached_eikonal_Ireg(p,m,n,xicut_used,eikIreg)
                      contr=contr+wgt*eikIreg
                      do k=1,amp_split_size
                         amp_split_bsv(k) = amp_split_bsv(k) - 2d0 *
@@ -7199,9 +7352,9 @@ c polynomial when the channel's fit has not been selected.
          vs_born=born_wgt
          vs_fvirt=virtual_fraction(ichan)
          if (abrv.eq.'virt') vs_fvirt=1d0
-         ! Training and validation keep the Born-based approximate
-         ! virtual below, but exclude the one-loop residual from the fit.
-         if (born_spread_phase.ne.1.and.born_spread_phase.ne.2) then
+         ! Sector-learning probes keep the Born-based approximate virtual
+         ! below but do not record the one-loop residual (type 14).
+         if (point_evaluation%integration) then
           if ((ran2().le.virtual_fraction(ichan) .and.
      $         abrv(1:3).ne.'nov').or.abrv(1:4).eq.'virt') then
             if(timing_sampled)call timing_enter(timing_virtual)
@@ -7408,6 +7561,55 @@ c         stop
       return
       end
 
+
+
+      subroutine cached_eikonal_Ireg(p,m,n,xicut_used,eikIreg)
+c I(reg) is a scalar function of the physical Born state. A learning
+c probe caches its link table across the probe's radiation folds; other
+c points evaluate each link once. Native contexts can replace active
+c state, so every input read by the scalar kernel is compared on every call.
+      use fks_phase_space_data, only: shat
+      use mint_module, only: point_evaluation
+      implicit none
+      include 'nexternal.inc'
+      include 'q_es.inc'
+      double precision p(0:3,nexternal),xicut_used,eikIreg,
+     $     pmass(nexternal)
+      integer m,n
+      logical eikonal_point_ready,link_ready(nexternal,nexternal)
+      double precision cached_p(0:3,nexternal),cached_mass(nexternal),
+     $     cached_shat,cached_qes2,cached_xicut,
+     $     link_value(nexternal,nexternal)
+      save eikonal_point_ready,link_ready,link_value,cached_p,
+     $     cached_mass,cached_shat,cached_qes2,cached_xicut
+      data eikonal_point_ready /.false./
+
+      if (.not.point_evaluation%learning_probe) then
+         call eikonal_Ireg(p,m,n,xicut_used,eikIreg)
+         return
+      endif
+      include 'pmass.inc'
+c Separate tests: the cached inputs are undefined before the first fill.
+      if (eikonal_point_ready) eikonal_point_ready=
+     $     all(cached_p.eq.p).and.all(cached_mass.eq.pmass).and.
+     $     cached_shat.eq.shat.and.cached_qes2.eq.QES2.and.
+     $     cached_xicut.eq.xicut_used
+      if (.not.eikonal_point_ready) then
+         link_ready=.false.
+         cached_p=p
+         cached_mass=pmass
+         cached_shat=shat
+         cached_qes2=QES2
+         cached_xicut=xicut_used
+         eikonal_point_ready=.true.
+      endif
+      if (.not.link_ready(m,n)) then
+         call eikonal_Ireg(p,m,n,xicut_used,link_value(m,n))
+         link_ready(m,n)=.true.
+      endif
+      eikIreg=link_value(m,n)
+      return
+      end
 
 
       subroutine eikonal_Ireg(p,m,n,xicut_used,eikIreg)
@@ -8582,6 +8784,7 @@ c     reset the default dynamical_scale_choice
       use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
       use fks_phase_space_data, only: p_born
       use weight_lines, only: rejected_born_flow_points
+      use mint_module, only: point_evaluation
       implicit none
       include 'born_nhel.inc'
       double precision flow_weights(max_bcol),sumborn
@@ -8605,6 +8808,8 @@ c     reset the default dynamical_scale_choice
       return
  900  continue
       sumborn=0d0
+c Learning probes count their rejections separately.
+      if(.not.point_evaluation%rejection_stats)return
       rejected_born_flow_points=rejected_born_flow_points+1
       if(rejected_born_flow_points.le.5.or.
      $     mod(rejected_born_flow_points,100).eq.0)then

@@ -129,6 +129,59 @@ def stdhep_status(me_dir, mg5_path=None):
     return 'missing', None
 
 
+# The negative-weight settings (the run_card's negweight_reduction): see
+# mcatnlo_shower.negweight_settings.
+negweight_settings = mcatnlo_shower.negweight_settings
+negweight_summary = mcatnlo_shower.negweight_summary
+
+
+def sector_learning_card_error(fks_params, run_card, subprocess_dirs=()):
+    """Why the cards cannot train FKSSectorLearning maps, or None. MINT0
+    always runs at folding 1 1 1, so the Fortran sees the run-card folding
+    only after the training step has been spent. Learning is ignored when
+    every subprocess is [LOonly] (marked by parton_lum_0.f, as for
+    check_poles): the driver then integrates the Born alone."""
+    if subprocess_dirs and all(os.path.exists(pjoin(d, 'parton_lum_0.f'))
+                               for d in subprocess_dirs):
+        return None
+    def flag(name, default):
+        # As FKSParamReader reads it; an invalid value would stop every job.
+        return mcatnlo_shower.read_fks_logical(fks_params, name, default)
+    try:
+        if not flag('FKSSectorLearning', False):
+            return None
+        # Born spreading combines with the learned maps; folding does not
+        # (negweight_reduction = auto does not fold then, a number of folds
+        # is an error).
+        try:
+            negweight_settings(fks_params, run_card, subprocess_dirs)
+        except ValueError as error:
+            return str(error)
+        if not (flag('FKSExplicitSum', True) and flag('MCSubtractionAtFixedFlow', True)):
+            return ('FKSSectorLearning requires FKSExplicitSum and MCSubtractionAtFixedFlow '
+                    '(Cards/FKS_params.dat).')
+        # Its probes and map refits run between scalar MINT0 points.
+        if 'vector_size' in run_card and int(run_card['vector_size']) != 1:
+            return 'FKSSectorLearning requires vector_size = 1 in the run_card.'
+        budget = mcatnlo_shower.read_fks_real(fks_params, 'FKSSectorLearningBudget', .2)
+        if not 0. < budget <= 1.:
+            return 'FKSSectorLearningBudget (Cards/FKS_params.dat) must be in (0,1].'
+    except ValueError as error:
+        return 'Cards/FKS_params.dat: %s' % error
+    return None
+
+
+def negweight_card_error(fks_params, run_card, subprocess_dirs=()):
+    """Why the negative-weight settings (the run_card's negweight_reduction,
+    #BornSpreading and #FoldTilingProbes of FKS_params.dat) cannot be used,
+    or None."""
+    try:
+        negweight_settings(fks_params, run_card, subprocess_dirs)
+    except ValueError as error:
+        return str(error)
+    return None
+
+
 def derive_shower_seed(iseed, job=1):
     """Reproducible shower seed in Pythia8's range [1, 900000000]."""
     return (abs(int(iseed)) * 69069 + 1013904223 + int(job) - 1) % 900000000 + 1
@@ -1697,6 +1750,14 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
         # Source that way) has no run_card loaded: the parent reads the card,
         # and RunCardNLO.write_include_file finds the process on disk.
         if isinstance(getattr(self, 'run_card', None), banner_mod.RunCardNLO):
+            # The resolved negative-weight settings (negweight_reduction), which
+            # only MC@NLO runs use: other modes are not stopped by them.
+            if mode in ['aMC@NLO', 'noshower'] and \
+                    os.path.isfile(pjoin(self.me_dir, 'SubProcesses', 'subproc.mg')):
+                try:
+                    self.set_negweight_carriers()
+                except ValueError as error:
+                    raise aMCatNLOError(str(error))
             proc_charac = getattr(self, 'proc_characteristics', None) or \
                           self.get_characteristics()
             self.run_card.set_me_frame_process(proc_charac,
@@ -1855,11 +1916,13 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
             elif shower.startswith('PYTHIA6'):
                 cite.cite('Torrielli:2010aw', 'MC@NLO matching to PYTHIA6')
             delta = bool(rc['mcatnlo_delta']) if 'mcatnlo_delta' in rc else False
+            # The resolved settings: the launch cites before they reach the
+            # run_card (compile, run).
             try:
-                folding = list(rc['folding']) if 'folding' in rc else [1, 1, 1]
-            except (KeyError, TypeError):
-                folding = [1, 1, 1]
-            if delta or folding != [1, 1, 1]:
+                folded = self.negweight_settings()['fold_tiling']
+            except (KeyError, TypeError, ValueError, OSError):
+                folded = False
+            if delta or folded:
                 cite.cite('Frederix:2020trv',
                     'MC@NLO-delta / folding (negative-weight reduction)')
 
@@ -1963,6 +2026,75 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                     self.proc_characteristics['has_fsr']:
                 raise aMCatNLOError('PYTHIA6PT does not support processes with FSR')
 
+    def check_sector_learning_cards(self, mode, options=None):
+        """Reject FKSSectorLearning settings that cannot train before compiling,
+        resetting the random seed or removing earlier grids."""
+        if options and options.get('reweightonly'):
+            return
+        if mode.split('+', 1)[0] not in ['aMC@NLO', 'noshower']:
+            return
+        p_dirs = [d for d in open(pjoin(self.me_dir, 'SubProcesses', 'subproc.mg'))
+                  .read().split('\n') if d]
+        for check in (negweight_card_error, sector_learning_card_error):
+            error = check(pjoin(self.me_dir, 'Cards', 'FKS_params.dat'), self.run_card,
+                          [pjoin(self.me_dir, 'SubProcesses', d) for d in p_dirs])
+            if error:
+                raise aMCatNLOError(error)
+        settings = self.negweight_settings()
+        for warning in settings['warnings']:
+            logger.warning(warning)
+        logger.info(negweight_summary(settings))
+        self.set_negweight_carriers(settings)
+
+    def set_negweight_carriers(self, settings=None):
+        """The resolved negative-weight settings in the run_card entries
+        that reach the Fortran (run.inc)."""
+        if settings is None:
+            settings = self.negweight_settings()
+        for name, value in (('born_spreading_on', settings['born_spreading']),
+                            ('fold_auto_max', settings['fold_auto_max']),
+                            ('fold_tiling_on', settings['fold_tiling'])):
+            if hasattr(self.run_card, 'set'):
+                self.run_card.set(name, value, user=False)
+            else:
+                self.run_card[name] = value
+
+    def negweight_settings(self):
+        """negweight_settings for this process and its current cards; without
+        a process, those of the run_card with the defaults of FKS_params.dat
+        (as RunCardNLO.update_negweight_carriers)."""
+        me_dir = getattr(self, 'me_dir', None)
+        fks_params, p_dirs = None, []
+        if me_dir:
+            fks_params = pjoin(me_dir, 'Cards', 'FKS_params.dat')
+            subproc = pjoin(me_dir, 'SubProcesses', 'subproc.mg')
+            if os.path.isfile(subproc):
+                p_dirs = [pjoin(me_dir, 'SubProcesses', d)
+                          for d in open(subproc).read().split('\n') if d]
+        return negweight_settings(fks_params, self.run_card, p_dirs)
+
+    def mint_fold_string(self, job):
+        """The folding of a step-1 or generation job: the one of
+        negweight_reduction = n, or with auto the one its step 0 chose
+        (fold_choice.dat in the channel directory; 1 1 1 without it)."""
+        settings = self.negweight_settings()
+        if settings['folding'] != 'auto':
+            return ' '.join(map(str, settings['folding']))
+        base = job['dirname'] if job.get('split', 0) == 0 else job['dirname'].rsplit('_', 1)[0]
+        choice = pjoin(base, 'fold_choice.dat')
+        if os.path.isfile(choice):
+            try:
+                folds = [int(f) for f in open(choice).read().split()[:3]]
+            except ValueError:
+                folds = []
+            if len(folds) == 3 and all(f in (1, 2, 4) for f in folds):
+                return ' '.join(map(str, folds))
+            raise aMCatNLOError('Unreadable folding choice in %s' % choice)
+        if settings['fold_auto_max'] >= 2 and job.get('run_mode') == 'all' and \
+                not os.path.exists(pjoin(os.path.dirname(base), 'parton_lum_0.f')):
+            logger.warning('%s has no folding choice from step 0: it is not folded.' % base)
+        return '1 1 1'
+
     def run(self, mode, options):
         """runs aMC@NLO. Returns the name of the event file created"""
         logger.info('Starting run')
@@ -1972,6 +2104,7 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
 
         self.get_characteristics(pjoin(self.me_dir, 'SubProcesses', 'proc_characteristics'))
         self.check_shower_compatibility(mode, options)
+        self.check_sector_learning_cards(mode, options)
         self.setup_cluster_or_multicore()
         self.update_random_seed()
         #find and keep track of all the jobs
@@ -2191,6 +2324,29 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                                           'in %s. Rerun without --nocompile to update the '
                                           'executable and integration channels.' % p_dir)
 
+    def check_negweight_nocompile(self):
+        """The executables carry the negative-weight settings in run_card.inc:
+        without compiling, they must be the ones the cards ask for now."""
+        wanted = self.negweight_settings()
+        wanted = {'BORN_SPREADING': wanted['born_spreading'],
+                  'FOLD_AUTO_MAX': wanted['fold_auto_max'],
+                  'FOLD_TILING_ON': wanted['fold_tiling']}
+        compiled = {}
+        try:
+            with open(pjoin(self.me_dir, 'Source', 'run_card.inc')) as stream:
+                for line in stream:
+                    match = re.match(r'\s*(\w+)\s*=\s*(\S+)', line)
+                    if match and match.group(1).upper() in wanted:
+                        value = match.group(2).upper()
+                        compiled[match.group(1).upper()] = (
+                            value.startswith('.T') if value.startswith('.') else int(value))
+        except (OSError, ValueError):
+            pass
+        if compiled != wanted:
+            raise aMCatNLOError('The negative-weight settings (negweight_reduction, '
+                                'Cards/FKS_params.dat) differ from the compiled ones. Rerun '
+                                'without --nocompile.')
+
     def native_mint_widths(self, integration=None):
         if integration is None:
             integration = int(self.run_card['vector_size']) if 'vector_size' in self.run_card else 1
@@ -2363,13 +2519,14 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                         job['wgt_mult']=1.0
                         jobs_to_run.append(job)
                 else:
+                    mint0_accuracy=self.mint0_accuracy(req_acc,run_mode)
                     for channel in channels:
                         job={}
                         job['p_dir']=p_dir
                         job['p_label']=p_dir[1:].split('_')[0]
                         job['channel']=channel
                         job['split']=0
-                        job['accuracy']=0.03
+                        job['accuracy']=mint0_accuracy
                         job['niters']=12
                         job['npoints']=-1
                         job['mint_mode']=0
@@ -2406,6 +2563,29 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
                 self.append_the_results(jobs_to_collect,integration_step)
         return jobs_to_run,jobs_to_collect,integration_step
 
+    def mint0_accuracy(self,req_acc,run_mode):
+        """Required accuracy of MINT step 0 for (N)LO+PS jobs.
+
+        With born_spreading, step 0 also learns the Born-spreading tables
+        from its own points. For large event samples (more than 1e5 events,
+        or req_acc below 1/sqrt(1e5)) it then runs to a higher accuracy,
+        down to 0.3%, so that the tables (and grids) use more points; step 0
+        stays much cheaper than step 1, whose accuracy follows the number of
+        events. With an automatic req_acc (-1 in the run_card), run() sets
+        req_acc=0.001 for step 1 beyond 1e6 events; step 0 still follows the
+        number of events then."""
+        accuracy=0.03
+        if run_mode != 'all' or not self.run_card.get('born_spreading_on', False):
+            return accuracy
+        automatic = self.run_card.get('req_acc', req_acc) <= 0
+        if req_acc > 0 and not automatic:
+            n_eff=1.0/(req_acc*req_acc)
+        else:
+            n_eff=self.run_card['nevents']
+        if n_eff > 1e5:
+            accuracy=max(0.003,0.03*math.sqrt(1e5/n_eff))
+        return accuracy
+
     def prepare_directories(self,jobs_to_run,mode,fixed_order=True):
         """Set-up the G* directories for running"""
         name_suffix={'born' :'B' , 'all':'F'}
@@ -2432,8 +2612,9 @@ class aMCatNLOCmd(CmdExtended, HelpToCmd, CompleteForCmd, common_run.CommonRunCm
             if not fixed_order:
                 if job['split'] != 0:
                     files_to_link = ['grid.MC_integer','mint_grids','res_1']
-                    if ('born_spreading' in self.run_card and
-                            self.run_card['born_spreading']):
+                    # Only jobs that learned a table have one ([LOonly] do not).
+                    if os.path.isfile(pjoin(job['dirname'].rsplit("_",1)[0],
+                                            'born_spreading.dat')):
                         files_to_link.append('born_spreading.dat')
                     for f in files_to_link:
                         if not os.path.isfile(pjoin(job['dirname'],f)):
@@ -2468,7 +2649,7 @@ RESTART = %(mint_mode)s
             if job['mint_mode'] == 0:
                 job['fold_string']='1 1 1'
             else:
-                job['fold_string']=' '.join(map(str, self.run_card['folding']))
+                job['fold_string']=self.mint_fold_string(job)
             # A full integration batch amortizes matrix-element work, whereas
             # generation asks for one accepted event at a time. Keep the
             # integration width in the job state (also used for restarts),
@@ -5891,10 +6072,15 @@ RESTART = %(mint_mode)s
                 required_output.append('%s/results.dat' % current)
             if args[3] == '1':
                 output_files.append('%s/results.dat' % current)
+            # [LOonly] subprocesses (parton_lum_0.f) integrate the Born
+            # alone: their step 0 learns and writes no Born-spreading table.
             if args[1] == 'F' and args[3] == '0' and \
-                    'born_spreading' in self.run_card and \
-                    self.run_card['born_spreading']:
-                required_output.append('%s/born_spreading.dat' % current)
+                    not os.path.exists(pjoin(cwd, 'parton_lum_0.f')):
+                if self.run_card.get('born_spreading_on', False):
+                    required_output.append('%s/born_spreading.dat' % current)
+                # With negweight_reduction = auto, step 0 chooses the job's folding.
+                if self.run_card.get('fold_auto_max', 0) >= 2:
+                    required_output.append('%s/fold_choice.dat' % current)
 
         else:
             raise aMCatNLOError('not valid arguments: %s' %(', '.join(args)))
@@ -5986,6 +6172,7 @@ RESTART = %(mint_mode)s
         self.get_characteristics(pjoin(self.me_dir,
                                       'SubProcesses', 'proc_characteristics'))
         self.check_shower_compatibility(mode, options)
+        self.check_sector_learning_cards(mode, options)
         # the run directory may already exist (e.g. created by
         # setup_citation_tracking for Events/<run>/citations)
         if not os.path.exists(pjoin(self.me_dir, 'Events', self.run_name)):
@@ -6066,6 +6253,8 @@ RESTART = %(mint_mode)s
         if all([os.path.exists(pjoin(self.me_dir, 'SubProcesses', p_dir, exe)) \
                 for p_dir in p_dirs]) and options['nocompile']:
             self.check_real_channels_nocompile(p_dirs,exe)
+            if exe == 'madevent_mintMC':
+                self.check_negweight_nocompile()
             return
 
         # rm links to lhapdflib/ PDFsets if exist

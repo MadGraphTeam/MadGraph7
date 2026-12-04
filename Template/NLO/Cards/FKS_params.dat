@@ -297,5 +297,56 @@
 ! Default :: .false.
 !
 ! ==========================================================================
+! Tiled S-event integral (opt-in, research). With an explicit FKS-sector sum,
+! .true. gives each outer FKS sector of each S event its own radiation sample
+! of the flat xi/y coordinates: a static offset (its Sobol offset when those
+! of all sectors of the Born slot are quarter-aligned, zero otherwise) and a
+! 16-tile bijection of these coordinates, learned inside MINT0 to reduce the
+! negative part of the summed S-event weight. Training uses budgeted 16-node
+! (4,4,1) probes of a common Born point; the current iteration's probes, plus
+! the previous iteration's at half weight, fit the maps at each iteration
+! boundary. MINT1 and event generation use the frozen final maps, stored in
+! mint_grids. Requires unfolded S events (the run_card's negweight_reduction
+! 0, 1 or auto, which then does not fold), FKSExplicitSum and
+! MCSubtractionAtFixedFlow; it combines with Born spreading. Ignored at LO
+! and fixed order. Rerun integration/grid setup after changing it.
+#FKSSectorLearning
+.false.
+! Default :: .false.
+!
+! Target CPU of the extra learning probes, fits and epoch archives, as a
+! fraction of the ordinary MINT0 integrand CPU (FKSSectorLearning=.true. only).
+! A soft cumulative target: one final probe or fit can overshoot it.
+#FKSSectorLearningBudget
+0.20d0
+! Default :: 0.20d0
+!
+! Reduction of negative weights (MC@NLO). The run_card's
+! negweight_reduction chooses it: 0 = standard MC@NLO, 1 = Born spreading
+! (the default), n = 2, 4, ..., 64 = Born spreading and exactly n folds of
+! the S events, auto = Born spreading and, per integration job, as many
+! folds as still help: a doubling from n to 2n folds must make its events
+! at least max(5, 2n)% more efficient (chosen at the end of step 0 from
+! probes of its S events). The folding is always tiled: step 0 learns, per
+! channel, how the folds group the 4x4x4 tiles of the xi, y and phi
+! coordinates (docs/fold_tiling.md). No folding for dressed-lepton beams
+! (lpp=+-3/4) or with FKSSectorLearning.
+!
+! Born spreading of the Born (and soft-virtual) contribution over the FKS
+! radiation variables, with tables learned in step 0: auto (on unless
+! negweight_reduction = 0; off for dressed-lepton beams), or .true. or
+! .false. to override negweight_reduction.
+#BornSpreading
+auto
+! Default :: auto
+!
+! Number of stencil probes per job that learn the fold tiling and choose
+! the automatic folding (each costs about as much as 40 ordinary step-0
+! points).
+#FoldTilingProbes
+200
+! Default :: 200
+!
+! ==========================================================================
 ! End of FKS_params.dat file
 ! ==========================================================================
