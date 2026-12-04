@@ -10,9 +10,10 @@ program check_rwgt_dynamical_scales
   ! functions are stand-ins (check_rwgt_dynamical_scales_stubs.f): muR is
   ! the sum of the final-state energies, muF(1) half of it.
   !   S event: Born, (1-P)R, MC term, and the artificial Born of
-  !            special_check_SoftSing without momenta, which keeps its
-  !            central scales
+  !            special_check_SoftSing without momenta, which
+  !            fill_rwgt_lines leaves out
   !   H event: real emission, G-function replacement, MC term
+  ! A contribution without valid momenta keeps its central scales.
   use weight_lines
   use extra_weights, only: n_ctr_found,dyn_scale
   implicit none
@@ -25,13 +26,12 @@ program check_rwgt_dynamical_scales
   logical Hevents
   common/SHevents/Hevents
   integer,external :: check_scale_choice
-  integer,parameter :: ncontr(2)=[4,3]
+  integer,parameter :: ncontr(2)=[4,3],nread(2)=[3,3]
   integer,parameter :: types(4,2)=reshape([2,11,12,2, 1,8,13,0],[4,2])
   double precision,parameter :: central(2)=[2d4,3d4]
   double precision born(0:3,nexternal),cnt(0:3,nexternal),real(0:3,nexternal), &
        empty(0:3,nexternal),expected(0:3,nexternal),mu2(2),mu
   integer ev,i
-  logical artificial
 
   ! final-state energies 80 (Born), 82 (soft counter-event), 100 (real)
   born=reshape([ 50d0,0d0,0d0, 50d0,  50d0,0d0,0d0,-50d0, &
@@ -100,15 +100,12 @@ program check_rwgt_dynamical_scales
     scales2=0d0
     itype=0
     call fill_wgt_info_from_rwgt_lines
-    if (icontr.ne.ncontr(ev) .or. n_ctr_found.ne.ncontr(ev)) &
+    if (icontr.ne.nread(ev) .or. n_ctr_found.ne.nread(ev)) &
          error stop 'wrong number of contributions read'
     do i=1,icontr
       if (itype(i).ne.types(i,ev)) error stop 'wrong type read'
-      artificial=ev.eq.1 .and. i.eq.4
       if (any(itype(i).eq.[1,11,12,13])) then
         expected=real
-      elseif (artificial) then
-        expected=empty
       elseif (ev.eq.1) then
         expected=born
       else
@@ -123,18 +120,17 @@ program check_rwgt_dynamical_scales
       call set_mu_central(i,2,mu2(1),mu2(2))
       if (check_scale_choice().ne.dyn_scale(1)) &
            error stop 'dynamical_scale_choice not restored'
-      if (artificial) then
-        if (any(abs(mu2/central-1d0).gt.1d-7)) &
-             error stop 'a contribution without momenta lost its central scales'
-      else
-        mu=sum(expected(0,3:nexternal))
-        if (abs(mu2(1)/mu**2-1d0).gt.1d-12 .or. &
-            abs(mu2(2)/(mu/2d0)**2-1d0).gt.1d-12) then
-          write(*,*) 'event',ev,'contribution',i,'type',itype(i),'scales',sqrt(mu2)
-          error stop 'wrong scales of the second dynamical scale choice'
-        endif
+      mu=sum(expected(0,3:nexternal))
+      if (abs(mu2(1)/mu**2-1d0).gt.1d-12 .or. &
+          abs(mu2(2)/(mu/2d0)**2-1d0).gt.1d-12) then
+        write(*,*) 'event',ev,'contribution',i,'type',itype(i),'scales',sqrt(mu2)
+        error stop 'wrong scales of the second dynamical scale choice'
       endif
     enddo
   enddo
+  momenta(:,:,1)=empty
+  call set_mu_central(1,2,mu2(1),mu2(2))
+  if (any(abs(mu2/central-1d0).gt.1d-7)) &
+       error stop 'a contribution without momenta lost its central scales'
   write(*,*) 'PASS rwgt dynamical scales'
 end program

@@ -51,16 +51,18 @@ def write_sources(work):
         'module mc_native_context\n'
         'integer :: history_permutations(5,1)=1\n'
         'end module\n')
-    (work / 'rwgt.f').write_text(routines(TEMPLATE / 'fks_singular.f',
-                                          'fill_rwgt_lines', 'momenta_equal'))
+    (work / 'rwgt.f').write_text(routines(
+        TEMPLATE / 'fks_singular.f', 'fill_rwgt_lines', 'momenta_equal',
+        'momenta_equal_all', 'momentum_component_equal'))
     return MODULES + [work / 'contexts.f90', work / 'rwgt.f']
 
 
-def nlo_weights(block):
+def nlo_weights(block, real_type=(1, 11)):
     """lhe_parser.py's reading of a block, for an S event of two incoming
-    partons (of the event, it only reads which particles are incoming)"""
+    partons (of the event, it only reads which particles are incoming).
+    systematics.py reads with real_type=(1, 11, 12, 13)."""
     event = [types.SimpleNamespace(status=s) for s in (-1, -1, 1, 1)]
-    return lhe_parser.NLO_PARTIALWEIGHT(block, event)
+    return lhe_parser.NLO_PARTIALWEIGHT(block, event, real_type=real_type)
 
 
 @unittest.skipUnless(shutil.which('gfortran'), 'requires gfortran')
@@ -86,9 +88,11 @@ class TestRwgtMomentaLabels(unittest.TestCase):
         return TestRwgtMomentaLabels._blocks
 
     def test_each_contribution_points_to_its_own_momenta(self):
-        # the reader must put every weight in an event
-        partial = nlo_weights(self.labels_blocks()[0])
-        self.assertEqual(sum(len(e.wgts) for e in partial.cevents), partial.nb_wgt)
+        # both readings must put every weight in an event
+        for real_type in ((1, 11), (1, 11, 12, 13)):
+            partial = nlo_weights(self.labels_blocks()[0], real_type)
+            self.assertEqual(sum(len(e.wgts) for e in partial.cevents),
+                             partial.nb_wgt, real_type)
 
     def test_reader_moves_every_near_singular_real_emission_to_its_born(self):
         # four flavours of (1-P)R share a real emission exactly collinear to
@@ -107,8 +111,9 @@ class TestRwgtMomentaLabels(unittest.TestCase):
             result = gfortran(work, '-c', *write_sources(work))
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             # The stand-ins of the scale functions go into the file of their
-            # caller, compiled to the standard: gfortran then rejects an
-            # argument that does not match their interface. Both copies of
+            # caller, compiled without -std=legacy: gfortran then reports an
+            # argument that does not match their interface (an error from
+            # gfortran 10 on, a warning before). Both copies of
             # set_mu_central: the one of the run and the one of the
             # reweighting program, which the check program runs.
             (work / 'run_scales.f').write_text(stubs + routines(
@@ -118,7 +123,9 @@ class TestRwgtMomentaLabels(unittest.TestCase):
                 'fill_wgt_info_from_rwgt_lines', 'set_mu_central'))
             for source in ('run_scales.f', 'reweight.f'):
                 result = gfortran(work, '-c', work / source, legacy=False)
-                self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+                output = result.stdout + result.stderr
+                self.assertEqual(result.returncode, 0, output)
+                self.assertNotIn('mismatch', output.lower(), output)
             objects = [work / (Path(s).stem + '.o') for s in MODULES] + [
                 work / name for name in ('contexts.o', 'rwgt.o', 'reweight.o')]
             result = gfortran(work, INPUTS / 'check_rwgt_dynamical_scales.f90',

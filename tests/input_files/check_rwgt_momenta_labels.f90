@@ -1,15 +1,20 @@
 program check_rwgt_momenta_labels
   ! fill_rwgt_lines stores every distinct set of momenta of the picked
-  ! event once and labels each contribution with the momenta of its
-  ! Born-type (k=1) and real-emission (k=2) slot. A real-emission slot
-  ! without valid momenta (also NaN) gets the label 0; a Born-type slot is
-  ! always stored, because lhe_parser.py reads the non-real contributions
-  ! from it. One S event, four contributions sharing the Born, a fifth
-  ! without any momenta (special_check_SoftSing after a rejected last
-  ! phase-space point; add_wgt then builds the Born-type slot from
-  ! p_born=-99) and a sixth with NaN real-emission momenta:
-  !   1: real R1   2: real R2   3: no real momenta   4: real R1 again
-  !   5: no momenta at all   6: NaN real momenta
+  ! event once, comparing all four components, and labels each
+  ! contribution with the momenta of its Born-type (k=1) and
+  ! real-emission (k=2) slot. A real-emission slot without valid momenta
+  ! (also NaN) gets the label 0, unless the contribution's kinematics is
+  ! the real emission (types 1, 11, 12, 13): the readers take its momenta
+  ! from this label. A contribution without valid Born-type momenta is
+  ! left out. One S event with the Born and these contributions:
+  !   1: (1-P)R at R1   2: (1-P)R at R2   3: Born, no real momenta
+  !   4: (1-P)R at R1 again
+  !   5: no momenta at all (special_check_SoftSing after a rejected last
+  !      phase-space point; add_wgt then builds the Born-type slot from
+  !      p_born=-99): left out
+  !   6: Born with NaN real momenta
+  !   7: (1-P)R at R3, which differs from R1 in px and py only
+  !   8: MC term without real momenta
   ! The blocks written for test_rwgt_momenta_labels.py to read back with
   ! lhe_parser.py are this event and a second S event: four flavours of
   ! (1-P)R at a real emission exactly collinear to particle 4.
@@ -25,15 +30,17 @@ program check_rwgt_momenta_labels
   common/cproc_combination/iproc_save,eto,etoi,maxproc_found
   logical Hevents
   common/SHevents/Hevents
-  logical,external :: momenta_equal
+  logical,external :: momenta_equal,momenta_equal_all
   ! position of the two momenta labels in a line of n_ctr_str: 5 weights,
   ! nexternal, nexternal PDG codes, orders tag, QCD power, 6 doubles
   integer,parameter :: ilabel=5+1+nexternal+2+6+1
-  integer,parameter :: expected(2,6)=reshape([1,2, 1,3, 1,0, 1,2, 4,0, 1,0],[2,6])
+  ! the lines are those of the contributions 1, 2, 3, 4, 6, 7 and 8
+  integer,parameter :: expected(2,7)=reshape([1,2, 1,3, 1,0, 1,2, 1,0, 1,4, 1,5],[2,7])
   double precision born(0:3,nexternal),real1(0:3,nexternal),real2(0:3,nexternal), &
-       empty(0:3,nexternal),nanset(0:3,nexternal),coll(0:3,nexternal)
+       real3(0:3,nexternal),empty(0:3,nexternal),nanset(0:3,nexternal), &
+       coll(0:3,nexternal)
   double precision fields(ilabel+1)
-  integer i,j,labels(2,6)
+  integer i,j,labels(2,7)
 
   born=reshape([ 50d0,0d0,0d0, 50d0,  50d0,0d0,0d0,-50d0, &
                  40d0,10d0,0d0, 38d0,  40d0,-10d0,0d0,-38d0, 20d0,0d0,0d0,0d0], &
@@ -42,6 +49,9 @@ program check_rwgt_momenta_labels
   real1(:,5)=[22d0,1d0,2d0,3d0]
   real2=born
   real2(:,5)=[24d0,2d0,1d0,4d0]
+  real3=real1
+  real3(1:2,4)=[0d0,-10d0]
+  real3(1:2,5)=[2d0,1d0]
   empty=0d0
   empty(0,1)=-99d0
   nanset=ieee_value(1d0,ieee_quiet_nan)
@@ -52,10 +62,13 @@ program check_rwgt_momenta_labels
   if (momenta_equal(coll,born) .or. momenta_equal(born,coll)) &
        error stop 'NaN momenta equal finite ones'
   if (.not.momenta_equal(coll,coll)) error stop 'NaN momenta differ from themselves'
+  ! the groupings compare the energies and the z components only
+  if (.not.momenta_equal(real1,real3)) error stop 'momenta_equal compares px or py'
+  if (momenta_equal_all(real1,real3)) error stop 'momenta_equal_all ignores px or py'
 
   call allocate_weight_lines(nexternal)
-  call weight_lines_allocated(nexternal,6,1,1)
-  icontr=6
+  call weight_lines_allocated(nexternal,8,1,1)
+  icontr=8
   do i=1,icontr
     momenta_m(:,:,1,i)=born
     itype(i)=11
@@ -85,6 +98,9 @@ program check_rwgt_momenta_labels
   itype(5)=2
   momenta_m(:,:,2,6)=nanset
   itype(6)=2
+  momenta_m(:,:,2,7)=real3
+  momenta_m(:,:,2,8)=-99d0
+  itype(8)=12
   call group_all
 
   icontr_picked=1
@@ -95,22 +111,23 @@ program check_rwgt_momenta_labels
   Hevents=.false.
   call fill_rwgt_lines
 
-  if (n_ctr_found.ne.6) error stop 'wrong number of reweighting lines'
-  do i=1,6
+  if (n_ctr_found.ne.7) error stop 'wrong number of reweighting lines'
+  do i=1,7
     read(n_ctr_str(i),*) (fields(j),j=1,ilabel+1)
     labels(:,i)=nint(fields(ilabel:ilabel+1))
   enddo
-  do i=1,6
+  do i=1,7
     if (any(labels(:,i).ne.expected(:,i))) then
-      write(*,*) 'contribution',i,'labels',labels(:,i),'expected',expected(:,i)
+      write(*,*) 'line',i,'labels',labels(:,i),'expected',expected(:,i)
       error stop 'wrong momenta labels'
     endif
   enddo
-  if (n_mom_conf.ne.4) error stop 'momenta stored more than once or missing'
+  if (n_mom_conf.ne.5) error stop 'momenta stored more than once or missing'
   if (maxval(abs(momenta_str(:,:,1)-born)).ne.0d0 .or. &
       maxval(abs(momenta_str(:,:,2)-real1)).ne.0d0 .or. &
       maxval(abs(momenta_str(:,:,3)-real2)).ne.0d0 .or. &
-      maxval(abs(momenta_str(:,:,4)-empty)).ne.0d0) error stop 'wrong stored momenta'
+      maxval(abs(momenta_str(:,:,4)-real3)).ne.0d0 .or. &
+      maxval(abs(momenta_str(:,:,5)+99d0)).ne.0d0) error stop 'wrong stored momenta'
   call write_block
 
   ! particles 4 and 5 massless and collinear: (p4+p5)^2=0

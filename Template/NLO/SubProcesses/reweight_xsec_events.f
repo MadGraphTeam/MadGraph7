@@ -419,11 +419,10 @@ c The momenta of the contribution, from which set_mu_central computes the
 c scales of the dynamical scale choices after the first one: those at
 c which the run set its scales of the first choice (scales2). These are
 c the real-emission momenta for the real emission and the MC terms
-c (types 1, 11, 12 and 13), the Born-type momenta otherwise, also for the
+c (real_kinematics_type), the Born-type momenta otherwise, also for the
 c G-function replacements of the counterterms in the H events (types 8,
 c 9 and 10). systematics.py takes the same momenta (real_type).
-         if (itype(i).eq.1 .or. itype(i).eq.11 .or. itype(i).eq.12 .or.
-     $        itype(i).eq.13) then
+         if (real_kinematics_type(itype(i))) then
             momenta(:,:,i)=momenta_m(:,:,2,i)
          else
             momenta(:,:,i)=momenta_m(:,:,1,i)
@@ -650,9 +649,7 @@ c     reset to the 0th member of the 1st set
       include 'run.inc'
       integer ic,dd,i,j
       double precision c_mu2_r,c_mu2_f,muR,muF(2),pp(0:3,nexternal)
-c A contribution without momenta keeps its central scales: only the
-c negligible artificial Born of special_check_SoftSing has none, when the
-c last phase-space point was rejected.
+c A contribution without valid momenta keeps its central scales.
       if (dd.eq.1 .or. .not.(momenta(0,1,ic).gt.0d0)) then
          c_mu2_r=scales2(2,ic)
          c_mu2_f=scales2(3,ic)
