@@ -39,7 +39,7 @@ if (_LOCAL_MADTREX_INSTALL_DIR / "madtrex").is_dir():
 
 import madspace as ms
 
-_PRECISION_2_FPTYPE = {"all64": "d", "all32": "f", "color32": "m", "denom64": "v"}
+_PRECISION_2_FPTYPE = {"all64": "d", "all32": "f", "color32": "m", "denom64": "v", "doubledouble": "dd"}
 
 
 def fptype_of(precision: str) -> str:

@@ -475,7 +475,8 @@ extern "C"
     instance->process.initProc( param_card_path );
 
     const std::vector<fptype>& masses = instance->process.getMasses();
-    g_externalMasses.assign( masses.begin(), masses.end() );
+    g_externalMasses.clear();
+    for( const fptype& mass : masses ) g_externalMasses.push_back( static_cast<double>( mass ) );
     reset_good_helicities( instance.get() ); // keep_every_helicity
 
 #ifdef MG_HR_PROBE
@@ -516,7 +517,8 @@ extern "C"
     // themselves, for performance; refresh them so that the override takes effect.
     instance->process.refreshIndependentParams();
     const std::vector<fptype>& masses = instance->process.getMasses();
-    g_externalMasses.assign( masses.begin(), masses.end() );
+    g_externalMasses.clear();
+    for( const fptype& mass : masses ) g_externalMasses.push_back( static_cast<double>( mass ) );
     // A helicity may vanish with some parameters and not with others: choose again
     reset_good_helicities( instance );
 #ifdef MG_HR_PROBE
@@ -869,8 +871,8 @@ extern "C"
         double selected_total = 0.;
         for( int iso = 0; iso < ProcessData::nsqampso; ++iso )
         {
-          double component = capture_squared_orders ? squared_orders[iso * rounded_count + lane]
-                                                    : matrix_elements[lane];
+          double component = static_cast<double>( capture_squared_orders ? squared_orders[iso * rounded_count + lane]
+                                                                         : matrix_elements[lane] );
           if( g_ew_in && UmamiOrders::qed[iso] )
             component *= std::pow( g_ew_in[offset + event] / reference_ew, UmamiOrders::qed[iso] );
           if( squared_orders_out ) squared_orders_out[iso * stride + offset + event] = component;
@@ -889,10 +891,10 @@ extern "C"
         std::size_t i_page = i_sorted / page_size;
         std::size_t i_vector = i_sorted % page_size; // vector lane
 
-        double denominator = denominators[i_sorted];
+        const fptype_amp denominator = denominators[i_sorted];
         if( m2_out && !g_ew_in )
         {
-          m2_out[i_event + offset] = matrix_elements[i_sorted];
+          m2_out[i_event + offset] = static_cast<double>( matrix_elements[i_sorted] );
         }
         if( amp2_out != nullptr )
         {
@@ -921,10 +923,10 @@ extern "C"
         std::size_t i_page = i_event / page_size;
         std::size_t i_vector = i_event % page_size;
 
-        double denominator = denominators[i_event];
+        const fptype_amp denominator = denominators[i_event];
         if( m2_out && !g_ew_in )
         {
-          m2_out[i_event + offset] = matrix_elements[i_event];
+          m2_out[i_event + offset] = static_cast<double>( matrix_elements[i_event] );
         }
         if( amp2_out != nullptr )
         {

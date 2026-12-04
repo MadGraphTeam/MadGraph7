@@ -39,8 +39,8 @@ ifneq ($(words $(filter $(BACKEND), $(SUPPORTED_BACKENDS))),1)
 endif
 
 # 3 precision macros: amp (MADMATRIX_FPTYPE_*), colour (MADMATRIX_FPTYPE2_*), momenta/denom (MADMATRIX_FPTYPE_MOMENTA_*)
-# 5 modes: d=all64, f=all32, m=color32 (colour FP32, momenta+amp FP64), v=denom64 (momenta/denom FP64, colour+amp FP32), e=doubleword expansion (compensated FP64-in-FP32 denom, see MADARITH_DOUBLEEXPANSION below)
-override SUPPORTED_FPTYPES = d f m e v
+# 5 modes: d=all64, f=all32, m=color32 (colour FP32, momenta+amp FP64), v=denom64 (momenta/denom FP64, colour+amp FP32), dd=double-double reference (CompleXDW)
+override SUPPORTED_FPTYPES = d f m v dd
 ifneq ($(words $(filter $(FPTYPE), $(SUPPORTED_FPTYPES))),1)
   $(error Invalid fptype FPTYPE='$(FPTYPE)': supported fptypes are $(foreach fptype,$(SUPPORTED_FPTYPES),'$(fptype)'))
 endif
@@ -164,7 +164,10 @@ endif
 
 CXXFLAGS = $(OPTFLAGS) -std=c++20 -Wall -Wshadow -Wextra
 ifeq ($(shell $(CXX) --version | grep ^nvc++),)
-  ifeq ($(NLO_REAL_STRICT),1)
+  ifeq ($(FPTYPE),dd)
+    # Error-free transforms of CompleXDW break under fast-math or FP contraction.
+    CXXFLAGS += -fno-fast-math -ffp-contract=off
+  else ifeq ($(NLO_REAL_STRICT),1)
     # Native FKS components need the strict arithmetic checked by their oracle.
     CXXFLAGS += -fno-fast-math
   else
@@ -562,6 +565,13 @@ ifeq ($(HASBLAS),)
     override HASBLAS = hasNoBlas
   endif
 endif
+# No double-double GEMM in cuBLAS/hipBLAS.
+ifeq ($(FPTYPE),dd)
+  ifeq ($(HASBLAS),hasBlas)
+    $(info FPTYPE=dd: HASBLAS forced to hasNoBlas)
+    override HASBLAS = hasNoBlas
+  endif
+endif
 
 #-------------------------------------------------------------------------------
 
@@ -642,6 +652,18 @@ else
     override AVXFLAGS = -march=skylake-avx512 -DMADMATRIX_PVW512 # AVX512 with 512 width (zmm registers)
   endif
 endif
+# HIP's __dadd_rn/__dmul_rn are plain +/*: contraction into FMA breaks CompleXDW error-free ops.
+ifeq ($(FPTYPE),dd)
+  ifeq ($(BACKEND),hip)
+    GPUFLAGS += -ffp-contract=off
+  endif
+endif
+# CompleXDW needs hardware FMA, absent from x86-64 baseline.
+ifeq ($(FPTYPE),dd)
+  ifeq ($(UNAME_M),x86_64)
+    override AVXFLAGS += -mfma
+  endif
+endif
 # For the moment, use AVXFLAGS everywhere (in C++ builds): eventually, use them only in encapsulated implementations?
 ifeq ($(GPUCC),)
   CXXFLAGS+= $(AVXFLAGS)
@@ -649,7 +671,7 @@ endif
 
 # Set the build flags appropriate to each FPTYPE choice (example: "make FPTYPE=f")
 # 3 precision macros: amp (MADMATRIX_FPTYPE_*), colour (MADMATRIX_FPTYPE2_*), momenta/denom (MADMATRIX_FPTYPE_MOMENTA_*)
-# 5 modes: d=all64, f=all32, m=color32 (colour FP32, momenta+amp FP64), v=denom64 (momenta/denom FP64, colour+amp FP32), e=doubleword expansion (compensated FP64-in-FP32 denom, see MADARITH_DOUBLEEXPANSION below)
+# 5 modes: d=all64, f=all32, m=color32 (colour FP32, momenta+amp FP64), v=denom64 (momenta/denom FP64, colour+amp FP32), dd=double-double reference (CompleXDW)
 $(info FPTYPE='$(FPTYPE)')
 ifeq ($(FPTYPE),d) # all64
   CXXFLAGS += -DMADMATRIX_FPTYPE_DOUBLE -DMADMATRIX_FPTYPE2_DOUBLE
@@ -664,9 +686,9 @@ else ifeq ($(FPTYPE),v) # denom64: momenta/denom FP64, colour+amp FP32
   # cppnone/cuda/hip trivial, SIMD denom ex. twice, rest narrowed 
   GPUFLAGS += -DMADMATRIX_FPTYPE_FLOAT -DMADMATRIX_FPTYPE2_FLOAT -DMADMATRIX_FPTYPE_MOMENTA_DOUBLE
   CXXFLAGS += -DMADMATRIX_FPTYPE_FLOAT -DMADMATRIX_FPTYPE2_FLOAT -DMADMATRIX_FPTYPE_MOMENTA_DOUBLE
-else ifeq ($(FPTYPE),e)
-  CXXFLAGS += -DMADARITH_DOUBLEEXPANSION -DMADMATRIX_FPTYPE_DOUBLE -DMADMATRIX_FPTYPE2_FLOAT
-  GPUFLAGS += -DMADARITH_DOUBLEEXPANSION -DMADMATRIX_FPTYPE_DOUBLE -DMADMATRIX_FPTYPE2_FLOAT
+else ifeq ($(FPTYPE),dd) # double-double reference: CompleXDW DW<double>/XDW<double> everywhere, sloppy add, unnormalized mul, Div2
+  CXXFLAGS += -DMADMATRIX_FPTYPE_DOUBLE -DMADMATRIX_FPTYPE2_DOUBLE -DMADMATRIX_DOUBLEDOUBLE -DXDW_ADD_MODE=S -DXDW_NORM_MODE=U -DXDW_DIV_MODE=2
+  GPUFLAGS += -DMADMATRIX_FPTYPE_DOUBLE -DMADMATRIX_FPTYPE2_DOUBLE -DMADMATRIX_DOUBLEDOUBLE -DXDW_ADD_MODE=S -DXDW_NORM_MODE=U -DXDW_DIV_MODE=2
 else
   $(error Unknown FPTYPE='$(FPTYPE)': supported fptypes are $(foreach fptype,$(SUPPORTED_FPTYPES),'$(fptype)'))
 endif
@@ -715,6 +737,10 @@ GPUFLAGS += $(BLASCXXFLAGS)
 # could be linked was settled when this directory was written out; it is only
 # taken for processes whose color matrix is large enough to be worth it, and for
 # those the generated color_sum.cc carries both paths (example: "make CPPBLAS=hasNoBlas").
+# BLAS has no double-double SYMM: FPTYPE=dd sums colours in its own loop.
+ifeq ($(FPTYPE),dd)
+  override CPPBLAS = hasNoBlas
+endif
 ifeq ($(CPPBLAS),)
   ifeq ($(GPUCC),) # CPU-only build
     override CPPBLAS = %(cpp_blas_default)s
@@ -840,7 +866,13 @@ endif
 # their own so that they build in parallel (see HelRecyclingChunks.h). CPU only:
 # the GPU backend ignores the recycled build, and so does the warm-up probe.
 ifeq ($(GPUCC),)
-ifneq ($(HRPROBE),1)
+ifeq ($(FPTYPE),dd)
+ifneq ($(wildcard HelRecycling.inc),)
+ifeq ($(filter clean cleanall cleancommon cleanallcommon,$(MAKECMDGOALS)),)
+$(info INFO: --hel_recycling is off for FPTYPE=dd: this build of $(notdir $(CURDIR)) is the plain matrix element (see backend/{cpu,simd}/SigmaKin.cc))
+endif
+endif
+else ifneq ($(HRPROBE),1)
 objects_lib += $(patsubst %%.cc,$(BUILDDIR)/%%.o,$(wildcard HelRecyclingChunks_*.cc))
 endif
 # HRMAXMB=<n>: the table size per SIMD page above which the build takes the

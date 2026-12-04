@@ -425,15 +425,7 @@ Review follow-ups:
   defined: there is no on-shell window to remove, and in the complex-mass
   scheme the width of the window, `-Im(M**2)/MR`, is 0/0, which made the
   theta function zero and silently dropped the diagram. Use `$$` or `/`
-  instead. The `syntax` tutorial now compares `$ z` with `$$ z`;
-- the `MADARITH_DOUBLEEXPANSION` (`FPTYPE=e`) variant of the complex-mass
-  propagator in madmatrix cast the complex mass to a real and dropped the
-  width. It now subtracts the complex `M*M`: real part in double-word
-  arithmetic, imaginary part as the width. That build does not compile on
-  this platform even without the complex-mass scheme (C++20 concepts under
-  `-std=c++17`, then `Double<double>` conversions), so the variant is checked
-  on the generated text only, against the real-mass one
-  (`test_madmatrix_doubleexpansion_propagator`).
+  instead. The `syntax` tutorial now compares `$ z` with `$$ z`.
 
 Not addressed here: a MadLoop standalone output with `$`
 (`u u~ > e+ e- $ z [virt=QCD]`) compiles its HELAS library but does not link,
