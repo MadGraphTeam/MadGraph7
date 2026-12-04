@@ -422,6 +422,69 @@ class TestLoopOniaGeneration(unittest.TestCase):
         self.assertEqual(warnings('g g > Jpsi(1|3S11) Jpsi(1|3S11) [virt=QCD]'), [])
         self.assertEqual(warnings(
             'e+ e- > Bc+(1|1S01) b c~ / z t t~ QED=2 [virt=QCD]'), [])
+        # a multiparticle label: LoopInterface.do_add re-adds each process,
+        # the warning is given once for the command
+        found = warnings('l+ l- > Bc+(1|1S01) Bc-(1|1S01) / z t t~ QED=2 [virt=QCD]')
+        self.assertEqual(len(found), 1, found)
+        self.assertEqual(len(self.cmd._curr_amps), 2)
+        self.assertIsNone(getattr(self.cmd, '_onia_warnings_seen', None))
+
+    def test_unequal_mass_warning_text(self):
+        """The text of loop_onia.unequal_mass_onia_warning: one unequal-mass
+        and one equal-mass bound state (untested: 'may', also for the FKS
+        pole check), two unequal-mass states ('will'), and the text without
+        the pinned revision."""
+        from unittest import mock
+        legs = self.cmd.extract_process(
+            'e+ e- > Bc+(1|1S01) etac(1|1S01) b c~ / z t t~ QED=2 [virt=QCD]'
+        ).get('legs')
+        model = self.cmd._curr_model
+        mixed = loop_onia.unequal_mass_onia_warning(legs, model, 'all')
+        self.assertIn('(Bc+(1|1S01); with the equal-mass etac(1|1S01))', mixed)
+        self.assertIn('is untested', mixed)
+        self.assertIn('pole check at launch may stop the run', mixed)
+        pair = self.cmd.extract_process(
+            'g g > Bc+(1|1S01) Bc-(1|1S01) / t t~ QED=0 [virt=QCD]').get('legs')
+        both = loop_onia.unequal_mass_onia_warning(pair, model, 'all')
+        self.assertIn('pole check at launch will stop the run', both)
+        self.assertIn('(the pinned revision) refuses part', both)
+        for message in (mixed, both):
+            self.assertNotIn(',,', message)
+        with mock.patch.dict(sys.modules, {'madgraph.various.tirust_install': None}):
+            both = loop_onia.unequal_mass_onia_warning(pair, model, 'virt')
+            mixed = loop_onia.unequal_mass_onia_warning(legs, model, 'virt')
+        self.assertIn('Bc-(1|1S01)): the pinned TIRust refuses part', both)
+        self.assertIn('refused in part by the pinned TIRust, so', mixed)
+
+    def test_multiparticle_keeps_bound_states(self):
+        """A multiparticle label with bound states in a loop mode: the
+        processes LoopInterface.do_add re-adds from ProcessDefinition.__iter__
+        keep their bound states (they came back as free constituent quarks,
+        p p > Jpsi Jpsi [virt=QCD] as g g > c c~ c c~), and when none is
+        generated the error of the last one is raised (it was a
+        RuntimeError of a bare raise)."""
+        import madgraph.core.diagram_generation as diagram_generation
+        procdef = self.cmd.extract_process(
+            'p p > Jpsi(1|3S11) Jpsi(1|3S11) / t t~ QED=0 [virt=QCD]')
+        procs = list(procdef)
+        self.assertEqual(len(procs), 28)
+        for proc in procs:
+            self.assertEqual([bool(leg.get('onium')) for leg in proc.get('legs')],
+                             [False, False, True, True, True, True])
+            self.assertIn('> Jpsi(1|3S11) Jpsi(1|3S11) ',
+                          proc.nice_string(prefix=False))
+        amps = self.generate('l+ l- > Jpsi(1|3S11) / z [virt=QCD]')
+        self.assertEqual(sorted(amp.get('process').nice_string(prefix=False)
+                                .split(' >')[0] for amp in amps),
+                         ['e+ e-', 'mu+ mu-'])
+        for amp in amps:
+            legs = amp.get('process').get('legs')
+            self.assertEqual([leg.get('onium').get('name') for leg in legs
+                              if leg.get('onium')], ['Jpsi(1|3S11)'] * 2)
+        self.assertRaises(diagram_generation.NoDiagramException,
+                          lambda: self.cmd.exec_cmd(
+                              'generate l+ l- > Jpsi(1|3S11) / z QED=1 [virt=QCD]',
+                              printcmd=False, errorhandling=False))
 
     def test_constituent_width_warning(self):
         """A constituent with a nonzero width (here the charm given the top's

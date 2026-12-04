@@ -955,28 +955,46 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
             # Reset Helas matrix elements
             self._curr_matrix_elements = helas_objects.HelasMultiProcess()
             
-        # Extract process from process definition
-        myprocdef = self.extract_process(line)
-        # hack for multiprocess:
-        if myprocdef.has_multiparticle_label():
-            # split it in a loop
-            succes, failed = 0, 0
-            for base_proc in myprocdef:
-                command = "add process %s" % base_proc.nice_string(prefix=False, print_weighted=True)
-                if '@' not in command:
-                    command += ' @%s'  % base_proc.get('id')
-                command = ' '.join([command] + filter_options)
-                try:
-                    self.exec_cmd(command)
-                    succes += 1
-                except Exception:
-                    failed +=1
-            logger.info("%s/%s processes succeeded" % (succes, failed+succes))
-            if succes == 0:
-                raise
-            else:
-                return
-             
+        # The warnings of validate_loop_onia (bound states) are given once
+        # for the whole command, not again by each process the multiparticle
+        # split below re-adds (MadGraphCmd.validate_loop_onia)
+        first_add = getattr(self, '_onia_warnings_seen', None) is None
+        if first_add:
+            self._onia_warnings_seen = set()
+        try:
+            # Extract process from process definition
+            myprocdef = self.extract_process(line)
+            # hack for multiprocess (ProcessDefinition.__iter__ keeps the
+            # bound states, which nice_string names):
+            if myprocdef.has_multiparticle_label():
+                # split it in a loop
+                succes, failed = 0, 0
+                last_error = None
+                for base_proc in myprocdef:
+                    command = "add process %s" % base_proc.nice_string(prefix=False, print_weighted=True)
+                    if '@' not in command:
+                        command += ' @%s'  % base_proc.get('id')
+                    command = ' '.join([command] + filter_options)
+                    try:
+                        self.exec_cmd(command)
+                        succes += 1
+                    except Exception as error:
+                        failed +=1
+                        last_error = error
+                logger.info("%s/%s processes succeeded" % (succes, failed+succes))
+                if succes == 0:
+                    # the error of the last process (a bare raise here had
+                    # no active exception: RuntimeError)
+                    if last_error is not None:
+                        raise last_error
+                    raise self.InvalidCmd("No process in %s"
+                                          % myprocdef.nice_string(prefix=False))
+                else:
+                    return
+        finally:
+            if first_add:
+                self._onia_warnings_seen = None
+
              
         # If it is a process for MadLoop standalone, make sure it has a 
         # unique ID. It is important for building a BLHA library which

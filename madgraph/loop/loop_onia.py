@@ -112,9 +112,9 @@ def unequal_mass_onia_warning(legs, model, loop_option):
         return None
     try:
         from madgraph.various.tirust_install import UPSTREAM_REVISION
-        pin = 'TIRust %s, the pinned revision,' % UPSTREAM_REVISION[:7]
+        pin = 'TIRust %s (the pinned revision)' % UPSTREAM_REVISION[:7]
     except Exception:
-        pin = 'The pinned TIRust'
+        pin = 'the pinned TIRust'
     others = [onium.get('name') for onium, _ in states.values()
               if onium.get('name') not in unequal_states]
     names = ', '.join(unequal_states) + (
@@ -128,7 +128,8 @@ def unequal_mass_onia_warning(legs, model, loop_option):
         expect = ("this combination of an unequal-mass and an equal-mass bound "
                   "state is untested; two unequal-mass bound states are refused "
                   "in part by %s, so the one-loop virtual may be unstable" % pin)
-    fks = (" In an FKS output ([QCD]) the pole check at launch will stop the run."
+    fks = (" In an FKS output ([QCD]) the pole check at launch %s stop the run."
+           % ('will' if len(unequal_states) >= 2 else 'may')
            if loop_option == 'all' else '')
     return ("The process has bound states with constituents of unequal masses "
             "(%s): %s.%s A TIRust fix is in progress; until it is pinned, check "

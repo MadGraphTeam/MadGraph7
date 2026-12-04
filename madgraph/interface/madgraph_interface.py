@@ -7773,7 +7773,13 @@ This implies that with decay chains:
         message = loop_onia.unequal_mass_onia_warning(legs, self._curr_model,
                                                       loop_option)
         if message:
-            logger.warning(message)
+            # once per command: LoopInterface.do_add re-adds each process of a
+            # multiparticle definition (p p > Bc+ Bc-), which would repeat it
+            seen = getattr(self, '_onia_warnings_seen', None)
+            if seen is None or message not in seen:
+                logger.warning(message)
+            if seen is not None:
+                seen.add(message)
 
     def zero_onium_constituent_widths(self, matrix_elements):
         """zerowidth_external for the one-loop matrix elements with bound
@@ -8633,13 +8639,23 @@ This implies that with decay chains:
                 # at most two P waves, fks_onia.madloop_virtual; nothing for
                 # [real=] or [LOonly=], nor for the built-in or user virtual):
                 # the warning validate_loop_onia gives for [virt=]
-                # (loop_onia.unequal_mass_onia_warning), not a refusal
+                # (loop_onia.unequal_mass_onia_warning), not a refusal. Once per
+                # command and kind (two unequal-mass states, or one with an
+                # equal-mass one): the combinations of Fock states of a bare
+                # label each come here with their own names (the set of
+                # aMCatNLOInterface.do_add; none outside a command: always)
                 if fks_onia.madloop_virtual_legs(myleglist, self._curr_model)[0]:
                     import madgraph.loop.loop_onia as loop_onia
                     message = loop_onia.unequal_mass_onia_warning(
                         myleglist, self._curr_model, fks_mode)
                     if message:
-                        logger.warning(message)
+                        key = 'FKS unequal-mass bound states: %s' % (
+                            'pair' if 'will stop the run' in message else 'mixed')
+                        seen = getattr(self, '_onia_warnings_seen', None)
+                        if seen is None or key not in seen:
+                            logger.warning(message)
+                        if seen is not None:
+                            seen.add(key)
             else:
                 self.validate_loop_onia(myleglist, LoopOption if HasBorn else 'sqrvirt',
                                      perturbation_couplings.split())

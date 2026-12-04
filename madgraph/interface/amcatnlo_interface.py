@@ -771,12 +771,24 @@ Please also cite ref. 'arXiv:1804.10017' when using results from this code.
         #self.options['group_subprocesses'] = 'False'
         collect_mirror_procs = False
         ignore_six_quark_processes = self.options['ignore_six_quark_processes']
-        if ',' in line:
-            myprocdef, line = mg_interface.MadGraphCmd.extract_decay_chain_process(self,line)
-            if myprocdef.are_decays_perturbed():
-                raise MadGraph5Error("Decay processes cannot be perturbed")
-        else:
-            myprocdef = mg_interface.MadGraphCmd.extract_process(self,line)
+        # the unequal-mass warning of bound states (the FKS branch of
+        # MadGraphCmd.extract_process) once for the whole command:
+        # extract_process re-adds each combination of the Fock states of a bare
+        # onium label through do_add (e+ e- > Bc+ Bc- [QCD]: 16 of them); the
+        # set is the one validate_loop_onia uses for [virt=]
+        first_add = getattr(self, '_onia_warnings_seen', None) is None
+        if first_add:
+            self._onia_warnings_seen = set()
+        try:
+            if ',' in line:
+                myprocdef, line = mg_interface.MadGraphCmd.extract_decay_chain_process(self,line)
+                if myprocdef.are_decays_perturbed():
+                    raise MadGraph5Error("Decay processes cannot be perturbed")
+            else:
+                myprocdef = mg_interface.MadGraphCmd.extract_process(self,line)
+        finally:
+            if first_add:
+                self._onia_warnings_seen = None
 
         self.proc_validity(myprocdef,'aMCatNLO_%s'%proc_type[1])
 

@@ -1346,7 +1346,8 @@ class TestFKSOniaUnequalMassWarning(unittest.TestCase):
     so 'generate' warns (loop_onia.unequal_mass_onia_warning, which onia_loop
     calls for [virt=] in validate_loop_onia and the FKS branch of
     extract_process calls for [QCD]). Not a refusal: the process is still
-    generated. Nothing for [real=QCD] or [LOonly=QCD] (no virtual), for a
+    generated, with one warning per command (a bare label is expanded into its
+    Fock states). Nothing for [real=QCD] or [LOonly=QCD] (no virtual), for a
     pair of equal-mass states, nor when MadLoop does not compute the virtual
     (fks_onia.madloop_virtual: a tree model, or more than two P waves, whose
     virtual is the built-in one or the user hook)."""
@@ -1407,6 +1408,13 @@ class TestFKSOniaUnequalMassWarning(unittest.TestCase):
         # colour octets too
         self.assertEqual(len(self.warnings(
             'e+ e- > Bc+(1|1S08) Bc-(1|1S08) / z h QED=2 QCD=2 [QCD]')), 1)
+        # bare labels: extract_process re-adds the 16 combinations of Fock
+        # states through do_add, each with its own names; one warning for the
+        # command (aMCatNLOInterface.do_add), and the set is gone afterwards
+        found = self.warnings('e+ e- > Bc+ Bc- / z h QED=2 QCD=2 [QCD]')
+        self.assertEqual(len(found), 1, found)
+        self.assertEqual(len(self.cmd._fks_multi_proc['born_processes']), 16)
+        self.assertIsNone(getattr(self.cmd, '_onia_warnings_seen', None))
         # no virtual: [real=QCD] (rows K12-K14) and [LOonly=QCD]
         self.assertEqual(self.warnings(
             'e+ e- > Bc+(1|1P18) Bc-(1|1S08) / z h QED=2 QCD=2 [real=QCD]'), [])
