@@ -1029,8 +1029,12 @@ class MECmdShell(IOTests.IOTestManager):
           - the ratio of the *absolute* cross-section to it must not, because
             that ratio measures how well the MC subtraction cancels locally,
             which is exactly what the azimuthal phase of the counterterm
-            controls. With the phase left in the partonic c.m. the ratio was
-            2.23; with it in the me_frame it is 2.00.
+            controls. In standard MC@NLO (negweight_reduction = 0) the ratio
+            is 1.73 with the phase in the me_frame and 1.90 with it left in
+            the partonic c.m. (with the test_MC check of the launch skipped,
+            which rejects that phase by itself). They were 2.00 and 2.23 when
+            the test was written, before the generation cuts of the S-event
+            real emission changed.
 
         p p > z j is the discriminating channel: the azimuthal term is
         non-zero only for a gluon-mother ISR configuration, so a process whose
@@ -1054,6 +1058,10 @@ class MECmdShell(IOTests.IOTestManager):
         run_card.set('req_acc', 0.05, user=True)
         run_card.set('iseed', 33, user=True)
         run_card.set('parton_shower', 'PYTHIA8', user=True)
+        # Standard MC@NLO: Born spreading lowers the ratio of the absolute
+        # cross-section to the cross-section whatever the azimuthal phase,
+        # and would hide a wrong one.
+        run_card.set('negweight_reduction', '0', user=True)
         run_card.write(card_path)
 
         # --parton stops before the shower: the shower knows nothing about the
@@ -1088,7 +1096,7 @@ class MECmdShell(IOTests.IOTestManager):
         # events whose real emission fails the cuts (ptj, etaj) is no longer
         # generated: 2.66e3.
         self.assertAlmostEqual(xsec, 2.66e3, delta=1.0e2)
-        self.assertLess(xsec_abs / xsec, 2.15,
+        self.assertLess(xsec_abs / xsec, 1.82,
                         'the MC counterterm does not cancel locally enough; '
                         'its azimuthal phase is probably not in the me_frame')
 
