@@ -5162,8 +5162,22 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
                 self.assertAlmostEqual(r['predicted_single_norm'], poles[0], 8, process)
             if width:
                 cards = pjoin(outdir, 'Cards')
-                ldme = float(re.search(r'(?im)^block\s+ldme_decay\s*\n\s*\d+\s+(\S+)',
-                                       open(pjoin(cards, 'onia_card.dat')).read()).group(1))
+                text = open(pjoin(cards, 'onia_card.dat')).read()
+
+                def block(name):
+                    # the (pdg, value) entries of a block of the onia card
+                    body = re.search(r'(?ims)^block\s+%s\s*\n(.*?)(?=^\s*block\s|\Z)' % name,
+                                     text)
+                    return [(int(m.group(1)), float(m.group(2))) for m in
+                            re.finditer(r'(?m)^\s*(\d+)\s+(\S+)', body.group(1))] if body else []
+                decay = block('ldme_decay')
+                if decay:
+                    (_, ldme), = decay
+                else:
+                    # a colour singlet without an entry in Block ldme_decay:
+                    # <O^H>/(2J_H+1) of Block ldme (onia_read.inc)
+                    (pdg, ldme), = block('ldme')
+                    ldme /= pdg % 10
                 param = open(pjoin(cards, 'param_card.dat')).read()
                 aewm1 = float(re.search(r'(?m)^\s*1\s+(\S+)\s+#\s*aEWM1', param).group(1))
                 mc = masses[0] / 2
