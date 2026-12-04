@@ -4404,6 +4404,15 @@ class MadGraphCmd(HelpToCmd, CheckValidForCmd, CompleteForCmd, CmdExtended):
     _curr_me_folds_crossings = None
     _done_export = False
     _curr_decaymodel = None
+    # a bare onium label (Bc+, Jpsi) expanded into its combinations of Fock
+    # states by extract_process, each but the last re-added through do_add:
+    # the options of the line being added (MasterCmd.do_add: --optimize,
+    # --diagram_filter, --loop_filter=...), given back to each re-added line;
+    # and, for a line that cannot be re-added piece by piece (a decay chain,
+    # an interference line, 'check'), the reason more than one combination is
+    # refused
+    _fock_line_options = None
+    _fock_expansion_refused = None
 
     helporder = ['Main commands', 'Documented commands']
 
@@ -6460,6 +6469,12 @@ This implies that with decay chains:
     def do_check(self, line):
         """Check a given process or set of processes"""
 
+        # a bare onium label would be expanded into combinations of Fock
+        # states added to the session's processes, and only the last checked
+        if getattr(self, '_fock_expansion_refused', None) is None:
+            with misc.TMP_variable(self, '_fock_expansion_refused', "'check'"):
+                return MadGraphCmd.do_check(self, line)
+
         def create_lambda_values_list(lower_bound, N):
             """ Returns a list of values spanning the range [1.0, lower_bound] with
              lower_bound < 1.0 and with each interval [1e-i, 1e-(i+1)] covered
@@ -7947,6 +7962,9 @@ This implies that with decay chains:
         are given once per call, also when a bare onium label is expanded
         into its Fock states, each re-added through do_add (the set
         self._onia_warnings_seen, unless an outer command holds one)."""
+        # the parentheses of explicit Fock states, masked by
+        # extract_decay_chain_process
+        line = line.replace('\x01', '(').replace('\x02', ')')
         first = getattr(self, '_onia_warnings_seen', None) is None
         if first:
             self._onia_warnings_seen = set()
@@ -8248,6 +8266,21 @@ This implies that with decay chains:
                     unique_combinations.append(fockstates)
                     already_generated.append(state)
 
+            refused = getattr(self, '_fock_expansion_refused', None)
+            if refused and len(unique_combinations) > 1:
+                example = list(args)
+                for index, fockstate in unique_combinations[0]:
+                    example[index] = fockstate
+                bare = sorted(set(boundstates_keys[boundstates_keys_lower.index(args[i])]
+                                  for i in boundstates))
+                raise self.InvalidCmd(
+                    "The bare onium label %s stands for %d combinations of "
+                    "Fock states, which %s cannot take (each would be generated "
+                    "on its own, without the rest of the line): give the Fock "
+                    "states explicitly, one combination per line, e.g. '%s'."
+                    % (', '.join(bare), len(unique_combinations), refused,
+                       ' '.join(example)))
+
             # add processes
             last = len(unique_combinations)-1
             for idx,fockstates in enumerate(unique_combinations):
@@ -8261,9 +8294,15 @@ This implies that with decay chains:
                     # the line had besides its particles, as written: the
                     # required s-channels, '$', '$$', '/', the [..] tag
                     # (the NLO mode, [sqrvirt=] included), the orders
-                    # (squared ones stay squared) and the process number
+                    # (squared ones stay squared), the process number of the
+                    # last combination ('@0' too) and the options of the
+                    # line (MasterCmd.do_add). A decay chain, an interference
+                    # line or 'check' refuses more than one combination
+                    # (_fock_expansion_refused, above).
                     parts = list(copy_args)
-                    if required_schannels:
+                    if required_schannels and '>' in parts:
+                        # (no '>' token: a mistyped line, refused below as
+                        # for the last combination)
                         cut = parts.index('>') + 1
                         parts[cut:cut] = required_schannels.split() + ['>']
                     process = " ".join(["process"] + parts)
@@ -8276,8 +8315,9 @@ This implies that with decay chains:
                     if perturbation_tag:
                         process += " " + perturbation_tag
                     process += "".join(" " + o for o in written_orders)
-                    if proc_number:
-                        process += " @%d" % proc_number
+                    process += " @%d" % proc_number
+                    process += "".join(" " + o for o in
+                                       getattr(self, '_fock_line_options', None) or [])
                     # a piece of this very line: not a line of its own for
                     # the automatic choice of the gauge
                     with misc.TMP_variable(self, '_auto_gauge_replay', True):
@@ -8849,6 +8889,16 @@ This implies that with decay chains:
         constraint and no exclusion is carried over from the loop process.
         """
 
+        # a bare onium label would be expanded into combinations of Fock
+        # states re-added one by one as plain processes
+        if getattr(self, '_fock_expansion_refused', None) is None:
+            with misc.TMP_variable(self, '_fock_expansion_refused',
+                                   'an interference line (%s)' % mode):
+                return MadGraphCmd.extract_interference_process(self, left, mode, right,
+                                    proc_number=proc_number,
+                                    overall_orders=overall_orders,
+                                    avoid_squared_orders=avoid_squared_orders)
+
         # An amplitude-level '==' or '>' constraint on the left-hand process
         # constrains the left-hand amplitudes only: unlike for an ordinary
         # process, it must not turn into a squared-order constraint, which
@@ -9323,6 +9373,18 @@ This implies that with decay chains:
         """Recursively extract a decay chain process definition from a
         string. Returns a ProcessDefinition."""
 
+        # a bare onium label would be expanded into combinations of Fock
+        # states re-added one by one without their decays
+        if getattr(self, '_fock_expansion_refused', None) is None:
+            # the parentheses of an explicit Fock state, as in
+            # 'Jpsi(1|3S11)', are not those of a decay chain: masked here,
+            # restored by extract_process
+            line = re.sub(r"(?<=[\w+\-~*'])\((\d+\|\w+)\)",
+                          '\x01\\1\x02', line)
+            with misc.TMP_variable(self, '_fock_expansion_refused', 'a decay chain'):
+                return MadGraphCmd.extract_decay_chain_process(self, line,
+                                level_down=level_down, proc_number=proc_number)
+
         # Start with process number (identified by "@") and overall orders
         proc_number_pattern = re.compile(r"^(.+)@\s*(\d+)\s*((\w+\s*\<?=\s*\d+\s*)*)$")
         proc_number_re = proc_number_pattern.match(line)
@@ -9338,7 +9400,7 @@ This implies that with decay chains:
                     overall_orders[order_re.group(2)] = int(order_re.group(3))
                     order_line = order_re.group(1)
                     order_re = order_pattern.match(order_line)            
-            logger.info(line)
+            logger.info(line.replace('\x01', '(').replace('\x02', ')'))
             
 
         index_comma = line.find(",")

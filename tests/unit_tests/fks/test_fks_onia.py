@@ -1338,7 +1338,9 @@ class TestFKSOniaCardWidths(unittest.TestCase):
 class TestFockExpansionKeepsTheLine(unittest.TestCase):
     """A bare onium label (Bc+) is expanded in extract_process into its Fock
     states, and every combination but the last is re-added through do_add.
-    Its line keeps all the original line had besides the particles. Before,
+    Its line keeps all the original line had besides the particles, and the
+    options of the command; a decay chain, an interference line or 'check'
+    take one combination only (refused otherwise). Before,
     only the last combination kept '/', '$', '$$', the required s-channels and
     '@N', the others turned squared orders into amplitude orders and
     [sqrvirt=] into [virt=] (e+ e- > Bc+ Bc- / z h [QCD]: 15 of the 16 Borns
@@ -1370,6 +1372,65 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
             self.assertEqual(p['forbidden_onsh_s_channels'], [23])
             self.assertEqual(p['forbidden_s_channels'], [25])
             self.assertEqual(p['orders'], {'QCD': 2})
+        # '@0' as well (the last combination gets 0, do_add's counter must not)
+        for p in self.processes('e+ e- > Bc+ Bc-(1|1S01) @0'):
+            self.assertEqual(p['id'], 0)
+
+    def test_options_of_every_combination(self):
+        """The options do_add removes before extract_process (--optimize,
+        --diagram_filter, ...) come back on each re-added line: MasterCmd.do_add
+        holds them in _fock_line_options for the command only."""
+        seen = []
+        cmd = self.cmd
+        cmd._extract_process = lambda *a, **k: (seen.append(cmd._fock_line_options),
+                                                type(cmd)._extract_process(cmd, *a, **k))[1]
+        try:
+            cmd.exec_cmd('generate e+ e- > Bc+(1|1S01) Bc-(1|1S01) --no_warning=duplicate')
+        finally:
+            del cmd._extract_process
+        self.assertEqual(seen, [['--no_warning=duplicate']])
+        self.assertIsNone(cmd._fock_line_options)
+        added = []
+        cmd.do_add = lambda line, *args, **opts: added.append(line)
+        try:
+            with misc.TMP_variable(cmd, '_fock_line_options', ['--optimize']):
+                cmd.extract_process('e+ e- > Bc+ Bc-(1|1S01) / z')
+        finally:
+            del cmd.do_add
+        self.assertEqual(len(added), 3, added)
+        for line in added:
+            self.assertTrue(line.endswith('/ z @0 --optimize'), line)
+
+    def test_lines_that_take_one_combination(self):
+        """A decay chain, an interference line or 'check' cannot be re-added
+        piece by piece: more than one combination of Fock states is refused,
+        with the explicit spelling to use; one combination is fine."""
+        import madgraph
+        for line, why in (('generate e+ e- > Jpsi z, z > mu+ mu-', 'a decay chain'),
+                          ('generate e+ e- > z a, z > Jpsi a', 'a decay chain'),
+                          ('check e+ e- > Bc+ Bc-(1|1S01)', "'check'")):
+            with self.assertRaises(madgraph.InvalidCmd) as error:
+                self.cmd.exec_cmd(line)
+            self.assertIn(why, str(error.exception))
+            self.assertIn('give the Fock states explicitly', str(error.exception))
+        self.assertIsNone(self.cmd._fock_expansion_refused)
+        # the refused generate left no process behind; the parentheses of
+        # an explicit Fock state are not those of a decay chain, also in a
+        # nested one; check adds no process
+        self.cmd.exec_cmd('generate e+ e- > Jpsi(1|3S11) z, z > mu+ mu-')
+        self.cmd.exec_cmd('add process e+ e- > z a, (z > Jpsi(1|3S11) a)')
+        self.assertEqual(len(self.cmd._curr_amps), 2)
+        for amp, onium in zip(self.cmd._curr_amps, ('core', 'decay')):
+            chains = amp.get('decay_chains')
+            self.assertEqual(len(chains), 1)
+            proc = (amp if onium == 'core' else chains[0]).get(
+                'amplitudes')[0].get('process')
+            names = set(l.get('onium').get('name') for l in proc.get('legs')
+                        if l.get('onium'))
+            self.assertEqual(names, set(['Jpsi(1|3S11)']), onium)
+        with self.assertRaises(madgraph.InvalidCmd):
+            self.cmd.exec_cmd('check e+ e- > Jpsi a')
+        self.assertEqual(len(self.cmd._curr_amps), 2)
 
     def test_loop_mode_of_every_combination(self):
         """[sqrvirt=QCD] stays sqrvirt in the re-added lines (do_add recorded,
@@ -1391,6 +1452,12 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
             self.assertIn('[sqrvirt=QCD]', flat)
             self.assertIn('/tt~z', flat)
             self.assertIn('QED=0', flat)
+        # an interference line takes one combination only
+        import madgraph
+        with self.assertRaises(madgraph.InvalidCmd) as error:
+            cmd.extract_process('g g > etac g [LIxtree=QCD]')
+        self.assertIn('an interference line (LIxtree)', str(error.exception))
+        self.assertIsNone(cmd._fock_expansion_refused)
 
 
 class TestFKSOniaUnequalMassWarning(unittest.TestCase):
