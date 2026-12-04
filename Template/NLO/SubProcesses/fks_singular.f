@@ -621,14 +621,20 @@ c elements leave a pending request, after both cuts and the FKS gates.
      $     error stop 'Outstanding native real emission at prepare'
       if (f_r.eq.0d0) return
 ! Do not evaluate a real matrix element whose only records are discarded.
-      if (mc_H_only.and.sudakov_damp.le.0d0) return
-      if (mc_S_only.and.sudakov_damp.ge.1d0) return
+      if (emission%born_cuts_only) then
+! Real kinematics outside the cuts: only the S part (1-P)R is kept.
+         if (mc_H_only.or.sudakov_damp.ge.1d0) return
+      else
+         if (mc_H_only.and.sudakov_damp.le.0d0) return
+         if (mc_S_only.and.sudakov_damp.ge.1d0) return
+      endif
       s_ev = fks_Sij(p,i_fks,j_fks,xi_i_fks_ev,y_ij_fks_ev)
       if (s_ev.le.0.d0) return
       call sreal_prepare(p,xi_i_fks_ev,y_ij_fks_ev,fx_ev,
      $     emission%request)
       if(emission%request%status.eq.real_idle)then
-         call assemble_real_emission(p,sudakov_damp,s_ev)
+         call assemble_real_emission(p,sudakov_damp,s_ev,
+     $        emission%born_cuts_only)
       else
          emission%sector_fraction=s_ev
          emission%sudakov=sudakov_damp
@@ -648,10 +654,13 @@ c The caller reactivates the point and native record context first.
 c add_wgt retains the unregulated total for ME reweighting.
       wgt_me_real=emission%request%total
       call assemble_real_emission(emission%request%p,emission%sudakov,
-     $     emission%sector_fraction)
+     $     emission%sector_fraction,emission%born_cuts_only)
       end
 
-      subroutine assemble_real_emission(p,sudakov_damp,s_ev)
+      subroutine assemble_real_emission(p,sudakov_damp,s_ev,
+     $     born_cuts_only)
+c born_cuts_only: the real kinematics fail the cuts and the Born passes;
+c only the S record (1-P)R is added (see prepare_native_NLOPS_weights).
       use extra_weights
       use mint_module, only: fixed_order
       implicit none
@@ -660,6 +669,7 @@ c add_wgt retains the unregulated total for ME reweighting.
       include 'orders.inc'
       include 'run.inc'
       integer orders(nsplitorders),iamp,get_orders_tag
+      logical born_cuts_only
       double precision p(0:3,nexternal),sudakov_damp,s_ev,wgt1,
      $     real_channel_soft_fraction
       double precision f_r,f_s,f_c,f_dc,f_sc,f_dsc(4)
@@ -681,7 +691,7 @@ c from Sudakov damping, whose complement uses n-body kinematics.
      $      real_channels_x0.lt.1d0) then
            wgt1=wgt1*real_channel_soft_fraction(p)
         endif
-        if (sudakov_damp.gt.0d0) then
+        if (sudakov_damp.gt.0d0 .and. .not.born_cuts_only) then
           call add_wgt(1,orders,wgt1*sudakov_damp,0d0,0d0)
         endif
         if (sudakov_damp.lt.1d0) then
@@ -1056,15 +1066,86 @@ c Other consumers, including flow sums, drain this same staged calculation.
       include 'run.inc'
       double precision p(0:3,nexternal),p_cms(0:3,nexternal),probne,replace_MC_subt
       type(native_real_emission),intent(inout) :: emission
-      logical passcuts_nbody,passcuts_n1body,h_only_save,s_only_save
+      logical passcuts_nbody,passcuts_n1body,h_only_save,s_only_save,
+     $     born_cuts_only,s_only_cuts
+      logical passcuts_nonfks_regulators
+      external passcuts_nonfks_regulators
       integer counter_pass,ncounter_passes
       character*4 abrv
       common /to_abrv/ abrv
 
+c Generation cuts. This history comes with two decisions on the same
+c set of generation cuts (any IR-safe set: jets, leptons, photons,
+c invariant masses, isolation, the FxFx resolution): passcuts_nbody on
+c its Born, i.e. the soft counter-event p1_cnt(0,1,0), and
+c passcuts_n1body on its real-emission kinematics p. Write th_B and th_R
+c for them, F for the Born, virtual and integrated counterterms, X for
+c the local FKS counterterms (with the xi-local ISR remnants), MC for
+c the MC counterterm (with its G replacement), P for the no-emission
+c probability (bogus P, or Delta in MC@NLO-Delta) and R for the real
+c emission in this sector. The S and H contributions of the history are
+c
+c     S = th_B [ F - X + P*MC + (1-P)*R ]
+c     H = th_R [ R - th_B (P*MC + (1-P)*R) ]
+c
+c for the following reasons.
+c  - F and X carry th_B: the integrated counterterms are computed
+c    analytically at fixed Born, so the local counterterms must have the
+c    same cut, and R*th_R - X*th_B is integrable because the cuts are IR
+c    safe. One Born decision is exact for all counter-events: for IR-safe
+c    cuts the soft, collinear and soft-collinear counter-events have the
+c    Born's lab-frame final state, up to a zero-energy parton, a
+c    collinear pair or a parton along a beam (both ISR maps keep the Born
+c    Bjorken x of the non-emitting beam and set x_j=xbar_j/(1-xi) at
+c    y=+-1).
+c  - MC, its G replacement and P carry th_B, in S and in H: the shower
+c    acts on the S events, which exist only where the Born passes, and
+c    does not know the cuts; the MC term has to cancel its first emission
+c    off exactly those events. Without an S event (th_B=0) there is no MC
+c    term and P stays 1, so that H = th_R R.
+c  - (1-P)*R in S carries th_B, not th_R. It takes the place of the part
+c    (1-P)*MC of the MC term that P removes, so it must have the cut of
+c    the MC term. (Cut on the real instead, it would vanish where the
+c    shower emission off the S event that it replaces does not, leaving
+c    that emission uncancelled at O(alpha_s): close to the cuts the
+c    prediction falls short, by up to 35% within a few GeV of a 10 GeV
+c    jet cut in W+jet and Z+jet.) This needs R to be integrable where
+c    th_B=1 and th_R=0. IR safety guarantees it near the FKS limits,
+c    where th_R=th_B, but a cut can also be the only regulator of a
+c    singularity that FKS does not subtract: the photon isolation (the
+c    quark-photon collinear singularity of [QCD] corrections) or a user
+c    cut. If the real fails such a cut (passcuts_nonfks_regulators in
+c    cuts.f), the history keeps S = F - X + P*MC and H = -P*MC, without
+c    the real emission.
+c  - Otherwise H events whose real kinematics fail the cuts (th_R=0) are
+c    not generated. An observable can only be predicted with generation
+c    cuts if it vanishes wherever they fail (O(B)=0 if th_B=0, O(R)=0 if
+c    th_R=0); such observables receive nothing from these events at
+c    O(alpha_s), and the events only carried the negative weight
+c    -P*MC-(1-P)*R. Consequently the sum of the weights, i.e. the cross
+c    section reported, exceeds the fixed-order NLO cross section with
+c    the same cuts by int th_B (1-th_R) (P*MC + (1-P)*R), e.g. by 14% in
+c    W+jet with ptj = 10 GeV. Nothing changes for cuts the real alone
+c    cannot fail (e.g. no Born jets, or only an invariant mass of the
+c    colour-singlet system), and FxFx merging vetoes the affected region.
+c Implementation: born_cuts_only (th_B=1, th_R=0, and the real passes
+c passcuts_nonfks_regulators) evaluates the real for its S part only
+c (emission%born_cuts_only), and the H records of the MC term and of the
+c G replacement are suppressed through mc_S_only.
+      born_cuts_only=passcuts_nbody.and.(.not.passcuts_n1body).and.
+     $     abrv.ne.'real'
+      if (born_cuts_only) then
+         call set_cms_stuff(-100)
+         born_cuts_only=passcuts_nonfks_regulators(p)
+      endif
       probne=1d0
       gfactsf=1d0
       gfactcl=1d0
       gfactazi=0d0
+c An H-only evaluation has nothing to add for such a history.
+      if (born_cuts_only.and.mc_H_only) return
+      s_only_cuts=mc_S_only
+      if (born_cuts_only) mc_S_only=.true.
       if (passcuts_nbody .and. abrv.ne.'real') then
          pass_cuts_check=.true.
          call set_cms_stuff(-100)
@@ -1111,14 +1192,16 @@ c Other consumers, including flow sums, drain this same staged calculation.
          mc_H_only=h_only_save
          mc_S_only=s_only_save
       endif
-      if (passcuts_n1body) then
+      if (passcuts_n1body.or.born_cuts_only) then
          pass_cuts_check=.true.
          call set_cms_stuff(-100)
          if (ickkw.eq.3) call set_FxFx_scale(-3,p)
          call set_alphaS(p)
          call include_multichannel_enhance(2)
+         emission%born_cuts_only=born_cuts_only
          call compute_real_emission_prepare(p,probne,emission)
       endif
+      mc_S_only=s_only_cuts
       end
 
       subroutine compute_MC_subt_term(p,p_cms,probne)

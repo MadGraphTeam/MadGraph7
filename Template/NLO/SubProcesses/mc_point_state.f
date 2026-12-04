@@ -33,6 +33,9 @@ c Decisions whose lifetime spans the folds of a single MINT draw.
       type, public :: native_real_emission
          type(native_real_request) request
          double precision :: sector_fraction,sudakov
+c The Born passes the cuts but the real kinematics do not: only the
+c S part (1-P)R is kept (see prepare_native_NLOPS_weights).
+         logical :: born_cuts_only=.false.
       end type
       public :: request_native_real,complete_native_real,
      $     consume_native_real

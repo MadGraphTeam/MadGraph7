@@ -1277,7 +1277,10 @@ c colours): the common one is overwritten by later folds.
                call save_event_clustering_H(iFKS,ifold_counter,
      $              p(0,1).gt.0d0)
             endif
-c check if event or counter-event passes cuts
+c check if event or counter-event passes cuts: one decision on this
+c history's Born (its soft counter-event) and one on its real-emission
+c kinematics. Which contributions carry which decision, and why, is
+c explained in prepare_native_NLOPS_weights (fks_singular.f).
             call set_cms_stuff(izero)
             if (ickkw.eq.3) call set_FxFx_scale(-2,p1_cnt(0,1,0))
             passcuts_nbody=passcuts(p1_cnt(0,1,0),rwgt)
@@ -1717,6 +1720,8 @@ c and virtual-only runs never reach the real-emission sector loop.
                call compute_shower_scale_n1body(h%pn,i_fks,j_fks,
      $              mc_shower_scale_mass())
             endif
+! The same two cut decisions for this native history: on its own Born
+! projection and on the real kinematics (see prepare_native_NLOPS_weights).
             h%cuts_born=passcuts_native_born(p1_cnt(0,1,0),rwgt,
      $           native_born_ref_scale)
             if (ickkw.eq.3)call set_FxFx_shower_scale_nbody(

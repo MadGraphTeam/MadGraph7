@@ -691,14 +691,75 @@ C NO NEED TO CHANGE ANY OF THE FUNCTIONS BELOW
 C***************************************************************
 C***************************************************************
       logical function passcuts(p,rwgt)
+      implicit none
+      include "nexternal.inc"
+      include 'timing_variables.inc'
+      REAL*8 P(0:3,nexternal),rwgt
+      integer istatus(nexternal),iPDG(nexternal)
+      double precision pp(0:4, nexternal)
+      logical ok
+      logical passcuts_user
+      external passcuts_user
+      if(timing_sampled)call timing_enter(timing_cuts)
+      call cuts_lab_input(p,pp,istatus,ipdg,ok)
+      if (.not.ok) then
+         passcuts=.false.
+         goto 9909
+      endif
+      rwgt=1d0
+c Call the actual cuts function
+      passcuts = passcuts_user(pp,istatus,ipdg)
+ 9909 continue
+      if(timing_sampled)call timing_leave(timing_cuts)
+      return
+      END
+
+
+      logical function passcuts_nonfks_regulators(p)
+c The generation cuts that can be the only regulator of a singularity of
+c the real emission that FKS does not subtract: the photon isolation (the
+c quark-photon collinear singularity of [QCD] corrections) and the user
+c cuts (dummy_cuts), applied to the real-emission kinematics p of the
+c current FKS history (set_cms_stuff(-100) first). A history whose Born
+c passes the cuts but whose real kinematics do not keeps its real
+c emission in the S event only if the real passes these, so that the
+c real is never integrated up to such a singularity (see
+c prepare_native_NLOPS_weights in fks_singular.f).
+      implicit none
+      include "nexternal.inc"
+      REAL*8 P(0:3,nexternal)
+      integer istatus(nexternal),iPDG(nexternal),nPART,nph
+      double precision pp(0:4,nexternal),pPART(0:3,nexternal),
+     &     pgamma(0:3,nexternal)
+      logical ok,is_a_lp(nexternal),is_a_lm(nexternal),
+     &     is_nph_iso(nexternal),is_nextph_iso(nexternal)
+      logical passcuts_photons,dummy_cuts
+      external passcuts_photons,dummy_cuts
+      passcuts_nonfks_regulators=.false.
+      call cuts_lab_input(p,pp,istatus,ipdg,ok)
+      if (.not.ok) return
+c As in passcuts_user: the photon isolation on the bare partons.
+      call identify_PART_partons(pp,istatus,ipdg,pPART,nPART,is_a_lp,
+     &     is_a_lm)
+      if (.not.passcuts_photons(pp,ipdg,is_a_lp,is_a_lm,pPART,nPART,
+     &     pgamma,nph,is_nph_iso,is_nextph_iso)) return
+      passcuts_nonfks_regulators=dummy_cuts(pp,istatus,ipdg)
+      return
+      END
+
+
+      subroutine cuts_lab_input(p,pp,istatus,ipdg,ok)
+c The input of the cuts: the momenta p(0:3,nexternal) checked for
+c sanity, boosted to the lab frame and completed with the masses, the
+c status (-1 incoming, 1 outgoing) and the PDG codes.
       use fks_phase_space_data, only: ybst_til_tolab
       implicit none
       include "nexternal.inc"
       include 'run.inc'
       include 'genps.inc'
       include 'cuts.inc'
-      include 'timing_variables.inc'
-      REAL*8 P(0:3,nexternal),rwgt
+      REAL*8 P(0:3,nexternal)
+      logical ok
       integer i,j,istatus(nexternal),iPDG(nexternal)
 c For boosts
       double precision chybst,shybst,chybstmo
@@ -713,25 +774,16 @@ c PDG codes of particles
       integer idup(nexternal,maxproc),mothup(2,nexternal,maxproc),
      &     icolup(2,nexternal,maxflow),niprocs
       common /c_leshouche_inc/idup,mothup,icolup,niprocs
-      logical passcuts_user
-      external passcuts_user
+      ok=.false.
 c Make sure have reasonable 4-momenta
-      if(timing_sampled)call timing_enter(timing_cuts)
-      if (p(0,1) .le. 0d0) then
-         passcuts=.false.
-         goto 9909
-      endif
+      if (p(0,1) .le. 0d0) return
 c Also make sure there's no INF or NAN
       do i=1,nexternal
          do j=0,3
-            if(p(j,i).gt.1d32.or.p(j,i).ne.p(j,i))then
-               passcuts=.false.
-               goto 9909
-            endif
+            if(p(j,i).gt.1d32.or.p(j,i).ne.p(j,i)) return
          enddo
       enddo
-
-      rwgt=1d0
+      ok=.true.
 c Boost the momenta p(0:3,nexternal) to the lab frame plab(0:3,nexternal)
       chybst=cosh(ybst_til_tolab)
       shybst=sinh(ybst_til_tolab)
@@ -754,10 +806,6 @@ c Fill the arrays (momenta, status and PDG):
          ipdg(i)=idup(i,1)
          if (ipdg(i).eq.-21) ipdg(i)=21
       enddo
-c Call the actual cuts function  
-      passcuts = passcuts_user(pp,istatus,ipdg)
- 9909 continue
-      if(timing_sampled)call timing_leave(timing_cuts)
       return
       END
 

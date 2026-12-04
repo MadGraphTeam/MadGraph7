@@ -32,6 +32,12 @@ module history_test_state
   double precision :: test_p,test_gsoft,test_gcoll
   integer :: real_calls,degenerate_calls
   logical :: sampling_check=.false.
+  ! Whether the real passes the cuts that may regulate singularities
+  ! FKS does not subtract (stub of passcuts_nonfks_regulators).
+  logical :: test_regulators=.true.
+  ! Defer the real matrix element, as the native driver does for full
+  ! amplitudes: it is then assembled after the history evaluation.
+  logical :: test_defer=.false.
 contains
   subroutine check_sampling_weights()
     ! Compare densities at the same physical ISR point in three charts.
@@ -268,6 +274,16 @@ program check_mc_history_weights
                 if (mode.eq.1.and..not.H_event(i)) error stop 'S record in H-only evaluation'
                 if (mode.eq.2.and.H_event(i)) error stop 'H record in S-only evaluation'
               enddo
+              if (mode.eq.0.and.cuts_born.and..not.cuts_real) then
+                ! The real fails only cuts that FKS-safe singularities obey:
+                ! (1-P)R in S, and no H record of this history at all.
+                if (maxval(abs(specialized(:,1,:))).ne.0d0.or. &
+                    maxval(abs(specialized(:,13,:))).ne.0d0.or. &
+                    maxval(abs(specialized(:,8:10,:))).ne.0d0) &
+                  error stop 'H record of a history whose real fails the cuts'
+                if ((test_p.lt.1d0).neqv.(maxval(abs(specialized(:,11,:))).gt.0d0)) &
+                  error stop 'wrong (1-P)R of a history whose real fails the cuts'
+              endif
               if (mode.eq.0) then
                 baseline=specialized
                 baseline_reals=real_calls
@@ -293,6 +309,46 @@ program check_mc_history_weights
                   error stop 'S-only evaluation computed the pure H real term'
               endif
             enddo
+            if (cuts_born.and..not.cuts_real) then
+              ! The same with a deferred real amplitude. It is assembled once
+              ! the history's H suppression has been lifted, so only the
+              ! born_cuts_only flag of the emission keeps its H record out.
+              test_defer=.true.
+              mc_H_only=.false.
+              mc_S_only=.false.
+              icontr=0
+              call compute_native_NLOPS_weights(p_ev,p_ev,cuts_born,cuts_real,probne)
+              specialized=0d0
+              do i=1,icontr
+                specialized(:,itype(i),amppos(i))=specialized(:,itype(i),amppos(i))+wgt(:,i)
+              enddo
+              if (maxval(abs(specialized(:,1,:))).ne.0d0.or. &
+                  maxval(abs(specialized(:,13,:))).ne.0d0.or. &
+                  maxval(abs(specialized(:,8:10,:))).ne.0d0) &
+                error stop 'H record of a deferred real that fails the cuts'
+              if (maxval(abs(specialized(:,11,:)-baseline(:,11,:))).gt. &
+                  1d-12*max(1d0,maxval(abs(baseline(:,11,:))))) &
+                error stop 'deferred (1-P)R differs from the immediate one'
+              test_defer=.false.
+              ! The real fails a cut that may regulate a singularity FKS does
+              ! not subtract: no real evaluation, the MC term stays in H.
+              test_regulators=.false.
+              mc_H_only=.false.
+              mc_S_only=.false.
+              icontr=0
+              real_calls=0
+              call compute_native_NLOPS_weights(p_ev,p_ev,cuts_born,cuts_real,probne)
+              specialized=0d0
+              do i=1,icontr
+                specialized(:,itype(i),amppos(i))=specialized(:,itype(i),amppos(i))+wgt(:,i)
+              enddo
+              if (maxval(abs(specialized(:,1,:))).ne.0d0.or. &
+                  maxval(abs(specialized(:,11,:))).ne.0d0) &
+                error stop 'real emission beyond a regulating cut'
+              if ((test_p.gt.0d0).neqv.(maxval(abs(specialized(:,13,:))).gt.0d0)) &
+                error stop 'MC term lost beyond a regulating cut'
+              test_regulators=.true.
+            endif
             cases=cases+1
           enddo
         enddo
@@ -485,17 +541,37 @@ end subroutine
 ! This fixture supplies controlled, already regulated real and analytic
 ! terms. The native request/limit classifier has its own boundary test.
 subroutine sreal_prepare(p,xi,y,ans,request)
-  use mc_point_state, only: native_real_request,real_idle
+  use mc_point_state, only: native_real_request,real_idle,request_native_real
+  use history_test_state, only: test_defer
   implicit none
   type(native_real_request) request
   real(8) p(0:3,5),xi,y,ans
   if(request%status/=real_idle) error stop 'Outstanding controlled amplitude'
+  if (test_defer) then
+    call request_native_real(request,p,xi,y)
+    return
+  endif
   call sreal(p,xi,y,ans)
 end subroutine
 
+logical function passcuts_nonfks_regulators(p)
+  use history_test_state, only: test_regulators
+  implicit none
+  real(8) p(0:3,5)
+  passcuts_nonfks_regulators=test_regulators
+end function
+
 subroutine resolve_native_real_scalar(request)
-  use mc_point_state, only: native_real_request
+  use mc_point_state, only: native_real_request,complete_native_real
+  use history_test_state
   implicit none
   type(native_real_request) request
-  error stop 'Controlled history kernel has already supplied its amplitude'
+  real(8) ans,f
+  if (.not.test_defer) &
+    error stop 'Controlled history kernel has already supplied its amplitude'
+  ! The same regulated amplitude as the immediate path; consume_native_real
+  ! applies xi**2*(1-y).
+  call sreal(request%p,request%xi,request%y,ans)
+  f=request%xi**2*(1d0-request%y)
+  call complete_native_real(request,ans/f,amp_split/f)
 end subroutine
