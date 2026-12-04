@@ -208,6 +208,24 @@ c     pslash in the representation of the HELAS spinors
 """
 
 
+# aloha_functions.f uses MODEL_OBJECT, which an output writes in
+# Source/MODEL/flavor_couplings.f: the same, for a model without flavour
+# couplings
+MODEL_OBJECT_STUB = """      MODULE MODEL_OBJECT
+      TYPE COUPPTR
+        SEQUENCE
+        DOUBLE COMPLEX, POINTER :: P
+      END TYPE COUPPTR
+      TYPE FLV_COUPLING
+        SEQUENCE
+        INTEGER :: PARTNER(0)
+        INTEGER :: PARTNER2(0)
+        TYPE(COUPPTR) :: VAL(0)
+      END TYPE FLV_COUPLING
+      END MODULE MODEL_OBJECT
+"""
+
+
 def helas_source():
     """The ALOHA module and the external wavefunctions of the HELAS library,
     as the processes get them."""
@@ -230,7 +248,7 @@ class TestReferenceSpinors(unittest.TestCase):
         path = tempfile.mkdtemp(prefix='test_reference_spinors_')
         try:
             with open(pjoin(path, 'helas.f'), 'w') as fsock:
-                fsock.write(helas_source())
+                fsock.write(MODEL_OBJECT_STUB + helas_source())
             with open(pjoin(path, 'driver.f'), 'w') as fsock:
                 fsock.write(DRIVER)
             subprocess.check_output(
