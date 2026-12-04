@@ -794,9 +794,22 @@ only after the new one passes both precision checks. The default destination is
 <code class="docutils literal notranslate"><span class="pre">HEPTools/ninjars</span></code>; <code class="docutils literal notranslate"><span class="pre">--prefix</span></code> or <code class="docutils literal notranslate"><span class="pre">heptools_install_dir</span></code> selects another
 HEPTools prefix. Build failures retain their log in the reported staging
 directory. A successful installation retains its build log and exact Cargo
-manifest and lockfile. Cargo target and intermediate build caches are kept
-under the installation prefix; explicit <code class="docutils literal notranslate"><span class="pre">CARGO_TARGET_DIR</span></code> and
-<code class="docutils literal notranslate"><span class="pre">CARGO_BUILD_BUILD_DIR</span></code> settings are respected.
+manifest and lockfile. The Cargo target directory is <code class="docutils literal notranslate"><span class="pre">CARGO_TARGET_DIR</span></code>,
+<code class="docutils literal notranslate"><span class="pre">CARGO_BUILD_TARGET_DIR</span></code> or <code class="docutils literal notranslate"><span class="pre">build.target-dir</span></code> from a Cargo configuration
+if one is set, and otherwise <code class="docutils literal notranslate"><span class="pre">.ninjars-build-cache</span></code> under the installation
+prefix. Cargo intermediates follow Cargo’s own build-dir setting
+(<code class="docutils literal notranslate"><span class="pre">CARGO_BUILD_BUILD_DIR</span></code>, or <code class="docutils literal notranslate"><span class="pre">build.build-dir</span></code> in a Cargo configuration),
+which the installer leaves unchanged; without one, they stay in the target
+directory. Cargo builds in <code class="docutils literal notranslate"><span class="pre">.ninjars-workspace</span></code> under the prefix, a fixed
+path, so a build-dir keyed on the workspace path (<code class="docutils literal notranslate"><span class="pre">{workspace-path-hash}</span></code>) is
+reused by later installations into that prefix. That build-dir stays in Cargo’s
+cache when the prefix is deleted; the installer reports where it is. Where the
+filesystem supports file locks, a second installation into the same prefix is
+refused while one is building there; otherwise the installer warns, and
+installations into one prefix must not overlap. Earlier installers kept
+intermediates in <code class="docutils literal notranslate"><span class="pre">.ninjars-build-cache/build</span></code>, which the next installation
+with the default target directory removes; with another target directory,
+delete its <code class="docutils literal notranslate"><span class="pre">build</span></code> subdirectory by hand.
 The installation includes <code class="docutils literal notranslate"><span class="pre">include/mninjars.f90</span></code> and <code class="docutils literal notranslate"><span class="pre">include/ninjars.h</span></code>
 alongside the compiled Fortran module in <code class="docutils literal notranslate"><span class="pre">lib</span></code>.</p>
 <p>Both standalone Fortran and <a class="reference external" href="mailto:aMC&#37;&#52;&#48;NLO">aMC<span>&#64;</span>NLO</a> exports support NinjaRS. With
