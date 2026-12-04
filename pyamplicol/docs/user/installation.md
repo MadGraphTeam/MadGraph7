@@ -33,14 +33,14 @@ or directly:
 
 ```console
 python pyamplicol/install.py            # interactive
-python pyamplicol/install.py --bin      # wheel from PyPI (release tarballs)
+python pyamplicol/install.py --bin      # wheel of the release (release tarballs)
 python pyamplicol/install.py --source   # build from source
 ```
 
 | Option | Meaning |
 | --- | --- |
 | `-y`, `--yes` | No prompts; reuse the previous install mode. |
-| `--bin` | Install the PyPI wheel of this MadGraph7 version. Offered by default in release tarballs on platforms with a wheel. |
+| `--bin` | Install the wheel attached to this MadGraph7 release on GitHub, checked against the SHA-256 recorded in the tarball. Only available in release tarballs, where it is offered by default on platforms with a wheel. |
 | `--source` | Build from source. |
 | `-j N` | Parallel compilation jobs (`install pyamplicol` passes the `nb_core` option). |
 | `--system` | Install into the active Python environment instead of `pyamplicol/install`. |

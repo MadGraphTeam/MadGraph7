@@ -40,12 +40,14 @@ It performs the following actions:
      madspace/install.py to decide whether the PyPI wheel may be offered --
      including, when --wheels-dir is given, the filenames of the wheels
      actually built, so install.py can check platform/Python availability
-     locally instead of querying PyPI.
+     locally instead of querying PyPI, and the sha256 of the pyamplicol
+     wheels, which pyamplicol/install.py downloads from the GitHub release.
   7. tar everything up.
 """
 
 import argparse
 import glob
+import hashlib
 import os
 import os.path as path
 import re
@@ -261,7 +263,9 @@ def write_release_marker(filepath, version, wheels_dir=None):
     whether the PyPI wheel may be offered. When wheels_dir is given, record
     the filenames of the wheels actually built for this release, so
     install.py can check platform/Python availability purely locally
-    (no PyPI query) instead of guessing from the CI build matrix."""
+    (no PyPI query) instead of guessing from the CI build matrix. The
+    pyamplicol wheels, assets of the GitHub release, also get one
+    'filename = sha256' line each, for pyamplicol/install.py."""
     wheels = []
     if wheels_dir:
         wheels = sorted(path.basename(w) for w in glob.glob(pjoin(wheels_dir, '*.whl')))
@@ -270,6 +274,11 @@ def write_release_marker(filepath, version, wheels_dir=None):
         f.write(f'version = {version}\n')
         f.write(f'date = {date.today().isoformat()}\n')
         f.write(f'wheels = {",".join(wheels)}\n')
+        for wheel in wheels:
+            if wheel.startswith('pyamplicol-'):
+                with open(pjoin(wheels_dir, wheel), 'rb') as w:
+                    digest = hashlib.file_digest(w, 'sha256').hexdigest()
+                f.write(f'{wheel} = {digest}\n')
 
 
 def make_tarball(workdir, filepath, output_dir, version):
@@ -302,11 +311,12 @@ def main():
     parser.add_argument('--skip-vendor', action='store_true',
                          help="Skip bundling offline collier/ninja/SMWidth/HEPToolsInstaller.")
     parser.add_argument('--wheels-dir', default=None,
-                         help="Directory holding the madspace wheels built for this "
-                              "release (e.g. the downloaded cibuildwheel artifacts). "
-                              "Their filenames are recorded in input/.release so "
-                              "install.py can check platform/Python availability "
-                              "without querying PyPI.")
+                         help="Directory holding the madspace and pyamplicol wheels "
+                              "built for this release (e.g. the downloaded "
+                              "cibuildwheel artifacts). Their filenames are recorded "
+                              "in input/.release so install.py can check "
+                              "platform/Python availability without querying PyPI, "
+                              "with the sha256 of the pyamplicol wheels.")
     parser.add_argument('--check-only', action='store_true',
                          help="Only run the version consistency check, then exit.")
     args = parser.parse_args()
