@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import math
+from collections import Counter
 from collections.abc import Collection, Mapping, Sequence
 from dataclasses import dataclass, field
 from functools import cached_property
@@ -109,6 +110,18 @@ class QuantumFlow:
     flavour_flow: tuple[int, ...]
     quantum_number_flow: QuantumNumberFlow
     coupling: tuple[float, float]
+
+
+#: Execution markers of recurrence-template transitions (the suffix of their
+#: ``output_projection``; ``Model.recurrence_quantum_flows``). A transition
+#: that takes full (chirality-0) inputs to the Weyl state of a massless
+#: fermion, the projection of a vertex with a single chiral projector, runs
+#: where currents carry Weyl states (topology replay, contracted-colour
+#: union, the on-the-fly lane); its full-state counterpart, the same flow with
+#: the full result, runs only where every source family executes through its
+#: full state (the all-flow union). Unmarked transitions run everywhere.
+WEYL_STATE_EXECUTION = "weyl-states"
+FULL_STATE_EXECUTION = "full-states"
 
 
 @dataclass(frozen=True)
@@ -968,6 +981,28 @@ class Model:
         name = provider(int(particle_id))
         return None if name is None else str(name)
 
+    def external_state_normalization(
+        self,
+        initial_pdgs: Sequence[int],
+        final_pdgs: Sequence[int],
+    ) -> tuple[int, int]:
+        """``(average_factor, identical_factor)`` of a process's external states.
+
+        The average counts each initial state's source spin states and colour
+        dimension; the identical factor is ``prod(n!)`` over final PDGs.
+        """
+
+        average_factor = 1
+        for pdg in initial_pdgs:
+            average_factor *= len(self.source_spin_states(int(pdg))) * max(
+                1, abs(self.color_rep(int(pdg)))
+            )
+        identical_factor = math.prod(
+            math.factorial(count)
+            for count in Counter(int(pdg) for pdg in final_pdgs).values()
+        )
+        return average_factor, identical_factor
+
     def runtime_normalization_payload(
         self, request: RuntimeNormalizationRequest
     ) -> dict[str, object]:
@@ -1268,6 +1303,43 @@ class Model:
             )
         return tuple(flows)
 
+    def recurrence_quantum_flows(
+        self,
+        vertex: Vertex,
+        left_index: Any,
+        right_index: Any,
+    ) -> tuple[QuantumFlow, ...]:
+        """The quantum flows of the recurrence template: ``allowed_quantum_flows``
+        and, for each flow that takes full (chirality-0) inputs to a Weyl state
+        of a fermion (the model's projection at a vertex with a single chiral
+        projector), its full-state counterpart (the same flow, result
+        chirality 0). Strategies that run every source through its full state
+        execute the counterpart instead of the projection
+        (``FULL_STATE_EXECUTION``); every other consumer of the model's flows
+        (the eager DAG, the loop engine) reads ``allowed_quantum_flows``."""
+
+        flows = tuple(self.allowed_quantum_flows(vertex, left_index, right_index))
+        if not weyl_projection_of_full_inputs(
+            self,
+            int(getattr(left_index, "chirality", 0)),
+            int(getattr(right_index, "chirality", 0)),
+            int(vertex.particles[2]),
+            tuple(int(flow.chirality) for flow in flows),
+        ):
+            return flows
+        counterparts = {
+            QuantumFlow(
+                chirality=0,
+                spin_state=self.result_spin_state(int(vertex.particles[2]), 0),
+                flavour_flow=flow.flavour_flow,
+                quantum_number_flow=flow.quantum_number_flow,
+                coupling=flow.coupling,
+            ): None
+            for flow in flows
+            if int(flow.chirality) != 0
+        }
+        return (*flows, *(flow for flow in counterparts if flow not in flows))
+
     def combine_flavour_flow(
         self,
         result_particle: int,
@@ -1454,6 +1526,14 @@ class Model:
         del vertex
         return ()
 
+    def coupling_order_expansion_orders(self) -> dict[str, int]:
+        """Return the UFO ``expansion_order`` of every order that declares a
+        limit below 99: the largest power of that order an amplitude may
+        carry by default (MadGraph's semantics; the minimal coupling-order
+        policy applies it, an explicit request is honoured as requested)."""
+
+        return {}
+
     def coupling_order_hierarchies(self) -> dict[str, int]:
         """Return UFO-style priorities used by minimal-order generation.
 
@@ -1566,6 +1646,25 @@ def _propagator_formula_metadata(
     return (None, None)
 
 
+def weyl_projection_of_full_inputs(
+    model: Model,
+    left_chirality: int,
+    right_chirality: int,
+    result_particle: int,
+    result_chiralities: tuple[int, ...],
+) -> bool:
+    """Whether a vertex input pair's flows (their result chiralities) are the
+    model's Weyl projection of full inputs: both inputs full (chirality 0) and
+    a fermion result in a Weyl (nonzero chirality) state."""
+
+    return (
+        left_chirality == 0
+        and right_chirality == 0
+        and bool(model.is_fermion(result_particle))
+        and any(chirality != 0 for chirality in result_chiralities)
+    )
+
+
 from .expressions import (  # noqa: E402
     _append_flavour_transition,
     _index_coupling_orders,
@@ -1575,6 +1674,8 @@ from .expressions import (  # noqa: E402
 )
 
 __all__ = [
+    "FULL_STATE_EXECUTION",
+    "WEYL_STATE_EXECUTION",
     "ContractionIR",
     "CouplingOrders",
     "Model",
@@ -1598,4 +1699,5 @@ __all__ = [
     "Vertex",
     "VertexEvaluationEquivalence",
     "VertexLoweringRule",
+    "weyl_projection_of_full_inputs",
 ]

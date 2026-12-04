@@ -130,6 +130,7 @@ jobs:
           python -m pytest
           tests/unit/test_config_models.py
           tests/unit/test_config_resolution.py
+          tests/unit/test_declaration_fingerprint.py
           -q
       - name: Check the CI tools
         if: matrix.python-version == '3.11'
@@ -325,7 +326,16 @@ jobs:
           command -v make
       - name: Prepared models
         uses: ./.github/actions/pyamplicol_prepared_models
+      - name: Runner resources
+        run: |
+          { free -h; swapon --show; df -h / /mnt; nproc; } || true
       - name: Build and stage the published-dependency runtime (30 GiB RSS limit)
+        # One Cargo job on the 16 GB runner (see pyamplicol-eager-portability.yml):
+        # this build peaked at 14 GiB and lost its runner once. Only this step:
+        # with the prepared-model regeneration serialised too, the job would
+        # approach GitHub's 360-minute limit.
+        env:
+          PYAMPLICOL_BUILD_JOBS: "1"
         run: >-
           python tools/ci/memory_watchdog.py --limit-gib 30 --
           python dependencies/install_dependencies.py
@@ -393,9 +403,13 @@ jobs:
             tests/unit/test_generation_execution_schema.py \
             tests/unit/test_generation_stage_contract.py \
             tests/unit/test_model_loading.py \
+            tests/unit/test_model_builtin.py \
             tests/unit/test_sdk_config.py \
             tests/unit/test_selftest_fixture.py \
             tests/unit/test_symbolica_exact.py \
+            tests/unit/test_auxiliary_thread_start.py \
+            tests/unit/test_resource_exhaustion.py \
+            tests/unit/test_symbolica_log_capture.py \
             -q
       - name: Run eager prepared-model and runtime unit checks (30 GiB RSS limit)
         run: >-
@@ -409,8 +423,9 @@ jobs:
       - name: Run focused generation and runtime integration (30 GiB RSS limit)
         # The restricted child must run first with an uninitialized parent.
         # The recurrence export tests keep their generated d d~ > z g
-        # artifacts (both LC layouts, and one with packed payloads) for the
-        # Rust parity test below, which interprets their exports and compares
+        # artifacts (both LC layouts, and one with packed payloads) and a
+        # u u~ > j j flavour-union artifact and a crossing-on p p > j j one for
+        # the Rust parity test below, which interprets their exports and compares
         # them with RustiCol bit for bit.
         env:
           PYAMPLICOL_RECURRENCE_EXPORT_ARTIFACTS: ${{ runner.temp }}/recurrence-export
@@ -427,11 +442,15 @@ jobs:
             tests/integration/test_correlators.py \
             tests/integration/test_correlator_colour_accuracy.py \
             tests/integration/test_otf_cache.py \
+            tests/integration/test_kernel_code_sharing.py \
+            tests/integration/test_reused_code_pages.py \
             tests/integration/test_adjoint_fft_runtime.py \
             tests/integration/test_generalized_adjoint_fft_runtime.py \
             tests/integration/test_recurrence_generation_runtime.py::test_ufo_sm_recurrence_refreshes_real_and_complex_derived_couplings \
             tests/integration/test_recurrence_generation_runtime.py::test_lc_recurrence_export_is_resolved_complete_and_static \
             tests/integration/test_recurrence_export_packed.py \
+            "tests/integration/test_flavour_union_templates.py::test_recurrence_export_sums_union_patterns[uu2j]" \
+            "tests/integration/test_flavour_union_crossing_generation.py::test_crossed_members_export_as_template_references[pp2j]" \
             -q
       # One-loop support: a light subset of the loop tests (no nightly or
       # provider-campaign tier) and a generate/evaluate smoke of a virtual
@@ -553,7 +572,7 @@ jobs:
           env PYTHON=$PWD/.venv/bin/python just rust-check
       - name: Test Rust workspace (30 GiB RSS limit)
         env:
-          RUSTICOL_RECURRENCE_ARTIFACT: ${{ runner.temp }}/recurrence-export/topology-replay:${{ runner.temp }}/recurrence-export/all-flow-union:${{ runner.temp }}/recurrence-export/packed
+          RUSTICOL_RECURRENCE_ARTIFACT: ${{ runner.temp }}/recurrence-export/topology-replay:${{ runner.temp }}/recurrence-export/all-flow-union:${{ runner.temp }}/recurrence-export/packed:${{ runner.temp }}/recurrence-export/flavour-union:${{ runner.temp }}/recurrence-export/flavour-union-crossing
         run: >-
           .venv/bin/python tools/ci/memory_watchdog.py --limit-gib 30 --
           env PYTHON=$PWD/.venv/bin/python just rust-test
@@ -887,6 +906,9 @@ jobs:
         with:
           name: pyamplicol-retained-sdist
           path: pyamplicol/.artifacts/retained
+      - name: Runner resources
+        run: |
+          { free -h; swapon --show; df -h / /mnt; nproc; } || true
       - name: Build and deploy-test in manylinux_2_28 x86_64
         # The wheel is built from the retained sdist only (--skip-checkout-wheel),
         # as the macOS wheels are. A second wheel from this checkout cannot be
@@ -897,6 +919,7 @@ jobs:
             -v "$PWD:/io" \
             -w /io \
             -e PYAMPLICOL_BUILD_MODE=release \
+            -e PYAMPLICOL_BUILD_JOBS=1 \
             quay.io/pypa/manylinux_2_28_x86_64@sha256:b04887b645dde99b9e955aeae3ff4da414992d0bd88259f046295b56361c5614 \
             /bin/bash -euxo pipefail -c '
               git config --global --add safe.directory "*"

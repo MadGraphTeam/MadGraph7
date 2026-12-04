@@ -5,7 +5,7 @@
 //! Semantic current IDs are deliberately distinct from physical arena
 //! component ranges. The latter may be reused after interval coloring.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use sha2::{Digest, Sha256};
 
@@ -417,6 +417,141 @@ impl DirectAmplitudeOrders {
     }
 }
 
+/// Cold pairing-rule table of a pattern-resolved (flavour-union) template.
+///
+/// Empty for normal plans. Otherwise destination `d` carries pattern
+/// `destination_patterns[d] < pattern_count`; amplitudes of one sector and
+/// helicity are combined over patterns before squaring.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct DirectDestinationPatterns {
+    pub pattern_count: u32,
+    pub destination_patterns: Vec<u32>,
+    /// Empty (every replay keeps the patterns) or, per replay target, the pattern each
+    /// representative pattern lands on (target-major, `pattern_count` each).
+    pub replay_pattern_maps: Vec<u32>,
+}
+
+impl DirectDestinationPatterns {
+    pub const fn is_pattern_resolved(&self) -> bool {
+        self.pattern_count != 0
+    }
+
+    /// Pattern map of replay target `target`, `None` when replay keeps the patterns.
+    pub fn replay_pattern_map(&self, target: usize) -> Option<&[u32]> {
+        let count = self.pattern_count as usize;
+        self.replay_pattern_maps
+            .get(target * count..(target + 1) * count)
+            .filter(|map| !map.is_empty())
+    }
+
+    fn validate(
+        &self,
+        strategy: RecurrenceStrategy,
+        destination_count: usize,
+        replay_target_count: usize,
+    ) -> RusticolResult<()> {
+        if !self.replay_pattern_maps.is_empty() {
+            super::program::validate_replay_pattern_maps(
+                &self.replay_pattern_maps,
+                self.pattern_count,
+                replay_target_count,
+            )?;
+        }
+        if !self.is_pattern_resolved() {
+            return if self.destination_patterns.is_empty() {
+                Ok(())
+            } else {
+                Err(invalid("destination patterns require a pattern count"))
+            };
+        }
+        // Unreplayed contracted colour, or its all-flow helicity-selector companion
+        // (the main lane refuses a pattern-resolved all-flow plan).
+        let contracted = matches!(
+            strategy,
+            RecurrenceStrategy::ContractedColorUnion | RecurrenceStrategy::AllFlowUnion
+        ) && replay_target_count == 0;
+        if strategy != RecurrenceStrategy::TopologyReplay && !contracted {
+            return Err(invalid(
+                "destination patterns require topology replay, unreplayed contracted colour or an unreplayed all-flow union",
+            ));
+        }
+        if self.destination_patterns.len() != destination_count
+            || self
+                .destination_patterns
+                .iter()
+                .any(|pattern| *pattern >= self.pattern_count)
+        {
+            return Err(invalid(
+                "destination patterns must assign every destination one catalog pattern",
+            ));
+        }
+        Ok(())
+    }
+}
+
+/// Colour descriptor of one lines-and-traces physical sector: its open
+/// strings (fundamental source, adjoint sources, antifundamental source) and
+/// its closed adjoint traces (each written from its minimum source slot, the
+/// traces ordered by that first slot).  A plan carries descriptors only when
+/// it has such sectors; every other plan, its digest and its encoding are
+/// unchanged.
+#[derive(Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct DirectLineTraceSectorDescriptor {
+    pub physical_sector_id: u32,
+    pub open_words: Vec<Vec<u32>>,
+    pub trace_words: Vec<Vec<u32>>,
+}
+
+impl DirectLineTraceSectorDescriptor {
+    /// Validate one descriptor against the plan's sector and source domains.
+    pub fn validate(
+        &self,
+        physical_sector_count: u32,
+        external_source_count: u32,
+    ) -> RusticolResult<()> {
+        if self.physical_sector_id >= physical_sector_count {
+            return Err(invalid(
+                "line-trace sector descriptor names an absent physical sector",
+            ));
+        }
+        if self.trace_words.is_empty() || self.open_words.len() + self.trace_words.len() < 2 {
+            return Err(invalid(
+                "a line-trace sector needs a closed trace beside an open string or a second trace",
+            ));
+        }
+        let mut seen = BTreeSet::new();
+        for word in &self.open_words {
+            if word.len() < 2 {
+                return Err(invalid("a line-trace open string needs both endpoints"));
+            }
+        }
+        for trace in &self.trace_words {
+            if trace.len() < 2 || trace.iter().min() != trace.first() {
+                return Err(invalid(
+                    "a line-trace closed trace needs two sources and starts at its minimum",
+                ));
+            }
+        }
+        if self
+            .trace_words
+            .windows(2)
+            .any(|pair| pair[0].first() >= pair[1].first())
+        {
+            return Err(invalid(
+                "line-trace closed traces are not ordered by first source",
+            ));
+        }
+        for slot in self.open_words.iter().chain(&self.trace_words).flatten() {
+            if *slot >= external_source_count || !seen.insert(*slot) {
+                return Err(invalid(
+                    "line-trace sector repeats a source or names an absent one",
+                ));
+            }
+        }
+        Ok(())
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DirectRecurrencePlanParts {
     pub strategy: RecurrenceStrategy,
@@ -462,6 +597,10 @@ pub struct DirectRecurrencePlanParts {
     pub exact_factors: Vec<ExactComplexRational>,
     pub closure_proofs: ClosureProofMetadataV2,
     pub amplitude_orders: DirectAmplitudeOrders,
+    pub destination_patterns: DirectDestinationPatterns,
+    /// Descriptors of the lines-and-traces physical sectors, in strict
+    /// sector order; empty for every plan without such a sector.
+    pub line_trace_sectors: Vec<DirectLineTraceSectorDescriptor>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -777,8 +916,18 @@ impl DirectRecurrencePlan {
         &self.parts.closure_proofs
     }
 
+    /// Descriptors of the plan's lines-and-traces sectors (empty for every
+    /// plan without one).
+    pub fn line_trace_sectors(&self) -> &[DirectLineTraceSectorDescriptor] {
+        &self.parts.line_trace_sectors
+    }
+
     pub const fn amplitude_orders(&self) -> &DirectAmplitudeOrders {
         &self.parts.amplitude_orders
+    }
+
+    pub const fn destination_patterns(&self) -> &DirectDestinationPatterns {
+        &self.parts.destination_patterns
     }
 
     pub fn into_parts(self) -> DirectRecurrencePlanParts {
@@ -1654,6 +1803,34 @@ fn validate_parts(parts: &DirectRecurrencePlanParts) -> RusticolResult<()> {
         }
     }
 
+    // A destination without closure rows is a certified zero colour flow
+    // (`RecurrenceAmplitudeDestination::zero_flow`): the only destination of
+    // its sector, and in a topology-replay plan a replay representative.
+    let mut destination_counts = BTreeMap::<u32, usize>::new();
+    for destination in &parts.amplitude_destinations {
+        *destination_counts
+            .entry(destination.target_sector_id)
+            .or_default() += 1;
+    }
+    let replay_representatives = parts
+        .replay_targets
+        .iter()
+        .map(|target| target.representative_id)
+        .collect::<BTreeSet<_>>();
+    for (index, destination) in parts.amplitude_destinations.iter().enumerate() {
+        if destination.closure_row_count == 0
+            && (destination_counts.get(&destination.target_sector_id) != Some(&1)
+                || (parts.strategy == RecurrenceStrategy::TopologyReplay
+                    && !replay_representatives.is_empty()
+                    && !replay_representatives.contains(&destination.target_sector_id)))
+        {
+            return Err(invalid(format!(
+                "zero colour-flow amplitude destination {index} is not the sole \
+                 destination of a replay-owned sector {}",
+                destination.target_sector_id
+            )));
+        }
+    }
     for (index, destination) in parts.amplitude_destinations.iter().enumerate() {
         if !crate::narrow::is_index(destination.id, index) {
             return Err(invalid(format!(
@@ -1811,6 +1988,23 @@ fn validate_parts(parts: &DirectRecurrencePlanParts) -> RusticolResult<()> {
     validate_contribution_initialization(parts)?;
     validate_closure_proofs(parts)?;
     parts.amplitude_orders.validate(parts.closures.len())?;
+    parts.destination_patterns.validate(
+        parts.strategy,
+        parts.amplitude_destinations.len(),
+        parts.replay_targets.len(),
+    )?;
+    for descriptor in &parts.line_trace_sectors {
+        descriptor.validate(parts.physical_sector_count, parts.external_source_count)?;
+    }
+    if parts
+        .line_trace_sectors
+        .windows(2)
+        .any(|pair| pair[0].physical_sector_id >= pair[1].physical_sector_id)
+    {
+        return Err(invalid(
+            "line-trace sector descriptors are not in strict sector order",
+        ));
+    }
     Ok(())
 }
 
@@ -2529,6 +2723,41 @@ fn digest_parts(parts: &DirectRecurrencePlanParts) -> RusticolResult<SemanticDig
     count!(orders.closure_components);
     for value in &orders.closure_components {
         hash.update(value.to_le_bytes());
+    }
+    // Absent for normal plans so their runtime-layout digest is unchanged.
+    let patterns = &parts.destination_patterns;
+    if patterns.is_pattern_resolved() {
+        hash.update(b"destination-patterns-v1\0");
+        hash.update(patterns.pattern_count.to_le_bytes());
+        count!(patterns.destination_patterns);
+        for value in &patterns.destination_patterns {
+            hash.update(value.to_le_bytes());
+        }
+        if !patterns.replay_pattern_maps.is_empty() {
+            hash.update(b"replay-pattern-maps-v1\0");
+            count!(patterns.replay_pattern_maps);
+            for value in &patterns.replay_pattern_maps {
+                hash.update(value.to_le_bytes());
+            }
+        }
+    }
+    // Bound only when present, so the digest of every plan without a
+    // lines-and-traces sector is unchanged.
+    if !parts.line_trace_sectors.is_empty() {
+        hash.update(b"pyamplicol-recurrence-line-trace-sectors-v1\0");
+        count!(parts.line_trace_sectors);
+        for descriptor in &parts.line_trace_sectors {
+            hash.update(descriptor.physical_sector_id.to_le_bytes());
+            for words in [&descriptor.open_words, &descriptor.trace_words] {
+                count!(words);
+                for word in words {
+                    count!(word);
+                    for slot in word {
+                        hash.update(slot.to_le_bytes());
+                    }
+                }
+            }
+        }
     }
     SemanticDigest::new(hash.finalize().into())
 }

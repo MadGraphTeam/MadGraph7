@@ -495,7 +495,20 @@ fn validate_loaded_execution_references(
         }
         #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
         LoadedExecutionManifest::Recurrence(manifest) => {
-            let schedule = artifact.payload(&manifest.plan.runtime_schedule.path)?;
+            // Selector-only processes reference the companion schedule alone.
+            let plan = manifest
+                .plan
+                .as_ref()
+                .or_else(|| {
+                    manifest
+                        .helicity_selector_companion
+                        .as_ref()
+                        .map(|companion| &companion.plan)
+                })
+                .ok_or_else(|| {
+                    RusticolError::integrity("recurrence process references no schedule")
+                })?;
+            let schedule = artifact.payload(&plan.runtime_schedule.path)?;
             if schedule.role != PayloadRole::EvaluatorState || schedule.process_id.is_some() {
                 return Err(RusticolError::security(
                     "recurrence root schedule is not an unbound evaluator-state payload",
@@ -504,7 +517,7 @@ fn validate_loaded_execution_references(
             let relative_root = evaluator_root.strip_prefix(artifact.root()).map_err(|_| {
                 RusticolError::security("recurrence process root escapes the verified artifact")
             })?;
-            let binding = relative_root.join(&manifest.plan.process_binding.path);
+            let binding = relative_root.join(&plan.process_binding.path);
             let binding = binding.to_str().ok_or_else(|| {
                 RusticolError::security("recurrence process-binding path is not valid UTF-8")
             })?;
@@ -787,28 +800,78 @@ pub(super) fn apply_process_permutation_metadata(
         helicity.representative_id = representative_id;
     }
 
+    // The selected process's legs' colour representations (the stored legs'
+    // on their public slots), when the artifact's model names them: each
+    // relabelled LC word is then named by its canonical spelling, the ID a
+    // single-process artifact of the selected expression gives the flow.
+    // The word keeps the stored process's block order (the execution's LC
+    // topology replay matches words).
+    let public_colours = selection.stored_leg_colours.as_ref().and_then(|stored| {
+        (stored.len() == particle_count).then(|| {
+            let mut public = vec![0; particle_count];
+            for (representative_index, alias_index) in permutation.iter().copied().enumerate() {
+                public[alias_index] = stored[representative_index];
+            }
+            public
+        })
+    });
     let mut color_id_map = BTreeMap::new();
     let mut color_updates = Vec::with_capacity(physics.color_components.len());
     for color in &physics.color_components {
         match color {
             PhysicsColorComponentV1::LcFlow(flow) => {
+                let alias_label = |label: &usize| {
+                    let representative_index = label.checked_sub(1).ok_or_else(|| {
+                        RusticolError::artifact("LC color-flow labels must be one-based")
+                    })?;
+                    let alias_index = permutation.get(representative_index).ok_or_else(|| {
+                        RusticolError::artifact("LC color-flow label exceeds alias permutation")
+                    })?;
+                    Ok(alias_index + 1)
+                };
+                if let Some((open, traces)) = split_line_trace_color_id(&flow.id)? {
+                    // A lines-and-traces flow maps its open-line word label by
+                    // label and each closed trace to its image re-anchored at
+                    // its minimum label (traces ordered by first label). Its
+                    // ID names the open-line word in the canonical block
+                    // order, as for an open-line flow; the word keeps the
+                    // stored block order.
+                    let open = open
+                        .iter()
+                        .map(alias_label)
+                        .collect::<RusticolResult<Vec<_>>>()?;
+                    let traces = canonical_closed_traces(
+                        traces
+                            .iter()
+                            .map(|trace| trace.iter().map(alias_label).collect())
+                            .collect::<RusticolResult<Vec<_>>>()?,
+                    );
+                    let canonical_open = public_colours.as_ref().and_then(|colours| {
+                        crate::canonical_lc_flow_word(&open, |label| {
+                            label
+                                .checked_sub(1)
+                                .and_then(|index| colours.get(index).copied())
+                        })
+                    });
+                    let alias_id =
+                        line_trace_color_id(canonical_open.as_deref().unwrap_or(&open), &traces);
+                    color_id_map.insert(flow.id.clone(), alias_id.clone());
+                    color_updates.push((Some(line_trace_color_word(&open, &traces)), alias_id));
+                    continue;
+                }
                 let alias_word = flow
                     .word
                     .iter()
-                    .map(|label| {
-                        let representative_index = label.checked_sub(1).ok_or_else(|| {
-                            RusticolError::artifact("LC color-flow labels must be one-based")
-                        })?;
-                        let alias_index =
-                            permutation.get(representative_index).ok_or_else(|| {
-                                RusticolError::artifact(
-                                    "LC color-flow label exceeds alias permutation",
-                                )
-                            })?;
-                        Ok(alias_index + 1)
-                    })
+                    .map(alias_label)
                     .collect::<RusticolResult<Vec<_>>>()?;
-                let alias_id = canonical_color_id(&alias_word);
+                let canonical = public_colours.as_ref().and_then(|colours| {
+                    crate::canonical_lc_flow_word(&alias_word, |label| {
+                        label
+                            .checked_sub(1)
+                            .and_then(|index| colours.get(index).copied())
+                    })
+                });
+                let alias_id = canonical_color_id(canonical.as_deref().unwrap_or(&alias_word));
                 color_id_map.insert(flow.id.clone(), alias_id.clone());
                 color_updates.push((Some(alias_word), alias_id));
             }
@@ -915,9 +978,30 @@ pub(super) fn apply_process_group_metadata(
         let conjugate = |id: &mut String| *id = charge_conjugate_color_id(id).into_owned();
         for color in &mut physics.color_components {
             if let PhysicsColorComponentV1::LcFlow(flow) = color {
-                flow.word.reverse();
                 conjugate(&mut flow.id);
                 conjugate(&mut flow.representative_id);
+                match split_line_trace_color_id(&flow.id)? {
+                    // The open-line labels keep the order of the word they
+                    // reverse (a permuted selection's stored block order,
+                    // whose reversal is the formerly published spelling of
+                    // the member's flow), as an open-line word does; the
+                    // closed traces are the new ID's.
+                    Some((open, traces)) => {
+                        let mut word = flow
+                            .word
+                            .get(..open.len())
+                            .ok_or_else(|| {
+                                RusticolError::integrity(format!(
+                                    "LC color flow {:?} has a shorter word than its open lines",
+                                    flow.id
+                                ))
+                            })?
+                            .to_vec();
+                        word.reverse();
+                        flow.word = line_trace_color_word(&word, &traces);
+                    }
+                    None => flow.word.reverse(),
+                }
             }
         }
         for reduction in &mut physics.reduction.groups {
@@ -932,6 +1016,21 @@ pub(super) fn apply_process_group_metadata(
 /// Map an LC color-flow ID through global charge conjugation, which reverses
 /// the flow word. The map is an involution; other IDs are unchanged.
 pub(super) fn charge_conjugate_color_id(id: &str) -> Cow<'_, str> {
+    // A lines-and-traces flow reverses its open-line word and every closed
+    // trace (T^a -> -(T^a)^T), each trace re-anchored at its minimum label.
+    if let Ok(Some((mut open, traces))) = split_line_trace_color_id(id) {
+        open.reverse();
+        let traces = canonical_closed_traces(
+            traces
+                .into_iter()
+                .map(|mut trace| {
+                    trace.reverse();
+                    trace
+                })
+                .collect(),
+        );
+        return Cow::Owned(line_trace_color_id(&open, &traces));
+    }
     match id.strip_prefix("flow:") {
         Some(word) if word != "singlet" && word.contains(',') => Cow::Owned(format!(
             "flow:{}",
@@ -941,7 +1040,7 @@ pub(super) fn charge_conjugate_color_id(id: &str) -> Cow<'_, str> {
     }
 }
 
-fn canonical_helicity_id(values: &[i32]) -> String {
+pub(super) fn canonical_helicity_id(values: &[i32]) -> String {
     format!(
         "h:{}",
         values
@@ -952,7 +1051,80 @@ fn canonical_helicity_id(values: &[i32]) -> String {
     )
 }
 
-fn canonical_color_id(word: &[usize]) -> String {
+/// The open-line word and the closed traces of a lines-and-traces flow ID.
+pub(crate) type LineTraceColorIdParts = (Vec<usize>, Vec<Vec<usize>>);
+
+/// The open-line word and closed traces of a lines-and-traces flow ID
+/// (`flow:<open-line labels>|<trace labels>|...`); `None` for every other ID.
+pub(crate) fn split_line_trace_color_id(id: &str) -> RusticolResult<Option<LineTraceColorIdParts>> {
+    let Some(payload) = id
+        .strip_prefix("flow:")
+        .filter(|payload| payload.contains('|'))
+    else {
+        return Ok(None);
+    };
+    let mut words = payload.split('|').map(|word| {
+        word.split(',')
+            .filter(|label| !word.is_empty() || !label.is_empty())
+            .map(|label| {
+                label.parse::<usize>().map_err(|_| {
+                    RusticolError::artifact(format!("LC color-flow ID {id:?} has an invalid label"))
+                })
+            })
+            .collect::<RusticolResult<Vec<_>>>()
+    });
+    let open = words
+        .next()
+        .ok_or_else(|| RusticolError::artifact("LC color-flow ID has no open-line word"))??;
+    let traces = words.collect::<RusticolResult<Vec<_>>>()?;
+    Ok(Some((open, traces)))
+}
+
+/// Closed traces re-anchored at their minimum label, ordered by first label.
+pub(super) fn canonical_closed_traces(traces: Vec<Vec<usize>>) -> Vec<Vec<usize>> {
+    let mut traces = traces
+        .into_iter()
+        .map(|mut trace| {
+            if let Some(anchor) = trace
+                .iter()
+                .enumerate()
+                .min_by_key(|(_, label)| **label)
+                .map(|(position, _)| position)
+            {
+                trace.rotate_left(anchor);
+            }
+            trace
+        })
+        .collect::<Vec<_>>();
+    traces.sort_unstable();
+    traces
+}
+
+pub(super) fn line_trace_color_id(open: &[usize], traces: &[Vec<usize>]) -> String {
+    let join = |word: &[usize]| {
+        word.iter()
+            .map(usize::to_string)
+            .collect::<Vec<_>>()
+            .join(",")
+    };
+    let mut id = format!("flow:{}", join(open));
+    for trace in traces {
+        id.push('|');
+        id.push_str(&join(trace));
+    }
+    id
+}
+
+/// Public flattened word of a lines-and-traces flow: open-line word, then
+/// each closed trace.
+fn line_trace_color_word(open: &[usize], traces: &[Vec<usize>]) -> Vec<usize> {
+    open.iter()
+        .chain(traces.iter().flatten())
+        .copied()
+        .collect()
+}
+
+pub(super) fn canonical_color_id(word: &[usize]) -> String {
     if word.is_empty() {
         return "flow:singlet".to_string();
     }

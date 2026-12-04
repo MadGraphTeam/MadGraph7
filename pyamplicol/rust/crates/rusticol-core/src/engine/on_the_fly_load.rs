@@ -65,6 +65,7 @@ pub(super) struct LoadedOnTheFlyRuntime {
 
 pub(super) struct LoadedRecurrenceHelicitySelectorCompanion {
     pub(super) runtime: RecurrencePersistedHelicitySelectorRuntime,
+    pub(super) backend_name: String,
 }
 
 fn clamp_query_construction_threads(requested: usize, available: usize) -> usize {
@@ -106,6 +107,12 @@ pub(super) fn load_on_the_fly_native_runtime(
             "on-the-fly execution metadata does not identify its decoded process seed",
         ));
     }
+    // The allowed closed-trace groupings of lines-and-traces colour sectors
+    // come from the authenticated selector policy; binding them changes the
+    // seed's semantic identity (and so its families and caches) only for such
+    // processes.
+    let seed =
+        seed.with_closed_trace_partitions(&manifest.selector_policy.line_trace_partitions)?;
     let (mut pack, payload_root) = load_prepared_pack(artifact, manifest)?;
     let raw_templates = pack.recurrence_template.take().ok_or_else(|| {
         RusticolError::compatibility(
@@ -218,6 +225,10 @@ pub(super) fn load_on_the_fly_native_runtime(
     {
         lane.install_symmetric_group_color_workspace(workspace)?;
     }
+    if let Some(weights) = common.qed_order_weights.as_ref() {
+        let (alpha_s_slot, alpha_ew_slot) = weights.input_slots();
+        lane.enable_qed_order_weights(alpha_s_slot, alpha_ew_slot)?;
+    }
     Ok(LoadedOnTheFlyRuntime {
         common,
         lane,
@@ -245,12 +256,42 @@ pub(super) fn load_recurrence_helicity_selector_companion(
                 "recurrence companion loader was called without a companion descriptor",
             )
         })?;
+    let loaded = load_plan_summary(artifact, evaluator_root, manifest, &companion.plan)?;
+    load_recurrence_helicity_selector_companion_from_plan(
+        artifact, manifest, physics, payloads, common, loaded,
+    )
+}
+
+/// Finish a companion whose plan is already loaded. Without a main plan
+/// (selector-only), the top-level process digest is the anchor.
+pub(super) fn load_recurrence_helicity_selector_companion_from_plan(
+    artifact: &VerifiedArtifact,
+    manifest: &super::recurrence_manifest::RecurrenceExecutionManifest,
+    physics: &ProcessPhysicsV1,
+    payloads: &EvaluatorPayloadStore,
+    common: &ExecutionRuntime,
+    loaded: LoadedRecurrencePlan,
+) -> RusticolResult<LoadedRecurrenceHelicitySelectorCompanion> {
+    let companion = manifest
+        .helicity_selector_companion
+        .as_ref()
+        .ok_or_else(|| {
+            RusticolError::integrity(
+                "recurrence companion loader was called without a companion descriptor",
+            )
+        })?;
     let LoadedRecurrencePlan {
         plan,
         process_executors,
-    } = load_plan_summary(artifact, evaluator_root, manifest, &companion.plan)?;
+    } = loaded;
+    let anchor_digest = match &manifest.plan {
+        Some(primary) => primary.process_binding.process_digest.as_str(),
+        None => manifest.process_digest.as_deref().ok_or_else(|| {
+            RusticolError::integrity("selector-only recurrence has no process digest")
+        })?,
+    };
     validate_recurrence_companion_process_digest(
-        &manifest.plan.process_binding.process_digest,
+        anchor_digest,
         &companion.process_digest,
         &companion.plan.process_binding.process_digest,
     )?;
@@ -264,8 +305,12 @@ pub(super) fn load_recurrence_helicity_selector_companion(
         &manifest.runtime_metadata,
         &common.model_parameter_runtime_slots,
     )?;
+    let slot_crossings =
+        super::recurrence_load::external_slot_crossings(&plan, &source_domains, |slot| {
+            super::recurrence_load::unit_crossing_phase(&manifest.runtime_metadata, slot)
+        });
     let direct_helicity_to_physics = direct_helicity_to_physics(&plan, physics)?;
-    finish_recurrence_helicity_selector_companion(
+    let mut loaded = finish_recurrence_helicity_selector_companion(
         process_executors,
         plan,
         dispatch,
@@ -279,7 +324,17 @@ pub(super) fn load_recurrence_helicity_selector_companion(
         source_domains,
         direct_helicity_to_physics,
         physics.helicities.len(),
-    )
+    )?;
+    loaded.runtime.slot_crossings = Some(slot_crossings);
+    loaded
+        .runtime
+        .attach_pattern_resolution(companion.pattern_resolution.as_ref().map(|resolution| {
+            (
+                resolution.pattern_count,
+                resolution.pairing_catalog_sha256.as_str(),
+            )
+        }))?;
+    Ok(loaded)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -307,6 +362,12 @@ pub(super) fn load_recurrence_helicity_selector_companion_from_ready_parts(
         plan_reference.helicity_dispatch.as_ref(),
     )?;
     let source_domains = decode_ready_source_domains(&companion.source_domains, &plan)?;
+    // Pattern-resolved companions are never written into bootstrap images.
+    if plan.destination_patterns().is_pattern_resolved() {
+        return Err(RusticolError::integrity(
+            "recurrence bootstrap image carries a pattern-resolved companion",
+        ));
+    }
     let direct_helicity_to_physics = validate_ready_direct_helicity_to_physics(
         &plan,
         &companion.direct_helicity_to_physics,
@@ -394,6 +455,7 @@ fn finish_recurrence_helicity_selector_companion(
         identities.direct_template_catalog_digest,
     )?;
     let sources = OnTheFlySourceDomainBinding::load_for_process_plan(&plan, source_domains)?;
+    let backend_name = pool.backend_name().to_owned();
     let resolver = Rc::clone(&pool).into_shared_on_the_fly_resolver(sources);
     let runtime = RecurrencePersistedHelicitySelectorRuntime::new(
         plan,
@@ -402,7 +464,10 @@ fn finish_recurrence_helicity_selector_companion(
         direct_helicity_to_physics,
         physics_helicity_count,
     )?;
-    Ok(LoadedRecurrenceHelicitySelectorCompanion { runtime })
+    Ok(LoadedRecurrenceHelicitySelectorCompanion {
+        runtime,
+        backend_name,
+    })
 }
 
 fn symmetric_group_workspace_for_loaded_color(
@@ -464,6 +529,16 @@ fn selector_policy(
             .clone()
             .map(Vec::into_boxed_slice),
         trace_reflections_folded: policy.trace_reflections_folded,
+        line_trace_partitions: policy
+            .line_trace_partitions
+            .iter()
+            .map(|grouping| {
+                grouping
+                    .iter()
+                    .map(|trace| trace.clone().into_boxed_slice())
+                    .collect()
+            })
+            .collect(),
     }
 }
 
@@ -794,7 +869,7 @@ fn build_common_runtime(
         })
         .collect::<Vec<_>>();
     let model_parameter_runtime_slots = runtime_parameter_slots(&model_parameters)?;
-    let model_parameter_values_f64 = model_parameters
+    let mut model_parameter_values_f64 = model_parameters
         .iter()
         .map(|parameter| parameter.default)
         .collect::<Vec<_>>();
@@ -848,6 +923,11 @@ fn build_common_runtime(
             "on-the-fly runtime normalization is not finite",
         ));
     }
+    let qed_order_weights = QedOrderWeights::for_policy(
+        Some(normalization.coupling_policy.as_str()),
+        &model_parameters,
+        &mut model_parameter_values_f64,
+    )?;
     let particle_masses = metadata
         .particle_masses
         .iter()
@@ -869,6 +949,12 @@ fn build_common_runtime(
         stage_count: 0,
         amplitude_output_count: 0,
         lc_topology_replay_enabled: false,
+        zero_color_flows_declared: false,
+        line_trace_sectors_declared: manifest
+            .required_runtime_capabilities
+            .iter()
+            .any(|capability| capability == LINE_TRACE_COLOR_SECTORS_CAPABILITY),
+        zero_color_indices: BTreeSet::new(),
         lc_topology_replay_mappings: Arc::new(Vec::new()),
         lc_topology_replay_public_mappings: Vec::new(),
         lc_topology_replay_routes: Vec::new(),
@@ -909,6 +995,7 @@ fn build_common_runtime(
         normalization_electroweak_coupling_power: normalization
             .electroweak_coupling_power
             .unwrap_or(0) as usize,
+        qed_order_weights,
         model_parameters,
         model_parameter_name_to_index,
         model_parameter_runtime_slots,

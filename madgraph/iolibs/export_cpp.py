@@ -3315,6 +3315,15 @@ class ProcessExporterMG7(ProcessExporterCPP):
             'interactive': bool(getattr(cmd, 'use_rawinput', False)),
             'jobs': getattr(cmd, 'options', {}).get('nb_core'),
         }
+        # flavour-union templates (default on)
+        self.amplicol_flavor_unions = bool(
+            getattr(cmd, 'options', {}).get('amplicol_flavor_unions', True))
+        # crossed unions (default on): leading colour, and full colour when selector-only
+        self.amplicol_flavor_union_crossing = bool(
+            getattr(cmd, 'options', {}).get('amplicol_flavor_union_crossing', True))
+        # full-colour artifact without the helicity-summed programs (default on)
+        self.amplicol_selector_only_full_colour = bool(
+            getattr(cmd, 'options', {}).get('amplicol_selector_only_full_colour', True))
 
     def amplicol_processes(self):
         """MG processes standing for the [amplicol] processes (built once: for
@@ -3337,6 +3346,11 @@ class ProcessExporterMG7(ProcessExporterCPP):
         for entry in export_amplicol.export_amplicol_processes(
                 self.dir_path, self.amplicol_defs, self.amplicol_model,
                 self.amplicol_multiparticles,
+                flavor_unions=getattr(self, 'amplicol_flavor_unions', True),
+                flavor_union_crossing=getattr(
+                    self, 'amplicol_flavor_union_crossing', True),
+                selector_only_full_colour=getattr(
+                    self, 'amplicol_selector_only_full_colour', True),
                 **getattr(self, 'amplicol_install', {})):
             # never merged with another subprocess
             self.merged_subprocesses[('amplicol', len(self.process_info))].append(

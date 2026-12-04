@@ -1,7 +1,7 @@
 ---
-title: "Configuration Contract"
+title: "Configuration contract"
 nav_order: 2
-parent: "Development Documentation"
+parent: Development
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
 # Configuration Contract
@@ -36,12 +36,30 @@ overrides in order, then recorded license/resource clamping.
 - `max_quark_lines: int | null`
 - `coupling_order_policy: minimal | explicit = minimal`
 - `max_coupling_orders: table[str, int] = {}`
+- `squared_coupling_orders: list[str] = []` (one-loop requests: the
+  squared-order sectors to serve, e.g. `["QCD^2<=4"]`)
 - `max_color_sectors: int | null`
 - `reference_color_order: list[int] = []`
 - `selected_color_sector_ids: list[int] = []`
-- `selected_source_helicities: table[int, int] = {}`
+- `selected_source_helicities: table[str, int] = {}`
 - `flavor_blind: bool = false`
 - `flavor_blind_strict: bool = false`
+- `flavor_unions: bool = false` (requires `flavor_blind_strict`, LC or full colour,
+  the recurrence execution mode and, for LC, the topology-replay layout; in
+  development). MadGraph7 turns it on for its `[amplicol]` outputs (option
+  `amplicol_flavor_unions`).
+- `flavor_union_crossing: bool = false` (requires `flavor_unions` and
+  `color.accuracy = "lc"`, or `"full"` with `generation.selector_only_full_colour`
+  or `generation.pattern_resolved_companion`, and refuses selected source
+  helicities and colour sectors; in development). Unions of quark and gluon
+  processes are keyed by all-outgoing content, so one template serves every
+  crossing (process-groups schema 2). Full-colour crossed members run on the
+  template's pattern-resolved companion, which requires the runtime capability
+  `rusticol.recurrence-companion-crossing.v1`. At its default the key is omitted
+  from serialized configs, so existing config TOML bytes are unchanged. MadGraph7
+  turns it on with the option `amplicol_flavor_union_crossing` (on by default):
+  for its leading-colour artifact, and for its full-colour one whenever
+  `amplicol_selector_only_full_colour` is on (also the default).
 - `consider_charge_conjugation: bool = true`
 - `only_unit_multiplier: bool = false`
 - `analyze_process_groups: none | numerical = none`
@@ -77,6 +95,8 @@ One-loop generation settings (used only with `process.loop_coupling_orders`):
 - `reduction: auto | ninjars | tirust = auto` (the generation default recorded
   in the artifact; `auto` = TIRust for loop-induced, NinjaRS for
   Born-interfered processes)
+- `external_widths: model | zero = model` (`zero` fixes the width of every
+  external particle to zero)
 - `external_photons: final | all | none | list[int] = final`
 - `alpha_s_parameter: str | null`, `alpha0_conversion_parameter: str =
   "eCoup_DGmua0_UV_EW"`, `alpha0_inverse_parameter: str | null`
@@ -86,16 +106,18 @@ One-loop generation settings (used only with `process.loop_coupling_orders`):
   model's loop declaration, all null by default (read from the model)
 - `loop.preparation.{compatibility: str | null, covariant_multiplets:
   table[str, list[int]] = {}, fixed_parameters: table[str, exact scalar] =
-  {}}`
+  {}}` (an explicit whole override; without it the model's own preparation)
 
 ## Color
 
-- `accuracy: lc | nlc | full = lc`
+- `accuracy: lc | nlc | full | strict-lc | strict-nlc | null` (null: `lc` for
+  tree requests, `full` for one-loop requests; `strict-*` are tree only)
 - `contraction: auto | direct | symmetric-group-fft = auto`
 - `fft_basis: trace | adjoint = adjoint`
 - `lc_flow_layout: topology-replay | all-flow-union = topology-replay`
 - `adjoint_dense_max_gluons: int >= 0 = 12` (tuning: automatic DDM basis bound)
-- `graded: bool = false`
+- `graded: bool = false` (tree requests: the squared amplitude split by power
+  of `N_c`)
 - `fused_selector_max_sectors: int >= 0 | null = 128` (tuning: all-colour
   helicity-selector lane bound; null builds it for any sector count)
 
@@ -104,8 +126,8 @@ selectors are configured under `evaluation` or `benchmark`; internal sector,
 topology, replay, and reference-order IDs are not configurable.
 
 `symmetric-group-fft` is an exact contracted-colour reducer for NLC/full
-recurrence and on-the-fly execution. It is rejected for LC, compiled, and eager
-execution when explicitly requested. The default `auto` tries FFT in the
+recurrence, on-the-fly and one-loop execution. It is rejected for LC, compiled,
+and eager execution when explicitly requested. The default `auto` tries FFT in the
 supported lanes, falling back to direct for unsupported process plans; LC,
 compiled/eager, and correlated generation use direct contraction and trace
 basis. Explicit `direct` opts out and ignores `fft_basis`.
@@ -139,6 +161,22 @@ process has a smaller basis or faster runtime.
 - `mode: error | append | replace = error`
 - `workers: auto | int = auto`
 - `emit_api_bundle: bool = true`
+- `selector_only_full_colour: bool = false` (NLC/full recurrence: generate
+  each eligible process with its helicity-selector companion only, without the
+  main contracted-colour schedule. Such processes evaluate one helicity per
+  point (`helicities=[h]` or `helicity_by_point`); helicity sums, resolved
+  output, colour selectors and multi-order partials are refused. Requires
+  `evaluator.execution_mode = "recurrence"` and
+  `generation.relation_discovery.mode = "off"`; ignored for LC. Full-colour
+  flavour-union templates get a pattern-resolved companion and are selector-only
+  too; with `process.flavor_union_crossing` their crossed members run on that
+  companion. MadGraph7 turns it on for its
+  full-colour artifact with the option `amplicol_selector_only_full_colour`, on
+  by default.)
+- `pattern_resolved_companion: bool = false` (full-colour flavour-union
+  templates also get a pattern-resolved helicity-selector companion beside the
+  main schedule; union members evaluated one helicity per point use it. Implied
+  for union templates by `selector_only_full_colour`.)
 - `particle_veto: list[str] = []`, `allow_anomalous_veto: bool = false`
   (particles kept out of one-loop loops)
 - `loop_induced_probes: bool = false`, `allow_failed_probes: bool = false`
@@ -200,7 +238,10 @@ equivalence remains model-certificate-owned.
 ## Evaluator
 
 - `backend: jit | asm | cpp = jit`
-- `execution_mode: compiled | eager | recurrence | on-the-fly = recurrence`
+- `execution_mode: auto | compiled | eager | recurrence | on-the-fly |
+  loop_recurrence = auto` (`auto` resolves to `loop_recurrence` for a one-loop
+  request, `compiled` for strict or graded tree colour, and `recurrence`
+  otherwise; `loop_recurrence` is accepted for one-loop requests only)
 - `batch_size: int = 128`
 - `output_chunk_size: int | null = 512`
 - Stage-local parameter layout is mandatory and is not a public toggle.
@@ -210,9 +251,9 @@ equivalence remains model-certificate-owned.
 - `point_tile_size: int = 1024`
 - `workspace_mib: int = 256` (soft batching target)
 
-Eager mode requires a prepared model bundle before DAG construction. A
-`built-in-sm` source resolves automatically to the wheel-owned portable
-`built-in-sm-jit-o2` pack; other models and built-in C++/ASM execution require
+Eager mode requires a prepared model bundle before DAG construction. The
+`built-in-sm` and `built-in-sm-heft` sources resolve automatically to their
+wheel-owned portable JIT O2 packs; other models and built-in C++/ASM execution require
 an explicit prepared path. The prepared pack is
 authoritative for backend and code-shaping optimization settings. The runtime
 may reduce `point_tile_size` to approach the workspace target, but never
@@ -231,7 +272,7 @@ target-native.
 - `point_tile_size: int = 1024`
 - `workspace_mib: int = 256` (soft batching target)
 
-Recurrence is the global default. The runtime may reduce `point_tile_size` to
+Recurrence is the default for ordinary tree requests. The runtime may reduce `point_tile_size` to
 approach the recurrence workspace target, but never increases it. Like eager
 execution, it allocates at least the workspace needed for one point, even when
 that exceeds the target. A strict total-memory limit belongs to an external
@@ -307,7 +348,8 @@ macOS x86_64, and glibc Linux x86_64. Other targets are rejected explicitly.
 
 - `artifact: path | null`
 - `process: str | null`
-- `precision: int = 16`
+- `precision: int | null` (decimal digits; null: the arithmetic's default, 16 in
+  binary64 and 500 in arbitrary precision of a one-loop artifact)
 - `arithmetic: double | double-double | arbitrary | null`
 - `resolved: bool = false`
 - `orders: bool = false`
@@ -315,16 +357,21 @@ macOS x86_64, and glibc Linux x86_64. Other targets are rejected explicitly.
 - `color_flow_ids: list[str] = []`
 - `model_parameters: path | null`
 - `momenta: path | null`
+- `phase_space.{points: int = 2, seed: int = 1, sqrt_s: float | null,
+  pt_min: float | null, delta_r_min: float | null, cut_attempts: int | null}`
+  (the flat points drawn without a momenta file; null `sqrt_s`: the
+  generation's convention on the bound masses)
 
 One-loop evaluation settings:
 
 - `mu_r2: str | null`, `mu_r2_file: path | null`
 - `correlated_requests: path | null`
 - `on_failure: best-effort | return | raise | null = null` (null: the
-  default, `best-effort`; since 1.0.3)
+  default, `best-effort`)
 - `poles: all | none | uv | ir = all` (loop-induced: `all` or `none`)
 - `reduction: auto | ninjars | tirust | null` (null: the artifact's)
-- `reduction_target: float | null` (TIRust's target accuracy; null = 1e-5)
+- `reduction_target: float | null` (the relative target accuracy per point that
+  TIRust's acceptance and NinjaRS's cancellation rescue follow; null = 1e-5)
 - `reduction_unchecked: bool = false` (timing mode without the backends'
   acceptance checks; no accuracy certificate)
 - `lane_rescue: bool = true` (a refused reduction lane reduced again in a
@@ -338,9 +385,12 @@ One-loop evaluation settings:
 - `kinematics_improvement_binary64: bool | null` (null = false: binary64 inputs
   are not improved)
 - `stability_checks.{rotations: list[str] = [], rotation_count: int = 0,
-  reduction_direction: bool = false, rescaled: bool = false}` (off by default;
-  the recommended checks are one rotation with the reduction-direction and
-  rescaled checks)
+  reduction_direction: bool = false, rescaled: bool = false,
+  floor_weight: float | null}` (off by default; the recommended checks are
+  one rotation with the reduction-direction and rescaled checks;
+  `floor_weight` weighs a loop-induced estimate's first-order floor term,
+  null = the process's default by its highest-point loop: 1 up to pentagons,
+  2^-6 for hexagons, 2^-12 from heptagons; 1 the calibrated coverage)
 - `stability.{higher, relative_tolerance, absolute_tolerance,
   verify_successful}`: removed with the legacy loop engine; a non-default
   value is refused
@@ -353,6 +403,8 @@ Settings of the `check` action (`pyamplicol check`):
 - `precision: auto | double | double-double = auto`
 - `model: str | null` (the model source of a UFO-directory artifact)
 - `sqrt_s: float | null`, `arbitrary_digits: int | null`
+- `tolerance: float | null` (K of every check row and generation-time probe:
+  a row passes iff R < K P; null takes `evaluation.reduction_target`)
 
 ## Benchmark
 
@@ -363,6 +415,19 @@ Settings of the `check` action (`pyamplicol check`):
 - `minimum_samples: int = 5`
 - `helicity_ids: list[str] = []`
 - `color_flow_ids: list[str] = []`
+
+One-loop profiling settings:
+
+- `runtime: bool = false`, `stability: bool = false` (neither: the runtime
+  tables only)
+- `stability_points: int = 1000`, `n_core: int = 10` (defaults of the typed
+  configuration; unset in a card and on the command line, the stability run
+  takes as many points as its time budget affords)
+- `ground_truth: str = "double-double"`,
+  `measured_precisions: list[str] = ["binary64"]`
+- `checked: bool = false`, `runtime_threads: int = 1`
+- `all_backends: bool | null`, `completion_time: float | null` (seconds),
+  `samples_output: path | null`
 
 For LC profiling, empty benchmark selector lists resolve at runtime to the
 generated layout's optimized workload: one physical flow and the helicity sum
@@ -379,5 +444,5 @@ selector defaults remain the complete matrix element.
   present.
 - `output.color: auto | always | never = auto`
 - `output.progress: auto | tty | log | off = auto`
-- `output.log_level: debug | info | warning | error = info`
+- `output.log_level: debug | info | warning | error = warning`
 - `symbolica.suggest_license: bool = true`

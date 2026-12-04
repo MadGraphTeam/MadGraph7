@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: 0BSD
 
-//! Golden vectors of the recurrence export's execution semantics.
+//! Golden vectors of the recurrence export's arithmetic.
 //!
 //! The parity test compares Rusticol with the export interpreter, but the
 //! interpreter reuses Rusticol's own vertex, propagator and wavefunction
@@ -10,21 +10,23 @@
 //! arithmetic (each vertex and propagator template, every source family and
 //! orientation with their branches, scale, copy, the scatter shortcuts,
 //! closure, the kernel input projections and output adapter, momentum forms,
-//! reductions and the group factor) to the `execution_semantics` string.
+//! reductions and the group factor) to the export's arithmetic features
+//! (`batched-f64.v1` and `weyl-energy-sign-helicity.v1`).
 //!
 //! The committed fixture `tests/fixtures/recurrence_export_golden.json` holds
 //! the inputs (instruction operands, initial arenas and momenta as f64 bit
 //! patterns) and the expected output bits. The checker drives the export
 //! interpreter (`ExportMachine`) from the fixture's inputs alone. A changed bit
-//! fails with "the execution semantics changed: bump the version string and
-//! regenerate". To regenerate after bumping `EXECUTION_SEMANTICS`:
+//! fails with "the arithmetic changed: bump the feature version and
+//! regenerate". To regenerate after bumping one of `ARITHMETIC_FEATURES`:
 //!
 //! ```console
 //! cargo test -p rusticol-core --lib regenerate_recurrence_export_golden_vectors -- --ignored
 //! ```
 //!
-//! The generator refuses to change an existing case's bits while the version
-//! string is unchanged; adding cases is allowed.
+//! The generator refuses to change an existing case's bits while the features
+//! are unchanged; adding cases is allowed. A changed intrinsic formula bumps
+//! its template name instead, which renames its cases.
 //!
 //! Platforms: the pinned arithmetic is IEEE-754 binary64 `+ - * /`, `sqrt`,
 //! `abs`, sign operations and the explicit `mul_add` of the reduction, all
@@ -38,7 +40,7 @@
 //! CI. The identity kernel used by the kernel cases only copies planes, so
 //! these vectors pin the adapter, not SymJIT's code generation.
 
-use super::recurrence_export::EXECUTION_SEMANTICS;
+use super::recurrence_export::{BATCHED_F64_FEATURE, WEYL_ENERGY_SIGN_HELICITY_FEATURE};
 use super::recurrence_export_tests::{ExportMachine, apply_export_group_factor};
 use super::*;
 use crate::engine::evaluator::recurrence_intrinsic_direct::{
@@ -53,6 +55,14 @@ use crate::recurrence::direct_export::{
     DirectExportInstruction, DirectExportKernelBinding, DirectExportMode, DirectExportSource,
     DirectExportSourceEmbedding, ExportComplex, RelativeKernelInput,
 };
+
+/// The features whose arithmetic these vectors pin; a new version of either
+/// (or of an intrinsic's template name) is required to change a bit.
+const ARITHMETIC_FEATURES: [&str; 2] = [BATCHED_F64_FEATURE, WEYL_ENERGY_SIGN_HELICITY_FEATURE];
+
+fn arithmetic_features() -> Vec<String> {
+    ARITHMETIC_FEATURES.map(str::to_owned).to_vec()
+}
 
 const FIXTURE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
@@ -77,7 +87,7 @@ const FORM_COUNT: usize = 8;
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct GoldenFile {
-    execution_semantics: String,
+    arithmetic_features: Vec<String>,
     about: String,
     points: usize,
     /// `[form][Lorentz component]`: the points' f64 bit patterns as one hex
@@ -316,7 +326,8 @@ fn contribution_kinds() -> Vec<RecurrenceContributionIntrinsicKind> {
             Some(Kind::VectorWedgeVectorToAntisymmetricTensor)
         }
         Kind::VectorWedgeVectorToAntisymmetricTensor => Some(Kind::ColorOrderedThreeVector),
-        Kind::ColorOrderedThreeVector => None,
+        Kind::ColorOrderedThreeVector => Some(Kind::ColorOrderedThreeVectorFull),
+        Kind::ColorOrderedThreeVectorFull => None,
     };
     std::iter::successors(Some(Kind::WeylVectorToWeylPositive), |kind| next(*kind)).collect()
 }
@@ -378,6 +389,24 @@ fn orientations() -> Vec<&'static str> {
 }
 
 /// The exported instruction kinds; adding one fails to compile here.
+/// The versioned intrinsic a vertex or propagator case runs.
+fn intrinsic_name(input: &GoldenInput) -> Option<&str> {
+    match input {
+        GoldenInput::Instruction {
+            instruction: DirectExportInstruction::Vertex { vertex: name, .. },
+            ..
+        }
+        | GoldenInput::Instruction {
+            instruction:
+                DirectExportInstruction::Propagator {
+                    propagator: name, ..
+                },
+            ..
+        } => Some(name),
+        _ => None,
+    }
+}
+
 fn instruction_kind(instruction: &DirectExportInstruction) -> &'static str {
     match instruction {
         DirectExportInstruction::Clear { .. } => "clear",
@@ -1135,10 +1164,11 @@ fn evaluate_case(file: &GoldenFile, input: &GoldenInput) -> GoldenExpected {
                     amplitude_scale: term.amplitude_scale,
                     apply_amplitude_scale: term.apply_amplitude_scale,
                     weight: term.weight,
+                    pattern_terms: None,
                 })
                 .collect::<Vec<_>>();
             let mut output = vec![0.0; POINTS * helicity_count];
-            machine.reduce(&reduction, *helicity_count, &mut output);
+            machine.reduce(&reduction, None, *helicity_count, &mut output);
             apply_export_group_factor(
                 &mut output,
                 NativeRationalFactor {
@@ -1171,8 +1201,8 @@ fn all_bits(expected: &GoldenExpected) -> Vec<f64> {
 fn generate() -> GoldenFile {
     let (momentum_forms, currents, amplitudes) = generator_file_inputs();
     let mut file = GoldenFile {
-        execution_semantics: EXECUTION_SEMANTICS.to_owned(),
-        about: "Golden vectors of the recurrence export's execution semantics; see \
+        arithmetic_features: arithmetic_features(),
+        about: "Golden vectors of the recurrence export's arithmetic features; see \
                 docs/reference/recurrence-export.md and \
                 rust/crates/rusticol-core/src/engine/recurrence_export_golden.rs. \
                 f64 values are IEEE-754 bit patterns, 16 hex digits each."
@@ -1233,14 +1263,15 @@ fn input_kind(input: &GoldenInput) -> &'static str {
 }
 
 #[test]
-fn recurrence_export_golden_vectors_pin_the_execution_semantics() {
+fn recurrence_export_golden_vectors_pin_the_arithmetic_features() {
     let fixture = read_fixture();
     let regenerate = "regenerate them with `cargo test -p rusticol-core --lib \
                       regenerate_recurrence_export_golden_vectors -- --ignored`";
     assert_eq!(
-        fixture.execution_semantics, EXECUTION_SEMANTICS,
-        "the golden vectors pin {:?} but the export declares {EXECUTION_SEMANTICS:?}: {regenerate}",
-        fixture.execution_semantics
+        fixture.arithmetic_features,
+        arithmetic_features(),
+        "the golden vectors pin {:?} but the export declares {ARITHMETIC_FEATURES:?}: {regenerate}",
+        fixture.arithmetic_features
     );
     // Coverage: the fixture's inputs are the generator's, which enumerates
     // every template, family, orientation and instruction kind.
@@ -1290,9 +1321,10 @@ fn recurrence_export_golden_vectors_pin_the_execution_semantics() {
         let actual = evaluate_case(&fixture, &case.input);
         if actual != case.expected {
             panic!(
-                "the execution semantics changed: bump the version string \
-                 (EXECUTION_SEMANTICS in engine/recurrence_export.rs, now \
-                 {EXECUTION_SEMANTICS:?}) and regenerate the golden vectors. Case {:?}: {}",
+                "the arithmetic changed: bump the feature version (BATCHED_F64_FEATURE or \
+                 WEYL_ENERGY_SIGN_HELICITY_FEATURE in engine/recurrence_export.rs, now \
+                 {ARITHMETIC_FEATURES:?}, or the intrinsic's template name) and regenerate \
+                 the golden vectors. Case {:?}: {}",
                 case.name,
                 describe_difference(&case.expected, &actual)
             );
@@ -1308,7 +1340,7 @@ fn recurrence_export_golden_vectors_pin_the_execution_semantics() {
 fn generate_inputs_only() -> GoldenFile {
     let (momentum_forms, currents, amplitudes) = generator_file_inputs();
     GoldenFile {
-        execution_semantics: EXECUTION_SEMANTICS.to_owned(),
+        arithmetic_features: arithmetic_features(),
         about: String::new(),
         points: POINTS,
         momentum_forms,
@@ -1349,13 +1381,13 @@ fn describe_values(text: Option<&String>) -> String {
 }
 
 #[test]
-#[ignore = "regenerates the committed golden vectors; run after bumping EXECUTION_SEMANTICS"]
+#[ignore = "regenerates the committed golden vectors; run after bumping a feature version"]
 fn regenerate_recurrence_export_golden_vectors() {
     let generated = generate();
     if let Ok(bytes) = fs::read(FIXTURE) {
         let existing: GoldenFile =
             serde_json::from_slice(&bytes).expect("parse the existing golden vectors");
-        if existing.execution_semantics == generated.execution_semantics {
+        if existing.arithmetic_features == generated.arithmetic_features {
             // Under an unchanged version only new cases may appear.
             assert_eq!(
                 (
@@ -1368,18 +1400,30 @@ fn regenerate_recurrence_export_golden_vectors() {
                     &generated.currents,
                     &generated.amplitudes
                 ),
-                "the shared inputs changed under the unchanged execution semantics \
-                 {EXECUTION_SEMANTICS:?}: bump the version string first"
+                "the shared inputs changed under the unchanged features \
+                 {ARITHMETIC_FEATURES:?}: bump a feature version first"
             );
+            let current_intrinsics: BTreeSet<&str> = generated
+                .cases
+                .iter()
+                .filter_map(|case| intrinsic_name(&case.input))
+                .collect();
             for case in &existing.cases {
                 let regenerated = generated
                     .cases
                     .iter()
                     .find(|candidate| candidate.name == case.name);
+                // A retired intrinsic name is a changed feature: its cases may go.
+                if regenerated.is_none()
+                    && intrinsic_name(&case.input)
+                        .is_some_and(|name| !current_intrinsics.contains(name))
+                {
+                    continue;
+                }
                 assert!(
                     regenerated == Some(case),
-                    "golden case {:?} changed under the unchanged execution semantics \
-                     {EXECUTION_SEMANTICS:?}: bump the version string first",
+                    "golden case {:?} changed under the unchanged features \
+                     {ARITHMETIC_FEATURES:?}: bump a feature version first",
                     case.name
                 );
             }
@@ -1389,7 +1433,7 @@ fn regenerate_recurrence_export_golden_vectors() {
     text.push('\n');
     fs::write(FIXTURE, text).expect("write the golden vectors");
     eprintln!(
-        "wrote {} golden cases for {EXECUTION_SEMANTICS:?} to {FIXTURE}",
+        "wrote {} golden cases for {ARITHMETIC_FEATURES:?} to {FIXTURE}",
         generated.cases.len()
     );
 }

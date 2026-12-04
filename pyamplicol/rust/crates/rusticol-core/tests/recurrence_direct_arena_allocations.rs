@@ -569,6 +569,8 @@ fn direct_runtime(strategy: RecurrenceStrategy) -> DirectRecurrenceExecutionRunt
         )
         .unwrap(),
         amplitude_orders: DirectAmplitudeOrders::without_coupling_orders(1),
+        destination_patterns: Default::default(),
+        line_trace_sectors: Vec::new(),
     })
     .unwrap();
 

@@ -28,6 +28,16 @@ const MAX_FACTOR_RANK: u32 = u32::BITS - 1;
 // requested workspace growth may exceed it.
 const TARGET_SYMMETRIC_GROUP_LANE_WORKSPACE_BYTES: usize = 512 * 1024 * 1024;
 const ZERO_SECTOR_OWNER: u32 = u32::MAX;
+
+/// Requested lanes capped by the budget; a binding cap rounds down to even, so
+/// every caller's tiles keep the same 2-wide SIMD point pairing.
+fn even_bounded_lane_capacity(requested: usize, budget_lanes: usize) -> usize {
+    if requested <= budget_lanes {
+        requested
+    } else {
+        (budget_lanes & !1).max(1)
+    }
+}
 const FLAG_INCLUDES_COLOR_FACTOR: u32 = 1 << 0;
 const KNOWN_FLAGS: u32 = FLAG_INCLUDES_COLOR_FACTOR;
 
@@ -326,7 +336,7 @@ impl RuntimeSymmetricGroupColorContraction {
             .and_then(|value| value.checked_add(std::mem::size_of::<f64>()))
             .ok_or_else(|| malformed("symmetric-group lane workspace bytes overflow usize"))?;
         let budget_lanes = (TARGET_SYMMETRIC_GROUP_LANE_WORKSPACE_BYTES / bytes_per_lane).max(1);
-        Ok(requested.min(budget_lanes))
+        Ok(even_bounded_lane_capacity(requested, budget_lanes))
     }
 
     /// Reduce one component/helicity tile.  A call that exceeds the retained
@@ -1464,6 +1474,67 @@ impl RecurrenceColorContraction {
         }
     }
 
+    /// Two sectors and four helicity components; sector 1 has a group in
+    /// component 0 only (a flow that vanishes for three helicities). The
+    /// cross entry of component 0 is stored with its groups swapped;
+    /// `conflicting_diagonal` gives component 2 a different diagonal entry.
+    #[cfg(test)]
+    pub(crate) fn expanded_incomplete_helicity_blocks_for_runtime_test(
+        conflicting_diagonal: bool,
+    ) -> Self {
+        let entry =
+            |left_group_id, right_group_id, weight_re: f64, weight_im: f64, symmetry_factor| {
+                RawColorContractionEntry {
+                    left_group_id,
+                    right_group_id,
+                    weight_re,
+                    weight_im,
+                    symmetry_factor,
+                    exact_factor_id: 0,
+                }
+            };
+        let mut entries = vec![
+            entry(0, 0, 9.0, 0.0, 1.0),
+            entry(4, 0, 3.0, 0.5, 2.0),
+            entry(4, 4, 9.0, 0.0, 1.0),
+        ];
+        for group in 1..4 {
+            entries.push(entry(
+                group,
+                group,
+                if conflicting_diagonal && group == 2 {
+                    8.0
+                } else {
+                    9.0
+                },
+                0.0,
+                1.0,
+            ));
+        }
+        Self {
+            accuracy: RecurrenceColorAccuracy::Full,
+            storage: RecurrenceColorStorage::Expanded,
+            includes_color_factor: true,
+            group_count: 5,
+            sector_count: 2,
+            component_count: 4,
+            local_group_count: 5,
+            destination_count: 5,
+            stored_entry_count: entries.len(),
+            stored_logical_entry_count: entries.len(),
+            entries,
+            exact_factors: vec![ExactComplexRational::ONE],
+            ordered_group_ids: vec![0, 1, 2, 3, 4],
+            destination_by_group: vec![0, 1, 2, 3, 4],
+            sector_by_group: vec![0, 0, 0, 0, 1],
+            component_by_group: vec![0, 1, 2, 3, 0],
+            owner_by_sector: vec![0, 1],
+            ordered_destination_ids: vec![0, 1, 2, 3, 4],
+            factorization: None,
+            runtime_reducer: None,
+        }
+    }
+
     #[cfg(test)]
     pub(crate) fn symmetric_group_s3_for_runtime_test(
         destination_by_group: Vec<u32>,
@@ -1865,10 +1936,9 @@ pub fn decode_recurrence_color_contraction_v3(
             entry_count
         }
         RecurrenceColorStorage::Repeated => {
-            if component_count < 2 {
-                return Err(malformed(
-                    "repeated storage requires at least two components",
-                ));
+            // One component is the selector-local contraction (keeps its Walsh form).
+            if component_count < 1 {
+                return Err(malformed("repeated storage requires a component"));
             }
             if local_group_count == 0
                 || local_group_count.checked_mul(component_count) != Some(group_count)
@@ -3160,6 +3230,14 @@ pub(crate) mod tests {
             "expected {expected:?} in {:?}",
             error.message()
         );
+    }
+
+    #[test]
+    fn binding_lane_budget_rounds_down_to_even() {
+        assert_eq!(even_bounded_lane_capacity(5, 512), 5);
+        assert_eq!(even_bounded_lane_capacity(256, 75), 74);
+        assert_eq!(even_bounded_lane_capacity(256, 74), 74);
+        assert_eq!(even_bounded_lane_capacity(256, 1), 1);
     }
 
     #[test]

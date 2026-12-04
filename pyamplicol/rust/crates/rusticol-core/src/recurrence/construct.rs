@@ -14,6 +14,7 @@ use super::contact_orbit_owner::{
     PreparedContactOrbitTransition, prepare_contact_orbit_transition,
     selected_contact_orbit_owner_tokens,
 };
+use super::direct_plan::DirectLineTraceSectorDescriptor;
 use super::fermion_ordering::{
     FermionOrderingContext, U1_SUBTRACTION_AUXILIARY_KIND,
     authenticated_source_requires_exterior_sign, fermion_ordering_factor, open_line_closure_factor,
@@ -30,7 +31,7 @@ use super::template::{
     ClosureRow, ColorContractionRow, CurrentOrientation, EvaluatorCallableKind,
     EvaluatorContractKind, LCColorTransitionWitnessRow, OutputFactorSource,
     OwnedRecurrenceTemplateInput, ParticleStatistics, QuantumFlowRow, RuntimeHelicityContractRow,
-    RuntimeHelicityVariantRow, SourceRow, TransitionRow,
+    RuntimeHelicityVariantRow, SourceRow, TransitionExecution, TransitionRow,
 };
 use super::{
     AuthenticatedRecurrenceBuilderInput, CanonicalMomentumLinearForm, CheckedTableRange,
@@ -472,7 +473,7 @@ struct PendingCurrent {
 /// Canonical order is owned exclusively by the `currents` vector and ordered
 /// contribution maps. This index is only cloned, queried, inserted into, and
 /// pruned; its randomized iteration order is never observed.
-type TransientCurrentIdIndex = HashMap<CurrentCoreKey, u32>;
+type TransientCurrentIdIndex = HashMap<CurrentCoreKey, u32, crate::fx_hash::FxBuildHasher>;
 
 /// Exact runtime-value identity after erasing only dynamic LC colour.
 ///
@@ -517,6 +518,7 @@ struct PendingProjectedContribution {
 struct ProjectedClosureIdentity {
     target_sector_id: u32,
     complete_source_states: Box<[SourceStateAssignment]>,
+    pattern_id: Option<u32>,
     closure_template_id: u32,
     quantum_flow_template_id: Option<u32>,
     parent_projection_ids: Box<[u32]>,
@@ -643,6 +645,8 @@ fn materialize_projected_pending_rows(
     let mut currents = Vec::with_capacity(projection.projection_members.len());
     let mut contributions = Vec::with_capacity(projection.contributions.len());
     let mut finalizations = Vec::new();
+    // Rows are keyed destination-first, so each class's rows form one run in map order.
+    let mut rows = projection.contributions.values().peekable();
     for (projection_index, members) in projection.projection_members.iter().enumerate() {
         let projection_id = u32::try_from(projection_index)
             .map_err(|_| invalid("projected recurrence current count exceeds u32"))?;
@@ -654,10 +658,8 @@ fn materialize_projected_pending_rows(
             .ok_or_else(|| invalid("projected recurrence representative is absent"))?;
         let start = u64::try_from(contributions.len())
             .map_err(|_| invalid("projected recurrence contribution count exceeds u64"))?;
-        for projected in projection
-            .contributions
-            .values()
-            .filter(|row| row.identity.destination_projection_id == projection_id)
+        while let Some(projected) =
+            rows.next_if(|row| row.identity.destination_projection_id == projection_id)
         {
             if !projected.destination_builder_ids.iter().all(|builder_id| {
                 projection.old_to_projection.get(builder_id) == Some(&projection_id)
@@ -1114,6 +1116,8 @@ enum GlobalHelicityFlipRule {
 struct PendingClosureKey {
     target_sector_id: u32,
     complete_source_states: Box<[SourceStateAssignment]>,
+    /// Pairing rule of a pattern-resolved (flavour-union) closure.
+    pattern_id: Option<u32>,
     closure_template_id: u32,
     quantum_flow_template_id: Option<u32>,
     parent_current_ids: Box<[u32]>,
@@ -1870,9 +1874,34 @@ struct PreparedTransitionCatalog {
 }
 
 impl PreparedTransitionCatalog {
+    #[cfg(test)]
     fn new(
         template: &OwnedRecurrenceTemplateInput,
         catalog: &TemplateCatalog<'_>,
+    ) -> RusticolResult<Self> {
+        Self::with_executions(template, catalog, |_| true)
+    }
+
+    /// The transitions `strategy` runs (`TransitionExecution`): the Weyl
+    /// projections of full inputs where currents carry Weyl states, their
+    /// full-state counterparts in the all-flow union.
+    fn for_strategy(
+        template: &OwnedRecurrenceTemplateInput,
+        catalog: &TemplateCatalog<'_>,
+        strategy: RecurrenceStrategy,
+    ) -> RusticolResult<Self> {
+        Self::with_executions(template, catalog, |execution| match strategy {
+            RecurrenceStrategy::AllFlowUnion => execution.runs_with_full_states(),
+            RecurrenceStrategy::TopologyReplay | RecurrenceStrategy::ContractedColorUnion => {
+                execution.runs_with_weyl_states()
+            }
+        })
+    }
+
+    fn with_executions(
+        template: &OwnedRecurrenceTemplateInput,
+        catalog: &TemplateCatalog<'_>,
+        runs: impl Fn(TransitionExecution) -> bool,
     ) -> RusticolResult<Self> {
         let mut rows_by_state_pair = BTreeMap::<(u32, u32), Vec<PreparedTransition>>::new();
         let mut transition_locations = Vec::new();
@@ -1884,6 +1913,13 @@ impl PreparedTransitionCatalog {
         let mut decoded_transition_count = 0usize;
         let mut decoded_witness_count = 0usize;
         for row in template.transitions.iter().copied() {
+            let execution = TransitionExecution::of_output_projection(catalog.string(
+                row.output_projection_string_id,
+                "transition output projection",
+            )?);
+            if !runs(execution) {
+                continue;
+            }
             let prepared = PreparedTransition::new(row, template, catalog)?;
             decoded_transition_count += 1;
             decoded_witness_count += prepared.witnesses.len();
@@ -1925,7 +1961,11 @@ impl PreparedTransitionCatalog {
         };
         debug_assert_eq!(
             result.decoded_transition_count(),
-            template.transitions.len()
+            result
+                .rows_by_state_pair
+                .values()
+                .map(Vec::len)
+                .sum::<usize>()
         );
         debug_assert_eq!(
             result.decoded_witness_count(),
@@ -2435,6 +2475,9 @@ impl PreparedClosureCatalog {
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct PreparedClosureSector {
     row: ProcessPhysicalLCSectorRow,
+    /// Whether an exhaustive closure enumeration that closes nothing proves
+    /// a zero colour flow (`closes_to_zero_flow`).
+    zero_flow_admitted: bool,
     expected_components: Box<[LCColorComponent]>,
     contracted_color_canonical_owner: bool,
     anchor_support: Box<[u32]>,
@@ -2461,6 +2504,14 @@ impl PreparedClosureSectorCatalog {
         let mut sectors = BTreeMap::new();
         let mut v4_trace_sector_by_anchored_word = BTreeMap::new();
         let mut contracted_open_forests = HashSet::<Box<[LCColorComponent]>>::new();
+        // Beside traces-only lines-and-traces sectors (a colour singlet
+        // exchanged between gluon groups), a single-trace flow may have no
+        // tree at the requested orders.
+        let mut traces_only_sectors_present = false;
+        for row in &process.physical_lc_sectors {
+            traces_only_sectors_present |= row.kind()? == ProcessLCSectorKind::LinesAndTraces
+                && row.open_string_range.count == 0;
+        }
         for row in process.physical_lc_sectors.iter().copied() {
             if !materialized_sector_ids.contains(&row.sector_id)
                 && strategy != RecurrenceStrategy::ContractedColorUnion
@@ -2470,7 +2521,7 @@ impl PreparedClosureSectorCatalog {
             let expected_components = expected_sector_components(row, process, catalog)?;
             let contracted_color_canonical_owner = if strategy
                 == RecurrenceStrategy::ContractedColorUnion
-                && row.kind()? == ProcessLCSectorKind::OpenLines
+                && row.kind()?.has_open_strings()
             {
                 let mut canonical = expected_components.clone();
                 canonical.sort_unstable();
@@ -2489,6 +2540,9 @@ impl PreparedClosureSectorCatalog {
                 .into_boxed_slice();
             let prepared = PreparedClosureSector {
                 row,
+                zero_flow_admitted: row.kind()?.has_open_strings()
+                    || (row.kind()? == ProcessLCSectorKind::SingleTrace
+                        && traces_only_sectors_present),
                 expected_components: expected_components.into_boxed_slice(),
                 contracted_color_canonical_owner,
                 anchor_support: vec![row.closure_source_slot].into_boxed_slice(),
@@ -2555,7 +2609,7 @@ fn closure_domain_sector_owners(
     for sector_id in physical_sector_ids.iter().copied() {
         let sector = prepared_sectors.get(sector_id)?;
         let owner_id = if strategy == RecurrenceStrategy::ContractedColorUnion
-            && sector.row.kind()? == ProcessLCSectorKind::OpenLines
+            && sector.row.kind()?.has_open_strings()
         {
             let mut canonical = sector.expected_components.to_vec();
             canonical.sort_unstable();
@@ -2787,12 +2841,25 @@ impl SectorPosting {
     }
 }
 
+/// Colour contraction template, witness index, parent colour states and reversal mask.
+type ColorCompositionKey = (u32, usize, [DynamicLCColorStateId; 2], u8);
+
+/// Memoised witness application and target acceptance of one parent colour pair.
+#[derive(Clone, Copy, Debug)]
+enum ColorComposition {
+    NoResult,
+    Pruned,
+    Accepted(DynamicLCColorStateId),
+}
+
 #[derive(Debug)]
 struct MaterializedColorTargets {
     collect_telemetry: bool,
     non_trace_fragment_sectors: HashMap<Box<[u32]>, SectorPosting>,
     trace_component_sectors: HashMap<Box<[u32]>, SectorPosting>,
     accepted_component_forests: RefCell<HashSet<Box<[LCColorComponent]>>>,
+    compositions:
+        RefCell<HashMap<ColorCompositionKey, ColorComposition, crate::fx_hash::FxBuildHasher>>,
     acceptance_cache_hit_count: Cell<usize>,
     acceptance_cache_miss_count: Cell<usize>,
     acceptance_accept_count: Cell<usize>,
@@ -2965,12 +3032,21 @@ impl MaterializedColorTargets {
                 sector_count,
             ),
             accepted_component_forests: RefCell::new(HashSet::new()),
+            compositions: RefCell::default(),
             acceptance_cache_hit_count: Cell::new(0),
             acceptance_cache_miss_count: Cell::new(0),
             acceptance_accept_count: Cell::new(0),
             acceptance_reject_count: Cell::new(0),
             fragment_hash_lookup_count: Cell::new(0),
         })
+    }
+
+    fn composition(&self, key: &ColorCompositionKey) -> Option<ColorComposition> {
+        self.compositions.borrow().get(key).copied()
+    }
+
+    fn remember_composition(&self, key: ColorCompositionKey, composition: ColorComposition) {
+        self.compositions.borrow_mut().insert(key, composition);
     }
 
     fn accepts(&self, state: &DynamicLCColorState) -> bool {
@@ -4391,12 +4467,15 @@ impl StructuralFeasibilityIndex {
 /// Fail-closed guard for the Dirac-Weyl closure class (m-qcd MQ-5F; HANDOFF
 /// §9.1). A fermion current whose line passed a massive fermion is a Dirac
 /// (chirality-0) current, while a massless external fermion is a Weyl
-/// (chirality +-1) source. Where a chiral vertex takes a line between massive
-/// and massless fermions (a massless b and the top through a W), the
-/// complement of a Weyl closure anchor can be a Dirac current of a particle
-/// pair that closes in other chirality states. Templates carry no Dirac-Weyl
-/// closure, so that complement would close on nothing and its diagrams (the
-/// top t channel of b b~ > w+ w-) would be dropped without an error: the
+/// (chirality +-1) source. A vertex with a single chiral projector (every W
+/// vertex) that takes such a line to a massless fermion has a Weyl result in
+/// the template (the model's quantum flows), so the line is Weyl again at its
+/// massless end. Where a vertex with both chiral projections (left- and
+/// right-handed couplings) takes a line between massive and massless
+/// fermions, the complement of a Weyl closure anchor can be a Dirac current
+/// of a particle pair that closes in other chirality states. Templates carry
+/// no Dirac-Weyl closure, so that complement would close on nothing and its
+/// diagrams would be dropped without an error: the
 /// recurrence (here, in its structural-demand pass, at each LC sector's
 /// closure anchor, for a complement reached within the request's
 /// coupling-order limits, `StructuralOrderReachability`) and the on-the-fly
@@ -4526,12 +4605,13 @@ impl DiracWeylClosureGuard {
             "dirac-weyl-closure: {context} would close a Dirac (chirality-0) \
              current of particle {} on a Weyl (chirality {}) current of \
              particle {}; a fermion line that joins massive and massless \
-             fermions through a chiral vertex (a massive internal or external \
-             fermion on a line with a massless sink) has no Dirac-Weyl closure \
-             contraction in the tree recurrence, which would drop that line's \
-             diagrams. Keep the light fermion massive in the tree model (the \
-             default restriction with its mass fixed to zero) or use the loop \
-             engine, whose Born closes at a vertex",
+             fermions through a vertex with both chiral projections (left- and \
+             right-handed couplings; a single chiral projector makes the line a \
+             Weyl state again) has no Dirac-Weyl closure contraction in the \
+             tree recurrence, which would drop that line's diagrams. Keep the \
+             light fermion massive in the tree model (the default restriction \
+             with its mass fixed to zero) or use the loop engine, whose Born \
+             closes at a vertex",
             dirac.particle_id, weyl.chirality, weyl.particle_id,
         )))
     }
@@ -4663,124 +4743,218 @@ fn insert_minimal_orders(frontier: &mut Vec<Box<[u32]>>, orders: Vec<u32>) {
     frontier.push(orders.into_boxed_slice());
 }
 
+type StructuralDemandMap = BTreeMap<TransientSupportKey, BTreeSet<StructuralState>>;
+
 #[derive(Debug)]
 struct StructuralDemandIndex {
-    demanded: BTreeMap<TransientSupportKey, BTreeSet<StructuralState>>,
+    demanded: Rc<StructuralDemandMap>,
 }
 
-impl StructuralDemandIndex {
+/// The structural-demand grammar of one template: closure roots per LC sector
+/// and the backward closure over the forward-feasible decompositions.
+struct StructuralDemandGrammar<'a, 'c> {
+    process: &'a OwnedRecurrenceProcessInput,
+    template: &'a OwnedRecurrenceTemplateInput,
+    catalog: &'a TemplateCatalog<'c>,
+    prepared_transitions: &'a PreparedTransitionCatalog,
+    feasibility: &'a StructuralFeasibilityIndex,
+    coupling_limits: &'a [Option<u32>],
+    full_support: TransientSupportKey,
+    dirac_weyl: DiracWeylClosureGuard,
+    // the parents of the structural transitions by result, in catalog order
+    parents_by_result: BTreeMap<StructuralState, Vec<[StructuralState; 2]>>,
+    order_reachability: Option<StructuralOrderReachability<'a>>,
+    // demand per closure slot (a sector's demand depends on nothing else)
+    by_slot: BTreeMap<u32, Rc<StructuralDemandMap>>,
+    by_slots: BTreeMap<Vec<u32>, Rc<StructuralDemandMap>>,
+}
+
+impl<'a, 'c> StructuralDemandGrammar<'a, 'c> {
     fn new(
-        process: &OwnedRecurrenceProcessInput,
-        template: &OwnedRecurrenceTemplateInput,
-        catalog: &TemplateCatalog<'_>,
-        prepared_transitions: &PreparedTransitionCatalog,
-        feasibility: &StructuralFeasibilityIndex,
-        materialized_sectors: &BTreeSet<u32>,
-        coupling_limits: &[Option<u32>],
+        process: &'a OwnedRecurrenceProcessInput,
+        template: &'a OwnedRecurrenceTemplateInput,
+        catalog: &'a TemplateCatalog<'c>,
+        prepared_transitions: &'a PreparedTransitionCatalog,
+        feasibility: &'a StructuralFeasibilityIndex,
+        coupling_limits: &'a [Option<u32>],
     ) -> RusticolResult<Self> {
         if process.external_legs.len() != feasibility.source_count {
             return Err(invalid(
                 "structural-demand source domain disagrees with forward feasibility",
             ));
         }
-        let transitions = prepared_transitions.structural_transitions();
         let full_support = TransientSupportKey::full(feasibility.source_count)?;
         let dirac_weyl = DiracWeylClosureGuard::of_template(template, catalog)?;
-        let mut order_reachability = None::<StructuralOrderReachability<'_>>;
-        let mut demanded = BTreeMap::<TransientSupportKey, BTreeSet<StructuralState>>::new();
-        for sector_id in materialized_sectors.iter().copied() {
-            let sector = process
-                .physical_lc_sectors
-                .get(sector_id as usize)
-                .copied()
-                .ok_or_else(|| invalid("structural-demand LC sector is absent"))?;
-            let anchor_support = TransientSupportKey::singleton(
-                feasibility.source_count,
-                sector.closure_source_slot,
-            )?;
-            let complement_support =
-                full_support.without_source_slot(sector.closure_source_slot)?;
-            let anchor_states = feasibility
-                .feasible_states(&anchor_support)
-                .ok_or_else(|| invalid("structural-demand closure anchor is infeasible"))?;
-            let complement_states = feasibility
-                .feasible_states(&complement_support)
-                .ok_or_else(|| invalid("structural-demand closure complement is infeasible"))?;
-            let mut sector_has_root = false;
-            for anchor in anchor_states.iter().copied() {
-                for complement in complement_states.iter().copied() {
-                    let mut state_pair_closes = false;
-                    for closure in &template.closures {
-                        let closure_states = catalog.u32_sequence(
-                            closure.input_state_sequence_id,
-                            "structural-demand closure input states",
-                        )?;
-                        if closure_states.len() != 2 {
-                            return Err(invalid(
-                                "direct recurrence requires binary prepared closures",
-                            ));
-                        }
-                        let ordered = if closure_states
-                            == [complement.state_template_id, anchor.state_template_id]
-                        {
-                            Some([complement, anchor])
-                        } else if closure_states
-                            == [anchor.state_template_id, complement.state_template_id]
-                            && anchor.state_template_id != complement.state_template_id
-                        {
-                            Some([anchor, complement])
-                        } else {
-                            None
-                        };
-                        let Some(ordered) = ordered else {
-                            continue;
-                        };
-                        state_pair_closes = true;
-                        if structural_closure_admits(*closure, ordered, template, catalog)? {
-                            demanded
-                                .entry(complement_support.clone())
-                                .or_default()
-                                .insert(complement);
-                            sector_has_root = true;
-                        }
+        let mut parents_by_result = BTreeMap::<StructuralState, Vec<[StructuralState; 2]>>::new();
+        for transition in prepared_transitions.structural_transitions() {
+            parents_by_result
+                .entry(transition.result)
+                .or_default()
+                .push(transition.parents);
+        }
+        Ok(Self {
+            process,
+            template,
+            catalog,
+            prepared_transitions,
+            feasibility,
+            coupling_limits,
+            full_support,
+            dirac_weyl,
+            parents_by_result,
+            order_reachability: None,
+            by_slot: BTreeMap::new(),
+            by_slots: BTreeMap::new(),
+        })
+    }
+
+    fn sector(&self, sector_id: u32) -> RusticolResult<ProcessPhysicalLCSectorRow> {
+        self.process
+            .physical_lc_sectors
+            .get(sector_id as usize)
+            .copied()
+            .ok_or_else(|| invalid("structural-demand LC sector is absent"))
+    }
+
+    /// The lane index of `sectors`: the union of their slots' demands, each
+    /// built on first use, in sector order (so the first error is unchanged).
+    fn index(&mut self, sectors: &BTreeSet<u32>) -> RusticolResult<StructuralDemandIndex> {
+        let mut slots = Vec::<u32>::new();
+        for sector_id in sectors.iter().copied() {
+            let slot = self.sector(sector_id)?.closure_source_slot;
+            if !self.by_slot.contains_key(&slot) {
+                let mut demanded = StructuralDemandMap::new();
+                self.add_roots(sector_id, &mut demanded)?;
+                self.close_backward(&mut demanded);
+                self.by_slot.insert(slot, Rc::new(demanded));
+            }
+            slots.push(slot);
+        }
+        slots.sort_unstable();
+        slots.dedup();
+        let demanded = if let [slot] = slots[..] {
+            Rc::clone(&self.by_slot[&slot])
+        } else if let Some(found) = self.by_slots.get(&slots) {
+            Rc::clone(found)
+        } else {
+            let mut union = StructuralDemandMap::new();
+            for slot in &slots {
+                for (support, states) in self.by_slot[slot].iter() {
+                    union
+                        .entry(support.clone())
+                        .or_default()
+                        .extend(states.iter().copied());
+                }
+            }
+            let union = Rc::new(union);
+            self.by_slots.insert(slots, Rc::clone(&union));
+            union
+        };
+        Ok(StructuralDemandIndex { demanded })
+    }
+
+    /// The complement states that close LC sector `sector_id` at its anchor.
+    fn add_roots(
+        &mut self,
+        sector_id: u32,
+        demanded: &mut StructuralDemandMap,
+    ) -> RusticolResult<()> {
+        let (template, catalog, feasibility) = (self.template, self.catalog, self.feasibility);
+        let sector = self.sector(sector_id)?;
+        let anchor_support =
+            TransientSupportKey::singleton(feasibility.source_count, sector.closure_source_slot)?;
+        let complement_support = self
+            .full_support
+            .without_source_slot(sector.closure_source_slot)?;
+        let anchor_states = feasibility
+            .feasible_states(&anchor_support)
+            .ok_or_else(|| invalid("structural-demand closure anchor is infeasible"))?;
+        let complement_states = feasibility
+            .feasible_states(&complement_support)
+            .ok_or_else(|| invalid("structural-demand closure complement is infeasible"))?;
+        let mut sector_has_root = false;
+        for anchor in anchor_states.iter().copied() {
+            for complement in complement_states.iter().copied() {
+                let mut state_pair_closes = false;
+                for closure in &template.closures {
+                    let closure_states = catalog.u32_sequence(
+                        closure.input_state_sequence_id,
+                        "structural-demand closure input states",
+                    )?;
+                    if closure_states.len() != 2 {
+                        return Err(invalid(
+                            "direct recurrence requires binary prepared closures",
+                        ));
                     }
-                    if !state_pair_closes
-                        && dirac_weyl.joins(
+                    let ordered = if closure_states
+                        == [complement.state_template_id, anchor.state_template_id]
+                    {
+                        Some([complement, anchor])
+                    } else if closure_states
+                        == [anchor.state_template_id, complement.state_template_id]
+                        && anchor.state_template_id != complement.state_template_id
+                    {
+                        Some([anchor, complement])
+                    } else {
+                        None
+                    };
+                    let Some(ordered) = ordered else {
+                        continue;
+                    };
+                    state_pair_closes = true;
+                    if structural_closure_admits(*closure, ordered, template, catalog)? {
+                        demanded
+                            .entry(complement_support.clone())
+                            .or_default()
+                            .insert(complement);
+                        sector_has_root = true;
+                    }
+                }
+                if !state_pair_closes
+                    && self.dirac_weyl.joins(
+                        &template.current_states,
+                        anchor.state_template_id,
+                        complement.state_template_id,
+                    )
+                {
+                    let reachability = match self.order_reachability.as_mut() {
+                        Some(reachability) => reachability,
+                        None => self
+                            .order_reachability
+                            .insert(StructuralOrderReachability::new(
+                                feasibility,
+                                self.prepared_transitions
+                                    .structural_transitions_with_orders()?,
+                                self.coupling_limits,
+                            )),
+                    };
+                    // The anchor is a source (zero orders) and the builder
+                    // bounds no closure by the limits, so the dropped
+                    // diagrams are within the limits exactly when the
+                    // complement is.
+                    if reachability.reaches_within_limits(&complement_support, complement)? {
+                        self.dirac_weyl.check(
                             &template.current_states,
                             anchor.state_template_id,
                             complement.state_template_id,
-                        )
-                    {
-                        let reachability = match order_reachability.as_mut() {
-                            Some(reachability) => reachability,
-                            None => order_reachability.insert(StructuralOrderReachability::new(
-                                feasibility,
-                                prepared_transitions.structural_transitions_with_orders()?,
-                                coupling_limits,
-                            )),
-                        };
-                        // The anchor is a source (zero orders) and the builder
-                        // bounds no closure by the limits, so the dropped
-                        // diagrams are within the limits exactly when the
-                        // complement is.
-                        if reachability.reaches_within_limits(&complement_support, complement)? {
-                            dirac_weyl.check(
-                                &template.current_states,
-                                anchor.state_template_id,
-                                complement.state_template_id,
-                                format_args!("LC sector {sector_id}"),
-                            )?;
-                        }
+                            format_args!("LC sector {sector_id}"),
+                        )?;
                     }
                 }
             }
-            if !sector_has_root {
-                return Err(invalid(format!(
-                    "recurrence structural-demand grammar found no closure root for LC sector {sector_id}"
-                )));
-            }
         }
+        if !sector_has_root {
+            return Err(invalid(format!(
+                "recurrence structural-demand grammar found no closure root for LC sector {sector_id}"
+            )));
+        }
+        Ok(())
+    }
 
+    /// Adds the feasible parents of every demanded (support, state), largest
+    /// supports first; elementwise, so it distributes over unions of roots.
+    fn close_backward(&self, demanded: &mut StructuralDemandMap) {
+        let feasibility = self.feasibility;
         for target_size in (2..feasibility.source_count).rev() {
             let targets = demanded
                 .iter()
@@ -4790,6 +4964,9 @@ impl StructuralDemandIndex {
                 })
                 .collect::<Vec<_>>();
             for (target_support, target_state) in targets {
+                let Some(rules) = self.parents_by_result.get(&target_state) else {
+                    continue;
+                };
                 for [left_support, right_support] in feasibility.decompositions(&target_support) {
                     let left_states = feasibility
                         .feasible_states(left_support)
@@ -4799,33 +4976,56 @@ impl StructuralDemandIndex {
                         .expect("forward decomposition right support is feasible");
                     for left in left_states.iter().copied() {
                         for right in right_states.iter().copied() {
-                            for transition in transitions
-                                .iter()
-                                .filter(|transition| transition.result == target_state)
-                            {
-                                if structural_parent_states_match(transition.parents, [left, right])
-                                    || structural_parent_states_match(
-                                        transition.parents,
-                                        [right, left],
-                                    )
-                                {
-                                    demanded
-                                        .entry(left_support.clone())
-                                        .or_default()
-                                        .insert(left);
-                                    demanded
-                                        .entry(right_support.clone())
-                                        .or_default()
-                                        .insert(right);
-                                }
+                            if rules.iter().any(|parents| {
+                                structural_parent_states_match(*parents, [left, right])
+                                    || structural_parent_states_match(*parents, [right, left])
+                            }) {
+                                demanded
+                                    .entry(left_support.clone())
+                                    .or_default()
+                                    .insert(left);
+                                demanded
+                                    .entry(right_support.clone())
+                                    .or_default()
+                                    .insert(right);
                             }
                         }
                     }
                 }
             }
         }
+    }
+}
 
-        Ok(Self { demanded })
+impl StructuralDemandIndex {
+    /// The per-lane build (roots of every sector, then one backward closure),
+    /// kept as the reference of the per-slot `StructuralDemandGrammar::index`.
+    #[cfg(test)]
+    fn new(
+        process: &OwnedRecurrenceProcessInput,
+        template: &OwnedRecurrenceTemplateInput,
+        catalog: &TemplateCatalog<'_>,
+        prepared_transitions: &PreparedTransitionCatalog,
+        feasibility: &StructuralFeasibilityIndex,
+        materialized_sectors: &BTreeSet<u32>,
+        coupling_limits: &[Option<u32>],
+    ) -> RusticolResult<Self> {
+        let mut grammar = StructuralDemandGrammar::new(
+            process,
+            template,
+            catalog,
+            prepared_transitions,
+            feasibility,
+            coupling_limits,
+        )?;
+        let mut demanded = StructuralDemandMap::new();
+        for sector_id in materialized_sectors.iter().copied() {
+            grammar.add_roots(sector_id, &mut demanded)?;
+        }
+        grammar.close_backward(&mut demanded);
+        Ok(Self {
+            demanded: Rc::new(demanded),
+        })
     }
 
     fn accepts(
@@ -5133,10 +5333,11 @@ fn build_recurrence_program_impl(
     let propagators = propagator_by_state(template_input)?;
     let transition_reflections = TransitionReflectionIndex::new(template_input, &template_catalog)?;
     let replay_targets = build_replay_targets(strategy, process_input, &process_catalog)?;
+    let pattern_count = pattern_resolution(strategy, pairing_catalog, &replay_targets)?;
     let materialized_sectors = materialized_sector_ids(strategy, process_input, &replay_targets);
     let mut color_states = DynamicLCColorStateInterner::default();
     let mut currents = Vec::<PendingCurrent>::new();
-    let mut current_ids = TransientCurrentIdIndex::new();
+    let mut current_ids = TransientCurrentIdIndex::default();
     let mut currents_by_size = vec![Vec::<u32>::new(); process_input.external_legs.len()];
     let mut reflection_certificates = Vec::<PendingReflectionCertificate>::new();
 
@@ -5175,7 +5376,8 @@ fn build_recurrence_program_impl(
         0,
     ))?;
     let transition_catalog_started = telemetry_timer(collect_telemetry);
-    let prepared_transitions = PreparedTransitionCatalog::new(template_input, &template_catalog)?;
+    let prepared_transitions =
+        PreparedTransitionCatalog::for_strategy(template_input, &template_catalog, strategy)?;
     let prepared_closures = PreparedClosureCatalog::new(template_input, &template_catalog)?;
     let prepared_closure_sectors = PreparedClosureSectorCatalog::new(
         strategy,
@@ -5218,6 +5420,8 @@ fn build_recurrence_program_impl(
     let mut closures = BTreeMap::new();
     let mut exhaustive_closure_sector_ids = BTreeSet::new();
     let mut exhaustive_closure_sector_owner_ids = BTreeMap::new();
+    // built at the first lane, as each lane's index was
+    let mut structural_demand_grammar = None::<StructuralDemandGrammar<'_, '_>>;
     for (lane_index, construction_sectors) in construction_sector_groups.into_iter().enumerate() {
         let stage_index_offset = lane_index
             .checked_mul(stage_count_per_lane)
@@ -5233,15 +5437,18 @@ fn build_recurrence_program_impl(
             color_target_index_started,
         );
         let structural_demand_started = telemetry_timer(collect_telemetry);
-        let structural_demands = StructuralDemandIndex::new(
-            process_input,
-            template_input,
-            &template_catalog,
-            &prepared_transitions,
-            &structural_feasibility,
-            &construction_sectors,
-            &coupling_limits,
-        )?;
+        let grammar = match structural_demand_grammar.as_mut() {
+            Some(grammar) => grammar,
+            None => structural_demand_grammar.insert(StructuralDemandGrammar::new(
+                process_input,
+                template_input,
+                &template_catalog,
+                &prepared_transitions,
+                &structural_feasibility,
+                &coupling_limits,
+            )?),
+        };
+        let structural_demands = grammar.index(&construction_sectors)?;
         add_optional_elapsed_nanoseconds(
             &mut telemetry.structural_demand_nanoseconds,
             structural_demand_started,
@@ -5436,6 +5643,11 @@ fn build_recurrence_program_impl(
         );
         stage_diagnostics.extend(lane_stage_diagnostics);
     }
+    if isolate_replay_lanes && closures.is_empty() {
+        return Err(invalid(
+            "recurrence builder found no exact closure for any physical LC sector of the isolated replay lanes",
+        ));
+    }
     if pending_contribution_entry_count(&currents)? != resident_contribution_count {
         return Err(invalid(
             "resident recurrence contribution count disagrees with pending storage",
@@ -5511,6 +5723,7 @@ fn build_recurrence_program_impl(
             global_helicity_flip_rule
         },
         reflection_certificates,
+        pattern_count,
     )?;
     add_optional_elapsed_nanoseconds(
         &mut telemetry.canonical_emission_nanoseconds,
@@ -6966,8 +7179,17 @@ fn add_transition_contributions(
         None
     };
     let mut result_core_fields = None;
+    let mut realized_pairing_rules: Option<BTreeSet<u32>> = None;
 
-    for prepared_witness in prepared.witnesses.iter() {
+    let parent_color_ids = [
+        currents[parent_ids[0] as usize]
+            .key
+            .dynamic_lc_color_state_id(),
+        currents[parent_ids[1] as usize]
+            .key
+            .dynamic_lc_color_state_id(),
+    ];
+    for (witness_index, prepared_witness) in prepared.witnesses.iter().enumerate() {
         let witness_row = prepared_witness.row;
         if witness_row.left_shape_string_id != parent_colors[0].output_color_shape_id()
             || witness_row.right_shape_string_id != parent_colors[1].output_color_shape_id()
@@ -6981,43 +7203,71 @@ fn add_transition_contributions(
         )?;
         let witness = &prepared_witness.witness;
         for reversal_mask in reversal_masks.iter().copied() {
-            let mut variant_colors = parent_colors.clone();
             let mut reversal_factor = ExactComplexRational::ONE;
             for index in 0..2 {
                 if reversal_mask & (1 << index) == 0 {
                     continue;
                 }
-                variant_colors[index] = variant_colors[index].reversed()?;
                 reversal_factor = reversal_factor.checked_mul(
                     parent_reflections[index]
                         .phase()
                         .expect("reversal mask requires a proven parent phase"),
                 )?;
             }
-            let Some(result_color) = witness.apply(&variant_colors[0], &variant_colors[1])? else {
-                continue;
+            // Composition and target acceptance depend only on this key: memoised per lane.
+            let composition_key = (
+                transition.color_contraction_template_id,
+                witness_index,
+                parent_color_ids,
+                reversal_mask,
+            );
+            let composition = if let Some(composition) = color_targets.composition(&composition_key)
+            {
+                composition
+            } else {
+                let mut variant_colors = parent_colors.clone();
+                for index in 0..2 {
+                    if reversal_mask & (1 << index) != 0 {
+                        variant_colors[index] = variant_colors[index].reversed()?;
+                    }
+                }
+                let composition = match witness.apply(&variant_colors[0], &variant_colors[1])? {
+                    None => ColorComposition::NoResult,
+                    Some(result_color)
+                        if color_targets.accepts_up_to_reflection(&result_color)? =>
+                    {
+                        ColorComposition::Accepted(color_states.intern(result_color)?)
+                    }
+                    Some(_) => ColorComposition::Pruned,
+                };
+                color_targets.remember_composition(composition_key, composition);
+                composition
             };
+            if matches!(composition, ColorComposition::NoResult) {
+                continue;
+            }
             checked_diagnostic_add(
                 &mut diagnostics.color_result_count,
                 1,
                 "recurrence color-result count",
             )?;
-            if !color_targets.accepts_up_to_reflection(&result_color)? {
+            let ColorComposition::Accepted(result_color_id) = composition else {
                 checked_diagnostic_add(
                     &mut diagnostics.color_target_prune_count,
                     1,
                     "recurrence color-target prune count",
                 )?;
                 continue;
-            }
+            };
             let result_reflection = current_reflection_candidate(
-                &result_color,
+                color_states
+                    .get(result_color_id)
+                    .ok_or_else(|| invalid("interned result color state disappeared"))?,
                 &parent_reflections,
                 local_reflection_proof,
             )?;
             #[cfg(feature = "on-the-fly-test-support")]
             let diagnostic_result_reflection = result_reflection.clone();
-            let result_color_id = color_states.intern(result_color)?;
             if merged_support_source_slots.is_none() {
                 *merged_support_source_slots = Some(merged_disjoint_support(
                     currents[parent_ids[0] as usize].key.support_source_slots(),
@@ -7060,18 +7310,30 @@ fn add_transition_contributions(
                 CurrentSourceBinding::None,
                 propagator_template_id,
             )?;
-            let realized_pairing_rule_ids = realized_pairing_rules_for_transition(
-                compatible_pairing_rules_for_current(
-                    pairing_catalog,
-                    template,
-                    transition.result_state_template_id,
-                    key.support_source_slots(),
-                )?,
-                [
-                    &currents[parent_ids[0] as usize].realized_pairing_rule_ids,
-                    &currents[parent_ids[1] as usize].realized_pairing_rule_ids,
-                ],
-            );
+            // Constant per call (result state, merged support, parents): computed once.
+            if realized_pairing_rules.is_none() {
+                realized_pairing_rules = Some(realized_pairing_rules_for_transition(
+                    compatible_pairing_rules_for_current(
+                        pairing_catalog,
+                        template,
+                        transition.result_state_template_id,
+                        key.support_source_slots(),
+                    )?,
+                    [
+                        &currents[parent_ids[0] as usize].realized_pairing_rule_ids,
+                        &currents[parent_ids[1] as usize].realized_pairing_rule_ids,
+                    ],
+                ));
+            }
+            let realized_pairing_rule_ids = realized_pairing_rules
+                .clone()
+                .expect("pairing rules were initialized above");
+            // Pattern-resolved templates never merge currents of different pairing rules.
+            let key = if pairing_catalog.is_some_and(|catalog| catalog.pattern_resolved()) {
+                key.with_pattern_mask(Some(realized_pairing_rule_ids.iter().copied().collect()))
+            } else {
+                key
+            };
             let result_id = if let Some(id) = current_ids.get(&key).copied() {
                 debug_assert_eq!(
                     current_support_keys
@@ -7247,6 +7509,7 @@ pub(super) fn current_key_with_dynamic_color(
         key.source_binding().clone(),
         key.propagator_template_id(),
     )
+    .map(|result| result.with_pattern_mask(key.pattern_mask().map(Box::from)))
 }
 
 pub(super) fn reciprocal_reflection_proof(
@@ -7527,9 +7790,22 @@ fn three_line_traversal_certificate(
     catalog: &ProcessCatalog<'_>,
     pairing_rule_id: Option<u32>,
 ) -> RusticolResult<Option<PendingThreeLineTraversalCertificate>> {
-    if sector.kind()? != ProcessLCSectorKind::OpenLines || sector.open_string_range.count != 3 {
+    if !sector.kind()?.has_open_strings() || sector.open_string_range.count != 3 {
         return Ok(None);
     }
+    // The traversal obligation concerns the open lines only; the closed
+    // traces of a lines-and-traces sector are complete cyclic components and
+    // take no part in the line-block order.
+    let open_strings = |components: &[LCColorComponent]| {
+        components
+            .iter()
+            .filter(|component| component.kind() == LCColorComponentKind::OpenString)
+            .cloned()
+            .collect::<Vec<_>>()
+    };
+    let closed = open_strings(closed);
+    let expected = open_strings(expected);
+    let (closed, expected) = (closed.as_slice(), expected.as_slice());
     let pairing_rule_id = pairing_rule_id
         .ok_or_else(|| invalid("three-line traversal lacks a physical fermion pairing rule"))?;
     if expected.len() != 3 || closed.len() != 3 {
@@ -7742,6 +8018,30 @@ fn closure_pairing_certificate_ids(
         }))?
         .map(|rule_id| vec![rule_id])
         .ok_or_else(|| invalid("closure parent lineage realizes no fermion pairing rule")),
+    }
+}
+
+/// Pattern of a pattern-resolved closure: its parents must realize exactly one rule.
+fn closure_pattern_id(
+    currents: &[PendingCurrent],
+    parent_ids: [u32; 2],
+    pairing_catalog: Option<ValidatedFermionPairingCatalog<'_>>,
+) -> RusticolResult<Option<u32>> {
+    if !pairing_catalog.is_some_and(|catalog| catalog.pattern_resolved()) {
+        return Ok(None);
+    }
+    let [left, right] = parent_ids.map(|id| &currents[id as usize].realized_pairing_rule_ids);
+    let mut realized = left.intersection(right).copied();
+    match (realized.next(), realized.next()) {
+        (Some(rule_id), None) => Ok(Some(rule_id)),
+        (first, _) => Err(invalid(format!(
+            "pattern-resolved closure realizes {} fermion pairing rules, expected exactly one",
+            if first.is_none() {
+                0
+            } else {
+                left.intersection(right).count()
+            }
+        ))),
     }
 }
 
@@ -8094,7 +8394,7 @@ impl ContractedClosureSupportBucket {
                     .or_default()
                     .push(sector.row.sector_id);
             }
-            ProcessLCSectorKind::OpenLines
+            ProcessLCSectorKind::OpenLines | ProcessLCSectorKind::LinesAndTraces
                 if strategy == RecurrenceStrategy::AllFlowUnion
                     || sector.contracted_color_canonical_owner =>
             {
@@ -8105,7 +8405,7 @@ impl ContractedClosureSupportBucket {
                     .or_default()
                     .push(sector.row.sector_id);
             }
-            ProcessLCSectorKind::OpenLines => {}
+            ProcessLCSectorKind::OpenLines | ProcessLCSectorKind::LinesAndTraces => {}
         }
         Ok(())
     }
@@ -8308,6 +8608,7 @@ fn build_bulk_color_union_closures(
                         closure_pairing_certificate_ids(currents, parent_ids, pairing_catalog)?;
                     let pairing_rule =
                         pairing_rule_for_certificate(&pairing_certificate_ids, pairing_catalog)?;
+                    let pattern_id = closure_pattern_id(currents, parent_ids, pairing_catalog)?;
                     for quantum in closure
                         .quantum_flows
                         .iter()
@@ -8410,6 +8711,7 @@ fn build_bulk_color_union_closures(
                                         parents,
                                         process.external_legs.len(),
                                     )?,
+                                    pattern_id,
                                     closure_template_id: closure.row.id,
                                     quantum_flow_template_id: quantum.template_id(),
                                     parent_current_ids: evaluator_parent_ids
@@ -8476,10 +8778,8 @@ fn build_bulk_color_union_closures(
             .keys()
             .map(|key| key.target_sector_id)
             .collect::<BTreeSet<_>>();
-        if let Some(sector_id) = materialized_sectors
-            .iter()
-            .copied()
-            .find(|sector_id| !covered_sector_ids.contains(sector_id))
+        if let Some(sector_id) =
+            uncovered_nonzero_sector(prepared_sectors, materialized_sectors, &covered_sector_ids)?
         {
             return Err(invalid(format!(
                 "recurrence builder found no exact closure for physical LC sector {sector_id} after bulk all-flow closure routing"
@@ -8677,7 +8977,8 @@ fn build_closures_per_sector(
             }
         }
         if result.len() == sector_result_start && strategy != RecurrenceStrategy::AllFlowUnion {
-            if strategy == RecurrenceStrategy::ContractedColorUnion {
+            if strategy == RecurrenceStrategy::ContractedColorUnion || closes_to_zero_flow(sector)?
+            {
                 continue;
             }
             let closure_color_attempts = collect_closure_color_attempts(
@@ -8723,12 +9024,23 @@ fn build_closures_per_sector(
     // before its partner; only the authenticated certificate establishes that
     // relationship.  Coverage is recorded exclusively after the corresponding
     // exact row (and optional phase-bearing partner row) was inserted above.
-    if strategy == RecurrenceStrategy::AllFlowUnion
-        && let Some(sector_id) = materialized_sectors
-            .iter()
-            .copied()
-            .find(|sector_id| !covered_sector_ids.contains(sector_id))
-    {
+    // Zero colour flows (`closes_to_zero_flow`) are skipped above; a process
+    // none of whose sectors closes is refused with its first sector's
+    // diagnostics.
+    let refused_sector_id = match strategy {
+        RecurrenceStrategy::AllFlowUnion => {
+            uncovered_nonzero_sector(prepared_sectors, materialized_sectors, &covered_sector_ids)?
+        }
+        // Isolated topology-replay lanes each build one sector group; the
+        // caller refuses a process none of whose lanes closes.
+        RecurrenceStrategy::TopologyReplay
+            if result.is_empty() && construction_domain.is_none() =>
+        {
+            materialized_sectors.first().copied()
+        }
+        RecurrenceStrategy::TopologyReplay | RecurrenceStrategy::ContractedColorUnion => None,
+    };
+    if let Some(sector_id) = refused_sector_id {
         let sector = prepared_sectors.get(sector_id)?;
         let anchor_ids = support_index
             .current_ids(&sector.anchor_support)
@@ -8814,6 +9126,43 @@ fn build_closures_per_sector(
     )
 }
 
+/// Whether a physical sector whose closure enumeration closed nothing is a
+/// zero colour flow rather than a construction failure. An open-lines sector
+/// is covered only by its own closures (reflection certificates relate
+/// single-trace sectors, `closure_reflection_projection`), and the enumeration
+/// over every anchor current, complement current and closure row of the sector
+/// is exhaustive: no tree diagram has that colour flow at the requested
+/// orders. Pure electroweak four-quark amplitudes are the case, where only the
+/// pairing of the lines a W joins has diagrams (c d > u s, u d~ > t b~). The
+/// Dirac-Weyl closures the enumeration cannot build are refused before, by the
+/// structural-demand pass (`DiracWeylClosureGuard`). A process none of whose
+/// sectors closes stays refused. Beside traces-only lines-and-traces sectors
+/// a single-trace sector may be a zero flow too (`g g > g g` through a Higgs
+/// alone has only double-trace colour).
+fn closes_to_zero_flow(sector: &PreparedClosureSector) -> RusticolResult<bool> {
+    Ok(sector.zero_flow_admitted)
+}
+
+/// The first materialized sector an all-flow union left uncovered that is not
+/// a zero colour flow (`closes_to_zero_flow`): every sector when none is
+/// covered.
+fn uncovered_nonzero_sector(
+    prepared_sectors: &PreparedClosureSectorCatalog,
+    materialized_sectors: &BTreeSet<u32>,
+    covered_sector_ids: &BTreeSet<u32>,
+) -> RusticolResult<Option<u32>> {
+    for sector_id in materialized_sectors.iter().copied() {
+        if covered_sector_ids.contains(&sector_id) {
+            continue;
+        }
+        if covered_sector_ids.is_empty() || !closes_to_zero_flow(prepared_sectors.get(sector_id)?)?
+        {
+            return Ok(Some(sector_id));
+        }
+    }
+    Ok(None)
+}
+
 fn collect_closure_color_attempts(
     prepared_closures: &PreparedClosureCatalog,
     color_states: &DynamicLCColorStateInterner,
@@ -8874,6 +9223,142 @@ fn validate_pending_closure_obligations(
     let Some(pairing_catalog) = pairing_catalog else {
         return Ok(());
     };
+    let rule_ids = pairing_catalog
+        .rules()
+        .iter()
+        .map(|rule| rule.rule_id)
+        .collect::<BTreeSet<_>>();
+    let result = validate_closure_obligations_with_rules(closures, &rule_ids, prepared_sectors);
+    #[cfg(test)]
+    assert_eq!(
+        result.as_ref().map_err(ToString::to_string),
+        validate_pending_closure_obligations_reference(
+            closures,
+            &rule_ids.iter().copied().collect::<Vec<_>>(),
+            prepared_sectors,
+        )
+        .as_ref()
+        .map_err(ToString::to_string),
+    );
+    result
+}
+
+/// One pass over the closure map: keys of one destination (sector, complete
+/// source states) are contiguous and ascending, as in the former per-destination scan.
+fn validate_closure_obligations_with_rules(
+    closures: &BTreeMap<PendingClosureKey, PendingClosureGroup>,
+    rule_ids: &BTreeSet<u32>,
+    prepared_sectors: &PreparedClosureSectorCatalog,
+) -> RusticolResult<()> {
+    let mut rows = Vec::<&PendingClosureProofContribution>::new();
+    let mut entries = closures.iter().peekable();
+    while let Some((key, group)) = entries.next() {
+        rows.clear();
+        rows.extend(group.contributions.iter());
+        while let Some(&(next, next_group)) = entries.peek() {
+            if next.target_sector_id != key.target_sector_id
+                || next.complete_source_states != key.complete_source_states
+            {
+                break;
+            }
+            rows.extend(next_group.contributions.iter());
+            entries.next();
+        }
+        validate_closure_destination(key.target_sector_id, &rows, rule_ids, prepared_sectors)?;
+    }
+    Ok(())
+}
+
+fn validate_closure_destination(
+    sector_id: u32,
+    rows: &[&PendingClosureProofContribution],
+    rule_ids: &BTreeSet<u32>,
+    prepared_sectors: &PreparedClosureSectorCatalog,
+) -> RusticolResult<()> {
+    let prepared_sector = prepared_sectors.get(sector_id)?;
+    let sector = prepared_sector.row;
+    let realized_pairings = rows
+        .iter()
+        .flat_map(|row| row.pairing_certificate_ids.iter().copied())
+        .collect::<BTreeSet<_>>();
+    if realized_pairings.is_empty() {
+        return Err(invalid(format!(
+            "closure destination for sector {sector_id} realizes no fermion pairing rule"
+        )));
+    }
+    for pairing_id in &realized_pairings {
+        if !rule_ids.contains(pairing_id) {
+            return Err(invalid(format!(
+                "closure destination for sector {sector_id} references absent pairing rule {pairing_id}"
+            )));
+        }
+    }
+    if sector.kind()? == ProcessLCSectorKind::OpenLines && sector.open_string_range.count == 3 {
+        for pairing_id in realized_pairings.iter().copied() {
+            let matching_rows = rows
+                .iter()
+                .filter(|row| row.pairing_certificate_ids.contains(&pairing_id))
+                .collect::<Vec<_>>();
+            if matching_rows
+                .iter()
+                .any(|row| row.three_line_certificate.is_none())
+            {
+                return Err(invalid(format!(
+                    "three-line closure sector {sector_id} pairing {pairing_id} has an uncertified traversal"
+                )));
+            }
+            let traversal_kinds = matching_rows
+                .into_iter()
+                .map(|row| {
+                    let certificate = row
+                        .three_line_certificate
+                        .as_ref()
+                        .expect("presence checked above");
+                    if certificate.sector_id != sector_id
+                        || certificate.pairing_rule_id != pairing_id
+                    {
+                        return Err(invalid(format!(
+                            "three-line closure sector {sector_id} pairing {pairing_id} \
+                             has a traversal certificate for sector {} pairing {}",
+                            certificate.sector_id, certificate.pairing_rule_id,
+                        )));
+                    }
+                    match u32::from(certificate.kind) {
+                        THREE_LINE_DIRECT_CERTIFICATE_ID | THREE_LINE_PARTNER_CERTIFICATE_ID => {
+                            Ok(u32::from(certificate.kind))
+                        }
+                        kind => Err(invalid(format!(
+                            "three-line closure sector {sector_id} pairing {pairing_id} \
+                             has invalid traversal kind {kind}"
+                        ))),
+                    }
+                })
+                .collect::<RusticolResult<BTreeSet<_>>>()?;
+            if traversal_kinds.is_empty() {
+                return Err(invalid(format!(
+                    "three-line closure sector {sector_id} pairing {pairing_id} \
+                     realizes no certified traversal"
+                )));
+            }
+        }
+    }
+    if prepared_sector.expected_components.len() != sector.open_string_range.count as usize
+        && sector.kind()? == ProcessLCSectorKind::OpenLines
+    {
+        return Err(invalid(
+            "closure obligation open-line component count is inconsistent",
+        ));
+    }
+    Ok(())
+}
+
+/// Former quadratic validator, kept to check the linear pass in tests.
+#[cfg(test)]
+fn validate_pending_closure_obligations_reference(
+    closures: &BTreeMap<PendingClosureKey, PendingClosureGroup>,
+    rule_ids: &[u32],
+    prepared_sectors: &PreparedClosureSectorCatalog,
+) -> RusticolResult<()> {
     let destinations = closures
         .keys()
         .map(|key| (key.target_sector_id, key.complete_source_states.clone()))
@@ -8898,17 +9383,13 @@ fn validate_pending_closure_obligations(
             )));
         }
         for pairing_id in &realized_pairings {
-            if pairing_catalog
-                .rules()
-                .iter()
-                .all(|rule| rule.rule_id != *pairing_id)
-            {
+            if rule_ids.iter().all(|rule_id| rule_id != pairing_id) {
                 return Err(invalid(format!(
                     "closure destination for sector {sector_id} references absent pairing rule {pairing_id}"
                 )));
             }
         }
-        if sector.kind()? == ProcessLCSectorKind::OpenLines && sector.open_string_range.count == 3 {
+        if sector.kind()?.has_open_strings() && sector.open_string_range.count == 3 {
             for pairing_id in realized_pairings.iter().copied() {
                 let matching_rows = rows
                     .iter()
@@ -8956,8 +9437,13 @@ fn validate_pending_closure_obligations(
                 }
             }
         }
-        if prepared_sector.expected_components.len() != sector.open_string_range.count as usize
-            && sector.kind()? == ProcessLCSectorKind::OpenLines
+        if prepared_sector
+            .expected_components
+            .iter()
+            .filter(|component| component.kind() == LCColorComponentKind::OpenString)
+            .count()
+            != sector.open_string_range.count as usize
+            && sector.kind()?.has_open_strings()
         {
             return Err(invalid(
                 "closure obligation open-line component count is inconsistent",
@@ -8995,6 +9481,7 @@ fn add_closure_terms(
     let pairing_certificate_ids =
         closure_pairing_certificate_ids(currents, parent_ids, pairing_catalog)?;
     let pairing_rule = pairing_rule_for_certificate(&pairing_certificate_ids, pairing_catalog)?;
+    let pattern_id = closure_pattern_id(currents, parent_ids, pairing_catalog)?;
     for quantum in closure
         .quantum_flows
         .iter()
@@ -9076,6 +9563,7 @@ fn add_closure_terms(
                     parents,
                     process.external_legs.len(),
                 )?,
+                pattern_id,
                 closure_template_id: closure.row.id,
                 quantum_flow_template_id: quantum.template_id(),
                 parent_current_ids: evaluator_parent_ids.into(),
@@ -9448,6 +9936,7 @@ fn plan_topology_replay_color_projection(
         let identity = ProjectedClosureIdentity {
             target_sector_id: key.target_sector_id,
             complete_source_states: key.complete_source_states.clone(),
+            pattern_id: key.pattern_id,
             closure_template_id: key.closure_template_id,
             quantum_flow_template_id: key.quantum_flow_template_id,
             parent_projection_ids: parent_projection_ids.into_boxed_slice(),
@@ -9641,6 +10130,13 @@ fn projected_current_identity_digest(
             .unwrap_or(MISSING_U32)
             .to_le_bytes(),
     );
+    if let Some(pattern_mask) = key.pattern_mask() {
+        hash_u32_sequence(
+            &mut hash,
+            pattern_mask,
+            "projection-certificate pattern mask",
+        )?;
+    }
     hash_u32_sequence(
         &mut hash,
         &identity.selector_sector_ids,
@@ -9702,6 +10198,10 @@ fn projected_closure_identity_digest(
     for assignment in &identity.complete_source_states {
         hash.update(assignment.source_slot().to_le_bytes());
         hash.update(assignment.state_index().to_le_bytes());
+    }
+    if let Some(pattern_id) = identity.pattern_id {
+        hash.update(b"pattern\0");
+        hash.update(pattern_id.to_le_bytes());
     }
     hash.update(identity.closure_template_id.to_le_bytes());
     hash.update(
@@ -10102,23 +10602,51 @@ fn observe_established_selected_transition_slice(
     Ok(Some((materialized_sector_id, source_states)))
 }
 
+#[cfg(test)]
 fn consume_ordered_closure_destination<I, Row, Destination, Emit>(
     rows: &mut Peekable<I>,
     sector_id: u32,
     source_states: &[SourceStateAssignment],
     destination: Destination,
-    mut emit: Emit,
+    emit: Emit,
 ) -> RusticolResult<()>
 where
     I: Iterator<Item = Row>,
     Destination: for<'row> Fn(&'row Row) -> (u32, &'row [SourceStateAssignment]),
     Emit: FnMut(Row) -> RusticolResult<()>,
 {
+    consume_ordered_pattern_closure_destination(
+        rows,
+        sector_id,
+        source_states,
+        None,
+        |row| {
+            let (sector_id, source_states) = destination(row);
+            (sector_id, source_states, None)
+        },
+        emit,
+    )
+}
+
+fn consume_ordered_pattern_closure_destination<I, Row, Destination, Emit>(
+    rows: &mut Peekable<I>,
+    sector_id: u32,
+    source_states: &[SourceStateAssignment],
+    pattern_id: Option<u32>,
+    destination: Destination,
+    mut emit: Emit,
+) -> RusticolResult<()>
+where
+    I: Iterator<Item = Row>,
+    Destination: for<'row> Fn(&'row Row) -> (u32, &'row [SourceStateAssignment], Option<u32>),
+    Emit: FnMut(Row) -> RusticolResult<()>,
+{
     while let Some(row) = rows.peek() {
-        let (row_sector_id, row_source_states) = destination(row);
+        let (row_sector_id, row_source_states, row_pattern_id) = destination(row);
         let ordering = row_sector_id
             .cmp(&sector_id)
-            .then_with(|| row_source_states.cmp(source_states));
+            .then_with(|| row_source_states.cmp(source_states))
+            .then_with(|| row_pattern_id.cmp(&pattern_id));
         match ordering {
             std::cmp::Ordering::Less => {
                 return Err(invalid(
@@ -10534,6 +11062,74 @@ fn complete_closure_target_domain_certificate(
     .map(Some)
 }
 
+/// The structural-zero physical-sector certificate of a topology-replay or
+/// all-flow program with zero colour flows (`closes_to_zero_flow`): the
+/// physical sectors that no amplitude destination with closure terms targets,
+/// through their replay representative. `None` when every sector has a destination, so a
+/// program without a zero flow is unchanged; contracted programs certify
+/// their complete domain in `complete_closure_target_domain_certificate`.
+fn zero_flow_sector_certificate(
+    strategy: RecurrenceStrategy,
+    sector_count: usize,
+    replay_targets: &[RecurrenceReplayTarget],
+    amplitude_destinations: &[RecurrenceAmplitudeDestination],
+    resolved_helicity_count: usize,
+) -> RusticolResult<Option<ClosureTargetDomainCertificateV1>> {
+    if strategy == RecurrenceStrategy::ContractedColorUnion {
+        return Ok(None);
+    }
+    let physical_sector_count = u32::try_from(sector_count)
+        .map_err(|_| invalid("zero-flow certificate physical-sector count exceeds u32"))?;
+    let resolved_helicity_count = u32::try_from(resolved_helicity_count)
+        .map_err(|_| invalid("zero-flow certificate resolved-helicity count exceeds u32"))?;
+    let mut destination_counts = BTreeMap::<u32, u64>::new();
+    for destination in amplitude_destinations
+        .iter()
+        .filter(|destination| destination.closure_range().count != 0)
+    {
+        *destination_counts
+            .entry(destination.target_sector_id())
+            .or_default() += 1;
+    }
+    let mut hash = Sha256::new();
+    hash.update(b"pyamplicol-recurrence-zero-flow-sector-domain-v1\0");
+    hash.update(strategy.as_u32().to_le_bytes());
+    hash.update(physical_sector_count.to_le_bytes());
+    hash.update(resolved_helicity_count.to_le_bytes());
+    let mut zero_sector_ids = Vec::new();
+    for sector_id in 0..physical_sector_count {
+        let source_sector_id = if replay_targets.is_empty() {
+            sector_id
+        } else {
+            replay_targets
+                .get(sector_id as usize)
+                .filter(|target| target.id() == sector_id && target.target_sector_id() == sector_id)
+                .ok_or_else(|| invalid("zero-flow certificate replay targets are not canonical"))?
+                .materialized_sector_id()
+        };
+        let destination_count = destination_counts
+            .get(&source_sector_id)
+            .copied()
+            .unwrap_or(0);
+        hash.update(sector_id.to_le_bytes());
+        hash.update(source_sector_id.to_le_bytes());
+        hash.update(destination_count.to_le_bytes());
+        if destination_count == 0 {
+            zero_sector_ids.push(sector_id);
+        }
+    }
+    if zero_sector_ids.is_empty() {
+        return Ok(None);
+    }
+    ClosureTargetDomainCertificateV1::new_zero_flow(
+        physical_sector_count,
+        resolved_helicity_count,
+        zero_sector_ids,
+        SemanticDigest::new(hash.finalize().into())?,
+    )
+    .map(Some)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn finish_program(
     strategy: RecurrenceStrategy,
@@ -10548,6 +11144,7 @@ fn finish_program(
     helicity_support_rule: HelicitySupportRule,
     global_helicity_flip_rule: GlobalHelicityFlipRule,
     reflection_certificates: Vec<PendingReflectionCertificate>,
+    pattern_count: Option<(u32, Option<Box<[u32]>>)>,
 ) -> RusticolResult<RecurrenceProgram> {
     validate_pending_reflection_certificates(&reflection_certificates)?;
 
@@ -10648,11 +11245,58 @@ fn finish_program(
         finalizations,
     } = materialized;
 
-    let destination_keys = pending_closures
+    let mut destination_keys = pending_closures
         .iter()
         .filter(|(_, group)| !group.exact_factor.is_zero())
-        .map(|(key, _)| (key.target_sector_id, key.complete_source_states.clone()))
+        .map(|(key, _)| {
+            (
+                key.target_sector_id,
+                key.complete_source_states.clone(),
+                key.pattern_id,
+            )
+        })
         .collect::<BTreeSet<_>>();
+    // A topology-replay or all-flow sector that closes to a zero colour flow
+    // (`closes_to_zero_flow`) keeps one destination without closure terms
+    // (topology replay: at the first resolved helicity), so that its public
+    // flow and replay targets resolve at runtime and evaluate to an exact
+    // zero; the zero-flow certificate names it. Programs without a zero flow
+    // are unchanged.
+    let zero_flow_destination_keys = if strategy == RecurrenceStrategy::ContractedColorUnion {
+        BTreeSet::new()
+    } else {
+        let destination_sector_ids = destination_keys
+            .iter()
+            .map(|(sector_id, _, _)| *sector_id)
+            .collect::<BTreeSet<_>>();
+        let zero_flow_sector_ids = exhaustive_closure_sector_ids
+            .iter()
+            .copied()
+            .filter(|sector_id| !destination_sector_ids.contains(sector_id))
+            .collect::<Vec<_>>();
+        if zero_flow_sector_ids.is_empty() {
+            BTreeSet::new()
+        } else {
+            let source_states: Box<[SourceStateAssignment]> =
+                if strategy == RecurrenceStrategy::TopologyReplay {
+                    helicity_ids
+                        .iter()
+                        .find(|(_, helicity_id)| **helicity_id == 0)
+                        .map(|(source_states, _)| source_states.clone())
+                        .ok_or_else(|| invalid("a zero colour flow needs a resolved helicity"))?
+                } else {
+                    // All-flow destinations select source helicities at runtime.
+                    Box::default()
+                };
+            // A pattern-resolved program needs a catalog pattern on every destination.
+            let zero_flow_pattern_id = pattern_count.as_ref().map(|_| 0);
+            zero_flow_sector_ids
+                .into_iter()
+                .map(|sector_id| (sector_id, source_states.clone(), zero_flow_pattern_id))
+                .collect::<BTreeSet<_>>()
+        }
+    };
+    destination_keys.extend(zero_flow_destination_keys.iter().cloned());
     let mut closure_terms = Vec::new();
     let mut closure_proof_contributions = Vec::new();
     let mut closure_proof_groups = Vec::new();
@@ -10766,10 +11410,15 @@ fn finish_program(
         .map(|projection| projection.closures.values().peekable());
     let mut amplitude_destinations = Vec::with_capacity(destination_keys.len());
     let mut destination_ids = BTreeMap::new();
-    for (destination_id, (sector_id, source_states)) in destination_keys.into_iter().enumerate() {
+    for (destination_id, (sector_id, source_states, pattern_id)) in
+        destination_keys.into_iter().enumerate()
+    {
         let destination_id = u32::try_from(destination_id)
             .map_err(|_| invalid("closure destination ID exceeds u32"))?;
-        destination_ids.insert((sector_id, source_states.clone()), destination_id);
+        destination_ids.insert(
+            (sector_id, source_states.clone(), pattern_id),
+            destination_id,
+        );
         let start = closure_terms.len() as u64;
         let target_helicity_id = if source_states.is_empty() {
             None
@@ -10781,14 +11430,16 @@ fn finish_program(
             )
         };
         if let Some(rows) = projected_closure_rows.as_mut() {
-            consume_ordered_closure_destination(
+            consume_ordered_pattern_closure_destination(
                 rows,
                 sector_id,
                 &source_states,
+                pattern_id,
                 |projected| {
                     (
                         projected.identity.target_sector_id,
                         projected.identity.complete_source_states.as_ref(),
+                        projected.identity.pattern_id,
                     )
                 },
                 |projected| {
@@ -10821,11 +11472,18 @@ fn finish_program(
                 },
             )?;
         } else {
-            consume_ordered_closure_destination(
+            consume_ordered_pattern_closure_destination(
                 &mut pending_closure_rows,
                 sector_id,
                 &source_states,
-                |(key, _)| (key.target_sector_id, key.complete_source_states.as_ref()),
+                pattern_id,
+                |(key, _)| {
+                    (
+                        key.target_sector_id,
+                        key.complete_source_states.as_ref(),
+                        key.pattern_id,
+                    )
+                },
                 |(key, group)| {
                     let parents = key
                         .parent_current_ids
@@ -10864,12 +11522,32 @@ fn finish_program(
                 },
             )?;
         }
-        amplitude_destinations.push(RecurrenceAmplitudeDestination::new(
-            destination_id,
-            sector_id,
-            target_helicity_id,
-            CheckedTableRange::new(start, closure_terms.len() as u64 - start),
-        )?);
+        if zero_flow_destination_keys.contains(&(sector_id, source_states.clone(), pattern_id)) {
+            if closure_terms.len() as u64 != start {
+                return Err(invalid(
+                    "a zero colour-flow destination received closure terms",
+                ));
+            }
+            amplitude_destinations.push(
+                RecurrenceAmplitudeDestination::zero_flow(
+                    destination_id,
+                    sector_id,
+                    target_helicity_id,
+                    start,
+                )
+                .with_pattern_id(pattern_id),
+            );
+            continue;
+        }
+        amplitude_destinations.push(
+            RecurrenceAmplitudeDestination::new(
+                destination_id,
+                sector_id,
+                target_helicity_id,
+                CheckedTableRange::new(start, closure_terms.len() as u64 - start),
+            )?
+            .with_pattern_id(pattern_id),
+        );
     }
     if let Some(rows) = projected_closure_rows.as_mut() {
         require_ordered_closure_destinations_exhausted(rows)?;
@@ -10881,7 +11559,11 @@ fn finish_program(
         .filter(|(_, group)| group.exact_factor.is_zero())
     {
         let target_destination_id = destination_ids
-            .get(&(key.target_sector_id, key.complete_source_states.clone()))
+            .get(&(
+                key.target_sector_id,
+                key.complete_source_states.clone(),
+                key.pattern_id,
+            ))
             .copied();
         let target_helicity_id = if key.complete_source_states.is_empty() {
             None
@@ -10910,7 +11592,14 @@ fn finish_program(
             materialize_three_line_certificates(&three_line_certificate_ids)?,
             candidate_domain_certificate,
         )?;
-    let mut program = RecurrenceProgram::new_with_closure_proofs(
+    let zero_flow_certificate = zero_flow_sector_certificate(
+        strategy,
+        sector_count,
+        &replay_targets,
+        &amplitude_destinations,
+        resolved_helicities.len(),
+    )?;
+    let mut program = RecurrenceProgram::new_with_closure_proofs_and_zero_flows(
         strategy,
         u32::try_from(sector_count).map_err(|_| invalid("physical sector count exceeds u32"))?,
         retained_helicity_count,
@@ -10923,10 +11612,15 @@ fn finish_program(
         amplitude_destinations,
         closure_terms,
         closure_proofs,
+        zero_flow_certificate,
     )?;
     if let Some(certificate) = closure_target_domain_certificate {
         program = program.with_closure_target_domain_certificate(certificate)?;
     }
+    if let Some((pattern_count, replay_maps)) = pattern_count {
+        program = program.with_pattern_count(pattern_count, replay_maps)?;
+    }
+    program = program.with_line_trace_sectors(line_trace_sector_descriptors(process_catalog)?)?;
     if let Some(projection) = color_projection.as_ref() {
         let body = encode_color_projection_certificate_body(
             &pending,
@@ -10938,6 +11632,89 @@ fn finish_program(
     } else {
         Ok(program)
     }
+}
+
+/// Rule count of a pattern-resolved template and, when replay moves fermion slots, the
+/// rule each replay target maps every representative rule to (target-major).
+fn pattern_resolution(
+    strategy: RecurrenceStrategy,
+    pairing_catalog: Option<ValidatedFermionPairingCatalog<'_>>,
+    replay_targets: &[RecurrenceReplayTarget],
+) -> RusticolResult<Option<(u32, Option<Box<[u32]>>)>> {
+    let Some(catalog) = pairing_catalog.filter(|catalog| catalog.pattern_resolved()) else {
+        return Ok(None);
+    };
+    // Contracted colour (and its all-flow companion) combines patterns before
+    // contraction; neither replays here.
+    let contracted = matches!(
+        strategy,
+        RecurrenceStrategy::ContractedColorUnion | RecurrenceStrategy::AllFlowUnion
+    ) && replay_targets.is_empty();
+    if strategy != RecurrenceStrategy::TopologyReplay && !contracted {
+        return Err(invalid(
+            "pattern-resolved recurrence requires LC topology replay or unreplayed contracted colour",
+        ));
+    }
+    let rule_count = catalog.summary().rule_count();
+    if rule_count == 0 || catalog.rules().len() != rule_count as usize {
+        return Err(invalid(
+            "pattern-resolved recurrence requires a nonempty fermion pairing catalog",
+        ));
+    }
+    let mut rule_pairs = Vec::with_capacity(catalog.rules().len());
+    let mut rule_by_pairs = BTreeMap::new();
+    for (index, rule) in catalog.rules().iter().enumerate() {
+        let mut pairs = catalog
+            .endpoint_pairings(*rule)?
+            .iter()
+            .map(|pair| {
+                (
+                    pair.fundamental_source_slot,
+                    pair.antifundamental_source_slot,
+                )
+            })
+            .collect::<Vec<_>>();
+        pairs.sort_unstable();
+        if rule.rule_id as usize != index
+            || rule_by_pairs.insert(pairs.clone(), rule.rule_id).is_some()
+        {
+            return Err(invalid(
+                "pattern-resolved pairing rules must be numbered in order with distinct pairings",
+            ));
+        }
+        rule_pairs.push(pairs);
+    }
+    // A replay route evaluates the representative at permuted sources, so its rule
+    // (f, a) lands on the target rule (perm[f], perm[a]).
+    let mut maps = Vec::with_capacity(replay_targets.len() * rule_pairs.len());
+    for target in replay_targets {
+        let permutation = target.source_slot_permutation();
+        for pairs in &rule_pairs {
+            let mut mapped = pairs
+                .iter()
+                .map(|(fundamental, antifundamental)| {
+                    Some((
+                        *permutation.get(*fundamental as usize)?,
+                        *permutation.get(*antifundamental as usize)?,
+                    ))
+                })
+                .collect::<Option<Vec<_>>>()
+                .ok_or_else(|| invalid("replay permutation does not cover a pairing endpoint"))?;
+            mapped.sort_unstable();
+            maps.push(*rule_by_pairs.get(&mapped).ok_or_else(|| {
+                invalid("topology replay maps a fermion pairing rule outside the catalog")
+            })?);
+        }
+    }
+    let identity = maps.chunks(rule_pairs.len()).all(|map| {
+        map.iter()
+            .enumerate()
+            .all(|(rule, image)| *image as usize == rule)
+    });
+    Ok(Some((
+        rule_count,
+        (!identity).then(|| maps.into_boxed_slice()),
+    )))
 }
 
 fn helicity_support_rule(
@@ -11409,7 +12186,7 @@ fn expected_sector_components(
                 .u32_sequence(sector.trace_sequence_id, "physical LC trace")?
                 .to_vec(),
         )?),
-        ProcessLCSectorKind::OpenLines => {
+        ProcessLCSectorKind::OpenLines | ProcessLCSectorKind::LinesAndTraces => {
             let range = sector
                 .open_string_range
                 .as_usize_range(process.lc_open_strings.len(), "physical LC open strings")?;
@@ -11427,7 +12204,60 @@ fn expected_sector_components(
                     word,
                 )?);
             }
+            // A lines-and-traces closure completes every closed trace of
+            // its sector exactly once: the traces are part of the expected
+            // forest, so a closure matches the sector only when its closed
+            // components hold each of them (and nothing else) once.
+            for row in process
+                .lc_closed_traces
+                .iter()
+                .filter(|row| row.sector_id == sector.sector_id)
+            {
+                result.push(LCColorComponent::new(
+                    LCColorComponentKind::Trace,
+                    catalog
+                        .u32_sequence(row.adjoint_sequence_id, "physical LC closed trace")?
+                        .to_vec(),
+                )?);
+            }
         }
+    }
+    Ok(result)
+}
+
+/// Colour descriptors of the process's lines-and-traces sectors, persisted
+/// in the plan (empty, and absent from the plan, for every other process).
+fn line_trace_sector_descriptors(
+    catalog: &ProcessCatalog<'_>,
+) -> RusticolResult<Vec<DirectLineTraceSectorDescriptor>> {
+    let process = catalog.input;
+    let mut result = Vec::new();
+    for sector in &process.physical_lc_sectors {
+        if sector.kind()? != ProcessLCSectorKind::LinesAndTraces {
+            continue;
+        }
+        let mut open_words = Vec::new();
+        let mut trace_words = Vec::new();
+        for component in expected_sector_components(*sector, process, catalog)? {
+            match component.kind() {
+                LCColorComponentKind::OpenString => {
+                    open_words.push(component.source_slots().to_vec());
+                }
+                LCColorComponentKind::Trace => {
+                    trace_words.push(component.source_slots().to_vec());
+                }
+                LCColorComponentKind::AdjointSegment => {
+                    return Err(invalid(
+                        "a lines-and-traces sector holds an open adjoint segment",
+                    ));
+                }
+            }
+        }
+        result.push(DirectLineTraceSectorDescriptor {
+            physical_sector_id: sector.sector_id,
+            open_words,
+            trace_words,
+        });
     }
     Ok(result)
 }
@@ -11437,7 +12267,7 @@ fn closed_components_match_prepared_sector(
     closed: &[LCColorComponent],
     sector: &PreparedClosureSector,
 ) -> RusticolResult<bool> {
-    if sector.row.kind()? != ProcessLCSectorKind::OpenLines {
+    if !sector.row.kind()?.has_open_strings() {
         return Ok(closed == sector.expected_components.as_ref());
     }
     if !unordered_color_components_match(closed, &sector.expected_components) {
@@ -12051,7 +12881,7 @@ mod tests {
         prepared_contact_orbit_transition_for_test,
     };
     use super::super::process::{
-        ProcessExternalLegRow, ProcessHeaderRow, ProcessLCOpenStringRow,
+        ProcessExternalLegRow, ProcessHeaderRow, ProcessLCClosedTraceRow, ProcessLCOpenStringRow,
         ProcessPhysicalLCSectorRow, ProcessPublicLCFlowRow, ProcessSourceStateRow,
     };
     use super::super::template::{
@@ -12761,7 +13591,7 @@ mod tests {
             if reverse_index_insertion {
                 insertion_order.reverse();
             }
-            let mut current_ids = TransientCurrentIdIndex::new();
+            let mut current_ids = TransientCurrentIdIndex::default();
             for current_id in insertion_order {
                 assert!(
                     current_ids
@@ -12804,6 +13634,7 @@ mod tests {
         let key = PendingClosureKey {
             target_sector_id: 119,
             complete_source_states: Vec::new().into_boxed_slice(),
+            pattern_id: None,
             closure_template_id: 3,
             quantum_flow_template_id: Some(5),
             parent_current_ids: vec![7, 9].into_boxed_slice(),
@@ -14079,6 +14910,7 @@ mod tests {
                 .collect(),
             header: vec![],
             header_digests: vec![],
+            lc_closed_traces: vec![],
             lc_open_strings: vec![],
             normalization: vec![],
             parameter_projection: vec![],
@@ -14434,6 +15266,124 @@ mod tests {
     }
 
     #[test]
+    fn per_slot_structural_demand_matches_the_per_lane_build() {
+        let template = scalar_reference_template();
+        let catalog = TemplateCatalog::new(&template).unwrap();
+        let prepared = PreparedTransitionCatalog::new(&template, &catalog).unwrap();
+        let mut process = scalar_reference_process(4);
+        // sectors 0 and 2 share closure slot 0; sector 1 closes at slot 1
+        for (sector_id, slot) in [(1, 1), (2, 0)] {
+            let mut sector = process.physical_lc_sectors[0];
+            sector.sector_id = sector_id;
+            sector.closure_source_slot = slot;
+            process.physical_lc_sectors.push(sector);
+        }
+        let sources = scalar_structural_sources(&template, 4);
+        let feasibility = StructuralFeasibilityIndex::new(4, &prepared, &sources).unwrap();
+        let limits = vec![None; catalog.coupling_names.len()];
+        let mut grammar = StructuralDemandGrammar::new(
+            &process,
+            &template,
+            &catalog,
+            &prepared,
+            &feasibility,
+            &limits,
+        )
+        .unwrap();
+        for sectors in [
+            BTreeSet::from([0]),
+            BTreeSet::from([1]),
+            BTreeSet::from([0, 1]),
+            BTreeSet::from([2]),
+            BTreeSet::from([0, 2]),
+            BTreeSet::from([1, 2]),
+            BTreeSet::from([0, 1, 2]),
+            BTreeSet::from([0, 1]),
+        ] {
+            let lazy = LazyStructuralDemandIndex::new(
+                &process, &template, &catalog, &prepared, &sectors, &sources,
+            )
+            .unwrap();
+            let lane = StructuralDemandIndex::new(
+                &process,
+                &template,
+                &catalog,
+                &prepared,
+                &feasibility,
+                &sectors,
+                &limits,
+            )
+            .unwrap();
+            let shared = grammar.index(&sectors).unwrap();
+            assert_eq!(shared.demanded_rows(), lane.demanded_rows());
+            assert_eq!(shared.demanded_rows(), lazy.demanded);
+            assert_eq!(
+                shared.demanded_support_count(),
+                lane.demanded_support_count()
+            );
+            assert_eq!(shared.demanded_state_count(), lane.demanded_state_count());
+        }
+        // one demand per slot set, shared by the lanes
+        let first = grammar.index(&BTreeSet::from([0])).unwrap();
+        let same_slot = grammar.index(&BTreeSet::from([2])).unwrap();
+        assert!(Rc::ptr_eq(&first.demanded, &same_slot.demanded));
+        let union = grammar.index(&BTreeSet::from([0, 1])).unwrap();
+        let same_slots = grammar.index(&BTreeSet::from([1, 2])).unwrap();
+        assert!(Rc::ptr_eq(&union.demanded, &same_slots.demanded));
+        assert_eq!(grammar.by_slot.len(), 2);
+    }
+
+    #[test]
+    fn per_slot_structural_demand_keeps_the_per_lane_errors() {
+        let mut template = scalar_reference_template();
+        // no closures: no sector has a closure root
+        template.closures.clear();
+        let catalog = TemplateCatalog::new(&template).unwrap();
+        let prepared = PreparedTransitionCatalog::new(&template, &catalog).unwrap();
+        let mut process = scalar_reference_process(4);
+        let mut second = process.physical_lc_sectors[0];
+        second.sector_id = 1;
+        second.closure_source_slot = 1;
+        process.physical_lc_sectors.push(second);
+        let sources = scalar_structural_sources(&template, 4);
+        let feasibility = StructuralFeasibilityIndex::new(4, &prepared, &sources).unwrap();
+        let limits = vec![None; catalog.coupling_names.len()];
+        let mut grammar = StructuralDemandGrammar::new(
+            &process,
+            &template,
+            &catalog,
+            &prepared,
+            &feasibility,
+            &limits,
+        )
+        .unwrap();
+        for sectors in [
+            BTreeSet::from([1]),
+            BTreeSet::from([0, 1]),
+            BTreeSet::from([7]),
+        ] {
+            let lane = StructuralDemandIndex::new(
+                &process,
+                &template,
+                &catalog,
+                &prepared,
+                &feasibility,
+                &sectors,
+                &limits,
+            )
+            .unwrap_err()
+            .to_string();
+            assert_eq!(grammar.index(&sectors).unwrap_err().to_string(), lane);
+        }
+        let error = grammar
+            .index(&BTreeSet::from([0, 1]))
+            .unwrap_err()
+            .to_string();
+        assert!(error.contains("no closure root for LC sector 0"), "{error}");
+        assert!(grammar.by_slot.is_empty());
+    }
+
+    #[test]
     fn contracted_color_without_replay_proof_keeps_the_direct_destination_domain() {
         let mut process = scalar_reference_process(2);
         process.header = vec![ProcessHeaderRow {
@@ -14655,6 +15605,118 @@ mod tests {
         );
     }
 
+    /// Closure certificate of a lines-and-traces sector: a closure matches
+    /// the sector iff its closed forest holds the open line and every closed
+    /// trace of the sector exactly once, in any component order.
+    #[test]
+    fn lines_and_traces_closure_requires_every_trace_completed_once() {
+        // g(0) g(1) g(2) g(3) > t(4) t~(5): open line [4, 5], traces [0, 1]
+        // and [2, 3].
+        let mut process = scalar_reference_process(6);
+        process.lc_open_strings = vec![ProcessLCOpenStringRow {
+            sector_id: 0,
+            ordinal: 0,
+            fundamental_source_slot: 4,
+            antifundamental_source_slot: 5,
+            adjoint_sequence_id: 0,
+            singlet_sequence_id: 0,
+        }];
+        process.u32_sequence_ranges = vec![
+            CheckedTableRange::new(0, 0),
+            CheckedTableRange::new(0, 2),
+            CheckedTableRange::new(2, 2),
+            CheckedTableRange::new(4, 2),
+        ];
+        process.u32_sequence_values = vec![4, 5, 0, 1, 2, 3];
+        process.lc_closed_traces = vec![
+            ProcessLCClosedTraceRow {
+                sector_id: 0,
+                ordinal: 0,
+                adjoint_sequence_id: 2,
+            },
+            ProcessLCClosedTraceRow {
+                sector_id: 0,
+                ordinal: 1,
+                adjoint_sequence_id: 3,
+            },
+        ];
+        process.physical_lc_sectors[0] = ProcessPhysicalLCSectorRow {
+            kind: ProcessLCSectorKind::LinesAndTraces as u8,
+            closure_source_slot: 5,
+            open_string_range: CheckedTableRange::new(0, 1),
+            word_sequence_id: 1,
+            ..process.physical_lc_sectors[0]
+        };
+        let catalog = ProcessCatalog::new(&process).unwrap();
+        let line = LCColorComponent::new(LCColorComponentKind::OpenString, vec![4, 5]).unwrap();
+        let trace =
+            |slots: Vec<u32>| LCColorComponent::new(LCColorComponentKind::Trace, slots).unwrap();
+        assert_eq!(
+            expected_sector_components(process.physical_lc_sectors[0], &process, &catalog).unwrap(),
+            vec![line.clone(), trace(vec![0, 1]), trace(vec![2, 3])]
+        );
+        for strategy in [
+            RecurrenceStrategy::TopologyReplay,
+            RecurrenceStrategy::AllFlowUnion,
+            RecurrenceStrategy::ContractedColorUnion,
+        ] {
+            let prepared = PreparedClosureSectorCatalog::new(
+                strategy,
+                &process,
+                &catalog,
+                &BTreeSet::from([0]),
+            )
+            .unwrap();
+            let sector = prepared.get(0).unwrap();
+            assert!(sector.contracted_color_canonical_owner);
+            let matches = |closed: Vec<LCColorComponent>| {
+                closed_components_match_prepared_sector(strategy, &closed, sector).unwrap()
+            };
+            // Every trace completed once, in any component order; a trace
+            // closed from any rotation is the same canonical trace.
+            assert!(matches(vec![
+                line.clone(),
+                trace(vec![0, 1]),
+                trace(vec![2, 3])
+            ]));
+            assert!(matches(vec![
+                trace(vec![3, 2]),
+                line.clone(),
+                trace(vec![1, 0])
+            ]));
+            // A trace left open, missing, merged with another, or foreign.
+            assert!(!matches(vec![line.clone(), trace(vec![0, 1])]));
+            assert!(!matches(vec![line.clone(), trace(vec![0, 1, 2, 3])]));
+            assert!(!matches(vec![
+                line.clone(),
+                trace(vec![0, 2]),
+                trace(vec![1, 3])
+            ]));
+            assert!(!matches(vec![
+                line.clone(),
+                trace(vec![0, 1]),
+                LCColorComponent::new(LCColorComponentKind::AdjointSegment, vec![2, 3]).unwrap(),
+            ]));
+            assert!(!matches(vec![
+                LCColorComponent::new(LCColorComponentKind::OpenString, vec![4, 0, 1, 5]).unwrap(),
+                trace(vec![2, 3]),
+            ]));
+            assert!(closes_to_zero_flow(sector).unwrap());
+        }
+        // The partial-current target index admits every fragment of the
+        // product: line segments, trace segments and complete traces.
+        let targets =
+            MaterializedColorTargets::new(&BTreeSet::from([0]), &process, &catalog).unwrap();
+        let state = |components: Vec<LCColorComponent>| {
+            DynamicLCColorState::new(0, None, components).unwrap()
+        };
+        assert!(targets.accepts(&state(vec![trace(vec![0, 1])])));
+        assert!(targets.accepts(&state(vec![trace(vec![0, 1]), trace(vec![2, 3])])));
+        assert!(targets.accepts(&state(vec![line.clone(), trace(vec![2, 3])])));
+        assert!(!targets.accepts(&state(vec![trace(vec![0, 2])])));
+        assert!(!targets.accepts(&state(vec![trace(vec![0, 1, 2])])));
+    }
+
     #[test]
     fn precomputed_three_line_components_preserve_direct_and_partner_witness_order() {
         let mut process = scalar_reference_process(6);
@@ -14794,7 +15856,7 @@ mod tests {
             .intern(DynamicLCColorState::new(0, None, vec![]).unwrap())
             .unwrap();
         let mut currents = Vec::new();
-        let mut current_ids = TransientCurrentIdIndex::new();
+        let mut current_ids = TransientCurrentIdIndex::default();
         let mut currents_by_size = vec![Vec::new(); external_count];
         for slot in 0..external_count as u32 {
             let key = CurrentCoreKey::new(
@@ -14915,6 +15977,7 @@ mod tests {
             HelicitySupportRule::None,
             GlobalHelicityFlipRule::None,
             reflection_certificates,
+            None,
         )
         .unwrap();
         (
@@ -15485,6 +16548,92 @@ mod tests {
         assert_eq!(telemetry.closure_color_attempt_count, 1);
         assert_eq!(telemetry.closure_group_count, 1);
         assert_eq!(telemetry.closure_proof_contribution_count, 1);
+    }
+
+    #[test]
+    fn linear_closure_obligation_validation_matches_reference() {
+        let mut process = scalar_reference_process(2);
+        process
+            .physical_lc_sectors
+            .push(ProcessPhysicalLCSectorRow {
+                sector_id: 1,
+                ..process.physical_lc_sectors[0]
+            });
+        let process_catalog = ProcessCatalog::new(&process).unwrap();
+        let prepared_sectors = PreparedClosureSectorCatalog::new(
+            RecurrenceStrategy::ContractedColorUnion,
+            &process,
+            &process_catalog,
+            &BTreeSet::from([0, 1]),
+        )
+        .unwrap();
+        let rule_ids = BTreeSet::from([1_u32, 2]);
+        let mut seed = 0x9e37_79b9_u64;
+        let mut next = |bound: u32| {
+            seed = seed
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            ((seed >> 33) % u64::from(bound)) as u32
+        };
+        let mut outcomes = BTreeSet::new();
+        for _ in 0..2000 {
+            let mut closures = BTreeMap::<PendingClosureKey, PendingClosureGroup>::new();
+            for _ in 0..next(10) {
+                let key = PendingClosureKey {
+                    target_sector_id: if next(25) == 0 { 2 } else { next(2) },
+                    complete_source_states: (0..next(2))
+                        .map(|slot| SourceStateAssignment::new(slot, next(2)))
+                        .collect(),
+                    pattern_id: [None, Some(0), Some(1)][next(3) as usize],
+                    closure_template_id: next(3),
+                    quantum_flow_template_id: None,
+                    parent_current_ids: vec![next(3), next(3)].into_boxed_slice(),
+                };
+                let pairing_certificate_ids = match next(40) {
+                    0 => Vec::new(),
+                    1 => vec![3],
+                    _ => vec![1 + next(2)],
+                };
+                closures
+                    .entry(key)
+                    .or_insert_with(|| PendingClosureGroup {
+                        contributions: Vec::new(),
+                        exact_factor: ExactComplexRational::ONE,
+                    })
+                    .contributions
+                    .push(PendingClosureProofContribution {
+                        construction_parent_ids: [0, 1],
+                        construction_parent_permutation: [0, 1],
+                        reconstruction_parent_permutation: [0, 1],
+                        evaluator_parent_permutation: [0, 1],
+                        closure_template_semantic_digest: digest(1),
+                        color_witness_term_id: 0,
+                        color_witness_proof_digest: digest(2),
+                        three_line_certificate: None,
+                        pairing_certificate_ids: pairing_certificate_ids.into_boxed_slice(),
+                        reflection_certificate_id: None,
+                        exact_factor: ExactComplexRational::ONE,
+                    });
+            }
+            let linear =
+                validate_closure_obligations_with_rules(&closures, &rule_ids, &prepared_sectors)
+                    .map_err(|error| error.to_string());
+            let reference = validate_pending_closure_obligations_reference(
+                &closures,
+                &[1, 2],
+                &prepared_sectors,
+            )
+            .map_err(|error| error.to_string());
+            assert_eq!(linear, reference);
+            outcomes.insert(match linear {
+                Ok(()) => "ok",
+                Err(message) if message.contains("absent pairing rule") => "absent rule",
+                Err(message) if message.contains("realizes no fermion pairing") => "no pairing",
+                Err(message) if message.contains("closure sector is absent") => "absent sector",
+                Err(message) => panic!("unexpected validation error {message}"),
+            });
+        }
+        assert_eq!(outcomes.len(), 4, "{outcomes:?}");
     }
 
     #[test]
@@ -16794,6 +17943,7 @@ mod tests {
                 PendingClosureKey {
                     target_sector_id: 0,
                     complete_source_states: Box::new([]),
+                    pattern_id: None,
                     closure_template_id: 0,
                     quantum_flow_template_id: None,
                     parent_current_ids: vec![parent, 0].into_boxed_slice(),
@@ -16878,6 +18028,64 @@ mod tests {
         assert_eq!(materialized.finalizations.len(), 2);
         assert_eq!(materialized.remap[&3], materialized.remap[&4]);
         assert_eq!(materialized.remap[&5], materialized.remap[&6]);
+    }
+
+    #[test]
+    fn projected_rows_materialize_in_the_per_class_scan_order() {
+        // Reference: the former per-class scan over every projected row (O(classes x rows)).
+        fn reference(
+            projection: &PendingColorProjection,
+        ) -> Vec<(u32, u32, Vec<u32>, ExactComplexRational)> {
+            (0..projection.projection_members.len() as u32)
+                .flat_map(|projection_id| {
+                    projection
+                        .contributions
+                        .values()
+                        .filter(move |row| row.identity.destination_projection_id == projection_id)
+                        .map(move |row| {
+                            (
+                                projection_id,
+                                row.identity.transition_template_id,
+                                row.identity.parent_projection_ids.to_vec(),
+                                row.identity.exact_factor,
+                            )
+                        })
+                })
+                .collect()
+        }
+        let (mut currents, closures) = projection_test_graph(false, false);
+        // More rows per class: two more kernels into {3,4}, one into {5,6}.
+        add_projection_test_contribution(&mut currents, 3, 12, [0, 1], 0);
+        add_projection_test_contribution(&mut currents, 4, 13, [0, 1], 1);
+        add_projection_test_contribution(&mut currents, 5, 22, [3, 2], 0);
+        add_projection_test_contribution(&mut currents, 6, 22, [4, 2], 1);
+        let projection = plan_topology_replay_color_projection(&currents, &closures)
+            .unwrap()
+            .unwrap();
+        let rows = materialize_projected_pending_rows(&currents, &projection).unwrap();
+        let emitted = rows
+            .contributions
+            .iter()
+            .map(|row| {
+                (
+                    row.result_current_id(),
+                    row.key().transition_template_id(),
+                    row.parent_current_ids().to_vec(),
+                    row.exact_factor(),
+                )
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(emitted, reference(&projection));
+        assert_eq!(emitted.len(), 6);
+        let mut next = 0;
+        for (id, current) in rows.currents.iter().enumerate() {
+            let range = current.contribution_range();
+            assert_eq!(range.start, next);
+            next = range.end("test range").unwrap();
+            let span = &emitted[range.start as usize..next as usize];
+            assert!(span.iter().all(|row| row.0 as usize == id));
+        }
+        assert_eq!(next as usize, emitted.len());
     }
 
     #[test]
@@ -17083,6 +18291,7 @@ mod tests {
                 PendingClosureKey {
                     target_sector_id: 0,
                     complete_source_states: Box::new([]),
+                    pattern_id: None,
                     closure_template_id: 1,
                     quantum_flow_template_id: None,
                     parent_current_ids: vec![parent, 0].into_boxed_slice(),

@@ -3,9 +3,11 @@
 
 from __future__ import annotations
 
+import functools
 import hashlib
 import importlib
 import json
+import os
 import re
 import tomllib
 from collections.abc import Mapping
@@ -17,7 +19,12 @@ PYTHON_API_VERSION = 1
 TOML_SCHEMA_VERSION = 1
 COMPILED_MODEL_SCHEMA_VERSION = 9
 PROCESS_ARTIFACT_SCHEMA_VERSION = 3
-RUNTIME_PHYSICS_SCHEMA_VERSION = 1
+# The physics a runtime serves: raised whenever artifacts of earlier builds
+# may hold values this build no longer serves (the format floor: every
+# reader refuses another number, so nothing an earlier build wrote is
+# evaluated; ``rusticol_core::RUNTIME_PHYSICS_SCHEMA_VERSION`` is its Rust
+# twin).
+RUNTIME_PHYSICS_SCHEMA_VERSION = 2
 C_ABI_VERSION = 1
 
 # These are project-owned wire-format identifiers. Dependency source revisions
@@ -59,6 +66,18 @@ RECURRENCE_CONTRACTED_COLOR_RUNTIME_CAPABILITY = (
 RECURRENCE_HELICITY_SELECTOR_COMPANION_RUNTIME_CAPABILITY = (
     "rusticol.recurrence-helicity-selector-companion.v2"
 )
+# Full colour without the main schedule: companion only, one helicity per point.
+RECURRENCE_SELECTOR_ONLY_FC_RUNTIME_CAPABILITY = (
+    "rusticol.recurrence-selector-only-fc.v1"
+)
+# Union template companion with one amplitude per fermion-pairing pattern.
+RECURRENCE_PATTERN_RESOLVED_COMPANION_RUNTIME_CAPABILITY = (
+    "rusticol.recurrence-pattern-resolved-companion.v1"
+)
+# Crossed union members on the pattern-resolved companion (full-colour crossing).
+RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY = (
+    "rusticol.recurrence-companion-crossing.v1"
+)
 ON_THE_FLY_RUNTIME_CAPABILITY = "rusticol.on-the-fly.complex-f64.v1"
 ON_THE_FLY_LC_COLOR_RUNTIME_CAPABILITY = "rusticol.on-the-fly.lc-color.v1"
 ON_THE_FLY_CONTRACTED_COLOR_RUNTIME_CAPABILITY = (
@@ -68,6 +87,18 @@ SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY = (
     "rusticol.color-contraction.symmetric-group-fft.v1"
 )
 COMPILED_RUNTIME_SELECTORS_CAPABILITY = "rusticol.compiled.runtime-selectors.v1"
+# Runtime feature, not an artifact requirement (Runtime.evaluate_assignments).
+FLAVOUR_UNION_ASSIGNMENTS_RUNTIME_CAPABILITY = "rusticol.flavour-union-assignments.v1"
+# Runtime feature: crossed assignments (signed momenta) and their sign getters.
+FLAVOUR_UNION_CROSSING_RUNTIME_CAPABILITY = "rusticol.flavour-union-assignments.v2"
+# Runtime feature: Runtime.relabel_assignment and flavour-union pattern tables.
+FLAVOUR_UNION_RELABELLING_RUNTIME_CAPABILITY = "rusticol.flavour-union-relabelling.v1"
+# Runtime feature: relabellings across sides with the same all-outgoing flavour.
+FLAVOUR_UNION_CROSS_SIDE_RELABELLING_RUNTIME_CAPABILITY = (
+    "rusticol.flavour-union-relabelling.v2"
+)
+# Runtime feature: flavour-union templates of contracted (full) colour.
+FLAVOUR_UNION_CONTRACTED_RUNTIME_CAPABILITY = "rusticol.flavour-union-contracted-colour.v1"
 COMPILED_PLANE_ARENA_RUNTIME_CAPABILITY = "compiled-plane-arena-v1"
 COMPILED_HELICITY_DUAL_LANE_CAPABILITY = "rusticol.compiled.helicity-dual-lane.v1"
 COMPILED_HELICITY_SELECTOR_UNION_CAPABILITY = (
@@ -77,6 +108,24 @@ COMPILED_HELICITY_PRIMARY_RECURRENCE_CAPABILITY = (
     "rusticol.compiled.helicity-primary-recurrence.v1"
 )
 COMPILED_COLOR_TOPOLOGY_LANES_CAPABILITY = "rusticol.compiled.color-topology-lanes.v1"
+# A compiled LC process with zero colour flows: computed flows that no
+# reduction group covers, evaluated as exact zeros (stage_planning
+# ``lc_zero_color_sector_ids``).
+COMPILED_ZERO_COLOR_FLOWS_CAPABILITY = "rusticol.compiled.zero-color-flows.v1"
+# An execution whose normalization weighs each QED order of its amplitudes by
+# sqrt(8 pi alpha_ew / (4 pi alpha_s)) at run time (a global-coupling-factor
+# model with Born amplitudes of several coupling orders;
+# ``generation.born_orders.QED_ORDER_WEIGHTED_COUPLING_POLICY``).
+QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY = "rusticol.normalization.qed-order-weights.v1"
+# A process with "lines-and-traces" colour sectors (closed gluon traces
+# beside open lines): required by a recurrence plan that carries them, an
+# on-the-fly process with line_trace_partitions, and a compiled or eager
+# process whose LC flow IDs name a closed trace ("|").
+LINE_TRACE_SECTORS_CAPABILITY = "rusticol.color.line-trace-sectors.v1"
+# The tree correlator payload (``correlators.json``) that lists certified
+# zero coherent groups: a (helicity, colour sector) amplitude without
+# diagrams. Written only when there is one; schema 1 otherwise.
+CORRELATOR_ZERO_GROUPS_SCHEMA_VERSION = 2
 COMPILED_COLOR_CONTRACTION_WALSH_CAPABILITY = (
     "rusticol.compiled.color-contraction-walsh.v1"
 )
@@ -88,6 +137,9 @@ EVALUATOR_RUNTIME_CAPABILITIES = frozenset(
         COMPILED_COLOR_CONTRACTION_WALSH_C2K_CAPABILITY,
         COMPILED_COLOR_CONTRACTION_WALSH_CAPABILITY,
         COMPILED_COLOR_TOPOLOGY_LANES_CAPABILITY,
+        COMPILED_ZERO_COLOR_FLOWS_CAPABILITY,
+        QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY,
+        LINE_TRACE_SECTORS_CAPABILITY,
         COMPILED_HELICITY_DUAL_LANE_CAPABILITY,
         COMPILED_HELICITY_PRIMARY_RECURRENCE_CAPABILITY,
         COMPILED_HELICITY_SELECTOR_UNION_CAPABILITY,
@@ -98,6 +150,9 @@ EVALUATOR_RUNTIME_CAPABILITIES = frozenset(
         RECURRENCE_COLOR_RUNTIME_CAPABILITY,
         RECURRENCE_CONTRACTED_COLOR_RUNTIME_CAPABILITY,
         RECURRENCE_HELICITY_SELECTOR_COMPANION_RUNTIME_CAPABILITY,
+        RECURRENCE_SELECTOR_ONLY_FC_RUNTIME_CAPABILITY,
+        RECURRENCE_PATTERN_RESOLVED_COMPANION_RUNTIME_CAPABILITY,
+        RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY,
         RECURRENCE_DIRECT_ARENA_RUNTIME_CAPABILITY,
         ON_THE_FLY_LC_COLOR_RUNTIME_CAPABILITY,
         ON_THE_FLY_CONTRACTED_COLOR_RUNTIME_CAPABILITY,
@@ -1131,6 +1186,211 @@ def package_version(default: str = "0.4.0.1") -> str:
         return default
 
 
+# The package directory whose code ``code_identity`` digests.
+_PACKAGE_ROOT = Path(__file__).resolve().parents[1]
+
+# The rule of the code identity (``first_party_sources_sha256``), by
+# inclusion. The identity is what forms a cached result: the code and the
+# data the code reads to shape that result. It is the same on every platform
+# and for every way of installing the same sources, so only files that are
+# the same in every installation of these sources may enter.
+#
+# INCLUDED: every Python source (``.py``) of the package outside the declared
+# classes below, and the data files the code reads to shape a result, named
+# here by directory and suffix:
+_CODE_DATA = (
+    # The shipped loop colour declarations (``models.loop_color_declarations``),
+    # read by the loop-model preparation.
+    ("models/loop_color_declarations", ".json"),
+)
+# DECLARED: every other file of an installed package belongs to one of these
+# classes and stays out, each for its reason (``package_file_class``). A file
+# that is neither included nor declared is out of the identity as well; the
+# closure test (``tests/unit/test_code_identity_portability.py``) fails on
+# it, so that a new kind of file forces a decision here.
+_DECLARED_CLASSES = {
+    "shipped-assets": (
+        "the data below assets/ (UFO and JSON models with their cards and "
+        "restrictions, prepared packs that differ per target, self-test "
+        "artifacts, templates, schemas): each reader keys or checks those "
+        "bytes itself (the model cache digests the model source it compiles)"
+    ),
+    "byte-compiled": (
+        "__pycache__, .pyc and .pyo files: compiled from the included "
+        "sources by each interpreter, absent from some installations"
+    ),
+    "native-libraries": (
+        "the native extension and the libraries a wheel repair bundles "
+        "(.so, .pyd, .dylib, .dll, .dylibs/): built per target; the native "
+        "build enters the identity by its build-input digest instead"
+    ),
+    "sdk-build-products": (
+        "_sdk/ except its Python modules: the C, C++, Fortran and Rust "
+        "client SDK a wheel stages (headers, bindings, the static archive "
+        "of the target and its compressed form, link.json and metadata.json "
+        "naming the target); read by client builds and the SDK report, "
+        "never by the code that forms a cached result"
+    ),
+    "build-record": (
+        "_build_info.json: the record of one installation (its source "
+        "revision, location and native digest); the package version and the "
+        "native digest enter the caches' keys on their own"
+    ),
+    "type-information": (
+        "py.typed and .pyi stubs: read by type checkers only; a wheel adds "
+        "the native module's stub"
+    ),
+    "examples-and-reports": (
+        "_examples/, _profiling_campaign/ and _performance_report/: the "
+        "example cards and scripts, the profiling campaign and the "
+        "performance-report runtime a wheel stages; read by the example "
+        "and report commands only, never imported by the code that forms a "
+        "model, an artifact or a cache entry"
+    ),
+}
+_NATIVE_LIBRARY_SUFFIXES = frozenset({".so", ".pyd", ".dylib", ".dll"})
+_REPORT_DIRECTORIES = frozenset(
+    {"_examples", "_profiling_campaign", "_performance_report"}
+)
+
+
+def package_file_class(relative: str) -> str | None:
+    """The role of the package file at ``relative`` (POSIX path below the
+    package directory) in the code identity: ``"code"`` for an included
+    file, the name of its declared class (``_DECLARED_CLASSES``) otherwise,
+    ``None`` for a file of no known kind (left out; the closure test fails
+    on it)."""
+
+    parts = tuple(relative.split("/"))
+    name = parts[-1]
+    suffix = name[name.rfind(".") :] if "." in name[1:] else ""
+    if parts[0] == "assets":
+        return "shipped-assets"
+    if "__pycache__" in parts or suffix in {".pyc", ".pyo"}:
+        return "byte-compiled"
+    if (
+        ".dylibs" in parts
+        or suffix in _NATIVE_LIBRARY_SUFFIXES
+        or ".so." in name  # a versioned shared library (libgmp.so.10)
+    ):
+        return "native-libraries"
+    if parts[0] == "_sdk" and suffix != ".py":
+        return "sdk-build-products"
+    if parts == ("_build_info.json",):
+        return "build-record"
+    if name == "py.typed" or suffix == ".pyi":
+        return "type-information"
+    if parts[0] in _REPORT_DIRECTORIES:
+        return "examples-and-reports"
+    if suffix == ".py":
+        return "code"
+    directory = "/".join(parts[:-1])
+    if any(directory == root and suffix == kind for root, kind in _CODE_DATA):
+        return "code"
+    return None
+
+
+def logical_files(
+    root: Path, *, skip: frozenset[str] = frozenset()
+) -> list[tuple[str, Path]]:
+    """Every regular file below the directory ``root``, each under its
+    logical path (POSIX, relative to ``root``, as the code that reads it
+    names it) with the path to read it by, sorted by logical path.
+
+    Directory links are followed, so a linked directory gives the same
+    logical paths, and the same bytes, as an ordinary one; a directory that
+    is already an ancestor on the walk (a link cycle) is not entered again.
+    Directories named in ``skip`` are not entered."""
+
+    found: list[tuple[str, Path]] = []
+
+    def walk(
+        directory: Path, prefix: str, ancestors: frozenset[tuple[int, int]]
+    ) -> None:
+        status = directory.stat()
+        identity = (status.st_dev, status.st_ino)
+        if identity in ancestors:
+            return
+        ancestors = ancestors | {identity}
+        with os.scandir(directory) as entries:
+            listed = sorted(entries, key=lambda entry: entry.name)
+        for entry in listed:
+            path = directory / entry.name
+            relative = f"{prefix}{entry.name}"
+            try:
+                if entry.is_dir(follow_symlinks=True):
+                    if entry.name not in skip:
+                        walk(path, f"{relative}/", ancestors)
+                elif entry.is_file(follow_symlinks=True):
+                    found.append((relative, path))
+            except OSError:
+                continue  # a dangling link: nothing to read
+
+    walk(Path(root), "", frozenset())
+    return sorted(found)
+
+
+def first_party_sources_sha256(root: Path | None = None) -> str:
+    """The SHA-256 of the code of the installed package (``root``, default:
+    this package's directory): every regular file the rule above includes
+    (``package_file_class`` is ``"code"``: the ``.py`` sources and the data
+    the code reads to shape a result), in the order of its path relative to
+    ``root`` (POSIX form), hashed as that path, a NUL byte, its bytes and a
+    NUL byte. Files are found by their logical paths (``logical_files``:
+    directory links followed), and only relative paths enter, so the digest
+    is the same wherever and however the package is laid out, and an edit
+    behind a directory link changes it. About 0.1 s for the whole package."""
+
+    base = (_PACKAGE_ROOT if root is None else Path(root)).resolve()
+    paths = [
+        (relative, path)
+        for relative, path in logical_files(base)
+        if package_file_class(relative) == "code"
+    ]
+    digest = hashlib.sha256()
+    for relative, path in sorted(paths):
+        digest.update(relative.encode("utf-8") + b"\0")
+        digest.update(path.read_bytes() + b"\0")
+    return digest.hexdigest()
+
+
+def _loaded_native_build_inputs_sha256() -> str:
+    """The build-input digest the loaded native module reports
+    (``pyamplicol._rusticol.native_build_inputs_sha256``), ``"unavailable"``
+    when no native module loads."""
+
+    try:
+        native = importlib.import_module("pyamplicol._rusticol")
+        reported = native.native_build_inputs_sha256()
+    except (ImportError, AttributeError, OSError):
+        return "unavailable"
+    return str(reported)
+
+
+@functools.cache
+def _code_identity_values() -> tuple[str, str]:
+    return first_party_sources_sha256(), _loaded_native_build_inputs_sha256()
+
+
+def code_identity() -> dict[str, str]:
+    """The identity of the code that formed a cached result: the digest of
+    the package's code (``first_party_sources_sha256``: its Python sources
+    and the data they read to shape a result, by the rule above) and the
+    loaded native module's build-input digest (a digest of the native
+    build's checked-in inputs: sources, lock file, toolchain pin and build
+    configuration, with no target, host or path). Both are the same on
+    every target built from the same sources, so a compiled model saved on
+    one platform is read on another. The one definition the model cache,
+    the counterterm-lowering cache and the loop-preparation cache key their
+    entries on (``models.loading._compiler_code_identity``,
+    ``loops.preparation_cache.code_identity``): an entry formed by other
+    code, an edit of any included file or another native build, is a miss.
+    Formed once per process (``_code_identity_values``)."""
+
+    sources, native = _code_identity_values()
+    return {"sources_sha256": sources, "native_build_inputs_sha256": native}
+
+
 __all__ = [
     "COMPILED_COLOR_CONTRACTION_WALSH_C2K_CAPABILITY",
     "COMPILED_COLOR_CONTRACTION_WALSH_CAPABILITY",
@@ -1142,6 +1402,7 @@ __all__ = [
     "COMPILED_PLANE_ARENA_RUNTIME_CAPABILITY",
     "COMPILED_PLANE_DIRECT_APPLICATION_ABI",
     "COMPILED_RUNTIME_SELECTORS_CAPABILITY",
+    "COMPILED_ZERO_COLOR_FLOWS_CAPABILITY",
     "C_ABI_VERSION",
     "EAGER_DAG_F64_RUNTIME_CAPABILITY",
     "EAGER_DIRECT_ARENA_RUNTIME_CAPABILITY",
@@ -1159,6 +1420,7 @@ __all__ = [
     "ON_THE_FLY_RUNTIME_CAPABILITY",
     "PROCESS_ARTIFACT_SCHEMA_VERSION",
     "PYTHON_API_VERSION",
+    "QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY",
     "RECURRENCE_BUILDER_INPUT_ABI",
     "RECURRENCE_COLOR_RUNTIME_CAPABILITY",
     "RECURRENCE_DIRECT_ARENA_RUNTIME_CAPABILITY",
@@ -1166,6 +1428,9 @@ __all__ = [
     "RECURRENCE_DIRECT_BINDING_ABI",
     "RECURRENCE_DIRECT_TEMPLATE_ABI",
     "RECURRENCE_HELICITY_SELECTOR_COMPANION_RUNTIME_CAPABILITY",
+    "RECURRENCE_SELECTOR_ONLY_FC_RUNTIME_CAPABILITY",
+    "RECURRENCE_PATTERN_RESOLVED_COMPANION_RUNTIME_CAPABILITY",
+    "RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY",
     "RECURRENCE_PLAN_ABI",
     "RECURRENCE_RUNTIME_LAYOUT_ABI",
     "RUNTIME_PHYSICS_SCHEMA_VERSION",
@@ -1182,6 +1447,10 @@ __all__ = [
     "active_native_source_identity",
     "active_source_checkout",
     "active_source_revision",
+    "code_identity",
+    "first_party_sources_sha256",
+    "logical_files",
+    "package_file_class",
     "package_version",
     "verify_native_module",
 ]

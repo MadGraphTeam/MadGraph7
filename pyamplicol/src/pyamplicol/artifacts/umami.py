@@ -6,19 +6,24 @@ Other equivalences require generation certificates or exact structural keys;
 equal masses or parameter defaults are not a proof. The exception is the
 explicit ``--flavor-blind`` assumption: its ungenerated group members are
 exported through their representative's runtime and recorded in
-``grouping.assumptions``. Integration multiplicities live in the JSON, not in
-the C provider.
+``grouping.assumptions``. Flavour-union members are evaluated through their
+template's runtime as assignments (``Runtime.evaluate_assignments``), which
+sum only their own pairing patterns. Integration multiplicities live in the
+JSON, not in the C provider.
 """
 
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import math
 from collections.abc import Mapping, Sequence
 from contextlib import suppress
 from dataclasses import dataclass
+from fractions import Fraction
 from itertools import combinations_with_replacement, islice, permutations
+from operator import itemgetter
 from typing import TYPE_CHECKING, Any
 
 from .api_bundle import ApiBundlePayload
@@ -52,6 +57,10 @@ class UmamiProcessInput:
     # Ungenerated group members evaluated through this process's runtime:
     # ME_member(p) = factor * ME_this(q) with q[r] = p[permutation[r]].
     group_members: tuple[GroupMember, ...] = ()
+    # Pattern count of a flavour-union template (its pattern table), if known.
+    union_pattern_count: int | None = None
+    # Its (fundamental, antifundamental) slot pairs per pattern, if known.
+    union_pattern_pairs: Sequence[Sequence[Sequence[int]]] | None = None
 
 
 def _records(value: Any) -> list[Mapping[str, Any]]:
@@ -161,6 +170,58 @@ def _word(sector: Mapping) -> tuple[int, ...]:
     )
 
 
+def _closed_traces(sector: Mapping | None) -> tuple[tuple[int, ...], ...]:
+    """The oriented closed gluon traces of a ``"lines-and-traces"`` sector."""
+
+    if sector is None:
+        return ()
+    return tuple(
+        tuple(int(label) for label in trace)
+        for trace in sector.get("closed_traces", ())
+    )
+
+
+def _sector_flow_id(sector: Mapping) -> str:
+    """The native flow ID of a colour-sector record: its open-line word, then
+    ``|`` and each closed trace (``physics_metadata._sector_color_id``)."""
+
+    word = _word(sector)
+    traces = _closed_traces(sector)
+    if not traces:
+        return _flow_id(word)
+    return (
+        "flow:"
+        + ",".join(str(label) for label in word)
+        + "".join("|" + ",".join(str(label) for label in trace) for trace in traces)
+    )
+
+
+def _member_label(external, relation, labels, label: int) -> int:
+    """The member's external label of representative label ``label``."""
+
+    return int(external[relation[labels[label]]]["label"])
+
+
+def _relabelled_flow_id(
+    word: Sequence[int], traces: Sequence[Sequence[int]], relabel
+) -> str:
+    """The flow ID after a leg relabelling; each closed trace starts at its
+    smallest label, the traces in the order of their first labels."""
+
+    mapped = [int(relabel(label)) for label in word]
+    rotated = []
+    for trace in traces:
+        labels = [int(relabel(label)) for label in trace]
+        start = labels.index(min(labels))
+        rotated.append(labels[start:] + labels[:start])
+    rotated.sort()
+    return (
+        "flow:"
+        + ",".join(str(label) for label in mapped)
+        + "".join("|" + ",".join(str(label) for label in trace) for trace in rotated)
+    )
+
+
 def _permutation(values: Sequence[int], count: int) -> tuple[int, ...]:
     result = tuple(int(i) for i in values)
     if sorted(result) != list(range(count)):
@@ -168,19 +229,52 @@ def _permutation(values: Sequence[int], count: int) -> tuple[int, ...]:
     return result
 
 
+def _side_signs(permutation: Sequence[int], incoming: int) -> tuple[int, ...]:
+    """-1 where runtime slot ``r`` and input leg ``permutation[r]`` lie on
+    different sides of the ``>`` (both processes have ``incoming`` initial legs)."""
+    return tuple(
+        -1 if (slot < incoming) != (leg < incoming) else 1
+        for slot, leg in enumerate(permutation)
+    )
+
+
+def _signed(values: Sequence[int], signs: Sequence[int] | None) -> list[int]:
+    if signs is None:
+        return list(values)
+    return [s * v for s, v in zip(signs, values, strict=True)]
+
+
 def _member_permutation(
-    member: GroupMember, count: int, incoming: int
-) -> tuple[int, ...]:
-    """The ``representative leg -> member leg`` map; incoming swaps are allowed."""
+    member: GroupMember, count: int, incoming: int, resonant: bool = False
+) -> tuple[tuple[int, ...], tuple[int, ...] | None, tuple[int, ...] | None]:
+    """The ``representative leg -> member leg`` map, with the momentum and
+    helicity signs (sigma, rho) of a crossed flavour-union member, else None.
+    Incoming swaps are allowed; side changes only for a crossed member."""
     permutation = _permutation(member.permutation, count)
-    if len(member.pdgs) != count or any(
-        (leg < incoming) != (target < incoming)
-        for leg, target in enumerate(permutation)
+    sigma = member.crossing_momentum_signs
+    if len(member.pdgs) != count or (
+        sigma is None
+        and any(
+            (leg < incoming) != (target < incoming)
+            for leg, target in enumerate(permutation)
+        )
     ):
         raise ValueError(
             f"UMAMI group member {member.process_id!r} must keep initial legs initial"
         )
-    return permutation
+    if sigma is None:
+        return permutation, None, None
+    name = f"UMAMI crossed flavour-union member {member.process_id!r}"
+    if member.patterns is None or member.conjugated:
+        raise ValueError(f"{name} must be an unconjugated union member")
+    if member.initial_count != incoming or tuple(sigma) != _side_signs(
+        permutation, incoming
+    ):
+        raise ValueError(f"{name} has momentum signs that disagree with its legs")
+    if resonant:
+        # stage 1: the resonance legs are not relabelled across the sides
+        raise ValueError(f"{name} has a template with s-channel resonances")
+    return permutation, tuple(sigma), tuple(member.crossing_helicity_signs)
 
 
 def _color_flow(
@@ -198,7 +292,10 @@ def _color_flow(
         if p["role"] == "initial" and abs(representation) == 3:
             representation = -representation
         roles[label] = representation
-    colored = [int(label) for label in word if roles[int(label)] != 1]
+    traces = _closed_traces(sector)
+    colored = [int(label) for label in word if roles[int(label)] != 1] + [
+        label for trace in traces for label in trace
+    ]
     if set(colored) != {label for label, rep in roles.items() if rep != 1}:
         raise ValueError("UMAMI LC word must contain every coloured external leg once")
     if len(colored) != len(set(colored)):
@@ -209,7 +306,7 @@ def _color_flow(
         )
     result = [[0, 0] for _ in external]
     edge = 501
-    if sector is not None and sector.get("kind") == "open-lines":
+    if sector is not None and sector.get("kind") in ("open-lines", "lines-and-traces"):
         lines = _records(sector.get("open_color_lines"))
         chains = [
             [
@@ -219,7 +316,9 @@ def _color_flow(
             ]
             for line in lines
         ]
-        flattened = [label for chain in chains for label in chain]
+        flattened = [label for chain in chains for label in chain] + [
+            label for trace in traces for label in trace
+        ]
         if sorted(flattened) != sorted(colored):
             raise ValueError("UMAMI colour-sector lines do not cover the LC word")
         for chain in chains:
@@ -237,6 +336,18 @@ def _color_flow(
                 edge += 1
             result[labels[chain[-1]]][1] = edge
             edge += 1
+        # Each oriented closed trace is its own cycle of disjoint tags, the
+        # last gluon wrapping onto the first (a gluon's anticolour is the
+        # colour of the gluon before it, as along an open chain).
+        for trace in traces:
+            if any(roles[label] != 8 for label in trace):
+                raise ValueError("UMAMI closed colour traces must hold gluons only")
+            for index, label in enumerate(trace):
+                result[labels[label]] = [
+                    edge + index,
+                    edge + (index - 1) % len(trace),
+                ]
+            edge += len(trace)
     elif colored and all(roles[label] == 8 for label in colored):
         for index, label in enumerate(colored):
             result[labels[label]] = [edge + index, edge + (index - 1) % len(colored)]
@@ -270,6 +381,81 @@ def _color_flow(
     return result
 
 
+def _picker(indices):
+    """The tuple of the values at ``indices`` of a sequence (an itemgetter)."""
+    if len(indices) == 1:
+        index = indices[0]
+        return lambda values: (values[index],)
+    return itemgetter(*indices)
+
+
+def _product_columns(vectors):
+    """The sorted value set of each slot if the distinct helicity ``vectors``
+    are their Cartesian product, else None: a slot map then acts on the set
+    through its columns alone."""
+    vectors = [tuple(v) for v in vectors]
+    if not vectors or len(set(map(len, vectors))) != 1:
+        return None
+    if len(set(vectors)) != len(vectors):
+        return None
+    columns = [tuple(sorted(set(column))) for column in zip(*vectors, strict=True)]
+    return columns if math.prod(map(len, columns)) == len(vectors) else None
+
+
+class _HelicityDomains:
+    """The helicity domains of a source by candidate order (see _identical_orbit),
+    each sorted once: for a product set by the columns it picks."""
+
+    def __init__(self, helicities, interned=None):
+        self.values = [h["values"] for h in helicities]
+        self.columns = _product_columns(self.values)
+        self.interned = interned
+        self.cache: dict[tuple, tuple] = {}
+
+    def __call__(self, candidate):
+        columns = self.columns
+        key = (
+            tuple(candidate)
+            if columns is None
+            else tuple([columns[slot] for slot in candidate])
+        )
+        domain = self.cache.get(key)
+        if domain is None:
+            domain = tuple(sorted(map(_picker(candidate), self.values)))
+            # one object per distinct domain (orbit keys are held to the end)
+            if self.interned is not None:
+                domain = self.interned.setdefault(domain, domain)
+            self.cache[key] = domain
+        return domain
+
+
+def _replay_keeps_signs(
+    permutation: Sequence[int],
+    pattern_pairs: Sequence[Sequence[Sequence[int]]],
+    patterns: Sequence[int],
+    signs: Sequence[int],
+) -> bool:
+    """Whether slot map ``permutation`` takes each selected pattern's endpoint
+    pairs ``(f, a) -> (permutation[f], permutation[a])`` to a selected pattern
+    of the same sign."""
+
+    index = {
+        frozenset((int(f), int(a)) for f, a in pairs): pattern
+        for pattern, pairs in enumerate(pattern_pairs)
+    }
+    selected = dict(zip(patterns, signs, strict=True))
+    for pattern, sign in selected.items():
+        image = index.get(
+            frozenset(
+                (permutation[int(f)], permutation[int(a)])
+                for f, a in pattern_pairs[pattern]
+            )
+        )
+        if image is None or selected.get(image) != sign:
+            return False
+    return True
+
+
 def _safe_replay(process: UmamiProcessInput) -> dict[str, tuple[str, tuple[int, ...]]]:
     """Convert certified label maps; weights may fold reflection, not one flow."""
     physics = process.physics
@@ -290,6 +476,7 @@ def _safe_replay(process: UmamiProcessInput) -> dict[str, tuple[str, tuple[int, 
     sectors = {int(s["id"]): s for s in process.color_sectors}
     sector_flow_ids = {_flow_id(_word(s)) for s in sectors.values()}
     helicities = {tuple(h["values"]) for h in _records(physics.get("helicities"))}
+    columns = _product_columns(helicities)
     for partition in _records(certificate.get("partitions")):
         if (partition.get("proof") or {}).get("status") != "proven":
             continue
@@ -316,7 +503,11 @@ def _safe_replay(process: UmamiProcessInput) -> dict[str, tuple[str, tuple[int, 
                 perm[i] != i for i, p in enumerate(external) if p["role"] == "initial"
             ):
                 continue
-            if {tuple(h[i] for i in perm) for h in helicities} != helicities:
+            if (
+                any(columns[p] != columns[i] for i, p in enumerate(perm))
+                if columns is not None
+                else set(map(_picker(perm), helicities)) != helicities
+            ):
                 continue
             word = _word(sector)
             target_ids = [_flow_id(word)]
@@ -567,7 +758,8 @@ class _InternTable(list):
 
 def _frozen(value: Any) -> Any:
     if isinstance(value, list | tuple):
-        return tuple(_frozen(v) for v in value)
+        # no call per scalar: the tables hold millions of them at 6j
+        return tuple([_frozen(v) if isinstance(v, list | tuple) else v for v in value])
     return value
 
 
@@ -580,7 +772,61 @@ def _intern(table: _InternTable, value: Any) -> int:
     return index
 
 
-def _identical_orbit(order, flow, pdgs, incoming, helicities, word_size):
+def _intern_rows(table: _InternTable, rows: list) -> int:
+    """_intern of a list of flat rows of scalars (its key, as _frozen gives it)."""
+    key = tuple(map(tuple, rows))
+    index = table.positions.get(key)
+    if index is None:
+        index = table.positions[key] = len(table)
+        table.append(rows)
+    return index
+
+
+def _intern_vector(table: _InternTable, values: list) -> int:
+    """_intern of a flat list (its key is the tuple, as _frozen gives it)."""
+    key = tuple(values)
+    index = table.positions.get(key)
+    if index is None:
+        index = table.positions[key] = len(table)
+        table.append(values)
+    return index
+
+
+def _mapping_columns(mappings):
+    """The (representative id, coefficient, structural zero) columns of ``mappings``."""
+    return (
+        [m["representative_id"] for m in mappings],
+        [m["coefficient"] for m in mappings],
+        [m["structural_zero"] for m in mappings],
+    )
+
+
+def _intern_mappings(data, mappings, helicities, columns=None) -> int:
+    """The index in ``data["helicity_mappings"]`` of ``mappings`` with their
+    helicities replaced by ``helicities`` (built only when new): one column per
+    field, representative ids by index into ``data["helicity_ids"]`` (schema 6).
+    ``columns``: their _mapping_columns, if known."""
+    table = data["helicity_mappings"]
+    if len(helicities) != len(mappings):
+        raise ValueError("UMAMI helicity mappings and helicities differ in length")
+    key = tuple(zip(helicities, *(columns or _mapping_columns(mappings)), strict=True))
+    index = table.positions.get(key)
+    if index is None:
+        index = table.positions[key] = len(table)
+        table.append({
+            "helicity": list(helicities),
+            "representative": [
+                _intern(data["helicity_ids"], m["representative_id"]) for m in mappings
+            ],
+            "coefficient": [m["coefficient"] for m in mappings],
+            "structural_zero": [m["structural_zero"] for m in mappings],
+        })
+    return index
+
+
+def _identical_orbit(
+    order, flow, pdgs, incoming, helicities, word_size, domains=None, domain_of=None
+):
     """An oriented physical colour tensor modulo identical outgoing labels.
 
     Equal keys induce the explicit bijection between the two complete orders.
@@ -604,11 +850,8 @@ def _identical_orbit(order, flow, pdgs, incoming, helicities, word_size):
             tuple(directed_edges),
         )
 
-    def helicity_domain(candidate):
-        return tuple(
-            sorted(tuple(h["values"][slot] for slot in candidate) for h in helicities)
-        )
-
+    # ``domain_of``: the source's _HelicityDomains, shared by its colours
+    helicity_domain = domain_of or _HelicityDomains(helicities, domains)
     starts = [0]
     if flow is not None and word_size:
         # Undo incoming crossing to identify oriented open-line starts from
@@ -652,12 +895,62 @@ def _add_terms(entry, terms):
             existing["factor"] += term["factor"]
 
 
-def _exported_entry(data, relabel, member, contribution, helicity_groups, mappings):
+def _exported_helicities(data, relabel, helicity_groups, mappings, cache):
+    """The indices of the relabelled helicity groups and mappings of a source,
+    once per relabelling in ``cache``."""
+    if None not in cache:
+        # the distinct helicities of the source, and the groups and mappings by them
+        positions: dict[tuple, int] = {}
+        for group in helicity_groups.values():
+            for values in group:
+                positions.setdefault(tuple(values), len(positions))
+        for mapping in mappings:
+            positions.setdefault(tuple(mapping["helicity"]), len(positions))
+        cache[None] = (
+            list(positions),
+            [[positions[tuple(v)] for v in g] for g in helicity_groups.values()],
+            [positions[tuple(m["helicity"])] for m in mappings],
+            _mapping_columns(mappings),
+        )
+    key = tuple(relabel)
+    if key not in cache:
+        vectors, group_positions, mapping_positions, columns = cache[None]
+        table = data["helicities"]
+        inverse = [0] * len(relabel)
+        for slot, target in enumerate(relabel):
+            inverse[target] = slot
+        # interned in the order of the groups, then of the mappings
+        indices = []
+        for vector in map(_picker(inverse), vectors):
+            index = table.positions.get(vector)
+            if index is None:
+                index = table.positions[vector] = len(table)
+                table.append(list(vector))
+            indices.append(index)
+        groups = [[indices[k] for k in group] for group in group_positions]
+        cache[key] = (
+            _intern_rows(data["helicity_groups"], groups),
+            _intern_mappings(
+                data, mappings, [indices[k] for k in mapping_positions], columns
+            ),
+        )
+    return cache[key]
+
+
+def _exported_entry(
+    data, relabel, member, contribution, helicity_groups, mappings, cache
+):
     """An exported contribution with its final-state legs relabelled; its
-    ``multichannels`` are filled in by _group_phasespace_channels."""
+    ``multichannels`` are filled in by _group_phasespace_channels. ``cache``
+    holds the helicities of the source per relabelling."""
     pdgs, order, flow, runtime = contribution
+    helicities, mappings_index = _exported_helicities(
+        data, relabel, helicity_groups, mappings, cache
+    )
     color_index = (
-        None if flow is None else _intern(data["color_flows"], _relabelled(flow, relabel))
+        None
+        if flow is None
+        else _intern_rows(data["color_flows"], _relabelled(flow, relabel))
     )
     entry_runtime = _relabelled_runtime(runtime, relabel)
     if color_index is not None:
@@ -665,25 +958,18 @@ def _exported_entry(data, relabel, member, contribution, helicity_groups, mappin
     return {
         "matrix_elements": [
             {
-                "pdg_ids": _intern(data["pdg_ids"], _relabelled(list(pdgs), relabel)),
+                "pdg_ids": _intern_vector(
+                    data["pdg_ids"], _relabelled(list(pdgs), relabel)
+                ),
                 "factor": 1.0,
             }
         ],
-        "color_order": _intern(data["color_orders"], [relabel[slot] for slot in order]),
+        "color_order": _intern_vector(
+            data["color_orders"], [relabel[slot] for slot in order]
+        ),
         "color_flows": color_index,
-        "helicities": [
-            [_intern(data["helicities"], _relabelled(v, relabel)) for v in group]
-            for group in helicity_groups.values()
-        ],
-        "helicity_mappings": [
-            {
-                **mapping,
-                "helicity": _intern(
-                    data["helicities"], _relabelled(mapping["helicity"], relabel)
-                ),
-            }
-            for mapping in mappings
-        ],
+        "helicities": helicities,
+        "helicity_mappings": mappings_index,
         "runtime": entry_runtime,
         "members": [] if member is None else [member],
         "multichannels": [],
@@ -775,6 +1061,8 @@ def _merge_flavour_orbits(data):
                 runtime["color_index"],
                 tuple(runtime["permutation"]),
                 runtime["factor"],
+                runtime.get("_assignment_class"),
+                tuple(runtime.get("momentum_signs", ())),
                 tuple(data["pdg_ids"][next(iter(pdgs))][:incoming]),
                 tuple(entry["multichannels"]),
             )
@@ -796,20 +1084,58 @@ def _merge_flavour_orbits(data):
     data["channels"] = [c for c in data["channels"] if c["processes"]]
 
 
+def _canonical_order(data):
+    """Order entries, their terms and members by physical content, so that the
+    exported order does not depend on how sources were grouped or unions formed."""
+    pdgs = data["pdg_ids"]
+
+    def flow(index):
+        return () if index is None else _frozen(data["color_flows"][index])
+
+    for channel in data["channels"]:
+        for entry in channel["processes"]:
+            entry["matrix_elements"].sort(key=lambda t: tuple(pdgs[t["pdg_ids"]]))
+            entry["members"].sort(
+                key=lambda m: (tuple(m["pdgs"]), flow(m["color_flows"]))
+            )
+        channel["processes"].sort(
+            key=lambda e: (
+                tuple(pdgs[e["matrix_elements"][0]["pdg_ids"]]),
+                flow(e["color_flows"]),
+            )
+        )
+
+
 def _export_helicities(data, runtime_helicities):
-    """Map runtime helicities to exported ones, given in the input leg order."""
+    """Map runtime helicities to exported ones, given in the input leg order
+    (a crossed member's flipped by its helicity signs rho): each runtime's
+    ``helicity_export`` is an index into ``data["helicity_exports"]``."""
     entries = [e for c in data["channels"] for e in c["processes"]]
+    # the export of a (runtime process, permutation, signs), shared by its runtimes
+    cache: dict[tuple, int] = {}
     for runtime in [e["runtime"] for e in entries] + [
         m["runtime"] for e in entries for m in e["members"]
     ]:
         permutation = runtime["permutation"]
-        exported = []
-        for values in runtime_helicities[runtime["process_index"]]:
-            ordered = [0] * len(values)
-            for runtime_leg, input_leg in enumerate(permutation):
-                ordered[input_leg] = values[runtime_leg]
-            exported.append(_intern(data["helicities"], ordered))
-        runtime["helicity_export"] = exported
+        signs = runtime.get("_helicity_signs")
+        key = (
+            runtime["process_index"],
+            tuple(permutation),
+            tuple(runtime.get("momentum_signs", ())),
+            signs,
+        )
+        if key not in cache:
+            exported = []
+            for values in runtime_helicities[runtime["process_index"]]:
+                ordered = [0] * len(values)
+                for runtime_leg, input_leg in enumerate(permutation):
+                    ordered[input_leg] = values[runtime_leg]
+                if signs is not None:
+                    for runtime_leg, input_leg in enumerate(permutation):
+                        ordered[input_leg] *= signs[runtime_leg]
+                exported.append(_intern_vector(data["helicities"], ordered))
+            cache[key] = _intern_vector(data["helicity_exports"], exported)
+        runtime["helicity_export"] = cache[key]
 
 
 def build_umami_metadata(
@@ -894,16 +1220,25 @@ def build_umami_metadata(
             helicity_domain,
         )
         home = place(signature, (process, None), masses)
+        resonant = bool(
+            process.physics.get("extensions", {}).get("s_channel_resonances")
+        )
         for member in process.group_members:
             # A member's legs carry its own masses; a member whose relabelling
             # moves unequal masses needs a provider of its own.
-            relation = _member_permutation(member, len(external), incoming)
+            relation, _, rho = _member_permutation(
+                member, len(external), incoming, resonant
+            )
             member_masses = [
                 _mass(particles[int(pdg)], parameters, process_defaults)
                 for pdg in member.pdgs
             ]
+            # a crossed member's own helicities: lambda_M[pi_r] = rho_r lambda_T[r]
             domain = tuple(
-                sorted(tuple(_relabelled(v, relation)) for v in helicity_domain)
+                sorted(
+                    tuple(_relabelled(_signed(v, rho), relation))
+                    for v in helicity_domain
+                )
             )
             place(
                 (*signature[:3], tuple(member_masses), domain),
@@ -929,9 +1264,7 @@ def build_umami_metadata(
     return tuple(documents)
 
 
-def _build_provider(
-    provider_id, sources, masses, model, particles, parameters, single
-):
+def _build_provider(provider_id, sources, masses, model, particles, parameters, single):
     first_external = _records(sources[0][0].physics["external_particles"])
     count = len(first_external)
     incoming = sum(p["role"] == "initial" for p in first_external)
@@ -944,7 +1277,8 @@ def _build_provider(
         assumptions.append(FLAVOR_BLIND_ASSUMPTION)
     data: dict[str, Any] = {
         "kind": "pyamplicol-umami-metadata",
-        "schema_version": 3,
+        # 6: interned helicity exports and columnar helicity mappings
+        "schema_version": 6,
         "provider": {
             "id": provider_id,
             "library": "libumami.so" if single else f"libumami_{provider_id}.so",
@@ -960,6 +1294,12 @@ def _build_provider(
         "color_orders": _InternTable(),
         "color_flows": _InternTable(),
         "helicities": _InternTable(),
+        # the helicity groups and mappings of the process entries, by index
+        "helicity_groups": _InternTable(),
+        "helicity_mappings": _InternTable(),
+        # the exported helicities of the runtimes, and the mappings' helicity ids
+        "helicity_exports": _InternTable(),
+        "helicity_ids": _InternTable(),
         "runtime_processes": [],
         "aliases": [],
         "xml_header": (
@@ -967,6 +1307,7 @@ def _build_provider(
         ),
     }
     structural_representatives: dict[str, dict] = {}
+    helicity_domains: dict[tuple, tuple] = {}
     orbit_entries: dict[tuple, tuple[list[tuple[dict, list[int]]], list[int], dict]] = {}
     channel_patterns: dict[tuple, list[int]] = {}
     leg_masses = data["provider"]["masses"]
@@ -1017,19 +1358,70 @@ def _build_provider(
             runtime_helicities.append([list(h["values"]) for h in helicities])
         process_index = runtime_indices[process.process_id]
         source_id, pdgs = process.process_id, process.external_pdgs
-        relation = None
+        relation = sigma = rho = None
+        # Flavour-union templates evaluate every source as an assignment: the
+        # template is 0, its union members follow in process-groups order.
+        union_ids = {
+            m.process_id: index
+            for index, m in enumerate(
+                (m for m in process.group_members if m.patterns is not None), 1
+            )
+        }
+        assignment = None
+        if union_ids:
+            if group_member is None:
+                # all patterns, as an all-same-flavour member: both merge into one entry
+                rules = process.union_pattern_count
+                assignment = (
+                    0,
+                    process.process_id,
+                    ("template",)
+                    if rules is None
+                    else (tuple(range(rules)), (1,) * rules, Fraction(1), False),
+                )
+            elif group_member.patterns is None:
+                raise ValueError(
+                    f"UMAMI flavour-union template {process.process_id!r} has the "
+                    f"non-union member {group_member.process_id!r}"
+                )
+            else:
+                assignment = (
+                    union_ids[group_member.process_id],
+                    group_member.process_id,
+                    (
+                        tuple(group_member.patterns),
+                        tuple(group_member.pattern_signs or ()),
+                        group_member.factor,
+                        group_member.conjugated,
+                    ),
+                )
+        color_axis = {
+            str(c["id"]): i
+            for i, c in enumerate(_records(physics.get("color_components")))
+        }
+        # the source's flavours in runtime slots
+        slot_pdgs = list(process.external_pdgs)
+        if group_member is not None:
+            slot_pdgs = [int(group_member.pdgs[p]) for p in group_member.permutation]
         if group_member is not None:
             # Representative leg r is the member's leg relation[r]: helicity
             # values and colour tags move with it, momenta through the runtime.
-            relation = _member_permutation(group_member, count, incoming)
+            relation, sigma, rho = _member_permutation(
+                group_member,
+                count,
+                incoming,
+                bool(physics.get("extensions", {}).get("s_channel_resonances")),
+            )
             source_id, pdgs = group_member.process_id, tuple(group_member.pdgs)
             helicities = [
-                {**h, "values": _relabelled(h["values"], relation)} for h in helicities
+                {**h, "values": _relabelled(_signed(h["values"], rho), relation)}
+                for h in helicities
             ]
         # Helicity values in the input leg order, interned per contribution
         # once its final-state legs are relabelled to the channel.
         helicity_groups: dict[str, list[list[int]]] = {}
         helicity_mappings = []
+        helicity_cache: dict[tuple, tuple] = {}
         for h in helicities:
             key = str(h.get("representative_id", h["id"]))
             helicity_groups.setdefault(key, []).append(list(h["values"]))
@@ -1042,7 +1434,11 @@ def _build_provider(
                 }
             )
         replay = _safe_replay(process)
+        domain_of = _HelicityDomains(helicities, helicity_domains)
         sectors_by_word = {_word(sector): sector for sector in process.color_sectors}
+        sectors_by_id = {
+            _sector_flow_id(sector): sector for sector in process.color_sectors
+        }
         roles = _roles(pdgs, incoming, particles)
         resonances = [
             (
@@ -1091,7 +1487,17 @@ def _build_provider(
             color_id = str(color["id"])
             contracted = process.color_accuracy != "lc"
             word = tuple(int(v) for v in color.get("word", ()))
-            order = [labels[label] for label in word]
+            sector = sectors_by_id.get(color_id, sectors_by_word.get(word))
+            traces = _closed_traces(sector)
+            if traces:
+                # The public word of a closed-trace flow lists its open-line
+                # word and then its traces (the ID's labels): take the open
+                # part from the sector.
+                word = _word(sector)
+            # A closed-trace flow orders its legs open words first, then its
+            # traces.
+            full_word = (*word, *(label for trace in traces for label in trace))
+            order = [labels[label] for label in full_word]
             order += [i for i in identity if i not in order]
             order = list(_permutation(order, count))
             flow = (
@@ -1099,29 +1505,90 @@ def _build_provider(
                 if contracted
                 else [list(pair) for pair in process.color_flows[color_id]]
                 if process.color_flows is not None
-                else _color_flow(word, external, particles, sectors_by_word.get(word))
+                else _color_flow(word, external, particles, sector)
             )
             physical_color = None if contracted else color_id
             if relation is not None:
                 # Charge conjugation reverses the word and swaps the colour
                 # and anticolour tags of every leg.
-                word_slots = [relation[slot] for slot in order[: len(word)]]
+                word_slots = [relation[slot] for slot in order[: len(full_word)]]
                 if group_member.conjugated:
                     word_slots.reverse()
                 order = word_slots + [i for i in identity if i not in word_slots]
                 if flow is not None:
                     if group_member.conjugated:
                         flow = [pair[::-1] for pair in flow]
+                    if sigma is not None:
+                        # tags reversed at template-initial slots: reverse those
+                        # of the slots that change sides, so member-initial ones
+                        flow = [
+                            pair[::-1] if sign < 0 else pair
+                            for pair, sign in zip(flow, sigma, strict=True)
+                        ]
                     flow = _relabelled(flow, relation)
-                    physical_color = _flow_id(
-                        [int(external[slot]["label"]) for slot in word_slots]
-                    )
-            color_index = None if flow is None else _intern(data["color_flows"], flow)
+                    if traces:
+                        # Conjugation reverses each trace's orientation too.
+                        member_traces = [
+                            tuple(reversed(trace)) if group_member.conjugated else trace
+                            for trace in traces
+                        ]
+                        open_word = (
+                            tuple(reversed(word)) if group_member.conjugated else word
+                        )
+                        physical_color = _relabelled_flow_id(
+                            open_word,
+                            member_traces,
+                            functools.partial(
+                                _member_label, external, relation, labels
+                            ),
+                        )
+                    else:
+                        physical_color = _flow_id(
+                            [int(external[slot]["label"]) for slot in word_slots]
+                        )
+            color_index = (
+                None if flow is None else _intern_rows(data["color_flows"], flow)
+            )
             if flow is not None:
                 coloured_slots = [slot for slot in order if roles[slot] != 1]
                 blocks = _line_blocks(coloured_slots, roles) if coloured_slots else None
                 line_legs.update(frozenset(block) for block in blocks or ())
             rep_color, perm = replay.get(color_id, (color_id, tuple(identity)))
+            if assignment is not None and (
+                any(slot_pdgs[perm[slot]] != slot_pdgs[slot] for slot in identity)
+                or (
+                    sigma is not None
+                    and any(
+                        (relation[perm[slot]] < incoming) != (relation[slot] < incoming)
+                        for slot in identity
+                    )
+                )
+            ):
+                # A replay exchanging slots of different member flavours, or of
+                # different member sides (crossing), is no symmetry of the member:
+                # its own flow, computed by union templates.
+                if color.get("computed") is False:
+                    raise ValueError(
+                        f"UMAMI flavour-union member {source_id!r} needs the "
+                        f"uncomputed flow {color_id!r} of its template"
+                    )
+                rep_color, perm = color_id, tuple(identity)
+            if (
+                assignment is not None
+                and assignment[0]
+                and process.union_pattern_pairs is not None
+                and not _replay_keeps_signs(
+                    perm,
+                    process.union_pattern_pairs,
+                    assignment[2][0],
+                    assignment[2][1],
+                )
+            ):
+                # Signs apply as stored only if the replay fixes the selection.
+                raise ValueError(
+                    f"UMAMI flavour-union member {source_id!r}: the replay of flow "
+                    f"{color_id!r} does not map its signed pattern selection to itself"
+                )
             runtime = {
                 "process_index": process_index,
                 "process_id": process.process_id,
@@ -1130,8 +1597,16 @@ def _build_provider(
                 "permutation": list(perm),
                 "factor": 1.0,
             }
+            if assignment is not None:
+                # The runtime applies the member factor; flows are selected per point.
+                runtime.update(
+                    assignment=assignment[0],
+                    assignment_key=assignment[1],
+                    color_axis=0 if contracted else color_axis[rep_color],
+                    _assignment_class=assignment[2],
+                )
             semantic_key = (process.structural_keys or {}).get(color_id)
-            if semantic_key:
+            if semantic_key and assignment is None:
                 if semantic_key in structural_representatives:
                     runtime = dict(structural_representatives[semantic_key])
                 else:
@@ -1142,8 +1617,19 @@ def _build_provider(
                 runtime = {
                     **runtime,
                     "permutation": [relation[slot] for slot in runtime["permutation"]],
-                    "factor": runtime["factor"] * float(group_member.factor),
+                    "factor": runtime["factor"]
+                    * (1.0 if assignment is not None else float(group_member.factor)),
                 }
+                if sigma is not None:
+                    # runtime[j] = sigma_j input[permutation[j]]; rho is applied to
+                    # the exported helicities and dropped
+                    if _side_signs(runtime["permutation"], incoming) != sigma:
+                        raise ValueError(
+                            f"UMAMI crossed member {source_id!r}: the gather "
+                            "permutation disagrees with its momentum signs"
+                        )
+                    runtime["momentum_signs"] = list(sigma)
+                    runtime["_helicity_signs"] = rho
             member = {
                 "process_id": source_id,
                 "pdgs": list(pdgs),
@@ -1159,6 +1645,7 @@ def _build_provider(
                 incoming,
                 helicities,
                 len(word),
+                domain_of=domain_of,
             )
 
             orbit = (source_id, orbit_key)
@@ -1227,6 +1714,7 @@ def _build_provider(
                     (pdgs, order, flow, runtime),
                     helicity_groups,
                     helicity_mappings,
+                    helicity_cache,
                 )
                 # Its own channel first: the copy is weighted by its density
                 # over those of all its partners, in the copy's legs.
@@ -1282,7 +1770,15 @@ def _build_provider(
             )
     _group_phasespace_channels(data, selectors, phasespace_channels)
     _merge_flavour_orbits(data)
+    _canonical_order(data)
+    for entry in (e for c in data["channels"] for e in c["processes"]):
+        for runtime in [entry["runtime"], *(m["runtime"] for m in entry["members"])]:
+            runtime.pop("_assignment_class", None)
     _export_helicities(data, runtime_helicities)
+    # schema 6 runtime records may carry momentum_signs (as schema 5)
+    for entry in (e for c in data["channels"] for e in c["processes"]):
+        for runtime in [entry["runtime"], *(m["runtime"] for m in entry["members"])]:
+            runtime.pop("_helicity_signs", None)
     alpha_names = {p["alpha_s_parameter"] for p in data["runtime_processes"]}
     data["provider"]["alpha_s_parameter"] = (
         next(iter(alpha_names)) if len(alpha_names) == 1 else None
@@ -1298,7 +1794,16 @@ def _build_provider(
     )
 
     # Convert to plain lists; the interning indices are only needed while building.
-    for name in ("pdg_ids", "color_orders", "color_flows", "helicities"):
+    for name in (
+        "pdg_ids",
+        "color_orders",
+        "color_flows",
+        "helicities",
+        "helicity_groups",
+        "helicity_mappings",
+        "helicity_exports",
+        "helicity_ids",
+    ):
         data[name] = list(data[name])
     return data
 
@@ -1306,7 +1811,10 @@ def _build_provider(
 def _json_payload(path: str, value: Any) -> ApiBundlePayload:
     return ApiBundlePayload(
         path,
-        (json.dumps(value, indent=2, sort_keys=True, allow_nan=False) + "\n").encode(),
+        (
+            json.dumps(value, separators=(",", ":"), sort_keys=True, allow_nan=False)
+            + "\n"
+        ).encode(),
         "sdk-metadata",
         "application/json",
     )

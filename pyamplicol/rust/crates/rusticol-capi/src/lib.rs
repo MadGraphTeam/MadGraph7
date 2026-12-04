@@ -896,6 +896,7 @@ pub unsafe extern "C" fn rusticol_runtime_external_permutation(
 /// Writes the exact factor and charge conjugation relating the selected process to the
 /// representative that evaluates it: `ME = numerator / denominator * ME_representative`.
 /// Selections other than non-generated process-group members report `1/1` and `0`.
+/// Flavour-union members fail: they sum template patterns before squaring.
 ///
 /// # Safety
 ///
@@ -912,6 +913,12 @@ pub unsafe extern "C" fn rusticol_runtime_process_group_relation(
         let handle = unsafe { required_handle(handle) }?;
         if numerator.is_null() || denominator.is_null() {
             return Err(invalid("process-group factor output is null"));
+        }
+        if handle.runtime.flavour_union_member() {
+            return Err(RusticolError::compatibility(
+                "flavour-union members have no matrix-element relation to their template",
+            )
+            .into());
         }
         let factor = handle.runtime.process_group_factor();
         // SAFETY: The caller supplies writable storage for one u64 each.
@@ -1518,6 +1525,531 @@ pub unsafe extern "C" fn rusticol_runtime_evaluate_selected_f64(
     })
 }
 
+/// Evaluates flavour assignments of a pattern-resolved flavour-union template.
+///
+/// `momenta` are point-major in the template's slot order. Point `p` requests the
+/// assignment ids `assignment_ids[request_offsets[p]..request_offsets[p + 1]]` (at least one;
+/// duplicates repeat a row). `mode` 0 writes one total per requested row, 1 one value per
+/// physical helicity, 2 helicity-major values per (helicity, color flow). Per-point selectors
+/// follow [`rusticol_runtime_evaluate_selected_f64`]; colour indices and flow columns are the
+/// loaded runtime's (the template's execution flows), so the physical flow of a row whose
+/// assignment conjugation differs from the loaded process's is the charge conjugate (see
+/// [`rusticol_runtime_assignment_conjugated`]). A crossed assignment takes
+/// `q[r] = sigma_r * p_member[pi_r]` ([`rusticol_runtime_assignment_momentum_signs`]):
+/// energies are checked to be negative exactly where sigma_r = -1, one point requests one
+/// crossing, and helicity indices stay template axes
+/// ([`rusticol_runtime_assignment_helicity_vector`]). A single-assignment request equals
+/// the template evaluated at `sigma * p` and, for an uncrossed member, loading that member
+/// bitwise. The binary64 kinematics improvement refuses crossed assignments. Requires the
+/// `rusticol.flavour-union-assignments.v1` runtime capability (crossing: `.v2`). With mode 0
+/// and `helicity_by_point` a pattern-resolved full-colour companion runs every row, crossed or
+/// not, in one tile pass (crossed rows: `rusticol.recurrence-companion-crossing.v1`).
+///
+/// # Safety
+///
+/// A non-null `handle` must remain live and exclusively accessible during the call. Non-null
+/// arrays must reference their stated counts of readable values and `output` must reference
+/// `output_capacity` writable `f64` values that do not overlap the inputs.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rusticol_runtime_evaluate_assignments_f64(
+    handle: *mut RusticolRuntimeHandle,
+    momenta: *const c_double,
+    momentum_count: size_t,
+    point_count: size_t,
+    request_offsets: *const size_t,
+    request_offset_count: size_t,
+    assignment_ids: *const u32,
+    assignment_id_count: size_t,
+    helicity_by_point: *const u32,
+    helicity_by_point_count: size_t,
+    color_flow_by_point: *const u32,
+    color_flow_by_point_count: size_t,
+    mode: c_int,
+    output: *mut c_double,
+    output_capacity: size_t,
+) -> c_int {
+    guard(|| {
+        // SAFETY: Helpers validate all pointers and arrays.
+        let handle = unsafe { required_handle_mut(handle) }?;
+        if point_count == 0 {
+            return Err(invalid("point_count must be positive"));
+        }
+        let momenta = unsafe { read_f64_slice(momenta, momentum_count, "momenta") }?;
+        if request_offsets.is_null() || request_offset_count != point_count + 1 {
+            return Err(invalid(
+                "request_offsets must hold point_count + 1 readable values",
+            ));
+        }
+        // SAFETY: Checked non-null with the stated count.
+        let offsets = unsafe { slice::from_raw_parts(request_offsets, request_offset_count) };
+        if assignment_ids.is_null() || assignment_id_count == 0 {
+            return Err(invalid("assignment_ids must not be empty"));
+        }
+        // SAFETY: Checked non-null with the stated count.
+        let ids = unsafe { slice::from_raw_parts(assignment_ids, assignment_id_count) };
+        let helicity_by_point = unsafe {
+            read_optional_u32_slice(
+                helicity_by_point,
+                helicity_by_point_count,
+                point_count,
+                "helicity_by_point",
+            )
+        }?;
+        let color_flow_by_point = unsafe {
+            read_optional_u32_slice(
+                color_flow_by_point,
+                color_flow_by_point_count,
+                point_count,
+                "color_flow_by_point",
+            )
+        }?;
+        let mode = match mode {
+            0 => rusticol_core::AssignmentOutputMode::Total,
+            1 => rusticol_core::AssignmentOutputMode::PerHelicity,
+            2 => rusticol_core::AssignmentOutputMode::PerHelicityFlow,
+            other => return Err(invalid(format!("unknown assignment output mode {other}"))),
+        };
+        let physics = handle.runtime.process_physics()?;
+        let width = match mode {
+            rusticol_core::AssignmentOutputMode::Total => 1,
+            rusticol_core::AssignmentOutputMode::PerHelicity => physics.helicities.len(),
+            rusticol_core::AssignmentOutputMode::PerHelicityFlow => {
+                physics.helicities.len() * physics.color_components.len()
+            }
+        };
+        let required = width
+            .checked_mul(ids.len())
+            .ok_or_else(|| invalid("assignment output size overflows"))?;
+        validate_f64_output(output, output_capacity, required, "assignment output")?;
+        // SAFETY: Non-null with at least `required` writable values.
+        let output = unsafe { slice::from_raw_parts_mut(output, required) };
+        // The improvement works in the template's physical frame: never at signed momenta.
+        if kinematics_improvement::applies(handle.kinematics, handle.kinematics_binary64, true)
+            .is_some()
+            && handle.runtime.flavour_union_assignments_crossed(ids)
+        {
+            return Err(invalid(
+                "the binary64 kinematics improvement does not support crossed flavour-union assignments",
+            ));
+        }
+        let momenta = handle.improved(momenta, point_count)?;
+        handle
+            .runtime
+            .evaluate_assignments_f64_into(
+                &momenta,
+                point_count,
+                offsets,
+                ids,
+                helicity_by_point,
+                color_flow_by_point,
+                mode,
+                output,
+            )
+            .map_err(AbiError::from)
+    })
+}
+
+/// Writes the number of flavour assignments of a pattern-resolved template (the template
+/// itself is assignment 0), or 0 for other processes.
+///
+/// # Safety
+///
+/// A non-null `handle` must remain live. `count` must be writable for one `size_t`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rusticol_runtime_assignment_count(
+    handle: *const RusticolRuntimeHandle,
+    count: *mut size_t,
+) -> c_int {
+    guard(|| {
+        // SAFETY: Helpers validate pointers.
+        let handle = unsafe { required_handle(handle) }?;
+        let value = handle
+            .runtime
+            .flavour_union_assignments()
+            .map_or(0, <[_]>::len);
+        unsafe { write_size(value, count, "assignment count") }
+    })
+}
+
+fn union_assignment(
+    handle: &RusticolRuntimeHandle,
+    index: size_t,
+) -> AbiResult<&rusticol_core::NativeUnionAssignment> {
+    handle
+        .runtime
+        .flavour_union_assignments()
+        .and_then(|assignments| assignments.get(index))
+        .ok_or_else(|| invalid(format!("flavour-union assignment {index} is out of range")))
+}
+
+/// Copies the process id of one flavour assignment.
+///
+/// # Safety
+///
+/// As [`rusticol_runtime_helicity_id`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rusticol_runtime_assignment_process_id(
+    handle: *const RusticolRuntimeHandle,
+    index: size_t,
+    buffer: *mut c_char,
+    capacity: size_t,
+    required: *mut size_t,
+) -> c_int {
+    guard(|| {
+        // SAFETY: Helpers validate pointers.
+        let handle = unsafe { required_handle(handle) }?;
+        let id = union_assignment(handle, index)?.process_id.clone();
+        unsafe { write_string(&id, buffer, capacity, required) }
+    })
+}
+
+/// Copies the PDGs of one flavour assignment in its own leg order.
+///
+/// # Safety
+///
+/// As [`rusticol_runtime_helicity_vector`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rusticol_runtime_assignment_pdgs(
+    handle: *const RusticolRuntimeHandle,
+    index: size_t,
+    output: *mut i32,
+    capacity: size_t,
+    required: *mut size_t,
+) -> c_int {
+    guard(|| {
+        // SAFETY: Helpers validate pointers.
+        let handle = unsafe { required_handle(handle) }?;
+        let pdgs = &union_assignment(handle, index)?.pdgs;
+        unsafe { write_size(pdgs.len(), required, "assignment PDG count")? };
+        if output.is_null() {
+            return if capacity == 0 {
+                Ok(())
+            } else {
+                Err(invalid("assignment PDG output is null"))
+            };
+        }
+        if capacity < pdgs.len() {
+            return Err(buffer_too_small("assignment PDG capacity is too small"));
+        }
+        // SAFETY: Capacity was checked.
+        unsafe { ptr::copy_nonoverlapping(pdgs.as_ptr(), output, pdgs.len()) };
+        Ok(())
+    })
+}
+
+/// Writes 1 if a flavour assignment is the charge conjugate of the template, else 0.
+///
+/// # Safety
+///
+/// A non-null `handle` must remain live. `conjugated` must be writable for one `int`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rusticol_runtime_assignment_conjugated(
+    handle: *const RusticolRuntimeHandle,
+    index: size_t,
+    conjugated: *mut c_int,
+) -> c_int {
+    guard(|| {
+        // SAFETY: Helpers validate pointers.
+        let handle = unsafe { required_handle(handle) }?;
+        let value = c_int::from(union_assignment(handle, index)?.conjugated);
+        unsafe { write_i32(value, conjugated, "assignment conjugation") }
+    })
+}
+
+/// Copies the template-slot to assignment-leg permutation of one flavour assignment.
+///
+/// # Safety
+///
+/// As [`rusticol_runtime_external_permutation`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rusticol_runtime_assignment_permutation(
+    handle: *const RusticolRuntimeHandle,
+    index: size_t,
+    output: *mut size_t,
+    capacity: size_t,
+    required: *mut size_t,
+) -> c_int {
+    guard(|| {
+        // SAFETY: Helpers validate pointers.
+        let handle = unsafe { required_handle(handle) }?;
+        let permutation = &union_assignment(handle, index)?.permutation;
+        unsafe { write_size(permutation.len(), required, "assignment permutation length")? };
+        if output.is_null() {
+            return if capacity == 0 {
+                Ok(())
+            } else {
+                Err(invalid("assignment permutation output is null"))
+            };
+        }
+        if capacity < permutation.len() {
+            return Err(buffer_too_small(
+                "assignment permutation capacity is too small",
+            ));
+        }
+        // SAFETY: Capacity was checked and usize matches C size_t.
+        unsafe { ptr::copy_nonoverlapping(permutation.as_ptr(), output, permutation.len()) };
+        Ok(())
+    })
+}
+
+/// Writes the interned crossing id of one flavour assignment (0: uncrossed; requires
+/// `rusticol.flavour-union-assignments.v2`).
+///
+/// # Safety
+///
+/// A non-null `handle` must remain live. `crossing` must be writable for one `uint32_t`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rusticol_runtime_assignment_crossing(
+    handle: *const RusticolRuntimeHandle,
+    index: size_t,
+    crossing: *mut u32,
+) -> c_int {
+    guard(|| {
+        // SAFETY: Helpers validate pointers.
+        let handle = unsafe { required_handle(handle) }?;
+        let value = union_assignment(handle, index)?.crossing;
+        if crossing.is_null() {
+            return Err(invalid("assignment crossing is null"));
+        }
+        // SAFETY: Checked non-null.
+        unsafe { *crossing = value };
+        Ok(())
+    })
+}
+
+/// Copies `values` to a caller buffer as `int32_t`, `required` receiving the count.
+unsafe fn write_sign_vector(
+    values: &[i32],
+    output: *mut i32,
+    capacity: size_t,
+    required: *mut size_t,
+    name: &str,
+) -> AbiResult<()> {
+    unsafe { write_size(values.len(), required, name)? };
+    if output.is_null() {
+        return if capacity == 0 {
+            Ok(())
+        } else {
+            Err(invalid(format!("{name} output is null")))
+        };
+    }
+    if capacity < values.len() {
+        return Err(buffer_too_small(format!("{name} capacity is too small")));
+    }
+    // SAFETY: Capacity was checked.
+    unsafe { ptr::copy_nonoverlapping(values.as_ptr(), output, values.len()) };
+    Ok(())
+}
+
+fn assignment_crossing(
+    handle: &RusticolRuntimeHandle,
+    index: size_t,
+) -> AbiResult<&rusticol_core::NativeUnionCrossing> {
+    union_assignment(handle, index)?;
+    handle
+        .runtime
+        .flavour_union_crossing(index)
+        .ok_or_else(|| invalid(format!("flavour-union assignment {index} has no crossing")))
+}
+
+/// Copies the momentum signs sigma of one flavour assignment in template slot order
+/// (`q[r] = sigma_r * p_member[permutation[r]]`; all +1 when uncrossed; requires
+/// `rusticol.flavour-union-assignments.v2`).
+///
+/// # Safety
+///
+/// As [`rusticol_runtime_assignment_pdgs`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rusticol_runtime_assignment_momentum_signs(
+    handle: *const RusticolRuntimeHandle,
+    index: size_t,
+    output: *mut i32,
+    capacity: size_t,
+    required: *mut size_t,
+) -> c_int {
+    guard(|| {
+        // SAFETY: Helpers validate pointers.
+        let handle = unsafe { required_handle(handle) }?;
+        let signs = assignment_crossing(handle, index)?
+            .momentum_signs
+            .iter()
+            .map(|sign| i32::from(*sign))
+            .collect::<Vec<_>>();
+        unsafe {
+            write_sign_vector(
+                &signs,
+                output,
+                capacity,
+                required,
+                "assignment momentum sign",
+            )
+        }
+    })
+}
+
+/// Copies the helicity signs rho of one flavour assignment in template slot order
+/// (member helicity `lambda[permutation[r]] = rho_r * lambda_template[r]`; requires
+/// `rusticol.flavour-union-assignments.v2`).
+///
+/// # Safety
+///
+/// As [`rusticol_runtime_assignment_pdgs`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rusticol_runtime_assignment_helicity_signs(
+    handle: *const RusticolRuntimeHandle,
+    index: size_t,
+    output: *mut i32,
+    capacity: size_t,
+    required: *mut size_t,
+) -> c_int {
+    guard(|| {
+        // SAFETY: Helpers validate pointers.
+        let handle = unsafe { required_handle(handle) }?;
+        let signs = assignment_crossing(handle, index)?
+            .helicity_signs
+            .iter()
+            .map(|sign| i32::from(*sign))
+            .collect::<Vec<_>>();
+        unsafe {
+            write_sign_vector(
+                &signs,
+                output,
+                capacity,
+                required,
+                "assignment helicity sign",
+            )
+        }
+    })
+}
+
+/// Copies helicity `helicity_index` of the loaded runtime's axis in the assignment's own
+/// leg order: `output[permutation[r]] = rho_r * values[r]` (requires
+/// `rusticol.flavour-union-assignments.v2`).
+///
+/// # Safety
+///
+/// As [`rusticol_runtime_assignment_pdgs`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rusticol_runtime_assignment_helicity_vector(
+    handle: *const RusticolRuntimeHandle,
+    assignment: size_t,
+    helicity_index: size_t,
+    output: *mut i32,
+    capacity: size_t,
+    required: *mut size_t,
+) -> c_int {
+    guard(|| {
+        // SAFETY: Helpers validate pointers.
+        let handle = unsafe { required_handle(handle) }?;
+        let values = handle
+            .runtime
+            .flavour_union_assignment_helicity(assignment, helicity_index)?;
+        unsafe { write_sign_vector(&values, output, capacity, required, "assignment helicity") }
+    })
+}
+
+/// Writes the number of fermion-pairing patterns of a flavour-union template with a
+/// pattern table, else 0 (requires `rusticol.flavour-union-relabelling.v1`).
+///
+/// # Safety
+///
+/// A non-null `handle` must remain live. `count` must be writable for one `size_t`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rusticol_runtime_pattern_count(
+    handle: *const RusticolRuntimeHandle,
+    count: *mut size_t,
+) -> c_int {
+    guard(|| {
+        // SAFETY: Helpers validate pointers.
+        let handle = unsafe { required_handle(handle) }?;
+        let value = handle
+            .runtime
+            .flavour_union_pattern_pairs()
+            .map_or(0, <[_]>::len);
+        unsafe { write_size(value, count, "pattern count") }
+    })
+}
+
+/// Copies the endpoint pairs of one pattern as `(fundamental, antifundamental)` template
+/// slots, two values per pair; `required` receives the value count.
+///
+/// # Safety
+///
+/// As [`rusticol_runtime_assignment_pdgs`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rusticol_runtime_pattern_pairs(
+    handle: *const RusticolRuntimeHandle,
+    pattern: size_t,
+    output: *mut u32,
+    capacity: size_t,
+    required: *mut size_t,
+) -> c_int {
+    guard(|| {
+        // SAFETY: Helpers validate pointers.
+        let handle = unsafe { required_handle(handle) }?;
+        let pairs = handle
+            .runtime
+            .flavour_union_pattern_pairs()
+            .and_then(|patterns| patterns.get(pattern))
+            .ok_or_else(|| invalid(format!("flavour-union pattern {pattern} is out of range")))?;
+        let values = pairs.iter().flatten().copied().collect::<Vec<u32>>();
+        unsafe { write_size(values.len(), required, "pattern pair value count")? };
+        if output.is_null() {
+            return if capacity == 0 {
+                Ok(())
+            } else {
+                Err(invalid("pattern pair output is null"))
+            };
+        }
+        if capacity < values.len() {
+            return Err(buffer_too_small("pattern pair capacity is too small"));
+        }
+        // SAFETY: Capacity was checked.
+        unsafe { ptr::copy_nonoverlapping(values.as_ptr(), output, values.len()) };
+        Ok(())
+    })
+}
+
+/// Writes the id of `assignment` relabelled by a template slot symmetry `permutation`
+/// (template slot -> template slot of the same side and particle): the id evaluated at
+/// momenta `q` equals `assignment` at `q'[r] = q[permutation[r]]` (totals). Ids are
+/// interned and stay valid for the handle (requires `rusticol.flavour-union-relabelling.v1`).
+/// With `rusticol.flavour-union-relabelling.v2` a slot of a leading-colour template may also
+/// map to the opposite side with the same all-outgoing flavour where both slots may cross
+/// (Weyl fermion: image PDG -pdg; massless vector: equal PDG; not on a pure-vector template);
+/// the result is then a crossed assignment ([`rusticol_runtime_assignment_crossing`]),
+/// refused for a conjugated base and on full-colour lanes, and such a slot reads
+/// `q'[r] = -q[permutation[r]]` (a moved Weyl slot also flips its helicity label): both ids
+/// describe the same member event, each at its own signed momenta.
+///
+/// # Safety
+///
+/// A non-null `handle` must remain live and exclusively accessible during the call.
+/// `permutation` must reference `permutation_count` readable values; `relabelled` must be
+/// writable for one `uint32_t`.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn rusticol_runtime_relabel_assignment(
+    handle: *mut RusticolRuntimeHandle,
+    assignment: u32,
+    permutation: *const size_t,
+    permutation_count: size_t,
+    relabelled: *mut u32,
+) -> c_int {
+    guard(|| {
+        // SAFETY: Helpers validate pointers.
+        let handle = unsafe { required_handle_mut(handle) }?;
+        if permutation.is_null() || permutation_count == 0 || relabelled.is_null() {
+            return Err(invalid("permutation and relabelled must not be null"));
+        }
+        // SAFETY: Checked non-null with the stated count.
+        let permutation = unsafe { slice::from_raw_parts(permutation, permutation_count) };
+        let id = handle.runtime.relabel_assignment(assignment, permutation)?;
+        // SAFETY: Checked non-null.
+        unsafe { *relabelled = id };
+        Ok(())
+    })
+}
+
 /// Evaluates resolved f64 matrix elements for a batch of momentum points.
 ///
 /// # Safety
@@ -1619,7 +2151,7 @@ pub unsafe extern "C" fn rusticol_runtime_coupling_orders_json(
     }
 }
 
-/// Writes the number of squared coupling orders of a recurrence runtime.
+/// Writes the number of squared coupling orders of a recurrence, compiled or on-the-fly runtime.
 ///
 /// # Safety
 ///
@@ -2132,6 +2664,7 @@ mod tests {
                 "compiled-plane-arena-v1".to_string(),
                 "eager-direct-arena-v1".to_string(),
                 "rusticol.color-contraction.symmetric-group-fft.v1".to_string(),
+                "rusticol.color.line-trace-sectors.v1".to_string(),
                 "rusticol.compiled.color-contraction-walsh-c2k.v1".to_string(),
                 "rusticol.compiled.color-contraction-walsh.v1".to_string(),
                 "rusticol.compiled.color-topology-lanes.v1".to_string(),
@@ -2139,14 +2672,24 @@ mod tests {
                 "rusticol.compiled.helicity-primary-recurrence.v1".to_string(),
                 "rusticol.compiled.helicity-selector-union.v1".to_string(),
                 "rusticol.compiled.runtime-selectors.v1".to_string(),
+                "rusticol.compiled.zero-color-flows.v1".to_string(),
                 "rusticol.eager-runtime-layout.complex-f64.v1".to_string(),
+                "rusticol.flavour-union-assignments.v1".to_string(),
+                "rusticol.flavour-union-assignments.v2".to_string(),
+                "rusticol.flavour-union-contracted-colour.v1".to_string(),
+                "rusticol.flavour-union-relabelling.v1".to_string(),
+                "rusticol.flavour-union-relabelling.v2".to_string(),
+                "rusticol.normalization.qed-order-weights.v1".to_string(),
                 "rusticol.on-the-fly.complex-f64.v1".to_string(),
                 "rusticol.on-the-fly.contracted-color.v1".to_string(),
                 "rusticol.on-the-fly.lc-color.v1".to_string(),
                 "rusticol.recurrence-color.contracted.v1".to_string(),
                 "rusticol.recurrence-color.lc.v1".to_string(),
+                "rusticol.recurrence-companion-crossing.v1".to_string(),
                 "rusticol.recurrence-direct-arena.complex-f64.v1".to_string(),
                 "rusticol.recurrence-helicity-selector-companion.v2".to_string(),
+                "rusticol.recurrence-pattern-resolved-companion.v1".to_string(),
+                "rusticol.recurrence-selector-only-fc.v1".to_string(),
                 "symbolica.compiled-asm.complex-f64.v1".to_string(),
                 "symbolica.compiled-cpp.complex-f64.v1".to_string(),
                 "symjit.application.complex-f64.v1".to_string(),

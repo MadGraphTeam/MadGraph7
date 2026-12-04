@@ -13,6 +13,7 @@ from __future__ import annotations
 import hashlib
 import json
 import math
+import re
 from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from typing import Any, Final, Literal
@@ -31,14 +32,23 @@ RecurrenceLCFlowLayout = Literal[
     "all-flow-union",
     "contracted-color-union",
 ]
-LCColorSectorKind = Literal["singlet", "open-lines", "single-trace"]
+LCColorSectorKind = Literal["singlet", "open-lines", "single-trace", "lines-and-traces"]
 
 _LAYOUT_CODES: Final = {
     "topology-replay": 0,
     "all-flow-union": 1,
     "contracted-color-union": 2,
 }
-_SECTOR_KIND_CODES: Final = {"singlet": 0, "open-lines": 1, "single-trace": 2}
+_SECTOR_KIND_CODES: Final = {
+    "singlet": 0,
+    "open-lines": 1,
+    "single-trace": 2,
+    "lines-and-traces": 3,
+}
+_OPEN_STRING_SECTOR_KINDS: Final = frozenset({"open-lines", "lines-and-traces"})
+# Tables written only when non-empty, so that every input without the
+# structure they carry keeps the table inventory (and digest) it had before.
+_OPTIONAL_TABLES: Final = frozenset({"lc_closed_traces"})
 _REQUIRED_HEADER_DIGEST_ROLES: Final = frozenset(
     {"process", "model-catalog", "prepared-catalog", "color-plan"}
 )
@@ -48,6 +58,7 @@ _U32 = np.dtype("<u4")
 _U64 = np.dtype("<u8")
 _I32 = np.dtype("<i4")
 _ALLOWED_DTYPES = frozenset(dtype.str for dtype in (_U8, _U32, _U64, _I32))
+_LOWER_SHA256: Final = re.compile(r"[0-9a-f]{64}")
 
 
 class RecurrenceColumnarInputError(ValueError):
@@ -216,6 +227,13 @@ class RecurrencePhysicalLCSectorV1:
     singlet_source_slots: tuple[int, ...] = ()
     word_source_slots: tuple[int, ...] = ()
     support_mask: int = 0
+    closed_traces: tuple[tuple[int, ...], ...] = ()
+    """Closed adjoint traces of a ``lines-and-traces`` sector (source slots).
+
+    Each trace has at least two slots and starts at its minimum slot; the
+    traces are ordered by that first slot.  ``word_source_slots`` holds the
+    open-line word only.
+    """
 
     def __post_init__(self) -> None:
         _checked_u32(self.sector_id, "physical LC sector ID")
@@ -231,11 +249,16 @@ class RecurrencePhysicalLCSectorV1:
         _validate_u32_sequence(self.singlet_source_slots, "singlet source slots")
         _validate_u32_sequence(self.word_source_slots, "colour-word source slots")
         _validate_nonnegative_mask(self.support_mask, "LC sector support mask")
-        if self.kind == "open-lines" and not self.open_strings:
+        if (
+            self.kind in _OPEN_STRING_SECTOR_KINDS
+            and not self.open_strings
+            and not (self.kind == "lines-and-traces" and len(self.closed_traces) >= 2)
+        ):
             raise RecurrenceColumnarInputError(
-                "an open-lines LC sector must contain at least one open string"
+                f"an LC sector of kind {self.kind!r} must contain at least one "
+                "open string"
             )
-        if self.kind != "open-lines" and self.open_strings:
+        if self.kind not in _OPEN_STRING_SECTOR_KINDS and self.open_strings:
             raise RecurrenceColumnarInputError(
                 f"an LC sector of kind {self.kind!r} cannot contain open strings"
             )
@@ -246,6 +269,37 @@ class RecurrencePhysicalLCSectorV1:
         if self.kind != "single-trace" and self.trace_source_slots:
             raise RecurrenceColumnarInputError(
                 f"an LC sector of kind {self.kind!r} cannot contain a trace word"
+            )
+        if (self.kind == "lines-and-traces") != bool(self.closed_traces):
+            raise RecurrenceColumnarInputError(
+                "closed traces are required by, and allowed only in, a "
+                "lines-and-traces LC sector"
+            )
+        previous_first: int | None = None
+        for trace in self.closed_traces:
+            _validate_u32_sequence(trace, "closed-trace source slots")
+            if len(trace) < 2 or len(set(trace)) != len(trace):
+                raise RecurrenceColumnarInputError(
+                    "a closed LC trace needs at least two distinct source slots"
+                )
+            if trace[0] != min(trace):
+                raise RecurrenceColumnarInputError(
+                    "a closed LC trace must start at its minimum source slot"
+                )
+            if previous_first is not None and trace[0] <= previous_first:
+                raise RecurrenceColumnarInputError(
+                    "closed LC traces must be ordered by their first source slot"
+                )
+            previous_first = trace[0]
+        used = [
+            *self.word_source_slots,
+            *self.singlet_source_slots,
+            *(slot for trace in self.closed_traces for slot in trace),
+        ]
+        if self.closed_traces and len(set(used)) != len(used):
+            raise RecurrenceColumnarInputError(
+                "a lines-and-traces LC sector repeats a source slot across its "
+                "word, singlets and closed traces"
             )
 
 
@@ -598,6 +652,11 @@ _TABLE_SCHEMAS: Final[dict[str, tuple[_ColumnSpec, ...]]] = {
         ("process_support_mask_id", ()),
     ),
     "header_digests": (("role_string_id", ()), ("digest_id", ())),
+    "lc_closed_traces": (
+        ("sector_id", ()),
+        ("ordinal", ()),
+        ("adjoint_sequence_id", ()),
+    ),
     "lc_open_strings": (
         ("sector_id", ()),
         ("ordinal", ()),
@@ -742,12 +801,24 @@ class RecurrenceBuilderInputV1:
                 f"unsupported recurrence builder input ABI {self.abi!r}"
             )
         names = tuple(table.name for table in self.tables)
-        expected_names = tuple(sorted(_TABLE_SCHEMAS))
+        expected_names = tuple(
+            sorted(
+                name
+                for name in _TABLE_SCHEMAS
+                if name not in _OPTIONAL_TABLES or name in names
+            )
+        )
         if names != expected_names:
             raise RecurrenceColumnarInputError(
                 "recurrence columnar tables must match the sorted v2 inventory; "
                 f"got {names!r}"
             )
+        for table in self.tables:
+            if table.name in _OPTIONAL_TABLES and table.row_count == 0:
+                raise RecurrenceColumnarInputError(
+                    f"optional recurrence table {table.name!r} must be omitted "
+                    "when empty"
+                )
         self._validate_schemas()
         self._validate_catalogs()
         self._validate_references()
@@ -758,6 +829,16 @@ class RecurrenceBuilderInputV1:
             if table.name == name:
                 return table
         raise KeyError(f"recurrence builder input has no table {name!r}")
+
+    def optional_table(self, name: str) -> RecurrenceColumnarTable | None:
+        """Return an optional table, or ``None`` when the input omits it."""
+
+        if name not in _OPTIONAL_TABLES:
+            raise KeyError(f"recurrence table {name!r} is not optional")
+        for table in self.tables:
+            if table.name == name:
+                return table
+        return None
 
     @property
     def layout(self) -> RecurrenceLCFlowLayout:
@@ -966,6 +1047,29 @@ class RecurrenceBuilderInputV1:
             ),
         ):
             _validate_bounded_columns(table, columns, sequence_count)
+        closed_traces = self.optional_table("lc_closed_traces")
+        if closed_traces is not None:
+            _validate_bounded_columns(
+                closed_traces, ("adjoint_sequence_id",), sequence_count
+            )
+            _validate_bounded_columns(closed_traces, ("sector_id",), sector_count)
+            keys = tuple(
+                zip(
+                    (int(value) for value in closed_traces.column("sector_id")),
+                    (int(value) for value in closed_traces.column("ordinal")),
+                    strict=True,
+                )
+            )
+            expected_keys: list[tuple[int, int]] = []
+            for sector_id, _ordinal in keys:
+                if expected_keys and expected_keys[-1][0] == sector_id:
+                    expected_keys.append((sector_id, expected_keys[-1][1] + 1))
+                else:
+                    expected_keys.append((sector_id, 0))
+            if keys != tuple(expected_keys) or tuple(sorted(keys)) != keys:
+                raise RecurrenceColumnarInputError(
+                    "LC closed-trace rows must be ordered by sector with dense ordinals"
+                )
 
         for table, columns in (
             (self.table("header"), ("process_support_mask_id",)),
@@ -1527,6 +1631,7 @@ def build_recurrence_builder_input_v1(
                 sector.word_source_slots,
             )
         )
+        sequence_values.extend(sector.closed_traces)
         for line in sector.open_strings:
             sequence_values.extend(
                 (line.adjoint_source_slots, line.singlet_source_slots)
@@ -1579,7 +1684,7 @@ def build_recurrence_builder_input_v1(
         )
     )
     tables.append(_build_header_digests(digests, strings, digest_catalog))
-    sector_table, open_string_table = _build_sector_tables(
+    sector_table, open_string_table, closed_trace_table = _build_sector_tables(
         sectors,
         strings,
         digest_catalog,
@@ -1587,6 +1692,8 @@ def build_recurrence_builder_input_v1(
         bitsets,
     )
     tables.extend((sector_table, open_string_table))
+    if closed_trace_table is not None:
+        tables.append(closed_trace_table)
     tables.append(_build_public_flows(public_flows, strings, sequences, factor_catalog))
     tables.append(
         _build_normalization(
@@ -1798,7 +1905,7 @@ def _validate_logical_relations(
                 # process boundary validates its structural preconditions once.
                 pass
             elif sector.closure_proof_algorithm == "canonical-lc-closure-anchor-v3":
-                if sector.kind != "open-lines":
+                if sector.kind not in _OPEN_STRING_SECTOR_KINDS:
                     raise RecurrenceColumnarInputError(
                         "v3 LC closure anchoring is available only for "
                         "open-line sectors"
@@ -1893,6 +2000,10 @@ def _validate_logical_relations(
                     "singlet_source_slots": sector.singlet_source_slots,
                     "word_source_slots": sector.word_source_slots,
                 }
+                if sector.kind == "lines-and-traces":
+                    # Only the new kind binds its closed traces; every other
+                    # sector keeps the established v3 payload exactly.
+                    payload["closed_trace_source_slots"] = sector.closed_traces
                 expected_digest = hashlib.sha256(
                     json.dumps(
                         payload,
@@ -1911,6 +2022,17 @@ def _validate_logical_relations(
                 raise RecurrenceColumnarInputError(
                     "unsupported LC closure-anchor proof algorithm "
                     f"{sector.closure_proof_algorithm!r}"
+                )
+        elif sector.kind == "lines-and-traces":
+            # Two or more closed traces without an open line: v2 anchoring on
+            # the terminal endpoint of the first trace.
+            if (
+                sector.closure_proof_algorithm != "canonical-lc-closure-anchor-v2"
+                or sector.closure_source_slot != sector.closed_traces[0][-1]
+            ):
+                raise RecurrenceColumnarInputError(
+                    "a traces-only LC sector must anchor its v2 closure on the "
+                    "terminal endpoint of its first closed trace"
                 )
         elif sector.kind != "singlet":
             raise RecurrenceColumnarInputError(
@@ -1937,6 +2059,7 @@ def _validate_logical_relations(
             *sector.trace_source_slots,
             *sector.singlet_source_slots,
             *sector.word_source_slots,
+            *(slot for trace in sector.closed_traces for slot in trace),
         ]
         for line in sector.open_strings:
             referenced_slots.extend(
@@ -2196,7 +2319,11 @@ def _build_sector_tables(
     digests: _DigestCatalog,
     sequences: _U32SequenceCatalog,
     bitsets: _BitsetCatalog,
-) -> tuple[RecurrenceColumnarTable, RecurrenceColumnarTable]:
+) -> tuple[
+    RecurrenceColumnarTable,
+    RecurrenceColumnarTable,
+    RecurrenceColumnarTable | None,
+]:
     sectors = _allocate(
         len(values),
         sector_id=_U32,
@@ -2252,9 +2379,27 @@ def _build_sector_tables(
                 line.singlet_source_slots
             )
             cursor += 1
+    trace_count = sum(len(value.closed_traces) for value in values)
+    closed_traces = None
+    if trace_count:
+        traces = _allocate(
+            trace_count,
+            sector_id=_U32,
+            ordinal=_U32,
+            adjoint_sequence_id=_U32,
+        )
+        cursor = 0
+        for value in sorted(values, key=lambda item: item.sector_id):
+            for ordinal, trace in enumerate(value.closed_traces):
+                traces["sector_id"][cursor] = value.sector_id
+                traces["ordinal"][cursor] = ordinal
+                traces["adjoint_sequence_id"][cursor] = sequences.id(trace)
+                cursor += 1
+        closed_traces = _freeze_table("lc_closed_traces", traces)
     return (
         _freeze_table("physical_lc_sectors", sectors),
         _freeze_table("lc_open_strings", lines),
+        closed_traces,
     )
 
 
@@ -2616,11 +2761,7 @@ def _nonempty_text(value: str, context: str) -> str:
 
 
 def _sha256_bytes(value: str, context: str) -> bytes:
-    if (
-        not isinstance(value, str)
-        or len(value) != 64
-        or any(character not in "0123456789abcdef" for character in value)
-    ):
+    if not isinstance(value, str) or _LOWER_SHA256.fullmatch(value) is None:
         raise RecurrenceColumnarInputError(f"{context} must be a lowercase SHA-256")
     return bytes.fromhex(value)
 

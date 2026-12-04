@@ -303,6 +303,18 @@ def test_generate_post_build_validation_is_opt_in() -> None:
     assert explicit.generation.validation.post_build_validation
 
 
+def test_generate_selector_only_full_colour_is_opt_in() -> None:
+    default = parse_cli(("generate",)).resolve().effective
+    explicit = (
+        parse_cli(("generate", "--selector-only-full-colour")).resolve().effective
+    )
+    negated = parse_cli(("generate", "--no-selector-only-full-colour")).resolve()
+
+    assert not default.generation.selector_only_full_colour
+    assert explicit.generation.selector_only_full_colour
+    assert not negated.effective.generation.selector_only_full_colour
+
+
 def test_generate_defaults_to_no_numerical_current_reuse() -> None:
     config = parse_cli(("generate",)).resolve().effective
     assert config.generation.relation_discovery.mode is RelationDiscoveryMode.OFF
@@ -841,8 +853,16 @@ def test_check_takes_a_card_or_an_artifact_and_its_options(tmp_path: Path) -> No
     assert direct.check.sqrt_s is None
     energetic = parse_cli(("check", str(card), "--sqrt-s", "2500")).resolve()
     assert energetic.effective.check.sqrt_s == 2500.0
+    # --tolerance: the threshold rule's K (default None: the requested
+    # relative accuracy); a finite positive number.
+    assert direct.check.tolerance is None
+    tight = parse_cli(("check", str(card), "--tolerance", "1e-9")).resolve()
+    assert tight.effective.check.tolerance == 1e-9
+    for bad in ("0", "-1e-5", "inf", "nan"):
+        with pytest.raises(ConfigurationError, match=r"check\.tolerance"):
+            parse_cli(("check", str(card), f"--tolerance={bad}")).resolve()
     # --arbitrary-digits: the auto ladder's arbitrary-precision rung (default
-    # None: derived per row); an explicit precision runs no rung.
+    # None: twice double-double's digits); an explicit precision runs no rung.
     assert direct.check.arbitrary_digits is None
     digits = parse_cli(("check", str(artifact), "--arbitrary-digits", "48")).resolve()
     assert digits.effective.check.arbitrary_digits == 48
@@ -1021,3 +1041,16 @@ def test_profile_takes_the_measured_precisions(tmp_path, monkeypatch) -> None:
             parse_cli(
                 ("profile", "artifact", "--measured-precisions", *wrong)
             ).resolve()
+
+
+@pytest.mark.parametrize("command", ["evaluate", "profile", "check"])
+def test_reduction_target_is_an_option_of_evaluate_profile_and_check(command, tmp_path):
+    """``--reduction-target X`` is ``evaluation.reduction_target`` on the
+    three sub-commands that evaluate loops (TIRust's acceptance and NinjaRS's
+    cancellation rescue read it)."""
+
+    target = tmp_path / "artifact"
+    parsed = build_parser().parse_args(
+        (command, str(target), "--reduction-target", "1e-7")
+    )
+    assert getattr(parsed, "evaluation.reduction_target") == 1e-7

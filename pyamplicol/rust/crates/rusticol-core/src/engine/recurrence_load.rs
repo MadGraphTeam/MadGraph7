@@ -135,6 +135,19 @@ pub(super) fn load_recurrence_native_runtime(
     } else {
         None
     };
+    let metadata = &manifest.runtime_metadata;
+    let slot_crossings = external_slot_crossings(&plan, &source_domains, |slot| {
+        unit_crossing_phase(metadata, slot)
+    });
+    // Crossed entries run on a pattern-resolved companion's sources: both plans must agree.
+    let slot_crossings = match helicity_selector_companion
+        .as_ref()
+        .filter(|companion| companion.is_pattern_resolved())
+        .and_then(|companion| companion.slot_crossings.as_deref())
+    {
+        Some(companion) => combine_slot_crossings(&slot_crossings, companion),
+        None => slot_crossings,
+    };
     let loaded_backend = NativeRecurrenceDirectExecutorBackend::load_from_process_pack(
         &loaded_plan.process_executors,
         &kernel_payloads,
@@ -156,7 +169,86 @@ pub(super) fn load_recurrence_native_runtime(
         color_contraction,
         helicity_selector_companion,
     )?;
+    let mut lane = lane;
+    lane.external_slot_crossings = slot_crossings;
     Ok(LoadedRecurrenceRuntime { common, lane })
+}
+
+pub(super) struct LoadedRecurrenceSelectorRuntime {
+    pub(super) common: ExecutionRuntime,
+    pub(super) lane: RecurrenceSelectorOnlyRuntime,
+}
+
+/// Load a selector-only full-colour process (`plan: null`): the companion,
+/// its parameters and the selector-local contraction; no main Direct plan.
+pub(super) fn load_recurrence_selector_runtime(
+    artifact: &VerifiedArtifact,
+    evaluator_root: &Path,
+    manifest: &RecurrenceExecutionManifest,
+    physics: &ProcessPhysicsV1,
+) -> RusticolResult<LoadedRecurrenceSelectorRuntime> {
+    let companion = manifest
+        .helicity_selector_companion
+        .as_ref()
+        .ok_or_else(|| {
+            RusticolError::integrity("selector-only recurrence has no helicity-selector companion")
+        })?;
+    let loaded_plan = load_plan_summary(artifact, evaluator_root, manifest, &companion.plan)?;
+    let (mut common, parameter_defaults, parameter_projection, source_domains) =
+        build_common_runtime(&loaded_plan.plan, manifest, physics)?;
+    let metadata = &manifest.runtime_metadata;
+    let slot_crossings = external_slot_crossings(&loaded_plan.plan, &source_domains, |slot| {
+        unit_crossing_phase(metadata, slot)
+    });
+    validate_recurrence_companion_physics(physics)?;
+    let payload_root = recurrence_payload_root(artifact, manifest)?;
+    let kernel_payloads = artifact.evaluator_payload_store(&payload_root)?;
+    common.model_parameter_evaluator = if common
+        .model_parameters
+        .iter()
+        .any(|parameter| parameter.kind == "derived_parameter_component")
+    {
+        let (pack_bytes, mut pack, fallback_payload_root) = load_prepared_pack(artifact, manifest)?;
+        drop(pack_bytes);
+        drop(pack.recurrence_template.take());
+        drop(pack.recurrence_direct_template.take());
+        if fallback_payload_root != payload_root {
+            return Err(RusticolError::integrity(
+                "recurrence parameter fallback resolved a different prepared payload root",
+            ));
+        }
+        super::eager_load::load_prepared_model_parameter_evaluator_for_runtime(
+            &pack,
+            &common.model_parameters,
+            &kernel_payloads,
+        )?
+    } else {
+        None
+    };
+    common.refresh_derived_model_parameters()?;
+    let loaded_companion =
+        super::on_the_fly_load::load_recurrence_helicity_selector_companion_from_plan(
+            artifact,
+            manifest,
+            physics,
+            &kernel_payloads,
+            &common,
+            loaded_plan,
+        )?;
+    let contraction =
+        load_color_contraction(artifact, evaluator_root, manifest)?.ok_or_else(|| {
+            RusticolError::integrity("selector-only recurrence has no color-contraction payload")
+        })?;
+    let mut lane = RecurrenceSelectorOnlyRuntime::new(
+        loaded_companion.runtime,
+        contraction,
+        loaded_companion.backend_name,
+        parameter_defaults,
+        parameter_projection,
+        physics.helicities.len(),
+    )?;
+    lane.external_slot_crossings = slot_crossings;
+    Ok(LoadedRecurrenceSelectorRuntime { common, lane })
 }
 
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = crate::rcl_load_section!()))]
@@ -283,6 +375,8 @@ pub(super) fn load_recurrence_ready_runtime(
             ));
         }
     };
+    // The process-ready image keeps no CrossingIR phase; the source factors are checked.
+    let slot_crossings = external_slot_crossings(&plan, &source_domains, |_| true);
     let loaded_backend = NativeRecurrenceDirectExecutorBackend::load_from_process_pack(
         &loaded_primary.process_executors,
         &kernel_payloads,
@@ -320,7 +414,102 @@ pub(super) fn load_recurrence_ready_runtime(
         color_contraction,
         helicity_selector_companion,
     )?;
+    let mut lane = lane;
+    lane.external_slot_crossings = slot_crossings;
     Ok(LoadedRecurrenceRuntime { common, lane })
+}
+
+/// Per external slot, whether a flavour-union crossing may negate its momentum
+/// (stage 1): every source variant is a Weyl fermion, or a vector without a mass
+/// parameter, and every source row of the slot has the exact factor 1 (the
+/// template's crossing phase) with `unit_phase(slot)` (the particle's CrossingIR).
+pub(super) fn external_slot_crossings(
+    plan: &DirectRecurrencePlan,
+    domains: &[DirectSourceDispatchDomainSpec],
+    unit_phase: impl Fn(usize) -> bool,
+) -> Box<[NativeSlotCrossing]> {
+    let count = plan.external_source_count() as usize;
+    let mut verdicts = vec![None::<NativeSlotCrossing>; count];
+    let mut refused = vec![false; count];
+    for (row_id, row) in plan.sources().iter().enumerate() {
+        let slot = row.source_slot as usize;
+        if slot >= count {
+            continue;
+        }
+        let factor = plan.exact_factors().get(row.exact_factor_id as usize);
+        let variants = domains
+            .get(row.source_template_or_dispatch_domain as usize)
+            .map(|domain| domain.variants.as_slice())
+            .unwrap_or_default();
+        let mut row_variants = variants
+            .iter()
+            .filter(|variant| match variant.key {
+                DirectSourceDispatchKey::SpinStateClass(_) => true,
+                DirectSourceDispatchKey::RuntimeVariant { source_row_id, .. } => {
+                    source_row_id as usize == row_id
+                }
+            })
+            .peekable();
+        if factor != Some(&crate::recurrence::ExactComplexRational::ONE)
+            || row_variants.peek().is_none()
+        {
+            refused[slot] = true;
+        }
+        for variant in row_variants {
+            let verdict = match (
+                variant.template.family,
+                variant.template.mass_parameter_index,
+            ) {
+                (DirectSourceWavefunctionFamily::WeylFermion, _) => NativeSlotCrossing::WeylFermion,
+                (DirectSourceWavefunctionFamily::Vector, None) => {
+                    NativeSlotCrossing::MasslessVector
+                }
+                _ => NativeSlotCrossing::Refused,
+            };
+            match verdicts[slot] {
+                Some(previous) if previous != verdict => refused[slot] = true,
+                _ => verdicts[slot] = Some(verdict),
+            }
+        }
+    }
+    (0..count)
+        .map(|slot| match verdicts[slot] {
+            Some(verdict) if !refused[slot] && unit_phase(slot) => verdict,
+            _ => NativeSlotCrossing::Refused,
+        })
+        .collect()
+}
+
+/// The main plan's slot verdicts when the companion's agree on every slot; any
+/// disagreement refuses every slot (keeps the pure-vector guard on the main verdicts).
+pub(super) fn combine_slot_crossings(
+    main: &[NativeSlotCrossing],
+    companion: &[NativeSlotCrossing],
+) -> Box<[NativeSlotCrossing]> {
+    if main == companion {
+        main.into()
+    } else {
+        vec![NativeSlotCrossing::Refused; main.len()].into()
+    }
+}
+
+/// Whether every SourceIR template of the particle at `slot` has a unit crossing phase.
+pub(super) fn unit_crossing_phase(metadata: &RecurrenceRuntimeMetadata, slot: usize) -> bool {
+    let Some(leg) = metadata
+        .external_legs
+        .iter()
+        .find(|leg| leg.source_slot as usize == slot)
+    else {
+        return false;
+    };
+    metadata
+        .source_templates
+        .iter()
+        .filter(|source| {
+            let identity = &source.source_ir.identity;
+            identity.pdg_label == leg.outgoing_pdg || identity.anti_pdg_label == leg.outgoing_pdg
+        })
+        .all(|source| source.crossing.phase == [1.0, 0.0])
 }
 
 fn process_pack_requires_evaluator_payloads(pack: &ProcessDirectExecutorPack) -> bool {
@@ -348,6 +537,12 @@ const fn recurrence_ready_needs_evaluator_payloads(
         || has_companion
 }
 
+fn declares_line_trace_sectors(capabilities: &[String]) -> bool {
+    capabilities
+        .iter()
+        .any(|capability| capability == LINE_TRACE_COLOR_SECTORS_CAPABILITY)
+}
+
 fn validate_ready_runtime_capabilities(ready: &RecurrenceReadyExecutionV1) -> RusticolResult<()> {
     let color_capability = match ready.color_accuracy.as_str() {
         "lc" => crate::recurrence::RECURRENCE_LC_COLOR_CAPABILITY,
@@ -373,6 +568,13 @@ fn validate_ready_runtime_capabilities(ready: &RecurrenceReadyExecutionV1) -> Ru
     }
     if ready.companion.is_some() {
         expected.push(RECURRENCE_HELICITY_SELECTOR_COMPANION_RUNTIME_CAPABILITY);
+    }
+    if is_qed_order_weighted_policy(Some(ready.runtime.normalization.coupling_policy.as_str())) {
+        expected.push(QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY);
+    }
+    // Checked against the decoded plans in `load_plan_reference`.
+    if declares_line_trace_sectors(&ready.required_runtime_capabilities) {
+        expected.push(LINE_TRACE_COLOR_SECTORS_CAPABILITY);
     }
     expected.sort_unstable();
     if ready
@@ -533,8 +735,7 @@ pub(super) fn load_recurrence_exact_sections(
     Ok(NativeRecurrenceExactSections {
         process_id: manifest.key.clone(),
         strategy: plan.strategy().as_str().to_string(),
-        semantic_digest: manifest
-            .plan
+        semantic_digest: primary_plan_summary(manifest)?
             .process_binding
             .process_semantic_digest
             .clone(),
@@ -932,7 +1133,22 @@ fn load_plan(
     evaluator_root: &Path,
     manifest: &RecurrenceExecutionManifest,
 ) -> RusticolResult<LoadedRecurrencePlan> {
-    load_plan_summary(artifact, evaluator_root, manifest, &manifest.plan)
+    load_plan_summary(
+        artifact,
+        evaluator_root,
+        manifest,
+        primary_plan_summary(manifest)?,
+    )
+}
+
+/// The main schedule summary; selector-only processes have none.
+pub(super) fn primary_plan_summary(
+    manifest: &RecurrenceExecutionManifest,
+) -> RusticolResult<&RecurrencePlanSummary> {
+    manifest
+        .plan
+        .as_ref()
+        .ok_or_else(|| selector_only_unsupported("this operation"))
 }
 
 pub(super) fn load_plan_summary(
@@ -945,6 +1161,9 @@ pub(super) fn load_plan_summary(
         artifact,
         evaluator_root,
         RecurrencePlanLoadSpec {
+            line_trace_sectors_declared: declares_line_trace_sectors(
+                &manifest.required_runtime_capabilities,
+            ),
             process_key: &manifest.key,
             compiled_model_digest: &manifest.compiled_model_digest,
             recurrence_template_catalog_digest: &manifest.recurrence_template_catalog_digest,
@@ -984,6 +1203,9 @@ struct RecurrenceReadyPlanRef<'a> {
 }
 
 struct RecurrencePlanLoadSpec<'a> {
+    /// The execution declares `rusticol.color.line-trace-sectors.v1`; the
+    /// decoded plan must carry its line-trace section exactly then.
+    line_trace_sectors_declared: bool,
     process_key: &'a str,
     compiled_model_digest: &'a str,
     recurrence_template_catalog_digest: &'a str,
@@ -1219,6 +1441,9 @@ pub(super) fn load_ready_plan(
         artifact,
         evaluator_root,
         RecurrencePlanLoadSpec {
+            line_trace_sectors_declared: declares_line_trace_sectors(
+                &ready.required_runtime_capabilities,
+            ),
             process_key: &ready.key,
             compiled_model_digest: &ready.compiled_model_digest,
             recurrence_template_catalog_digest: &ready.recurrence_template_catalog_digest,
@@ -1332,6 +1557,11 @@ fn load_plan_reference(
     }
     let bytes = reader.member_bytes(RECURRENCE_DIRECT_SCHEDULE_MEMBER)?;
     let plan = decode_recurrence_direct_plan_v2(bytes)?;
+    if plan.line_trace_sectors().is_empty() == spec.line_trace_sectors_declared {
+        return Err(RusticolError::integrity(
+            "recurrence plan line-trace sectors and the declared runtime capability disagree",
+        ));
+    }
     if plan.semantic_digest().to_string()
         != spec.plan.process_binding.native_schedule_semantic_digest()
     {
@@ -1816,6 +2046,11 @@ fn apply_process_remap(
     if plan.strategy() != crate::recurrence::RecurrenceStrategy::TopologyReplay {
         return Err(RusticolError::compatibility(
             "cross-process recurrence sharing currently supports topology-replay schedules only",
+        ));
+    }
+    if plan.destination_patterns().is_pattern_resolved() {
+        return Err(RusticolError::compatibility(
+            "pattern-resolved recurrence schedules cannot be shared across processes",
         ));
     }
     if !remap.parameter_slots.changes.is_empty() {
@@ -2743,7 +2978,7 @@ impl NativeRuntime {
                 .semantic_identity()
                 .input_digest()
                 .to_string()
-                != manifest.plan.builder_input_sha256
+                != primary_plan_summary(&manifest)?.builder_input_sha256
                 || direct.direct_template_catalog_digest().to_string()
                     != manifest.direct_template_catalog_digest
                 || authenticated
@@ -3231,7 +3466,7 @@ impl NativeRuntime {
                 != recurrence_selection.process.external_pdgs
             || on_the_fly_selection.process.color_accuracy
                 != recurrence_selection.process.color_accuracy
-            || recurrence_manifest.plan.builder_input_sha256
+            || primary_plan_summary(&recurrence_manifest)?.builder_input_sha256
                 != authenticated
                     .process()
                     .semantic_identity()
@@ -3669,7 +3904,7 @@ pub(super) fn build_recurrence_ready_execution_v1(
         prepared_kernel_pack_digest: manifest.prepared_kernel_pack_digest.clone(),
         direct_template_catalog_digest: manifest.direct_template_catalog_digest.clone(),
         kernel_pack: manifest.kernel_pack.clone(),
-        primary_plan: RecurrenceReadyPlanV1::from_summary(&manifest.plan),
+        primary_plan: RecurrenceReadyPlanV1::from_summary(primary_plan_summary(manifest)?),
         runtime,
         companion,
     })
@@ -4085,6 +4320,7 @@ fn build_common_runtime(
             normalization_electroweak_coupling_power: normalization
                 .electroweak_coupling_power
                 .unwrap_or(0),
+            normalization_coupling_policy: normalization.coupling_policy.clone(),
         },
     )?;
     Ok((
@@ -4167,6 +4403,7 @@ fn build_ready_common_runtime(
                 .normalization
                 .electroweak_coupling_power
                 .unwrap_or(0),
+            normalization_coupling_policy: runtime.normalization.coupling_policy.clone(),
         },
     )?;
     Ok((
@@ -4235,6 +4472,7 @@ struct RecurrenceCommonRuntimeDefinition {
     normalization_identical_factor: f64,
     normalization_qcd_coupling_power: u64,
     normalization_electroweak_coupling_power: u64,
+    normalization_coupling_policy: String,
 }
 
 #[cfg_attr(target_vendor = "apple", unsafe(link_section = crate::rcl_load_section!()))]
@@ -4260,7 +4498,14 @@ fn assemble_common_runtime(
         normalization_identical_factor,
         normalization_qcd_coupling_power,
         normalization_electroweak_coupling_power,
+        normalization_coupling_policy,
     } = definition;
+    let mut model_parameter_values_f64 = model_parameter_values_f64;
+    let qed_order_weights = QedOrderWeights::for_policy(
+        Some(normalization_coupling_policy.as_str()),
+        &runtime_parameters,
+        &mut model_parameter_values_f64,
+    )?;
     let external_count = external_pdg_order.len();
     if plan.external_source_count() as usize != external_count
         || external_is_initial.len() != external_count
@@ -4299,6 +4544,9 @@ fn assemble_common_runtime(
         stage_count,
         amplitude_output_count,
         lc_topology_replay_enabled: false,
+        zero_color_flows_declared: false,
+        line_trace_sectors_declared: !plan.line_trace_sectors().is_empty(),
+        zero_color_indices: BTreeSet::new(),
         lc_topology_replay_mappings: Arc::new(Vec::new()),
         lc_topology_replay_public_mappings: Vec::new(),
         lc_topology_replay_routes: Vec::new(),
@@ -4342,6 +4590,7 @@ fn assemble_common_runtime(
             normalization_electroweak_coupling_power,
         )
         .map_err(|_| RusticolError::artifact("electroweak coupling power exceeds usize"))?,
+        qed_order_weights,
         model_parameters: runtime_parameters,
         model_parameter_name_to_index,
         model_parameter_runtime_slots,
@@ -4711,6 +4960,12 @@ fn direct_source_template_spec(
         .checked_mul(crossing.spin_state_factor)
         .ok_or_else(|| RusticolError::integrity("recurrence source spin state overflows"))?;
     let family = direct_source_family(&source.source_ir)?;
+    // Weyl kernels derive helicity = chirality * sgn(E): chirality must be +-1.
+    if family == DirectSourceWavefunctionFamily::WeylFermion && !matches!(chirality, 1 | -1) {
+        return Err(RusticolError::integrity(
+            "recurrence Weyl source chirality is not +1 or -1",
+        ));
+    }
     let orientation = match source.source_ir.identity.orientation {
         RecurrenceSourceOrientation::Particle => DirectSourceOrientation::Particle,
         RecurrenceSourceOrientation::Antiparticle => DirectSourceOrientation::Antiparticle,
@@ -5408,6 +5663,29 @@ mod binding_decode_tests {
             .expect_err("compact helicity must remain exact");
 
         assert!(error.to_string().contains("source helicity"));
+    }
+
+    #[test]
+    fn weyl_source_templates_refuse_a_chirality_other_than_plus_minus_one() {
+        let slots = BTreeMap::from([(
+            "MF".into(),
+            RuntimeParameterSlots {
+                real: 0,
+                imaginary: None,
+            },
+        )]);
+        for chirality in [0, 2] {
+            let mut metadata = source_domain_metadata();
+            metadata.source_templates[0].chirality = chirality;
+            let fermion = crossed_fermion(0, 1, -chirality);
+            let error =
+                build_on_the_fly_source_domains_from_specs([fermion], 4, 4, &metadata, &slots)
+                    .expect_err("Weyl chirality outside +-1");
+            assert!(
+                error.to_string().contains("chirality is not +1 or -1"),
+                "{error}"
+            );
+        }
     }
 
     #[test]

@@ -4,12 +4,13 @@
 from __future__ import annotations
 
 from collections.abc import Iterable
+from dataclasses import replace
 from typing import TYPE_CHECKING
 
 from ..api.errors import GenerationError
 from ..color.plan import GenericColorPlan, LCColorSector
 from ..models._physics_ir import ContractionIR
-from ..models.base import Model
+from ..models.base import Model, Vertex
 from ..processes.ir import CanonicalProcessIR
 from .dag_types import CurrentIndex
 
@@ -45,6 +46,91 @@ class DiracWeylClosureUnsupported(GenerationError, ValueError):
     key = "dirac-weyl-closure"
 
 
+class VertexOrientationUnavailable(GenerationError, ValueError):
+    """The compiled and eager lanes' refusal of a merge whose input order the
+    model does not provide (``key`` ``vertex-orientation-unavailable``).
+
+    The DAG compiler meets every pair of currents in both input orders and
+    looks a vertex up by its ordered inputs; the colour engine keeps one
+    order of a merge (``ColorEngine.ordered_combination_labels``). When the
+    order it keeps has no model vertex while the other order has one, the
+    term would be dropped without a trace, so the lane refuses instead. The
+    recurrence and on-the-fly lanes pair parents in both orders and are not
+    affected. Merges of a fermion with an antifermion are exempt: their
+    vertices are listed in the fermion-flow order, and the reversed order is
+    another colour term, not this one. So are vertices with an auxiliary
+    particle (a contact vertex split into two merges, whose orders are
+    decided together) and the loop-block DAG, whose colour engine keeps one
+    order of a merge by its own rules for exactly the vertices the loop model
+    lists (``ColorEngine._loop_block_trace_orientation_allowed``). A
+    ``ValueError`` as the untyped refusal its callers handle. The message
+    starts with ``key``."""
+
+    key = "vertex-orientation-unavailable"
+
+
+def _has_auxiliary_role(model: Model, particle_id: int) -> bool:
+    """Whether the model marks the particle auxiliary (a contact or
+    projection line of the DAG, not an external state); unknown is not."""
+
+    try:
+        return model.auxiliary_kind(int(particle_id)) is not None
+    except (KeyError, NotImplementedError, TypeError, ValueError):
+        return False
+
+
+def _refuse_unavailable_vertex_orientation(
+    model: Model,
+    color_engine: ColorEngine,
+    left: CurrentIndex,
+    right: CurrentIndex,
+    vertex: Vertex,
+    *,
+    color_accuracy: str,
+) -> None:
+    """Refuse a merge rejected for its input order alone.
+
+    ``vertex`` joins ``left`` and ``right`` in this order and the colour
+    engine refused the order. If the model lists the vertex with its inputs
+    exchanged, the other split of the same mask yields the term; if it does
+    not and the colour engine would keep the exchanged order, no split
+    yields it and the amplitude would silently lose it.
+    """
+
+    first, second, result = vertex.particles
+    if first == second or color_engine.builds_loop_blocks:
+        return
+    if any(_has_auxiliary_role(model, particle) for particle in vertex.particles):
+        return
+    if any(
+        candidate.particles[2] == result
+        for candidate in model.vertices_accepting(
+            second, first, color_accuracy=color_accuracy
+        )
+    ):
+        return
+    first_fermion = _known_fermion_statistics(model, first)
+    second_fermion = _known_fermion_statistics(model, second)
+    if first_fermion is None or second_fermion is None:
+        return
+    if first_fermion and second_fermion:
+        return
+    exchanged = Vertex(vertex.kind, (second, first, result), vertex.coupling)
+    if color_engine.ordered_combination_labels(right, left, exchanged) is None:
+        return
+    raise VertexOrientationUnavailable(
+        f"{VertexOrientationUnavailable.key}: the model lists vertex kind "
+        f"{vertex.kind} with inputs ({first}, {second}) -> {result} but not "
+        f"with the inputs exchanged ({second}, {first}) -> {result}, and the "
+        "colour-ordered merge of the currents with external labels "
+        f"{tuple(right.ordered_external_labels)} and "
+        f"{tuple(left.ordered_external_labels)} needs that order: the compiled "
+        "and eager lanes would drop these diagrams. Use the recurrence or "
+        "on-the-fly execution mode, or a model that lists the vertex in both "
+        "input orders"
+    )
+
+
 #: The contraction a loop Born DAG records for a Dirac current closing on a
 #: Weyl sink (``_direct_contraction_ir`` with ``loop_born``). Its bases name
 #: no propagator basis and its one component matches no fermion current, so
@@ -70,13 +156,15 @@ def _direct_contraction_ir(
 
     A fermion current whose line passed a massive fermion, an internal
     propagator or a massive external state, is a Dirac (chirality-0) current,
-    while a massless external fermion is a Weyl (chirality +-1) state. Where
-    a chiral vertex joins massive and massless fermions on one line (b -> t
-    or t -> b through a W with a massless b, nu_tau -> tau), the line's
-    current can reach a massless sink as a Dirac current. Models install no
-    Dirac-Weyl contraction, so a tree closure would silently drop its
-    diagrams (b b~ > w+ w- without the t channel, t t~ > b b~ without the W
-    exchange); a tree DAG fails closed instead
+    while a massless external fermion is a Weyl (chirality +-1) state. A
+    vertex with a single chiral projector (every W vertex, Z to neutrinos)
+    that takes such a line to a massless fermion makes it a Weyl state again
+    (the model's quantum flows, ``CompiledUFOModel._result_chiralities``), so
+    the line closes on its massless sink as any Weyl line. A vertex with both
+    chiral projections (left- and right-handed couplings) between a massive
+    and a massless fermion keeps the Dirac current, which can then reach a
+    massless sink. Models install no Dirac-Weyl contraction, so a tree
+    closure would silently drop its diagrams; a tree DAG fails closed instead
     (``DiracWeylClosureUnsupported``).
 
     A loop Born DAG (``loop_born``, ``GenericDAGCompiler`` with
@@ -113,11 +201,12 @@ def _direct_contraction_ir(
             f"particles {left.particle_id} and {right.particle_id}, external "
             f"labels {left.external_labels} and {right.external_labels}; a "
             "fermion line that joins massive and massless fermions through a "
-            "chiral vertex (a massive internal or external fermion on a line "
-            "with a massless sink) has no Dirac-Weyl closure contraction. Keep "
-            "the light fermion massive in the tree model (the default "
-            "restriction with its mass fixed to zero) or use the loop engine, "
-            "whose Born closes at a vertex"
+            "vertex with both chiral projections (left- and right-handed "
+            "couplings; a single chiral projector makes the line a Weyl state "
+            "again) has no Dirac-Weyl closure contraction. Keep the light "
+            "fermion massive in the tree model (the default restriction with "
+            "its mass fixed to zero) or use the loop engine, whose Born closes "
+            "at a vertex"
         )
     return contraction
 
@@ -348,17 +437,46 @@ def _sector_intermediate_order_words(
     representatives.  This retains the distinct cyclic classes needed by
     three or more open lines without creating duplicate physical sectors.
 
-    Non-LC recursion keeps one sector-private traversal.  For open lines this
-    is the authenticated canonical closure traversal, so intermediate currents
-    and the final sink use the same orientation without changing the public
+    Non-LC recursion keeps one sector-private traversal.  For open lines (also
+    those beside the closed traces of a lines-and-traces sector) this is the
+    authenticated canonical closure traversal, so intermediate currents and
+    the final sink use the same orientation without changing the public
     physical colour word.
     """
 
     physical_words = sector.color_words
+    if (
+        sector.kind == "lines-and-traces"
+        and len(sector.open_color_lines) > 1
+        and process is not None
+        and process.color_accuracy == "lc"
+    ):
+        # A leading-colour lines-and-traces sector is built on its own, with
+        # no block-order aliases: one traversal of its open lines does not
+        # hold every tree (three lines beside a trace lost and doubled trees).
+        # Its open lines take the compatible traversals of open-line sectors;
+        # the closed traces follow.
+        open_lines = replace(sector, kind="open-lines", closed_traces=())
+        return (
+            *_sector_intermediate_order_words(
+                open_lines, include_compatible_traversals=True, process=process
+            ),
+            *sector.closed_traces,
+        )
     if not include_compatible_traversals:
-        if sector.kind == "open-lines" and process is not None:
+        if (
+            sector.kind in {"open-lines", "lines-and-traces"}
+            and sector.open_color_lines
+            and process is not None
+        ):
+            # The open lines of a lines-and-traces sector (its first word; the
+            # closed traces follow) close on the same canonical traversal.
             canonical_word = sector.canonical_closure_traversal_word(process)
-            return (canonical_word,) if canonical_word else physical_words
+            return (
+                (canonical_word, *physical_words[1:])
+                if canonical_word
+                else physical_words
+            )
         return physical_words or sector.admissible_traversal_words
     if sector.kind != "open-lines" or not physical_words or not physical_words[0]:
         return physical_words or sector.admissible_traversal_words
@@ -415,6 +533,12 @@ def _line_local_singlet_extras_allowed(
     extra_set = set(extras)
     if not extra_set:
         return True
+    if sector.kind == "lines-and-traces":
+        # A closed trace joins an open-line current only as a whole (through
+        # the colour singlet it closed into).
+        for trace in sector.closed_traces:
+            if set(trace) <= extra_set:
+                extra_set -= set(trace)
     if sector.kind != "open-lines":
         return extra_set.issubset(set(sector.singlet_labels))
     return extra_set.issubset(set(sector.singlet_labels))
@@ -444,6 +568,32 @@ def _canonical_sink_mask(process_ir: CanonicalProcessIR, model: Model) -> int:
     if not labels:
         return 0
     return 1 << (min(labels) - 1)
+
+
+def _gluon_sink_for_colourless_sink(
+    process_ir: CanonicalProcessIR, model: Model, label: int
+) -> int:
+    """A colourless sink of a process whose colour is gluons alone closes no
+    colour: every tree joins the gluons into a colour singlet first (a
+    colourless pair turned into gluons through the singlet-gluons vertex,
+    ``Z Z > g g``), which the colour engine builds as no current. Such a
+    process closes at its first gluon instead; any other sink is kept."""
+
+    representations = {
+        leg.label: _known_color_representation(model, int(leg.outgoing_pdg))
+        for leg in process_ir.legs
+        if leg.outgoing_pdg is not None
+    }
+    if representations.get(label) not in (None, 1):
+        return label
+    coloured = [
+        leg_label
+        for leg_label, representation in representations.items()
+        if representation not in (None, 1)
+    ]
+    if not coloured or any(representations[other] != 8 for other in coloured):
+        return label
+    return min(coloured)
 
 
 def _closure_candidate_splits(
@@ -506,7 +656,11 @@ def _closure_candidate_splits(
         fallback_sink_mask = _canonical_sink_mask(process_ir, model)
         fallback_sink_labels = _mask_labels(fallback_sink_mask)
         if fallback_sink_labels:
-            sink_labels.append(fallback_sink_labels[0])
+            sink_labels.append(
+                _gluon_sink_for_colourless_sink(
+                    process_ir, model, fallback_sink_labels[0]
+                )
+            )
     seen: set[int] = set()
     for label in sink_labels:
         if label in seen:
@@ -580,11 +734,11 @@ def _lc_color_order_reachable_masks(
         else:
             singlet_labels.add(leg.label)
 
-    allowed: set[int] = set()
-
     if not colored_labels:
         return frozenset(_nonzero_submasks(full_mask))
 
+    # Every sector is checked before any word is walked: one mismatch
+    # anywhere disables the pruning.
     for sector in color_plan.sectors:
         sector_colored_labels = {
             label for group in sector.coloured_label_groups for label in group
@@ -593,39 +747,44 @@ def _lc_color_order_reachable_masks(
             return None
         if set(sector.singlet_labels) != singlet_labels:
             return None
-        if sector.kind == "open-lines":
-            for singlet_submask in _submasks_for_labels(sector.singlet_labels):
-                if singlet_submask:
-                    allowed.add(singlet_submask)
+
+    bits = {label: 1 << (label - 1) for label in colored_labels}
+    every_mask = (1 << full_mask.bit_count()) - 1
+    allowed: set[int] = set()
+    walked: set[tuple[tuple[int, ...], tuple[int, ...]]] = set()
+    singlet_submasks: dict[tuple[int, ...], tuple[int, ...]] = {}
+    for sector in color_plan.sectors:
+        if len(allowed) == every_mask:
+            # Every non-empty submask is allowed already.
+            break
+        singlets = sector.singlet_labels
+        submasks = singlet_submasks.get(singlets)
+        if submasks is None:
+            submasks = singlet_submasks[singlets] = _submasks_for_labels(singlets)
+        # A current of colour singlets alone: on open lines a boson exchanged
+        # between them, in a trace or singlet sector a singlet that a
+        # colour-identity vertex joins to two gluons (the HEFT H g g with an
+        # internal Higgs, g g > z z, g g > h h).
+        allowed.update(submask for submask in submasks if submask)
         for raw_word in sector.admissible_traversal_words:
-            word = tuple(label for label in raw_word if label in colored_labels)
+            word = tuple(bits[label] for label in raw_word if label in bits)
+            if (word, singlets) in walked:
+                continue
+            walked.add((word, singlets))
+            # Each segment of the word, with any subset of the singlets
+            # (the empty one included), on open lines too.
             for start in range(len(word)):
                 segment_mask = 0
-                for stop in range(start, len(word)):
-                    segment_mask |= 1 << (word[stop] - 1)
-                    allowed.add(segment_mask)
-                    segment_labels = tuple(word[start : stop + 1])
-                    line_singlets = _line_local_singlet_labels_for_segment(
-                        sector,
-                        segment_labels,
-                    )
-                    for singlet_submask in _submasks_for_labels(line_singlets):
-                        allowed.add(segment_mask | singlet_submask)
+                for bit in word[start:]:
+                    segment_mask |= bit
+                    for submask in submasks:
+                        allowed.add(segment_mask | submask)
 
     for label in colored_labels:
         allowed.add(1 << (label - 1))
     for label in singlet_labels:
         allowed.add(1 << (label - 1))
     return frozenset(mask for mask in allowed if mask & full_mask)
-
-
-def _line_local_singlet_labels_for_segment(
-    sector: LCColorSector,
-    colored_segment: Iterable[int],
-) -> tuple[int, ...]:
-    if sector.kind != "open-lines":
-        return sector.singlet_labels
-    return sector.singlet_labels
 
 
 def _submasks_for_labels(labels: Iterable[int]) -> tuple[int, ...]:

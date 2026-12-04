@@ -197,6 +197,8 @@ pub struct DirectReplaySelectorPlan {
     row_groups: Arc<[DirectRowGroupDescriptor]>,
     amplitude_clear_ranges: Arc<[Range<usize>]>,
     destination_program: Option<Arc<DirectReplayDestinationProgram>>,
+    // Representative pattern -> this flow's pattern (flavour-union templates).
+    pattern_map: Option<Arc<[u32]>>,
 }
 
 /// A cold dependency closure, reusable across flows with the same representative.
@@ -259,9 +261,13 @@ impl DirectAmplitudeOrderSplit {
                 .closure_components()
                 .get(range.clone())
                 .ok_or_else(|| invalid("order-split closure range is out of bounds"))?;
-            let first = *components
-                .first()
-                .ok_or_else(|| invalid("order-split destination has no closure rows"))?;
+            // A zero colour flow's destination owns no closure rows: its exact
+            // zero amplitude is the whole of one order component (component 0;
+            // every other component of it is zero as well).
+            let Some(&first) = components.first() else {
+                destination_orders.push(DirectDestinationOrders::Single(0));
+                continue;
+            };
             if components.iter().all(|&component| component == first) {
                 destination_orders.push(DirectDestinationOrders::Single(first));
                 continue;
@@ -356,6 +362,11 @@ impl DirectReplaySelectorPlan {
 
     pub(crate) fn helicity_map(&self) -> &[u32] {
         &self.helicity_map
+    }
+
+    /// Pattern of this flow for each representative pattern; `None` keeps them.
+    pub(crate) fn pattern_map(&self) -> Option<&[u32]> {
+        self.pattern_map.as_deref()
     }
 
     pub fn selected_row_group_count(&self) -> usize {
@@ -764,8 +775,9 @@ impl DirectRecurrenceExecutionRuntime {
             .plan
             .replay_targets()
             .iter()
-            .filter(|target| target.public_flow_id == public_flow_id);
-        let target = matches
+            .enumerate()
+            .filter(|(_, target)| target.public_flow_id == public_flow_id);
+        let (target_index, target) = matches
             .next()
             .ok_or_else(|| invalid(format!("public flow {public_flow_id} is not retained")))?;
         if matches.next().is_some() {
@@ -885,6 +897,11 @@ impl DirectRecurrenceExecutionRuntime {
             row_groups: row_groups.into(),
             amplitude_clear_ranges: amplitude_clear_ranges.into(),
             destination_program: None,
+            pattern_map: self
+                .plan
+                .destination_patterns()
+                .replay_pattern_map(target_index)
+                .map(Arc::from),
         })
     }
 
@@ -2686,7 +2703,10 @@ fn selected_replay_row_groups(
             selected.push(run);
         }
     }
-    if selected.is_empty() {
+    // A zero colour flow (a certified structural-zero sector whose
+    // destinations own no closure rows) executes nothing: its cleared
+    // destination is its exact zero amplitude.
+    if selected.is_empty() && !is_zero_flow_sector(plan, representative_sector_id) {
         return Err(RusticolError::integrity(format!(
             "direct recurrence representative sector {representative_sector_id} has no executable rows"
         )));
@@ -2754,7 +2774,33 @@ fn amplitude_clear_ranges(plan: &DirectRecurrencePlan) -> RusticolResult<Vec<Ran
             "amplitude",
         )?;
     }
+    // Zero colour-flow destinations own no closure rows; clearing them is
+    // their exact zero amplitude. Plans without one keep the same ranges.
+    for destination in plan
+        .amplitude_destinations()
+        .iter()
+        .filter(|destination| destination.closure_row_count == 0)
+    {
+        mark_range(
+            &mut marked,
+            destination.id as usize,
+            1,
+            "zero-flow amplitude",
+        )?;
+    }
     compact_ranges(&marked, "amplitude")
+}
+
+/// Whether every amplitude destination of `sector_id` is a zero colour flow
+/// (owns no closure rows), and there is at least one.
+fn is_zero_flow_sector(plan: &DirectRecurrencePlan, sector_id: u32) -> bool {
+    let mut destinations = plan
+        .amplitude_destinations()
+        .iter()
+        .filter(|destination| destination.target_sector_id == sector_id)
+        .peekable();
+    destinations.peek().is_some()
+        && destinations.all(|destination| destination.closure_row_count == 0)
 }
 
 fn zeroed_marks(len: usize, label: &str) -> RusticolResult<Vec<u8>> {

@@ -13,7 +13,7 @@ from typing import Literal
 from ..processes.ir import CanonicalProcessIR
 
 ColorAccuracy = Literal["lc", "nlc", "full"]
-ColorSectorKind = Literal["singlet", "open-lines", "single-trace"]
+ColorSectorKind = Literal["singlet", "open-lines", "single-trace", "lines-and-traces"]
 
 
 def _canonical_open_string_product_key(
@@ -75,11 +75,19 @@ class LCColorSector:
     trace_labels: tuple[int, ...] = ()
     singlet_labels: tuple[int, ...] = ()
     word_labels: tuple[int, ...] = ()
+    # "lines-and-traces": closed gluon traces beside the open lines, each a
+    # cyclic word anchored at its minimum label, traces ordered by that label.
+    closed_traces: tuple[tuple[int, ...], ...] = ()
 
     @property
     def coloured_label_groups(self) -> tuple[tuple[int, ...], ...]:
         if self.kind == "open-lines":
             return tuple(line.coloured_labels for line in self.open_color_lines)
+        if self.kind == "lines-and-traces":
+            return (
+                *(line.coloured_labels for line in self.open_color_lines),
+                *self.closed_traces,
+            )
         if self.kind == "single-trace":
             return (self.trace_labels,)
         return ()
@@ -88,6 +96,11 @@ class LCColorSector:
     def line_label_groups(self) -> tuple[tuple[int, ...], ...]:
         if self.kind == "open-lines":
             return tuple(line.coloured_labels for line in self.open_color_lines)
+        if self.kind == "lines-and-traces":
+            return (
+                *(line.coloured_labels for line in self.open_color_lines),
+                *self.closed_traces,
+            )
         if self.kind == "single-trace":
             return ((*self.trace_labels, *self.singlet_labels),)
         if self.kind == "singlet":
@@ -96,6 +109,14 @@ class LCColorSector:
 
     @cached_property
     def color_words(self) -> tuple[tuple[int, ...], ...]:
+        if self.kind == "lines-and-traces":
+            # The open-line word first, then each closed trace.
+            word = self.word_labels or tuple(
+                label
+                for line in self.open_color_lines
+                for label in line.coloured_labels
+            )
+            return (word, *self.closed_traces)
         if self.word_labels:
             return (self.word_labels,)
         if self.kind == "open-lines":
@@ -125,6 +146,17 @@ class LCColorSector:
 
         from .plan_build import _ordered_open_line_blocks
 
+        if self.kind == "lines-and-traces":
+            # The open-line traversals as for open lines, each trace its own
+            # word (a current covers a segment of one word).
+            open_lines = LCColorSector(
+                id=self.id,
+                kind="open-lines",
+                open_color_lines=self.open_color_lines,
+                singlet_labels=self.singlet_labels,
+                word_labels=self.color_words[0],
+            )
+            return (*open_lines.admissible_traversal_words, *self.closed_traces)
         if self.kind != "open-lines" or len(self.open_color_lines) < 2:
             return self.color_words
         primary = self.color_words[0]
@@ -158,8 +190,18 @@ class LCColorSector:
         mass, process identity, and multiplicity do not enter.
         """
 
-        blocks = self._canonical_closure_blocks(process)
-        return tuple(label for block in blocks for label in block)
+        # The word reads the sector and the order of the process labels only.
+        labels = tuple(int(leg.label) for leg in process.legs)
+        words = self._canonical_closure_words
+        word = words.get(labels)
+        if word is None:
+            blocks = self._canonical_closure_blocks(process)
+            word = words[labels] = tuple(label for block in blocks for label in block)
+        return word
+
+    @cached_property
+    def _canonical_closure_words(self) -> dict[tuple[int, ...], tuple[int, ...]]:
+        return {}
 
     def _canonical_closure_blocks(
         self,
@@ -168,7 +210,10 @@ class LCColorSector:
         """Reconstruct open-line blocks with the canonical source block first."""
 
         primary = self.color_words[0]
-        if self.kind != "open-lines" or not self.open_color_lines:
+        if (
+            self.kind not in {"open-lines", "lines-and-traces"}
+            or not self.open_color_lines
+        ):
             return (primary,)
         from .plan_build import _ordered_open_line_blocks
 
@@ -234,6 +279,12 @@ class LCColorSector:
             "admissible_traversal_words": [
                 list(word) for word in self.admissible_traversal_words
             ],
+            # Only for "lines-and-traces": every other record keeps its bytes.
+            **(
+                {"closed_traces": [list(trace) for trace in self.closed_traces]}
+                if self.closed_traces
+                else {}
+            ),
         }
 
 

@@ -17,6 +17,7 @@ reference_color_order = []
 selected_color_sector_ids = []
 flavor_blind = false
 flavor_blind_strict = false
+flavor_unions = false
 consider_charge_conjugation = true
 only_unit_multiplier = false
 analyze_process_groups = "none"
@@ -49,9 +50,11 @@ fused_selector_max_sectors = 128
 
 [generation]
 output = "."
-mode = "replace"
+mode = "error"
 workers = 1
 emit_api_bundle = true
+selector_only_full_colour = false
+pattern_resolved_companion = false
 pack_payloads = false
 particle_veto = []
 allow_anomalous_veto = false
@@ -115,6 +118,7 @@ resolved = false
 orders = false
 poles = "all"
 reduction_unchecked = false
+lane_rescue = true
 helicity_ids = []
 color_flow_ids = []
 
@@ -144,6 +148,10 @@ runtime = false
 stability = false
 stability_points = 1000
 n_core = 10
+ground_truth = "double-double"
+measured_precisions = ["binary64"]
+checked = false
+runtime_threads = 1
 
 [check]
 points = 3

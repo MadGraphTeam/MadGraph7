@@ -14,7 +14,7 @@ import json
 import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from typing import Final
+from typing import Any, Final
 
 from ..color.plan import (
     ColorTopologyReplayCertificate,
@@ -78,6 +78,9 @@ _PURE_MASSLESS_ADJOINT_HELICITY_SUPPORT_ROLE: Final = (
     "helicity-support:pure-massless-adjoint-tree-v1"
 )
 _GLOBAL_HELICITY_FLIP_EQUIVALENCE_ROLE: Final = "helicity-equivalence:global-flip-v1"
+FERMION_PAIRING_PATTERN_RESOLVED_ROLE: Final = "fermion-pairing:pattern-resolved-v1"
+# Replay of pattern-resolved templates may move fermion slots (Rust maps the patterns).
+_PATTERN_RESOLVED_FERMION_REPLAY = True
 
 
 class RecurrenceProjectionError(ValueError):
@@ -130,12 +133,18 @@ def project_recurrence_process_v1(
     model: Model | None = None,
     prefer_symmetric_group_closure_anchor: bool = False,
     contracted_physical_color_union: bool = False,
+    pattern_resolved: bool = False,
 ) -> RecurrenceBuilderLogicalInputV1:
     """Return deterministic recurrence-builder records for one LC process.
 
     Normalization is supplied as an exact, model-owned contract because it is
     process dependent and intentionally absent from the process-independent
     recurrence template catalog.
+
+    ``pattern_resolved`` marks a flavour-union template: Rust keeps one
+    amplitude per fermion pairing rule; a replay that moves fermion slots
+    relabels the patterns of its flow. Contracted (full) colour sums the
+    patterns before the colour contraction and must not replay.
     """
 
     _validate_projection_roots(
@@ -147,6 +156,22 @@ def project_recurrence_process_v1(
     )
     if not isinstance(normalization, RecurrenceNormalizationV1):
         raise TypeError("recurrence projection requires exact normalization v1")
+    if type(pattern_resolved) is not bool:
+        raise TypeError("pattern-resolved projection opt-in must be boolean")
+    # The full-colour template's helicity-selector companion is all-flow.
+    if (
+        pattern_resolved
+        and (layout, process.color_accuracy)
+        not in {("topology-replay", "lc"), ("contracted-color-union", "full")}
+        and not (
+            contracted_physical_color_union
+            and (layout, process.color_accuracy) == ("all-flow-union", "full")
+        )
+    ):
+        raise RecurrenceProjectionError(
+            "pattern-resolved flavour-union templates require LC topology "
+            "replay, full contracted colour or its physical-colour companion"
+        )
     if (
         isinstance(process_support_mask, bool)
         or not isinstance(process_support_mask, int)
@@ -204,7 +229,12 @@ def project_recurrence_process_v1(
         external_legs,
         topology_replay,
         layout,
+        pattern_resolved=pattern_resolved,
     )
+    if pattern_resolved and layout == "contracted-color-union" and replay_partitions:
+        raise RecurrenceProjectionError(
+            "pattern-resolved contracted-colour templates cannot replay"
+        )
     if prefer_symmetric_group_closure_anchor:
         physical_sectors = _project_cyclic_trace_closure_anchors(
             physical_sectors,
@@ -217,6 +247,23 @@ def project_recurrence_process_v1(
         template_catalog.current_states,
         quantum_flows=template_catalog.quantum_flows,
     )
+    pattern_resolution = None
+    if pattern_resolved:
+        if not fermion_pairing.rules:
+            raise RecurrenceProjectionError(
+                "pattern-resolved flavour-union templates require fermion pairing rules"
+            )
+        # Process-specific so that schedule sharing never joins two templates.
+        pattern_resolution = RecurrenceSemanticDigestV1(
+            FERMION_PAIRING_PATTERN_RESOLVED_ROLE,
+            _digest(
+                {
+                    "algorithm": FERMION_PAIRING_PATTERN_RESOLVED_ROLE,
+                    "fermion_pairing_semantic_digest": fermion_pairing.semantic_digest,
+                    "process_digest": _digest(process.to_json_dict()),
+                }
+            ),
+        )
     closure_reconstruction_digest = _project_closure_obligation_roots_digest(
         process,
         projected_color_plan,
@@ -266,6 +313,7 @@ def project_recurrence_process_v1(
             ),
             *(() if helicity_support is None else (helicity_support,)),
             *(() if global_helicity_flip is None else (global_helicity_flip,)),
+            *(() if pattern_resolution is None else (pattern_resolution,)),
         ),
         external_legs=external_legs,
         physical_sectors=physical_sectors,
@@ -620,9 +668,12 @@ def _physical_color_owner_plan(color_plan: GenericColorPlan) -> GenericColorPlan
     owners = []
     for sector in sorted(color_plan.sectors, key=lambda item: int(item.id)):
         sector_id = int(sector.id)
-        if sector.kind == "open-lines":
+        if sector.kind in _OPEN_LINE_KINDS:
+            # Permutations of whole open strings alias one tensor; the closed
+            # traces of a lines-and-traces sector are canonical and keep their
+            # orientation (the owner maps of recurrence_physics agree).
             key: tuple[object, ...] = (
-                "open-lines",
+                sector.kind,
                 _canonical_open_string_product_key(
                     (
                         line.fundamental_label,
@@ -632,6 +683,7 @@ def _physical_color_owner_plan(color_plan: GenericColorPlan) -> GenericColorPlan
                     )
                     for line in sector.open_color_lines
                 ),
+                tuple(sector.closed_traces),
             )
         else:
             key = (sector.kind, sector_id)
@@ -645,7 +697,25 @@ def _physical_color_owner_plan(color_plan: GenericColorPlan) -> GenericColorPlan
     return replace(color_plan, sectors=tuple(owners))
 
 
+# Per-catalog results of _project_template_references (model-wide, read-only).
+_TEMPLATE_REFERENCES: list[tuple[RecurrenceTemplateCatalog, Any]] = []
+
+
 def _project_template_references(
+    catalog: RecurrenceTemplateCatalog,
+) -> tuple[
+    dict[tuple[str, str], int],
+    tuple[RecurrenceSemanticTemplateReferenceV1, ...],
+]:
+    for cached, result in tuple(_TEMPLATE_REFERENCES):
+        if cached is catalog:
+            return result
+    result = _project_template_references_uncached(catalog)
+    _TEMPLATE_REFERENCES[:] = [*_TEMPLATE_REFERENCES[-1:], (catalog, result)]
+    return result
+
+
+def _project_template_references_uncached(
     catalog: RecurrenceTemplateCatalog,
 ) -> tuple[
     dict[tuple[str, str], int],
@@ -680,6 +750,17 @@ def _project_template_references(
                 )
             )
     return numeric_ids, tuple(references)
+
+
+def project_external_source_legs(
+    process: CanonicalProcessIR,
+    catalog: RecurrenceTemplateCatalog,
+) -> tuple[RecurrenceExternalLegV1, ...]:
+    """The external legs and their source states as the projection builds them
+    (no colour sectors), for relating crossings of one all-outgoing content."""
+
+    template_ids, _references = _project_template_references(catalog)
+    return _project_external_legs(process, catalog, template_ids, None, 1)[0]
 
 
 def _project_external_legs(
@@ -997,8 +1078,17 @@ def _project_physical_sectors(
         word = sector.word_labels or words[0]
         public_id = (
             "flow:" + ",".join(str(int(label)) for label in word)
-            if word
+            if word or sector.closed_traces
             else "flow:singlet"
+        ) + "".join(
+            "|" + ",".join(str(int(label)) for label in trace)
+            for trace in sector.closed_traces
+        )
+        closed_traces = tuple(
+            sorted(
+                _rotated_to_minimum(slots(trace, "LC closed trace"))
+                for trace in sector.closed_traces
+            )
         )
         open_strings = tuple(
             RecurrenceLCOpenStringV1(
@@ -1027,12 +1117,12 @@ def _project_physical_sectors(
         )
         physical_blocks = (
             _ordered_open_line_blocks(tuple(word), sector.open_color_lines)
-            if sector.kind == "open-lines"
+            if sector.kind in _OPEN_LINE_KINDS and sector.open_color_lines
             else ()
         )
         closure_blocks = (
             _ordered_open_line_blocks(closure_word, sector.open_color_lines)
-            if sector.kind == "open-lines"
+            if sector.kind in _OPEN_LINE_KINDS and sector.open_color_lines
             else ()
         )
         if physical_blocks is None or closure_blocks is None:
@@ -1043,21 +1133,30 @@ def _project_physical_sectors(
             closure_source_slot,
             closure_proof_algorithm,
             closure_proof_digest,
-        ) = _closure_anchor_contract(
-            sector_id=int(sector.id),
-            sector_kind=sector.kind,
-            open_string_count=len(open_strings),
-            word_source_slots=word_source_slots,
-            closure_word_source_slots=closure_word_source_slots,
-            physical_block_source_slots=tuple(
-                slots(block, "LC physical open-line block") for block in physical_blocks
-            ),
-            closure_block_source_slots=tuple(
-                slots(block, "LC closure open-line block") for block in closure_blocks
-            ),
-            process_source_label_order=tuple(int(leg.label) for leg in process.legs),
-            singlet_source_slots=singlet_source_slots,
-            external_legs=external_legs,
+        ) = (
+            _traces_only_closure_anchor(int(sector.id), closed_traces, external_legs)
+            if sector.kind == "lines-and-traces" and not sector.open_color_lines
+            else _closure_anchor_contract(
+                sector_id=int(sector.id),
+                sector_kind=sector.kind,
+                open_string_count=len(open_strings),
+                word_source_slots=word_source_slots,
+                closure_word_source_slots=closure_word_source_slots,
+                physical_block_source_slots=tuple(
+                    slots(block, "LC physical open-line block")
+                    for block in physical_blocks
+                ),
+                closure_block_source_slots=tuple(
+                    slots(block, "LC closure open-line block")
+                    for block in closure_blocks
+                ),
+                process_source_label_order=tuple(
+                    int(leg.label) for leg in process.legs
+                ),
+                singlet_source_slots=singlet_source_slots,
+                external_legs=external_legs,
+                closed_trace_source_slots=closed_traces,
+            )
         )
         result.append(
             RecurrencePhysicalLCSectorV1(
@@ -1072,6 +1171,7 @@ def _project_physical_sectors(
                 singlet_source_slots=singlet_source_slots,
                 word_source_slots=word_source_slots,
                 support_mask=support_mask,
+                closed_traces=closed_traces,
             )
         )
         public_flows.append(
@@ -1107,6 +1207,43 @@ def _project_physical_sectors(
     return tuple(result), tuple(public_flows)
 
 
+# Sector kinds with open colour lines (their closure anchors are v3).
+_OPEN_LINE_KINDS = frozenset({"open-lines", "lines-and-traces"})
+
+
+def _traces_only_closure_anchor(
+    sector_id: int,
+    closed_traces: tuple[tuple[int, ...], ...],
+    external_legs: tuple[RecurrenceExternalLegV1, ...],
+) -> tuple[int, str, str]:
+    """A "lines-and-traces" sector without an open line: v2 anchoring on the
+    terminal endpoint of its first closed trace (traces from their minimum
+    slot, ordered by it)."""
+
+    if len(closed_traces) < 2:
+        raise RecurrenceProjectionError(
+            f"LC sector {sector_id} without an open line needs two closed traces"
+        )
+    closure_source_slot = closed_traces[0][-1]
+    payload: dict[str, object] = {
+        "algorithm": _CLOSURE_ANCHOR_PROOF_ALGORITHM_V2,
+        "closed_trace_source_slots": closed_traces,
+        "closure_source_slot": closure_source_slot,
+        "external_source_count": len(external_legs),
+        "policy": "terminal-endpoint-of-the-first-closed-trace",
+        "sector_id": sector_id,
+        "sector_kind": "lines-and-traces",
+    }
+    return closure_source_slot, _CLOSURE_ANCHOR_PROOF_ALGORITHM_V2, _digest(payload)
+
+
+def _rotated_to_minimum(slots: tuple[int, ...]) -> tuple[int, ...]:
+    """A cyclic trace word rotated to start at its minimum source slot."""
+
+    start = slots.index(min(slots))
+    return (*slots[start:], *slots[:start])
+
+
 def _closure_anchor_contract(
     *,
     sector_id: int,
@@ -1119,6 +1256,7 @@ def _closure_anchor_contract(
     process_source_label_order: tuple[int, ...],
     singlet_source_slots: tuple[int, ...],
     external_legs: tuple[RecurrenceExternalLegV1, ...],
+    closed_trace_source_slots: tuple[tuple[int, ...], ...] = (),
 ) -> tuple[int, str, str]:
     external_source_count = len(external_legs)
     if external_source_count <= 0:
@@ -1140,7 +1278,7 @@ def _closure_anchor_contract(
         # already encoded terminal-word contracts.
         proof_algorithm = (
             _CLOSURE_ANCHOR_PROOF_ALGORITHM_V3
-            if sector_kind == "open-lines"
+            if sector_kind in _OPEN_LINE_KINDS
             else _CLOSURE_ANCHOR_PROOF_ALGORITHM_V2
         )
         policy = (
@@ -1170,7 +1308,7 @@ def _closure_anchor_contract(
         "closure_source_slot": closure_source_slot,
         "component_order_policy": (
             "independent-open-string-block-permutation"
-            if sector_kind == "open-lines" and open_string_count > 1
+            if sector_kind in _OPEN_LINE_KINDS and open_string_count > 1
             else "exact-ordered-components"
         ),
         "external_source_count": external_source_count,
@@ -1206,6 +1344,10 @@ def _closure_anchor_contract(
                 "selected_closure_block": closure_block_source_slots[-1],
             }
         )
+        if sector_kind == "lines-and-traces":
+            # Only this kind binds its closed traces (the builder input's
+            # validator recomputes the same payload).
+            proof_payload["closed_trace_source_slots"] = closed_trace_source_slots
     proof_digest = _digest(proof_payload)
     return closure_source_slot, proof_algorithm, proof_digest
 
@@ -1377,6 +1519,8 @@ def _project_replay_partitions(
     external_legs: tuple[RecurrenceExternalLegV1, ...],
     replay: LCColorTopologyReplayPlan | ColorTopologyReplayCertificate | None,
     layout: RecurrenceLCFlowLayout,
+    *,
+    pattern_resolved: bool = False,
 ) -> tuple[RecurrenceReplayPartitionV1, ...]:
     if layout not in {"topology-replay", "contracted-color-union"}:
         return ()
@@ -1497,7 +1641,18 @@ def _project_replay_partitions(
                 fermion_sign=int(sign),
             )
             target_anchor = target_sector.closure_source_slot
-            anchor_compatible = permutation[representative_anchor] == target_anchor
+            # Without fermion replay, pattern-resolved replay keeps every fermion slot.
+            anchor_compatible = permutation[
+                representative_anchor
+            ] == target_anchor and (
+                not pattern_resolved
+                or _PATTERN_RESOLVED_FERMION_REPLAY
+                or all(
+                    permutation[leg.source_slot] == leg.source_slot
+                    for leg in external_legs
+                    if leg.is_fermionic
+                )
+            )
             source_replay = {
                 "fermion_sign": int(sign),
                 "partition_proof_algorithm": partition.proof_algorithm,
@@ -1743,5 +1898,6 @@ def _digest(payload: object) -> str:
 __all__ = [
     "RecurrenceGenerationSliceV1",
     "RecurrenceProjectionError",
+    "project_external_source_legs",
     "project_recurrence_process_v1",
 ]

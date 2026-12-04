@@ -84,9 +84,17 @@ def test_schema_v1_registry_contains_every_contract_leaf() -> None:
     # evaluation.lane_rescue (`--lane-rescue`, USER 2026-11-18); 158:
     # evaluation.threads (`--threads`, USER 2026-11-19); 159:
     # benchmark.all_backends (`profile --all-backends`); 160:
-    # benchmark.measured_precisions (`profile --measured-precisions`).
-    # MadGraph7 adds process.flavor_blind_strict and generation.pack_payloads.
-    assert len(FIELD_REGISTRY) == 162
+    # benchmark.measured_precisions (`profile --measured-precisions`); 163:
+    # evaluation.phase_space.pt_min, delta_r_min and cut_attempts (`--pt-min`,
+    # `--delta-r-min`); 164: check.tolerance (`check --tolerance`, the
+    # threshold rule's K); 165: evaluation.stability_checks.floor_weight (the
+    # loop-induced floor's first-order weight, `--stability-floor-weight`).
+    # MadGraph7 adds process.flavor_blind_strict and generation.pack_payloads;
+    # 168: process.flavor_unions; 169: process.flavor_union_crossing; 170:
+    # generation.selector_only_full_colour; 171: generation.pattern_resolved_companion.
+    assert len(FIELD_REGISTRY) == 171
+    weight = FIELD_REGISTRY["evaluation.stability_checks.floor_weight"]
+    assert weight.default is None and weight.nullable
     assert FIELD_REGISTRY["benchmark.measured_precisions"].default == ("binary64",)
     assert FIELD_REGISTRY["evaluation.threads"].default is None
     assert FIELD_REGISTRY["evaluation.threads"].nullable
@@ -551,6 +559,32 @@ def test_relation_discovery_defaults_off_and_validates_certification_policy() ->
             relative_tolerance=0.0,
             absolute_tolerance=0.0,
         )
+
+
+def test_selector_only_full_colour_is_an_opt_in_recurrence_option() -> None:
+    assert GenerationConfig().selector_only_full_colour is False
+    with pytest.raises(ConfigurationError, match="selector_only_full_colour"):
+        GenerationConfig(selector_only_full_colour="yes")  # type: ignore[arg-type]
+
+    def run(accuracy: str, mode: str, discovery: str) -> RunConfig:
+        return RunConfig(
+            action="generate",
+            color=ColorConfig(accuracy=accuracy),
+            generation=GenerationConfig(
+                selector_only_full_colour=True,
+                relation_discovery=GenerationRelationDiscoveryConfig(mode=discovery),
+            ),
+            evaluator=EvaluatorConfig(execution_mode=mode),
+        )
+
+    assert run("full", "recurrence", "off").generation.selector_only_full_colour
+    assert run("nlc", "recurrence", "off").generation.selector_only_full_colour
+    # LC accepts and ignores it.
+    assert run("lc", "on-the-fly", "diagnostic").generation.selector_only_full_colour
+    with pytest.raises(ConfigurationError, match=r"relation_discovery\.mode='off'"):
+        run("full", "recurrence", "diagnostic")
+    with pytest.raises(ConfigurationError, match="execution_mode='recurrence'"):
+        run("full", "on-the-fly", "off")
 
 
 def test_all_flow_union_layout_requires_lc_accuracy() -> None:

@@ -1886,10 +1886,12 @@ def test_ufo_sm_recurrence_refreshes_real_and_complex_derived_couplings(
         parameter["parameter_index"]
         for parameter in execution["runtime_metadata"]["runtime_parameters"]
         if parameter["kind"] == "derived_parameter_component"
-        and parameter["runtime_name"] is None
+        and parameter.get("complex_component", "real") == "real"
         and parameter["default"] == pytest.approx(-math.sqrt(4 * math.pi * alpha_s))
     ]
-    # The SM contains distinct derived coupling names for the same real -G.
+    # The SM contains distinct derived coupling names for the same -G (real at
+    # every physical aS; complex in the template, which proves no coupling
+    # with a square root of a parameter real: its real component is the slot).
     assert len(negative_g_slots) >= 2
     changed_alpha_s = 0.125
     expected = tuple(value * (changed_alpha_s / alpha_s) ** 2 for value in original)
@@ -2479,8 +2481,15 @@ def test_lc_recurrence_export_is_resolved_complete_and_static(
         shutil.copytree(artifact, destination)
     runtime = Runtime.load(artifact)
     capture = runtime.export_recurrence()
-    assert capture["schema_version"] == 2
-    assert capture["execution_semantics"] == "rusticol-batched-f64-v1"
+    assert capture["schema_version"] == 3
+    # A plain export: the f64 contract and the intrinsics its bodies name, nothing else.
+    named = {
+        "intrinsic:" + instruction[instruction["kind"]]
+        for program in capture["programs"]
+        for instruction in program["body"]
+        if instruction["kind"] in {"vertex", "propagator"}
+    }
+    assert capture["required_features"] == sorted({"batched-f64.v1"} | named)
     assert capture["artifact_id"] == load_manifest(artifact).artifact_id
     # JSON rejects non-finite values; the remaining arithmetic fields must be
     # literal numbers, including parameters and source masses, not expressions.

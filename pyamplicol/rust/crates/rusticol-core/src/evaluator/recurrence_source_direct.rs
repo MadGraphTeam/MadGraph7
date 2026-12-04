@@ -20,7 +20,7 @@ use crate::recurrence::direct_backend::{
     DirectSourceExecutor, DirectUnionSourceDispatchHandle,
 };
 use crate::recurrence::on_the_fly::{
-    OnTheFlyBoundUnionSourceProgram, OnTheFlyUnionSourceBindingView,
+    OnTheFlyBoundLaneSourceProgram, OnTheFlyBoundUnionSourceProgram, OnTheFlyUnionSourceBindingView,
 };
 use crate::recurrence::{DIRECT_NONE_U32, DirectSourceRow, ExactComplexRational};
 use crate::{RusticolError, RusticolResult};
@@ -188,6 +188,17 @@ struct LoadedBoundUnionSourceProgram {
     parameter_count: u32,
 }
 
+/// Rows of every bound helicity, `row_base[h] + slot` (helicity-major).
+struct LoadedBoundLaneSourceProgram {
+    rows: Box<[BoundUnionSourceRow]>,
+    row_base: Box<[u32]>,
+    slot_count: usize,
+    embeddings: Box<[BoundUnionSourceEmbedding]>,
+    current_component_count: u32,
+    momentum_form_count: u32,
+    parameter_count: u32,
+}
+
 fn source_binding_integrity(message: impl Into<String>) -> RusticolError {
     RusticolError::integrity(format!(
         "cold-bound recurrence union source: {}",
@@ -294,6 +305,81 @@ impl LoadedDirectSourceExecutor {
         &self,
         view: OnTheFlyUnionSourceBindingView<'_>,
     ) -> RusticolResult<Box<dyn OnTheFlyBoundUnionSourceProgram>> {
+        let mut embeddings = Vec::new();
+        let rows = self.bind_union_rows(view, &mut embeddings)?;
+        Ok(Box::new(LoadedBoundUnionSourceProgram {
+            rows: rows.into_boxed_slice(),
+            embeddings: embeddings.into_boxed_slice(),
+            current_component_count: view.current_component_count,
+            momentum_form_count: view.momentum_form_count,
+            parameter_count: view.parameter_count,
+        }))
+    }
+
+    /// Lane program over `views[h]` per resolved helicity (`None`: never run).
+    /// Every bound helicity must write the same source row shape per slot.
+    pub(crate) fn bind_union_lane_program(
+        &self,
+        views: &[Option<OnTheFlyUnionSourceBindingView<'_>>],
+    ) -> RusticolResult<Box<dyn OnTheFlyBoundLaneSourceProgram>> {
+        let mut embeddings = Vec::new();
+        let mut rows = Vec::<BoundUnionSourceRow>::new();
+        let mut row_base = Vec::with_capacity(views.len());
+        let mut shape: Option<(usize, u32, u32, u32)> = None;
+        for view in views {
+            let Some(view) = view else {
+                row_base.push(DIRECT_NONE_U32);
+                continue;
+            };
+            let key = (
+                view.selections.len(),
+                view.current_component_count,
+                view.momentum_form_count,
+                view.parameter_count,
+            );
+            if shape.is_some_and(|shape| shape != key) {
+                return Err(source_binding_integrity(
+                    "lane source views disagree on their execution shape",
+                ));
+            }
+            shape = Some(key);
+            let bound = self.bind_union_rows(*view, &mut embeddings)?;
+            let base = u32::try_from(rows.len())
+                .map_err(|_| source_binding_integrity("lane source row count exceeds u32"))?;
+            if base != 0 {
+                for (slot, row) in bound.iter().enumerate() {
+                    let first = &rows[slot];
+                    if row.destination_component_base != first.destination_component_base
+                        || row.momentum_form_id != first.momentum_form_id
+                        || row.embedding_count != first.embedding_count
+                    {
+                        return Err(source_binding_integrity(
+                            "lane source helicities write different slot shapes",
+                        ));
+                    }
+                }
+            }
+            row_base.push(base);
+            rows.extend(bound);
+        }
+        let (slot_count, current_component_count, momentum_form_count, parameter_count) =
+            shape.ok_or_else(|| source_binding_integrity("lane source binds no helicity"))?;
+        Ok(Box::new(LoadedBoundLaneSourceProgram {
+            rows: rows.into_boxed_slice(),
+            row_base: row_base.into_boxed_slice(),
+            slot_count,
+            embeddings: embeddings.into_boxed_slice(),
+            current_component_count,
+            momentum_form_count,
+            parameter_count,
+        }))
+    }
+
+    fn bind_union_rows(
+        &self,
+        view: OnTheFlyUnionSourceBindingView<'_>,
+        embeddings: &mut Vec<BoundUnionSourceEmbedding>,
+    ) -> RusticolResult<Vec<BoundUnionSourceRow>> {
         if view.sources.is_empty()
             || view.variants.is_empty()
             || view.embeddings.is_empty()
@@ -309,7 +395,6 @@ impl LoadedDirectSourceExecutor {
         }
 
         let mut rows = Vec::with_capacity(view.selections.len());
-        let mut embeddings = Vec::new();
         for (source_slot, selection) in view.selections.iter().copied().enumerate() {
             if !crate::narrow::is_index(selection.source_slot, source_slot) {
                 return Err(source_binding_integrity(
@@ -448,14 +533,7 @@ impl LoadedDirectSourceExecutor {
                 embedding_count: variant.embedding_count,
             });
         }
-
-        Ok(Box::new(LoadedBoundUnionSourceProgram {
-            rows: rows.into_boxed_slice(),
-            embeddings: embeddings.into_boxed_slice(),
-            current_component_count: view.current_component_count,
-            momentum_form_count: view.momentum_form_count,
-            parameter_count: view.parameter_count,
-        }))
+        Ok(rows)
     }
 }
 
@@ -467,34 +545,15 @@ impl OnTheFlyBoundUnionSourceProgram for LoadedBoundUnionSourceProgram {
         parameters: DirectParameterView,
         point_count: u32,
     ) -> RusticolResult<()> {
-        let expected_current_scalars = u64::from(self.current_component_count)
-            .checked_mul(u64::from(arena.point_stride))
-            .ok_or_else(|| source_binding_integrity("current arena shape overflows u64"))?;
-        let expected_momentum_scalars = u64::from(self.momentum_form_count)
-            .checked_mul(4)
-            .and_then(|planes| planes.checked_mul(u64::from(arena.point_stride)))
-            .ok_or_else(|| source_binding_integrity("momentum arena shape overflows u64"))?;
-        if point_count == 0
-            || arena.point_stride == 0
-            || point_count > arena.point_stride
-            || arena.current_re.is_null()
-            || arena.current_im.is_null()
-            || arena.current_scalar_len != expected_current_scalars
-            || momenta.values.is_null()
-            || momenta.point_stride != arena.point_stride
-            || momenta.lorentz_component_count != 4
-            || momenta.form_count != self.momentum_form_count
-            || momenta.scalar_len != expected_momentum_scalars
-            || parameters.value_count != self.parameter_count
-            || (self.parameter_count != 0 && parameters.values_re.is_null())
-        {
-            return Err(source_binding_integrity(
-                "warm Direct-Arena views disagree with the cold-bound shape",
-            ));
-        }
-        usize::try_from(expected_current_scalars)
-            .and_then(|_| usize::try_from(expected_momentum_scalars))
-            .map_err(|_| source_binding_integrity("warm Direct-Arena shape exceeds usize"))?;
+        validate_bound_source_views(
+            self.current_component_count,
+            self.momentum_form_count,
+            self.parameter_count,
+            arena,
+            momenta,
+            parameters,
+            point_count,
+        )?;
 
         for row in &self.rows {
             let start = row.embedding_start as usize;
@@ -508,124 +567,234 @@ impl OnTheFlyBoundUnionSourceProgram for LoadedBoundUnionSourceProgram {
                 None => 0.0,
             };
             for point in 0..point_count {
-                let momentum = read_momentum(momenta, row.momentum_form_id, point);
-                match row.template.family {
-                    DirectSourceWavefunctionFamily::Scalar => unsafe {
-                        write_bound_embedded_wavefunction(
-                            arena,
-                            row.destination_component_base,
-                            point,
-                            [Complex::new(1.0, 0.0)],
-                            row_embeddings,
-                        )
-                    },
-                    DirectSourceWavefunctionFamily::WeylFermion => {
-                        let wave = match row.template.orientation {
-                            DirectSourceOrientation::Particle => {
-                                source_wavefunctions::ext_quark_weyl_array(
-                                    momentum,
-                                    row.template.helicity,
-                                    row.template.chirality,
-                                )
-                            }
-                            DirectSourceOrientation::Antiparticle => {
-                                source_wavefunctions::ext_antiquark_weyl_array(
-                                    momentum,
-                                    row.template.helicity,
-                                    row.template.chirality,
-                                )
-                            }
-                            DirectSourceOrientation::SelfConjugate => {
-                                return Err(source_binding_integrity(
-                                    "Weyl source has self-conjugate orientation",
-                                ));
-                            }
-                        };
-                        unsafe {
-                            write_bound_embedded_wavefunction(
-                                arena,
-                                row.destination_component_base,
-                                point,
-                                wave,
-                                row_embeddings,
-                            )
-                        };
-                    }
-                    DirectSourceWavefunctionFamily::DiracFermion => {
-                        let wave = match row.template.orientation {
-                            DirectSourceOrientation::Particle => {
-                                source_wavefunctions::ext_quark_dirac_massive(
-                                    momentum,
-                                    row.template.helicity,
-                                    mass,
-                                )
-                            }
-                            DirectSourceOrientation::Antiparticle => {
-                                source_wavefunctions::ext_antiquark_dirac_massive(
-                                    momentum,
-                                    row.template.helicity,
-                                    mass,
-                                )
-                            }
-                            DirectSourceOrientation::SelfConjugate => {
-                                return Err(source_binding_integrity(
-                                    "Dirac source has self-conjugate orientation",
-                                ));
-                            }
-                        };
-                        unsafe {
-                            write_bound_embedded_wavefunction(
-                                arena,
-                                row.destination_component_base,
-                                point,
-                                wave,
-                                row_embeddings,
-                            )
-                        };
-                    }
-                    DirectSourceWavefunctionFamily::Vector => {
-                        let wave = if mass == 0.0 {
-                            source_wavefunctions::ext_gluon(momentum, row.template.helicity)
-                        } else {
-                            source_wavefunctions::ext_massive_vector(
-                                momentum,
-                                row.template.helicity,
-                                mass,
-                            )
-                        };
-                        unsafe {
-                            write_bound_embedded_wavefunction(
-                                arena,
-                                row.destination_component_base,
-                                point,
-                                wave,
-                                row_embeddings,
-                            )
-                        };
-                    }
-                    DirectSourceWavefunctionFamily::Spin2 => {
-                        let wave =
-                            source_wavefunctions::ext_spin2(momentum, row.template.helicity, mass)
-                                .map_err(|_| {
-                                    RusticolError::evaluation(
-                                        "cold-bound recurrence spin-2 source evaluation failed",
-                                    )
-                                })?;
-                        unsafe {
-                            write_bound_embedded_wavefunction(
-                                arena,
-                                row.destination_component_base,
-                                point,
-                                wave,
-                                row_embeddings,
-                            )
-                        };
-                    }
-                }
+                unsafe {
+                    write_bound_source_point(row, row_embeddings, mass, arena, momenta, point)?
+                };
             }
         }
         Ok(())
     }
+}
+
+impl OnTheFlyBoundLaneSourceProgram for LoadedBoundLaneSourceProgram {
+    unsafe fn execute_lanes(
+        &self,
+        arena: DirectArenaView,
+        momenta: DirectMomentumView,
+        parameters: DirectParameterView,
+        lane_helicity: &[u32],
+        point_count: u32,
+    ) -> RusticolResult<()> {
+        validate_bound_source_views(
+            self.current_component_count,
+            self.momentum_form_count,
+            self.parameter_count,
+            arena,
+            momenta,
+            parameters,
+            point_count,
+        )?;
+        if lane_helicity.len() != point_count as usize
+            || lane_helicity.iter().any(|helicity| {
+                self.row_base
+                    .get(*helicity as usize)
+                    .is_none_or(|base| *base == DIRECT_NONE_U32)
+            })
+        {
+            return Err(source_binding_integrity(
+                "lane helicities are not bound by the lane source program",
+            ));
+        }
+        // Slot-major like the selected program; points in one slot share the
+        // row shape, so each point only selects its helicity's variant.
+        for slot in 0..self.slot_count {
+            for (point, helicity) in lane_helicity.iter().enumerate() {
+                let row = unsafe {
+                    self.rows.get_unchecked(
+                        self.row_base.get_unchecked(*helicity as usize).to_owned() as usize + slot,
+                    )
+                };
+                let start = row.embedding_start as usize;
+                let end = start + row.embedding_count as usize;
+                let row_embeddings = unsafe { self.embeddings.get_unchecked(start..end) };
+                let mass = match row.template.mass_parameter_index {
+                    Some(index) => unsafe { *parameters.values_re.add(index as usize) },
+                    None => 0.0,
+                };
+                unsafe {
+                    write_bound_source_point(
+                        row,
+                        row_embeddings,
+                        mass,
+                        arena,
+                        momenta,
+                        point as u32,
+                    )?
+                };
+            }
+        }
+        Ok(())
+    }
+}
+
+fn validate_bound_source_views(
+    current_component_count: u32,
+    momentum_form_count: u32,
+    parameter_count: u32,
+    arena: DirectArenaView,
+    momenta: DirectMomentumView,
+    parameters: DirectParameterView,
+    point_count: u32,
+) -> RusticolResult<()> {
+    let expected_current_scalars = u64::from(current_component_count)
+        .checked_mul(u64::from(arena.point_stride))
+        .ok_or_else(|| source_binding_integrity("current arena shape overflows u64"))?;
+    let expected_momentum_scalars = u64::from(momentum_form_count)
+        .checked_mul(4)
+        .and_then(|planes| planes.checked_mul(u64::from(arena.point_stride)))
+        .ok_or_else(|| source_binding_integrity("momentum arena shape overflows u64"))?;
+    if point_count == 0
+        || arena.point_stride == 0
+        || point_count > arena.point_stride
+        || arena.current_re.is_null()
+        || arena.current_im.is_null()
+        || arena.current_scalar_len != expected_current_scalars
+        || momenta.values.is_null()
+        || momenta.point_stride != arena.point_stride
+        || momenta.lorentz_component_count != 4
+        || momenta.form_count != momentum_form_count
+        || momenta.scalar_len != expected_momentum_scalars
+        || parameters.value_count != parameter_count
+        || (parameter_count != 0 && parameters.values_re.is_null())
+    {
+        return Err(source_binding_integrity(
+            "warm Direct-Arena views disagree with the cold-bound shape",
+        ));
+    }
+    usize::try_from(expected_current_scalars)
+        .and_then(|_| usize::try_from(expected_momentum_scalars))
+        .map_err(|_| source_binding_integrity("warm Direct-Arena shape exceeds usize"))?;
+
+    Ok(())
+}
+
+/// One point of one bound source row: the shared kernel of the selected and
+/// lane source programs, so both write bitwise-identical currents.
+#[inline(always)]
+unsafe fn write_bound_source_point(
+    row: &BoundUnionSourceRow,
+    row_embeddings: &[BoundUnionSourceEmbedding],
+    mass: f64,
+    arena: DirectArenaView,
+    momenta: DirectMomentumView,
+    point: u32,
+) -> RusticolResult<()> {
+    let momentum = read_momentum(momenta, row.momentum_form_id, point);
+    match row.template.family {
+        DirectSourceWavefunctionFamily::Scalar => unsafe {
+            write_bound_embedded_wavefunction(
+                arena,
+                row.destination_component_base,
+                point,
+                [Complex::new(1.0, 0.0)],
+                row_embeddings,
+            )
+        },
+        DirectSourceWavefunctionFamily::WeylFermion => {
+            let wave = match row.template.orientation {
+                DirectSourceOrientation::Particle => source_wavefunctions::ext_quark_weyl_array(
+                    momentum,
+                    row.template.helicity,
+                    row.template.chirality,
+                ),
+                DirectSourceOrientation::Antiparticle => {
+                    source_wavefunctions::ext_antiquark_weyl_array(
+                        momentum,
+                        row.template.helicity,
+                        row.template.chirality,
+                    )
+                }
+                DirectSourceOrientation::SelfConjugate => {
+                    return Err(source_binding_integrity(
+                        "Weyl source has self-conjugate orientation",
+                    ));
+                }
+            };
+            unsafe {
+                write_bound_embedded_wavefunction(
+                    arena,
+                    row.destination_component_base,
+                    point,
+                    wave,
+                    row_embeddings,
+                )
+            };
+        }
+        DirectSourceWavefunctionFamily::DiracFermion => {
+            let wave = match row.template.orientation {
+                DirectSourceOrientation::Particle => source_wavefunctions::ext_quark_dirac_massive(
+                    momentum,
+                    row.template.helicity,
+                    mass,
+                ),
+                DirectSourceOrientation::Antiparticle => {
+                    source_wavefunctions::ext_antiquark_dirac_massive(
+                        momentum,
+                        row.template.helicity,
+                        mass,
+                    )
+                }
+                DirectSourceOrientation::SelfConjugate => {
+                    return Err(source_binding_integrity(
+                        "Dirac source has self-conjugate orientation",
+                    ));
+                }
+            };
+            unsafe {
+                write_bound_embedded_wavefunction(
+                    arena,
+                    row.destination_component_base,
+                    point,
+                    wave,
+                    row_embeddings,
+                )
+            };
+        }
+        DirectSourceWavefunctionFamily::Vector => {
+            let wave = if mass == 0.0 {
+                source_wavefunctions::ext_gluon(momentum, row.template.helicity)
+            } else {
+                source_wavefunctions::ext_massive_vector(momentum, row.template.helicity, mass)
+            };
+            unsafe {
+                write_bound_embedded_wavefunction(
+                    arena,
+                    row.destination_component_base,
+                    point,
+                    wave,
+                    row_embeddings,
+                )
+            };
+        }
+        DirectSourceWavefunctionFamily::Spin2 => {
+            let wave = source_wavefunctions::ext_spin2(momentum, row.template.helicity, mass)
+                .map_err(|_| {
+                    RusticolError::evaluation(
+                        "cold-bound recurrence spin-2 source evaluation failed",
+                    )
+                })?;
+            unsafe {
+                write_bound_embedded_wavefunction(
+                    arena,
+                    row.destination_component_base,
+                    point,
+                    wave,
+                    row_embeddings,
+                )
+            };
+        }
+    }
+    Ok(())
 }
 
 unsafe extern "C" fn execute_direct_source_rows(
@@ -2084,6 +2253,281 @@ mod tests {
         .unwrap();
         assert_eq!(bound_re, legacy_re);
         assert_eq!(bound_im, legacy_im);
+    }
+
+    /// Five runtime variants of one source row (Weyl particle/antiparticle,
+    /// massive Dirac, vector, scalar), each embedded into four components.
+    fn lane_fixture() -> (
+        LoadedDirectSourceExecutor,
+        Vec<DirectSourceDispatchVariantDescriptor>,
+        Vec<DirectSourceEmbeddingRow>,
+    ) {
+        let templates = [
+            (
+                DirectSourceWavefunctionFamily::WeylFermion,
+                DirectSourceOrientation::Particle,
+                1,
+                1,
+                None,
+            ),
+            (
+                DirectSourceWavefunctionFamily::WeylFermion,
+                DirectSourceOrientation::Antiparticle,
+                -1,
+                -1,
+                None,
+            ),
+            (
+                DirectSourceWavefunctionFamily::DiracFermion,
+                DirectSourceOrientation::Particle,
+                1,
+                0,
+                Some(0),
+            ),
+            (
+                DirectSourceWavefunctionFamily::Vector,
+                DirectSourceOrientation::SelfConjugate,
+                -1,
+                0,
+                None,
+            ),
+            (
+                DirectSourceWavefunctionFamily::Scalar,
+                DirectSourceOrientation::SelfConjugate,
+                0,
+                0,
+                None,
+            ),
+        ];
+        let executor = LoadedDirectSourceExecutor::load(vec![runtime_domain(
+            templates.iter().enumerate().map(
+                |(variant, (family, orientation, helicity, chirality, mass))| {
+                    (
+                        variant as u32,
+                        DirectSourceTemplateSpec {
+                            spin_state_class: variant as i32,
+                            family: *family,
+                            orientation: *orientation,
+                            helicity: *helicity,
+                            chirality: *chirality,
+                            mass_parameter_index: *mass,
+                        },
+                    )
+                },
+            ),
+        )])
+        .unwrap();
+        let mut variants = Vec::new();
+        let mut embeddings = Vec::new();
+        for (variant, (family, ..)) in templates.iter().enumerate() {
+            let components = u32::from(family.component_count());
+            variants.push(DirectSourceDispatchVariantDescriptor {
+                embedding_start: embeddings.len() as u64,
+                projection_start: 0,
+                source_row_id: 0,
+                dispatch_domain_id: 0,
+                runtime_variant_id: variant as u32,
+                source_state_index: variant as u32,
+                source_template_id: 0,
+                source_state_template_id: 0,
+                crossed_state_template_id: 0,
+                crossed_spin_state_class: variant as i32,
+                direct_executor_id: 0,
+                crossing_exact_factor_id: 1,
+                embedding_count: 4,
+                projection_count: components,
+            });
+            for full_component in 0..4u32 {
+                // Weyl: components 0 and 2; scalar: component 0; else identity.
+                let source = match components {
+                    2 if full_component % 2 == 0 => full_component / 2,
+                    1 if full_component == 0 => 0,
+                    4 => full_component,
+                    _ => DIRECT_NONE_U32,
+                };
+                embeddings.push(DirectSourceEmbeddingRow {
+                    full_component,
+                    source_component_or_sentinel: source,
+                    exact_factor_id: if full_component == 1 { 2 } else { 0 },
+                });
+            }
+        }
+        (executor, variants, embeddings)
+    }
+
+    fn lane_views<'a>(
+        rows: &'a [DirectSourceRow],
+        variants: &'a [DirectSourceDispatchVariantDescriptor],
+        embeddings: &'a [DirectSourceEmbeddingRow],
+        selections: &'a [[DirectResolvedSourceSelection; 1]],
+        factors: &'a [ExactComplexRational],
+    ) -> Vec<OnTheFlyUnionSourceBindingView<'a>> {
+        selections
+            .iter()
+            .map(|selection| OnTheFlyUnionSourceBindingView {
+                sources: rows,
+                variants,
+                embeddings,
+                selections: selection,
+                exact_factors: factors,
+                current_component_count: 4,
+                momentum_form_count: 1,
+                parameter_count: 1,
+            })
+            .collect()
+    }
+
+    unsafe fn run_source<F: FnOnce(DirectArenaView, DirectMomentumView, DirectParameterView)>(
+        current: &mut ([f64; 32], [f64; 32]),
+        momenta: &[f64; 32],
+        parameters: &[f64; 1],
+        run: F,
+    ) {
+        let mut amplitude = ([0.0], [0.0]);
+        run(
+            DirectArenaView {
+                current_re: current.0.as_mut_ptr(),
+                current_im: current.1.as_mut_ptr(),
+                current_scalar_len: 32,
+                amplitude_re: amplitude.0.as_mut_ptr(),
+                amplitude_im: amplitude.1.as_mut_ptr(),
+                amplitude_scalar_len: 1,
+                point_stride: 8,
+            },
+            DirectMomentumView {
+                values: momenta.as_ptr(),
+                scalar_len: 32,
+                form_count: 1,
+                lorentz_component_count: 4,
+                point_stride: 8,
+            },
+            DirectParameterView {
+                values_re: parameters.as_ptr(),
+                values_im: parameters.as_ptr(),
+                value_count: 1,
+            },
+        );
+    }
+
+    #[test]
+    fn lane_source_program_matches_per_helicity_programs_bitwise() {
+        let (executor, variants, embeddings) = lane_fixture();
+        let rows = [source_row(0, 0, 0, 0, 0)];
+        let factors = exact_union_factors();
+        let selections = (0..5u32)
+            .map(|variant| {
+                [DirectResolvedSourceSelection {
+                    source_slot: 0,
+                    dispatch_variant_id: variant,
+                }]
+            })
+            .collect::<Vec<_>>();
+        let views = lane_views(&rows, &variants, &embeddings, &selections, &factors);
+        // Seven points (odd), stride 8: [Lorentz][point] momentum planes.
+        let mut momenta = [0.0; 32];
+        for point in 0..7 {
+            let (x, y, z) = (3.0 + point as f64, -1.5 * point as f64, 0.25 + point as f64);
+            momenta[point] = (x * x + y * y + z * z).sqrt();
+            momenta[8 + point] = x;
+            momenta[16 + point] = y;
+            momenta[24 + point] = z;
+        }
+        let parameters = [0.0];
+        let lanes = [0u32, 3, 1, 4, 2, 2, 0];
+        let lane_program = executor
+            .bind_union_lane_program(&views.iter().copied().map(Some).collect::<Vec<_>>())
+            .unwrap();
+        let mut batched = ([f64::NAN; 32], [f64::NAN; 32]);
+        unsafe {
+            run_source(
+                &mut batched,
+                &momenta,
+                &parameters,
+                |arena, momenta, parameters| {
+                    lane_program
+                        .execute_lanes(arena, momenta, parameters, &lanes, 7)
+                        .unwrap()
+                },
+            )
+        };
+        for (helicity, view) in views.iter().enumerate() {
+            let program = executor.bind_union_program(*view).unwrap();
+            let mut single = ([f64::NAN; 32], [f64::NAN; 32]);
+            unsafe {
+                run_source(
+                    &mut single,
+                    &momenta,
+                    &parameters,
+                    |arena, momenta, parameters| {
+                        program.execute(arena, momenta, parameters, 7).unwrap()
+                    },
+                )
+            };
+            for (point, lane) in lanes.iter().enumerate() {
+                if *lane as usize != helicity {
+                    continue;
+                }
+                for component in 0..4 {
+                    let index = component * 8 + point;
+                    assert_eq!(
+                        batched.0[index].to_bits(),
+                        single.0[index].to_bits(),
+                        "re h{helicity} p{point} c{component}"
+                    );
+                    assert_eq!(
+                        batched.1[index].to_bits(),
+                        single.1[index].to_bits(),
+                        "im h{helicity} p{point} c{component}"
+                    );
+                }
+            }
+        }
+        // An unbound lane helicity is refused before any write.
+        let partial = executor
+            .bind_union_lane_program(&[Some(views[0]), None])
+            .unwrap();
+        let mut refused = ([0.0; 32], [0.0; 32]);
+        unsafe {
+            run_source(
+                &mut refused,
+                &momenta,
+                &parameters,
+                |arena, momenta, parameters| {
+                    assert!(
+                        partial
+                            .execute_lanes(arena, momenta, parameters, &[0, 1], 2)
+                            .is_err()
+                    );
+                },
+            )
+        };
+    }
+
+    #[test]
+    fn lane_binding_rejects_nonuniform_slot_shapes() {
+        let (executor, mut variants, embeddings) = lane_fixture();
+        // Variant 1 writes three components instead of four.
+        variants[1].embedding_count = 3;
+        let rows = [source_row(0, 0, 0, 0, 0)];
+        let factors = exact_union_factors();
+        let selections = [0u32, 1].map(|variant| {
+            [DirectResolvedSourceSelection {
+                source_slot: 0,
+                dispatch_variant_id: variant,
+            }]
+        });
+        let views = lane_views(&rows, &variants, &embeddings, &selections, &factors);
+        assert!(
+            executor
+                .bind_union_lane_program(&[Some(views[0]), Some(views[1])])
+                .is_err()
+        );
+        // Each alone still binds.
+        assert!(
+            executor
+                .bind_union_lane_program(&[None, Some(views[1])])
+                .is_ok()
+        );
     }
 
     #[test]

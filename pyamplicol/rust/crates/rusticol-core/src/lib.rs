@@ -21,6 +21,7 @@ mod eager_runtime;
 mod eager_tables;
 mod engine;
 mod error;
+mod fx_hash;
 pub mod kinematics_improvement;
 #[cfg(feature = "symbolica-runtime")]
 mod licence;
@@ -47,12 +48,15 @@ pub mod scalar_primitives;
 pub mod source_bindings;
 #[cfg(feature = "symbolica-runtime")]
 pub mod source_scalar;
+pub mod specialization_guards;
 #[cfg(feature = "symbolica-runtime")]
 pub mod symbol_order;
+mod symjit_huge_pages;
 
 pub use artifact::{
-    ArtifactKind, ArtifactManifest, ArtifactProcess, ArtifactSelection, Payload, PayloadRole,
-    ProcessAlias, ProcessGroupRelation, Target, VerifiedArtifact, runtime_target_info,
+    ArtifactKind, ArtifactManifest, ArtifactProcess, ArtifactSelection, FlavourUnionMemberRecord,
+    FlavourUnionPatterns, Payload, PayloadRole, ProcessAlias, ProcessGroupRelation, Target,
+    VerifiedArtifact, runtime_target_info,
 };
 pub use eager_lowering_v3::*;
 pub use eager_plan_v3_pacbin::*;
@@ -75,18 +79,23 @@ pub use eager_tables::{
 #[cfg(feature = "f64-symjit")]
 pub use engine::eager_direct_descriptor_for_source_application_bytes;
 pub use engine::{
-    AmplitudeOrderCatalog, NativeColorComponent, NativeCorrelatedEvaluation,
-    NativeCorrelatedRequest, NativeDecimalCorrelatedEvaluation, NativeDecimalCorrelatedRequest,
-    NativeDecimalEvaluation, NativeDecimalGradedEvaluation, NativeDecimalResolvedEvaluation,
-    NativeDecimalSpinCorrelationVectors, NativeEagerExactAttachment, NativeEagerExactClosure,
-    NativeEagerExactCoupling, NativeEagerExactFinalization, NativeEagerExactInvocation,
-    NativeEagerExactSections, NativeEagerExactStage, NativeExternalParticle,
-    NativeGradedCorrelatedEvaluation, NativeGradedEvaluation, NativeHelicityConfiguration,
-    NativeModelParameter, NativeNcExpansion, NativeProfiledEvaluation, NativeRationalFactor,
-    NativeRecurrenceExactExecutor, NativeRecurrenceExactFactor, NativeRecurrenceExactSections,
-    NativeRecurrenceSelectorPlan, NativeResolvedEvaluation, NativeRuntime, NativeRuntimeMetadata,
-    NativeRuntimeProfile, NativeSpinCorrelationVectors, RuntimeCapability, SquaredAmplitudeOrder,
-    preflight_prepared_kernel_pack, supported_runtime_capabilities,
+    AmplitudeOrderCatalog, AssignmentOutputMode, FLAVOUR_UNION_ASSIGNMENTS_RUNTIME_CAPABILITY,
+    FLAVOUR_UNION_CONTRACTED_RUNTIME_CAPABILITY,
+    FLAVOUR_UNION_CROSS_SIDE_RELABELLING_RUNTIME_CAPABILITY,
+    FLAVOUR_UNION_CROSSING_RUNTIME_CAPABILITY, FLAVOUR_UNION_RELABELLING_RUNTIME_CAPABILITY,
+    MAX_RELABELLED_ASSIGNMENTS, NativeAssignmentRelabelling, NativeColorComponent,
+    NativeCorrelatedEvaluation, NativeCorrelatedRequest, NativeDecimalCorrelatedEvaluation,
+    NativeDecimalCorrelatedRequest, NativeDecimalEvaluation, NativeDecimalGradedEvaluation,
+    NativeDecimalResolvedEvaluation, NativeDecimalSpinCorrelationVectors,
+    NativeEagerExactAttachment, NativeEagerExactClosure, NativeEagerExactCoupling,
+    NativeEagerExactFinalization, NativeEagerExactInvocation, NativeEagerExactSections,
+    NativeEagerExactStage, NativeExternalParticle, NativeGradedCorrelatedEvaluation,
+    NativeGradedEvaluation, NativeHelicityConfiguration, NativeModelParameter, NativeNcExpansion,
+    NativeProfiledEvaluation, NativeRationalFactor, NativeRecurrenceExactExecutor,
+    NativeRecurrenceExactFactor, NativeRecurrenceExactSections, NativeRecurrenceSelectorPlan,
+    NativeResolvedEvaluation, NativeRuntime, NativeRuntimeMetadata, NativeRuntimeProfile,
+    NativeSpinCorrelationVectors, NativeUnionAssignment, NativeUnionCrossing, RuntimeCapability,
+    SquaredAmplitudeOrder, preflight_prepared_kernel_pack, supported_runtime_capabilities,
 };
 #[cfg(feature = "on-the-fly-test-support")]
 pub use engine::{
@@ -103,21 +112,24 @@ pub use engine::{
 pub use engine::{
     RecurrenceExport, RecurrenceExportAlphaS, RecurrenceExportCrossing, RecurrenceExportCurrent,
     RecurrenceExportHelicity, RecurrenceExportKernel, RecurrenceExportLeg,
-    RecurrenceExportMomentumTerm, RecurrenceExportParameter, RecurrenceExportProgram,
-    RecurrenceExportReduction, RecurrenceExportRun,
+    RecurrenceExportMomentumTerm, RecurrenceExportParameter, RecurrenceExportPatternTerm,
+    RecurrenceExportProgram, RecurrenceExportReduction, RecurrenceExportRun,
 };
 pub use error::{RusticolError, RusticolErrorKind, RusticolResult};
 pub use metadata::{
     ColorAccuracy, ColorComponent, ContractedColor, Coverage, ExternalParticle, Helicity,
     LcColorFlow, ModelParameter, ParameterKind, ParticleRole, ProcessPhysics, Reduction,
-    ReductionGroup, ReductionKind, SelectorCapabilities,
+    ReductionGroup, ReductionKind, SelectorCapabilities, canonical_lc_flow_word,
 };
 
 pub const PYTHON_API_VERSION: u32 = 1;
 pub const TOML_SCHEMA_VERSION: u32 = 1;
 pub const COMPILED_MODEL_SCHEMA_VERSION: u32 = 9;
 pub const PROCESS_ARTIFACT_SCHEMA_VERSION: u32 = 3;
-pub const RUNTIME_PHYSICS_SCHEMA_VERSION: u32 = 1;
+/// The physics a runtime serves: raised whenever artifacts of earlier builds
+/// may hold values this build no longer serves (the format floor: every reader
+/// refuses another number, so nothing an earlier build wrote is evaluated).
+pub const RUNTIME_PHYSICS_SCHEMA_VERSION: u32 = 2;
 pub const C_ABI_VERSION: u32 = 1;
 // The whole-state import of a Python Evaluator.save()
 // (`evaluator::backend::whole_state_for_import`) also reads Symbolica's
@@ -213,6 +225,36 @@ pub mod __private {
             crate::engine::symjit_cpu_features(),
             crate::engine::symjit_host_cpu_supported(),
         )
+    }
+
+    /// Unstable diagnostic bridge: the distinct SymJIT P-kernel applications
+    /// compiled in this process (each is compiled once and shared by every
+    /// later load of the same bytes).
+    #[doc(hidden)]
+    #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+    pub fn symjit_plane_code_cache_len() -> usize {
+        crate::engine::plane_code_cache_len()
+    }
+
+    /// Unstable diagnostic bridge: the SymJIT P-kernel builds started in this
+    /// process (one per distinct application whatever the concurrency, plus
+    /// the retries of failed builds).
+    #[doc(hidden)]
+    #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+    pub fn symjit_plane_code_builds() -> usize {
+        crate::engine::plane_code_builds()
+    }
+
+    /// Unstable diagnostic bridge: `rounds` SymJIT kernels compiled,
+    /// executed and dropped in turn outside the kernel cache, each on pages
+    /// an earlier one may have vacated; `(rounds, reused)` or the error of a
+    /// wrong value or of no observed reuse.
+    #[doc(hidden)]
+    #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+    pub fn symjit_reused_code_pages_selftest(
+        rounds: usize,
+    ) -> crate::RusticolResult<(usize, usize)> {
+        crate::engine::reused_code_pages_selftest(rounds)
     }
 
     /// Unstable cold-path bridge: evaluate a stored complex plane application

@@ -639,6 +639,7 @@ impl DynamicLCColorState {
                     .iter()
                     .all(|binding| binding.component_index() == *index)
             });
+        let components = canonical_passive_component_order(components, &result_port_bindings);
         Ok(Self {
             output_color_shape_id,
             active_component_index,
@@ -675,7 +676,7 @@ impl DynamicLCColorState {
 #[derive(Clone, Debug, Default)]
 pub struct DynamicLCColorStateInterner {
     states: Vec<DynamicLCColorState>,
-    ids: HashMap<DynamicLCColorState, DynamicLCColorStateId>,
+    ids: HashMap<DynamicLCColorState, DynamicLCColorStateId, crate::fx_hash::FxBuildHasher>,
 }
 
 impl DynamicLCColorStateInterner {
@@ -891,6 +892,49 @@ impl LCColorTransitionWitness {
     }
 }
 
+/// The components that expose no result port (closed gluon traces, and quark
+/// lines already closed between their external ends) are colour factors of the
+/// current that commute with each other: their order is not part of the colour
+/// tensor. When they include a closed trace (the lines-and-traces sectors of a
+/// colour singlet exchanged between gluons), they take one canonical order
+/// among the positions they occupy, so that two merges building the same
+/// colour tensor in the two input orders give one state: the four-point
+/// contact's owner selection compares the states its binary steps reach, and
+/// counted a contact twice when they differed only in this order. The
+/// components holding result ports keep their positions, so port bindings are
+/// unchanged; states without a closed trace keep their order (and the bytes
+/// of their artifacts).
+fn canonical_passive_component_order(
+    mut components: Vec<LCColorComponent>,
+    result_port_bindings: &[LCColorPortBinding],
+) -> Vec<LCColorComponent> {
+    let bound = result_port_bindings
+        .iter()
+        .map(|binding| binding.component_index() as usize)
+        .collect::<BTreeSet<_>>();
+    let positions = (0..components.len())
+        .filter(|index| !bound.contains(index))
+        .collect::<Vec<_>>();
+    if positions.len() < 2 {
+        return components;
+    }
+    let mut passive = positions
+        .iter()
+        .map(|index| components[*index].clone())
+        .collect::<Vec<_>>();
+    if !passive
+        .iter()
+        .any(|component| component.kind() == LCColorComponentKind::Trace)
+    {
+        return components;
+    }
+    passive.sort_unstable();
+    for (index, component) in positions.into_iter().zip(passive) {
+        components[index] = component;
+    }
+    components
+}
+
 fn canonical_trace_rotation(mut source_slots: Vec<u32>) -> Vec<u32> {
     let length = source_slots.len();
     if length < 2 {
@@ -930,7 +974,119 @@ fn canonical_trace_rotation(mut source_slots: Vec<u32>) -> Vec<u32> {
 
 #[cfg(test)]
 mod tests {
-    use super::canonical_trace_rotation;
+    use super::*;
+
+    fn gluon(slot: u32) -> DynamicLCColorState {
+        DynamicLCColorState::new_port_wired(
+            1,
+            vec![
+                LCColorPortBinding::new(0, LCColorEndpoint::Front),
+                LCColorPortBinding::new(0, LCColorEndpoint::Back),
+            ],
+            vec![LCColorComponent::new(LCColorComponentKind::AdjointSegment, vec![slot]).unwrap()],
+        )
+        .unwrap()
+    }
+
+    fn port(parent: u8, port: u8) -> LCColorParentPort {
+        LCColorParentPort::new(parent, port).unwrap()
+    }
+
+    /// The `close-trace` colour transition of an identity singlet-gluon
+    /// stage (`G G -> S`): both gluon strands are joined end to end, so the
+    /// singlet current carries the closed trace as a passive component, which
+    /// a later stage keeps beside an open line.
+    #[test]
+    fn closing_two_gluons_into_a_singlet_keeps_their_trace() {
+        let close_trace = LCColorTransitionWitness::new(
+            [0, 1],
+            0,
+            LCColorComponentOperation::Empty,
+            None,
+            LCColorComponentRole::None,
+            Some(7),
+            LCColorPortWiring::new(
+                [0, 1],
+                vec![[port(0, 1), port(1, 0)], [port(1, 1), port(0, 0)]],
+                Vec::new(),
+            )
+            .unwrap(),
+            ExactComplexRational::ONE,
+            SemanticDigest::new([9; 32]).unwrap(),
+        )
+        .unwrap();
+        let singlet = close_trace
+            .apply(&gluon(2), &gluon(1))
+            .unwrap()
+            .expect("a non-closure witness has a result");
+        assert!(singlet.result_port_bindings().is_empty());
+        assert_eq!(singlet.output_color_shape_id(), 7);
+        assert_eq!(
+            singlet.components(),
+            [LCColorComponent::new(LCColorComponentKind::Trace, vec![1, 2]).unwrap()]
+        );
+
+        // A quark absorbing the singlet keeps the trace beside its line.
+        let quark = DynamicLCColorState::new(
+            3,
+            Some(0),
+            vec![LCColorComponent::new(LCColorComponentKind::OpenString, vec![4]).unwrap()],
+        )
+        .unwrap();
+        let inherit = LCColorPortWiring::new([0, 1], Vec::new(), vec![port(1, 0)]).unwrap();
+        let absorbed = inherit.apply(&singlet, &quark, 3).unwrap();
+        assert_eq!(absorbed.result_port_lineage_source_slots().unwrap(), [4]);
+        assert_eq!(
+            absorbed.components(),
+            [
+                LCColorComponent::new(LCColorComponentKind::Trace, vec![1, 2]).unwrap(),
+                LCColorComponent::new(LCColorComponentKind::OpenString, vec![4]).unwrap(),
+            ]
+        );
+    }
+
+    fn trace(slots: &[u32]) -> LCColorComponent {
+        LCColorComponent::new(LCColorComponentKind::Trace, slots.to_vec()).unwrap()
+    }
+
+    /// Closed traces (and closed quark lines beside them) commute: a merge of
+    /// two singlet currents that carry them gives one state in both input
+    /// orders, which the four-point contact's owner selection compares; a
+    /// component holding a result port keeps its position.
+    #[test]
+    fn passive_components_take_one_order_in_both_input_orders() {
+        let singlet =
+            |slots: &[u32]| DynamicLCColorState::new(7, None, vec![trace(slots)]).unwrap();
+        let concatenate = LCColorPortWiring::new([0, 1], Vec::new(), Vec::new()).unwrap();
+        let (first, second) = (singlet(&[3, 6]), singlet(&[1, 2]));
+        let forward = concatenate.apply(&first, &second, 7).unwrap();
+        let backward = concatenate.apply(&second, &first, 7).unwrap();
+        assert_eq!(forward, backward);
+        assert_eq!(forward.components(), [trace(&[1, 2]), trace(&[3, 6])]);
+
+        let line = LCColorComponent::new(LCColorComponentKind::OpenString, vec![4]).unwrap();
+        let state = DynamicLCColorState::new(
+            3,
+            Some(1),
+            vec![trace(&[5, 7]), line.clone(), trace(&[1, 2])],
+        )
+        .unwrap();
+        assert_eq!(state.components(), [trace(&[1, 2]), line, trace(&[5, 7])]);
+        assert_eq!(state.active_component_index(), Some(1));
+        assert_eq!(state.result_port_lineage_source_slots().unwrap(), [4]);
+
+        // Closed quark lines alone keep the order of their inputs.
+        let closed_line = |slots: &[u32]| {
+            LCColorComponent::new(LCColorComponentKind::OpenString, slots.to_vec()).unwrap()
+        };
+        let lines =
+            DynamicLCColorState::new(7, None, vec![closed_line(&[5, 6]), closed_line(&[1, 2])])
+                .unwrap();
+        assert_eq!(
+            lines.components(),
+            [closed_line(&[5, 6]), closed_line(&[1, 2])]
+        );
+    }
 
     fn reference_trace_rotation(source_slots: &[u32]) -> Vec<u32> {
         (0..source_slots.len())

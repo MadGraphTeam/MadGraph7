@@ -6,8 +6,9 @@ from __future__ import annotations
 import json
 import math
 import struct
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import cache
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
@@ -26,6 +27,7 @@ from pyamplicol._internal.versions import (
     RECURRENCE_HELICITY_SELECTOR_COMPANION_RUNTIME_CAPABILITY,
     RECURRENCE_PLAN_ABI,
     RECURRENCE_RUNTIME_LAYOUT_ABI,
+    RECURRENCE_SELECTOR_ONLY_FC_RUNTIME_CAPABILITY,
     SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY,
 )
 from pyamplicol.api.errors import ArtifactError
@@ -146,6 +148,8 @@ class ArtifactLoopInspection:
     # schemes, external photons; from the generation record), (field,
     # value) pairs; empty otherwise.
     conventions: tuple[tuple[str, str], ...] = ()
+    # What a QCD-only request leaves out (``loops.v2.qcd_subset``).
+    notices: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True, slots=True)
@@ -210,6 +214,8 @@ class ArtifactProcessInspection:
     direct_finalization_row_count: int | None = None
     direct_closure_row_count: int | None = None
     direct_row_group_count: int | None = None
+    # "selector-only (no main schedule)" for selector-only full colour.
+    recurrence_lanes: str | None = None
     recurrence_color_accuracy: str | None = None
     recurrence_color_storage: str | None = None
     recurrence_color_sector_count: int | None = None
@@ -252,6 +258,8 @@ class ArtifactProcessGroupMemberInspection:
 
     ``ME(p) = factor * ME_representative(q)`` with ``q[r] = p[permutation[r]]``;
     ``factor`` is the reduced fraction text, such as ``"1"`` or ``"16/9"``.
+    A crossed flavour-union member has ``q[r] = sigma[r] * p[permutation[r]]``
+    with ``sigma`` = ``crossing_momentum_signs`` and helicity signs ``rho``.
     """
 
     id: str
@@ -264,6 +272,8 @@ class ArtifactProcessGroupMemberInspection:
     basis: str
     generated: bool
     warning: str | None = None
+    crossing_momentum_signs: tuple[int, ...] | None = None
+    crossing_helicity_signs: tuple[int, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -296,6 +306,7 @@ class ArtifactProcessGroupSelection:
     through the representative) or ``generated member`` (related numerically,
     evaluated by its own runtime process). ``permutation`` relates the
     representative's legs to the selected leg order, as in a group member.
+    ``crossed`` members take the momenta signed by ``crossing_momentum_signs``.
     """
 
     process_id: str
@@ -310,6 +321,8 @@ class ArtifactProcessGroupSelection:
     group_size: int
     routed_count: int
     conjugated_count: int
+    crossed: bool = False
+    crossing_momentum_signs: tuple[int, ...] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -520,6 +533,8 @@ class _ExecutionInspection:
     direct_finalization_row_count: int | None = None
     direct_closure_row_count: int | None = None
     direct_row_group_count: int | None = None
+    # "selector-only (no main schedule)" for selector-only full colour.
+    recurrence_lanes: str | None = None
     recurrence_color_accuracy: str | None = None
     recurrence_color_storage: str | None = None
     recurrence_color_sector_count: int | None = None
@@ -1196,7 +1211,20 @@ def _recurrence_execution_inspection(
         "recurrence execution.runtime_options.workspace_mib",
         minimum=1,
     )
-    plan = _mapping(execution.get("plan"), "recurrence execution.plan")
+    selector_only = RECURRENCE_SELECTOR_ONLY_FC_RUNTIME_CAPABILITY in (
+        declared_capabilities
+    )
+    if selector_only:
+        # No main schedule: the companion plan describes the process.
+        if execution.get("plan") is not None:
+            raise ArtifactError("selector-only recurrence carries a main plan")
+        companion = _mapping(
+            execution.get("helicity_selector_companion"),
+            "selector-only recurrence execution.helicity_selector_companion",
+        )
+        plan = _mapping(companion.get("plan"), "recurrence companion plan")
+    else:
+        plan = _mapping(execution.get("plan"), "recurrence execution.plan")
     _require_contract(
         plan,
         "builder_input_abi",
@@ -1595,6 +1623,9 @@ def _recurrence_execution_inspection(
         )
     return _ExecutionInspection(
         execution_mode="recurrence",
+        recurrence_lanes=(
+            "selector-only (no main schedule)" if selector_only else None
+        ),
         prepared_backend=_string(
             pack.get("backend"),
             "prepared recurrence kernel pack.backend",
@@ -3004,6 +3035,7 @@ def _process_inspection(
         direct_finalization_row_count=execution.direct_finalization_row_count,
         direct_closure_row_count=execution.direct_closure_row_count,
         direct_row_group_count=execution.direct_row_group_count,
+        recurrence_lanes=execution.recurrence_lanes,
         recurrence_color_accuracy=execution.recurrence_color_accuracy,
         recurrence_color_storage=execution.recurrence_color_storage,
         recurrence_color_sector_count=execution.recurrence_color_sector_count,
@@ -3100,14 +3132,18 @@ def _loop_process_inspection(
     process: Mapping[str, object],
     execution_path: Path,
     capability: str,
+    model: Callable[[], Any],
 ) -> ArtifactProcessInspection:
-    """Summarize one virtual process from its execution and physics records."""
+    """Summarize one virtual process from its execution and physics records
+    (and, for its notices, the stored ``model``, read only where one may
+    apply)."""
 
     from pyamplicol.generation.loop_artifact import (
         LOOP_PHYSICS_KIND,
         LOOP_RUNTIME_KIND,
         recorded_conventions,
     )
+    from pyamplicol.loops.v2.qcd_subset import stored_notice
 
     process_id = str(process["id"])
     execution = _json_mapping(manifest, execution_path, "process execution manifest")
@@ -3155,6 +3191,11 @@ def _loop_process_inspection(
     )
     sectors = _loop_sectors(metadata.get("sectors"), f"{context}.sectors")
     degrees = metadata.get("color_degrees")
+    notice = stored_notice(
+        _mapping(execution.get("request"), f"{execution_path}.request"),
+        str(process["expression"]),
+        model,
+    )
     loop = ArtifactLoopInspection(
         engine="v2",
         runtime_capability=capability,
@@ -3221,6 +3262,7 @@ def _loop_process_inspection(
         conventions=_conventions(
             recorded_conventions(manifest.extensions, process_id), context
         ),
+        notices=() if notice is None else (notice,),
     )
     external_pdgs = tuple(
         cast(int, value)
@@ -3271,6 +3313,7 @@ def _artifact_process_inspection(
     manifest: ArtifactManifest,
     process: Mapping[str, object],
     execution_path: Path,
+    model: Callable[[], Any],
 ) -> ArtifactProcessInspection:
     capabilities = tuple(
         str(value)
@@ -3286,7 +3329,7 @@ def _artifact_process_inspection(
                 f"loop process {process['id']} must declare exactly its runtime "
                 "capability"
             )
-        return _loop_process_inspection(manifest, process, execution_path, *loop)
+        return _loop_process_inspection(manifest, process, execution_path, *loop, model)
     return _process_inspection(
         manifest,
         process,
@@ -3308,6 +3351,8 @@ def _group_member_inspection(
         basis=str(member.basis),
         generated=member.generated,
         warning=member.warning,
+        crossing_momentum_signs=member.crossing_momentum_signs,
+        crossing_helicity_signs=member.crossing_helicity_signs,
     )
 
 
@@ -3428,6 +3473,8 @@ def process_group_selection(
         group_size=len(group.members),
         routed_count=sum(not item.generated for item in group.members),
         conjugated_count=sum(item.conjugated for item in group.members),
+        crossed=member.crossed,
+        crossing_momentum_signs=member.crossing_momentum_signs,
     )
 
 
@@ -3475,15 +3522,18 @@ def _generation_statistics(manifest: ArtifactManifest) -> GenerationStatistics |
 def inspect_artifact(artifact: str | Path) -> ArtifactInspection:
     """Validate and summarize one generated artifact without loading evaluators."""
 
+    from pyamplicol.loops.v2.qcd_subset import stored_model
+
     _reject_retired_recurrence_metadata(artifact)
     manifest = load_manifest(artifact)
     target = _mapping(manifest.producer["target"], "producer.target")
     model = manifest.model
     runtime = manifest.runtime
     execution_paths = _execution_paths(manifest)
+    compiled = cache(lambda: stored_model(manifest.root))
     processes = tuple(
         _artifact_process_inspection(
-            manifest, process, execution_paths[str(process["id"])]
+            manifest, process, execution_paths[str(process["id"])], compiled
         )
         for process in manifest.processes
     )

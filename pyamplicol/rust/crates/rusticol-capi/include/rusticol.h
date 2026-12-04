@@ -22,6 +22,14 @@ enum rusticol_status {
 
 typedef struct RusticolRuntimeHandle RusticolRuntimeHandle;
 
+/* Physical momenta: every entry point taking binary64 momenta (evaluate,
+ * selected, resolved, orders, assignments, correlated, warm-up and profiles)
+ * refuses a point with an energy that is not finite and positive, before any
+ * output write, since a massless quark fed a negated momentum is the crossed
+ * state rather than zero. rusticol_runtime_evaluate_assignments_f64 states
+ * its own per-slot rule.
+ */
+
 /* One literal complex spin source on a one-based public external leg.
  * components use [point][E,px,py,pz][real,imag], with 8 doubles per point.
  * point_count=1 broadcasts; otherwise it must match the evaluation batch.
@@ -328,7 +336,7 @@ int rusticol_runtime_warm_up_f64_with_cores(
     RusticolWarmUpResult *output
 );
 
-/* Momenta use [point][external particle][E, px, py, pz]. */
+/* Momenta use [point][external particle][E, px, py, pz], physical as above. */
 /* Correlation queries read the selected process's generation-time catalogue.
  * They may lazily initialize correlated metadata, but do not evaluate an ME.
  * String queries include the trailing NUL in required; NULL/0 queries size.
@@ -364,7 +372,8 @@ int rusticol_runtime_evaluate_correlated_many_f64(
     double *output, size_t output_capacity
 );
 
-/* Ordinary momenta use [point][external particle][E, px, py, pz]. */
+/* Ordinary momenta use [point][external particle][E, px, py, pz]. They are
+ * physical (every energy finite and positive), else the call fails. */
 int rusticol_runtime_evaluate_f64(
     RusticolRuntimeHandle *handle,
     const double *momenta,
@@ -397,6 +406,167 @@ int rusticol_runtime_evaluate_selected_f64(
     size_t output_capacity
 );
 
+/*
+ * Flavour-union templates (runtime capability
+ * "rusticol.flavour-union-assignments.v1"). A pattern-resolved template, or any
+ * of its members, exposes assignment 0 = the template and then its union
+ * members. Momenta are point-major in the TEMPLATE slot order. Point p requests
+ * assignment_ids[request_offsets[p] .. request_offsets[p + 1]] (at least one;
+ * duplicates repeat a row); request_offsets has point_count + 1 entries from 0
+ * to assignment_id_count. mode 0 writes one total per requested row, mode 1
+ * one value per physical helicity, mode 2 [helicity][color flow] per row.
+ * Per-point selectors follow rusticol_runtime_evaluate_selected_f64. Helicity
+ * and colour indices (selectors and mode 1/2 columns) are the loaded runtime's
+ * axes, labelled by rusticol_runtime_helicity_id/color_id in the loaded
+ * process's legs; colour j is the template's execution flow j, so a row whose
+ * assignment is conjugated relative to the loaded process holds the charge
+ * conjugate physical flow. Momenta of a crossed assignment are
+ * q[r] = sigma_r * p_member[permutation[r]] (sigma from
+ * rusticol_runtime_assignment_momentum_signs): energies are finite and nonzero,
+ * negative exactly where sigma_r = -1, and all assignments requested at one
+ * point must share that crossing. Helicity and colour indices stay template
+ * axes; rusticol_runtime_assignment_helicity_vector gives a helicity in the
+ * member's legs (rho applied). A single-assignment request equals the template
+ * evaluated at sigma * p and, for an uncrossed member, loading that member
+ * bitwise. The binary64 kinematics improvement refuses crossed assignments.
+ * With mode 0 and helicity_by_point, a template with a pattern-resolved
+ * full-colour companion runs every requested row, crossed or not, in one tile
+ * pass: helicity does not partition the call (crossed rows need
+ * "rusticol.recurrence-companion-crossing.v1" in the artifact).
+ */
+int rusticol_runtime_evaluate_assignments_f64(
+    RusticolRuntimeHandle *handle,
+    const double *momenta,
+    size_t momentum_count,
+    size_t point_count,
+    const size_t *request_offsets,
+    size_t request_offset_count,
+    const uint32_t *assignment_ids,
+    size_t assignment_id_count,
+    const uint32_t *helicity_by_point,
+    size_t helicity_by_point_count,
+    const uint32_t *color_flow_by_point,
+    size_t color_flow_by_point_count,
+    int mode,
+    double *output,
+    size_t output_capacity
+);
+
+/* Number of flavour assignments (0 for processes that are not templates). */
+int rusticol_runtime_assignment_count(
+    const RusticolRuntimeHandle *handle,
+    size_t *count
+);
+
+int rusticol_runtime_assignment_process_id(
+    const RusticolRuntimeHandle *handle,
+    size_t index,
+    char *buffer,
+    size_t capacity,
+    size_t *required
+);
+
+/* PDGs in the assignment's own leg order. */
+int rusticol_runtime_assignment_pdgs(
+    const RusticolRuntimeHandle *handle,
+    size_t index,
+    int32_t *output,
+    size_t capacity,
+    size_t *required
+);
+
+/* 1 if the assignment is the charge conjugate of the template, else 0. */
+int rusticol_runtime_assignment_conjugated(
+    const RusticolRuntimeHandle *handle,
+    size_t index,
+    int *conjugated
+);
+
+/* Template slot -> assignment leg. */
+int rusticol_runtime_assignment_permutation(
+    const RusticolRuntimeHandle *handle,
+    size_t index,
+    size_t *output,
+    size_t capacity,
+    size_t *required
+);
+
+/*
+ * Crossing (runtime capability "rusticol.flavour-union-assignments.v2").
+ * crossing is the interned crossing id (0: uncrossed). momentum_signs copies
+ * sigma and helicity_signs rho, one per template slot: the member is the
+ * template at q[r] = sigma_r * p_member[permutation[r]] with member helicity
+ * lambda[permutation[r]] = rho_r * lambda_template[r] (both all +1 when
+ * uncrossed). helicity_vector copies helicity helicity_index of the loaded
+ * runtime's axis in the assignment's own legs: out[permutation[r]] =
+ * rho_r * values[r].
+ */
+int rusticol_runtime_assignment_crossing(
+    const RusticolRuntimeHandle *handle,
+    size_t index,
+    uint32_t *crossing
+);
+
+int rusticol_runtime_assignment_momentum_signs(
+    const RusticolRuntimeHandle *handle,
+    size_t index,
+    int32_t *output,
+    size_t capacity,
+    size_t *required
+);
+
+int rusticol_runtime_assignment_helicity_signs(
+    const RusticolRuntimeHandle *handle,
+    size_t index,
+    int32_t *output,
+    size_t capacity,
+    size_t *required
+);
+
+int rusticol_runtime_assignment_helicity_vector(
+    const RusticolRuntimeHandle *handle,
+    size_t assignment,
+    size_t helicity_index,
+    int32_t *output,
+    size_t capacity,
+    size_t *required
+);
+
+/*
+ * Pattern relabelling (runtime capability "rusticol.flavour-union-relabelling.v1").
+ * pattern_count is 0 unless the template's artifact stores its pattern table;
+ * pattern_pairs copies (fundamental, antifundamental) template slots, two values
+ * per pair. relabel_assignment returns the id of an assignment relabelled by a
+ * template slot symmetry (slot -> slot of the same side and particle): the new id
+ * at momenta q equals the old one at q'[r] = q[permutation[r]] (totals; helicity
+ * and flow axes relabel accordingly). Ids are interned and stay valid. With
+ * "rusticol.flavour-union-relabelling.v2" a crossable slot of a leading-colour
+ * template may map to the opposite side with the same all-outgoing flavour (Weyl
+ * fermion -pdg, massless vector equal pdg): the result is crossed (moved momenta
+ * negated, moved Weyl helicity labels flipped), refused for a conjugated base and
+ * on full-colour lanes.
+ */
+int rusticol_runtime_pattern_count(
+    const RusticolRuntimeHandle *handle,
+    size_t *count
+);
+
+int rusticol_runtime_pattern_pairs(
+    const RusticolRuntimeHandle *handle,
+    size_t pattern,
+    uint32_t *output,
+    size_t capacity,
+    size_t *required
+);
+
+int rusticol_runtime_relabel_assignment(
+    RusticolRuntimeHandle *handle,
+    uint32_t assignment,
+    const size_t *permutation,
+    size_t permutation_count,
+    uint32_t *relabelled
+);
+
 /* Resolved output uses [point][helicity][color]. */
 int rusticol_runtime_evaluate_resolved_f64(
     RusticolRuntimeHandle *handle,
@@ -414,8 +584,8 @@ int rusticol_runtime_evaluate_resolved_f64(
 );
 
 /*
- * Squared coupling-order partials of recurrence artifacts. The JSON object
- * ("rusticol-amplitude-orders-v1") lists the coupling-order "names", the
+ * Squared coupling-order partials of recurrence, compiled and on-the-fly
+ * artifacts. The JSON object ("rusticol-amplitude-orders-v1") lists the coupling-order "names", the
  * amplitude "components" (powers per name) and the "squared" orders with
  * their ordered component "pairs". Partials use [point][squared order] in that
  * order, the canonical one of pyAmpliCol's Python API: nonzero (name, power)

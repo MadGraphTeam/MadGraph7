@@ -529,7 +529,6 @@ def _oriented_component_expressions(
     result_leg: int,
     kind: int,
     model_symbols: ModelSymbolRegistry,
-    use_transverse_massless_yang_mills: bool = False,
 ) -> OrderedComponents:
     library = DenseTensors()
     expression = _sym.E(term.lorentz_expression)
@@ -614,13 +613,6 @@ def _oriented_component_expressions(
         )
         scale = _equivalent_component_scale(components, compact)
         if scale is not None:
-            if use_transverse_massless_yang_mills:
-                compact = _transverse_yang_mills_three_vector_components(
-                    left_components=left_symbols,
-                    right_components=right_symbols,
-                    left_momentum=left_momentum,
-                    right_momentum=right_momentum,
-                )
             components = tuple(scale * component for component in compact)
     return OrderedComponents(
         ordering=ordered_result.ordering,
@@ -682,36 +674,6 @@ def _compact_yang_mills_three_vector_components(
             )
         outputs.append(output)
     return tuple(outputs)
-
-
-def _transverse_yang_mills_three_vector_components(
-    *,
-    left_components: Sequence[_sym.Expression],
-    right_components: Sequence[_sym.Expression],
-    left_momentum: Sequence[_sym.Expression],
-    right_momentum: Sequence[_sym.Expression],
-) -> tuple[_sym.Expression, ...]:
-    """Return the transverse Berends-Giele massless gauge current.
-
-    The full Yang-Mills contraction differs only by terms proportional to each
-    parent current's self-momentum contraction. AmpliCol removes those terms
-    for massless adjoint gauge currents. Applying the same tensor-derived
-    reduction preserves its fixed-width recursion convention without relying
-    on model-specific particle or Lorentz names.
-    """
-
-    left = tuple(left_components)
-    right = tuple(right_components)
-    left_p = tuple(left_momentum)
-    right_p = tuple(right_momentum)
-    dot = _minkowski_dot(left, right)
-    left_dot_right_p = _minkowski_dot(left, right_p)
-    right_dot_left_p = _minkowski_dot(right, left_p)
-    return tuple(
-        dot * (left_p[index] - right_p[index])
-        + 2 * (left_dot_right_p * right[index] - right_dot_left_p * left[index])
-        for index in range(4)
-    )
 
 
 def _equivalent_component_scale(

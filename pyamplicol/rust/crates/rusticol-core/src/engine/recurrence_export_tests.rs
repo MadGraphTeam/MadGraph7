@@ -1,11 +1,16 @@
 // SPDX-License-Identifier: 0BSD
 
+use super::recurrence_export::{
+    BATCHED_F64_FEATURE, CROSSED_MEMBERS_FEATURE, INTRINSIC_FEATURE_PREFIX,
+    PATTERN_RESOLVED_UNIONS_FEATURE, SCHEMA_VERSION, WEYL_ENERGY_SIGN_HELICITY_FEATURE,
+};
 use super::*;
 use crate::direct_arena::{
     DirectArenaView, DirectFactorView, DirectMomentumView, DirectParameterView,
 };
 use crate::recurrence::direct_export::{
-    DirectExportExecutor, DirectExportInstruction, ExportComplex, export_direct_body,
+    DirectExportExecutor, DirectExportInstruction, ExportComplex, exact_export_factors,
+    export_direct_body,
 };
 use crate::recurrence::{
     DirectExecutorRole, DirectRecurrencePlan, valid_direct_plan_parts_fixture,
@@ -63,7 +68,15 @@ fn recurrence_export_closure_roundtrip_matches_native_bits() {
             coupling: ExportComplex::ONE,
         },
     )]);
-    let (body, _, _) = export_direct_body(&plan, &groups, &[], &executors, None).unwrap();
+    let (body, _, _) = export_direct_body(
+        &plan,
+        &exact_export_factors(&plan),
+        &groups,
+        &[],
+        &executors,
+        None,
+    )
+    .unwrap();
     let body: Vec<DirectExportInstruction> =
         serde_json::from_str(&serde_json::to_string(&body).unwrap()).unwrap();
     let points = 5usize;
@@ -192,10 +205,57 @@ fn interpret_recurrence_export(
         for instruction in &body {
             machine.execute(instruction, &run.sources, &program.kernel_bindings, kernels);
         }
-        machine.reduce(&run.reduction, program.helicity_outputs.len(), &mut output);
+        machine.reduce(
+            &run.reduction,
+            program.pattern_signs.as_deref(),
+            program.helicity_outputs.len(),
+            &mut output,
+        );
     }
     apply_export_group_factor(&mut output, program.group_factor);
     output
+}
+
+/// The reader rule: refuse a file unless every `required_features` entry is
+/// one this interpreter implements (intrinsics through Rusticol's own catalogue).
+#[cfg(feature = "f64-symjit")]
+pub(super) fn check_export_features(export: &RecurrenceExport) -> Result<(), String> {
+    use evaluator::recurrence_intrinsic_direct::{
+        RecurrenceContributionIntrinsicKind, RecurrenceFinalizationIntrinsicKind,
+    };
+    if export.schema_version != SCHEMA_VERSION {
+        return Err(format!(
+            "recurrence export schema_version {} is not the supported layout {SCHEMA_VERSION}",
+            export.schema_version
+        ));
+    }
+    let known = |feature: &str| match feature.strip_prefix(INTRINSIC_FEATURE_PREFIX) {
+        Some(name) => {
+            RecurrenceContributionIntrinsicKind::from_runtime_template(name).is_ok()
+                || RecurrenceFinalizationIntrinsicKind::from_runtime_template(name).is_ok()
+        }
+        None => [
+            BATCHED_F64_FEATURE,
+            WEYL_ENERGY_SIGN_HELICITY_FEATURE,
+            PATTERN_RESOLVED_UNIONS_FEATURE,
+            CROSSED_MEMBERS_FEATURE,
+        ]
+        .contains(&feature),
+    };
+    let unknown: Vec<&str> = export
+        .required_features
+        .iter()
+        .map(String::as_str)
+        .filter(|feature| !known(feature))
+        .collect();
+    if unknown.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "recurrence export requires features this reader does not implement: {}",
+            unknown.join(", ")
+        ))
+    }
 }
 
 /// The export interpreter's state: momentum forms and the split-complex
@@ -702,20 +762,47 @@ impl ExportMachine {
     pub(super) fn reduce(
         &self,
         reduction: &[RecurrenceExportReduction],
+        pattern_signs: Option<&[i32]>,
         helicity_count: usize,
         output: &mut [f64],
     ) {
         let points = self.points;
+        let scaled = |reduction: &RecurrenceExportReduction, amplitude: u32, point: usize| {
+            let index = amplitude as usize * points + point;
+            let (re, im) = (self.amplitude_re[index], self.amplitude_im[index]);
+            if reduction.apply_amplitude_scale {
+                let scale = reduction.amplitude_scale;
+                (re * scale.re - im * scale.im, re * scale.im + im * scale.re)
+            } else {
+                (re, im)
+            }
+        };
         for reduction in reduction {
             for point in 0..points {
-                let index = reduction.amplitude as usize * points + point;
-                let (mut re, mut im) = (self.amplitude_re[index], self.amplitude_im[index]);
-                if reduction.apply_amplitude_scale {
-                    (re, im) = (
-                        re * reduction.amplitude_scale.re - im * reduction.amplitude_scale.im,
-                        re * reduction.amplitude_scale.im + im * reduction.amplitude_scale.re,
-                    );
-                }
+                let (re, im) = if let Some(terms) = &reduction.pattern_terms {
+                    // The first selected term multiplies; later ones fuse.
+                    let signs = pattern_signs.expect("pattern terms need pattern signs");
+                    let mut sum = None::<(f64, f64)>;
+                    for term in terms {
+                        let sign = f64::from(signs[term.pattern as usize]);
+                        if sign == 0.0 {
+                            continue;
+                        }
+                        let (re, im) = scaled(reduction, term.amplitude, point);
+                        sum = Some(match sum {
+                            None => (sign * re, sign * im),
+                            Some((sum_re, sum_im)) => {
+                                (sign.mul_add(re, sum_re), sign.mul_add(im, sum_im))
+                            }
+                        });
+                    }
+                    match sum {
+                        Some(sum) => sum,
+                        None => continue,
+                    }
+                } else {
+                    scaled(reduction, reduction.amplitude, point)
+                };
                 output[point * helicity_count + reduction.helicity_output] +=
                     re.mul_add(re, im * im) * reduction.weight;
             }
@@ -775,6 +862,7 @@ fn arithmetic_program(
                 amplitude_scale: ExportComplex::ONE,
                 apply_amplitude_scale: false,
                 weight: 1.0,
+                pattern_terms: None,
             }],
         }],
         group_factor: NativeRationalFactor {
@@ -782,6 +870,7 @@ fn arithmetic_program(
             denominator: 1,
         },
         alpha_s: None,
+        pattern_signs: None,
     }
 }
 
@@ -803,6 +892,128 @@ fn scalar_source(
         factor,
         embedding: vec![],
     }
+}
+
+/// The Weyl energy-sign feature only when a Weyl source sees an energy sign
+/// disagreeing with its helicity; the f64 feature always.
+#[cfg(feature = "f64-symjit")]
+#[test]
+fn recurrence_export_requires_the_weyl_feature_only_for_crossed_weyl_sources() {
+    use super::recurrence_export::required_features;
+    let weyl = |program: &RecurrenceExportProgram| {
+        let features = required_features(std::slice::from_ref(program), false);
+        assert!(
+            features
+                .iter()
+                .any(|feature| feature == BATCHED_F64_FEATURE)
+        );
+        features
+            .iter()
+            .any(|feature| feature == WEYL_ENERGY_SIGN_HELICITY_FEATURE)
+    };
+    let mut source = scalar_source(0, ExportComplex::ONE);
+    source.family = "weyl".into();
+    source.helicity = -1;
+    source.chirality = 1;
+    let mut program = arithmetic_program(vec![], vec![source]);
+    // Incoming-like form (-p): sgn(E) = -1 agrees with helicity = -chirality.
+    program.momentum_forms[0][0].coefficient = -1.0;
+    assert!(!weyl(&program));
+    program.crossing = Some(vec![RecurrenceExportCrossing {
+        program_leg: 0,
+        caller_leg: 0,
+        sign: -1.0,
+    }]);
+    assert!(weyl(&program));
+    // Scalars never need it; a multi-term Weyl form is not provably agreeing.
+    program.runs[0].sources[0].family = "scalar".into();
+    assert!(!weyl(&program));
+    program.runs[0].sources[0].family = "weyl".into();
+    program.crossing = None;
+    let term = program.momentum_forms[0][0].clone();
+    program.momentum_forms[0].push(term);
+    assert!(weyl(&program));
+}
+
+/// Pattern-resolved unions, crossed members and each intrinsic by its full name, sorted.
+#[cfg(feature = "f64-symjit")]
+#[test]
+fn recurrence_export_lists_unions_crossed_members_and_intrinsics() {
+    use super::recurrence_export::required_features;
+    let propagator = |name: &str| DirectExportInstruction::Propagator {
+        propagator: name.into(),
+        current: 0,
+        component_count: 4,
+        momentum_form: 0,
+        factor: ExportComplex::ONE,
+    };
+    let mut program = arithmetic_program(
+        vec![propagator(
+            "rusticol.recurrence-intrinsic.vector-propagator-feynman.v1",
+        )],
+        vec![],
+    );
+    assert_eq!(
+        required_features(std::slice::from_ref(&program), false),
+        [
+            BATCHED_F64_FEATURE,
+            "intrinsic:rusticol.recurrence-intrinsic.vector-propagator-feynman.v1",
+        ]
+    );
+    program.pattern_signs = Some(vec![1, -1]);
+    assert_eq!(
+        required_features(std::slice::from_ref(&program), true),
+        [
+            BATCHED_F64_FEATURE,
+            CROSSED_MEMBERS_FEATURE,
+            "intrinsic:rusticol.recurrence-intrinsic.vector-propagator-feynman.v1",
+            PATTERN_RESOLVED_UNIONS_FEATURE,
+        ]
+    );
+}
+
+/// The reader refuses a file listing a feature it does not implement, by name.
+#[cfg(feature = "f64-symjit")]
+#[test]
+fn recurrence_export_reader_refuses_unknown_features() {
+    let mut export = RecurrenceExport {
+        schema_version: SCHEMA_VERSION,
+        rusticol_version: String::new(),
+        artifact_id: String::new(),
+        required_features: [
+            BATCHED_F64_FEATURE,
+            CROSSED_MEMBERS_FEATURE,
+            "intrinsic:rusticol.recurrence-intrinsic.color-ordered-three-vector-full.v1",
+            "intrinsic:rusticol.recurrence-intrinsic.weyl-propagator-a.v1",
+            PATTERN_RESOLVED_UNIONS_FEATURE,
+            WEYL_ENERGY_SIGN_HELICITY_FEATURE,
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+        parameters: vec![],
+        programs: vec![],
+        kernels: vec![],
+    };
+    check_export_features(&export).unwrap();
+    for unknown in [
+        "batched-f64.v2",
+        "intrinsic:rusticol.recurrence-intrinsic.vector-propagator-feynman.v2",
+        "rusticol-batched-f64-v1",
+    ] {
+        export.required_features.push(unknown.to_owned());
+        let error = check_export_features(&export).unwrap_err();
+        assert!(
+            error.contains("does not implement") && error.ends_with(unknown),
+            "{error}"
+        );
+        export.required_features.pop();
+    }
+    export.schema_version = 2;
+    assert!(
+        check_export_features(&export)
+            .unwrap_err()
+            .contains("schema_version 2")
+    );
 }
 
 #[cfg(feature = "f64-symjit")]
@@ -1467,14 +1678,109 @@ fn check_every_exported_process(root: &Path) {
         ids
     };
     assert!(!process_ids.is_empty());
+    // Union members (template id, crossed); crossed ones load only as assignments.
+    let mut union_members = BTreeMap::<String, (String, bool)>::new();
+    {
+        let artifact = VerifiedArtifact::open(root).unwrap();
+        if let Some(payload) = artifact
+            .manifest()
+            .payloads
+            .iter()
+            .find(|payload| payload.role == PayloadRole::ProcessGroups)
+        {
+            let groups: Value =
+                serde_json::from_slice(&artifact.read_payload(&payload.path).unwrap()).unwrap();
+            for group in groups["groups"].as_array().unwrap() {
+                let template = group["representative"]["process_id"].as_str().unwrap();
+                for member in group["members"].as_array().unwrap() {
+                    if member["flavour_union_patterns"].is_array() {
+                        union_members.insert(
+                            member["process_id"].as_str().unwrap().to_owned(),
+                            (
+                                template.to_owned(),
+                                member["crossing_momentum_signs"].is_array(),
+                            ),
+                        );
+                    }
+                }
+            }
+        }
+    }
     let points = 5;
     let mut tested_programs = 0;
     let mut tested_values = 0;
+    let mut tested_assignments = 0;
+    let mut crossed_programs = 0;
+    let mut tested_rebound_programs = 0;
     let mut representatives = BTreeMap::<String, RecurrenceExport>::new();
+    let mut templates = BTreeMap::<String, NativeRuntime>::new();
     for process_id in process_ids {
+        if let Some((template, true)) = union_members.get(&process_id) {
+            let template = templates
+                .entry(template.clone())
+                .or_insert_with(|| NativeRuntime::load(root, Some(template), None).unwrap());
+            let export = template
+                .export_recurrence_crossed_member(&process_id, None)
+                .unwrap();
+            check_export_features(&export).unwrap();
+            for feature in [
+                CROSSED_MEMBERS_FEATURE,
+                PATTERN_RESOLVED_UNIONS_FEATURE,
+                WEYL_ENERGY_SIGN_HELICITY_FEATURE,
+            ] {
+                assert!(
+                    export
+                        .required_features
+                        .iter()
+                        .any(|value| value == feature)
+                );
+            }
+            // A member-physical point: member leg i takes template slot i's momentum.
+            let base = super::recurrence_integration_tests::generated_recurrence_validation_point(
+                template,
+            );
+            let momenta = scaled_points(&base, points);
+            for program in &export.programs {
+                let actual = check_against_assignments(
+                    template,
+                    &process_id,
+                    program,
+                    &export,
+                    &momenta,
+                    points,
+                );
+                // The reference contract: the template's own program, member fields overlaid.
+                let referenced = overlay_reference(root, &mut representatives, program);
+                let overlaid = interpret_recurrence_export(
+                    &referenced,
+                    &representatives[&program.representative_process_key].kernels,
+                    &momenta,
+                    points,
+                );
+                assert_export_values(&referenced, &overlaid, &actual);
+                tested_programs += 1;
+                crossed_programs += 1;
+                tested_assignments += 1;
+                tested_values += actual.len();
+            }
+            continue;
+        }
         let mut runtime = NativeRuntime::load(root, Some(&process_id), None).unwrap();
         let export = runtime.export_recurrence(None).unwrap();
-        assert_eq!(export.schema_version, 2);
+        check_export_features(&export).unwrap();
+        let requires = |feature: &str| {
+            export
+                .required_features
+                .iter()
+                .any(|value| value == feature)
+        };
+        assert_eq!(
+            requires(PATTERN_RESOLVED_UNIONS_FEATURE),
+            runtime.flavour_union_pattern_resolved()
+        );
+        // No Weyl source of a loadable process sees a crossed energy sign.
+        assert!(!requires(WEYL_ENERGY_SIGN_HELICITY_FEATURE));
+        assert!(!requires(CROSSED_MEMBERS_FEATURE));
         let base =
             super::recurrence_integration_tests::generated_recurrence_validation_point(&runtime);
         let mut caller = base.clone();
@@ -1507,38 +1813,29 @@ fn check_every_exported_process(root: &Path) {
             let actual = interpret_recurrence_export(program, &export.kernels, &momenta, points);
             assert_eq!(expected.color_ids.len(), 1);
             assert_export_values(program, &actual, &expected.values);
+            // Same-side union members: also bitwise against the template's assignment API.
+            if let Some((template, false)) = union_members.get(&process_id) {
+                let template = templates
+                    .entry(template.clone())
+                    .or_insert_with(|| NativeRuntime::load(root, Some(template), None).unwrap());
+                check_against_assignments(
+                    template,
+                    &process_id,
+                    program,
+                    &export,
+                    &momenta,
+                    points,
+                );
+                tested_assignments += 1;
+            }
             // Validate the CLI member-reference contract independently: take
             // executable data exclusively from the named representative and
             // overlay exactly the metadata fields emitted by the CLI.
             if program.process_key != program.representative_process_key {
-                if !representatives.contains_key(&program.representative_process_key) {
-                    let mut representative =
-                        NativeRuntime::load(root, Some(&program.representative_process_key), None)
-                            .unwrap();
-                    representatives.insert(
-                        program.representative_process_key.clone(),
-                        representative.export_recurrence(None).unwrap(),
-                    );
-                }
-                let representative = &representatives[&program.representative_process_key];
-                let mut referenced = representative
-                    .programs
-                    .iter()
-                    .find(|candidate| candidate.colour_id == program.representative_colour_id)
-                    .expect("member names an existing representative colour")
-                    .clone();
-                referenced.process_key = program.process_key.clone();
-                referenced.process = program.process.clone();
-                referenced.colour_id = program.colour_id.clone();
-                referenced.representative_process_key = program.representative_process_key.clone();
-                referenced.representative_colour_id = program.representative_colour_id.clone();
-                referenced.caller_legs = program.caller_legs.clone();
-                referenced.crossing = program.crossing.clone();
-                referenced.group_factor = program.group_factor;
-                referenced.helicity_outputs = program.helicity_outputs.clone();
+                let referenced = overlay_reference(root, &mut representatives, program);
                 let actual = interpret_recurrence_export(
                     &referenced,
-                    &representative.kernels,
+                    &representatives[&program.representative_process_key].kernels,
                     &momenta,
                     points,
                 );
@@ -1547,6 +1844,50 @@ fn check_every_exported_process(root: &Path) {
             tested_programs += 1;
             tested_values += actual.len();
         }
+        // An export is resolved at the runtime's current parameters: after a
+        // change of the normalization inputs (alpha_s and alpha_ew, then
+        // alpha_ew = 0) a new export replays the live runtime bit for bit. A
+        // built-in Born of several coupling orders weighs its closure factors
+        // by these inputs, and the body embeds the weighted factors.
+        let rebindings: [&[(&str, f64)]; 2] = [
+            &[
+                ("normalization.alpha_s_me_check", 0.13),
+                ("normalization.alpha_ew", 1.0 / 128.0),
+            ],
+            &[("normalization.alpha_ew", 0.0)],
+        ];
+        for rebinding in rebindings {
+            let mut changed = false;
+            for (name, value) in rebinding {
+                if export
+                    .parameters
+                    .iter()
+                    .any(|parameter| parameter.name == *name)
+                {
+                    runtime.set_model_parameter(name, *value, 0.0).unwrap();
+                    changed = true;
+                }
+            }
+            if !changed {
+                continue;
+            }
+            let rebound = runtime.export_recurrence(None).unwrap();
+            check_export_features(&rebound).unwrap();
+            for program in &rebound.programs {
+                let expected = runtime
+                    .evaluate_resolved_f64(
+                        &momenta,
+                        points,
+                        None,
+                        Some(std::slice::from_ref(&program.colour_id)),
+                    )
+                    .unwrap();
+                let actual =
+                    interpret_recurrence_export(program, &rebound.kernels, &momenta, points);
+                assert_export_values(program, &actual, &expected.values);
+                tested_rebound_programs += 1;
+            }
+        }
     }
     assert!(
         tested_programs > 0,
@@ -1554,7 +1895,116 @@ fn check_every_exported_process(root: &Path) {
         root.display()
     );
     eprintln!(
-        "recurrence export parity for {}: {tested_programs} programs, {tested_values} per-helicity values, including all requested provider members",
+        "recurrence export parity for {}: {tested_programs} programs ({crossed_programs} of crossed members), {tested_values} per-helicity values, {tested_assignments} programs against the assignment API, including all requested provider members; {tested_rebound_programs} programs re-exported after a change of alpha_s or alpha_ew",
         root.display()
     );
+}
+
+/// `points` copies of `base`, the p-th scaled by 1 + 0.17 p, `[point][leg][component]`.
+#[cfg(feature = "f64-symjit")]
+fn scaled_points(base: &[[f64; 4]], points: usize) -> Vec<f64> {
+    (0..points)
+        .flat_map(|point| {
+            base.iter().flat_map(move |leg| {
+                leg.iter()
+                    .map(move |value| value * (1.0 + point as f64 * 0.17))
+            })
+        })
+        .collect()
+}
+
+/// Interpret a member's program at caller momenta and require the template's
+/// `evaluate_assignments` at `q[program_leg] = sign * p[caller_leg]` bit for bit.
+#[cfg(feature = "f64-symjit")]
+fn check_against_assignments(
+    template: &mut NativeRuntime,
+    member: &str,
+    program: &RecurrenceExportProgram,
+    export: &RecurrenceExport,
+    caller: &[f64],
+    points: usize,
+) -> Vec<f64> {
+    let count = program.external_count;
+    let assignment = template
+        .flavour_union_assignments()
+        .unwrap()
+        .iter()
+        .position(|entry| entry.relabelled.is_none() && entry.process_id == member)
+        .expect("member is an assignment of its template");
+    let mut momenta = caller.to_vec();
+    if let Some(crossing) = &program.crossing {
+        for point in 0..points {
+            for entry in crossing {
+                for component in 0..4 {
+                    momenta[(point * count + entry.program_leg) * 4 + component] =
+                        entry.sign * caller[(point * count + entry.caller_leg) * 4 + component];
+                }
+            }
+        }
+    }
+    let physics = template.process_physics().unwrap().clone();
+    let helicities = physics.helicities.len();
+    let colours = physics.color_components.len();
+    let colour = physics
+        .color_components
+        .iter()
+        .position(|colour| colour.id() == program.representative_colour_id)
+        .expect("member names a template colour");
+    let mut rows = vec![0.0; points * helicities * colours];
+    template
+        .evaluate_assignments_f64_into(
+            &momenta,
+            points,
+            &(0..=points).collect::<Vec<_>>(),
+            &vec![assignment as u32; points],
+            None,
+            None,
+            AssignmentOutputMode::PerHelicityFlow,
+            &mut rows,
+        )
+        .unwrap();
+    assert_eq!(program.helicity_outputs.len(), helicities);
+    let expected = (0..points)
+        .flat_map(|point| {
+            let rows = &rows;
+            (0..helicities)
+                .map(move |helicity| rows[(point * helicities + helicity) * colours + colour])
+        })
+        .collect::<Vec<_>>();
+    let actual = interpret_recurrence_export(program, &export.kernels, caller, points);
+    assert_export_values(program, &actual, &expected);
+    actual
+}
+
+/// The named representative program with exactly the CLI's member fields overlaid.
+#[cfg(feature = "f64-symjit")]
+fn overlay_reference(
+    root: &Path,
+    representatives: &mut BTreeMap<String, RecurrenceExport>,
+    program: &RecurrenceExportProgram,
+) -> RecurrenceExportProgram {
+    if !representatives.contains_key(&program.representative_process_key) {
+        let mut representative =
+            NativeRuntime::load(root, Some(&program.representative_process_key), None).unwrap();
+        let export = representative.export_recurrence(None).unwrap();
+        check_export_features(&export).unwrap();
+        representatives.insert(program.representative_process_key.clone(), export);
+    }
+    let mut referenced = representatives[&program.representative_process_key]
+        .programs
+        .iter()
+        .find(|candidate| candidate.colour_id == program.representative_colour_id)
+        .expect("member names an existing representative colour")
+        .clone();
+    referenced.process_key = program.process_key.clone();
+    referenced.process = program.process.clone();
+    referenced.colour_id = program.colour_id.clone();
+    referenced.representative_process_key = program.representative_process_key.clone();
+    referenced.representative_colour_id = program.representative_colour_id.clone();
+    referenced.caller_legs = program.caller_legs.clone();
+    referenced.crossing = program.crossing.clone();
+    referenced.group_factor = program.group_factor;
+    referenced.helicity_outputs = program.helicity_outputs.clone();
+    referenced.pattern_signs = program.pattern_signs.clone();
+    referenced
 }

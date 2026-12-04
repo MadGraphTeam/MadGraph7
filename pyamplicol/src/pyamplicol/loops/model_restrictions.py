@@ -136,6 +136,13 @@ def prepare_loop_restrictions(raw: RawLoopModel, *, simplify=True, lower=None):
         return RestrictedLoopDeclarations(raw, raw, MappingProxyType({}))
     if restriction.get("applied", False):
         raise ValueError("source restrictions have already been applied")
+    from pyamplicol.models.source_refusals import refuse_conflicting_card_entries
+
+    # The raw route's card (``load_raw_loop_model(restriction=...)``): one SLHA
+    # entry assigned two values is refused typed, as at the model import.
+    refuse_conflicting_card_entries(
+        f"restrict_{restriction.get('name')}.dat", text, raw.name
+    )
     entries = _exact_card_entries(text)
     payload = raw.to_dict()
     external = [

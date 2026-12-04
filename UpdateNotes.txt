@@ -5,6 +5,41 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   TH: [amplicol] flavour unions are on by default (MG option amplicol_flavor_unions):
+       the flavours that differ only in massless quark flavours are evaluated by one
+       template program. The events are statistically equivalent to those of one program
+       per flavour class; for unmerged VEGAS runs with the same seed (with
+       amplicol_flavor_union_crossing turned off) they are the same up to rounding.
+       'set amplicol_flavor_unions False' before 'output' turns them off.
+   TH: [amplicol] the leading-colour artifact also joins the crossings of a flavour union
+       (q g > q g with g g > q q~; MG option amplicol_flavor_union_crossing, on by
+       default): fewer leading-colour programs, e.g. 4 instead of 10 for p p > j j j j
+       and 5 instead of 14 for 6j, so a shorter leading-colour generation and a lower
+       run memory (the full-colour artifact follows it with selector-only full colour,
+       see below). With the full-colour artifact uncrossed, the CPU time per weighted
+       event is not higher: 5-8% lower at 4j and 6j, within noise to 4% lower at 5j
+       (with and without MLM merging).
+       The events are statistically equivalent to those without it.
+       'set amplicol_flavor_union_crossing False' before 'output' turns it off.
+   TH: [amplicol] the full-colour artifact keeps only the programs that evaluate one
+       helicity per point, all that the full-colour pass needs (MG option
+       amplicol_selector_only_full_colour, on by default): a shorter full-colour
+       generation (summed process time 64% lower at p p > 5j and 83% lower at 6j, with
+       0.7 instead of 4.1 GiB peak memory at 6j) and the same matrix elements up to
+       rounding. The CPU time per weighted event is the same within noise at 4j and 5j
+       and 1-5% lower at 6j; the peak memory of a run is 2-27% lower.
+       With amplicol_flavor_union_crossing (on by default) its unions then also join
+       crossed flavours, e.g. 4 full-colour programs instead of 10 for p p > j j j j
+       and 4 instead of 11 for 5j.
+       'set amplicol_selector_only_full_colour False' before 'output' keeps the
+       helicity-summed programs and the uncrossed full-colour unions.
+   TH: [amplicol] the pyAmpliCol recurrence export (pyamplicol export-recurrence) writes
+       schema_version 3 for every file, now describing the layout only, and a sorted
+       required_features list of what a reader must implement (batched-f64.v1,
+       weyl-energy-sign-helicity.v1, pattern-resolved-unions.v1, crossed-members.v1 and
+       intrinsic:<name> per named vertex or propagator); a reader refuses a file with an
+       unknown feature. execution_semantics is removed: rusticol-batched-f64-v1 is
+       batched-f64.v1, v2 is batched-f64.v1 + weyl-energy-sign-helicity.v1.
    OM: MC@NLO shower on macOS: the split-job histograms could be replaced by the AppleDouble
        ._ files that macOS tar adds for files with extended attributes.
    TH: AmpliCol, a second matrix-element backend of the mg7 output: 'generate p p > j j j

@@ -730,7 +730,7 @@ fn lc_replay_expands_trace_reflection_for_residual_sectors() {
     );
 }
 
-fn alias_test_physics(color_accuracy: &str) -> ProcessPhysicsV1 {
+pub(super) fn alias_test_physics(color_accuracy: &str) -> ProcessPhysicsV1 {
     let contracted = color_accuracy != "lc";
     let representative_helicity_id = "h:+1,-1,+0,+1,-1".to_string();
     let helicities = vec![
@@ -880,7 +880,316 @@ fn stored_alias_selection(
         external_permutation: alias.external_permutation.clone(),
         inferred_permutation: false,
         process_group: None,
+        stored_leg_colours: None,
     }
+}
+
+/// Stored LC physics of `process` with one helicity and the given flows
+/// (`(id, word)`), reduced as `alias_test_physics` reduces its flows: the
+/// first flow computed, the others represented by it, one group.
+fn lc_flow_test_physics(
+    process: &str,
+    particles: &[(&str, i32, crate::ParticleRole)],
+    flows: &[(&str, &[usize])],
+) -> ProcessPhysicsV1 {
+    let mut physics = alias_test_physics("lc");
+    let values = vec![1; particles.len()];
+    let helicity_id = format!(
+        "h:{}",
+        values
+            .iter()
+            .map(|value| format!("{value:+}"))
+            .collect::<Vec<_>>()
+            .join(",")
+    );
+    physics.process = process.to_string();
+    physics.external_particles = particles
+        .iter()
+        .enumerate()
+        .map(|(index, (name, pdg, role))| test_external_particle(index, name, *pdg, *role))
+        .collect();
+    physics.helicities = vec![crate::Helicity {
+        id: helicity_id.clone(),
+        index: 0,
+        values,
+        representative_id: helicity_id.clone(),
+        computed: true,
+        structural_zero: false,
+        coefficient: 1.0,
+    }];
+    let representative = flows[0].0.to_string();
+    physics.color_components = flows
+        .iter()
+        .enumerate()
+        .map(|(index, (id, word))| {
+            crate::ColorComponent::LcFlow(crate::LcColorFlow {
+                id: (*id).to_string(),
+                index,
+                word: word.to_vec(),
+                representative_id: representative.clone(),
+                computed: index == 0,
+                coefficient: 1.0,
+            })
+        })
+        .collect();
+    physics.reduction.groups = vec![crate::ReductionGroup {
+        id: "group:7".to_string(),
+        representative_helicity_id: helicity_id.clone(),
+        representative_color_id: representative,
+        physical_helicity_ids: vec![helicity_id],
+        physical_color_ids: flows.iter().map(|(id, _)| (*id).to_string()).collect(),
+    }];
+    physics
+}
+
+fn lc_flows(physics: &ProcessPhysicsV1) -> Vec<(String, Vec<usize>)> {
+    physics
+        .color_components
+        .iter()
+        .map(|color| match color {
+            PhysicsColorComponentV1::LcFlow(flow) => (flow.id.clone(), flow.word.clone()),
+            PhysicsColorComponentV1::ContractedColor(_) => panic!("expected LC flows"),
+        })
+        .collect()
+}
+
+fn owned(ids: &[&str]) -> Vec<String> {
+    ids.iter().map(|id| (*id).to_string()).collect()
+}
+
+/// Execution IDs of a request on `physics`, as `execution_color_ids` forms
+/// them: a listed ID as given, any other through its published spelling.
+fn requested_execution_ids(physics: &ProcessPhysicsV1, ids: &[impl AsRef<str>]) -> Vec<String> {
+    let listed = lc_flows(physics);
+    let ids = ids
+        .iter()
+        .map(|id| id.as_ref().to_string())
+        .collect::<Vec<_>>();
+    super::native_runtime::execution_flow_ids(
+        physics,
+        |id| listed.iter().any(|(flow, _)| flow == id),
+        &ids,
+    )
+}
+
+/// Stored `g g > u u~ d d~` (both quark pairings beside the closed trace
+/// {1, 2}) selected as `g g > d d~ u u~`, the two lines swapping labels
+/// (public 3, 4 = stored d, d~; 5, 6 = stored u, u~), its leg colours known.
+/// By hand: stored 3,4,5,6 relabels to 5,6,3,4, whose lines ordered by
+/// their fundamental label give the ID flow:3,4,5,6|1,2; stored 3,6,5,4
+/// relabels to 5,4,3,6, ID flow:3,6,5,4|1,2; the words keep the stored
+/// block order. Natively the published spelling with its trace boundaries
+/// (flow:5,6,3,4|1,2) selects the flow, the same labels without the
+/// separators select none, and a listed ID stays itself when another
+/// requested ID needs the alias.
+#[test]
+fn permuted_lines_and_traces_flows_resolve_their_published_spelling_natively() {
+    use crate::ParticleRole::{Final, Initial};
+    let stored = lc_flow_test_physics(
+        "g g > u u~ d d~",
+        &[
+            ("g", 21, Initial),
+            ("g", 21, Initial),
+            ("u", 2, Final),
+            ("u~", -2, Final),
+            ("d", 1, Final),
+            ("d~", -1, Final),
+        ],
+        &[
+            ("flow:3,4,5,6|1,2", &[3, 4, 5, 6, 1, 2]),
+            ("flow:3,6,5,4|1,2", &[3, 6, 5, 4, 1, 2]),
+        ],
+    );
+    stored.validate().unwrap();
+    let mut selection = stored_alias_selection(&stored, &three_cycle_alias());
+    selection.process.aliases.clear();
+    selection.requested_id = stored.process_id.clone();
+    selection.alias = None;
+    selection.public_expression = "g g > d d~ u u~".to_string();
+    selection.external_pdgs = vec![21, 21, 1, -1, 2, -2];
+    selection.external_permutation = vec![0, 1, 4, 5, 2, 3];
+    selection.inferred_permutation = true;
+    selection.stored_leg_colours = Some(vec![8, 8, 3, -3, 3, -3]);
+    let mapped = apply_process_permutation_metadata(stored, &selection).unwrap();
+    assert_eq!(
+        lc_flows(&mapped),
+        vec![
+            ("flow:3,4,5,6|1,2".to_string(), vec![5, 6, 3, 4, 1, 2]),
+            ("flow:3,6,5,4|1,2".to_string(), vec![5, 4, 3, 6, 1, 2]),
+        ]
+    );
+    let alias = |id: &str| super::native_runtime::execution_flow_alias(&mapped, id);
+    assert_eq!(
+        alias("flow:5,6,3,4|1,2").as_deref(),
+        Some("flow:3,4,5,6|1,2")
+    );
+    assert_eq!(
+        alias("flow:5,4,3,6|1,2").as_deref(),
+        Some("flow:3,6,5,4|1,2")
+    );
+    for unpublished in ["flow:5,6,3,4,1,2", "flow:5,4,3,6,1,2", "flow:3,4,5,6|1,2"] {
+        assert_eq!(alias(unpublished), None, "{unpublished}");
+    }
+    assert_eq!(
+        requested_execution_ids(
+            &mapped,
+            &["flow:3,4,5,6|1,2", "flow:5,4,3,6|1,2", "flow:5,6,3,4,1,2"]
+        ),
+        owned(&["flow:3,4,5,6|1,2", "flow:3,6,5,4|1,2", "flow:5,6,3,4,1,2"])
+    );
+}
+
+/// `g g > g g` at LC through Higgs exchanges alone (HIG^2), with a named
+/// alias exchanging the two incoming gluons. By hand, with labels 1 <-> 2:
+/// - stored flow:1,2,3,4 relabels to 2,1,3,4, ID flow:1,3,4,2 (rotated to
+///   its smallest label), word 2,1,3,4;
+/// - stored flow:1,3,4,2 relabels to 2,3,4,1, ID flow:1,2,3,4, word 2,3,4,1;
+/// - stored flow:|1,2|3,4 relabels to traces 2,1 and 3,4, ID flow:|1,2|3,4,
+///   word 1,2,3,4 (the canonical traces flattened).
+///
+/// A request of flow:1,2,3,4 (listed) and the published flow:2,1,3,4 selects
+/// the two ordinary flows 1,2,3,4 and 1,3,4,2, which vanish at pure HIG^2.
+/// The matcher used to spell the double-trace word 1,2,3,4 as flow:1,2,3,4
+/// and sent every ID of the request through it once one needed the alias:
+/// the listed flow:1,2,3,4 became flow:|1,2|3,4, the only nonzero flow, a
+/// wrong selection. Now the double-trace flow is spelled with its trace
+/// boundaries (flow:|1,2|3,4, its own ID: no alias) and a listed ID is
+/// taken as listed.
+#[test]
+fn a_listed_flow_id_is_never_replaced_by_another_flows_published_spelling() {
+    use crate::ParticleRole::{Final, Initial};
+    let stored = lc_flow_test_physics(
+        "g g > g g",
+        &[
+            ("g", 21, Initial),
+            ("g", 21, Initial),
+            ("g", 21, Final),
+            ("g", 21, Final),
+        ],
+        &[
+            ("flow:1,2,3,4", &[1, 2, 3, 4]),
+            ("flow:1,3,4,2", &[1, 3, 4, 2]),
+            ("flow:|1,2|3,4", &[1, 2, 3, 4]),
+        ],
+    );
+    stored.validate().unwrap();
+    let swapped = crate::ProcessAlias {
+        id: "swapped".to_string(),
+        expression: "g g > g g".to_string(),
+        external_pdgs: vec![21, 21, 21, 21],
+        external_permutation: vec![1, 0, 2, 3],
+    };
+    let mut selection = stored_alias_selection(&stored, &swapped);
+    selection.stored_leg_colours = Some(vec![8, 8, 8, 8]);
+    let mapped = apply_process_permutation_metadata(stored, &selection).unwrap();
+    assert_eq!(
+        lc_flows(&mapped),
+        vec![
+            ("flow:1,3,4,2".to_string(), vec![2, 1, 3, 4]),
+            ("flow:1,2,3,4".to_string(), vec![2, 3, 4, 1]),
+            ("flow:|1,2|3,4".to_string(), vec![1, 2, 3, 4]),
+        ]
+    );
+    assert_eq!(
+        requested_execution_ids(&mapped, &["flow:1,2,3,4", "flow:2,1,3,4"]),
+        owned(&["flow:1,2,3,4", "flow:1,3,4,2"])
+    );
+    assert_eq!(
+        requested_execution_ids(&mapped, &["flow:2,1,3,4", "flow:1,2,3,4"]),
+        owned(&["flow:1,3,4,2", "flow:1,2,3,4"])
+    );
+    let alias = |id: &str| super::native_runtime::execution_flow_alias(&mapped, id);
+    assert_eq!(alias("flow:1,2,3,4"), None);
+    assert_eq!(alias("flow:|1,2|3,4"), None);
+    assert_eq!(alias("flow:2,1,3,4").as_deref(), Some("flow:1,3,4,2"));
+    assert_eq!(alias("flow:2,3,4,1").as_deref(), Some("flow:1,2,3,4"));
+}
+
+/// A charge-conjugated process-group member selected in another leg order:
+/// stored `d u > d u g g` (lines 3-1 and 4-2 or 3-2 and 4-1 beside the trace
+/// {5, 6}) relabelled by the exchange 1 <-> 2, 3 <-> 4 (`u d > u d g g`) and
+/// conjugated. By hand: stored 3,1,4,2 relabels to 4,2,3,1, ID
+/// flow:3,1,4,2|5,6; conjugation reverses the open-line word and each trace
+/// (re-anchored): ID flow:2,4,1,3|5,6, and the word keeps the reversed
+/// stored block order 1,3,2,4 (the spelling releases published,
+/// flow:1,3,2,4|5,6), not the new ID's 2,4,1,3. Natively, that spelling
+/// conjugates to flow:4,2,3,1|5,6, the permuted flow's published spelling,
+/// and selects flow:3,1,4,2|5,6.
+#[test]
+fn a_conjugated_permuted_member_keeps_the_published_open_word() {
+    use crate::ParticleRole::{Final, Initial};
+    let stored = lc_flow_test_physics(
+        "d u > d u g g",
+        &[
+            ("d", 1, Initial),
+            ("u", 2, Initial),
+            ("d", 1, Final),
+            ("u", 2, Final),
+            ("g", 21, Final),
+            ("g", 21, Final),
+        ],
+        &[
+            ("flow:3,1,4,2|5,6", &[3, 1, 4, 2, 5, 6]),
+            ("flow:3,2,4,1|5,6", &[3, 2, 4, 1, 5, 6]),
+        ],
+    );
+    stored.validate().unwrap();
+    let mut selection = stored_alias_selection(&stored, &three_cycle_alias());
+    selection.process.aliases.clear();
+    selection.alias = None;
+    selection.requested_id = "conjugated_member".to_string();
+    selection.public_expression = "u~ d~ > u~ d~ g g".to_string();
+    selection.external_pdgs = vec![-2, -1, -2, -1, 21, 21];
+    selection.external_permutation = vec![1, 0, 3, 2, 4, 5];
+    selection.inferred_permutation = true;
+    selection.stored_leg_colours = Some(vec![-3, -3, 3, 3, 8, 8]);
+    selection.process_group = Some(crate::ProcessGroupRelation {
+        factor_numerator: 1,
+        factor_denominator: 1,
+        conjugated: true,
+        external_particles: ["u~", "d~", "u~", "d~", "g", "g"]
+            .map(str::to_string)
+            .to_vec(),
+        flavour_union_patterns: None,
+        basis: None,
+    });
+    let execution = apply_process_permutation_metadata(stored, &selection).unwrap();
+    assert_eq!(
+        lc_flows(&execution),
+        vec![
+            ("flow:3,1,4,2|5,6".to_string(), vec![4, 2, 3, 1, 5, 6]),
+            ("flow:3,2,4,1|5,6".to_string(), vec![4, 1, 3, 2, 5, 6]),
+        ]
+    );
+    let public = apply_process_group_metadata(&execution, &selection).unwrap();
+    assert_eq!(
+        lc_flows(&public),
+        vec![
+            ("flow:2,4,1,3|5,6".to_string(), vec![1, 3, 2, 4, 5, 6]),
+            ("flow:1,4,2,3|5,6".to_string(), vec![2, 3, 1, 4, 5, 6]),
+        ]
+    );
+    // The public IDs reach the execution lanes conjugated
+    // (`execution_color_ids`), the published spelling then through the alias.
+    let conjugated = |id: &str| charge_conjugate_color_id(id).into_owned();
+    assert_eq!(conjugated("flow:1,3,2,4|5,6"), "flow:4,2,3,1|5,6");
+    assert_eq!(conjugated("flow:2,4,1,3|5,6"), "flow:3,1,4,2|5,6");
+    assert_eq!(
+        requested_execution_ids(
+            &execution,
+            &[
+                conjugated("flow:2,4,1,3|5,6"),
+                conjugated("flow:1,3,2,4|5,6"),
+                conjugated("flow:2,3,1,4|5,6"),
+            ]
+        ),
+        owned(&["flow:3,1,4,2|5,6", "flow:3,1,4,2|5,6", "flow:3,2,4,1|5,6"])
+    );
+    // Without the separators the labels name no flow.
+    assert_eq!(
+        requested_execution_ids(&execution, &[conjugated("flow:1,3,2,4,5,6")]),
+        owned(&["flow:6,5,4,2,3,1"])
+    );
 }
 
 #[test]
@@ -1050,6 +1359,10 @@ fn final_state_alias_three_cycle_remaps_lc_metadata_and_selectors() {
         point_selector_scratch: PointSelectorExecutionScratch::default(),
         selector_simd_lane_width: 1,
         correlated: None,
+        flavour_union_assignments: None,
+        flavour_union_relabelling: None,
+        compiled_amplitude_orders: None,
+        specialization_guards: Default::default(),
         process_group: None,
     };
     let metadata = runtime.metadata();
@@ -1086,6 +1399,8 @@ fn conjugated_member_selection(physics: &ProcessPhysicsV1) -> crate::ArtifactSel
         factor_denominator: 2,
         conjugated: true,
         external_particles: ["s~", "s", "a", "z", "g"].map(str::to_string).to_vec(),
+        flavour_union_patterns: None,
+        basis: None,
     });
     selection
 }
@@ -1162,6 +1477,22 @@ fn process_group_member_relabels_flavours_and_reverses_lc_words() {
     );
     assert_eq!(charge_conjugate_color_id("flow:singlet"), "flow:singlet");
     assert_eq!(charge_conjugate_color_id("flow:7"), "flow:7");
+    // A lines-and-traces flow reverses its open line and every closed trace,
+    // each trace re-anchored at its minimum label; conjugation is an
+    // involution.
+    assert_eq!(charge_conjugate_color_id("flow:3,4|1,2"), "flow:4,3|1,2");
+    assert_eq!(
+        charge_conjugate_color_id("flow:5,6,7|1,2,3|4,8"),
+        "flow:7,6,5|1,3,2|4,8"
+    );
+    assert_eq!(
+        charge_conjugate_color_id("flow:|1,2,3|4,5"),
+        "flow:|1,3,2|4,5"
+    );
+    assert_eq!(
+        charge_conjugate_color_id(&charge_conjugate_color_id("flow:5,6,7|1,2,3|4,8")),
+        "flow:5,6,7|1,2,3|4,8"
+    );
     assert_eq!(
         charge_conjugate_color_id("color:contracted"),
         "color:contracted"
@@ -1206,6 +1537,10 @@ fn process_group_runtime_scales_outputs_and_translates_color_ids() {
         point_selector_scratch: PointSelectorExecutionScratch::default(),
         selector_simd_lane_width: 1,
         correlated: None,
+        flavour_union_assignments: None,
+        flavour_union_relabelling: None,
+        compiled_amplitude_orders: None,
+        specialization_guards: Default::default(),
     };
 
     // Without a relation, values and IDs pass through unchanged.
@@ -4329,6 +4664,10 @@ fn contracted_color_coverage_does_not_warn_as_incomplete() {
             point_selector_scratch: PointSelectorExecutionScratch::default(),
             selector_simd_lane_width: 1,
             correlated: None,
+            flavour_union_assignments: None,
+            flavour_union_relabelling: None,
+            compiled_amplitude_orders: None,
+            specialization_guards: Default::default(),
             process_group: None,
         };
 
@@ -4414,6 +4753,9 @@ pub(super) fn empty_generic_runtime() -> ExecutionRuntime {
         stage_count: 0,
         amplitude_output_count: 0,
         lc_topology_replay_enabled: false,
+        zero_color_flows_declared: false,
+        line_trace_sectors_declared: false,
+        zero_color_indices: BTreeSet::new(),
         lc_topology_replay_mappings: Arc::new(Vec::new()),
         lc_topology_replay_public_mappings: Vec::new(),
         lc_topology_replay_routes: Vec::new(),
@@ -4455,6 +4797,7 @@ pub(super) fn empty_generic_runtime() -> ExecutionRuntime {
         model_parameter_name_to_index: BTreeMap::new(),
         model_parameter_runtime_slots: BTreeMap::new(),
         model_parameter_values_f64: vec![0.118],
+        qed_order_weights: None,
         model_parameter_evaluator: None,
         physics_reduction_override: None,
         physics: None,
@@ -4639,6 +4982,10 @@ fn zero_native_runtime() -> NativeRuntime {
         point_selector_scratch: PointSelectorExecutionScratch::default(),
         selector_simd_lane_width: 1,
         correlated: None,
+        flavour_union_assignments: None,
+        flavour_union_relabelling: None,
+        compiled_amplitude_orders: None,
+        specialization_guards: Default::default(),
         process_group: None,
     }
 }
@@ -4661,6 +5008,15 @@ fn native_runtime_clear_is_a_noop_outside_the_on_the_fly_lane() {
             .unwrap()
             .is_none()
     );
+}
+
+/// Flat momenta of the given length with every energy 1 (physical, at rest):
+/// the evaluation entry points refuse nonpositive energies.
+#[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+fn physical_test_momenta(len: usize) -> Vec<f64> {
+    (0..len)
+        .map(|index| if index % 4 == 0 { 1.0 } else { 0.0 })
+        .collect()
 }
 
 #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
@@ -4730,6 +5086,7 @@ fn scalar_on_the_fly_native_runtime_with_color_contraction(
             color_basis: Default::default(),
             reference_color_word: None,
             trace_reflections_folded: false,
+            line_trace_partitions: Box::default(),
         },
     )
     .unwrap();
@@ -4772,6 +5129,10 @@ fn scalar_on_the_fly_native_runtime_with_color_contraction(
         point_selector_scratch: PointSelectorExecutionScratch::default(),
         selector_simd_lane_width: 1,
         correlated: None,
+        flavour_union_assignments: None,
+        flavour_union_relabelling: None,
+        compiled_amplitude_orders: None,
+        specialization_guards: Default::default(),
         process_group: None,
     }
 }
@@ -4784,7 +5145,7 @@ fn scalar_on_the_fly_native_runtime_with_color_contraction(
 fn on_the_fly_warmed_fixed_selection_is_allocation_free_and_last_family_only() {
     let mut runtime = scalar_on_the_fly_native_runtime();
     let point_count = 2;
-    let momenta = vec![0.0; point_count * 2 * 4];
+    let momenta = physical_test_momenta(point_count * 2 * 4);
     let color = ["flow:singlet".to_string()];
     let selection_a = ["h:+0,+0".to_string()];
     let selection_b = ["h:+1,+1".to_string()];
@@ -4911,7 +5272,7 @@ fn on_the_fly_unprofiled_lc_and_contracted_match_profiles_and_allocate_nothing()
         }
         let label = if contracted { "contracted" } else { "LC" };
         let point_count = 2;
-        let momenta = vec![0.0; point_count * 2 * 4];
+        let momenta = physical_test_momenta(point_count * 2 * 4);
         let helicities = ["h:+0,+0".to_string()];
         let color = ["flow:singlet".to_string()];
         let colors = (!contracted).then_some(color.as_slice());
@@ -5031,7 +5392,7 @@ fn on_the_fly_runtime_state_census_is_observational() {
     assert_eq!(retained_state(&runtime), cold_state);
 
     let point_count = 2;
-    let momenta = vec![0.0; point_count * 2 * 4];
+    let momenta = physical_test_momenta(point_count * 2 * 4);
     let first = runtime
         .evaluate_f64_with_selectors(&momenta, point_count, None, None, None, None)
         .unwrap();
@@ -5056,7 +5417,7 @@ fn on_the_fly_contracted_color_selectors_fail_at_the_common_public_boundary() {
     // by authenticated public accuracy.  No contracted request may reach the
     // compact structural planner.
     runtime.runtime.color_accuracy = "full".to_string();
-    let momenta = vec![0.0; 2 * 4];
+    let momenta = physical_test_momenta(2 * 4);
     let color_by_point = [0_u32];
     let error = runtime
         .evaluate_f64_with_selectors(&momenta, 1, None, None, None, Some(&color_by_point))
@@ -5079,7 +5440,7 @@ fn on_the_fly_contracted_later_tile_failure_clears_both_selection_caches() {
     let mut runtime = scalar_on_the_fly_native_runtime_with_color_contraction(Some(contraction));
     runtime.runtime.color_accuracy = "full".to_string();
     let point_count = 2;
-    let momenta = vec![0.0; point_count * 2 * 4];
+    let momenta = physical_test_momenta(point_count * 2 * 4);
     let selection_a = ["h:+0,+0".to_string()];
     let selection_b = ["h:+1,+1".to_string()];
 
@@ -5129,7 +5490,7 @@ fn on_the_fly_contracted_streaming_bounds_live_outcomes_and_retains_one_family()
     };
     let mut runtime = scalar_on_the_fly_native_runtime_with_color_contraction(Some(contraction));
     runtime.runtime.color_accuracy = "full".to_string();
-    let momenta = vec![0.0; 2 * 4];
+    let momenta = physical_test_momenta(2 * 4);
 
     let values = runtime
         .evaluate_f64_with_selectors(&momenta, 1, None, None, None, None)
@@ -5157,7 +5518,7 @@ fn on_the_fly_warm_up_reports_ordered_phases_and_reuses_the_committed_family() {
     };
     let mut runtime = scalar_on_the_fly_native_runtime_with_color_contraction(Some(contraction));
     runtime.runtime.color_accuracy = "full".to_string();
-    let momenta = vec![0.0; 2 * 4];
+    let momenta = physical_test_momenta(2 * 4);
     let mut events = Vec::new();
     let mut observer = |event: &NativeOnTheFlyWarmUpEvent| {
         assert_eq!(event.schema_version, 1);
@@ -5213,7 +5574,7 @@ fn on_the_fly_warm_up_reports_ordered_phases_and_reuses_the_committed_family() {
 #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
 #[test]
 fn on_the_fly_lc_warm_up_streams_intermediate_progress_and_matches_ordinary_evaluation() {
-    let momenta = vec![0.0; 2 * 4];
+    let momenta = physical_test_momenta(2 * 4);
     let mut warmed = scalar_on_the_fly_native_runtime();
     let mut events = Vec::new();
     let mut observer = |event: &NativeOnTheFlyWarmUpEvent| {
@@ -5278,7 +5639,7 @@ fn on_the_fly_warm_up_core_override_preserves_nonzero_results_and_cache() {
             runtime.runtime.color_accuracy = color_accuracy.to_string();
             runtime
         };
-        let momenta = [0.0; 2 * 4];
+        let momenta = physical_test_momenta(2 * 4);
         let mut serial = make_runtime();
         serial
             .warm_up_f64(&momenta, None, None, Some(1), None)
@@ -5358,7 +5719,7 @@ fn on_the_fly_warm_up_core_override_preserves_nonzero_results_and_cache() {
 #[test]
 fn on_the_fly_warm_up_rejects_zero_cores_without_changing_cache() {
     let mut runtime = scalar_on_the_fly_native_runtime();
-    let momenta = [0.0; 2 * 4];
+    let momenta = physical_test_momenta(2 * 4);
     let cold = runtime.on_the_fly_runtime_state_census_json().unwrap();
     let error = runtime
         .warm_up_f64(&momenta, None, None, Some(0), None)
@@ -5399,7 +5760,7 @@ fn on_the_fly_contracted_midstream_warm_up_cancellation_rolls_back_to_retained_s
     };
     let mut runtime = scalar_on_the_fly_native_runtime_with_color_contraction(Some(contraction));
     runtime.runtime.color_accuracy = "full".to_string();
-    let momenta = vec![0.0; 2 * 4];
+    let momenta = physical_test_momenta(2 * 4);
     let retained_helicity = ["h:+0,+0".to_string()];
     runtime
         .warm_up_on_the_fly_f64_with_selectors(&momenta, Some(&retained_helicity), None, None, None)
@@ -5440,7 +5801,7 @@ fn on_the_fly_contracted_midstream_warm_up_cancellation_rolls_back_to_retained_s
 #[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
 #[test]
 fn on_the_fly_warm_up_terminal_notification_is_non_cancellable_after_commit() {
-    let momenta = vec![0.0; 2 * 4];
+    let momenta = physical_test_momenta(2 * 4);
     let mut runtime = scalar_on_the_fly_native_runtime();
     let terminal_delivery_count = std::cell::Cell::new(0);
     let mut failing_terminal = |event: &NativeOnTheFlyWarmUpEvent| {
@@ -5477,7 +5838,7 @@ fn on_the_fly_warm_up_terminal_notification_is_non_cancellable_after_commit() {
 #[test]
 fn on_the_fly_warm_up_native_boundary_rejects_invalid_lane_and_selectors() {
     let mut compiled = zero_native_runtime();
-    let compiled_momenta = vec![0.0; compiled.external_count() * 4];
+    let compiled_momenta = physical_test_momenta(compiled.external_count() * 4);
     let error = compiled
         .warm_up_on_the_fly_f64_with_selectors(&compiled_momenta, None, None, None, None)
         .unwrap_err();
@@ -5493,7 +5854,7 @@ fn on_the_fly_warm_up_native_boundary_rejects_invalid_lane_and_selectors() {
     };
     let mut contracted = scalar_on_the_fly_native_runtime_with_color_contraction(Some(contraction));
     contracted.runtime.color_accuracy = "full".to_string();
-    let momenta = vec![0.0; contracted.external_count() * 4];
+    let momenta = physical_test_momenta(contracted.external_count() * 4);
     let color = ["color:contracted".to_string()];
     let error = contracted
         .warm_up_on_the_fly_f64_with_selectors(&momenta, None, Some(&color), None, None)
@@ -5512,7 +5873,7 @@ fn on_the_fly_warm_up_native_boundary_rejects_invalid_lane_and_selectors() {
 #[test]
 fn on_the_fly_warm_up_cancellation_preserves_the_last_committed_selection() {
     let mut runtime = scalar_on_the_fly_native_runtime();
-    let momenta = vec![0.0; 2 * 4];
+    let momenta = physical_test_momenta(2 * 4);
     let color = ["flow:singlet".to_string()];
     let selection_a = ["h:+0,+0".to_string()];
     let selection_b = ["h:+1,+1".to_string()];
@@ -5560,7 +5921,13 @@ fn on_the_fly_warm_up_cancellation_preserves_the_last_committed_selection() {
 fn on_the_fly_warm_up_rejects_more_than_one_point() {
     let mut runtime = scalar_on_the_fly_native_runtime();
     let error = runtime
-        .warm_up_on_the_fly_f64_with_selectors(&[0.0; 2 * 2 * 4], None, None, None, None)
+        .warm_up_on_the_fly_f64_with_selectors(
+            &physical_test_momenta(2 * 2 * 4),
+            None,
+            None,
+            None,
+            None,
+        )
         .unwrap_err();
     assert!(error.to_string().contains("exactly one point"));
 }
@@ -5598,7 +5965,7 @@ fn on_the_fly_public_paths_vectorize_with_a_last_family_only_cache() {
 
     let mut runtime = scalar_on_the_fly_native_runtime();
     let point_count = 6;
-    let momenta = vec![0.0; point_count * 2 * 4];
+    let momenta = physical_test_momenta(point_count * 2 * 4);
     let cold_census = census(&runtime);
     assert_eq!(
         cold_census["kind"],
@@ -6476,4 +6843,276 @@ fn native_profile_accumulates_compiled_accounting() {
     assert_eq!(profile.stage_leaf_input_copy_component_count, 33);
     assert_eq!(profile.evaluator_backend_call_count, 44);
     assert_eq!(profile.observed_scratch_reallocation_count, 55);
+}
+
+#[test]
+fn assignment_sign_checks_refuse_before_any_lane_and_leave_the_output_untouched() {
+    let manifest = alias_test_physics("lc");
+    let mut execution = empty_generic_runtime();
+    execution.external_count = 5;
+    execution.physics = Some(Arc::new(PhysicsRuntime::new(manifest.clone()).unwrap()));
+    let pdgs = vec![1, -1, 22, 23, 21];
+    let assignment = |id: &str, permutation: Vec<usize>| {
+        NativeUnionAssignment::new(
+            id.to_owned(),
+            id.to_owned(),
+            pdgs.clone(),
+            permutation,
+            NativeRationalFactor {
+                numerator: 1,
+                denominator: 1,
+            },
+            false,
+            vec![1],
+            vec![0],
+            1,
+        )
+        .unwrap()
+    };
+    // Assignment 1 sends initial template slot 0 to final leg 2 (and back).
+    let mut relabelling = NativeUnionRelabelling::new(
+        pdgs.clone(),
+        2,
+        None,
+        1,
+        vec![
+            NativeSlotCrossing::WeylFermion,
+            NativeSlotCrossing::WeylFermion,
+            NativeSlotCrossing::Refused,
+            NativeSlotCrossing::Refused,
+            NativeSlotCrossing::MasslessVector,
+        ]
+        .into(),
+    )
+    .unwrap();
+    let mut crossed = assignment("crossed", vec![2, 1, 0, 3, 4]);
+    // Slot 2 (the photon) cannot cross; slot 4 (the gluon) can.
+    let refused = relabelling
+        .intern_crossing("crossed", &crossed.permutation, false, None)
+        .expect_err("photon slot");
+    assert!(refused.to_string().contains("slot 2"), "{refused}");
+    relabelling.slot_crossings[2] = NativeSlotCrossing::MasslessVector;
+    crossed.crossing = relabelling
+        .intern_crossing("crossed", &crossed.permutation, false, None)
+        .unwrap();
+    assert_eq!(crossed.crossing, 1);
+    let table = relabelling.crossing(1).unwrap();
+    assert_eq!(&*table.momentum_signs, &[-1, 1, -1, 1, 1]);
+    assert_eq!(&*table.helicity_signs, &[-1, 1, 1, 1, 1]);
+    // A stored record must agree; crossed plus conjugated is refused.
+    let error = relabelling
+        .intern_crossing(
+            "crossed",
+            &crossed.permutation,
+            false,
+            Some((&[-1, 1, -1, 1, 1], &[1, 1, 1, 1, 1])),
+        )
+        .expect_err("wrong rho");
+    assert_eq!(error.kind(), crate::RusticolErrorKind::Integrity);
+    assert!(
+        relabelling
+            .intern_crossing("crossed", &crossed.permutation, true, None)
+            .is_err()
+    );
+    assert!(
+        relabelling
+            .intern_crossing(
+                "plain",
+                &[0, 1, 2, 3, 4],
+                false,
+                Some((&[1, 1, 1, 1, 1], &[1, 1, 1, 1, 1]))
+            )
+            .is_err()
+    );
+    let assignments = vec![assignment("template", vec![0, 1, 2, 3, 4]), crossed];
+    let mut runtime = NativeRuntime {
+        root: PathBuf::new(),
+        artifact_id: "0".repeat(64),
+        runtime: execution,
+        execution_lane: NativeExecutionLane::Compiled,
+        process: "d d~ > a z g".to_string(),
+        process_key: "p0".to_string(),
+        representative_process_id: "p0".to_string(),
+        external_permutation: vec![0, 1, 2, 3, 4],
+        input_crossing_map: None,
+        permutation_alias_of: None,
+        final_state_permutation_alias_of: None,
+        physics_v1: native_runtime::LazyProcessPhysicsV1::loaded(manifest),
+        warnings_muted: false,
+        warned_kinds: BTreeSet::new(),
+        pending_warnings: Vec::new(),
+        point_selector_scratch: PointSelectorExecutionScratch::default(),
+        selector_simd_lane_width: 1,
+        correlated: None,
+        flavour_union_assignments: Some(assignments.into()),
+        flavour_union_relabelling: Some(Box::new(relabelling)),
+        compiled_amplitude_orders: None,
+        specialization_guards: Default::default(),
+        process_group: None,
+    };
+    let physical = (0..5)
+        .flat_map(|_| [5.0, 0.0, 0.0, 5.0])
+        .collect::<Vec<f64>>();
+    let mut crossed = physical.clone();
+    for slot in [0, 2] {
+        for component in &mut crossed[4 * slot..4 * slot + 4] {
+            *component = -*component;
+        }
+    }
+    let mut evaluate = |momenta: &[f64], offsets: &[usize], ids: &[u32]| {
+        let mut output = vec![7.0; ids.len()];
+        let error = runtime
+            .evaluate_assignments_f64_into(
+                momenta,
+                offsets.len() - 1,
+                offsets,
+                ids,
+                None,
+                None,
+                AssignmentOutputMode::Total,
+                &mut output,
+            )
+            .expect_err("no lane evaluates here")
+            .to_string();
+        assert!(output.iter().all(|value| *value == 7.0), "{error}");
+        error
+    };
+    // One point mixing crossings, a crossed slot fed a positive energy, and an
+    // uncrossed one fed a negative energy are refused before any lane.
+    assert!(evaluate(&physical, &[0, 2], &[0, 1]).contains("different crossings"));
+    let unsigned = evaluate(&physical, &[0, 1], &[1]);
+    assert!(
+        unsigned.contains("leg 0") && unsigned.contains("negative"),
+        "{unsigned}"
+    );
+    let negated = evaluate(&crossed, &[0, 1], &[0]);
+    assert!(
+        negated.contains("leg 0") && negated.contains("positive"),
+        "{negated}"
+    );
+    // A crossed slot at E = 0 or NaN is refused as well.
+    for energy in [0.0, -0.0, f64::NAN] {
+        let mut degenerate = crossed.clone();
+        degenerate[4 * 2] = energy;
+        let error = evaluate(&degenerate, &[0, 1], &[1]);
+        assert!(error.contains("leg 2"), "{error}");
+    }
+    // Per-point crossings: both points pass the sign check and reach the lane.
+    let both = [physical.clone(), crossed.clone()].concat();
+    let lane = evaluate(&both, &[0, 1, 2], &[0, 1]);
+    assert!(
+        !lane.contains("energy") && !lane.contains("crossings"),
+        "{lane}"
+    );
+    let swapped = evaluate(&both, &[0, 1, 2], &[1, 0]);
+    assert!(swapped.contains("point 0"), "{swapped}");
+}
+
+#[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+#[test]
+fn crossing_capability_is_advertised_next_to_assignments_v1() {
+    let supported = supported_runtime_capabilities();
+    assert!(supported.contains(&FLAVOUR_UNION_ASSIGNMENTS_RUNTIME_CAPABILITY));
+    assert!(supported.contains(&FLAVOUR_UNION_CROSSING_RUNTIME_CAPABILITY));
+    assert!(runtime_capability_is_supported(
+        FLAVOUR_UNION_CROSSING_RUNTIME_CAPABILITY
+    ));
+}
+
+#[test]
+fn relabelling_a_crossed_assignment_recomputes_its_crossing() {
+    // Template u g > u g g g; member g g > u u~ g g crosses slots 0 (u) and 3 (g).
+    let pdgs = vec![2, 21, 2, 21, 21, 21];
+    let mut relabelling = NativeUnionRelabelling::new(
+        pdgs.clone(),
+        2,
+        Some(vec![vec![[2, 0]]]),
+        1,
+        vec![
+            NativeSlotCrossing::WeylFermion,
+            NativeSlotCrossing::MasslessVector,
+            NativeSlotCrossing::WeylFermion,
+            NativeSlotCrossing::MasslessVector,
+            NativeSlotCrossing::MasslessVector,
+            NativeSlotCrossing::MasslessVector,
+        ]
+        .into(),
+    )
+    .unwrap();
+    let assignment = |id: &str, member_pdgs: Vec<i32>, permutation: Vec<usize>| {
+        NativeUnionAssignment::new(
+            id.to_owned(),
+            id.to_owned(),
+            member_pdgs,
+            permutation,
+            NativeRationalFactor {
+                numerator: 1,
+                denominator: 1,
+            },
+            false,
+            vec![1],
+            vec![0],
+            1,
+        )
+        .unwrap()
+    };
+    let member_pdgs = vec![21, 21, 2, -2, 21, 21];
+    let mut crossed = assignment("crossed", member_pdgs, vec![3, 0, 2, 1, 4, 5]);
+    crossed.crossing = relabelling
+        .intern_crossing("crossed", &crossed.permutation, false, None)
+        .unwrap();
+    assert_eq!(crossed.crossing, 1);
+    assert_eq!(
+        &*relabelling.crossing(1).unwrap().helicity_signs,
+        &[-1, 1, 1, 1, 1, 1]
+    );
+    let mut runtime = NativeRuntime {
+        root: PathBuf::new(),
+        artifact_id: "0".repeat(64),
+        runtime: empty_generic_runtime(),
+        execution_lane: NativeExecutionLane::Compiled,
+        process: "u g > u g g g".to_string(),
+        process_key: "p0".to_string(),
+        representative_process_id: "p0".to_string(),
+        external_permutation: (0..6).collect(),
+        input_crossing_map: None,
+        permutation_alias_of: None,
+        final_state_permutation_alias_of: None,
+        physics_v1: native_runtime::LazyProcessPhysicsV1::loaded(alias_test_physics("lc")),
+        warnings_muted: false,
+        warned_kinds: BTreeSet::new(),
+        pending_warnings: Vec::new(),
+        point_selector_scratch: PointSelectorExecutionScratch::default(),
+        selector_simd_lane_width: 1,
+        correlated: None,
+        flavour_union_assignments: Some(
+            vec![assignment("template", pdgs, (0..6).collect()), crossed].into(),
+        ),
+        flavour_union_relabelling: Some(Box::new(relabelling)),
+        compiled_amplitude_orders: None,
+        specialization_guards: Default::default(),
+        process_group: None,
+    };
+    // Swapping two final template gluons keeps the pattern; for the crossed member
+    // it moves the crossed gluon from slot 3 to slot 4: a new id with the new sigma.
+    let swapped = runtime.relabel_assignment(1, &[0, 1, 2, 4, 3, 5]).unwrap();
+    assert_eq!(swapped, 2);
+    let entry = &runtime.flavour_union_assignments().unwrap()[2];
+    assert_eq!(entry.permutation, [3, 0, 2, 4, 1, 5]);
+    assert_eq!(entry.patterns, [0]);
+    let crossing = runtime.flavour_union_crossing(2).unwrap();
+    assert_eq!(&*crossing.momentum_signs, &[-1, 1, 1, 1, -1, 1]);
+    assert_eq!(&*crossing.helicity_signs, &[-1, 1, 1, 1, 1, 1]);
+    assert_eq!(runtime.relabel_assignment(1, &[0, 1, 2, 4, 3, 5]).unwrap(), 2);
+    // A swap of the uncrossed final gluons keeps sigma and the patterns: the base id.
+    assert_eq!(runtime.relabel_assignment(1, &[0, 1, 2, 3, 5, 4]).unwrap(), 1);
+    // The template keeps its identity crossing under every symmetry.
+    assert_eq!(runtime.relabel_assignment(0, &[0, 1, 2, 4, 3, 5]).unwrap(), 0);
+    assert!(runtime.flavour_union_assignments_crossed(&[0, 2]));
+    assert!(!runtime.flavour_union_assignments_crossed(&[0]));
+    let json: Value =
+        serde_json::from_str(&runtime.flavour_union_assignments_json().unwrap()).unwrap();
+    assert_eq!(json[2]["crossing"], 2);
+    assert_eq!(json[2]["momentum_signs"], json!([-1, 1, 1, 1, -1, 1]));
+    assert_eq!(json[0]["helicity_signs"], json!([1, 1, 1, 1, 1, 1]));
 }

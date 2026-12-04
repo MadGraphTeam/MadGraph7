@@ -12,6 +12,7 @@ from .contraction_factors import (
     _coloured_word,
     _common_helicity_weight,
     _is_open_line_pair,
+    _line_trace_color_factors,
     _multi_open_line_color_factors,
     _one_open_line_color_factors,
     _pure_adjoint_color_factor,
@@ -143,6 +144,8 @@ def _reported_degrees(
 def build_color_contraction_plan(
     color_plan: GenericColorPlan,
     groups: Sequence[ColorGroupDescriptor],
+    *,
+    min_components: int = 2,
 ) -> ColorContractionPlan | None:
     """Build the final colour contraction over coherent amplitude groups.
 
@@ -178,6 +181,7 @@ def build_color_contraction_plan(
         components,
         sector_by_id=sector_by_id,
         accuracy=accuracy,
+        min_components=min_components,
     )
     if repeated_block is not None:
         return ColorContractionPlan(
@@ -251,8 +255,9 @@ def _build_repeated_color_contraction_block(
     *,
     sector_by_id: dict[int, LCColorSector],
     accuracy: str,
+    min_components: int = 2,
 ) -> RepeatedColorContractionBlock | None:
-    if len(components) < 2 or not components[0]:
+    if len(components) < max(1, min_components) or not components[0]:
         return None
     sorted_sector_ids = tuple(
         sorted(descriptor.sector_id for descriptor in components[0])
@@ -315,6 +320,7 @@ def _build_repeated_color_contraction_block(
                 )
             )
     return RepeatedColorContractionBlock(
+        allow_single_component=len(components) == 1,
         component_count=len(components),
         component_group_ids=component_group_ids,
         entries=tuple(base_entries),
@@ -564,6 +570,8 @@ def color_contraction_factors(
                 color_plan, left, right, full_col_acc=full_col_acc
             )
         )
+    if left.kind == "lines-and-traces" or right.kind == "lines-and-traces":
+        return _line_trace_color_factors(color_plan, left, right)
     open_line_count = color_plan.process.color_endpoints.pair_count
     n_ord = len(_coloured_word(left))
     if len(_coloured_word(right)) != n_ord:
@@ -597,9 +605,10 @@ def color_contraction_factor(
         )
     open_line_count = color_plan.process.color_endpoints.pair_count
     n_ord = len(_coloured_word(left))
-    if len(_coloured_word(right)) != n_ord:
+    closed_traces = left.kind == "lines-and-traces" or right.kind == "lines-and-traces"
+    if not closed_traces and len(_coloured_word(right)) != n_ord:
         return 0.0
-    if open_line_count == 0:
+    if open_line_count == 0 and not closed_traces:
         return _pure_adjoint_color_factor(
             left,
             right,

@@ -11,15 +11,21 @@ from __future__ import annotations
 import hashlib
 import json
 from collections.abc import Callable, Iterable, Mapping, Sequence
-from itertools import product
+from itertools import chain, product
 from types import SimpleNamespace
-from typing import Any
+from typing import Any, Literal
 
+from .._internal.qed_order_weights import (
+    DEFAULT_NORMALIZATION_CONVENTION,
+    QED_ORDER_WEIGHTED_NORMALIZATION_CONVENTION,
+    is_qed_order_weighted,
+)
 from .._internal.versions import (
     RECURRENCE_BUILDER_INPUT_ABI,
     RECURRENCE_DIRECT_TEMPLATE_ABI,
     RECURRENCE_PLAN_ABI,
     RECURRENCE_RUNTIME_LAYOUT_ABI,
+    RUNTIME_PHYSICS_SCHEMA_VERSION,
 )
 from ..color import (
     ColorContractionPlan,
@@ -30,10 +36,11 @@ from ..color import (
     exact_color_contraction_factor,
 )
 from ..color.plan_types import _canonical_open_string_product_key
+from ..color.symmetric_group import build_rectangular_symmetric_group_contraction_plan
 from ..models.base import CouplingOrders, Model, _runtime_particle_parameter_name
 from ..models.recurrence_template import RecurrenceTemplateCatalog
 from ..processes.ir import CanonicalProcessIR
-from .born_orders import RuntimeNormalizationRequest
+from .born_orders import RuntimeNormalizationRequest, runtime_normalization_payload
 from .recurrence_columnar import (
     ExactComplexRationalV1,
     RecurrenceBuilderLogicalInputV1,
@@ -70,8 +77,8 @@ def build_recurrence_normalization(
     """
 
     payload = dict(
-        model.runtime_normalization_payload(
-            RuntimeNormalizationRequest(process, born_amplitude_orders)
+        runtime_normalization_payload(
+            model, RuntimeNormalizationRequest(process, born_amplitude_orders)
         )
     )
     encoded = json.dumps(
@@ -84,7 +91,14 @@ def build_recurrence_normalization(
     return (
         RecurrenceNormalizationV1(
             factor=ExactComplexRationalV1(1),
-            convention="runtime-normalization-extension-v1",
+            # A QED-order-weighted normalization weighs the closures of each
+            # QED order at run time; its plans intern closure factors per
+            # QED order (``direct_lowering``).
+            convention=(
+                QED_ORDER_WEIGHTED_NORMALIZATION_CONVENTION
+                if is_qed_order_weighted(payload)
+                else DEFAULT_NORMALIZATION_CONVENTION
+            ),
             semantic_digest=hashlib.sha256(encoded).hexdigest(),
         ),
         payload,
@@ -101,14 +115,24 @@ def build_recurrence_physics(
     normalization: Mapping[str, object],
     selected_color_sector_ids: Sequence[int] | None,
     color_plan: GenericColorPlan | None = None,
+    helicity_domain: Literal["resolved", "complete"] = "resolved",
 ) -> dict[str, object]:
-    """Build strict ``pyamplicol-resolved-physics`` metadata pre-DAG."""
+    """Build strict ``pyamplicol-resolved-physics`` metadata pre-DAG.
+
+    ``helicity_domain="complete"`` (selector-only full colour, no main
+    lowering) computes every possible helicity: no zeros, no parity aliases.
+    """
 
     if logical.process_id != process.key:
         raise ValueError("recurrence projection does not belong to the process IR")
     if process.color_accuracy != "lc" and color_plan is None:
         raise ValueError("contracted recurrence physics requires its color plan")
-    if logical.layout != "all-flow-union" and not resolved_helicities:
+    complete = helicity_domain == "complete"
+    if helicity_domain not in {"resolved", "complete"}:
+        raise ValueError(f"unknown recurrence helicity domain {helicity_domain!r}")
+    if complete and resolved_helicities:
+        raise ValueError("complete helicity domain takes no resolved helicities")
+    if logical.layout != "all-flow-union" and not resolved_helicities and not complete:
         raise ValueError("fixed-source recurrence has no resolved helicities")
 
     possible_helicities = _possible_helicities(logical)
@@ -123,7 +147,9 @@ def build_recurrence_physics(
     # helicity-expanded destinations.  Every retained assignment is therefore
     # executable even though some may evaluate to zero dynamically.
     computed_helicities = (
-        set(possible_helicities) if logical.layout == "all-flow-union" else resolved
+        set(possible_helicities)
+        if logical.layout == "all-flow-union" or complete
+        else resolved
     )
     parity_proof = next(
         (
@@ -133,7 +159,9 @@ def build_recurrence_physics(
         ),
         None,
     )
-    parity_reduced = parity_proof is not None and logical.layout != "all-flow-union"
+    parity_reduced = (
+        parity_proof is not None and logical.layout != "all-flow-union" and not complete
+    )
     if parity_reduced:
         for values in resolved:
             flipped = tuple(-value for value in values)
@@ -216,7 +244,10 @@ def build_recurrence_physics(
                     "kind": "lc-flow",
                     "id": flow.public_id,
                     "index": index,
-                    "word": [labels_by_slot[slot] for slot in flow.word_source_slots],
+                    "word": _public_lc_word(
+                        flow.public_id,
+                        [labels_by_slot[slot] for slot in flow.word_source_slots],
+                    ),
                     "computed": True,
                     "representative_id": flow.public_id,
                     "coefficient": float(
@@ -263,7 +294,7 @@ def build_recurrence_physics(
     )
     public_parameters = _public_model_parameters(catalog)
     return {
-        "schema_version": 1,
+        "schema_version": RUNTIME_PHYSICS_SCHEMA_VERSION,
         "kind": "pyamplicol-resolved-physics",
         "process_id": process_id,
         "process": process.process,
@@ -509,9 +540,7 @@ def _build_recurrence_runtime_metadata(
         prepared_defaults[prepared_id] = value
 
     runtime_parameters = []
-    for projection in sorted(
-        parameter_projection, key=lambda item: item.runtime_slot
-    ):
+    for projection in sorted(parameter_projection, key=lambda item: item.runtime_slot):
         parameter = catalog.parameters[projection.parameter_template_id]
         if parameter.name != projection.runtime_name:
             raise ValueError(
@@ -687,6 +716,7 @@ def build_recurrence_color_contraction(
     certified_structural_zero_sector_ids: Sequence[int],
     *,
     contraction: str = "direct",
+    min_components: int = 2,
 ) -> ColorContractionPlan | None:
     if color_plan.color_accuracy == "lc":
         return None
@@ -702,6 +732,17 @@ def build_recurrence_color_contraction(
     labels_by_slot = {
         leg.source_slot: leg.public_label for leg in logical.external_legs
     }
+    if contraction in {"auto", "symmetric-group-fft"}:
+        fast_plan = _rectangular_recurrence_color_contraction(
+            logical,
+            color_plan,
+            resolved_helicities,
+            contraction_destinations,
+            certified_structural_zero_sector_ids,
+            labels_by_slot,
+        )
+        if fast_plan is not None:
+            return fast_plan
     sectors_by_id = {sector.sector_id: sector for sector in logical.physical_sectors}
     descriptors = []
     for group_id, (sector_id, helicity_id) in enumerate(contraction_destinations):
@@ -738,6 +779,7 @@ def build_recurrence_color_contraction(
         contraction_plan = build_color_contraction_plan(
             color_plan,
             tuple(descriptors),
+            min_components=min_components,
         )
     elif contraction in {"auto", "symmetric-group-fft"}:
         active_sector_ids = {descriptor.sector_id for descriptor in descriptors}
@@ -749,6 +791,7 @@ def build_recurrence_color_contraction(
                 active_sector_ids,
                 set(certified_structural_zero_sector_ids),
             ),
+            min_components=min_components,
         )
         # Auto keeps the FFT whenever certified orbits exist: from the plan's
         # own sizes its exact kernel holds channels^2 * m! entries (plus the
@@ -758,7 +801,7 @@ def build_recurrence_color_contraction(
         # or size threshold is needed. ``color.contraction`` overrides it.
         if contraction == "auto" and not contraction_plan.supported:
             contraction_plan = build_color_contraction_plan(
-                color_plan, tuple(descriptors)
+                color_plan, tuple(descriptors), min_components=min_components
             )
     else:
         raise ValueError(f"unknown color contraction method {contraction!r}")
@@ -768,6 +811,121 @@ def build_recurrence_color_contraction(
             f"could not build recurrence color contraction: {reason or 'unsupported'}"
         )
     return contraction_plan
+
+
+def recurrence_selector_owner_sector_ids(
+    logical: RecurrenceBuilderLogicalInputV1,
+) -> tuple[int, ...]:
+    """Canonical owner sectors in sector order: the selector-local colour groups."""
+
+    return tuple(
+        sector_id
+        for sector_id, owner_id in enumerate(_recurrence_color_sector_owners(logical))
+        if sector_id == owner_id
+    )
+
+
+def build_recurrence_selector_color_contraction(
+    logical: RecurrenceBuilderLogicalInputV1,
+    color_plan: GenericColorPlan,
+    *,
+    contraction: str,
+) -> ColorContractionPlan:
+    """One-component, owner-local contraction of a selector-only process.
+
+    The same builder and reducer choice as the default contraction, over one
+    helicity-free component, so its local block equals the default's.
+    """
+
+    owner_sector_ids = recurrence_selector_owner_sector_ids(logical)
+    plan = build_recurrence_color_contraction(
+        logical,
+        color_plan,
+        ((),),
+        tuple((sector_id, 0) for sector_id in owner_sector_ids),
+        (),
+        contraction=contraction,
+        min_components=1,
+    )
+    if plan is None:
+        raise ValueError("selector-only colour contraction requires NLC/full colour")
+    return plan
+
+
+def _rectangular_recurrence_color_contraction(
+    logical: RecurrenceBuilderLogicalInputV1,
+    color_plan: GenericColorPlan,
+    resolved_helicities: Sequence[Sequence[int]],
+    destinations: Sequence[tuple[int, int | None]],
+    certified_structural_zero_sector_ids: Sequence[int],
+    labels_by_slot: Mapping[int, object],
+) -> ColorContractionPlan | None:
+    """Array fast path of the symmetric-group contraction without descriptors.
+
+    ``None`` whenever a check fails: the descriptor path then raises or falls
+    back exactly as before.
+    """
+
+    import numpy as np
+
+    count = len(destinations)
+    sector_count = len(logical.physical_sectors)
+    if count == 0 or sum(map(len, destinations)) != 2 * count:
+        return None
+    try:
+        flat = np.fromiter(chain.from_iterable(destinations), np.int64, 2 * count)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    sectors, helicities = flat[0::2], flat[1::2]
+    if (
+        sectors.min() < 0
+        or sectors.max() >= sector_count
+        or helicities.min() < 0
+        or helicities.max() >= len(resolved_helicities)
+        or any(
+            slot not in labels_by_slot
+            for sector in logical.physical_sectors
+            for slot in sector.word_source_slots
+        )
+    ):
+        return None
+    # Components are grouped by helicity key: the used keys must be distinct.
+    used_helicities = np.flatnonzero(np.bincount(helicities)).tolist()
+    if len(
+        {tuple(int(value) for value in resolved_helicities[h]) for h in used_helicities}
+    ) != len(used_helicities):
+        return None
+    try:
+        owners = recurrence_color_sector_owner_map(
+            logical,
+            set(np.flatnonzero(np.bincount(sectors)).tolist()),
+            set(certified_structural_zero_sector_ids),
+        )
+    except ValueError:
+        return None
+    return build_rectangular_symmetric_group_contraction_plan(
+        color_plan,
+        sectors,
+        helicities,
+        sector_owner_ids=owners,
+    )
+
+
+def _public_lc_word(public_id: str, word: list[int]) -> list[int]:
+    """The public word of an LC flow: its colour word, except for a
+    lines-and-traces flow (``flow:<open-line word>|<trace>|...``), whose
+    word is every label of its ID in ID order, the open-line word and then
+    each closed trace, so that it covers every coloured external label once;
+    the ID's ``|`` segments keep the partition into lines and traces."""
+
+    if "|" not in public_id:
+        return word
+    return [
+        int(label)
+        for segment in public_id.removeprefix("flow:").split("|")
+        for label in segment.split(",")
+        if label
+    ]
 
 
 def build_on_the_fly_color_contraction(
@@ -787,9 +945,7 @@ def build_on_the_fly_color_contraction(
     if color_plan.color_accuracy not in {"nlc", "full"}:
         raise ValueError("on-the-fly color contraction requires NLC or full color")
     if color_plan.trace_reflections_folded:
-        raise ValueError(
-            "on-the-fly contracted color cannot fold trace reflections"
-        )
+        raise ValueError("on-the-fly contracted color cannot fold trace reflections")
     owner_by_sector = on_the_fly_color_sector_owner_map(color_plan)
     owner_sector_ids = tuple(
         sector_id
@@ -824,8 +980,7 @@ def build_on_the_fly_color_contraction(
     if contraction_plan is None or not contraction_plan.supported:
         reason = None if contraction_plan is None else contraction_plan.reason
         raise ValueError(
-            "could not build on-the-fly color contraction: "
-            f"{reason or 'unsupported'}"
+            f"could not build on-the-fly color contraction: {reason or 'unsupported'}"
         )
     if contraction_plan.repeated_block is not None:
         raise ValueError(
@@ -839,10 +994,11 @@ def on_the_fly_color_sector_owner_map(
 ) -> tuple[int, ...]:
     """Return each full/NLC sector's canonical structural-selector owner.
 
-    Only permutations of complete open strings are aliases.  Reversing a
-    string, trace orientation, and every other physical sector distinction are
-    retained.  Owner sectors appear in the same order as the lazy compact LC
-    selector axis, including an optional ordinary reference flow moved first.
+    Only permutations of complete open strings are aliases, beside the same
+    closed traces for a lines-and-traces sector.  Reversing a string, trace
+    orientation, and every other physical sector distinction are retained.
+    Owner sectors appear in the same order as the lazy compact LC selector
+    axis, including an optional ordinary reference flow moved first.
     """
 
     sectors = tuple(sorted(color_plan.sectors, key=lambda item: int(item.id)))
@@ -855,7 +1011,7 @@ def on_the_fly_color_sector_owner_map(
     owners: list[int] = []
     for sector in sectors:
         sector_id = int(sector.id)
-        if sector.kind == "open-lines":
+        if sector.kind in {"open-lines", "lines-and-traces"}:
             open_strings = _canonical_open_string_product_key(
                 (
                     line.fundamental_label,
@@ -865,7 +1021,14 @@ def on_the_fly_color_sector_owner_map(
                 )
                 for line in sector.open_color_lines
             )
-            key: tuple[object, ...] = ("open-lines", open_strings)
+            # The closed traces of a lines-and-traces sector are canonical
+            # (each from its minimum label, ordered by it) and keep their
+            # orientation: only the order of whole open strings is aliased.
+            key: tuple[object, ...] = (
+                sector.kind,
+                open_strings,
+                tuple(sector.closed_traces),
+            )
         else:
             key = (sector.kind, sector_id)
         owners.append(owner_by_key.setdefault(key, sector_id))
@@ -908,38 +1071,15 @@ def recurrence_color_sector_owner_map(
     schedule that silently omits, duplicates, or changes an alias class.
     """
 
-    sectors = tuple(sorted(logical.physical_sectors, key=lambda item: item.sector_id))
-    if tuple(sector.sector_id for sector in sectors) != tuple(range(len(sectors))):
-        raise ValueError("recurrence physical color sectors are not densely numbered")
-
-    owner_by_key: dict[tuple[object, ...], int] = {}
-    owners: list[int] = []
-    for sector in sectors:
-        if sector.kind == "open-lines":
-            open_strings = _canonical_open_string_product_key(
-                (
-                    string.fundamental_source_slot,
-                    string.adjoint_source_slots,
-                    string.antifundamental_source_slot,
-                    string.singlet_source_slots,
-                )
-                for string in sector.open_strings
-            )
-            key: tuple[object, ...] = ("open-lines", open_strings)
-        else:
-            # Trace orientation and singlet sectors are already canonicalized
-            # by their construction-sector identity.  Rust does not alias them.
-            key = (sector.kind, sector.sector_id)
-        owner = owner_by_key.setdefault(key, sector.sector_id)
-        owners.append(owner)
+    owners = _recurrence_color_sector_owners(logical)
     active = set(active_sector_ids)
-    unknown = active.difference(range(len(sectors)))
+    unknown = active.difference(range(len(owners)))
     if unknown:
         raise ValueError(
             f"recurrence color destinations reference unknown sectors {sorted(unknown)}"
         )
     certified = set(certified_structural_zero_sector_ids)
-    unknown_certified = certified.difference(range(len(sectors)))
+    unknown_certified = certified.difference(range(len(owners)))
     if unknown_certified:
         raise ValueError(
             "recurrence structural-zero certificate references unknown sectors "
@@ -974,6 +1114,45 @@ def recurrence_color_sector_owner_map(
             )
         result.append(_ZERO_SECTOR_OWNER)
     return tuple(result)
+
+
+def _recurrence_color_sector_owners(
+    logical: RecurrenceBuilderLogicalInputV1,
+) -> list[int]:
+    """Canonical owner of every sector (open-string permutations alias)."""
+
+    sectors = tuple(sorted(logical.physical_sectors, key=lambda item: item.sector_id))
+    if tuple(sector.sector_id for sector in sectors) != tuple(range(len(sectors))):
+        raise ValueError("recurrence physical color sectors are not densely numbered")
+
+    owner_by_key: dict[tuple[object, ...], int] = {}
+    owners: list[int] = []
+    for sector in sectors:
+        if sector.kind in {"open-lines", "lines-and-traces"}:
+            # Rust aliases the sectors whose open strings and closed traces
+            # form the same set of components (closure_domain_sector_owners):
+            # the closed traces are canonical and keep their orientation.
+            open_strings = _canonical_open_string_product_key(
+                (
+                    string.fundamental_source_slot,
+                    string.adjoint_source_slots,
+                    string.antifundamental_source_slot,
+                    string.singlet_source_slots,
+                )
+                for string in sector.open_strings
+            )
+            key: tuple[object, ...] = (
+                sector.kind,
+                open_strings,
+                tuple(sector.closed_traces),
+            )
+        else:
+            # Trace orientation and singlet sectors are already canonicalized
+            # by their construction-sector identity.  Rust does not alias them.
+            key = (sector.kind, sector.sector_id)
+        owner = owner_by_key.setdefault(key, sector.sector_id)
+        owners.append(owner)
+    return owners
 
 
 def recurrence_exact_color_coefficients(

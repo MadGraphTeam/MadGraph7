@@ -19,10 +19,12 @@ from typing import TYPE_CHECKING, Any, Literal, TypeAlias, cast
 from pyamplicol._internal.versions import (
     COMPILED_RUNTIME_SELECTORS_CAPABILITY,
     EAGER_RUNTIME_LAYOUT_F64_CAPABILITY,
+    LINE_TRACE_SECTORS_CAPABILITY,
     LOOP_V2_RUNTIME_CAPABILITIES,
     ON_THE_FLY_CONTRACTED_COLOR_RUNTIME_CAPABILITY,
     ON_THE_FLY_LC_COLOR_RUNTIME_CAPABILITY,
     ON_THE_FLY_RUNTIME_CAPABILITY,
+    QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY,
     RECURRENCE_DIRECT_ARENA_RUNTIME_CAPABILITY,
     RECURRENCE_HELICITY_SELECTOR_COMPANION_RUNTIME_CAPABILITY,
     SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY,
@@ -52,6 +54,7 @@ from pyamplicol.api.virtual_results import VirtualRescuePolicy
 from pyamplicol.artifacts import MANIFEST_NAME, ArtifactManifest, load_manifest
 from pyamplicol.artifacts.manifest import ArtifactPayloads
 from pyamplicol.config import R2Strategy
+from pyamplicol.config.errors import SymbolTableError
 from pyamplicol.loops.orders import canonical_order
 from pyamplicol.loops.physical_orders import BornSquaredSector
 from pyamplicol.reporting import (
@@ -135,6 +138,8 @@ def _translated_error(module: Any, error: Exception) -> Exception | None:
 def _invoke(module: Any, operation: Any, *args: Any, **kwargs: Any) -> Any:
     try:
         return operation(*args, **kwargs)
+    except SymbolTableError:
+        raise
     except Exception as exc:
         translated = _translated_error(module, exc)
         if translated is None:
@@ -777,6 +782,23 @@ class RusticolRuntimeBackend:
         self._note_kinematics(records, carrier, precision)
         return improved
 
+    def _binary64_improvement_applies(
+        self, setting: str | None, binary64: bool | None
+    ) -> bool:
+        """Whether ``_improved`` changes binary64 points (its double branch)."""
+
+        if binary64 is None and self._kinematics_binary64 is None:
+            return False
+        from pyamplicol import kinematics
+
+        settings = kinematics.resolve(
+            setting,
+            binary64,
+            default_setting_=self._kinematics_setting,
+            default_binary64_=self._kinematics_binary64,
+        )
+        return settings.variant("double") is not None
+
     def _tree_kinematics_masses(
         self, point: Sequence[Sequence[str]], precision: int
     ) -> tuple[list[Fraction | None], int]:
@@ -884,18 +906,29 @@ class RusticolRuntimeBackend:
         return result
 
     def export_recurrence(
-        self, *, color_flows: Sequence[str] | None = None
+        self,
+        *,
+        color_flows: Sequence[str] | None = None,
+        crossed_member: str | None = None,
     ) -> Mapping[str, object]:
         """Read the resolved recurrence from the native runtime without execution."""
 
-        operation = getattr(self._runtime, "export_recurrence_json", None)
+        name = (
+            "export_recurrence_json"
+            if crossed_member is None
+            else "export_recurrence_crossed_member_json"
+        )
+        operation = getattr(self._runtime, name, None)
         if not callable(operation):
             raise CompatibilityError(
                 "installed native runtime has no recurrence export binding"
+                + ("" if crossed_member is None else " for crossed members")
             )
+        members = () if crossed_member is None else (crossed_member,)
         raw = _invoke(
             self._native_module,
             operation,
+            *members,
             color_flows=_normalized_selectors(color_flows),
         )
         try:
@@ -990,10 +1023,138 @@ class RusticolRuntimeBackend:
             raise ArtifactError("native runtime external permutation is invalid")
         return permutation
 
+    def _refuse_flavour_union_relation(self) -> None:
+        if self._native_metadata.get("flavour_union_member") is True:
+            raise CompatibilityError(
+                "flavour-union members have no matrix-element relation to their "
+                "template; load the member or use evaluate_assignments"
+            )
+
+    @property
+    def flavour_union_assignments(self) -> tuple[Mapping[str, object], ...]:
+        """Assignments of a pattern-resolved template (template first), or ()."""
+
+        method = getattr(self._runtime, "flavour_union_assignments_json", None)
+        if not callable(method):
+            return ()
+        payload = json.loads(str(method()))
+        if not isinstance(payload, list):
+            raise ArtifactError("native flavour-union assignments are invalid")
+        return tuple(dict(entry) for entry in payload)
+
+    @property
+    def flavour_union_pattern_pairs(
+        self,
+    ) -> tuple[tuple[tuple[int, int], ...], ...] | None:
+        method = getattr(self._runtime, "flavour_union_pattern_pairs", None)
+        value = method() if callable(method) else None
+        if value is None:
+            return None
+        return tuple(tuple((int(f), int(a)) for f, a in pattern) for pattern in value)
+
+    def relabel_assignment(self, assignment: int, permutation: Sequence[int]) -> int:
+        method = getattr(self._runtime, "relabel_assignment", None)
+        if not callable(method):
+            raise CompatibilityError(
+                "this runtime cannot relabel flavour-union assignments"
+            )
+        return int(
+            _invoke(
+                self._native_module,
+                method,
+                int(assignment),
+                [int(slot) for slot in permutation],
+            )
+        )
+
+    def evaluate_assignments(
+        self,
+        momenta: Momenta,
+        assignments: Sequence[Sequence[int]],
+        *,
+        helicity_by_point: Sequence[str] | None = None,
+        color_flow_by_point: Sequence[str] | None = None,
+        output: str = "total",
+        kinematics_improvement: str | None = None,
+        kinematics_improvement_binary64: bool | None = None,
+    ) -> tuple[tuple[object, ...], ...]:
+        # The improvement works in the template's physical frame, not at signed momenta.
+        if momenta and self._binary64_improvement_applies(
+            kinematics_improvement, kinematics_improvement_binary64
+        ):
+            table = self.flavour_union_assignments
+            if any(
+                0 <= int(value) < len(table)
+                and int(table[int(value)].get("crossing", 0))
+                for requested in assignments
+                for value in requested
+            ):
+                raise CompatibilityError(
+                    "the binary64 kinematics improvement does not support crossed "
+                    "flavour-union assignments"
+                )
+        # The same binary64 improvement as evaluate and the C ABI.
+        momenta = self._improved(
+            momenta, 16, kinematics_improvement, kinematics_improvement_binary64
+        )
+        offsets = [0]
+        ids: list[int] = []
+        for requested in assignments:
+            ids.extend(int(value) for value in requested)
+            offsets.append(len(ids))
+        selector_arguments: dict[str, object] = {}
+        helicity_by_point = _normalized_selectors(helicity_by_point)
+        color_flow_by_point = self._resolve_color_flows(
+            _normalized_selectors(color_flow_by_point)
+        )
+        if helicity_by_point is not None:
+            selector_arguments["helicity_by_point"] = self._point_selector_indices(
+                helicity_by_point, "helicity_by_point"
+            )
+        if color_flow_by_point is not None:
+            selector_arguments["color_flow_by_point"] = self._point_selector_indices(
+                color_flow_by_point, "color_flow_by_point"
+            )
+        values = _invoke(
+            self._native_module,
+            self._runtime.evaluate_assignments,
+            momenta,
+            offsets,
+            ids,
+            mode=output,
+            **selector_arguments,
+        )
+        helicity_count = len(self.physics.helicities)
+        color_count = len(self.physics.color_ids)
+        width = {
+            "total": 1,
+            "helicity": helicity_count,
+            "helicity-flow": helicity_count * color_count,
+        }[output]
+
+        def row(index: int) -> object:
+            block = [
+                float(value) for value in values[index * width : (index + 1) * width]
+            ]
+            if output == "total":
+                return block[0]
+            if output == "helicity":
+                return tuple(block)
+            return tuple(
+                tuple(block[h * color_count : (h + 1) * color_count])
+                for h in range(helicity_count)
+            )
+
+        return tuple(
+            tuple(row(index) for index in range(offsets[point], offsets[point + 1]))
+            for point in range(len(offsets) - 1)
+        )
+
     @property
     def process_group_factor(self) -> Fraction:
         """Exact factor relating the selected process to its representative."""
 
+        self._refuse_flavour_union_relation()
         raw = self._native_metadata.get("process_group_factor")
         if raw is None:
             return Fraction(1)
@@ -1013,6 +1174,7 @@ class RusticolRuntimeBackend:
     def charge_conjugated(self) -> bool:
         """Whether the selected process is its representative's conjugate."""
 
+        self._refuse_flavour_union_relation()
         return self._native_metadata.get("charge_conjugated") is True
 
     @property
@@ -1112,6 +1274,14 @@ class RusticolRuntimeBackend:
                     expected_capabilities.add(
                         SYMMETRIC_GROUP_FFT_COLOR_RUNTIME_CAPABILITY
                     )
+                # A QED-order-weighted normalization, authenticated against
+                # the execution's normalization by the native loader.
+                if QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY in capability_values:
+                    expected_capabilities.add(QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY)
+                # Lines-and-traces colour flows, authenticated against the
+                # selector policy's groupings by the native loader.
+                if LINE_TRACE_SECTORS_CAPABILITY in capability_values:
+                    expected_capabilities.add(LINE_TRACE_SECTORS_CAPABILITY)
             # The native loader has already authenticated the OTF color payload.
             # Keep this adapter check exact: only contracted color may add FFT.
             if (
@@ -1317,15 +1487,18 @@ class RusticolRuntimeBackend:
         kinematics_improvement: str | None = None,
         kinematics_improvement_binary64: bool | None = None,
     ) -> TreeOrderEvaluation:
-        """Split tree values by squared coupling order in one recurrence pass.
+        """Split tree values by squared coupling order.
 
         Totals are exactly those of :meth:`evaluate` with the same selectors.
+        Recurrence, compiled and on-the-fly artifacts serve the split; eager
+        artifacts raise :class:`CompatibilityError`.
         """
 
-        if self._execution_mode != "recurrence":
+        if self._execution_mode not in {"recurrence", "compiled", "on-the-fly"}:
             raise CompatibilityError(
-                "squared coupling-order partials require a recurrence artifact; "
-                "regenerate with evaluator.execution_mode='recurrence'"
+                "squared coupling-order partials are not available for "
+                f"{self._execution_mode} artifacts; regenerate with "
+                "evaluator.execution_mode 'recurrence', 'compiled' or 'on-the-fly'"
             )
         self._require_supported_precision(precision)
         momenta = self._improved(
@@ -1343,6 +1516,11 @@ class RusticolRuntimeBackend:
             exact = cast(
                 "RecurrenceExactExecutor | _ProcessGroupExactExecutor", self._exact()
             )
+            if not callable(getattr(exact, "evaluate_orders", None)):
+                raise CompatibilityError(
+                    "squared coupling-order partials above binary64 are not "
+                    f"available for {self._execution_mode} artifacts"
+                )
             resolved, partials = exact.evaluate_orders(
                 momenta,
                 helicities=helicities,
@@ -1796,12 +1974,66 @@ class RusticolRuntimeBackend:
             include_values=include_values,
         )
 
+    def _released_color_flow_aliases(
+        self, color_flows: Sequence[str]
+    ) -> tuple[str, ...]:
+        """The listed ID of each requested flow named by the spelling earlier
+        releases listed for it: a permuted selection lists each LC flow under
+        its canonical ID, while its word keeps the stored block order, which
+        is what releases before the canonical naming published (and still
+        select); an ID that is listed, or names no flow word, is unchanged.
+        Every selection path (global and per point, every carrier) passes its
+        flow IDs through here (``_resolve_color_flows``). Nothing is read for
+        an on-the-fly handle (its native selector accepts both spellings,
+        and its catalogue stays unbuilt) or a handle in its stored leg order
+        (its IDs never changed): neither builds the physics catalogue."""
+
+        if self._execution_mode == "on-the-fly":
+            return tuple(color_flows)
+        try:
+            permutation = self.external_permutation
+        except CompatibilityError:
+            return tuple(color_flows)
+        if all(index == image for index, image in enumerate(permutation)):
+            return tuple(color_flows)
+        listed = {flow.id for flow in self.physics.color_flows}
+        if all(requested in listed for requested in color_flows):
+            return tuple(color_flows)
+        published: dict[str, str] = {}
+        for flow in self.physics.color_flows:
+            spelling = (
+                "flow:" + ",".join(str(label) for label in flow.word)
+                if flow.word
+                else "flow:singlet"
+            )
+            open_line, *traces = flow.id.removeprefix("flow:").split("|")
+            if traces:
+                # A lines-and-traces flow: its word lists the open-line labels
+                # in the stored block order, then the closed traces, which
+                # its ID already writes canonically.
+                count = len(open_line.split(",")) if open_line else 0
+                spelling = "|".join(
+                    (
+                        "flow:" + ",".join(str(label) for label in flow.word[:count]),
+                        *traces,
+                    )
+                )
+            if spelling != flow.id:
+                published.setdefault(spelling, flow.id)
+        return tuple(
+            requested
+            if requested in listed
+            else published.get(requested.strip(), requested)
+            for requested in color_flows
+        )
+
     def _resolve_color_flows(
         self,
         color_flows: Sequence[str] | None,
     ) -> tuple[str, ...] | None:
         if color_flows is None or not color_flows:
             return None
+        color_flows = self._released_color_flow_aliases(color_flows)
         if self._execution_mode == "on-the-fly":
 
             def is_ordinal(value: str) -> bool:
@@ -2224,14 +2456,30 @@ def load_runtime_backend(
             "select precision when evaluating a tree artifact"
         )
     module = _load_native_module()
-    runtime = _invoke(
-        module,
-        module.Runtime.load,
-        path,
-        process=process,
-        model_parameters=parameters,
-        mute_warnings=mute_warnings,
-    )
+    try:
+        runtime = _invoke(
+            module,
+            module.Runtime.load,
+            path,
+            process=process,
+            model_parameters=parameters,
+            mute_warnings=mute_warnings,
+        )
+    except EvaluationError as error:
+        # The artifact selector's refusal of the process selector (rusticol
+        # ``Selector`` errors at load): typed, with the loop runtime's keys.
+        native = getattr(module, "SelectorError", None)
+        if isinstance(native, type) and isinstance(error.__cause__, native):
+            from pyamplicol.api.errors import ProcessSelectionError
+
+            message = str(error)
+            raise ProcessSelectionError(
+                message,
+                key="process-ambiguous"
+                if "ambiguous" in message
+                else "process-not-served",
+            ) from error
+        raise
     backend = RusticolRuntimeBackend(
         runtime,
         module,

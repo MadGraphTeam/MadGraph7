@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: 0BSD
 # Exhaustive TOML schema-v1 reference. Every current registry leaf is active,
-# except virtual-only settings that this tree card cannot combine; those are
-# commented example assignments directly below their descriptions.
+# except virtual-only settings that this tree card cannot combine and
+# color.accuracy, which is left to its default; those are commented example
+# assignments directly below their descriptions.
 # This card is for resolution/documentation, not as a recommended physics run.
 
 # action: Required command action. Choices are generate, evaluate, benchmark,
@@ -64,7 +65,10 @@ coupling_order_policy = "explicit"
 # process.max_color_sectors: Optional cap on generated color sectors. Default null.
 max_color_sectors = 32
 # process.reference_color_order: Optional external-leg ordering used to identify
-# a reference LC sector. Default is an empty list.
+# a reference LC sector, which the colour plan lists first (it orders, it
+# selects nothing). Each coloured leg exactly once; colourless legs may stand
+# in it and are ignored; anything else is a configuration error. An open line
+# may be read from either end. Default is an empty list.
 reference_color_order = [1, 2, 3, 4, 5]
 # process.selected_color_sector_ids: Optional generated-sector subset. Default
 # is an empty list, which keeps every generated sector.
@@ -80,6 +84,20 @@ flavor_blind = false
 # that are symmetries of the allowed model vertices and generate the members
 # that would draw a warning. Implies flavor_blind. Default false.
 flavor_blind_strict = false
+# process.flavor_unions: With flavor_blind_strict, join flavour classes that
+# differ only in massless quark flavours into flavour unions evaluated by one
+# pattern-resolved program (in development). Requires LC or full colour, the
+# recurrence execution mode and, for LC, topology replay. Default false
+# (MadGraph7 turns it on for its [amplicol] outputs).
+flavor_unions = false
+# process.flavor_union_crossing: With flavor_unions, key the unions of quark
+# and gluon processes by their all-outgoing content, so one template serves
+# every crossing (members evaluated at sign-flipped momenta; process-groups
+# schema 2). In development: requires leading colour, or full colour with
+# generation.selector_only_full_colour or generation.pattern_resolved_companion
+# (crossed members on the pattern-resolved companion). Default false (not
+# written to serialized configs at its default).
+flavor_union_crossing = false
 # process.consider_charge_conjugation: Also relate processes by charge
 # conjugation for flavor_blind and numerical grouping. Default true.
 consider_charge_conjugation = true
@@ -184,16 +202,20 @@ alpha0_conversion_parameter = "eCoup_DGmua0_UV_EW"
 # strict-lc/strict-nlc the formal 1/N_c expansion (leading degree, or three
 # degrees); one-loop lc/nlc are the loop engine's formal-N_c projection, and
 # one-loop requests refuse strict-lc/strict-nlc and color.graded.
-accuracy = "lc"
-# color.contraction: "direct" or "symmetric-group-fft". Default direct.
-# The FFT method requires NLC/full with recurrence or on-the-fly execution.
+# This card does not set it, so the default applies: lc for this tree request,
+# full color if the card is turned into a one-loop request. Uncomment the line
+# below to state an accuracy; a stated one is kept at one loop too.
+# accuracy = "lc"
+# color.contraction: "auto", "direct" or "symmetric-group-fft". Default auto:
+# exact FFT where the plan supports it (NLC/full with recurrence or on-the-fly
+# execution), direct contraction otherwise. This card sets direct.
 contraction = "direct"
-# color.fft_basis: "trace" or "adjoint". Default trace.
+# color.fft_basis: "trace" or "adjoint". Default adjoint.
 # Adjoint adaptively selects certified DDM (Yang-Mills or single-insertion
 # HEFT), fundamental chains/products for quarks, or exact trace otherwise.
 # Saved fft_basis_selection reports the actual representation and reason.
 # It requires FFT contraction and does not support correlated generation.
-# The schema default shown here remains trace.
+# This card sets trace.
 fft_basis = "trace"
 # color.lc_flow_layout: "topology-replay" or "all-flow-union". Default
 # topology-replay. The all-flow union is LC-only and cannot be combined with
@@ -221,6 +243,10 @@ mode = "error"
 workers = "auto"
 # generation.emit_api_bundle: Emit Python/Rust/C/C++/Fortran/UMAMI API bundle. Default true.
 emit_api_bundle = true
+# generation.selector_only_full_colour: NLC/full recurrence keeps only the helicity-selector companion (no main schedule); evaluate one helicity per point. Default false.
+selector_only_full_colour = false
+# generation.pattern_resolved_companion: Full-colour flavour-union templates also get a pattern-resolved helicity-selector companion. Default false.
+pattern_resolved_companion = false
 # generation.pack_payloads: Store per-process payloads and recurrence schedules in one payloads.pacbin. Default false.
 pack_payloads = false
 # generation.particle_veto: Model particle names (a name vetoes its
@@ -310,8 +336,10 @@ seed = 1348026701
 [evaluator]
 # evaluator.backend: "jit", "asm", or "cpp". Default jit.
 backend = "jit"
-# evaluator.execution_mode: "compiled", "eager", "recurrence", or
-# "on-the-fly". Default recurrence. Eager, recurrence, and on-the-fly
+# evaluator.execution_mode: "auto", "compiled", "eager", "recurrence", or
+# "on-the-fly". Default auto: recurrence for an ordinary tree request, the
+# one-loop engine for a one-loop request. This card sets compiled. Eager,
+# recurrence, and on-the-fly
 # built-in-sm use the wheel-owned JIT O2 pack; other packs need an explicit
 # .pyamplicol-model source. On-the-fly supports LC and contracted NLC/full in
 # native f64.
@@ -510,6 +538,11 @@ reduction_direction = false
 # inputs, evaluating the master integrals again (requires
 # reduction_direction). Default false.
 rescaled = false
+# evaluation.stability_checks.floor_weight: Weight w of the first-order term
+# of a loop-induced estimate's rounding floor, w x 2^14 u (CLI
+# --stability-floor-weight). Default null: by the highest-point loop the
+# process reduces (w = 1 up to pentagons, 2^-6 hexagons, 2^-12 beyond).
+floor_weight = 1.0
 
 [evaluation.phase_space]
 # Flat (RAMBO on diet) phase-space points that evaluate and profile draw when
@@ -520,8 +553,20 @@ points = 2
 # evaluation.phase_space.seed: Point i is drawn from seed + i. Default 1.
 seed = 1
 # evaluation.phase_space.sqrt_s: Centre-of-mass energy of a 2 -> n scattering.
-# Default null: the artifact's validation-point energy.
+# Default null: the generation's convention on the bound masses (massless
+# beams: max(1000, final threshold + 100); massive beams: twice the larger of
+# the initial and final thresholds).
 sqrt_s = 1000.0
+# evaluation.phase_space.pt_min: Least transverse momentum of every massless
+# parton, photon and charged lepton of the final state (by rejection; also
+# check's points). Default null (or 0): no cut.
+pt_min = 25.0
+# evaluation.phase_space.delta_r_min: Least distance Delta R of every pair of
+# those legs. Default null (or 0): no cut.
+delta_r_min = 0.7
+# evaluation.phase_space.cut_attempts: Attempts per point before the cuts are
+# refused as too tight. Default null: 100000.
+cut_attempts = 100000
 
 [benchmark]
 # benchmark.target_runtime: Positive target duration in seconds. Default 10.0.
@@ -636,12 +681,17 @@ model = "loop_sm"
 # Default null.
 sqrt_s = 1000.0
 # check.arbitrary_digits: Optional digit count of the auto ladder's
-# arbitrary-precision rung, which re-runs only a row double-double leaves
-# undecided (its residual above the criterion while within ten times its own
-# estimate); null derives it per row from the double-double shortfall (the
-# carrier's digits plus the decimal digits by which ten times the estimate
-# exceeds the row's bound). Needs precision = "auto". Default null.
+# arbitrary-precision rung, which re-runs only a Born-interfered row
+# double-double does not pass (a double-double refusal included); null takes
+# twice double-double's digits (64). Needs precision = "auto". Default null.
 arbitrary_digits = 50
+# check.tolerance: Optional K of every check row, of `pyamplicol check` and of
+# the generation-time loop-induced probes: a row passes iff its residue R < K P,
+# P its physical reference (R < K T, T its term scale, for a known-zero
+# reference). A positive finite number, of the order of the requested number
+# of stable digits; null takes the requested relative accuracy
+# (evaluation.reduction_target, default 1e-5). Default null.
+tolerance = 1e-05
 
 [output]
 # output.format: typed API/config provenance default. The CLI uses --json.

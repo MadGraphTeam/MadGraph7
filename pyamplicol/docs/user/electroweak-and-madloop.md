@@ -1,54 +1,30 @@
+---
+title: "One-loop QCD+QED (electroweak)"
+parent: One-loop matrix elements
+nav_order: 3
+description: "Run one-loop QCD and electroweak corrections on the shipped loop_qcd_qed_sm and loop_qcd_qed_sm_Gmu models, with the MadLoop syntax mapped, recipes, and the limits of the models."
+---
 <!-- SPDX-License-Identifier: 0BSD -->
-
-# One-loop QCD+QED on loop_qcd_qed_sm, coming from MadLoop
+# One-loop QCD+QED (electroweak)
 
 pyAmpliCol ships H.-S. Shao's two NLO UFO models with QCD and QED
-counterterms (arXiv:1804.10017) as [UFOmodeldb](https://github.com/mg5amcnlo/UFOmodeldb)
-ships them (commit 6ca4b120), with all their restriction cards, and with the
-model patch of [UFOmodeldb issue 1](https://github.com/mg5amcnlo/UFOmodeldb/issues/1)
-(V. Hirschi, [gist](https://gist.github.com/ValentinHirschi/81a26a3c9a03ca38cd2f6d6cf6a2b75f),
-also posted on mg5amcnlo#475):
+counterterms ([arXiv:1804.10017](https://arxiv.org/abs/1804.10017)), as
+[UFOmodeldb](https://github.com/mg5amcnlo/UFOmodeldb) publishes them, with all
+their restriction cards and a patch that fixes four defects:
 
-- `loop_qcd_qed_sm` (alpha(M_Z) input scheme), as downloaded and patched;
-- `loop_qcd_qed_sm_Gmu` (G_mu input scheme), patched, as the mechanical
-  Python-3 conversion of its Python-2 download (package-relative imports and
-  `.iteritems()` -> `.items()` only; no declaration changes). The patch's
-  four `eCoup_*_UV_EW.value[k] += '...'` statements are folded into those
-  counterterms' constructors (same strings): the model loader certifies no
-  value written after its constructor. Source checksums, the patch and the
-  conversion are in `src/pyamplicol/assets/models/PROVENANCE.toml`.
+- `loop_qcd_qed_sm`, in the $$\alpha(m_Z)$$ input scheme;
+- `loop_qcd_qed_sm_Gmu`, in the $$G_\mu$$ input scheme.
 
-The patch (1) splits the G0 t t~ R2 couplings `R2_G0tt_{d,s,b}` by loop
-content, `[W+, G+, q]` and `[G+, q]`, keeping their sum (MadLoop, which inserts
-an R2 coupling only for a loop of exactly its label, now inserts them: its
-finite part of, e.g., `t t~ > z h` moves by up to 8 % and of `t t~ > t t~` by
-up to 2.5 %; pyAmpliCol, which inserts every R2 vertex once, is unchanged); (2) makes the CKM
-matrix of the `ckm` restriction exactly unitary (standard parametrisation from
-the same four Wolfenstein inputs; it was truncated at O(lambda^3)); (3)
-restores the bottom-mass term of the G_mu charge counterterm (with a massive b,
-e.g. `u d~ > t b~` moves by 9.5e-5 x Born and now equals Recola); (4) adds the
-missing `SMINPUTS 1` line to the G_mu `restrict_with_b_mass.dat`. UFOmodeldb's
-commit 60ee58bb took item (1) for the b quark; the rest is local to the
-shipped copies until UFOmodeldb takes it.
+Electroweak (`QED`) and joint (`QCD`, `QED`) corrections run on them with no
+`[loop.model]` table. This page gives the recipe, what the models bring, the
+recipes for MadLoop runs and the limits of the models; the MadLoop syntax in
+general is on [One-loop matrix elements](one-loop.md#madloop-process-syntax).
+What the patch changes is recorded in
+[Model asset provenance](../development/MODEL_ASSET_PROVENANCE.md).
 
-**Retained limitation.** The electroweak counterterms of both models omit the
-tau mass. With a massive tau (the `ckm` restriction has MTA = 1.777) the single
-pole of, e.g., `u d~ > e+ ve` keeps a residual
-MTA^2 / (2 sw^2 (s - MW^2)) x (alpha/2pi) x Born (about 3e-5 x (alpha/2pi) x Born
-at sqrt(s) = 500 GeV); MadLoop has the same. Fix `MTA` and `ymtau` to zero to
-remove it.
+## A first request
 
-UFOmodeldb's models (60ee58bb and the unpatched 6ca4b120) and the copies MG5_aMC's online model database
-downloads (`import model loop_qcd_qed_sm`; they differ from UFOmodeldb's in
-one coupling, `R2_ZZHH`, UFOmodeldb's fix of the R2 vertices Z Z H H and
-Z Z G0 G0) take the same shipped `[loop.model]` profile, so pointing
-`model.source` at such a copy works too and reproduces MadLoop on it. An
-unpatched G_mu copy carries the defects the patch fixes (with a massive b, or
-on the `ckm` restriction); `z z > h h`-type processes differ between the
-download and UFOmodeldb's model.
-
-A request with electroweak (`QED`) or joint (`QCD`, `QED`) corrections runs
-on them with no `[loop.model]` section and no compatibility setting:
+Save this card as `dy.toml`:
 
 ```toml
 action = "generate"
@@ -58,7 +34,7 @@ source = "loop_qcd_qed_sm_Gmu"  # the shipped model; a path of that name wins
 
 [process]
 entries = [{ expression = "u u~ > e- e+", name = "dy" }]
-loop_coupling_orders = ["QCD", "QED"]  # MG5_aMC: [virt=QCD QED]
+loop_coupling_orders = ["QCD", "QED"]  # MadGraph: [virt=QCD QED]
 coupling_order_policy = "minimal"
 
 [loop.preparation]
@@ -68,123 +44,175 @@ fixed_parameters = { WT = "0", WZ = "0", WW = "0", WH = "0" }
 output = "artifacts/dy"
 ```
 
-- **Scheme declaration.** pyAmpliCol ships the declaration of both models
-  (QCD and QED corrections, complete UV and R2 counterterms,
-  't Hooft-Veltman, on-shell electroweak renormalisation in the model's
-  input scheme, real on-shell masses) for the exact sources: it applies to a
-  model whose UFO declarations have the recorded digest, which the shipped
-  copy, the reference download and every restriction share. A modified copy
-  (a massive-muon variant, edited parameters) has other declarations and
-  needs its own `[loop.model]`. An explicit `[loop.model]` always wins.
-- **Source repair.** The models' legacy object library drops the Goldstone
-  flag of `G-` (the antiparticle of `G+`). Model preparation restores it by
-  structure and records it (`pyamplicol_source_repairs`); the former
-  `compatibility = "gmu_particle_anti"` is not needed and is still accepted.
-- **Gauge.** Born, loops and counterterms of an electroweak request take the
-  't Hooft-Feynman gauge of the models' counterterms, with explicit
-  Goldstones and ghosts.
-- **Colour.** Full colour by default, as MadLoop. Leading and next-to-leading
-  colour are refused for these models (`colour-declaration-coverage`: no
-  shipped N_c declaration covers their scheme).
-- **Tree level.** The same models serve tree requests (Born and real
-  emission from one UFO).
-- **Python 2.** A Python-2 UFO (the raw G_mu download) is refused with
-  `ufo-python2`, naming MG5_aMC's conversion and the shipped model.
+```sh
+pyamplicol dy.toml
+pyamplicol evaluate artifacts/dy
+```
 
-`pyamplicol self-test` evaluates an electroweak virtual (`e- e+ > e- e+`
-[virt=QED] on `loop_qcd_qed_sm`) from a shipped prepared artifact and
+```text
+| point | virtual squared order | finite [0]             | ...
+| 0     | QCD^2, QED^4          | +0.0002219910676734644 | ...
+| 0     | QED^6                 | -0.0003489918644132974 | ...
+...
+| virtual squared order | Born x loop orders       |
+| QCD^2, QED^4          | (QED^2) x (QCD^2, QED^2) |
+| QED^6                 | (QED^2) x (QED^4)        |
+```
+
+The QCD correction and the electroweak correction of the Born are separate
+sectors, never summed. The generation takes several minutes and several
+gigabytes of memory.
+
+## What the models bring
+
+- **Scheme declaration.** QCD and QED corrections, complete UV and $$R_2$$
+  counterterms, 't Hooft-Veltman, on-shell electroweak renormalization in the
+  model's input scheme, real on-shell masses. It applies to the shipped
+  copies, to UFOmodeldb's copies, to the copies of MadGraph's model database
+  once MadGraph has imported them, and to every restriction of them; those
+  copies reproduce MadLoop. The $$G_\mu$$ model as the database serves it is
+  Python 2 code, which MadGraph converts when it imports it and pyAmpliCol
+  refuses as it is (`ufo-python2`): use the shipped model or MadGraph's
+  imported copy. An unpatched $$G_\mu$$ copy keeps the defects the patch fixes
+  (with a massive b, or on the `ckm` restriction). A modified copy (a massive
+  muon, edited parameters) needs its own `[loop.model]`.
+- **Gauge.** The Born, the loops and the counterterms of an electroweak
+  request are in 't Hooft-Feynman gauge, with explicit Goldstone bosons and
+  ghosts.
+- **Color.** Full color, as in MadLoop: every request on these models, QCD,
+  QED or joint, is full color only (`lc-electroweak-corrections`).
+- **A repaired particle.** The models' object library drops the Goldstone flag
+  of $$G^-$$; model preparation restores it and records the repair.
+- **Tree level.** The same models serve tree-level requests, so the Born and
+  the real emission come from one UFO.
+
+`pyamplicol self-test` evaluates an electroweak virtual
+(`e- e+ > e- e+ [virt=QED]` on `loop_qcd_qed_sm`) from a shipped artifact and
 compares it with MadLoop.
 
-## MadLoop process syntax
+## Conventions to know
 
-| MadLoop / MG5_aMC | pyAmpliCol |
-| --- | --- |
-| `import model loop_qcd_qed_sm_Gmu-a0` | `[model] source = "loop_qcd_qed_sm_Gmu"`, `restriction = "a0"` |
-| `[virt=QCD QED]`, `[virt=QED]` | `process.loop_coupling_orders = ["QCD", "QED"]`, `["QED"]` |
-| `QED=2` (Born amplitude order) | `process.max_coupling_orders = { QED = 2 }` |
-| `QCD^2==4`, `QED^2<=4` (squared orders) | every squared-order sector is a separate partial result: read it out (`result.for_order(...)`) |
-| `/ x` | `generation.particle_veto = ["x"]`; a vetoed vector boson takes its ghosts. A veto that removes a loop species of a requested correction is refused on these models (`veto-unlabelled-counterterms`: their electroweak counterterms are not split by loop content), so photon-only QED is not expressible |
-| `set complex_mass_scheme True` | not available yet (the complex-mass scheme is in progress); resonant widths are refused, see the recipes |
-| `!a!` (a tagged photon) | `[loop] external_photons` (`"final"` by default, `"all"`, `"none"` or 1-based legs): a tagged photon couples with alpha(0) with the conversion term, which needs `restriction = "a0"` on `loop_qcd_qed_sm_Gmu`; an untagged one keeps the loops' coupling (MadLoop standalone's raw values: `"none"`). See [configuration](configuration.md#external-photons-alpha0-per-leg) |
-| `p p > e+ e-` with a multiparticle label | the same expression: one artifact entry per subprocess with a Born; members without one are skipped, see below |
+**Widths.** An electroweak request refuses every width in its tree currents
+(`electroweak-width`). Fix the widths with `fixed_parameters`, not with the
+models' `no_widths` restriction, which also changes the top and Higgs masses
+(and the top Yukawa coupling on `loop_qcd_qed_sm`).
 
-MG5_aMC syntax inside a process expression is refused with `madloop-syntax`.
-MadLoop's default order selection for processes with Born amplitudes of
-several orders drops the highest-alpha squared order unless the squared
-orders are given; pyAmpliCol returns every squared-order sector of the
-request's limits, so compare sector by sector.
+**Unstable external particles.** Masses are real and on-shell. With every
+width zero, an external particle that can decay at its own mass (a top quark
+above $$m_W + m_b$$) is treated as stable, and the absorptive part of its
+self-energy is left unrenormalized, as in MadLoop, Recola and OpenLoops in
+this scheme. The Born-virtual interference does not depend on it. Complex
+outputs do: the imaginary parts of directed color correlations and of
+off-diagonal spin correlations carry it. The Ward identity of an external
+gluon or photon then has a physical violation in its finite part, and
+`pyamplicol check` fails that row with a hint; run the check on a spectrum
+where the particle is stable
+([Check a one-loop request](one-loop.md#check-a-one-loop-request)).
+
+**Counterterm logarithms.** These models write their counterterm logarithms
+of masses with `reglog`. A request whose counterterms read a mass that is
+adjustable and zero on the card is refused (`counterterm-parameter-branch`):
+fix the mass to zero in `fixed_parameters`
+([Parameters that select a counterterm's form](one-loop.md#parameters-that-select-a-counterterms-form)).
 
 ## Recipes
 
 | Need | Recipe |
-| --- | --- |
-| a real on-shell virtual (widths zero) | `[loop.preparation] fixed_parameters = { WT = "0", WZ = "0", WW = "0", WH = "0" }`; a width that propagates in a tree current of an electroweak request is refused (the message names the parameters). Use `fixed_parameters`, not the `no_widths` restriction of `loop_qcd_qed_sm_Gmu`, which also changes MT and MH |
-| the parameters of a MadLoop run | the default values are the model's `restrict_default.dat` (on `loop_qcd_qed_sm_Gmu`: MT = ymt = 173.3 GeV); fix every parameter the run's `param_card.dat` sets differently, e.g. `fixed_parameters = { ..., MT = "173", ymt = "173" }`. A different top mass leaves the Born and the poles of `u u~ > z z` unchanged and moves only the electroweak finite part (through the counterterms), by about 1e-4 of the Born for 0.3 GeV |
-| external photons (alpha(0)) | tagged photons: `loop_qcd_qed_sm_Gmu` with `restriction = "a0"` (it sets `aEW0M1`); `loop_qcd_qed_sm` has no alpha(0) input, so tagged photons with QED corrections are refused there (`external-photon-scheme`), as in MG5_aMC; untagged photons (`external_photons = "none"`) run on both |
-| massive b | `restriction = "with_b_mass"` (`loop_qcd_qed_sm`: `with_b_mass_no_widths` sets the widths too) |
+|---|---|
+| widths zero (real on-shell) | `fixed_parameters = { WT = "0", WZ = "0", WW = "0", WH = "0" }` |
+| the parameters of a MadLoop run | the defaults are the model's `restrict_default.dat` (on `loop_qcd_qed_sm_Gmu`: $$m_t = 173.3$$ GeV, also in the Yukawa coupling). Set every parameter your `param_card.dat` sets differently at run time, `model_parameters={"MT": 173, "ymt": 173}` or `--model-parameters`; put it in `fixed_parameters` only to make it a constant of the artifact |
+| tagged external photons ($$\alpha(0)$$) | `loop_qcd_qed_sm_Gmu` with `restriction = "a0"` (MadGraph: `import model loop_qcd_qed_sm_Gmu-a0`); `loop_qcd_qed_sm` has no $$\alpha(0)$$ input and refuses them (`external-photon-scheme`), as MadGraph does; untagged photons run on both |
+| massive b quark | `restriction = "with_b_mass"`; `with_b_mass_no_widths` (`loop_qcd_qed_sm`) and `with_b_mass_no_width` (`loop_qcd_qed_sm_Gmu`) set the widths too. All of them also set $$m_t = 174.3$$ GeV and $$m_H = 120$$ GeV. The complex-mass scheme is limited with a massive b ([Limits and refusals](#limits-and-refusals)) |
 | non-diagonal CKM | `restriction = "ckm"` |
-| resonant W, Z, H, t (complex-mass scheme) | not available yet |
+| resonant W, Z, H, t | `[loop.model.scheme] mass_scheme = "complex-mass"`, without fixing the widths of particles that propagate; external particles need a zero width (`[loop] external_widths = "zero"`) |
+
+### Tagged photons
+
+Photons are tagged per leg
+([External photons](one-loop.md#external-photons-alpha0-per-leg)):
+
+| MadGraph | pyAmpliCol |
+|---|---|
+| `generate a a > e+ e- [QED]` | `external_photons = "none"` (the default also leaves initial photons untagged) |
+| `generate !a! !a! > e+ e- [QED]` | `external_photons = "all"` |
+| `generate u u~ > !a! g [QCD QED]` | the default `"final"` |
+| `generate a u > !a! u [QCD QED]` | the default `"final"`, or `[3]` |
 
 ## Multiparticle requests
 
-A request with a multiparticle label generates its concrete processes that
-have a Born amplitude within the coupling-order limits. A member without one
-(`g g > e+ e-` in `p p > e+ e-`) is loop-induced. By default
-(`process.loop_induced = "auto"`) it is skipped, with a typed record (key
-`loop-induced`) in the dry run (`estimated_coverage.skipped_members`) and in
-the artifact (manifest extension `loop_skipped_members`): the stored members'
-sum is MadLoop's Born x virtual. `process.loop_induced = "include"` also
-serves it, as |A_loop|^2 next to the Born members' Born x virtual, each
-concrete process its own contribution (`contribution = "loop-induced"` or
-`"virtual"` in its results), never summed; this is the loop-squared
-contribution MadLoop's multiparticle output holds. A request none of whose
-members has a Born is routed loop-induced (see
-[Configuration](configuration.md); generated as |A_loop|^2), and refused
-(`loop-induced`) under `process.loop_induced = "skip"`. `p` and `j` are the
-model's massless quarks and gluon; add the photon with
+A request with a multiparticle label generates the processes that have a Born
+amplitude within the coupling-order limits. A member without one
+(`g g > e+ e-` in `p p > e+ e-`) is loop-induced, and by default
+(`process.loop_induced = "auto"`) it is skipped, with a record (key
+`loop-induced`) in the dry run and in the artifact. The stored members then
+sum to MadLoop's Born-virtual interference. `process.loop_induced = "include"`
+also serves the loop-induced members, as $$\lvert \mathcal{M}^{(1)} \rvert^2$$
+next to the others, each its own contribution, never summed. `p` and `j` are
+the model's massless quarks and the gluon; add the photon with
 `process.multiparticles`.
 
-## Refusals
+## Limits and refusals
 
-Every refusal is typed: the message starts with a listed key, names the rule
-and the remedy, and the exception carries `key`. `pyamplicol generate
---dry-run --json` reports what the model and the Born need and lists every
-key with its remedy:
+**Tau mass.** The electroweak counterterms of both models omit the tau mass.
+With a massive tau (the `ckm` restriction has $$m_\tau = 1.777$$ GeV) the
+single pole of, for example, `u d~ > e+ ve` keeps a residual
 
-- `estimated_coverage.loop_configuration_refusals`: run-card settings and
-  model declarations (decided before any tree);
-- `loop_admission_refusals`: structures the generation refuses;
-- `loop_internal_refusals`: engine conditions met during generation;
-- `native_export_refusals` and `process_request_refusals`.
+$$
+\frac{m_\tau^2}{2 \sin^2\theta_W \, (s - m_W^2)} \, \frac{\alpha}{2\pi} \, \lvert \mathcal{M}^{(0)} \rvert^2 ,
+$$
 
-| Key | Request |
-| --- | --- |
-| `loop-model-declaration` | a model with no `[loop.model]` that is not a shipped profile (a modified copy) |
-| `loop-model-corrections` | corrections the declaration does not cover (`QED` on loop_sm) |
-| `loop-model-completion` | a declaration without complete UV or model R2 counterterms |
-| `undeclared-corrections` | corrections the source does not expand perturbatively |
-| `scale-parameter` | no identifiable renormalisation-scale parameter (e.g. fixed) |
-| `veto-external-particle` | a `particle_veto` naming an external particle |
-| `tree-only-model` | a compiled model without its NLO UFO source |
-| `external-photon-scheme` | tagged on-shell photons with QED corrections on a model without the alpha(0) convention |
-| `external-photon-legs` | an `external_photons` leg list naming a leg that is no on-shell photon |
-| `feynman-gauge` | a model that cannot be taken in 't Hooft-Feynman gauge |
-| `veto-unlabelled-counterterms` | a veto of a loop species of a requested correction on these models |
-| `anomalous-veto` | a veto that breaks an anomaly-free multiplet (`generation.allow_anomalous_veto` overrides) |
-| `colour-declaration-coverage` | LC or NLC without a covering colour declaration |
-| `loop-induced` | no Born amplitude within the limits, for a process the request does not serve loop-induced (`process.loop_induced`) |
-| `coloured-width` | a real on-shell request with a coloured particle of a width in a tree current |
-| `electroweak-width` | a real on-shell electroweak request with any particle of a width in a tree current |
-| `mass-scheme` | a `mass_scheme` that is neither `real-on-shell` nor `complex-mass` |
-| `complex-mass-scheme`, `cms-internal-mass`, `cms-yukawa-input`, `cms-external-width` | a complex-mass request outside the transform's assumptions (see [Configuration](configuration.md)) |
-| `complex-fixed-parameter` | a complex value in `[loop.preparation] fixed_parameters` |
-| `ufo-python2` | a Python-2 UFO |
-| `ufo-value-writes` | a UFO that writes declared values after their constructors (e.g. the UFOmodeldb issue-1 patch of `loop_qcd_qed_sm_Gmu` as published; the shipped copy has them folded) |
-| `process-group-analysis` | a numerical process-group analysis of a one-loop request (permutation aliases and exact flavour members are served, see [Process grouping](process-grouping.md#one-loop-virtual-artifacts)) |
-| `direct-r2`, `fft-basis-trace`, `colour-selectors`, `relation-discovery`, `evaluator-backend`, `evaluator-tuning`, `covariant-multiplets` | settings the one-loop engine does not take (each message names the setting) |
-| `fermion-sign`, `reading-sign`, `unlowered-counterterm`, `counterterm-coupling`, `loop-kernel-catalogue`, `counterterm-completeness`, `loop-induced-probe`, `block-colour-flow` | internal: an engine condition met during generation |
+as in MadLoop. Fix `MTA` and `ymtau` to zero to remove it.
 
-A process whose point inputs the native export does not cover is refused
-with the export's key (`NativeExportRefused`, e.g. `plane-mismatch`). See
-[UFO Model Coverage](ufo-model-coverage.md) for every one-loop refusal and
-[One-loop QCD on loop_sm](loop-sm-and-madloop.md) for the QCD model.
+**Complex-mass scheme with a massive b quark.** The models' author states that
+their electroweak counterterms are not valid with a massive b quark in the
+complex-mass scheme, and a comparison with Recola agrees: the finite part of
+`u d~ > t b~` was off by tens of percent. pyAmpliCol therefore refuses a
+complex-mass request on these models whose own counterterms bind an
+electroweak counterterm parameter at a nonzero b mass
+(`cms-five-flavour-massive-b`). The dry run and generation decide it:
+
+- refused: the electroweak corrections of `u d~ > t b~`, `u u~ > e+ e-`,
+  `u u~ > t t~` or `g g > b b~` with a massive b;
+- served: the strong corrections; the strong correction of an electroweak
+  Born (`u d~ > t b~` with `[QCD, QED]` and
+  `squared_coupling_orders = ["QCD^2==2", "QED^2==4"]`); requests that no
+  electroweak counterterm enters (`g g > g g` with `[QCD, QED]`); every request
+  with a massless b, as on the default cards.
+
+The alternatives are the real on-shell scheme (validated with a massive b), a
+massless b (`MB = "0"`), or the strong correction alone. The decision is made
+from the model's executed declarations, so it covers the shipped models, the
+UFOmodeldb copies, the MadGraph downloads and complex-mass models made from
+them.
+
+**Photon-only QED.** The electroweak counterterms of these models are not
+split by loop particle, so a veto of a loop particle of a requested correction
+(the Z, W and Higgs bosons, to keep photon loops only) is refused
+(`veto-unlabelled-counterterms`). Full electroweak corrections are served.
+
+A `["QCD"]` request alone is not the complete order-$$\alpha_s$$ correction
+where the Born joins its quark lines in more than one way
+([What a [QCD] request contains](one-loop.md#what-a-qcd-request-contains)).
+
+The keys you meet most on these models:
+
+| Key | Cause | Remedy |
+|---|---|---|
+| `electroweak-width` | a width in a tree current of an electroweak request | fix it to zero in `fixed_parameters`, or the complex-mass scheme |
+| `external-photon-scheme` | tagged photons on a model without the $$\alpha(0)$$ convention | `loop_qcd_qed_sm_Gmu` with `restriction = "a0"`, or `external_photons = "none"` |
+| `lc-electroweak-corrections` | leading or next-to-leading color on these models | full color |
+| `cms-five-flavour-massive-b` | complex-mass scheme, electroweak counterterms and a massive b | see the limits above |
+| `veto-unlabelled-counterterms` | a veto of a loop particle of a requested correction | the complete correction |
+
+`pyamplicol generate --dry-run --json` lists every key the request can meet,
+with its remedy, under `estimated_coverage`. Every key is on
+[Refusals and errors](../reference/refusals-and-errors.md).
+
+## See also
+
+- [One-loop matrix elements](one-loop.md): what a one-loop request returns,
+  the complex-mass scheme and external photons.
+- [One-loop QCD with loop_sm](loop-sm-and-madloop.md): the QCD model.
+- [Numerical stability](one-loop-stability.md): accuracy of the values.
+- [Model asset provenance](../development/MODEL_ASSET_PROVENANCE.md): the
+  origin of the model files and the patch.

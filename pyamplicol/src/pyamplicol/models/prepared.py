@@ -8,6 +8,7 @@ runtime respectively.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
 import json
 import math
@@ -15,11 +16,11 @@ import os
 import stat
 import tempfile
 import zipfile
-from collections.abc import Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from types import MappingProxyType
-from typing import TYPE_CHECKING, Literal, TypeAlias, cast
+from typing import TYPE_CHECKING, BinaryIO, Literal, TypeAlias, cast
 
 if TYPE_CHECKING:
     from .recurrence_direct_template import RecurrenceDirectTemplateCatalogV1
@@ -73,7 +74,39 @@ class PreparedModelBundleError(ValueError):
     """Raised when a prepared-model bundle violates its container contract."""
 
 
+class _UncommonJson(Exception):
+    """Internal: the fast freeze met a value the checked path must handle."""
+
+
+def _freeze_plain(value: object) -> object:
+    kind = type(value)
+    if kind is str or kind is int or kind is bool or value is None:
+        return value
+    if kind is float:
+        if not math.isfinite(value):
+            raise _UncommonJson
+        return value
+    if kind is dict or kind is MappingProxyType:
+        frozen: dict[str, object] = {}
+        for key, item in value.items():
+            if type(key) is not str:
+                raise _UncommonJson
+            frozen[key] = _freeze_plain(item)
+        return MappingProxyType(frozen)
+    if kind is list or kind is tuple:
+        return tuple([_freeze_plain(item) for item in value])
+    raise _UncommonJson
+
+
 def _freeze_json(value: object, context: str) -> object:
+    # Exact-type fast path; anything else (and every error) takes the checked path.
+    try:
+        return _freeze_plain(value)
+    except _UncommonJson:
+        return _freeze_json_checked(value, context)
+
+
+def _freeze_json_checked(value: object, context: str) -> object:
     if value is None or isinstance(value, (str, bool, int)):
         return value
     if isinstance(value, float):
@@ -87,11 +120,11 @@ def _freeze_json(value: object, context: str) -> object:
         for key, item in value.items():
             if not isinstance(key, str):
                 raise PreparedModelBundleError(f"{context} keys must be strings")
-            frozen[key] = _freeze_json(item, f"{context}.{key}")
+            frozen[key] = _freeze_json_checked(item, f"{context}.{key}")
         return MappingProxyType(frozen)
     if isinstance(value, Sequence) and not isinstance(value, (str, bytes, bytearray)):
         return tuple(
-            _freeze_json(item, f"{context}[{index}]")
+            _freeze_json_checked(item, f"{context}[{index}]")
             for index, item in enumerate(value)
         )
     raise PreparedModelBundleError(
@@ -107,6 +140,13 @@ def _freeze_mapping(value: Mapping[str, object], context: str) -> Mapping[str, o
 
 
 def _thaw_json(value: object) -> object:
+    kind = type(value)
+    if kind is MappingProxyType or kind is dict:
+        return {str(key): _thaw_json(item) for key, item in value.items()}
+    if kind is tuple:
+        return [_thaw_json(item) for item in value]
+    if kind is str or kind is int or kind is float or kind is bool or value is None:
+        return value
     if isinstance(value, Mapping):
         return {str(key): _thaw_json(item) for key, item in value.items()}
     if isinstance(value, tuple):
@@ -259,9 +299,7 @@ def prepared_kernel_pack_manifest_identity_sha256(
         sort_keys=True,
     ).encode("ascii")
     return _sha256(
-        PREPARED_KERNEL_PACK_IDENTITY_ABI.encode("ascii")
-        + b"\x00"
-        + canonical_manifest
+        PREPARED_KERNEL_PACK_IDENTITY_ABI.encode("ascii") + b"\x00" + canonical_manifest
     )
 
 
@@ -1327,6 +1365,7 @@ class PreparedKernelPack:
                     "kernel_pack.recurrence_template",
                 ),
             )
+            object.__setattr__(self, "_recurrence_template_catalog", catalog)
         recurrence_direct_template = self.recurrence_direct_template
         if recurrence_direct_template is not None:
             if self.recurrence_template is None:
@@ -1762,16 +1801,22 @@ class PreparedModelBundle:
             raise PreparedModelBundleError("compiled model root must be an object")
         return payload
 
-    def read_payload(self, member_path: str) -> bytes:
-        """Read and revalidate one kernel payload from the archive."""
+    def read_payload(
+        self, member_path: str, *, archive: zipfile.ZipFile | None = None
+    ) -> bytes:
+        """Read and revalidate one kernel payload from the archive (*archive*: this
+        bundle's archive already open, to read many payloads without reopening it)."""
         normalized = _normalized_member_path(member_path, "member_path")
         if normalized not in self._referenced_payload_path_set:
             raise PreparedModelBundleError(
                 f"{normalized!r} is not referenced by the prepared kernel pack"
             )
         try:
-            with zipfile.ZipFile(self.path, "r") as archive:
+            if archive is not None:
                 data = archive.read(normalized)
+            else:
+                with zipfile.ZipFile(self.path, "r") as opened:
+                    data = opened.read(normalized)
         except (OSError, KeyError, zipfile.BadZipFile) as error:
             raise PreparedModelBundleError(
                 f"could not read prepared payload {normalized!r}: {error}"
@@ -1782,6 +1827,55 @@ class PreparedModelBundle:
                 f"prepared payload {normalized!r} has a SHA-256 mismatch"
             )
         return data
+
+    @contextlib.contextmanager
+    def verified_payload_streams(self) -> Iterator[Callable[[str], BinaryIO]]:
+        """Open the archive at ``path`` once and yield a function giving a
+        stream of one referenced payload of it. The pack is bound by content,
+        not by pathname: the archive actually opened must carry this build's
+        format floor (``_require_runtime_physics`` on its own manifest), and
+        each payload is read in full and compared with the SHA-256 this
+        bundle recorded when it was loaded before its stream is handed out
+        (both reads on the same open archive). A file replaced at the path
+        since the load (another build's pack, another pack) is refused,
+        typed, before any of its bytes are used."""
+
+        try:
+            archive = zipfile.ZipFile(self.path, "r")
+        except (OSError, zipfile.BadZipFile) as error:
+            raise PreparedModelBundleError(
+                f"could not reopen prepared-model bundle {self.path}: {error}"
+            ) from error
+        with archive:
+            _require_runtime_physics(
+                _load_json_member(archive, PREPARED_MODEL_MANIFEST_PATH, "manifest")
+            )
+
+            def stream(member_path: str) -> BinaryIO:
+                normalized = _normalized_member_path(member_path, "member_path")
+                if normalized not in self._referenced_payload_path_set:
+                    raise PreparedModelBundleError(
+                        f"{normalized!r} is not referenced by the prepared kernel pack"
+                    )
+                digest = hashlib.sha256()
+                try:
+                    with archive.open(normalized, "r") as source:
+                        for chunk in iter(lambda: source.read(1 << 20), b""):
+                            digest.update(chunk)
+                    if digest.hexdigest() != self._member_digests[normalized]:
+                        raise PreparedModelBundleError(
+                            f"prepared payload {normalized!r} of {self.path} is not "
+                            "the one this model was loaded with (SHA-256 mismatch): "
+                            "the bundle was replaced since it was loaded; load it "
+                            "again"
+                        )
+                    return cast("BinaryIO", archive.open(normalized, "r"))
+                except (OSError, KeyError, zipfile.BadZipFile) as error:
+                    raise PreparedModelBundleError(
+                        f"could not read prepared payload {normalized!r}: {error}"
+                    ) from error
+
+            yield stream
 
     def copy_referenced_payloads(self, destination: Path) -> tuple[Path, ...]:
         """Atomically copy all referenced backend payloads below *destination*."""
@@ -1973,9 +2067,14 @@ def write_prepared_model_bundle(
         }
         for member_path, data in sorted(hashed_members.items())
     ]
+    from pyamplicol._internal.versions import RUNTIME_PHYSICS_SCHEMA_VERSION
+
     manifest: dict[str, object] = {
         "kind": PREPARED_MODEL_BUNDLE_KIND,
         "schema_version": PREPARED_MODEL_BUNDLE_SCHEMA_VERSION,
+        # The format floor (``_internal.versions.RUNTIME_PHYSICS_SCHEMA_VERSION``):
+        # a bundle of another build's physics is refused at load.
+        "runtime_physics": RUNTIME_PHYSICS_SCHEMA_VERSION,
         "eager_kernel_abi": EAGER_KERNEL_ABI,
         "kernel_pack": kernel_pack.to_dict(),
         "members": member_records,
@@ -1989,6 +2088,35 @@ def write_prepared_model_bundle(
     output = _bundle_output_path(path)
     _write_zip(output, members)
     return output
+
+
+def _require_runtime_physics(manifest: Mapping[str, object]) -> None:
+    """Refuse a bundle that carries another format floor than this build
+    (``RUNTIME_PHYSICS_SCHEMA_VERSION``; a bundle written before the floor
+    carries none): its kernels are an earlier build's, whose values this
+    build need not serve. The message names the build that wrote it and says
+    to regenerate it, as the artifact readers do."""
+
+    from pyamplicol._internal.versions import (
+        RUNTIME_PHYSICS_SCHEMA_VERSION,
+        package_version,
+    )
+
+    found = manifest.get("runtime_physics")
+    if found == RUNTIME_PHYSICS_SCHEMA_VERSION:
+        return
+    pack = manifest.get("kernel_pack")
+    producer = pack.get("producer") if isinstance(pack, Mapping) else None
+    producer = producer if isinstance(producer, Mapping) else {}
+    identity = producer.get("native_build_inputs_sha256") or "unrecorded"
+    own = package_version()
+    raise PreparedModelBundleError(
+        f"this prepared-model bundle was written by pyAmpliCol "
+        f"{producer.get('version', 'unknown')} (native build inputs {identity}) "
+        f"with runtime physics version {found if found is not None else 'none'}; "
+        f"this pyAmpliCol {own} does not read it: regenerate the bundle with "
+        f"pyAmpliCol {own} (pyamplicol model compile)"
+    )
 
 
 def _archive_members(archive: zipfile.ZipFile) -> dict[str, zipfile.ZipInfo]:
@@ -2075,10 +2203,12 @@ def load_prepared_model_bundle(path: Path) -> PreparedModelBundle:
                 PREPARED_MODEL_MANIFEST_PATH,
                 "manifest",
             )
+            _require_runtime_physics(manifest)
             base_manifest_fields = frozenset(
                 (
                     "kind",
                     "schema_version",
+                    "runtime_physics",
                     "eager_kernel_abi",
                     "kernel_pack",
                     "members",

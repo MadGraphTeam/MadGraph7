@@ -5,16 +5,18 @@
 use super::recurrence_backend::{
     NativeOnTheFlyPreparedExecutorResolver, NativeRecurrenceDirectExecutorOwners,
 };
-use super::recurrence_orders::{AmplitudeOrderCatalog, RecurrenceOrderState, order_component};
+use super::recurrence_orders::{
+    AmplitudeOrderCatalog, QedClosureFactorWeights, RecurrenceOrderState, order_component,
+};
 use super::*;
 use crate::direct_arena::DirectArenaTrafficCounters;
 use crate::recurrence::direct_backend::{
     DirectExecutionCounters, DirectExecutionRoleTimings, DirectExecutorCatalog,
 };
 use crate::recurrence::direct_runtime::{
-    DirectAmplitudeOrderSplit, DirectRecurrenceExecutionRuntime, DirectRecurrenceTileOutput,
-    DirectReplaySelectorPlan, DirectRuntimeActivityCounters, DirectRuntimePhaseTimings,
-    DirectUnionHelicitySelectorPlan,
+    DirectAmplitudeOrderSplit, DirectRecurrenceAmplitudeView, DirectRecurrenceExecutionRuntime,
+    DirectRecurrenceTileOutput, DirectReplaySelectorPlan, DirectRuntimeActivityCounters,
+    DirectRuntimePhaseTimings, DirectUnionHelicitySelectorPlan,
 };
 use crate::recurrence::on_the_fly::{
     PersistedHelicityAmplitudeTileV1, PersistedHelicityFamilyCacheCensusV1,
@@ -29,6 +31,18 @@ use crate::recurrence::{
 };
 use std::collections::BTreeMap;
 use std::sync::Arc;
+
+#[path = "recurrence_companion_lanes.rs"]
+mod companion_lanes;
+#[path = "recurrence_selector_lane.rs"]
+mod selector_only;
+use companion_lanes::{
+    CompanionBatchStats, CompanionLaneScratch, CompanionRoute, UniformProfile,
+    run_companion_points_into, run_companion_uniform_whole_plan,
+};
+#[cfg(test)]
+pub(super) use selector_only::COMPANION_TILE_LANES_FOR_TEST;
+pub(super) use selector_only::{RecurrenceSelectorOnlyRuntime, selector_only_unsupported};
 
 #[derive(Clone, Copy, Debug)]
 pub(super) struct PreparedParameterProjectionEntry {
@@ -59,11 +73,270 @@ pub(super) struct RecurrenceNativeRuntime {
     symmetric_group_color_workspace: Option<RuntimeSymmetricGroupColorWorkspace>,
     replay_color_index_scratch: Vec<usize>,
     selected_replay_cache:
-        BTreeMap<BTreeSet<String>, BTreeMap<usize, Arc<DirectReplaySelectorPlan>>>,
+        BTreeMap<ReplayRestriction, BTreeMap<usize, Arc<DirectReplaySelectorPlan>>>,
     selected_replay_programs: BTreeMap<(u32, Vec<u32>), Arc<DirectReplaySelectorPlan>>,
+    // Restricted plans built so far (diagnostics: cache hits build none).
+    selected_replay_builds: usize,
     helicity_selector_companion: Option<RecurrencePersistedHelicitySelectorRuntime>,
     order_catalog: AmplitudeOrderCatalog,
     order_state: Option<RecurrenceOrderState>,
+    pattern_selection: Option<PatternSelection>,
+    /// Per external slot, whether a flavour-union crossing may negate it (set at load).
+    pub(super) external_slot_crossings: Box<[super::NativeSlotCrossing]>,
+    /// Closure weights of a QED-order-weighted normalization, derived from
+    /// the plan at the first evaluation that needs them.
+    qed_closure_weights: Option<QedClosureFactorWeights>,
+}
+
+/// Signed pattern subset of a pattern-resolved (flavour-union) template.
+///
+/// Amplitudes of one sector and helicity are summed over the selected
+/// patterns before squaring; the template alone selects every pattern with +1.
+pub(super) struct PatternSelection {
+    destination_patterns: Box<[u32]>,
+    /// Consecutive (sector, helicity) group of each destination: the contracted
+    /// colour domain of a pattern-resolved contracted template.
+    group_by_destination: Box<[u32]>,
+    group_count: usize,
+    signs: Box<[f64]>,
+    combined_re: Vec<f64>,
+    combined_im: Vec<f64>,
+}
+
+impl PatternSelection {
+    fn for_plan(plan: &DirectRecurrencePlan) -> RusticolResult<Option<Self>> {
+        let patterns = plan.destination_patterns();
+        if !patterns.is_pattern_resolved() {
+            return Ok(None);
+        }
+        let mut group_by_destination = Vec::with_capacity(plan.amplitude_destinations().len());
+        let mut seen = BTreeSet::new();
+        let mut previous = None;
+        for destination in plan.amplitude_destinations() {
+            let key = (
+                destination.target_sector_id,
+                destination.target_helicity_id_or_sentinel,
+            );
+            if previous != Some(key) {
+                if !seen.insert(key) {
+                    return Err(RusticolError::integrity(
+                        "pattern-resolved destinations of one sector and helicity are not consecutive",
+                    ));
+                }
+                previous = Some(key);
+            }
+            group_by_destination.push(u32::try_from(seen.len() - 1).map_err(|_| {
+                RusticolError::artifact("pattern-resolved destination group exceeds u32")
+            })?);
+        }
+        Ok(Some(Self {
+            destination_patterns: patterns.destination_patterns.clone().into_boxed_slice(),
+            group_by_destination: group_by_destination.into_boxed_slice(),
+            group_count: seen.len(),
+            signs: vec![1.0; patterns.pattern_count as usize].into_boxed_slice(),
+            combined_re: Vec::new(),
+            combined_im: Vec::new(),
+        }))
+    }
+
+    fn select(&mut self, patterns: &[u32], signs: &[i32]) -> RusticolResult<()> {
+        if patterns.is_empty() || patterns.len() != signs.len() {
+            return Err(RusticolError::artifact(
+                "flavour-union member requires one sign per selected pattern",
+            ));
+        }
+        let mut selected = vec![0.0; self.signs.len()];
+        for (pattern, sign) in patterns.iter().zip(signs) {
+            let slot = selected.get_mut(*pattern as usize).ok_or_else(|| {
+                RusticolError::artifact(format!(
+                    "flavour-union member pattern {pattern} is outside the template catalog"
+                ))
+            })?;
+            if *slot != 0.0 || !matches!(sign, -1 | 1) {
+                return Err(RusticolError::artifact(
+                    "flavour-union member patterns must be distinct with signs +1 or -1",
+                ));
+            }
+            *slot = f64::from(*sign);
+        }
+        self.signs = selected.into_boxed_slice();
+        Ok(())
+    }
+
+    /// Visit each (sector, helicity) group once with the signed pattern sum;
+    /// `pattern_map` relabels representative patterns for a replayed flow.
+    fn visit<'a>(
+        &mut self,
+        pattern_map: Option<&[u32]>,
+        amplitudes: impl Iterator<Item = RusticolResult<DirectRecurrenceAmplitudeView<'a>>>,
+        point_count: usize,
+        visit: impl FnMut(&DirectAmplitudeDestinationDescriptor, &[f64], &[f64]) -> RusticolResult<()>,
+    ) -> RusticolResult<()> {
+        visit_pattern_groups(
+            &self.destination_patterns,
+            pattern_map,
+            &self.signs,
+            &mut self.combined_re,
+            &mut self.combined_im,
+            amplitudes,
+            point_count,
+            None,
+            visit,
+        )
+    }
+
+    /// Patterns with a nonzero sign as a bit mask; `None` beyond 64 patterns
+    /// (then the full program runs).
+    fn mask(&self) -> Option<u64> {
+        signs_mask(&self.signs)
+    }
+
+    pub(super) fn pattern_count(&self) -> usize {
+        self.signs.len()
+    }
+
+    /// Selected sign per template pattern (0 for unselected patterns).
+    pub(super) fn signs(&self) -> &[f64] {
+        &self.signs
+    }
+}
+
+/// Restricted replay program key: a pattern mask and a helicity subset.
+type ReplayRestriction = (Option<u64>, Option<BTreeSet<String>>);
+
+/// Bound on cached restricted replay restrictions per physical helicity (plus one),
+/// so per-point singletons of every helicity stay resident for up to 64 masks.
+const SELECTED_REPLAY_CACHE_LIMIT: usize = 64;
+
+/// Sum the selected patterns of each consecutive (sector, helicity) group.
+/// `points` (ascending, distinct) restricts the sums to those tile points; the
+/// others are left stale. Each point's sum is the same arithmetic either way.
+#[allow(clippy::too_many_arguments)]
+/// Pattern-resolved all-flow plans are helicity-selector companions only: the
+/// main all-flow lane never combines destination patterns.
+fn refuse_main_lane_pattern_resolved_all_flow(
+    strategy: RecurrenceStrategy,
+    pattern_resolved: bool,
+) -> RusticolResult<()> {
+    if pattern_resolved && strategy == RecurrenceStrategy::AllFlowUnion {
+        return Err(RusticolError::integrity(
+            "a main all-flow-union recurrence plan cannot carry destination patterns",
+        ));
+    }
+    Ok(())
+}
+
+fn visit_pattern_groups<'a>(
+    destination_patterns: &[u32],
+    pattern_map: Option<&[u32]>,
+    signs: &[f64],
+    combined_re: &mut Vec<f64>,
+    combined_im: &mut Vec<f64>,
+    amplitudes: impl Iterator<Item = RusticolResult<DirectRecurrenceAmplitudeView<'a>>>,
+    point_count: usize,
+    points: Option<&[u32]>,
+    mut visit: impl FnMut(&DirectAmplitudeDestinationDescriptor, &[f64], &[f64]) -> RusticolResult<()>,
+) -> RusticolResult<()> {
+    combined_re.resize(point_count, 0.0);
+    combined_im.resize(point_count, 0.0);
+    let (re, im) = (
+        &mut combined_re[..point_count],
+        &mut combined_im[..point_count],
+    );
+    let mut group = None::<&DirectAmplitudeDestinationDescriptor>;
+    let mut active = false;
+    for amplitude in amplitudes {
+        let amplitude = amplitude?;
+        let destination = amplitude.destination;
+        if group.is_some_and(|first| {
+            (first.target_sector_id, first.target_helicity_id_or_sentinel)
+                != (
+                    destination.target_sector_id,
+                    destination.target_helicity_id_or_sentinel,
+                )
+        }) {
+            if active {
+                visit(group.expect("active group"), re, im)?;
+            }
+            active = false;
+            group = None;
+        }
+        group.get_or_insert(destination);
+        let pattern = mapped_destination_pattern(destination_patterns, pattern_map, destination.id)
+            .ok_or_else(|| RusticolError::integrity("destination has no pattern"))?;
+        let sign = signs.get(pattern as usize).copied().unwrap_or(0.0);
+        if sign == 0.0 {
+            continue;
+        }
+        let (real, imaginary) = (
+            &amplitude.real[..point_count],
+            &amplitude.imaginary[..point_count],
+        );
+        match (active, points) {
+            (true, None) => {
+                for point in 0..point_count {
+                    re[point] = sign.mul_add(real[point], re[point]);
+                    im[point] = sign.mul_add(imaginary[point], im[point]);
+                }
+            }
+            (false, None) => {
+                for point in 0..point_count {
+                    re[point] = sign * real[point];
+                    im[point] = sign * imaginary[point];
+                }
+            }
+            (true, Some(points)) => {
+                for point in points.iter().map(|point| *point as usize) {
+                    re[point] = sign.mul_add(real[point], re[point]);
+                    im[point] = sign.mul_add(imaginary[point], im[point]);
+                }
+            }
+            (false, Some(points)) => {
+                for point in points.iter().map(|point| *point as usize) {
+                    re[point] = sign * real[point];
+                    im[point] = sign * imaginary[point];
+                }
+            }
+        }
+        active = true;
+    }
+    if active {
+        visit(group.expect("active group"), re, im)?;
+    }
+    Ok(())
+}
+
+/// Pattern of a representative destination in a flow replayed with `pattern_map`.
+#[inline(always)]
+fn mapped_destination_pattern(
+    destination_patterns: &[u32],
+    pattern_map: Option<&[u32]>,
+    destination: u32,
+) -> Option<u32> {
+    let pattern = *destination_patterns.get(destination as usize)?;
+    match pattern_map {
+        Some(map) => map.get(pattern as usize).copied(),
+        None => Some(pattern),
+    }
+}
+
+/// Visit LC amplitudes per destination, or per pattern-combined group.
+#[inline(always)]
+fn visit_lc_amplitudes<'a>(
+    patterns: Option<&mut PatternSelection>,
+    pattern_map: Option<&[u32]>,
+    amplitudes: impl Iterator<Item = RusticolResult<DirectRecurrenceAmplitudeView<'a>>>,
+    point_count: usize,
+    mut visit: impl FnMut(&DirectAmplitudeDestinationDescriptor, &[f64], &[f64]) -> RusticolResult<()>,
+) -> RusticolResult<()> {
+    if let Some(patterns) = patterns {
+        return patterns.visit(pattern_map, amplitudes, point_count, visit);
+    }
+    for amplitude in amplitudes {
+        let amplitude = amplitude?;
+        visit(amplitude.destination, amplitude.real, amplitude.imaginary)?;
+    }
+    Ok(())
 }
 
 pub(super) struct RecurrencePersistedHelicitySelectorRuntime {
@@ -72,11 +345,38 @@ pub(super) struct RecurrencePersistedHelicitySelectorRuntime {
     executor: PersistedHelicityFamilyExecutorV1<NativeOnTheFlyPreparedExecutorResolver>,
     resolved_helicity_by_physics: Box<[u32]>,
     primary_color_view: Option<PrimaryLocalColorViewV1>,
+    /// Pattern-resolved (flavour-union) companion: per-owner pattern groups, the
+    /// member-load signs and the combine scratch.
+    patterns: Option<PatternSelection>,
+    /// Pairing-catalogue digest from the manifest, checked against the member tables.
+    pairing_catalog_sha256: Option<String>,
+    /// Per external slot, whether this plan's sources may cross (set at load).
+    pub(super) slot_crossings: Option<Box<[super::NativeSlotCrossing]>>,
+    /// Resolved helicities of runnable physics helicities (lazy, from physics).
+    live_resolved: Option<Box<[bool]>>,
+    /// Point cap of whole-plan tiles: the companion's own cache tile.
+    whole_plan_tile_cap: usize,
+    lanes: CompanionLaneScratch,
+    stats: Option<Box<CompanionBatchStats>>,
+    qed_closure_weights: Option<QedClosureFactorWeights>,
+}
+
+/// Pattern signs of a companion run: the companion's selected member (template:
+/// every pattern +1), or one sign row per point (assignments).
+#[derive(Clone, Copy)]
+pub(super) enum CompanionSigns<'a> {
+    Selected,
+    PerPoint(&'a [&'a [f64]]),
 }
 
 struct PrimaryLocalColorViewV1 {
     auxiliary_destination_by_local_group: Box<[u32]>,
     local_group_by_primary_destination: Box<[u32]>,
+    /// A sparse view (expanded primary storage with several helicity
+    /// components, whose per-sector blocks need not be complete): the local
+    /// colour matrix over the active owner sectors, the union of the primary's
+    /// per-component entries, on auxiliary destinations.
+    sparse_entries: Option<Box<[RuntimeColorContractionEntry]>>,
 }
 
 impl RecurrencePersistedHelicitySelectorRuntime {
@@ -123,27 +423,114 @@ impl RecurrencePersistedHelicitySelectorRuntime {
                 "persisted selector does not cover the complete public helicity axis",
             ));
         }
+        let patterns = PatternSelection::for_plan(&plan)?;
+        if let Some(patterns) = &patterns {
+            // One group per owner sector, each pattern at most once in it.
+            let mut seen = BTreeSet::new();
+            for (destination, (&group, &pattern)) in plan.amplitude_destinations().iter().zip(
+                patterns
+                    .group_by_destination
+                    .iter()
+                    .zip(&patterns.destination_patterns),
+            ) {
+                if destination.target_helicity_id_or_sentinel != DIRECT_NONE_U32
+                    || !seen.insert((group, pattern))
+                {
+                    return Err(RusticolError::integrity(
+                        "pattern-resolved companion destinations must be distinct patterns per owner sector",
+                    ));
+                }
+            }
+        }
+        let mut executor = PersistedHelicityFamilyExecutorV1::new(resolver);
+        // Read per runtime load so one process can A/B both modes.
+        executor.set_whole_plan_enabled(
+            std::env::var_os("RUSTICOL_COMPANION_HELICITY_BATCH").is_none_or(|value| value != "0"),
+        );
+        let whole_plan_tile_cap = selector_only::companion_point_tile_size(&plan)?;
+        let stats = CompanionBatchStats::from_env(plan.runtime_layout_digest().to_string());
         Ok(Self {
             plan,
             dispatch,
-            executor: PersistedHelicityFamilyExecutorV1::new(resolver),
+            executor,
             resolved_helicity_by_physics: resolved_helicity_by_physics.into_boxed_slice(),
             primary_color_view: None,
+            patterns,
+            pairing_catalog_sha256: None,
+            slot_crossings: None,
+            live_resolved: None,
+            whole_plan_tile_cap,
+            lanes: CompanionLaneScratch::default(),
+            stats,
+            qed_closure_weights: None,
         })
     }
 
+    pub(super) const fn is_pattern_resolved(&self) -> bool {
+        self.patterns.is_some()
+    }
+
+    pub(super) fn pattern_count(&self) -> Option<usize> {
+        self.patterns.as_ref().map(PatternSelection::pattern_count)
+    }
+
+    pub(super) fn pairing_catalog_sha256(&self) -> Option<&str> {
+        self.pairing_catalog_sha256.as_deref()
+    }
+
+    /// Bind the manifest's pattern resolution: present exactly for a
+    /// pattern-resolved plan, with its pattern count.
+    pub(super) fn attach_pattern_resolution(
+        &mut self,
+        resolution: Option<(u32, &str)>,
+    ) -> RusticolResult<()> {
+        match (self.pattern_count(), resolution) {
+            (None, None) => Ok(()),
+            (Some(count), Some((expected, digest))) if count == expected as usize => {
+                self.pairing_catalog_sha256 = Some(digest.to_owned());
+                Ok(())
+            }
+            _ => Err(RusticolError::integrity(
+                "helicity-selector companion pattern resolution disagrees with its plan",
+            )),
+        }
+    }
+
+    /// Restrict a pattern-resolved companion to one flavour-union member.
+    pub(super) fn select_flavour_union_patterns(
+        &mut self,
+        patterns: &[u32],
+        signs: &[i32],
+    ) -> RusticolResult<()> {
+        self.patterns
+            .as_mut()
+            .ok_or_else(|| {
+                RusticolError::compatibility(
+                    "flavour-union members need a pattern-resolved helicity-selector companion",
+                )
+            })?
+            .select(patterns, signs)
+    }
+
+    /// `selector_local`: the selector-only lane's own contraction, which keeps
+    /// certified zero colour flows as owners (their amplitudes are zero).
     fn bind_primary_color_view(
         &mut self,
         contraction: &RecurrenceColorContraction,
+        selector_local: bool,
     ) -> RusticolResult<()> {
         if self.primary_color_view.is_some() {
             return Err(RusticolError::internal(
                 "persisted selector primary color view was bound twice",
             ));
         }
-        self.primary_color_view = Some(primary_local_color_destination_map(
+        self.primary_color_view = Some(local_color_destination_map(
             contraction,
             self.plan.amplitude_destinations(),
+            self.patterns
+                .as_ref()
+                .map(|patterns| (&*patterns.group_by_destination, patterns.group_count)),
+            !selector_local,
         )?);
         Ok(())
     }
@@ -173,27 +560,59 @@ impl RecurrencePersistedHelicitySelectorRuntime {
     }
 }
 
+/// Primary view of [`local_color_destination_map`]: zero flows have no group.
+#[cfg(test)]
 fn primary_local_color_destination_map(
     contraction: &RecurrenceColorContraction,
     auxiliary_destinations: &[DirectAmplitudeDestinationDescriptor],
+    pattern_groups: Option<(&[u32], usize)>,
 ) -> RusticolResult<PrimaryLocalColorViewV1> {
-    if contraction.storage() == RecurrenceColorStorage::Expanded
-        && contraction.component_count() != 1
-    {
-        return Err(RusticolError::compatibility(
-            "expanded persisted helicity color view must contain exactly one component",
-        ));
-    }
+    local_color_destination_map(contraction, auxiliary_destinations, pattern_groups, true)
+}
+
+/// Local colour group -> companion destination, or -> combined pattern group
+/// when `pattern_groups` (group per destination, group count) is given.
+/// `zero_flows_have_no_group` is false for a selector-local view.
+fn local_color_destination_map(
+    contraction: &RecurrenceColorContraction,
+    auxiliary_destinations: &[DirectAmplitudeDestinationDescriptor],
+    pattern_groups: Option<(&[u32], usize)>,
+    zero_flows_have_no_group: bool,
+) -> RusticolResult<PrimaryLocalColorViewV1> {
+    let has_rows = |destination: &DirectAmplitudeDestinationDescriptor| {
+        !zero_flows_have_no_group || destination.closure_row_count != 0
+    };
+    // Expanded storage with several helicity components keeps only the
+    // (sector, helicity) groups with diagrams: its view is sparse.
+    let sparse = contraction.storage() == RecurrenceColorStorage::Expanded
+        && contraction.component_count() > 1;
     let component_count = contraction.component_count() as usize;
     let local_group_count = match contraction.storage() {
+        RecurrenceColorStorage::Expanded if sparse => contraction.active_sector_count(),
         RecurrenceColorStorage::Expanded => contraction.group_count() as usize,
         RecurrenceColorStorage::Repeated | RecurrenceColorStorage::ConvolutionKernels => {
             contraction.local_group_count() as usize
         }
     };
+    // A certified zero colour flow keeps a selector destination without closure
+    // rows and has no primary local group; patterns of one owner share its group.
+    let nonzero_auxiliary_count = match pattern_groups {
+        None => auxiliary_destinations
+            .iter()
+            .filter(|destination| has_rows(destination))
+            .count(),
+        Some((groups, _)) => groups
+            .iter()
+            .zip(auxiliary_destinations)
+            .filter(|(_, destination)| has_rows(destination))
+            .map(|(group, _)| *group)
+            .collect::<BTreeSet<_>>()
+            .len(),
+    };
     if local_group_count == 0
         || component_count == 0
-        || auxiliary_destinations.len() != local_group_count
+        || nonzero_auxiliary_count != local_group_count
+        || pattern_groups.is_some_and(|(groups, _)| groups.len() != auxiliary_destinations.len())
     {
         return Err(RusticolError::integrity(
             "persisted selector physical destinations disagree with the primary local color domain",
@@ -218,31 +637,52 @@ fn primary_local_color_destination_map(
             .map_err(|_| RusticolError::artifact("primary color owner rank exceeds u32"))?;
     }
 
-    let mut auxiliary_destination_by_rank = vec![DIRECT_NONE_U32; local_group_count];
-    for destination in auxiliary_destinations {
+    // Every physical owner sector has exactly one selector destination (or pattern
+    // group); sectors with closure rows, ascending, take the primary's dense ranks.
+    let sector_count = pattern_groups.map_or(auxiliary_destinations.len(), |(_, count)| count);
+    let mut auxiliary_destination_by_sector: Vec<Option<(u32, bool)>> = vec![None; sector_count];
+    for (index, destination) in auxiliary_destinations.iter().enumerate() {
         if destination.target_helicity_id_or_sentinel != DIRECT_NONE_U32 {
             return Err(RusticolError::integrity(
                 "persisted selector auxiliary destination fixes a numerical helicity",
             ));
         }
-        let slot = auxiliary_destination_by_rank
+        let slot = auxiliary_destination_by_sector
             .get_mut(destination.target_sector_id as usize)
             .ok_or_else(|| {
                 RusticolError::integrity(
                     "persisted selector auxiliary destination has a non-dense physical sector",
                 )
             })?;
-        if *slot != DIRECT_NONE_U32 {
+        // Patterns of one owner share its (consecutive) combined group.
+        let value = pattern_groups.map_or(destination.id, |(groups, _)| groups[index]);
+        if slot.is_some_and(|(existing, _)| pattern_groups.is_none() || existing != value) {
             return Err(RusticolError::integrity(
                 "persisted selector repeats an auxiliary physical sector",
             ));
         }
-        *slot = destination.id;
+        // A pattern group has closure rows when any of its patterns has.
+        let rows = has_rows(destination) || slot.is_some_and(|(_, rows)| rows);
+        *slot = Some((value, rows));
     }
-    if auxiliary_destination_by_rank.contains(&DIRECT_NONE_U32) {
+    if auxiliary_destination_by_sector.contains(&None) {
         return Err(RusticolError::integrity(
             "persisted selector does not cover every dense auxiliary physical sector",
         ));
+    }
+    let auxiliary_destination_by_rank = auxiliary_destination_by_sector
+        .into_iter()
+        .flatten()
+        .filter(|&(_, rows)| rows)
+        .map(|(value, _)| value)
+        .collect::<Vec<_>>();
+
+    if sparse {
+        return sparse_primary_local_color_view(
+            contraction,
+            &dense_rank_by_sector,
+            auxiliary_destination_by_rank,
+        );
     }
 
     let ordered_groups = contraction.ordered_group_ids();
@@ -315,6 +755,122 @@ fn primary_local_color_destination_map(
         auxiliary_destination_by_local_group: auxiliary_destination_by_local_group
             .into_boxed_slice(),
         local_group_by_primary_destination: local_group_by_primary_destination.into_boxed_slice(),
+        sparse_entries: None,
+    })
+}
+
+/// The local-colour view of an expanded primary reducer with several helicity
+/// components whose per-sector blocks need not be complete (a colour flow that
+/// vanishes for some helicities). Every group belongs to an active owner
+/// sector, whose dense rank is its local group; every active owner has at
+/// least one group. The colour matrix does not depend on the helicity, so the
+/// local matrix is the union of the per-component entries keyed by sector pair
+/// (orientation normalised, conjugated when swapped); entries for the same
+/// pair in different components must agree exactly. The companion computes
+/// every sector's amplitude at its runtime helicity itself.
+fn sparse_primary_local_color_view(
+    contraction: &RecurrenceColorContraction,
+    dense_rank_by_sector: &[u32],
+    auxiliary_destination_by_rank: Vec<u32>,
+) -> RusticolResult<PrimaryLocalColorViewV1> {
+    let sectors = contraction.sector_by_group();
+    let components = contraction.component_by_group();
+    let destinations = contraction.destination_by_group();
+    let group_count = contraction.group_count() as usize;
+    if sectors.len() != group_count
+        || components.len() != group_count
+        || destinations.len() != group_count
+    {
+        return Err(RusticolError::integrity(
+            "sparse primary color view has inconsistent group tables",
+        ));
+    }
+    let mut local_group_by_group = Vec::with_capacity(group_count);
+    let mut covered = vec![false; auxiliary_destination_by_rank.len()];
+    let mut local_group_by_primary_destination =
+        vec![DIRECT_NONE_U32; contraction.destination_count() as usize];
+    for group in 0..group_count {
+        let sector = sectors[group] as usize;
+        let rank = dense_rank_by_sector
+            .get(sector)
+            .copied()
+            .filter(|&rank| rank != DIRECT_NONE_U32)
+            .ok_or_else(|| {
+                RusticolError::integrity("sparse primary color group belongs to no active owner")
+            })?;
+        if components[group] >= contraction.component_count() {
+            return Err(RusticolError::integrity(
+                "sparse primary color group has an out-of-range helicity component",
+            ));
+        }
+        let slot = local_group_by_primary_destination
+            .get_mut(destinations[group] as usize)
+            .ok_or_else(|| {
+                RusticolError::integrity(
+                    "primary color destination is outside its authenticated domain",
+                )
+            })?;
+        if *slot != DIRECT_NONE_U32 && *slot != rank {
+            return Err(RusticolError::integrity(
+                "primary color destination maps to multiple local groups",
+            ));
+        }
+        *slot = rank;
+        covered[rank as usize] = true;
+        local_group_by_group.push(rank);
+    }
+    if covered.contains(&false) {
+        return Err(RusticolError::integrity(
+            "sparse primary color view has an active owner without a group",
+        ));
+    }
+    let mut local_entries: BTreeMap<(u32, u32), (u64, u64)> = BTreeMap::new();
+    for raw in contraction.entries() {
+        let (left_group, right_group) = (raw.left_group_id as usize, raw.right_group_id as usize);
+        if left_group >= group_count || right_group >= group_count {
+            return Err(RusticolError::integrity(
+                "sparse primary color entry references an absent group",
+            ));
+        }
+        if components[left_group] != components[right_group] {
+            return Err(RusticolError::integrity(
+                "sparse primary color entry joins two helicity components",
+            ));
+        }
+        let mut left = local_group_by_group[left_group];
+        let mut right = local_group_by_group[right_group];
+        let mut coefficient_re = raw.weight_re * raw.symmetry_factor;
+        let mut coefficient_im = raw.weight_im * raw.symmetry_factor;
+        if left > right {
+            std::mem::swap(&mut left, &mut right);
+            coefficient_im = -coefficient_im;
+        }
+        // Normalise signed zeros so that equal coefficients compare equal.
+        coefficient_re += 0.0;
+        coefficient_im += 0.0;
+        let bits = (coefficient_re.to_bits(), coefficient_im.to_bits());
+        match local_entries.insert((left, right), bits) {
+            Some(previous) if previous != bits => {
+                return Err(RusticolError::integrity(
+                    "sparse primary color matrix differs between helicity components",
+                ));
+            }
+            _ => {}
+        }
+    }
+    let sparse_entries = local_entries
+        .into_iter()
+        .map(|((left, right), (re, im))| RuntimeColorContractionEntry {
+            left_destination_id: auxiliary_destination_by_rank[left as usize],
+            right_destination_id: auxiliary_destination_by_rank[right as usize],
+            coefficient_re: f64::from_bits(re),
+            coefficient_im: f64::from_bits(im),
+        })
+        .collect::<Vec<_>>();
+    Ok(PrimaryLocalColorViewV1 {
+        auxiliary_destination_by_local_group: auxiliary_destination_by_rank.into_boxed_slice(),
+        local_group_by_primary_destination: local_group_by_primary_destination.into_boxed_slice(),
+        sparse_entries: Some(sparse_entries.into_boxed_slice()),
     })
 }
 
@@ -712,6 +1268,8 @@ impl RecurrenceNativeRuntime {
         }
         let backend_name = backend_owner.summary().backend.clone();
         let strategy = plan.strategy();
+        let pattern_selection = PatternSelection::for_plan(&plan)?;
+        refuse_main_lane_pattern_resolved_all_flow(strategy, pattern_selection.is_some())?;
         let order_catalog = AmplitudeOrderCatalog::from_plan(plan.amplitude_orders())?;
         let has_color_contraction = color_contraction.is_some();
         if public_flow_ids.is_empty() && strategy != RecurrenceStrategy::ContractedColorUnion {
@@ -826,7 +1384,13 @@ impl RecurrenceNativeRuntime {
                 })?;
                 let destination_physics_helicity =
                     contracted_destination_helicity_map(&contraction, &direct_helicity_to_physics)?;
-                let replay_routes = contracted_replay_routes(&scheduler, &contraction)?;
+                let replay_routes = contracted_replay_routes(
+                    &scheduler,
+                    &contraction,
+                    pattern_selection
+                        .as_ref()
+                        .map(|patterns| patterns.group_count),
+                )?;
                 RecurrenceNativeSelectors::ContractedColorUnion {
                     contraction,
                     destination_physics_helicity,
@@ -862,7 +1426,18 @@ impl RecurrenceNativeRuntime {
                     "recurrence helicity-selector companion has no primary color contraction",
                 ));
             };
-            companion.bind_primary_color_view(contraction)?;
+            // A pattern-resolved companion shares the template's pairing catalogue.
+            if companion.pattern_count()
+                != pattern_selection
+                    .as_ref()
+                    .map(PatternSelection::pattern_count)
+                && companion.is_pattern_resolved()
+            {
+                return Err(RusticolError::integrity(
+                    "pattern-resolved companion disagrees with its template's pattern catalogue",
+                ));
+            }
+            companion.bind_primary_color_view(contraction, false)?;
         }
         let external_source_count = usize::try_from(scheduler.plan().external_source_count())
             .map_err(|_| RusticolError::artifact("recurrence source count exceeds usize"))?;
@@ -882,21 +1457,26 @@ impl RecurrenceNativeRuntime {
             external_source_count,
             effective_point_tile_size,
         )?;
+        // Replay routes and pattern sums both assemble the contracted domain in scratch.
         let contracted_replay_len = match &selectors {
             RecurrenceNativeSelectors::ContractedColorUnion {
                 contraction,
                 replay_routes,
                 ..
-            } if !replay_routes.is_empty() => usize::try_from(contraction.destination_count())
-                .ok()
-                .and_then(|destinations| {
-                    usize::try_from(scheduler.point_tile_size())
-                        .ok()
-                        .and_then(|points| destinations.checked_mul(points))
-                })
-                .ok_or_else(|| {
-                    RusticolError::artifact("contracted replay amplitude workspace overflows usize")
-                })?,
+            } if !replay_routes.is_empty() || pattern_selection.is_some() => {
+                usize::try_from(contraction.destination_count())
+                    .ok()
+                    .and_then(|destinations| {
+                        usize::try_from(scheduler.point_tile_size())
+                            .ok()
+                            .and_then(|points| destinations.checked_mul(points))
+                    })
+                    .ok_or_else(|| {
+                        RusticolError::artifact(
+                            "contracted replay amplitude workspace overflows usize",
+                        )
+                    })?
+            }
             _ => 0,
         };
 
@@ -918,10 +1498,467 @@ impl RecurrenceNativeRuntime {
             replay_color_index_scratch: Vec::new(),
             selected_replay_cache: BTreeMap::new(),
             selected_replay_programs: BTreeMap::new(),
+            selected_replay_builds: 0,
             helicity_selector_companion,
             order_catalog,
             order_state: None,
+            pattern_selection,
+            external_slot_crossings: Box::default(),
+            qed_closure_weights: None,
         })
+    }
+
+    pub(super) fn external_slot_crossings(&self) -> &[super::NativeSlotCrossing] {
+        &self.external_slot_crossings
+    }
+
+    pub(super) const fn is_pattern_resolved(&self) -> bool {
+        self.pattern_selection.is_some()
+    }
+
+    /// Cached restricted replay restrictions (bounded by `SELECTED_REPLAY_CACHE_LIMIT`).
+    pub(super) fn selected_replay_cache_len(&self) -> usize {
+        self.selected_replay_cache.len()
+    }
+
+    /// Restricted replay plans built since loading.
+    pub(super) const fn selected_replay_builds(&self) -> usize {
+        self.selected_replay_builds
+    }
+
+    /// Selected sign per pattern of a pattern-resolved template.
+    pub(super) fn pattern_signs(&self) -> Option<&[f64]> {
+        self.pattern_selection.as_ref().map(PatternSelection::signs)
+    }
+
+    pub(super) fn pattern_count(&self) -> Option<usize> {
+        self.pattern_selection
+            .as_ref()
+            .map(PatternSelection::pattern_count)
+    }
+
+    /// Evaluate signed pattern selections of a pattern-resolved template on
+    /// one batch. `pattern_mask` restricts the program (it must cover every
+    /// selection). Point `p` evaluates only its distinct selections
+    /// `slots[offsets[p]..offsets[p + 1]]` (`point_selections`), each into its own
+    /// entry of `output` (the CSR position): a total, or resolved values
+    /// `[helicity][flow]` over the complete physical axes, accumulated exactly as
+    /// a loaded member does. A value does not depend on the other points' selections.
+    /// `compact_color` (resolved only): the one selected flow's manifest index; each
+    /// entry then holds `[helicity]` of that flow, with the same bits.
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn run_pattern_assignments_into(
+        &mut self,
+        common: &mut ExecutionRuntime,
+        batch: F64MomentumBatchView<'_>,
+        selected_helicities: Option<&BTreeSet<String>>,
+        selected_colors: Option<&BTreeSet<String>>,
+        pattern_mask: Option<u64>,
+        signs: &[&[f64]],
+        point_selections: (&[usize], &[usize]),
+        resolved: bool,
+        compact_color: Option<usize>,
+        output: &mut [f64],
+    ) -> RusticolResult<()> {
+        if self.pattern_selection.is_none() {
+            return Err(RusticolError::compatibility(
+                "pattern assignments require a pattern-resolved template",
+            ));
+        }
+        if batch.external_count() != self.external_source_count {
+            return Err(RusticolError::invalid_argument(
+                "recurrence input has the wrong external momentum count",
+            ));
+        }
+        let (offsets, slots) = point_selections;
+        if offsets.len() != batch.point_count() + 1
+            || offsets.first() != Some(&0)
+            || offsets.last() != Some(&slots.len())
+            || offsets.windows(2).any(|pair| pair[1] < pair[0])
+            || slots.iter().any(|slot| *slot >= signs.len())
+            || offsets.windows(2).any(|pair| {
+                let own = &slots[pair[0]..pair[1]];
+                own.iter()
+                    .enumerate()
+                    .any(|(index, slot)| own[..index].contains(slot))
+            })
+        {
+            return Err(RusticolError::internal(
+                "pattern assignments need one list of distinct selections per point",
+            ));
+        }
+        let physics = common.physics.clone().ok_or_else(|| {
+            RusticolError::artifact("recurrence execution requires physics metadata")
+        })?;
+        self.validate_global_selectors(&physics, selected_helicities, selected_colors)?;
+        let reduction = physics.lc_selector_reduction_view();
+        let helicity_count = reduction.helicities.len();
+        let color_count = reduction.color_components.len();
+        let compact = compact_color.filter(|_| resolved);
+        let (block, helicity_stride) = match (resolved, compact) {
+            (false, _) => (1, 0),
+            (true, Some(_)) => (helicity_count, 1),
+            (true, None) => (helicity_count * color_count, color_count),
+        };
+        if output.len() != slots.len() * block {
+            return Err(RusticolError::internal(
+                "pattern assignment output has the wrong length",
+            ));
+        }
+        output.fill(0.0);
+        if selected_helicities.is_some_and(BTreeSet::is_empty) {
+            return Ok(());
+        }
+        self.prepare_parameters(common)?;
+        let normalization_factor = common.normalization_factor;
+        let mut color_indices = Vec::new();
+        if let Some(selected) = selected_colors {
+            reduction.retain_selected_color_indices(selected, &mut color_indices)?;
+        } else {
+            color_indices.extend(0..color_count);
+        }
+        if let Some(manifest) = compact
+            && color_indices != [manifest]
+        {
+            return Err(RusticolError::internal(format!(
+                "compact assignment block expects flow {manifest}, the lane selected {color_indices:?}"
+            )));
+        }
+        // Per selection, the tile points requesting it and their output entries.
+        let mut member_offsets = vec![0_usize; signs.len() + 1];
+        let mut member_cursor = vec![0_usize; signs.len()];
+        let mut member_points = Vec::<u32>::new();
+        let mut member_entries = Vec::<usize>::new();
+        for color_index in color_indices {
+            if !reduction.color_is_computed(color_index) {
+                continue;
+            }
+            let color_weight = reduction.color(color_index).coefficient();
+            let selected_replay = self.selected_replay_color_plan(
+                reduction,
+                selected_helicities,
+                pattern_mask,
+                color_index,
+            )?;
+            let mut tile_start = 0usize;
+            while tile_start < batch.point_count() {
+                let tile_stop =
+                    (tile_start + self.effective_point_tile_size()).min(batch.point_count());
+                let point_count =
+                    self.flatten_external_tile_view::<true>(batch.subview(tile_start, tile_stop)?)?;
+                let input_len = self.external_tile_input_len(point_count)?;
+                member_offsets.fill(0);
+                for slot in &slots[offsets[tile_start]..offsets[tile_stop]] {
+                    member_offsets[slot + 1] += 1;
+                }
+                for selection in 0..signs.len() {
+                    member_offsets[selection + 1] += member_offsets[selection];
+                    member_cursor[selection] = member_offsets[selection];
+                }
+                member_points.resize(offsets[tile_stop] - offsets[tile_start], 0);
+                member_entries.resize(member_points.len(), 0);
+                for point in tile_start..tile_stop {
+                    for entry in offsets[point]..offsets[point + 1] {
+                        let cursor = &mut member_cursor[slots[entry]];
+                        member_points[*cursor] =
+                            u32::try_from(point - tile_start).expect("tile points fit u32");
+                        member_entries[*cursor] = entry;
+                        *cursor += 1;
+                    }
+                }
+                let RecurrenceNativeSelectors::TopologyReplay {
+                    replay_selectors,
+                    direct_helicity_to_physics,
+                } = &self.selectors
+                else {
+                    return Err(RusticolError::internal(
+                        "pattern assignments require topology replay",
+                    ));
+                };
+                let replay_selector = replay_selectors.get(color_index).ok_or_else(|| {
+                    RusticolError::integrity(
+                        "recurrence replay selector is outside the public color axis",
+                    )
+                })?;
+                let replay_selector = selected_replay.as_deref().unwrap_or(replay_selector);
+                // Same executor flavour as the member path: unprofiled totals,
+                // profiled resolved values.
+                let direct_output = if resolved {
+                    self.scheduler
+                        .execute_replay_tile_from_external_planes::<true>(
+                            replay_selector,
+                            direct_point_count(point_count)?,
+                            &self.external_momenta[..input_len],
+                        )?
+                } else {
+                    self.scheduler
+                        .execute_replay_tile_from_external_planes::<false>(
+                            replay_selector,
+                            direct_point_count(point_count)?,
+                            &self.external_momenta[..input_len],
+                        )?
+                };
+                let PatternSelection {
+                    destination_patterns,
+                    combined_re,
+                    combined_im,
+                    ..
+                } = self
+                    .pattern_selection
+                    .as_mut()
+                    .expect("pattern selection checked above");
+                for (selection, signs) in signs.iter().enumerate() {
+                    let members = member_offsets[selection]..member_offsets[selection + 1];
+                    if members.is_empty() {
+                        continue;
+                    }
+                    let points = &member_points[members.clone()];
+                    let entries = &member_entries[members];
+                    visit_pattern_groups(
+                        destination_patterns,
+                        replay_selector.pattern_map(),
+                        signs,
+                        combined_re,
+                        combined_im,
+                        direct_output.selected_amplitudes(),
+                        point_count,
+                        (points.len() != point_count).then_some(points),
+                        |destination, real, imaginary| {
+                            let helicity_index = replay_destination_physics_helicity(
+                                replay_selector.helicity_map(),
+                                direct_helicity_to_physics,
+                                destination.target_helicity_id_or_sentinel,
+                            )?;
+                            let helicity = reduction.helicity(helicity_index);
+                            if !helicity.computed
+                                || helicity.structural_zero
+                                || helicity.coefficient == 0.0
+                            {
+                                return Ok(());
+                            }
+                            let value = |member: usize| {
+                                let point = points[member] as usize;
+                                (real[point], imaginary[point])
+                            };
+                            if resolved {
+                                for physical in reduction.helicity_orbit_members(helicity_index) {
+                                    if !reduction
+                                        .helicity_is_selected(selected_helicities, *physical)
+                                    {
+                                        continue;
+                                    }
+                                    let weight = reduction.helicity(*physical).coefficient
+                                        * color_weight
+                                        * normalization_factor;
+                                    // Compact blocks drop the flow axis (stride 1, no offset).
+                                    let column = physical * helicity_stride
+                                        + if compact.is_some() { 0 } else { color_index };
+                                    accumulate_lc_diagonal_amplitude(
+                                        points.len(),
+                                        weight,
+                                        value,
+                                        |member, value| {
+                                            output[entries[member] * block + column] += value;
+                                        },
+                                    );
+                                }
+                            } else {
+                                let helicity_weight = reduction
+                                    .helicity_orbit_weight(selected_helicities, helicity_index);
+                                if helicity_weight == 0.0 {
+                                    return Ok(());
+                                }
+                                let weight = helicity_weight * color_weight * normalization_factor;
+                                accumulate_lc_diagonal_amplitude(
+                                    points.len(),
+                                    weight,
+                                    value,
+                                    |member, value| output[entries[member]] += value,
+                                );
+                            }
+                            Ok(())
+                        },
+                    )?;
+                }
+                tile_start = tile_stop;
+            }
+        }
+        Ok(())
+    }
+
+    /// Whether pattern assignments contract colour (one program run serves every
+    /// helicity, so callers need not split points by helicity).
+    pub(super) fn is_contracted(&self) -> bool {
+        matches!(
+            self.selectors,
+            RecurrenceNativeSelectors::ContractedColorUnion { .. }
+        )
+    }
+
+    /// Contracted-colour form of [`Self::run_pattern_assignments_into`]: every tile runs
+    /// the template once; each selection sums its patterns before the contraction.
+    /// `helicity_by_point` (physical indices) keeps only each point's own helicity;
+    /// `point_selections` (CSR offsets, selection indices) restricts each point's selections.
+    pub(super) fn run_contracted_pattern_assignments_into(
+        &mut self,
+        common: &mut ExecutionRuntime,
+        batch: F64MomentumBatchView<'_>,
+        helicity_by_point: Option<&[u32]>,
+        point_selections: Option<(&[usize], &[usize])>,
+        signs: &[&[f64]],
+        resolved: bool,
+        outputs: &mut [&mut [f64]],
+    ) -> RusticolResult<()> {
+        if self.pattern_selection.is_none() || !self.is_contracted() {
+            return Err(RusticolError::compatibility(
+                "contracted pattern assignments require a pattern-resolved contracted template",
+            ));
+        }
+        if signs.len() != outputs.len() {
+            return Err(RusticolError::internal(
+                "pattern assignments need one output per selection",
+            ));
+        }
+        if batch.external_count() != self.external_source_count {
+            return Err(RusticolError::invalid_argument(
+                "recurrence input has the wrong external momentum count",
+            ));
+        }
+        if point_selections.is_some_and(|(offsets, slots)| {
+            offsets.len() != batch.point_count() + 1
+                || offsets.last() != Some(&slots.len())
+                || slots.iter().any(|slot| *slot >= signs.len())
+        }) {
+            return Err(RusticolError::internal(
+                "contracted pattern assignments need one selection list per point",
+            ));
+        }
+        if helicity_by_point.is_some_and(|values| values.len() != batch.point_count()) {
+            return Err(RusticolError::internal(
+                "contracted pattern assignments need one helicity per point",
+            ));
+        }
+        let physics = common.physics.clone().ok_or_else(|| {
+            RusticolError::artifact("recurrence execution requires physics metadata")
+        })?;
+        let helicity_count = physics.manifest.helicities.len();
+        let block = if resolved { helicity_count } else { 1 };
+        for output in outputs.iter_mut() {
+            if output.len() != batch.point_count() * block {
+                return Err(RusticolError::internal(
+                    "pattern assignment output has the wrong length",
+                ));
+            }
+            output.fill(0.0);
+        }
+        self.prepare_parameters(common)?;
+        let normalization_factor = common.normalization_factor;
+        let mut tile_start = 0usize;
+        while tile_start < batch.point_count() {
+            let tile_stop =
+                (tile_start + self.effective_point_tile_size()).min(batch.point_count());
+            let point_count =
+                self.flatten_external_tile_view::<true>(batch.subview(tile_start, tile_stop)?)?;
+            let input_len = self.external_tile_input_len(point_count)?;
+            self.ensure_primary_symmetric_group_color_workspace_for_capacity(point_count)?;
+            let Self {
+                scheduler,
+                selectors:
+                    RecurrenceNativeSelectors::ContractedColorUnion {
+                        contraction,
+                        destination_physics_helicity,
+                        ..
+                    },
+                external_momenta,
+                contracted_replay_re,
+                contracted_replay_im,
+                color_transform_re,
+                color_transform_im,
+                symmetric_group_color_workspace,
+                pattern_selection: Some(patterns),
+                ..
+            } = self
+            else {
+                unreachable!("contracted pattern template checked above");
+            };
+            let point_stride = scheduler.point_tile_size() as usize;
+            let direct_output = scheduler.execute_contracted_tile_from_external_planes::<false>(
+                direct_point_count(point_count)?,
+                &external_momenta[..input_len],
+            )?;
+            let requests = |point: usize| {
+                point_selections.map(|(offsets, slots)| &slots[offsets[point]..offsets[point + 1]])
+            };
+            for (selection, (output, signs)) in outputs.iter_mut().zip(signs).enumerate() {
+                // Only selections some point of this tile requested.
+                if point_selections.is_some()
+                    && !(tile_start..tile_stop)
+                        .any(|point| requests(point).is_some_and(|own| own.contains(&selection)))
+                {
+                    continue;
+                }
+                let tile = combine_contracted_patterns(
+                    &direct_output,
+                    patterns,
+                    signs,
+                    point_stride,
+                    contracted_replay_re,
+                    contracted_replay_im,
+                )?;
+                contract_color_tile(
+                    &tile,
+                    contraction,
+                    destination_physics_helicity,
+                    &physics,
+                    None,
+                    normalization_factor,
+                    color_transform_re,
+                    color_transform_im,
+                    symmetric_group_color_workspace.as_mut(),
+                    |point, helicity, value| {
+                        let global = tile_start + point;
+                        if helicity_by_point
+                            .is_some_and(|values| values[global] as usize != helicity)
+                            || requests(global).is_some_and(|own| !own.contains(&selection))
+                        {
+                            return;
+                        }
+                        let index = if resolved {
+                            global * helicity_count + helicity
+                        } else {
+                            global
+                        };
+                        output[index] += value;
+                    },
+                )?;
+            }
+            tile_start = tile_stop;
+        }
+        Ok(())
+    }
+
+    /// Restrict a pattern-resolved template (and its companion) to one member.
+    pub(super) fn select_flavour_union_patterns(
+        &mut self,
+        patterns: &[u32],
+        signs: &[i32],
+    ) -> RusticolResult<()> {
+        self.pattern_selection
+            .as_mut()
+            .ok_or_else(|| {
+                RusticolError::artifact(
+                    "flavour-union member patterns require a pattern-resolved recurrence template",
+                )
+            })?
+            .select(patterns, signs)?;
+        if let Some(companion) = self
+            .helicity_selector_companion
+            .as_mut()
+            .filter(|companion| companion.is_pattern_resolved())
+        {
+            companion.select_flavour_union_patterns(patterns, signs)?;
+        }
+        Ok(())
     }
 
     pub(super) fn amplitude_order_catalog(&self) -> &AmplitudeOrderCatalog {
@@ -1084,6 +2121,18 @@ impl RecurrenceNativeRuntime {
         self.effective_point_tile_size
     }
 
+    /// Test hook: helicity batching of the companion; false without one.
+    #[cfg(test)]
+    pub(super) fn set_companion_helicity_batching(
+        &mut self,
+        enabled: bool,
+    ) -> RusticolResult<bool> {
+        match &mut self.helicity_selector_companion {
+            Some(companion) => companion.set_helicity_batching(enabled).map(|()| true),
+            None => Ok(false),
+        }
+    }
+
     pub(super) fn clear_helicity_selector_companion(&mut self) -> RusticolResult<()> {
         if let Some(companion) = &mut self.helicity_selector_companion {
             companion.clear()?;
@@ -1098,11 +2147,13 @@ impl RecurrenceNativeRuntime {
         let Some(companion) = &self.helicity_selector_companion else {
             return Ok(None);
         };
-        Ok(Some(Self::persisted_helicity_selector_state_census(
+        let mut census = Self::persisted_helicity_selector_state_census(
             process_id,
             companion.cache_census(),
             companion.active_family_inspection_census(),
-        )))
+        );
+        census["helicity_batching"] = companion.batching_census();
+        Ok(Some(census))
     }
 
     fn persisted_helicity_selector_state_census(
@@ -1200,7 +2251,10 @@ impl RecurrenceNativeRuntime {
         selected_helicities: Option<&BTreeSet<String>>,
         selected_colors: Option<&BTreeSet<String>>,
     ) -> RusticolResult<Option<CompanionSingletonSelection>> {
+        // Only a pattern-resolved companion serves a pattern-resolved template
+        // (with the member's signs); any other would sum every pattern.
         if self.helicity_selector_companion.is_none()
+            || (self.pattern_selection.is_some() && !self.has_pattern_resolved_companion())
             || !matches!(
                 &self.selectors,
                 RecurrenceNativeSelectors::ContractedColorUnion { .. }
@@ -1252,7 +2306,58 @@ impl RecurrenceNativeRuntime {
         let (parameters_re, parameters_im) = self.scheduler.parameters_mut();
         companion
             .executor
-            .set_parameter_planes(parameters_re, parameters_im)
+            .set_parameter_planes(parameters_re, parameters_im)?;
+        if let Some(rho) = common.qed_order_weight()? {
+            if companion.qed_closure_weights.is_none() {
+                companion.qed_closure_weights =
+                    Some(QedClosureFactorWeights::for_plan(&companion.plan)?);
+            }
+            let weights = companion
+                .qed_closure_weights
+                .as_ref()
+                .ok_or_else(|| RusticolError::internal("QED closure weights disappeared"))?;
+            companion
+                .executor
+                .set_factor_overrides(weights.weighted_factors(rho))?;
+        }
+        Ok(())
+    }
+
+    fn companion_tile_parts(
+        &mut self,
+    ) -> RusticolResult<(
+        &mut RecurrencePersistedHelicitySelectorRuntime,
+        &RecurrenceColorContraction,
+        CompanionTileScratch<'_>,
+    )> {
+        let Self {
+            selectors: RecurrenceNativeSelectors::ContractedColorUnion { contraction, .. },
+            external_source_count,
+            effective_point_tile_size,
+            external_momenta,
+            color_transform_re,
+            color_transform_im,
+            symmetric_group_color_workspace,
+            helicity_selector_companion: Some(companion),
+            ..
+        } = self
+        else {
+            return Err(RusticolError::internal(
+                "persisted helicity companion lost its contracted recurrence lane",
+            ));
+        };
+        Ok((
+            companion,
+            contraction,
+            CompanionTileScratch {
+                external_source_count: *external_source_count,
+                point_tile_size: *effective_point_tile_size,
+                external_momenta,
+                color_transform_re,
+                color_transform_im,
+                symmetric_group_color_workspace,
+            },
+        ))
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1265,59 +2370,120 @@ impl RecurrenceNativeRuntime {
         resolved_helicity_id: u32,
         output: &mut [f64],
     ) -> RusticolResult<()> {
-        let mut tile_start = 0usize;
-        while tile_start < batch.point_count() {
-            let tile_stop =
-                (tile_start + self.effective_point_tile_size()).min(batch.point_count());
-            let point_count =
-                self.flatten_external_tile_view::<false>(batch.subview(tile_start, tile_stop)?)?;
-            self.ensure_primary_symmetric_group_color_workspace_for_capacity(point_count)?;
-            let input_len = self.external_tile_input_len(point_count)?;
-            let point_count_u32 = direct_point_count(point_count)?;
-            let Self {
-                selectors: RecurrenceNativeSelectors::ContractedColorUnion { contraction, .. },
-                external_momenta,
-                color_transform_re,
-                color_transform_im,
-                symmetric_group_color_workspace,
-                helicity_selector_companion: Some(companion),
-                ..
-            } = self
-            else {
-                return Err(RusticolError::internal(
-                    "persisted helicity companion lost its contracted recurrence lane",
-                ));
-            };
-            let RecurrencePersistedHelicitySelectorRuntime {
-                plan,
-                dispatch,
-                executor,
-                primary_color_view: Some(color_view),
-                ..
-            } = companion
-            else {
-                return Err(RusticolError::integrity(
-                    "persisted helicity companion has no primary local-color view",
-                ));
-            };
-            executor.prepare(plan, dispatch, resolved_helicity_id, 4, point_count_u32)?;
-            let tile = executor
-                .execute_tile_unprofiled(&external_momenta[..input_len], point_count_u32)?;
-            contract_primary_local_color_tile(
-                tile,
-                contraction,
-                color_view,
-                physics,
-                physics_helicity_id,
-                normalization_factor,
-                color_transform_re,
-                color_transform_im,
-                symmetric_group_color_workspace.as_mut(),
-                |point, value| output[tile_start + point] += value,
-            )?;
-            tile_start = tile_stop;
+        let (companion, contraction, scratch) = self.companion_tile_parts()?;
+        run_companion_tiles_unprofiled(
+            companion,
+            contraction,
+            scratch,
+            physics,
+            normalization_factor,
+            batch,
+            physics_helicity_id,
+            resolved_helicity_id,
+            CompanionSigns::Selected,
+            output,
+        )
+    }
+
+    /// Whether union assignments and member loads can run on the companion.
+    pub(super) fn has_pattern_resolved_companion(&self) -> bool {
+        self.helicity_selector_companion
+            .as_ref()
+            .is_some_and(RecurrencePersistedHelicitySelectorRuntime::is_pattern_resolved)
+    }
+
+    pub(super) fn companion_pairing_catalog_sha256(&self) -> Option<&str> {
+        self.helicity_selector_companion
+            .as_ref()
+            .and_then(RecurrencePersistedHelicitySelectorRuntime::pairing_catalog_sha256)
+    }
+
+    /// Union assignment entries on the pattern-resolved companion, see
+    /// [`run_companion_entries_into`].
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn run_companion_assignments_into(
+        &mut self,
+        common: &ExecutionRuntime,
+        momenta: &[f64],
+        points: &[usize],
+        helicities: &[u32],
+        signs: &[&[f64]],
+        output: &mut [f64],
+    ) -> RusticolResult<()> {
+        let physics = common.physics.clone().ok_or_else(|| {
+            RusticolError::artifact("recurrence execution requires physics metadata")
+        })?;
+        self.validate_public_axis_lengths(&physics)?;
+        self.prepare_persisted_companion_parameters(common)?;
+        let (companion, contraction, scratch) = self.companion_tile_parts()?;
+        run_companion_entries_into(
+            companion,
+            contraction,
+            scratch,
+            &physics,
+            common.normalization_factor,
+            momenta,
+            points,
+            helicities,
+            signs,
+            output,
+        )
+    }
+
+    /// Whether per-point helicities may run on the companion: the guard of
+    /// [`Self::companion_singleton_selection`] without its selector.
+    pub(super) fn companion_points_eligible(&self) -> bool {
+        self.helicity_selector_companion.is_some()
+            && (self.pattern_selection.is_none() || self.has_pattern_resolved_companion())
+            && matches!(
+                &self.selectors,
+                RecurrenceNativeSelectors::ContractedColorUnion { .. }
+            )
+    }
+
+    /// Totals of one physics helicity per point on the companion, one tile
+    /// pass in point order (the per-point partitions' values and errors).
+    pub(super) fn run_companion_points_view_into(
+        &mut self,
+        common: &mut ExecutionRuntime,
+        batch: F64MomentumBatchView<'_>,
+        helicity_by_point: &[u32],
+        output: &mut [f64],
+    ) -> RusticolResult<()> {
+        if output.len() != batch.point_count() || helicity_by_point.len() != batch.point_count() {
+            return Err(RusticolError::invalid_argument(format!(
+                "recurrence output has length {}, expected {}",
+                output.len(),
+                batch.point_count()
+            )));
         }
-        Ok(())
+        if batch.external_count() != self.external_source_count {
+            return Err(RusticolError::invalid_argument(format!(
+                "recurrence input has {} external momenta, expected {}",
+                batch.external_count(),
+                self.external_source_count
+            )));
+        }
+        let physics = common.physics.clone().ok_or_else(|| {
+            RusticolError::artifact("recurrence execution requires physics metadata")
+        })?;
+        self.validate_global_selectors(&physics, None, None)?;
+        self.prepare_persisted_companion_parameters(common)?;
+        let normalization_factor = common.normalization_factor;
+        let (companion, contraction, scratch) = self.companion_tile_parts()?;
+        run_companion_points_into(
+            companion,
+            contraction,
+            scratch,
+            &physics,
+            normalization_factor,
+            batch,
+            None,
+            helicity_by_point,
+            CompanionSigns::Selected,
+            CompanionRoute::Points,
+            output,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -1328,88 +2494,27 @@ impl RecurrenceNativeRuntime {
         batch: &[Vec<[f64; 4]>],
         physics_helicity_id: usize,
         resolved_helicity_id: u32,
-        mut accumulate: impl FnMut(usize, f64),
+        accumulate: impl FnMut(usize, f64),
     ) -> RusticolResult<RuntimeProfile> {
         let total_started = Instant::now();
         let parameter_started = Instant::now();
         self.prepare_persisted_companion_parameters(common)?;
         let parameter_setup = parameter_started.elapsed();
-        let mut input_setup = Duration::ZERO;
-        let mut execution = Duration::ZERO;
-        let mut reduction = Duration::ZERO;
-        let mut report = persisted_execution_report_aggregate();
-        let mut momentum_scalar_values = 0_u64;
-        let mut tile_start = 0usize;
-        while tile_start < batch.len() {
-            let tile_stop = (tile_start + self.effective_point_tile_size()).min(batch.len());
-            let input_started = Instant::now();
-            let point_count = self.flatten_external_tile::<false>(&batch[tile_start..tile_stop])?;
-            input_setup += input_started.elapsed();
-            self.ensure_primary_symmetric_group_color_workspace_for_capacity(point_count)?;
-            let input_len = self.external_tile_input_len(point_count)?;
-            let point_count_u32 = direct_point_count(point_count)?;
-            let Self {
-                selectors: RecurrenceNativeSelectors::ContractedColorUnion { contraction, .. },
-                external_momenta,
-                color_transform_re,
-                color_transform_im,
-                symmetric_group_color_workspace,
-                helicity_selector_companion: Some(companion),
-                ..
-            } = self
-            else {
-                return Err(RusticolError::internal(
-                    "persisted helicity companion lost its contracted recurrence lane",
-                ));
-            };
-            let RecurrencePersistedHelicitySelectorRuntime {
-                plan,
-                dispatch,
-                executor,
-                primary_color_view: Some(color_view),
-                ..
-            } = companion
-            else {
-                return Err(RusticolError::integrity(
-                    "persisted helicity companion has no primary local-color view",
-                ));
-            };
-            let execution_started = Instant::now();
-            executor.prepare(plan, dispatch, resolved_helicity_id, 4, point_count_u32)?;
-            let (tile, tile_report) =
-                executor.execute_tile_profiled(&external_momenta[..input_len], point_count_u32)?;
-            execution += execution_started.elapsed();
-            add_persisted_execution_report(&mut report, tile_report);
-            momentum_scalar_values = momentum_scalar_values.saturating_add(
-                (plan.momentum_forms().len() as u64)
-                    .saturating_mul(4)
-                    .saturating_mul(point_count as u64),
-            );
-            let reduction_started = Instant::now();
-            contract_primary_local_color_tile(
-                tile,
-                contraction,
-                color_view,
-                physics,
-                physics_helicity_id,
-                common.normalization_factor,
-                color_transform_re,
-                color_transform_im,
-                symmetric_group_color_workspace.as_mut(),
-                |point, value| accumulate(tile_start + point, value),
-            )?;
-            reduction += reduction_started.elapsed();
-            tile_start = tile_stop;
-        }
-        Ok(persisted_companion_profile(
-            total_started.elapsed(),
+        let (companion, contraction, scratch) = self.companion_tile_parts()?;
+        run_companion_tiles_profiled(
+            companion,
+            contraction,
+            scratch,
+            physics,
+            common.normalization_factor,
+            batch,
+            physics_helicity_id,
+            resolved_helicity_id,
+            CompanionSigns::Selected,
+            total_started,
             parameter_setup,
-            input_setup,
-            execution,
-            reduction,
-            momentum_scalar_values,
-            report,
-        ))
+            accumulate,
+        )
     }
 
     pub(super) fn run_f64(
@@ -1574,22 +2679,31 @@ impl RecurrenceNativeRuntime {
         &mut self,
         reduction: LcSelectorReductionView<'_>,
         selected_helicities: Option<&BTreeSet<String>>,
+        pattern_mask: Option<u64>,
         color_index: usize,
     ) -> RusticolResult<Option<Arc<DirectReplaySelectorPlan>>> {
-        let Some(selected_helicities) = selected_helicities else {
-            return Ok(None);
-        };
-        if selected_helicities.len() == reduction.helicity_index_by_id.len() {
-            // Selector IDs were validated at the public boundary. Spelling
-            // out the complete axis is the same work as omitting it.
+        // Selector IDs were validated at the public boundary. Spelling out the
+        // complete axis is the same work as omitting it.
+        let selected_helicities = selected_helicities
+            .filter(|selected| selected.len() != reduction.helicity_index_by_id.len());
+        if selected_helicities.is_none() && pattern_mask.is_none() {
             return Ok(None);
         }
+        let restriction = (pattern_mask, selected_helicities.cloned());
         if let Some(plan) = self
             .selected_replay_cache
-            .get(selected_helicities)
+            .get(&restriction)
             .and_then(|plans| plans.get(&color_index))
         {
             return Ok(Some(Arc::clone(plan)));
+        }
+        let limit = SELECTED_REPLAY_CACHE_LIMIT
+            .saturating_mul(reduction.helicity_index_by_id.len().saturating_add(1));
+        if self.selected_replay_cache.len() >= limit
+            && !self.selected_replay_cache.contains_key(&restriction)
+        {
+            // Bounded: restart rather than retain every requested restriction.
+            self.selected_replay_cache.clear();
         }
         let RecurrenceNativeSelectors::TopologyReplay {
             replay_selectors,
@@ -1603,7 +2717,7 @@ impl RecurrenceNativeRuntime {
         let selector = replay_selectors.get(color_index).ok_or_else(|| {
             RusticolError::integrity("recurrence replay selector is outside the public color axis")
         })?;
-        let destinations = selected_replay_destination_ids(
+        let mut destinations = selected_replay_destination_ids(
             self.scheduler.plan().amplitude_destinations(),
             selector.representative_flow_id(),
             selector.helicity_map(),
@@ -1611,7 +2725,28 @@ impl RecurrenceNativeRuntime {
             reduction,
             selected_helicities,
         )?;
+        if let Some(mask) = pattern_mask {
+            let patterns = &self
+                .pattern_selection
+                .as_ref()
+                .ok_or_else(|| {
+                    RusticolError::internal("pattern-restricted replay requires a template")
+                })?
+                .destination_patterns;
+            let pattern_map = selector.pattern_map();
+            destinations.retain(|id| {
+                mapped_destination_pattern(patterns, pattern_map, *id)
+                    .is_some_and(|pattern| pattern < 64 && mask & (1 << pattern) != 0)
+            });
+        }
         let program_key = (selector.representative_flow_id(), destinations);
+        let program_limit = limit.saturating_mul(replay_selectors.len().max(1));
+        if self.selected_replay_programs.len() >= program_limit
+            && !self.selected_replay_programs.contains_key(&program_key)
+        {
+            self.selected_replay_programs.clear();
+        }
+        self.selected_replay_builds += 1;
         // Different public flows and physical aliases can select the same
         // representative currents. Share their dependency program instead
         // of retaining another copy for every flow/permutation.
@@ -1630,7 +2765,7 @@ impl RecurrenceNativeRuntime {
             selected
         };
         self.selected_replay_cache
-            .entry(selected_helicities.clone())
+            .entry(restriction)
             .or_default()
             .insert(color_index, Arc::clone(&selected));
         Ok(Some(selected))
@@ -1651,9 +2786,20 @@ impl RecurrenceNativeRuntime {
         if !reduction.color_is_computed(color_index) {
             return Ok(());
         }
+        if partials.is_some() && self.pattern_selection.is_some() {
+            return Err(RusticolError::compatibility(
+                "coupling-order partials are unavailable for pattern-resolved recurrence templates",
+            ));
+        }
         let color_weight = reduction.color(color_index).coefficient();
-        let selected_replay =
-            self.selected_replay_color_plan(reduction, selected_helicities, color_index)?;
+        let selected_replay = self.selected_replay_color_plan(
+            reduction,
+            selected_helicities,
+            self.pattern_selection
+                .as_ref()
+                .and_then(PatternSelection::mask),
+            color_index,
+        )?;
 
         let mut tile_start = 0usize;
         while tile_start < batch.point_count() {
@@ -1693,33 +2839,40 @@ impl RecurrenceNativeRuntime {
                 weights.clear();
             }
 
-            for amplitude in direct_output.selected_amplitudes() {
-                let amplitude = amplitude?;
-                let helicity_index = replay_destination_physics_helicity(
-                    replay_selector.helicity_map(),
-                    direct_helicity_to_physics,
-                    amplitude.destination.target_helicity_id_or_sentinel,
-                )?;
-                let helicity = reduction.helicity(helicity_index);
-                if !helicity.computed || helicity.structural_zero || helicity.coefficient == 0.0 {
-                    continue;
-                }
-                let helicity_weight =
-                    reduction.helicity_orbit_weight(selected_helicities, helicity_index);
-                if helicity_weight == 0.0 {
-                    continue;
-                }
-                let weight = helicity_weight * color_weight * normalization_factor;
-                accumulate_lc_diagonal_amplitude(
-                    point_count,
-                    weight,
-                    |point| (amplitude.real[point], amplitude.imaginary[point]),
-                    |point, value| output[tile_start + point] += value,
-                );
-                if let Some(weights) = order_weights.as_deref_mut() {
-                    weights.push((amplitude.destination.id, weight));
-                }
-            }
+            visit_lc_amplitudes(
+                self.pattern_selection.as_mut(),
+                replay_selector.pattern_map(),
+                direct_output.selected_amplitudes(),
+                point_count,
+                |destination, real, imaginary| {
+                    let helicity_index = replay_destination_physics_helicity(
+                        replay_selector.helicity_map(),
+                        direct_helicity_to_physics,
+                        destination.target_helicity_id_or_sentinel,
+                    )?;
+                    let helicity = reduction.helicity(helicity_index);
+                    if !helicity.computed || helicity.structural_zero || helicity.coefficient == 0.0
+                    {
+                        return Ok(());
+                    }
+                    let helicity_weight =
+                        reduction.helicity_orbit_weight(selected_helicities, helicity_index);
+                    if helicity_weight == 0.0 {
+                        return Ok(());
+                    }
+                    let weight = helicity_weight * color_weight * normalization_factor;
+                    accumulate_lc_diagonal_amplitude(
+                        point_count,
+                        weight,
+                        |point| (real[point], imaginary[point]),
+                        |point, value| output[tile_start + point] += value,
+                    );
+                    if let Some(weights) = order_weights.as_deref_mut() {
+                        weights.push((destination.id, weight));
+                    }
+                    Ok(())
+                },
+            )?;
             if let Some(partials) = partials.as_deref_mut() {
                 let squared_count = self.order_catalog.squared_orders().len();
                 accumulate_lc_order_partials(
@@ -1932,8 +3085,14 @@ impl RecurrenceNativeRuntime {
                 continue;
             }
             let color_weight = reduction_view.color(color_index).coefficient();
-            let selected_replay =
-                self.selected_replay_color_plan(reduction_view, selected_helicities, color_index)?;
+            let selected_replay = self.selected_replay_color_plan(
+                reduction_view,
+                selected_helicities,
+                self.pattern_selection
+                    .as_ref()
+                    .and_then(PatternSelection::mask),
+                color_index,
+            )?;
             let mut tile_start = 0usize;
             while tile_start < batch.len() {
                 let tile_stop = (tile_start + self.effective_point_tile_size()).min(batch.len());
@@ -1978,31 +3137,39 @@ impl RecurrenceNativeRuntime {
                     )?;
 
                 let reduction_started = Instant::now();
-                for amplitude in output.selected_amplitudes() {
-                    let amplitude = amplitude?;
-                    let helicity_index = replay_destination_physics_helicity(
-                        replay_selector.helicity_map(),
-                        direct_helicity_to_physics,
-                        amplitude.destination.target_helicity_id_or_sentinel,
-                    )?;
-                    let helicity = reduction_view.helicity(helicity_index);
-                    if !helicity.computed || helicity.structural_zero || helicity.coefficient == 0.0
-                    {
-                        continue;
-                    }
-                    let helicity_weight =
-                        reduction_view.helicity_orbit_weight(selected_helicities, helicity_index);
-                    if helicity_weight == 0.0 {
-                        continue;
-                    }
-                    let weight = helicity_weight * color_weight * common.normalization_factor;
-                    accumulate_lc_diagonal_amplitude(
-                        point_count,
-                        weight,
-                        |point| (amplitude.real[point], amplitude.imaginary[point]),
-                        |point, value| values[tile_start + point] += value,
-                    );
-                }
+                visit_lc_amplitudes(
+                    self.pattern_selection.as_mut(),
+                    replay_selector.pattern_map(),
+                    output.selected_amplitudes(),
+                    point_count,
+                    |destination, real, imaginary| {
+                        let helicity_index = replay_destination_physics_helicity(
+                            replay_selector.helicity_map(),
+                            direct_helicity_to_physics,
+                            destination.target_helicity_id_or_sentinel,
+                        )?;
+                        let helicity = reduction_view.helicity(helicity_index);
+                        if !helicity.computed
+                            || helicity.structural_zero
+                            || helicity.coefficient == 0.0
+                        {
+                            return Ok(());
+                        }
+                        let helicity_weight = reduction_view
+                            .helicity_orbit_weight(selected_helicities, helicity_index);
+                        if helicity_weight == 0.0 {
+                            return Ok(());
+                        }
+                        let weight = helicity_weight * color_weight * common.normalization_factor;
+                        accumulate_lc_diagonal_amplitude(
+                            point_count,
+                            weight,
+                            |point| (real[point], imaginary[point]),
+                            |point, value| values[tile_start + point] += value,
+                        );
+                        Ok(())
+                    },
+                )?;
                 reduction += reduction_started.elapsed();
                 tile_start = tile_stop;
             }
@@ -2080,8 +3247,14 @@ impl RecurrenceNativeRuntime {
                 continue;
             }
             let color_weight = reduction_view.color(color_index).coefficient();
-            let selected_replay =
-                self.selected_replay_color_plan(reduction_view, selected_helicities, color_index)?;
+            let selected_replay = self.selected_replay_color_plan(
+                reduction_view,
+                selected_helicities,
+                self.pattern_selection
+                    .as_ref()
+                    .and_then(PatternSelection::mask),
+                color_index,
+            )?;
             let mut tile_start = 0usize;
             while tile_start < batch.len() {
                 let tile_stop = (tile_start + self.effective_point_tile_size()).min(batch.len());
@@ -2126,38 +3299,53 @@ impl RecurrenceNativeRuntime {
                     )?;
 
                 let reduction_started = Instant::now();
-                for amplitude in output.selected_amplitudes() {
-                    let amplitude = amplitude?;
-                    let helicity_index = replay_destination_physics_helicity(
-                        replay_selector.helicity_map(),
-                        direct_helicity_to_physics,
-                        amplitude.destination.target_helicity_id_or_sentinel,
-                    )?;
-                    let helicity = reduction_view.helicity(helicity_index);
-                    if !helicity.computed || helicity.structural_zero || helicity.coefficient == 0.0
-                    {
-                        continue;
-                    }
-                    for physical_helicity in reduction_view.helicity_orbit_members(helicity_index) {
-                        let Some(helicity_position) = helicity_position[*physical_helicity] else {
-                            continue;
-                        };
-                        let weight = reduction_view.helicity(*physical_helicity).coefficient
-                            * color_weight
-                            * common.normalization_factor;
-                        accumulate_lc_diagonal_amplitude(
-                            point_count,
-                            weight,
-                            |point| (amplitude.real[point], amplitude.imaginary[point]),
-                            |point, value| {
-                                let target = output_layout
-                                    .index(tile_start + point, helicity_position, color_position)
-                                    .expect("validated resolved LC coordinate");
-                                values[target] += value;
-                            },
-                        );
-                    }
-                }
+                visit_lc_amplitudes(
+                    self.pattern_selection.as_mut(),
+                    replay_selector.pattern_map(),
+                    output.selected_amplitudes(),
+                    point_count,
+                    |destination, real, imaginary| {
+                        let helicity_index = replay_destination_physics_helicity(
+                            replay_selector.helicity_map(),
+                            direct_helicity_to_physics,
+                            destination.target_helicity_id_or_sentinel,
+                        )?;
+                        let helicity = reduction_view.helicity(helicity_index);
+                        if !helicity.computed
+                            || helicity.structural_zero
+                            || helicity.coefficient == 0.0
+                        {
+                            return Ok(());
+                        }
+                        for physical_helicity in
+                            reduction_view.helicity_orbit_members(helicity_index)
+                        {
+                            let Some(helicity_position) = helicity_position[*physical_helicity]
+                            else {
+                                continue;
+                            };
+                            let weight = reduction_view.helicity(*physical_helicity).coefficient
+                                * color_weight
+                                * common.normalization_factor;
+                            accumulate_lc_diagonal_amplitude(
+                                point_count,
+                                weight,
+                                |point| (real[point], imaginary[point]),
+                                |point, value| {
+                                    let target = output_layout
+                                        .index(
+                                            tile_start + point,
+                                            helicity_position,
+                                            color_position,
+                                        )
+                                        .expect("validated resolved LC coordinate");
+                                    values[target] += value;
+                                },
+                            );
+                        }
+                        Ok(())
+                    },
+                )?;
                 reduction += reduction_started.elapsed();
                 tile_start = tile_stop;
             }
@@ -2684,7 +3872,22 @@ impl RecurrenceNativeRuntime {
             &common.model_parameter_values_f64,
             parameters_re,
             parameters_im,
-        )
+        )?;
+        // A QED-order-weighted normalization: every closure of QED order e
+        // carries rho^e at the current alpha_s and alpha_ew.
+        if let Some(rho) = common.qed_order_weight()? {
+            if self.qed_closure_weights.is_none() {
+                self.qed_closure_weights =
+                    Some(QedClosureFactorWeights::for_plan(self.scheduler.plan())?);
+            }
+            let weights = self
+                .qed_closure_weights
+                .as_ref()
+                .ok_or_else(|| RusticolError::internal("QED closure weights disappeared"))?;
+            let (factors_re, factors_im) = self.scheduler.factors_mut();
+            weights.apply(rho, factors_re, factors_im)?;
+        }
+        Ok(())
     }
 
     // The ordinary direct scheduler consumes contiguous source/component
@@ -2695,74 +3898,24 @@ impl RecurrenceNativeRuntime {
         &mut self,
         batch: &[Vec<[f64; 4]>],
     ) -> RusticolResult<usize> {
-        let point_count = batch.len();
-        for point in batch {
-            if point.len() != self.external_source_count {
-                return Err(RusticolError::invalid_argument(format!(
-                    "recurrence point has {} external momenta, expected {}",
-                    point.len(),
-                    self.external_source_count
-                )));
-            }
-        }
-        ensure_external_momentum_workspace_capacity(
+        flatten_external_tile_into::<SOURCE_MAJOR>(
             &mut self.external_momenta,
-            point_count,
             self.external_source_count,
             self.effective_point_tile_size,
-        )?;
-        for (point_index, point) in batch.iter().enumerate() {
-            for (source_slot, momentum) in point.iter().enumerate() {
-                write_external_momentum::<SOURCE_MAJOR>(
-                    &mut self.external_momenta,
-                    point_count,
-                    self.external_source_count,
-                    point_index,
-                    source_slot,
-                    momentum,
-                );
-            }
-        }
-        Ok(point_count)
+            batch,
+        )
     }
 
     fn flatten_external_tile_view<const SOURCE_MAJOR: bool>(
         &mut self,
         batch: F64MomentumBatchView<'_>,
     ) -> RusticolResult<usize> {
-        let point_count = batch.point_count();
-        if batch.external_count() != self.external_source_count {
-            return Err(RusticolError::invalid_argument(format!(
-                "recurrence input has {} external momenta, expected {}",
-                batch.external_count(),
-                self.external_source_count
-            )));
-        }
-        ensure_external_momentum_workspace_capacity(
+        flatten_external_tile_view_into::<SOURCE_MAJOR>(
             &mut self.external_momenta,
-            point_count,
             self.external_source_count,
             self.effective_point_tile_size,
-        )?;
-        for point_index in 0..point_count {
-            let point = batch.point(point_index);
-            for source_slot in 0..self.external_source_count {
-                let momentum = point.momentum(source_slot).ok_or_else(|| {
-                    RusticolError::integrity(
-                        "validated recurrence momentum view is missing an external leg",
-                    )
-                })?;
-                write_external_momentum::<SOURCE_MAJOR>(
-                    &mut self.external_momenta,
-                    point_count,
-                    self.external_source_count,
-                    point_index,
-                    source_slot,
-                    &momentum,
-                );
-            }
-        }
-        Ok(point_count)
+            batch,
+        )
     }
 
     fn external_tile_input_len(&self, point_count: usize) -> RusticolResult<usize> {
@@ -2823,6 +3976,7 @@ impl RecurrenceNativeRuntime {
             symmetric_group_color_workspace,
             order_catalog,
             order_state,
+            pattern_selection,
             ..
         } = self
         else {
@@ -2832,6 +3986,43 @@ impl RecurrenceNativeRuntime {
         };
         let input = &external_momenta[..input_len];
         let point_count_u32 = direct_point_count(point_count)?;
+        if let Some(patterns) = pattern_selection.as_ref() {
+            if partials.is_some() {
+                return Err(RusticolError::compatibility(
+                    "coupling-order partials are unavailable for pattern-resolved recurrence templates",
+                ));
+            }
+            let point_stride = scheduler.point_tile_size() as usize;
+            let direct_output = if profiled {
+                scheduler
+                    .execute_contracted_tile_from_external_planes::<true>(point_count_u32, input)?
+            } else {
+                scheduler
+                    .execute_contracted_tile_from_external_planes::<false>(point_count_u32, input)?
+            };
+            let reduction_started = profiled.then(Instant::now);
+            let tile = combine_contracted_patterns(
+                &direct_output,
+                patterns,
+                &patterns.signs,
+                point_stride,
+                contracted_replay_re,
+                contracted_replay_im,
+            )?;
+            contract_color_tile(
+                &tile,
+                contraction,
+                destination_physics_helicity,
+                physics,
+                selected_helicities,
+                normalization_factor,
+                color_transform_re,
+                color_transform_im,
+                symmetric_group_color_workspace.as_mut(),
+                accumulate,
+            )?;
+            return Ok(reduction_started.map_or(Duration::ZERO, |started| started.elapsed()));
+        }
         let mut orders = match partials {
             Some(partials) => Some((
                 partials,
@@ -3093,6 +4284,495 @@ fn lazy_symmetric_group_workspace_for_point_tile(
     ))
 }
 
+/// Point-tile scratch of one helicity-selector companion run, owned by the
+/// contracted lane or by the selector-only lane.
+pub(super) struct CompanionTileScratch<'a> {
+    pub(super) external_source_count: usize,
+    pub(super) point_tile_size: usize,
+    pub(super) external_momenta: &'a mut Vec<f64>,
+    pub(super) color_transform_re: &'a mut [f64],
+    pub(super) color_transform_im: &'a mut [f64],
+    pub(super) symmetric_group_color_workspace: &'a mut Option<RuntimeSymmetricGroupColorWorkspace>,
+}
+
+impl CompanionTileScratch<'_> {
+    pub(super) fn reborrow(&mut self) -> CompanionTileScratch<'_> {
+        CompanionTileScratch {
+            external_source_count: self.external_source_count,
+            point_tile_size: self.point_tile_size,
+            external_momenta: self.external_momenta,
+            color_transform_re: self.color_transform_re,
+            color_transform_im: self.color_transform_im,
+            symmetric_group_color_workspace: self.symmetric_group_color_workspace,
+        }
+    }
+}
+
+/// Execute one prepared companion tile into `accumulate`: pattern-resolved
+/// companions combine their member signs per point before the contraction.
+#[allow(clippy::too_many_arguments)]
+fn contract_companion_tile(
+    tile: PersistedHelicityAmplitudeTileV1<'_>,
+    patterns: Option<&mut PatternSelection>,
+    signs: CompanionSigns<'_>,
+    tile_points: std::ops::Range<usize>,
+    contraction: &RecurrenceColorContraction,
+    color_view: &PrimaryLocalColorViewV1,
+    scale: LaneScale<'_>,
+    color_transform_re: &mut [f64],
+    color_transform_im: &mut [f64],
+    symmetric_group_workspace: Option<&mut RuntimeSymmetricGroupColorWorkspace>,
+    accumulate: impl FnMut(usize, f64),
+) -> RusticolResult<()> {
+    let Some(patterns) = patterns else {
+        if matches!(signs, CompanionSigns::PerPoint(_)) {
+            return Err(RusticolError::internal(
+                "per-point pattern signs reached a companion without patterns",
+            ));
+        }
+        return contract_primary_local_color_tile(
+            &tile,
+            contraction,
+            color_view,
+            scale,
+            color_transform_re,
+            color_transform_im,
+            symmetric_group_workspace,
+            accumulate,
+        );
+    };
+    let PatternSelection {
+        destination_patterns,
+        group_by_destination,
+        group_count,
+        signs: selected,
+        combined_re,
+        combined_im,
+    } = patterns;
+    let uniform = [&selected[..]];
+    let rows: &[&[f64]] = match signs {
+        CompanionSigns::Selected => &uniform,
+        CompanionSigns::PerPoint(rows) => rows.get(tile_points).ok_or_else(|| {
+            RusticolError::internal("pattern-resolved companion lost its per-point signs")
+        })?,
+    };
+    let combined = combine_companion_patterns(
+        &tile,
+        destination_patterns,
+        group_by_destination,
+        *group_count,
+        rows,
+        combined_re,
+        combined_im,
+    )?;
+    contract_primary_local_color_tile(
+        &combined,
+        contraction,
+        color_view,
+        scale,
+        color_transform_re,
+        color_transform_im,
+        symmetric_group_workspace,
+        accumulate,
+    )
+}
+
+fn ensure_contraction_symmetric_group_workspace(
+    contraction: &RecurrenceColorContraction,
+    workspace: &mut Option<RuntimeSymmetricGroupColorWorkspace>,
+    point_capacity: usize,
+) -> RusticolResult<()> {
+    let Some(RuntimeColorContractionReducer::SymmetricGroupFourier(reducer)) =
+        contraction.runtime_reducer()
+    else {
+        return Ok(());
+    };
+    ensure_symmetric_group_color_workspace_capacity(workspace, reducer, point_capacity)
+}
+
+/// Run one physics helicity of the companion over `batch`, tile by tile,
+/// accumulating the contracted totals into `output`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_companion_tiles_unprofiled(
+    companion: &mut RecurrencePersistedHelicitySelectorRuntime,
+    contraction: &RecurrenceColorContraction,
+    scratch: CompanionTileScratch<'_>,
+    physics: &PhysicsRuntime,
+    normalization_factor: f64,
+    batch: F64MomentumBatchView<'_>,
+    physics_helicity_id: usize,
+    resolved_helicity_id: u32,
+    signs: CompanionSigns<'_>,
+    output: &mut [f64],
+) -> RusticolResult<()> {
+    let mut scratch = scratch;
+    let scale = companion_helicity_scale(physics, physics_helicity_id, normalization_factor)?;
+    if run_companion_uniform_whole_plan(
+        companion,
+        contraction,
+        scratch.reborrow(),
+        physics,
+        scale,
+        batch.point_count(),
+        resolved_helicity_id,
+        signs,
+        CompanionRoute::Uniform,
+        |external, source_count, tile_capacity, start, stop| {
+            flatten_external_tile_view_into::<false>(
+                external,
+                source_count,
+                tile_capacity,
+                batch.subview(start, stop)?,
+            )
+        },
+        |point, value| output[point] += value,
+        None,
+    )? {
+        return Ok(());
+    }
+    let CompanionTileScratch {
+        external_source_count,
+        point_tile_size,
+        external_momenta,
+        color_transform_re,
+        color_transform_im,
+        symmetric_group_color_workspace,
+    } = scratch;
+    if let CompanionSigns::PerPoint(rows) = signs
+        && rows.len() != batch.point_count()
+    {
+        return Err(RusticolError::internal(
+            "pattern-resolved companion needs one sign row per point",
+        ));
+    }
+    let mut tile_start = 0usize;
+    while tile_start < batch.point_count() {
+        let tile_stop = (tile_start + point_tile_size).min(batch.point_count());
+        let point_count = flatten_external_tile_view_into::<false>(
+            external_momenta,
+            external_source_count,
+            point_tile_size,
+            batch.subview(tile_start, tile_stop)?,
+        )?;
+        ensure_contraction_symmetric_group_workspace(
+            contraction,
+            symmetric_group_color_workspace,
+            point_count,
+        )?;
+        let input_len = external_momentum_scalar_len(point_count, external_source_count)?;
+        let point_count_u32 = direct_point_count(point_count)?;
+        let RecurrencePersistedHelicitySelectorRuntime {
+            plan,
+            dispatch,
+            executor,
+            primary_color_view: Some(color_view),
+            patterns,
+            ..
+        } = &mut *companion
+        else {
+            return Err(RusticolError::integrity(
+                "persisted helicity companion has no primary local-color view",
+            ));
+        };
+        executor.prepare(plan, dispatch, resolved_helicity_id, 4, point_count_u32)?;
+        let tile =
+            executor.execute_tile_unprofiled(&external_momenta[..input_len], point_count_u32)?;
+        contract_companion_tile(
+            tile,
+            patterns.as_mut(),
+            signs,
+            tile_start..tile_stop,
+            contraction,
+            color_view,
+            LaneScale::Uniform(scale),
+            color_transform_re,
+            color_transform_im,
+            symmetric_group_color_workspace.as_mut(),
+            |point, value| output[tile_start + point] += value,
+        )?;
+        tile_start = tile_stop;
+    }
+    Ok(())
+}
+
+/// Union assignment entries on a pattern-resolved companion: entry `e` is point
+/// `points[e]` of the point-major `momenta` at physics helicity `helicities[e]`
+/// with pattern signs `signs[e]`. Entries run in input order, one tile pass
+/// (helicity as data, see [`run_companion_points_into`]); structural-zero
+/// helicities give 0. Member factors are the caller's.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_companion_entries_into(
+    companion: &mut RecurrencePersistedHelicitySelectorRuntime,
+    contraction: &RecurrenceColorContraction,
+    scratch: CompanionTileScratch<'_>,
+    physics: &PhysicsRuntime,
+    normalization_factor: f64,
+    momenta: &[f64],
+    points: &[usize],
+    helicities: &[u32],
+    signs: &[&[f64]],
+    output: &mut [f64],
+) -> RusticolResult<()> {
+    if !companion.is_pattern_resolved() {
+        return Err(RusticolError::compatibility(
+            "flavour-union assignments need a pattern-resolved helicity-selector companion",
+        ));
+    }
+    let external_values = scratch.external_source_count * 4;
+    if external_values == 0
+        || !momenta.len().is_multiple_of(external_values)
+        || points.len() != helicities.len()
+        || points.len() != signs.len()
+        || points.len() != output.len()
+        || points
+            .iter()
+            .any(|point| (point + 1) * external_values > momenta.len())
+    {
+        return Err(RusticolError::internal(
+            "companion assignment entries have inconsistent lengths",
+        ));
+    }
+    let batch = F64MomentumBatchView::from_contiguous_prevalidated(
+        momenta,
+        momenta.len() / external_values,
+        scratch.external_source_count,
+        None,
+    )?;
+    run_companion_points_into(
+        companion,
+        contraction,
+        scratch,
+        physics,
+        normalization_factor,
+        batch,
+        Some(points),
+        helicities,
+        CompanionSigns::PerPoint(signs),
+        CompanionRoute::Entries,
+        output,
+    )
+}
+
+/// Profiled twin of [`run_companion_tiles_unprofiled`]; parameter setup is
+/// timed by the caller.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn run_companion_tiles_profiled(
+    companion: &mut RecurrencePersistedHelicitySelectorRuntime,
+    contraction: &RecurrenceColorContraction,
+    scratch: CompanionTileScratch<'_>,
+    physics: &PhysicsRuntime,
+    normalization_factor: f64,
+    batch: &[Vec<[f64; 4]>],
+    physics_helicity_id: usize,
+    resolved_helicity_id: u32,
+    signs: CompanionSigns<'_>,
+    total_started: Instant,
+    parameter_setup: Duration,
+    mut accumulate: impl FnMut(usize, f64),
+) -> RusticolResult<RuntimeProfile> {
+    let mut scratch = scratch;
+    let scale = companion_helicity_scale(physics, physics_helicity_id, normalization_factor)?;
+    let mut uniform = UniformProfile {
+        input_setup: Duration::ZERO,
+        execution: Duration::ZERO,
+        reduction: Duration::ZERO,
+        report: persisted_execution_report_aggregate(),
+        momentum_scalar_values: 0,
+    };
+    if run_companion_uniform_whole_plan(
+        companion,
+        contraction,
+        scratch.reborrow(),
+        physics,
+        scale,
+        batch.len(),
+        resolved_helicity_id,
+        signs,
+        CompanionRoute::UniformProfiled,
+        |external, source_count, tile_capacity, start, stop| {
+            flatten_external_tile_into::<false>(
+                external,
+                source_count,
+                tile_capacity,
+                &batch[start..stop],
+            )
+        },
+        &mut accumulate,
+        Some(&mut uniform),
+    )? {
+        return Ok(persisted_companion_profile(
+            total_started.elapsed(),
+            parameter_setup,
+            uniform.input_setup,
+            uniform.execution,
+            uniform.reduction,
+            uniform.momentum_scalar_values,
+            uniform.report,
+        ));
+    }
+    let CompanionTileScratch {
+        external_source_count,
+        point_tile_size,
+        external_momenta,
+        color_transform_re,
+        color_transform_im,
+        symmetric_group_color_workspace,
+    } = scratch;
+    let mut input_setup = Duration::ZERO;
+    let mut execution = Duration::ZERO;
+    let mut reduction = Duration::ZERO;
+    let mut report = persisted_execution_report_aggregate();
+    let mut momentum_scalar_values = 0_u64;
+    let mut tile_start = 0usize;
+    while tile_start < batch.len() {
+        let tile_stop = (tile_start + point_tile_size).min(batch.len());
+        let input_started = Instant::now();
+        let point_count = flatten_external_tile_into::<false>(
+            external_momenta,
+            external_source_count,
+            point_tile_size,
+            &batch[tile_start..tile_stop],
+        )?;
+        input_setup += input_started.elapsed();
+        ensure_contraction_symmetric_group_workspace(
+            contraction,
+            symmetric_group_color_workspace,
+            point_count,
+        )?;
+        let input_len = external_momentum_scalar_len(point_count, external_source_count)?;
+        let point_count_u32 = direct_point_count(point_count)?;
+        let RecurrencePersistedHelicitySelectorRuntime {
+            plan,
+            dispatch,
+            executor,
+            primary_color_view: Some(color_view),
+            patterns,
+            ..
+        } = &mut *companion
+        else {
+            return Err(RusticolError::integrity(
+                "persisted helicity companion has no primary local-color view",
+            ));
+        };
+        let execution_started = Instant::now();
+        executor.prepare(plan, dispatch, resolved_helicity_id, 4, point_count_u32)?;
+        let (tile, tile_report) =
+            executor.execute_tile_profiled(&external_momenta[..input_len], point_count_u32)?;
+        execution += execution_started.elapsed();
+        add_persisted_execution_report(&mut report, tile_report);
+        momentum_scalar_values = momentum_scalar_values.saturating_add(
+            (plan.momentum_forms().len() as u64)
+                .saturating_mul(4)
+                .saturating_mul(point_count as u64),
+        );
+        let reduction_started = Instant::now();
+        contract_companion_tile(
+            tile,
+            patterns.as_mut(),
+            signs,
+            tile_start..tile_stop,
+            contraction,
+            color_view,
+            LaneScale::Uniform(scale),
+            color_transform_re,
+            color_transform_im,
+            symmetric_group_color_workspace.as_mut(),
+            |point, value| accumulate(tile_start + point, value),
+        )?;
+        reduction += reduction_started.elapsed();
+        tile_start = tile_stop;
+    }
+    Ok(persisted_companion_profile(
+        total_started.elapsed(),
+        parameter_setup,
+        input_setup,
+        execution,
+        reduction,
+        momentum_scalar_values,
+        report,
+    ))
+}
+
+// The ordinary direct scheduler consumes contiguous source/component planes;
+// companion runs request the point-major layout (SOURCE_MAJOR=false).
+fn flatten_external_tile_into<const SOURCE_MAJOR: bool>(
+    external_momenta: &mut Vec<f64>,
+    external_source_count: usize,
+    point_tile_size: usize,
+    batch: &[Vec<[f64; 4]>],
+) -> RusticolResult<usize> {
+    let point_count = batch.len();
+    for point in batch {
+        if point.len() != external_source_count {
+            return Err(RusticolError::invalid_argument(format!(
+                "recurrence point has {} external momenta, expected {}",
+                point.len(),
+                external_source_count
+            )));
+        }
+    }
+    ensure_external_momentum_workspace_capacity(
+        external_momenta,
+        point_count,
+        external_source_count,
+        point_tile_size,
+    )?;
+    for (point_index, point) in batch.iter().enumerate() {
+        for (source_slot, momentum) in point.iter().enumerate() {
+            write_external_momentum::<SOURCE_MAJOR>(
+                external_momenta,
+                point_count,
+                external_source_count,
+                point_index,
+                source_slot,
+                momentum,
+            );
+        }
+    }
+    Ok(point_count)
+}
+
+fn flatten_external_tile_view_into<const SOURCE_MAJOR: bool>(
+    external_momenta: &mut Vec<f64>,
+    external_source_count: usize,
+    point_tile_size: usize,
+    batch: F64MomentumBatchView<'_>,
+) -> RusticolResult<usize> {
+    let point_count = batch.point_count();
+    if batch.external_count() != external_source_count {
+        return Err(RusticolError::invalid_argument(format!(
+            "recurrence input has {} external momenta, expected {}",
+            batch.external_count(),
+            external_source_count
+        )));
+    }
+    ensure_external_momentum_workspace_capacity(
+        external_momenta,
+        point_count,
+        external_source_count,
+        point_tile_size,
+    )?;
+    for point_index in 0..point_count {
+        let point = batch.point(point_index);
+        for source_slot in 0..external_source_count {
+            let momentum = point.momentum(source_slot).ok_or_else(|| {
+                RusticolError::integrity(
+                    "validated recurrence momentum view is missing an external leg",
+                )
+            })?;
+            write_external_momentum::<SOURCE_MAJOR>(
+                external_momenta,
+                point_count,
+                external_source_count,
+                point_index,
+                source_slot,
+                &momentum,
+            );
+        }
+    }
+    Ok(point_count)
+}
+
 fn ensure_symmetric_group_color_workspace_capacity(
     workspace: &mut Option<RuntimeSymmetricGroupColorWorkspace>,
     reducer: &crate::recurrence::RuntimeSymmetricGroupColorContraction,
@@ -3340,6 +5020,7 @@ fn contracted_selection_has_computed_destination(
 fn contracted_replay_routes(
     scheduler: &DirectRecurrenceExecutionRuntime,
     contraction: &RecurrenceColorContraction,
+    pattern_group_count: Option<usize>,
 ) -> RusticolResult<Vec<ContractedReplayRoute>> {
     let plan = scheduler.plan();
     if plan.strategy() != RecurrenceStrategy::ContractedColorUnion {
@@ -3348,12 +5029,19 @@ fn contracted_replay_routes(
         ));
     }
     if plan.replay_targets().is_empty() {
-        if contraction.destination_count() as usize != plan.amplitude_destinations().len() {
+        // A pattern-resolved template contracts its (sector, helicity) pattern sums.
+        let domain = pattern_group_count.unwrap_or(plan.amplitude_destinations().len());
+        if contraction.destination_count() as usize != domain {
             return Err(RusticolError::integrity(
                 "non-replayed contracted color destinations disagree with the Direct plan",
             ));
         }
         return Ok(Vec::new());
+    }
+    if pattern_group_count.is_some() {
+        return Err(RusticolError::integrity(
+            "pattern-resolved contracted recurrence cannot replay",
+        ));
     }
     if contraction.sector_count() != plan.physical_sector_count()
         || contraction.component_count() as usize != plan.resolved_helicities().len()
@@ -3443,19 +5131,21 @@ fn contracted_replay_routes(
     Ok(routes)
 }
 
-#[allow(clippy::too_many_arguments)]
-fn contract_primary_local_color_tile(
-    output: PersistedHelicityAmplitudeTileV1<'_>,
-    contraction: &RecurrenceColorContraction,
-    view: &PrimaryLocalColorViewV1,
+/// Helicity scale `coefficient * normalization` of a companion tile: one for
+/// every point, or one per lane (helicity as data).
+#[derive(Clone, Copy)]
+pub(super) enum LaneScale<'a> {
+    Uniform(f64),
+    PerLane(&'a [f64]),
+}
+
+/// The contraction scale of a runnable physics helicity; structural zeros
+/// never reach the contraction.
+fn companion_helicity_scale(
     physics: &PhysicsRuntime,
     physics_helicity_id: usize,
     normalization_factor: f64,
-    color_transform_re: &mut [f64],
-    color_transform_im: &mut [f64],
-    symmetric_group_workspace: Option<&mut RuntimeSymmetricGroupColorWorkspace>,
-    mut accumulate: impl FnMut(usize, f64),
-) -> RusticolResult<()> {
+) -> RusticolResult<f64> {
     let helicity = physics
         .manifest
         .helicities
@@ -3468,14 +5158,70 @@ fn contract_primary_local_color_tile(
             "structural-zero helicity reached persisted color contraction",
         ));
     }
-    let scale = helicity.coefficient * normalization_factor;
+    Ok(helicity.coefficient * normalization_factor)
+}
+
+#[allow(clippy::too_many_arguments)]
+fn contract_primary_local_color_tile<T: ContractedAmplitudeTile>(
+    output: &T,
+    contraction: &RecurrenceColorContraction,
+    view: &PrimaryLocalColorViewV1,
+    scale: LaneScale<'_>,
+    color_transform_re: &mut [f64],
+    color_transform_im: &mut [f64],
+    symmetric_group_workspace: Option<&mut RuntimeSymmetricGroupColorWorkspace>,
+    accumulate: impl FnMut(usize, f64),
+) -> RusticolResult<()> {
+    // Monomorphize the reducers per scale kind; the uniform product is today's.
+    match scale {
+        LaneScale::Uniform(scale) => contract_primary_local_color_tile_scaled(
+            output,
+            contraction,
+            view,
+            |_| scale,
+            color_transform_re,
+            color_transform_im,
+            symmetric_group_workspace,
+            accumulate,
+        ),
+        LaneScale::PerLane(scales) => {
+            if scales.len() != output.point_count() {
+                return Err(RusticolError::internal(
+                    "per-lane companion scales do not cover the tile",
+                ));
+            }
+            contract_primary_local_color_tile_scaled(
+                output,
+                contraction,
+                view,
+                |point| scales[point],
+                color_transform_re,
+                color_transform_im,
+                symmetric_group_workspace,
+                accumulate,
+            )
+        }
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn contract_primary_local_color_tile_scaled<T: ContractedAmplitudeTile>(
+    output: &T,
+    contraction: &RecurrenceColorContraction,
+    view: &PrimaryLocalColorViewV1,
+    scale: impl Fn(usize) -> f64,
+    color_transform_re: &mut [f64],
+    color_transform_im: &mut [f64],
+    symmetric_group_workspace: Option<&mut RuntimeSymmetricGroupColorWorkspace>,
+    mut accumulate: impl FnMut(usize, f64),
+) -> RusticolResult<()> {
     match contraction.runtime_reducer() {
         Some(RuntimeColorContractionReducer::Walsh(factorization)) => {
             contract_primary_local_walsh_tile(
                 output,
                 factorization,
                 &view.auxiliary_destination_by_local_group,
-                scale,
+                &scale,
                 color_transform_re,
                 color_transform_im,
                 &mut accumulate,
@@ -3490,23 +5236,50 @@ fn contract_primary_local_color_tile(
                 reducer,
                 workspace,
                 &view.auxiliary_destination_by_local_group,
-                scale,
+                &scale,
                 &mut accumulate,
             )
         }
         None => {
-            contract_primary_local_direct_tile(output, contraction, view, scale, &mut accumulate)
+            contract_primary_local_direct_tile(output, contraction, view, &scale, &mut accumulate)
         }
     }
 }
 
-fn contract_primary_local_direct_tile(
-    output: PersistedHelicityAmplitudeTileV1<'_>,
+/// Destination plane of a primary-local tile; absent is an integrity error.
+#[inline(always)]
+fn primary_local_plane(plane: Option<&[f64]>) -> RusticolResult<&[f64]> {
+    plane.ok_or_else(|| RusticolError::integrity("primary local-color destination is absent"))
+}
+
+fn contract_primary_local_direct_tile<T: ContractedAmplitudeTile>(
+    output: &T,
     contraction: &RecurrenceColorContraction,
     view: &PrimaryLocalColorViewV1,
-    scale: f64,
+    scale: &impl Fn(usize) -> f64,
     accumulate: &mut impl FnMut(usize, f64),
 ) -> RusticolResult<()> {
+    if let Some(entries) = view.sparse_entries.as_deref() {
+        for entry in entries {
+            let left_re = primary_local_plane(output.destination_re(entry.left_destination_id))?;
+            let left_im = primary_local_plane(output.destination_im(entry.left_destination_id))?;
+            let right_re = primary_local_plane(output.destination_re(entry.right_destination_id))?;
+            let right_im = primary_local_plane(output.destination_im(entry.right_destination_id))?;
+            for point in 0..output.point_count() {
+                accumulate(
+                    point,
+                    scale(point)
+                        * entry.contract_real_bilinear(
+                            left_re[point],
+                            left_im[point],
+                            right_re[point],
+                            right_im[point],
+                        ),
+                );
+            }
+        }
+        return Ok(());
+    }
     for raw in contraction.entries() {
         let local_group = |stored_group_id: u32| -> RusticolResult<usize> {
             match contraction.storage() {
@@ -3558,14 +5331,14 @@ fn contract_primary_local_direct_tile(
             coefficient_re: raw.weight_re * raw.symmetry_factor,
             coefficient_im: raw.weight_im * raw.symmetry_factor,
         };
-        let left_re = output.destination_re(entry.left_destination_id)?;
-        let left_im = output.destination_im(entry.left_destination_id)?;
-        let right_re = output.destination_re(entry.right_destination_id)?;
-        let right_im = output.destination_im(entry.right_destination_id)?;
-        for point in 0..output.point_count() as usize {
+        let left_re = primary_local_plane(output.destination_re(entry.left_destination_id))?;
+        let left_im = primary_local_plane(output.destination_im(entry.left_destination_id))?;
+        let right_re = primary_local_plane(output.destination_re(entry.right_destination_id))?;
+        let right_im = primary_local_plane(output.destination_im(entry.right_destination_id))?;
+        for point in 0..output.point_count() {
             accumulate(
                 point,
-                scale
+                scale(point)
                     * entry.contract_real_bilinear(
                         left_re[point],
                         left_im[point],
@@ -3578,12 +5351,12 @@ fn contract_primary_local_direct_tile(
     Ok(())
 }
 
-fn contract_primary_local_symmetric_group_tile(
-    output: PersistedHelicityAmplitudeTileV1<'_>,
+fn contract_primary_local_symmetric_group_tile<T: ContractedAmplitudeTile>(
+    output: &T,
     reducer: &crate::recurrence::RuntimeSymmetricGroupColorContraction,
     workspace: &mut RuntimeSymmetricGroupColorWorkspace,
     auxiliary_destination_by_local_group: &[u32],
-    scale: f64,
+    scale: &impl Fn(usize) -> f64,
     accumulate: &mut impl FnMut(usize, f64),
 ) -> RusticolResult<()> {
     if reducer.local_group_count() != auxiliary_destination_by_local_group.len() {
@@ -3591,30 +5364,30 @@ fn contract_primary_local_symmetric_group_tile(
             "symmetric-group primary local-color view has the wrong domain",
         ));
     }
-    let point_count = output.point_count() as usize;
+    let point_count = output.point_count();
     reducer.reduce_lanes(workspace, point_count, |local_group, point| {
         let destination = auxiliary_destination_by_local_group[local_group];
-        let real = output.destination_re(destination)?;
-        let imaginary = output.destination_im(destination)?;
+        let real = primary_local_plane(output.destination_re(destination))?;
+        let imaginary = primary_local_plane(output.destination_im(destination))?;
         Ok((real[point], imaginary[point]))
     })?;
     for (point, contracted) in workspace.reduced(point_count)?.iter().copied().enumerate() {
-        accumulate(point, scale * contracted);
+        accumulate(point, scale(point) * contracted);
     }
     Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
-fn contract_primary_local_walsh_tile(
-    output: PersistedHelicityAmplitudeTileV1<'_>,
+fn contract_primary_local_walsh_tile<T: ContractedAmplitudeTile>(
+    output: &T,
     factorization: &crate::recurrence::RuntimeFactorizedColorContraction,
     auxiliary_destination_by_local_group: &[u32],
-    scale: f64,
+    scale: &impl Fn(usize) -> f64,
     color_transform_re: &mut [f64],
     color_transform_im: &mut [f64],
     accumulate: &mut impl FnMut(usize, f64),
 ) -> RusticolResult<()> {
-    let point_count = output.point_count() as usize;
+    let point_count = output.point_count();
     let local_group_count = auxiliary_destination_by_local_group.len();
     let scratch_len = local_group_count.checked_mul(point_count).ok_or_else(|| {
         RusticolError::integrity("factorized primary local-color scratch length overflows")
@@ -3631,8 +5404,8 @@ fn contract_primary_local_walsh_tile(
         .copied()
         .enumerate()
     {
-        let source_re = output.destination_re(destination)?;
-        let source_im = output.destination_im(destination)?;
+        let source_re = primary_local_plane(output.destination_re(destination))?;
+        let source_im = primary_local_plane(output.destination_im(destination))?;
         let start = local_group * point_count;
         transform_re[start..start + point_count].copy_from_slice(source_re);
         transform_im[start..start + point_count].copy_from_slice(source_im);
@@ -3716,7 +5489,7 @@ fn contract_primary_local_walsh_tile(
             let contracted = entry
                 .coefficient_re
                 .mul_add(product_re, -entry.coefficient_im * product_im);
-            accumulate(point, scale * contracted);
+            accumulate(point, scale(point) * contracted);
         }
     }
     Ok(())
@@ -3726,6 +5499,98 @@ trait ContractedAmplitudeTile {
     fn point_count(&self) -> usize;
     fn destination_re(&self, destination_id: u32) -> Option<&[f64]>;
     fn destination_im(&self, destination_id: u32) -> Option<&[f64]>;
+}
+
+impl ContractedAmplitudeTile for PersistedHelicityAmplitudeTileV1<'_> {
+    fn point_count(&self) -> usize {
+        PersistedHelicityAmplitudeTileV1::point_count(*self) as usize
+    }
+
+    fn destination_re(&self, destination_id: u32) -> Option<&[f64]> {
+        PersistedHelicityAmplitudeTileV1::destination_re(*self, destination_id).ok()
+    }
+
+    fn destination_im(&self, destination_id: u32) -> Option<&[f64]> {
+        PersistedHelicityAmplitudeTileV1::destination_im(*self, destination_id).ok()
+    }
+}
+
+/// Per-point signed pattern sums of a pattern-resolved companion tile, one
+/// `[group][point]` plane per owner group (zero where no selected pattern lands).
+/// A zero sign is skipped, never multiplied; one sign row means every point.
+fn combine_companion_patterns<'a, T: ContractedAmplitudeTile>(
+    output: &T,
+    destination_patterns: &[u32],
+    group_by_destination: &[u32],
+    group_count: usize,
+    signs: &[&[f64]],
+    values_re: &'a mut Vec<f64>,
+    values_im: &'a mut Vec<f64>,
+) -> RusticolResult<ContractedReplayTile<'a>> {
+    let point_count = output.point_count();
+    if signs.len() != 1 && signs.len() != point_count {
+        return Err(RusticolError::internal(
+            "pattern-resolved companion needs one sign row or one per point",
+        ));
+    }
+    let len = group_count
+        .checked_mul(point_count)
+        .ok_or_else(|| RusticolError::artifact("companion pattern workspace overflows usize"))?;
+    if values_re.len() < len {
+        values_re.resize(len, 0.0);
+        values_im.resize(len, 0.0);
+    }
+    let mut previous = None;
+    for (destination, (&group, &pattern)) in group_by_destination
+        .iter()
+        .zip(destination_patterns)
+        .enumerate()
+    {
+        let start = group as usize * point_count;
+        let re = &mut values_re[start..start + point_count];
+        let im = &mut values_im[start..start + point_count];
+        if previous != Some(group) {
+            re.fill(0.0);
+            im.fill(0.0);
+            previous = Some(group);
+        }
+        let destination = u32::try_from(destination)
+            .map_err(|_| RusticolError::artifact("amplitude destination exceeds u32"))?;
+        let (Some(source_re), Some(source_im)) = (
+            output.destination_re(destination),
+            output.destination_im(destination),
+        ) else {
+            return Err(RusticolError::integrity(
+                "pattern-resolved companion destination is absent",
+            ));
+        };
+        let pattern = pattern as usize;
+        if let [uniform] = signs {
+            let sign = uniform.get(pattern).copied().unwrap_or(0.0);
+            if sign == 0.0 {
+                continue;
+            }
+            for point in 0..point_count {
+                re[point] = sign.mul_add(source_re[point], re[point]);
+                im[point] = sign.mul_add(source_im[point], im[point]);
+            }
+        } else {
+            for point in 0..point_count {
+                let sign = signs[point].get(pattern).copied().unwrap_or(0.0);
+                if sign != 0.0 {
+                    re[point] = sign.mul_add(source_re[point], re[point]);
+                    im[point] = sign.mul_add(source_im[point], im[point]);
+                }
+            }
+        }
+    }
+    Ok(ContractedReplayTile {
+        values_re: &values_re[..len],
+        values_im: &values_im[..len],
+        point_count,
+        point_stride: point_count,
+        destination_count: group_count,
+    })
 }
 
 impl ContractedAmplitudeTile for DirectRecurrenceTileOutput<'_> {
@@ -3740,6 +5605,68 @@ impl ContractedAmplitudeTile for DirectRecurrenceTileOutput<'_> {
     fn destination_im(&self, destination_id: u32) -> Option<&[f64]> {
         DirectRecurrenceTileOutput::destination_im(self, destination_id)
     }
+}
+
+/// Signed pattern sums of each (sector, helicity) group of a pattern-resolved
+/// contracted template, as the `[group][point]` tile its contraction reads.
+fn combine_contracted_patterns<'a, T: ContractedAmplitudeTile>(
+    output: &T,
+    patterns: &PatternSelection,
+    signs: &[f64],
+    point_stride: usize,
+    values_re: &'a mut [f64],
+    values_im: &'a mut [f64],
+) -> RusticolResult<ContractedReplayTile<'a>> {
+    let point_count = output.point_count();
+    let required = patterns.group_count.checked_mul(point_stride);
+    if required.is_none_or(|len| values_re.len() < len || values_im.len() < len)
+        || point_count > point_stride
+    {
+        return Err(RusticolError::integrity(
+            "contracted pattern workspace is too small",
+        ));
+    }
+    let mut previous = None;
+    for (destination, (&group, &pattern)) in patterns
+        .group_by_destination
+        .iter()
+        .zip(&patterns.destination_patterns)
+        .enumerate()
+    {
+        let start = group as usize * point_stride;
+        let re = &mut values_re[start..start + point_count];
+        let im = &mut values_im[start..start + point_count];
+        if previous != Some(group) {
+            re.fill(0.0);
+            im.fill(0.0);
+            previous = Some(group);
+        }
+        let sign = signs.get(pattern as usize).copied().unwrap_or(0.0);
+        if sign == 0.0 {
+            continue;
+        }
+        let destination = u32::try_from(destination)
+            .map_err(|_| RusticolError::artifact("amplitude destination exceeds u32"))?;
+        let (Some(source_re), Some(source_im)) = (
+            output.destination_re(destination),
+            output.destination_im(destination),
+        ) else {
+            return Err(RusticolError::integrity(
+                "pattern-resolved amplitude destination is absent",
+            ));
+        };
+        for point in 0..point_count {
+            re[point] = sign.mul_add(source_re[point], re[point]);
+            im[point] = sign.mul_add(source_im[point], im[point]);
+        }
+    }
+    Ok(ContractedReplayTile {
+        values_re,
+        values_im,
+        point_count,
+        point_stride,
+        destination_count: patterns.group_count,
+    })
 }
 
 struct ContractedReplayTile<'a> {
@@ -4653,7 +6580,7 @@ fn selected_replay_destination_ids(
     replay_helicity_map: &[u32],
     direct_helicity_to_physics: &[usize],
     reduction: LcSelectorReductionView<'_>,
-    selected_helicities: &BTreeSet<String>,
+    selected_helicities: Option<&BTreeSet<String>>,
 ) -> RusticolResult<Vec<u32>> {
     let mut selected = Vec::new();
     for destination in destinations {
@@ -4669,7 +6596,7 @@ fn selected_replay_destination_ids(
         if helicity.computed
             && !helicity.structural_zero
             && helicity.coefficient != 0.0
-            && reduction.helicity_orbit_weight(Some(selected_helicities), physics_helicity) != 0.0
+            && reduction.helicity_orbit_weight(selected_helicities, physics_helicity) != 0.0
         {
             selected.push(destination.id);
         }
@@ -4722,6 +6649,165 @@ fn replay_mapped_direct_physics_helicity(
 mod replay_destination_helicity_tests {
     use super::*;
 
+    #[test]
+    fn main_lane_refuses_pattern_resolved_all_flow_plans() {
+        assert!(
+            refuse_main_lane_pattern_resolved_all_flow(RecurrenceStrategy::AllFlowUnion, true)
+                .is_err()
+        );
+        for strategy in [
+            RecurrenceStrategy::TopologyReplay,
+            RecurrenceStrategy::ContractedColorUnion,
+        ] {
+            refuse_main_lane_pattern_resolved_all_flow(strategy, true).unwrap();
+        }
+        refuse_main_lane_pattern_resolved_all_flow(RecurrenceStrategy::AllFlowUnion, false)
+            .unwrap();
+    }
+
+    #[test]
+    fn pattern_selection_sums_selected_patterns_per_sector_helicity_before_squaring() {
+        let destinations = [(0, 0), (0, 0), (0, 1), (1, 1)]
+            .into_iter()
+            .enumerate()
+            .map(
+                |(id, (sector, helicity))| DirectAmplitudeDestinationDescriptor {
+                    closure_row_start: 0,
+                    id: id as u32,
+                    target_sector_id: sector,
+                    target_helicity_id_or_sentinel: helicity,
+                    closure_row_count: 1,
+                    selector_domain_id: 0,
+                },
+            )
+            .collect::<Vec<_>>();
+        let real = [[1.0, 2.0], [10.0, 20.0], [3.0, 4.0], [5.0, 6.0]];
+        let imaginary = [[0.5, 0.0], [0.0, 1.0], [0.0, 0.0], [1.0, 1.0]];
+        let amplitudes = || {
+            destinations.iter().map(|destination| {
+                Ok(DirectRecurrenceAmplitudeView {
+                    destination,
+                    real: &real[destination.id as usize],
+                    imaginary: &imaginary[destination.id as usize],
+                })
+            })
+        };
+        let mut selection = PatternSelection {
+            destination_patterns: vec![0, 1, 1, 0].into_boxed_slice(),
+            group_by_destination: vec![0, 0, 1, 1].into_boxed_slice(),
+            group_count: 2,
+            signs: vec![1.0, 1.0].into_boxed_slice(),
+            combined_re: Vec::new(),
+            combined_im: Vec::new(),
+        };
+        let run = |selection: &mut PatternSelection| {
+            let mut visited = Vec::new();
+            selection
+                .visit(None, amplitudes(), 2, |destination, re, im| {
+                    visited.push((destination.id, re.to_vec(), im.to_vec()));
+                    Ok(())
+                })
+                .unwrap();
+            visited
+        };
+        assert_eq!(
+            run(&mut selection),
+            [
+                (0, vec![11.0, 22.0], vec![0.5, 1.0]),
+                (2, vec![3.0, 4.0], vec![0.0, 0.0]),
+                (3, vec![5.0, 6.0], vec![1.0, 1.0]),
+            ]
+        );
+        selection.select(&[1], &[-1]).unwrap();
+        assert_eq!(
+            run(&mut selection),
+            [
+                (0, vec![-10.0, -20.0], vec![-0.0, -1.0]),
+                (2, vec![-3.0, -4.0], vec![-0.0, -0.0]),
+            ]
+        );
+        // A replayed flow relabels the representative's patterns 0 <-> 1.
+        let mut mapped = Vec::new();
+        selection
+            .visit(Some(&[1, 0]), amplitudes(), 2, |destination, re, _| {
+                mapped.push((destination.id, re.to_vec()));
+                Ok(())
+            })
+            .unwrap();
+        assert_eq!(mapped, [(0, vec![-1.0, -2.0]), (3, vec![-5.0, -6.0])]);
+        assert!(selection.select(&[2], &[1]).is_err());
+        assert!(selection.select(&[0, 0], &[1, 1]).is_err());
+    }
+
+    #[test]
+    fn pattern_groups_restricted_to_points_equal_the_full_sums_there() {
+        let destinations = [(0, 0), (0, 0), (0, 0), (1, 1), (1, 1)]
+            .into_iter()
+            .enumerate()
+            .map(
+                |(id, (sector, helicity))| DirectAmplitudeDestinationDescriptor {
+                    closure_row_start: 0,
+                    id: id as u32,
+                    target_sector_id: sector,
+                    target_helicity_id_or_sentinel: helicity,
+                    closure_row_count: 1,
+                    selector_domain_id: 0,
+                },
+            )
+            .collect::<Vec<_>>();
+        // Inexact values, so a different operation order would show bitwise.
+        let plane = |seed: f64| {
+            (0..7)
+                .map(|p| (seed + p as f64).sin() / 3.0)
+                .collect::<Vec<_>>()
+        };
+        let real = (0..5).map(|d| plane(d as f64)).collect::<Vec<_>>();
+        let imaginary = (0..5).map(|d| plane(10.0 + d as f64)).collect::<Vec<_>>();
+        let amplitudes = || {
+            destinations.iter().map(|destination| {
+                Ok(DirectRecurrenceAmplitudeView {
+                    destination,
+                    real: &real[destination.id as usize],
+                    imaginary: &imaginary[destination.id as usize],
+                })
+            })
+        };
+        let patterns = [0, 1, 2, 0, 2];
+        let signs = [1.0, -1.0, 1.0];
+        let run = |points: Option<&[u32]>, re: &mut Vec<f64>, im: &mut Vec<f64>| {
+            let mut visited = Vec::new();
+            visit_pattern_groups(
+                &patterns,
+                None,
+                &signs,
+                re,
+                im,
+                amplitudes(),
+                7,
+                points,
+                |d, r, i| {
+                    visited.push((d.id, r.to_vec(), i.to_vec()));
+                    Ok(())
+                },
+            )
+            .unwrap();
+            visited
+        };
+        let full = run(None, &mut Vec::new(), &mut Vec::new());
+        // Stale workspace from an earlier selection must not leak into listed points.
+        let (mut re, mut im) = (vec![f64::NAN; 7], vec![f64::NAN; 7]);
+        let points = [1_u32, 4, 6];
+        let restricted = run(Some(&points), &mut re, &mut im);
+        assert_eq!(full.len(), restricted.len());
+        for ((id, full_re, full_im), (restricted_id, re, im)) in full.iter().zip(&restricted) {
+            assert_eq!(id, restricted_id);
+            for point in points.map(|point| point as usize) {
+                assert_eq!(full_re[point].to_bits(), re[point].to_bits());
+                assert_eq!(full_im[point].to_bits(), im[point].to_bits());
+            }
+        }
+    }
+
     fn auxiliary_physical_destinations(count: u32) -> Vec<DirectAmplitudeDestinationDescriptor> {
         (0..count)
             .map(|id| DirectAmplitudeDestinationDescriptor {
@@ -4729,7 +6815,8 @@ mod replay_destination_helicity_tests {
                 id,
                 target_sector_id: id,
                 target_helicity_id_or_sentinel: DIRECT_NONE_U32,
-                closure_row_count: 0,
+                // A destination without closure rows is a zero colour flow.
+                closure_row_count: 1,
                 selector_domain_id: 0,
             })
             .collect()
@@ -4745,16 +6832,19 @@ mod replay_destination_helicity_tests {
             destination.id = 12 - destination.id;
         }
         auxiliary.reverse();
-        let view = primary_local_color_destination_map(&contraction, &auxiliary).unwrap();
+        let view = primary_local_color_destination_map(&contraction, &auxiliary, None).unwrap();
         assert_eq!(
             view.auxiliary_destination_by_local_group.as_ref(),
             &[12, 11, 10, 9, 8, 7, 6, 5, 4, 3, 2, 1, 0]
         );
 
         let expanded = RecurrenceColorContraction::expanded_identity_for_runtime_test();
-        let expanded_view =
-            primary_local_color_destination_map(&expanded, &auxiliary_physical_destinations(1))
-                .unwrap();
+        let expanded_view = primary_local_color_destination_map(
+            &expanded,
+            &auxiliary_physical_destinations(1),
+            None,
+        )
+        .unwrap();
         assert_eq!(
             expanded_view.auxiliary_destination_by_local_group.as_ref(),
             &[0]
@@ -4766,13 +6856,116 @@ mod replay_destination_helicity_tests {
     }
 
     #[test]
+    fn sparse_primary_local_color_view_takes_the_union_of_the_helicity_blocks() {
+        let contraction =
+            RecurrenceColorContraction::expanded_incomplete_helicity_blocks_for_runtime_test(false);
+        let mut auxiliary = auxiliary_physical_destinations(2);
+        auxiliary[0].id = 7;
+        auxiliary[1].id = 3;
+        let view = primary_local_color_destination_map(&contraction, &auxiliary, None).unwrap();
+        assert_eq!(view.auxiliary_destination_by_local_group.as_ref(), &[7, 3]);
+        assert_eq!(
+            view.local_group_by_primary_destination.as_ref(),
+            &[0, 0, 0, 0, 1]
+        );
+        let entries = view.sparse_entries.as_deref().unwrap();
+        // One diagonal entry per sector, one cross entry, oriented sector 0 ->
+        // sector 1 and so conjugated.
+        assert_eq!(entries.len(), 3);
+        assert_eq!(
+            (
+                entries[0].left_destination_id,
+                entries[0].right_destination_id
+            ),
+            (7, 7)
+        );
+        assert_eq!(
+            (
+                entries[1].left_destination_id,
+                entries[1].right_destination_id,
+                entries[1].coefficient_re,
+                entries[1].coefficient_im
+            ),
+            (7, 3, 6.0, -1.0)
+        );
+        assert_eq!(
+            (
+                entries[2].left_destination_id,
+                entries[2].right_destination_id
+            ),
+            (3, 3)
+        );
+        // A sector without any group, or a colour matrix that differs between
+        // helicity components, fails closed.
+        assert!(
+            primary_local_color_destination_map(
+                &contraction,
+                &auxiliary_physical_destinations(3),
+                None
+            )
+            .is_err()
+        );
+        let conflicting =
+            RecurrenceColorContraction::expanded_incomplete_helicity_blocks_for_runtime_test(true);
+        let error = match primary_local_color_destination_map(&conflicting, &auxiliary, None) {
+            Ok(_) => panic!("a helicity-dependent colour matrix must fail closed"),
+            Err(error) => error,
+        };
+        assert!(
+            error
+                .message()
+                .contains("differs between helicity components")
+        );
+    }
+
+    #[test]
+    fn primary_local_color_view_skips_zero_colour_flow_destinations() {
+        // Sector 5 of 14 is a certified zero colour flow: its selector
+        // destination owns no closure rows and has no primary local group.
+        let contraction =
+            RecurrenceColorContraction::symmetric_group_s3_for_runtime_test((0..13).collect(), 13)
+                .with_sparse_sector_domain_for_runtime_test();
+        let mut auxiliary = auxiliary_physical_destinations(14);
+        auxiliary[5].closure_row_count = 0;
+        let view = primary_local_color_destination_map(&contraction, &auxiliary, None).unwrap();
+        assert_eq!(
+            view.auxiliary_destination_by_local_group.as_ref(),
+            &[0, 1, 2, 3, 4, 6, 7, 8, 9, 10, 11, 12, 13]
+        );
+        // Without the zero flow, one destination too many; a zero flow must
+        // still keep its destination (dense owner sectors).
+        auxiliary[5].closure_row_count = 1;
+        assert!(primary_local_color_destination_map(&contraction, &auxiliary, None).is_err());
+        let mut without = auxiliary_physical_destinations(14);
+        without[5].closure_row_count = 0;
+        without.remove(13);
+        assert!(primary_local_color_destination_map(&contraction, &without, None).is_err());
+    }
+
+    #[test]
+    fn selector_local_color_view_keeps_zero_colour_flow_owners() {
+        // The selector-only contraction covers every owner sector, zero flows too.
+        let contraction =
+            RecurrenceColorContraction::symmetric_group_s3_for_runtime_test((0..13).collect(), 13)
+                .with_sparse_sector_domain_for_runtime_test();
+        let mut auxiliary = auxiliary_physical_destinations(13);
+        auxiliary[5].closure_row_count = 0;
+        let view = local_color_destination_map(&contraction, &auxiliary, None, false).unwrap();
+        assert_eq!(
+            view.auxiliary_destination_by_local_group.as_ref(),
+            (0..13).collect::<Vec<u32>>().as_slice()
+        );
+        assert!(primary_local_color_destination_map(&contraction, &auxiliary, None).is_err());
+    }
+
+    #[test]
     fn primary_local_color_view_rejects_reordered_auxiliary_sector_identity() {
         let contraction =
             RecurrenceColorContraction::symmetric_group_s3_for_runtime_test((0..13).collect(), 13)
                 .with_sparse_sector_domain_for_runtime_test();
         let mut auxiliary = auxiliary_physical_destinations(13);
         auxiliary[0].target_sector_id = 1;
-        let error = match primary_local_color_destination_map(&contraction, &auxiliary) {
+        let error = match primary_local_color_destination_map(&contraction, &auxiliary, None) {
             Ok(_) => panic!("duplicate/missing dense auxiliary owner must fail closed"),
             Err(error) => error,
         };
@@ -4781,6 +6974,191 @@ mod replay_destination_helicity_tests {
                 .message()
                 .contains("repeats an auxiliary physical sector")
         );
+    }
+
+    #[test]
+    fn primary_local_color_view_maps_owners_to_pattern_groups() {
+        let contraction =
+            RecurrenceColorContraction::symmetric_group_s3_for_runtime_test((0..13).collect(), 13)
+                .with_sparse_sector_domain_for_runtime_test();
+        // Even owners carry two patterns, odd owners one; one group per owner.
+        let mut auxiliary = Vec::new();
+        let mut groups = Vec::new();
+        for sector in 0..13_u32 {
+            for _ in 0..(2 - sector % 2) {
+                auxiliary.push(DirectAmplitudeDestinationDescriptor {
+                    closure_row_start: 0,
+                    id: auxiliary.len() as u32,
+                    target_sector_id: sector,
+                    target_helicity_id_or_sentinel: DIRECT_NONE_U32,
+                    closure_row_count: 1,
+                    selector_domain_id: 0,
+                });
+                groups.push(sector);
+            }
+        }
+        let view =
+            primary_local_color_destination_map(&contraction, &auxiliary, Some((&groups, 13)))
+                .unwrap();
+        assert_eq!(
+            view.auxiliary_destination_by_local_group.as_ref(),
+            (0..13).collect::<Vec<u32>>().as_slice()
+        );
+        // Without pattern groups the repeated owners are refused, as before.
+        assert!(primary_local_color_destination_map(&contraction, &auxiliary, None).is_err());
+        // An owner split over two groups is a repeated sector.
+        let mut split = groups.clone();
+        split[1] = 1;
+        let error =
+            match primary_local_color_destination_map(&contraction, &auxiliary, Some((&split, 13)))
+            {
+                Ok(_) => panic!("an owner in two pattern groups must fail closed"),
+                Err(error) => error,
+            };
+        assert!(
+            error
+                .message()
+                .contains("repeats an auxiliary physical sector")
+        );
+    }
+
+    struct PlaneTile {
+        planes: Vec<(Vec<f64>, Vec<f64>)>,
+        points: usize,
+    }
+
+    impl ContractedAmplitudeTile for PlaneTile {
+        fn point_count(&self) -> usize {
+            self.points
+        }
+        fn destination_re(&self, destination_id: u32) -> Option<&[f64]> {
+            self.planes
+                .get(destination_id as usize)
+                .map(|plane| &plane.0[..])
+        }
+        fn destination_im(&self, destination_id: u32) -> Option<&[f64]> {
+            self.planes
+                .get(destination_id as usize)
+                .map(|plane| &plane.1[..])
+        }
+    }
+
+    #[test]
+    fn companion_pattern_combine_uses_each_points_signs_and_skips_zero_signs() {
+        // Destinations (group, pattern): (0, 0), (0, 1), (1, 1); pattern 1 of point 1
+        // is non-finite and must never be multiplied by its zero sign.
+        let tile = PlaneTile {
+            planes: vec![
+                (vec![1.0, 2.0, 3.0], vec![0.5, 0.5, 0.5]),
+                (vec![10.0, f64::INFINITY, 30.0], vec![1.0, f64::NAN, 3.0]),
+                (vec![7.0, 8.0, 9.0], vec![0.0, 0.0, 0.0]),
+            ],
+            points: 3,
+        };
+        let (a, b, c) = ([1.0, -1.0], [1.0, 0.0], [0.0, 1.0]);
+        let rows: [&[f64]; 3] = [&a, &b, &c];
+        let (mut re, mut im) = (vec![f64::NAN; 2], vec![f64::NAN; 2]);
+        let combined =
+            combine_companion_patterns(&tile, &[0, 1, 1], &[0, 0, 1], 2, &rows, &mut re, &mut im)
+                .unwrap();
+        assert_eq!(combined.destination_re(0).unwrap(), &[-9.0, 2.0, 30.0]);
+        assert_eq!(combined.destination_im(0).unwrap(), &[-0.5, 0.5, 3.0]);
+        assert_eq!(combined.destination_re(1).unwrap(), &[-7.0, 0.0, 9.0]);
+        assert_eq!(combined.destination_im(1).unwrap(), &[0.0, 0.0, 0.0]);
+        // One sign row serves every point; a group without selected patterns is zero.
+        let uniform: [&[f64]; 1] = [&b];
+        let combined = combine_companion_patterns(
+            &tile,
+            &[0, 1, 1],
+            &[0, 0, 1],
+            2,
+            &uniform,
+            &mut re,
+            &mut im,
+        )
+        .unwrap();
+        assert_eq!(combined.destination_re(0).unwrap(), &[1.0, 2.0, 3.0]);
+        assert_eq!(combined.destination_re(1).unwrap(), &[0.0, 0.0, 0.0]);
+        let wrong: [&[f64]; 2] = [&a, &b];
+        assert!(
+            combine_companion_patterns(&tile, &[0, 1, 1], &[0, 0, 1], 2, &wrong, &mut re, &mut im)
+                .is_err()
+        );
+    }
+
+    /// Per-lane scales equal uniform scales bitwise in every reducer: the same
+    /// product per point, only read from a slice.
+    #[test]
+    fn per_lane_scale_equals_uniform_scale_bitwise() {
+        let contractions = [
+            RecurrenceColorContraction::expanded_identity_for_runtime_test(),
+            crate::recurrence::klein_four_walsh_color_contraction_fixture(),
+            RecurrenceColorContraction::symmetric_group_s3_for_runtime_test((0..13).collect(), 13),
+        ];
+        let points = 5;
+        let scales = [0.75, -1.25, 3.0e-3, 2.5, -0.5];
+        for contraction in contractions {
+            let groups = contraction.local_group_count() as usize;
+            let destinations = (contraction.destination_count() as usize).max(groups);
+            let view = PrimaryLocalColorViewV1 {
+                auxiliary_destination_by_local_group: (0..groups as u32).collect(),
+                local_group_by_primary_destination: (0..destinations as u32)
+                    .map(|destination| {
+                        if (destination as usize) < groups {
+                            destination
+                        } else {
+                            DIRECT_NONE_U32
+                        }
+                    })
+                    .collect(),
+                sparse_entries: None,
+            };
+            let tile = PlaneTile {
+                planes: (0..destinations)
+                    .map(|destination| {
+                        (
+                            (0..points)
+                                .map(|point| {
+                                    ((destination * 7 + point * 3) % 11) as f64 / 3.0 - 1.5
+                                })
+                                .collect(),
+                            (0..points)
+                                .map(|point| ((destination * 5 + point) % 13) as f64 / 7.0 - 0.5)
+                                .collect(),
+                        )
+                    })
+                    .collect(),
+                points,
+            };
+            let run = |scale: LaneScale<'_>| {
+                let mut transform_re = vec![0.0; groups * points];
+                let mut transform_im = vec![0.0; groups * points];
+                let mut workspace = match contraction.runtime_reducer() {
+                    Some(RuntimeColorContractionReducer::SymmetricGroupFourier(reducer)) => {
+                        Some(reducer.workspace(points).unwrap())
+                    }
+                    _ => None,
+                };
+                let mut values = vec![0.0; points];
+                contract_primary_local_color_tile(
+                    &tile,
+                    &contraction,
+                    &view,
+                    scale,
+                    &mut transform_re,
+                    &mut transform_im,
+                    workspace.as_mut(),
+                    |point, value| values[point] += value,
+                )
+                .unwrap();
+                values
+            };
+            let per_lane = run(LaneScale::PerLane(&scales));
+            for (point, scale) in scales.iter().enumerate() {
+                let uniform = run(LaneScale::Uniform(*scale));
+                assert_eq!(per_lane[point].to_bits(), uniform[point].to_bits());
+            }
+        }
     }
 
     #[test]
@@ -5048,7 +7426,7 @@ mod replay_destination_helicity_tests {
                 &[1, 0, 2, 3],
                 &[0, 2, 3, 4],
                 reduction,
-                &ids.iter().map(|id| (*id).to_string()).collect(),
+                Some(&ids.iter().map(|id| (*id).to_string()).collect()),
             )
             .unwrap()
         };

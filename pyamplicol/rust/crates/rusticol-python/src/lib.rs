@@ -18,7 +18,8 @@ use pyo3::prelude::*;
 use pyo3::types::{PyAny, PyBool, PyBytes, PyDict, PyInt, PyList, PyTuple};
 use rusticol_core::__private::{
     build_recurrence_bootstrap_image_v1, compile_symbolica_program_to_plane_application_bytes,
-    evaluate_plane_application_bytes, symjit_host_cpu,
+    evaluate_plane_application_bytes, symjit_host_cpu, symjit_plane_code_builds,
+    symjit_plane_code_cache_len, symjit_reused_code_pages_selftest,
 };
 use rusticol_core::{
     ColorAccuracy, ColorComponent as CoreColorComponent, ModelParameter as CoreModelParameter,
@@ -613,6 +614,25 @@ impl Runtime {
         .map_err(python_error)
     }
 
+    /// Export a crossed flavour-union member of this loaded template.
+    #[pyo3(signature=(member, color_flows=None))]
+    fn export_recurrence_crossed_member_json(
+        &mut self,
+        py: Python<'_>,
+        member: String,
+        color_flows: Option<Vec<String>>,
+    ) -> PyResult<String> {
+        let _unlock = pyamplicol::unlock();
+        let runtime = SameThreadNativeRuntimeBorrow::new(&mut self.runtime);
+        py.detach(move || {
+            runtime.run(|runtime| {
+                runtime.export_recurrence_crossed_member_json(&member, color_flows.as_deref())
+            })
+        })
+        .and_then(|result| result)
+        .map_err(python_error)
+    }
+
     fn metadata_json(&self) -> PyResult<String> {
         let _unlock = pyamplicol::unlock();
         self.runtime.metadata_json().map_err(python_error)
@@ -801,6 +821,88 @@ impl Runtime {
         let result = PyList::new(py, values)?.into_any().unbind();
         self.emit_warnings(py)?;
         Ok(result)
+    }
+
+    /// Cached restricted replay programs (test hook).
+    fn _restricted_program_cache_len(&self) -> usize {
+        self.runtime.restricted_program_cache_len()
+    }
+
+    fn _restricted_program_builds(&self) -> usize {
+        self.runtime.restricted_program_builds()
+    }
+
+    /// Flavour-union assignments of a pattern-resolved template as JSON.
+    fn flavour_union_assignments_json(&self) -> PyResult<String> {
+        let _unlock = pyamplicol::unlock();
+        self.runtime
+            .flavour_union_assignments_json()
+            .map_err(python_error)
+    }
+
+    /// Pattern endpoint pairs `[[f, a], ...]` per pattern of a template, or None.
+    fn flavour_union_pattern_pairs(&self) -> Option<Vec<Vec<[u32; 2]>>> {
+        self.runtime
+            .flavour_union_pattern_pairs()
+            .map(<[Vec<[u32; 2]>]>::to_vec)
+    }
+
+    /// Id of `assignment` relabelled by a template slot symmetry (see the core docs).
+    fn relabel_assignment(&mut self, assignment: u32, permutation: Vec<usize>) -> PyResult<u32> {
+        let _unlock = pyamplicol::unlock();
+        self.runtime
+            .relabel_assignment(assignment, &permutation)
+            .map_err(python_error)
+    }
+
+    /// Flat values of `evaluate_assignments_f64_into` (momenta in template slot order).
+    #[pyo3(signature=(momenta, request_offsets, assignment_ids, *, helicity_by_point=None, color_flow_by_point=None, mode="total"))]
+    #[allow(clippy::too_many_arguments)]
+    fn evaluate_assignments(
+        &mut self,
+        py: Python<'_>,
+        momenta: &Bound<'_, PyAny>,
+        request_offsets: Vec<usize>,
+        assignment_ids: Vec<u32>,
+        helicity_by_point: Option<Vec<u32>>,
+        color_flow_by_point: Option<Vec<u32>>,
+        mode: &str,
+    ) -> PyResult<Py<PyAny>> {
+        let _unlock = pyamplicol::unlock();
+        let mode = match mode {
+            "total" => rusticol_core::AssignmentOutputMode::Total,
+            "helicity" => rusticol_core::AssignmentOutputMode::PerHelicity,
+            "helicity-flow" => rusticol_core::AssignmentOutputMode::PerHelicityFlow,
+            other => {
+                return Err(PyValueError::new_err(format!(
+                    "unknown assignment output mode {other:?}; use total, helicity or helicity-flow"
+                )));
+            }
+        };
+        let momenta = parse_f64_momenta(momenta, self.runtime.external_count())?;
+        let point_count = momenta.point_count();
+        let physics = self.runtime.process_physics().map_err(python_error)?;
+        let width = match mode {
+            rusticol_core::AssignmentOutputMode::Total => 1,
+            rusticol_core::AssignmentOutputMode::PerHelicity => physics.helicities.len(),
+            rusticol_core::AssignmentOutputMode::PerHelicityFlow => {
+                physics.helicities.len() * physics.color_components.len()
+            }
+        };
+        let mut values = vec![0.0; assignment_ids.len() * width];
+        self.runtime
+            .evaluate_assignments_f64_into(
+                momenta.as_slice(),
+                point_count,
+                &request_offsets,
+                &assignment_ids,
+                helicity_by_point.as_deref(),
+                color_flow_by_point.as_deref(),
+                mode,
+                &mut values,
+            )
+            .map_err(python_error)?;
+        Ok(PyList::new(py, values)?.into_any().unbind())
     }
 
     /// Amplitude and squared coupling-order axes as compact JSON.
@@ -1861,6 +1963,33 @@ fn _symjit_host_cpu() -> (Vec<&'static str>, bool) {
     symjit_host_cpu()
 }
 
+/// The distinct SymJIT P-kernel applications compiled in this process (one
+/// copy per distinct application, shared by every load).
+#[pyfunction]
+fn _symjit_plane_code_cache_len() -> usize {
+    let _unlock = pyamplicol::unlock();
+    symjit_plane_code_cache_len()
+}
+
+/// The SymJIT P-kernel builds started in this process (one per distinct
+/// application, whatever the concurrency of the loads).
+#[pyfunction]
+fn _symjit_plane_code_builds() -> usize {
+    let _unlock = pyamplicol::unlock();
+    symjit_plane_code_builds()
+}
+
+/// `rounds` SymJIT kernels compiled, executed and dropped outside the kernel
+/// cache, alternating four shapes, each value compared bit for bit:
+/// `(rounds, reused)`, `reused` = the kernels that ran at an address an
+/// earlier, executed and dropped kernel had used. Raises when a value differs
+/// or when no reuse was observed.
+#[pyfunction]
+fn _symjit_reused_code_pages_selftest(rounds: usize) -> PyResult<(usize, usize)> {
+    let _unlock = pyamplicol::unlock();
+    symjit_reused_code_pages_selftest(rounds).map_err(python_error)
+}
+
 #[pyfunction]
 fn _build_recurrence_bootstrap_v1(
     py: Python<'_>,
@@ -2427,6 +2556,10 @@ fn _rusticol(module: &Bound<'_, PyModule>) -> PyResult<()> {
     _loop_reduction::register(&loop_module)?;
     module.add_submodule(&loop_module)?;
     module.add("RusticolError", module.py().get_type::<RusticolError>())?;
+    module.add(
+        "MAX_RELABELLED_ASSIGNMENTS",
+        rusticol_core::MAX_RELABELLED_ASSIGNMENTS,
+    )?;
     module.add("ArtifactError", module.py().get_type::<ArtifactError>())?;
     module.add(
         "CompatibilityError",
@@ -2463,6 +2596,12 @@ fn _rusticol(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     module.add_function(wrap_pyfunction!(_symjit_host_cpu, module)?)?;
+    module.add_function(wrap_pyfunction!(_symjit_plane_code_cache_len, module)?)?;
+    module.add_function(wrap_pyfunction!(_symjit_plane_code_builds, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        _symjit_reused_code_pages_selftest,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(_build_recurrence_bootstrap_v1, module)?)?;
     module.add_function(wrap_pyfunction!(_eager_direct_descriptor_v1, module)?)?;
     module.add_function(wrap_pyfunction!(_load_eager_reduction_groups_v1, module)?)?;
@@ -2569,7 +2708,7 @@ mod tests {
     #[test]
     fn process_physics_maps_the_canonical_python_metadata_fields() {
         let mut physics = CoreProcessPhysics {
-            schema_version: 1,
+            schema_version: rusticol_core::RUNTIME_PHYSICS_SCHEMA_VERSION,
             kind: "pyamplicol-resolved-physics".to_string(),
             process_id: "p0".to_string(),
             process: "d d~ > z".to_string(),

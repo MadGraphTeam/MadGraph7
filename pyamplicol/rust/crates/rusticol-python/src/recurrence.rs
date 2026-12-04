@@ -17,13 +17,14 @@ use rusticol_core::recurrence::{
     AuthenticatedRecurrenceBuilderInput, CLOSURE_TARGET_DOMAIN_PROOF_KIND, CheckedTableRange,
     DIRECT_NONE_U32, DirectExecutorRole, DirectRecurrencePlan, DirectRecurrenceRuntimeOptions,
     DirectSelectorWorkSummary, PreparedDirectExecutorBinding, PreparedDirectExecutorCatalog,
-    RECURRENCE_BUILDER_INPUT_ABI, RECURRENCE_CONTRACTED_COLOR_CAPABILITY,
-    RECURRENCE_DIRECT_PLAN_ABI, RECURRENCE_DIRECT_RUNTIME_CAPABILITY,
-    RECURRENCE_DIRECT_RUNTIME_LAYOUT_ABI, RECURRENCE_DIRECT_SCHEDULE_MEMBER,
-    RECURRENCE_DIRECT_TEMPLATE_ABI, RECURRENCE_LC_COLOR_CAPABILITY, RecurrenceBuildProgress,
-    RecurrenceGenerationTelemetry, RecurrenceRelationDiscoveryMode,
-    RecurrenceRelationDiscoveryOptions, RecurrenceRelationDiscoveryReport, RecurrenceStrategy,
-    SemanticDigest, authenticate_recurrence_numerical_relation_provenance, checked_usize,
+    QED_ORDER_WEIGHTED_NORMALIZATION_CONVENTION, RECURRENCE_BUILDER_INPUT_ABI,
+    RECURRENCE_CONTRACTED_COLOR_CAPABILITY, RECURRENCE_DIRECT_PLAN_ABI,
+    RECURRENCE_DIRECT_RUNTIME_CAPABILITY, RECURRENCE_DIRECT_RUNTIME_LAYOUT_ABI,
+    RECURRENCE_DIRECT_SCHEDULE_MEMBER, RECURRENCE_DIRECT_TEMPLATE_ABI,
+    RECURRENCE_LC_COLOR_CAPABILITY, RecurrenceBuildProgress, RecurrenceGenerationTelemetry,
+    RecurrenceRelationDiscoveryMode, RecurrenceRelationDiscoveryOptions,
+    RecurrenceRelationDiscoveryReport, RecurrenceStrategy, SemanticDigest,
+    authenticate_recurrence_numerical_relation_provenance, checked_usize,
     lower_recurrence_direct_plan_v2, lower_recurrence_direct_plan_v2_with_helicity_dispatch,
     lower_recurrence_direct_plan_v2_with_relation_discovery,
     write_recurrence_direct_plan_pacbin_with_projection_certificate,
@@ -47,6 +48,7 @@ use serde_json::{Map as JsonMap, Value as JsonValue};
 use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use crate::python_error;
@@ -106,6 +108,50 @@ struct ColumnSpec {
 struct TableSpec {
     name: &'static str,
     columns: &'static [ColumnSpec],
+}
+
+/// Tables of the builder input that are written only when non-empty: a
+/// producer omits them for every input without the corresponding structure,
+/// which keeps those inputs (and their digests) byte-identical to the
+/// inventory before the table existed.
+const OPTIONAL_TABLE_NAMES: &[&str] = &["lc_closed_traces"];
+
+fn is_optional_table(name: &str) -> bool {
+    OPTIONAL_TABLE_NAMES.contains(&name)
+}
+
+/// The table specifications matched by the given ordered table names: every
+/// required table in inventory order, optional tables only when present.
+fn matched_table_specs(names: &[String]) -> Result<Vec<&'static TableSpec>, String> {
+    let mut specs = Vec::with_capacity(names.len());
+    let mut names = names.iter().peekable();
+    for spec in TABLE_SPECS {
+        match names.peek() {
+            Some(name) if name.as_str() == spec.name => {
+                names.next();
+                specs.push(spec);
+            }
+            _ if is_optional_table(spec.name) => {}
+            Some(name) => {
+                return Err(format!(
+                    "recurrence builder table inventory mismatch: found {name:?}, expected {:?}",
+                    spec.name
+                ));
+            }
+            None => {
+                return Err(format!(
+                    "recurrence builder table inventory lacks {:?}",
+                    spec.name
+                ));
+            }
+        }
+    }
+    if let Some(name) = names.next() {
+        return Err(format!(
+            "recurrence builder table inventory has an unexpected or misplaced table {name:?}"
+        ));
+    }
+    Ok(specs)
 }
 
 const fn column(name: &'static str, kind: PrimitiveKind) -> ColumnSpec {
@@ -205,6 +251,14 @@ const TABLE_SPECS: &[TableSpec] = &[
         columns: &[
             column("role_string_id", PrimitiveKind::U32),
             column("digest_id", PrimitiveKind::U32),
+        ],
+    },
+    TableSpec {
+        name: "lc_closed_traces",
+        columns: &[
+            column("sector_id", PrimitiveKind::U32),
+            column("ordinal", PrimitiveKind::U32),
+            column("adjoint_sequence_id", PrimitiveKind::U32),
         ],
     },
     TableSpec {
@@ -859,7 +913,8 @@ struct NativeDirectLoweringResult {
     direct_executor_count: u32,
     prepared_kernel_count: usize,
     resolved_helicities: Vec<Vec<i32>>,
-    amplitude_destinations: Vec<(u32, Option<u32>)>,
+    /// (sector, helicity, pattern); the pattern exists only for flavour-union templates.
+    amplitude_destinations: Vec<(u32, Option<u32>, Option<u32>)>,
     closure_target_domain_certificate: Option<NativeClosureTargetDomainCertificate>,
     selector_work: Vec<(DirectSelectorWorkSummary, u64)>,
     relation_discovery: Option<RecurrenceRelationDiscoveryReport>,
@@ -2112,7 +2167,13 @@ fn lower_recurrence_direct(
     let semantic_construction_seconds = semantic_started.elapsed().as_secs_f64();
 
     let direct_lowering_started = Instant::now();
-    let runtime_options = DirectRecurrenceRuntimeOptions::new(point_tile_size, workspace_mib)?;
+    // A QED-order-weighted normalization weighs closures by their QED order at
+    // run time, so their exact factors are interned per QED order.
+    let runtime_options = DirectRecurrenceRuntimeOptions::new(point_tile_size, workspace_mib)?
+        .with_closure_factors_by_qed_order(
+            authenticated.process().normalization_convention()?
+                == QED_ORDER_WEIGHTED_NORMALIZATION_CONVENTION,
+        );
     if let Some(evidence) = relation_discovery.numerical_evidence.as_ref() {
         let baseline_plan = lower_recurrence_direct_plan_v2(
             &program,
@@ -2157,6 +2218,7 @@ fn lower_recurrence_direct(
     let direct_lowering_seconds = direct_lowering_started.elapsed().as_secs_f64();
 
     let resolved_helicities = resolved_helicities_from_direct_plan(&plan)?;
+    let destination_patterns = &plan.destination_patterns().destination_patterns;
     let amplitude_destinations = plan
         .amplitude_destinations()
         .iter()
@@ -2165,6 +2227,7 @@ fn lower_recurrence_direct(
                 destination.target_sector_id,
                 (destination.target_helicity_id_or_sentinel != DIRECT_NONE_U32)
                     .then_some(destination.target_helicity_id_or_sentinel),
+                destination_patterns.get(destination.id as usize).copied(),
             )
         })
         .collect();
@@ -2329,7 +2392,56 @@ pub(super) fn canonical_json_sha256(value: &JsonValue, context: &str) -> Rustico
     )?)))
 }
 
+type DirectCatalogCacheKey = ([u8; 32], SemanticDigest, SemanticDigest, SemanticDigest);
+type DirectCatalogCacheEntry = (
+    DirectCatalogCacheKey,
+    Arc<AuthenticatedDirectTemplateCatalog>,
+);
+
+// Authenticated catalogs by (SHA-256 of the JSON, expected digests): every lowering of a
+// model passes the same catalog, so it is parsed once per process (a few recent entries).
+static DIRECT_CATALOG_CACHE: Mutex<Vec<DirectCatalogCacheEntry>> = Mutex::new(Vec::new());
+const DIRECT_CATALOG_CACHE_ENTRIES: usize = 4;
+
 fn parse_direct_template_catalog(
+    bytes: &[u8],
+    expected_pack_digest: SemanticDigest,
+    expected_template_catalog_digest: SemanticDigest,
+    expected_compiled_model_digest: SemanticDigest,
+) -> RusticolResult<Arc<AuthenticatedDirectTemplateCatalog>> {
+    let key: DirectCatalogCacheKey = (
+        Sha256::digest(bytes).into(),
+        expected_pack_digest,
+        expected_template_catalog_digest,
+        expected_compiled_model_digest,
+    );
+    {
+        let cache = DIRECT_CATALOG_CACHE
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, catalog)) = cache.iter().find(|(cached, _)| *cached == key) {
+            return Ok(Arc::clone(catalog));
+        }
+    }
+    let catalog = Arc::new(parse_direct_template_catalog_uncached(
+        bytes,
+        expected_pack_digest,
+        expected_template_catalog_digest,
+        expected_compiled_model_digest,
+    )?);
+    let mut cache = DIRECT_CATALOG_CACHE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    if !cache.iter().any(|(cached, _)| *cached == key) {
+        if cache.len() == DIRECT_CATALOG_CACHE_ENTRIES {
+            cache.remove(0);
+        }
+        cache.push((key, Arc::clone(&catalog)));
+    }
+    Ok(catalog)
+}
+
+fn parse_direct_template_catalog_uncached(
     bytes: &[u8],
     expected_pack_digest: SemanticDigest,
     expected_template_catalog_digest: SemanticDigest,
@@ -3699,7 +3811,14 @@ fn direct_lowering_mapping(
 
     result.set_item("inspection_summary", inspection)?;
     result.set_item("resolved_helicities", native.resolved_helicities)?;
-    result.set_item("amplitude_destinations", native.amplitude_destinations)?;
+    let destinations = PyList::empty(py);
+    for (sector, helicity, pattern) in native.amplitude_destinations {
+        match pattern {
+            None => destinations.append((sector, helicity))?,
+            Some(pattern) => destinations.append((sector, helicity, pattern))?,
+        }
+    }
+    result.set_item("amplitude_destinations", destinations)?;
     if let Some(certificate) = native.closure_target_domain_certificate.as_ref() {
         let metadata = PyDict::new(py);
         metadata.set_item("proof_kind", CLOSURE_TARGET_DOMAIN_PROOF_KIND)?;
@@ -4034,24 +4153,16 @@ fn parse_input(input: &Bound<'_, PyAny>) -> PyResult<OwnedInput> {
     validate_sha256_text(&declared_digest, "recurrence builder input digest")?;
 
     let table_objects = iterable_attribute(input, "tables", "recurrence builder tables")?;
-    if table_objects.len() != TABLE_SPECS.len() {
-        return Err(PyValueError::new_err(format!(
-            "recurrence builder table inventory has {} tables, expected {}",
-            table_objects.len(),
-            TABLE_SPECS.len()
-        )));
-    }
+    let table_names = table_objects
+        .iter()
+        .map(|table_object| required_nonempty_string(table_object, "name", "table name"))
+        .collect::<PyResult<Vec<_>>>()?;
+    let specs = matched_table_specs(&table_names).map_err(PyValueError::new_err)?;
 
-    let mut tables = Vec::with_capacity(TABLE_SPECS.len());
+    let mut tables = Vec::with_capacity(specs.len());
     let mut table_by_name = BTreeMap::new();
-    for (table_object, spec) in table_objects.into_iter().zip(TABLE_SPECS) {
+    for (table_object, spec) in table_objects.into_iter().zip(specs) {
         let table_name = required_nonempty_string(&table_object, "name", "table name")?;
-        if table_name != spec.name {
-            return Err(PyValueError::new_err(format!(
-                "recurrence builder table inventory mismatch: found {table_name:?}, expected {:?}",
-                spec.name
-            )));
-        }
         let row_count = table_object
             .getattr("row_count")?
             .extract::<u64>()
@@ -4060,6 +4171,11 @@ fn parse_input(input: &Bound<'_, PyAny>) -> PyResult<OwnedInput> {
                     "recurrence builder table {table_name:?} row_count must be u64"
                 ))
             })?;
+        if row_count == 0 && is_optional_table(spec.name) {
+            return Err(PyValueError::new_err(format!(
+                "optional recurrence builder table {table_name:?} must be omitted when empty"
+            )));
+        }
         let column_objects = iterable_attribute(
             &table_object,
             "columns",
@@ -4558,6 +4674,17 @@ fn decode_process_input(
             digest_id: input.u32("header_digests", "digest_id")?[row],
         })
     })?;
+    let lc_closed_traces = if input.table_by_name.contains_key("lc_closed_traces") {
+        decode_process_rows(input, "lc_closed_traces", |row| {
+            Ok(process::ProcessLCClosedTraceRow {
+                sector_id: input.u32("lc_closed_traces", "sector_id")?[row],
+                ordinal: input.u32("lc_closed_traces", "ordinal")?[row],
+                adjoint_sequence_id: input.u32("lc_closed_traces", "adjoint_sequence_id")?[row],
+            })
+        })?
+    } else {
+        Vec::new()
+    };
     let lc_open_strings = decode_process_rows(input, "lc_open_strings", |row| {
         Ok(process::ProcessLCOpenStringRow {
             sector_id: input.u32("lc_open_strings", "sector_id")?[row],
@@ -4699,6 +4826,7 @@ fn decode_process_input(
         external_legs,
         header,
         header_digests,
+        lc_closed_traces,
         lc_open_strings,
         normalization,
         parameter_projection,
@@ -5483,12 +5611,14 @@ fn validate_inventory(input: &OwnedInput) -> RusticolResult<()> {
             input.abi, RECURRENCE_BUILDER_INPUT_ABI
         )));
     }
-    if input.tables.len() != TABLE_SPECS.len() {
-        return Err(invalid(
-            "recurrence builder table inventory changed after extraction",
-        ));
-    }
-    for (table, spec) in input.tables.iter().zip(TABLE_SPECS) {
+    let names = input
+        .tables
+        .iter()
+        .map(|table| table.name.clone())
+        .collect::<Vec<_>>();
+    let specs = matched_table_specs(&names)
+        .map_err(|_| invalid("recurrence builder table inventory changed after extraction"))?;
+    for (table, spec) in input.tables.iter().zip(specs) {
         if table.name != spec.name || table.columns.len() != spec.columns.len() {
             return Err(invalid(format!(
                 "recurrence builder table {:?} schema changed after extraction",
@@ -5789,6 +5919,8 @@ mod direct_binding_tests {
     fn canonical_catalog_authenticates_dense_role_binding() {
         let (bytes, pack, semantic, model) = canonical_direct_catalog();
         let parsed = parse_direct_template_catalog(&bytes, pack, semantic, model).unwrap();
+        let again = parse_direct_template_catalog(&bytes, pack, semantic, model).unwrap();
+        assert!(Arc::ptr_eq(&parsed, &again));
 
         assert_eq!(parsed.catalog.direct_executor_count(), 1);
         assert_eq!(

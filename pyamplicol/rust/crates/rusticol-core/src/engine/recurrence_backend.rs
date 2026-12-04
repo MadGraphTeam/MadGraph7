@@ -36,9 +36,9 @@ use crate::recurrence::direct_backend::{
     DirectUnionSourceDispatchHandle,
 };
 use crate::recurrence::on_the_fly::{
-    OnTheFlyBoundUnionSourceProgram, OnTheFlyExecutorKeyV1, OnTheFlyPreparedExecutorResolver,
-    OnTheFlyProcessSeedV1, OnTheFlySelectedQueryTraceV1, OnTheFlyStructuralTraceV1,
-    OnTheFlyUnionSourceBindingView, ResolvedOnTheFlyExecutor,
+    OnTheFlyBoundLaneSourceProgram, OnTheFlyBoundUnionSourceProgram, OnTheFlyExecutorKeyV1,
+    OnTheFlyPreparedExecutorResolver, OnTheFlyProcessSeedV1, OnTheFlySelectedQueryTraceV1,
+    OnTheFlyStructuralTraceV1, OnTheFlyUnionSourceBindingView, ResolvedOnTheFlyExecutor,
     authenticated_prepared_executor_binding,
 };
 use crate::recurrence::template::ValidatedRecurrenceTemplateInput;
@@ -166,6 +166,16 @@ impl NativeOnTheFlyPreparedExecutorResolver {
         self.pending_resolved.as_ref().unwrap_or(&self.resolved)
     }
 
+    /// A resolver of its own over the same prepared executor pool, with its
+    /// own source binding, for a second query-family executor.
+    pub(super) fn sibling(
+        &self,
+        source_domains: Vec<DirectSourceDispatchDomainSpec>,
+    ) -> RusticolResult<Self> {
+        let sources = self.pool.bind_source_domains(source_domains)?;
+        Ok(Rc::clone(&self.pool).into_shared_on_the_fly_resolver(sources))
+    }
+
     pub(super) fn semantic_executor_binding_count(&self) -> RusticolResult<u32> {
         u32::try_from(self.effective_resolved().len()).map_err(|_| {
             RusticolError::integrity("on-the-fly semantic executor binding count exceeds u32")
@@ -287,6 +297,10 @@ impl NativeRecurrenceDirectExecutorBackend {
 }
 
 impl NativeRecurrencePreparedExecutorPool {
+    pub(super) fn backend_name(&self) -> &str {
+        &self.summary.backend
+    }
+
     pub(super) fn validate_model_identities(
         &self,
         compiled_model_digest: &str,
@@ -1315,6 +1329,16 @@ impl OnTheFlySourceDomainBinding {
             })?
             .bind_union_program(view)
     }
+
+    fn bind_union_lane_source_program(
+        &self,
+        views: &[Option<OnTheFlyUnionSourceBindingView<'_>>],
+    ) -> RusticolResult<Option<Box<dyn OnTheFlyBoundLaneSourceProgram>>> {
+        self.source
+            .as_ref()
+            .map(|source| source.bind_union_lane_program(views))
+            .transpose()
+    }
 }
 
 impl OnTheFlyPreparedExecutorResolver for NativeOnTheFlyPreparedExecutorResolver {
@@ -1348,6 +1372,13 @@ impl OnTheFlyPreparedExecutorResolver for NativeOnTheFlyPreparedExecutorResolver
         view: OnTheFlyUnionSourceBindingView<'_>,
     ) -> RusticolResult<Box<dyn OnTheFlyBoundUnionSourceProgram>> {
         self.sources.bind_union_source_program(view)
+    }
+
+    fn bind_union_lane_source_program(
+        &self,
+        views: &[Option<OnTheFlyUnionSourceBindingView<'_>>],
+    ) -> RusticolResult<Option<Box<dyn OnTheFlyBoundLaneSourceProgram>>> {
+        self.sources.bind_union_lane_source_program(views)
     }
 
     fn union_source_packed_singleton_capable(&self) -> bool {

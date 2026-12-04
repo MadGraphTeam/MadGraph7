@@ -29,6 +29,7 @@ from pyamplicol.api.results import ResolvedEvaluation
 from pyamplicol.artifacts import load_manifest
 from pyamplicol.artifacts.manifest import ArtifactPayloads
 from pyamplicol.artifacts.security import normalize_relative_path
+from pyamplicol.config.errors import SymbolTableError
 from pyamplicol.runtime._color_topology_exact import (
     apply_exact_color_replay_input_mapping,
     parse_exact_color_topology_replay,
@@ -213,6 +214,54 @@ def _sqrt(value: Decimal, context: str) -> Decimal:
     return value.sqrt()
 
 
+# A leg whose transverse momentum is at most 2^-500 of its scale (|p| of a
+# massive, |E| of a massless leg) is on the axis: its sources take the
+# on-axis branch, in every carrier (binary64, double-double, MPFR and these
+# exact sources decide alike). Above it pT and pT² keep the normal binary64
+# range for any physical scale, so no carrier's reciprocal overflows; below
+# it the previous release's sources found the cancelling sum exactly zero.
+_LIGHT_CONE_AXIS_TILT2 = Decimal(2) ** -1000
+
+
+def _on_the_axis(pt2: Decimal, scale: Decimal) -> bool:
+    """Whether ``sqrt(pt2) <= 2^-500 scale`` (`_LIGHT_CONE_AXIS_TILT2`)."""
+
+    return pt2 <= scale * scale * _LIGHT_CONE_AXIS_TILT2
+
+
+def _light_cone_sum(pp: Decimal, signed_pz: Decimal, pt2: Decimal) -> Decimal:
+    """``|p| + pz`` of a three-momentum with ``|p|² = pt2 + pz²``, without
+    the cancellation near the -z axis: for ``pz < 0`` the identity
+    ``|p| + pz = pt2 / (|p| - pz)`` (``|p|`` is a rounded square root, so
+    the direct sum keeps only the digits of ``|p|`` beyond ``|pz|``); zero
+    on the axis (`_on_the_axis`)."""
+
+    if signed_pz >= 0:
+        return pp + signed_pz
+    if _on_the_axis(pt2, pp):
+        return pp * 0
+    return pt2 / (pp - signed_pz)
+
+
+def _massless_light_cone(
+    energy: Decimal, px: Decimal, py: Decimal, pz: Decimal
+) -> Decimal:
+    """``E + pz`` of a massless momentum, without the cancellation near the
+    -z axis (``E`` and ``pz`` of opposite signs): there the on-shell identity
+    ``E + pz = pT² / (E - pz)``. The direct sum depends on the point's
+    residual ``p²`` (zero only to the carrier's precision, also after the
+    kinematics improvement) amplified by ``E² / pT²``, which a beam whose
+    transverse momentum is a rounding residue makes arbitrarily large. Zero
+    on the axis (`_on_the_axis`)."""
+
+    if energy * pz >= 0:
+        return energy + pz
+    pt2 = px * px + py * py
+    if _on_the_axis(pt2, energy):
+        return energy * 0
+    return pt2 / (energy - pz)
+
+
 def _fortran_sign(value: Decimal, sign_source: Decimal) -> Decimal:
     return abs(value) if sign_source >= 0 else -abs(value)
 
@@ -304,7 +353,10 @@ class _ExactEvaluator:
             normalized_state_path = normalize_relative_path(state_path)
             path = root / normalized_state_path
         try:
-            from symbolica import Evaluator
+            # The package's availability (its evaluator is loaded below).
+            from symbolica import Evaluator  # noqa: F401
+
+            from pyamplicol._internal.physics.reservation import load_state
         except ImportError as exc:
             raise DependencyError(
                 "precision above 16 requires the Symbolica Python package; "
@@ -327,8 +379,10 @@ class _ExactEvaluator:
                 raise ArtifactError("evaluator state has no valid input length")
             return cls(
                 input_len=raw_leaf_input_len,
-                evaluator=Evaluator.load(state),
+                evaluator=load_state(state),
             )
+        except SymbolTableError:
+            raise
         except Exception as exc:
             if isinstance(exc, ArtifactError):
                 raise
@@ -356,6 +410,8 @@ class _ExactEvaluator:
         if self.evaluator is not None:
             try:
                 result = self.evaluator.evaluate_complex_with_prec(values, precision)
+            except SymbolTableError:
+                raise
             except Exception as exc:
                 raise EvaluationError(
                     f"Symbolica high-precision evaluator failed: {exc}"
@@ -396,6 +452,10 @@ class _ExactExpressionEvaluator:
     def __init__(self, expressions: Sequence[str], parameters: Sequence[str]) -> None:
         from symbolica import E
 
+        from pyamplicol._internal.physics.reservation import reserve
+
+        # Parsing creates Symbolica symbols: after the aligned blocks.
+        reserve()
         self.input_len = len(parameters)
         self._expressions = tuple(E(value) for value in expressions)
         self._parameters = tuple(E(value) for value in parameters)
@@ -423,6 +483,8 @@ class _ExactExpressionEvaluator:
                 )
                 for expression in self._expressions
             )
+        except SymbolTableError:
+            raise
         except Exception as exc:
             raise EvaluationError(f"exact parameter derivation failed: {exc}") from exc
         return tuple(
@@ -455,6 +517,8 @@ class _ExactExpressionEvaluator:
                 ).to_decimal_tuple()
                 for expression in self._expressions
             )
+        except SymbolTableError:
+            raise
         except Exception as exc:
             raise EvaluationError(
                 f"double-double parameter derivation failed: {exc}"
@@ -729,6 +793,318 @@ class SymbolicaExactExecutor:
             color_ids=color_ids,
             color_accuracy=cast(Any, str(self._physics["color_accuracy"])),
         )
+
+    def evaluate_orders(
+        self,
+        momenta: Momenta,
+        *,
+        helicities: Sequence[str] | None,
+        color_flows: Sequence[str] | None,
+        precision: int,
+    ) -> tuple[ResolvedEvaluation, tuple[tuple[Decimal, ...], ...]]:
+        """Resolved totals and squared coupling-order partials.
+
+        The resolved values are those of :meth:`evaluate_resolved`; the
+        partials (``[point][squared order]``, the native catalogue's order)
+        are the bilinear reduction of the amplitude roots of every ordered
+        component pair, from the amplitude-root orders the compiled process
+        records (``physics.json`` extension ``amplitude_orders``).
+        """
+
+        resolved = self.evaluate_resolved(
+            momenta,
+            helicities=helicities,
+            color_flows=color_flows,
+            precision=precision,
+        )
+        orders = _compiled_amplitude_orders(self._representative_physics)
+        if len(orders.squared) == 1:
+            # One amplitude component: its one partial is the total.
+            return resolved, tuple(
+                (cast(Decimal, total),) for total in resolved.total()
+            )
+        # The helicity-sum execution, when there is one, serves every global
+        # selection through its resolved reduction (as natively).
+        self._activate_execution(None)
+        execution_name = (
+            "helicity_sum"
+            if self._execution is getattr(self, "_helicity_sum_execution", None)
+            else "primary"
+        )
+        root_components = orders.executions.get(execution_name)
+        if root_components is None:
+            raise ArtifactError(
+                "compiled amplitude coupling orders omit the "
+                f"{execution_name} execution"
+            )
+        working_precision = _working_precision(precision)
+        points = _prepare_points(momenta, self._physics, self._permutation)
+        state_payload = _runtime_state(self._native_runtime)
+        parameters = tuple(
+            _decimal(value, "runtime model parameter")
+            for value in state_payload["model_parameter_values"]
+        )
+        self._load_evaluators()
+        with localcontext() as context:
+            context.prec = working_precision
+            context.rounding = ROUND_HALF_EVEN
+            if self._color_replay is not None:
+                self._color_replay = parse_exact_color_topology_replay(
+                    self._execution, self._physics, self._permutation
+                )
+            parameters = self._derive_model_parameters(parameters, working_precision)
+            normalization = exact_normalization(
+                self._physics,
+                parameters,
+                working_precision,
+                cast(
+                    Any, self._execution["runtime_schema"].get("model_parameters", ())
+                ),
+            )
+            if self._lc_replay is not None:
+                evaluation_points = tuple(
+                    _apply_lc_replay_input_mapping(point, entry.input_mapping)
+                    for entry in self._lc_replay.entries
+                    for point in points
+                )
+            elif self._color_replay is not None:
+                evaluation_points = tuple(
+                    apply_exact_color_replay_input_mapping(point, mapping.input_mapping)
+                    for mapping in self._color_replay.mappings
+                    for point in points
+                )
+            else:
+                evaluation_points = points
+            if self._helicity_plan is not None:
+                partials = self._order_partials_helicity_quotient(
+                    evaluation_points,
+                    len(points),
+                    parameters,
+                    normalization,
+                    working_precision,
+                    helicities,
+                    color_flows,
+                    orders,
+                    root_components,
+                )
+                with localcontext() as context:
+                    context.prec = precision
+                    context.rounding = ROUND_HALF_EVEN
+                    rounded = tuple(
+                        tuple(+value for value in point) for point in partials
+                    )
+                self._check_partials(momenta, resolved, rounded, precision)
+                return resolved, rounded
+            amplitudes = tuple(
+                self._evaluate_point(point, parameters, working_precision)
+                for point in evaluation_points
+            )
+            if any(len(values) != len(root_components) for values in amplitudes):
+                raise ArtifactError(
+                    "compiled amplitude coupling orders do not match the "
+                    "amplitude stage"
+                )
+            masked = tuple(
+                tuple(
+                    tuple(
+                        value if component == wanted else (_ZERO, _ZERO)
+                        for value, component in zip(
+                            values, root_components, strict=True
+                        )
+                    )
+                    for values in amplitudes
+                )
+                for wanted in range(len(orders.components))
+            )
+            partials = [[_ZERO for _ in orders.squared] for _ in points]
+            for column, pairs in enumerate(orders.squared):
+                for left, right in pairs:
+                    if self._color_replay is not None:
+                        values, _, _ = reduce_exact_color_topology_replay(
+                            masked[left],
+                            self._color_replay,
+                            len(points),
+                            normalization,
+                            helicities,
+                            color_flows,
+                            right_amplitudes=masked[right],
+                        )
+                    else:
+                        values, helicity_ids, color_ids = _reduce_resolved(
+                            masked[left],
+                            self._execution,
+                            self._physics,
+                            normalization,
+                            helicities if self._lc_replay is None else None,
+                            color_flows if self._lc_replay is None else None,
+                            right_amplitudes=masked[right],
+                        )
+                        if self._lc_replay is not None:
+                            values, _, _ = _apply_lc_replay_resolved(
+                                values,
+                                self._lc_replay,
+                                len(points),
+                                helicity_ids,
+                                color_ids,
+                                helicities,
+                                color_flows,
+                            )
+                    for point_index, point_values in enumerate(values):
+                        for colors in point_values:
+                            for value in colors:
+                                partials[point_index][column] += value
+        with localcontext() as context:
+            context.prec = precision
+            context.rounding = ROUND_HALF_EVEN
+            rounded = tuple(tuple(+value for value in point) for point in partials)
+        self._check_partials(momenta, resolved, rounded, precision)
+        return resolved, rounded
+
+    def _check_partials(
+        self,
+        momenta: Momenta,
+        resolved: ResolvedEvaluation,
+        partials: tuple[tuple[Decimal, ...], ...],
+        precision: int,
+    ) -> None:
+        """``_check_partials_sum_to_totals`` of a selection; where the
+        selection's own magnitudes do not bound the difference (a physical
+        zero), again against the inclusive value of each point, evaluated
+        only then."""
+
+        try:
+            _check_partials_sum_to_totals(resolved.total(), partials)
+        except ArtifactError:
+            inclusive = self.evaluate_resolved(
+                momenta, helicities=None, color_flows=None, precision=precision
+            ).total()
+            _check_partials_sum_to_totals(resolved.total(), partials, inclusive)
+
+    def _order_partials_helicity_quotient(
+        self,
+        evaluation_points: Sequence[
+            tuple[tuple[Decimal, Decimal, Decimal, Decimal], ...]
+        ],
+        point_count: int,
+        model_parameters: tuple[Decimal, ...],
+        normalization: Decimal,
+        precision: int,
+        selected_helicities: Sequence[str] | None,
+        selected_colors: Sequence[str] | None,
+        orders: _CompiledAmplitudeOrders,
+        root_components: Sequence[int],
+    ) -> list[list[Decimal]]:
+        """:meth:`_evaluate_helicity_quotient` per squared order: every
+        physical helicity's materialized schedule (source states, root
+        factors), its amplitudes evaluated once and reduced as the bilinear
+        form of every ordered component pair; LC topology replay as in
+        :meth:`evaluate_resolved`."""
+
+        assert self._helicity_plan is not None
+        helicities = cast(Sequence[Mapping[str, object]], self._physics["helicities"])
+        colors = cast(Sequence[Mapping[str, object]], self._physics["color_components"])
+        helicity_ids = tuple(str(item["id"]) for item in helicities)
+        color_ids = tuple(str(item["id"]) for item in colors)
+        local_helicities = selected_helicities if self._lc_replay is None else None
+        local_colors = selected_colors if self._lc_replay is None else None
+        selected_h = _selected_indices(helicity_ids, local_helicities, "helicity")
+        selected_c = _selected_indices(color_ids, local_colors, "color component")
+        if str(self._physics["color_accuracy"]) != "lc" and local_colors is not None:
+            raise EvaluationError(
+                "LC color-flow selection is unavailable for NLC/full artifacts"
+            )
+        requested = set(selected_h)
+        component_count = len(orders.components)
+
+        def masked(
+            values: tuple[_ComplexDecimal, ...], wanted: int
+        ) -> tuple[_ComplexDecimal, ...]:
+            if len(values) != len(root_components):
+                raise ArtifactError(
+                    "compiled amplitude coupling orders do not match the "
+                    "amplitude stage"
+                )
+            return tuple(
+                value if component == wanted else (_ZERO, _ZERO)
+                for value, component in zip(values, root_components, strict=True)
+            )
+
+        # [squared order][evaluation point][helicity][colour]
+        per_order: list[list[tuple[tuple[Decimal, ...], ...]]] = [
+            [] for _ in orders.squared
+        ]
+        for point in evaluation_points:
+            full = [
+                [[_ZERO for _color in color_ids] for _helicity in helicity_ids]
+                for _ in orders.squared
+            ]
+            execution_amplitudes: dict[
+                int, tuple[tuple[_ComplexDecimal, ...], ...]
+            ] = {}
+            for schedule in self._helicity_plan.schedules:
+                helicity_index = schedule.physical_helicity_index
+                if helicity_index not in requested or schedule.structural_zero:
+                    continue
+                execution_index = schedule.execution_helicity_index
+                execution_schedule = self._helicity_plan.schedules[execution_index]
+                parts = execution_amplitudes.get(execution_index)
+                if parts is None:
+                    amplitudes = self._evaluate_point(
+                        point,
+                        model_parameters,
+                        precision,
+                        execution_schedule.source_states,
+                    )
+                    parts = tuple(
+                        masked(amplitudes, wanted) for wanted in range(component_count)
+                    )
+                    execution_amplitudes[execution_index] = parts
+                for column, pairs in enumerate(orders.squared):
+                    row = [_ZERO for _color in color_ids]
+                    for left, right in pairs:
+                        values = _reduce_materialized_helicity(
+                            parts[left],
+                            self._execution,
+                            self._physics,
+                            normalization,
+                            execution_index,
+                            execution_schedule.root_factors,
+                            right_amplitudes=parts[right],
+                        )
+                        row = [
+                            total + value
+                            for total, value in zip(row, values, strict=True)
+                        ]
+                    full[column][helicity_index] = row
+            for column in range(len(orders.squared)):
+                per_order[column].append(
+                    tuple(
+                        tuple(full[column][h][c] for c in selected_c)
+                        for h in selected_h
+                    )
+                )
+        partials = [[_ZERO for _ in orders.squared] for _ in range(point_count)]
+        for column, column_values in enumerate(per_order):
+            resolved_values: Sequence[tuple[tuple[Decimal, ...], ...]] = column_values
+            if self._lc_replay is not None:
+                resolved_values, _, _ = _apply_lc_replay_resolved(
+                    tuple(column_values),
+                    self._lc_replay,
+                    point_count,
+                    tuple(helicity_ids[index] for index in selected_h),
+                    tuple(color_ids[index] for index in selected_c),
+                    selected_helicities,
+                    selected_colors,
+                )
+            if len(resolved_values) != point_count:
+                raise ArtifactError(
+                    "exact helicity-quotient partials have an inconsistent point count"
+                )
+            for point_index, point_values in enumerate(resolved_values):
+                for colors_row in point_values:
+                    for value in colors_row:
+                        partials[point_index][column] += value
+        return partials
 
     def _activate_execution(self, helicities: Sequence[str] | None) -> None:
         primary_execution = getattr(self, "_primary_execution", self._execution)
@@ -2832,7 +3208,8 @@ def _diagnostic_project_onshell_points(
         tuple[_DiagnosticMassBinding, ...],
         _diagnostic_input_order(artifact_mass_bindings, permutation),
     )
-    points = _prepare_points(momenta, physics, None)
+    # A diagnostic projection only; its projected points are checked when evaluated.
+    points = _prepare_points(momenta, physics, None, physical=False)
     working_precision = _working_precision(precision)
     projected_points = []
     point_metadata = []
@@ -2919,6 +3296,8 @@ def _prepare_points(
     momenta: Momenta,
     physics: Mapping[str, object],
     permutation: tuple[int, ...] | None,
+    *,
+    physical: bool = True,
 ) -> tuple[tuple[tuple[Decimal, Decimal, Decimal, Decimal], ...], ...]:
     particles = physics.get("external_particles")
     if isinstance(particles, str | bytes) or not isinstance(particles, Sequence):
@@ -2951,6 +3330,12 @@ def _prepare_points(
                     ),
                 )
             )
+            # As the native lanes: a Weyl source at E < 0 is the crossed state, not 0.
+            if physical and legs[-1][0] <= 0:
+                raise EvaluationError(
+                    f"point {point_index} leg {leg_index} has energy {legs[-1][0]}: "
+                    "expected a finite positive energy (physical momenta)"
+                )
         if permutation is not None:
             legs = [legs[alias_index] for alias_index in permutation]
         prepared.append(tuple(legs))
@@ -3457,82 +3842,76 @@ def _particle_mass(
     return _decimal(record.get("mass", 0), "particle mass")
 
 
+def _weyl_helicity(momentum: Sequence[Decimal], chirality: int) -> int:
+    """A massless Weyl state's helicity: chirality * sgn(E), as the native kernels."""
+
+    if chirality not in (1, -1):
+        raise ArtifactError("Weyl source chirality must be +1 or -1")
+    return chirality if momentum[0] > 0 else -chirality
+
+
 def _quark_weyl(
     momentum: Sequence[Decimal], helicity: int, chirality: int
 ) -> tuple[_ComplexDecimal, _ComplexDecimal]:
+    # The passed helicity is informational; it is derived from chirality and sgn(E).
+    helicity = _weyl_helicity(momentum, chirality)
     energy, px, py, pz = momentum
     if energy > 0:
         sq = (
             _ZERO
             if px == 0 and py == 0 and pz < 0
-            else _sqrt(energy + pz, "Weyl source")
+            else _sqrt(_massless_light_cone(energy, px, py, pz), "Weyl source")
         )
-        chi1 = (sq, _ZERO)
         chi2 = (
             (-Decimal(helicity) * _sqrt(_TWO * energy, "Weyl source"), _ZERO)
             if sq == 0
             else (Decimal(helicity) * px / sq, -py / sq)
         )
-        if helicity == 1 and chirality == 1:
-            return chi1, chi2
-        if helicity == -1 and chirality == -1:
-            return chi2, chi1
-        return _complex_zero(), _complex_zero()
-    sq = (
-        _ZERO
-        if px == 0 and py == 0 and pz > 0
-        else -_sqrt(-(energy + pz), "Weyl source")
-    )
+    else:
+        sq = (
+            _ZERO
+            if px == 0 and py == 0 and pz > 0
+            else -_sqrt(-_massless_light_cone(energy, px, py, pz), "Weyl source")
+        )
+        chi2 = (
+            (-Decimal(helicity) * _sqrt(_TWO * abs(energy), "Weyl source"), _ZERO)
+            if sq == 0
+            else (Decimal(helicity) * px / sq, py / sq)
+        )
     chi1 = (sq, _ZERO)
-    chi2 = (
-        (-Decimal(helicity) * _sqrt(_TWO * abs(energy), "Weyl source"), _ZERO)
-        if sq == 0
-        else (Decimal(helicity) * px / sq, py / sq)
-    )
-    if helicity == -1 and chirality == 1:
-        return chi1, chi2
-    if helicity == 1 and chirality == -1:
-        return chi2, chi1
-    return _complex_zero(), _complex_zero()
+    return (chi1, chi2) if chirality == 1 else (chi2, chi1)
 
 
 def _antiquark_weyl(
     momentum: Sequence[Decimal], helicity: int, chirality: int
 ) -> tuple[_ComplexDecimal, _ComplexDecimal]:
+    # The passed helicity is informational, as in _quark_weyl.
+    helicity = _weyl_helicity(momentum, chirality)
     energy, px, py, pz = momentum
     if energy > 0:
         sq = (
             _ZERO
             if px == 0 and py == 0 and pz < 0
-            else -_sqrt(energy + pz, "Weyl source")
+            else -_sqrt(_massless_light_cone(energy, px, py, pz), "Weyl source")
         )
-        chi1 = (sq, _ZERO)
         chi2 = (
             (-Decimal(helicity) * _sqrt(_TWO * energy, "Weyl source"), _ZERO)
             if sq == 0
             else (-Decimal(helicity) * px / sq, py / sq)
         )
-        if helicity == 1 and chirality == 1:
-            return chi2, chi1
-        if helicity == -1 and chirality == -1:
-            return chi1, chi2
-        return _complex_zero(), _complex_zero()
-    sq = (
-        _ZERO
-        if px == 0 and py == 0 and pz > 0
-        else _sqrt(-(energy + pz), "Weyl source")
-    )
+    else:
+        sq = (
+            _ZERO
+            if px == 0 and py == 0 and pz > 0
+            else _sqrt(-_massless_light_cone(energy, px, py, pz), "Weyl source")
+        )
+        chi2 = (
+            (-Decimal(helicity) * _sqrt(_TWO * abs(energy), "Weyl source"), _ZERO)
+            if sq == 0
+            else (-Decimal(helicity) * px / sq, -py / sq)
+        )
     chi1 = (sq, _ZERO)
-    chi2 = (
-        (-Decimal(helicity) * _sqrt(_TWO * abs(energy), "Weyl source"), _ZERO)
-        if sq == 0
-        else (-Decimal(helicity) * px / sq, -py / sq)
-    )
-    if helicity == -1 and chirality == 1:
-        return chi2, chi1
-    if helicity == 1 and chirality == -1:
-        return chi1, chi2
-    return _complex_zero(), _complex_zero()
+    return (chi2, chi1) if chirality == 1 else (chi1, chi2)
 
 
 def _massless_chirality(momentum: Sequence[Decimal], helicity: int) -> int:
@@ -3607,7 +3986,10 @@ def _massive_dirac(
     im = (3 - nh) // 2 - 1
     sfomeg = (sf1 * omega[ip], sf2 * omega[im])
     signed_px, signed_py, signed_pz = (px, py, pz) if energy > 0 else (-px, -py, -pz)
-    pp3 = max(pp + signed_pz, _ZERO)
+    # Near the -z axis |p| + pz cancels; a beam with a transverse momentum
+    # of a rounding residue (the kinematics improvement's projection of a
+    # massive initial state) otherwise got a spinor off by percents.
+    pp3 = max(_light_cone_sum(pp, signed_pz, px * px + py * py), _ZERO)
     chi1 = _ONE if pp == 0 else _sqrt(pp3 / (_TWO * pp), "massive fermion source")
     if pp == 0:
         # At rest the helicity axis is +z, the general branch's limit along
@@ -3953,7 +4335,13 @@ def _reduce_materialized_helicity(
     normalization: Decimal,
     helicity_index: int,
     root_factors: Sequence[_ComplexDecimal | None],
+    right_amplitudes: Sequence[_ComplexDecimal] | None = None,
 ) -> tuple[Decimal, ...]:
+    """One physical helicity's resolved colour values from its materialized
+    schedule; ``right_amplitudes`` (same shape) makes it the bilinear form of
+    the left and right amplitudes (order-resolved partials), by default the
+    ordinary quadratic form."""
+
     helicities = cast(Sequence[Mapping[str, object]], physics["helicities"])
     colors = cast(Sequence[Mapping[str, object]], physics["color_components"])
     try:
@@ -3972,7 +4360,11 @@ def _reduce_materialized_helicity(
     if isinstance(raw_roots, str | bytes) or not isinstance(raw_roots, Sequence):
         raise ArtifactError("amplitude roots are invalid")
     roots = cast(Sequence[Mapping[str, object]], raw_roots)
-    if len(amplitudes) != len(roots) or len(root_factors) != len(roots):
+    if (
+        len(amplitudes) != len(roots)
+        or len(root_factors) != len(roots)
+        or (right_amplitudes is not None and len(right_amplitudes) != len(roots))
+    ):
         raise ArtifactError(
             "helicity recurrence amplitude output width is inconsistent"
         )
@@ -4021,6 +4413,7 @@ def _reduce_materialized_helicity(
         raise ArtifactError("resolved physics is missing an amplitude reduction group")
 
     coherent: dict[int, _ComplexDecimal] = {}
+    coherent_right: dict[int, _ComplexDecimal] = {}
     active_groups: set[int] = set()
     for group_id, indices in groups.items():
         reduction = reductions[group_id]
@@ -4045,6 +4438,18 @@ def _reduce_materialized_helicity(
             sum((value[0] for value in values), _ZERO),
             sum((value[1] for value in values), _ZERO),
         )
+        if right_amplitudes is None:
+            coherent_right[group_id] = coherent[group_id]
+        else:
+            right_values = [
+                _complex_mul(right_amplitudes[index], factor)
+                for index in indices
+                if (factor := root_factors[index]) is not None
+            ]
+            coherent_right[group_id] = (
+                sum((value[0] for value in right_values), _ZERO),
+                sum((value[1] for value in right_values), _ZERO),
+            )
         active_groups.add(group_id)
 
     contraction = amplitude_stage.get("color_contraction")
@@ -4059,7 +4464,7 @@ def _reduce_materialized_helicity(
             if left_id not in active_groups or right_id not in active_groups:
                 continue
             left = coherent[left_id]
-            right = coherent[right_id]
+            right = coherent_right[right_id]
             product_re = left[0] * right[0] + left[1] * right[1]
             product_im = left[1] * right[0] - left[0] * right[1]
             totals[_contracted_color_slot(slots, entry.nc_degree)] += (
@@ -4100,10 +4505,11 @@ def _reduce_materialized_helicity(
         total_weight = sum((weight for _index, weight in member_weights), _ZERO)
         if total_weight <= 0:
             raise ArtifactError("reduction group has no positive color weight")
+        right_value = coherent_right[group_id]
         contribution = (
             normalization
             * all_sector_weights[group_id]
-            * (value[0] * value[0] + value[1] * value[1])
+            * (value[0] * right_value[0] + value[1] * right_value[1])
         )
         for index, weight in member_weights:
             full[index] += contribution * weight / total_weight
@@ -4126,6 +4532,7 @@ def _reduce_resolved(
     normalization: Decimal,
     selected_helicities: Sequence[str] | None,
     selected_colors: Sequence[str] | None,
+    right_amplitudes: Sequence[Sequence[_ComplexDecimal]] | None = None,
 ) -> tuple[
     tuple[tuple[tuple[Decimal, ...], ...], ...],
     tuple[str, ...],
@@ -4169,7 +4576,7 @@ def _reduce_resolved(
     color_index = {identifier: index for index, identifier in enumerate(color_ids)}
     full_points = []
     contraction = amplitude_stage.get("color_contraction")
-    for raw_amplitudes in amplitudes:
+    for point_index, raw_amplitudes in enumerate(amplitudes):
         coherent = {
             group_id: (
                 sum((raw_amplitudes[index][0] for index in indices), _ZERO),
@@ -4177,6 +4584,25 @@ def _reduce_resolved(
             )
             for group_id, indices in groups.items()
         }
+        # The right amplitudes of a bilinear (order-resolved) reduction; the
+        # ordinary reduction is the quadratic form, right = left.
+        coherent_right = (
+            coherent
+            if right_amplitudes is None
+            else {
+                group_id: (
+                    sum(
+                        (right_amplitudes[point_index][index][0] for index in indices),
+                        _ZERO,
+                    ),
+                    sum(
+                        (right_amplitudes[point_index][index][1] for index in indices),
+                        _ZERO,
+                    ),
+                )
+                for group_id, indices in groups.items()
+            }
+        )
         full = [[_ZERO for _ in color_ids] for _ in helicity_ids]
         if isinstance(contraction, Mapping):
             slots = _contracted_color_slots(colors)
@@ -4189,7 +4615,7 @@ def _reduce_resolved(
                 left_id = entry.left_group_id
                 right_id = entry.right_group_id
                 left = coherent[left_id]
-                right = coherent[right_id]
+                right = coherent_right[right_id]
                 product_re = left[0] * right[0] + left[1] * right[1]
                 product_im = left[1] * right[0] - left[0] * right[1]
                 contribution = (
@@ -4230,10 +4656,11 @@ def _reduce_resolved(
         else:
             for group_id, value in coherent.items():
                 reduction = reductions[group_id]
+                right_value = coherent_right[group_id]
                 contribution = (
                     normalization
                     * all_sector_weights[group_id]
-                    * (value[0] * value[0] + value[1] * value[1])
+                    * (value[0] * right_value[0] + value[1] * right_value[1])
                 )
                 diagonal_members: list[tuple[int, int, Decimal]] = []
                 total_weight = _ZERO
@@ -4269,6 +4696,102 @@ def _reduce_resolved(
         tuple(full_points),
         tuple(helicity_ids[index] for index in selected_h),
         tuple(color_ids[index] for index in selected_c),
+    )
+
+
+def _check_partials_sum_to_totals(
+    totals: Sequence[complex | Decimal],
+    partials: Sequence[Sequence[Decimal]],
+    inclusive: Sequence[complex | Decimal] | None = None,
+) -> None:
+    """The run-time invariant of the native lanes: per point the partials sum
+    to the total within ``1e-9`` of the larger of the total, the partials'
+    magnitudes and, when given, the point's inclusive value (the scale a
+    physical zero's rounding-size total and partials are rounded from); a
+    violation is an integrity error, never wrong columns."""
+
+    def _real(value: complex | Decimal) -> Decimal:
+        return value if isinstance(value, Decimal) else Decimal(complex(value).real)
+
+    for point, (total, row) in enumerate(zip(totals, partials, strict=True)):
+        value = _real(total)
+        scale = max(abs(value), sum((abs(entry) for entry in row), Decimal(0)))
+        if inclusive is not None:
+            scale = max(scale, abs(_real(inclusive[point])))
+        if not abs(sum(row, Decimal(0)) - value) <= Decimal("1e-9") * scale:
+            raise ArtifactError(
+                "squared coupling-order partials do not sum to the total at point "
+                f"{point}"
+            )
+
+
+@dataclass(frozen=True, slots=True)
+class _CompiledAmplitudeOrders:
+    components: tuple[tuple[int, ...], ...]
+    #: The ordered component pairs of every squared order, in the native
+    #: catalogue's column order.
+    squared: tuple[tuple[tuple[int, int], ...], ...]
+    executions: Mapping[str, tuple[int, ...]]
+
+
+def _compiled_amplitude_orders(
+    physics: Mapping[str, object],
+) -> _CompiledAmplitudeOrders:
+    """The ``amplitude_orders`` physics extension of a compiled process."""
+
+    extensions = physics.get("extensions")
+    record = (
+        extensions.get("amplitude_orders") if isinstance(extensions, Mapping) else None
+    )
+    if record is None:
+        raise CompatibilityError(
+            "this compiled artifact records no amplitude coupling orders (it "
+            "predates squared coupling-order partials in the compiled lane); "
+            "regenerate it to evaluate partials"
+        )
+    try:
+        if not isinstance(record, Mapping) or record.get("kind") != (
+            "pyamplicol-compiled-amplitude-orders-v1"
+        ):
+            raise ValueError("unexpected kind")
+        names = tuple(str(name) for name in cast(Sequence[object], record["names"]))
+        components = tuple(
+            tuple(_json_integer(power) for power in cast(Sequence[object], powers))
+            for powers in cast(Sequence[object], record["components"])
+        )
+        if any(len(powers) != len(names) for powers in components):
+            raise ValueError("component width differs from the names")
+        executions = {
+            str(name): tuple(
+                _json_integer(value) for value in cast(Sequence[object], roots)
+            )
+            for name, roots in cast(Mapping[str, object], record["executions"]).items()
+        }
+        if any(
+            component >= len(components)
+            for roots in executions.values()
+            for component in roots
+        ):
+            raise ValueError("root names an absent component")
+    except (KeyError, TypeError, ValueError) as exc:
+        raise ArtifactError(
+            f"compiled amplitude coupling orders are invalid: {exc}"
+        ) from exc
+    squared: dict[tuple[tuple[int, int], ...], list[tuple[int, int]]] = {}
+    for left, left_powers in enumerate(components):
+        for right, right_powers in enumerate(components):
+            key = tuple(
+                (index, a + b)
+                for index, (a, b) in enumerate(
+                    zip(left_powers, right_powers, strict=True)
+                )
+                if a + b
+            )
+            squared.setdefault(key, []).append((left, right))
+    return _CompiledAmplitudeOrders(
+        components=components,
+        squared=tuple(tuple(squared[key]) for key in sorted(squared)),
+        executions=executions,
     )
 
 

@@ -19,13 +19,13 @@ use super::direct_helicity_dispatch::{
 use super::direct_plan::{
     DIRECT_CONTRIBUTION_FLAG_CERTIFIED_REUSE, DIRECT_CONTRIBUTION_FLAG_INITIALIZE_DESTINATION,
     DIRECT_NONE_U32, DirectAmplitudeDestinationDescriptor, DirectAmplitudeOrders, DirectClosureRow,
-    DirectContributionRow, DirectCurrentDescriptor, DirectDestinationOperation, DirectExecutorRole,
-    DirectFinalizationRow, DirectMomentumFormDescriptor, DirectMomentumTerm, DirectNodeKind,
-    DirectRecurrencePlan, DirectRecurrencePlanParts, DirectReplayTargetDescriptor,
-    DirectResolvedHelicityDescriptor, DirectResolvedSourceSelection, DirectRowGroupDescriptor,
-    DirectSelectorDomainDescriptor, DirectSourceDispatchVariantDescriptor,
-    DirectSourceEmbeddingRow, DirectSourceProjectionRow, DirectSourceRow,
-    DirectSourceStateAssignment,
+    DirectContributionRow, DirectCurrentDescriptor, DirectDestinationOperation,
+    DirectDestinationPatterns, DirectExecutorRole, DirectFinalizationRow,
+    DirectMomentumFormDescriptor, DirectMomentumTerm, DirectNodeKind, DirectRecurrencePlan,
+    DirectRecurrencePlanParts, DirectReplayTargetDescriptor, DirectResolvedHelicityDescriptor,
+    DirectResolvedSourceSelection, DirectRowGroupDescriptor, DirectSelectorDomainDescriptor,
+    DirectSourceDispatchVariantDescriptor, DirectSourceEmbeddingRow, DirectSourceProjectionRow,
+    DirectSourceRow, DirectSourceStateAssignment,
 };
 use super::helicity_support::{
     AllFlowHelicityMask, AllFlowHelicitySupportProjection, project_all_flow_helicity_support,
@@ -68,7 +68,29 @@ fn is_sha256(value: &str) -> bool {
 pub struct DirectRecurrenceRuntimeOptions {
     pub point_tile_size: u32,
     pub workspace_mib: u32,
+    /// Give every closure with a nonzero QED order an exact factor of its own,
+    /// shared only with closures of the same QED order, so the runtime can
+    /// weigh it by `rho^QED` (a QED-order-weighted normalization,
+    /// `QED_ORDER_WEIGHTED_NORMALIZATION_CONVENTION`). Off, the factors are
+    /// interned by value alone, as before.
+    pub closure_factors_by_qed_order: bool,
 }
+
+/// Index of the QED coupling order among a template catalog's coupling-order
+/// names, if it has one.
+pub fn template_qed_order_index(
+    templates: &ValidatedRecurrenceTemplateInput,
+) -> RusticolResult<Option<usize>> {
+    Ok(TemplateCatalog::new(templates.input())?
+        .coupling_order_names()
+        .iter()
+        .position(|name| name.eq_ignore_ascii_case("QED")))
+}
+
+/// The process-normalization convention of a QED-order-weighted
+/// normalization (`generation.recurrence_physics`).
+pub const QED_ORDER_WEIGHTED_NORMALIZATION_CONVENTION: &str =
+    "runtime-normalization-extension-qed-order-weights-v1";
 
 impl DirectRecurrenceRuntimeOptions {
     pub fn new(point_tile_size: u32, workspace_mib: u32) -> RusticolResult<Self> {
@@ -81,7 +103,15 @@ impl DirectRecurrenceRuntimeOptions {
         Ok(Self {
             point_tile_size,
             workspace_mib,
+            closure_factors_by_qed_order: false,
         })
+    }
+
+    /// These options with closure factors interned per QED order.
+    #[must_use]
+    pub const fn with_closure_factors_by_qed_order(mut self, enabled: bool) -> Self {
+        self.closure_factors_by_qed_order = enabled;
+        self
     }
 }
 
@@ -374,6 +404,29 @@ pub(crate) fn order_contributions_for_runtime_fanout_by<T, Tie>(
 ) where
     Tie: Ord,
 {
+    let multiplicity = contribution_fanout_multiplicity(drafts, &parts);
+    drafts.sort_by_key(|draft| contribution_fanout_sort_key(&multiplicity, parts(draft)));
+}
+
+/// `order_contributions_for_runtime_fanout_by` with each row's key computed
+/// once, for whole-program lowering at generation (the key looks up a map;
+/// launch-time persisted families keep the per-comparison sort). Both sorts
+/// are stable and share their key, so the permutation is the same.
+fn order_contributions_for_runtime_fanout_cached_by<T, Tie>(
+    drafts: &mut [T],
+    parts: impl Fn(&T) -> (u32, u32, DirectContributionRow, Tie),
+) where
+    Tie: Ord,
+{
+    let multiplicity = contribution_fanout_multiplicity(drafts, &parts);
+    drafts.sort_by_cached_key(|draft| contribution_fanout_sort_key(&multiplicity, parts(draft)));
+}
+
+/// How many non-copy rows with an executor share each fanout key.
+fn contribution_fanout_multiplicity<T, Tie>(
+    drafts: &[T],
+    parts: &impl Fn(&T) -> (u32, u32, DirectContributionRow, Tie),
+) -> BTreeMap<ContributionFanoutOrderKey, usize> {
     let mut multiplicity = BTreeMap::<ContributionFanoutOrderKey, usize>::new();
     for draft in drafts.iter() {
         let (stage, executor_id, row, _) = parts(draft);
@@ -385,32 +438,40 @@ pub(crate) fn order_contributions_for_runtime_fanout_by<T, Tie>(
                 .or_default() += 1;
         }
     }
-    drafts.sort_by_key(|draft| {
-        let (stage, executor_id, row, tie) = parts(draft);
-        let key = contribution_fanout_order_key_parts(stage, executor_id, row);
-        let certified_copy = row.flags & DIRECT_CONTRIBUTION_FLAG_CERTIFIED_REUSE != 0;
-        let reusable = executor_id != DIRECT_NONE_U32
-            && !certified_copy
-            && multiplicity.get(&key).copied().unwrap_or(0) > 1;
-        (
-            stage,
-            executor_id,
-            row.selector_domain_id,
-            !reusable,
-            (!certified_copy).then_some((
-                key.parent0_component_base,
-                key.parent1_component_base_or_sentinel,
-                key.parent0_momentum_form_id,
-                key.parent1_momentum_form_id_or_sentinel,
-                row.exact_factor_id,
-                tie,
-            )),
-        )
-    });
+    multiplicity
+}
+
+type ContributionFanoutSortKey<Tie> = (u32, u32, u32, bool, Option<(u32, u32, u32, u32, u32, Tie)>);
+
+/// The sort key of one row (see `order_contributions_for_runtime_fanout_by`).
+#[inline(always)]
+fn contribution_fanout_sort_key<Tie>(
+    multiplicity: &BTreeMap<ContributionFanoutOrderKey, usize>,
+    (stage, executor_id, row, tie): (u32, u32, DirectContributionRow, Tie),
+) -> ContributionFanoutSortKey<Tie> {
+    let key = contribution_fanout_order_key_parts(stage, executor_id, row);
+    let certified_copy = row.flags & DIRECT_CONTRIBUTION_FLAG_CERTIFIED_REUSE != 0;
+    let reusable = executor_id != DIRECT_NONE_U32
+        && !certified_copy
+        && multiplicity.get(&key).copied().unwrap_or(0) > 1;
+    (
+        stage,
+        executor_id,
+        row.selector_domain_id,
+        !reusable,
+        (!certified_copy).then_some((
+            key.parent0_component_base,
+            key.parent1_component_base_or_sentinel,
+            key.parent0_momentum_form_id,
+            key.parent1_momentum_form_id_or_sentinel,
+            row.exact_factor_id,
+            tie,
+        )),
+    )
 }
 
 fn order_contributions_for_runtime_fanout(drafts: &mut [ContributionDraft]) {
-    order_contributions_for_runtime_fanout_by(drafts, |draft| {
+    order_contributions_for_runtime_fanout_cached_by(drafts, |draft| {
         (
             u32::from(draft.stage),
             draft.executor_id,
@@ -1335,6 +1396,20 @@ fn build_direct_parts(
 
     let closure_component_coefficients = templates.closure_component_coefficient_catalog()?;
     let (order_names, closure_term_orders) = closure_term_amplitude_orders(program, templates)?;
+    let closure_qed_index = runtime_options
+        .closure_factors_by_qed_order
+        .then(|| {
+            order_names
+                .iter()
+                .position(|name| name.eq_ignore_ascii_case("QED"))
+        })
+        .flatten();
+    if runtime_options.closure_factors_by_qed_order && closure_qed_index.is_none() {
+        return Err(invalid(
+            "QED-order-weighted closure factors need a QED coupling order",
+        ));
+    }
+    let mut closure_factor_ids_by_qed_order = BTreeMap::<(ExactComplexRational, u32), u32>::new();
     let closure_stage = program
         .currents()
         .iter()
@@ -1457,7 +1532,22 @@ fn build_direct_parts(
                 parent0_momentum_form_id: parents.parent0_momentum_form_id,
                 parent1_momentum_form_id_or_sentinel: parents.parent1_momentum_form_id_or_sentinel,
                 amplitude_destination_id: closure.target_destination_id(),
-                exact_factor_id: exact_factor_id(&exact_factor_ids, closure.exact_factor())?,
+                exact_factor_id: closure_exact_factor_id(
+                    closure.exact_factor(),
+                    closure_qed_index
+                        .map(|index| {
+                            closure_term_orders
+                                .get(closure.id() as usize)
+                                .and_then(|powers| powers.get(index).copied())
+                                .ok_or_else(|| {
+                                    invalid("closure amplitude coupling order is absent")
+                                })
+                        })
+                        .transpose()?,
+                    &mut exact_factors,
+                    &exact_factor_ids,
+                    &mut closure_factor_ids_by_qed_order,
+                )?,
                 component_factor_start,
                 component_count,
                 selector_domain_id: selector_domains.closure_domain_ids[closure.id() as usize],
@@ -1806,6 +1896,8 @@ fn build_direct_parts(
             &closure_term_orders,
             &closure_drafts,
         )?,
+        destination_patterns: lower_destination_patterns(program)?,
+        line_trace_sectors: program.line_trace_sectors().to_vec(),
     };
     Ok((parts, relation_report, lowered_helicity_support))
 }
@@ -3436,6 +3528,28 @@ fn exact_factor_id(
         .ok_or_else(|| invalid("semantic exact factor was not interned"))
 }
 
+/// The exact-factor ID of a closure: interned by value, or, with a QED order
+/// `qed > 0` (QED-order-weighted closure factors), by value and QED order in
+/// IDs appended for those closures alone.
+fn closure_exact_factor_id(
+    factor: ExactComplexRational,
+    qed: Option<u32>,
+    factors: &mut Vec<ExactComplexRational>,
+    ids: &BTreeMap<ExactComplexRational, u32>,
+    weighted_ids: &mut BTreeMap<(ExactComplexRational, u32), u32>,
+) -> RusticolResult<u32> {
+    let Some(qed) = qed.filter(|qed| *qed != 0) else {
+        return exact_factor_id(ids, factor);
+    };
+    if let Some(id) = weighted_ids.get(&(factor, qed)).copied() {
+        return Ok(id);
+    }
+    let id = u32_len("exact factor", factors.len())?;
+    factors.push(factor);
+    weighted_ids.insert((factor, qed), id);
+    Ok(id)
+}
+
 fn intern_direct_factor(
     factor: ExactComplexRational,
     factors: &mut Vec<ExactComplexRational>,
@@ -3522,6 +3636,37 @@ fn intern_closure_factor_block(
     let block = (start, count);
     blocks.insert(coefficients.to_vec(), block);
     Ok(block)
+}
+
+fn lower_destination_patterns(
+    program: &RecurrenceProgram,
+) -> RusticolResult<DirectDestinationPatterns> {
+    let destinations = program.amplitude_destinations();
+    let Some(pattern_count) = program.pattern_count() else {
+        if destinations
+            .iter()
+            .any(|destination| destination.pattern_id().is_some())
+        {
+            return Err(invalid(
+                "pattern-resolved destinations require a program pattern count",
+            ));
+        }
+        return Ok(DirectDestinationPatterns::default());
+    };
+    Ok(DirectDestinationPatterns {
+        pattern_count,
+        replay_pattern_maps: program
+            .replay_pattern_maps()
+            .map_or_else(Vec::new, <[u32]>::to_vec),
+        destination_patterns: destinations
+            .iter()
+            .map(|destination| {
+                destination
+                    .pattern_id()
+                    .ok_or_else(|| invalid("pattern-resolved destination lacks its pattern"))
+            })
+            .collect::<RusticolResult<_>>()?,
+    })
 }
 
 fn lower_amplitude_destinations(

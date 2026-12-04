@@ -99,7 +99,7 @@ impl V2Runtime {
         if let Some(induced) = self.induced.clone() {
             self.check_batch(momenta, scales)?;
             self.check_poles(mode)?;
-            return self.partitioned(momenta, scales, mode, |runtime, momenta, scales| {
+            return self.partitioned(momenta, scales, mode, 53, |runtime, momenta, scales| {
                 runtime.induced_checked_batch(&induced, momenta, scales, mode, checks)
             });
         }
@@ -110,7 +110,7 @@ impl V2Runtime {
                  the Python API estimates the \"uv\" and \"ir\" selections",
             ));
         }
-        self.partitioned(momenta, scales, mode, |runtime, momenta, scales| {
+        self.partitioned(momenta, scales, mode, 53, |runtime, momenta, scales| {
             runtime.checked_batch(momenta, scales, mode, checks)
         })
     }
@@ -255,6 +255,16 @@ impl V2Runtime {
         let gram = induced.carrier(&Binary64, induced.metric())?;
         let rows = induced.plan_rows();
         let average = self.record.average;
+        // The highest-point loop the process reduces (the floor weight's
+        // default, `v2_stability::default_floor_weight`).
+        let largest_loop = self
+            .process
+            .plan
+            .families
+            .iter()
+            .map(|family| family.propagators())
+            .max()
+            .unwrap_or(0);
         let mut collected = Vec::with_capacity(momenta.len());
         self.rescued_last.clear();
         let points = self.induced_points_with(
@@ -361,6 +371,7 @@ impl V2Runtime {
                 &turned,
                 checks.reduction(),
                 other.as_ref(),
+                checks.resolved_floor_weight(largest_loop),
             )?;
             let finiteness = shape.finiteness(&direct)?;
             let values = self
@@ -614,7 +625,8 @@ impl V2Runtime {
                 ),
             }
         };
-        self.partitioned(momenta, scales, mode, &mut batch)
+        let bits = precision.bits()?;
+        self.partitioned(momenta, scales, mode, bits, &mut batch)
     }
 
     /// The outputs of a loop-induced `call` in an extended carrier
