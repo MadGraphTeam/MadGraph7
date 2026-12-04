@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: 0BSD
-"""Whether a Tests run changes only the root ``README.md``.
+"""Whether a Tests run changes only Markdown (``.md``) or PDF (``.pdf``) files.
 
 The first job of ``.github/workflows/tests.yml`` runs this script. It writes
-``readme_only=true`` to ``$GITHUB_OUTPUT`` only when the files that differ
+``docs_only=true`` to ``$GITHUB_OUTPUT`` only when the files that differ
 between the commit under test (``HEAD``) and the commit it is compared with
-are exactly ``README.md`` at the repository root; the heavy jobs then skip.
+are a non-empty set of ``.md`` and/or ``.pdf`` files (case-insensitive suffix);
+all test jobs then skip and the workflow passes immediately via ``docs-only``.
 The commit compared with:
 
 * ``pull_request``: the first parent of the checked-out merge commit, so the
@@ -18,7 +19,7 @@ The commit compared with:
   jobs were themselves skipped, does not count. Without the input: full run.
 
 Fail safe: any error, any doubt or malformed input writes
-``readme_only=false`` (every job runs) and the reason as a notice; the script
+``docs_only=false`` (every job runs) and the reason as a notice; the script
 always exits 0. Inputs arrive through the environment: ``EVENT_NAME``,
 ``PUSH_BEFORE``, ``UNCHANGED_SINCE``, ``REPOSITORY``, ``WORKFLOW_REF`` and,
 for the GitHub API (``gh api``), ``GH_TOKEN``. Standard library only.
@@ -34,7 +35,7 @@ import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
-README = "README.md"
+DOCS_SUFFIXES = frozenset({".md", ".pdf"})
 ZERO = "0" * 40
 COMMIT = re.compile(r"[0-9a-f]{40}")
 REPOSITORY = re.compile(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+")
@@ -52,10 +53,12 @@ class FullRun(Exception):
     """A reason to run every job."""
 
 
-def readme_only(paths: Sequence[str]) -> bool:
-    """True only for the change set that is exactly the root README.md."""
+def docs_only(paths: Sequence[str]) -> bool:
+    """True only for a non-empty change set containing exclusively .md/.pdf files."""
 
-    return list(paths) == [README]
+    return bool(paths) and all(
+        Path(path).suffix.lower() in DOCS_SUFFIXES for path in paths
+    )
 
 
 def _git(cwd: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -151,7 +154,7 @@ def green_run(sha: str, repository: str, workflow: str, fetch_json: FetchJson) -
 
 
 def decide(env: Mapping[str, str], cwd: Path, fetch_json: FetchJson) -> tuple[str, str]:
-    """(the commit compared with, what vouches for it) for a README-only run;
+    """(the commit compared with, what vouches for it) for a docs-only run;
     raises FullRun otherwise."""
 
     event = env.get("EVENT_NAME", "")
@@ -173,7 +176,7 @@ def decide(env: Mapping[str, str], cwd: Path, fetch_json: FetchJson) -> tuple[st
         raise FullRun(f"the event {event!r} always runs every job")
 
     paths = changed_paths(cwd, base)
-    if not readme_only(paths):
+    if not docs_only(paths):
         shown = ", ".join(paths[:10]) + (
             f" and {len(paths) - 10} more" if len(paths) > 10 else ""
         )
@@ -221,12 +224,14 @@ def main(
             if isinstance(error, FullRun)
             else f"{type(error).__name__}: {error}"
         )
-        outputs = {"readme_only": "false", "base": ""}
+        outputs = {"docs_only": "false", "base": ""}
         title, message = "Full run", f"{reason}; every job runs"
     else:
-        outputs = {"readme_only": "true", "base": base}
-        title = "README-only change"
-        message = f"only README.md differs from {base} ({what}); the heavy jobs skip"
+        outputs = {"docs_only": "true", "base": base}
+        title = "Docs-only change"
+        message = (
+            f"only Markdown/PDF files differ from {base} ({what}); all test jobs skip"
+        )
     print(f"::notice title={_escape(title, title=True)}::{_escape(message)}")
     target = env.get("GITHUB_OUTPUT")
     if target:

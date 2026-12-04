@@ -1,7 +1,7 @@
 # The job lists tools/ci/check_test_outcomes.py requires (one per test job of
 # .github/workflows/tests.yml and matrix entry; each uploads
 # test-outcomes-<name> holding <name>.jsonl).
-# readme-only records none: it runs only when test-outcomes is skipped.
+# docs-only records none: it runs only when test-outcomes is skipped.
 python-compatibility-3.11
 python-compatibility-3.12
 python-compatibility-3.13
