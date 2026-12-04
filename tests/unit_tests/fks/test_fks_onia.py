@@ -1288,3 +1288,53 @@ class TestFKSOniaHelpers(unittest.TestCase):
             self.assertEqual(param_card['decay'].get((6,)).value, 0)
         finally:
             shutil.rmtree(tmp)
+
+
+class TestFKSOniaCardWidths(unittest.TestCase):
+    """The DECAY section of the onia card of an FKS (NLO) output: a colour
+    octet has the line of its hadron also when the Fock states sit on a loop
+    model without boundstates.py ('import model loop_sm', 'add model sm_onia
+    --fock_states_only', the way the NLO outputs are built). The FKS exporters
+    have their own pass_information_from_cmd, which must keep the Fock states
+    of the session for export_v4.onia_hadrons (as the LO exporters do)."""
+
+    FOCK = [dict(pdg_code=553, name='Upsilon(1|3S11)', color=1, J=1),
+            dict(pdg_code=9950003, name='Upsilon(1|3S18)', color=8, J=1),
+            dict(pdg_code=661, name='etat(1|1S01)', color=1, J=0),
+            dict(pdg_code=9960001, name='etat(1|3S18)', color=8, J=1)]
+
+    # rows of get_onia_info for g g > Upsilon(1|3S18) g and g g > etat(1|3S18) g
+    ROWS = [[9950003, 'Upsilon(1|3S18)', 9.66, 0.0276, True, False, False, 8, 'Upsilon(1|3S18)'],
+            [9960001, 'etat(1|3S18)', 345.4, 1.0, True, False, False, 8, 'etat(1|3S18)']]
+
+    LINES = ['DECAY       553   5.402000e-05   # Upsilon(1|3S11) (PDG 2026)',
+             '#DECAY      661   <width>   # etat(1|1S01): no default width, give it for MadSpin']
+
+    def test_octets_of_fock_states_only(self):
+        import madgraph
+        import madgraph.iolibs.export_fks as export_fks
+
+        class Fock(object):
+            def __init__(self, **values):
+                self.__dict__.update(values)
+
+            def get(self, name):
+                return getattr(self, name)
+
+        class Cmd(object):
+            pass
+
+        loop_sm = pjoin(madgraph.MG5DIR, 'models', 'loop_sm')
+        for E in (export_fks.ProcessExporterFortranFKS,
+                  export_fks.ProcessOptimizedExporterFortranFKS,
+                  export_fks.ProcessExporterFortranFKS_SA):
+            exporter = E.__new__(E)
+            exporter.onia_model = loop_sm
+            cmd = Cmd()
+            cmd._curr_proc_defs = []
+            cmd._fockstates = [Fock(**f) for f in self.FOCK]
+            exporter.pass_information_from_cmd(cmd)
+            self.assertEqual(len(exporter.fockstates), len(self.FOCK), E.__name__)
+            lines = [line for line in exporter.onia_card_widths(self.ROWS).splitlines()
+                     if re.match(r'#?DECAY ', line)]
+            self.assertEqual(lines, self.LINES, E.__name__)

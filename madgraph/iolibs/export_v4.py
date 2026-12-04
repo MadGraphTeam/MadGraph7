@@ -7275,11 +7275,12 @@ c         the dressed-lepton densities read 1-x from OMX_EE, not from x
         needs the width: the cards keep it, and a warning lists such
         processes (in a madevent, standalone or MadLoop standalone output
         the lines of the bound states keep a zero width when
-        zerowidth_external is True, the default, and the complex-mass scheme
-        is off: HelasMatrixElement.set_onshell_particles_width_to_zero,
-        called by MadGraphCmd._export and, for the one-loop matrix elements
-        with bound states, by zero_onium_constituent_widths; otherwise they
-        see the width of the card; in an FKS output, LO and NLO
+        zerowidth_external is True, the default:
+        HelasMatrixElement.set_onshell_particles_width_to_zero, called by
+        MadGraphCmd._export and, for the one-loop matrix elements with bound
+        states, by zero_onium_constituent_widths, which also keeps the width
+        in the complex-mass scheme; otherwise they see the width of the
+        card; in an FKS output, LO and NLO
         launches alike, they see the width of the card, except that the run
         sets the width of a coloured particle external to a Born to zero, for
         gauge cancellation, do_treatcards: with an external elementary top the
@@ -7365,7 +7366,8 @@ c         the dressed-lepton densities read 1-x from OMX_EE, not from x
                            'this output, and %d process(es) also have an elementary top quark: %s. '
                            'The width of the card is kept (in a madevent, standalone or MadLoop '
                            'standalone output the lines of the bound states keep a zero width, unless '
-                           'zerowidth_external is False or in the complex-mass scheme; in an FKS output '
+                           'zerowidth_external is False (for MadLoop standalone, also in the complex-mass '
+                           'scheme); in an FKS output '
                            'they see it, unless a top is external in some Born: the run then sets the '
                            'top width to zero for gauge cancellation): '
                            'generate toponium and these processes in separate outputs, or set '

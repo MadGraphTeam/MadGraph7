@@ -1127,6 +1127,12 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
         self.boundstates = sorted(set(
             (fock.get('pdg_code'), fock.get('color'), 2 * fock.get('J') + 1)
             for fock in getattr(cmd, '_fockstates', [])))
+        # the Fock states of the session, among which onia_hadrons finds the
+        # hadron of a colour octet for the DECAY section of the onia card (as
+        # export_v4.pass_information_from_cmd): the NLO outputs are built on a
+        # loop model, e.g. 'import model loop_sm; add model sm_onia
+        # --fock_states_only', which has no boundstates.py
+        self.fockstates = list(getattr(cmd, '_fockstates', []))
         return
 
     def finalize(self, matrix_elements, history, mg5options, flaglist):
