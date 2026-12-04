@@ -6482,7 +6482,8 @@ class NLO_PARTIALWEIGHT(object):
             p = momenta[size_momenta*(key-1):key*size_momenta]
             evt = self.BasicEvent(p, wgts, self.event, self.real_type) 
             if len(evt) == size_momenta: #real type 
-                for wgt in wgts:
+                # a copy: moving a weight to its Born removes it from wgts
+                for wgt in list(wgts):
                     if not wgt.type in self.real_type:
                         continue
                     if evt.check_fks_singularity(wgt.to_merge_pdg[0]-1,
