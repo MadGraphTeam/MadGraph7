@@ -41,6 +41,18 @@ width should be set to zero (`DECAY 6 0`). The option is read at each
 time, tree-level outputs included. Charm and bottom have zero width in
 `loop_sm_onia`.
 
+Two bound states with constituents of unequal masses in one process with a
+virtual (B_c pairs: `g g > Bc+(1|1S01) Bc-(1|1S01) [virt=QCD]`,
+`e+ e- > Bc+ Bc-`) are not served yet: the pinned TIRust refuses part of their
+loop integrals (a loop with the threshold relations of both states, which
+for m1 != m2 hold only to the rounding of the inputs, and the exactly
+dependent momenta of p_c + p_cbar taken across the two states), so the
+virtual is unstable (return code 4xx, wrong poles). `generate` warns
+(`loop_onia.unequal_mass_onia_warning`) and goes on. One unequal-mass bound
+state alone (`e+ e- > Bc+ b c~`) and pairs of equal-mass states
+(`g g > Jpsi Jpsi`) are served; an unequal-mass state with an equal-mass one
+is untested. The reproducer is `docs/benchmarkfolder/research/tirust_qp_repro`.
+
 The public MadLoop routines (`SLOOPMATRIX`, `SLOOPMATRIX_THRES`) take the
 momenta of the physical process, with one momentum per bound state. The mass
 of a bound state is `m1 + m2`, the sum of its constituent masses, as in
