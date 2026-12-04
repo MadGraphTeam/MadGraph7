@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cmath>
 #include <format>
+#include <limits>
 #include <map>
 #include <set>
 #include <sstream>
@@ -161,6 +162,30 @@ std::atomic<std::size_t> calculator_counter{0};
 
 } // namespace
 
+std::size_t SystematicsCalculator::add_function(const Function& function) {
+    _functions.push_back(function);
+    return _functions.size() - 1;
+}
+
+TensorVec
+SystematicsCalculator::run_function(std::size_t index, const TensorVec& inputs) const {
+    // Runtimes of the calculator this thread used last, found without locking.
+    thread_local std::size_t cached_id = std::numeric_limits<std::size_t>::max();
+    thread_local std::vector<RuntimePtr>* cached_runtimes = nullptr;
+    if (cached_id != _id) {
+        std::lock_guard<std::mutex> lock(_thread_runtimes_mutex);
+        cached_runtimes = &_thread_runtimes[std::this_thread::get_id()];
+        cached_runtimes->resize(_functions.size());
+        cached_id = _id;
+    }
+    auto& runtime = cached_runtimes->at(index);
+    if (!runtime) {
+        std::lock_guard<std::mutex> lock(_thread_runtimes_mutex);
+        runtime = build_runtime(_functions.at(index), _context, false);
+    }
+    return runtime->run(inputs);
+}
+
 SystematicsCalculator::PdfEvaluator SystematicsCalculator::make_pdf_evaluator(
     const PdfGrid& grid,
     const std::vector<int>& pids,
@@ -172,7 +197,7 @@ SystematicsCalculator::PdfEvaluator SystematicsCalculator::make_pdf_evaluator(
     reduced.initialize_globals(_context, prefix);
     PartonDensity density(reduced, pids, true, prefix);
     return PdfEvaluator{
-        .runtime = build_runtime(density.function(), _context, false),
+        .function_index = add_function(density.function()),
         .pids = pids,
         .alpha_s_index = alpha_s_index,
     };
@@ -191,7 +216,8 @@ SystematicsCalculator::SystematicsCalculator(
     _config(config),
     _subproc_args(subproc_args),
     _context(context ? context : std::make_shared<Context>(cpu_device(), 1)),
-    _prefix(std::format("systematics{}", calculator_counter++)) {
+    _id(calculator_counter++),
+    _prefix(std::format("systematics{}", _id)) {
     if (!nominal_alpha_s) {
         throw std::invalid_argument(
             "SystematicsCalculator requires the nominal alpha_s grid"
@@ -212,13 +238,11 @@ SystematicsCalculator::SystematicsCalculator(
 
     // alpha_s of the nominal set: batched RunningCoupling on the context
     auto add_alpha_s = [&](const AlphaSGrid& grid) {
-        std::size_t index = _alpha_s_runtimes.size();
+        std::size_t index = _alpha_s_functions.size();
         std::string prefix = std::format("{}.alpha_s{}", _prefix, index);
         grid.initialize_globals(_context, prefix);
         RunningCoupling coupling(grid, prefix);
-        _alpha_s_runtimes.push_back(
-            build_runtime(coupling.function(), _context, false)
-        );
+        _alpha_s_functions.push_back(add_function(coupling.function()));
         return index;
     };
     add_alpha_s(nominal_alpha_s.value());
@@ -573,11 +597,8 @@ std::vector<double> SystematicsCalculator::evaluate_pdf(
         q_view[i] = q[i];
         slot_view[i] = slots[i];
     }
-    TensorVec outputs;
-    {
-        std::lock_guard<std::mutex> lock(_runtime_mutex);
-        outputs = evaluator.runtime->run({x_tensor, q_tensor, slot_tensor});
-    }
+    TensorVec outputs =
+        run_function(evaluator.function_index, {x_tensor, q_tensor, slot_tensor});
     Tensor result = outputs.at(0).cpu().contiguous();
     auto result_view = result.view<double, 1>();
     for (std::size_t i = 0; i < count; ++i) {
@@ -599,11 +620,7 @@ std::vector<double> SystematicsCalculator::evaluate_alpha_s(
     for (std::size_t i = 0; i < count; ++i) {
         q_view[i] = q[i];
     }
-    TensorVec outputs;
-    {
-        std::lock_guard<std::mutex> lock(_runtime_mutex);
-        outputs = _alpha_s_runtimes.at(alpha_s_index)->run({q_tensor});
-    }
+    TensorVec outputs = run_function(_alpha_s_functions.at(alpha_s_index), {q_tensor});
     Tensor result = outputs.at(0).cpu().contiguous();
     auto result_view = result.view<double, 1>();
     for (std::size_t i = 0; i < count; ++i) {
@@ -659,7 +676,7 @@ std::vector<double> SystematicsCalculator::matrix_elements(
     }
     TensorVec outputs;
     {
-        std::lock_guard<std::mutex> lock(_runtime_mutex);
+        std::lock_guard<std::mutex> lock(_me_mutex);
         outputs = me_data.runtime->run({momenta, alpha_s_tensor, flavor});
     }
     Tensor result = outputs.at(0).cpu().contiguous();
