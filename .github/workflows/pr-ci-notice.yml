@@ -25,7 +25,7 @@ jobs:
           cat > notice.md <<'NOTICE'
           ### How CI reacts to this PR
 
-          - **Not a draft:** the full CI runs automatically when the PR is opened and on every push, except pyAmpliCol: a PR runs its light jobs, adds the runtime/Rust tests and the manylinux wheel only when it touches `pyamplicol/` or a file it depends on, and never builds the macOS wheels. The full pyAmpliCol suite runs on every push to `main`.
+          - **Not a draft:** the full CI runs automatically when the PR is opened and on every push, except pyAmpliCol: a PR runs its light jobs, adds the runtime/Rust tests and the manylinux wheel only when it touches `pyamplicol/` or a file it depends on, and never builds the macOS wheels. The full pyAmpliCol suite runs on every push to `main`. MadSpace builds its macOS wheel on `main` only (PRs build the Linux one).
           - **Draft:** only the `unittest` and `IOtest` workflows run. Mark the PR "Ready for review" to start the full CI.
           - **`run-ci` label:** while this label is on the PR, every job keeps running after a failure, so you see all failures. Without it, the first failing job cancels the other runs of that commit.
           - **Closing or merging:** the unfinished CI runs of this PR are cancelled. A merge gets its own run on `main`.
