@@ -713,7 +713,9 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
         # Pick out the matrix elements in a list
         matrix_elements = \
                         self._curr_matrix_elements.get_matrix_elements()
-        
+
+        self.zero_onium_constituent_widths(matrix_elements)
+
         # Fortran MadGraph7 Standalone
         if self._export_format in self.supported_ML_format:
             for unique_id, me in enumerate(matrix_elements):

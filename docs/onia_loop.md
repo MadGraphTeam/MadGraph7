@@ -20,14 +20,23 @@ output standalone gg_etac
 `tools/make_onia_model.py models/loop_sm models/loop_sm_onia`, which works for
 other loop UFO models too. The constituents of a bound state must be massive:
 `loop_sm_onia-c_mass` has massive charm, bottom and top (3-flavour scheme).
-Their width must be zero. Tree-level propagators carry the width parameter,
-while loop propagators carry the real mass (there is no complex-mass scheme
-here). With a nonzero width, the infrared poles do not cancel against
-`ONIA_IR_POLES`, and the result depends on the gauge of the external gluons:
-boosts change it, rotations do not. An example is toponium with the top's
-`DECAY 6 1.4915` of the `loop_sm` restrict cards; set `DECAY 6 0` instead.
-`generate` warns when a constituent's width is not zero. Charm and bottom
-have zero width in `loop_sm_onia`.
+Their width must not reach the projected amplitudes: the constituents are on
+shell, and loop propagators carry the real mass (outside the complex-mass
+scheme). So the output sets to zero the width of the tree-level
+propagators of every field that is also an external state, the constituents
+included, in the processes with bound states (`zerowidth_external`, the
+default, as tree-level outputs do for all processes). Toponium with the top's
+`DECAY 6 1.4915` of the `loop_sm` restrict cards then gives the result of a zero
+top width. In a `[virt=QCD]` or `[sqrvirt=QCD]` output that mixes it with
+processes of elementary tops, those processes keep the width of the card, as
+MadLoop's ordinary outputs do (loop-induced `[noborn=QCD]` outputs drop it in
+every process, as tree-level outputs do).
+With `set zerowidth_external False`, or in the complex-mass scheme, the
+tree-level propagators keep the width: the infrared poles do not cancel
+against `ONIA_IR_POLES`, and the result depends on the gauge of the external
+gluons (boosts change it, rotations do not). `output` warns then, and the
+width should be set to zero (`DECAY 6 0`). Charm and bottom have zero width
+in `loop_sm_onia`.
 
 The public MadLoop routines (`SLOOPMATRIX`, `SLOOPMATRIX_THRES`) take the
 momenta of the physical process, with one momentum per bound state. The mass
