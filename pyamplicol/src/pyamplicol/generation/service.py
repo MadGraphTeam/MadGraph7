@@ -80,6 +80,7 @@ from ..color.plan_build import (
     _canonical_cycle,
     _reference_lc_color_sectors,
     _sector_tensor_key,
+    color_plan_inputs,
     validate_reference_color_order,
 )
 from ..models.adjoint_color_certificate import adjoint_tree_color_basis_is_proven
@@ -146,6 +147,7 @@ from .dag_algorithms import (
     prune_global_helicity_flip_equivalent_roots,
     request_coupling_order_limits,
 )
+from .dag_color import ColorEngine
 from .dag_compiler import _restrict_color_plan, compile_generic_dag
 from .dag_equivalence import (
     NUMERICAL_CURRENT_RELATION_WARNING,
@@ -154,9 +156,12 @@ from .dag_equivalence import (
     project_rectangular_dynamic_color_classes,
 )
 from .dag_ordering import (
+    _closure_candidate_splits,
     _known_color_representation,
+    _known_fermion_statistics,
     _lc_color_order_reachable_masks,
 )
+from .dag_reachability import ClosureSweepTables
 from .dag_types import GenericDAG
 from .eager_columnar import (
     EAGER_LOWERING_INPUT_ABI,
@@ -6843,40 +6848,56 @@ class GenerationBackend:
         # the process itself: an entry keeps its key's object alive, so no
         # other process of the call (the members a cut removed are built for
         # one request and dropped after it) can reuse that identity.
-        color_plans: dict[int, tuple[CanonicalProcessIR, GenericColorPlan]] = {}
+        color_plans: dict[int, tuple[CanonicalProcessIR, GenericColorPlan, int]] = {}
         all_totals: dict[
             int, tuple[CanonicalProcessIR, tuple[dict[str, int], ...]]
         ] = {}
-        # Equal sector tuples share one object, so their cached words are
-        # computed once (the members of a request have few colour plans).
-        shared_sectors: dict[tuple[Any, ...], tuple[Any, ...]] = {}
+        # Members with equal plan inputs share one plan but for its process:
+        # the same sector objects (their cached words) and one index.
+        plans_by_inputs: dict[tuple[object, ...], tuple[GenericColorPlan, int]] = {}
+        # The model lookups of the closure sweep, shared by every member.
+        sweep_tables = None if model is None else ClosureSweepTables(model)
 
-        def color_plan(process: CanonicalProcessIR) -> GenericColorPlan:
+        def planned(
+            process: CanonicalProcessIR,
+        ) -> tuple[CanonicalProcessIR, GenericColorPlan, int]:
             assert model is not None
             found = color_plans.get(id(process))
             if found is None or found[0] is not process:
-                plan = build_color_plan(
+                fold = model.lc_trace_reflection_equivalence_is_proven(process)
+                inputs = color_plan_inputs(
                     process,
                     color_accuracy=self._color_accuracy,
-                    fold_trace_reflections=(
-                        model.lc_trace_reflection_equivalence_is_proven(process)
-                    ),
+                    fold_trace_reflections=fold,
                 )
-                sectors = shared_sectors.setdefault(plan.sectors, plan.sectors)
-                if sectors is not plan.sectors:
-                    plan = replace(plan, sectors=sectors)
-                found = color_plans[id(process)] = (process, plan)
-            return found[1]
+                shared = plans_by_inputs.get(inputs)
+                if shared is None:
+                    plan = build_color_plan(
+                        process,
+                        color_accuracy=self._color_accuracy,
+                        fold_trace_reflections=fold,
+                    )
+                    shared = plans_by_inputs[inputs] = (plan, len(plans_by_inputs))
+                else:
+                    plan = replace(shared[0], process=process)
+                found = color_plans[id(process)] = (process, plan, shared[1])
+            return found
 
-        # The LC segment masks read only the labels, their colour
-        # representations and the (shared, kept alive) sectors.
+        def color_plan(process: CanonicalProcessIR) -> GenericColorPlan:
+            return planned(process)[1]
+
+        # The LC segment masks read only the sectors (their plan inputs'
+        # index), the labels and their colour representations.
         order_masks: dict[tuple[object, ...], frozenset[int] | None] = {}
 
         def color_order_masks(
             process: CanonicalProcessIR, plan: GenericColorPlan, model: Model
         ) -> frozenset[int] | None:
+            _process, known_plan, index = planned(process)
+            if known_plan is not plan:
+                return _lc_color_order_reachable_masks(process, plan, model)
             key = (
-                id(plan.sectors),
+                index,
                 tuple(
                     (
                         leg.label,
@@ -6890,6 +6911,39 @@ class GenerationBackend:
             if key not in order_masks:
                 order_masks[key] = _lc_color_order_reachable_masks(process, plan, model)
             return order_masks[key]
+
+        # The closure splits read the sectors (their index), the label order,
+        # the legs' colour representations and fermion statistics, and two
+        # engine flags (``_closure_candidate_splits``, no reference order).
+        splits_memo: dict[tuple[object, ...], tuple[tuple[int, int], ...]] = {}
+
+        def closure_splits(
+            process: CanonicalProcessIR, model: Model, engine: ColorEngine
+        ) -> tuple[tuple[int, int], ...]:
+            _process, known_plan, index = planned(process)
+            if known_plan is not engine.color_plan:
+                return _closure_candidate_splits(process, model, engine)
+            key = (
+                index,
+                tuple(
+                    (leg.label,)
+                    if leg.outgoing_pdg is None
+                    else (
+                        leg.label,
+                        _known_color_representation(model, int(leg.outgoing_pdg)),
+                        _known_fermion_statistics(model, int(leg.outgoing_pdg)),
+                    )
+                    for leg in process.legs
+                ),
+                engine.shared_lc_fixed_sink_label,
+                engine.shared_single_trace,
+            )
+            found = splits_memo.get(key)
+            if found is None:
+                found = splits_memo[key] = _closure_candidate_splits(
+                    process, model, engine
+                )
+            return found
 
         def has_diagram(
             process: CanonicalProcessIR, limits: Mapping[str, int] | None
@@ -6907,6 +6961,8 @@ class GenerationBackend:
                 color_plan=color_plan(process),
                 max_coupling_orders=limits,
                 color_order_masks=color_order_masks,
+                sweep_tables=sweep_tables,
+                closure_splits=closure_splits,
             )
 
         requests: dict[str, ProcessRequest] = {}
@@ -6941,6 +6997,8 @@ class GenerationBackend:
                         model=model,
                         color_plan=color_plan(process),
                         color_order_masks=color_order_masks,
+                        sweep_tables=sweep_tables,
+                        closure_splits=closure_splits,
                     )
                 found = all_totals[id(process)] = (
                     process,

@@ -5,7 +5,7 @@ from __future__ import annotations
 
 from collections import deque
 from collections.abc import Callable, Iterable, Mapping
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, TypeVar
 
 from ..models.base import CouplingOrders, Model, Vertex
 from ..processes.ir import CanonicalProcessIR
@@ -325,6 +325,328 @@ def _useful_states_by_mask(
     }
 
 
+_COMBINE_MISS = object()
+_T = TypeVar("_T")
+_Merge = tuple[tuple[int, frozenset[CouplingOrders]], ...]
+_ScheduleEntry = tuple[int, tuple[int, ...], tuple[int, ...], int, tuple[int, ...]]
+
+
+class _SweepView:
+    """The model lookups of the closure-order sweep for one colour accuracy,
+    limits, ignored particles and kinds, and vertex filter: each entry is a
+    function of these and the model alone."""
+
+    def __init__(
+        self,
+        tables: ClosureSweepTables,
+        color_accuracy: str,
+        max_coupling_orders: Mapping[str, int],
+        ignored_particle_ids: frozenset[int],
+        ignored_vertex_kinds: frozenset[int],
+    ) -> None:
+        self.tables = tables
+        self.color_accuracy = color_accuracy
+        self.limits = dict(max_coupling_orders)
+        self.ignored_particle_ids = ignored_particle_ids
+        self.ignored_vertex_kinds = ignored_vertex_kinds
+        self.rights = tables.right_particles_by_left(color_accuracy)
+        self.closure_rights = tables.closure_right_particles_by_left(color_accuracy)
+        self._steps: dict[tuple[int, int], tuple[tuple[int, CouplingOrders], ...]] = {}
+        self._closings: dict[
+            tuple[int, int], tuple[bool, tuple[CouplingOrders, ...]]
+        ] = {}
+        self._combined: dict[
+            tuple[CouplingOrders, CouplingOrders, CouplingOrders],
+            CouplingOrders | None,
+        ] = {}
+        self._species_ids: dict[
+            tuple[tuple[int, frozenset[CouplingOrders]], ...], int
+        ] = {}
+        self._species_by_id: list[Mapping[int, Iterable[CouplingOrders]]] = []
+        self.merges: dict[tuple[int, int], _Merge] = {}
+        # A leg set's species map (and number) reads only its allowed subsets
+        # and the particles of its legs: shared, never changed once stored.
+        self.currents: dict[
+            tuple[int, tuple[int | None, ...]],
+            tuple[dict[int, set[CouplingOrders]] | None, int | None],
+        ] = {}
+
+    def species_id(self, species: Mapping[int, Iterable[CouplingOrders]]) -> int:
+        """One number per species map (in its order), for ``merge``."""
+
+        key = tuple(
+            (particle, frozenset(orders)) for particle, orders in species.items()
+        )
+        found = self._species_ids.get(key)
+        if found is None:
+            found = self._species_ids[key] = len(self._species_ids)
+            self._species_by_id.append(species)
+        return found
+
+    def merge(
+        self,
+        left_id: int,
+        right_id: int,
+        vertex_allowed: Callable[[Vertex], bool] | None,
+    ) -> _Merge:
+        """What combining a current of the species map ``left_id`` with one of
+        ``right_id`` adds: each result particle, in the order the sweep
+        reaches it, with its orders."""
+
+        key = (left_id, right_id)
+        found = self.merges.get(key)
+        if found is None:
+            left_species = self._species_by_id[left_id]
+            right_species = self._species_by_id[right_id]
+            added: dict[int, set[CouplingOrders]] = {}
+            for left_particle, left_orders_set in left_species.items():
+                for right_particle in self.rights.get(left_particle, ()):
+                    right_orders_set = right_species.get(right_particle)
+                    if not right_orders_set:
+                        continue
+                    for result_particle, vertex_orders in self.steps(
+                        left_particle, right_particle, vertex_allowed
+                    ):
+                        bucket = added.setdefault(result_particle, set())
+                        for left_orders in left_orders_set:
+                            for right_orders in right_orders_set:
+                                coupling_orders = self.combined(
+                                    left_orders, right_orders, vertex_orders
+                                )
+                                if coupling_orders is not None:
+                                    bucket.add(coupling_orders)
+            found = self.merges[key] = tuple(
+                (particle, frozenset(orders)) for particle, orders in added.items()
+            )
+        return found
+
+    def _vertex_kept(
+        self, vertex: Vertex, vertex_allowed: Callable[[Vertex], bool] | None
+    ) -> bool:
+        return not (
+            vertex.kind in self.ignored_vertex_kinds
+            or vertex.particles[2] in self.ignored_particle_ids
+            or (vertex_allowed is not None and not vertex_allowed(vertex))
+            or self.tables.model.skip_duplicate_vertex_orientation(vertex)
+        )
+
+    def steps(
+        self,
+        left: int,
+        right: int,
+        vertex_allowed: Callable[[Vertex], bool] | None,
+    ) -> tuple[tuple[int, CouplingOrders], ...]:
+        """The result particle and coupling orders of each kept vertex taking
+        ``left`` and ``right``, in the model's order."""
+
+        found = self._steps.get((left, right))
+        if found is None:
+            model = self.tables.model
+            found = self._steps[(left, right)] = tuple(
+                (vertex.particles[2], model.vertex_coupling_orders(vertex))
+                for vertex in model.vertices_accepting(
+                    left, right, color_accuracy=self.color_accuracy
+                )
+                if self._vertex_kept(vertex, vertex_allowed)
+            )
+        return found
+
+    def closings(
+        self,
+        left: int,
+        right: int,
+        vertex_allowed: Callable[[Vertex], bool] | None,
+    ) -> tuple[bool, tuple[CouplingOrders, ...]]:
+        """Whether ``left`` and ``right`` contract directly, and the coupling
+        orders of each kept vertex closing them."""
+
+        found = self._closings.get((left, right))
+        if found is None:
+            model = self.tables.model
+            found = self._closings[(left, right)] = (
+                model.direct_contraction_possible(left, right),
+                tuple(
+                    model.vertex_coupling_orders(vertex)
+                    for vertex in model.vertices_accepting(
+                        left, right, color_accuracy=self.color_accuracy
+                    )
+                    if self._vertex_kept(vertex, vertex_allowed)
+                    and model.closure_contraction_ir(vertex.particles[2]) is not None
+                ),
+            )
+        return found
+
+    def combined(
+        self,
+        left: CouplingOrders,
+        right: CouplingOrders,
+        vertex: CouplingOrders,
+    ) -> CouplingOrders | None:
+        """``_combine_coupling_order_tuples`` of the three, None outside the
+        limits."""
+
+        key = (left, right, vertex)
+        found = self._combined.get(key, _COMBINE_MISS)
+        if found is _COMBINE_MISS:
+            total = _combine_coupling_order_tuples(left, right, vertex)
+            found = self._combined[key] = (
+                total if _coupling_orders_within_limits(total, self.limits) else None
+            )
+        return found  # type: ignore[return-value]
+
+
+class ClosureSweepTables:
+    """Model lookups of the closure-order sweep, shared by the sweeps of
+    several processes over one model: an entry reads the model and its key
+    only (a vertex filter shares entries through a key naming every input it
+    reads, ``ColorEngine.vertex_allowed_key``)."""
+
+    def __init__(self, model: Model) -> None:
+        self.model = model
+        self._rights: dict[str, dict[int, tuple[int, ...]]] = {}
+        self._closure_rights: dict[str, dict[int, tuple[int, ...]]] = {}
+        self._views: dict[tuple[object, ...], _SweepView] = {}
+        self._schedules: dict[
+            tuple[int, bool, frozenset[int] | None], tuple[_ScheduleEntry, ...]
+        ] = {}
+        self._structures: dict[tuple[int, frozenset[int] | None], int] = {}
+        self._model_values: dict[Callable[[Model], object], object] = {}
+
+    def model_value(self, compute: Callable[[Model], _T]) -> _T:
+        """``compute(model)`` once per tables (``compute`` reads the model alone)."""
+
+        if compute not in self._model_values:
+            self._model_values[compute] = compute(self.model)
+        return self._model_values[compute]  # type: ignore[return-value]
+
+    def right_particles_by_left(
+        self, color_accuracy: str
+    ) -> dict[int, tuple[int, ...]]:
+        found = self._rights.get(color_accuracy)
+        if found is None:
+            found = self._rights[color_accuracy] = _right_particles_by_left(
+                self.model, color_accuracy=color_accuracy
+            )
+        return found
+
+    def closure_right_particles_by_left(
+        self, color_accuracy: str
+    ) -> dict[int, tuple[int, ...]]:
+        found = self._closure_rights.get(color_accuracy)
+        if found is None:
+            found = self._closure_rights[color_accuracy] = (
+                _closure_right_particles_by_left(
+                    self.model, color_accuracy=color_accuracy
+                )
+            )
+        return found
+
+    def view(
+        self,
+        color_accuracy: str,
+        max_coupling_orders: Mapping[str, int],
+        ignored_particle_ids: frozenset[int],
+        ignored_vertex_kinds: frozenset[int],
+        vertex_filter_key: object,
+    ) -> _SweepView:
+        key = (
+            color_accuracy,
+            tuple(sorted(max_coupling_orders.items())),
+            ignored_particle_ids,
+            ignored_vertex_kinds,
+            vertex_filter_key,
+        )
+        found = self._views.get(key)
+        if found is None:
+            found = self._views[key] = _SweepView(
+                self,
+                color_accuracy,
+                max_coupling_orders,
+                ignored_particle_ids,
+                ignored_vertex_kinds,
+            )
+        return found
+
+    def schedule(
+        self,
+        full_mask: int,
+        include_full_mask: bool,
+        allowed: frozenset[int] | None,
+    ) -> tuple[_ScheduleEntry, ...]:
+        """The leg sets of the sweep in order, each with the two sides of its
+        ordered splits, restricted to the ``allowed`` leg sets (None: all), a
+        number for the leg set with its allowed subsets and its single legs."""
+
+        key = (full_mask, include_full_mask, allowed)
+        found = self._schedules.get(key)
+        if found is None:
+            entries: list[_ScheduleEntry] = []
+            for mask in _masks_by_size(full_mask):
+                if mask & (mask - 1) == 0 or (
+                    mask == full_mask and not include_full_mask
+                ):
+                    continue
+                if allowed is not None and mask not in allowed:
+                    continue
+                subsets = _nonzero_submasks(mask)
+                structure = (
+                    mask,
+                    None
+                    if allowed is None
+                    else frozenset(subset for subset in subsets if subset in allowed),
+                )
+                splits = tuple(
+                    (left, right)
+                    for left, right in _ordered_splits(mask)
+                    if allowed is None or (left in allowed and right in allowed)
+                )
+                entries.append(
+                    (
+                        mask,
+                        tuple(left for left, _right in splits),
+                        tuple(right for _left, right in splits),
+                        self._structures.setdefault(structure, len(self._structures)),
+                        tuple(
+                            subset for subset in subsets if subset & (subset - 1) == 0
+                        ),
+                    )
+                )
+            found = self._schedules[key] = tuple(entries)
+        return found
+
+
+def _sweep_view(
+    model: Model,
+    color_accuracy: str,
+    max_coupling_orders: Mapping[str, int],
+    ignored_particle_ids: frozenset[int],
+    ignored_vertex_kinds: frozenset[int],
+    vertex_allowed: Callable[[Vertex], bool] | None,
+    tables: ClosureSweepTables | None,
+    vertex_filter_key: object,
+) -> _SweepView:
+    """A shared view of ``tables``, or a private one when there are none or
+    the vertex filter has no key."""
+
+    if tables is not None and tables.model is not model:
+        raise ValueError("closure sweep tables belong to another model")
+    if tables is None or (vertex_allowed is not None and vertex_filter_key is None):
+        return ClosureSweepTables(model).view(
+            color_accuracy,
+            max_coupling_orders,
+            ignored_particle_ids,
+            ignored_vertex_kinds,
+            None,
+        )
+    return tables.view(
+        color_accuracy,
+        max_coupling_orders,
+        ignored_particle_ids,
+        ignored_vertex_kinds,
+        None if vertex_allowed is None else ("filter", vertex_filter_key),
+    )
+
+
 def _species_coupling_orders_by_mask(
     process_ir: CanonicalProcessIR,
     model: Model,
@@ -335,6 +657,8 @@ def _species_coupling_orders_by_mask(
     vertex_allowed: Callable[[Vertex], bool] | None = None,
     mask_allowed: Callable[[int], bool] | None = None,
     include_full_mask: bool = False,
+    tables: ClosureSweepTables | None = None,
+    vertex_filter_key: object = None,
 ) -> dict[int, dict[int, set[CouplingOrders]]]:
     """The forward species and coupling-order sweep: per leg set, the
     particles a current over it can carry, each with its Pareto-minimal
@@ -347,7 +671,9 @@ def _species_coupling_orders_by_mask(
     colour engine's filter in the DAG compiler). ``mask_allowed`` restricts
     the leg sets and their splits; the full leg set is left to the closure
     unless ``include_full_mask``. A species with no order within the limits
-    may be present with an empty order set.
+    may be present with an empty order set. ``tables`` shares the model
+    lookups and the species maps (read only) between sweeps; with a
+    ``vertex_allowed`` only under its ``vertex_filter_key``.
     """
 
     full_mask = _labels_mask(leg.label for leg in process_ir.legs)
@@ -363,72 +689,71 @@ def _species_coupling_orders_by_mask(
             set(),
         ).add(())
 
-    vertices_by_input: dict[tuple[int, int], tuple[Vertex, ...]] = {}
-    right_particles_by_left = _right_particles_by_left(
+    view = _sweep_view(
         model,
-        color_accuracy=process_ir.color_accuracy,
+        process_ir.color_accuracy,
+        max_coupling_orders,
+        ignored_particle_ids,
+        ignored_vertex_kinds,
+        vertex_allowed,
+        tables,
+        vertex_filter_key,
     )
-    for mask in _masks_by_size(full_mask):
-        if mask & (mask - 1) == 0 or (mask == full_mask and not include_full_mask):
+    allowed = (
+        None
+        if mask_allowed is None
+        else frozenset(
+            mask for mask in _nonzero_submasks(full_mask) if mask_allowed(mask)
+        )
+    )
+    # A split adds what its two species maps add (``_SweepView.merge``).
+    species_ids = {mask: view.species_id(species) for mask, species in possible.items()}
+    merges = view.merges
+    currents = view.currents
+    particle_by_leg = {
+        1 << (leg.label - 1): (
+            None if leg.outgoing_pdg is None else int(leg.outgoing_pdg)
+        )
+        for leg in process_ir.legs
+    }
+    schedule = view.tables.schedule(full_mask, include_full_mask, allowed)
+    for mask, lefts, rights, structure, legs in schedule:
+        current_key = (structure, tuple([particle_by_leg[leg] for leg in legs]))
+        shared = currents.get(current_key)
+        if shared is not None:
+            shared_species, shared_id = shared
+            if shared_species is not None and shared_id is not None:
+                possible[mask] = shared_species
+                species_ids[mask] = shared_id
             continue
-        if mask_allowed is not None and not mask_allowed(mask):
-            continue
-        for left_mask, right_mask in _ordered_splits(mask):
-            if mask_allowed is not None and not (
-                mask_allowed(left_mask) and mask_allowed(right_mask)
-            ):
+        # The species maps of each split, numbered (None: no current), once
+        # each in their first order: a repeated pair adds nothing new.
+        species = None
+        number = species_ids.get
+        pairs = zip(map(number, lefts), map(number, rights), strict=True)
+        for left_id, right_id in dict.fromkeys(pairs):
+            if left_id is None or right_id is None:
                 continue
-            left_species = possible.get(left_mask)
-            right_species = possible.get(right_mask)
-            if not left_species or not right_species:
-                continue
-            for left_particle, left_orders_set in tuple(left_species.items()):
-                for right_particle in right_particles_by_left.get(left_particle, ()):
-                    right_orders_set = right_species.get(right_particle)
-                    if not right_orders_set:
-                        continue
-                    vertex_key = (left_particle, right_particle)
-                    vertices = vertices_by_input.get(vertex_key)
-                    if vertices is None:
-                        vertices = model.vertices_accepting(
-                            left_particle,
-                            right_particle,
-                            color_accuracy=process_ir.color_accuracy,
-                        )
-                        vertices_by_input[vertex_key] = vertices
-                    for vertex in vertices:
-                        if (
-                            vertex.kind in ignored_vertex_kinds
-                            or vertex.particles[2] in ignored_particle_ids
-                            or (
-                                vertex_allowed is not None
-                                and not vertex_allowed(vertex)
-                            )
-                            or model.skip_duplicate_vertex_orientation(vertex)
-                        ):
-                            continue
-                        result_particle = vertex.particles[2]
-                        order_bucket = possible.setdefault(mask, {}).setdefault(
-                            result_particle,
-                            set(),
-                        )
-                        vertex_orders = model.vertex_coupling_orders(vertex)
-                        for left_orders in tuple(left_orders_set):
-                            for right_orders in tuple(right_orders_set):
-                                coupling_orders = _combine_coupling_order_tuples(
-                                    left_orders,
-                                    right_orders,
-                                    vertex_orders,
-                                )
-                                if not _coupling_orders_within_limits(
-                                    coupling_orders,
-                                    max_coupling_orders,
-                                ):
-                                    continue
-                                order_bucket.add(coupling_orders)
-                        possible[mask][result_particle] = set(
-                            _pareto_minimal_coupling_orders(order_bucket)
-                        )
+            added = merges.get((left_id, right_id))
+            if added is None:
+                added = view.merge(left_id, right_id, vertex_allowed)
+            if added:
+                if species is None:
+                    species = possible.setdefault(mask, {})
+                for result_particle, orders in added:
+                    species.setdefault(result_particle, set()).update(orders)
+        # Pruning once per leg set keeps the minimal orders of all its splits
+        # (the splits read only smaller leg sets).
+        species = possible.get(mask)
+        if species:
+            for result_particle, order_bucket in species.items():
+                species[result_particle] = (
+                    set(order_bucket)
+                    if len(order_bucket) < 2
+                    else set(_pareto_minimal_coupling_orders(order_bucket))
+                )
+            species_ids[mask] = view.species_id(species)
+        currents[current_key] = (species or None, species_ids.get(mask))
     return possible
 
 
@@ -443,9 +768,11 @@ def _closure_total_coupling_orders(
     max_coupling_orders: Mapping[str, int],
     ignored_particle_ids: frozenset[int],
     ignored_vertex_kinds: frozenset[int],
+    tables: ClosureSweepTables | None = None,
 ) -> frozenset[CouplingOrders]:
     """Return model-reachable total coupling orders for amplitude closures."""
 
+    vertex_filter_key = color_engine.vertex_allowed_key()
     possible = _species_coupling_orders_by_mask(
         process_ir,
         model,
@@ -458,12 +785,22 @@ def _closure_total_coupling_orders(
             closure_reachable_masks,
             color_order_reachable_masks,
         ),
+        tables=tables,
+        vertex_filter_key=vertex_filter_key,
     )
 
-    closure_right_particles_by_left = _closure_right_particles_by_left(
+    view = _sweep_view(
         model,
-        color_accuracy=process_ir.color_accuracy,
+        process_ir.color_accuracy,
+        max_coupling_orders,
+        ignored_particle_ids,
+        ignored_vertex_kinds,
+        color_engine.vertex_allowed,
+        tables,
+        vertex_filter_key,
     )
+    closure_right_particles_by_left = view.closure_rights
+    combined = view.combined
     totals: set[CouplingOrders] = set()
     for left_mask, right_mask in closure_candidate_splits:
         left_species = possible.get(left_mask)
@@ -478,45 +815,16 @@ def _closure_total_coupling_orders(
                 right_orders_set = right_species.get(right_particle)
                 if not right_orders_set:
                     continue
-                if model.direct_contraction_possible(left_particle, right_particle):
+                direct, closing_orders = view.closings(
+                    left_particle, right_particle, color_engine.vertex_allowed
+                )
+                for vertex_orders in ((),) * direct + closing_orders:
                     for left_orders in left_orders_set:
                         for right_orders in right_orders_set:
-                            total_orders = _combine_coupling_order_tuples(
-                                left_orders,
-                                right_orders,
-                                (),
+                            total_orders = combined(
+                                left_orders, right_orders, vertex_orders
                             )
-                            if _coupling_orders_within_limits(
-                                total_orders,
-                                max_coupling_orders,
-                            ):
-                                totals.add(total_orders)
-                for vertex in model.vertices_accepting(
-                    left_particle,
-                    right_particle,
-                    color_accuracy=process_ir.color_accuracy,
-                ):
-                    if (
-                        vertex.kind in ignored_vertex_kinds
-                        or vertex.particles[2] in ignored_particle_ids
-                        or not color_engine.vertex_allowed(vertex)
-                        or model.skip_duplicate_vertex_orientation(vertex)
-                    ):
-                        continue
-                    if model.closure_contraction_ir(vertex.particles[2]) is None:
-                        continue
-                    vertex_orders = model.vertex_coupling_orders(vertex)
-                    for left_orders in left_orders_set:
-                        for right_orders in right_orders_set:
-                            total_orders = _combine_coupling_order_tuples(
-                                left_orders,
-                                right_orders,
-                                vertex_orders,
-                            )
-                            if _coupling_orders_within_limits(
-                                total_orders,
-                                max_coupling_orders,
-                            ):
+                            if total_orders is not None:
                                 totals.add(total_orders)
     return frozenset(_pareto_minimal_coupling_orders(totals))
 

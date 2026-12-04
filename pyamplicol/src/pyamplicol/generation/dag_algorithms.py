@@ -20,7 +20,7 @@ from ..models.base import (
     Vertex,
 )
 from ..processes.ir import CanonicalProcessIR
-from .dag_color import ColorEngine
+from .dag_color import ColorEngine, color_model_auxiliaries
 from .dag_ordering import (
     _closure_candidate_splits,
     _closure_side_reachable_masks,
@@ -32,6 +32,7 @@ from .dag_ordering import (
     _refuse_unavailable_vertex_orientation,
 )
 from .dag_reachability import (
+    ClosureSweepTables,
     UsefulStateMap,
     _closure_total_coupling_orders,
     _combine_coupling_order_tuples,
@@ -1082,17 +1083,27 @@ def _closure_totals_from_color_plan(
     color_order_masks: Callable[
         [CanonicalProcessIR, GenericColorPlan, Model], frozenset[int] | None
     ] = _lc_color_order_reachable_masks,
+    sweep_tables: ClosureSweepTables | None = None,
+    closure_splits: Callable[
+        [CanonicalProcessIR, Model, ColorEngine], tuple[tuple[int, int], ...]
+    ] = _closure_candidate_splits,
 ) -> tuple[CouplingOrders, ...]:
     """Coupling-order totals of the closures reachable within the limits.
-    ``color_order_masks`` computes the LC segment masks (a caller may memoise it)."""
+    ``color_order_masks`` and ``closure_splits`` compute the LC segment masks and
+    the closure splits (a caller may memoise them); ``sweep_tables`` shares the
+    sweep's model lookups between processes."""
 
-    color_engine = ColorEngine(color_plan, model)
-    full_mask = _labels_mask(leg.label for leg in process_ir.legs)
-    closure_candidate_splits = _closure_candidate_splits(
-        process_ir,
+    color_engine = ColorEngine(
+        color_plan,
         model,
-        color_engine,
+        model_auxiliaries=(
+            None
+            if sweep_tables is None
+            else sweep_tables.model_value(color_model_auxiliaries)
+        ),
     )
+    full_mask = _labels_mask(leg.label for leg in process_ir.legs)
+    closure_candidate_splits = closure_splits(process_ir, model, color_engine)
     closure_reachable_masks = (
         _closure_side_reachable_masks(full_mask, closure_candidate_splits)
         if closure_side_mask_pruning
@@ -1118,6 +1129,7 @@ def _closure_totals_from_color_plan(
             ignored_vertex_kinds=frozenset(
                 int(kind) for kind in (ignored_vertex_kinds or ())
             ),
+            tables=sweep_tables,
         )
     )
 
@@ -1131,6 +1143,10 @@ def has_model_supported_amplitudes(
     color_order_masks: Callable[
         [CanonicalProcessIR, GenericColorPlan, Model], frozenset[int] | None
     ] = _lc_color_order_reachable_masks,
+    sweep_tables: ClosureSweepTables | None = None,
+    closure_splits: Callable[
+        [CanonicalProcessIR, Model, ColorEngine], tuple[tuple[int, int], ...]
+    ] = _closure_candidate_splits,
 ) -> bool:
     """Whether any tree-level closure of the process exists in the model.
 
@@ -1145,6 +1161,8 @@ def has_model_supported_amplitudes(
             color_plan=color_plan,
             max_coupling_orders=max_coupling_orders,
             color_order_masks=color_order_masks,
+            sweep_tables=sweep_tables,
+            closure_splits=closure_splits,
         )
     )
 
