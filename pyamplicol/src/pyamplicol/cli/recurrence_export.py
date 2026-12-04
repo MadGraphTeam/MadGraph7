@@ -61,6 +61,35 @@ def crossed_member_templates(artifact: Path) -> dict[str, str]:
 
 # Export layout; what a reader must implement is listed in required_features.
 _SCHEMA_VERSION = 3
+# Features whose fields this combiner rewrites; intrinsics are copied verbatim.
+_KNOWN_FEATURES = frozenset(
+    (
+        "batched-f64.v1",
+        "crossed-members.v1",
+        "pattern-resolved-unions.v1",
+        "weyl-energy-sign-helicity.v1",
+    )
+)
+_INTRINSIC_FEATURE_PREFIX = "intrinsic:"
+
+
+def _required_features(export: Mapping[str, object], process_id: str) -> list[str]:
+    """The export's features, refused when one is unknown (the reader rule)."""
+    features = [
+        str(feature) for feature in cast(Sequence[object], export["required_features"])
+    ]
+    unknown = [
+        feature
+        for feature in features
+        if feature not in _KNOWN_FEATURES
+        and not feature.startswith(_INTRINSIC_FEATURE_PREFIX)
+    ]
+    if unknown:
+        raise ArtifactError(
+            f"recurrence export of {process_id!r} requires unknown features "
+            f"{', '.join(unknown)}; update pyamplicol"
+        )
+    return features
 
 
 def _plural(count: int, noun: str) -> str:
@@ -343,10 +372,7 @@ class RecurrenceExportInvocation:
                         f"recurrence export schema_version {schema_version} differs "
                         f"for {process_id!r} (expected {_SCHEMA_VERSION})"
                     )
-                features.update(
-                    str(feature)
-                    for feature in cast(Sequence[object], export["required_features"])
-                )
+                features.update(_required_features(export, process_id))
                 identity = {
                     key: value
                     for key, value in export.items()

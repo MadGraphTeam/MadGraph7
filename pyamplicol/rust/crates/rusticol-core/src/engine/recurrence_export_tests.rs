@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: 0BSD
 
 use super::recurrence_export::{
-    BATCHED_F64_FEATURE, CROSSED_MEMBERS_FEATURE, PATTERN_RESOLVED_UNIONS_FEATURE, SCHEMA_VERSION,
-    WEYL_ENERGY_SIGN_HELICITY_FEATURE,
+    BATCHED_F64_FEATURE, CROSSED_MEMBERS_FEATURE, INTRINSIC_FEATURE_PREFIX,
+    PATTERN_RESOLVED_UNIONS_FEATURE, SCHEMA_VERSION, WEYL_ENERGY_SIGN_HELICITY_FEATURE,
 };
 use super::*;
 use crate::direct_arena::{
@@ -214,6 +214,48 @@ fn interpret_recurrence_export(
     }
     apply_export_group_factor(&mut output, program.group_factor);
     output
+}
+
+/// The reader rule: refuse a file unless every `required_features` entry is
+/// one this interpreter implements (intrinsics through Rusticol's own catalogue).
+#[cfg(feature = "f64-symjit")]
+pub(super) fn check_export_features(export: &RecurrenceExport) -> Result<(), String> {
+    use evaluator::recurrence_intrinsic_direct::{
+        RecurrenceContributionIntrinsicKind, RecurrenceFinalizationIntrinsicKind,
+    };
+    if export.schema_version != SCHEMA_VERSION {
+        return Err(format!(
+            "recurrence export schema_version {} is not the supported layout {SCHEMA_VERSION}",
+            export.schema_version
+        ));
+    }
+    let known = |feature: &str| match feature.strip_prefix(INTRINSIC_FEATURE_PREFIX) {
+        Some(name) => {
+            RecurrenceContributionIntrinsicKind::from_runtime_template(name).is_ok()
+                || RecurrenceFinalizationIntrinsicKind::from_runtime_template(name).is_ok()
+        }
+        None => [
+            BATCHED_F64_FEATURE,
+            WEYL_ENERGY_SIGN_HELICITY_FEATURE,
+            PATTERN_RESOLVED_UNIONS_FEATURE,
+            CROSSED_MEMBERS_FEATURE,
+        ]
+        .contains(&feature),
+    };
+    let unknown: Vec<&str> = export
+        .required_features
+        .iter()
+        .map(String::as_str)
+        .filter(|feature| !known(feature))
+        .collect();
+    if unknown.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "recurrence export requires features this reader does not implement: {}",
+            unknown.join(", ")
+        ))
+    }
 }
 
 /// The export interpreter's state: momentum forms and the split-complex
@@ -893,7 +935,7 @@ fn recurrence_export_requires_the_weyl_feature_only_for_crossed_weyl_sources() {
     assert!(weyl(&program));
 }
 
-/// Pattern-resolved unions, crossed members and each intrinsic by its short name, sorted.
+/// Pattern-resolved unions, crossed members and each intrinsic by its full name, sorted.
 #[cfg(feature = "f64-symjit")]
 #[test]
 fn recurrence_export_lists_unions_crossed_members_and_intrinsics() {
@@ -906,22 +948,71 @@ fn recurrence_export_lists_unions_crossed_members_and_intrinsics() {
         factor: ExportComplex::ONE,
     };
     let mut program = arithmetic_program(
-        vec![
-            propagator("rusticol.recurrence-intrinsic.vector-propagator-feynman.v1"),
-            propagator("custom-propagator.v1"),
-        ],
+        vec![propagator(
+            "rusticol.recurrence-intrinsic.vector-propagator-feynman.v1",
+        )],
         vec![],
+    );
+    assert_eq!(
+        required_features(std::slice::from_ref(&program), false),
+        [
+            BATCHED_F64_FEATURE,
+            "intrinsic:rusticol.recurrence-intrinsic.vector-propagator-feynman.v1",
+        ]
     );
     program.pattern_signs = Some(vec![1, -1]);
     assert_eq!(
         required_features(std::slice::from_ref(&program), true),
         [
-            CROSSED_MEMBERS_FEATURE,
-            "intrinsic:custom-propagator.v1",
-            "intrinsic:vector-propagator-feynman.v1",
-            PATTERN_RESOLVED_UNIONS_FEATURE,
             BATCHED_F64_FEATURE,
+            CROSSED_MEMBERS_FEATURE,
+            "intrinsic:rusticol.recurrence-intrinsic.vector-propagator-feynman.v1",
+            PATTERN_RESOLVED_UNIONS_FEATURE,
         ]
+    );
+}
+
+/// The reader refuses a file listing a feature it does not implement, by name.
+#[cfg(feature = "f64-symjit")]
+#[test]
+fn recurrence_export_reader_refuses_unknown_features() {
+    let mut export = RecurrenceExport {
+        schema_version: SCHEMA_VERSION,
+        rusticol_version: String::new(),
+        artifact_id: String::new(),
+        required_features: [
+            BATCHED_F64_FEATURE,
+            CROSSED_MEMBERS_FEATURE,
+            "intrinsic:rusticol.recurrence-intrinsic.color-ordered-three-vector-full.v1",
+            "intrinsic:rusticol.recurrence-intrinsic.weyl-propagator-a.v1",
+            PATTERN_RESOLVED_UNIONS_FEATURE,
+            WEYL_ENERGY_SIGN_HELICITY_FEATURE,
+        ]
+        .map(str::to_owned)
+        .to_vec(),
+        parameters: vec![],
+        programs: vec![],
+        kernels: vec![],
+    };
+    check_export_features(&export).unwrap();
+    for unknown in [
+        "batched-f64.v2",
+        "intrinsic:rusticol.recurrence-intrinsic.vector-propagator-feynman.v2",
+        "rusticol-batched-f64-v1",
+    ] {
+        export.required_features.push(unknown.to_owned());
+        let error = check_export_features(&export).unwrap_err();
+        assert!(
+            error.contains("does not implement") && error.ends_with(unknown),
+            "{error}"
+        );
+        export.required_features.pop();
+    }
+    export.schema_version = 2;
+    assert!(
+        check_export_features(&export)
+            .unwrap_err()
+            .contains("schema_version 2")
     );
 }
 
@@ -1631,7 +1722,7 @@ fn check_every_exported_process(root: &Path) {
             let export = template
                 .export_recurrence_crossed_member(&process_id, None)
                 .unwrap();
-            assert_eq!(export.schema_version, SCHEMA_VERSION);
+            check_export_features(&export).unwrap();
             for feature in [
                 CROSSED_MEMBERS_FEATURE,
                 PATTERN_RESOLVED_UNIONS_FEATURE,
@@ -1676,7 +1767,7 @@ fn check_every_exported_process(root: &Path) {
         }
         let mut runtime = NativeRuntime::load(root, Some(&process_id), None).unwrap();
         let export = runtime.export_recurrence(None).unwrap();
-        assert_eq!(export.schema_version, SCHEMA_VERSION);
+        check_export_features(&export).unwrap();
         let requires = |feature: &str| {
             export
                 .required_features
@@ -1781,6 +1872,7 @@ fn check_every_exported_process(root: &Path) {
                 continue;
             }
             let rebound = runtime.export_recurrence(None).unwrap();
+            check_export_features(&rebound).unwrap();
             for program in &rebound.programs {
                 let expected = runtime
                     .evaluate_resolved_f64(
@@ -1894,10 +1986,9 @@ fn overlay_reference(
     if !representatives.contains_key(&program.representative_process_key) {
         let mut representative =
             NativeRuntime::load(root, Some(&program.representative_process_key), None).unwrap();
-        representatives.insert(
-            program.representative_process_key.clone(),
-            representative.export_recurrence(None).unwrap(),
-        );
+        let export = representative.export_recurrence(None).unwrap();
+        check_export_features(&export).unwrap();
+        representatives.insert(program.representative_process_key.clone(), export);
     }
     let mut referenced = representatives[&program.representative_process_key]
         .programs

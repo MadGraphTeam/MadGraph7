@@ -168,8 +168,8 @@ pub struct RecurrenceExportProgram {
 /// The export layout (`required_features`, optional pattern fields).
 pub(crate) const SCHEMA_VERSION: u32 = 3;
 
-/// Feature of every export: the tiled f64 arithmetic, including its explicit FMAs.
-pub(crate) const BATCHED_F64_FEATURE: &str = "rusticol-batched-f64-v1";
+/// Base arithmetic contract of every export: the tiled f64 path with its explicit FMAs.
+pub(crate) const BATCHED_F64_FEATURE: &str = "batched-f64.v1";
 /// A Weyl source whose stored helicity disagrees with chirality * sgn(E) (a
 /// crossed slot) is that crossed state; without this feature it would be zero.
 pub(crate) const WEYL_ENERGY_SIGN_HELICITY_FEATURE: &str = "weyl-energy-sign-helicity.v1";
@@ -177,14 +177,8 @@ pub(crate) const WEYL_ENERGY_SIGN_HELICITY_FEATURE: &str = "weyl-energy-sign-hel
 pub(crate) const PATTERN_RESOLVED_UNIONS_FEATURE: &str = "pattern-resolved-unions.v1";
 /// Crossed flavour-union members exported through their template.
 pub(crate) const CROSSED_MEMBERS_FEATURE: &str = "crossed-members.v1";
-/// Feature prefix of an intrinsic vertex or propagator, before its short name.
+/// Prefix of the feature of a named vertex or propagator, before its full template name.
 pub(crate) const INTRINSIC_FEATURE_PREFIX: &str = "intrinsic:";
-const INTRINSIC_TEMPLATE_PREFIX: &str = "rusticol.recurrence-intrinsic.";
-
-/// Label of the golden vectors of `recurrence_export_golden.rs`: the f64 and
-/// Weyl energy-sign features. A change to their arithmetic bumps it and them.
-#[cfg(test)]
-pub(crate) const EXECUTION_SEMANTICS: &str = "rusticol-batched-f64-v2";
 
 struct ExportContext {
     artifact: VerifiedArtifact,
@@ -916,10 +910,7 @@ pub(super) fn required_features(
         else {
             continue;
         };
-        let name = template
-            .strip_prefix(INTRINSIC_TEMPLATE_PREFIX)
-            .unwrap_or(template);
-        features.insert(format!("{INTRINSIC_FEATURE_PREFIX}{name}"));
+        features.insert(format!("{INTRINSIC_FEATURE_PREFIX}{template}"));
     }
     features.into_iter().collect()
 }

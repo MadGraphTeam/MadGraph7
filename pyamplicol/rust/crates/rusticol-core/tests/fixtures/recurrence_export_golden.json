@@ -1,6 +1,9 @@
 {
-  "execution_semantics": "rusticol-batched-f64-v2",
-  "about": "Golden vectors of the recurrence export's execution semantics; see docs/reference/recurrence-export.md and rust/crates/rusticol-core/src/engine/recurrence_export_golden.rs. f64 values are IEEE-754 bit patterns, 16 hex digits each.",
+  "arithmetic_features": [
+    "batched-f64.v1",
+    "weyl-energy-sign-helicity.v1"
+  ],
+  "about": "Golden vectors of the recurrence export's arithmetic features; see docs/reference/recurrence-export.md and rust/crates/rusticol-core/src/engine/recurrence_export_golden.rs. f64 values are IEEE-754 bit patterns, 16 hex digits each.",
   "points": 5,
   "momentum_forms": [
     [

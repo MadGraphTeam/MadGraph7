@@ -2482,9 +2482,14 @@ def test_lc_recurrence_export_is_resolved_complete_and_static(
     runtime = Runtime.load(artifact)
     capture = runtime.export_recurrence()
     assert capture["schema_version"] == 3
-    # No crossed Weyl slot: the f64 feature without the Weyl energy sign.
-    assert "rusticol-batched-f64-v1" in capture["required_features"]
-    assert "weyl-energy-sign-helicity.v1" not in capture["required_features"]
+    # A plain export: the f64 contract and the intrinsics its bodies name, nothing else.
+    named = {
+        "intrinsic:" + instruction[instruction["kind"]]
+        for program in capture["programs"]
+        for instruction in program["body"]
+        if instruction["kind"] in {"vertex", "propagator"}
+    }
+    assert capture["required_features"] == sorted({"batched-f64.v1"} | named)
     assert capture["artifact_id"] == load_manifest(artifact).artifact_id
     # JSON rejects non-finite values; the remaining arithmetic fields must be
     # literal numbers, including parameters and source masses, not expressions.

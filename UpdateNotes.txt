@@ -33,6 +33,13 @@ ANNOUNCEMENT:
        and 4 instead of 11 for 5j.
        'set amplicol_selector_only_full_colour False' before 'output' keeps the
        helicity-summed programs and the uncrossed full-colour unions.
+   TH: [amplicol] the pyAmpliCol recurrence export (pyamplicol export-recurrence) writes
+       schema_version 3 for every file, now describing the layout only, and a sorted
+       required_features list of what a reader must implement (batched-f64.v1,
+       weyl-energy-sign-helicity.v1, pattern-resolved-unions.v1, crossed-members.v1 and
+       intrinsic:<name> per named vertex or propagator); a reader refuses a file with an
+       unknown feature. execution_semantics is removed: rusticol-batched-f64-v1 is
+       batched-f64.v1, v2 is batched-f64.v1 + weyl-energy-sign-helicity.v1.
    TH: AmpliCol, a second matrix-element backend of the mg7 output: 'generate p p > j j j
        [amplicol]' takes colour-ordered matrix elements from pyAmpliCol, alone or mixed with
        madmatrix processes in one output (#291). pyAmpliCol is now part of the repository

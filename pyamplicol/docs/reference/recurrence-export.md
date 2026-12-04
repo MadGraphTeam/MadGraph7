@@ -115,22 +115,38 @@ programs need none, as in the [worked example](#worked-example), has an empty
 ### Required features
 
 `schema_version` describes the layout only. What an evaluator must implement
-is listed in `required_features`: refuse the file if it lists a feature you
-do not know, and evaluate it otherwise. The list is sorted and holds:
+is listed in `required_features`, a sorted list without duplicates.
+
+**Reader rule:** refuse the file if it lists a feature you do not know, and
+evaluate it otherwise. A feature that is not listed is not used by the file.
 
 | Feature | Listed when | What it requires |
 |---|---|---|
-| `rusticol-batched-f64-v1` | always | the sources, instructions and reductions of this page, with the arithmetic of [Arithmetic order](#arithmetic-order) |
+| `batched-f64.v1` | always | the sources, instructions, reductions and group factor of this page, with the arithmetic of [Arithmetic order](#arithmetic-order) |
 | `weyl-energy-sign-helicity.v1` | some Weyl source, at physical caller momenta (every energy positive) taken through the program's `crossing` and momentum form, sees an energy sign that disagrees with its stored helicity; only a crossed flavor-union member does that | a `weyl` source derives its helicity from its chirality and energy sign, see [Sources](#sources) |
-| `pattern-resolved-unions.v1` | a program has `pattern_signs` | the signed pattern sums of [Pattern-resolved flavor-union programs](#pattern-resolved-flavor-union-programs) |
+| `pattern-resolved-unions.v1` | a program has `pattern_signs` (its reductions then have `pattern_terms`) | the signed pattern sums of [Pattern-resolved flavor-union programs](#pattern-resolved-flavor-union-programs) |
 | `crossed-members.v1` | the file holds a crossed flavor-union member | [Crossed flavor-union members](#crossed-flavor-union-members) |
-| `intrinsic:NAME` | for each named vertex or propagator a body uses | the Rusticol formula `rusticol.recurrence-intrinsic.NAME`, for example `intrinsic:color-ordered-three-vector-full.v1` |
+| `intrinsic:NAME` | once for each distinct `vertex` or `propagator` name of any body | the Rusticol formula `NAME`, for example `intrinsic:rusticol.recurrence-intrinsic.color-ordered-three-vector-full.v1` |
+
+An `intrinsic:` entry carries the full versioned name that the instructions
+use, so an evaluator can look it up directly. Only names an instruction
+selects per instruction count: the source families, the instruction kinds
+and the reduction are fixed by `batched-f64.v1`, and a kernel is carried in
+the file itself (`kernels`), so neither has an entry.
 
 Each feature is versioned: a change of what it requires, such as the
 operation order of a formula, changes its name. An evaluator that implements
 `weyl-energy-sign-helicity.v1` evaluates a file without it unchanged, since
 such a file has no source on which the rule matters. The command writes the
-union of the features of its processes.
+union of the features of its processes. It is itself a reader of the
+runtime's per-process exports: it refuses one that lists a feature other than
+an `intrinsic:` entry (which it copies verbatim) that it does not know.
+
+**From schema 2.** Schema 3 removes `execution_semantics` and adds
+`required_features`; every file, with or without flavor unions, has schema 3.
+`rusticol-batched-f64-v1` is `batched-f64.v1`, and `rusticol-batched-f64-v2`
+is `batched-f64.v1` with `weyl-energy-sign-helicity.v1`. The named formulas a
+schema-2 file used are now listed as `intrinsic:` entries.
 
 ## Programs and storage
 
@@ -515,7 +531,7 @@ $$f = (f_r, f_i)$$:
 The result is then set or added according to `mode`. Each named vertex,
 propagator and wavefunction has a fixed operation order, given by its
 source; a change of that order changes the feature that requires it (the
-version of `rusticol-batched-f64` or of the `intrinsic:` name).
+version of `batched-f64` or of the `intrinsic:` name).
 
 The arithmetic consists of binary64 additions, subtractions,
 multiplications, divisions, square roots, sign changes and the reduction's
@@ -539,8 +555,9 @@ formulas:
 | vertices | `rusticol.recurrence-intrinsic.weyl-vector-to-weyl-b.v1`, `rusticol.recurrence-intrinsic.color-ordered-three-vector-full.v1` |
 | propagators | `rusticol.recurrence-intrinsic.weyl-propagator-a.v1`, `rusticol.recurrence-intrinsic.vector-propagator-feynman.v1` |
 
-Its `required_features` are `rusticol-batched-f64-v1` and the four
-`intrinsic:` names of these formulas.
+Its `required_features` are `batched-f64.v1` and the four `intrinsic:`
+entries of these formulas, such as
+`intrinsic:rusticol.recurrence-intrinsic.weyl-propagator-a.v1`.
 
 The vertex couplings are $$1/\sqrt{2}$$ and $$i/\sqrt{2}$$, and every
 reduction weight is $$\tfrac{27}{72}\,(4\pi\alpha_s)^2 = 0.8245462300846093$$
@@ -652,9 +669,9 @@ entry's `group_factor` again.
 
 The
 [golden-vector file](https://github.com/MadGraphTeam/pyamplicol/blob/main/rust/crates/rusticol-core/tests/fixtures/recurrence_export_golden.json)
-pins the arithmetic of `rusticol-batched-f64-v1`, of
-`weyl-energy-sign-helicity.v1` and of every intrinsic, instruction by
-instruction; a file without the Weyl feature never reaches the eight Weyl
+pins the arithmetic of `batched-f64.v1`, of
+`weyl-energy-sign-helicity.v1` (its `arithmetic_features`) and of every
+intrinsic, instruction by instruction; a file without the Weyl feature never reaches the eight Weyl
 source cases in which the two rules differ. It gives shared initial arenas
 and momentum forms at five
 points, then cases with their inputs and the expected bits of every arena

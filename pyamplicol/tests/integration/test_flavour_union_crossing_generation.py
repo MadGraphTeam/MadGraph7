@@ -307,10 +307,12 @@ def test_crossed_members_export_as_template_references(
     combined = json.loads(output.read_text(encoding="utf-8"))
     assert combined["schema_version"] == 3
     assert {
+        "batched-f64.v1",
         "crossed-members.v1",
         "pattern-resolved-unions.v1",
         "weyl-energy-sign-helicity.v1",
     } <= set(combined["required_features"])
+    assert combined["required_features"] == sorted(set(combined["required_features"]))
     full = {
         (entry["process_key"], entry["colour_id"]): entry
         for entry in combined["programs"]

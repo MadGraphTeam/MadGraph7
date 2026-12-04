@@ -22,7 +22,7 @@ def _export(process: str) -> dict[str, object]:
         "schema_version": 3,
         "artifact_id": "a" * 64,
         "rusticol_version": "1.0.1",
-        "required_features": ["rusticol-batched-f64-v1"],
+        "required_features": ["batched-f64.v1"],
         "parameters": [{"name": "aS", "value": {"re": 0.12, "im": 0.0}}],
         "programs": [
             {
@@ -580,6 +580,44 @@ def test_cli_rejects_inconsistent_exports_before_replacing_output(
     assert destination.read_text(encoding="utf-8") == "previous capture\n"
 
 
+@pytest.mark.parametrize(
+    ("feature", "accepted"),
+    (
+        ("intrinsic:rusticol.recurrence-intrinsic.weyl-propagator-a.v1", True),
+        ("batched-f64.v2", False),
+        ("rusticol-batched-f64-v1", False),
+    ),
+)
+def test_cli_refuses_exports_with_unknown_features(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, feature: str, accepted: bool
+) -> None:
+    """The reader rule: a feature the CLI does not know refuses the file;
+    intrinsics are copied verbatim and pass."""
+
+    def load(artifact: Path, *, process: str, **kwargs: object) -> object:
+        result = _export(process)
+        result["required_features"] = sorted(["batched-f64.v1", feature])
+        return SimpleNamespace(export_recurrence=lambda **options: result)
+
+    monkeypatch.setattr(Runtime, "load", load)
+    destination = tmp_path / "capture.json"
+    destination.write_text("previous capture\n", encoding="utf-8")
+    errors = io.StringIO()
+    status = run_cli(
+        ["export-recurrence", str(tmp_path), "-o", str(destination), "--process", "p0"],
+        stdout=io.StringIO(),
+        stderr=errors,
+    )
+    if accepted:
+        assert status == 0
+        written = json.loads(destination.read_text(encoding="utf-8"))
+        assert written["required_features"] == sorted(["batched-f64.v1", feature])
+    else:
+        assert status == 2
+        assert f"requires unknown features {feature}" in errors.getvalue()
+        assert destination.read_text(encoding="utf-8") == "previous capture\n"
+
+
 def test_cli_help_says_colour_flow_ids_are_per_process() -> None:
     from pyamplicol.cli.recurrence_export import add_export_options
 
@@ -729,8 +767,8 @@ def test_cli_exports_crossed_members_through_their_loaded_template(
             # Crossed members add their features; the file lists the union.
             if crossed_member is not None:
                 result["required_features"] = [
+                    "batched-f64.v1",
                     "crossed-members.v1",
-                    "rusticol-batched-f64-v1",
                     "weyl-energy-sign-helicity.v1",
                 ]
             if crossed_member is not None:
@@ -750,8 +788,8 @@ def test_cli_exports_crossed_members_through_their_loaded_template(
     assert exports == [None, "x"]
     assert list(result) == list(_export("t0"))
     assert result["required_features"] == [
+        "batched-f64.v1",
         "crossed-members.v1",
-        "rusticol-batched-f64-v1",
         "weyl-energy-sign-helicity.v1",
     ]
     member = result["programs"][1]
