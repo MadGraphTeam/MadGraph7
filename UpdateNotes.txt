@@ -5,6 +5,13 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   HS: Bug fix: a bare onium label (Bc+, Jpsi) expanded into its Fock states kept the
+       restrictions of the line only in its last combination of Fock states: the others
+       were re-added without '/', '$', '$$', the required s-channels and '@N', with squared
+       orders turned into amplitude orders and [sqrvirt=] into [virt=] (e.g. e+ e- > Bc+
+       Bc- / z h [QCD]: 15 of the 16 Borns without '/ z h'). Each combination now keeps all
+       the line had besides its particles. The bound-state warnings are given once per
+       extract_process ('check' included), not once per combination.
    HS: fixed-order NLO with bound states: 'generate ... [QCD]' gives MadLoop's warning about
        two bound states with constituents of unequal masses (loop_onia.
        unequal_mass_onia_warning) when MadLoop computes the virtual (a loop model, at most two

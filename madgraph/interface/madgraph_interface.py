@@ -7941,7 +7941,26 @@ This implies that with decay chains:
     def extract_process(self, line, proc_number = 0, overall_orders = {},
                         avoid_squared_orders=False):
         """Extract a process definition from a string. Returns
-        a ProcessDefinition."""
+        a ProcessDefinition.
+
+        The bound-state warnings (validate_loop_onia, the FKS branch below)
+        are given once per call, also when a bare onium label is expanded
+        into its Fock states, each re-added through do_add (the set
+        self._onia_warnings_seen, unless an outer command holds one)."""
+        first = getattr(self, '_onia_warnings_seen', None) is None
+        if first:
+            self._onia_warnings_seen = set()
+        try:
+            return self._extract_process(line, proc_number=proc_number,
+                                         overall_orders=overall_orders,
+                                         avoid_squared_orders=avoid_squared_orders)
+        finally:
+            if first:
+                self._onia_warnings_seen = None
+
+    def _extract_process(self, line, proc_number = 0, overall_orders = {},
+                         avoid_squared_orders=False):
+        """extract_process without the set of onium warnings"""
 
         # 'left [LIxtree=QCD] right' / 'left [treextree] right': two processes
         # on one line, see extract_interference_process
@@ -7982,6 +8001,7 @@ This implies that with decay chains:
                                r"(?P<pertOrders>(\w+\s*)*)\s*\]\s*(?P<rest>.*)$")
         perturbation_couplings_re = perturbation_couplings_pattern.match(line)
         perturbation_couplings = ""
+        perturbation_tag = ""
         LoopOption= 'tree'
         HasBorn= True
         if perturbation_couplings_re:
@@ -8001,6 +8021,10 @@ This implies that with decay chains:
             else:
                 LoopOption='all'
 
+            # as written ([sqrvirt=QCD] stays sqrvirt): for the other
+            # combinations of Fock states of a bare onium label
+            perturbation_tag = line[perturbation_couplings_re.end("proc"):
+                                    perturbation_couplings_re.start("rest")].strip()
             line = perturbation_couplings_re.group("proc")+\
                      perturbation_couplings_re.group("rest")
 
@@ -8052,7 +8076,12 @@ This implies that with decay chains:
         ## defined from the orders specified in between [] and any order for
         ## which there are squared order constraints.
         split_orders = []
+        written_orders = []
         while order_re:
+            # as written (QED^2<=4 stays a squared order), for the other
+            # combinations of Fock states of a bare onium label
+            written_orders.insert(0, '%s%s%s' % (order_re.group('name'),
+                                  order_re.group('type'), order_re.group('value')))
             type = order_re.group('type')
             name =  order_re.group('name')
             value = int(order_re.group('value'))
@@ -8228,20 +8257,27 @@ This implies that with decay chains:
                 process = f" ".join(["process"]+copy_args)
                 logger.info("INFO: Trying to generate "+process)
                 if not idx==last:
-                    # keep the NLO mode ([QCD], [real=QCD], ...) for every
-                    # combination of Fock states, not only the last one
-                    process += fks_onia.fock_state_perturbation_tag(
-                        LoopOption, perturbation_couplings.split())
-                    for order in model_orders:
-                        try:
-                            (order_val,order_op) = squared_orders[order]
-                        except KeyError:
-                            try:
-                                order_val = orders[order]
-                                order_op = '='
-                            except KeyError:
-                                continue
-                        process += " "+order+order_op+str(order_val)
+                    # every combination but the last is re-added with all
+                    # the line had besides its particles, as written: the
+                    # required s-channels, '$', '$$', '/', the [..] tag
+                    # (the NLO mode, [sqrvirt=] included), the orders
+                    # (squared ones stay squared) and the process number
+                    parts = list(copy_args)
+                    if required_schannels:
+                        cut = parts.index('>') + 1
+                        parts[cut:cut] = required_schannels.split() + ['>']
+                    process = " ".join(["process"] + parts)
+                    if forbidden_onsh_schannels:
+                        process += " $ " + forbidden_onsh_schannels
+                    if forbidden_schannels:
+                        process += " $$ " + forbidden_schannels
+                    if forbidden_particles:
+                        process += " / " + forbidden_particles
+                    if perturbation_tag:
+                        process += " " + perturbation_tag
+                    process += "".join(" " + o for o in written_orders)
+                    if proc_number:
+                        process += " @%d" % proc_number
                     # a piece of this very line: not a line of its own for
                     # the automatic choice of the gauge
                     with misc.TMP_variable(self, '_auto_gauge_replay', True):
@@ -8643,7 +8679,7 @@ This implies that with decay chains:
                 # command and kind (two unequal-mass states, or one with an
                 # equal-mass one): the combinations of Fock states of a bare
                 # label each come here with their own names (the set of
-                # aMCatNLOInterface.do_add; none outside a command: always)
+                # extract_process, or of the command that holds one)
                 if fks_onia.madloop_virtual_legs(myleglist, self._curr_model)[0]:
                     import madgraph.loop.loop_onia as loop_onia
                     message = loop_onia.unequal_mass_onia_warning(

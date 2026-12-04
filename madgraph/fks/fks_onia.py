@@ -288,17 +288,6 @@ def _multileg_is_quarkonium(leg, model):
     return abs(model.get('particle_dict')[ids[0]].get_color()) == 3
 
 
-def fock_state_perturbation_tag(loop_option, perturbation_couplings):
-    """The ' [..]' tag to append to a process line re-generated for another
-    combination of Fock states, so that every combination keeps the NLO mode."""
-    if not perturbation_couplings or loop_option == 'tree':
-        return ''
-    orders = ' '.join(perturbation_couplings)
-    if loop_option == 'all':
-        return ' [%s]' % orders
-    return ' [%s=%s]' % (loop_option, orders)
-
-
 # ------------------------------------------------------------- colour links --
 def physical_fks_legs(legs, model):
     """FKSLegs of a Born with bound states as FKS sees them: the second

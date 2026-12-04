@@ -1123,11 +1123,6 @@ class TestFKSOniaHelpers(unittest.TestCase):
         self.assertEqual(fks_onia.aux_states({'L': 1, 'C': 8}), [(1, '81'), (8, '88')])
         self.assertEqual(fks_onia.aux_states({'L': 0, 'C': 8}), [])
 
-    def test_perturbation_tag(self):
-        self.assertEqual(fks_onia.fock_state_perturbation_tag('all', ['QCD']), ' [QCD]')
-        self.assertEqual(fks_onia.fock_state_perturbation_tag('real', ['QCD']), ' [real=QCD]')
-        self.assertEqual(fks_onia.fock_state_perturbation_tag('tree', []), '')
-
     def test_nonet_identities(self):
         """The effective generators of the P-wave soft current against
         explicit SU(3) matrices (arXiv:2402.19221, sect. 3.1): the Casimirs
@@ -1340,6 +1335,64 @@ class TestFKSOniaCardWidths(unittest.TestCase):
             self.assertEqual(lines, self.LINES, E.__name__)
 
 
+class TestFockExpansionKeepsTheLine(unittest.TestCase):
+    """A bare onium label (Bc+) is expanded in extract_process into its Fock
+    states, and every combination but the last is re-added through do_add.
+    Its line keeps all the original line had besides the particles. Before,
+    only the last combination kept '/', '$', '$$', the required s-channels and
+    '@N', the others turned squared orders into amplitude orders and
+    [sqrvirt=] into [virt=] (e+ e- > Bc+ Bc- / z h [QCD]: 15 of the 16 Borns
+    without '/ z h')."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cmd = MGCmd.MasterCmd()
+        cls.cmd.no_notification()
+        cls.cmd.exec_cmd('set automatic_html_opening False --no_save')
+        cls.cmd.exec_cmd('import model sm_onia-c_mass')
+
+    def processes(self, line):
+        self.cmd.exec_cmd('generate %s' % line)
+        procs = [a['process'] for a in self.cmd._curr_amps]
+        # Bc+ has four Fock states in this model
+        self.assertEqual(len(procs), 4, [p.nice_string() for p in procs])
+        return procs
+
+    def test_restrictions_of_every_combination(self):
+        for p in self.processes('g g > Bc+ Bc-(1|1S01) / t z QED=0 @7'):
+            self.assertEqual(sorted(p['forbidden_particles']), [6, 23])
+            self.assertEqual(p['id'], 7)
+            self.assertEqual(p['orders'], {'QED': 0})
+        for p in self.processes('e+ e- > a > Bc+ Bc-(1|1S01) QED^2<=4'):
+            self.assertEqual(p['required_s_channels'], [[22]])
+            self.assertEqual(p['squared_orders'], {'QED': 4})
+        for p in self.processes('e+ e- > Bc+ Bc-(1|1S01) $ z $$ h QCD=2'):
+            self.assertEqual(p['forbidden_onsh_s_channels'], [23])
+            self.assertEqual(p['forbidden_s_channels'], [25])
+            self.assertEqual(p['orders'], {'QCD': 2})
+
+    def test_loop_mode_of_every_combination(self):
+        """[sqrvirt=QCD] stays sqrvirt in the re-added lines (do_add recorded,
+        not run)"""
+        import re
+        cmd = MGCmd.MasterCmd()
+        cmd.no_notification()
+        cmd.exec_cmd('set automatic_html_opening False --no_save')
+        cmd.exec_cmd('import model loop_sm_onia-c_mass')
+        added = []
+        cmd.do_add = lambda line, *args, **opts: added.append(line)
+        try:
+            cmd.extract_process('g g > Bc+ Bc-(1|1S01) / t t~ z QED=0 [sqrvirt=QCD]')
+        except Exception:
+            pass  # the last combination may be refused later: only the lines count
+        self.assertEqual(len(added), 3, added)
+        for line in added:
+            flat = re.sub(r'\s+', '', line)
+            self.assertIn('[sqrvirt=QCD]', flat)
+            self.assertIn('/tt~z', flat)
+            self.assertIn('QED=0', flat)
+
+
 class TestFKSOniaUnequalMassWarning(unittest.TestCase):
     """Two bound states with unequal constituent masses (B_c pairs) and a
     one-loop virtual: the pinned TIRust refuses part of their loop integrals,
@@ -1413,7 +1466,16 @@ class TestFKSOniaUnequalMassWarning(unittest.TestCase):
         # command (aMCatNLOInterface.do_add), and the set is gone afterwards
         found = self.warnings('e+ e- > Bc+ Bc- / z h QED=2 QCD=2 [QCD]')
         self.assertEqual(len(found), 1, found)
-        self.assertEqual(len(self.cmd._fks_multi_proc['born_processes']), 16)
+        born = self.cmd._fks_multi_proc['born_processes']
+        self.assertEqual(len(born), 16)
+        # every combination keeps '/ z h' and the NLO mode
+        for b in born:
+            self.assertEqual(sorted(b.born_amp['process']['forbidden_particles']), [23, 25])
+            self.assertEqual(b.born_amp['process']['perturbation_couplings'], ['QCD'])
+        self.assertIsNone(getattr(self.cmd, '_onia_warnings_seen', None))
+        # extract_process alone (as 'check' calls it): once too
+        found = self.warnings('e+ e- > Bc+ Bc- / z h QED=2 QCD=2 [QCD]', extract_only=True)
+        self.assertEqual(len(found), 1, found)
         self.assertIsNone(getattr(self.cmd, '_onia_warnings_seen', None))
         # no virtual: [real=QCD] (rows K12-K14) and [LOonly=QCD]
         self.assertEqual(self.warnings(
