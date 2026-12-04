@@ -757,7 +757,7 @@ c     Older native event jobs continue directly with the integer pair.
       use mc_point_state, only: real_waiting,complete_native_real
       use mc_native_context, only: mc_prepare_provider_request,
      $     mc_consume_provider_result
-      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+      use mc_finite, only: is_finite
       use fks_phase_space_data, only: p_born,p1_cnt
       use fks_phase_space, only: fks_phase_space_point,
      $     generate_born_contribution,generate_real_phase_space
@@ -1279,7 +1279,7 @@ c check if event or counter-event passes cuts
  12      continue
 ! Also catch overflow in history/flow rescaling after add_wgt returned.
          if (icontr.gt.0) then
-            if (.not.all(ieee_is_finite(wgt(:,1:icontr))))
+            if (.not.all(is_finite(wgt(:,1:icontr))))
      $           nonfinite_contribution=.true.
          endif
          if(nonfinite_contribution)goto 900
@@ -1307,8 +1307,8 @@ c Include the weight from the bias_function
 ! PDF, coupling and bias factors are applied after all folds. Check the
 ! central and flavour weights before combining events or fitting grids.
          do i=1,icontr
-            if (.not.ieee_is_finite(wgts(1,i)).or.
-     $          .not.all(ieee_is_finite(parton_iproc(1:niproc(i),i))))
+            if (.not.is_finite(wgts(1,i)).or.
+     $          .not.all(is_finite(parton_iproc(1:niproc(i),i))))
      $           nonfinite_contribution=.true.
          enddo
          if(nonfinite_contribution)goto 900
@@ -1376,7 +1376,7 @@ c and virtual-only runs never reach the real-emission sector loop.
       subroutine advance_native_histories(h,flow,emission,first_native,p,p_lab,p_cms,
      $     jacPS,vegas_wgt,sampling_wgt,born_flow_factor,outer_point,
      $     weights_valid)
-      use, intrinsic :: ieee_arithmetic, only: ieee_is_finite
+      use mc_finite, only: is_finite
       use mc_native_points, only: native_history_cursor,native_flow_cursor
       use mc_point_state, only: native_real_emission,real_waiting
       use fks_phase_space_data,only: p_born,xi_i_fks_ev,y_ij_fks_ev,xinorm_ev,p1_cnt,ybst_til_tolab
@@ -1568,7 +1568,7 @@ c and virtual-only runs never reach the real-emission sector loop.
             endif
             native_measure=xinorm_ev*xi_i_fks_ev*h%jac_native*
      $           fkssymmetryfactor
-            if (.not.ieee_is_finite(native_measure).or.
+            if (.not.is_finite(native_measure).or.
      $           native_measure.le.0d0) then
                rejection_reason='invalid native MC H measure'
                goto 890

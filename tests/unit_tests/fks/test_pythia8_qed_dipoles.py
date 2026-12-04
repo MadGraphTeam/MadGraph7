@@ -33,6 +33,7 @@ class TestPythia8QEDDipoles(unittest.TestCase):
             'gfortran', '-O0', '-g', '-fcheck=all',
             '-ffpe-trap=invalid,zero,overflow',
             '-J', cls.tempdir.name,
+            str(ROOT / 'Template/NLO/Source/BornSupport/mc_finite.f90'),
             str(ROOT / 'Template/NLO/SubProcesses/qed_shower_support.f90'),
             str(ROOT / 'tests/input_files/check_pythia8_qed_dipoles.f90'),
             '-o', str(cls.binary)], check=True, capture_output=True, text=True)

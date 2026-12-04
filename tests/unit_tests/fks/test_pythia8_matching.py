@@ -215,7 +215,7 @@ class TestPythia8Matching(unittest.TestCase):
         }
         for variant, flags in variants.items():
             executable = work / ('check_' + variant)
-            command = [shutil.which('gfortran'), str(TEMPLATE.parent / 'Source/timing.f'), *flags, '-std=legacy',
+            command = [shutil.which('gfortran'), str(TEMPLATE.parent / 'Source/timing.f'), str(TEMPLATE.parent / 'Source/BornSupport/mc_finite.f90'), *flags, '-std=legacy',
                        '-ffixed-line-length-none',
                        '-ffunction-sections', '-fdata-sections',
                        '-Wl,-dead_strip' if sys.platform == 'darwin' else '-Wl,--gc-sections',
