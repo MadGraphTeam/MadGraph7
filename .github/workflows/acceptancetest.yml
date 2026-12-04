@@ -1509,6 +1509,141 @@ jobs:
           done
           gh run cancel "$RUN_ID" --repo "$REPO" || true
 
+  # Acceptance tests that no workflow selected (audit of 2026-11-29), in three
+  # jobs: two on every pull request (~25 min each, in parallel) and one with
+  # the slowest tests, on pushes to main and manual runs only.
+  # Not here: test_mg7_amplicol (needs pyamplicol, which these jobs do not
+  # build), IOExportMadLoopAcceptanceTest.testIO_UnitProcOutputIOTests (the
+  # unit IOTest it inherits, run by IOtest.yml), TestMadMatrixCppBlasColourSum
+  # (it links a host BLAS, which the self-hosted runners do not have: it
+  # would skip), test_madmatrix_diagram_gpu
+  # (GPU); the mg7 ones (complex-mass mg7 output, cluster mode) are in
+  # acceptancetest_mg7_uncovered, the CKKW-L cross sections in the ckkwl
+  # section of check_xsec_processes_mg7.yml.
+  # Each step runs even when an earlier one failed.
+  acceptancetest_uncovered_2:
+    # standalone and madmatrix outputs
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || fromJSON('["self-hosted", "alma10", "large"]') }}
+    if: ${{ (github.event_name != 'pull_request' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.fork == true)) || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/clean_tmp
+      - uses: ./.github/actions/checkout_mg5
+      - uses: ./.github/actions/restore_heptools
+      - uses: ./.github/actions/restore_ufomodel
+      - uses: ./.github/actions/restore-pip-cache
+
+      - name: "standalone helicity recycling and crossing"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_standalone_hel_recycling TestMadeventRoutedRowConsistency TestMadeventClusteringScaleCrossingXsec TestMadeventVectorCrossingXsec TestMadeventCrossingFinalLegReorder TestMadeventCrossingBaseColorFlow TestCrossingRoutesFinalLegReorder -pA -t0 -l INFO
+
+      - name: "standalone and madmatrix: gauge checks, complex mass, polarised propagators, umami"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_check_gauge_and_brs_reference_momenta test_check_gauge_complex_mass_scheme test_check_language_massive_initial_state_and_fd test_dollar_exclusion_complex_mass_scheme test_fd_polarised_propagator_madmatrix_flavour_grouping test_fd_polarised_propagator_madmatrix_vs_fortran test_madmatrix_complex_mass_scheme_vs_fortran test_polarised_propagator_madmatrix_vs_fortran test_standalone_axial_gauge_massive_fermions test_standalone_cpp_cparity_dedup test_standalone_f2py_crossed_idx_caller_order_nhel test_standalone_f2py_crossed_pdg_fallback test_standalone_f2py_crossed_pdg_leg_order test_standalone_umami_below_threshold test_standalone_umami_two_to_one test_standalone_zerowidth test_polarised_helicity_labels test_fd_polarised_projection -pA -t0 -l INFO
+
+      # Leave /tmp empty for the next job on this self-hosted machine.
+      - if: always()
+        uses: ./.github/actions/clean_tmp
+      - name: Cancel the other CI runs of this commit (fail fast)
+        if: ${{ failure() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-ci') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh run list --repo "$REPO" --commit "$HEAD_SHA" --event pull_request --limit 300 \
+            --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId' |
+          while read -r id; do
+            [ "$id" = "$RUN_ID" ] || gh run cancel "$id" --repo "$REPO" || true
+          done
+          gh run cancel "$RUN_ID" --repo "$REPO" || true
+
+  acceptancetest_uncovered_3:
+    # madevent, reweighting, gamma-UPC and NLO; the slowest of these are in
+    # acceptancetest_uncovered_push
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || fromJSON('["self-hosted", "alma10", "large"]') }}
+    if: ${{ (github.event_name != 'pull_request' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.fork == true)) || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/clean_tmp
+      - uses: ./.github/actions/checkout_mg5
+      - uses: ./.github/actions/restore_heptools
+      - uses: ./.github/actions/restore_ufomodel
+      - uses: ./.github/actions/restore-pip-cache
+
+      - name: "madevent, reweighting and gamma-UPC"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_madevent_merged_flavor_nogroup_symmetry test_mlm_top_is_not_a_jet test_t_channel_survey_grid test_vector_mode_helicity_both_orientations test_reweight_helicity_untabulated_order test_upc_pbpb_chff test_upc_pbpb_chff_neutron_classes test_upc_pbpb_neutron_band test_upc_pbpb_neutron_classes test_upc_ppb_pp_chff test_upc_ppb_proton_tag_ignored TestGammaUPCNLO -pA -t0 -l INFO
+
+      # added on main the same day as the audit; the CUDA ones of
+      # TestNLORealFortranOracle (test_grouped_mixed_wj_madmatrix_cuda_fallback,
+      # test_grouped_qcd_ttx_madmatrix_cuda_batches) skip without nvcc: not here
+      - name: "NLO: FKS standalone, real-emission offload, DY against MG5"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_madmatrix_goodhel_per_flavor_choice test_calculate_xsect_nlo_dy_vs_mg5 test_fks_native_grouped_physical_flavors test_fks_native_provider_born_values test_fks_standalone_wj_all_ordered_real_sectors test_grouped_qcd_ttx_madmatrix_cpu_simd_batches test_grouped_qcd_ttx_madmatrix_low_memory test_grouped_qcd_ttx_madmatrix_scalar_components test_grouped_qcd_ttx_production_scalar_and_fallback test_restricted_orders_scalar_and_batch -pA -t0 -l INFO
+
+      # Leave /tmp empty for the next job on this self-hosted machine.
+      - if: always()
+        uses: ./.github/actions/clean_tmp
+      - name: Cancel the other CI runs of this commit (fail fast)
+        if: ${{ failure() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-ci') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh run list --repo "$REPO" --commit "$HEAD_SHA" --event pull_request --limit 300 \
+            --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId' |
+          while read -r id; do
+            [ "$id" = "$RUN_ID" ] || gh run cancel "$id" --repo "$REPO" || true
+          done
+          gh run cancel "$RUN_ID" --repo "$REPO" || true
+
+  acceptancetest_uncovered_push:
+    # The slowest of the uncovered tests (times on alma10 'large', 2026-12-01),
+    # on pushes to main and manual runs only, not on pull requests:
+    #   eft_reweighting: test_nlo_reweighting_eft_split_orders (40 min)
+    #   nlo_wj: the three grouped p p > w+ j tests of TestNLORealFortranOracle
+    #     (~10 min each, each regenerates the NLO output) and
+    #     test_fks_standalone_limits_pp_wpj_mixed (15 min)
+    runs-on: [self-hosted, alma10, large]
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - part: eft_reweighting
+            tests: test_nlo_reweighting_eft_split_orders
+          - part: nlo_wj
+            tests: test_grouped_mixed_wj_madmatrix_cpu_simd_components test_grouped_mixed_wj_madmatrix_scalar_components test_grouped_mixed_wj_production_scalar_components test_fks_standalone_limits_pp_wpj_mixed
+    name: acceptancetest_uncovered_push (${{ matrix.part }})
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ./.github/actions/clean_tmp
+      - uses: ./.github/actions/checkout_mg5
+      - uses: ./.github/actions/restore_heptools
+      - uses: ./.github/actions/restore_ufomodel
+      - uses: ./.github/actions/restore-pip-cache
+
+      - name: "slow uncovered tests (${{ matrix.part }})"
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py ${{ matrix.tests }} -pA -t0 -l INFO
+
+      # Leave /tmp empty for the next job on this self-hosted machine.
+      - if: always()
+        uses: ./.github/actions/clean_tmp
+
   acceptancetest_82_helicities:
     runs-on: ubuntu-24.04
     if: ${{ (github.event_name != 'pull_request' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.fork == true)) || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}

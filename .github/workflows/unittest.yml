@@ -978,3 +978,108 @@ jobs:
             [ "$id" = "$RUN_ID" ] || gh run cancel "$id" --repo "$REPO" || true
           done
           gh run cancel "$RUN_ID" --repo "$REPO" || true
+
+  unittest_uncovered_2:
+    # Unit tests that no workflow selected (audit of 2026-11-29). Whole modules
+    # and classes are named where possible, so the tests added to them later
+    # run too. The ones needing a compiled madspace (they launch, or import the
+    # mg7 launcher, which builds it) run in unittest_mg7_launch of
+    # acceptancetest_mg7.yml.
+    # Not here: test_mcatnlo_pythia8_driver (live Pythia8 runs, opt-in through
+    # MG7_TEST_PYTHIA8), TestSudGen (needs $PYTHIA8) and
+    # TEST_import_python_lhapdf.test_import_without_ld_library_path (needs the
+    # HEPTools lhapdf6_py3 under the MG root): they would skip, which fails the step.
+    # Also not here: test_fxfx_fixed_order. Its fixture
+    # (tests/input_files/check_fxfx_fixed_order.f90) models sigint before the
+    # buffered rework of driver_mintFO.f in #512 and has to be ported to it.
+    # Each step runs even when an earlier one failed.
+    runs-on: ${{ github.event.pull_request.head.repo.fork && 'ubuntu-24.04' || fromJSON('["self-hosted", "alma10"]') }}
+    if: ${{ (github.event_name != 'pull_request' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch' || github.event.pull_request.head.repo.fork == true)) || (github.event_name == 'pull_request') }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: ./.github/actions/clean_tmp
+      - uses: ./.github/actions/restore-pip-cache
+      # test_fks_taggedphotons imports loop_qcd_qed_sm
+      - uses: ./.github/actions/restore_ufomodel
+
+      - name: "unittest_fks_uncovered"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py TestLowMemMap TestMeFrameCharacteristics test_FKSMultiProcess_add_other_mode test_FKSMultiProcess_loop_filter test_FKSMultiProcess_no_correction test_automatic_storage test_cluster_optimization test_colour_density_insertions test_find_real_amplitude test_fks_helas_process_eq_ewsudakov test_fks_sij_light_systems test_fxfx_clustering test_fxfx_sudakov test_ieee_scope test_initial_recoil test_isr_mapping_selection test_link_born_reals_error test_link_born_reals_qed test_low_mem_generation_error test_mc_born_cuts test_mc_momentum_permutation test_native_isr_threshold test_output_goldstone_color_data test_recoil_selection test_resonance_analysis test_resonance_recoil test_sampled_timing test_soft_eikonal test_sudakov_table test_warning_fixes -t0
+
+      # alone: it imports its own copy of loop_qcd_qed_sm, which clashes with
+      # the models/ one another fks test has already imported in the same process
+      - name: "unittest_fks_tagged_photons"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py TestTaggedPhotonStatistics  -t0
+
+      # -e test_mg7_launch: test_invalid_set_* has a madspace-gated namesake there
+      - name: "unittest_interface_uncovered_2"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py AmplicolExportTest BackendLineSplitTest LaunchCopiesOnlyRunTimeSetsTest NoCrossingAliasTest TestGenerateInfoWithoutModel TestLowMemModeOfAddProcess TestMergeProcCharacteristics test_amcatnlo_shower test_amcatnlo_split_grids test_copy_lep_densities test_dollar_massless_is_refused test_energy_shortcut_with_unit test_invalid_set_is_an_error_in_scripted_runs test_invalid_set_warns_interactively test_mg7_cluster_enable_adds_the_cluster_sections test_mg7_update_option_group test_no_diagrams_are_generated test_polarised_propagator_gauges test_qed_ps_option test_rejected_param_value_changes_nothing test_reweight_beampol test_reweight_nlo_weights test_set_emela test_set_with_energy_unit test_unsupported_options_are_refused test_zerowidth_external_poles -e test_mg7_launch -t0
+
+      - name: "unittest_iolibs_uncovered_2"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py ComplexMassCustomPropagatorTest DressedLeptonBeamTest FDPropagatorComplexMassTest HelstateDataPolarizationTest MG7LeptonDensityShippingTest MG7MergedChannelsTest RunningModelLibraryTest TestZeroWidthPdgs test_add_process_nlo_gen test_add_process_other_orders_nlo_gen test_born_finiteness test_crossed_get_all_inter_takes_nhel_in_caller_order test_crossing_table test_ewsudakov_added_process_nlo_gen test_fks_standalone_info_page test_loop_filter_of_added_process_nlo_gen test_low_mem_failed_generation_keeps_the_output test_low_mem_output_twice test_madanalysis5_card_processes test_madevent_csym_self_pair_latch_is_per_subprocess test_matchbox_drivers_use_the_matrix_element_prefix test_matrix_template_provides_reports_the_missing_entry_points test_mg7_gridpack_card test_mg7_merge_gridpacks test_model_function_precision test_nlo_mixed_expansion_false_gen test_output_after_add_process_nlo_gen test_polarised_default_frame_is_the_massive_final_state test_reals_of_each_definition_nlo_gen test_splitorders_template_carries_the_standalone_api test_splitting_types_nlo_gen FlavorMixingTablesTest test_me_frame_boosts test_overweight_limit  -t0
+
+      - name: "unittest_loop_uncovered"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_collier_cache_layout test_dp_terminal_export test_dp_terminal_wavefunctions test_factorized_wl_export test_loop_output_twice test_terminal_wavefunctions test_tir_cache_zero test_tirust_benchmark test_tirust_benchmark_cache test_tirust_benchmark_campaign test_tirust_benchmark_chain_probe test_tirust_benchmark_integrity test_tirust_benchmark_local test_tirust_benchmark_orchestration test_tirust_benchmark_points test_tirust_benchmark_poles test_tirust_benchmark_provisional test_tirust_benchmark_reuse test_tirust_benchmark_warmup test_tirust_fortran test_tirust_physical_card_origins test_tirust_pole_timing test_tirust_pole_timing_driver test_tirust_precision_stream test_tirust_profile_explicit_poles test_tirust_reduction_latch test_tirust_transport_cache  -t0
+
+      - name: "unittest_various_uncovered_2"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py TestCheckGaugeDecayChain TestDiagramSymmetryMergedFlavor TestDownloadLhapdfSet TestF2pyLibraryName TestLoopWardCheckSetup TestReferenceMomentaChecks test_amplicol_clustering test_check_sa_energy_absolute_masses test_deepcopy test_dp_terminal_compiled test_export_amplicol test_external_polarisation_in_every_gauge test_fd_complex_mass_scheme_matches_unitary test_fd_polarised_propagator_projections test_fd_polarised_propagator_vs_unitary test_helas_reference_spinors test_lhe_split test_lhe_utilities test_mcatnlo_shower test_parallel_pythia_seeds test_pool_chunksize test_process_timer_completion test_pythia8_options_alternative_syntax_and_round_trip test_pythia8_options_preserve_colons_case_and_quotes test_q_polynomial_compiled test_q_polynomial_factorized test_rust_dependency_notices test_tirust_benchmark_bundle test_tirust_benchmark_cohorts test_tirust_benchmark_compiler test_tirust_benchmark_route_statistics test_tirust_benchmark_worker test_tirust_capture test_tirust_complex_stress test_tirust_install test_tirust_process_checks test_tirust_stress  -t0
+
+      # added on main the same day as the audit (merged before this job landed)
+      - name: "unittest_core_fks_uncovered_3"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_charge_flow_difference_with_merged_charges test_complex_mass_ghost_inherits_vector_width test_merge_flavor_keeps_additive_counterterms test_merge_flavor_translates_loop_particles test_deepcopy_preserves_color_object_type_and_indices test_deepcopy_preserves_nested_color_algebra test_insert_legs_ignores_massless_merged_charge_in_mass_sort test_map_physical_real_to_underlying_born_pdgs test_merged_fks_leg_keeps_and_resolves_physical_charge test_grouped_drell_yan_default_run_card_has_hadron_beams test_grouped_fks_explicit_flavor_restrictions test_grouped_fks_extra_counterterm_flavor_map test_grouped_fks_low_memory_flavor_map test_grouped_fks_physical_flavor_map test_grouped_fks_qed_virtual_flavor_map test_grouped_mixed_wj_physical_maps test_grouped_wj_runtime_preserves_fks_flavor_order test_make_unique_couplings_handles_flavor_tables_linearly test_mc_shower_swap test_nlo_main_merge -t0
+
+      - name: "unittest_interface_uncovered_3"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_merged_question_help_routing test_mg7_enable_disable_shortcuts test_mg7_help_on_a_parameter test_mg7_update_all_and_list test_progress_stays_with_its_answer test_unchanged_question_is_drawn_once_per_answer test_wrapped_lines_are_erased_by_the_redraw test_heptools_install_env -t0
+
+      - name: "unittest_iolibs_uncovered_3"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_add_wgt_calls_pass_all_arguments test_bornsoftvirtual_recomputes_link_borns test_fks_wavefunction_calls_exist_without_loops test_tir_library_paths_are_available_at_runtime LoopCutFlavorTest PartonShowerGaugePropagatorTest test_UFO_fortran_direct_flavor_mask_uses_row_bits test_io_flavour_identifiers test_madmatrix_components test_madmatrix_invariants test_nlo_fo_born_reuse test_nlo_mc_born_partition test_nlo_mc_mapping_cache test_nlo_real_commonlib_once test_nlo_single_lane_preparation test_create_intparam_loop test_create_intparam_loop_vector -t0
+
+      - name: "unittest_loop_madspin_various_uncovered_3"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py GroupedLoopCounterTermTest GroupedPhysicalLoopTest test_loop_identification_tag_supports_flavor_couplings test_loop_denominators_use_exported_cms_mass test_gridpack_decay test_fd_gauge_direction TestNLOFlavorGrouping test_lo_makefile_source_libs -t0
+
+      # Leave /tmp empty for the next job on this self-hosted machine.
+      - if: always()
+        uses: ./.github/actions/clean_tmp
+      - name: Cancel the other CI runs of this commit (fail fast)
+        if: ${{ failure() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-ci') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh run list --repo "$REPO" --commit "$HEAD_SHA" --event pull_request --limit 300 \
+            --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId' |
+          while read -r id; do
+            [ "$id" = "$RUN_ID" ] || gh run cancel "$id" --repo "$REPO" || true
+          done
+          gh run cancel "$RUN_ID" --repo "$REPO" || true

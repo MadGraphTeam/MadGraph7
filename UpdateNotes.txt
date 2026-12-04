@@ -5,6 +5,8 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: MC@NLO shower on macOS: the split-job histograms could be replaced by the AppleDouble
+       ._ files that macOS tar adds for files with extended attributes.
    TH: AmpliCol, a second matrix-element backend of the mg7 output: 'generate p p > j j j
        [amplicol]' takes colour-ordered matrix elements from pyAmpliCol, alone or mixed with
        madmatrix processes in one output (#291). pyAmpliCol is now part of the repository

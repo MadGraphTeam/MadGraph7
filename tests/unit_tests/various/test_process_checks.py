@@ -1865,8 +1865,9 @@ class TestCheckGaugeDecayChain(unittest.TestCase):
         labels, rows = self.check_gauge('t > w+{0} b, w+ > l+ vl', cmd)
         self.assertEqual(sorted(name.split('[')[1] for name in rows),
                          ['t > e+ ve b]', 't > mu+ vm b]'])
+        # a random phase-space point: rounding alone reached 2.8e-12 on CI
         for diff, values in rows.values():
-            self.assertLess(diff, 1e-12)
+            self.assertLess(diff, 1e-10)
         # a leg tagged with several flavours ('define q = u c') checks each of
         # them, not only the first: u d~ and c s~ (u s~ and c d~ vanish)
         cmd.exec_cmd('define qq = u c')
