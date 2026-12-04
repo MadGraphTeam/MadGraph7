@@ -7791,8 +7791,9 @@ This implies that with decay chains:
         that time: an earlier output of the same generation may have zeroed
         them. In the complex-mass scheme (the loop propagators carry the
         complex mass) and with zerowidth_external False the widths are kept,
-        with a warning for the constituents
-        (MadGraphCmd.warn_onium_constituent_widths). The matrix elements
+        with a warning for the constituents once the output has written its
+        cards: they go to me.onia_kept_widths, set at each output, which
+        warn_kept_onium_widths reads. The matrix elements
         without bound states are left to their output: ML5export ([virt=],
         [sqrvirt=]) keeps their widths, as MadLoop's ordinary outputs do, also
         in an output that mixes them with bound states; _export ([noborn=])
@@ -7801,7 +7802,7 @@ This implies that with decay chains:
         keep = not self.options.get('zerowidth_external', True) or \
             self.options.get('complex_mass_scheme')
         pdict = self._curr_model.get('particle_dict')
-        changed, widths, handled = 0, {}, []
+        changed, handled = 0, []
         for me in matrix_elements:
             if not isinstance(me, loop_helas_objects.LoopHelasMatrixElement):
                 continue
@@ -7814,6 +7815,10 @@ This implies that with decay chains:
                 if getattr(wf, 'onshell_zero_width', False):
                     wf.onshell_zero_width = False
             me.onia_zerowidth_external = not keep
+            # the widths kept, warned about once the output has written its
+            # cards (warn_kept_onium_widths): set at each output, so that an
+            # output that stops before its cards leaves nothing to a later one
+            me.onia_kept_widths = {}
             if not keep:
                 if me.set_onshell_particles_width_to_zero():
                     changed += 1
@@ -7821,11 +7826,9 @@ This implies that with decay chains:
             for leg in onia:
                 part = pdict[leg.get('id')]
                 if part.get('width').lower() != 'zero':
-                    widths.setdefault(abs(part.get('pdg_code')),
+                    me.onia_kept_widths.setdefault(abs(part.get('pdg_code')),
                                       (part.get('name'), part.get('width'),
                                        leg.get('onium').get('name')))
-        if widths:
-            self.warn_onium_constituent_widths(widths)
         if changed:
             logger.info("The widths of the external particles, the constituents "
                         "of the bound states included, have been set to zero in "
@@ -7833,11 +7836,67 @@ This implies that with decay chains:
                         "states (zerowidth_external)")
         return handled
 
-    def warn_onium_constituent_widths(self, widths):
+    def apply_zerowidth_external(self, matrix_elements):
+        """zerowidth_external for the matrix elements of _export: the one-loop
+        ones with bound states through zero_onium_constituent_widths, the
+        others through HelasMatrixElement.set_onshell_particles_width_to_zero
+        when the option is True. Decided at each output: the zero widths of
+        an earlier output of the same generation are cleared first, so that
+        'set zerowidth_external False' between two outputs takes effect.
+        Returns the number of matrix elements whose widths were dropped (the
+        one-loop ones with bound states not counted)."""
+        onia_loop = self.zero_onium_constituent_widths(matrix_elements)
+        zero = self.options.get('zerowidth_external', True)
+        n_dropped = 0
+        for me in matrix_elements:
+            if any(me is other for other in onia_loop) or \
+                    not hasattr(me, 'get_all_wavefunctions'):
+                continue
+            for wf in me.get_all_wavefunctions():
+                if getattr(wf, 'onshell_zero_width', False):
+                    wf.onshell_zero_width = False
+            if zero and me.set_onshell_particles_width_to_zero():
+                n_dropped += 1
+        return n_dropped
+
+    def warn_kept_onium_widths(self, matrix_elements):
+        """The warning about the constituent widths that the one-loop matrix
+        elements with bound states of an output keep (me.onia_kept_widths,
+        set by zero_onium_constituent_widths at that output), once the
+        output has written its cards (after export_onia_files): a width that
+        the output's Cards/param_card.dat sets to zero is not warned about
+        (an output that zeroes it in the card for the NRQCD projection, e.g.
+        the DECAY 6 of toponium-only outputs, export_v4.zero_constituent_widths
+        of the branches that have it). matrix_elements: those of the output
+        (a list, or an object with get_matrix_elements)."""
+        if hasattr(matrix_elements, 'get_matrix_elements'):
+            matrix_elements = matrix_elements.get_matrix_elements()
+        widths = {}
+        for me in matrix_elements or []:
+            for pdg, entry in (getattr(me, 'onia_kept_widths', None) or {}).items():
+                widths.setdefault(pdg, entry)
+        if not widths:
+            return
+        card = {}
+        path = pjoin(self._export_dir, 'Cards', 'param_card.dat') \
+            if getattr(self, '_export_dir', None) else None
+        if path and os.path.isfile(path):
+            with open(path) as f:
+                for line in f:
+                    m = re.match(r'\s*DECAY\s+([+-]?\d+)\s+(\S+)', line, re.I)
+                    if m:
+                        try:
+                            card[abs(int(m.group(1)))] = float(m.group(2))
+                        except ValueError:
+                            pass
+        self.warn_onium_constituent_widths(widths, card)
+
+    def warn_onium_constituent_widths(self, widths, card=None):
         """Warn about constituents of bound states with a nonzero width,
         {pdg: (particle name, width parameter, bound state)}, that the MadLoop
         output keeps (zero_onium_constituent_widths, at output
-        time). With zerowidth_external False its tree-level propagators carry
+        time); card, {pdg: width} of the output's DECAY entries, overrides
+        the values of the model. With zerowidth_external False its tree-level propagators carry
         the width and its loop propagators the real mass; in the complex-mass
         scheme both carry the complex mass. The external constituents are on
         shell at the real mass either way: the infrared poles do not cancel
@@ -7852,6 +7911,8 @@ This implies that with decay chains:
                 code = param.lhacode[0] if getattr(param, 'lhacode', None) else pdg
             except Exception:
                 value, code = None, pdg
+            if card and code in card:
+                value = card[code]
             if value == 0:
                 continue
             reason = ("which the one-loop virtual keeps in its propagators, as a "
@@ -13821,9 +13882,9 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
 
     def help_set2_zerowidth_external(self):
         logger.info("zerowidth_external <value>",'$MG:color:GREEN')
-        logger.info(" > (default: True) [generation/output-time option for tree-level and")
-        logger.info(" > loop-induced [noborn=] output, and for the [virt=] and [sqrvirt=] output")
-        logger.info(" > of the processes with bound states]")
+        logger.info(" > (default: True) [read at each output, for tree-level and loop-induced")
+        logger.info(" > [noborn=] output, and for the [virt=] and [sqrvirt=] output of the")
+        logger.info(" > processes with bound states]")
         logger.info(" > drop the width in the propagator denominator of any internal propagator")
         logger.info(" > whose particle also appears as an external (initial/final) state -- an")
         logger.info(" > external particle is an on-shell asymptotic state, so its internal")
@@ -15500,17 +15561,10 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         # complex-mass scheme then uses the real mass.
         # The one-loop matrix elements with bound states (loop-induced,
         # [noborn=QCD]) go through zero_onium_constituent_widths, as in
-        # LoopInterface.ML5export.
-        onia_loop = self.zero_onium_constituent_widths(
-            self._curr_matrix_elements.get_matrix_elements())
-        if self.options.get('zerowidth_external', True) and \
-                self._curr_matrix_elements.get_matrix_elements():
-            n_dropped = 0
-            for me in self._curr_matrix_elements.get_matrix_elements():
-                if any(me is other for other in onia_loop):
-                    continue
-                if me.set_onshell_particles_width_to_zero():
-                    n_dropped += 1
+        # LoopInterface.ML5export (apply_zerowidth_external).
+        if self._curr_matrix_elements.get_matrix_elements():
+            n_dropped = self.apply_zerowidth_external(
+                self._curr_matrix_elements.get_matrix_elements())
             if n_dropped:
                 logger.info("Some on-shell (external) particle widths have been "
                             "set to zero in their internal propagators [new]\n if "
@@ -15747,6 +15801,9 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
             # exporting the files related to bound states
             if self._export_format in self._onia_formats:
                 self._curr_exporter.export_onia_files(self._curr_matrix_elements)
+            # the constituent widths kept by a loop-induced output, against
+            # its cards (zero_onium_constituent_widths)
+            self.warn_kept_onium_widths(self._curr_matrix_elements)
         
         # move the old options to the flaglist system.
         if nojpeg:

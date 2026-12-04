@@ -141,7 +141,11 @@ ANNOUNCEMENT:
        it in every process, as tree-level outputs do). Before, the tree-level propagators
        carried the width and the loop propagators the real mass, so the infrared poles did
        not cancel and the virtual was not gauge invariant. 'output' warns about such a
-       width when it keeps it: zerowidth_external False, or the complex-mass scheme.
+       width when it keeps it (zerowidth_external False, or the complex-mass scheme) and
+       the param_card of the output does not set it to zero.
+   HS: Bug fix: zerowidth_external is decided at each output. A 'set zerowidth_external
+       False' between two outputs of one generation kept the zero widths of the first
+       output in the tree-level matrix elements of the second.
    HS: Bug fix: the muon and tau leptonia of loop_sm_onia named their constituents m-/tt-
        (loop_sm's UFO names), which a MadGraph session renames mu-/ta-; generating them
        stopped with an AttributeError. tools/make_onia_model.py now uses the session

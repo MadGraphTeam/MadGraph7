@@ -376,35 +376,107 @@ class TestLoopOniaGeneration(unittest.TestCase):
         """A constituent with a nonzero width (here the charm given the top's
         mdl_WT = 1.4915) is warned about by the output when it keeps the
         width in the tree-level propagators (zerowidth_external False,
-        MadGraphCmd.zero_onium_constituent_widths); not with
-        zerowidth_external True (the default), nor at generation, nor for
-        zero widths."""
+        MadGraphCmd.zero_onium_constituent_widths), once the output has
+        written its cards (warn_kept_onium_widths, from me.onia_kept_widths
+        set at that output): not when the output's
+        Cards/param_card.dat sets that width to zero (DECAY 6 0, as the card
+        of a toponium-only output of the branches that zero it there), not
+        with zerowidth_external True (the default), nor at generation, nor
+        for zero widths."""
+        import shutil
+        import tempfile
         import madgraph.interface.madgraph_interface as madgraph_interface
         zero = madgraph_interface.MadGraphCmd.zero_onium_constituent_widths
         process = 'g g > etac(1|1S01) [virt=QCD]'
+        export_dir = getattr(self.cmd, '_export_dir', None)
+        tmp = tempfile.mkdtemp()
+        os.mkdir(os.path.join(tmp, 'Cards'))
+
+        def output(me, card=None):
+            # zero_onium_constituent_widths at the output's export, the
+            # warning once its cards are written
+            if card is None:
+                self.cmd._export_dir = None
+            else:
+                self.cmd._export_dir = tmp
+                with open(os.path.join(tmp, 'Cards', 'param_card.dat'), 'w') as f:
+                    f.write('BLOCK MASS #\n      6 1.730000e+02 # MT\n'
+                            '#  PDG        Width\nDECAY   6 %s # WT\n' % card)
+            return self.width_warnings(
+                lambda: (zero(self.cmd, [me]), self.cmd.warn_kept_onium_widths([me])))
         option = self.cmd.options.get('zerowidth_external', True)
         try:
             # the widths are kept, and the charm's is zero: no warning
             self.cmd.options['zerowidth_external'] = False
-            self.assertEqual(self.width_warnings(
-                lambda: zero(self.cmd, [self.matrix_element(process)])), [])
+            self.assertEqual(output(self.matrix_element(process)), [])
+            with self.charm_with_width():
+                for zerowidth in (True, False):
+                    self.cmd.options['zerowidth_external'] = zerowidth
+                    self.assertEqual(self.width_warnings(lambda: self.generate(process)), [])
+                me = self.matrix_element(process)
+                self.cmd.options['zerowidth_external'] = True
+                self.assertEqual(output(me), [])
+                self.cmd.options['zerowidth_external'] = False
+                # zero_onium_constituent_widths alone does not warn
+                self.assertEqual(self.width_warnings(lambda: zero(self.cmd, [me])), [])
+                # the output's card sets the width to zero: no warning
+                self.assertEqual(output(me, card='0.000000e+00'), [])
+                # a card that keeps it: warned about with the card's value
+                warnings_card = output(me, card='2.500000e+00')
+                # no card (the model's value)
+                warnings = output(me)
+                # an output that stops before its cards (zero without the
+                # warning) leaves nothing to a later output of other matrix
+                # elements, e.g. an aMC@NLO one, whose finalize warns too
+                zero(self.cmd, [me])
+                other = self.matrix_element('g g > c c~ [virt=QCD]')
+                self.assertEqual(self.width_warnings(
+                    lambda: self.cmd.warn_kept_onium_widths([other])), [])
+                self.assertEqual(self.width_warnings(
+                    lambda: self.cmd.warn_kept_onium_widths([])), [])
+                # nor to a later output of the same one that keeps no width
+                self.cmd.options['zerowidth_external'] = True
+                self.assertEqual(output(me), [])
         finally:
             self.cmd.options['zerowidth_external'] = option
-        with self.charm_with_width():
-            for zerowidth in (True, False):
-                self.cmd.options['zerowidth_external'] = zerowidth
-                self.assertEqual(self.width_warnings(lambda: self.generate(process)), [])
-            me = self.matrix_element(process)
-            self.cmd.options['zerowidth_external'] = True
-            self.assertEqual(self.width_warnings(lambda: zero(self.cmd, [me])), [])
-            self.cmd.options['zerowidth_external'] = False
-            warnings = self.width_warnings(lambda: zero(self.cmd, [me]))
+            self.cmd._export_dir = export_dir
+            shutil.rmtree(tmp)
+        self.assertEqual(len(warnings_card), 1, warnings_card)
+        self.assertIn('= 2.5)', warnings_card[0])
         self.assertEqual(len(warnings), 1, warnings)
         self.assertIn('etac(1|1S01)', warnings[0])
         self.assertIn('zerowidth_external', warnings[0])
         # the card entry of the width parameter (here the top's)
         self.assertIn("'DECAY 6 0'", warnings[0])
         self.assertIn('1.4915', warnings[0])
+
+    def test_zerowidth_external_toggles(self):
+        """MadGraphCmd.apply_zerowidth_external (_export): the zero widths of
+        an earlier output of the same generation are cleared, so that a
+        later output with zerowidth_external False gets the widths back, for
+        tree-level matrix elements (here g g > c c~ g with the charm given
+        the top's width) as for the one-loop ones with bound states
+        (zero_onium_constituent_widths)."""
+        import madgraph.core.helas_objects as helas_objects
+        import madgraph.interface.madgraph_interface as madgraph_interface
+        apply = madgraph_interface.MadGraphCmd.apply_zerowidth_external
+
+        def charm_widths(me):
+            return set(wf.get('width') for wf in me.get_all_wavefunctions()
+                       if wf.get('mothers') and not wf.get('is_loop')
+                       and abs(wf.get_pdg_code()) == 4)
+        with self.charm_with_width() as width_t:
+            tree = helas_objects.HelasMatrixElement(
+                self.generate('g g > c c~ g')[0], gen_color=False)
+            onia = self.matrix_element('g g > etac(1|1S01) g [virt=QCD]')
+            self.assertEqual(charm_widths(tree), set([width_t]))
+            for zerowidth in (True, False, True, False):
+                self.cmd.options['zerowidth_external'] = zerowidth
+                # the one-loop matrix element with a bound state is not counted
+                self.assertEqual(apply(self.cmd, [tree, onia]), 1 if zerowidth else 0)
+                expected = set(['ZERO' if zerowidth else width_t])
+                self.assertEqual(charm_widths(tree), expected)
+                self.assertEqual(charm_widths(onia), expected)
 
     def test_constituent_width_zeroed(self):
         """zerowidth_external (the default) for the matrix elements with bound
