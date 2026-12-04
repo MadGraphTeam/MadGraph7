@@ -203,6 +203,10 @@ ANNOUNCEMENT:
    HS: Bug fix: zerowidth_external is decided at each output. A 'set zerowidth_external
        False' between two outputs of one generation kept the zero widths of the first
        output in the tree-level matrix elements of the second.
+   HS: MadLoop, bound states: 'generate' warns about two bound states with constituents
+       of unequal masses (B_c pairs) in a process with a one-loop virtual: the pinned
+       TIRust refuses part of their loop integrals, so the virtual is unstable. A warning
+       only, to be removed when the pin serves them (loop_onia.unequal_mass_onia_warning).
    HS: Bug fix: the muon and tau leptonia of loop_sm_onia named their constituents m-/tt-
        (loop_sm's UFO names), which a MadGraph session renames mu-/ta-; generating them
        stopped with an AttributeError. tools/make_onia_model.py now uses the session

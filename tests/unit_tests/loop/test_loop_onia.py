@@ -360,8 +360,8 @@ class TestLoopOniaGeneration(unittest.TestCase):
         return context()
 
     @staticmethod
-    def width_warnings(action):
-        """The 'nonzero width' warnings logged by action()."""
+    def width_warnings(action, key='nonzero width'):
+        """The warnings containing key ('nonzero width') logged by action()."""
         import logging
 
         class Capture(logging.Handler):
@@ -388,7 +388,40 @@ class TestLoopOniaGeneration(unittest.TestCase):
             log.setLevel(saved[0])
             log.disabled = saved[1]
             logging.disable(saved[2])
-        return [m for m in handler.messages if 'nonzero width' in m]
+        return [m for m in handler.messages if key in m]
+
+    def test_unequal_mass_pair_warning(self):
+        """Two bound states of which one has constituents of unequal masses
+        (B_c pairs), in a process with a one-loop virtual, are warned about at
+        generation (loop_onia.unequal_mass_onia_warning; the pinned TIRust
+        refuses part of their integrals): with [virt=QCD], and in the FKS
+        [QCD] mode (the mode of onia_fks, refused here before the warning,
+        so through the function). Not a refusal. No warning for pairs of
+        equal-mass states (Jpsi Jpsi), one B_c alone, or [real=QCD] and
+        [LOonly=QCD]."""
+        from madgraph.various.tirust_install import UPSTREAM_REVISION
+
+        def warnings(process):
+            return self.width_warnings(lambda: self.generate(process),
+                                       key='unequal masses')
+        found = warnings('g g > Bc+(1|1S01) Bc-(1|1S01) / t t~ QED=0 [virt=QCD]')
+        self.assertEqual(len(found), 1, found)
+        self.assertIn('Bc+(1|1S01)', found[0])
+        self.assertIn('Bc-(1|1S01)', found[0])
+        self.assertIn('TIRust %s' % UPSTREAM_REVISION[:7], found[0])
+        self.assertIn('expected to be unstable', found[0])
+        self.assertNotIn('pole check', found[0])
+        # generated all the same
+        self.assertEqual(len(self.cmd._curr_amps), 1)
+        legs = self.cmd._curr_amps[0].get('process').get('legs')
+        model = self.cmd._curr_model
+        fks = loop_onia.unequal_mass_onia_warning(legs, model, 'all')
+        self.assertIn('pole check at launch will stop the run', fks)
+        for option in ('real', 'LOonly', 'tree'):
+            self.assertIsNone(loop_onia.unequal_mass_onia_warning(legs, model, option))
+        self.assertEqual(warnings('g g > Jpsi(1|3S11) Jpsi(1|3S11) [virt=QCD]'), [])
+        self.assertEqual(warnings(
+            'e+ e- > Bc+(1|1S01) b c~ / z t t~ QED=2 [virt=QCD]'), [])
 
     def test_constituent_width_warning(self):
         """A constituent with a nonzero width (here the charm given the top's

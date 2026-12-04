@@ -7767,6 +7767,13 @@ This implies that with decay chains:
                     "loop a bound state needs massive constituents (M = m1 + m2), "
                     "e.g. 'import model loop_sm_onia-c_mass' for charmonia."
                     % (onium.get('name'), part.get('name')))
+        # two bound states with unequal constituent masses (B_c pairs): a
+        # warning, not a refusal (loop_onia.unequal_mass_onia_warning)
+        import madgraph.loop.loop_onia as loop_onia
+        message = loop_onia.unequal_mass_onia_warning(legs, self._curr_model,
+                                                      loop_option)
+        if message:
+            logger.warning(message)
 
     def zero_onium_constituent_widths(self, matrix_elements):
         """zerowidth_external for the one-loop matrix elements with bound
