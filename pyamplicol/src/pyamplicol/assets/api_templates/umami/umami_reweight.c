@@ -1,8 +1,11 @@
 /* SPDX-License-Identifier: 0BSD */
 /* UMAMI provider of the ratio of a target-accuracy matrix element (e.g. full colour)
  * to the leading-colour one summed over all colour flows, at a fixed helicity.
- * With the parameter flavor_switch, events can also be switched to the flavours
- * they were not generated for, see the flavour switch below. */
+ * The denominator is evaluated in the reference artifact, or in the denominator
+ * artifact of the provider if it has one (all flows at one helicity at once with
+ * the all-flow-union layout). With the parameter flavor_switch, events can also
+ * be switched to the flavours they were not generated for, see the flavour switch
+ * below. */
 #include "umami.h"
 #include "reweight_provider.h"
 #include <rusticol.h>
@@ -42,7 +45,8 @@ typedef struct {
 
 typedef struct {
     char *base;
-    RusticolRuntimeHandle **reference, **target;
+    /* the runtimes of the sides: reference (0), target (1) and denominator (2) */
+    RusticolRuntimeHandle **reference, **target, **denominator;
     RuntimeTables *reference_tables, *target_tables;
     /* Parameters set so far, applied to the processes loaded later. */
     Override *overrides;
@@ -140,19 +144,44 @@ static UmamiStatus load(char const *base, char const *relative, char const *iden
     return UMAMI_SUCCESS;
 }
 
-/* Loads a reference (side 0) or target process on first use, with the parameters set. */
+enum { SIDE_REFERENCE = 0, SIDE_TARGET = 1, SIDE_DENOMINATOR = 2, SIDE_COUNT = 3 };
+
+/* The side the denominator of the ratio is evaluated on. */
+static int denominator_side(void) {
+    return reweight_provider.denominator_artifact != NULL ? SIDE_DENOMINATOR : SIDE_REFERENCE;
+}
+
+static size_t side_process_count(int side) {
+    return side == SIDE_REFERENCE ? reweight_provider.reference_process_count
+         : side == SIDE_TARGET    ? reweight_provider.target_process_count
+                                  : reweight_provider.denominator_process_count;
+}
+
+static ReweightProcess const *side_process(int side, size_t index) {
+    return side == SIDE_REFERENCE ? &reweight_provider.reference_processes[index]
+         : side == SIDE_TARGET    ? &reweight_provider.target_processes[index]
+                                  : &reweight_provider.denominator_processes[index];
+}
+
+static RusticolRuntimeHandle **side_runtimes(Instance *instance, int side) {
+    return side == SIDE_REFERENCE ? instance->reference
+         : side == SIDE_TARGET    ? instance->target
+                                  : instance->denominator;
+}
+
+/* Loads a process of a side on first use, with the parameters set. */
 static UmamiStatus ensure_loaded(Instance *instance, int side, size_t index) {
-    RusticolRuntimeHandle **slot =
-        side == 0 ? &instance->reference[index] : &instance->target[index];
+    RusticolRuntimeHandle **slot = &side_runtimes(instance, side)[index];
     if (*slot != NULL) return UMAMI_SUCCESS;
     RusticolRuntimeHandle *runtime = NULL;
-    UmamiStatus status = side == 0
-        ? load(instance->base, reweight_provider.reference_artifact,
-               reweight_provider.reference_artifact_id,
-               &reweight_provider.reference_processes[index], &runtime)
-        : load(instance->base, reweight_provider.target_artifact,
-               reweight_provider.target_artifact_id,
-               &reweight_provider.target_processes[index], &runtime);
+    char const *artifact = side == SIDE_REFERENCE ? reweight_provider.reference_artifact
+                         : side == SIDE_TARGET    ? reweight_provider.target_artifact
+                                                  : reweight_provider.denominator_artifact;
+    char const *identity = side == SIDE_REFERENCE ? reweight_provider.reference_artifact_id
+                         : side == SIDE_TARGET    ? reweight_provider.target_artifact_id
+                                                  : reweight_provider.denominator_artifact_id;
+    UmamiStatus status = load(instance->base, artifact, identity,
+                              side_process(side, index), &runtime);
     if (status != UMAMI_SUCCESS) return status;
     for (size_t i = 0; i < instance->override_count; ++i) {
         Override const *override = &instance->overrides[i];
@@ -249,6 +278,8 @@ UmamiStatus umami_initialize(UmamiHandle *handle, char const *param_card_path) {
                                  sizeof(*instance->reference));
     instance->target = calloc(reweight_provider.target_process_count + 1,
                               sizeof(*instance->target));
+    instance->denominator = calloc(reweight_provider.denominator_process_count + 1,
+                                   sizeof(*instance->denominator));
     instance->reference_tables = calloc(reweight_provider.reference_process_count + 1,
                                         sizeof(*instance->reference_tables));
     instance->target_tables = calloc(reweight_provider.target_process_count + 1,
@@ -257,6 +288,8 @@ UmamiStatus umami_initialize(UmamiHandle *handle, char const *param_card_path) {
     size_t chunk = UMAMI_CHUNK, processes = reweight_provider.reference_process_count;
     if (reweight_provider.target_process_count > processes)
         processes = reweight_provider.target_process_count;
+    if (reweight_provider.denominator_process_count > processes)
+        processes = reweight_provider.denominator_process_count;
     instance->starts = calloc(processes + 1, sizeof(size_t));
     instance->cursor = calloc(processes + 1, sizeof(size_t));
     instance->chunk_values = calloc(chunk, sizeof(double));
@@ -265,6 +298,9 @@ UmamiStatus umami_initialize(UmamiHandle *handle, char const *param_card_path) {
     instance->entries = calloc(chunk, sizeof(*instance->entries));
     instance->helicities = calloc(chunk, sizeof(uint32_t));
     if (instance->reference == NULL || instance->target == NULL ||
+        instance->denominator == NULL ||
+        (reweight_provider.denominator_artifact != NULL &&
+         reweight_provider.denominator_process_count == 0) ||
         instance->reference_tables == NULL || instance->target_tables == NULL ||
         instance->base == NULL || reweight_provider.reference_process_count == 0 ||
         reweight_provider.target_process_count == 0 || instance->starts == NULL ||
@@ -275,8 +311,9 @@ UmamiStatus umami_initialize(UmamiHandle *handle, char const *param_card_path) {
         umami_free(instance); return UMAMI_ERROR;
     }
     strcpy(instance->base, param_card_path);
-    /* Validate both artifacts now; other processes are loaded lazily on first use. */
-    for (int side = 0; side < 2; ++side) {
+    /* Validate the artifacts now; other processes are loaded lazily on first use. */
+    for (int side = 0; side < SIDE_COUNT; ++side) {
+        if (side_process_count(side) == 0) continue;
         UmamiStatus status = ensure_loaded(instance, side, 0);
         if (status != UMAMI_SUCCESS) { umami_free(instance); return status; }
     }
@@ -286,12 +323,10 @@ UmamiStatus umami_initialize(UmamiHandle *handle, char const *param_card_path) {
 
 /* Runs body for every loaded runtime, reference ones first. */
 #define FOR_EACH_RUNTIME(instance, runtime, body) \
-    for (size_t side = 0; side < 2; ++side) { \
-        size_t count = side == 0 ? reweight_provider.reference_process_count \
-                                 : reweight_provider.target_process_count; \
+    for (int side = 0; side < SIDE_COUNT; ++side) { \
+        size_t count = side_process_count(side); \
         for (size_t i = 0; i < count; ++i) { \
-            RusticolRuntimeHandle *runtime = \
-                side == 0 ? (instance)->reference[i] : (instance)->target[i]; \
+            RusticolRuntimeHandle *runtime = side_runtimes((instance), side)[i]; \
             if (runtime == NULL) continue; \
             body \
         } \
@@ -673,19 +708,19 @@ static UmamiStatus evaluate_points(Instance *instance, RusticolRuntimeHandle *ru
     return UMAMI_SUCCESS;
 }
 
-/* One side (reference 0 or target 1) of the pending events, grouped by its process;
- * absent helicities give zero. */
-static UmamiStatus evaluate_side(Instance *instance, int side, void const *const *in,
+/* The denominator (part 0) or the target (part 1) of the ratio of the pending events,
+ * grouped by its process; absent helicities give zero. */
+static UmamiStatus evaluate_side(Instance *instance, int part, void const *const *in,
                                  size_t stride, size_t pending) {
     int const *labels = in[UMAMI_IN_HELICITY_INDEX];
-    size_t processes = side == 0 ? reweight_provider.reference_process_count
-                                 : reweight_provider.target_process_count;
-    double *result = instance->side_values[side];
+    int side = part == 0 ? denominator_side() : SIDE_TARGET;
+    size_t processes = side_process_count(side);
+    double *result = instance->side_values[part];
     size_t *starts = instance->starts;
     for (size_t p = 0; p <= processes; ++p) starts[p] = 0;
     for (size_t i = 0; i < pending; ++i) {
         ReweightFlavour const *entry = instance->flavours[i];
-        ++starts[(side == 0 ? entry->reference_process : entry->target_process) + 1];
+        ++starts[(part == 0 ? entry->denominator_process : entry->target_process) + 1];
         result[i] = 0.0;
     }
     for (size_t p = 0; p < processes; ++p) starts[p + 1] += starts[p];
@@ -693,7 +728,7 @@ static UmamiStatus evaluate_side(Instance *instance, int side, void const *const
     for (size_t i = 0; i < pending; ++i) {
         ReweightFlavour const *entry = instance->flavours[i];
         instance->sorted[instance->cursor[
-            side == 0 ? entry->reference_process : entry->target_process]++] = i;
+            part == 0 ? entry->denominator_process : entry->target_process]++] = i;
     }
     for (size_t index = 0; index < processes; ++index)
         for (size_t start = starts[index]; start < starts[index + 1]; start += UMAMI_CHUNK) {
@@ -703,7 +738,7 @@ static UmamiStatus evaluate_side(Instance *instance, int side, void const *const
                 size_t position = instance->sorted[start + i];
                 ReweightFlavour const *entry = instance->flavours[position];
                 size_t event = instance->order[position];
-                int const *map = side == 0 ? entry->reference_helicity : entry->target_helicity;
+                int const *map = part == 0 ? entry->denominator_helicity : entry->target_helicity;
                 int helicity = map[labels[event]];
                 if (helicity < 0) continue;
                 instance->events[kept] = event;
@@ -715,9 +750,7 @@ static UmamiStatus evaluate_side(Instance *instance, int side, void const *const
             UmamiStatus status = ensure_loaded(instance, side, index);
             if (status != UMAMI_SUCCESS) return status;
             status = evaluate_points(
-                instance, side == 0 ? instance->reference[index] : instance->target[index],
-                side == 0 ? &reweight_provider.reference_processes[index]
-                          : &reweight_provider.target_processes[index],
+                instance, side_runtimes(instance, side)[index], side_process(side, index),
                 instance->entries, in[UMAMI_IN_MOMENTA], stride, instance->events, kept,
                 instance->helicities, in[UMAMI_IN_ALPHA_S], instance->chunk_values);
             if (status != UMAMI_SUCCESS) return status;
@@ -839,8 +872,8 @@ UmamiStatus umami_matrix_element(UmamiHandle handle, size_t count, size_t stride
         for (size_t k = 0; k < 4 * n; ++k)
             if (!isfinite(momenta[event + stride * k])) return UMAMI_ERROR;
         if (in[UMAMI_IN_ALPHA_S] &&
-            ((entry->reference_helicity[helicity] >= 0 &&
-              reweight_provider.reference_processes[entry->reference_process].alpha_s_name ==
+            ((entry->denominator_helicity[helicity] >= 0 &&
+              side_process(denominator_side(), entry->denominator_process)->alpha_s_name ==
                   NULL) ||
              (entry->target_helicity[helicity] >= 0 &&
               reweight_provider.target_processes[entry->target_process].alpha_s_name == NULL)))
@@ -864,9 +897,9 @@ UmamiStatus umami_matrix_element(UmamiHandle handle, size_t count, size_t stride
         if (out[UMAMI_OUT_HELICITY_INDEX])
             ((int *)out[UMAMI_OUT_HELICITY_INDEX])[s->event] = s->exported_helicity;
     }
-    /* The unswitched events, in batches by the process of each side. */
-    for (int side = 0; side < 2; ++side) {
-        UmamiStatus status = evaluate_side(instance, side, in, stride, pending);
+    /* The unswitched events, in batches by the process of the denominator and target. */
+    for (int part = 0; part < 2; ++part) {
+        UmamiStatus status = evaluate_side(instance, part, in, stride, pending);
         if (status != UMAMI_SUCCESS) return status;
     }
     for (size_t i = 0; i < pending; ++i) {
@@ -889,6 +922,10 @@ UmamiStatus umami_free(UmamiHandle handle) {
     if (instance->target != NULL)
         for (size_t i = 0; i < reweight_provider.target_process_count; ++i)
             if (instance->target[i] != NULL) (void)rusticol_runtime_free(instance->target[i]);
+    if (instance->denominator != NULL)
+        for (size_t i = 0; i < reweight_provider.denominator_process_count; ++i)
+            if (instance->denominator[i] != NULL)
+                (void)rusticol_runtime_free(instance->denominator[i]);
     for (size_t i = 0; i < instance->override_count; ++i) free(instance->overrides[i].name);
     for (size_t i = 0; instance->reference_tables != NULL &&
                        i < reweight_provider.reference_process_count; ++i) {
@@ -907,6 +944,7 @@ UmamiStatus umami_free(UmamiHandle handle) {
     free(instance->helicities);
     free(instance->switched); free(instance->switch_sorted); free(instance->switch_starts);
     free(instance->overrides); free(instance->base);
-    free(instance->reference); free(instance->target); free(instance);
+    free(instance->reference); free(instance->target); free(instance->denominator);
+    free(instance);
     return UMAMI_SUCCESS;
 }

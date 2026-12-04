@@ -19,6 +19,9 @@ bootstrap.ensure_pyamplicol put them on sys.path."""
 import json
 import logging
 
+# the leading-colour artifact of the denominator of the reweighting to full colour
+LC_ALL_FLOWS = 'lc_all_flows'
+
 
 def model_source(pyamplicol, model):
     """The model compiled for pyamplicol, cached in the output and compiled
@@ -48,13 +51,17 @@ def model_source(pyamplicol, model):
     return pyamplicol.ModelSource.from_path(model['cache'])
 
 
-def generate_artifact(pyamplicol, artifact, accuracy, process, model):
+def generate_artifact(pyamplicol, artifact, accuracy, process, model,
+                      lc_flow_layout=None):
     from pyamplicol.config import resolve_config
+    color = {'accuracy': accuracy}
+    if lc_flow_layout is not None:
+        color['lc_flow_layout'] = lc_flow_layout
     # workers and cores are left to pyamplicol, which clamps them without a license
     config = resolve_config({
         'schema_version': 1,
         'action': 'generate',
-        'color': {'accuracy': accuracy},
+        'color': color,
         'process': {'multiparticles': process['multiparticles'],
                     'flavor_blind_strict': True,
                     'coupling_order_policy': 'explicit',
@@ -91,10 +98,17 @@ def generate(job):
         for accuracy in ('lc', 'full'):
             generate_artifact(pyamplicol, os.path.join(path, accuracy), accuracy,
                               process, model)
+        # The denominator of the ratio to full colour, the leading colour summed
+        # over all colour flows at the helicity of the event, in the layout that
+        # evaluates the flows at once (lc replays them one by one, the fastest
+        # for the one flow summed over the helicities of the generation).
+        generate_artifact(pyamplicol, os.path.join(path, LC_ALL_FLOWS), 'lc', process,
+                          model, lc_flow_layout='all-flow-union')
         # the flavour switch of lc_flavors = two_lines_resample
         providers.append(umami_reweight.write_reweight_provider(
             os.path.join(path, 'lc'), os.path.join(path, 'full'),
             os.path.join(path, 'reweight'),
             switch_lines=process.get('switch_lines'),
-            initial_legs=process.get('initial_legs')))
+            initial_legs=process.get('initial_legs'),
+            denominator_artifact=os.path.join(path, LC_ALL_FLOWS)))
     return providers
