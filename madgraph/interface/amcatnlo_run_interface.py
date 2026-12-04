@@ -6205,6 +6205,9 @@ RNG_STEP = %(rng_step)s
                     continue
                 if words[0].lower() == 'block':
                     block = words[1].lower() if len(words) > 1 else None
+                elif words[0].lower() == 'decay':
+                    # the widths of the hadrons (for MadSpin) end the block
+                    block = None
                 elif block == 'onium_mass' and len(words) > 1:
                     try:
                         masses.append(float(words[1]))
@@ -6366,6 +6369,11 @@ RNG_STEP = %(rng_step)s
             options['parton'] = True
             ignore = ['shower_card.dat', 'madspin_card.dat']
             cards.append('FO_analyse_card.dat')
+            # bound states (fks_onia): the onia card, so that 'set onia_card
+            # ldme|ldme_decay|decay ...' works when launching, as at LO
+            # (madevent's AskRunEditCard.optional_cards)
+            if os.path.exists(pjoin(self.me_dir, 'Cards', 'onia_card.dat')):
+                cards.append('onia_card.dat')
         else:
             if switch['madspin'] != 'OFF':
                 cards.append('madspin_card.dat')

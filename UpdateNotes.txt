@@ -5,6 +5,24 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   HS: onia_decay's linked decay LDMEs (merged 2026-12-04) also hold at NLO: in NLO (FKS)
+       decays of colour-singlet quarkonia (e.g. etac(1|1S01) > g g [QCD], chic0(1|3P01) > g g
+       [QCD], etac(1|1S01) > a a [LOonly=QCD]) the decay LDME without an entry in Block
+       ldme_decay is <O^H>/(2J_H+1) of Block ldme, as at LO; an entry overrides it, and a
+       colour octet still needs its own. The FKS kernels read the card themselves, and
+       without this they would stop on the merged card, which no longer writes Block
+       ldme_decay entries for colour singlets. The default values, and so the results, are
+       unchanged.
+   HS: fixed-order NLO launches with bound states offer the onia card for editing, so that
+       'set onia_card ldme|ldme_decay|decay ...' in a launch script works as at LO (it was
+       ignored with a wrong "no bound state" warning). The onia card of an FKS output now has
+       the DECAY lines of the hadrons of colour octets and the model's own widths (the export
+       had no model at that point), and the NLO check of the onium_mass block no longer reads
+       the DECAY lines as masses.
+   HS: loop_sm_onia: the 12 colour-octet toponium Fock states at 345.4 GeV, 0.2 GeV above the
+       singlets as every other octet of the model and as the toponium states that sm_onia
+       gets at load time (they were at 345.2 GeV). Only the default LO onium_mass of these
+       octets changes; NLO uses m_t + m_t.
    HS: [LOonly=QCD] with bound states (e.g. g g > etat(1|1S01) [LOonly=QCD] or
        p p > Jpsi(1|3S11) j [LOonly=QCD]) stopped at output with "TypeError: 'tuple' object
        does not support item assignment" in get_leshouche_lines_dummy. The fake real
@@ -21,7 +39,10 @@ ANNOUNCEMENT:
        elementary top (e.g. p p > t t~, t > b w+, or g g > etat t b~ w-), the cards keep the
        width, with a warning that lists those processes (as onia_decay's LO port, merged
        2026-12-04): at LO the lines of the bound states still have a zero width
-       (set_onshell_particles_width_to_zero), at NLO they see the width of the card.
+       (set_onshell_particles_width_to_zero; onia_decay alone, whose entry below says they
+       keep the card width, has no such routine), at NLO they see the width of the card,
+       unless a top is external in some Born: the NLO run then sets the top width to zero
+       for gauge cancellation (do_treatcards), for the whole output.
    HS: fixed-order NLO runs: the jobs of the channel groups of a P directory (ordinary and
        hard real channels) and the successive integration steps of a job no longer start
        from the same RANMAR random-number stream: the seeds take the first channel of the

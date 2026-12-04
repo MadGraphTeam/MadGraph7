@@ -7271,7 +7271,12 @@ c         the dressed-lepton densities read 1-x from OMX_EE, not from x
         needs the width: the cards keep it, and a warning lists such
         processes (at LO the lines of the bound states keep a zero width,
         HelasMatrixElement.set_onshell_particles_width_to_zero; at NLO they
-        see the width of the card). Otherwise the width is set to zero in the
+        see the width of the card, except that an NLO run sets the width of
+        a coloured particle external to a Born to zero, for gauge
+        cancellation, do_treatcards: with an external elementary top the
+        whole output runs with a zero top width, and only internal ones, e.g.
+        in W b final states, give the card's width to the bound states).
+        Otherwise the width is set to zero in the
         cards and the codes go to proc_characteristics (zero_width_pdgs), and
         the run sets these widths to zero in param_card.inc even when the card
         given to it has one or lacks it (zero_width_pdgs = [] in
@@ -7350,9 +7355,10 @@ c         the dressed-lepton densities read 1-x from OMX_EE, not from x
             logger.warning('The top width of Cards/param_card.dat is shared by every process of '
                            'this output, and %d process(es) also have an elementary top quark: %s. '
                            'The width of the card is kept (at LO the lines of the bound states keep '
-                           'a zero width; at NLO they see the width of the card): generate toponium '
-                           'and these processes in separate outputs, or set DECAY 6 to zero in the '
-                           'card if the elementary tops do not resonate.',
+                           'a zero width; at NLO they see it, unless a top is external in some Born: '
+                           'an NLO run then sets the top width to zero for gauge cancellation): '
+                           'generate toponium and these processes in separate outputs, or set '
+                           'DECAY 6 to zero in the card if the elementary tops do not resonate.',
                            len(mixed), '; '.join(mixed[:5]) + (' ...' if len(mixed) > 5 else ''))
             return pdgs
         if hasattr(self, 'proc_characteristic'):

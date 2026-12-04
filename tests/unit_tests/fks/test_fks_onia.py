@@ -742,10 +742,13 @@ class TestFKSOniaGeneration(unittest.TestCase):
                 self.assertIn('IF (ONIA_IN(I).EQ.1) THEN\n            NPOL = 1D0', kernel)
                 if decay:
                     self.assertIn('DATA LDME_PDG/-441,0/', kernel)
+                    # a colour singlet: linked to Block ldme, 2J+1 = 1
+                    self.assertIn('DATA LDME_LINK/1,0/', kernel)
                     self.assertIn('LDMED_441 = LDME_VAL(1)', kernel)
                     self.assertIn('SAVED = LDME*LDMED_441', kernel)
                 else:
                     self.assertIn('DATA LDME_PDG/441,0/', kernel)
+                    self.assertIn('DATA LDME_LINK/0,0/', kernel)
                     self.assertNotIn('LDMED_441', kernel)
                 path = os.path.join(tmp, 'onia_legs.f')
                 exporter.write_onia_legs_file(path, fme)
@@ -753,6 +756,89 @@ class TestFKSOniaGeneration(unittest.TestCase):
                     text = fsock.read()
                 self.assertIn('SUBROUTINE ONIA_LOOP_FRAME(P,PL)', text)
                 self.assertEqual('BETA(3) = 1.8D0/SQRT(14D0)' in text, decay)
+        finally:
+            shutil.rmtree(tmp)
+
+    def test_decay_ldme_linked_to_production(self):
+        """The decay LDME of a colour-singlet quarkonium without an entry in
+        Block ldme_decay is <O^H>/(2J_H+1) of Block ldme, as at LO
+        (onia_read.inc, onia_decay's card writes no ldme_decay entry for it);
+        an entry overrides it; a colour octet needs its own entry. The FKS
+        kernels read the card themselves (READCARD): the links of their
+        codes, and READCARD compiled and run on such cards."""
+        import shutil
+        import subprocess
+        import tempfile
+        import madgraph.fks.fks_helas_objects as fks_helas
+        import madgraph.iolibs.export_fks as export_fks
+        import madgraph.iolibs.helas_call_writers as helas_call_writers
+        import madgraph.various.misc as misc
+        exporter = export_fks.ProcessExporterFortranFKS()
+        kernels = {}
+        for line, pdgs, links in (('chic2(1|3P21) > g g [real=QCD]', '-445,0', '5,0'),
+                                  ('etac(1|1S08) > g g [real=QCD]', '-9941001,0', '0,0'),
+                                  ('etac(1|1S01) > g g [real=QCD]', '-441,0', '1,0')):
+            self.generate(line)
+            multi = fks_helas.FKSHelasMultiProcess(self.cmd._fks_multi_proc)
+            born_me = multi.get('matrix_elements')[0].born_me
+            model = born_me.get('processes')[0].get('model')
+            writer = helas_call_writers.FortranUFOHelasCallWriter(model)
+            rdict = {'helas_calls': '\n'.join(writer.get_matrix_element_calls(born_me)),
+                     'info_lines': '', 'process_lines': '',
+                     'ngraphs': born_me.get_number_of_amplitudes(),
+                     'nwavefuncs': born_me.get_number_of_wavefunctions()}
+            kernel = exporter.get_onia_kernel(born_me, rdict, 'KN', fortran_model=writer)
+            self.assertIn('DATA LDME_PDG/%s/' % pdgs, kernel, line)
+            self.assertIn('DATA LDME_LINK/%s/' % links, kernel, line)
+            kernels[line] = kernel
+        # READCARD of the S-wave kernel (the P-wave one is the same code)
+        kernel = kernels['etac(1|1S01) > g g [real=QCD]']
+        start = kernel.index('      SUBROUTINE KNREADCARD(N, PDG, LINK, VAL)')
+        end = kernel.index('\n      END\n', start) + len('\n      END\n')
+        gfortran = misc.which('gfortran')
+        if not gfortran:
+            self.skipTest('gfortran not found')
+        tmp = tempfile.mkdtemp()
+        try:
+            with open(os.path.join(tmp, 'readcard.f'), 'w') as fsock:
+                fsock.write('      PROGRAM READ\n'
+                            '      IMPLICIT NONE\n'
+                            '      INTEGER PDG(4), LINK(4), I\n'
+                            '      DOUBLE PRECISION VAL(4)\n'
+                            '      DATA PDG /-441, -445, 443, -9941001/\n'
+                            '      DATA LINK /1, 5, 0, 0/\n'
+                            '      READ(*,*) I\n'
+                            '      CALL KNREADCARD(I, PDG, LINK, VAL)\n'
+                            "      WRITE(*,'(4E24.16)') VAL(1:I)\n"
+                            '      END\n\n' + kernel[start:end])
+            subprocess.check_call([gfortran, '-ffixed-line-length-132', '-o', 'readcard',
+                                   'readcard.f'], cwd=tmp)
+
+            def run(card, n):
+                with open(os.path.join(tmp, 'onia_card.dat'), 'w') as fsock:
+                    fsock.write(card)
+                proc = subprocess.run([os.path.join(tmp, 'readcard')], cwd=tmp,
+                                      input='%d\n' % n, capture_output=True, text=True)
+                return proc.returncode, proc.stdout
+            ldme = ('Block ldme\n   441  0.3867   # LDME for etac\n'
+                    '   443  1.16\n   445  0.5\n')
+            # linked: Block ldme / (2J+1); no entry in Block ldme_decay
+            code, out = run(ldme + 'Block ldme_decay\nBlock onium_mass\n   441 3.0\n', 3)
+            self.assertEqual(code, 0, out)
+            self.assertEqual([float(x) for x in out.split()], [0.3867, 0.1, 1.16])
+            # an entry of Block ldme_decay overrides the link
+            code, out = run(ldme + 'Block ldme_decay\n   445  0.25   # chic2\n', 3)
+            self.assertEqual(code, 0, out)
+            self.assertEqual([float(x) for x in out.split()], [0.3867, 0.25, 1.16])
+            # a colour octet without its own entry stops, with a message
+            code, out = run(ldme + 'Block ldme_decay\n', 4)
+            self.assertNotEqual(code, 0)
+            self.assertIn('9941001', out)
+            self.assertIn('Block ldme_decay of the onia card', out)
+            # a linked singlet with neither entry stops too
+            code, out = run('Block ldme\n   443  1.16\n   445  0.5\nBlock ldme_decay\n', 1)
+            self.assertNotEqual(code, 0)
+            self.assertIn('Block ldme_decay or Block ldme', out)
         finally:
             shutil.rmtree(tmp)
 

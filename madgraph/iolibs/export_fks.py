@@ -1170,6 +1170,11 @@ class ProcessExporterFortranFKS(loop_exporters.LoopProcessExporterFortranSA):
                     self.elementary_top_processes.append(
                         '%s (%s)' % (' '.join(str(p) for p in external[0]) if external
                                      else 'top propagator', name))
+            # the records carry no model: the hadrons of the colour octets and
+            # the widths of the model (the DECAY section of the onia card,
+            # onia_hadrons and onia_card_widths) need the model of the output
+            if getattr(self, 'onia_model', None) is None and getattr(self, 'model', None):
+                self.onia_model = self.model
             self.export_onia_files(onia_mes)
         self.onia_constituents = {}
         for me in onia_mes:
@@ -2908,9 +2913,12 @@ As a result, the default card will not be tailored to the process generated.""")
         # the LDMEs of the Fock states: quarkonia from Block ldme of the onia
         # card, leptonia from their Coulomb wave function (ldme_perturbative)
         # (decay LDMEs of decaying quarkonia from Block ldme_decay, as
-        # LDMED_<pdg>, read with the code -pdg: get_ldme_product)
+        # LDMED_<pdg>, read with the code -pdg: get_ldme_product; the decay
+        # LDME of a colour singlet without an entry there is <O^H>/(2J_H+1)
+        # of Block ldme, as at LO (export_v4.write_onia_read): its link is
+        # 2J_H+1, the last digit of the PDG code, 0 for no link)
         model = matrix_element.get('processes')[0].get('model')
-        ids, card_ids, names = [], [], []
+        ids, card_ids, names, links = [], [], [], []
         for leg in matrix_element.get('processes')[0].get('legs'):
             onium = leg.get('onium')
             if onium and abs(onium['id']) not in ids:
@@ -2919,9 +2927,12 @@ As a result, the default card will not be tailored to the process generated.""")
                     if leg.get('state'):
                         card_ids.append(abs(onium['id']))
                         names.append('LDME_%d' % abs(onium['id']))
+                        links.append(0)
                     else:
                         card_ids.append(-abs(onium['id']))
                         names.append('LDMED_%d' % abs(onium['id']))
+                        links.append(abs(onium['id']) % 10
+                                     if onium.get('C') == 1 else 0)
         ldme_decl = '\n'.join(['      DOUBLE PRECISION LDME_%d' % i for i in ids] +
                               ['      DOUBLE PRECISION %s' % n for n in names
                                if n.startswith('LDMED_')])
@@ -2931,6 +2942,7 @@ As a result, the default card will not be tailored to the process generated.""")
                        'ldme_decl': ldme_decl,
                        'nldme': len(card_ids),
                        'ldme_pdgs': ','.join(str(i) for i in card_ids + [0]),
+                       'ldme_links': ','.join(str(i) for i in links + [0]),
                        'ldme_assign': ldme_assign,
                        'info_lines': replace_dict['info_lines'],
                        'process_lines': replace_dict['process_lines'],

@@ -221,11 +221,14 @@ class TestLoopSmOniaFockStates(unittest.TestCase):
         cmd.exec_cmd('import model loop_sm', printcmd=False)
         cmd.exec_cmd('add model sm_onia --fock_states_only', printcmd=False)
         # toponium included: sm_onia gets the N_TOPONIUM states of loop_sm_onia
-        # at load time (madgraph/models/toponium_states.py, onia_decay 82e1be5d9a)
+        # at load time (madgraph/models/toponium_states.py, onia_decay 82e1be5d9a),
+        # with the same masses (the colour octets 0.2 GeV above the singlets)
         ref_pdgs = self.constituent_pdgs(ref)
         toponium = [n for n, (_, c) in ref_pdgs.items() if sorted(c) == [-6, 6]]
         self.assertEqual(len(toponium), N_TOPONIUM)
         self.assertEqual(self.constituent_pdgs(cmd), ref_pdgs)
+        masses = lambda c: {f.get('name'): f.get('mass') for f in c._fockstates}
+        self.assertEqual(masses(cmd), masses(ref))
 
 
 class TestLoopOniaGeneration(unittest.TestCase):
