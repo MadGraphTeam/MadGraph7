@@ -1346,8 +1346,10 @@ class TestFKSOniaUnequalMassWarning(unittest.TestCase):
     so 'generate' warns (loop_onia.unequal_mass_onia_warning, which onia_loop
     calls for [virt=] in validate_loop_onia and the FKS branch of
     extract_process calls for [QCD]). Not a refusal: the process is still
-    generated. Nothing for [real=QCD] or [LOonly=QCD] (no virtual), nor for a
-    pair of equal-mass states."""
+    generated. Nothing for [real=QCD] or [LOonly=QCD] (no virtual), for a
+    pair of equal-mass states, nor when MadLoop does not compute the virtual
+    (fks_onia.madloop_virtual: a tree model, or more than two P waves, whose
+    virtual is the built-in one or the user hook)."""
 
     @classmethod
     def setUpClass(cls):
@@ -1356,9 +1358,10 @@ class TestFKSOniaUnequalMassWarning(unittest.TestCase):
         cls.cmd.exec_cmd('set automatic_html_opening False --no_save')
         cls.cmd.exec_cmd('import model loop_sm_onia-c_mass')
 
-    def warnings(self, line):
-        """The 'unequal masses' warnings of 'generate line' (cmdprint, the
-        interface's logger, unmuted for the call)."""
+    def warnings(self, line, cmd=None, extract_only=False):
+        """The 'unequal masses' warnings of 'generate line' (or of
+        extract_process only) in cmd (self.cmd) (cmdprint, the interface's
+        logger, unmuted for the call)."""
         import logging
 
         class Capture(logging.Handler):
@@ -1376,8 +1379,12 @@ class TestFKSOniaUnequalMassWarning(unittest.TestCase):
         log.setLevel(logging.WARNING)
         log.disabled = False
         logging.disable(logging.NOTSET)
+        cmd = cmd or self.cmd
         try:
-            self.cmd.exec_cmd('generate %s' % line)
+            if extract_only:
+                cmd.extract_process(line)
+            else:
+                cmd.exec_cmd('generate %s' % line)
         finally:
             log.removeHandler(handler)
             log.setLevel(saved[0])
@@ -1408,3 +1415,15 @@ class TestFKSOniaUnequalMassWarning(unittest.TestCase):
         # a pair of equal-mass states (served)
         self.assertEqual(self.warnings(
             'e+ e- > Jpsi(1|3S11) etac(1|1S01) / z h QED=2 [QCD]'), [])
+        # MadLoop does not compute the virtual: more than two P waves
+        # (extract_process only) ...
+        self.assertEqual(self.warnings(
+            'e+ e- > Bc+(1|1P18) Bc-(1|1P18) Jpsi(1|3P08) / z h QED=2 QCD=4 [QCD]',
+            extract_only=True), [])
+        # ... or a tree model (the built-in virtual or the user hook)
+        tree = MGCmd.MasterCmd()
+        tree.no_notification()
+        tree.exec_cmd('set automatic_html_opening False --no_save')
+        tree.exec_cmd('import model sm_onia-c_mass')
+        self.assertEqual(self.warnings('g g > Bc+(1|1S01) Bc-(1|1S01) QED=0 [QCD]', cmd=tree), [])
+        self.assertIsNone(tree._fks_multi_proc['born_processes'][0].virt_amp)

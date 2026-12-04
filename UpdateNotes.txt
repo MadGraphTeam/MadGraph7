@@ -7,9 +7,10 @@ ANNOUNCEMENT:
 0.4.0 (XX/XX/XX):
    HS: fixed-order NLO with bound states: 'generate ... [QCD]' gives MadLoop's warning about
        two bound states with constituents of unequal masses (loop_onia.
-       unequal_mass_onia_warning), e.g. p p > Bc+(1|1S01) Bc-(1|1S01) [QCD]: the pinned TIRust
+       unequal_mass_onia_warning) when MadLoop computes the virtual (a loop model, at most two
+       P waves), e.g. p p > Bc+(1|1S01) Bc-(1|1S01) [QCD] in loop_sm_onia: the pinned TIRust
        refuses part of their loop integrals, so the pole check at launch stops the run. A
-       warning only; nothing for [real=QCD] or [LOonly=QCD].
+       warning only; nothing for [real=QCD], [LOonly=QCD], or the built-in or user virtual.
    HS: onia_decay's linked decay LDMEs (merged 2026-12-04) also hold at NLO: in NLO (FKS)
        decays of colour-singlet quarkonia (e.g. etac(1|1S01) > g g [QCD], chic0(1|3P01) > g g
        [QCD], etac(1|1S01) > a a [LOonly=QCD]) the decay LDME without an entry in Block

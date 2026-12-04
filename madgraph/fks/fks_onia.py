@@ -990,15 +990,25 @@ def madloop_virtual(process):
     library under its own names, next to the plain one of the Borns and reals
     (fks_onia_loopdual). More than two P-wave states keep the built-in or
     user virtual."""
-    model = process.get('model')
+    return madloop_virtual_legs(process.get('legs'), process.get('model'))
+
+
+def madloop_virtual_legs(legs, model):
+    """madloop_virtual from the constituent legs (Legs or the MultiLegs of
+    extract_process) and the model, e.g. for the generation-time warning of
+    loop_onia.unequal_mass_onia_warning, which applies only when MadLoop
+    computes the virtual."""
     if 'QCD' not in (model.get('perturbation_couplings') or []):
         return False, ('the model %s has no QCD loops (MadLoop: a loop model, e.g. '
                        '"import model loop_sm_onia-c_mass")' % model.get('name'))
     pwaves = set()
-    for leg in process.get('legs'):
+    for pos, leg in enumerate(legs):
         onium = onium_of(leg)
         if onium and onium.get('L', 0) > 0:
-            pwaves.add(onium.get('index', leg.get('number')))
+            key = onium.get('index')
+            if key is None:
+                key = leg.get('number') if 'number' in leg else pos
+            pwaves.add(key)
     if len(pwaves) > 2:
         return False, ('%d P-wave bound states (MadLoop: at most two)' % len(pwaves))
     return True, ''
