@@ -8628,6 +8628,15 @@ This implies that with decay chains:
                     fks_onia.check_nlo_onia(myleglist, pert_list, fks_mode, self._curr_model)
                 except fks_onia.OniaNLOError as error:
                     raise self.InvalidCmd(str(error))
+                # two bound states with unequal constituent masses (B_c pairs)
+                # and a one-loop virtual ([QCD]; nothing for [real=] or
+                # [LOonly=]): the warning validate_loop_onia gives for [virt=]
+                # (loop_onia.unequal_mass_onia_warning), not a refusal
+                import madgraph.loop.loop_onia as loop_onia
+                message = loop_onia.unequal_mass_onia_warning(
+                    myleglist, self._curr_model, fks_mode)
+                if message:
+                    logger.warning(message)
             else:
                 self.validate_loop_onia(myleglist, LoopOption if HasBorn else 'sqrvirt',
                                      perturbation_couplings.split())

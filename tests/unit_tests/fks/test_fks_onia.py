@@ -1338,3 +1338,73 @@ class TestFKSOniaCardWidths(unittest.TestCase):
             lines = [line for line in exporter.onia_card_widths(self.ROWS).splitlines()
                      if re.match(r'#?DECAY ', line)]
             self.assertEqual(lines, self.LINES, E.__name__)
+
+
+class TestFKSOniaUnequalMassWarning(unittest.TestCase):
+    """Two bound states with unequal constituent masses (B_c pairs) and a
+    one-loop virtual: the pinned TIRust refuses part of their loop integrals,
+    so 'generate' warns (loop_onia.unequal_mass_onia_warning, which onia_loop
+    calls for [virt=] in validate_loop_onia and the FKS branch of
+    extract_process calls for [QCD]). Not a refusal: the process is still
+    generated. Nothing for [real=QCD] or [LOonly=QCD] (no virtual), nor for a
+    pair of equal-mass states."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.cmd = MGCmd.MasterCmd()
+        cls.cmd.no_notification()
+        cls.cmd.exec_cmd('set automatic_html_opening False --no_save')
+        cls.cmd.exec_cmd('import model loop_sm_onia-c_mass')
+
+    def warnings(self, line):
+        """The 'unequal masses' warnings of 'generate line' (cmdprint, the
+        interface's logger, unmuted for the call)."""
+        import logging
+
+        class Capture(logging.Handler):
+            def __init__(self):
+                logging.Handler.__init__(self, logging.WARNING)
+                self.messages = []
+
+            def emit(self, record):
+                self.messages.append(record.getMessage())
+
+        handler = Capture()
+        log = logging.getLogger('cmdprint')
+        saved = (log.level, log.disabled, logging.root.manager.disable)
+        log.addHandler(handler)
+        log.setLevel(logging.WARNING)
+        log.disabled = False
+        logging.disable(logging.NOTSET)
+        try:
+            self.cmd.exec_cmd('generate %s' % line)
+        finally:
+            log.removeHandler(handler)
+            log.setLevel(saved[0])
+            log.disabled = saved[1]
+            logging.disable(saved[2])
+        return [m for m in handler.messages if 'unequal masses' in m]
+
+    def test_unequal_mass_pair_warning(self):
+        from madgraph.various.tirust_install import UPSTREAM_REVISION
+        # p p > Bc+ Bc- [QCD] (report rows N24-N29): one warning, with the
+        # pin and the pole check at launch, and the process is generated
+        found = self.warnings('p p > Bc+(1|1S01) Bc-(1|1S01) / t t~ QED=0 [QCD]')
+        self.assertEqual(len(found), 1, found)
+        for text in ('Bc+(1|1S01)', 'Bc-(1|1S01)', 'TIRust %s' % UPSTREAM_REVISION[:7],
+                     'expected to be unstable', 'pole check at launch will stop the run'):
+            self.assertIn(text, found[0])
+        born = self.cmd._fks_multi_proc['born_processes']
+        self.assertTrue(born)
+        self.assertTrue(all(b.virt_amp and b.virt_amp.get('loop_diagrams') for b in born))
+        # colour octets too
+        self.assertEqual(len(self.warnings(
+            'e+ e- > Bc+(1|1S08) Bc-(1|1S08) / z h QED=2 QCD=2 [QCD]')), 1)
+        # no virtual: [real=QCD] (rows K12-K14) and [LOonly=QCD]
+        self.assertEqual(self.warnings(
+            'e+ e- > Bc+(1|1P18) Bc-(1|1S08) / z h QED=2 QCD=2 [real=QCD]'), [])
+        self.assertEqual(self.warnings(
+            'e+ e- > Bc+(1|1S01) Bc-(1|1S01) / z h QED=2 [LOonly=QCD]'), [])
+        # a pair of equal-mass states (served)
+        self.assertEqual(self.warnings(
+            'e+ e- > Jpsi(1|3S11) etac(1|1S01) / z h QED=2 [QCD]'), [])
