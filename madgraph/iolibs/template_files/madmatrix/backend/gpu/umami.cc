@@ -20,7 +20,10 @@
 #include <algorithm>
 #include <cfloat>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
+#include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 #include <array>
@@ -236,6 +239,8 @@ namespace
     DeviceProcessParameters deviceParams;
     // The device the instance was created on (the current one in umami_initialize)
     int device = 0;
+    // Scratch memory of umami_matrix_element, see acquire_scratch_pool
+    gpuMemPool_t scratch_pool = nullptr;
     // The good helicities of process.parameters(), chosen on the first events the
     // instance evaluates (nlearn) or set from the cards (madmatrix_set_helicity_choice):
     // how many of them it has looked at, and the helicities that contribute to one of them
@@ -270,6 +275,45 @@ namespace
     int m_previous;
     int m_device;
   };
+
+  // Per-device scratch pool keeping up to 1/4 of card memory: default pool remaps the buffer every call. Not default pool, madspace uses it.
+  struct ScratchPool
+  {
+    gpuMemPool_t pool = nullptr;
+    int instances = 0;
+  };
+  std::mutex g_scratchPoolsMutex;
+  std::map<int, ScratchPool> g_scratchPools;
+
+  gpuMemPool_t acquire_scratch_pool( const int device )
+  {
+    std::lock_guard<std::mutex> lock( g_scratchPoolsMutex );
+    ScratchPool& entry = g_scratchPools[device];
+    if( !entry.pool )
+    {
+      gpuMemPoolProps props{};
+      props.allocType = gpuMemAllocationTypePinned;
+      props.location.type = gpuMemLocationTypeDevice;
+      props.location.id = device;
+      gpuMemPoolCreate( &entry.pool, &props );
+      std::size_t free, total;
+      gpuMemGetInfo( &free, &total );
+      std::uint64_t threshold = total / 4;
+      gpuMemPoolSetAttribute( entry.pool, gpuMemPoolAttrReleaseThreshold, &threshold );
+    }
+    ++entry.instances;
+    return entry.pool;
+  }
+
+  // Pending stream frees ok: memory released once they complete.
+  void release_scratch_pool( const int device )
+  {
+    std::lock_guard<std::mutex> lock( g_scratchPoolsMutex );
+    auto it = g_scratchPools.find( device );
+    if( --it->second.instances > 0 ) return;
+    gpuMemPoolDestroy( it->second.pool );
+    g_scratchPools.erase( it );
+  }
 
   // The masses of the most recently initialized or modified instance, for
   // umami_get_meta(UMAMI_META_MASSES), which takes no handle
@@ -634,6 +678,7 @@ extern "C"
     const std::vector<fptype>& masses = instance->process.getMasses();
     g_externalMasses.assign( masses.begin(), masses.end() );
     reset_good_helicities( instance.get() ); // keep_every_helicity
+    instance->scratch_pool = acquire_scratch_pool( instance->device );
 
     *handle = instance.release();
     return UMAMI_SUCCESS;
@@ -888,8 +933,7 @@ extern "C"
         total_size += aligned_size;
     }
     uint8_t* buffer;
-    // we can consider caching this between matrix element calls
-    gpuMallocAsync( &buffer, total_size, gpu_stream );
+    gpuMallocFromPoolAsync( reinterpret_cast<void**>( &buffer ), total_size, instance->scratch_pool, gpu_stream );
     std::size_t buf_offset = 0;
     for (auto [ptr, size] : ptrs_and_sizes) {
         std::size_t aligned_size = (size + ALIGNMENT - 1) / ALIGNMENT * ALIGNMENT;
@@ -1039,7 +1083,9 @@ extern "C"
   {
     InterfaceInstance* instance = static_cast<InterfaceInstance*>( handle );
     DeviceGuard guard( instance->device ); // its device memory is freed there
+    const int device = instance->device;
     delete instance;
+    release_scratch_pool( device );
     return UMAMI_SUCCESS;
   }
 
