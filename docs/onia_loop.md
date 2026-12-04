@@ -34,9 +34,12 @@ every process, as tree-level outputs do).
 With `set zerowidth_external False`, or in the complex-mass scheme, the
 tree-level propagators keep the width: the infrared poles do not cancel
 against `ONIA_IR_POLES`, and the result depends on the gauge of the external
-gluons (boosts change it, rotations do not). `output` warns then, and the
-width should be set to zero (`DECAY 6 0`). Charm and bottom have zero width
-in `loop_sm_onia`.
+gluons (boosts change it, rotations do not). `output` warns then, unless the
+`Cards/param_card.dat` it writes already sets that width to zero, and the
+width should be set to zero (`DECAY 6 0`). The option is read at each
+`output`: two outputs of one generation each follow the setting of their own
+time, tree-level outputs included. Charm and bottom have zero width in
+`loop_sm_onia`.
 
 The public MadLoop routines (`SLOOPMATRIX`, `SLOOPMATRIX_THRES`) take the
 momenta of the physical process, with one momentum per bound state. The mass

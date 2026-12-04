@@ -825,6 +825,9 @@ own and set the path to its library in the MadGraph7 option '%(p)s'.""" % {'p': 
         # The files of the bound states (onia card, LDMEs): after the model,
         # whose ident_card.dat they extend
         self._curr_exporter.export_onia_files(self._curr_matrix_elements)
+        # the constituent widths that the output keeps, against its cards
+        # (zero_onium_constituent_widths)
+        self.warn_kept_onium_widths(self._curr_matrix_elements)
         
         if self._export_format in self.supported_ML_format:
             flags = []
