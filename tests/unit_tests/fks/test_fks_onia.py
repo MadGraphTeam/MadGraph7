@@ -1410,6 +1410,28 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
         for line in added:
             self.assertTrue(line.endswith('/ z @0 --optimize'), line)
 
+    def test_bookkeeping_of_the_line(self):
+        """The combinations of a bare label make one line: one range of
+        amplitudes for the automatic choice of the gauge (as many ranges as
+        process lines), and a refused --gauge=FD line leaves nothing behind;
+        [amplicol] (no bound states) refuses before adding any combination."""
+        cmd = self.cmd
+        cmd.exec_cmd('generate g g > Jpsi(1|3S11) g', precmd=True)
+        cmd.exec_cmd('add process e+ e- > Bc+ Bc-(1|1S01) @2', precmd=True)
+        self.assertEqual(len(cmd._curr_amps), 5)
+        self.assertEqual(len(cmd._process_lines), 2)
+        self.assertEqual([r[:2] for r in cmd._line_ranges], [(0, 1), (1, 5)])
+        before = (len(cmd._curr_amps), len(cmd._curr_proc_defs), list(cmd._line_ranges))
+        self.assertIn('FD gauge is not available',
+                      self._refusal('add process g g > etac g --gauge=FD'))
+        self.assertEqual((len(cmd._curr_amps), len(cmd._curr_proc_defs),
+                          list(cmd._line_ranges)), before)
+        for line in ('add process g g > Jpsi g [amplicol]',
+                     'add process g g > Jpsi(1|3S11) g [amplicol]'):
+            self.assertIn('[amplicol] does not handle bound states', self._refusal(line))
+            self.assertEqual(len(cmd._curr_amps), 5)
+            self.assertEqual(len(cmd._curr_proc_defs), before[1])
+
     def _refusal(self, line):
         import madgraph
         with self.assertRaises(madgraph.InvalidCmd) as error:
@@ -1429,7 +1451,10 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
                  'e+ e- > B*c-\x011|3S11\x02 Bc+\x012S\x02, (Bc+\x012S\x02 > a a)'),
                 ('p p > t t~, (t > b w+, w+ > l+ vl), (t~ > b~ w-)',
                  'p p > t t~, (t > b w+, w+ > l+ vl), (t~ > b~ w-)'),
-                ('p p > t t~,(t>b w+{0}, w+ > l+ vl) / h $ z', 'p p > t t~,(t>b w+{0}, w+ > l+ vl) / h $ z')):
+                ('p p > t t~,(t>b w+{0}, w+ > l+ vl) / h $ z', 'p p > t t~,(t>b w+{0}, w+ > l+ vl) / h $ z'),
+                # no space before '@' or '/'
+                ('e+ e- > z a, z > a psi(2S)@1', 'e+ e- > z a, z > a psi\x012S\x02@1'),
+                ('e+ e- > z a, z > a psi(2S)/h', 'e+ e- > z a, z > a psi\x012S\x02/h')):
             self.assertEqual(mask(line), masked)
             self.assertEqual(mask(masked), masked)
 

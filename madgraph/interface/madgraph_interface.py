@@ -4793,6 +4793,13 @@ This implies that with decay chains:
                                                 " coupling orders constraints.")                    
             else:
                 line, backend = split_backend_line(line)
+                if backend and self.has_fock_state(self.split_arg(line)):
+                    # (before extract_process, which would add every
+                    # combination of Fock states but the last)
+                    raise self.InvalidCmd(
+                        "[%s] does not handle bound states (it would compute "
+                        "the open heavy quarks): generate the process without "
+                        "it." % backend)
                 myprocdef = self.extract_process(line, proc_number=nb_proc)
                 set_process_gauge(myprocdef, self.process_gauge_tag())
                 if backend:
@@ -4982,6 +4989,9 @@ This implies that with decay chains:
                                       'available until it is written.')
             model = self.model_for_gauge(gauge)
             nb_amps = len(self._curr_amps)
+            # a bare onium label adds a process definition per combination
+            # of Fock states
+            nb_defs, nb_ranges = len(self._curr_proc_defs), len(self._line_ranges)
             with misc.TMP_variable(self, '_curr_model', model), \
                  misc.TMP_variable(self, '_line_gauge', gauge), \
                  misc.TMP_variable(self, '_auto_gauge_replay', True):
@@ -4993,8 +5003,8 @@ This implies that with decay chains:
             if gauge == 'FD' and (_fd_gauge_excluded(new) or
                                   self.has_onium_amplitude(new)):
                 del self._curr_amps[nb_amps:]
-                self._curr_proc_defs.pop(-1)
-                self._line_ranges.pop(-1)
+                del self._curr_proc_defs[nb_defs:]
+                del self._line_ranges[nb_ranges:]
                 raise self.InvalidCmd('--gauge=FD: the FD gauge is not available '
                     'for this process (spin above one or bound state).')
         if not self._auto_gauge_replay:
@@ -7967,9 +7977,12 @@ This implies that with decay chains:
         a ProcessDefinition.
 
         The bound-state warnings (validate_loop_onia, the FKS branch below)
-        are given once per call, also when a bare onium label is expanded
-        into its Fock states, each re-added through do_add (the set
-        self._onia_warnings_seen, unless an outer command holds one)."""
+        share one set of the warnings given, self._onia_warnings_seen, for the
+        whole call (unless an outer command holds one), also when a bare onium
+        label is expanded into its Fock states, each re-added through do_add.
+        The FKS branch keys it by kind, so it warns once per call;
+        validate_loop_onia keys it by the message, which names the Fock
+        states, so it warns once per combination."""
         # the parentheses of explicit Fock states, masked by
         # extract_decay_chain_process
         line = line.replace('\x01', '(').replace('\x02', ')')
@@ -8329,9 +8342,18 @@ This implies that with decay chains:
                     process += "".join(" " + o for o in
                                        getattr(self, '_fock_line_options', None) or [])
                     # a piece of this very line: not a line of its own for
-                    # the automatic choice of the gauge
+                    # the automatic choice of the gauge, which needs one
+                    # range of amplitudes per line (_line_ranges, as many as
+                    # _process_lines): the range do_add appends for the
+                    # combination is dropped, the line's own (appended by the
+                    # do_add of the line, from its first amplitude on) covers
+                    # all the combinations
+                    ranges = getattr(self, '_line_ranges', None)
+                    nb_ranges = len(ranges) if ranges is not None else 0
                     with misc.TMP_variable(self, '_auto_gauge_replay', True):
                         self.do_add(process)
+                    if ranges is not None and ranges is getattr(self, '_line_ranges', None):
+                        del ranges[nb_ranges:]
                 else:
                     args = [arg.lower() for arg in copy_args]
 
@@ -9392,7 +9414,7 @@ This implies that with decay chains:
         for name in sorted((n for n in names if '(' in n), key=len, reverse=True):
             if name.lower() not in line.lower():
                 continue
-            line = re.sub(r"(?<![^\s,(>])" + re.escape(name) + r"(?=[\s,)]|$)",
+            line = re.sub(r"(?<![^\s,(>])" + re.escape(name) + r"(?=[\s,)@/$*{]|$)",
                           lambda m: m.group(0).replace('(', '\x01').replace(')', '\x02'),
                           line, flags=re.IGNORECASE)
         return re.sub(r"(?<=[\w+\-~*'])\((\d+\|\w+)\)", '\x01\\1\x02', line)
