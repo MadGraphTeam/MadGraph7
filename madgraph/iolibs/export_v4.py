@@ -7273,12 +7273,13 @@ c         the dressed-lepton densities read 1-x from OMX_EE, not from x
         top propagator in a phase-space channel of the Born or of a real,
         configs_and_props_info.dat, in elementary_top_processes), that top
         needs the width: the cards keep it, and a warning lists such
-        processes (in a tree-level madevent or standalone output the lines
-        of the bound states keep a zero width when zerowidth_external is
-        True, the default, HelasMatrixElement.
-        set_onshell_particles_width_to_zero, called by MadGraphCmd._export
-        only; in a MadLoop standalone output, or with zerowidth_external
-        False, they see the width of the card; in an FKS output, LO and NLO
+        processes (in a madevent, standalone or MadLoop standalone output
+        the lines of the bound states keep a zero width when
+        zerowidth_external is True, the default, and the complex-mass scheme
+        is off: HelasMatrixElement.set_onshell_particles_width_to_zero,
+        called by MadGraphCmd._export and, for the one-loop matrix elements
+        with bound states, by zero_onium_constituent_widths; otherwise they
+        see the width of the card; in an FKS output, LO and NLO
         launches alike, they see the width of the card, except that the run
         sets the width of a coloured particle external to a Born to zero, for
         gauge cancellation, do_treatcards: with an external elementary top the
@@ -7362,11 +7363,11 @@ c         the dressed-lepton densities read 1-x from OMX_EE, not from x
             # the elementary tops need the width of the card: keep it
             logger.warning('The top width of Cards/param_card.dat is shared by every process of '
                            'this output, and %d process(es) also have an elementary top quark: %s. '
-                           'The width of the card is kept (in a tree-level madevent or standalone '
-                           'output the lines of the bound states keep a zero width, unless '
-                           'zerowidth_external is False; in a MadLoop standalone output they see it; '
-                           'in an FKS output they see it, unless a top is external in some Born: the '
-                           'run then sets the top width to zero for gauge cancellation): '
+                           'The width of the card is kept (in a madevent, standalone or MadLoop '
+                           'standalone output the lines of the bound states keep a zero width, unless '
+                           'zerowidth_external is False or in the complex-mass scheme; in an FKS output '
+                           'they see it, unless a top is external in some Born: the run then sets the '
+                           'top width to zero for gauge cancellation): '
                            'generate toponium and these processes in separate outputs, or set '
                            'DECAY 6 to zero in the card if the elementary tops do not resonate.',
                            len(mixed), '; '.join(mixed[:5]) + (' ...' if len(mixed) > 5 else ''))

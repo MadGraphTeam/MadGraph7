@@ -38,13 +38,14 @@ ANNOUNCEMENT:
        propagators next to them spoils it. When a process of the output also has an
        elementary top (e.g. p p > t t~, t > b w+, or g g > etat t b~ w-), the cards keep the
        width, with a warning that lists those processes (as onia_decay's LO port, merged
-       2026-12-04): in tree-level madevent and standalone outputs the lines of the bound
-       states still have a zero width when zerowidth_external is True, the default
-       (set_onshell_particles_width_to_zero; onia_decay alone, whose entry below says they
-       keep the card width, has no such routine); in MadLoop standalone outputs, or with
-       zerowidth_external False, they see the width of the card; in FKS outputs (LO and NLO
-       launches) they see it too, unless a top is external in some Born: the run then sets
-       the top width to zero for gauge cancellation (do_treatcards), for the whole output.
+       2026-12-04): in madevent, standalone and MadLoop standalone outputs the lines of the
+       bound states still have a zero width when zerowidth_external is True, the default,
+       and the complex-mass scheme is off (set_onshell_particles_width_to_zero, and
+       onia_loop's zero_onium_constituent_widths for the one-loop matrix elements; onia_decay
+       alone, whose entry below says they keep the card width, has no such routine);
+       otherwise they see the width of the card; in FKS outputs (LO and NLO launches) they
+       see it too, unless a top is external in some Born: the run then sets the top width
+       to zero for gauge cancellation (do_treatcards), for the whole output.
    HS: fixed-order NLO runs: the jobs of the channel groups of a P directory (ordinary and
        hard real channels) and the successive integration steps of a job no longer start
        from the same RANMAR random-number stream: the seeds take the first channel of the
