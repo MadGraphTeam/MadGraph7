@@ -9071,6 +9071,13 @@ class RunCardMG7(RunCard):
         self.set('scale.dynamical_scale_choice', 'mlm', user=user)
         for key, val in values.items():
             self.set(key, val, user=user)
+        if mode == 'mg7':
+            # "mg7" is the card's default history, not a choice of one: left
+            # out of user_set, a subprocess whose lines the history over all
+            # diagrams cannot tell apart still falls back to "diagram"
+            # (MadgraphSubprocess.check_mlm_line_conflicts), as without the
+            # command, and the written card keeps the entry at its default
+            self.user_set.discard('beam.clustering_history')
         return ['scale.dynamical_scale_choice'] + list(values)
 
     def set_lo_param(self, name, value, masses=None):

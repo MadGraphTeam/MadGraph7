@@ -2828,6 +2828,34 @@ class MG7MLMLineConflictTest(unittest.TestCase):
             self.assertFalse(self.launch.mlm_clustering_history_is_explicit(
                 bannermod.RunCardMG7(path)))
 
+    def test_set_mlm_mg7_is_not_an_explicit_history(self):
+        """"set mlm mg7" goes back to the card's defaults: its history is the
+        default one, so the line-conflict fallback still applies, also after
+        "set mlm madevent" or a history set by hand; "set mlm madevent"
+        chooses madevent's history."""
+        explicit = self.launch.mlm_clustering_history_is_explicit
+        default = bannermod.RunCardMG7()['beam']['clustering_history']
+        self.assertEqual(
+            bannermod.RunCardMG7._MLM_MG7['beam.clustering_history'], default)
+        for before in (None, 'madevent', 'all_diagrams'):
+            card = bannermod.RunCardMG7()
+            if before == 'madevent':
+                card.set_lo_param('mlm', 'madevent')
+                self.assertTrue(explicit(card))
+            elif before is not None:
+                card.set('beam.clustering_history', before, user=True)
+            card.set_lo_param('mlm', 'mg7')
+            self.assertEqual(card['beam']['clustering_history'], default)
+            self.assertEqual(card['scale']['dynamical_scale_choice'], 'mlm')
+            self.assertFalse(explicit(card), before)
+            with tempfile.TemporaryDirectory() as directory:
+                path = os.path.join(directory, 'run_card.toml')
+                card.write(path)
+                reread = bannermod.RunCardMG7(path)
+                self.assertFalse(explicit(reread), before)
+                self.assertEqual(reread['beam']['clustering_history'], default)
+                self.assertEqual(reread['scale']['dynamical_scale_choice'], 'mlm')
+
 
 @unittest.skipUnless(mg7_bootstrap.madspace_is_installed(),
                      'madspace is not installed')
