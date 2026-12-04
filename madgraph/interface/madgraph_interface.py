@@ -10155,15 +10155,27 @@ This implies that with decay chains:
         number is a pdg code ('020443' is 20443), a polarisation '{0}' is
         not part of the name."""
 
+        # the steps of _extract_process, with its patterns: spaces around
+        # '/', ',', '$', '>' ('|' aside: it keeps a Fock-state name whole),
+        # '@N' dropped (what surrounds it joined as it is: 'Jps@3i' is
+        # 'Jpsi'), the orders dropped one by one (what follows one stays a
+        # particle: 'QCD=3Jpsi' is 'Jpsi')
         line = re.sub(r"(?P<carac>\S)(?P<tag>[/,$>])(?P<carac2>\S)",
                       r'\g<carac> \g<tag> \g<carac2>', line)
         number = re.match(r"^(.+)@\s*(\d+)\s*(.*)$", line)
         if number:
-            line = number.group(1) + ' ' + number.group(3)
+            line = number.group(1) + number.group(3)
+        order_pattern = re.compile(
+            r"^(?P<before>.+>.+)\s+(?P<name>(\w|(\^2))+)\s*(?P<type>"
+            r"(=|(<=)|(==)|(===)|(!=)|(>=)|<|>))\s*(?P<value>-?\d+)\s*?(?P<after>.*)")
+        order = order_pattern.match(line)
+        while order:
+            line = '%s %s' % (order.group('before'), order.group('after'))
+            order = order_pattern.match(line)
         particles = []
         for token in re.split(r'[/$]', line)[0].split():
             if token == '>' or re.search(r'[=<>!]', token):
-                continue    # '>' or an order 'QCD=2', 'QED^2<=4'
+                continue    # '>', or what is left of a malformed order
             token = re.sub(r'\{[^{}]*\}$', '', token)
             if re.match(r'^[+-]?\d+$', token):
                 token = str(int(token))

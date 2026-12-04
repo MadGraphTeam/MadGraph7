@@ -1454,6 +1454,10 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
         self.assertTrue(cmd.line_has_bound_state('u u~ > g psi(2S)$$z'))
         self.assertTrue(cmd.line_has_bound_state('g g > g @3 chic1(1|3P11){0} QCD=3'))
         self.assertFalse(cmd.line_has_bound_state('u u~ > t t~ / Jpsi $ etac'))
+        # read as _extract_process reads them (it builds bound states there)
+        for line in ('g g > g QCD=3Jpsi(1|3S11)', 'g g > g QCD = 3Jpsi',
+                     'g g > g Jps@3i', 'g g > g Jp@3 si'):
+            self.assertTrue(cmd.line_has_bound_state(line), line)
         # the parsed process is checked again, and what extract_process added
         # (combinations of a bare label, P waves) is taken back
         import aloha
