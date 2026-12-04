@@ -15,6 +15,7 @@ from pyamplicol.generation.recurrence_color import (
     encode_recurrence_color_contraction,
     recurrence_color_contraction_digest,
 )
+from pyamplicol.generation.recurrence_projection import _rotated_to_minimum
 from pyamplicol.models.builtin.process_ir import build_process_ir
 
 _HELICITIES = ((-1, -1, 1, 1, 1), (1, -1, -1, 1, 1), (1, 1, -1, -1, 1))
@@ -49,6 +50,13 @@ def _case(process: str, basis: str = "trace"):
                         ),
                     )
                     for line in sector.open_color_lines
+                ),
+                # As the recurrence projection writes them: slots, each from its minimum.
+                closed_traces=tuple(
+                    sorted(
+                        _rotated_to_minimum(tuple(slot(label) for label in trace))
+                        for trace in sector.closed_traces
+                    )
                 ),
             )
             for sector in plan.sectors
