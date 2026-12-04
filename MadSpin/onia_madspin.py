@@ -43,6 +43,21 @@ def alias(name):
     return name.replace('(', '_').replace('|', '_').replace(')', '')
 
 
+def model_pdg(name2pdg, name):
+    """The pdg code of a particle name of a decay line, matched as MadGraph
+    matches the names of a process: exactly, else ignoring case ('A', 'MU+').
+    None if the model has no such particle."""
+    if name in name2pdg:
+        return name2pdg[name]
+    lower = name.lower()
+    if lower in name2pdg:
+        return name2pdg[lower]
+    for key, pdg in name2pdg.items():
+        if key.lower() == lower:
+            return pdg
+    return None
+
+
 # ------------------------------------------------- spin of colour octets --
 def clebsch_gordan(j1, m1, j2, m2, J, M):
     """<j1 m1; j2 m2 | J M> for integer angular momenta (Condon-Shortley,
@@ -164,17 +179,25 @@ class OniaRegistry(object):
         self.by_name = {}
         self.by_pdg = {}
         self.by_alias = {}
+        # the names of a decay line ignore case, as those of a process do
+        # ('generate jpsi(1|3s11) > ...'): exact matches first, then these
+        self.by_lower = {}
         for f in self.fockstates:
             self.by_name[f.get('name')] = f
             self.by_pdg[f.get('pdg_code')] = f
             self.by_alias[alias(f.get('name'))] = f
+            for key in (f.get('name'), alias(f.get('name'))):
+                self.by_lower.setdefault(key.lower(), f)
+        self.labels_lower = {}
+        for label in self.labels:
+            self.labels_lower.setdefault(label.lower(), label)
         # radiative transitions (onia_radiative): decay-line text -> Chain
         self.radiative = {}
         self.radiative_evaluator = None
         # the widths and branching fractions of the onia (PDG 2026,
         # madgraph/models/onia_decays.py, or the model's own
         # all_boundstate_decays), for radiative transitions that the
-        # param_card of the events does not give
+        # onia card of the events does not give
         from madgraph.models.onia_decays import boundstate_decays
         self.default_decays = boundstate_decays(getattr(mg5cmd, '_curr_model', None))
 
@@ -218,11 +241,17 @@ class OniaRegistry(object):
 
     def fock_of_name(self, name):
         """A Fock state from a decay-line name: a Fock-state name or alias, or
-        a hadron label of the generator ('Jpsi': its colour-singlet state)."""
+        a hadron label of the generator ('Jpsi': its colour-singlet state),
+        matched exactly, else ignoring case ('jpsi', 'JPSI(1|3S11)')."""
         if name in self.by_name:
             return self.by_name[name]
         if name in self.by_alias:
             return self.by_alias[name]
+        if name not in self.labels:
+            lower = name.lower()
+            if lower in self.by_lower:
+                return self.by_lower[lower]
+            name = self.labels_lower.get(lower, name)
         if name in self.labels:
             states = [self.by_name[s] for s in self.labels[name] if s in self.by_name]
             singlets = [s for s in states if s.get('color') == 1]
@@ -499,10 +528,11 @@ class OniaRegistry(object):
                 if self.radiative_default_width(ms, fock, logger):
                     continue
                 raise ms.InvalidCmd(
-                    "MadSpin: %s (pdg %d) is a bound state, with no width in the model. Add its "
-                    "total width to the param_card of the events (a DECAY block, e.g. 'DECAY %d "
-                    "9.26e-05' for the J/psi), with optional BR lines; without BR lines MadSpin "
-                    "computes the LO partial width of each decay." % (fock.get('name'), pdg, pdg))
+                    "MadSpin: %s (pdg %d) is a bound state without a width. Add its total width to "
+                    "the onia card of the production (a DECAY block of Cards/onia_card.dat, e.g. "
+                    "'DECAY %d 9.26e-05' for the J/psi, or 'set onia_card decay %d <width>' before "
+                    "the run), with optional BR lines; without BR lines MadSpin computes the LO "
+                    "partial width of each decay." % (fock.get('name'), pdg, pdg, pdg))
         # The colour-octet Fock states of a decaying hadron turn into it by
         # emitting a soft gluon (chromo-E1, chromo-M1, or with its spins kept),
         # which takes their colour, then decay as the hadron
@@ -584,13 +614,14 @@ class OniaRegistry(object):
                 process = ms._split_group_tag(branch)[0] if hasattr(ms, '_split_group_tag') else branch
                 rhs = process.split('>', 1)[1]
                 names = rhs.split()
-                bad = [n for n in names if n not in name2pdg]
+                bad = [n for n in names if model_pdg(name2pdg, n) is None]
                 if bad or ',' in rhs:
                     raise ms.InvalidCmd(
                         "MadSpin: %s is produced as a colour octet, which decays through its hadron "
                         "and a soft gluon; the decay of the hadron then takes particles of the model "
                         "only, one final state per decay line (not '%s')" % (singlet.get('name'), branch))
-                sub = onia_radiative.Terminal(singlet, process.strip(), [name2pdg[n] for n in names])
+                sub = onia_radiative.Terminal(singlet, process.strip(),
+                                              [model_pdg(name2pdg, n) for n in names])
             text = '%s > %s g, %s' % (alias(octet.get('name')), alias(singlet.get('name')), branch)
             self.radiative[text] = onia_radiative.Chain(octet, singlet, kind, sub, text,
                                                         boson=onia_radiative.GLUON, uncoupled=uncoupled)
@@ -617,7 +648,7 @@ class OniaRegistry(object):
 
     def radiative_default_width(self, ms, fock, logger):
         """A bound state that decays by radiative transitions only and has no
-        DECAY block in the param_card of the events: its DECAY block is added
+        DECAY block in the onia card of the events: its DECAY block is added
         (in memory) with the total width of the model (PDG), or a placeholder
         where it is not measured; False if it has other decays, or needs a
         real width (onia_breit_wigner)."""
@@ -632,12 +663,14 @@ class OniaRegistry(object):
             if ms._onia_breit_wigner():
                 return False
             width = self.RADIATIVE_PLACEHOLDER_WIDTH
-            logger.info('MadSpin: %s has no DECAY block and no measured width: it decays by radiative '
-                        'transitions only, whose branching ratios are the BR lines (or the PDG 2026 '
-                        'values), so its width (set to %g GeV) only normalises them.'
+            logger.info('MadSpin: %s has no DECAY block in the onia card and no measured width: it '
+                        'decays by radiative transitions only, whose branching ratios are the BR '
+                        'lines (or the PDG 2026 values), so its width (set to %g GeV) only '
+                        'normalises them.'
                         % (fock.get('name'), width))
         else:
-            logger.info('MadSpin: %s has no DECAY block: its total width is the PDG 2026 value, %g GeV'
+            logger.info('MadSpin: %s has no DECAY block in the onia card: its total width is the '
+                        'model (PDG 2026) value, %g GeV'
                         % (fock.get('name'), width))
         ms.banner.param_card['decay'].append(check_param_card.Parameter(
             block='decay', lhacode=[abs(fock.get('pdg_code'))], value=width,
@@ -777,7 +810,7 @@ class OniaRegistry(object):
                             'madspin_radiative')
         library = onia_radiative.build_library(
             ms.mg5cmd, terminals, path, ms.banner['slha'], masses,
-            nb_core=ms.mg5cmd.options.get('nb_core') or 1)
+            nb_core=ms.mg5cmd.options.get('nb_core') or 1, banner=ms.banner)
         self.radiative_evaluator = onia_radiative.Evaluator(library, masses)
         self.radiative_masses = masses
         # the ordinary decay that ends the chain of a colour octet: without a
@@ -807,7 +840,7 @@ class OniaRegistry(object):
             onia_radiative.branching_ratio(chain, decay_block, self.default_decays, used,
                                            self.radiative_lo_widths)
             for what, value in used:
-                logger.info('MadSpin: no BR line for %s in the param_card: %g, the PDG 2026 value'
+                logger.info('MadSpin: no BR line for %s in the onia card: %g, the PDG 2026 value'
                             % (what, value))
             logger.info('MadSpin: %s, a chain (%s), branching ratio %.4g', text,
                         ' then '.join(s.kind for s in chain.steps()),
@@ -947,7 +980,7 @@ class OniaRegistry(object):
 
     def card_branching_ratio(self, ms, pdg):
         """The branching ratio of the decays MadSpin generates for a bound
-        state, from the BR lines of its DECAY block in the param_card of the
+        state, from the BR lines of its DECAY block in the onia card of the
         events (measured branching ratios, where the LO partial widths of NRQCD
         can be far off), summed over its decay lines; None when a decay line
         has no BR line (MadSpin then uses the LO partial width)."""
@@ -964,8 +997,12 @@ class OniaRegistry(object):
                                                       self.default_decays,
                                                       lo_widths=getattr(self, 'radiative_lo_widths', {}))
                        for b in branches)
-        table = ms.banner.param_card['decay'].decay_table.get(abs(singlet.get('pdg_code')))
-        if not table or not branches:
+        import MadSpin.onia_radiative as onia_radiative
+        decay_block = ms.banner.param_card['decay']
+        # the sign of the decaying state: an antiparticle (B_c-) reads the BR
+        # lines of the particle with its products conjugated
+        signed = abs(singlet.get('pdg_code')) * (1 if pdg > 0 else -1)
+        if not decay_block.decay_table.get(abs(signed)) or not branches:
             return None
         name2pdg = ms._bookkeeping_model().get('name2pdg')
         total = 0.0
@@ -974,20 +1011,13 @@ class OniaRegistry(object):
             names = [t for t in final.split() if '=' not in t and t not in ('/', '$', '$$')]
             if '/' in final or '$' in final:
                 names = [t for t in final.split('/')[0].split('$')[0].split() if '=' not in t]
-            try:
-                ids = [name2pdg[n] for n in names]
-            except KeyError:
+            ids = [model_pdg(name2pdg, n) for n in names]
+            if None in ids:
                 return None
-            entry = None
-            for order in (sorted(ids), ids):
-                try:
-                    entry = table.get(tuple([len(order)] + list(order)))
-                    break
-                except KeyError:
-                    continue
-            if entry is None:
+            value = onia_radiative.table_entry(decay_block, signed, ids)
+            if value is None:
                 return None
-            total += entry.value
+            total += value
         return total
 
     # ------------------------------------------------------------- masses --
@@ -1011,6 +1041,100 @@ class OniaRegistry(object):
                                                         comment='onium_mass of the onia card'))
         return masses
 
+    def add_widths_to_banner(self, banner):
+        """MadSpin reads the total widths and branching ratios from the
+        DECAY block of the banner's param_card. The widths of the bound states
+        are DECAY blocks of the onia card (keyed by the PDG code of the hadron,
+        with optional BR lines), which are added to it (in memory), in place
+        of a DECAY block of the param_card for the same code (with a warning
+        if they differ). A DECAY block of a bound state in the param_card
+        only (events of an older version) is still used, with a warning.
+        Returns the codes taken from the onia card."""
+        import logging
+        import madgraph.models.check_param_card as check_param_card
+        logger = logging.getLogger('decay.stdout')
+        if not hasattr(banner, 'param_card'):
+            banner.charge_card('slha')
+        param_card = banner.param_card
+        if 'decay' not in param_card:
+            param_card.append(check_param_card.Block('decay'))
+        target = param_card['decay']
+        text = dict.get(banner, 'mgoniacard', '') or ''
+        text, twice = check_param_card.keep_last_decays(text)
+        if twice:
+            logger.warning('MadSpin: DECAY %s is given twice in the onia card of the events: the '
+                           'later block is used.' % ', '.join(str(c) for c in twice))
+        try:
+            onia = check_param_card.ParamCard(text.split('\n'))
+        except Exception as error:
+            logger.warning('MadSpin: the onia card of the events could not be read (%s): its '
+                           'DECAY blocks are not used.' % error)
+            onia = None
+        used = set()
+        onia_codes = set(abs(c) for c in self.by_pdg)
+        entries = []
+        if onia is not None and 'decay' in onia:
+            codes = set(int(p.lhacode[0]) for p in onia['decay'])
+            for param in onia['decay']:
+                code = int(param.lhacode[0])
+                if abs(code) not in onia_codes:
+                    logger.warning('MadSpin: "DECAY %d" of the onia card is no bound state: it is '
+                                   'ignored (the widths of the particles of the model are in the '
+                                   'param_card).' % code)
+                    continue
+                table = onia['decay'].decay_table.get(code)
+                if code < 0:
+                    if -code in codes:
+                        logger.warning('MadSpin: "DECAY %d" of the onia card is ignored: the width '
+                                       'and BR lines of %d (DECAY %d) are those of its '
+                                       'antiparticle too.' % (code, code, -code))
+                        continue
+                    # the table of the particle, with the products conjugated
+                    import MadSpin.onia_radiative as onia_radiative
+                    conjugated = check_param_card.Block('decay_table_%d' % -code)
+                    for br in (table or []):
+                        ids = sorted(onia_radiative.conjugate_ids(list(br.lhacode[1:])))
+                        conjugated.append(check_param_card.Parameter(
+                            block=conjugated.name, lhacode=[len(ids)] + ids, value=br.value))
+                    table = conjugated
+                entries.append((param, table))
+            for param, table in entries:
+                pdg = abs(int(param.lhacode[0]))
+                try:
+                    value = float(param.value)
+                except (TypeError, ValueError):
+                    raise ValueError('MadSpin: "DECAY %d %s" of the onia card is no width: the width '
+                                     'of a bound state is a number (GeV), it is not computed (auto).'
+                                     % (param.lhacode[0], param.value))
+                brs = dict((tuple(p.lhacode), float(p.value)) for p in (table or []))
+                old = target.get((pdg,), default='absent')
+                if old.value != 'absent':
+                    old_brs = dict((tuple(p.lhacode), float(p.value))
+                                   for p in (target.decay_table.get(pdg) or []))
+                    try:
+                        same = abs(float(old.value) - value) <= 1e-6 * abs(value) and old_brs == brs
+                    except (TypeError, ValueError):
+                        same = False
+                    if not same:
+                        logger.warning('MadSpin: the DECAY %d block of the param_card of the events is '
+                                       'ignored: the width (and BR lines) of a bound state are those of '
+                                       'the onia card, DECAY %d %g.' % (pdg, pdg, value))
+                    target.remove((pdg,))
+                    target.decay_table.pop(pdg, None)
+                target.append(check_param_card.Parameter(block='decay', lhacode=[pdg], value=value,
+                                                         comment='width of the onia card'))
+                if table:
+                    target.decay_table[pdg] = table
+                used.add(pdg)
+        legacy = sorted(set(abs(int(p.lhacode[0])) for p in target
+                            if abs(int(p.lhacode[0])) in onia_codes and abs(int(p.lhacode[0])) not in used))
+        if legacy:
+            logger.warning('MadSpin: the widths of the bound states %s are DECAY blocks of the '
+                           'param_card of the events. They are used, but the widths of bound states '
+                           'belong in the onia card (Cards/onia_card.dat of the production, e.g. "set '
+                           'onia_card decay %d <width>").' % (', '.join(str(c) for c in legacy), legacy[0]))
+        return used
+
     @staticmethod
     def set_reshuffling(banner, module):
         """The momentum reshuffling of the production run (mom_resh_type of
@@ -1026,25 +1150,84 @@ class OniaRegistry(object):
 
     @staticmethod
     def write_onia_card(banner, cards_dir):
-        """The onia card of the events (LDMEs, decay LDMEs, masses) in a Cards
-        directory of MadSpin, next to its param_card: every matrix element and
-        every decay is then evaluated with the inputs of the production run."""
+        """The onia card of the events (LDMEs, decay LDMEs, masses, widths) in
+        a Cards directory of MadSpin, next to its param_card: every matrix
+        element and every decay is then evaluated with the inputs of the
+        production run. The entries the production card lacks (e.g. the
+        colour singlet that decays when only octets were produced, or a card
+        written before Block ldme_decay was always there) are those of the
+        card of that directory's own output, its defaults."""
         import os
         text = dict.get(banner, 'mgoniacard') if banner is not None else None
         if text and os.path.isdir(cards_dir):
+            for name in ('onia_card_default.dat', 'onia_card.dat'):
+                path = os.path.join(cards_dir, name)
+                if os.path.exists(path):
+                    text = OniaRegistry.merge_onia_cards(text, open(path).read())
+                    break
             with open(os.path.join(cards_dir, 'onia_card.dat'), 'w') as fsock:
                 fsock.write(text)
 
     @staticmethod
+    def merge_onia_cards(text, defaults_text):
+        """The onia card text with the entries of defaults_text that it does
+        not have appended (block entries, whole blocks, DECAY blocks with their
+        BR lines). The text itself is kept as it is, so that no value of the
+        production is rewritten or rounded."""
+        import madgraph.models.check_param_card as check_param_card
+        try:
+            text = check_param_card.keep_last_decays(text)[0]
+            card = check_param_card.ParamCard(text.split('\n'))
+            defaults = check_param_card.ParamCard(defaults_text.split('\n'))
+        except Exception:
+            return text
+        lines = text.split('\n')
+        added = []
+        for name, block in defaults.items():
+            if name == 'decay' or name.startswith('decay_table'):
+                continue
+            missing = [p for p in block if not card.has_param(name, p.lhacode)]
+            if not missing:
+                continue
+            rows = ['   %s  %r   # %s (default of the decay output)' % (
+                        '  '.join(str(i) for i in p.lhacode), float(p.value),
+                        p.comment.strip()) for p in missing]
+            header = [i for i, line in enumerate(lines)
+                      if re.match(r'\s*block\s+%s(\s|#|$)' % re.escape(name), line, re.I)]
+            if header:
+                lines[header[0] + 1:header[0] + 1] = rows
+            else:
+                added += ['Block %s' % name] + rows
+        if 'decay' in defaults:
+            have = card['decay'] if 'decay' in card else None
+            for p in defaults['decay']:
+                pdg = p.lhacode[0]
+                if have is not None and have.get((pdg,), default='absent').value != 'absent':
+                    continue
+                added.append('DECAY %d %r   # %s (default of the decay output)' % (
+                    pdg, float(p.value), p.comment.strip()))
+                table = defaults['decay'].decay_table.get(pdg)
+                for br in (table or []):
+                    added.append('   %r  %s' % (float(br.value),
+                                                '  '.join(str(i) for i in br.lhacode)))
+        return '\n'.join(lines + added) + ('\n' if added else '')
+
+    @staticmethod
     def onia_block(onia_card_text, name):
-        """{pdg: value} of a block of an onia card ('onium_mass', 'ldme')."""
+        """{pdg: value} of a block of an onia card ('onium_mass', 'ldme'). A
+        block ends at the next Block or DECAY line (the widths of the bound
+        states, with their BR lines, are DECAY blocks of the onia card)."""
         out = {}
-        block = re.search(r'(?ims)^block\s+%s\b(.*?)(?=^block|\Z)' % name, onia_card_text or '')
+        block = re.search(r'(?ims)^\s*block\s+%s\b[^\n]*\n(.*?)(?=^\s*(?:block|decay)\b|\Z)' % name,
+                          onia_card_text or '')
         if block:
             for line in block.group(1).splitlines():
                 line = line.split('#')[0].split()
                 if len(line) >= 2:
-                    out[int(line[0])] = float(line[1].replace('d', 'e').replace('D', 'E'))
+                    try:
+                        out[int(line[0])] = float(line[1].replace('d', 'e').replace('D', 'E'))
+                    except ValueError:
+                        continue
         return out
 
     @classmethod

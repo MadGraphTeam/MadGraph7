@@ -438,6 +438,38 @@ class Block(list):
         return text + '\n'
 
 
+def keep_last_decays(text):
+    """(text, codes): the text of a card in which a DECAY block (its DECAY
+    line and the BR lines right below it) given again further down for the
+    same code is removed, the later one kept, and the
+    codes concerned. A card with two DECAY lines for one code is otherwise
+    invalid; the onia card has a DECAY line for each hadron, to which a user
+    may append another (as one used to in the param_card)."""
+    lines = text.split('\n')
+    spans = []
+    for i, line in enumerate(lines):
+        found = re.match(r'\s*decay\s+(-?\d+)', line, re.I)
+        if found:
+            # the DECAY line and the BR lines right below it
+            end = i + 1
+            while end < len(lines) and re.match(r'\s*[-+.\d]', lines[end]):
+                end += 1
+            spans.append((int(found.group(1)), i, end))
+    last = {}
+    for code, start, end in spans:
+        last[code] = (start, end)
+    drop = set()
+    codes = []
+    for code, start, end in spans:
+        if last[code] != (start, end):
+            drop.update(range(start, end))
+            if code not in codes:
+                codes.append(code)
+    if not drop:
+        return text, []
+    return '\n'.join(line for i, line in enumerate(lines) if i not in drop), codes
+
+
 class ParamCard(dict):
     """ a param Card: list of Block """
     mp_prefix = 'MP__'

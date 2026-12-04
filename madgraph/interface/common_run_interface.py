@@ -1138,7 +1138,7 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
         """Set to zero the widths of proc_characteristics' zero_width_pdgs:
         the on-shell constituents of the bound states of the output (the top
         of toponium, export_v4.zero_constituent_widths), also when the
-        param_card given to the run has a width for them."""
+        param_card given to the run has a width for them, or none."""
 
         try:
             pdgs = self.proc_characteristics['zero_width_pdgs']
@@ -2763,6 +2763,22 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
         end_param = lhe.banner.find('</slha>')
         param_card = lhe.banner[begin_param+6:end_param].split('\n')
         param_card = param_card_mod.ParamCard(param_card)
+        # the widths of the bound states are DECAY blocks of the onia card
+        # (<MGOniaCard>); a particle without a width (an onium without one,
+        # a pseudo-particle) gets no displaced vertex
+        widths = dict((abs(p.lhacode[0]), p.value) for p in param_card['decay']) \
+                 if 'decay' in param_card else {}
+        begin_onia = lhe.banner.find('<MGOniaCard>')
+        end_onia = lhe.banner.find('</MGOniaCard>')
+        if 0 <= begin_onia < end_onia:
+            text = lhe.banner[begin_onia+len('<MGOniaCard>'):end_onia]
+            text = text.replace('<![CDATA[', '').replace(']]>', '')
+            try:
+                onia_card = param_card_mod.ParamCard(text.split('\n'))
+                if 'decay' in onia_card:
+                    widths.update((abs(p.lhacode[0]), p.value) for p in onia_card['decay'])
+            except Exception:
+                pass
 
         cst = 6.58211915e-25 # hbar in GeV s
         c = 299792458000 # speed of light in mm/s
@@ -2770,7 +2786,11 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
         for event in lhe:
             for particle in event:
                 id = particle.pid
-                width = param_card['decay'].get((abs(id),)).value
+                width = widths.get(abs(id), 0)
+                try:
+                    width = float(width)
+                except (TypeError, ValueError):
+                    width = 0
                 if width:
                     vtim = c * random.expovariate(width/cst)
                     if vtim > threshold:
@@ -5969,10 +5989,24 @@ class AskforEditCard(cmd.OneLinePathCompletion):
         try:
             self.onia_card = param_card_mod.ParamCard(self.paths['onia'])
         except (param_card_mod.InvalidParamCard, ValueError) as e:
-            logger.error('Current onia_card is not valid. We are going to use the default one.')
-            logger.error('problem detected: %s' % e)
-            files.cp(self.paths['onia_default'], self.paths['onia'])
-            self.onia_card = param_card_mod.ParamCard(self.paths['onia'])   
+            # a DECAY block given twice for one code (e.g. appended to the
+            # default one): the later one is kept, the card is not reset
+            fixed, codes = param_card_mod.keep_last_decays(open(self.paths['onia']).read())
+            if codes:
+                try:
+                    self.onia_card = param_card_mod.ParamCard(fixed.split('\n'))
+                except (param_card_mod.InvalidParamCard, ValueError):
+                    self.onia_card = None
+                if self.onia_card is not None:
+                    logger.warning('onia_card: DECAY %s given twice, the later block is kept.'
+                                   % ', '.join(str(c) for c in codes))
+                    with open(self.paths['onia'], 'w') as fsock:
+                        fsock.write(fixed)
+            if self.onia_card is None:
+                logger.error('Current onia_card is not valid. We are going to use the default one.')
+                logger.error('problem detected: %s' % e)
+                files.cp(self.paths['onia_default'], self.paths['onia'])
+                self.onia_card = param_card_mod.ParamCard(self.paths['onia'])   
          
         # Read the comment of the onia_card_default to find name variable for
         # the onia_card also check which value seems to be constrained in the
@@ -7052,6 +7086,11 @@ class AskforEditCard(cmd.OneLinePathCompletion):
             logger.info("Going to remove all cuts from the run_card", '$MG:BOLD')
             self.run_card.remove_all_cut()
             self.modified_card.add('run') # delayed writing of the run_card
+        ### WIDTHS OF THE BOUND STATES (DECAY blocks of the onia_card) ---------
+        elif self.onia_card and card in ['', 'onia_card'] and \
+                args[start] in ['decay', 'width'] and self.is_onium_width(args, start, card):
+            self.set_onium_width(line, args, start)
+
         ### PARAM_CARD WITH BLOCK NAME -----------------------------------------
         elif self.param_card and (args[start] in self.param_card or args[start] == 'width') \
                                                   and card in ['','param_card']:
@@ -7132,6 +7171,13 @@ class AskforEditCard(cmd.OneLinePathCompletion):
                                                                      % args[-1])
                         return
                     self.setP(args[start], key, value)
+            elif args[start] == 'decay' and len(key) == 1 and \
+                    not self.param_card.has_param('mass', key):
+                # no particle of the model: the width of a bound state this
+                # process does not have (launch scripts are shared between
+                # processes, as for the other settings of the onia card)
+                self.unused_onia_set(line, 'decay', (abs(key[0]),))
+                return
             else:
                 self.invalid_set('invalid set command %s' % line)
                 return
@@ -7199,6 +7245,8 @@ class AskforEditCard(cmd.OneLinePathCompletion):
                                                                  % args[-1])
                     return
 
+            if args[start] == 'ldme_decay' and self.link_onia_decay_ldme(key, value):
+                return
             if args[start] not in self.onia_card or \
                                     key not in self.onia_card[args[start]].param_dict:
                 self.unused_onia_set(line, args[start], key)
@@ -7538,7 +7586,147 @@ class AskforEditCard(cmd.OneLinePathCompletion):
             self.param_card[block].scale = value            
         return True
 
+    def is_onium_width(self, args, start, card):
+        """'set onia_card decay|width <pdg> <width>', or 'set decay|width <pdg>
+        <width>' for a bound state of the onia_card (its DECAY block, Block
+        onium_mass or Block ldme) that the param_card has no DECAY for: the
+        widths of the bound states are DECAY blocks of the onia_card."""
+        if card == 'onia_card':
+            return True
+        try:
+            key = (abs(int(args[start + 1])),)
+        except (IndexError, ValueError):
+            return False
+        # a bound state of the onia card, also when the param_card has a DECAY
+        # for it (MadSpin reads the onia card first): its DECAY block, its
+        # mass or LDME, or the commented line output writes for a hadron
+        # without a default width
+        if any(self.onia_card.has_param(block, key) for block in ('decay', 'onium_mass', 'ldme')):
+            return True
+        text = ''
+        for name in ('onia', 'onia_default'):
+            # the default card keeps the comments, which ParamCard.write drops
+            try:
+                text += open(self.paths[name]).read()
+            except Exception:
+                pass
+        return re.search(r'(?im)^\s*#\s*decay\s+%d\s' % key[0], text) is not None
+
+    def set_onium_width(self, line, args, start):
+        """Set (or add) the total width of a bound state, a DECAY block of the
+        onia_card keyed by the PDG code of the hadron (MadSpin's input); its BR
+        lines, if any, are kept. A width is a positive number, with an energy
+        unit if wanted ('92.6 keV'); 'default' is that of the default card."""
+        # a value with an energy unit ("92.6 keV") arrives as two tokens
+        if len(args) > start + 3 and args[-1].lower() in banner_mod.energy_units \
+                and banner_mod.parse_energy_unit(' '.join(args[-2:])) is not None:
+            args = args[:-2] + [' '.join(args[-2:])]
+        if len(args) != start + 3:
+            self.invalid_set('invalid set command %s: the width of a bound state is set with '
+                             '"set onia_card decay <pdg> <width>"' % line)
+            return
+        try:
+            key = (abs(int(args[start + 1])),)
+        except ValueError:
+            self.invalid_set('invalid set command %s: no PDG code given' % line)
+            return
+        text = args[-1]
+        if text.lower() == 'default':
+            try:
+                default = param_card_mod.ParamCard(self.paths['onia_default'])
+                value = float(default['decay'].get(key).value)
+            except Exception:
+                # no default width: the entry is removed (MadSpin then stops
+                # and asks for one, or takes the model's value)
+                if self.onia_card.has_param('decay', key):
+                    self.onia_card['decay'].remove(key)
+                    self.onia_card['decay'].decay_table.pop(key[0], None)
+                    self.modified_card.add('onia')
+                logger.info('onia_card: no width for %s (none in the default card)' % key[0],
+                            '$MG:BOLD')
+                return
+        elif text.lower().startswith('auto') or text.lower().startswith('scan'):
+            self.invalid_set('Invalid input: the width of a bound state is a number (GeV), not '
+                             '\'%s\': MadGraph does not compute it.' % text)
+            return
+        else:
+            value = banner_mod.parse_energy_unit(text)
+            if value is None:
+                try:
+                    value = float(text)
+                except ValueError:
+                    self.invalid_set('Invalid input: Expected a width (GeV) and not \'%s\'' % text)
+                    return
+            if not value > 0:
+                self.invalid_set('Invalid input: the width of a bound state is positive, not %s' % text)
+                return
+        if 'decay' not in self.onia_card:
+            self.onia_card.append(param_card_mod.Block('decay'))
+        block = self.onia_card['decay']
+        try:
+            param = block.get(key)
+        except KeyError:
+            param = None
+        if param is not None:
+            param.value = value
+        else:
+            block.append(param_card_mod.Parameter(block='decay', lhacode=key, value=value,
+                                                  comment='width of a bound state'))
+        logger.info('modify onia_card information DECAY %s set to %s' % (key[0], value), '$MG:BOLD')
+        self.modified_card.add('onia')
+
+    def link_onia_decay_ldme(self, key, value):
+        """The decay LDME of a colour-singlet quarkonium is linked to its
+        production LDME, <O^H>/(2J_H+1) of Block ldme, while Block ldme_decay
+        has no entry for it. 'set onia_card ldme_decay <pdg> <value>' for such a
+        quarkonium (in Block ldme, not in Block ldme_decay) creates the entry,
+        which unlinks it; the value 'default' removes an entry that the default
+        card does not have, which links it again. True if handled here."""
+        card = self.onia_card
+        if not isinstance(value, str) and value < 0:
+            self.invalid_set('Invalid input: an LDME is not negative (%s)' % value)
+            return True
+        # the colour octets (and leptonia) of sm_onia have codes from 9900000:
+        # their decay LDME is never linked
+        if abs(key[0]) >= 9900000 or not card.has_param('ldme', key):
+            return False
+        has_entry = card.has_param('ldme_decay', key)
+        is_default = isinstance(value, str) and value.lower() == 'default'
+        if is_default:
+            try:
+                default = param_card_mod.ParamCard(self.paths['onia_default'])
+                in_default = default.has_param('ldme_decay', key)
+            except Exception:
+                in_default = False
+            if in_default:
+                return False
+            if has_entry:
+                card['ldme_decay'].remove(key)
+                self.modified_card.add('onia')
+            logger.info('onia_card: the decay LDME of %s is <O^H>/(2J_H+1) of Block ldme '
+                        '(linked to its production LDME)' % ' '.join(str(i) for i in key),
+                        '$MG:BOLD')
+            return True
+        if has_entry:
+            return False
+        if isinstance(value, str):
+            self.invalid_set('Invalid input: \'%s\' is not valid input.' % value)
+            return True
+        if 'ldme_decay' not in card:
+            card.append(param_card_mod.Block('ldme_decay'))
+        card['ldme_decay'].append(param_card_mod.Parameter(
+            block='ldme_decay', lhacode=key, value=value,
+            comment='decay LDME, set apart from Block ldme'))
+        logger.info('modify onia_card information BLOCK ldme_decay with id %s set to %s '
+                    '(no longer linked to Block ldme)' % (key, value), '$MG:BOLD')
+        self.modified_card.add('onia')
+        return True
+
     def setO(self, block, lhaid, value):
+        if block in ('ldme', 'ldme_decay', 'onium_mass') and not isinstance(value, str) and value < 0:
+            self.invalid_set('Invalid input: %s %s is not negative (%s)'
+                             % (block, ' '.join(str(i) for i in lhaid), value))
+            return
         if isinstance(value, str):
             value = value.lower()
             if value == 'default':

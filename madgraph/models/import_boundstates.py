@@ -13,10 +13,24 @@ def get_boundstates_ufo(model):
     names of Model.pass_particles_name_in_mg_default: loop_sm's m-, tt- are
     mu-, ta- unless --modelname) are renamed with them (_rename_constituents).
     """
-    states = _from_boundstates(model, lambda module: list(module.all_boundstates), [])
-    if states and not isinstance(model, str):
-        _rename_constituents(model, states)
-    return states
+    def states(module, path):
+        # the toponium states MadGraph adds to an onia model with a top
+        # quark and no bound state of it (toponium_states)
+        import madgraph.models.toponium_states as toponium_states
+        out = list(module.all_boundstates)
+        library = sys.modules.get('object_library')
+        boundstate = getattr(module, 'Boundstate', None) or getattr(library, 'Boundstate', None)
+        try:
+            extra = toponium_states.missing_states(boundstate, out, path)
+        except Exception:
+            # never lose the model's own states over the added ones
+            extra = []
+        return out + extra
+
+    found = _from_boundstates(model, states, [])
+    if found and not isinstance(model, str):
+        _rename_constituents(model, found)
+    return found
 
 
 def _ufo_particle_pdgs(path):
@@ -74,13 +88,13 @@ def get_boundstate_decays_ufo(model):
     boundstates.py's all_boundstate_decays: {pdg: (total width in GeV or
     None, {(sorted pdg codes of the products): branching fraction})}, or {}
     when the model has none."""
-    return _from_boundstates(model, lambda module: dict(getattr(module, 'all_boundstate_decays', {})),
+    return _from_boundstates(model, lambda module, path: dict(getattr(module, 'all_boundstate_decays', {})),
                              {})
 
 
 def _from_boundstates(model, attribute, default):
-    """attribute(module) of the boundstates.py of a model (a loaded model or
-    the path of a UFO directory), default when there is none."""
+    """attribute(module, path) of the boundstates.py of a model (a loaded
+    model or the path of a UFO directory), default when there is none."""
     if isinstance(model, str):
         path = model
     else:
@@ -106,7 +120,7 @@ def _from_boundstates(model, attribute, default):
     sys.path.insert(0, path)
     try:
         import boundstates
-        return attribute(boundstates)
+        return attribute(boundstates, path)
     except Exception:
         return default
     finally:

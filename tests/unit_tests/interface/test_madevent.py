@@ -135,7 +135,17 @@ class TestMadEventCmd(unittest.TestCase):
         self.assertEqual(detect(pjoin(root_path, 'input_files',
                                       'onia_card_leptonium.dat')),
                          'onia_card.dat')
-        
+        # with the widths of the bound states (DECAY blocks, BR lines)
+        import tempfile
+        with tempfile.NamedTemporaryFile('w', suffix='.dat', delete=False) as fsock:
+            fsock.write(open(pjoin(root_path, 'input_files', 'onia_card_quarkonium.dat')).read())
+            fsock.write('\nDECAY   443   9.260000e-05   # Jpsi(1|3S11)\n'
+                        '   5.961e-02  2  13  -13\n')
+        try:
+            self.assertEqual(detect(fsock.name), 'onia_card.dat')
+        finally:
+            os.remove(fsock.name)
+
         
     def test_help_category(self):
         """Check that no help category are introduced by mistake.

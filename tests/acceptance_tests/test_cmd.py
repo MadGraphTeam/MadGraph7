@@ -5775,8 +5775,10 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
         mg_cmd.exec_cmd('set automatic_html_opening False --no_save')
         mg_cmd.exec_cmd('import model sm_onia-full')
         names = set(f.get('name') for f in mg_cmd._fockstates)
-        self.assertEqual(len(names), 192)
+        # 192 + the 18 toponium states (n = 1)
+        self.assertEqual(len(names), 210)
         self.assertIn('tata(1|1S0)', names)
+        self.assertIn('etat(1|1S01)', names)
         self.assertIn('Jpsi(1|3S11)', names)
         mg_cmd.exec_cmd('generate tata(1|1S0) > Jpsi(1|3S11) a / z h')
         self.assertTrue(mg_cmd._curr_amps[0].get('diagrams'))
@@ -5872,6 +5874,83 @@ V_XQ5 = Vertex(name = 'V_XQ5', particles = [ P.xq__tilde__, P.xq, P.g ],
             self.assertIn('2 of the 3 matrix elements with bound states vanish', warnings[0])
             self.assertIn('u u~ > Jpsi(1|3S11) a', warnings[0])
             self.assertNotIn('g g > Jpsi(1|3S11) a', warnings[0])
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+
+    def test_onia_card_widths_and_decay_ldmes(self):
+        """The onia card of an output:
+        - Block ldme_decay is always there (a production-only output too,
+          for a later MadSpin decay); a colour singlet has no entry in it, its
+          decay LDME being <O^H>/(2J+1) of Block ldme (linked: onia_read.inc),
+          which then also holds the decaying colour singlets; a colour octet
+          has its own entry; a leptonium has its Coulomb LDME and none;
+        - the total widths of the hadrons are DECAY blocks (PDG 2026 or the
+          model's value, a commented line where there is none), keyed by the
+          colour-singlet code (an octet by its hadron's).
+        The decay matrix element follows Block ldme while Block ldme_decay
+        has no entry for the J/psi, and that entry when it has one."""
+
+        import madgraph.interface.master_interface as MGCmd
+        import madgraph.models.check_param_card as check_param_card
+
+        mg_cmd = MGCmd.MasterCmd()
+        mg_cmd.no_notification()
+        mg_cmd.exec_cmd('set automatic_html_opening False --no_save')
+        out = tempfile.mkdtemp(prefix='mg7_onia_card_')
+        try:
+            mg_cmd.exec_cmd('import model sm_onia-c_mass')
+            mg_cmd.exec_cmd('generate e+ e- > Jpsi(1|3S11)')
+            mg_cmd.exec_cmd('add process e+ e- > Jpsi(1|3S18) g')
+            mg_cmd.exec_cmd('output standalone_fortran %s/prod -f' % out)
+            text = open(pjoin(out, 'prod', 'Cards', 'onia_card.dat')).read()
+            card = check_param_card.ParamCard(text.split('\n'))
+            self.assertIn('ldme_decay', card)
+            self.assertEqual(len(card['ldme_decay']), 0)
+            self.assertEqual(sorted(p.lhacode[0] for p in card['decay']), [443])
+            self.assertEqual(card['decay'].get((443,)).value, 9.26e-05)
+
+            mg_cmd.exec_cmd('generate Jpsi(1|3S11) > mu+ mu-')
+            mg_cmd.exec_cmd('add process Jpsi(1|3S18) > u u~')
+            mg_cmd.exec_cmd('output standalone_fortran %s/dec -f' % out)
+            cards = pjoin(out, 'dec', 'Cards')
+            card = check_param_card.ParamCard(pjoin(cards, 'onia_card.dat'))
+            self.assertEqual(card['ldme'].get((443,)).value, 1.16)
+            self.assertEqual([p.lhacode[0] for p in card['ldme_decay']], [9940003])
+            self.assertEqual(sorted(p.lhacode[0] for p in card['decay']), [443])
+            read = open(pjoin(out, 'dec', 'Source', 'MODEL', 'onia_read.inc')).read()
+            self.assertIn('LDMED_443 = LDME_443/3D0', read)
+
+            mg_cmd.exec_cmd('import model sm_onia-lepton_masses')
+            mg_cmd.exec_cmd('generate Ps(1|3S1) > a a a')
+            mg_cmd.exec_cmd('output standalone_fortran %s/lep -f' % out)
+            text = open(pjoin(out, 'lep', 'Cards', 'onia_card.dat')).read()
+            self.assertNotIn('block ldme', text.lower())
+            self.assertRegex(text, r'(?m)^#DECAY\s+99011003\s')
+
+            # the decay of the J/psi, at the linked and at an explicit decay LDME
+            proc = [d for d in os.listdir(pjoin(out, 'dec', 'SubProcesses'))
+                    if d.startswith('P') and 'Jpsi' in d and 'mu' in d][0]
+            pdir = pjoin(out, 'dec', 'SubProcesses', proc)
+            subprocess.call(['make', 'check'], cwd=pdir, stdout=subprocess.DEVNULL,
+                            stderr=subprocess.DEVNULL)
+
+            def me(card_text):
+                open(pjoin(cards, 'onia_card.dat'), 'w').write(card_text)
+                output = subprocess.check_output(['./check'], cwd=pdir).decode()
+                return float(output.split('Matrix element =')[1].split()[0])
+
+            default = open(pjoin(cards, 'onia_card.dat')).read()
+            linked = me(default)
+            doubled = default.replace('       443  1.1599999999999999',
+                                      '       443  2.3199999999999998')
+            self.assertNotEqual(doubled, default)
+            self.assertAlmostEqual(me(doubled) / linked, 2., 12)
+            explicit = doubled.replace(
+                'Block ldme_decay\n',
+                'Block ldme_decay\n'
+                '       443  0.38666666666666666   # decay LDME\n')
+            self.assertNotEqual(explicit, doubled)
+            self.assertAlmostEqual(me(explicit) / linked, 1., 12)
         finally:
             shutil.rmtree(out, ignore_errors=True)
 

@@ -220,12 +220,12 @@ class TestLoopSmOniaFockStates(unittest.TestCase):
         cmd.no_notification()
         cmd.exec_cmd('import model loop_sm', printcmd=False)
         cmd.exec_cmd('add model sm_onia --fock_states_only', printcmd=False)
-        # without the toponium states of loop_sm_onia, which sm_onia lacks (N_TOPONIUM)
+        # toponium included: sm_onia gets the N_TOPONIUM states of loop_sm_onia
+        # at load time (madgraph/models/toponium_states.py, onia_decay 82e1be5d9a)
         ref_pdgs = self.constituent_pdgs(ref)
         toponium = [n for n, (_, c) in ref_pdgs.items() if sorted(c) == [-6, 6]]
         self.assertEqual(len(toponium), N_TOPONIUM)
-        self.assertEqual(self.constituent_pdgs(cmd),
-                         dict((n, v) for n, v in ref_pdgs.items() if n not in toponium))
+        self.assertEqual(self.constituent_pdgs(cmd), ref_pdgs)
 
 
 class TestLoopOniaGeneration(unittest.TestCase):

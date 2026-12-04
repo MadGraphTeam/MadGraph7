@@ -1124,9 +1124,9 @@ class TestFKSOniaHelpers(unittest.TestCase):
         which the run sets to zero again in param_card.inc, also when the card
         lacks the line (common_run_interface.zero_constituent_widths); nothing
         for charmonium. With an elementary top in the output, in another
-        process (g g > t t~) or in the toponium process itself, the card is
-        still zeroed but nothing is recorded: the run keeps the width of its
-        card."""
+        process (g g > t t~) or in the toponium process itself, the card keeps
+        the width and nothing is recorded: the run keeps the width of its card
+        (as onia_decay's test_toponium_zero_top_width)."""
         import shutil
         import tempfile
         import madgraph.core.base_objects as MG
@@ -1182,7 +1182,7 @@ class TestFKSOniaHelpers(unittest.TestCase):
                     with open(path) as fsock:
                         text = fsock.read()
                     self.assertEqual(text, card.replace('6 1.491500e+00', '6 0.000000e+00')
-                                     if zero else card, (quark, initial, path))
+                                     if zero and not mixed else card, (quark, initial, path))
                 with open(ufo) as fsock:
                     self.assertEqual(fsock.read(), card)
 

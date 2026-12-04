@@ -519,8 +519,10 @@ C       Computing normalisation factor for LDME convention
         LDME = LDME*PMASS_RESH(QQ)/(2D0*PMASS_ONIA(Q1)*PMASS_ONIA(Q2))
         IF (ONIA_IN(I).EQ.1) THEN
 C         A decaying onium: the product of LDMEs below holds its decay
-C         LDME <O_H> (Block ldme_decay for a quarkonium, the Coulomb
-C         <O^H>/(2J_H+1) for a leptonium); the average over the 2J+1
+C         LDME <O_H> (Block ldme_decay for a quarkonium; a colour
+C         singlet without an entry there takes <O^H>/(2J_H+1) of Block
+C         ldme; the Coulomb <O^H>/(2J_H+1) for a leptonium); the average
+C         over the 2J+1
 C         states of the Fock state is in IDEN
           NPOL = 1D0
         ELSE

@@ -226,6 +226,16 @@ jobs:
             cd $GITHUB_WORKSPACE
             ./tests/test_manager.py test_mg7_hwu_output test_cli_keeps_amcatnlo_scale_and_pdf_columns -t0
 
+      # ---- unittest_toponium_states ----
+      # tests/unit_tests/various/test_toponium_states.py: the toponium Fock
+      # states added at load time to an onia model with a top quark and no
+      # bound state of it (madgraph/models/toponium_states.py)
+      - name: "unittest_toponium_states: run the toponium Fock-state unit tests"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_added_to_onia_model_with_top test_not_added -t0
+
       # Leave /tmp empty for the next job on this self-hosted machine.
       - if: always()
         uses: ./.github/actions/clean_tmp
