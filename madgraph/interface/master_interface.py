@@ -223,8 +223,11 @@ class Switcher(object):
         """The options of the line (--optimize, --diagram_filter,
         --loop_filter=..., which do_add removes before extract_process) are
         kept for the combinations of Fock states a bare onium label is
-        expanded into (MadGraphCmd._fock_line_options)."""
-        options = [a for a in cmd.Cmd.split_arg(line) if a.startswith('--')]
+        expanded into (MadGraphCmd._fock_line_options); not --gauge=, whose
+        model and gauge (add_process_in_gauge) hold for the whole line, the
+        re-added combinations included."""
+        options = [a for a in cmd.Cmd.split_arg(line)
+                   if a.startswith('--') and not a.startswith('--gauge=')]
         with misc.TMP_variable(self, '_fock_line_options', options):
             return self._do_add(line, *args, **opts)
 

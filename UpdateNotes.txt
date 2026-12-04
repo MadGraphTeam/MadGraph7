@@ -11,14 +11,15 @@ ANNOUNCEMENT:
        orders turned into amplitude orders and [sqrvirt=] into [virt=] (e.g. e+ e- > Bc+
        Bc- / z h [QCD]: 15 of the 16 Borns without '/ z h'). Each combination now keeps all
        the line had besides its particles, the options of add process (--optimize, ...)
-       included. A decay chain, an interference line and 'check' cannot be re-added
-       combination by combination: there a bare label with more than one combination is an
-       error that spells out the explicit Fock states to use (before, the other combinations
-       were generated without their decays, or added to the processes by 'check'). Explicit
-       Fock states now work in decay chains (e+ e- > Jpsi(1|3S11) z, z > mu+ mu-: the
-       parentheses of the label were read as those of the decay chain). The bound-state
-       warnings are given once per extract_process ('check' included), not once per
-       combination.
+       included (not --gauge=, which holds for the whole line). A decay chain, an
+       interference line and 'check' cannot be re-added combination by combination: there a
+       bare label with more than one combination is an error that spells out the explicit
+       Fock states to use (before, the other combinations were generated without their
+       decays, or added to the processes by 'check'). Explicit Fock states now work in decay
+       chains (e+ e- > Jpsi(1|3S11) z, z > mu+ mu-: the parentheses of a label, Fock state
+       or bare as psi(2S), were read as those of the decay chain); 'check' refuses a bound
+       state in a decay chain (check gauge evaluates none). The bound-state warnings are
+       given once per extract_process ('check' included), not once per combination.
    HS: fixed-order NLO with bound states: 'generate ... [QCD]' gives MadLoop's warning about
        two bound states with constituents of unequal masses (loop_onia.
        unequal_mass_onia_warning) when MadLoop computes the virtual (a loop model, at most two

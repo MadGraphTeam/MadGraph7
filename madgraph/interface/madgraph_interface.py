@@ -6887,6 +6887,14 @@ This implies that with decay chains:
         # Don't try to extract the process if just re-analyzing a saved run
         if not (args[0]=='cms' and options['analyze']!='None'):
             myprocdef = self.extract_check_process(proc_line, validate_gauge=False)
+            if myprocdef and myprocdef.get('decay_chains') and \
+                                          self.procdef_has_onium(myprocdef):
+                # process_checks.check_unitary_feynman_decay_chains evaluates
+                # no bound state
+                raise self.InvalidCmd(
+                    "The check command does not support bound states in a "
+                    "decay chain: check the core process and the decays one "
+                    "by one, without the chain.")
             if myprocdef and myprocdef.get_interference_mode():
                 raise self.InvalidCmd(
                     "The check command does not support %s interference "
@@ -8268,18 +8276,20 @@ This implies that with decay chains:
 
             refused = getattr(self, '_fock_expansion_refused', None)
             if refused and len(unique_combinations) > 1:
-                example = list(args)
+                written, example = list(args), list(args)
+                for index in boundstates:
+                    written[index] = boundstates_keys[boundstates_keys_lower.index(args[index])]
                 for index, fockstate in unique_combinations[0]:
                     example[index] = fockstate
-                bare = sorted(set(boundstates_keys[boundstates_keys_lower.index(args[i])]
-                                  for i in boundstates))
+                bare = sorted(set(written[i] for i in boundstates))
                 raise self.InvalidCmd(
                     "The bare onium label %s stands for %d combinations of "
                     "Fock states, which %s cannot take (each would be generated "
                     "on its own, without the rest of the line): give the Fock "
-                    "states explicitly, one combination per line, e.g. '%s'."
+                    "states explicitly, one combination per line, e.g. '%s' "
+                    "in place of '%s'."
                     % (', '.join(bare), len(unique_combinations), refused,
-                       ' '.join(example)))
+                       ' '.join(example), ' '.join(written)))
 
             # add processes
             last = len(unique_combinations)-1
@@ -9369,18 +9379,35 @@ This implies that with decay chains:
             self.validate_polarized_propagator_gauge(myprocdef)
         return myprocdef
 
+    def mask_onium_parentheses(self, line):
+        """The line with \\x01 and \\x02 in place of the parentheses of its
+        bound-state labels, which extract_decay_chain_process would read as
+        those of a decay chain: the Fock states and bare labels of the
+        session (Jpsi(1|3S11), psi(2S)), and any 'name(n|xxx)' (an unknown
+        Fock state, refused later by name). extract_process puts them back.
+        Masking a masked line changes nothing."""
+
+        names = set(f.get('name') for f in getattr(self, '_fockstates', None) or [])
+        names.update(getattr(self, '_boundstates', None) or {})
+        for name in sorted((n for n in names if '(' in n), key=len, reverse=True):
+            if name.lower() not in line.lower():
+                continue
+            line = re.sub(r"(?<![^\s,(>])" + re.escape(name) + r"(?=[\s,)]|$)",
+                          lambda m: m.group(0).replace('(', '\x01').replace(')', '\x02'),
+                          line, flags=re.IGNORECASE)
+        return re.sub(r"(?<=[\w+\-~*'])\((\d+\|\w+)\)", '\x01\\1\x02', line)
+
     def extract_decay_chain_process(self, line, level_down=False, proc_number=0):
         """Recursively extract a decay chain process definition from a
         string. Returns a ProcessDefinition."""
 
+        # the parentheses of a bound-state label (Jpsi(1|3S11), psi(2S)) are
+        # not those of a decay chain: masked on every call, whoever called
+        # (also 'check', which holds _fock_expansion_refused already)
+        line = self.mask_onium_parentheses(line)
         # a bare onium label would be expanded into combinations of Fock
         # states re-added one by one without their decays
         if getattr(self, '_fock_expansion_refused', None) is None:
-            # the parentheses of an explicit Fock state, as in
-            # 'Jpsi(1|3S11)', are not those of a decay chain: masked here,
-            # restored by extract_process
-            line = re.sub(r"(?<=[\w+\-~*'])\((\d+\|\w+)\)",
-                          '\x01\\1\x02', line)
             with misc.TMP_variable(self, '_fock_expansion_refused', 'a decay chain'):
                 return MadGraphCmd.extract_decay_chain_process(self, line,
                                 level_down=level_down, proc_number=proc_number)
@@ -10014,6 +10041,16 @@ This implies that with decay chains:
             "gluon, a photon or a Z may still give a tree-level amplitude at a higher "
             "order. Ask for it with the coupling orders, e.g. 'generate %s QCD=0'."
             % (what, '\n    '.join(names), example))
+
+    @staticmethod
+    def procdef_has_onium(procdef):
+        """True if a leg of the process definition, or of one of its decay
+        chains, is a bound state."""
+
+        if any(leg.get('onium') for leg in procdef.get('legs')):
+            return True
+        return any(MadGraphCmd.procdef_has_onium(decay)
+                   for decay in procdef.get('decay_chains'))
 
     def has_onium_amplitude(self, amplitudes=None):
         """True if one of the generated processes (or of `amplitudes`) has a

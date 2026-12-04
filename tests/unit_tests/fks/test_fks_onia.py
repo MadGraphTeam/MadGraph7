@@ -1372,9 +1372,15 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
             self.assertEqual(p['forbidden_onsh_s_channels'], [23])
             self.assertEqual(p['forbidden_s_channels'], [25])
             self.assertEqual(p['orders'], {'QCD': 2})
-        # '@0' as well (the last combination gets 0, do_add's counter must not)
-        for p in self.processes('e+ e- > Bc+ Bc-(1|1S01) @0'):
-            self.assertEqual(p['id'], 0)
+        # '@0' as well: the last combination gets 0, and the others must not
+        # get do_add's counter (the number of generate and add process lines
+        # of the history: one here)
+        self.cmd.history.append('generate e+ e- > mu+ mu-')
+        try:
+            procs = self.processes('e+ e- > Bc+ Bc-(1|1S01) @0')
+        finally:
+            self.cmd.history.remove('generate e+ e- > mu+ mu-')
+        self.assertEqual([p['id'] for p in procs], [0] * 4)
 
     def test_options_of_every_combination(self):
         """The options do_add removes before extract_process (--optimize,
@@ -1385,9 +1391,12 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
         cmd._extract_process = lambda *a, **k: (seen.append(cmd._fock_line_options),
                                                 type(cmd)._extract_process(cmd, *a, **k))[1]
         try:
-            cmd.exec_cmd('generate e+ e- > Bc+(1|1S01) Bc-(1|1S01) --no_warning=duplicate')
+            cmd.exec_cmd('generate e+ e- > Bc+(1|1S01) Bc-(1|1S01) --gauge=unitary '
+                         '--no_warning=duplicate')
         finally:
             del cmd._extract_process
+        # not --gauge=: add_process_in_gauge holds its model and gauge for the
+        # whole line (re-given, each re-added line imported the model again)
         self.assertEqual(seen, [['--no_warning=duplicate']])
         self.assertIsNone(cmd._fock_line_options)
         added = []
@@ -1401,6 +1410,29 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
         for line in added:
             self.assertTrue(line.endswith('/ z @0 --optimize'), line)
 
+    def _refusal(self, line):
+        import madgraph
+        with self.assertRaises(madgraph.InvalidCmd) as error:
+            self.cmd.exec_cmd(line)
+        self.assertIsNone(self.cmd._fock_expansion_refused)
+        return str(error.exception)
+
+    def test_mask_onium_parentheses(self):
+        """The parentheses of bound-state labels are masked for the decay-chain
+        parser (Fock states, bare labels such as psi(2S), any case), those of
+        the decay chain are not; masking twice changes nothing."""
+        mask = self.cmd.mask_onium_parentheses
+        for line, masked in (
+                ('e+ e- > Jpsi(1|3S11) z, z > mu+ mu-', 'e+ e- > Jpsi\x011|3S11\x02 z, z > mu+ mu-'),
+                ('e+ e- > z a, (z > PSI(2s) a)', 'e+ e- > z a, (z > PSI\x012s\x02 a)'),
+                ('e+ e- > B*c-(1|3S11) Bc+(2S), (Bc+(2S) > a a)',
+                 'e+ e- > B*c-\x011|3S11\x02 Bc+\x012S\x02, (Bc+\x012S\x02 > a a)'),
+                ('p p > t t~, (t > b w+, w+ > l+ vl), (t~ > b~ w-)',
+                 'p p > t t~, (t > b w+, w+ > l+ vl), (t~ > b~ w-)'),
+                ('p p > t t~,(t>b w+{0}, w+ > l+ vl) / h $ z', 'p p > t t~,(t>b w+{0}, w+ > l+ vl) / h $ z')):
+            self.assertEqual(mask(line), masked)
+            self.assertEqual(mask(masked), masked)
+
     def test_lines_that_take_one_combination(self):
         """A decay chain, an interference line or 'check' cannot be re-added
         piece by piece: more than one combination of Fock states is refused,
@@ -1408,11 +1440,18 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
         import madgraph
         for line, why in (('generate e+ e- > Jpsi z, z > mu+ mu-', 'a decay chain'),
                           ('generate e+ e- > z a, z > Jpsi a', 'a decay chain'),
+                          # a bare label with parentheses of its own
+                          ('generate e+ e- > z a, (z > psi(2S) a)', 'a decay chain'),
                           ('check e+ e- > Bc+ Bc-(1|1S01)', "'check'")):
             with self.assertRaises(madgraph.InvalidCmd) as error:
                 self.cmd.exec_cmd(line)
             self.assertIn(why, str(error.exception))
             self.assertIn('give the Fock states explicitly', str(error.exception))
+        self.assertIn("e.g. 'z > psi(2|3S11) a' in place of 'z > psi(2S) a'",
+                      self._refusal('generate e+ e- > z a, (z > psi(2S) a)'))
+        # check gauge evaluates no bound state in a decay chain
+        self.assertIn('bound states in a decay chain', self._refusal(
+            'check gauge e+ e- > Jpsi(1|3S11) z, z > mu+ mu-'))
         self.assertIsNone(self.cmd._fock_expansion_refused)
         # the refused generate left no process behind; the parentheses of
         # an explicit Fock state are not those of a decay chain, also in a
