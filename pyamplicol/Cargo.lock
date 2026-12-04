@@ -1369,7 +1369,7 @@ dependencies = [
 [[package]]
 name = "iregi-masters"
 version = "0.1.0"
-source = "git+https://github.com/huashengshao/TIRust.git?rev=1c130a81c4d1145ad5368664b580070eab9ebd7c#1c130a81c4d1145ad5368664b580070eab9ebd7c"
+source = "git+https://github.com/huashengshao/TIRust.git?rev=c9c4d1266defc0320383c293efe2ee6066e354c2#c9c4d1266defc0320383c293efe2ee6066e354c2"
 dependencies = [
  "oneloop",
  "symbolica",
@@ -1378,7 +1378,7 @@ dependencies = [
 [[package]]
 name = "iregi-rust"
 version = "0.1.0"
-source = "git+https://github.com/huashengshao/TIRust.git?rev=1c130a81c4d1145ad5368664b580070eab9ebd7c#1c130a81c4d1145ad5368664b580070eab9ebd7c"
+source = "git+https://github.com/huashengshao/TIRust.git?rev=c9c4d1266defc0320383c293efe2ee6066e354c2#c9c4d1266defc0320383c293efe2ee6066e354c2"
 dependencies = [
  "iregi-masters",
  "oneloop",
@@ -1675,7 +1675,7 @@ dependencies = [
 [[package]]
 name = "ninjars"
 version = "0.1.0"
-source = "git+https://github.com/alphal00p/ninjars.git?rev=a2546170c400956d9aaffd3151e6b0d6c7edf475#a2546170c400956d9aaffd3151e6b0d6c7edf475"
+source = "git+https://github.com/alphal00p/ninjars.git?rev=41e21234740802cf367bca9b0eb1cd36f88edc4a#41e21234740802cf367bca9b0eb1cd36f88edc4a"
 dependencies = [
  "feynkit-kinematics",
  "symbolica",
@@ -1685,7 +1685,7 @@ dependencies = [
 [[package]]
 name = "ninjars-graph"
 version = "0.1.0"
-source = "git+https://github.com/alphal00p/ninjars.git?rev=a2546170c400956d9aaffd3151e6b0d6c7edf475#a2546170c400956d9aaffd3151e6b0d6c7edf475"
+source = "git+https://github.com/alphal00p/ninjars.git?rev=41e21234740802cf367bca9b0eb1cd36f88edc4a#41e21234740802cf367bca9b0eb1cd36f88edc4a"
 dependencies = [
  "feynkit-amplitude",
  "feynkit-generator",
@@ -1704,7 +1704,7 @@ dependencies = [
 [[package]]
 name = "ninjars-positional"
 version = "0.1.0"
-source = "git+https://github.com/alphal00p/ninjars.git?rev=a2546170c400956d9aaffd3151e6b0d6c7edf475#a2546170c400956d9aaffd3151e6b0d6c7edf475"
+source = "git+https://github.com/alphal00p/ninjars.git?rev=41e21234740802cf367bca9b0eb1cd36f88edc4a#41e21234740802cf367bca9b0eb1cd36f88edc4a"
 dependencies = [
  "symbolica",
  "thiserror",
@@ -1713,7 +1713,7 @@ dependencies = [
 [[package]]
 name = "ninjars-symbolica"
 version = "0.1.0"
-source = "git+https://github.com/alphal00p/ninjars.git?rev=a2546170c400956d9aaffd3151e6b0d6c7edf475#a2546170c400956d9aaffd3151e6b0d6c7edf475"
+source = "git+https://github.com/alphal00p/ninjars.git?rev=41e21234740802cf367bca9b0eb1cd36f88edc4a#41e21234740802cf367bca9b0eb1cd36f88edc4a"
 dependencies = [
  "ninjars",
  "ninjars-positional",
@@ -1880,7 +1880,7 @@ checksum = "384b8ab6d37215f3c5301a95a4accb5d64aa607f1fcb26a11b5303878451b4fe"
 [[package]]
 name = "oneloop"
 version = "0.1.0"
-source = "git+https://github.com/alphal00p/oneloopmaster.git?rev=07fc754f656c4744c9464f7c0f47d00b708b37e6#07fc754f656c4744c9464f7c0f47d00b708b37e6"
+source = "git+https://github.com/alphal00p/oneloopmaster.git?rev=a4b16f70f113202b491761a7c3da0b8f1e09ac60#a4b16f70f113202b491761a7c3da0b8f1e09ac60"
 dependencies = [
  "bincode",
  "symbolica",
@@ -2425,6 +2425,7 @@ dependencies = [
  "ninjars-symbolica",
  "oneloop",
  "pyamplicol",
+ "rayon",
  "rusticol-core",
  "serde",
  "serde_json",
@@ -2874,9 +2875,9 @@ dependencies = [
 
 [[package]]
 name = "symjit"
-version = "2.28.3"
+version = "2.28.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bdec554a983515575a26b0ecc045b2e38ad495fd5ff83693560818914d94928b"
+checksum = "362e92a902465cdad241c74b415cbf5283cf9da33eb66c82db7ba9929e4727ab"
 dependencies = [
  "ahash",
  "anyhow",

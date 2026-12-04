@@ -31,6 +31,15 @@ runs:
           echo "regenerated=false" >> "$GITHUB_OUTPUT"
         else
           echo "::notice::The released prepared models are stale for this source tree; regenerating them."
+          if [ "$RUNNER_OS" = Linux ]; then
+            # One Cargo job on the 16 GB Linux runners: the parallel build
+            # compiles rusticol-python and rusticol-loop-python at the same
+            # time and peaked at 15.1 GiB; runners were lost at about 68
+            # minutes into such builds. Serial: 6.6 GiB, 1.9 times as long.
+            export PYAMPLICOL_BUILD_JOBS=1
+            echo "Runner resources before the regeneration:"
+            { free -h; swapon --show; df -h / /mnt; nproc; } || true
+          fi
           rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
           python -m pip install "maturin==1.15.0" "packaging==26.3"
           PYAMPLICOL_BUILD_MODE=release python "$tool" regenerate --work .artifacts/prepared-models-work
