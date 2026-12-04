@@ -236,6 +236,17 @@ jobs:
             cd $GITHUB_WORKSPACE
             ./tests/test_manager.py test_added_to_onia_model_with_top test_not_added -t0
 
+      # ---- unittest_onia_cards ----
+      # 'set' commands of the onia card (LDMEs, masses, widths of bound states;
+      # 'set decay' for a code that is neither a particle nor a bound state is
+      # an error when scripted) and the DECAY lines output writes for the
+      # hadrons of colour octets, also over a model without boundstates.py
+      - name: "unittest_onia_cards: run the onia-card unit tests"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_unused_onia_set_warns_in_scripted_runs test_width_of_unknown_code test_onium_width_key test_octets_of_fock_states_only -t0
+
       # Leave /tmp empty for the next job on this self-hosted machine.
       - if: always()
         uses: ./.github/actions/clean_tmp

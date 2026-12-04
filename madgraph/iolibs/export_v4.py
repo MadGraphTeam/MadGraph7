@@ -1414,6 +1414,9 @@ C
         self.boundstates = sorted(set(
             (fock.get('pdg_code'), fock.get('color'), 2 * fock.get('J') + 1)
             for fock in getattr(cmd, '_fockstates', [])))
+        # the Fock states of the session, among which onia_hadrons finds the
+        # hadron of a colour octet
+        self.fockstates = list(getattr(cmd, '_fockstates', []))
 
     #===========================================================================
     # Create jpeg diagrams, html pages,proc_card_mg5.dat and madevent.tar.gz
@@ -7488,13 +7491,17 @@ c         the dressed-lepton densities read 1-x from OMX_EE, not from x
         of onia_info (get_onia_info) belong to, sorted by pdg. A colour octet
         belongs to the hadron of the same name and principal number
         ('Jpsi(1|3S18)': 'Jpsi(1|3S11)', 443), found among the Fock states of
-        the model; a leptonium and a colour singlet are their own."""
+        the session (pass_information_from_cmd), else of the model; a
+        leptonium and a colour singlet are their own."""
         import re
         import madgraph.models.import_boundstates as import_boundstates
         fock_re = re.compile(r'([^(]+)\((\d+)\|')
         model = getattr(self, 'onia_model', None)
-        states = []
-        if model is not None:
+        # the Fock states the processes were generated with: after 'import
+        # model loop_sm' and 'add model sm_onia --fock_states_only' the model
+        # has no boundstates.py, and its octets would have no hadron
+        states = list(getattr(self, 'fockstates', None) or [])
+        if not states and model is not None:
             try:
                 states = import_boundstates.get_boundstates_ufo(model)
             except Exception:

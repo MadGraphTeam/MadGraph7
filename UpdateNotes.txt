@@ -790,11 +790,19 @@ ANNOUNCEMENT:
          from the onia card. The BR lines of a charged bound state serve its antiparticle
          with the products conjugated (B_c-); a DECAY block given twice for one code keeps
          the later one (the card is no longer reset to its default); a DECAY block of the
-         onia card for a particle of the model is ignored; "set decay <pdg>" for a code
-         that is neither a particle of the model nor a bound state of the process warns,
-         as the other settings of the onia card do (test_onia_card_widths,
+         onia card for a particle of the model is ignored; "set decay <pdg>" for the code
+         of a bound state the process does not have warns, as the other settings of the
+         onia card do, while a code that is neither a particle of the model nor the code
+         of a bound state (a typo, "set decay 9999 1.0") is again an error in a scripted
+         run. "set param_card decay <pdg>" for a bound state of the process that the
+         param_card has no width for sets the width in the onia card, and "set onia_card
+         decay <pdg>" refuses a code that is no bound state (test_onia_card_widths,
          test_onia_card_widths_antiparticles, test_madspin_onium_*,
-         test_madspin_leptonium_decay).
+         test_madspin_leptonium_decay, test_width_of_unknown_code, test_onium_width_key).
+       - The DECAY line of the hadron of a colour octet is written also when the Fock
+         states sit on a model without boundstates.py ("import model loop_sm; add model
+         sm_onia --fock_states_only", the route of the NLO outputs): the hadron is found
+         among the Fock states of the session (test_octets_of_fock_states_only).
        - Toponium in sm_onia: the 18 toponium Fock states of loop_sm_onia (n = 1: eta_t,
          psi_t, h_t, chi_t0,1,2 and their octet partners, M = 345.2 GeV as in loop_sm_onia,
          the octets 0.2 GeV above as the other octets, unit LDMEs; PDG 66x, 1066x, 2066x,
