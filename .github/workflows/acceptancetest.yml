@@ -994,6 +994,16 @@ jobs:
         run: |
             cd $GITHUB_WORKSPACE
             ./tests/test_manager.py test_improve_ps_keeps_a_leg_at_rest -pA -t0 -l INFO
+      
+      # ---- acceptancetest_improve_ps_spares_the_density_legs
+      # improve_ps must not use a density leg: in the helicity frame the density
+      # legs have exactly zero pT. Using one of these legs to restore momentum conservation
+      # introduces residual pT (of random sign) that is fed to HELAS 
+      - name: "test_improve_ps_spares_the_density_legs: test improve_ps in density mode does not use a density leg to restore momentum conservation"
+        if: ${{ !cancelled() }}
+        run: |
+            cd $GITHUB_WORKSPACE
+            ./tests/test_manager.py test_improve_ps_spares_the_density_legs -pA -t0 -l INFO
 
       # Leave /tmp empty for the next job on this self-hosted machine.
       - if: always()
