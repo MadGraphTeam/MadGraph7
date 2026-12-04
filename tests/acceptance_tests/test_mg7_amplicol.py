@@ -96,12 +96,14 @@ def _edit_run_card(path, gridpack=False, output_format=None, merging=None,
     card = re.sub(r'(?m)^make_plots = true', 'make_plots = false', card)
     card = re.sub(r'(\[systematics\]\nenable = )true', r'\1false', card)
     card = re.sub(r'(\[madnis\]\n(?:#.*\n)*enable = )"auto"', r'\1false', card)
-    head, section = card.split('\n[amplicol]\n')
+    # the card shows [amplicol] only for an output with [amplicol] processes
+    head, marker, section = card.partition('\n[amplicol]\n')
+    assert marker or not amplicol, path
     for key, value in amplicol.items():
         section, count = re.subn(r'(?m)^%s = .*$' % key,
                                  '%s = "%s"' % (key, value), section, count=1)
         assert count == 1, key
-    card = head + '\n[amplicol]\n' + section
+    card = head + marker + section
     open(path, 'w').write(card)
     if gridpack:
         # run_mode regular for the cross section of the run
