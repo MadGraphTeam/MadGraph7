@@ -5125,14 +5125,24 @@ class ProcessDefinition(Process):
                  if leg['state'] == False]
         fspols = [leg['polarization'] for leg in self['legs'] \
                  if leg['state'] == True]
+        # The same for the bound state a constituent leg belongs to: without
+        # it, LoopInterface.do_add, which splits a multiparticle process
+        # with this iterator and re-adds each one by its nice_string, would
+        # generate free constituent quarks (p p > Jpsi Jpsi [virt=QCD] as
+        # g g > c c~ c c~). Shared, not copied, as in generate_multi_amplitudes.
+        isonia = [leg['onium'] for leg in self['legs'] \
+                 if leg['state'] == False]
+        fsonia = [leg['onium'] for leg in self['legs'] \
+                 if leg['state'] == True]
 
         red_isidlist = []
         # Generate all combinations for the initial state
         for prod in itertools.product(*isids):
             # list() so that every yielded process owns its polarization
             # rather than sharing the definition's list object
-            islegs = [Leg({'id':id, 'state': False, 'polarization': list(pol)})
-                      for id, pol in zip(prod, ispols)]
+            islegs = [Leg({'id':id, 'state': False, 'polarization': list(pol),
+                           'onium': onium})
+                      for id, pol, onium in zip(prod, ispols, isonia)]
             if tuple(sorted(prod)) in red_isidlist:
                     continue
             red_isidlist.append(tuple(sorted(prod)))
@@ -5144,8 +5154,9 @@ class ProcessDefinition(Process):
                 red_fsidlist.append(tuple(sorted(prod)))
                 leg_list = [copy.copy(leg) for leg in islegs]
                 leg_list.extend([Leg({'id':id, 'state': True,
-                                      'polarization': list(pol)})
-                                 for id, pol in zip(prod, fspols)])
+                                      'polarization': list(pol),
+                                      'onium': onium})
+                                 for id, pol, onium in zip(prod, fspols, fsonia)])
                 legs = LegList(leg_list)
                 process = self.get_process_with_legs(legs)
                 yield process

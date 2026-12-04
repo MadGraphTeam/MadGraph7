@@ -7776,7 +7776,13 @@ This implies that with decay chains:
         message = loop_onia.unequal_mass_onia_warning(legs, self._curr_model,
                                                       loop_option)
         if message:
-            logger.warning(message)
+            # once per command: LoopInterface.do_add re-adds each process of a
+            # multiparticle definition (p p > Bc+ Bc-), which would repeat it
+            seen = getattr(self, '_onia_warnings_seen', None)
+            if seen is None or message not in seen:
+                logger.warning(message)
+            if seen is not None:
+                seen.add(message)
 
     def zero_onium_constituent_widths(self, matrix_elements):
         """zerowidth_external for the one-loop matrix elements with bound

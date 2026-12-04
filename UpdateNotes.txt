@@ -150,6 +150,12 @@ ANNOUNCEMENT:
        of unequal masses (B_c pairs) in a process with a one-loop virtual: the pinned
        TIRust refuses part of their loop integrals, so the virtual is unstable. A warning
        only, to be removed when the pin serves them (loop_onia.unequal_mass_onia_warning).
+       It is given once per generate or add process, also for a multiparticle label.
+   HS: Bug fix: in the MadLoop modes [virt=] and [sqrvirt=] a multiparticle
+       label with bound states (p p > Jpsi(1|3S11) Jpsi(1|3S11) [virt=QCD]) generated
+       the free constituent quarks (g g > c c~ c c~): the processes re-added one by one
+       from ProcessDefinition.__iter__ lost the bound states. When none of them is
+       generated, the error of the last one is shown (it was a RuntimeError).
    HS: Bug fix: the muon and tau leptonia of loop_sm_onia named their constituents m-/tt-
        (loop_sm's UFO names), which a MadGraph session renames mu-/ta-; generating them
        stopped with an AttributeError. tools/make_onia_model.py now uses the session

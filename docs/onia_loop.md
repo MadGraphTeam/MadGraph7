@@ -16,6 +16,11 @@ generate g g > etac(1|1S01) [virt=QCD]
 output standalone gg_etac
 ```
 
+Multiparticle labels work as in MadLoop's ordinary processes: `generate p p >
+Jpsi(1|3S11) Jpsi(1|3S11) / t t~ QED=0 [virt=QCD]` adds one process per initial
+state that has diagrams (`g g`, `u u~`, `d d~` and `s s~`), each with its bound
+states.
+
 `loop_sm_onia` is `loop_sm` with the Fock states of `sm_onia`; it is written by
 `tools/make_onia_model.py models/loop_sm models/loop_sm_onia`, which works for
 other loop UFO models too. The constituents of a bound state must be massive:
@@ -48,7 +53,8 @@ loop integrals (a loop with the threshold relations of both states, which
 for m1 != m2 hold only to the rounding of the inputs, and the exactly
 dependent momenta of p_c + p_cbar taken across the two states), so the
 virtual is unstable (return code 4xx, wrong poles). `generate` warns
-(`loop_onia.unequal_mass_onia_warning`) and goes on. One unequal-mass bound
+(`loop_onia.unequal_mass_onia_warning`), once per `generate` or `add process`
+(`check` may repeat it), and goes on. One unequal-mass bound
 state alone (`e+ e- > Bc+ b c~`) and pairs of equal-mass states
 (`g g > Jpsi Jpsi`) are served; an unequal-mass state with an equal-mass one
 is untested. The reproducer is `docs/benchmarkfolder/research/tirust_qp_repro`.
