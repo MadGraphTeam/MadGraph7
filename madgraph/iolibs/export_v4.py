@@ -7269,11 +7269,12 @@ c         the dressed-lepton densities read 1-x from OMX_EE, not from x
         processes with an external top or a W and a b, from the born_support
         records of every P directory, in elementary_top_processes), that top
         needs the width: the cards keep it, and a warning lists such
-        processes (at LO the lines of the bound states keep a zero width,
-        HelasMatrixElement.set_onshell_particles_width_to_zero; at NLO they
-        see the width of the card, except that an NLO run sets the width of
-        a coloured particle external to a Born to zero, for gauge
-        cancellation, do_treatcards: with an external elementary top the
+        processes (in a madevent or standalone output the lines of the bound
+        states keep a zero width, HelasMatrixElement.
+        set_onshell_particles_width_to_zero; in an FKS output, LO and NLO
+        launches alike, they see the width of the card, except that the run
+        sets the width of a coloured particle external to a Born to zero, for
+        gauge cancellation, do_treatcards: with an external elementary top the
         whole output runs with a zero top width, and only internal ones, e.g.
         in W b final states, give the card's width to the bound states).
         Otherwise the width is set to zero in the
@@ -7354,9 +7355,10 @@ c         the dressed-lepton densities read 1-x from OMX_EE, not from x
             # the elementary tops need the width of the card: keep it
             logger.warning('The top width of Cards/param_card.dat is shared by every process of '
                            'this output, and %d process(es) also have an elementary top quark: %s. '
-                           'The width of the card is kept (at LO the lines of the bound states keep '
-                           'a zero width; at NLO they see it, unless a top is external in some Born: '
-                           'an NLO run then sets the top width to zero for gauge cancellation): '
+                           'The width of the card is kept (in a madevent or standalone output the '
+                           'lines of the bound states keep a zero width; in an FKS output they see it, '
+                           'unless a top is external in some Born: the run then sets the top width '
+                           'to zero for gauge cancellation): '
                            'generate toponium and these processes in separate outputs, or set '
                            'DECAY 6 to zero in the card if the elementary tops do not resonate.',
                            len(mixed), '; '.join(mixed[:5]) + (' ...' if len(mixed) > 5 else ''))

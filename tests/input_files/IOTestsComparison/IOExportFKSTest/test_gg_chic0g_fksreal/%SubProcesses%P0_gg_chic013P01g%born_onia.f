@@ -1090,11 +1090,13 @@ C
       DOUBLE PRECISION LDME_10441
       INTEGER NLDME
       PARAMETER (NLDME=1)
-      INTEGER LDME_PDG(NLDME+1)
+      INTEGER LDME_PDG(NLDME+1), LDME_LINK(NLDME+1)
       DATA LDME_PDG/10441,0/
+      DATA LDME_LINK/0,0/
       DOUBLE PRECISION LDME_VAL(NLDME+1)
       IF (FIRSTTIME) THEN
-        CALL ONIA_SOFT_AMPPREADCARD(NLDME, LDME_PDG, LDME_VAL)
+        CALL ONIA_SOFT_AMPPREADCARD(NLDME, LDME_PDG, LDME_LINK,
+     $    LDME_VAL)
         LDME_10441 = LDME_VAL(1)
         PMASS_ONIA(1)=ZERO
         PMASS_ONIA(2)=ZERO
@@ -1127,16 +1129,19 @@ C       perturbative (leptonium) LDMEs
       END
 
 
-      SUBROUTINE ONIA_SOFT_AMPPREADCARD(N, PDG, VAL)
+      SUBROUTINE ONIA_SOFT_AMPPREADCARD(N, PDG, LINK, VAL)
 C     
 C     The LDMEs of the onia card for the codes PDG(1:N): Block ldme for
 C     PDG > 0, Block ldme_decay for -PDG when PDG < 0 (a decaying
 C      onium),
 C     read directly (no COMMON: the native Born providers keep private
-C     copies of the COMMON blocks of their sources).
+C     copies of the COMMON blocks of their sources). A decaying colour
+C     singlet (LINK(I) = 2J_H+1 > 0) without an entry in Block
+C      ldme_decay
+C     takes <O^H>/(2J_H+1) of Block ldme, as at LO (onia_read.inc).
 C     
       IMPLICIT NONE
-      INTEGER N, PDG(*)
+      INTEGER N, PDG(*), LINK(*)
       DOUBLE PRECISION VAL(*)
       CHARACTER*256 LINE
       CHARACTER*16 WORD, BNAME
@@ -1146,7 +1151,8 @@ C
       INTEGER I, K, IUNIT, IOS, ID
       DOUBLE PRECISION X
       INTEGER INBLOCK
-      LOGICAL FOUND(64)
+      LOGICAL FOUND(64), FOUNDP(64)
+      DOUBLE PRECISION XP(64)
       IF (N.EQ.0) RETURN
       IUNIT = 97
       DO K = 1, 4
@@ -1159,6 +1165,7 @@ C
       INBLOCK = 0
       DO I = 1, N
         FOUND(I) = .FALSE.
+        FOUNDP(I) = .FALSE.
       ENDDO
  20   CONTINUE
       READ(IUNIT,'(A)',IOSTAT=IOS) LINE
@@ -1184,6 +1191,11 @@ C
               VAL(I) = X
               FOUND(I) = .TRUE.
             ENDIF
+            IF (INBLOCK.EQ.1 .AND. LINK(I).GT.0 .AND. PDG(I).EQ.-ID)
+     &        THEN
+            XP(I) = X
+            FOUNDP(I) = .TRUE.
+            ENDIF
           ENDDO
         ENDIF
       ENDIF
@@ -1191,10 +1203,17 @@ C
  30   CONTINUE
       CLOSE(IUNIT)
       DO I = 1, N
+        IF (.NOT.FOUND(I) .AND. FOUNDP(I)) THEN
+          VAL(I) = XP(I)/DBLE(LINK(I))
+          FOUND(I) = .TRUE.
+        ENDIF
         IF (.NOT.FOUND(I)) THEN
           IF (PDG(I).GT.0) THEN
             WRITE(*,*) 'Error: no LDME for ', PDG(I), ' in Block ldme'
      &        //' of the onia card'
+          ELSE IF (LINK(I).GT.0) THEN
+            WRITE(*,*) 'Error: no LDME for ', -PDG(I),
+     &        ' in Block ldme_decay or Block ldme of the onia card'
           ELSE
             WRITE(*,*) 'Error: no LDME for ', -PDG(I),
      &        ' in Block ldme_decay of the onia card'
@@ -1824,11 +1843,13 @@ C
       DOUBLE PRECISION LDME_10441
       INTEGER NLDME
       PARAMETER (NLDME=1)
-      INTEGER LDME_PDG(NLDME+1)
+      INTEGER LDME_PDG(NLDME+1), LDME_LINK(NLDME+1)
       DATA LDME_PDG/10441,0/
+      DATA LDME_LINK/0,0/
       DOUBLE PRECISION LDME_VAL(NLDME+1)
       IF (FIRSTTIME) THEN
-        CALL ONIA_SOFT_AMPS1_1READCARD(NLDME, LDME_PDG, LDME_VAL)
+        CALL ONIA_SOFT_AMPS1_1READCARD(NLDME, LDME_PDG, LDME_LINK,
+     $    LDME_VAL)
         LDME_10441 = LDME_VAL(1)
         PMASS_ONIA(1)=ZERO
         PMASS_ONIA(2)=ZERO
@@ -1861,16 +1882,19 @@ C       perturbative (leptonium) LDMEs
       END
 
 
-      SUBROUTINE ONIA_SOFT_AMPS1_1READCARD(N, PDG, VAL)
+      SUBROUTINE ONIA_SOFT_AMPS1_1READCARD(N, PDG, LINK, VAL)
 C     
 C     The LDMEs of the onia card for the codes PDG(1:N): Block ldme for
 C     PDG > 0, Block ldme_decay for -PDG when PDG < 0 (a decaying
 C      onium),
 C     read directly (no COMMON: the native Born providers keep private
-C     copies of the COMMON blocks of their sources).
+C     copies of the COMMON blocks of their sources). A decaying colour
+C     singlet (LINK(I) = 2J_H+1 > 0) without an entry in Block
+C      ldme_decay
+C     takes <O^H>/(2J_H+1) of Block ldme, as at LO (onia_read.inc).
 C     
       IMPLICIT NONE
-      INTEGER N, PDG(*)
+      INTEGER N, PDG(*), LINK(*)
       DOUBLE PRECISION VAL(*)
       CHARACTER*256 LINE
       CHARACTER*16 WORD, BNAME
@@ -1880,7 +1904,8 @@ C
       INTEGER I, K, IUNIT, IOS, ID
       DOUBLE PRECISION X
       INTEGER INBLOCK
-      LOGICAL FOUND(64)
+      LOGICAL FOUND(64), FOUNDP(64)
+      DOUBLE PRECISION XP(64)
       IF (N.EQ.0) RETURN
       IUNIT = 97
       DO K = 1, 4
@@ -1893,6 +1918,7 @@ C
       INBLOCK = 0
       DO I = 1, N
         FOUND(I) = .FALSE.
+        FOUNDP(I) = .FALSE.
       ENDDO
  20   CONTINUE
       READ(IUNIT,'(A)',IOSTAT=IOS) LINE
@@ -1918,6 +1944,11 @@ C
               VAL(I) = X
               FOUND(I) = .TRUE.
             ENDIF
+            IF (INBLOCK.EQ.1 .AND. LINK(I).GT.0 .AND. PDG(I).EQ.-ID)
+     &        THEN
+            XP(I) = X
+            FOUNDP(I) = .TRUE.
+            ENDIF
           ENDDO
         ENDIF
       ENDIF
@@ -1925,10 +1956,17 @@ C
  30   CONTINUE
       CLOSE(IUNIT)
       DO I = 1, N
+        IF (.NOT.FOUND(I) .AND. FOUNDP(I)) THEN
+          VAL(I) = XP(I)/DBLE(LINK(I))
+          FOUND(I) = .TRUE.
+        ENDIF
         IF (.NOT.FOUND(I)) THEN
           IF (PDG(I).GT.0) THEN
             WRITE(*,*) 'Error: no LDME for ', PDG(I), ' in Block ldme'
      &        //' of the onia card'
+          ELSE IF (LINK(I).GT.0) THEN
+            WRITE(*,*) 'Error: no LDME for ', -PDG(I),
+     &        ' in Block ldme_decay or Block ldme of the onia card'
           ELSE
             WRITE(*,*) 'Error: no LDME for ', -PDG(I),
      &        ' in Block ldme_decay of the onia card'

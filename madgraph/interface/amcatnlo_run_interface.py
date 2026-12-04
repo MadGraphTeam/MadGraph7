@@ -6371,8 +6371,10 @@ RNG_STEP = %(rng_step)s
             cards.append('FO_analyse_card.dat')
             # bound states (fks_onia): the onia card, so that 'set onia_card
             # ldme|ldme_decay|decay ...' works when launching, as at LO
-            # (madevent's AskRunEditCard.optional_cards)
-            if os.path.exists(pjoin(self.me_dir, 'Cards', 'onia_card.dat')):
+            # (madevent's AskRunEditCard.optional_cards). Every NLO output has
+            # Cards/onia_card.dat (a header from Template/Common): only the
+            # outputs with bound states (onia_fks.json, check_onia_run_mode)
+            if misc.glob(pjoin(self.me_dir, 'SubProcesses', 'P*', 'onia_fks.json')):
                 cards.append('onia_card.dat')
         else:
             if switch['madspin'] != 'OFF':
