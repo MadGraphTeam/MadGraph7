@@ -7,9 +7,10 @@ Inputs (their sect. 3): alpha = 1/137, m_Q = m_H/2 per state (p0^2 = m_H^2 =
 m_mu = 0.106 GeV, mu_R = m_H, on-shell mass and field renormalisation. QED
 only (no Z, no H exchange).
 
-The decay LDME of the onia card (Block ldme_decay) is <O_H> = 2 Nc |R_S(0)|^2
-/(4 pi) for an S wave and 2 Nc 3 |R'_P(0)|^2/(4 pi) for a P wave (whatever J),
-the normalisation of the tree-level output (checked against eta_c, chi_c0,2 ->
+The decay LDME of the onia card (Block ldme_decay: an explicit entry, which
+overrides onia_decay's link to Block ldme) is <O_H> = 2 Nc |R_S(0)|^2/(4 pi)
+for an S wave and 2 Nc 3 |R'_P(0)|^2/(4 pi) for a P wave (whatever J), the
+normalisation of the tree-level output (checked against eta_c, chi_c0,2 ->
 a a, J/psi -> e+ e-).
 
 Gamma = 1/(2M) int |M|^2 dPhi_3, dPhi_3 = p* |p_gamma| /(64 pi^3 M m12)
@@ -57,8 +58,11 @@ def generate(state, lepton):
     return pdir
 
 
-def set_entry(text, block, key, value):
-    """Set the value of entry `key` of `block` in an SLHA-like card."""
+def set_entry(text, block, key, value, insert=False):
+    """Set the value of entry `key` of `block` in an SLHA-like card. With
+    insert=True a missing entry is added after the block header: onia_decay's
+    card has no Block ldme_decay entry for a decaying colour singlet (linked to
+    Block ldme, <O^H>/(2J+1)), and an entry there overrides the link."""
     m = re.search(r'(?im)^block\s+%s\b.*$' % re.escape(block), text)
     if not m:
         raise ValueError('no block %s' % block)
@@ -68,7 +72,9 @@ def set_entry(text, block, key, value):
     body = text[start:end]
     pat = re.compile(r'(?m)^(\s*%s\s+)(\S+)' % re.escape(str(key)))
     if not pat.search(body):
-        raise ValueError('no entry %s in block %s' % (key, block))
+        if not insert:
+            raise ValueError('no entry %s in block %s' % (key, block))
+        return text[:start] + '\n   %s  %.10e' % (key, value) + body + text[end:]
     body = pat.sub(lambda mm: mm.group(1) + ('%.10e' % value), body, count=1)
     return text[:start] + body + text[end:]
 
@@ -86,7 +92,7 @@ def configure(state, lepton):
     ocard = os.path.join(d, 'Cards', 'onia_card.dat')
     text = open(ocard).read()
     ldme = 6 * (R2S if L == 0 else 3 * R2P) / (4 * math.pi)
-    text = set_entry(text, 'ldme_decay', pdg, ldme)
+    text = set_entry(text, 'ldme_decay', pdg, ldme, insert=True)
     text = set_entry(text, 'onium_mass', pdg, mh)
     open(ocard, 'w').write(text)
 
