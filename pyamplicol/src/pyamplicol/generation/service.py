@@ -9,7 +9,9 @@ import json
 import logging
 import math
 import os
+import re
 import time
+from collections import Counter
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, replace
@@ -28,9 +30,12 @@ from pyamplicol._internal.versions import (
 )
 from pyamplicol.api.errors import (
     ArtifactError,
+    ConfigurationError,
     GenerationError,
     ModelError,
+    NoTreeDiagramError,
     PyAmpliColError,
+    RequestFilterError,
 )
 from pyamplicol.api.models import CompiledModel, _compiled_model_payload
 from pyamplicol.api.requests import (
@@ -49,6 +54,7 @@ from pyamplicol.config import (
     config_to_dict,
     resolve_config,
 )
+from pyamplicol.config.errors import SymbolTableError
 from pyamplicol.reporting import (
     ProgressEnd,
     ProgressSink,
@@ -69,6 +75,12 @@ from ..color.plan import (
     build_color_plan,
     build_color_topology_replay_certificate,
     build_lc_topology_replay_plan,
+)
+from ..color.plan_build import (
+    _canonical_cycle,
+    _reference_lc_color_sectors,
+    _sector_tensor_key,
+    validate_reference_color_order,
 )
 from ..models.adjoint_color_certificate import adjoint_tree_color_basis_is_proven
 from ..models.base import CouplingOrders, Model
@@ -113,9 +125,17 @@ from .artifact_writer import (
     recurrence_pattern_pairs_sha256,
     write_schema_v3_artifact,
 )
-from .born_orders import process_born_amplitude_orders
-from .contracts import RuntimeExpressionSchema, StageCompilationInput
+from .born_orders import (
+    compiled_amplitude_orders_extension,
+    process_born_amplitude_orders,
+)
+from .contracts import (
+    RuntimeExpressionSchema,
+    StageCompilationInput,
+    runtime_coupling_component_guards,
+)
 from .dag_algorithms import (
+    ExpansionOrderSource,
     _closure_totals_from_color_plan,
     _minimal_coupling_order_limits_from_totals,
     contributing_color_sector_ids,
@@ -124,6 +144,7 @@ from .dag_algorithms import (
     infer_minimal_coupling_order_limits,
     prune_dag_to_amplitude_roots,
     prune_global_helicity_flip_equivalent_roots,
+    request_coupling_order_limits,
 )
 from .dag_compiler import _restrict_color_plan, compile_generic_dag
 from .dag_equivalence import (
@@ -153,6 +174,7 @@ from .helicity_materialization import materialize_helicity_recurrence
 from .helicity_replay import (
     HELICITY_RECURRENCE_CONTRACT_VERSION,
     build_helicity_recurrence_plan,
+    topology_replay_opens_helicity_support,
 )
 from .numerical_current_warmup import (
     generic_dag_numerical_current_opt_out_report,
@@ -252,10 +274,16 @@ from .runtime_schema import (
     build_runtime_schema_layout,
 )
 from .s_channel_resonances import s_channel_resonances
+from .singlet_exchange import (
+    SingletExchangeColourError,
+    closed_trace_groupings,
+    require_representable_singlet_exchange,
+)
 from .stage_compiler import (
     build_and_write_generic_stage_evaluator_artifacts,
     write_model_parameter_evaluator_artifact,
 )
+from .stage_planning import lc_zero_color_sector_ids
 from .validation import (
     ValidationPointRecord,
     build_process_validation_point,
@@ -264,6 +292,7 @@ from .validation import (
 
 if TYPE_CHECKING:
     from ..licensing import SymbolicaLicenseState
+    from ..models.builtin.process_types import BuiltinProcessSelectionReport
     from .artifact_writer import ApiBundleHook, ProcessArtifact
     from .process_grouping import ProcessGroupMap
 
@@ -1204,6 +1233,8 @@ def _invoke_rust_eager_lowering_v1(
         payload_sha256 = _file_sha256(destination)
     except Exception as exc:
         _discard_rust_eager_output(destination)
+        if isinstance(exc, SymbolTableError):
+            raise
         if isinstance(exc, GenerationError):
             raise
         raise GenerationError(f"Rust eager plan-v3 lowering failed: {exc}") from exc
@@ -1254,6 +1285,8 @@ def _invoke_rust_on_the_fly_seed_batch_builder_v1(
             direct_template_catalog_json,
             prepared_kernel_pack_digest,
         )
+    except SymbolTableError:
+        raise
     except Exception as exc:
         detail = str(exc)
         attributed = next(
@@ -1325,8 +1358,13 @@ _ON_THE_FLY_PROCESS_SEED_IDENTITY_FIELDS = frozenset(
 def _on_the_fly_selector_census_v1(
     projection: OnTheFlyProcessSeedProjectionV1,
     process: CanonicalProcessIR,
+    line_trace_partitions: Sequence[Sequence[Sequence[int]]] = (),
 ) -> dict[str, int]:
-    """Count complete compact selector axes without materializing either axis."""
+    """Count complete compact selector axes without materializing either axis.
+
+    Each closed-trace grouping adds, after the ordinary flows, every cyclic
+    order of its traces times the open-line flows of the remaining gluons.
+    """
 
     helicity_count = math.prod(
         len(source.source_states) for source in projection.external_sources
@@ -1357,6 +1395,20 @@ def _on_the_fly_selector_census_v1(
         color_flow_count = math.factorial(max(adjoint_count - 1, 0))
     else:
         color_flow_count = 1
+    for grouping in line_trace_partitions:
+        remaining = adjoint_count - sum(len(trace) for trace in grouping)
+        # Without an open line every gluon is traced: one flow per trace word.
+        open_line_flows = (
+            math.factorial(fundamental_count)
+            * math.factorial(remaining)
+            * math.comb(remaining + fundamental_count - 1, fundamental_count - 1)
+            if fundamental_count
+            else int(remaining == 0)
+        )
+        color_flow_count += (
+            math.prod(math.factorial(len(trace) - 1) for trace in grouping)
+            * open_line_flows
+        )
     census = {
         "physical_helicity_count": helicity_count,
         # Contracted NLC/full exposes one physical result; ``color_flow_count``
@@ -1704,11 +1756,54 @@ def _invoke_rust_on_the_fly_seed_inspector_v1(
         raise GenerationError(
             f"native on-the-fly process-seed inspection failed: {exc}"
         ) from exc
+    except SymbolTableError:
+        raise
     except Exception as exc:
         raise GenerationError(
             f"native on-the-fly process-seed inspection failed: {exc}"
         ) from exc
     return _validate_on_the_fly_process_seed_identity_v1(decoded)
+
+
+def _lower_selected_recurrence_sectors(
+    prepared: _PreparedProcessConstruction,
+    selected_color_sector_ids: frozenset[int] | None,
+    lower: Callable[[], _RustRecurrenceLoweringOutput],
+) -> _RustRecurrenceLoweringOutput:
+    """Lower a recurrence schedule; a generation-selected set of single-trace
+    sectors of a request whose colour is closed traces alone is refused with
+    its physics reason when it has no tree.
+
+    Beside closed traces alone (a colour singlet exchanged between gluon
+    groups) a single-trace flow may vanish identically at the requested
+    coupling orders; the complete plan serves it as zero beside its
+    traces-only sectors, but an artifact of vanishing sectors alone has no
+    amplitude to serve."""
+
+    try:
+        return lower()
+    except GenerationError as exc:
+        restricted = prepared.restricted_color_plan.sectors
+        if (
+            selected_color_sector_ids is None
+            or not restricted
+            or any(sector.kind != "single-trace" for sector in restricted)
+            or not any(
+                sector.kind == "lines-and-traces" and not sector.open_color_lines
+                for sector in prepared.complete_color_plan.sectors
+            )
+        ):
+            raise
+        raise GenerationError(
+            f"process {prepared.process.process!r}: the selected colour sectors "
+            + ", ".join(
+                str(sector_id) for sector_id in sorted(selected_color_sector_ids)
+            )
+            + " (single traces beside closed traces alone) have no tree at the "
+            "requested coupling orders; their flows vanish identically (zero "
+            "in the complete artifact), so an artifact of them alone has no "
+            f"amplitude to serve ({exc})"
+        ) from exc
 
 
 def _invoke_rust_recurrence_lowering_v2(
@@ -1879,6 +1974,8 @@ def _invoke_rust_recurrence_lowering_v2(
         _discard_rust_eager_output(destination)
         if helicity_dispatch_destination is not None:
             _discard_rust_eager_output(helicity_dispatch_destination)
+        if isinstance(exc, SymbolTableError):
+            raise
         if isinstance(exc, GenerationError | ArtifactError):
             raise
         raise GenerationError(f"Rust recurrence lowering failed: {exc}") from exc
@@ -2180,11 +2277,6 @@ def _validate_rust_recurrence_lowering_result(
             )
         zero_certificate = None
     else:
-        if builder_input.layout != "contracted-color-union":
-            raise GenerationError(
-                "Rust recurrence lowering emitted a structural-zero physical-sector "
-                "certificate outside contracted color"
-            )
         certificate = _strict_mapping(
             raw_zero_certificate,
             "Rust recurrence structural-zero physical-sector certificate",
@@ -2219,9 +2311,15 @@ def _validate_rust_recurrence_lowering_result(
         resolved_count = _result_integer(
             certificate["resolved_helicity_count"],
             "Rust recurrence structural-zero certificate resolved-helicity count",
-            minimum=1,
+            # All-flow plans select source helicities at runtime.
+            minimum=1 if builder_input.layout == "contracted-color-union" else 0,
         )
-        if resolved_count != len(resolved_helicities):
+        # An all-flow plan selects source helicities at runtime: its program
+        # has no resolved helicities, which its certificate records.
+        expected_resolved_count = (
+            0 if builder_input.layout == "all-flow-union" else len(resolved_helicities)
+        )
+        if resolved_count != expected_resolved_count:
             raise GenerationError(
                 "Rust recurrence structural-zero certificate disagrees with the "
                 "resolved-helicity domain"
@@ -2248,8 +2346,26 @@ def _validate_rust_recurrence_lowering_result(
                 "Rust recurrence certified structural-zero physical-sector IDs "
                 "are not canonical"
             )
-        active_sector_ids = {sector_id for sector_id, _ in amplitude_destinations}
-        if active_sector_ids.intersection(sector_ids):
+        # Topology-replay and all-flow plans carry a certificate only for
+        # their zero colour flows (pure electroweak four-quark pairings).
+        if builder_input.layout != "contracted-color-union" and not sector_ids:
+            raise GenerationError(
+                "Rust recurrence lowering emitted a structural-zero physical-sector "
+                "certificate without a zero colour flow outside contracted color"
+            )
+        destination_counts = Counter(
+            sector_id for sector_id, _ in amplitude_destinations
+        )
+        # A topology-replay or all-flow zero colour flow keeps exactly one
+        # destination, without closure terms, so that its public flow and
+        # replay targets resolve.
+        allowed_destinations = (
+            0 if builder_input.layout == "contracted-color-union" else 1
+        )
+        if any(
+            destination_counts[sector_id] > allowed_destinations
+            for sector_id in sector_ids
+        ):
             raise GenerationError(
                 "Rust recurrence structural-zero certificate overlaps active "
                 "amplitude destinations"
@@ -2583,10 +2699,19 @@ def _eager_lowering_kernel_ids(
     return frozenset(references)
 
 
-def _builtin_sm_model() -> Model:
+def _builtin_sm_model(compiled: object | None = None) -> Model:
+    """The built-in SM; with a prepared pack that predates the Weyl projection
+    of full inputs, without that projection (the pack has no kernels for it;
+    ``models.external._prepared_pack_projects_full_inputs``)."""
+
     from ..models import BuiltinSMModel
 
-    return BuiltinSMModel()
+    model = BuiltinSMModel()
+    if compiled is not None and getattr(compiled, "prepared_bundle", None) is not None:
+        from ..models.external import _prepared_pack_projects_full_inputs
+
+        model._project_full_inputs = _prepared_pack_projects_full_inputs(compiled)
+    return model
 
 
 def _nested_config_value(values: Mapping[str, object], path: str) -> object:
@@ -2712,8 +2837,228 @@ class _ExpandedProcess:
     flavour_union_pattern_pairs: PatternPairs | None = None
 
 
+# The execution modes that build "lines-and-traces" colour sectors (the
+# on-the-fly mode takes them in ``_project_on_the_fly_process``).
+_LINE_TRACE_EXECUTION_MODES = frozenset({"compiled", "eager", "recurrence"})
+
+
+def _has_line_trace_sectors(color_plan: GenericColorPlan | None) -> bool:
+    return color_plan is not None and any(
+        sector.kind == "lines-and-traces" for sector in color_plan.sectors
+    )
+
+
+def _lc_line_trace_flows(color_plan: GenericColorPlan | None) -> bool:
+    """LC flow IDs that name closed traces (``flow:...|...``)."""
+
+    return (
+        color_plan is not None
+        and color_plan.color_accuracy == "lc"
+        and _has_line_trace_sectors(color_plan)
+    )
+
+
+def _uncarried_closed_trace_sectors(
+    color_plan: GenericColorPlan, eager: bool
+) -> dict[int, str]:
+    """The sectors whose closed traces the eager mode of this version does
+    not carry, each with the reason: a closed trace of three or more gluons
+    (``H g g g``), two or more closed traces beside an open line, or three or
+    more closed traces. The compiled mode carries closed traces of any
+    length, any number of them beside any number of open lines."""
+
+    uncarried: dict[int, str] = {}
+    for sector in color_plan.sectors:
+        if eager and any(len(trace) > 2 for trace in sector.closed_traces):
+            uncarried[int(sector.id)] = (
+                "its trees close a trace of three or more gluons into a colour "
+                "singlet beside the rest of the colour"
+            )
+        elif eager and len(sector.closed_traces) > 1 and sector.word_labels:
+            uncarried[int(sector.id)] = (
+                "its trees close two or more gluon traces into colour singlets "
+                "beside an open colour line"
+            )
+        elif eager and len(sector.closed_traces) > 2:
+            uncarried[int(sector.id)] = (
+                "its trees close three or more gluon traces into colour singlets"
+            )
+    return uncarried
+
+
+def _closed_trace_refusal(
+    process: CanonicalProcessIR, reason: str, eager: bool
+) -> SingletExchangeColourError:
+    mode = "eager" if eager else "compiled"
+    return SingletExchangeColourError(
+        f"process {process.process!r} is refused in the {mode} mode: "
+        f"{reason}, which the compiled colour engine of this version "
+        "does not carry. Generate it in the recurrence or on-the-fly mode"
+    )
+
+
+def _refuse_long_closed_traces(
+    process: CanonicalProcessIR, dag: GenericDAG, eager: bool
+) -> None:
+    """Refuse, typed, a plan with a sector whose closed traces the compiled
+    colour engine does not carry (``_uncarried_closed_trace_sectors``). The
+    dry run makes the same decision on the same plan
+    (``_refuse_planned_closed_traces``)."""
+
+    _refuse_planned_closed_traces(process, dag.color_plan, eager)
+
+
+def _refuse_planned_closed_traces(
+    process: CanonicalProcessIR, color_plan: GenericColorPlan, eager: bool
+) -> None:
+    """The refusal of ``_refuse_long_closed_traces``, shared by the dry run
+    and generation: a plan holds only the closed-trace groupings whose traces
+    close together in some tree within the coupling-order limits
+    (``closed_trace_groupings``), so an uncarried sector in it is one that a
+    tree can land in."""
+
+    for reason in _uncarried_closed_trace_sectors(color_plan, eager).values():
+        raise _closed_trace_refusal(process, reason, eager)
+
+
+def _unfolded_subset(
+    process: CanonicalProcessIR,
+    folded: GenericColorPlan,
+    selected: Iterable[int] | None,
+    *,
+    reference_color_order: Sequence[int] | None,
+) -> tuple[GenericColorPlan, frozenset[int]]:
+    """The unfolded plan of ``folded`` and the ids of both orientations of
+    every kept sector (the ``selected`` ids of ``folded``, or all of its
+    capped sectors)."""
+
+    chosen = None if selected is None else {int(sector_id) for sector_id in selected}
+    keys = {
+        _sector_tensor_key(sector, folded=True)
+        for sector in folded.sectors
+        if chosen is None or int(sector.id) in chosen
+    }
+    unfolded = build_color_plan(
+        process,
+        basis="trace",
+        color_accuracy=folded.color_accuracy,
+        max_sectors=None,
+        reference_color_order=reference_color_order,
+        fold_trace_reflections=False,
+    )
+    return unfolded, frozenset(
+        int(sector.id)
+        for sector in unfolded.sectors
+        if _sector_tensor_key(sector, folded=True) in keys
+    )
+
+
+def _optional_list(values: Sequence[int] | None) -> list[int] | None:
+    return None if values is None else list(values)
+
+
+def _canonical_reference_word(
+    process: CanonicalProcessIR,
+    reference: Sequence[int] | None,
+    *,
+    folded: bool,
+) -> tuple[int, ...] | None:
+    """A reference colour order in the spelling of the sector it names: its
+    coloured labels, and without a quark line the trace from its smallest
+    label (the smaller orientation where reflections are folded). A cyclic
+    respelling or a reflection names the same sector, never another."""
+
+    if reference is None or not _reference_lc_color_sectors(process, reference):
+        # A reference that names no sector reorders nothing in any lane.
+        return None
+    coloured = {
+        *process.fundamental_labels,
+        *process.antifundamental_labels,
+        *process.adjoint_labels,
+    }
+    word = tuple(int(label) for label in reference if int(label) in coloured)
+    if process.fundamental_labels or process.antifundamental_labels:
+        # Open lines in the selector's canonical spelling: each from its
+        # fundamental end (a reference may start a line at its antiquark), in
+        # the process's fundamental-label order (another order of whole lines
+        # is the same colour tensor).
+        named = _reference_lc_color_sectors(process, reference)
+        if not named:
+            return word
+        position = {
+            int(label): index for index, label in enumerate(process.fundamental_labels)
+        }
+        lines = tuple(
+            sorted(
+                named[0].open_color_lines,
+                key=lambda line: position[int(line.fundamental_label)],
+            )
+        )
+        return tuple(int(label) for line in lines for label in line.coloured_labels)
+    return _canonical_cycle(word, folded=folded)
+
+
 class _NoModelSupportedAmplitudes(GenerationError):
     """A concrete tree-level subprocess has no amplitude in the active model."""
+
+
+class _RequestWithoutTreeDiagram(Exception):
+    """A tree-level request without a diagram, collected for the one refusal
+    of the call (``reason``: why, when known; ``loop_hint``: whether a loop
+    could serve it). With ``settings`` the request has diagrams and those
+    settings remove them all (``RequestFilterError``); without, it has none
+    (``NoTreeDiagramError``). ``uncut``: every concrete process of the request
+    without the quark-line cut ``cut`` (``process.max_quark_lines = limit``;
+    ``reason`` says what it removes), with its number of quark lines in
+    ``lines``, for the refusal step to decide which settings empty the
+    request."""
+
+    def __init__(
+        self,
+        expression: str,
+        reason: str | None = None,
+        *,
+        loop_hint: bool = True,
+        settings: tuple[str, ...] = (),
+        uncut: tuple[CanonicalProcessIR, ...] = (),
+        cut: str | None = None,
+        lines: tuple[int, ...] = (),
+    ) -> None:
+        super().__init__(expression)
+        self.expression = expression
+        self.reason = reason
+        self.loop_hint = loop_hint and not settings
+        self.settings = settings
+        self.uncut = uncut
+        self.cut = cut
+        self.lines = lines
+
+
+#: Why the built-in process selection rejects a concrete process
+#: (``BuiltinProcessSelectionReport.rejection_counts``) when no loop can serve it.
+_BUILTIN_CONSERVATION_REJECTIONS = {
+    "charge": "it violates electric-charge conservation",
+    "fermion-family": "it changes a fermion family number, which the built-in "
+    "model conserves",
+    "single-coloured-state": "a single coloured particle cannot be colour neutral",
+}
+
+
+def _concrete_aliases(
+    processes: ProcessSet, expanded: Iterable[_ExpandedProcess]
+) -> tuple[ProcessAlias, ...]:
+    """The aliases of ``processes`` bound to the concrete process that
+    carries each (the one member of its request that the filters keep, under
+    the ID of the whole expansion)."""
+
+    carrier: dict[str, str] = {}
+    for entry in expanded:
+        for record in entry.aliases:
+            carrier[str(record["id"])] = entry.request.name
+    return tuple(
+        replace(alias, process_name=carrier.get(alias.name, alias.process_name))
+        for alias in processes.aliases
+    )
 
 
 @dataclass(frozen=True, slots=True)
@@ -2806,6 +3151,10 @@ class _PreparedProcessConstruction:
     # The minimal-order inference's closure totals over ``restricted_color_plan``
     # within the requested limits, when it ran over that plan.
     closure_totals: tuple[CouplingOrders, ...] | None = None
+    # A capped plan with closed traces: the same plan without the cap. The
+    # colour rules of closed traces read every sector, so the compiled DAG is
+    # built on this plan and keeps the capped sectors' trees afterwards.
+    uncapped_line_trace_plan: GenericColorPlan | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -2972,6 +3321,25 @@ class _ProjectedOnTheFlyProcess:
     index: int
     expanded: _ExpandedProcess
     projection: OnTheFlyGenerationProjectionV1
+    # The request's bounds (``request_coupling_order_limits``: explicit, else
+    # the capped default) the seed's minimal inference works within, as the
+    # plan and the artifact record them.
+    coupling_order_limits: Mapping[str, int]
+
+
+class _CompiledExpansionOrders:
+    """The expansion orders of a compiled model, read from its IR without
+    building the model (a deferred dry run)."""
+
+    def __init__(self, compiled: _CompiledModelPayload) -> None:
+        from ..models.external_catalog import (
+            compiled_coupling_order_expansion_orders,
+        )
+
+        self._orders = compiled_coupling_order_expansion_orders(compiled)
+
+    def coupling_order_expansion_orders(self) -> dict[str, int]:
+        return dict(self._orders)
 
 
 @dataclass(frozen=True, slots=True)
@@ -3395,6 +3763,17 @@ def _shutdown_process_executor(
     executor.shutdown(wait=not interrupted, cancel_futures=True)
 
 
+def _process_phase_error(
+    phase_name: str, process_name: str, exc: Exception
+) -> GenerationError:
+    """The error of a failed process phase; a typed refusal keeps its type."""
+
+    message = f"{phase_name} failed for process {process_name!r}: {exc}"
+    if isinstance(exc, SingletExchangeColourError):
+        return SingletExchangeColourError(message)
+    return GenerationError(message)
+
+
 def _map_process_phase(
     items: Sequence[_ProcessInput],
     operation: Callable[[_ProcessInput], _ProcessOutput],
@@ -3413,10 +3792,10 @@ def _map_process_phase(
         for item in items:
             try:
                 results.append(operation(item))
+            except SymbolTableError:
+                raise
             except Exception as exc:
-                raise GenerationError(
-                    f"{phase_name} failed for process {item_name(item)!r}: {exc}"
-                ) from exc
+                raise _process_phase_error(phase_name, item_name(item), exc) from exc
         return tuple(results)
 
     ordered: list[_ProcessOutput | object] = [_MISSING_PROCESS_RESULT for _ in items]
@@ -3432,6 +3811,8 @@ def _map_process_phase(
                 pending.cancel()
             if active:
                 wait(tuple(active))
+            if isinstance(exc, SymbolTableError):
+                raise
             raise GenerationError(
                 f"{phase_name} failed to schedule process {item_name(item)!r}: {exc}"
             ) from exc
@@ -3457,9 +3838,7 @@ def _map_process_phase(
                 wait(tuple(active))
             index, exc = min(failures, key=lambda failure: failure[0])
             item = items[index]
-            raise GenerationError(
-                f"{phase_name} failed for process {item_name(item)!r}: {exc}"
-            ) from exc
+            raise _process_phase_error(phase_name, item_name(item), exc) from exc
         while next_index < len(items) and len(active) < max_in_flight:
             submit_one(next_index)
             next_index += 1
@@ -3531,6 +3910,7 @@ class GenerationBackend:
         try:
             self._validate_recurrence_request()
             self._validate_on_the_fly_process_selection()
+            self._validate_eager_process_selection()
             license_state = self._detect_symbolica_license()
             self._apply_symbolica_resource_policy(license_state)
             resolved_model = self._resolve_model_for_plan(source)
@@ -3558,7 +3938,9 @@ class GenerationBackend:
                 processes,
                 resolved_model,
                 PhaseHandle(task_id, self._progress, len(processes.requests)),
+                tree_refusal=True,
             )
+            self._validate_concrete_colour_selection(expanded, resolved_model)
             self._apply_symbolica_resource_policy(
                 license_state,
                 process_count=len(expanded),
@@ -3583,11 +3965,32 @@ class GenerationBackend:
                         )
                     )
             else:
+                # A deferred dry run has no model: the request's bounds read
+                # the expansion orders of the resolved compiled model.
+                expansion_orders: ExpansionOrderSource | None = resolved_model.model
+                if expansion_orders is None and resolved_model.compiled is not None:
+                    expansion_orders = _CompiledExpansionOrders(resolved_model.compiled)
+                # A deferred dry run builds no model; the lanes that serve
+                # lines-and-traces sectors detect their closed traces on the
+                # resolved compiled model, as generation does.
+                line_trace_model = resolved_model.model
+                if (
+                    line_trace_model is None
+                    and resolved_model.compiled is not None
+                    and self._run_config is not None
+                    and str(self._run_config.evaluator.execution_mode)
+                    in _LINE_TRACE_EXECUTION_MODES
+                ):
+                    from ..models.external import CompiledUFOModel
+
+                    line_trace_model = CompiledUFOModel(resolved_model.compiled)
                 for entry in expanded:
                     coverage.append(
                         self._plan_concrete_process(
                             entry.process_ir,
                             model=resolved_model.model,
+                            expansion_orders=expansion_orders,
+                            line_trace_model=line_trace_model,
                         )
                     )
             result = GenerationPlan(
@@ -3609,7 +4012,9 @@ class GenerationBackend:
                 self._progress.emit(
                     ProgressEnd(task_id, success=False, message=str(exc))
                 )
-            if isinstance(exc, (GenerationError, ModelError)):
+            if isinstance(exc, SymbolTableError):
+                raise
+            if isinstance(exc, (GenerationError, ModelError, ConfigurationError)):
                 raise
             raise GenerationError(str(exc)) from exc
         if self._progress is not None:
@@ -3627,13 +4032,19 @@ class GenerationBackend:
         stored=None,
         sqrt_s=None,
         arbitrary_digits=None,
+        cuts=None,
+        kinematics_improvement=None,
+        kinematics_improvement_binary64=None,
+        reduction_target=None,
+        tolerance=None,
     ):
         """``pyamplicol check`` of a one-loop request (``loop_service.
         check_loop_requests``; ``stored``: an artifact input's manifest, the
         model and processes the regeneration must match; ``sqrt_s``: the
         points' energy, None the validation convention; ``arbitrary_digits``:
-        the digits of the auto ladder's arbitrary-precision rung, None
-        derived): one ``checks.ProcessCheck`` per process."""
+        the digits of the auto ladder's arbitrary-precision rung, None its
+        default; ``tolerance``: K, None the requested relative accuracy):
+        one ``checks.ProcessCheck`` per process."""
 
         if not self._loop_execution_enabled:
             raise GenerationError(
@@ -3652,6 +4063,11 @@ class GenerationBackend:
             stored=stored,
             sqrt_s=sqrt_s,
             arbitrary_digits=arbitrary_digits,
+            cuts=cuts,
+            kinematics_improvement=kinematics_improvement,
+            kinematics_improvement_binary64=kinematics_improvement_binary64,
+            reduction_target=reduction_target,
+            tolerance=tolerance,
         )
 
     def generate(
@@ -3716,6 +4132,7 @@ class GenerationBackend:
         try:
             self._validate_recurrence_request()
             self._validate_on_the_fly_process_selection()
+            self._validate_eager_process_selection()
             license_state = self._detect_symbolica_license()
             self._apply_symbolica_resource_policy(license_state)
             source = model or self._configured_model_source()
@@ -3739,10 +4156,13 @@ class GenerationBackend:
                 "Expanding concrete processes",
                 total=len(processes.requests),
             ) as phase:
-                expanded = self._expand_process_set(processes, resolved_model, phase)
+                expanded = self._expand_process_set(
+                    processes, resolved_model, phase, tree_refusal=True
+                )
                 phase.summary = f"{len(expanded):,} concrete " + (
                     "process" if len(expanded) == 1 else "processes"
                 )
+            self._validate_concrete_colour_selection(expanded, resolved_model)
             self._apply_symbolica_resource_policy(
                 license_state,
                 process_count=len(expanded),
@@ -3990,6 +4410,9 @@ class GenerationBackend:
                     )
 
                 concrete_requests = tuple(entry.expanded.request for entry in prepared)
+                concrete_aliases = _concrete_aliases(
+                    processes, (entry.expanded for entry in prepared)
+                )
                 validation_points_by_process = {
                     process.expanded.request.name: process.validation_points
                     for process in prepared
@@ -4034,6 +4457,8 @@ class GenerationBackend:
             raise
         except Exception as exc:
             reporter.finish_generation(success=False, message=str(exc))
+            if isinstance(exc, SymbolTableError):
+                raise
             if isinstance(exc, PyAmpliColError):
                 raise
             raise GenerationError(str(exc)) from exc
@@ -4043,7 +4468,7 @@ class GenerationBackend:
             output=write_result.output,
             processes=ProcessSet(
                 requests=concrete_requests,
-                aliases=processes.aliases,
+                aliases=concrete_aliases,
             ),
             mode=write_mode,
             files=write_result.files,
@@ -4174,6 +4599,9 @@ class GenerationBackend:
                 process.process_id for process in artifact_processes
             )
             concrete_requests = tuple(item.expanded.request for item in generated)
+            concrete_aliases = _concrete_aliases(
+                requested_processes, (item.expanded for item in generated)
+            )
             del artifact_processes
             del generated
             gc.collect()
@@ -4219,7 +4647,7 @@ class GenerationBackend:
             output=write_result.output,
             processes=ProcessSet(
                 requests=concrete_requests,
-                aliases=requested_processes.aliases,
+                aliases=concrete_aliases,
             ),
             mode=write_mode,
             files=write_result.files,
@@ -4237,8 +4665,37 @@ class GenerationBackend:
         if run is None:  # pragma: no cover - guarded by execution mode
             raise GenerationError("on-the-fly generation requires RunConfig")
         self._validate_on_the_fly_process_selection()
-        coupling_policy = str(run.process.coupling_order_policy)
-        explicit_limits = self._coupling_order_limits
+        coupling_policy = self._coupling_order_policy
+        # The bounds the seed's own minimal inference works within (explicit,
+        # else the capped default) and the request's limits within them.
+        explicit_limits = MappingProxyType(
+            request_coupling_order_limits(
+                self._coupling_order_limits, model, policy=coupling_policy
+            )
+        )
+        checked_limits = request_coupling_order_limits(
+            self._coupling_order_limits,
+            model,
+            policy=coupling_policy,
+            infer=lambda bounds: infer_minimal_coupling_order_limits(
+                expanded.process_ir, model=model, max_coupling_orders=bounds or None
+            ),
+        )
+        # Closed gluon traces beside open lines: the on-the-fly lane carries
+        # them as lines-and-traces flows (design "line-trace sectors").
+        # They need the trace basis, which such a request then takes.
+        line_trace_groupings = closed_trace_groupings(
+            expanded.process_ir,
+            model=model,
+            max_coupling_orders=checked_limits or None,
+        )
+        require_representable_singlet_exchange(
+            expanded.process_ir,
+            model=model,
+            max_coupling_orders=checked_limits or None,
+            execution_mode="on-the-fly",
+            line_trace_sectors=bool(line_trace_groupings),
+        )
         projection = project_on_the_fly_process_seed_v1(
             expanded.process_ir,
             model_inputs.catalog,
@@ -4248,14 +4705,120 @@ class GenerationBackend:
                 coupling_policy,
             ),
             coupling_order_limits=explicit_limits,
-            reference_color_order=self._process_selection.reference_color_order,
-            color_basis=self._fft_color_basis(expanded.process_ir, model),
+            reference_color_order=_canonical_reference_word(
+                expanded.process_ir,
+                self._process_selection.reference_color_order,
+                folded=False,
+            ),
+            color_basis=(
+                "trace"
+                if line_trace_groupings
+                else self._fft_color_basis(expanded.process_ir, model)
+            ),
+            line_trace_partitions=line_trace_groupings,
         )
         return _ProjectedOnTheFlyProcess(
             index=index,
             expanded=expanded,
             projection=projection,
+            coupling_order_limits=explicit_limits,
         )
+
+    def _validate_eager_process_selection(self) -> None:
+        """The eager mode lowers a fixed colour-sector selection only when it
+        is the leading run of the colour plan (sectors 0, 1, ..., k-1): its
+        colour tables are indexed by the plan's sector ids. Any other fixed
+        selection is a limitation of the mode, refused before generation."""
+
+        if not self._eager_execution_enabled or self._color_accuracy != "lc":
+            # A fixed colour selection needs leading colour in every mode: that
+            # check answers first, with its own reason.
+            return
+        selected = self._process_selection.selected_color_sector_ids
+        if selected is None or sorted(selected) == list(range(len(selected))):
+            return
+        raise GenerationError(
+            "the eager mode does not generate a fixed colour-sector selection "
+            "other than the leading sectors 0, ..., k-1 of the colour plan "
+            f"(process.selected_color_sector_ids={sorted(selected)}); generate the "
+            "selection in the compiled or recurrence mode, or select the sectors at "
+            "run time on a complete artifact (eager, compiled, recurrence or "
+            "on-the-fly)"
+        )
+
+    def _validate_concrete_colour_selection(
+        self,
+        expanded: Sequence[_ExpandedProcess],
+        resolved_model: _ResolvedModel,
+    ) -> None:
+        """The colour selectors checked against each concrete process, before
+        any colour plan or generation: a malformed reference order is a
+        configuration error in every mode, and the eager mode refuses a
+        colour-sector subset of a plan with folded trace reflections."""
+
+        selection = self._process_selection
+        for entry in expanded:
+            validate_reference_color_order(
+                entry.process_ir, selection.reference_color_order
+            )
+        if (
+            not self._eager_execution_enabled
+            or self._color_accuracy != "lc"
+            or (
+                selection.max_color_sectors is None
+                and selection.selected_color_sector_ids is None
+            )
+        ):
+            return
+        model = resolved_model.model
+        if model is None and resolved_model.compiled is not None:
+            from ..models.external import CompiledUFOModel
+
+            model = CompiledUFOModel(resolved_model.compiled)
+        if model is None:  # pragma: no cover - model preflight invariant
+            raise GenerationError("eager colour selection requires a resolved model")
+        for entry in expanded:
+            process = entry.process_ir
+            if self._fft_color_basis(
+                process, model
+            ) != "trace" or not model.lc_trace_reflection_equivalence_is_proven(
+                process
+            ):
+                continue
+            plan = build_color_plan(
+                process,
+                basis="trace",
+                color_accuracy="lc",
+                max_sectors=selection.max_color_sectors,
+                reference_color_order=selection.reference_color_order,
+                fold_trace_reflections=True,
+            )
+            selected = selection.selected_color_sector_ids
+            if not plan.truncated and (
+                selected is None
+                or {int(sector.id) for sector in plan.sectors} <= set(selected)
+            ):
+                continue
+            settings = ", ".join(
+                f"process.{name}={value}"
+                for name, value in (
+                    ("max_color_sectors", selection.max_color_sectors),
+                    (
+                        "selected_color_sector_ids",
+                        None if selected is None else sorted(selected),
+                    ),
+                )
+                if value is not None
+            )
+            raise GenerationError(
+                "the eager mode does not generate a subset of the colour sectors "
+                f"of {process.process!r}, whose leading-colour traces are folded "
+                f"with their reflections ({settings}); generate the subset in the "
+                "compiled mode, or in the recurrence mode as fixed sector ids "
+                "(process.selected_color_sector_ids; it takes no truncating "
+                "process.max_color_sectors), or select the flows at run time on a "
+                "complete artifact (eager, compiled, recurrence or on-the-fly)"
+            )
 
     def _validate_on_the_fly_process_selection(self) -> None:
         if not self._on_the_fly_execution_enabled:
@@ -4316,7 +4879,7 @@ class GenerationBackend:
             )
         selection = self._process_selection
         coupling_policy = str(run.process.coupling_order_policy)
-        explicit_limits = self._coupling_order_limits
+        explicit_limits = projected.coupling_order_limits
         process_seed_identity = _invoke_rust_on_the_fly_seed_inspector_v1(seed_payload)
         _bind_on_the_fly_process_seed_identity_v1(
             process_seed_identity,
@@ -4347,6 +4910,7 @@ class GenerationBackend:
         selector_census = _on_the_fly_selector_census_v1(
             projection.seed,
             expanded.process_ir,
+            projection.line_trace_partitions,
         )
         runtime_path = (
             temporary_root
@@ -4386,7 +4950,10 @@ class GenerationBackend:
             from ..artifacts.umami_otf import build_umami_on_the_fly_physics
 
             umami_physics, umami_sectors = build_umami_on_the_fly_physics(
-                public_metadata, expanded.process_ir, projection.seed
+                public_metadata,
+                expanded.process_ir,
+                projection.seed,
+                projection.line_trace_partitions,
             )
         validation = self._generation_config.validation
         sample_count = (
@@ -4445,11 +5012,18 @@ class GenerationBackend:
                 "reference_color_word": (
                     None
                     if selection.reference_color_order is None
-                    else list(
-                        projection.color_plan.sectors[0].trace_labels
-                        if projection.color_plan is not None
-                        and projection.color_plan.basis == "adjoint"
-                        else selection.reference_color_order
+                    else list(projection.color_plan.sectors[0].trace_labels)
+                    if projection.color_plan is not None
+                    and projection.color_plan.basis == "adjoint"
+                    else _optional_list(
+                        _canonical_reference_word(
+                            expanded.process_ir,
+                            selection.reference_color_order,
+                            folded=contracted_color is None
+                            and model.lc_trace_reflection_equivalence_is_proven(
+                                expanded.process_ir
+                            ),
+                        )
                     )
                 ),
                 "trace_reflections_folded": bool(
@@ -4459,6 +5033,17 @@ class GenerationBackend:
                     )
                 ),
                 "selector_census": selector_census,
+                # Written only when non-empty (every other artifact unchanged).
+                **(
+                    {
+                        "line_trace_partitions": [
+                            [list(trace) for trace in grouping]
+                            for grouping in projection.line_trace_partitions
+                        ]
+                    }
+                    if projection.line_trace_partitions
+                    else {}
+                ),
             },
             color_contraction_payload=(
                 None if contracted_color is None else contracted_color.payload
@@ -4640,6 +5225,9 @@ class GenerationBackend:
                 process.process_id for process in artifact_processes
             )
             concrete_requests = tuple(item.expanded.request for item in generated)
+            concrete_aliases = _concrete_aliases(
+                requested_processes, (item.expanded for item in generated)
+            )
             del artifact_processes
             del generated
             gc.collect()
@@ -4674,7 +5262,7 @@ class GenerationBackend:
             output=write_result.output,
             processes=ProcessSet(
                 requests=concrete_requests,
-                aliases=requested_processes.aliases,
+                aliases=concrete_aliases,
             ),
             mode=write_mode,
             files=write_result.files,
@@ -4692,24 +5280,66 @@ class GenerationBackend:
         processes: ProcessSet,
         resolved: _ResolvedModel,
         phase: PhaseHandle,
+        *,
+        tree_refusal: bool = False,
+        member_filter: Callable[
+            [ProcessRequest, Sequence[CanonicalProcessIR]], Sequence[int]
+        ]
+        | None = None,
     ) -> tuple[_ExpandedProcess, ...]:
+        """Expand every request. ``tree_refusal=True`` (tree generation and
+        planning) refuses, before any lane is built and in one
+        ``NoTreeDiagramError``, every request without a tree-level diagram
+        (``_refuse_requests_without_tree_diagrams``), applies the quark-line
+        cut of a model's own catalog and drops the members without a Born
+        within the bounds. ``member_filter`` (a request filter of the
+        caller's, the one-loop route's quark-line cut) gives the indices of a
+        request's concrete processes it keeps. Filtered processes leave the
+        others the names of the whole expansion, and a request's aliases are
+        resolved on the processes every filter keeps."""
+
+        without_diagram: list[_RequestWithoutTreeDiagram] = []
+        # Requests of a model's own catalog (UFO) that the quark-line cut
+        # partly removes: the cut members, for the refusal step.
+        partly_cut: dict[str, _RequestWithoutTreeDiagram] = {}
+        builtin_selection = (
+            resolved.compiled is None or not resolved.use_compiled_process_catalog
+        )
         aliases_by_target: dict[str, list[ProcessAlias]] = {}
         for alias in processes.aliases:
             aliases_by_target.setdefault(alias.process_name, []).append(alias)
         result: list[_ExpandedProcess] = []
         names: set[str] = set()
         for request_index, request in enumerate(processes.requests, start=1):
-            expanded = self._expand_request(request, resolved)
-            request_aliases = aliases_by_target.get(request.name, [])
-            if request_aliases and len(expanded) != 1:
-                raise GenerationError(
-                    f"process aliases for {request.name!r} are ambiguous after "
-                    f"expansion into {len(expanded)} concrete processes"
+            try:
+                expanded = self._expand_request(
+                    request, resolved, tree_refusal=tree_refusal
                 )
+            except _RequestWithoutTreeDiagram as refusal:
+                without_diagram.append(refusal)
+                continue
+            kept: Sequence[int] = range(len(expanded))
+            if member_filter is not None:
+                kept = member_filter(request, expanded)
+            if tree_refusal and not builtin_selection:
+                # The built-in enumeration applies the cut itself.
+                cut_kept, cut = self._model_quark_line_cut(request, expanded)
+                kept = tuple(index for index in cut_kept if index in kept)
+                if cut is not None and not kept:
+                    without_diagram.append(cut)
+                    continue
+                if cut is not None:
+                    partly_cut[request.name] = cut
+            # Whether an alias names one concrete process is decided on the
+            # members that every filter keeps (below).
+            request_aliases = aliases_by_target.get(request.name, [])
             side_permutation_classes: set[tuple[tuple[str, ...], tuple[str, ...]]] = (
                 set()
             )
             for concrete_index, process_ir in enumerate(expanded, start=1):
+                if concrete_index - 1 not in kept:
+                    # Filtered: the others keep the names of the whole expansion.
+                    continue
                 permutation_class = _process_side_permutation_class(process_ir)
                 if permutation_class in side_permutation_classes:
                     continue
@@ -4764,6 +5394,39 @@ class GenerationBackend:
                     )
                 )
             phase.update(request_index, message=request.name)
+        if tree_refusal:
+            # Every member without a Born within the bounds goes before the
+            # flavour grouping, so that no excluded member stands for a class.
+            model = resolved.model
+            if model is None and resolved.compiled is not None:
+                # Planning resolves no model object for every mode: the same
+                # check needs the compiled model's.
+                from ..models.external import CompiledUFOModel
+
+                model = CompiledUFOModel(resolved.compiled)
+            result = list(
+                self._refuse_requests_without_tree_diagrams(
+                    result,
+                    model,
+                    without_diagram,
+                    partly_cut=partly_cut,
+                    builtin_selection=builtin_selection,
+                    request_order=tuple(
+                        request.expression for request in processes.requests
+                    ),
+                )
+            )
+        carriers: dict[str, int] = {}
+        for entry in result:
+            if entry.aliases:
+                source = _source_request(entry).name
+                carriers[source] = carriers.get(source, 0) + 1
+        for name, count in carriers.items():
+            if count != 1:
+                raise GenerationError(
+                    f"process aliases for {name!r} are ambiguous after "
+                    f"expansion into {count} concrete processes"
+                )
         if self._flavor_blind and not self._loop_execution_enabled:
             # Names are assigned above, so process IDs do not depend on the flag.
             table = self._grouping_particle_table(resolved)
@@ -4776,6 +5439,12 @@ class GenerationBackend:
             )
             if self._flavor_unions:
                 result = self._flavour_union_entries(result, resolved, table)
+        # The aliases of the call bound to the concrete processes that carry
+        # them, checked before any lane runs or anything is written.
+        ProcessSet(
+            requests=tuple(entry.request for entry in result),
+            aliases=_concrete_aliases(processes, result),
+        )
         return tuple(result)
 
     def _grouping_particle_table(
@@ -4831,13 +5500,16 @@ class GenerationBackend:
                         from ..models.external import CompiledUFOModel
 
                         model = CompiledUFOModel(cast(_CompiledModelPayload, compiled))
-                    limits = (
-                        infer_minimal_coupling_order_limits(
+                    active = model
+                    limits = request_coupling_order_limits(
+                        explicit,
+                        active,
+                        policy="minimal",
+                        infer=lambda bounds: infer_minimal_coupling_order_limits(
                             ir() if callable(ir) else ir,
-                            model=model,
-                            max_coupling_orders=explicit or None,
-                        )
-                        or explicit
+                            model=active,
+                            max_coupling_orders=bounds or None,
+                        ),
                     )
                 limits_by_process[process_id] = limits
             return limits
@@ -5595,6 +6267,26 @@ class GenerationBackend:
             raise GenerationError(
                 "recurrence generation has no recurrence-template-v1 catalog"
             )
+        if resolved_model.model is not None:
+            from ..models.recurrence_catalog_builder import (
+                stale_template_parameter_types,
+            )
+
+            stale = stale_template_parameter_types(
+                resolved_model.model, catalog, bundle.kernel_pack.provenance
+            )
+            if stale:
+                # A pack typed by an older rule holds these derived
+                # parameters real; the template lanes would drop their
+                # imaginary part at a binding that makes them complex.
+                raise GenerationError(
+                    "the prepared model's recurrence template was typed by an "
+                    "older rule: it holds the derived parameters "
+                    + ", ".join(stale[:8])
+                    + (" ..." if len(stale) > 8 else "")
+                    + " real although they are not proven real for every "
+                    "binding; prepare the model again with this version"
+                )
         direct_catalog = bundle.kernel_pack.recurrence_direct_template_catalog
         if direct_catalog is None:  # pragma: no cover - preflighted during loading
             raise GenerationError(
@@ -5846,7 +6538,14 @@ class GenerationBackend:
             helicity_dispatch_resolved_helicity_count=(
                 dispatch.resolved_helicity_count
             ),
-            physical_destination_count=len(owner_destinations),
+            # A certified zero colour flow keeps a destination without
+            # closure terms and has no primary local colour group.
+            physical_destination_count=len(owner_destinations)
+            - (
+                0
+                if output.structural_zero_physical_sector_certificate is None
+                else len(output.structural_zero_physical_sector_certificate.sector_ids)
+            ),
             builder_input_sha256=builder_input.digest,
             inspection_summary=inspection_summary,
             referenced_kernel_ids=recurrence_referenced_kernel_ids(logical),
@@ -5863,6 +6562,644 @@ class GenerationBackend:
                 else None
             ),
             pattern_resolution=pattern_resolution,
+        )
+
+    def _coupling_order_request_text(self) -> str:
+        run = self._run_config
+        if run is None:
+            limits = dict(self._coupling_order_limits)
+            squared: tuple[str, ...] = ()
+        else:
+            limits = dict(run.process.max_coupling_orders)
+            squared = tuple(run.process.squared_coupling_orders)
+        parts = [f"{name}<={value}" for name, value in sorted(limits.items())]
+        parts.extend(squared)
+        return " ".join(parts)
+
+    def _no_tree_diagram_error(
+        self,
+        refusals: Sequence[_RequestWithoutTreeDiagram],
+    ) -> GenerationError:
+        """The one refusal of tree-level requests without a diagram: a
+        ``RequestFilterError`` naming the settings when a setting removes the
+        diagrams of some (the others, without any, follow in its message),
+        else a ``NoTreeDiagramError``."""
+
+        filtered = [refusal for refusal in refusals if refusal.settings]
+        missing = [refusal for refusal in refusals if not refusal.settings]
+        orders = self._coupling_order_request_text()
+        message = ""
+        if missing:
+            quoted = ", ".join(
+                repr(refusal.expression)
+                + (f" ({refusal.reason})" if refusal.reason else "")
+                for refusal in missing
+            )
+            single = len(missing) == 1
+            message = (
+                f"no tree-level diagram: {'process' if single else 'processes'} "
+                f"{quoted} {'has' if single else 'have'} no tree-level Feynman "
+                "diagram at any coupling order, so there is nothing to generate."
+            )
+            if any(refusal.loop_hint for refusal in missing):
+                message += (
+                    " A process without a tree-level diagram may be "
+                    "loop-induced: it is generated at one loop (MG5_aMC syntax "
+                    "'<process> [noborn=QCD]', or process.loop_coupling_orders "
+                    "with process.loop_induced)."
+                )
+        if not filtered:
+            return NoTreeDiagramError(
+                message,
+                processes=tuple(refusal.expression for refusal in missing),
+                coupling_orders=orders,
+            )
+        settings = tuple(
+            dict.fromkeys(name for refusal in filtered for name in refusal.settings)
+        )
+        text = "request filter: " + " ".join(
+            str(refusal.reason) for refusal in filtered
+        )
+        return RequestFilterError(
+            f"{text} {message}" if message else text,
+            processes=tuple(refusal.expression for refusal in filtered),
+            settings=settings,
+        )
+
+    def _builtin_expanded_request(self, request: ProcessRequest) -> str:
+        """A built-in request with its multiparticle labels expanded."""
+
+        from ..models.builtin.process_catalog import PDGS
+        from ..processes.core_syntax import expand_process_variants
+
+        multiparticles = {"all": tuple(PDGS)}
+        if self._run_config is not None:
+            multiparticles.update(self._run_config.process.multiparticles)
+        return " | ".join(
+            expand_process_variants(request.expression, aliases=multiparticles)
+        )
+
+    def _builtin_uncut_processes(
+        self, expanded_request: str
+    ) -> tuple[tuple[CanonicalProcessIR, ...], tuple[int, ...]]:
+        """The concrete processes of a built-in request without the
+        quark-line cut, and their quark-line counts."""
+
+        from ..models.builtin.process_ir import build_process_ir
+        from ..models.builtin.process_selection import (
+            build_generic_process_selection_report,
+        )
+        from ..models.builtin.process_types import BuiltinProcessOptions
+
+        uncut = build_generic_process_selection_report(
+            expanded_request,
+            BuiltinProcessOptions(
+                flavour_scheme=self._builtin_process_options.flavour_scheme,
+                include_3qqbar=True,
+            ),
+            max_quark_pairs=None,
+        )
+        lines = {record.key: record.quark_lines for record in uncut.records}
+        return (
+            tuple(
+                build_process_ir(
+                    entry.process,
+                    color_accuracy=self._color_accuracy,
+                    options=uncut.options,
+                )
+                for entry in uncut.entries
+            ),
+            tuple(lines.get(entry.key, 0) for entry in uncut.entries),
+        )
+
+    def _builtin_partly_cut_request(
+        self,
+        request: ProcessRequest,
+    ) -> _RequestWithoutTreeDiagram | None:
+        """For a built-in request whose kept members have no Born: every
+        member without the quark-line cut, as the candidates of the decision
+        (``_filter_refusal``); None without a cut or when it removed none."""
+
+        limit = self._max_quark_pairs
+        if limit is None:
+            return None
+        uncut, lines = self._builtin_uncut_processes(
+            self._builtin_expanded_request(request)
+        )
+        # The cut removes the members with more quark lines than it allows
+        # (by their enumerated counts, not by the members missing from those
+        # kept: one may be a side permutation of a kept member).
+        removed = [count for count in lines if count > limit]
+        if not removed:
+            return None
+        counted = " or ".join(str(count) for count in sorted(set(removed)))
+        # What the members it keeps lack is said with the active bounds
+        # (``_filter_refusal``).
+        return _RequestWithoutTreeDiagram(
+            request.expression,
+            f"process.max_quark_lines = {limit} removes {len(removed)} of the "
+            f"{len(uncut)} concrete processes of {request.expression!r} (those "
+            f"with {counted} quark line{'' if removed == [1] * len(removed) else 's'})",
+            cut=f"process.max_quark_lines = {limit}",
+            uncut=uncut,
+            lines=lines,
+        )
+
+    def _model_quark_line_cut(
+        self,
+        request: ProcessRequest,
+        expanded: Sequence[CanonicalProcessIR],
+    ) -> tuple[tuple[int, ...], _RequestWithoutTreeDiagram | None]:
+        """``process.max_quark_lines`` on the concrete processes of a model's
+        own catalog (UFO), as the compiled lane applies it (colour-triplet
+        endpoint pairs): the indices it keeps and, when it removes any, the
+        removal with every concrete process (``_filter_refusal`` decides)."""
+
+        limit = self._max_quark_pairs
+        everything = tuple(range(len(expanded)))
+        if limit is None:
+            return everything, None
+        counts = [process.color_endpoints.pair_count for process in expanded]
+        kept = tuple(index for index in everything if counts[index] <= limit)
+        if len(kept) == len(expanded):
+            return everything, None
+        removed = sorted({count for count in counts if count > limit})
+        counted = " or ".join(str(count) for count in removed)
+        noun = "line" if removed == [1] else "lines"
+        cut = f"process.max_quark_lines = {limit}"
+        if kept:
+            # What the kept members lack is said with the active bounds
+            # (``_filter_refusal``).
+            reason = (
+                f"{cut} removes {len(expanded) - len(kept)} of the {len(expanded)} "
+                f"concrete processes of {request.expression!r} (those with "
+                f"{counted} quark {noun})"
+            )
+        else:
+            reason = (
+                f"{cut} removes every concrete process of {request.expression!r} "
+                f"(they have {counted} quark {noun})"
+            )
+        return kept, _RequestWithoutTreeDiagram(
+            request.expression,
+            reason,
+            cut=cut,
+            uncut=tuple(expanded),
+            lines=tuple(counts),
+        )
+
+    def _builtin_request_without_process(
+        self,
+        expression: str,
+        expanded_request: str,
+        report: BuiltinProcessSelectionReport,
+        message: str,
+    ) -> _RequestWithoutTreeDiagram:
+        """Why the built-in selection keeps no concrete process of a request
+        (``message``: the selection's own words): the quark-line cut when the
+        request has processes without it, else the conservation laws its
+        candidates violate, else no connection in the model (loop-induced)."""
+
+        limit = self._max_quark_pairs
+        if limit is not None:
+            uncut, counts = self._builtin_uncut_processes(expanded_request)
+            if uncut:
+                lines = sorted(set(counts))
+                counted = " or ".join(str(count) for count in lines)
+                # Whether the cut is why there is nothing to generate (a Born
+                # exists without it) is decided with the other settings.
+                return _RequestWithoutTreeDiagram(
+                    expression,
+                    f"{message}: process.max_quark_lines = {limit} removes every "
+                    f"concrete process of the request (they have {counted} quark "
+                    + ("line)" if lines == [1] else "lines)"),
+                    cut=f"process.max_quark_lines = {limit}",
+                    uncut=uncut,
+                    lines=counts,
+                )
+        reasons = dict(report.rejection_counts)
+        violated = [
+            text
+            for key, text in _BUILTIN_CONSERVATION_REJECTIONS.items()
+            if reasons.get(key)
+        ]
+        if violated and not reasons.get("model-reachability"):
+            return _RequestWithoutTreeDiagram(
+                expression, "; ".join(violated), loop_hint=False
+            )
+        return _RequestWithoutTreeDiagram(
+            expression,
+            "the built-in model connects none of its concrete processes",
+            loop_hint=True,
+        )
+
+    def _refuse_requests_without_tree_diagrams(
+        self,
+        expanded: Sequence[_ExpandedProcess],
+        model: Model | None,
+        without_concrete_process: Sequence[_RequestWithoutTreeDiagram] = (),
+        *,
+        request_order: Sequence[str] = (),
+        builtin_selection: bool = False,
+        partly_cut: Mapping[str, _RequestWithoutTreeDiagram] | None = None,
+    ) -> tuple[_ExpandedProcess, ...]:
+        """Refuse, before any lane is built, the requests none of whose
+        concrete processes has a tree-level closure within the coupling-order
+        limits (``has_model_supported_amplitudes``: it never rejects a process
+        with amplitudes), with those that expanded to no concrete process.
+        Members without one inside a multiparticle request that has others
+        are dropped here, with a warning, for every mode and the plan alike
+        (the others keep their IDs); the kept members are returned. The
+        on-the-fly
+        lane builds no colour plan before its seeds: there the check is the
+        colour-blind closure sweep its Born coupling orders come from
+        (``process_born_amplitude_orders``), which over-estimates no less."""
+
+        # The limits every lane builds within (``request_coupling_order_limits``:
+        # explicit, else the model's expansion orders under the minimal
+        # policy); the expansion-order caps among them.
+        explicit = {
+            str(name).upper(): int(value)
+            for name, value in self._coupling_order_limits.items()
+        }
+        bounds = (
+            explicit
+            if model is None
+            else request_coupling_order_limits(
+                explicit, model, policy=self._coupling_order_policy
+            )
+        )
+        caps = {
+            name: value
+            for name, value in sorted(bounds.items())
+            if name not in explicit
+        }
+
+        # Caches of this call, keyed by the identity of a process and holding
+        # the process itself: an entry keeps its key's object alive, so no
+        # other process of the call (the members a cut removed are built for
+        # one request and dropped after it) can reuse that identity.
+        color_plans: dict[int, tuple[CanonicalProcessIR, GenericColorPlan]] = {}
+        all_totals: dict[
+            int, tuple[CanonicalProcessIR, tuple[dict[str, int], ...]]
+        ] = {}
+
+        def color_plan(process: CanonicalProcessIR) -> GenericColorPlan:
+            assert model is not None
+            found = color_plans.get(id(process))
+            if found is None or found[0] is not process:
+                found = color_plans[id(process)] = (
+                    process,
+                    build_color_plan(
+                        process,
+                        color_accuracy=self._color_accuracy,
+                        fold_trace_reflections=(
+                            model.lc_trace_reflection_equivalence_is_proven(process)
+                        ),
+                    ),
+                )
+            return found[1]
+
+        def has_diagram(
+            process: CanonicalProcessIR, limits: Mapping[str, int] | None
+        ) -> bool:
+            assert model is not None
+            if self._on_the_fly_execution_enabled:
+                return bool(
+                    process_born_amplitude_orders(
+                        process, model=model, max_coupling_orders=limits
+                    )
+                )
+            return has_model_supported_amplitudes(
+                process,
+                model=model,
+                color_plan=color_plan(process),
+                max_coupling_orders=limits,
+            )
+
+        requests: dict[str, ProcessRequest] = {}
+        supported: set[str] = set()
+        members: dict[str, list[CanonicalProcessIR]] = {}
+        # Every member is checked: those without a Born inside a request
+        # that has one are dropped here, once for every mode and the plan.
+        without_born: list[_ExpandedProcess] = []
+        for entry in expanded:
+            source = _source_request(entry)
+            requests.setdefault(source.name, source)
+            if model is None or has_diagram(entry.process_ir, bounds or None):
+                supported.add(source.name)
+            else:
+                members.setdefault(source.name, []).append(entry.process_ir)
+                without_born.append(entry)
+
+        def totals(process: CanonicalProcessIR) -> tuple[dict[str, int], ...]:
+            """The total coupling orders of every tree-level closure, without
+            limits (the sweep ``has_diagram`` runs within them)."""
+
+            assert model is not None
+            found = all_totals.get(id(process))
+            if found is None or found[0] is not process:
+                if self._on_the_fly_execution_enabled:
+                    raw: Iterable[CouplingOrders] = process_born_amplitude_orders(
+                        process, model=model, max_coupling_orders=None
+                    )
+                else:
+                    raw = _closure_totals_from_color_plan(
+                        process, model=model, color_plan=color_plan(process)
+                    )
+                found = all_totals[id(process)] = (
+                    process,
+                    tuple(
+                        {str(name).upper(): int(value) for name, value in total}
+                        for total in raw
+                    ),
+                )
+            return found[1]
+
+        def limits_for(changes: Mapping[str, int]) -> dict[str, int]:
+            """The limits of the same request with the explicit limits
+            ``changes`` stated in addition (as a user states them: an
+            explicit limit replaces the expansion-order cap of its order)."""
+
+            assert model is not None
+            return request_coupling_order_limits(
+                {**explicit, **changes}, model, policy=self._coupling_order_policy
+            )
+
+        def decide(
+            expression: str,
+            kept: Sequence[CanonicalProcessIR],
+            cut: _RequestWithoutTreeDiagram | None,
+        ) -> _RequestWithoutTreeDiagram:
+            return self._filter_refusal(
+                expression,
+                kept,
+                cut,
+                totals,
+                has_diagram,
+                explicit=explicit,
+                caps=caps,
+                bounds=bounds,
+                limits_for=limits_for,
+                minimal_policy=self._coupling_order_policy == "minimal",
+                quark_line_limit=self._max_quark_pairs,
+            )
+
+        refused: dict[str, _RequestWithoutTreeDiagram] = {}
+        for refusal in without_concrete_process:
+            refused[refusal.expression] = (
+                decide(refusal.expression, (), refusal)
+                if refusal.uncut and model is not None
+                else refusal
+            )
+        for name, request in requests.items():
+            if name not in supported:
+                kept = members.get(name, ())
+                # The members the built-in quark-line cut removed count too.
+                cut = (
+                    self._builtin_partly_cut_request(request)
+                    if builtin_selection and model is not None
+                    else (partly_cut or {}).get(name)
+                )
+                refused.setdefault(
+                    request.expression, decide(request.expression, kept, cut)
+                )
+        if refused:
+            # In request order.
+            order = {
+                expression: index for index, expression in enumerate(request_order)
+            }
+            raise self._no_tree_diagram_error(
+                sorted(
+                    refused.values(),
+                    key=lambda refusal: order.get(refusal.expression, -1),
+                )
+            )
+        dropped = {id(entry) for entry in without_born}
+        _warn_unsupported_processes(
+            [
+                _UnsupportedProcess(
+                    expanded=entry,
+                    reason=(
+                        f"process {entry.process_ir.process!r} has no "
+                        "model-supported tree-level amplitudes"
+                    ),
+                )
+                for entry in without_born
+            ]
+        )
+        return tuple(entry for entry in expanded if id(entry) not in dropped)
+
+    @staticmethod
+    def _filter_refusal(
+        expression: str,
+        kept: Sequence[CanonicalProcessIR],
+        cut: _RequestWithoutTreeDiagram | None,
+        totals: Callable[[CanonicalProcessIR], tuple[dict[str, int], ...]],
+        has_diagram: Callable[[CanonicalProcessIR, Mapping[str, int] | None], bool],
+        *,
+        explicit: Mapping[str, int],
+        caps: Mapping[str, int],
+        bounds: Mapping[str, int],
+        limits_for: Callable[[Mapping[str, int]], Mapping[str, int]],
+        minimal_policy: bool,
+        quark_line_limit: int | None,
+    ) -> _RequestWithoutTreeDiagram:
+        """Which settings leave a request without a Born, from the total
+        coupling orders of its tree-level closures (``totals``, the sweep that
+        decides service): those of the members it keeps and, with the
+        quark-line cut (``cut``: its removal, every concrete process of the
+        request without it and their quark lines), of all its members.
+        Without any closure, none (``NoTreeDiagramError``; the cut is
+        mentioned as also excluding it). Else every sentence is a fact the
+        generator acts on: the active bounds (all of them), what the cut
+        removes, and the fewest changes that admit a closure, each a setting
+        with its new value (``process.max_quark_lines`` raised to a number of
+        quark lines; a coupling-order limit raised, or stated in place of an
+        expansion order) that is confirmed by the same check on the request
+        as it is with that change made the way the message says
+        (``limits_for``; the members the raised cut keeps) before it is
+        named. Under the ``minimal`` policy a limit goes in
+        ``process.max_coupling_orders`` only: an MG5_aMC annotation of the
+        process would switch to the ``explicit`` policy, which drops the
+        expansion orders of the other couplings and changes the request."""
+
+        uncut = tuple(cut.uncut) if cut is not None else ()
+        lines = tuple(cut.lines) if cut is not None else ()
+        # (quark lines the cut must allow or None, raised limits) -> changes.
+        Option = tuple[int | None, tuple[tuple[str, int], ...]]
+        options: dict[Option, int] = {}
+
+        def add(needed: int | None, process: CanonicalProcessIR) -> None:
+            for total in totals(process):
+                raised = tuple(
+                    sorted(
+                        (name, value)
+                        for name, value in total.items()
+                        if name in bounds and value > bounds[name]
+                    )
+                )
+                options[(needed, raised)] = int(needed is not None) + len(raised)
+
+        for process in kept:
+            add(None, process)
+        removed = [
+            (process, count)
+            for process, count in zip(uncut, lines, strict=True)
+            if quark_line_limit is not None and count > quark_line_limit
+        ]
+        for process, count in removed:
+            add(count, process)
+        if not options:
+            return _RequestWithoutTreeDiagram(
+                expression, None if cut is None else f"also excluded by {cut.cut}"
+            )
+
+        def admitted(needed: int | None) -> tuple[CanonicalProcessIR, ...]:
+            """The members a cut raised to ``needed`` quark lines keeps."""
+
+            if needed is None:
+                return tuple(kept)
+            return tuple(kept) + tuple(
+                process for process, count in removed if count <= needed
+            )
+
+        def confirmed(option: Option) -> bool:
+            needed, raised = option
+            limits = limits_for(dict(raised))
+            return any(
+                has_diagram(process, limits or None) for process in admitted(needed)
+            )
+
+        fewest = min(options.values())
+        chosen = sorted(
+            (
+                option
+                for option, changes in options.items()
+                if changes == fewest and changes > 0 and confirmed(option)
+            ),
+            key=lambda option: (
+                option[0] is not None,
+                option[0] or 0,
+                [value for _, value in option[1]],
+                [name for name, _ in option[1]],
+            ),
+        )
+        # One change per setting and set of orders: the smallest.
+        unique: dict[tuple[bool, tuple[str, ...]], Option] = {}
+        for option in chosen:
+            unique.setdefault(
+                (option[0] is not None, tuple(name for name, _ in option[1])), option
+            )
+        chosen = list(unique.values())
+
+        def listed(limits: Mapping[str, int]) -> str:
+            return " ".join(f"{name}<={value}" for name, value in limits.items())
+
+        # Every active bound: a closure needs all of them to admit it.
+        within = []
+        if explicit:
+            within.append(
+                f"the coupling-order limits {listed(dict(sorted(explicit.items())))}"
+            )
+        if caps:
+            within.append(
+                f"the model's expansion orders ({listed(caps)}), which the "
+                "minimal coupling-order policy applies to the orders the request "
+                "leaves open"
+            )
+        within_text = " and ".join(within)
+        settings_named = tuple(
+            name
+            for name, present in (
+                ("process.max_quark_lines", cut is not None),
+                ("process.max_coupling_orders", bool(explicit or caps)),
+            )
+            if present
+        )
+        if cut is not None and any(option[0] is not None for option in chosen):
+            # Raising the cut is part of the remedy: say what it removes and,
+            # with the bounds they are checked within, what the rest lacks.
+            text = str(cut.reason)
+            if kept:
+                text += ", and none of those it keeps has a tree-level diagram"
+                if within:
+                    text += " within " + within_text
+            if within and not any(
+                needed is not None and not raised for needed, raised in options
+            ):
+                text += (
+                    ", and without the cut none has one within "
+                    + within_text
+                    + " either"
+                )
+        else:
+            text = (
+                f"process {expression!r} has tree-level diagrams, but none within "
+                + (within_text or "its settings")
+            )
+            if cut is not None and not chosen:
+                text += f" with {cut.cut}"
+        if not chosen:
+            # No checked change serves it: say what removes it, promise nothing.
+            return _RequestWithoutTreeDiagram(
+                expression,
+                text + ", so there is nothing to generate; no checked change of "
+                "these settings serves it.",
+                settings=settings_named,
+            )
+
+        def remedy(option: Option) -> str:
+            changes = []
+            if option[0] is not None:
+                changes.append(f"raising process.max_quark_lines to {option[0]}")
+            raised_explicit = {
+                name: value for name, value in option[1] if name in explicit
+            }
+            raised_caps = {name: value for name, value in option[1] if name in caps}
+            if raised_explicit:
+                changes.append(
+                    "raising the limit "
+                    + listed({name: explicit[name] for name in raised_explicit})
+                    + f" to {listed(raised_explicit)}"
+                )
+            if raised_caps:
+                changes.append(
+                    f"stating the limit {listed(raised_caps)}, which replaces "
+                    "the expansion order "
+                    + listed({name: caps[name] for name in raised_caps})
+                )
+            return " together with ".join(changes)
+
+        text += ", so there is nothing to generate; " + " or ".join(
+            remedy(option) for option in chosen
+        )
+        text += " serves the request"
+        example = next((option[1][0] for option in chosen if option[1]), None)
+        if example is not None and minimal_policy:
+            # Every limit of a minimal-policy request is stated in the
+            # configuration: an annotation would switch the policy.
+            text += (
+                "; state a limit in process.max_coupling_orders, not as an "
+                f"MG5_aMC annotation of the process such as {example[0]}="
+                f"{example[1]}: an annotation asks for the explicit coupling-order "
+                "policy, which drops the expansion orders of the other couplings"
+            )
+        elif example is not None:
+            # Under the explicit policy every limit is stated by the user, in
+            # the configuration or as an annotation of the process.
+            text += (
+                "; change a limit where it is stated: in "
+                "process.max_coupling_orders or in the MG5_aMC annotation of the "
+                f"process ({example[0]}={example[1]})"
+            )
+        settings = []
+        if any(option[0] is not None for option in chosen):
+            settings.append("process.max_quark_lines")
+        if any(option[1] for option in chosen):
+            settings.append("process.max_coupling_orders")
+        return _RequestWithoutTreeDiagram(
+            expression, text + ".", settings=tuple(settings)
         )
 
     def _drop_processes_without_amplitudes(
@@ -5889,7 +7226,12 @@ class GenerationBackend:
                             model.lc_trace_reflection_equivalence_is_proven(process)
                         ),
                     ),
-                    max_coupling_orders=self._coupling_order_limits or None,
+                    max_coupling_orders=request_coupling_order_limits(
+                        self._coupling_order_limits,
+                        model,
+                        policy=self._coupling_order_policy,
+                    )
+                    or None,
                 )
             )
             results.append(
@@ -5918,6 +7260,91 @@ class GenerationBackend:
         phase: PhaseHandle,
         lowering_cache: RecurrenceScheduleLoweringCache[_RustRecurrenceLoweringOutput],
         generation_timings: dict[str, float] | None = None,
+    ) -> _GeneratedRecurrenceProcess:
+        """Construct one recurrence process; an LC topology replay whose
+        permuted helicity support leaves the materialized one (identical
+        fermion lines joined by colour-singlet exchange only) is built again
+        with every sector materialized, as the DAG lanes do
+        (``topology_replay_opens_helicity_support``). A fixed selection that
+        keeps no tree is refused as the compiled mode refuses it."""
+
+        def attempt(topology_replay: bool) -> _GeneratedRecurrenceProcess:
+            return self._construct_recurrence_artifact_attempt(
+                expanded,
+                model,
+                model_inputs,
+                temporary_root,
+                index=index,
+                phase=phase,
+                lowering_cache=lowering_cache,
+                generation_timings=generation_timings,
+                topology_replay=topology_replay,
+            )
+
+        try:
+            try:
+                return attempt(True)
+            except GenerationError as exc:
+                if not _recurrence_replay_opens_helicity_support(exc):
+                    raise
+            return attempt(False)
+        except GenerationError as exc:
+            if str(exc).startswith(
+                "Rust recurrence lowering failed"
+            ) and not self._fixed_selection_has_a_tree(expanded.process_ir, model):
+                # The compiled mode's refusal of the same request, typed alike.
+                raise _NoModelSupportedAmplitudes(
+                    f"process {expanded.process_ir.process!r} has no "
+                    "model-supported tree-level amplitudes"
+                ) from exc
+            raise
+
+    def _fixed_selection_has_a_tree(
+        self, process: CanonicalProcessIR, model: Model
+    ) -> bool:
+        """Whether a generation-time selection (fixed colour sectors or source
+        helicities) keeps a tree amplitude: the compiled mode's own DAG of the
+        selection, built only after the recurrence lowering has failed. True
+        without a fixed selection."""
+
+        selection = self._process_selection
+        if (
+            selection.selected_color_sector_ids is None
+            and selection.selected_source_helicities is None
+        ):
+            return True
+        prepared = self._prepare_process_construction(process, model)
+        dag = compile_generic_dag(
+            prepared.process,
+            model=model,
+            color_plan=prepared.uncapped_line_trace_plan
+            or prepared.complete_color_plan,
+            max_color_sectors=(
+                None
+                if prepared.uncapped_line_trace_plan is not None
+                else selection.max_color_sectors
+            ),
+            reference_color_order=None,
+            selected_color_sector_ids=prepared.materialized_sector_ids,
+            max_coupling_orders=dict(prepared.coupling_order_limits) or None,
+            max_quark_pairs=self._max_quark_pairs,
+            selected_source_helicities=selection.selected_source_helicities,
+            nc_expansion=self._nc_expansion,
+        )
+        return bool(dag.has_amplitudes)
+
+    def _construct_recurrence_artifact_attempt(
+        self,
+        expanded: _ExpandedProcess,
+        model: Model,
+        model_inputs: _RecurrenceModelInputs,
+        temporary_root: Path,
+        *,
+        index: int,
+        phase: PhaseHandle,
+        lowering_cache: RecurrenceScheduleLoweringCache[_RustRecurrenceLoweringOutput],
+        generation_timings: dict[str, float] | None,
+        topology_replay: bool,
     ) -> _GeneratedRecurrenceProcess:
         process_name = expanded.request.name
         profile_started = time.perf_counter()
@@ -5970,7 +7397,9 @@ class GenerationBackend:
             details={"process": process_name, "step": "colour planning"},
         ) as task:
             preparation_started = time.perf_counter()
-            prepared = self._prepare_process_construction(expanded.process_ir, model)
+            prepared = self._prepare_process_construction(
+                expanded.process_ir, model, topology_replay=topology_replay
+            )
             profile["process-model-color-preparation"] = (
                 time.perf_counter() - preparation_started
             )
@@ -6224,46 +7653,52 @@ class GenerationBackend:
                         ) -> _RustRecurrenceLoweringOutput:
                             lowering_started = time.perf_counter()
                             try:
-                                return _invoke_rust_recurrence_lowering_v2(
-                                    builder_input,
-                                    model_inputs.template_input,
-                                    model_inputs.direct_template_catalog,
-                                    model_inputs.prepared_kernel_pack_digest,
-                                    native_schedule_semantic_digest,
-                                    destination,
-                                    point_tile_size=(
-                                        recurrence_evaluator.point_tile_size
-                                    ),
-                                    workspace_mib=recurrence_evaluator.workspace_mib,
-                                    relation_discovery_mode=mode,
-                                    relation_discovery_precision_digits=(
-                                        relation_discovery.precision_digits
-                                    ),
-                                    relation_discovery_probe_count=(
-                                        relation_discovery.probe_count
-                                    ),
-                                    relation_discovery_verification_probe_count=(
-                                        relation_discovery.verification_probe_count
-                                    ),
-                                    relation_discovery_relative_tolerance=(
-                                        relation_discovery.relative_tolerance
-                                    ),
-                                    relation_discovery_absolute_tolerance=(
-                                        relation_discovery.absolute_tolerance
-                                    ),
-                                    relation_discovery_seed=relation_discovery.seed,
-                                    color_accuracy=str(
-                                        expanded.process_ir.color_accuracy
-                                    ),
-                                    relation_discovery_evidence_json=evidence,
-                                    progress_callback=(
-                                        report_native
-                                        if report_progress
-                                        and native_task.sink is not None
-                                        else None
-                                    ),
-                                    direct_template_catalog_json=(
-                                        model_inputs.direct_template_catalog_json
+                                return _lower_selected_recurrence_sectors(
+                                    prepared,
+                                    selection.selected_color_sector_ids,
+                                    lambda: _invoke_rust_recurrence_lowering_v2(
+                                        builder_input,
+                                        model_inputs.template_input,
+                                        model_inputs.direct_template_catalog,
+                                        model_inputs.prepared_kernel_pack_digest,
+                                        native_schedule_semantic_digest,
+                                        destination,
+                                        point_tile_size=(
+                                            recurrence_evaluator.point_tile_size
+                                        ),
+                                        workspace_mib=(
+                                            recurrence_evaluator.workspace_mib
+                                        ),
+                                        relation_discovery_mode=mode,
+                                        relation_discovery_precision_digits=(
+                                            relation_discovery.precision_digits
+                                        ),
+                                        relation_discovery_probe_count=(
+                                            relation_discovery.probe_count
+                                        ),
+                                        relation_discovery_verification_probe_count=(
+                                            relation_discovery.verification_probe_count
+                                        ),
+                                        relation_discovery_relative_tolerance=(
+                                            relation_discovery.relative_tolerance
+                                        ),
+                                        relation_discovery_absolute_tolerance=(
+                                            relation_discovery.absolute_tolerance
+                                        ),
+                                        relation_discovery_seed=relation_discovery.seed,
+                                        color_accuracy=str(
+                                            expanded.process_ir.color_accuracy
+                                        ),
+                                        relation_discovery_evidence_json=evidence,
+                                        progress_callback=(
+                                            report_native
+                                            if report_progress
+                                            and native_task.sink is not None
+                                            else None
+                                        ),
+                                        direct_template_catalog_json=(
+                                            model_inputs.direct_template_catalog_json
+                                        ),
                                     ),
                                 )
                             finally:
@@ -7122,6 +8557,7 @@ class GenerationBackend:
                     "lc_topology_replay": replay.to_json_dict(),
                 }
         artifact = RecurrenceProcessArtifact(
+            line_trace_sectors=_has_line_trace_sectors(prepared.restricted_color_plan),
             process_id=process_name,
             expression=expanded.process_ir.process,
             color_accuracy=expanded.process_ir.color_accuracy,
@@ -7281,7 +8717,19 @@ class GenerationBackend:
 
         color_contraction_started = time.perf_counter()
         owner_sector_ids = recurrence_selector_owner_sector_ids(logical)
-        if len(owner_sector_ids) != companion_artifact.physical_destination_count:
+        # Certified zero colour flows stay selector-local owners (zero amplitude).
+        zero_certificate = companion_inspection.get(
+            "structural_zero_physical_sector_certificate"
+        )
+        zero_flow_count = (
+            int(zero_certificate["certified_structural_zero_sector_count"])
+            if isinstance(zero_certificate, Mapping)
+            else 0
+        )
+        if (
+            len(owner_sector_ids)
+            != companion_artifact.physical_destination_count + zero_flow_count
+        ):
             raise GenerationError(
                 "selector-local color owners disagree with the companion's "
                 "physical destinations"
@@ -7679,19 +9127,24 @@ class GenerationBackend:
             raise GenerationError("eager generation has no evaluator configuration")
         ir = process.expanded.process_ir
         dag = process.dag
+        parameter_records = runtime_model_parameter_records_from_eager_input(
+            lowering_input
+        )
         physics = build_resolved_physics_from_dag(
             dag,
             model,
             process_id=process_name,
             native_eager_plan_v3_reduction_groups=True,
-            runtime_model_parameters=(
-                runtime_model_parameter_records_from_eager_input(lowering_input)
-            ),
+            runtime_model_parameters=parameter_records,
         )
         physics["extensions"]["s_channel_resonances"] = s_channel_resonances(
             ir, model, self._coupling_order_limits or None
         )
         return EagerPlanV3ProcessArtifact(
+            line_trace_flows=_lc_line_trace_flows(dag.color_plan),
+            specialization_guards=runtime_coupling_component_guards(
+                model, parameter_records
+            ),
             process_id=process_name,
             expression=ir.process,
             color_accuracy=ir.color_accuracy,
@@ -8038,6 +9491,10 @@ class GenerationBackend:
         ir = process.compiled.expanded.process_ir
         dag = process.compiled.dag
         return CompiledProcessArtifact(
+            line_trace_flows=_lc_line_trace_flows(dag.color_plan),
+            specialization_guards=runtime_coupling_component_guards(
+                model, process.runtime_schema.to_mapping().get("model_parameters", ())
+            ),
             process_id=process_id,
             expression=ir.process,
             color_accuracy=public_color_accuracy(dag),
@@ -8066,6 +9523,19 @@ class GenerationBackend:
             helicity_sum_execution=helicity_sum_execution,
             helicity_selector_executions=tuple(helicity_selector_executions),
             color_selector_executions=primary_color_selector_executions,
+            zero_color_flow_count=len(lc_zero_color_sector_ids(dag)),
+            amplitude_orders=compiled_amplitude_orders_extension(
+                model,
+                {
+                    "primary": dag,
+                    **(
+                        {}
+                        if helicity_sum_execution is None
+                        or process.compiled.helicity_sum_dag is None
+                        else {"helicity_sum": process.compiled.helicity_sum_dag}
+                    ),
+                },
+            ),
         )
 
     def _process_worker_count(self, process_count: int) -> int:
@@ -8544,6 +10014,11 @@ class GenerationBackend:
         }
 
     @property
+    def _coupling_order_policy(self) -> str:
+        run = self._run_config
+        return "explicit" if run is None else str(run.process.coupling_order_policy)
+
+    @property
     def _flavor_blind(self) -> bool:
         run = self._run_config
         return run is not None and (
@@ -8618,7 +10093,7 @@ class GenerationBackend:
             is_builtin = self._is_builtin_compiled_model(compiled)
             return _ResolvedModel(
                 self._source_for_compiled_model(compiled),
-                _builtin_sm_model() if is_builtin else None,
+                _builtin_sm_model(compiled) if is_builtin else None,
                 compiled,
                 use_compiled_process_catalog=not is_builtin,
             )
@@ -8636,11 +10111,17 @@ class GenerationBackend:
             raise ModelError("external model source has no path")
 
         from .._internal.sm_heft import load_cached_sm_heft_source
-        from ..models.loading import load_cached_model_source, load_compiled_model
+        from ..models.loading import (
+            load_cached_model_source,
+            load_compiled_model,
+            require_specialization_record,
+        )
 
         try:
             if source.kind in {"compiled", "prepared"}:
-                compiled = load_compiled_model(source.path)
+                compiled = require_specialization_record(
+                    load_compiled_model(source.path)
+                )
             else:
                 run = self._run_config
                 use_cache = True if run is None else run.model.cache
@@ -8648,7 +10129,9 @@ class GenerationBackend:
                     raise ModelError(
                         "dry-run does not compile external model sources and model "
                         "caching is disabled; compile the ModelSource explicitly and "
-                        "pass its CompiledModel"
+                        "pass its CompiledModel, or on the command line enable "
+                        "model.cache and run `pyamplicol model inspect --card "
+                        "<card>` (or `pyamplicol model compile`) first"
                     )
                 cache_dir = None if run is None else run.model.cache_dir
                 compiled = (
@@ -8674,10 +10157,21 @@ class GenerationBackend:
                     from ..models.source_refusals import refuse_python2_source
 
                     refuse_python2_source(Path(source_input))
+                    # So is a restriction card that assigns one entry two
+                    # values (``restriction-card-entries``), read as text.
+                    from ..models.source_refusals import refuse_source_card
+
+                    refuse_source_card(
+                        Path(source_input),
+                        None if source.restriction is None else str(source.restriction),
+                    )
                     raise ModelError(
                         "dry-run does not compile external model sources; call "
                         "ModelSource.compile() first and pass the returned "
-                        "CompiledModel, or populate the configured model cache"
+                        "CompiledModel, or populate the configured model cache "
+                        "(on the command line: `pyamplicol model inspect --card "
+                        "<card>`, or `pyamplicol model compile`, before the dry "
+                        "run)"
                     )
         except ModelError:
             raise
@@ -8687,7 +10181,7 @@ class GenerationBackend:
         is_builtin = self._is_builtin_compiled_model(compiled)
         return _ResolvedModel(
             source,
-            _builtin_sm_model() if is_builtin else None,
+            _builtin_sm_model(compiled) if is_builtin else None,
             compiled,
             use_compiled_process_catalog=not is_builtin,
         )
@@ -8732,7 +10226,7 @@ class GenerationBackend:
             if self._is_builtin_compiled_model(compiled):
                 return _ResolvedModel(
                     self._source_for_compiled_model(compiled),
-                    _builtin_sm_model(),
+                    _builtin_sm_model(compiled),
                     compiled,
                     use_compiled_process_catalog=False,
                 )
@@ -8758,11 +10252,17 @@ class GenerationBackend:
             raise ModelError("external model source has no path")
         from .._internal.sm_heft import compile_sm_heft_source
         from ..models.external import CompiledUFOModel
-        from ..models.loading import compile_model_source, load_compiled_model
+        from ..models.loading import (
+            compile_model_source,
+            load_compiled_model,
+            require_specialization_record,
+        )
 
         try:
             if source.kind in {"compiled", "prepared"}:
-                compiled = load_compiled_model(source.path)
+                compiled = require_specialization_record(
+                    load_compiled_model(source.path)
+                )
             else:
                 run = self._run_config
                 use_cache = True if run is None else run.model.cache
@@ -8787,13 +10287,17 @@ class GenerationBackend:
                         require_supported=not self._loop_execution_enabled,
                     )
                 )
+        except ModelError:
+            # A listed model-source refusal (``models.source_refusals``) is a
+            # ModelError already: it keeps its key.
+            raise
         except (OSError, RuntimeError, TypeError, ValueError) as exc:
             raise ModelError(str(exc)) from exc
         self._require_model_support(compiled)
         if self._is_builtin_compiled_model(compiled):
             return _ResolvedModel(
                 source,
-                _builtin_sm_model(),
+                _builtin_sm_model(compiled),
                 compiled,
                 use_compiled_process_catalog=False,
             )
@@ -8854,7 +10358,10 @@ class GenerationBackend:
                 f"{execution_mode} generation requires a prepared model kernel "
                 "pack; run: "
                 f"pyamplicol model compile {source} MODEL.pyamplicol-model "
-                f"--backend {backend}"
+                f"--backend {backend} and generate from MODEL.pyamplicol-model, "
+                "or generate without one in the compiled mode "
+                "(--execution-mode compiled, evaluator.execution_mode = "
+                '"compiled")'
             )
         pack = compiled.prepared_bundle.kernel_pack
         recurrence_family = execution_mode in {"recurrence", "on-the-fly"}
@@ -8973,11 +10480,28 @@ class GenerationBackend:
         self._configuration = _GenerationConfigProvenance.from_config(updated)
         self._config = updated.effective
         if not self._prepared_pack_warning_emitted:
-            rendered = ", ".join(clamp.path for clamp in prepared_clamps)
-            _LOGGER.warning(
+            # A warning only for a setting the request states (not at its
+            # default): replacing a default is the expected course, logged
+            # at info level (both are recorded as adjustments).
+            from pyamplicol.config.registry import default_values
+
+            def plain(value: object) -> object:
+                # A list setting reads back as a list, its default is a tuple.
+                return tuple(value) if isinstance(value, (list, tuple)) else value
+
+            defaults = default_values()
+            requested = config_to_dict(resolution.requested)
+            stated = [
+                clamp.path
+                for clamp in prepared_clamps
+                if plain(_nested_config_value(requested, clamp.path))
+                != plain(defaults.get(clamp.path))
+            ]
+            _LOGGER.log(
+                logging.WARNING if stated else logging.INFO,
                 "%s generation uses prepared model settings for: %s",
                 execution_mode,
-                rendered,
+                ", ".join(stated or [clamp.path for clamp in prepared_clamps]),
             )
             self._prepared_pack_warning_emitted = True
 
@@ -8985,33 +10509,44 @@ class GenerationBackend:
         self,
         request: ProcessRequest,
         resolved_model: _ResolvedModel,
+        *,
+        tree_refusal: bool = False,
     ) -> tuple[CanonicalProcessIR, ...]:
+        """The concrete processes of one request. ``tree_refusal=True`` (tree
+        generation and planning) reports a request without a concrete process
+        as ``_RequestWithoutTreeDiagram`` for the one tree-level refusal."""
+
         if (
             resolved_model.compiled is None
             or not resolved_model.use_compiled_process_catalog
         ):
-            from ..models.builtin.process_catalog import PDGS
             from ..models.builtin.process_ir import build_process_ir
             from ..models.builtin.process_selection import (
+                build_generic_process_selection_report,
                 enumerate_generic_process_set,
             )
-            from ..processes.core_syntax import expand_process_variants
 
-            multiparticles = {"all": tuple(PDGS)}
-            if self._run_config is not None:
-                multiparticles.update(self._run_config.process.multiparticles)
-            expanded_request = " | ".join(
-                expand_process_variants(
-                    request.expression,
-                    aliases=multiparticles,
+            expanded_request = self._builtin_expanded_request(request)
+
+            try:
+                enumeration = enumerate_generic_process_set(
+                    expanded_request,
+                    self._builtin_process_options,
+                    max_quark_pairs=self._max_quark_pairs,
                 )
-            )
-
-            enumeration = enumerate_generic_process_set(
-                expanded_request,
-                self._builtin_process_options,
-                max_quark_pairs=self._max_quark_pairs,
-            )
+            except ValueError as exc:
+                # The enumeration finds no concrete process the built-in model
+                # connects (and says so with a ValueError).
+                report = build_generic_process_selection_report(
+                    expanded_request,
+                    self._builtin_process_options,
+                    max_quark_pairs=self._max_quark_pairs,
+                )
+                if not tree_refusal or report.entries:
+                    raise
+                raise self._builtin_request_without_process(
+                    request.expression, expanded_request, report, str(exc)
+                ) from exc
             return tuple(
                 build_process_ir(
                     entry.process,
@@ -9049,6 +10584,13 @@ class GenerationBackend:
             )
         )
         if not candidates:
+            if tree_refusal:
+                raise _RequestWithoutTreeDiagram(
+                    request.expression,
+                    "no concrete process conserves the additive charges of the "
+                    "model vertices",
+                    loop_hint=False,
+                )
             raise GenerationError(
                 f"process request {request.expression!r} has no concrete process "
                 "conserving the additive charges of the model vertices"
@@ -9087,7 +10629,14 @@ class GenerationBackend:
             and not process.antifundamental_labels
             and len(process.adjoint_labels) >= 2
             and adjoint_tree_color_basis_is_proven(
-                model, process, max_coupling_orders=self._coupling_order_limits or None
+                model,
+                process,
+                max_coupling_orders=request_coupling_order_limits(
+                    self._coupling_order_limits,
+                    model,
+                    policy=self._coupling_order_policy,
+                )
+                or None,
             )
         )
         return best_general_fft_basis(process, ddm_proven=ddm_proven).actual_basis
@@ -9161,6 +10710,8 @@ class GenerationBackend:
         process: CanonicalProcessIR,
         *,
         model: Model | None,
+        expansion_orders: ExpansionOrderSource | None = None,
+        line_trace_model: Model | None = None,
     ) -> dict[str, object]:
         selection = self._process_selection
         self._validate_lc_flow_layout(selection)
@@ -9171,9 +10722,44 @@ class GenerationBackend:
             raise GenerationError(
                 "process.selected_color_sector_ids is available only for LC generation"
             )
+        run = self._run_config
+        execution_mode = (
+            str(run.evaluator.execution_mode) if run is not None else "compiled"
+        )
+        # The dry run plans the artifact's sector list: with the
+        # lines-and-traces sectors the generation adds for this lane.
+        trace_model = model if model is not None else line_trace_model
+        plan_limits = (
+            request_coupling_order_limits(
+                self._coupling_order_limits,
+                trace_model,
+                policy=self._coupling_order_policy,
+                infer=lambda bounds: infer_minimal_coupling_order_limits(
+                    process, model=trace_model, max_coupling_orders=bounds or None
+                ),
+            )
+            if trace_model is not None and execution_mode in _LINE_TRACE_EXECUTION_MODES
+            else None
+        )
+        line_trace_groupings = (
+            closed_trace_groupings(
+                process,
+                model=trace_model,
+                max_coupling_orders=plan_limits or None,
+            )
+            if trace_model is not None and plan_limits is not None
+            else ()
+        )
+        if line_trace_groupings:
+            # The plan with closed traces is the one generation builds.
+            model = trace_model
         color_plan = build_color_plan(
             process,
-            basis=self._fft_color_basis(process, model),
+            basis=(
+                "trace"
+                if line_trace_groupings
+                else self._fft_color_basis(process, model)
+            ),
             color_accuracy=self._color_accuracy,
             max_sectors=selection.max_color_sectors,
             reference_color_order=selection.reference_color_order,
@@ -9181,6 +10767,7 @@ class GenerationBackend:
                 model is not None
                 and model.lc_trace_reflection_equivalence_is_proven(process)
             ),
+            line_trace_partitions=line_trace_groupings,
         )
         color_plan, missing_sector_ids = _restrict_color_plan(
             color_plan,
@@ -9197,6 +10784,20 @@ class GenerationBackend:
             raise GenerationError(
                 f"process {process.process!r} has no usable color plan: {detail}"
             )
+        if trace_model is not None and plan_limits is not None:
+            # The refusals generation makes of this mode's trees, before any
+            # DAG: the dry run lists what generation serves.
+            require_representable_singlet_exchange(
+                process,
+                model=trace_model,
+                max_coupling_orders=plan_limits or None,
+                execution_mode=execution_mode,
+                line_trace_sectors=bool(line_trace_groupings),
+            )
+            if line_trace_groupings and execution_mode in {"compiled", "eager"}:
+                _refuse_planned_closed_traces(
+                    process, color_plan, execution_mode == "eager"
+                )
         return {
             "key": process.key,
             "process": process.process,
@@ -9215,7 +10816,15 @@ class GenerationBackend:
             ),
             "color_diagnostics": tuple(color_plan.diagnostics),
             **self._fft_basis_metadata(color_plan),
-            "coupling_order_limits": self._coupling_order_limits,
+            "coupling_order_limits": (
+                self._coupling_order_limits
+                if expansion_orders is None
+                else request_coupling_order_limits(
+                    self._coupling_order_limits,
+                    expansion_orders,
+                    policy=self._coupling_order_policy,
+                )
+            ),
             "dag_compilation_deferred": True,
         }
 
@@ -9227,6 +10836,7 @@ class GenerationBackend:
         census = _on_the_fly_selector_census_v1(
             projected.projection.seed,
             process,
+            projected.projection.line_trace_partitions,
         )
         color_plan = projected.projection.color_plan
         return {
@@ -9244,7 +10854,7 @@ class GenerationBackend:
                 () if color_plan is None else tuple(color_plan.diagnostics)
             ),
             **self._fft_basis_metadata(color_plan),
-            "coupling_order_limits": self._coupling_order_limits,
+            "coupling_order_limits": dict(projected.coupling_order_limits),
             "color_plan_materialized": color_plan is not None,
             "source_projection_validated": True,
             "native_seed_construction_deferred": True,
@@ -9271,12 +10881,68 @@ class GenerationBackend:
         limits = dict(prepared.coupling_order_limits)
         replay_plan = prepared.topology_replay
         selection = self._process_selection
+        line_trace_plan = (
+            prepared.uncapped_line_trace_plan
+            if prepared.uncapped_line_trace_plan is not None
+            else complete_color_plan
+        )
+        line_trace_subset = _has_line_trace_sectors(line_trace_plan) and (
+            prepared.uncapped_line_trace_plan is not None
+            or materialized_sector_ids is not None
+        )
+        if line_trace_subset and self._eager_execution_enabled:
+            raise SingletExchangeColourError(
+                f"process {process.process!r} is refused in the eager mode: a "
+                "subset of its colour sectors (process.max_color_sectors or "
+                "process.selected_color_sector_ids) of a plan with closed gluon "
+                "traces is not served by the eager mode, which is being "
+                "deprecated. Generate it in the compiled, recurrence or "
+                "on-the-fly mode, or without the subset"
+            )
+        dag_color_plan = complete_color_plan
+        dag_max_color_sectors = selection.max_color_sectors
+        if prepared.uncapped_line_trace_plan is not None:
+            # The colour rules of closed traces read every sector: build the
+            # DAG on the plan without the cap, keep the capped sectors' trees.
+            kept = frozenset(int(sector.id) for sector in complete_color_plan.sectors)
+            materialized_sector_ids = (
+                kept
+                if materialized_sector_ids is None
+                else frozenset(materialized_sector_ids) & kept
+            )
+            dag_color_plan = prepared.uncapped_line_trace_plan
+            dag_max_color_sectors = None
+        elif (
+            not self._eager_execution_enabled
+            and complete_color_plan.color_accuracy == "lc"
+            and complete_color_plan.basis == "trace"
+            and complete_color_plan.trace_reflections_folded
+            and (
+                complete_color_plan.truncated
+                or selection.selected_color_sector_ids is not None
+            )
+        ):
+            # A subset of a plan with folded trace reflections has no topology
+            # replay to evaluate a kept trace's other orientation, which its
+            # public flows list: build the unfolded plan and keep both
+            # orientations of every kept sector, each its own sector.
+            # The user's subset (a truncating cap, fixed ids); a topology
+            # replay's representatives are not one.
+            dag_color_plan, materialized_sector_ids = _unfolded_subset(
+                process,
+                complete_color_plan,
+                selection.selected_color_sector_ids,
+                reference_color_order=selection.reference_color_order,
+            )
+            dag_max_color_sectors = None
+            replay_plan = None
         dag = compile_generic_dag(
             process,
             model=model,
-            color_plan=complete_color_plan,
-            max_color_sectors=selection.max_color_sectors,
-            reference_color_order=selection.reference_color_order,
+            color_plan=dag_color_plan,
+            max_color_sectors=dag_max_color_sectors,
+            # The plan already starts with the reference sector.
+            reference_color_order=None,
             selected_color_sector_ids=materialized_sector_ids,
             max_coupling_orders=limits or None,
             max_quark_pairs=self._max_quark_pairs,
@@ -9300,14 +10966,26 @@ class GenerationBackend:
                 for partition in replay_plan.partitions
                 if int(partition.materialized_sector_id) not in root_sector_ids
             }
-            if missing_representatives:
+            if missing_representatives or topology_replay_opens_helicity_support(
+                dag,
+                model,
+                tuple(
+                    mapping
+                    for partition in replay_plan.partitions
+                    for mapping in partition.label_permutations
+                ),
+            ):
+                # Materialize every sector: a representative without roots,
+                # or a replay whose permuted helicity support leaves the
+                # materialized one (the helicity axis is shared by all flows).
                 replay_plan = None
                 dag = compile_generic_dag(
                     process,
                     model=model,
                     color_plan=complete_color_plan,
                     max_color_sectors=selection.max_color_sectors,
-                    reference_color_order=selection.reference_color_order,
+                    # The plan already starts with the reference sector.
+                    reference_color_order=None,
                     selected_color_sector_ids=None,
                     max_coupling_orders=limits or None,
                     max_quark_pairs=self._max_quark_pairs,
@@ -9333,14 +11011,55 @@ class GenerationBackend:
                     else None
                 ),
             )
+        if prepared.uncapped_line_trace_plan is not None:
+            # The artifact's plan is the capped one (its truncation recorded),
+            # restricted to the kept sectors.
+            dag = replace(
+                dag,
+                color_plan=_restrict_color_plan(
+                    complete_color_plan, materialized_sector_ids
+                )[0],
+                color_coverage="selected",
+            )
         if dag.truncated:
             raise GenerationError(
                 f"process {process.process!r} DAG was unexpectedly truncated"
             )
+        _refuse_long_closed_traces(process, dag, self._eager_execution_enabled)
+        if not dag.has_amplitudes and line_trace_subset:
+            helicities = selection.selected_source_helicities
+            if helicities:
+                fixed = ", ".join(
+                    f"{label}: {helicity:+d}"
+                    for label, helicity in sorted(helicities.items())
+                )
+                raise GenerationError(
+                    f"process {process.process!r}: the selected colour sectors "
+                    "(process.max_color_sectors or "
+                    "process.selected_color_sector_ids) have no tree at these "
+                    "coupling orders for the fixed source helicities "
+                    f"{{{fixed}}} (process.selected_source_helicities): their "
+                    "flows are zero for that helicity selection"
+                )
+            raise GenerationError(
+                f"process {process.process!r}: the selected colour sectors "
+                "(process.max_color_sectors or process.selected_color_sector_ids) "
+                "have no tree at these coupling orders; their flows are zero in "
+                "the complete artifact"
+            )
         if not dag.has_amplitudes:
+            limit = self._max_quark_pairs
+            cut = (
+                ""
+                if limit is None or process.color_endpoints.pair_count <= limit
+                else (
+                    f": process.max_quark_lines = {limit} removes it (it has "
+                    f"{process.color_endpoints.pair_count} quark lines)"
+                )
+            )
             raise _NoModelSupportedAmplitudes(
                 f"process {process.process!r} has no model-supported tree-level "
-                "amplitudes"
+                f"amplitudes{cut}"
             )
         return (
             dag,
@@ -9398,11 +11117,16 @@ class GenerationBackend:
         self,
         process: CanonicalProcessIR,
         model: Model,
+        *,
+        topology_replay: bool = True,
     ) -> _PreparedProcessConstruction:
-        """Prepare the shared model/color contract before choosing a builder."""
+        """Prepare the shared model/color contract before choosing a builder.
+
+        ``topology_replay=False`` materializes every LC sector."""
 
         selection = self._process_selection
         self._validate_lc_flow_layout(selection)
+        uncapped_line_trace_plan: GenericColorPlan | None = None
         if (
             selection.selected_color_sector_ids is not None
             and self._color_accuracy != "lc"
@@ -9420,6 +11144,82 @@ class GenerationBackend:
                 model.lc_trace_reflection_equivalence_is_proven(process)
             ),
         )
+        if not complete_color_plan.sectors:
+            detail = "; ".join(complete_color_plan.diagnostics) or "no color sectors"
+            raise GenerationError(
+                f"process {process.process!r} has no usable color plan: {detail}"
+            )
+        closure_totals = None
+        run = self._run_config
+
+        def infer(bounds: dict[str, int]) -> Mapping[str, int] | None:
+            nonlocal closure_totals
+            if (
+                selection.max_color_sectors is None
+                and selection.reference_color_order is None
+                and complete_color_plan.color_accuracy == process.color_accuracy
+            ):
+                closure_totals = _closure_totals_from_color_plan(
+                    process,
+                    model=model,
+                    color_plan=complete_color_plan,
+                    max_coupling_orders=bounds or None,
+                )
+                return _minimal_coupling_order_limits_from_totals(
+                    closure_totals, model=model
+                )
+            return infer_minimal_coupling_order_limits(
+                process,
+                model=model,
+                max_coupling_orders=bounds or None,
+            )
+
+        limits = request_coupling_order_limits(
+            self._coupling_order_limits,
+            model,
+            policy=self._coupling_order_policy,
+            infer=infer,
+        )
+        execution_mode = (
+            str(run.evaluator.execution_mode) if run is not None else "compiled"
+        )
+        # Closed gluon traces beside open lines (a colour singlet exchanged
+        # between external gluons and the quark lines): the compiled and eager
+        # modes carry them as "lines-and-traces" sectors.
+        line_trace_groupings = (
+            closed_trace_groupings(
+                process, model=model, max_coupling_orders=limits or None
+            )
+            if execution_mode in _LINE_TRACE_EXECUTION_MODES
+            else ()
+        )
+        if line_trace_groupings:
+            # Closed traces need the trace basis.
+            complete_color_plan = build_color_plan(
+                process,
+                basis="trace",
+                color_accuracy=self._color_accuracy,
+                max_sectors=selection.max_color_sectors,
+                reference_color_order=selection.reference_color_order,
+                # The reflection identity of pure-gluon traces does not hold
+                # for a closed trace beside the rest: tr(T^a T^b T^c) and its
+                # reversal are separate sectors.
+                fold_trace_reflections=False,
+                line_trace_partitions=line_trace_groupings,
+            )
+            if complete_color_plan.truncated:
+                uncapped_line_trace_plan = build_color_plan(
+                    process,
+                    basis="trace",
+                    color_accuracy=self._color_accuracy,
+                    max_sectors=None,
+                    reference_color_order=selection.reference_color_order,
+                    fold_trace_reflections=False,
+                    line_trace_partitions=line_trace_groupings,
+                )
+            closure_totals = None
+        # One ordered sector list (with the lines-and-traces sectors) for the
+        # cap, a fixed sector selection and the artifact.
         color_plan, missing_sector_ids = _restrict_color_plan(
             complete_color_plan,
             selection.selected_color_sector_ids,
@@ -9435,38 +11235,23 @@ class GenerationBackend:
             raise GenerationError(
                 f"process {process.process!r} has no usable color plan: {detail}"
             )
-        limits = self._coupling_order_limits
-        closure_totals = None
-        run = self._run_config
-        if run is not None and run.process.coupling_order_policy == "minimal":
-            if (
-                selection.max_color_sectors is None
-                and selection.reference_color_order is None
-                and complete_color_plan.color_accuracy == process.color_accuracy
-            ):
-                closure_totals = _closure_totals_from_color_plan(
-                    process,
-                    model=model,
-                    color_plan=complete_color_plan,
-                    max_coupling_orders=limits or None,
-                )
-                inferred = _minimal_coupling_order_limits_from_totals(
-                    closure_totals, model=model
-                )
-            else:
-                inferred = infer_minimal_coupling_order_limits(
-                    process,
-                    model=model,
-                    max_coupling_orders=limits or None,
-                )
-            limits = inferred or limits
+        require_representable_singlet_exchange(
+            process,
+            model=model,
+            max_coupling_orders=limits or None,
+            execution_mode=execution_mode,
+            line_trace_sectors=bool(line_trace_groupings),
+        )
         replay_plan = None
         materialized_sector_ids = selection.selected_color_sector_ids
-        if self._nc_expansion is not None:
+        if self._nc_expansion is not None or line_trace_groupings:
+            # The formal N_c expansion materializes every colour sector; the
+            # topology replay does not map closed gluon traces.
             # The formal N_c expansion materializes every colour sector.
             pass
         elif (
             self._color_accuracy == "lc"
+            and topology_replay
             and not self._all_flow_union_enabled
             and selection.selected_color_sector_ids is None
             and selection.selected_source_helicities is None
@@ -9503,6 +11288,7 @@ class GenerationBackend:
             closure_totals=(
                 closure_totals if color_plan is complete_color_plan else None
             ),
+            uncapped_line_trace_plan=uncapped_line_trace_plan,
         )
 
     def _validate_lc_flow_layout(self, selection: _ProcessSelection) -> None:
@@ -9568,13 +11354,13 @@ class GenerationBackend:
         if not isinstance(limits_payload, Mapping):
             raise GenerationError("process coupling-order coverage is not a mapping")
         limits = {str(name): int(value) for name, value in limits_payload.items()}
-        selection = self._process_selection
         union = compile_generic_dag(
             process.expanded.process_ir,
             model=model,
             color_plan=parent.color_plan,
             max_color_sectors=None,
-            reference_color_order=selection.reference_color_order,
+            # The plan already starts with the reference sector.
+            reference_color_order=None,
             selected_color_sector_ids=None,
             max_coupling_orders=limits or None,
             max_quark_pairs=self._max_quark_pairs,
@@ -9714,6 +11500,20 @@ def _select_color_ready_processes(
         detail = "; ".join(color_plan.diagnostics) or "no color sectors"
         rejected.append(f"{process.process}: {detail}")
     return tuple(selected), tuple(rejected)
+
+
+# The recurrence lowering's refusal of an LC topology replay that maps a
+# resolved helicity of the materialized sector outside the retained
+# source-state coverage (``recurrence/direct_lowering.rs``): the permuted
+# helicity support leaves the materialized one.
+_RECURRENCE_REPLAY_OPEN_SUPPORT = re.compile(
+    r"replay target \d+ maps resolved helicity \d+ outside retained "
+    r"source-state coverage"
+)
+
+
+def _recurrence_replay_opens_helicity_support(error: BaseException) -> bool:
+    return _RECURRENCE_REPLAY_OPEN_SUPPORT.search(str(error)) is not None
 
 
 def _expanded_name(base: str, index: int, count: int) -> str:

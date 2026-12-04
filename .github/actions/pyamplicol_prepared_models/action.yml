@@ -1,8 +1,8 @@
 name: pyAmpliCol prepared models
 description: >
   Put the prepared-model packs into the pyamplicol source tree. They are not
-  tracked in Git: the archive of the matching (else latest) MadGraph release is
-  downloaded and validated against this source tree; when it is stale, the packs
+  tracked in Git: the archive of the release of this pyamplicol version (else
+  the latest one) is downloaded and validated against this source tree; when it is stale, the packs
   are regenerated on this runner (bootstrap wheel + produce, about ten minutes).
   Either way the archive ends up at pyamplicol/.artifacts/prepared-models/ for
   jobs that publish or reuse it. Needs Python 3.11+ and, for a regeneration,
@@ -25,11 +25,21 @@ runs:
         archive_dir=.artifacts/prepared-models
         tool=tools/release/prepared_models_archive.py
         check='import sys; from pathlib import Path; sys.path.insert(0, "build_backend"); from prepared_models import stage_packaged_prepared_models as s; s(Path("."), "release")'
-        if python "$tool" fetch --version "$(sed -n 's/^version *= *//p' ../VERSION)" \
+        version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+        if python "$tool" fetch --version "$version" \
               --output "$archive_dir" && python -I -c "$check"; then
           echo "regenerated=false" >> "$GITHUB_OUTPUT"
         else
           echo "::notice::The released prepared models are stale for this source tree; regenerating them."
+          if [ "$RUNNER_OS" = Linux ]; then
+            # One Cargo job on the 16 GB Linux runners: the parallel build
+            # compiles rusticol-python and rusticol-loop-python at the same
+            # time and peaked at 15.1 GiB; runners were lost at about 68
+            # minutes into such builds. Serial: 6.6 GiB, 1.9 times as long.
+            export PYAMPLICOL_BUILD_JOBS=1
+            echo "Runner resources before the regeneration:"
+            { free -h; swapon --show; df -h / /mnt; nproc; } || true
+          fi
           rustup toolchain install "$(sed -n 's/^channel *= *"\(.*\)"/\1/p' rust-toolchain.toml)" --profile minimal
           python -m pip install "maturin==1.15.0" "packaging==26.3"
           PYAMPLICOL_BUILD_MODE=release python "$tool" regenerate --work .artifacts/prepared-models-work

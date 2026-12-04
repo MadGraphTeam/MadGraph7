@@ -3,6 +3,7 @@
 //! Bounded parsing and semantic validation for recurrence execution manifests.
 
 use crate::engine::{
+    LINE_TRACE_COLOR_SECTORS_CAPABILITY, QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY,
     RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY,
     RECURRENCE_HELICITY_SELECTOR_COMPANION_RUNTIME_CAPABILITY,
     RECURRENCE_PATTERN_RESOLVED_COMPANION_RUNTIME_CAPABILITY,
@@ -41,6 +42,11 @@ pub(super) const RECURRENCE_PRIMARY_LOCAL_COLOR_VIEW: &str = "primary-local-colo
 pub(super) const RECURRENCE_SELECTOR_LOCAL_COLOR_VIEW: &str = "selector-local-color-view-v1";
 /// `recurrence_summary.lanes` of a selector-only full-colour process.
 pub(super) const RECURRENCE_SELECTOR_ONLY_LANES: &str = "helicity-selector-only";
+/// The companion's view of a primary reducer that keeps only the
+/// (sector, helicity) groups with diagrams: expanded storage with several
+/// helicity components, one local group per active owner sector.
+pub(super) const RECURRENCE_PRIMARY_SPARSE_LOCAL_COLOR_VIEW: &str =
+    "primary-sparse-local-color-view-v1";
 pub(super) const RECURRENCE_COLOR_CONTRACTION_PATH: &str = "recurrence-color.bin";
 pub(super) const RECURRENCE_KERNEL_PACK_MANIFEST_PATH: &str = "model/eager-kernel-pack.json";
 pub(super) const RECURRENCE_KERNEL_PAYLOAD_ROOT: &str = "model/eager-kernels";
@@ -834,6 +840,9 @@ impl RecurrenceExecutionManifest {
             .helicity_selector_companion
             .as_ref()
             .is_some_and(|companion| companion.pattern_resolution.is_some());
+        let qed_order_weighted = super::is_qed_order_weighted_policy(Some(
+            self.runtime_metadata.normalization.coupling_policy.as_str(),
+        ));
         validate_capabilities(
             &self.required_runtime_capabilities,
             &self.color_accuracy,
@@ -841,6 +850,7 @@ impl RecurrenceExecutionManifest {
             has_helicity_selector_companion,
             selector_only,
             pattern_resolved_companion,
+            qed_order_weighted,
             "recurrence execution manifest",
         )?;
         validate_capabilities(
@@ -850,6 +860,7 @@ impl RecurrenceExecutionManifest {
             has_helicity_selector_companion,
             selector_only,
             pattern_resolved_companion,
+            qed_order_weighted,
             "outer recurrence process",
         )?;
         let crossing = |capabilities: &[String]| {
@@ -916,6 +927,7 @@ impl RecurrenceExecutionManifest {
             has_helicity_selector_companion,
             selector_only: false,
             pattern_resolved_companion,
+            qed_order_weighted,
             role: RecurrencePlanRole::Primary,
         })?;
         self.recurrence_summary.validate()?;
@@ -1026,6 +1038,7 @@ struct RecurrencePlanValidation<'a> {
     has_helicity_selector_companion: bool,
     selector_only: bool,
     pattern_resolved_companion: bool,
+    qed_order_weighted: bool,
     role: RecurrencePlanRole,
 }
 
@@ -1056,6 +1069,7 @@ impl RecurrencePlanSummary {
             has_helicity_selector_companion,
             selector_only,
             pattern_resolved_companion,
+            qed_order_weighted,
             role,
         } = validation;
         if self.kind != RECURRENCE_RUNTIME_KIND {
@@ -1098,6 +1112,7 @@ impl RecurrencePlanSummary {
             has_helicity_selector_companion,
             selector_only,
             pattern_resolved_companion,
+            qed_order_weighted,
             "nested recurrence plan",
         )?;
         if self.helicity_dispatch.is_some() != (role == RecurrencePlanRole::HelicitySelector) {
@@ -1226,6 +1241,13 @@ impl RecurrenceHelicitySelectorCompanionManifest {
             has_helicity_selector_companion: true,
             selector_only: primary_plan.is_none(),
             pattern_resolved_companion: self.pattern_resolution.is_some(),
+            qed_order_weighted: super::is_qed_order_weighted_policy(Some(
+                primary
+                    .runtime_metadata
+                    .normalization
+                    .coupling_policy
+                    .as_str(),
+            )),
             role: RecurrencePlanRole::HelicitySelector,
         })?;
 
@@ -1254,12 +1276,28 @@ impl RecurrenceHelicitySelectorCompanionManifest {
                 u64::from(resolution.pattern_count)
             }
         };
+        // A certified zero colour flow keeps one selector destination without
+        // closure rows. The primary contracted plan, over the block-order
+        // replicas of these owner sectors, certifies zero flows exactly when
+        // this plan does and leaves them out of its local colour groups.
+        let zero_flow_count = |summary: &RecurrenceInspectionSummary| {
+            summary
+                .structural_zero_physical_sector_certificate
+                .as_ref()
+                .map_or(0, |certificate| {
+                    certificate.certified_structural_zero_sector_count
+                })
+        };
         if inspection.lc_flow_layout != RecurrenceLcFlowLayout::AllFlowUnion
             || schedule.replay_target_count != 0
             || schedule.amplitude_destination_count == 0
             || schedule.amplitude_destination_count < inspection.sector_count
             || schedule.amplitude_destination_count
                 > inspection.sector_count.saturating_mul(patterns_per_owner)
+            || primary_plan.is_some_and(|plan| {
+                (zero_flow_count(inspection) == 0)
+                    != (zero_flow_count(&plan.inspection_summary) == 0)
+            })
             || self.plan.process_binding.remap.physical_sector_ids.len() as u64
                 != inspection.sector_count
         {
@@ -1370,7 +1408,9 @@ impl RecurrenceHelicitySelectorColorView {
         } else {
             ("primary", RECURRENCE_PRIMARY_LOCAL_COLOR_VIEW)
         };
-        if self.source != source || self.view != view {
+        // Only a primary view can be sparse.
+        let sparse = !selector_only && self.view == RECURRENCE_PRIMARY_SPARSE_LOCAL_COLOR_VIEW;
+        if self.source != source || !(sparse || self.view == view) {
             return Err(RusticolError::compatibility(
                 "unsupported recurrence helicity-selector color view",
             ));
@@ -1401,11 +1441,36 @@ impl RecurrenceHelicitySelectorColorView {
                 )
                 | ("convolution-kernels", Some("symmetric-group-fourier"))
         );
+        // One local group per physical owner sector but the certified zero
+        // colour flows.
+        let expected_local_groups = selector_inspection.sector_count.checked_sub(
+            selector_inspection
+                .structural_zero_physical_sector_certificate
+                .as_ref()
+                .map_or(0, |certificate| {
+                    certificate.certified_structural_zero_sector_count
+                }),
+        );
+        if sparse {
+            // Expanded storage with several helicity components whose
+            // per-sector blocks need not be complete.
+            if primary.storage != "expanded"
+                || factorization_kind.is_some()
+                || primary.component_count < 2
+                || primary.group_count < primary.active_sector_count
+                || Some(primary.active_sector_count) != expected_local_groups
+            {
+                return Err(RusticolError::integrity(
+                    "recurrence helicity-selector sparse primary local-color view does not match its reducer",
+                ));
+            }
+            return Ok(());
+        }
         if !supported_reducer
             || (primary.storage == "expanded" && primary.component_count != 1)
             || primary.component_count == 0
             || !primary.group_count.is_multiple_of(primary.component_count)
-            || primary.group_count / primary.component_count != selector_inspection.sector_count
+            || Some(primary.group_count / primary.component_count) != expected_local_groups
         {
             return Err(RusticolError::integrity(
                 "recurrence helicity-selector primary local-color group shape or reducer mode is incompatible",
@@ -1712,9 +1777,23 @@ impl RecurrenceInspectionSummary {
                     "contracted recurrence inspection omitted its structural-zero physical-sector certificate",
                 ));
             }
+            // Topology-replay and all-flow plans carry one only to certify
+            // their zero colour flows.
+            (Some(certificate), layout)
+                if certificate.certified_structural_zero_sector_count > 0 =>
+            {
+                // An all-flow program selects source helicities at runtime and
+                // resolves none.
+                let resolved_helicity_count = if layout == RecurrenceLcFlowLayout::AllFlowUnion {
+                    0
+                } else {
+                    self.schedule.resolved_helicity_count
+                };
+                certificate.validate(self.sector_count, resolved_helicity_count)?;
+            }
             (Some(_), _) => {
                 return Err(RusticolError::integrity(
-                    "structural-zero physical-sector certificate is restricted to contracted recurrence",
+                    "a non-contracted structural-zero physical-sector certificate certifies no zero colour flow",
                 ));
             }
             (None, _) => {}
@@ -3410,6 +3489,7 @@ fn validate_capabilities(
     has_helicity_selector_companion: bool,
     selector_only: bool,
     pattern_resolved_companion: bool,
+    qed_order_weighted: bool,
     context: &str,
 ) -> RusticolResult<()> {
     let color_capability = match color_accuracy {
@@ -3440,6 +3520,18 @@ fn validate_capabilities(
         {
             expected.push(RECURRENCE_COMPANION_CROSSING_RUNTIME_CAPABILITY);
         }
+    }
+    if qed_order_weighted {
+        expected.push(QED_ORDER_WEIGHTED_COUPLINGS_CAPABILITY);
+    }
+    // Whether the plan holds a lines-and-traces sector is known only once the
+    // plan is decoded; the loader then requires the declaration exactly when
+    // the plan carries its line-trace section (`recurrence_load`).
+    if capabilities
+        .iter()
+        .any(|capability| capability == LINE_TRACE_COLOR_SECTORS_CAPABILITY)
+    {
+        expected.push(LINE_TRACE_COLOR_SECTORS_CAPABILITY);
     }
     expected.sort_unstable();
     if capabilities.iter().map(String::as_str).collect::<Vec<_>>() != expected {
@@ -4256,6 +4348,7 @@ pub(super) mod tests {
                 true,
                 selector_only,
                 pattern_resolved,
+                false,
                 "test",
             )
         };

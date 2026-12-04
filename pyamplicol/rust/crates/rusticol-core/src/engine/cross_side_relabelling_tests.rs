@@ -71,6 +71,8 @@ fn compiled_runtime(
         correlated: None,
         flavour_union_assignments: Some(assignments.into()),
         flavour_union_relabelling: Some(Box::new(relabelling)),
+        compiled_amplitude_orders: None,
+        specialization_guards: Default::default(),
         process_group: None,
     }
 }

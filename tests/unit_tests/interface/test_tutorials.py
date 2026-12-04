@@ -24,6 +24,7 @@ what makes that safe.
 from __future__ import absolute_import
 
 import json
+import os
 import logging
 import re
 import sys
@@ -89,6 +90,8 @@ class _TutorialTestCase(unittest.TestCase):
         import madgraph.interface.extended_cmd as extended_cmd
 
         extended_cmd.question_hint = None
+        extended_cmd.question_progress = None
+        extended_cmd.question_gate = None
         extended_cmd.suppress_timeout = False
 
     def run_lines(self, tutorial_name, lines):
@@ -332,7 +335,7 @@ class TestOrdering(_TutorialTestCase):
         """
 
         session = TutorialSession(self._tutorial('sequence'))
-        self.assertEqual(session.step_for('generate p p > t t~')[1].text, 'FIRST')
+        self.assertEqual(session.step_for('generate p p > e+ ve')[1].text, 'FIRST')
         session.advance(0)
         self.assertEqual(session.step_for('output PROC')[1].text, 'SECOND')
         session.advance(1)
@@ -1749,7 +1752,8 @@ class TestMenuSections(unittest.TestCase):
         is not basic' -- which is what it used to collect by default."""
 
         self.assertEqual(sorted(self.named('advanced')[0]),
-                         ['bsm', 'decays', 'madloop', 'model', 'syntax'])
+                         ['bsm', 'decays', 'gridpack', 'madloop', 'mlm',
+                          'model', 'syntax'])
 
     def test_exercises_is_its_own_section(self):
         self.assertIn('exercises', self.named('exercises')[0])
@@ -2621,6 +2625,85 @@ class TutorialGateTest(unittest.TestCase):
         self.assertEqual(found[0], 1)
 
 
+class LoInstallFailureTest(unittest.TestCase):
+    """`install madspace` which fails must not take `lo` on to "madspace is
+    in place" (issue #198: pip missing, and the tutorial carried on)."""
+
+    def _run(self, installed, failed, bootstrap_works=True):
+        """The lo intro, then `install madspace`; (index, last message).
+
+        `installed` is what bootstrap reports once the command has run;
+        bootstrap_works=False makes it unimportable from then on.
+        """
+
+        import types
+        import madgraph.interface.tutorials.lo as lo_module
+
+        captured = []
+
+        class _Handler(logging.Handler):
+            def emit(self, record):
+                captured.append(record.getMessage())
+
+        state = {'installed': False, 'works': True}
+        fake = types.SimpleNamespace(
+            madspace_is_installed=lambda: state['installed'])
+
+        logger = logging.getLogger('tutorial')
+        saved = (logger.handlers, logger.propagate, logger.level)
+        original = lo_module._mg7_bootstrap
+        logger.handlers = [_Handler()]
+        logger.propagate = False
+        logger.setLevel(logging.INFO)
+        interface = _Recording()
+        try:
+            lo_module._mg7_bootstrap = (
+                lambda: fake if state['works'] else None)
+            tutorial_mixin.attach(interface, tutorials.start('lo'))
+            interface.postcmd(None, 'tutorial lo')
+            state['installed'] = installed
+            state['works'] = bootstrap_works
+            if failed:
+                # what onecmd does when do_install raises
+                interface.notify_failed_command('install madspace')
+            interface.postcmd(None, 'install madspace')
+            return interface._tutorial_session.index, captured[-1]
+        finally:
+            lo_module._mg7_bootstrap = original
+            (logger.handlers, logger.propagate, logger.level) = saved
+            tutorial_mixin.detach(interface)
+
+    def test_a_failed_install_stays_and_says_why(self):
+        import madgraph.interface.tutorials.lo as lo_module
+
+        index, text = self._run(installed=False, failed=True)
+        self.assertEqual(index, 0)
+        self.assertIn('did not run', text)
+        self.assertNotIn('madspace is in place', text)
+        self.assertIn(lo_module.INSTALL_FAILED.strip().splitlines()[0], text)
+
+    def test_an_install_which_left_nothing_is_refused(self):
+        """`install madspace --help` exits 0 and installs nothing."""
+
+        index, text = self._run(installed=False, failed=False)
+        self.assertEqual(index, 0)
+        self.assertIn('not in place yet', text)
+
+    def test_a_real_install_moves_on(self):
+        index, text = self._run(installed=True, failed=False)
+        self.assertEqual(index, 1)
+        self.assertIn('madspace is in place', text)
+
+    def test_a_check_which_cannot_run_does_not_hold_the_lesson(self):
+        """No bootstrap to ask: the gate lets the step through rather than
+        claim madspace is missing after an install that worked."""
+
+        index, text = self._run(installed=False, failed=False,
+                                bootstrap_works=False)
+        self.assertEqual(index, 1)
+        self.assertNotIn('not in place yet', text)
+
+
 class BsmInterferenceDetourTest(_TutorialTestCase):
     """The pure-interference lesson is a side quest, not a step of the line.
 
@@ -2975,3 +3058,805 @@ class DisplayModellistTest(unittest.TestCase):
         interface.check_display(['modellist'])      # does not raise
         self.assertRaises(madgraph.InvalidCmd,
                           interface.check_display, ['particles'])
+
+
+class GridpackSubprocessGateTest(unittest.TestCase):
+    """The gridpack tutorial needs two subprocesses or more: its cluster half
+    trains one job per subprocess, and a single one runs nothing in parallel.
+    The lesson after `generate` names the reader's own subprocesses."""
+
+    class _Process(object):
+
+        def __init__(self, name):
+            self.name = name
+
+        def base_string(self):
+            return self.name
+
+        def get(self, key):
+            return {'legs': []}[key]
+
+    class _Amplitude(object):
+        """`name`, or (`name`, [crossings recorded on it])."""
+
+        def __init__(self, name):
+            name, crossed = name if isinstance(name, tuple) else (name, [])
+            Process = GridpackSubprocessGateTest._Process
+            self.process = Process(name)
+            # as MultiProcess records them: (process, base_perm, cross_perm)
+            self.crossed = [(Process(c), None, None) for c in crossed]
+
+        def get(self, key):
+            return {'process': self.process, 'decay_chains': [],
+                    'crossed_processes': self.crossed,
+                    'diagrams': [1]}[key]
+
+        def get_number_of_diagrams(self):
+            return 1
+
+    def _run(self, names, line):
+        """The gridpack intro, then `line` with `names` generated."""
+
+        captured = []
+
+        class _Handler(logging.Handler):
+            def emit(self, record):
+                captured.append(record.getMessage())
+
+        logger = logging.getLogger('tutorial')
+        saved = (logger.handlers, logger.propagate, logger.level)
+        logger.handlers = [_Handler()]
+        logger.propagate = False
+        logger.setLevel(logging.INFO)
+        try:
+            interface = _Recording()
+            interface._curr_model = None
+            interface._curr_amps = []
+            tutorial_mixin.attach(interface, tutorials.start('gridpack'))
+            interface.postcmd(None, 'tutorial gridpack')
+            interface._curr_amps = [self._Amplitude(n) for n in names]
+            interface.postcmd(None, line)
+            # the code spans back to the backticks they were written with
+            text = re.sub(r'\$GREEN(.*?)\$_RESET', r'`\1`', captured[-1])
+            return interface._tutorial_session.index, text
+        finally:
+            (logger.handlers, logger.propagate, logger.level) = saved
+
+    def test_a_single_subprocess_is_refused(self):
+        index, text = self._run(['e+ e- > t t~'], 'generate e+ e- > t t~')
+        self.assertEqual(index, 0)
+        self.assertIn('a single subprocess, `e+ e- > t t~`', text)
+        self.assertIn('generate p p > t t~', text)
+        self.assertNotIn('output', text)
+
+    def test_two_subprocesses_are_named(self):
+        index, text = self._run(['g g > t t~', 'Q Qx > t t~'],
+                                'generate p p > t t~')
+        self.assertEqual(index, 1)
+        self.assertIn('Remember the two subprocesses', text)
+        self.assertIn('`g g > t t~`', text)
+        self.assertIn('`Q Qx > t t~`', text)
+        # no crossing here: nothing to say about it
+        self.assertNotIn('Crossing', text)
+        # the merged label is explained (no model here: the fallback words)
+        self.assertIn('`Q` stands for the light quarks', text)
+        self.assertIn('output', text)
+
+    def test_no_merged_label_no_explanation(self):
+        index, text = self._run(['g g > t t~', 'u u~ > t t~'],
+                                'generate g g > t t~ ; add process ...')
+        self.assertEqual(index, 1)
+        self.assertNotIn('stands for', text)
+
+    def test_the_readers_own_process_is_named(self):
+        names = ['g g > z z', 'Q Qx > z z', 'g Q > z z Q']
+        index, text = self._run(names, 'generate p p > z z j')
+        self.assertEqual(index, 1)
+        self.assertIn('Remember the three subprocesses', text)
+        for name in names:
+            self.assertIn('`%s`' % name, text)
+        self.assertNotIn('t t~', text)
+
+    def test_crossings_count_and_are_named(self):
+        """`p p > z j` is one amplitude, `g Q > z Q`, with its crossings
+        recorded on it.  They are three subprocesses of the output -- the beam
+        swaps fold into their mirrors -- so the gate lets it through."""
+
+        crossed = ('g Q > z Q', ['g Qx > z Qx', 'Q Qx > z g',
+                                 'Qx g > z Qx', 'Qx Q > z g'])
+        index, text = self._run([crossed], 'generate p p > z j')
+        self.assertEqual(index, 1)
+        self.assertIn('Remember the three subprocesses', text)
+        self.assertIn('Crossing symmetry is on', text)
+        self.assertIn('`g Qx > z Qx`, `Q Qx > z g`  from `g Q > z Q`', text)
+        self.assertNotIn('Qx g >', text)
+
+    def test_it_sits_with_the_validated_tutorials(self):
+        tutorial = tutorials.get('gridpack')
+        self.assertEqual(tutorial.section, 'advanced')
+        self.assertFalse(tutorial.ai_generated)
+
+    def test_run_mode_is_an_optional_step_at_the_card_question(self):
+        """`help run_mode` at the gridpack card question gets the advice on
+        which mode to pick; the lesson itself does not list the modes."""
+
+        step = tutorials.get('gridpack').steps[2]
+        self.assertIn('help run_mode', step.question_hint)
+        advice = step.question_progress(None, 'help run_mode')
+        for mode in ('minimal', 'fix_max_weight', 'regular'):
+            self.assertIn(mode, advice)
+        self.assertNotIn('fix_max_weight', step.text(None))
+
+    def test_enter_waits_for_save_gridpack(self):
+        """The first launch may not close its card question until
+        save_gridpack is true; the advice follows the card as it is."""
+
+        import madgraph.interface.extended_cmd as extended_cmd
+        import madgraph.interface.tutorials.gridpack as gridpack
+
+        class _Question(object):
+            def __init__(self, on):
+                self.run_card = {'gridpack.save_gridpack': on}
+
+        step = tutorials.get('gridpack').steps[2]
+        saved = extended_cmd.active_question
+        try:
+            extended_cmd.active_question = _Question(False)
+            self.assertIn('save_gridpack', step.question_gate(None, ''))
+            self.assertIn('set save_gridpack true',
+                          step.question_progress(None, 'help run_mode'))
+            extended_cmd.active_question = _Question(True)
+            self.assertIsNone(step.question_gate(None, ''))
+            advice = step.question_progress(None, 'help run_mode')
+            self.assertIn('is true', advice)
+            self.assertNotIn('set save_gridpack true', advice)
+            # a question with no such parameter (a yes/no one) is never held
+            extended_cmd.active_question = object()
+            self.assertIsNone(step.question_gate(None, ''))
+        finally:
+            extended_cmd.active_question = saved
+
+    def test_a_refused_closing_answer_keeps_the_question_open(self):
+        """precmd turns a closing answer the gate refuses into the no-op
+        tutorial_wait; any other answer, or no gate, goes through."""
+
+        import madgraph.interface.extended_cmd as extended_cmd
+
+        question = extended_cmd.SmartQuestion('Q', allow_arg=['0', 'done'])
+        try:
+            extended_cmd.question_gate = lambda line: 'not yet'
+            self.assertEqual(question.precmd(''), 'tutorial_wait')
+            self.assertEqual(question.precmd('done'), 'tutorial_wait')
+            self.assertEqual(question.precmd('set events 10'), 'set events 10')
+            # every spelling that closes the question is refused too
+            for closing in ('Done', 'DONE', ' 0 ', 'auto',
+                            'set events 10; done'):
+                self.assertEqual(question.precmd(closing), 'tutorial_wait')
+            self.assertEqual(question.precmd('done; set events 10'),
+                             'done; set events 10')
+            question.do_tutorial_wait('')
+            self.assertEqual(question.lastcmd, 'set events 10; done')
+            question.precmd('done')
+            question.do_tutorial_wait('')
+            self.assertEqual(question.lastcmd, 'done')
+            extended_cmd.question_gate = lambda line: None
+            self.assertEqual(question.precmd('done'), 'done')
+            extended_cmd.question_gate = lambda line: 1 / 0
+            self.assertEqual(question.precmd('done'), 'done')
+        finally:
+            extended_cmd.question_gate = None
+
+    def test_commands_before_a_gated_closing_answer_run_first(self):
+        """`set ...; done`: the commands before the closing answer run (and
+        reach the history) before the gate judges it, so a gate waiting for
+        that very setting lets the question close, and a refusal keeps them."""
+
+        import madgraph.interface.extended_cmd as extended_cmd
+
+        class Question(extended_cmd.SmartQuestion):
+            def do_set(self, line):
+                self.settings.append(line)
+
+        class Mother(object):
+            def __init__(self):
+                self.history = []
+
+        mother = Mother()
+        question = Question('Q', allow_arg=['0', 'done'],
+                            mother_interface=mother)
+        question.settings = []
+        try:
+            extended_cmd.question_gate = lambda line: (
+                None if 'save_gridpack true' in question.settings
+                else 'set save_gridpack true first')
+            self.assertEqual(question.precmd('set nevents 10 ; done'),
+                             'tutorial_wait')
+            self.assertEqual(question.settings, ['nevents 10'])
+            self.assertEqual(question.precmd(
+                'set nevents 20; set save_gridpack true; Done'), 'Done')
+            self.assertEqual(question.settings, ['nevents 10', 'nevents 20',
+                                                 'save_gridpack true'])
+            self.assertEqual(mother.history,
+                             ['set nevents 10', 'set nevents 20',
+                              'set save_gridpack true', 'Done'])
+        finally:
+            extended_cmd.question_gate = None
+
+    def test_parallel_jobs_advice_follows_the_machine(self):
+        """The cluster card question advises as many parallel jobs as the
+        run ever has at once, and the cores each one then gets."""
+
+        import madgraph.interface.tutorials.gridpack as gridpack
+
+        saved = gridpack._cores_here
+        try:
+            gridpack._cores_here = lambda: 16
+            hint = tutorials.get('gridpack').steps[7].question_hint(None)
+            # two training jobs, 10000 / 2500 = 4 generation jobs
+            self.assertIn('set cluster.parallel_jobs 4', hint)
+            self.assertIn('gives each of them 4 cores', hint)
+            self.assertIn('the 16 cores', hint)
+            gridpack._cores_here = lambda: 2
+            hint = tutorials.get('gridpack').steps[7].question_hint(None)
+            self.assertIn('set cluster.parallel_jobs 2', hint)
+            self.assertIn('gives each of them 1 core.', hint)
+        finally:
+            gridpack._cores_here = saved
+
+    def test_two_gridpack_jobs_in_parallel(self):
+        import madgraph.interface.tutorials.gridpack as gridpack
+        command = gridpack._run_parallel()
+        self.assertTrue(command.startswith('shell '))
+        self.assertEqual(command.count('bin/generate_events'), 2)
+        self.assertIn('--seed 42', command)
+        self.assertIn('--seed 43', command)
+        self.assertIn('--output_dir JOB_1', command)
+        self.assertIn('--output_dir JOB_2', command)
+        self.assertIn('--cpu_thread_pool_size %d' % gridpack._half_cores(),
+                      command)
+        # `;` would split the line at the MG7 prompt
+        self.assertTrue(command.endswith('& wait'))
+        self.assertNotIn(';', command)
+        # the lesson that follows reads the two jobs back
+        later = tutorials.get('gridpack').steps[5].text(None)
+        self.assertIn('JOB_1/events.lhe.gz', later)
+        self.assertIn('JOB_2/events.lhe.gz', later)
+
+    def _madspin_question(self, madspin, save_gridpack):
+        class _Question(object):
+            def __init__(self):
+                self.switch = {'madspin': madspin}
+                self.run_card = {'gridpack.save_gridpack': save_gridpack}
+        return _Question()
+
+    def test_decays_in_the_gridpack_come_before_cluster_mode(self):
+        steps = tutorials.get('gridpack').steps
+        self.assertEqual([step.key for step in steps[5:9]],
+                         ['shell', 'launch', 'shell', 'launch'])
+        self.assertIn('decay its events', steps[5].text(None))
+        self.assertIn('madspin/ms_dir/', steps[6].text(None))
+        self.assertIn('without MadGraph and without a compiler', steps[6].text(None))
+        decayed = steps[7].text(None)
+        for option in ('--no_madspin', '--keep_undecayed', '--seed'):
+            self.assertIn(option, decayed)
+        self.assertIn('cluster mode', decayed)
+        self.assertIn('set cluster enable', steps[7].question_hint(None))
+        # MadSpin is no longer something to run after a cluster run
+        final = steps[-1].text(None)
+        self.assertNotIn('Run the shower, MadSpin', final)
+        self.assertIn('each generation job decays its own events', final)
+
+    def test_madspin_card_question_hint(self):
+        import madgraph.interface.tutorials.gridpack as gridpack
+        hint = tutorials.get('gridpack').steps[5].question_hint(None)
+        for line in ('madspin=ON', 'decay t > w+ b, w+ > l+ vl',
+                     'decay t~ > w- b~, w- > l- vl~', 'set save_gridpack true',
+                     'madspin_card.dat'):
+            self.assertIn(line, hint)
+        saved = gridpack._subprocesses
+        try:
+            gridpack._subprocesses = lambda interface: ['Q Qx > z g', 'g Q > z Q']
+            hint = tutorials.get('gridpack').steps[5].question_hint(None)
+            self.assertNotIn('decay t > w+ b', hint)
+            self.assertIn('decay z > l+ l-', hint)
+        finally:
+            gridpack._subprocesses = saved
+
+    def test_enter_waits_for_madspin_and_save_gridpack(self):
+        import madgraph.interface.extended_cmd as extended_cmd
+        step = tutorials.get('gridpack').steps[5]
+        saved = extended_cmd.active_question
+        try:
+            extended_cmd.active_question = self._madspin_question('OFF', True)
+            self.assertIn('madspin=ON', step.question_gate(None, ''))
+            self.assertIn('madspin=ON', step.question_progress(
+                None, 'decay t > w+ b, w+ > l+ vl'))
+            extended_cmd.active_question = self._madspin_question('ON', False)
+            self.assertIn('save_gridpack', step.question_gate(None, ''))
+            self.assertIn('MadSpin is on', step.question_progress(None, 'madspin=ON'))
+            self.assertIn('set save_gridpack true',
+                          step.question_progress(None, 'madspin=ON'))
+            extended_cmd.active_question = self._madspin_question('ON', True)
+            self.assertIsNone(step.question_gate(None, ''))
+            self.assertIn('Press Enter', step.question_progress(
+                None, 'set save_gridpack true'))
+            self.assertIn('`madspin_card.dat` now decays t', step.question_progress(
+                None, 'decay t > w+ b, w+ > l+ vl'))
+            # a question with neither (a yes/no one) is never held
+            extended_cmd.active_question = object()
+            self.assertIsNone(step.question_gate(None, ''))
+        finally:
+            extended_cmd.active_question = saved
+
+    def test_latest_run_is_the_last_one_made(self):
+        """Not the last one modified: the info.json of a run is written again
+        when a later launch of the same session ends."""
+        import os
+        import shutil
+        import tempfile
+        import madgraph.interface.tutorials.gridpack as gridpack
+        path = tempfile.mkdtemp(prefix='tutorial_runs_')
+        try:
+            for name in ('run_01', 'run_02', 'run_10'):
+                os.makedirs(os.path.join(path, 'Events', name))
+            os.utime(os.path.join(path, 'Events', 'run_10'), (1, 1))
+
+            class _Interface(object):
+                _done_export = (path, 'mg7')
+            self.assertEqual(gridpack._latest_run(_Interface()),
+                             os.path.join(path, 'Events', 'run_10'))
+        finally:
+            shutil.rmtree(path, ignore_errors=True)
+
+    def test_decayed_events_are_shown_first(self):
+        import gzip
+        import os
+        import shutil
+        import tempfile
+        import madgraph.interface.tutorials.gridpack as gridpack
+        path = tempfile.mkdtemp(prefix='tutorial_decayed_')
+        try:
+            for name in ('events.lhe.gz', 'events_decayed.lhe.gz'):
+                with gzip.open(os.path.join(path, name), 'wt') as f:
+                    f.write('<LesHouchesEvents>\n<init>\n2212 2212 1 1 0 0 0 0 4 1\n'
+                            '1.7e+01 1e-01 1.7e+01 1\n</init>\n')
+            self.assertEqual(gridpack._events_in(path),
+                             os.path.join(path, 'events_decayed.lhe.gz'))
+            self.assertIn('17.00 pb', gridpack._decayed_result(path))
+            self.assertEqual(gridpack._decayed_result(os.path.join(path, 'no')), '')
+        finally:
+            shutil.rmtree(path, ignore_errors=True)
+
+
+class TutorialRunFilesTest(unittest.TestCase):
+    """The paths the gridpack and MLM lessons print follow what the run
+    really left on disk."""
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        self.run = os.path.join(self.dir, 'Events', 'run_01')
+        os.makedirs(self.run)
+        self.interface = type('Interface', (), {
+            '_done_export': (self.dir, 'madevent'),
+            'options': {'pythia8_path': '/opt/pythia8'}})()
+
+    def test_compressed_gridpack_commands_use_the_unpacked_directory(self):
+        """With `compress` on, the run leaves gridpack.tar.gz: the lesson
+        says how to unpack it, and every command runs the unpacked
+        directory, never a path inside the archive."""
+
+        import madgraph.interface.tutorials.gridpack as gridpack
+
+        open(os.path.join(self.run, 'gridpack.tar.gz'), 'w').close()
+        unpacked = os.path.join(self.run, 'gridpack')
+        self.assertIn('tar xzf', gridpack._gridpack_found(self.interface))
+        for text in (gridpack._run_gridpack(self.interface),
+                     gridpack._run_parallel(self.interface),
+                     gridpack._grid_run_card(self.interface),
+                     gridpack._gridpack_events(self.interface)):
+            self.assertNotIn('.tar.gz', text)
+            self.assertIn(gridpack._shown(unpacked), text)
+
+    def test_mlm_plot_missing_after_a_finished_shower(self):
+        """A shower that finished without a DJR plot (no matplotlib, no
+        gnuplot) is not reported as a failed shower, and the lesson does not
+        offer to open a file that does not exist."""
+
+        import madgraph.interface.tutorials.mlm as mlm
+
+        # nothing of the shower in the run: it was off, not failed
+        never = mlm._plots_found(self.interface)
+        self.assertIn('did not run', never)
+        self.assertIn('shower=Pythia8', never)
+        self.assertNotIn('PY8_parallelization', never)
+
+        os.makedirs(os.path.join(self.run, 'PY8_parallelization'))
+        failed = mlm._plots_found(self.interface)
+        self.assertIn('did not finish', failed)
+
+        open(os.path.join(self.run, 'tag_1_djrs.dat'), 'w').close()
+        text = mlm._plots_found(self.interface)
+        self.assertNotIn('did not finish', text)
+        self.assertIn('could not draw', text)
+        self.assertIn('tag_1_djrs.dat', text)
+        step = [s for s in tutorials.get('mlm').steps
+                if s.title == 'the shower and the merging'][0]
+        self.assertNotIn(mlm.DJR_PLOT, step.text(self.interface))
+
+        plots = os.path.join(self.dir, 'HTML', 'run_01', 'tag_1_PY8_plots')
+        os.makedirs(plots)
+        open(os.path.join(plots, mlm.DJR_PLOT), 'w').close()
+        text = mlm._plots_found(self.interface)
+        self.assertIn('differential jet rates', text)
+        self.assertIn(mlm.DJR_PLOT, step.text(self.interface))
+
+    def test_mlm_launch_waits_for_pythia8(self):
+        """Without Pythia8 the MLM lesson offers the install, keeps the card
+        question open (the run could not shower), and after a parton-level
+        run says why there is no plot."""
+
+        import madgraph.interface.tutorials.mlm as mlm
+
+        steps = tutorials.get('mlm').steps
+        install = [s for s in steps if s.title == 'install Pythia8'][0]
+        self.assertEqual(install.entry, 'install pythia8')
+        # from the welcome, `install pythia8` takes the detour and
+        # `generate` goes straight on
+        session = TutorialSession(tutorials.get('mlm'))
+        session.advance(0)
+        self.assertIs(session.step_for('install pythia8')[1], install)
+        self.assertEqual(session.step_for('generate p p > e+ ve')[1].title,
+                         'the sample without a jet')
+        # `skip N` in the version-mismatch advice lands on the launch step
+        self.assertEqual(steps[mlm._launch_step_number() - 1].title,
+                         'the MLM settings')
+        settings = [s for s in steps if s.title == 'the MLM settings'][0]
+
+        self.assertIsNone(settings.question_gate(self.interface, ''))
+        self.assertIn('already selected',
+                      settings.question_hint(self.interface))
+        self.assertNotIn('install pythia8', settings.text(self.interface))
+
+        self.interface.options = {'pythia8_path': None}
+        # at launch's switch question, where the shower is not available
+        import madgraph.interface.extended_cmd as extended_cmd
+        self.addCleanup(setattr, extended_cmd, 'active_question',
+                        extended_cmd.active_question)
+        extended_cmd.active_question = _CardQuestion(
+            switch={'shower': 'Not Avail.'})
+        self.assertIn('Ctrl-C', settings.question_gate(self.interface, ''))
+        self.assertIn('not installed', settings.question_hint(self.interface))
+        self.assertNotIn('already selected',
+                         settings.question_hint(self.interface))
+        self.assertIn('MG7> install pythia8', settings.text(self.interface))
+        self.assertIn('stopped at parton level',
+                      mlm._plots_found(self.interface))
+
+
+class _CardQuestion(object):
+    """The card question as the gates read it: its switches and run card."""
+
+    def __init__(self, switch=None, run_card=None):
+        self.switch = switch or {}
+        self.run_card = run_card or {}
+
+
+class TutorialGatesTest(unittest.TestCase):
+    """A lesson describes what the run it follows left on disk; when the run
+    failed or did something else, it says so and stays where it is."""
+
+    def setUp(self):
+        import shutil
+        import tempfile
+        self.cwd = os.getcwd()
+        self.dir = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, self.dir)
+        os.chdir(self.dir)
+        self.addCleanup(os.chdir, self.cwd)
+        self.run = os.path.join(self.dir, 'Events', 'run_01')
+        os.makedirs(self.run)
+        self.interface = type('Interface', (), {
+            '_done_export': (self.dir, 'mg7')})()
+
+    def touch(self, *parts, **content):
+        path = os.path.join(*parts)
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, 'w') as f:
+            f.write(content.get('text', 'x'))
+        return path
+
+    def question(self, **kwargs):
+        import madgraph.interface.extended_cmd as extended_cmd
+        saved = extended_cmd.active_question
+        self.addCleanup(setattr, extended_cmd, 'active_question', saved)
+        extended_cmd.active_question = _CardQuestion(**kwargs)
+
+    def test_gridpack_and_its_madspin(self):
+        import madgraph.interface.tutorials.gridpack as gridpack
+        self.assertIn('made no gridpack', gridpack._gridpack_made(self.interface))
+        gp = os.path.join(self.run, 'gridpack')
+        os.makedirs(gp)
+        self.assertIsNone(gridpack._gridpack_made(self.interface))
+        self.assertIn('carries no MadSpin',
+                      gridpack._madspin_gridpack_made(self.interface))
+        self.touch(gp, 'madspin', 'ms_dir', 'madspin_card.dat')
+        self.assertIsNone(gridpack._madspin_gridpack_made(self.interface))
+
+    def test_gridpack_runs(self):
+        import madgraph.interface.tutorials.gridpack as gridpack
+        gp = os.path.join(self.run, 'gridpack')
+        os.makedirs(gp)
+        self.assertIn('wrote no events', gridpack._gridpack_ran(self.interface))
+        self.assertIn('wrote no events', gridpack._decayed_ran(self.interface))
+        self.touch(gp, 'Events', 'run_01', 'events.lhe.gz')
+        self.assertIsNone(gridpack._gridpack_ran(self.interface))
+        # undecayed events where the lesson describes decayed ones
+        self.assertIn('undecayed', gridpack._decayed_ran(self.interface))
+        self.touch(gp, 'Events', 'run_02', 'events_decayed.lhe.gz')
+        self.assertIsNone(gridpack._decayed_ran(self.interface))
+
+    def test_parallel_jobs_need_different_seeds(self):
+        import madgraph.interface.tutorials.gridpack as gridpack
+        self.assertIn('JOB_1 and JOB_2 wrote no events',
+                      gridpack._jobs_ran(self.interface))
+        for job in gridpack.JOBS:
+            self.touch(job, 'events.lhe.gz')
+            self.touch(job, 'info.json', text='{"seed": 42}')
+        refusal = gridpack._jobs_ran(self.interface)
+        self.assertIn('Both jobs ran with seed 42', refusal)
+        self.touch('JOB_2', 'info.json', text='{"seed": 7}')
+        self.assertIsNone(gridpack._jobs_ran(self.interface))
+        # the lesson prints the seeds the jobs really used
+        step = [s for s in tutorials.get('gridpack').steps
+                if s.title.startswith('parallel gridpack jobs')][0]
+        text = step.text(self.interface)
+        self.assertIn('seed 42', text)
+        self.assertIn('seed 7', text)
+
+    def test_cluster_runs(self):
+        import madgraph.interface.tutorials.gridpack as gridpack
+        self.assertIn('did not finish', gridpack._cluster_ran(self.interface))
+        self.assertIn('no merged gridpack',
+                      gridpack._merged_gridpack_made(self.interface))
+        os.makedirs(os.path.join(self.run, 'cluster'))
+        self.touch(self.run, 'events.lhe.gz')
+        self.assertIsNone(gridpack._cluster_ran(self.interface))
+        os.makedirs(os.path.join(self.run, 'gridpack'))
+        self.assertIsNone(gridpack._merged_gridpack_made(self.interface))
+        # the merged gridpack without MadSpin is not said to decay
+        self.touch(self.run, 'gridpack', 'Events', 'run_01', 'events.lhe.gz')
+        self.assertIn('does not decay',
+                      ' '.join(gridpack._merged_decay_note(self.interface).split()))
+
+    def test_cluster_question_waits_for_a_batch_system(self):
+        import madgraph.interface.tutorials.gridpack as gridpack
+        self.question(run_card={'cluster.enable': False, 'cluster.type': 'auto'})
+        self.assertIn('set cluster enable', gridpack._cluster_launch_gate(None, ''))
+        self.question(run_card={'cluster.enable': True, 'cluster.type': 'auto'})
+        self.assertIn('local_parallel', gridpack._cluster_launch_gate(None, ''))
+        self.assertIn('local_parallel', gridpack._cluster_launch_progress(
+            None, 'set cluster.events_per_job 2500'))
+        self.question(run_card={'cluster.enable': True,
+                                'cluster.type': 'local_parallel'})
+        self.assertIsNone(gridpack._cluster_launch_gate(None, ''))
+
+    def test_gridpack_only_question(self):
+        import madgraph.interface.tutorials.gridpack as gridpack
+        # `gridpack-only` is refused by the card: the mode stays full
+        self.question(run_card={'cluster.enable': True, 'cluster.mode': 'full',
+                                'madnis.enable': True})
+        self.assertIn('gridpack_only', gridpack._gridpack_only_gate(None, ''))
+        self.question(run_card={'cluster.enable': True,
+                                'cluster.mode': 'gridpack_only',
+                                'madnis.enable': 'auto'})
+        self.assertIn('set madnis enable', gridpack._gridpack_only_gate(None, ''))
+        self.question(run_card={'cluster.enable': True,
+                                'cluster.mode': 'gridpack_only',
+                                'madnis.enable': True})
+        self.assertIsNone(gridpack._gridpack_only_gate(None, ''))
+
+    def test_madspin_question(self):
+        import madgraph.interface.tutorials.gridpack as gridpack
+        # MadSpin not available: not held on a switch that cannot be turned
+        # on (the next lesson's gate says why the gridpack does not decay)
+        self.question(switch={'madspin': 'Not Avail.'},
+                      run_card={'gridpack.save_gridpack': True})
+        self.assertIsNone(gridpack._madspin_launch_gate(None, ''))
+        self.assertIn('not available',
+                      gridpack._madspin_launch_progress(None, 'madspin=ON'))
+        # save_gridpack is matched whatever its case
+        self.question(switch={'madspin': 'ON'},
+                      run_card={'gridpack.save_gridpack': True})
+        self.assertIn('`save_gridpack` is true', gridpack._madspin_launch_progress(
+            None, 'set Save_Gridpack true'))
+
+    def test_the_cluster_result_is_the_one_the_run_printed(self):
+        """A cluster run averages its jobs, so the sum of its channels is not
+        the cross section it printed: the lesson quotes the run's own result.
+        An info.json without one is summed over its channels."""
+
+        import json
+        import madgraph.interface.tutorials.session as session
+
+        info = {'process': {'mean': 381.39883, 'error': 0.59699},
+                'channels': [{'mean': 278.0, 'error': 0.5},
+                             {'mean': 103.34142, 'error': 0.31}]}
+        path = os.path.join(self.run, 'info.json')
+        with open(path, 'w') as handle:
+            json.dump(info, handle)
+        self.assertEqual(session.run_line(self.interface), '**381.4 +- 0.6 pb**')
+        del info['process']
+        with open(path, 'w') as handle:
+            json.dump(info, handle)
+        self.assertEqual(session.run_line(self.interface), '**381.3 +- 0.59 pb**')
+
+    def test_decayed_result_after_a_large_banner(self):
+        import gzip
+        import madgraph.interface.tutorials.gridpack as gridpack
+        with gzip.open(os.path.join(self.run, 'events_decayed.lhe.gz'), 'wt') as f:
+            f.write('<LesHouchesEvents>\n<header>\n' + '#' * 300000 + '\n'
+                    '</header>\n<init>\n2212 2212 1 1 0 0 0 0 4 1\n'
+                    '1.7e+01 1e-01 1.7e+01 1\n</init>\n')
+        self.assertIn('17.00 pb', gridpack._decayed_result(self.run))
+
+    def test_mlm_jet_samples(self):
+        import madgraph.interface.tutorials.mlm as mlm
+
+        class _Leg(dict):
+            pass
+
+        class _Definition(object):
+            def __init__(self, name):
+                self.name = name
+
+            def get(self, key):
+                final = self.name.split(' > ')[1].split()
+                return [_Leg(state=False)] * 2 + [_Leg(state=True)] * len(final)
+
+            def nice_string(self, prefix=True):
+                # MG5 spells the multiparticles out
+                return self.name.replace('p p', 'g/u g/u') + ' WEIGHTED=3'
+
+        interface = type('Interface', (), {})()
+        interface.history = ['import model sm', 'generate p p > e+ ve',
+                             'generate p p > e+ ve j',
+                             'add process p p > e+ ve j']
+        interface._curr_proc_defs = [_Definition('p p > e+ ve j'),
+                                     _Definition('p p > e+ ve j')]
+        refusal = mlm._jet_samples(interface)
+        self.assertIn('two lines have the same number', refusal)
+        self.assertIn('generate p p > e+ ve\n', refusal)
+        # named as the reader typed them
+        self.assertIn('  p p > e+ ve j\n  p p > e+ ve j', refusal)
+        self.assertNotIn('g/u', refusal)
+        interface.history = []
+        interface._curr_proc_defs = [_Definition('p p > e+ ve'),
+                                     _Definition('p p > e+ ve j')]
+        steps = {step.title: step for step in mlm.tutorial.steps}
+        one_jet = steps['the sample with one jet']
+        two_jets = steps['the sample with two jets']
+        self.assertIsNone(one_jet.gate(interface, 'add process p p > e+ ve j'))
+        # the lesson after the two-jet sample waits for all three
+        self.assertIn('add process p p > e+ ve j j',
+                      two_jets.gate(interface, 'add process p p > e+ ve j'))
+        interface._curr_proc_defs.append(_Definition('p p > e+ ve j j'))
+        self.assertIsNone(two_jets.gate(interface, 'add process p p > e+ ve j j'))
+        # `generate` where the lesson asks for `add process`
+        interface._curr_proc_defs = [_Definition('p p > e+ ve j')]
+        self.assertIn('starts the list of processes over', mlm._generate_aside(
+            interface, 'generate p p > e+ ve j'))
+        interface._curr_proc_defs = [_Definition('p p > e+ ve')]
+        self.assertIn('add process p p > e+ ve j', mlm._generate_aside(
+            interface, 'generate p p > e+ ve'))
+        self.assertIsNone(mlm._generate_aside(interface, 'display processes'))
+
+    def test_mlm_launch_question(self):
+        import madgraph.interface.tutorials.mlm as mlm
+        self.interface.options = {'pythia8_path': '/somewhere/pythia8'}
+        self.question(switch={'shower': 'OFF'}, run_card={'merging.xqcut': 30.0})
+        self.assertIn('shower=Pythia8', mlm._launch_gate(self.interface, ''))
+        self.assertIn('shower=Pythia8', mlm._launch_progress(None, 'set events 4000'))
+        self.question(switch={'shower': 'Pythia8'}, run_card={'merging.xqcut': 0.0})
+        self.assertIn('turns the MLM merging off',
+                      mlm._launch_gate(self.interface, ''))
+        self.assertIn('turns the MLM merging off',
+                      mlm._launch_progress(None, 'set xqcut 0'))
+        self.question(switch={'shower': 'Pythia8'}, run_card={'merging.xqcut': 5.0})
+        self.assertIsNone(mlm._launch_gate(self.interface, ''))
+        self.assertIn('very low', mlm._launch_progress(None, 'set xqcut 5'))
+        # Pythia8 not installed: held, with the install to do instead
+        self.interface.options = {'pythia8_path': None}
+        self.question(switch={'shower': 'Not Avail.'},
+                      run_card={'merging.xqcut': 30.0})
+        self.assertIn('install pythia8', mlm._launch_gate(self.interface, ''))
+        # ... at launch's questions only: `install pythia8` asks whether to
+        # install LHAPDF too, and Enter must answer it
+        import madgraph.interface.extended_cmd as extended_cmd
+        extended_cmd.active_question = extended_cmd.SmartQuestion(
+            'install LHAPDF6?', allow_arg=['y', 'n'], default='y')
+        self.assertIsNone(mlm._launch_gate(self.interface, ''))
+        # a relaunch at the DJR lessons is answered with where its plots are
+        self.assertIn('That was a new run', mlm._relaunch_aside(
+            self.interface, 'launch MY_MLM_RUN'))
+        self.assertIsNone(mlm._relaunch_aside(self.interface, 'display processes'))
+
+
+class TutorialOffPathTest(unittest.TestCase):
+    """Commands that ran but are not the lesson's, which used to pass in
+    silence."""
+
+    def setUp(self):
+        self.captured = []
+        captured = self.captured
+
+        class _Handler(logging.Handler):
+            def emit(self, record):
+                captured.append(record.getMessage())
+
+        logger = logging.getLogger('tutorial')
+        saved = (logger.handlers, logger.propagate, logger.level)
+        logger.handlers = [_Handler()]
+        logger.propagate = False
+        logger.setLevel(logging.INFO)
+        self.addCleanup(lambda: setattr(logger, 'handlers', saved[0]))
+        self.addCleanup(lambda: setattr(logger, 'propagate', saved[1]))
+        self.addCleanup(lambda: logger.setLevel(saved[2]))
+
+    def session(self, solution):
+        step = Step('launch', 'text', solution=solution)
+        tutorial = type('T', (), {'order': 'sequence'})()
+        return type('S', (), {'current': step, 'tutorial': tutorial})()
+
+    def test_output_in_another_format(self):
+        off_path = tutorial_mixin.TutorialMixin._tutorial_off_path
+        note = off_path(None, self.session('output MY_GRIDPACK_RUN'),
+                        'output madevent TTBAR_ME')
+        self.assertIn('a `madevent` output', note)
+        self.assertIn('output MY_GRIDPACK_RUN', note)
+        self.assertIsNone(off_path(None, self.session('output MY_GRIDPACK_RUN'),
+                                   'output OTHER_NAME'))
+
+    def test_generate_instead_of_add_process(self):
+        off_path = tutorial_mixin.TutorialMixin._tutorial_off_path
+        note = off_path(None, self.session('add process p p > t t~ j'),
+                        'generate p p > t t~ j')
+        self.assertIn('starts the list of processes over', note)
+
+    def test_a_program_typed_without_shell(self):
+        class _Base(object):
+            def default(self, line):
+                return None
+
+        interface = type('I', (tutorial_mixin.TutorialMixin, _Base), {})()
+        interface._tutorial_session = object()
+        interface.exec_cmd_depth = 0
+        interface.default('RUN/gridpack/bin/generate_events --events 10')
+        self.assertTrue(any('shell RUN/gridpack/bin/generate_events --events 10'
+                            in text for text in self.captured))
+        del self.captured[:]
+        interface.default('foo bar')
+        self.assertEqual(self.captured, [])
+
+    def test_the_error_comes_before_the_tutorial_note(self):
+        import madgraph.interface.extended_cmd as extended_cmd
+        order = []
+
+        class _Cmd(extended_cmd.Cmd):
+            def __init__(self):
+                pass
+
+            def onecmd_orig(self, line, **opt):
+                raise self.InvalidCmd('wrong')
+
+            def error_handling(self, error, line):
+                order.append('error')
+                return False
+
+            def notify_failed_command(self, line):
+                order.append('tutorial')
+
+        _Cmd().onecmd('anything')
+        self.assertEqual(order, ['error', 'tutorial'])

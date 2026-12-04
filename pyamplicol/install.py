@@ -89,6 +89,28 @@ def ask_yes_no(prompt: str, default: bool = True) -> bool:
 # Command execution
 
 
+def ensure_pip() -> None:
+    """Stop with an explanation when this interpreter has no pip.
+
+    Every install mode drives ``python -m pip``, and without pip the only
+    trace would be ``No module named pip`` from deep inside the run (issue
+    #198; madspace/install.py has the same check).
+    """
+    import importlib.util
+
+    if importlib.util.find_spec("pip") is not None:
+        return
+    print(
+        f"\nERROR: pip is not available for {sys.executable}.\n"
+        "pyAmpliCol is installed with pip. If you work in a virtual environment,\n"
+        "activate it before starting MadGraph; otherwise add pip to this\n"
+        "Python, for instance with\n"
+        f"    {sys.executable} -m ensurepip --upgrade\n"
+        "and run the installation again."
+    )
+    sys.exit(1)
+
+
 def run(cmd: list, env: dict | None = None, cwd: Path = SCRIPT_DIR) -> None:
     display = " ".join(str(c) for c in cmd)
     print(f"\n$ {display}\n", flush=True)
@@ -108,12 +130,9 @@ def default_jobs() -> int:
 
 
 def _pyamplicol_version() -> str:
-    """The MadGraph version, which pyamplicol is released in lockstep with."""
-    for line in (SCRIPT_DIR.parent / "VERSION").read_text().splitlines():
-        name, _, value = line.partition("=")
-        if name.strip() == "version":
-            return value.strip()
-    raise RuntimeError("no 'version' line in the MadGraph VERSION file")
+    """The pinned pyamplicol version, <MadGraph version>.<N>."""
+    with open(SCRIPT_DIR / "pyproject.toml", "rb") as f:
+        return tomllib.load(f)["project"]["version"]
 
 
 def _release_info() -> dict[str, str]:
@@ -426,12 +445,17 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv: list[str] | None = None) -> None:
     args = build_parser().parse_args(argv)
     _set_noninteractive(args.yes)
+    # before any question: every answer ends in a pip command
+    ensure_pip()
     saved = load_settings()
     if args.clean:
         clean_install_dirs()
 
     release_version = _release_info().get("version")
-    is_release = release_version == _pyamplicol_version()
+    # A MadGraph release ships the pyamplicol published with it, <version>.1.
+    is_release = release_version is not None and (
+        _pyamplicol_version() == f"{release_version}.1"
+    )
     bin_available = is_release and _release_wheel_available()
 
     if args.bin:

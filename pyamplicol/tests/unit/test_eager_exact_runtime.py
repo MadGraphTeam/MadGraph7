@@ -10,7 +10,11 @@ from types import SimpleNamespace
 
 import pytest
 
-from pyamplicol._internal.versions import EAGER_DIRECT_ARENA_RUNTIME_CAPABILITY
+from pyamplicol._internal import versions as _floor
+from pyamplicol._internal.versions import (
+    EAGER_DIRECT_ARENA_RUNTIME_CAPABILITY,
+    RUNTIME_PHYSICS_SCHEMA_VERSION,
+)
 from pyamplicol.api.errors import ArtifactError, CompatibilityError, EvaluationError
 from pyamplicol.artifacts import ArtifactBuilder, load_manifest
 from pyamplicol.generation.eager_lowering import EAGER_RUNTIME_KIND
@@ -429,15 +433,15 @@ def _momenta(*energies: int) -> list[list[tuple[int, int, int, int]]]:
 def _producer() -> dict[str, object]:
     return {
         "distribution": "pyamplicol",
-        "version": "0.1.0",
+        "version": _floor.package_version(),
         "versions": {
-            "python_api": 1,
-            "toml": 1,
-            "compiled_model": 9,
-            "process_artifact": 3,
-            "runtime_physics": 1,
+            "python_api": _floor.PYTHON_API_VERSION,
+            "toml": _floor.TOML_SCHEMA_VERSION,
+            "compiled_model": _floor.COMPILED_MODEL_SCHEMA_VERSION,
+            "process_artifact": _floor.PROCESS_ARTIFACT_SCHEMA_VERSION,
+            "runtime_physics": RUNTIME_PHYSICS_SCHEMA_VERSION,
             "symbolica_serialization": "test",
-            "c_abi": 1,
+            "c_abi": _floor.C_ABI_VERSION,
         },
         "target": {"triple": "test-target", "cpu_features": []},
     }
@@ -494,7 +498,7 @@ def _build_artifact(
     pack = PreparedKernelPack(
         backend="jit",
         optimization_settings={"jit_optimization_level": 2},
-        producer={"distribution": "pyamplicol", "version": "test"},
+        producer={"distribution": "pyamplicol", "version": _floor.package_version()},
         dependency_abis={
             "symbolica_serialization": "test",
             "symjit_plane_application": "pyamplicol-symjit-plane-application-v2",
@@ -800,7 +804,7 @@ def _build_artifact(
             default_process_id="synthetic",
             runtime={
                 "engine": "rusticol",
-                "engine_version": "0.1.0",
+                "engine_version": _floor.package_version(),
                 "evaluator_manifest_path": "processes/evaluators.json",
                 "api_bundle_path": None,
                 "required_runtime_capabilities": capabilities,

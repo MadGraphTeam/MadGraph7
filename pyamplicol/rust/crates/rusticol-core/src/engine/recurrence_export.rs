@@ -23,11 +23,12 @@ use serde_json::json;
 /// The versioned, self-contained result of [`NativeRuntime::export_recurrence`].
 #[derive(Clone, Debug, Serialize)]
 pub struct RecurrenceExport {
+    /// The layout only; what a reader must implement is `required_features`.
     pub schema_version: u32,
     pub rusticol_version: String,
     pub artifact_id: String,
-    /// This schema describes the tiled f64 path, including its explicit FMAs.
-    pub execution_semantics: String,
+    /// Sorted features the programs use; a reader refuses any it does not know.
+    pub required_features: Vec<String>,
     pub parameters: Vec<RecurrenceExportParameter>,
     pub programs: Vec<RecurrenceExportProgram>,
     pub kernels: Vec<RecurrenceExportKernel>,
@@ -164,17 +165,26 @@ pub struct RecurrenceExportProgram {
     pub pattern_signs: Option<Vec<i32>>,
 }
 
-/// Schema of an export without pattern-resolved programs; those need 3.
-const SCHEMA_VERSION: u32 = 2;
-const PATTERN_RESOLVED_SCHEMA_VERSION: u32 = 3;
+/// The export layout (`required_features`, optional pattern fields).
+pub(crate) const SCHEMA_VERSION: u32 = 3;
 
-/// The arithmetic contract of every exported program. The golden vectors of
-/// `recurrence_export_golden.rs` pin its bits: a change to the exported
-/// arithmetic must bump this string and regenerate them.
+/// Feature of every export: the tiled f64 arithmetic, including its explicit FMAs.
+pub(crate) const BATCHED_F64_FEATURE: &str = "rusticol-batched-f64-v1";
+/// A Weyl source whose stored helicity disagrees with chirality * sgn(E) (a
+/// crossed slot) is that crossed state; without this feature it would be zero.
+pub(crate) const WEYL_ENERGY_SIGN_HELICITY_FEATURE: &str = "weyl-energy-sign-helicity.v1";
+/// `pattern_signs` and `pattern_terms` of flavour-union templates and members.
+pub(crate) const PATTERN_RESOLVED_UNIONS_FEATURE: &str = "pattern-resolved-unions.v1";
+/// Crossed flavour-union members exported through their template.
+pub(crate) const CROSSED_MEMBERS_FEATURE: &str = "crossed-members.v1";
+/// Feature prefix of an intrinsic vertex or propagator, before its short name.
+pub(crate) const INTRINSIC_FEATURE_PREFIX: &str = "intrinsic:";
+const INTRINSIC_TEMPLATE_PREFIX: &str = "rusticol.recurrence-intrinsic.";
+
+/// Label of the golden vectors of `recurrence_export_golden.rs`: the f64 and
+/// Weyl energy-sign features. A change to their arithmetic bumps it and them.
+#[cfg(test)]
 pub(crate) const EXECUTION_SEMANTICS: &str = "rusticol-batched-f64-v2";
-/// Declared when no Weyl source can disagree with its sign of E (no crossed slot):
-/// v2 differs from v1 only on those states, which v1 zeroed.
-pub(crate) const UNCROSSED_EXECUTION_SEMANTICS: &str = "rusticol-batched-f64-v1";
 
 struct ExportContext {
     artifact: VerifiedArtifact,
@@ -351,6 +361,7 @@ impl NativeRuntime {
                             export_stage_clears(plan, Some(selector.representative_flow_id()))?;
                         let (body, bindings, source_rows) = export_direct_body(
                             plan,
+                            &factors,
                             selector.selected_row_groups(),
                             &clears,
                             &executors,
@@ -472,6 +483,7 @@ impl NativeRuntime {
                                 let clears = export_stage_clears(plan, None)?;
                                 let (body, bindings, rows) = export_direct_body(
                                     plan,
+                                    &factors,
                                     plan.row_groups(),
                                     &clears,
                                     &executors,
@@ -532,14 +544,10 @@ impl NativeRuntime {
             }
         }
         let export = RecurrenceExport {
-            schema_version: if pattern_signs.is_some() {
-                PATTERN_RESOLVED_SCHEMA_VERSION
-            } else {
-                SCHEMA_VERSION
-            },
-            rusticol_version: env!("CARGO_PKG_VERSION").to_owned(),
+            schema_version: SCHEMA_VERSION,
+            rusticol_version: crate::package_version().to_owned(),
             artifact_id: self.artifact_id.clone(),
-            execution_semantics: required_execution_semantics(&programs).to_owned(),
+            required_features: required_features(&programs, false),
             parameters,
             programs,
             kernels: kernels.into_values().collect(),
@@ -647,20 +655,35 @@ impl NativeRuntime {
                     "recurrence export requires LC colour flows",
                 ));
             };
-            let word = flow
-                .word
-                .iter()
-                .map(|label| {
-                    label
-                        .checked_sub(1)
-                        .and_then(|slot| assignment.permutation.get(slot))
-                        .map(|leg| leg + 1)
-                        .ok_or_else(|| {
-                            RusticolError::artifact("LC color-flow label is not a template slot")
-                        })
-                })
-                .collect::<RusticolResult<Vec<_>>>()?;
-            flow_ids.push((flow.id.clone(), canonical_color_id(&word)));
+            let relabel = |word: &[usize]| {
+                word.iter()
+                    .map(|label| {
+                        label
+                            .checked_sub(1)
+                            .and_then(|slot| assignment.permutation.get(slot))
+                            .map(|leg| leg + 1)
+                            .ok_or_else(|| {
+                                RusticolError::artifact(
+                                    "LC color-flow label is not a template slot",
+                                )
+                            })
+                    })
+                    .collect::<RusticolResult<Vec<_>>>()
+            };
+            // A lines-and-traces flow keeps its open line and re-anchors each trace.
+            let member_id = match split_line_trace_color_id(&flow.id)? {
+                Some((open, traces)) => line_trace_color_id(
+                    &relabel(&open)?,
+                    &canonical_closed_traces(
+                        traces
+                            .iter()
+                            .map(|trace| relabel(trace))
+                            .collect::<RusticolResult<Vec<_>>>()?,
+                    ),
+                ),
+                None => canonical_color_id(&relabel(&flow.word)?),
+            };
+            flow_ids.push((flow.id.clone(), member_id));
         }
         let template_colours = colours
             .map(|requested| {
@@ -744,7 +767,7 @@ impl NativeRuntime {
             program.group_factor = assignment.factor;
             program.pattern_signs = Some(pattern_signs.clone());
         }
-        export.execution_semantics = required_execution_semantics(&export.programs).to_owned();
+        export.required_features = required_features(&export.programs, true);
         Ok(export)
     }
 
@@ -863,10 +886,48 @@ impl NativeRuntime {
     }
 }
 
-/// v1 unless some Weyl source, at physical caller momenta (E > 0) taken through
+/// Every feature a reader needs for `programs`, sorted: the f64 arithmetic, the
+/// Weyl energy sign, pattern-resolved unions, crossed members and each intrinsic.
+pub(super) fn required_features(
+    programs: &[RecurrenceExportProgram],
+    crossed_members: bool,
+) -> Vec<String> {
+    let mut features = BTreeSet::from([BATCHED_F64_FEATURE.to_owned()]);
+    if weyl_energy_sign_disagrees(programs) {
+        features.insert(WEYL_ENERGY_SIGN_HELICITY_FEATURE.to_owned());
+    }
+    if programs
+        .iter()
+        .any(|program| program.pattern_signs.is_some())
+    {
+        features.insert(PATTERN_RESOLVED_UNIONS_FEATURE.to_owned());
+    }
+    if crossed_members {
+        features.insert(CROSSED_MEMBERS_FEATURE.to_owned());
+    }
+    for instruction in programs.iter().flat_map(|program| &program.body) {
+        let (DirectExportInstruction::Vertex {
+            vertex: template, ..
+        }
+        | DirectExportInstruction::Propagator {
+            propagator: template,
+            ..
+        }) = instruction
+        else {
+            continue;
+        };
+        let name = template
+            .strip_prefix(INTRINSIC_TEMPLATE_PREFIX)
+            .unwrap_or(template);
+        features.insert(format!("{INTRINSIC_FEATURE_PREFIX}{name}"));
+    }
+    features.into_iter().collect()
+}
+
+/// Whether some Weyl source, at physical caller momenta (E > 0) taken through
 /// the program's crossing, sees an energy sign that disagrees with its stored
-/// helicity (helicity != chirality * sgn(E)); only v2 evaluates those states.
-pub(super) fn required_execution_semantics(programs: &[RecurrenceExportProgram]) -> &'static str {
+/// helicity (helicity != chirality * sgn(E)).
+fn weyl_energy_sign_disagrees(programs: &[RecurrenceExportProgram]) -> bool {
     let disagrees = |program: &RecurrenceExportProgram, source: &DirectExportSource| {
         if source.family != "weyl" {
             return false;
@@ -890,18 +951,13 @@ pub(super) fn required_execution_semantics(programs: &[RecurrenceExportProgram])
         let sign = term.coefficient * crossing_sign;
         !(sign == 1.0 || sign == -1.0) || source.helicity != source.chirality * sign as i32
     };
-    let crossed = programs.iter().any(|program| {
+    programs.iter().any(|program| {
         program
             .runs
             .iter()
             .flat_map(|run| &run.sources)
             .any(|source| disagrees(program, source))
-    });
-    if crossed {
-        EXECUTION_SEMANTICS
-    } else {
-        UNCROSSED_EXECUTION_SEMANTICS
-    }
+    })
 }
 
 /// Terms of one pattern-resolved group in destination order, with each

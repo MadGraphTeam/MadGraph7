@@ -1,7 +1,8 @@
 # SPDX-License-Identifier: 0BSD
 # Exhaustive TOML schema-v1 reference. Every current registry leaf is active,
-# except virtual-only settings that this tree card cannot combine; those are
-# commented example assignments directly below their descriptions.
+# except virtual-only settings that this tree card cannot combine and
+# color.accuracy, which is left to its default; those are commented example
+# assignments directly below their descriptions.
 # This card is for resolution/documentation, not as a recommended physics run.
 
 # action: Required command action. Choices are generate, evaluate, benchmark,
@@ -64,7 +65,10 @@ coupling_order_policy = "explicit"
 # process.max_color_sectors: Optional cap on generated color sectors. Default null.
 max_color_sectors = 32
 # process.reference_color_order: Optional external-leg ordering used to identify
-# a reference LC sector. Default is an empty list.
+# a reference LC sector, which the colour plan lists first (it orders, it
+# selects nothing). Each coloured leg exactly once; colourless legs may stand
+# in it and are ignored; anything else is a configuration error. An open line
+# may be read from either end. Default is an empty list.
 reference_color_order = [1, 2, 3, 4, 5]
 # process.selected_color_sector_ids: Optional generated-sector subset. Default
 # is an empty list, which keeps every generated sector.
@@ -198,16 +202,20 @@ alpha0_conversion_parameter = "eCoup_DGmua0_UV_EW"
 # strict-lc/strict-nlc the formal 1/N_c expansion (leading degree, or three
 # degrees); one-loop lc/nlc are the loop engine's formal-N_c projection, and
 # one-loop requests refuse strict-lc/strict-nlc and color.graded.
-accuracy = "lc"
-# color.contraction: "direct" or "symmetric-group-fft". Default direct.
-# The FFT method requires NLC/full with recurrence or on-the-fly execution.
+# This card does not set it, so the default applies: lc for this tree request,
+# full color if the card is turned into a one-loop request. Uncomment the line
+# below to state an accuracy; a stated one is kept at one loop too.
+# accuracy = "lc"
+# color.contraction: "auto", "direct" or "symmetric-group-fft". Default auto:
+# exact FFT where the plan supports it (NLC/full with recurrence or on-the-fly
+# execution), direct contraction otherwise. This card sets direct.
 contraction = "direct"
-# color.fft_basis: "trace" or "adjoint". Default trace.
+# color.fft_basis: "trace" or "adjoint". Default adjoint.
 # Adjoint adaptively selects certified DDM (Yang-Mills or single-insertion
 # HEFT), fundamental chains/products for quarks, or exact trace otherwise.
 # Saved fft_basis_selection reports the actual representation and reason.
 # It requires FFT contraction and does not support correlated generation.
-# The schema default shown here remains trace.
+# This card sets trace.
 fft_basis = "trace"
 # color.lc_flow_layout: "topology-replay" or "all-flow-union". Default
 # topology-replay. The all-flow union is LC-only and cannot be combined with
@@ -328,8 +336,10 @@ seed = 1348026701
 [evaluator]
 # evaluator.backend: "jit", "asm", or "cpp". Default jit.
 backend = "jit"
-# evaluator.execution_mode: "compiled", "eager", "recurrence", or
-# "on-the-fly". Default recurrence. Eager, recurrence, and on-the-fly
+# evaluator.execution_mode: "auto", "compiled", "eager", "recurrence", or
+# "on-the-fly". Default auto: recurrence for an ordinary tree request, the
+# one-loop engine for a one-loop request. This card sets compiled. Eager,
+# recurrence, and on-the-fly
 # built-in-sm use the wheel-owned JIT O2 pack; other packs need an explicit
 # .pyamplicol-model source. On-the-fly supports LC and contracted NLC/full in
 # native f64.
@@ -401,7 +411,10 @@ artifact = "artifacts/pp_zjj_all_options"
 # permutation within each side of a concrete process. Legs never cross ">".
 # Default null.
 process = "d d~ > g z g"
-# evaluation.precision: Positive decimal-digit request. Default 16.
+# evaluation.precision: Positive decimal-digit request, or null: the carrier's
+# default, binary64's 16 digits, or with arithmetic = "arbitrary" on a virtual
+# artifact the default arbitrary-precision digits (500). A number given is
+# never overridden. Default null.
 precision = 16
 # evaluation.resolved: Return physical resolved components. Default false.
 resolved = true
@@ -462,6 +475,17 @@ poles = "all"
 # without a finite value fail. pyAmpliCol's stability checks stay their own
 # settings. Default false.
 reduction_unchecked = false
+# evaluation.lane_rescue: v2 virtuals: true reduces a reduction lane the
+# backend refuses again in a higher carrier (double-double, then arbitrary
+# precision), its binary64 coefficients lifted exactly and its kinematics
+# rebuilt there, in the checked and the unchecked mode; false leaves the lane
+# to fail its point (pure binary64). Default true.
+lane_rescue = true
+# evaluation.threads: v2 virtuals: the native threads of the artifact's load
+# and of every evaluation (every native pool of the runtime at that many
+# threads, clamped to the cores the process may use; values do not depend on
+# it). Default null: RAYON_NUM_THREADS, else every core.
+# threads = 4
 # evaluation.kinematics_improvement: the improvement of the input points to
 # exact energy-momentum conservation and exact on-shell externals, in each
 # carrier above binary64 (double-double, arbitrary precision) before anything
@@ -497,6 +521,9 @@ verify_successful = false
 [evaluation.stability_checks]
 # Stability checks of v2 virtual evaluations; with none, no estimate is returned.
 # Recommended: rotation_count = 1, reduction_direction = true, rescaled = true.
+# Without this section profile --stability measures its default estimate:
+# one default rotation on NinjaRS's points, one rotation and the rescaled
+# reduction-direction check on TIRust's (set here, it applies to every backend).
 # evaluation.stability_checks.rotations: Exact rotations, "<x|y|z>:<cos>:<sin>"
 # (e.g. "x:3/5:4/5"; avoid the beam axis) or "<ax>,<ay>,<az>:<radians>".
 # Default empty.
@@ -511,6 +538,11 @@ reduction_direction = false
 # inputs, evaluating the master integrals again (requires
 # reduction_direction). Default false.
 rescaled = false
+# evaluation.stability_checks.floor_weight: Weight w of the first-order term
+# of a loop-induced estimate's rounding floor, w x 2^14 u (CLI
+# --stability-floor-weight). Default null: by the highest-point loop the
+# process reduces (w = 1 up to pentagons, 2^-6 hexagons, 2^-12 beyond).
+floor_weight = 1.0
 
 [evaluation.phase_space]
 # Flat (RAMBO on diet) phase-space points that evaluate and profile draw when
@@ -521,8 +553,20 @@ points = 2
 # evaluation.phase_space.seed: Point i is drawn from seed + i. Default 1.
 seed = 1
 # evaluation.phase_space.sqrt_s: Centre-of-mass energy of a 2 -> n scattering.
-# Default null: the artifact's validation-point energy.
+# Default null: the generation's convention on the bound masses (massless
+# beams: max(1000, final threshold + 100); massive beams: twice the larger of
+# the initial and final thresholds).
 sqrt_s = 1000.0
+# evaluation.phase_space.pt_min: Least transverse momentum of every massless
+# parton, photon and charged lepton of the final state (by rejection; also
+# check's points). Default null (or 0): no cut.
+pt_min = 25.0
+# evaluation.phase_space.delta_r_min: Least distance Delta R of every pair of
+# those legs. Default null (or 0): no cut.
+delta_r_min = 0.7
+# evaluation.phase_space.cut_attempts: Attempts per point before the cuts are
+# refused as too tight. Default null: 100000.
+cut_attempts = 100000
 
 [benchmark]
 # benchmark.target_runtime: Positive target duration in seconds. Default 10.0.
@@ -547,24 +591,42 @@ color_flow_ids = []
 runtime = false
 # benchmark.stability: Loop artifacts: the stability statistics of each
 # reduction backend (binary64 stable digits against a re-run in the
-# ground_truth precision, and the accuracy of the default rotation estimate)
+# ground_truth precision, and the accuracy of the default estimate: one
+# rotation, plus the rescaled reduction-direction check on TIRust's points)
 # over flat points. Default false.
 stability = false
 # benchmark.stability_points: Positive count of flat (RAMBO on diet) phase-space
 # points of the stability statistics (drawn with evaluation.phase_space's
-# seed and sqrt_s). Default 1000.
+# seed and sqrt_s). Unset (the default): as many as the time budget affords
+# (one minute per n_core worker), at least 5; a value set here (as below) is
+# given and honoured.
 stability_points = 1000
 # benchmark.n_core: Positive count of worker processes of the stability
 # statistics (`--n_core`; at most the usable cores; 1 runs in-process; the
-# result does not depend on it; the runtime timing always runs on one core).
-# Default 10.
+# result does not depend on it; the runtime timing runs one process at a
+# time, on benchmark.runtime_threads threads).
+# Default 10, lowered to what three quarters of the memory available hold at
+# one worker's measured size; a value set here (as below) is given: honoured,
+# with a warning when its workers do not fit.
 n_core = 10
 # benchmark.ground_truth: Loop artifacts: the reference precision of the
 # profile (`--ground-truth`): the stability run's true values and the
 # reference time multipliers of both tables. "double-double" ("dd") or
-# arbitrary precision, "arbitrary" ("arb", at the built-in rescue's 57
-# digits) or "arbitrary:DIGITS". Default "double-double".
+# arbitrary precision, "arbitrary" ("arb", at the default arbitrary-precision
+# digits, 500) or "arbitrary:DIGITS" (the stability run then cross-checks
+# each reference between the backends), or "none" (no reference: estimates only). Default
+# "double-double". A value set here (as below, even the default) is given:
+# the runtime timing then times its multiplier even when its minimal counts
+# exceed the budget.
 ground_truth = "double-double"
+# benchmark.measured_precisions: Loop artifacts: the precisions whose
+# stability the stability run measures (`--measured-precisions`), each its
+# own pair of tables in this order: "binary64" ("double", "b64"; the default
+# ["binary64"]), "double-double" ("dd"), "arbitrary[:DIGITS]" ("arb"), each
+# strictly below ground_truth (true digits against it) or ground_truth itself
+# (its estimates only, with the default checks); with ground_truth "none"
+# every entry is estimates only.
+measured_precisions = ["binary64"]
 # benchmark.checked: Loop artifacts: time the checked mode (`--checked`): the
 # backends' own acceptance checks, a refused point served best-effort, the
 # default backend as auto. Default false: one fully optimistic binary64 pass
@@ -577,6 +639,11 @@ checked = false
 # backend and five stability points. Default null: the counts given, else
 # the time budgets (10 s for the runtime, one minute per stability worker).
 completion_time = "10m"
+# benchmark.all_backends: Loop artifacts: time every reduction backend
+# whatever the budget (`--all-backends`), or false the default backend only
+# (`--no-all-backends`). Default null: every backend unless the default
+# backend alone exceeds the budget at its minimal counts.
+all_backends = true
 # benchmark.samples_output: Loop artifacts: the file the stability run writes
 # every sample's record to (`--samples-output`; one columnar JSON document:
 # the points' inputs, per backend each point's values, estimates, reference,
@@ -614,12 +681,17 @@ model = "loop_sm"
 # Default null.
 sqrt_s = 1000.0
 # check.arbitrary_digits: Optional digit count of the auto ladder's
-# arbitrary-precision rung, which re-runs only a row double-double leaves
-# undecided (its residual above the criterion while within ten times its own
-# estimate); null derives it per row from the double-double shortfall (the
-# carrier's digits plus the decimal digits by which ten times the estimate
-# exceeds the row's bound). Needs precision = "auto". Default null.
+# arbitrary-precision rung, which re-runs only a Born-interfered row
+# double-double does not pass (a double-double refusal included); null takes
+# twice double-double's digits (64). Needs precision = "auto". Default null.
 arbitrary_digits = 50
+# check.tolerance: Optional K of every check row, of `pyamplicol check` and of
+# the generation-time loop-induced probes: a row passes iff its residue R < K P,
+# P its physical reference (R < K T, T its term scale, for a known-zero
+# reference). A positive finite number, of the order of the requested number
+# of stable digits; null takes the requested relative accuracy
+# (evaluation.reduction_target, default 1e-5). Default null.
+tolerance = 1e-05
 
 [output]
 # output.format: typed API/config provenance default. The CLI uses --json.

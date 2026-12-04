@@ -668,9 +668,12 @@ def _physical_color_owner_plan(color_plan: GenericColorPlan) -> GenericColorPlan
     owners = []
     for sector in sorted(color_plan.sectors, key=lambda item: int(item.id)):
         sector_id = int(sector.id)
-        if sector.kind == "open-lines":
+        if sector.kind in _OPEN_LINE_KINDS:
+            # Permutations of whole open strings alias one tensor; the closed
+            # traces of a lines-and-traces sector are canonical and keep their
+            # orientation (the owner maps of recurrence_physics agree).
             key: tuple[object, ...] = (
-                "open-lines",
+                sector.kind,
                 _canonical_open_string_product_key(
                     (
                         line.fundamental_label,
@@ -680,6 +683,7 @@ def _physical_color_owner_plan(color_plan: GenericColorPlan) -> GenericColorPlan
                     )
                     for line in sector.open_color_lines
                 ),
+                tuple(sector.closed_traces),
             )
         else:
             key = (sector.kind, sector_id)
@@ -1074,8 +1078,17 @@ def _project_physical_sectors(
         word = sector.word_labels or words[0]
         public_id = (
             "flow:" + ",".join(str(int(label)) for label in word)
-            if word
+            if word or sector.closed_traces
             else "flow:singlet"
+        ) + "".join(
+            "|" + ",".join(str(int(label)) for label in trace)
+            for trace in sector.closed_traces
+        )
+        closed_traces = tuple(
+            sorted(
+                _rotated_to_minimum(slots(trace, "LC closed trace"))
+                for trace in sector.closed_traces
+            )
         )
         open_strings = tuple(
             RecurrenceLCOpenStringV1(
@@ -1104,12 +1117,12 @@ def _project_physical_sectors(
         )
         physical_blocks = (
             _ordered_open_line_blocks(tuple(word), sector.open_color_lines)
-            if sector.kind == "open-lines"
+            if sector.kind in _OPEN_LINE_KINDS and sector.open_color_lines
             else ()
         )
         closure_blocks = (
             _ordered_open_line_blocks(closure_word, sector.open_color_lines)
-            if sector.kind == "open-lines"
+            if sector.kind in _OPEN_LINE_KINDS and sector.open_color_lines
             else ()
         )
         if physical_blocks is None or closure_blocks is None:
@@ -1120,21 +1133,30 @@ def _project_physical_sectors(
             closure_source_slot,
             closure_proof_algorithm,
             closure_proof_digest,
-        ) = _closure_anchor_contract(
-            sector_id=int(sector.id),
-            sector_kind=sector.kind,
-            open_string_count=len(open_strings),
-            word_source_slots=word_source_slots,
-            closure_word_source_slots=closure_word_source_slots,
-            physical_block_source_slots=tuple(
-                slots(block, "LC physical open-line block") for block in physical_blocks
-            ),
-            closure_block_source_slots=tuple(
-                slots(block, "LC closure open-line block") for block in closure_blocks
-            ),
-            process_source_label_order=tuple(int(leg.label) for leg in process.legs),
-            singlet_source_slots=singlet_source_slots,
-            external_legs=external_legs,
+        ) = (
+            _traces_only_closure_anchor(int(sector.id), closed_traces, external_legs)
+            if sector.kind == "lines-and-traces" and not sector.open_color_lines
+            else _closure_anchor_contract(
+                sector_id=int(sector.id),
+                sector_kind=sector.kind,
+                open_string_count=len(open_strings),
+                word_source_slots=word_source_slots,
+                closure_word_source_slots=closure_word_source_slots,
+                physical_block_source_slots=tuple(
+                    slots(block, "LC physical open-line block")
+                    for block in physical_blocks
+                ),
+                closure_block_source_slots=tuple(
+                    slots(block, "LC closure open-line block")
+                    for block in closure_blocks
+                ),
+                process_source_label_order=tuple(
+                    int(leg.label) for leg in process.legs
+                ),
+                singlet_source_slots=singlet_source_slots,
+                external_legs=external_legs,
+                closed_trace_source_slots=closed_traces,
+            )
         )
         result.append(
             RecurrencePhysicalLCSectorV1(
@@ -1149,6 +1171,7 @@ def _project_physical_sectors(
                 singlet_source_slots=singlet_source_slots,
                 word_source_slots=word_source_slots,
                 support_mask=support_mask,
+                closed_traces=closed_traces,
             )
         )
         public_flows.append(
@@ -1184,6 +1207,43 @@ def _project_physical_sectors(
     return tuple(result), tuple(public_flows)
 
 
+# Sector kinds with open colour lines (their closure anchors are v3).
+_OPEN_LINE_KINDS = frozenset({"open-lines", "lines-and-traces"})
+
+
+def _traces_only_closure_anchor(
+    sector_id: int,
+    closed_traces: tuple[tuple[int, ...], ...],
+    external_legs: tuple[RecurrenceExternalLegV1, ...],
+) -> tuple[int, str, str]:
+    """A "lines-and-traces" sector without an open line: v2 anchoring on the
+    terminal endpoint of its first closed trace (traces from their minimum
+    slot, ordered by it)."""
+
+    if len(closed_traces) < 2:
+        raise RecurrenceProjectionError(
+            f"LC sector {sector_id} without an open line needs two closed traces"
+        )
+    closure_source_slot = closed_traces[0][-1]
+    payload: dict[str, object] = {
+        "algorithm": _CLOSURE_ANCHOR_PROOF_ALGORITHM_V2,
+        "closed_trace_source_slots": closed_traces,
+        "closure_source_slot": closure_source_slot,
+        "external_source_count": len(external_legs),
+        "policy": "terminal-endpoint-of-the-first-closed-trace",
+        "sector_id": sector_id,
+        "sector_kind": "lines-and-traces",
+    }
+    return closure_source_slot, _CLOSURE_ANCHOR_PROOF_ALGORITHM_V2, _digest(payload)
+
+
+def _rotated_to_minimum(slots: tuple[int, ...]) -> tuple[int, ...]:
+    """A cyclic trace word rotated to start at its minimum source slot."""
+
+    start = slots.index(min(slots))
+    return (*slots[start:], *slots[:start])
+
+
 def _closure_anchor_contract(
     *,
     sector_id: int,
@@ -1196,6 +1256,7 @@ def _closure_anchor_contract(
     process_source_label_order: tuple[int, ...],
     singlet_source_slots: tuple[int, ...],
     external_legs: tuple[RecurrenceExternalLegV1, ...],
+    closed_trace_source_slots: tuple[tuple[int, ...], ...] = (),
 ) -> tuple[int, str, str]:
     external_source_count = len(external_legs)
     if external_source_count <= 0:
@@ -1217,7 +1278,7 @@ def _closure_anchor_contract(
         # already encoded terminal-word contracts.
         proof_algorithm = (
             _CLOSURE_ANCHOR_PROOF_ALGORITHM_V3
-            if sector_kind == "open-lines"
+            if sector_kind in _OPEN_LINE_KINDS
             else _CLOSURE_ANCHOR_PROOF_ALGORITHM_V2
         )
         policy = (
@@ -1247,7 +1308,7 @@ def _closure_anchor_contract(
         "closure_source_slot": closure_source_slot,
         "component_order_policy": (
             "independent-open-string-block-permutation"
-            if sector_kind == "open-lines" and open_string_count > 1
+            if sector_kind in _OPEN_LINE_KINDS and open_string_count > 1
             else "exact-ordered-components"
         ),
         "external_source_count": external_source_count,
@@ -1283,6 +1344,10 @@ def _closure_anchor_contract(
                 "selected_closure_block": closure_block_source_slots[-1],
             }
         )
+        if sector_kind == "lines-and-traces":
+            # Only this kind binds its closed traces (the builder input's
+            # validator recomputes the same payload).
+            proof_payload["closed_trace_source_slots"] = closed_trace_source_slots
     proof_digest = _digest(proof_payload)
     return closure_source_slot, proof_algorithm, proof_digest
 

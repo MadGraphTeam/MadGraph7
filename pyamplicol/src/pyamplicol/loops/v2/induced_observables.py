@@ -103,6 +103,7 @@ from pyamplicol.color.connections import ExactColorCoefficient
 from . import induced
 from . import reference_executor as rx
 from .families import Orders
+from .wide import magnitude
 
 # The resolved colour axis of a loop-induced result: one colour-contracted
 # component per helicity row (its ID the accuracy, "full"), or the
@@ -638,9 +639,12 @@ def _bound(evaluation, magnitude, left, right, rows) -> dict:
     return induced.sector_form(evaluation, rows, columns(left), columns(right), kernel)
 
 
-def _absolute(vectors) -> dict:
+def _absolute(vectors, wide: bool = False) -> dict:
+    """|z| per cell: binary64, or exponent-safe in arbitrary precision
+    (``loops.v2.wide.magnitude``)."""
+
     return {
-        key: [[float(abs(z)) for z in cell] for cell in vector]
+        key: [[magnitude(z, wide) for z in cell] for cell in vector]
         for key, vector in vectors.items()
     }
 
@@ -738,6 +742,12 @@ class PointOutputs:
         # transverse vectors within rho_j of the one the output reads.
         self.changes: dict[int, dict[int, float]] = {}
         self._transverse: dict | None = None
+        # The outputs this point's assignment serves (``InducedColumns``) and
+        # their values, formed together in binary64 (``_square_wanted``).
+        self.wanted: Sequence[Output] = ()
+        self._values: dict[Any, dict[Orders, tuple]] = {}
+        self._squared = False
+        self._rows_of: dict[int, tuple[Any, tuple[rx.Row, ...]]] = {}
         if spin:
             sources_json = (
                 json.dumps(list(sources))
@@ -793,9 +803,22 @@ class PointOutputs:
     def rows_of(self, output: Output) -> tuple[rx.Row, ...]:
         if output.rows is None:
             return self.rows
-        return tuple(row for row in self.rows if row in output.rows)
+        # Once per output's row set (an output is read several times).
+        found = self._rows_of.get(id(output.rows))
+        if found is None or found[0] is not output.rows:
+            kept = tuple(row for row in self.rows if row in output.rows)
+            found = self._rows_of[id(output.rows)] = (output.rows, kept)
+        return found[1]
 
     def value(self, output: Output) -> dict[Orders, tuple]:
+        key = (output.metric, self.rows_of(output))
+        found = self._values.get(key)
+        if found is None and self.wanted and not self._squared:
+            self._squared = True
+            self._square_wanted()
+            found = self._values.get(key)
+        if found is not None:
+            return found
         with self.evaluation.numbers.scope():
             return form(
                 self.evaluation,
@@ -804,6 +827,123 @@ class PointOutputs:
                 output.metric,
                 self.rows_of(output),
             )
+
+    def _square_wanted(self) -> None:
+        """The values of every wanted output of a binary64 point in one
+        native call (``square_row_forms``): the amplitude vectors packed once
+        as ``induced.native_square`` packs them, each output's rows and
+        metric squared by the same routine (``form``'s values, bitwise)."""
+
+        evaluation = self.evaluation
+        if not getattr(evaluation, "native_square", False):
+            return
+        slice_ = evaluation.slice
+        width = self.width
+        rows = self.rows
+        index = {row: r for r, row in enumerate(rows)}
+        jobs: list[tuple[list[int], int]] = []
+        metrics: list[list[list[float]]] = []
+        known: dict[int, int] = {}
+        keys: list[tuple[Any, Any, int, int | None]] = []
+
+        def metric_index(matrix: Any) -> int | None:
+            if len(matrix) != self.size:
+                # (``native_square`` squares on the metric's own size.)
+                return None
+            found = known.get(id(matrix))
+            if found is None:
+                found = known[id(matrix)] = len(metrics)
+                metrics.append(
+                    [
+                        [complex(x).real, complex(x).imag]
+                        for line in matrix
+                        for x in line
+                    ]
+                )
+            return found
+
+        seen = set()
+        for output in self.wanted:
+            kept = self.rows_of(output)
+            key = (output.metric, kept)
+            if key in seen:
+                continue
+            seen.add(key)
+            h, k, _magnitude = self.forms(output.metric)
+            picked = [index[row] for row in kept]
+            forms = [metric_index(h)] + ([] if k is None else [metric_index(k)])
+            if None in forms:
+                return
+            jobs.append((picked, forms[0]))
+            imaginary = None
+            if k is not None:
+                imaginary = len(jobs)
+                jobs.append((picked, forms[1]))
+            keys.append((key, kept, len(jobs) - (2 if k is not None else 1), imaginary))
+        if not jobs:
+            return
+        orders = sorted(
+            {
+                order
+                for _sector, pairs in slice_.sectors
+                for pair in pairs
+                for order in pair
+            }
+        )
+        slot = {order: k for k, order in enumerate(orders)}
+        zero = [[0.0, 0.0]] * width
+        values: list[Any] = []
+        amplitudes = self.amplitudes
+        for order in orders:
+            for row in rows:
+                vector = amplitudes.get((order, row))
+                if vector is None:
+                    values.extend([zero] * self.size)
+                elif width == 1:
+                    values.extend(
+                        [[cell[0].real, cell[0].imag]] for cell in vector[: self.size]
+                    )
+                else:
+                    values.extend(
+                        [[z.real, z.imag] for z in cell[:width]]
+                        for cell in vector[: self.size]
+                    )
+        squared = slice_.native.square_row_forms(
+            values,
+            len(orders),
+            len(rows),
+            self.size,
+            width,
+            metrics,
+            jobs,
+            [
+                sorted((slot[left], slot[right]) for left, right in pairs)
+                for _sector, pairs in slice_.sectors
+            ],
+            float(evaluation.average),
+        )
+
+        def per_sector(totals: Sequence[Sequence[float]]) -> dict[Orders, tuple]:
+            return {
+                sector: tuple(values)
+                for (sector, _pairs), values in zip(slice_.sectors, totals, strict=True)
+            }
+
+        numbers = evaluation.numbers
+        with numbers.scope():
+            for key, _kept, real_job, imaginary_job in keys:
+                real = per_sector(squared[real_job])
+                if imaginary_job is None:
+                    self._values[key] = real
+                    continue
+                imaginary = per_sector(squared[imaginary_job])
+                self._values[key] = {
+                    sector: tuple(
+                        numbers.pair(x, y)
+                        for x, y in zip(values, imaginary[sector], strict=True)
+                    )
+                    for sector, values in real.items()
+                }
 
     def budgets(
         self,
@@ -828,7 +968,7 @@ class PointOutputs:
             out[name] = {
                 sector: Budget(
                     tuple(
-                        float(abs(y - x))
+                        magnitude(y - x, self.evaluation.numbers.wide)
                         for x, y in zip(values, moved[sector], strict=True)
                     )
                 )
@@ -841,7 +981,10 @@ class PointOutputs:
         if self.changes:
             if self._transverse is None:
                 self._transverse = _spin_errors(
-                    _absolute(self.evaluation.amplitude_vectors),
+                    _absolute(
+                        self.evaluation.amplitude_vectors,
+                        self.evaluation.numbers.wide,
+                    ),
                     self.coefficients,
                     self.changes,
                 )
@@ -854,7 +997,7 @@ class PointOutputs:
 
         rows = self.rows_of(output)
         _h, _k, magnitude = self.forms(output.metric)
-        values = _absolute(self.amplitudes)
+        values = _absolute(self.amplitudes, self.evaluation.numbers.wide)
         return _add_budgets(
             _bound(self.evaluation, magnitude, errors, values, rows),
             _bound(self.evaluation, magnitude, values, errors, rows),
@@ -871,14 +1014,14 @@ class PointOutputs:
             errors = induced.lane_errors(evaluation, deviations)
         return _spin_errors(errors, self.coefficients)
 
-    def scale(self, output: Output) -> dict:
-        """The floor's scale S: the output's |M| form of the per-row term
-        floors (term scale per t and k with the row's finite floor, plus the
-        counterterm kets' magnitudes)."""
+    def _floors(self) -> dict:
+        """The per-row term floors per t and k (term scale with the row's
+        finite floor, plus the counterterm kets' magnitudes), moved onto the
+        point's spin assignment."""
 
         evaluation = self.evaluation
         terms = induced.term_values(evaluation)
-        kets = _absolute(evaluation.counterterm_vectors)
+        kets = _absolute(evaluation.counterterm_vectors, evaluation.numbers.wide)
         floors: dict = {}
         for key in dict.fromkeys([*terms, *kets]):
             cells = []
@@ -887,18 +1030,68 @@ class PointOutputs:
                 for source in (terms.get(key), kets.get(key)):
                     if source is not None:
                         for k in range(self.width):
-                            values[k] += float(source[t][k])
+                            values[k] += induced._size(source[t][k])
                 cells.append([max(value, values[0]) for value in values])
             floors[key] = cells
-        floors = _spin_errors(floors, self.coefficients)
-        _h, _k, magnitude = self.forms(output.metric)
-        return _bound(evaluation, magnitude, floors, floors, self.rows_of(output))
+        return _spin_errors(floors, self.coefficients)
+
+    def scale(self, output: Output) -> dict:
+        """The scale S of the estimate (the public estimate's
+        ``magnitude``): the output's |M| form of the per-row term floors F
+        (``_floors``), F^T|M|F, the size of what cancelled."""
+
+        _h, _k, magnitude_ = self.forms(output.metric)
+        floors = self._floors()
+        return _bound(self.evaluation, magnitude_, floors, floors, self.rows_of(output))
+
+    def floor(self, output: Output, roundoff: Any, weight: float) -> dict:
+        """The estimate's floor (``StabilityEstimate.from_checks``'
+        ``floor``): the change bound of the form for errors eps F of its
+        vectors b (``_perturbed``), w eps1 (F^T|M||b| + |b|^T|M|F) + eps2^2
+        F^T|M|F with eps1 = BILINEAR_FLOOR_UNITS u, eps2 = FLOOR_UNITS u and
+        w = ``weight``:
+        first order in each side's floor (``induced.floor_kernel``)."""
+
+        from .stability import BILINEAR_FLOOR_UNITS, FLOOR_UNITS, Budget
+
+        evaluation = self.evaluation
+        _h, _k, magnitude_ = self.forms(output.metric)
+        rows = self.rows_of(output)
+        floors = self._floors()
+        values = _absolute(self.amplitudes, evaluation.numbers.wide)
+        first = weight * (BILINEAR_FLOOR_UNITS * roundoff)
+        second = FLOOR_UNITS * roundoff
+        parts = (
+            _bound(evaluation, magnitude_, floors, values, rows),
+            _bound(evaluation, magnitude_, values, floors, rows),
+            _bound(evaluation, magnitude_, floors, floors, rows),
+        )
+        return {
+            sector: Budget(
+                tuple(
+                    first * (x + y) + second * (second * z)
+                    for x, y, z in zip(
+                        *(part[sector].coefficients for part in parts), strict=True
+                    )
+                )
+            )
+            for sector in parts[0]
+        }
 
     def estimate(
-        self, output: Output, rotated, frame, roundoff, cross=None, not_run=None
+        self,
+        output: Output,
+        rotated,
+        frame,
+        roundoff,
+        cross=None,
+        not_run=None,
+        *,
+        floor_weight: float,
     ) -> Any:
         """The output's estimate; ``cross`` and ``not_run`` as ``budgets``'
-        and ``StabilityEstimate.from_checks``'."""
+        and ``StabilityEstimate.from_checks``', ``floor_weight`` the floor's
+        first-order weight (``StabilityChecks.floor_weight``)."""
 
         from .assemble import Laurent
         from .stability import StabilityEstimate
@@ -911,6 +1104,8 @@ class PointOutputs:
             self.budgets(output, rotated, frame, cross),
             scale=self.scale(output),
             roundoff=roundoff,
+            floor=self.floor(output, roundoff, floor_weight),
+            floor_weight=floor_weight,
             not_run=not_run,
         )
 
@@ -1003,6 +1198,17 @@ class InducedColumns:
         kept = frozenset(row for output in self.outputs for row in output.rows)
         return None if kept >= frozenset(self.observables.rows) else kept
 
+    def leg_masses(self, point, scale, parameters, precision):
+        """The squared mass each caller leg binds in the process executor
+        these outputs run on (``NativeExecutor.leg_masses``)."""
+
+        member = self.member
+        representative = point if member is None else member.point(point)
+        legs = self.observables.executor.leg_masses(
+            representative, scale, parameters, precision
+        )
+        return legs if member is None else [legs[leg] for leg in member.legs]
+
     def evaluate(
         self,
         points,
@@ -1023,8 +1229,13 @@ class InducedColumns:
         executor refuses one it does not run)."""
 
         from .observables import _member_key, _rotated_point, _rotated_spin
-        from .plan_export import FailedPoints, point_estimate
-        from .stability import StabilityChecks
+        from .plan_export import (
+            FailedPoints,
+            RescuedOutputs,
+            merged_rescue,
+            point_estimate,
+        )
+        from .stability import StabilityChecks, resolved_floor_weight
 
         if ward is not None:
             raise NotImplementedError(
@@ -1065,6 +1276,10 @@ class InducedColumns:
         sources = observables.sources
         forms = observables.forms(precision)
         used = sorted({output.spin for output in self.outputs})
+        # Per spin assignment the outputs it serves (``PointOutputs.wanted``).
+        wanted = {
+            g: [output for output in self.outputs if output.spin == g] for g in used
+        }
         out: list[Any] = []
         for index, reference in enumerate(references):
             if index in failures:
@@ -1075,6 +1290,8 @@ class InducedColumns:
                 g: PointOutputs(reference, forms, sources, point, assignments[index][g])
                 for g in used
             }
+            for g, found in outputs.items():
+                found.wanted = wanted[g]
             turned: dict[int, list[PointOutputs]] = {}
 
             def rotations(
@@ -1098,6 +1315,8 @@ class InducedColumns:
                             stability.rotations, rotated, strict=True
                         )
                     ]
+                    for other in found:
+                        other.wanted = wanted[g]
                 return found
 
             crossed: dict[int, PointOutputs] = {}
@@ -1120,6 +1339,7 @@ class InducedColumns:
                     found = crossed[g] = PointOutputs(
                         run, forms, sources, point, assignments[index][g]
                     )
+                    found.wanted = wanted[g]
                 return found, {}
 
             result = {}
@@ -1138,7 +1358,7 @@ class InducedColumns:
                         reference,
                         [run[index] for run in rotated],
                         stability,
-                        precision.unit_roundoff,
+                        precision.estimate_roundoff,
                     )
                 elif stability.enabled:
                     other, skipped = cross(g)
@@ -1146,9 +1366,12 @@ class InducedColumns:
                         output,
                         rotations(g),
                         stability.reduction,
-                        precision.unit_roundoff,
+                        precision.estimate_roundoff,
                         other,
                         skipped,
+                        floor_weight=resolved_floor_weight(
+                            stability, reference.largest_loop
+                        ),
                     )
                 value = point_result(
                     reference, outputs[g].value(output), estimate, output.rows
@@ -1157,7 +1380,13 @@ class InducedColumns:
                 if member is not None and self.resolved:
                     key = _member_key(member, key)
                 result[key] = value
-            out.append(result)
+            # The point's lane rescue over its reference and rotated
+            # evaluations (review B1).
+            out.append(
+                RescuedOutputs(
+                    result, merged_rescue([reference, *(run[index] for run in rotated)])
+                )
+            )
         if failures:
             raise FailedPoints(out, failures)
         return out

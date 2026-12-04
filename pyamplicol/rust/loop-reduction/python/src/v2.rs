@@ -76,7 +76,7 @@ pub(super) fn master_selection(value: &str) -> PyResult<PoleSelection> {
 /// `(propagators, shifts, masses_squared, scales_squared, s_matrix, coefficients)`
 /// of batches with equal row identities; see `runtime::FamilyGroup`.
 #[pyclass]
-struct V2Reducer(runtime::V2Reducer);
+struct V2Reducer(runtime::V2Reducer, Vec<(usize, usize, &'static str)>);
 
 #[pymethods]
 impl V2Reducer {
@@ -96,11 +96,27 @@ impl V2Reducer {
         let mut reducer =
             runtime::V2Reducer::new(arithmetic, precision, engine, cache_masters).map_err(error)?;
         reducer.set_unchecked(unchecked);
-        Ok(Self(reducer))
+        Ok(Self(reducer, Vec::new()))
     }
     #[getter]
     fn precision_bits(&self) -> u32 {
         self.0.precision_bits()
+    }
+    /// The point-level tracked-precision test of the lanes,
+    /// `(working bits, required tracked bits)`
+    /// (`runtime::V2Reducer::tracked_precision`), or None.
+    #[getter]
+    fn tracked_precision(&self) -> Option<(u32, u32)> {
+        self.0
+            .tracked_precision()
+            .map(|rule| (rule.working, rule.required))
+    }
+    /// The tracked-precision test of one point's direct batches of
+    /// [`Self::reduce`] (`runtime::V2Reducer::tracked_refusal`): the point's
+    /// failure text, or None.
+    fn tracked_refusal(&self, direct: Vec<PyRef<'_, ReductionBatch>>) -> Option<String> {
+        let _unlock = pyamplicol::unlock();
+        self.0.tracked_refusal(direct.iter().map(|batch| &batch.0))
     }
     #[getter]
     fn cached_masters(&self) -> usize {
@@ -178,7 +194,7 @@ impl V2Reducer {
             masters,
         };
         let reducer = &mut self.0;
-        let output = py
+        let mut output = py
             .detach(|| {
                 if !keep_masters {
                     reducer.clear_masters();
@@ -186,7 +202,18 @@ impl V2Reducer {
                 reducer.reduce(&groups, options)
             })
             .map_err(error)?;
+        self.1 = std::mem::take(&mut output.uncertified);
         Ok(reduction_batches(output))
+    }
+    /// The lanes of the last [`Self::reduce`] served without accuracy
+    /// evidence (`runtime::V2Output::uncertified`: a lane that vanishes
+    /// within the resolution of its own terms, one outside NinjaRS's rescue
+    /// domain without refined kinematics), as `(group, row, reason)` in
+    /// either frame; empty when every served lane is certified. Taken: a
+    /// second call returns nothing until the next reduction.
+    fn take_uncertified(&mut self) -> Vec<(usize, usize, &'static str)> {
+        let _unlock = pyamplicol::unlock();
+        std::mem::take(&mut self.1)
     }
 }
 
@@ -374,6 +401,18 @@ impl V2TirReducer {
     fn plans(&self) -> Vec<(usize, usize)> {
         let _unlock = pyamplicol::unlock();
         self.0.plans()
+    }
+    /// None: TIRust's lanes take no tracked-precision test
+    /// (`V2Reducer.tracked_precision`; `runtime::V2Backends`).
+    #[getter]
+    fn tracked_precision(&self) -> Option<(u32, u32)> {
+        None
+    }
+    /// None (`tracked_precision`).
+    fn tracked_refusal(&self, direct: Vec<PyRef<'_, ReductionBatch>>) -> Option<String> {
+        let _unlock = pyamplicol::unlock();
+        let _ = direct;
+        None
     }
     #[pyo3(signature = (groups, *, poles=None, check=false, reverse=true, rotation=1, shift=false, rescale=false))]
     #[allow(clippy::too_many_arguments, clippy::type_complexity)]

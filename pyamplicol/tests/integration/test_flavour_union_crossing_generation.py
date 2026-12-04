@@ -306,7 +306,11 @@ def test_crossed_members_export_as_template_references(
     ).run()
     combined = json.loads(output.read_text(encoding="utf-8"))
     assert combined["schema_version"] == 3
-    assert combined["execution_semantics"] == "rusticol-batched-f64-v2"
+    assert {
+        "crossed-members.v1",
+        "pattern-resolved-unions.v1",
+        "weyl-energy-sign-helicity.v1",
+    } <= set(combined["required_features"])
     full = {
         (entry["process_key"], entry["colour_id"]): entry
         for entry in combined["programs"]

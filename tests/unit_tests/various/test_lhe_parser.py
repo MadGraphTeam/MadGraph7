@@ -81,6 +81,29 @@ class TestEvent(unittest.TestCase):
         event = lhe_parser.Event(self.mgrwt_event)
         self.assertIsNone(event.parse_beamstrahlung())
 
+    def test_nlo_weight_letterless_exponent(self):
+        """Fortran writes a D field with an exponent beyond 99 without its
+        letter (0.389379660000-190, e.g. the negligible weight of the soft
+        Born that aMC@NLO adds to some S events): <mgrwgt> must still parse."""
+
+        self.assertEqual(lhe_parser._fortran_reals(' 0.12D-03 -.5-120 21 -6 1.0e+100'),
+                         ' 0.12e-03 -.5e-120 21 -6 1.0e+100')
+        lhe = lhe_parser.EventFile(pjoin(MG5DIR, 'tests', 'input_files',
+                                         'ttbar_nlo.lhe.gz'))
+        try:
+            event = next(iter(lhe))
+        finally:
+            lhe.close()
+        start, stop = event.tag.index('<mgrwgt>'), event.tag.index('</mgrwgt>')
+        lines = event.tag[start:stop].split('\n')
+        icontr = next(i for i, line in enumerate(lines) if len(line.split()) > 16)
+        lines[icontr] = lines[icontr].replace(lines[icontr].split()[0],
+                                              '0.389379660000-190', 1)
+        event.tag = event.tag[:start] + '\n'.join(lines) + event.tag[stop:]
+        wgts = [w for cevent in event.parse_nlo_weight().cevents for w in cevent.wgts]
+        self.assertTrue(any(abs(w.pwgt[0] * w.bias_wgt / 3.8937966e-191 - 1) < 1e-12
+                            for w in wgts))
+
     def test_reconstruct_lo_weight(self):
         """The LO reweighting info (<mgrwt>) can be reconstructed from the event
         for a single-alpha_s process, matching what MadEvent writes."""
@@ -2461,7 +2484,7 @@ class TestUnweightOverweight(unittest.TestCase):
             channels.append((path, wgts))
         return channels
 
-    def unweight(self, channels, normalization, event_target, get_wgt=None):
+    def unweight(self, channels, normalization, event_target, get_wgt=None, **opts):
         """run the final unweighting. Return the output events as a list of
         (written weight, scaled input weight) and the MultiEventFile"""
 
@@ -2481,7 +2504,7 @@ class TestUnweightOverweight(unittest.TestCase):
         output = pjoin(self.path, 'unweighted_events.lhe')
         nb_event = allevent.unweight(output, get_wgt, trunc_error=1e-2, keep_overweight_weight=True,
                                      event_target=event_target,
-                                     normalization=normalization)
+                                     normalization=normalization, **opts)
         events = []
         for event in lhe_parser.EventFile(output):
             ifile, orig = event.comment.split()[1:3]
@@ -2550,6 +2573,28 @@ class TestUnweightOverweight(unittest.TestCase):
         common = min(abs(w) for w, _ in events)
         truncated = sum(math.copysign(common, w) for w, orig in events if abs(orig) > tail)
         self.assertLess(truncated/xsec_tail, 0.8)
+
+    def test_unweight_max_overweight_fraction(self):
+        """with max_overweight_fraction, the events above max_wgt carry at most
+        that fraction of the cross section, even if fewer events than
+        event_target are written then"""
+
+        channels = self.write_channels()
+        xsec = sum((i+1) * sum(abs(w) for w in wgts) for i, (_, wgts) in enumerate(channels))
+        for fraction in (0.001, 0.01):
+            events, allevent = self.unweight(channels, 'sum', 1500,
+                                             max_overweight_fraction=fraction)
+            tail = allevent.max_wgt
+            # (the scan's weights carry a rounding of the input ones)
+            above = sum(abs(w)*(i+1) for i, (_, wgts) in enumerate(channels)
+                        for w in wgts if abs(w)*(i+1) > tail * (1 + 1e-9))
+            self.assertLessEqual(above, fraction * xsec * (1 + 1e-9))
+            self.assertLess(len(events), 1500)
+        # without it, the same target lowers max_wgt below that limit
+        events, allevent = self.unweight(channels, 'sum', 1500)
+        above = sum(abs(w)*(i+1) for i, (_, wgts) in enumerate(channels)
+                    for w in wgts if abs(w)*(i+1) > allevent.max_wgt)
+        self.assertGreater(above, 0.01 * xsec)
 
     def test_unweight_partial_then_final(self):
         """two-stage combination (do_combine_events_partial, then the final

@@ -49,6 +49,17 @@ except Exception as error:
 
 
 logger = logging.getLogger("madgraph.lhe_parser")
+
+# A Fortran D or E field with a two-digit exponent writes an exponent beyond
+# 99 without its letter (0.389379660000-190), which float() refuses.
+_letterless_exponent = re.compile(r'(?<=\d)([+-]\d{3}\b)')
+
+
+def _fortran_reals(text):
+    """Fortran numbers in text as float() reads them: D exponents as e,
+    and the exponent letter restored where Fortran dropped it."""
+    return _letterless_exponent.sub(r'e\1', text.lower().replace('d', 'e'))
+
 # Parsing/writing timers. Off by default (the perf_counter calls are not free
 # on the per-particle path); set MG_LHE_TIMERS=1 in the environment to collect
 # them. MadSpin prints the summary through _log_lhe_timers at the end of a run.
@@ -958,7 +969,8 @@ class EventFile(object):
 
     def unweight(self, outputpath, get_wgt=None, max_wgt=0, trunc_error=0,
                  event_target=0, log_level=logging.INFO, normalization='average',
-                 keep_overshoot=False, nb_output=1, keep_overweight_weight=False):
+                 keep_overshoot=False, nb_output=1, keep_overweight_weight=False,
+                 max_overweight_fraction=0):
         """unweight the current file according to wgt information wgt.
         which can either be a fct of the event or a tag in the rwgt list.
         max_wgt allow to do partial unweighting. 
@@ -974,6 +986,10 @@ class EventFile(object):
         of being truncated to one unit, and all weights are scaled so that their
         mean stays the cross-section. Nothing is truncated, so the maximum weight
         is chosen only to reach event_target (trunc_error is not a floor then).
+        max_overweight_fraction: with keep_overweight_weight, the maximum weight
+        is at least the one above which the events carry this fraction of the
+        cross-section (enforce_overweight_limit): fewer events than event_target
+        are written rather than exceeding it.
         """
         self.parsing = 'wgt_only'
         nb_output = max(1, int(nb_output))
@@ -1021,6 +1037,17 @@ class EventFile(object):
 
             return max_wgt
         # end of the function
+
+        def max_wgt_for_overweight(fraction, wgts):
+            """smallest weight of wgts (ascending, the largest weights) above
+            which the events carry at most fraction of the cross-section; None if
+            all of wgts together carry no more than that"""
+            above = 0
+            for i in range(len(wgts) - 1, -1, -1):
+                above += wgts[i]
+                if above > fraction * cross['abs']:
+                    return wgts[i]
+            return None
                 
         # choose the max_weight
         if not max_wgt:
@@ -1085,6 +1112,15 @@ class EventFile(object):
         nb_keep = 0
         use_fast_second_pass = bool(getattr(self, '_force_fast_unweight_wgt_only', False)
                                     or self._can_use_header_only_initialize(get_wgt))
+        ow_min_wgt = 0
+        if keep_overweight_weight and max_overweight_fraction > 0 and all_wgt:
+            ow_min_wgt = max_wgt_for_overweight(max_overweight_fraction, all_wgt)
+            if ow_min_wgt is None and len(all_wgt) < nb_event:
+                # the largest weights kept by the scan are not enough: all of them
+                ow_min_wgt = max_wgt_for_overweight(
+                    max_overweight_fraction,
+                    self._weights_above(get_wgt, 0, use_fast_second_pass))
+            ow_min_wgt = ow_min_wgt or 0
         for i in range(nb_try):
             self.seek(0)
             if event_target:
@@ -1105,7 +1141,8 @@ class EventFile(object):
                     
                     min_max_wgt = max_wgt_for_trunc(trunc_error)
                     if keep_overweight_weight:
-                        min_max_wgt = 0 # no truncation happens: no floor needed
+                        # no truncation happens: only the overweight floor
+                        min_max_wgt = ow_min_wgt
                     max_wgt = max(min_max_wgt, needed_max_wgt)
                     max_wgt = min(max_wgt, all_wgt[-1])
                     if max_wgt == last_max_wgt:
@@ -3010,7 +3047,7 @@ class Event(list):
         if start != -1 != stop:
             text = self.tag[start+8:stop]
             all_line = text.split('\n')
-            text = text.lower().replace('d','e')
+            text = _fortran_reals(text)
             all_line = text.split('\n')
             for line in all_line:
                 data = line.split()
@@ -3023,7 +3060,7 @@ class Event(list):
         start, stop = self.tag.find('<mgrwgt>'), self.tag.find('</mgrwgt>')
         if start != -1 != stop:
             text = self.tag[start+8:stop]
-            text = text.lower().replace('d','e')
+            text = _fortran_reals(text)
             all_line = text.split('\n')
             for line in all_line:
                 data = line.split()
@@ -6398,7 +6435,7 @@ class NLO_PARTIALWEIGHT(object):
 #0.929944817736d-03 0.000000000000d+00 0.000000000000d+00  5 21 3 -11 11 3 2 0.12112732d-02 0.45047393d-01 0.58606724d+03 0.58606724d+03 0.58606724d+03  2 11  3 0.835109616010d+02
         
         
-        text = text.lower().replace('d','e')
+        text = _fortran_reals(text)
         all_line = text.split('\n')
         #get global information
         first_line =''

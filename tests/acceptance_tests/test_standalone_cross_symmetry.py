@@ -3657,7 +3657,7 @@ class TestStandaloneMg7CrossSymmetry(unittest.TestCase):
 
         # assertTrue rather than assertIn/assertRegex: those print the whole file
         self.assertTrue(re.search(
-            r'#ifdef MGONGPUCPP_GPUIMPL\n[^#]*int xperm\[npar\], xic\[npar\];\s*'
+            r'#ifdef MADMATRIX_GPUIMPL\n[^#]*int xperm\[npar\], xic\[npar\];\s*'
             r'cross_gather\( \(int\)\( iflavor_ext / \(unsigned int\)nmaxflavor \), xperm, xic \);',
             diagrams), 'EvaluateDiagrams.inc reads no crossing row on the GPU')
         # every crossed external block: cpu blend first, then the GPU call
@@ -3681,7 +3681,7 @@ class TestStandaloneMg7CrossSymmetry(unittest.TestCase):
                         'the flavor tables are not indexed by the base flavor')
         self.assertTrue('/ ( (fptype)spincol_cross( dcr ) * (fptype)ident_cross( dcr, dfl ) )'
                         in sigmakin, 'normalise_output keeps the base denominator')
-        self.assertTrue('allselhel[ievt] = selected_hel_code( dcGoodHel[ighel], iflavorVec[ievt] );'
+        self.assertTrue('allselhel[ievt] = selected_hel_code( dcGoodHel[ighelSel], iflavorVec[ievt] );'
                         in sigmakin, 'the reported helicity is not the crossed code')
         self.assertTrue('if( !use_crossing && !validFlavor )' in sigmakin,
                         'a crossing build gives a crossed id a NaN')
@@ -3706,7 +3706,10 @@ class TestStandaloneMg7CrossSymmetry(unittest.TestCase):
         flavor id -- a crossing that moves the Z into a massless slot (its own
         good-helicity scan points, xonshell_tab 0), an axial-gauge gluon whose
         reference leg is crossed, and |M|^2 = 0 at alpha_s = 0 with no helicity
-        or colour. This checks the logic of the GPU code, not an nvcc/hipcc
+        or colour, and the signed interference |M|^2 of split amplitude orders
+        (QED^2==2), whose colours must not change with the good helicities of
+        each flavor that the CPU keeps (nampso > 1 keeps the union, as the GPU).
+        This checks the logic of the GPU code, not an nvcc/hipcc
         build: the GPU CI still has to run it on a device."""
         if not shutil.which('make'):
             self.skipTest('no make available')
@@ -3717,7 +3720,7 @@ class TestStandaloneMg7CrossSymmetry(unittest.TestCase):
         env['PATH'] = pjoin(gpu_ci, 'host_hip', 'bin') + os.pathsep + env.get('PATH', '')
         env['CXX'] = self.compiler
         checks = ('zero_me_good_hel', 'crossed_massive_gpu_vs_cpu',
-                  'axial_crossed_gpu_vs_cpu')
+                  'axial_crossed_gpu_vs_cpu', 'signed_crossed_gpu_vs_cpu')
         cmd = [sys.executable, pjoin(gpu_ci, 'madmatrix_checks.py'),
                '--repo', repo, '--backend', 'hip']
         for check in checks:
@@ -3956,6 +3959,7 @@ int main( int argc, char** argv )
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <memory>
 #include <vector>
 int main( int argc, char** argv )
 {
@@ -3988,6 +3992,25 @@ int main( int argc, char** argv )
   void* out[4] = { me.data(), hel.data(), col.data(), dia.data() };
   if( umami_matrix_element( h, nevt, nevt, 0, 6, ik, in, 4, ok, out ) != UMAMI_SUCCESS ) return 3;
   for( int ie = 0; ie < nevt; ie++ ) printf( "%.17g %d %d %u\n", me[ie], hel[ie], col[ie], dia[ie] );
+  if( argc == 4 + 4 * npar )
+  {
+    int norders = 0;
+    if( umami_get_meta( UMAMI_META_SQUARED_ORDER_COUNT, &norders ) != UMAMI_SUCCESS || norders < 1 ) return 4;
+    std::unique_ptr<bool[]> selected( new bool[norders] );
+    if( umami_get_meta( UMAMI_META_SQUARED_ORDER_SELECTED, selected.get() ) != UMAMI_SUCCESS ) return 5;
+    std::vector<double> orders( nevt * norders );
+    UmamiOutputKey sum_keys[] = { UMAMI_OUT_MATRIX_ELEMENT, UMAMI_OUT_SQUARED_ORDERS };
+    void* sums[] = { me.data(), orders.data() };
+    // Sum helicities for the component comparison. Preserve the sampled output above.
+    if( umami_matrix_element( h, nevt, nevt, 0, 3, ik, in, 2, sum_keys, sums ) != UMAMI_SUCCESS ) return 6;
+    for( int ie = 0; ie < nevt; ++ie )
+    {
+      double sum = 0;
+      for( int order = 0; order < norders; ++order )
+        if( selected[order] ) sum += orders[order * nevt + ie];
+      if( !( me[ie] > 0 && std::abs( sum - me[ie] ) <= 1.e-12 * me[ie] ) ) return 7;
+    }
+  }
   umami_free( h );
   return 0;
 }
@@ -4037,10 +4060,11 @@ int main( int argc, char** argv )
                           '(make BACKEND=%s failed)' % backend)
         point = ['%.17g' % x for p in self._IDS_POINT for x in p]
 
-        def run(ids):
+        def run(ids, check_components=False):
+            options = ['--check-components'] if check_components else []
             out = subprocess.check_output(
                 ['./check_sa.exe', ','.join(str(i) for i in ids),
-                 str(len(ids))] + point, cwd=pdir).decode()
+                 str(len(ids))] + point + options, cwd=pdir).decode()
             return [(float(me), int(hel), int(col), int(dia))
                     for me, hel, col, dia in
                     (line.split() for line in out.splitlines())]
@@ -4132,7 +4156,7 @@ int main( int argc, char** argv )
             mixed += [fid + ntab * (1 + i % 3), fid]
         for backend in ('scalar', 'simd_128'):
             run = self._ids_runner(pdir, backend)
-            ref = run([fid for fid in valid for _ in range(2)])
+            ref = run([fid for fid in valid for _ in range(2)], check_components=True)
             got = run(mixed)
             tag = '%s %s' % (os.path.basename(pdir), backend)
             for ievt, fid in enumerate(mixed):

@@ -1,12 +1,16 @@
 // SPDX-License-Identifier: 0BSD
 
-use super::recurrence_export::{EXECUTION_SEMANTICS, UNCROSSED_EXECUTION_SEMANTICS};
+use super::recurrence_export::{
+    BATCHED_F64_FEATURE, CROSSED_MEMBERS_FEATURE, PATTERN_RESOLVED_UNIONS_FEATURE, SCHEMA_VERSION,
+    WEYL_ENERGY_SIGN_HELICITY_FEATURE,
+};
 use super::*;
 use crate::direct_arena::{
     DirectArenaView, DirectFactorView, DirectMomentumView, DirectParameterView,
 };
 use crate::recurrence::direct_export::{
-    DirectExportExecutor, DirectExportInstruction, ExportComplex, export_direct_body,
+    DirectExportExecutor, DirectExportInstruction, ExportComplex, exact_export_factors,
+    export_direct_body,
 };
 use crate::recurrence::{
     DirectExecutorRole, DirectRecurrencePlan, valid_direct_plan_parts_fixture,
@@ -64,7 +68,15 @@ fn recurrence_export_closure_roundtrip_matches_native_bits() {
             coupling: ExportComplex::ONE,
         },
     )]);
-    let (body, _, _) = export_direct_body(&plan, &groups, &[], &executors, None).unwrap();
+    let (body, _, _) = export_direct_body(
+        &plan,
+        &exact_export_factors(&plan),
+        &groups,
+        &[],
+        &executors,
+        None,
+    )
+    .unwrap();
     let body: Vec<DirectExportInstruction> =
         serde_json::from_str(&serde_json::to_string(&body).unwrap()).unwrap();
     let points = 5usize;
@@ -840,11 +852,23 @@ fn scalar_source(
     }
 }
 
-/// v1 unless a Weyl source sees an energy sign disagreeing with its helicity.
+/// The Weyl energy-sign feature only when a Weyl source sees an energy sign
+/// disagreeing with its helicity; the f64 feature always.
 #[cfg(feature = "f64-symjit")]
 #[test]
-fn recurrence_export_declares_v2_only_for_crossed_weyl_sources() {
-    use super::recurrence_export::required_execution_semantics;
+fn recurrence_export_requires_the_weyl_feature_only_for_crossed_weyl_sources() {
+    use super::recurrence_export::required_features;
+    let weyl = |program: &RecurrenceExportProgram| {
+        let features = required_features(std::slice::from_ref(program), false);
+        assert!(
+            features
+                .iter()
+                .any(|feature| feature == BATCHED_F64_FEATURE)
+        );
+        features
+            .iter()
+            .any(|feature| feature == WEYL_ENERGY_SIGN_HELICITY_FEATURE)
+    };
     let mut source = scalar_source(0, ExportComplex::ONE);
     source.family = "weyl".into();
     source.helicity = -1;
@@ -852,32 +876,52 @@ fn recurrence_export_declares_v2_only_for_crossed_weyl_sources() {
     let mut program = arithmetic_program(vec![], vec![source]);
     // Incoming-like form (-p): sgn(E) = -1 agrees with helicity = -chirality.
     program.momentum_forms[0][0].coefficient = -1.0;
-    assert_eq!(
-        required_execution_semantics(std::slice::from_ref(&program)),
-        UNCROSSED_EXECUTION_SEMANTICS
-    );
+    assert!(!weyl(&program));
     program.crossing = Some(vec![RecurrenceExportCrossing {
         program_leg: 0,
         caller_leg: 0,
         sign: -1.0,
     }]);
-    assert_eq!(
-        required_execution_semantics(std::slice::from_ref(&program)),
-        EXECUTION_SEMANTICS
-    );
-    // Scalars never need v2; a multi-term Weyl form is not provably v1.
+    assert!(weyl(&program));
+    // Scalars never need it; a multi-term Weyl form is not provably agreeing.
     program.runs[0].sources[0].family = "scalar".into();
-    assert_eq!(
-        required_execution_semantics(std::slice::from_ref(&program)),
-        UNCROSSED_EXECUTION_SEMANTICS
-    );
+    assert!(!weyl(&program));
     program.runs[0].sources[0].family = "weyl".into();
     program.crossing = None;
     let term = program.momentum_forms[0][0].clone();
     program.momentum_forms[0].push(term);
+    assert!(weyl(&program));
+}
+
+/// Pattern-resolved unions, crossed members and each intrinsic by its short name, sorted.
+#[cfg(feature = "f64-symjit")]
+#[test]
+fn recurrence_export_lists_unions_crossed_members_and_intrinsics() {
+    use super::recurrence_export::required_features;
+    let propagator = |name: &str| DirectExportInstruction::Propagator {
+        propagator: name.into(),
+        current: 0,
+        component_count: 4,
+        momentum_form: 0,
+        factor: ExportComplex::ONE,
+    };
+    let mut program = arithmetic_program(
+        vec![
+            propagator("rusticol.recurrence-intrinsic.vector-propagator-feynman.v1"),
+            propagator("custom-propagator.v1"),
+        ],
+        vec![],
+    );
+    program.pattern_signs = Some(vec![1, -1]);
     assert_eq!(
-        required_execution_semantics(std::slice::from_ref(&program)),
-        EXECUTION_SEMANTICS
+        required_features(std::slice::from_ref(&program), true),
+        [
+            CROSSED_MEMBERS_FEATURE,
+            "intrinsic:custom-propagator.v1",
+            "intrinsic:vector-propagator-feynman.v1",
+            PATTERN_RESOLVED_UNIONS_FEATURE,
+            BATCHED_F64_FEATURE,
+        ]
     );
 }
 
@@ -1576,6 +1620,7 @@ fn check_every_exported_process(root: &Path) {
     let mut tested_values = 0;
     let mut tested_assignments = 0;
     let mut crossed_programs = 0;
+    let mut tested_rebound_programs = 0;
     let mut representatives = BTreeMap::<String, RecurrenceExport>::new();
     let mut templates = BTreeMap::<String, NativeRuntime>::new();
     for process_id in process_ids {
@@ -1586,8 +1631,19 @@ fn check_every_exported_process(root: &Path) {
             let export = template
                 .export_recurrence_crossed_member(&process_id, None)
                 .unwrap();
-            assert_eq!(export.schema_version, 3);
-            assert_eq!(export.execution_semantics, EXECUTION_SEMANTICS);
+            assert_eq!(export.schema_version, SCHEMA_VERSION);
+            for feature in [
+                CROSSED_MEMBERS_FEATURE,
+                PATTERN_RESOLVED_UNIONS_FEATURE,
+                WEYL_ENERGY_SIGN_HELICITY_FEATURE,
+            ] {
+                assert!(
+                    export
+                        .required_features
+                        .iter()
+                        .any(|value| value == feature)
+                );
+            }
             // A member-physical point: member leg i takes template slot i's momentum.
             let base = super::recurrence_integration_tests::generated_recurrence_validation_point(
                 template,
@@ -1620,16 +1676,20 @@ fn check_every_exported_process(root: &Path) {
         }
         let mut runtime = NativeRuntime::load(root, Some(&process_id), None).unwrap();
         let export = runtime.export_recurrence(None).unwrap();
+        assert_eq!(export.schema_version, SCHEMA_VERSION);
+        let requires = |feature: &str| {
+            export
+                .required_features
+                .iter()
+                .any(|value| value == feature)
+        };
         assert_eq!(
-            export.schema_version,
-            if runtime.flavour_union_pattern_resolved() {
-                3
-            } else {
-                2
-            }
+            requires(PATTERN_RESOLVED_UNIONS_FEATURE),
+            runtime.flavour_union_pattern_resolved()
         );
         // No Weyl source of a loadable process sees a crossed energy sign.
-        assert_eq!(export.execution_semantics, UNCROSSED_EXECUTION_SEMANTICS);
+        assert!(!requires(WEYL_ENERGY_SIGN_HELICITY_FEATURE));
+        assert!(!requires(CROSSED_MEMBERS_FEATURE));
         let base =
             super::recurrence_integration_tests::generated_recurrence_validation_point(&runtime);
         let mut caller = base.clone();
@@ -1693,6 +1753,49 @@ fn check_every_exported_process(root: &Path) {
             tested_programs += 1;
             tested_values += actual.len();
         }
+        // An export is resolved at the runtime's current parameters: after a
+        // change of the normalization inputs (alpha_s and alpha_ew, then
+        // alpha_ew = 0) a new export replays the live runtime bit for bit. A
+        // built-in Born of several coupling orders weighs its closure factors
+        // by these inputs, and the body embeds the weighted factors.
+        let rebindings: [&[(&str, f64)]; 2] = [
+            &[
+                ("normalization.alpha_s_me_check", 0.13),
+                ("normalization.alpha_ew", 1.0 / 128.0),
+            ],
+            &[("normalization.alpha_ew", 0.0)],
+        ];
+        for rebinding in rebindings {
+            let mut changed = false;
+            for (name, value) in rebinding {
+                if export
+                    .parameters
+                    .iter()
+                    .any(|parameter| parameter.name == *name)
+                {
+                    runtime.set_model_parameter(name, *value, 0.0).unwrap();
+                    changed = true;
+                }
+            }
+            if !changed {
+                continue;
+            }
+            let rebound = runtime.export_recurrence(None).unwrap();
+            for program in &rebound.programs {
+                let expected = runtime
+                    .evaluate_resolved_f64(
+                        &momenta,
+                        points,
+                        None,
+                        Some(std::slice::from_ref(&program.colour_id)),
+                    )
+                    .unwrap();
+                let actual =
+                    interpret_recurrence_export(program, &rebound.kernels, &momenta, points);
+                assert_export_values(program, &actual, &expected.values);
+                tested_rebound_programs += 1;
+            }
+        }
     }
     assert!(
         tested_programs > 0,
@@ -1700,7 +1803,7 @@ fn check_every_exported_process(root: &Path) {
         root.display()
     );
     eprintln!(
-        "recurrence export parity for {}: {tested_programs} programs ({crossed_programs} of crossed members), {tested_values} per-helicity values, {tested_assignments} programs against the assignment API, including all requested provider members",
+        "recurrence export parity for {}: {tested_programs} programs ({crossed_programs} of crossed members), {tested_values} per-helicity values, {tested_assignments} programs against the assignment API, including all requested provider members; {tested_rebound_programs} programs re-exported after a change of alpha_s or alpha_ew",
         root.display()
     );
 }

@@ -26,6 +26,7 @@ import subprocess
 import sys
 import optparse
 import time
+import threading
 import shutil
 import stat
 import tempfile
@@ -2038,13 +2039,29 @@ def get_pythia8_hepmc_flags(pythia8_path, hepmc_version, hepmc_paths=()):
 
 # Version of the per-jet-sample DJR patch of main164 below. It is part of the
 # build stamp, so that a change to the patch rebuilds the patched main164.
-MAIN164_DJR_PATCH_VERSION = 2
+MAIN164_DJR_PATCH_VERSION = 3
 
 def pythia8_main164_writes_jet_sample_djrs(source):
     """Whether a main164.cc can histogram the differential jet rates per jet
     sample by itself (its InternalAnalysis:jetSamples setting)."""
 
     return '"InternalAnalysis:jetSamples"' in source
+
+def pythia8_main164_writes_matching_djrs(source):
+    """Whether a main164.cc can histogram the differential jet rates the MLM
+    jet matching clustered (its InternalAnalysis:matchingDJR setting)."""
+
+    return '"InternalAnalysis:matchingDJR"' in source
+
+def pythia8_main164_knows_matching_djr(executable):
+    """Whether the main164 executable was built from a main164.cc that knows
+    InternalAnalysis:matchingDJR, see pythia8_main164_knows_jet_samples."""
+
+    try:
+        source = open(pjoin(os.path.dirname(executable), 'main164.cc')).read()
+    except (IOError, OSError):
+        return False
+    return pythia8_main164_writes_matching_djrs(source)
 
 def pythia8_main164_knows_jet_samples(executable):
     """Whether the main164 executable was built from a main164.cc that knows
@@ -2067,11 +2084,55 @@ def patch_pythia8_main164_djrs(source):
     getProcessSubset().size() for shower-kT, npNLO() for FxFx), or
     Merging:nRequested less Merging:nRecluster for merging.
 
+    It also adds the setting InternalAnalysis:matchingDJR (default off, not
+    part of that proposal): the histograms are then filled with the jet rates
+    the MLM jet matching itself clustered (JetMatchingMadgraph::getDJR), on
+    the event its veto looked at -- without the resonance decay products,
+    leptons, photons and electroweak bosons, before hadronization, with the
+    matching's jet radius and rapidity range. Those are the DJRs that show
+    the merging, with each jet sample switching off at qCut where the next
+    one switches on. main164's own analysis clusters every final hadron with
+    R = 0.4 instead: for t t~ + jets the top decay products then fill d01
+    and d12, and the merging is no longer visible in them.
+
     Until a Pythia8 release has it, MadGraph7 builds this patched copy for
     its MLM showers; Pythia8's own main164.cc is never modified. Returns None
     when the source is not the main164.cc this was written against (Pythia8
-    8.316 to 8.318): the stock main164 is then used, and the DJR plots show
-    the summed histograms only."""
+    8.316 to 8.318), or already has both settings: the stock main164 is then
+    used. A main164.cc with InternalAnalysis:jetSamples only gets the
+    matchingDJR part."""
+
+    if pythia8_main164_writes_jet_sample_djrs(source):
+        patched = source
+    else:
+        patched = _patch_pythia8_main164_jet_samples(source)
+        if patched is None:
+            return None
+    if pythia8_main164_writes_matching_djrs(patched):
+        return None
+    edits = [
+        ('  pythia.settings.addWord("InternalAnalysis:output", "analysis.dat");\n',
+         '  // Optionally histogram the jet rates the MLM jet matching clustered.\n'
+         '  pythia.settings.addFlag("InternalAnalysis:matchingDJR", false);\n'),
+        ("    = dynamic_pointer_cast<JetMatchingMadgraph>(jetMatchingHook.hook);\n",
+         '  bool doMatchingDJR = pythia.flag("InternalAnalysis:matchingDJR");\n'),
+        ("        for (int i=int(result.size())-1; i>=0; --i) dij.push_back(result[i]);\n",
+         "        // Optionally the jet rates of the event the MLM veto clustered:\n"
+         "        // no resonance decay products, leptons, photons or electroweak\n"
+         "        // bosons, before hadronization, with the matching's jet radius.\n"
+         "        if (doMatchingDJR && jetMatchingPtr) dij = jetMatchingPtr->getDJR();\n"),
+    ]
+    for anchor, addition in edits:
+        if patched.count(anchor) != 1:
+            return None
+        patched = patched.replace(anchor, anchor + addition)
+    return ('// Patched by MadGraph7 (version %d of the DJR patch, see\n'
+            '// patch_pythia8_main164_djrs in madgraph/various/misc.py).\n'
+            % MAIN164_DJR_PATCH_VERSION) + patched
+
+def _patch_pythia8_main164_jet_samples(source):
+    """The InternalAnalysis:jetSamples part of patch_pythia8_main164_djrs,
+    the change proposed to Pythia8. None when an anchor is missing."""
 
     edits = [
         ('  pythia.settings.addWord("InternalAnalysis:output", "analysis.dat");\n',
@@ -2138,9 +2199,7 @@ def patch_pythia8_main164_djrs(source):
         '        output << "</jetsample>\\n";\n'
         "      }\n"
         "\n" + run_end)
-    return ('// Patched by MadGraph7 (version %d of the per-jet-sample DJR patch,\n'
-            '// see patch_pythia8_main164_djrs in madgraph/various/misc.py).\n'
-            % MAIN164_DJR_PATCH_VERSION) + source
+    return source
 
 def _pythia8_main164_djr_source(examples):
     """The patched main164.cc for per-jet-sample DJRs, or None when it is not
@@ -2151,13 +2210,14 @@ def _pythia8_main164_djr_source(examples):
         source = open(pjoin(examples, 'main164.cc')).read()
     except (IOError, OSError):
         return None
-    if pythia8_main164_writes_jet_sample_djrs(source):
+    if pythia8_main164_writes_jet_sample_djrs(source) and \
+            pythia8_main164_writes_matching_djrs(source):
         return None
     patched = patch_pythia8_main164_djrs(source)
     if patched is None:
-        logger.info('The main164 of this Pythia8 version cannot be patched to ' +
-                    'histogram the jet rates per jet sample: the DJR plots show ' +
-                    'their sum only.')
+        logger.info('The main164 of this Pythia8 version cannot be patched for ' +
+                    'the DJR plots: they show the jet rates of all final-state ' +
+                    'hadrons, summed over the jet samples.')
     return patched
 
 def get_pythia8_main164(pythia8_path, fallback_dir=None, hepmc_version=None,
@@ -2638,28 +2698,57 @@ class ProcessTimer:
     self.cmd_args = args
     self.cmd_opts = opts
     self.execution_state = False
+    self.p = None
 
   def execute(self):
+    if self.execution_state and not self._completion.is_set():
+      raise RuntimeError('ProcessTimer is already running')
+    self.execution_state = False
+    self.p = None
     self.max_vms_memory = 0
     self.max_rss_memory = 0
 
     self.t1 = None
-    self.t0 = time.time()
+    self._wait_error = None
+    self._completion = threading.Event()
+    self.t0 = time.perf_counter()
     self.p = subprocess.Popen(*self.cmd_args,**self.cmd_opts)
     self.execution_state = True
+    self._waiter = threading.Thread(target=self._wait_for_process, daemon=True)
+    self._waiter.start()
+
+  def _wait_for_process(self):
+    try:
+      self.p.wait()
+    except Exception as error:
+      self._wait_error = error
+    finally:
+      # Record completion independently of the memory sampling interval.
+      self.t1 = time.perf_counter()
+      self._completion.set()
+
+  def wait(self, timeout=None):
+    completed = self._completion.wait(timeout)
+    if completed and self._wait_error is not None:
+      raise self._wait_error
+    return completed
 
   def poll(self):
     if not self.check_execution_state():
       return False
 
-    self.t1 = time.time()
     # I redirect stderr to void, because from MacOX snow leopard onward, this
     # ps -p command writes a million times the following stupid warning
     # dyld: DYLD_ environment variables being ignored because main executable (/bin/ps) is setuid or setgid
-    flash = subprocess.Popen("ps -p %i -o rss"%self.p.pid,
-                  shell=True,stdout=subprocess.PIPE,stderr=open(os.devnull,"w"))
-    stdout_list = flash.communicate()[0].decode(errors='ignore').split('\n')
-    rss_memory = int(stdout_list[1])
+    with open(os.devnull,"w") as devnull:
+      flash = subprocess.Popen("ps -p %i -o rss"%self.p.pid,
+                    shell=True,stdout=subprocess.PIPE,stderr=devnull)
+      stdout_list = flash.communicate()[0].decode(errors='ignore').splitlines()
+    try:
+      rss_memory = int(stdout_list[1])
+    except (IndexError, ValueError):
+      # A short-lived child may exit before ps obtains its memory sample.
+      return self.check_execution_state()
     # for now we ignore vms
     vms_memory = 0
 
@@ -2703,14 +2792,17 @@ class ProcessTimer:
   def check_execution_state(self):
     if not self.execution_state:
       return False
-    if self.is_running():
+    if not self._completion.is_set() and self.is_running():
       return True
-    self.executation_state = False
-    self.t1 = time.time()
+    # poll() can observe exit before the waiter publishes its timestamp.
+    self.wait()
+    self.execution_state = False
     return False
 
   def close(self,kill=False):
 
+    if self.p is None:
+      return
     if self.p.poll() == None:
         if kill:
             self.p.kill()

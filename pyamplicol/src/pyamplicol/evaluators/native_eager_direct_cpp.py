@@ -14,6 +14,8 @@ import hashlib
 from dataclasses import dataclass
 from typing import Any
 
+from pyamplicol.config.errors import SymbolTableError
+
 from .._internal.physics.types import NativeEvaluationError
 from .native_direct_cpp import (
     NativeDirectCppParameterKind,
@@ -85,6 +87,8 @@ def render_native_eager_direct_table_cpp(
             if evaluator_state_bytes is None
             else evaluator_state_bytes
         )
+    except SymbolTableError:
+        raise
     except Exception as error:
         raise NativeEvaluationError(
             "Symbolica could not expose the eager DirectTable instruction program"

@@ -72,6 +72,13 @@ class Step(object):
               something.  For a lesson which has more to say than fits at the
               top of a question: the rest is said as the reader gets to it,
               once the answer it follows from has been typed.
+    question_gate
+              callable(interface, line) -> a string saying why such a
+              question may not close yet, or None.  Asked when the reader
+              closes the question (Enter, done, 0): a refusal is printed and
+              the question stays open.  For a lesson whose next step needs a
+              card setting -- the gridpack one, `save_gridpack` -- the run
+              should not start without it.
     on_failure
               printed when a command which would have triggered this step
               *raised* instead of running, before the generic "that command did
@@ -107,11 +114,18 @@ class Step(object):
               thing and take the same step again.  Checked by the mixin, not by
               step_for, which has to answer the same way with no interface at
               all (`tutorial index`, `skip N`).
+    aside     callable(interface, line) -> str or None, called after a command
+              that ran while this step is current but is not the one it waits
+              for.  For the mistakes a reader makes on the way that would
+              otherwise pass in silence: `generate` where the lesson asks for
+              `add process` (which starts the process list over), a relaunch
+              where it asks to open the plot of the run.
     """
 
     def __init__(self, key, text, hint=None, solution=None, requires=None,
                  setup=None, title=None, question_hint=None, on_failure=None,
-                 sticky=False, entry=None, gate=None, question_progress=None):
+                 sticky=False, entry=None, gate=None, question_progress=None,
+                 question_gate=None, aside=None):
         self.key = key
         self.entry = entry
         self.text = text
@@ -122,9 +136,11 @@ class Step(object):
         self.title = title
         self.question_hint = question_hint
         self.question_progress = question_progress
+        self.question_gate = question_gate
         self.on_failure = on_failure
         self.sticky = sticky
         self.gate = gate
+        self.aside = aside
 
     def refusal(self, interface=None, line=None):
         """Why this step may not fire yet, or None when it may.
@@ -149,6 +165,17 @@ class Step(object):
             return ('This lesson needs what that command was meant to leave '
                     'behind, so the tutorial stays where it is.')
         return None
+
+    def get_aside(self, interface=None, line=None):
+        """What to say about `line`, a command that ran but is not the one
+        this step waits for, or None.  An aside which raises says nothing."""
+
+        if not callable(self.aside):
+            return None
+        try:
+            return self.aside(interface, line) or None
+        except Exception:
+            return None
 
     def get_failure_advice(self, interface=None):
         """What to say when a command meant for this step did not run."""
@@ -329,9 +356,8 @@ def describe_state(interface, indent='  '):
 def lhapdf_configured(interface):
     """Whether this MG7 has a usable lhapdf-config.
 
-    Scale and PDF variations are computed by systematics.py, which imports the
-    python lhapdf module and finds it through lhapdf-config
-    (mg7/launch.py:_lhapdf_config_path).  Without it the run still produces a
+    Scale and PDF variations need the LHAPDF sets, found through
+    lhapdf-config (mg7/options.py:lhapdf_paths).  Without it the run still produces a
     cross section and its integration error -- only the theory uncertainty is
     missing.  Reported as a tri-state so a tutorial can say "not configured
     here" when it knows, and stay general when it cannot tell.
@@ -393,6 +419,17 @@ def output_name(interface, default):
     return default
 
 
+def run_order(path):
+    """Sort key of a run directory, newest last: its number (run_NN), then
+    when it was created. Not its modification time: the info.json of a run
+    can be written again once a later run has ended."""
+
+    stat = os.stat(path)
+    suffix = os.path.basename(path).rsplit('_', 1)[-1]
+    return (int(suffix) if suffix.isdigit() else -1,
+            getattr(stat, 'st_birthtime', stat.st_mtime))
+
+
 def last_run_info(interface=None):
     """The info.json of the most recent run in the output directory, or None.
 
@@ -423,19 +460,25 @@ def last_run_info(interface=None):
 def run_line(interface=None):
     """What the last run came to, `**X +- dX pb**`, or '' if there is none.
 
-    Rebuilt the way the run builds it: the channel means summed, their errors
-    in quadrature.
+    The result the run reported (`process` in its info.json); for an older
+    info.json without it, rebuilt the way the run builds it: the channel means
+    summed, their errors in quadrature.  A cluster run averages the jobs, so
+    there the channel sum differs from what the run printed.
     """
 
     import math
 
     info = last_run_info(interface)
     try:
-        channels = info['channels']
-        mean = sum(c['mean'] for c in channels)
-        error = math.sqrt(sum(c['error'] ** 2 for c in channels))
+        mean = float(info['process']['mean'])
+        error = float(info['process']['error'])
     except Exception:
-        return ''
+        try:
+            channels = info['channels']
+            mean = sum(c['mean'] for c in channels)
+            error = math.sqrt(sum(c['error'] ** 2 for c in channels))
+        except Exception:
+            return ''
     if not mean:
         return ''
     return '**%.4g +- %.2g pb**' % (mean, error)
@@ -1006,6 +1049,19 @@ class TutorialSession(object):
             except Exception:
                 return None
         return hint
+
+    def question_gate(self, line, interface=None):
+        """Why the question the current step is watching may not close on
+        `line`, or None.  A gate which raises lets it close."""
+
+        step = self.current
+        hook = step.question_gate if step is not None else None
+        if not callable(hook):
+            return None
+        try:
+            return hook(interface, line)
+        except Exception:
+            return None
 
     def question_progress(self, line, interface=None):
         """What the current step has to say about `line`, answered to a

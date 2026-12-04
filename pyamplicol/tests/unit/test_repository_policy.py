@@ -183,6 +183,68 @@ def test_vendored_umami_header_retains_its_upstream_license() -> None:
     ).read_text(encoding="utf-8")
 
 
+# The one Symbolica constructor outside symbols.py, as (file, enclosing function).
+# The symbol-block allocator creates its own symbols with ``S`` directly: the
+# registry's construction lock must stay off the claim's path, since a caller
+# waiting for a claim may hold it (see the docstring of ``_register``).
+_DIRECT_SYMBOL_CONSTRUCTOR = (
+    "src/pyamplicol/_internal/physics/reservation.py",
+    "_register",
+)
+
+
+def _symbol_construction_violations(relative: str, source: str) -> list[str]:
+    violations: list[str] = []
+    if "pyamplicol::" in source:
+        violations.append(f"{relative}: direct pyamplicol namespace literal")
+    exemptions = 1
+
+    def visit(node: ast.AST, function: str | None) -> None:
+        if isinstance(node, ast.Call):
+            check(node, function)
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
+            function = node.name if function is None else f"{function}.{node.name}"
+        for child in ast.iter_child_nodes(node):
+            visit(child, function)
+
+    def check(node: ast.Call, function: str | None) -> None:
+        nonlocal exemptions
+        if (
+            isinstance(node.func, ast.Name)
+            and node.func.id == "str"
+            and node.args
+            and isinstance(node.args[0], ast.Attribute)
+            and isinstance(node.args[0].value, ast.Name)
+            and node.args[0].value.id == "symbols"
+        ):
+            violations.append(
+                f"{relative}:{node.lineno}: str(symbols.*) drops its namespace"
+            )
+        is_symbol_constructor = (
+            isinstance(node.func, ast.Name) and node.func.id == "S"
+        ) or (isinstance(node.func, ast.Attribute) and node.func.attr == "S")
+        if not is_symbol_constructor:
+            return
+        literal = (
+            node.args[0].value
+            if node.args
+            and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, str)
+            else None
+        )
+        if literal in {"spenso::f", "spenso::t"}:
+            return
+        if (relative, function) == _DIRECT_SYMBOL_CONSTRUCTOR and exemptions:
+            exemptions -= 1
+            return
+        violations.append(
+            f"{relative}:{node.lineno}: Symbolica S(...) bypasses symbols.py"
+        )
+
+    visit(ast.parse(source, filename=relative), None)
+    return violations
+
+
 def test_pyamplicol_symbolica_heads_are_owned_by_the_central_registry() -> None:
     package_root = ROOT / "src" / "pyamplicol"
     registry = package_root / "_internal" / "physics" / "symbols.py"
@@ -190,45 +252,40 @@ def test_pyamplicol_symbolica_heads_are_owned_by_the_central_registry() -> None:
     for path in sorted(package_root.rglob("*.py")):
         if path == registry:
             continue
-        source = path.read_text(encoding="utf-8")
-        relative = path.relative_to(ROOT).as_posix()
-        if "pyamplicol::" in source:
-            violations.append(f"{relative}: direct pyamplicol namespace literal")
-        tree = ast.parse(source, filename=str(path))
-        for node in ast.walk(tree):
-            if not isinstance(node, ast.Call):
-                continue
-            if (
-                isinstance(node.func, ast.Name)
-                and node.func.id == "str"
-                and node.args
-                and isinstance(node.args[0], ast.Attribute)
-                and isinstance(node.args[0].value, ast.Name)
-                and node.args[0].value.id == "symbols"
-            ):
-                violations.append(
-                    f"{relative}:{node.lineno}: str(symbols.*) drops its namespace"
-                )
-            is_symbol_constructor = (
-                isinstance(node.func, ast.Name) and node.func.id == "S"
-            ) or (isinstance(node.func, ast.Attribute) and node.func.attr == "S")
-            if not is_symbol_constructor:
-                continue
-            literal = (
-                node.args[0].value
-                if node.args
-                and isinstance(node.args[0], ast.Constant)
-                and isinstance(node.args[0].value, str)
-                else None
-            )
-            if literal in {"spenso::f", "spenso::t"}:
-                continue
-            violations.append(
-                f"{relative}:{node.lineno}: Symbolica S(...) bypasses symbols.py"
-            )
+        violations += _symbol_construction_violations(
+            path.relative_to(ROOT).as_posix(), path.read_text(encoding="utf-8")
+        )
     assert not violations, "non-central Symbolica symbol construction:\n" + "\n".join(
         violations
     )
+
+
+def test_the_direct_symbol_constructor_exemption_is_one_call() -> None:
+    relative, function = _DIRECT_SYMBOL_CONSTRUCTOR
+    source = (ROOT / relative).read_text(encoding="utf-8")
+    assert not _symbol_construction_violations(relative, source)
+
+    # Any other constructor of the same file is reported: elsewhere in the
+    # file, in another scope of that name, and a second one in the function.
+    last = source.count("\n")
+    for extra in (
+        'S("x")\n',
+        'def other():\n    return S("x")\n',
+        f'class Other:\n    def {function}(self):\n        return S("x")\n',
+        f"def {function}(name):\n    return S(name)\n",
+    ):
+        violations = _symbol_construction_violations(relative, source + extra)
+        assert len(violations) == 1, extra
+        assert violations[0].startswith(f"{relative}:")
+        line = int(violations[0].split(":")[1])
+        assert line > last
+        assert violations[0].endswith("Symbolica S(...) bypasses symbols.py")
+
+    # The exempted call is reported in every other file.
+    elsewhere = _symbol_construction_violations(
+        "src/pyamplicol/_internal/physics/parameters.py", source
+    )
+    assert len(elsewhere) == 1
 
 
 def test_python_rust_and_release_lock_wire_versions_are_identical() -> None:
@@ -306,3 +363,48 @@ def test_python_rust_and_release_lock_wire_versions_are_identical() -> None:
     )
     assert release["prepared_model_bundle"] == PREPARED_MODEL_BUNDLE_SCHEMA_VERSION
     assert release["prepared_kernel_variant"] == PREPARED_KERNEL_VARIANT_ABI
+
+
+def _git_pins_of_workspace_manifests() -> dict[str, set[str]]:
+    """Every ``git = ..., rev = ...`` pin of the Cargo workspace's manifests
+    (the root and its members), by repository URL."""
+
+    root = tomllib.loads((ROOT / "Cargo.toml").read_text(encoding="utf-8"))
+    manifests = [ROOT / "Cargo.toml"] + [
+        ROOT / member / "Cargo.toml" for member in root["workspace"]["members"]
+    ]
+    pins: dict[str, set[str]] = {}
+
+    def visit(table: object) -> None:
+        if isinstance(table, dict):
+            if isinstance(table.get("git"), str) and isinstance(table.get("rev"), str):
+                pins.setdefault(table["git"], set()).add(table["rev"])
+            for value in table.values():
+                visit(value)
+
+    for manifest in manifests:
+        visit(tomllib.loads(manifest.read_text(encoding="utf-8")))
+    return pins
+
+
+def test_cargo_lock_resolves_each_git_repository_to_one_revision() -> None:
+    """One source revision per git repository in Cargo.lock (two copies of a
+    crate family, e.g. NinjaRS's ninjars / -graph / -positional / -symbolica
+    at two revisions, would link two slot pools and two engines silently),
+    and every manifest pin of that repository names that same revision, so a
+    re-pin that misses one Cargo.toml line fails here."""
+
+    lock = tomllib.loads((ROOT / "Cargo.lock").read_text(encoding="utf-8"))
+    locked: dict[str, set[str]] = {}
+    for package in lock["package"]:
+        source = package.get("source", "")
+        if source.startswith("git+"):
+            url, _, commit = source.removeprefix("git+").partition("#")
+            locked.setdefault(url.split("?")[0], set()).add(commit)
+    assert locked, "no git source in Cargo.lock"
+    several = {url: sorted(found) for url, found in locked.items() if len(found) > 1}
+    assert not several, f"git repositories locked at several revisions: {several}"
+    for url, revisions in _git_pins_of_workspace_manifests().items():
+        assert url in locked, f"{url} is pinned in a manifest but not locked"
+        (commit,) = locked[url]
+        assert revisions == {commit}, (url, sorted(revisions), commit)

@@ -15,11 +15,17 @@ from itertools import chain, product
 from types import SimpleNamespace
 from typing import Any, Literal
 
+from .._internal.qed_order_weights import (
+    DEFAULT_NORMALIZATION_CONVENTION,
+    QED_ORDER_WEIGHTED_NORMALIZATION_CONVENTION,
+    is_qed_order_weighted,
+)
 from .._internal.versions import (
     RECURRENCE_BUILDER_INPUT_ABI,
     RECURRENCE_DIRECT_TEMPLATE_ABI,
     RECURRENCE_PLAN_ABI,
     RECURRENCE_RUNTIME_LAYOUT_ABI,
+    RUNTIME_PHYSICS_SCHEMA_VERSION,
 )
 from ..color import (
     ColorContractionPlan,
@@ -34,7 +40,7 @@ from ..color.symmetric_group import build_rectangular_symmetric_group_contractio
 from ..models.base import CouplingOrders, Model, _runtime_particle_parameter_name
 from ..models.recurrence_template import RecurrenceTemplateCatalog
 from ..processes.ir import CanonicalProcessIR
-from .born_orders import RuntimeNormalizationRequest
+from .born_orders import RuntimeNormalizationRequest, runtime_normalization_payload
 from .recurrence_columnar import (
     ExactComplexRationalV1,
     RecurrenceBuilderLogicalInputV1,
@@ -71,8 +77,8 @@ def build_recurrence_normalization(
     """
 
     payload = dict(
-        model.runtime_normalization_payload(
-            RuntimeNormalizationRequest(process, born_amplitude_orders)
+        runtime_normalization_payload(
+            model, RuntimeNormalizationRequest(process, born_amplitude_orders)
         )
     )
     encoded = json.dumps(
@@ -85,7 +91,14 @@ def build_recurrence_normalization(
     return (
         RecurrenceNormalizationV1(
             factor=ExactComplexRationalV1(1),
-            convention="runtime-normalization-extension-v1",
+            # A QED-order-weighted normalization weighs the closures of each
+            # QED order at run time; its plans intern closure factors per
+            # QED order (``direct_lowering``).
+            convention=(
+                QED_ORDER_WEIGHTED_NORMALIZATION_CONVENTION
+                if is_qed_order_weighted(payload)
+                else DEFAULT_NORMALIZATION_CONVENTION
+            ),
             semantic_digest=hashlib.sha256(encoded).hexdigest(),
         ),
         payload,
@@ -231,7 +244,10 @@ def build_recurrence_physics(
                     "kind": "lc-flow",
                     "id": flow.public_id,
                     "index": index,
-                    "word": [labels_by_slot[slot] for slot in flow.word_source_slots],
+                    "word": _public_lc_word(
+                        flow.public_id,
+                        [labels_by_slot[slot] for slot in flow.word_source_slots],
+                    ),
                     "computed": True,
                     "representative_id": flow.public_id,
                     "coefficient": float(
@@ -278,7 +294,7 @@ def build_recurrence_physics(
     )
     public_parameters = _public_model_parameters(catalog)
     return {
-        "schema_version": 1,
+        "schema_version": RUNTIME_PHYSICS_SCHEMA_VERSION,
         "kind": "pyamplicol-resolved-physics",
         "process_id": process_id,
         "process": process.process,
@@ -524,9 +540,7 @@ def _build_recurrence_runtime_metadata(
         prepared_defaults[prepared_id] = value
 
     runtime_parameters = []
-    for projection in sorted(
-        parameter_projection, key=lambda item: item.runtime_slot
-    ):
+    for projection in sorted(parameter_projection, key=lambda item: item.runtime_slot):
         parameter = catalog.parameters[projection.parameter_template_id]
         if parameter.name != projection.runtime_name:
             raise ValueError(
@@ -897,6 +911,23 @@ def _rectangular_recurrence_color_contraction(
     )
 
 
+def _public_lc_word(public_id: str, word: list[int]) -> list[int]:
+    """The public word of an LC flow: its colour word, except for a
+    lines-and-traces flow (``flow:<open-line word>|<trace>|...``), whose
+    word is every label of its ID in ID order, the open-line word and then
+    each closed trace, so that it covers every coloured external label once;
+    the ID's ``|`` segments keep the partition into lines and traces."""
+
+    if "|" not in public_id:
+        return word
+    return [
+        int(label)
+        for segment in public_id.removeprefix("flow:").split("|")
+        for label in segment.split(",")
+        if label
+    ]
+
+
 def build_on_the_fly_color_contraction(
     color_plan: GenericColorPlan,
     *,
@@ -914,9 +945,7 @@ def build_on_the_fly_color_contraction(
     if color_plan.color_accuracy not in {"nlc", "full"}:
         raise ValueError("on-the-fly color contraction requires NLC or full color")
     if color_plan.trace_reflections_folded:
-        raise ValueError(
-            "on-the-fly contracted color cannot fold trace reflections"
-        )
+        raise ValueError("on-the-fly contracted color cannot fold trace reflections")
     owner_by_sector = on_the_fly_color_sector_owner_map(color_plan)
     owner_sector_ids = tuple(
         sector_id
@@ -951,8 +980,7 @@ def build_on_the_fly_color_contraction(
     if contraction_plan is None or not contraction_plan.supported:
         reason = None if contraction_plan is None else contraction_plan.reason
         raise ValueError(
-            "could not build on-the-fly color contraction: "
-            f"{reason or 'unsupported'}"
+            f"could not build on-the-fly color contraction: {reason or 'unsupported'}"
         )
     if contraction_plan.repeated_block is not None:
         raise ValueError(
@@ -966,10 +994,11 @@ def on_the_fly_color_sector_owner_map(
 ) -> tuple[int, ...]:
     """Return each full/NLC sector's canonical structural-selector owner.
 
-    Only permutations of complete open strings are aliases.  Reversing a
-    string, trace orientation, and every other physical sector distinction are
-    retained.  Owner sectors appear in the same order as the lazy compact LC
-    selector axis, including an optional ordinary reference flow moved first.
+    Only permutations of complete open strings are aliases, beside the same
+    closed traces for a lines-and-traces sector.  Reversing a string, trace
+    orientation, and every other physical sector distinction are retained.
+    Owner sectors appear in the same order as the lazy compact LC selector
+    axis, including an optional ordinary reference flow moved first.
     """
 
     sectors = tuple(sorted(color_plan.sectors, key=lambda item: int(item.id)))
@@ -982,7 +1011,7 @@ def on_the_fly_color_sector_owner_map(
     owners: list[int] = []
     for sector in sectors:
         sector_id = int(sector.id)
-        if sector.kind == "open-lines":
+        if sector.kind in {"open-lines", "lines-and-traces"}:
             open_strings = _canonical_open_string_product_key(
                 (
                     line.fundamental_label,
@@ -992,7 +1021,14 @@ def on_the_fly_color_sector_owner_map(
                 )
                 for line in sector.open_color_lines
             )
-            key: tuple[object, ...] = ("open-lines", open_strings)
+            # The closed traces of a lines-and-traces sector are canonical
+            # (each from its minimum label, ordered by it) and keep their
+            # orientation: only the order of whole open strings is aliased.
+            key: tuple[object, ...] = (
+                sector.kind,
+                open_strings,
+                tuple(sector.closed_traces),
+            )
         else:
             key = (sector.kind, sector_id)
         owners.append(owner_by_key.setdefault(key, sector_id))
@@ -1092,7 +1128,10 @@ def _recurrence_color_sector_owners(
     owner_by_key: dict[tuple[object, ...], int] = {}
     owners: list[int] = []
     for sector in sectors:
-        if sector.kind == "open-lines":
+        if sector.kind in {"open-lines", "lines-and-traces"}:
+            # Rust aliases the sectors whose open strings and closed traces
+            # form the same set of components (closure_domain_sector_owners):
+            # the closed traces are canonical and keep their orientation.
             open_strings = _canonical_open_string_product_key(
                 (
                     string.fundamental_source_slot,
@@ -1102,7 +1141,11 @@ def _recurrence_color_sector_owners(
                 )
                 for string in sector.open_strings
             )
-            key: tuple[object, ...] = ("open-lines", open_strings)
+            key: tuple[object, ...] = (
+                sector.kind,
+                open_strings,
+                tuple(sector.closed_traces),
+            )
         else:
             # Trace orientation and singlet sectors are already canonicalized
             # by their construction-sector identity.  Rust does not alias them.

@@ -1,14 +1,18 @@
 name: MadSpace
 
 on:
-  push:
-    # All branches, no tags: a release tag points at a commit that already
-    # ran this suite when it was pushed to main, and release.yml gates on
-    # that main run rather than re-testing the same tree. '**' is needed
-    # over '*' so branch names containing a slash still match.
-    branches:
-      - '**'
   pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
+  workflow_dispatch:
+    inputs:
+      full_matrix:
+        description: 'Build wheels for every supported Python/platform, not just the smoke-test subset'
+        type: boolean
+        default: false
+  push:
+    # main only: other branches run through workflow_dispatch
+    branches:
+      - main
   # Called from release.yml once main's CI for the tagged commit is green,
   # to build the wheels it then publishes. The publishing itself deliberately
   # lives in release.yml: PyPI trusted publishing matches the OIDC
@@ -22,10 +26,24 @@ on:
         type: boolean
         default: false
 
+# A newer push to the same PR or to main supersedes the running build. When
+# release.yml calls this workflow, github.workflow/ref/event_name are the
+# caller's (Release, refs/tags/vX.Y.Z, release), so:
+#  - the group carries a fixed "madspace-" prefix rather than github.workflow,
+#    which would give "Release-refs/tags/vX.Y.Z" -- the same group as
+#    release.yml's own "release-${{ github.ref }}" (group names are case
+#    insensitive), deadlocking the call;
+#  - event_name is part of the group and cancel-in-progress is off for any
+#    event but push/pull_request, so nothing ever cancels a release build
+#    (or a manual workflow_dispatch one).
+concurrency:
+  group: madspace-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
+
 jobs:
   build_wheels:
     name: Build wheels on ${{ matrix.os }}
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == true
+    if: ${{ (github.event_name != 'pull_request' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.fork == true)) || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -79,7 +97,11 @@ jobs:
         with:
           package-dir: madspace
         env:
-            CIBW_BUILD: ${{ (inputs.full_matrix || github.ref == 'refs/heads/main') && matrix.build_full || matrix.build_small }}
+            # Full matrix only on request: release.yml (full_matrix: true)
+            # builds and publishes every wheel at release time, so building
+            # all five Pythons on each push to main was duplicate work
+            # (~5 runner-hours per push). main and PRs build the smoke subset.
+            CIBW_BUILD: ${{ inputs.full_matrix && matrix.build_full || matrix.build_small }}
             CIBW_BEFORE_ALL: ${{ matrix.CIBW_BEFORE_ALL }}
             CIBW_REPAIR_WHEEL_COMMAND: ${{ matrix.CIBW_REPAIR_WHEEL_COMMAND }}
             CIBW_ENVIRONMENT: ${{ matrix.CIBW_ENVIRONMENT }}
@@ -100,3 +122,17 @@ jobs:
         with:
           name: cibw-wheels-${{ matrix.os }}-${{ strategy.job-index }}
           path: ./wheelhouse/*.whl
+      - name: Cancel the other CI runs of this commit (fail fast)
+        if: ${{ failure() && github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, 'run-ci') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          RUN_ID: ${{ github.run_id }}
+        run: |
+          gh run list --repo "$REPO" --commit "$HEAD_SHA" --event pull_request --limit 300 \
+            --json databaseId,status --jq '.[] | select(.status != "completed") | .databaseId' |
+          while read -r id; do
+            [ "$id" = "$RUN_ID" ] || gh run cancel "$id" --repo "$REPO" || true
+          done
+          gh run cancel "$RUN_ID" --repo "$REPO" || true

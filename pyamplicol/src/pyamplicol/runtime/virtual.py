@@ -30,6 +30,7 @@ from pyamplicol.api.virtual_results import (
     VirtualEvaluation,
     VirtualFailureDiagnostic,
     VirtualLaneDiagnostic,
+    VirtualLaneRescue,
     VirtualPoleParts,
     VirtualReduction,
     VirtualRescuePolicy,
@@ -39,9 +40,11 @@ from pyamplicol.api.virtual_results import (
     best_effort_detail,
     computes_poles,
     pole_selection,
+    rescue_text,
     splits_poles,
 )
 from pyamplicol.config import PoleSelection, R2Strategy
+from pyamplicol.config.errors import SymbolTableError
 from pyamplicol.config.models import ON_FAILURE
 from pyamplicol.correlators import (
     ColorCorrelator,
@@ -78,6 +81,15 @@ PROFILE_GROUPS = (
     PROFILE_REST,
 )
 
+# The lane detail of an evaluation without stability checks (the same text
+# as ``loops.v2.artifact``'s).
+_NO_CHECK_DETAIL = "no stability check was requested, so the accuracy is not estimated"
+# The uncertified reason of every NinjaRS-reduced point of the Python
+# reference executor (``V2ObservablesRuntime._diagnostic``).
+PYTHON_REFERENCE_UNCERTIFIED = (
+    "the Python reference executor does not report the reduction's certification"
+)
+
 
 def profile_stage_names(contribution: str) -> dict[str, tuple[str, ...]]:
     """The native stages of each timed group of a ``contribution`` call
@@ -90,7 +102,9 @@ def profile_stage_names(contribution: str) -> dict[str, tuple[str, ...]]:
         PROFILE_TREES: ("trees",),
         PROFILE_DRESSING: dressing,
         PROFILE_SCATTER: ("scatter",),
-        PROFILE_REDUCTION: ("reduction",),
+        # The lane rescue's reductions (``V2Options::rescue``) are
+        # reductions too.
+        PROFILE_REDUCTION: ("reduction", "lane rescue"),
     }
 
 
@@ -237,6 +251,16 @@ def _parameters(mapping: ModelParameters | None) -> dict[str, list[str]] | None:
     return result
 
 
+def _setting_text(setting: str | None, binary64: bool | None) -> str:
+    """A call's resolved kinematics improvement setting (``"z-shift"``,
+    ``"rescaling"``, ``"projection"`` or ``"off"``), as its evaluations in
+    the carriers above binary64 apply it."""
+
+    from pyamplicol.kinematics import resolve
+
+    return resolve(setting, binary64).setting
+
+
 def _inputs(
     momenta: Momenta, mu_r2: object, legs: int
 ) -> tuple[list[list[list[str]]], list[str]]:
@@ -291,14 +315,21 @@ def isolate_scale_failures(
     the batch runs again per exact mu_R^2, and the points of a failing scale
     fail alone with that reason, a numerical failure of their own (as the
     Python reference path fails them, ``scalar_bindings.SourceBindingFailure``);
-    the other points keep their results."""
+    the other points keep their results. So with a branch guard of the
+    lowered counterterms that a point's scale breaks (the binding refuses the
+    batch with the typed ``CountertermBranchError``, refusal
+    ``counterterm-parameter-branch``, ``loop_v2/trees_guards.rs``): those
+    points fail alone with the refusal as their reason."""
 
     from fractions import Fraction
 
     def scale_failure(error: ValueError) -> bool:
         from pyamplicol.loops.native import load_loop_native
 
-        return isinstance(error, load_loop_native().NonFiniteCountertermError)
+        native = load_loop_native()
+        return isinstance(
+            error, (native.NonFiniteCountertermError, native.CountertermBranchError)
+        )
 
     try:
         return run(list(range(len(scales))))
@@ -325,7 +356,15 @@ def isolate_scale_failures(
                     results[index] = found[local]
                 failures.update({indices[k]: reasons for k, reasons in failed.items()})
                 continue
-        reason = f"mu_r2 = {scales[indices[0]]}: {failure}"
+        from pyamplicol.loops.native import load_loop_native
+
+        # A branch guard's refusal names the scale itself (one text in
+        # every runtime); another failure is prefixed with it.
+        reason = (
+            str(failure)
+            if isinstance(failure, load_loop_native().CountertermBranchError)
+            else f"mu_r2 = {scales[indices[0]]}: {failure}"
+        )
         failures.update({index: [reason] for index in indices})
     return results, failures
 
@@ -335,6 +374,8 @@ def _invoke(
 ) -> Any:
     try:
         return operation(*args, **kwargs)
+    except SymbolTableError:
+        raise
     except Exception as error:
         for name, public in (
             ("VirtualArtifactError", ArtifactError),
@@ -386,7 +427,7 @@ def _ratio(error: float, scale: float) -> float:
 
     if not error:
         return 0.0
-    return error / scale if scale else math.inf
+    return float(error / scale) if scale else math.inf
 
 
 def v2_public_estimate(
@@ -415,20 +456,26 @@ def v2_public_estimate(
         else [canonical_order(sector) for sector in sectors]
     )
 
-    def floats(found: Any) -> list[float]:
+    def sizes(found: Any) -> list[Any]:
+        # As the estimate holds them: binary64 floats, or exponent-safe
+        # ``loops.v2.wide.Wide`` magnitudes in arbitrary precision.
         return [
-            0.0 if found is None else abs(float(found.coefficients[k]))
-            for k in range(width)
+            0.0 if found is None else abs(found.coefficients[k]) for k in range(width)
         ]
+
+    def floats(values: list[Any]) -> list[float]:
+        return [float(value) for value in values]
 
     def laurent(values: list[float]) -> LaurentCoefficients:
         absent = cast(VirtualScalar, None)
         return LaurentCoefficients(*values, *([absent] * (3 - width)))
 
-    error_values = [floats(errors.get(key)) for key in keys]
-    scale_values = [floats(scales.get(key)) for key in keys]
-    absolute = tuple(laurent(values) for values in error_values)
-    magnitude = tuple(laurent(values) for values in scale_values)
+    error_values = [sizes(errors.get(key)) for key in keys]
+    scale_values = [sizes(scales.get(key)) for key in keys]
+    # The public E and S are binary64 floats (below its range: 0.0); every
+    # ratio below is formed from the exact sizes first.
+    absolute = tuple(laurent(floats(values)) for values in error_values)
+    magnitude = tuple(laurent(floats(values)) for values in scale_values)
     ratios = [
         [
             _ratio(error[k], size[k])
@@ -452,6 +499,7 @@ def v2_public_estimate(
         # A requested check that did not run at the point, with its reason
         # (the cross-backend check where the other backend fails the point).
         not_run=tuple(getattr(estimate, "not_run", {}).items()),
+        floor_weight=getattr(estimate, "floor_weight", None),
     )
 
 
@@ -463,6 +511,16 @@ def v2_r2_strategy(value: R2Strategy | str | None) -> R2Strategy:
     if strategy is R2Strategy.DIRECT:
         raise CompatibilityError("v2 virtual artifacts carry model-supplied R2 only")
     return strategy
+
+
+def _rescaled_added(checks: Any) -> bool:
+    """Whether a rescued point's estimate gets the rescaled
+    reduction-direction check added to ``checks`` (``reduction.
+    rescued_checks``; the lane diagnostic's text, review m-a)."""
+
+    from pyamplicol.loops.v2.reduction import rescued_checks
+
+    return rescued_checks(checks) is not None
 
 
 def v2_options(
@@ -575,6 +633,10 @@ class V2ObservablesRuntime:
     # bound masses; None: the masses the slice's native column executors
     # bind from their Python inputs (``assemble._leg_masses``).
     kinematics_masses: Any = None
+    # The shell-consistency screen's masses (``kinematics.shell_check``'s
+    # provider; an artifact runtime's ``_shell_masses``, which builds no
+    # executor): None, the slice's (``_slice_masses``).
+    shell_masses: Any = None
 
     def __init__(
         self,
@@ -586,6 +648,9 @@ class V2ObservablesRuntime:
         executor: Literal["native", "python"] = "native",
         member: Any = None,
         mapping: str | None = None,
+        flows: Sequence[Any] | None = None,
+        flow_reference: bool | None = None,
+        flow_colours: Mapping[int, int] | None = None,
         lanes: int | None = None,
         threads: int | None = None,
     ) -> None:
@@ -597,6 +662,16 @@ class V2ObservablesRuntime:
         # How the member is served, for messages (the artifact's selector
         # knows it; ``_mapping_kind`` otherwise).
         self._mapping = mapping
+        # The leading-colour flows a selection names, on the member's labels
+        # when given (an artifact runtime's ``_public_flows``); None: the
+        # observables' own, read on the member's labels (``_member_flows``).
+        self._flows = None if flows is None else tuple(flows)
+        # Whether a mapped process's flow ordinals are refused (given with
+        # ``flows`` by an artifact runtime; None: read from the slice).
+        self._flow_reference = flow_reference
+        # A mapped process's legs' colour representations (an artifact
+        # runtime's): a flow ID in another valid spelling selects the flow.
+        self._flow_colours = None if flow_colours is None else dict(flow_colours)
         self._executor = executor
         self._native_options = {
             key: value
@@ -613,6 +688,15 @@ class V2ObservablesRuntime:
                 _parameters(model_parameters) or {}
             ).items()
         }
+        # The digits that select the load-time arithmetic for a call naming
+        # none: the load's digits, else binary64's 16 (``_precision``).
+        self._carrier_digits = 16 if precision is None else precision
+        if precision is None and arithmetic == "arbitrary":
+            # Arbitrary precision without digits: the default arbitrary-
+            # precision digits (500, USER 2026-11-18); binary64's 16 else.
+            from pyamplicol.loops.v2.reduction import default_arbitrary_digits
+
+            precision = default_arbitrary_digits()
         self.default_arithmetic = arithmetic or (
             "double" if precision in (None, 16) else "arbitrary"
         )
@@ -653,7 +737,7 @@ class V2ObservablesRuntime:
     def clear(self) -> None:
         """Release the native executors; the spin vectors set by
         ``set_spin_correlation_vectors`` stay (the public contract,
-        docs/user/python-api.md)."""
+        docs/user/correlations.md)."""
         with self._lock:
             self._native = {}
             self._selections = None
@@ -740,6 +824,7 @@ class V2ObservablesRuntime:
         options: Mapping[str, Any],
         reduction: VirtualReduction | None = None,
         best_effort: bool = False,
+        kinematics: tuple[str | None, bool | None] | None = None,
     ) -> tuple[list[Any], dict[int, list[str]], dict[int, VirtualReduction]]:
         """Per-point outputs (``None`` for a failed point), the failures and
         the per-point fallback's records; ``reduction`` is the call's backend
@@ -752,7 +837,42 @@ class V2ObservablesRuntime:
         record of each such point (by point index) is returned for the call's
         lane diagnostics and estimates (``_evaluation``, ``_diagnostic``,
         ``_estimate``; per call, never runtime state, so concurrent calls on
-        one runtime keep their own records)."""
+        one runtime keep their own records). ``kinematics``: the call's
+        kinematics improvement settings (setting, binary64 switch), whose
+        resolved variant the rescues' improved points follow
+        (``kinematics.calling``), for this call only."""
+
+        from pyamplicol.kinematics import calling
+
+        text = (
+            _setting_text(*kinematics)
+            if kinematics is not None and self._executor == "native"
+            else None
+        )
+        with calling(text):
+            return self._run_in(
+                native_key,
+                python,
+                points,
+                scales,
+                spins,
+                options,
+                reduction,
+                best_effort,
+            )
+
+    def _run_in(
+        self,
+        native_key: tuple[Any, ...],
+        python: Callable[[Any, Any, Any], Any],
+        points: Sequence[Any],
+        scales: Sequence[Any],
+        spins: Sequence[Any],
+        options: Mapping[str, Any],
+        reduction: VirtualReduction | None,
+        best_effort: bool,
+    ) -> tuple[list[Any], dict[int, list[str]], dict[int, VirtualReduction]]:
+        """``_run`` within the call's kinematics setting."""
 
         from pyamplicol.loops.v2.plan_export import FailedPoints
         from pyamplicol.loops.v2.reduction import current, running, with_fallback
@@ -840,6 +960,7 @@ class V2ObservablesRuntime:
         precision: Any,
         setting: str | None,
         binary64: bool | None,
+        parameters: Mapping[str, str] | None = None,
     ) -> tuple[list[Any], list[Any]]:
         """One carrier's points of a call and their kinematics records
         (m-lit lit-psimprove, ``kinematics.LevelImprover``): the caller's
@@ -856,13 +977,78 @@ class V2ObservablesRuntime:
             precision.arithmetic
         ):
             return points, [None] * len(points)
-        provider = self.kinematics_masses or self._slice_masses
+        from functools import partial
+
+        # The call's one parameter snapshot (``parameters``).
+        provider = partial(
+            self.kinematics_masses or self._slice_masses, parameters=parameters
+        )
         legs = self._observables.slice.blocks.process.legs
         improver = LevelImprover(settings, initial_count(legs), provider)
         return improver.level(points, scales, precision)
 
+    def _shell(
+        self,
+        momenta: Any,
+        points: list[Any],
+        scales: list[str],
+        precision: Any,
+        reduction: VirtualReduction | None,
+        parameters: Mapping[str, str] | None = None,
+        native_key: tuple[Any, ...] | None = None,
+    ) -> Any:
+        """The shell-consistency screen (``kinematics.shell_check``) on one
+        carrier's points of a call (the caller's legs, after ``_improve``;
+        ``momenta`` as supplied) against the masses the call binds, at the
+        call's point target; None in the unchecked mode (nothing measured)."""
+
+        from pyamplicol.kinematics import input_roundoff, shell_check
+        from pyamplicol.loops.v2.reduction import default_target
+
+        if reduction is not None and reduction.unchecked:
+            return None
+        target = (
+            default_target()
+            if reduction is None or reduction.target is None
+            else reduction.target
+        )
+        from functools import partial
+
+        # The call's one parameter snapshot (``parameters``): the masses the
+        # evaluation binds at the parameters it evaluates with.
+        provider: Any = partial(
+            self.shell_masses or self._slice_masses, parameters=parameters
+        )
+        bind = None
+        if self._executor == "native" and native_key is not None:
+            # The masses the call's own column executor binds (``leg_masses``:
+            # its native tree program's binding, read in the carrier of the
+            # evaluation; the set is the one ``_run`` evaluates, built once).
+            bind = getattr(self._native_columns(native_key), "leg_masses", None)
+        if callable(bind):
+
+            def provider(
+                precision: Any, point: Any, scale: Any, count: int
+            ) -> list[Any]:
+                del count
+                return list(bind(point, scale, parameters, precision))
+
+        return shell_check(
+            points,
+            scales,
+            precision,
+            provider,
+            float(target),
+            input_roundoff(momenta),
+        )
+
     def _slice_masses(
-        self, precision: Any, point: Any, scale: Any, count: int
+        self,
+        precision: Any,
+        point: Any,
+        scale: Any,
+        count: int,
+        parameters: Mapping[str, str] | None = None,
     ) -> list[Any]:
         """The legs' squared masses the slice's native column executors
         bind (their Python inputs, ``assemble._leg_masses``), on the caller's
@@ -872,9 +1058,10 @@ class V2ObservablesRuntime:
 
         del point, count
         slice_ = self._observables.slice
-        with self._lock:
-            parameters = dict(self._parameters)
-        values = slice_._point_parameters(parameters, _fraction(scale), precision)
+        if parameters is None:
+            with self._lock:
+                parameters = dict(self._parameters)
+        values = slice_._point_parameters(dict(parameters), _fraction(scale), precision)
         masses = list(_leg_masses(slice_, values, precision.working_digits))
         member = self._member
         return masses if member is None else [masses[leg] for leg in member.legs]
@@ -942,7 +1129,7 @@ class V2ObservablesRuntime:
 
         precision = self.default_precision if precision is None else precision
         arithmetic = arithmetic or (
-            self.default_arithmetic if precision == self.default_precision else None
+            self.default_arithmetic if precision == self._carrier_digits else None
         )
         arithmetic = arithmetic or ("double" if precision == 16 else "arbitrary")
         if arithmetic == "double":
@@ -993,7 +1180,18 @@ class V2ObservablesRuntime:
         reasons: Sequence[str] | None = None,
         reductions: Mapping[str, VirtualReduction] | None = None,
         served: Mapping[int, VirtualReduction] | None = None,
+        lane_rescue: tuple[tuple[str, int], ...] = (),
+        added: bool = False,
+        shell: Any = None,
     ) -> VirtualLaneDiagnostic:
+        # The shell-consistency screen's measure and mark of the point
+        # (``kinematics.shell_check``), in every lane as it is built.
+        mass_shell = None if shell is None else shell.defects[index]
+        mark = (
+            ()
+            if shell is None or index not in shell.reasons
+            else (shell.reasons[index],)
+        )
         bits = {"double": 53, "double-double": 106}.get(arithmetic) or math.ceil(
             precision.digits * math.log2(10)
         )
@@ -1018,6 +1216,7 @@ class V2ObservablesRuntime:
                     ),
                 ),
                 reduction=reduction,
+                mass_shell=mass_shell,
             )
         best = None if reduction is None else reduction.best_effort
         if best is not None:
@@ -1028,14 +1227,42 @@ class V2ObservablesRuntime:
                 arithmetic,  # type: ignore[arg-type]
                 bits,
                 False,
-                f"v2 {executor} executor; {best_effort_detail(best)}",
+                f"v2 {executor} executor; {best_effort_detail(best)}"
+                + "".join(f"; accuracy not established: {r}" for r in mark),
                 failures=(
                     VirtualFailureDiagnostic(
                         index, None, None, None, "v2-evaluation", best.refusal
                     ),
                 ),
                 reduction=reduction,
+                mass_shell=mass_shell,
+                uncertified=mark,
             )
+        from pyamplicol.api.virtual_results import (
+            VirtualReductionRescue,
+            reduction_rescue_text,
+            served_by_lane_rescue,
+            uncertified_detail,
+            uncertified_reasons,
+        )
+
+        rescue = (
+            VirtualLaneRescue.of(lane_rescue)
+            if served_by_lane_rescue(lane_rescue)
+            else None
+        )
+        own_rescue = VirtualReductionRescue.of(lane_rescue)
+        # Lanes served without accuracy evidence, as on the summed route
+        # (``artifact._result``): the reasons kept, accuracy not established.
+        uncertified = uncertified_reasons(lane_rescue)
+        if self._executor != "native" and (
+            reduction is None or reduction.effective == "ninjars"
+        ):
+            # The Python reference executor's NinjaRS reductions do not carry
+            # the reduction's own record of lanes served without accuracy
+            # evidence: its values are returned, never certified.
+            uncertified = (*uncertified, PYTHON_REFERENCE_UNCERTIFIED)
+        uncertified = (*uncertified, *mark)
         return VirtualLaneDiagnostic(
             "success",
             arithmetic,  # type: ignore[arg-type]
@@ -1045,9 +1272,16 @@ class V2ObservablesRuntime:
             + (
                 "accuracy is estimated only by the requested stability checks"
                 if checked
-                else "no stability check requested"
-            ),
+                else _NO_CHECK_DETAIL
+            )
+            + ("" if rescue is None else "; " + rescue_text(rescue, added))
+            + ("" if own_rescue is None else "; " + reduction_rescue_text(own_rescue))
+            + uncertified_detail(uncertified),
             reduction=reduction,
+            lane_rescue=rescue,
+            mass_shell=mass_shell,
+            reduction_rescue=own_rescue,
+            uncertified=uncertified,
         )
 
     def _failed(self, failures: Mapping[int, Sequence[str]], on_failure: str) -> None:
@@ -1069,7 +1303,13 @@ class V2ObservablesRuntime:
         checks: VirtualStabilityChecks | None = None,
         reductions: Mapping[str, VirtualReduction] | None = None,
         served: Mapping[int, VirtualReduction] | None = None,
+        rescues: Sequence[Any] | None = None,
+        shell: Any = None,
     ) -> VirtualEvaluation:
+        """``results``: one output per point; ``rescues``: per point its lane
+        rescue when ``results`` are outputs taken from each point's mapping
+        (``plan_export.RescuedOutputs``; else read from the result);
+        ``shell``: the call's mass-shell measure (``kinematics.ShellCheck``)."""
 
         born_orders = self._default_born_orders()
         checked = checks is not None and checks.enabled
@@ -1095,6 +1335,7 @@ class V2ObservablesRuntime:
                         failures.get(index, ["failed"]),
                         reductions,
                         served,
+                        shell=shell,
                     )
                 )
                 continue
@@ -1144,6 +1385,13 @@ class V2ObservablesRuntime:
                     index,
                     reductions=reductions,
                     served=served,
+                    shell=shell,
+                    lane_rescue=(
+                        getattr(result, "lane_rescue", ())
+                        if rescues is None
+                        else rescues[index]
+                    ),
+                    added=_rescaled_added(checks),
                 )
             )
         return VirtualEvaluation(
@@ -1173,20 +1421,83 @@ class V2ObservablesRuntime:
 
     def selection_catalogue(self) -> Any:
         """The helicity rows and leading-colour flows a selection names
-        (``loops.v2.selection.Catalogue``; no flows below leading colour)."""
+        (``loops.v2.selection.Catalogue``; no flows below leading colour).
+        A mapped process names its own: its rows in its resolved order
+        (``evaluate_resolved``) and its flows read on its labels
+        (``_member_flows``); ``_stored_rows`` reads its rows back on the
+        representative's legs, its flows keep their Born basis elements."""
 
         from pyamplicol.loops.v2 import selection
 
         with self._lock:
             if self._catalogue is None:
-                observables = self._observables
-                flows = getattr(observables, "flows", None)
-                if flows is None:
-                    flows = selection.slice_flows(observables.slice)
+                rows = tuple(self._observables.rows)
+                if self._member is not None:
+                    rows = tuple(sorted(self._member.row(row) for row in rows))
                 self._catalogue = selection.Catalogue(
-                    tuple(observables.rows), tuple(flows)
+                    rows,
+                    self._member_flows(),
+                    ordinals=not self._referenced_member(),
+                    colours=self._flow_colours,
                 )
             return self._catalogue
+
+    def _referenced_member(self) -> bool:
+        """Whether a mapped process's flow ordinals are refused (given by an
+        artifact runtime, ``V2VirtualRuntime._ordinals_refused``; a slice's
+        member with a reference colour order keeps the stored order): its
+        flows are then selected by ID only (``Catalogue.ordinals``)."""
+
+        member = self._member
+        if member is None or not member.alias:
+            return False
+        if self._flow_reference is not None:
+            return self._flow_reference
+        chosen = self._observables.slice.request.selection
+        return chosen is not None and chosen.color_order is not None
+
+    def _member_flows(self) -> tuple[Any, ...]:
+        """The leading-colour flows on the selected process's labels: the
+        given ones (``flows``), else the observables' (a slice's,
+        ``selection.slice_flows``), read on a permuted member's labels in the
+        tree engine's spelling and order (``selection.member_flows``)."""
+
+        from pyamplicol.loops.v2 import selection
+
+        if self._flows is not None:
+            return self._flows
+        observables = self._observables
+        flows = getattr(observables, "flows", None)
+        if flows is None:
+            flows = selection.slice_flows(observables.slice)
+        member = self._member
+        if member is None or not member.alias:
+            return tuple(flows)
+        slice_ = observables.slice
+        # The process legs' colour roles (``processes.ir.ProcessLegIR``) as
+        # outgoing representations.
+        roles = {"fundamental": 3, "antifundamental": -3, "adjoint": 8}
+        colours = {
+            int(leg.label): roles.get(str(leg.color_role), 1)
+            for leg in slice_.blocks.process.legs
+        }
+        chosen = slice_.request.selection
+        return selection.member_flows(
+            flows,
+            member.legs,
+            colours,
+            keep_order=chosen is not None and chosen.color_order is not None,
+        )
+
+    def _stored_rows(self, rows: frozenset[Any] | None) -> frozenset[Any] | None:
+        """A mapped process's selected helicity rows (its own legs) as the
+        representative's rows they relabel (``FlavourMember.row``)."""
+
+        member = self._member
+        if rows is None or member is None:
+            return rows
+        stored = {member.row(row): row for row in self._observables.rows}
+        return frozenset(stored[row] for row in rows)
 
     def evaluate(
         self,
@@ -1285,6 +1596,8 @@ class V2ObservablesRuntime:
                 stability_checks=options.pop("stability_checks", None),
             ),
         )
+        # The entry's parameter snapshot (``_snapshot``), if passed down.
+        given = options.pop("_parameters", None)
         v2_options(on_failure=on_failure, **options)
         points, scales = _inputs(momenta, mu_r2, self.external_count)
         if reductions is None and any(
@@ -1316,10 +1629,18 @@ class V2ObservablesRuntime:
                 for item in policy.levels
             }
 
+        # Every level from the caller's own representation (a float stays a
+        # binary64 for the shell screen's input roundoff, ``kinematics.
+        # input_roundoff``; the values are those of ``points``), and on ONE
+        # parameter snapshot taken at the policy's entry (every rung, every
+        # route: a concurrent set_model_parameters acts on later calls only).
+        supplied = list(momenta)
+        snapshot = self._snapshot(given)
+
         def level(indices: tuple[int, ...], rung: Any) -> VirtualEvaluation:
             chosen = None if reductions is None else reductions[rung]
             return self.evaluate(
-                [points[i] for i in indices],
+                [supplied[i] for i in indices],
                 mu_r2=[scales[i] for i in indices],
                 arithmetic=rung.arithmetic,
                 precision=rung.precision,
@@ -1338,21 +1659,22 @@ class V2ObservablesRuntime:
                 reductions=None if chosen is None else {rung.arithmetic: chosen},
                 kinematics_improvement=kinematics_improvement,
                 kinematics_improvement_binary64=kinematics_improvement_binary64,
+                _parameters=snapshot,
                 **options,
             )
 
         return rescue(policy, len(points), level, on_failure=on_failure)
 
-    def _refuse_member_selection(self) -> None:
-        member = self._member
-        if member is None:
-            return
-        kind = self._mapping or _mapping_kind(member)
-        raise CompatibilityError(
-            f"helicity and colour-flow selection of {kind} ({member.process!r}, "
-            f"served by {member.representative!r}) is not available; select on "
-            "its representative process"
-        )
+    def _snapshot(self, given: Mapping[str, str] | None = None) -> dict[str, str]:
+        """The call's one immutable parameter snapshot: the one taken at the
+        public entry (``given``: an artifact runtime's, or a rescue
+        policy's, passed down as the private option ``_parameters`` to every
+        level), else the runtime's current parameters."""
+
+        if given is not None:
+            return dict(given)
+        with self._lock:
+            return dict(self._parameters)
 
     def _require_selection(
         self,
@@ -1433,23 +1755,38 @@ class V2ObservablesRuntime:
 
         from pyamplicol.loops.v2 import selection as lc
 
+        # The entry's parameter snapshot (``_snapshot``), if passed down.
+        given = options.pop("_parameters", None)
         poles, checks = v2_options(on_failure=on_failure, **options)
         observables = self._observables
         self._require_selection(helicities, color_flows)
-        self._refuse_member_selection()
+        # A mapped process names its own rows and flows; the column reads
+        # the representative's rows and Born basis elements.
         rows, basis = self.selection_catalogue().resolve(helicities, color_flows)
-        column = lc.column(rows, basis)
+        column = lc.column(self._stored_rows(rows), basis)
         arithmetic, carrier = self._precision(arithmetic, precision)
         points, scales = _inputs(momenta, mu_r2, self.external_count)
+        # One immutable parameter snapshot for the call (the entry's, passed
+        # down, else taken here): the improvement, the screen and the
+        # evaluation all take it.
+        parameters = self._snapshot(given)
         points, kinematics = self._improve(
             points,
             scales,
             carrier,
             kinematics_improvement,
             kinematics_improvement_binary64,
+            parameters,
         )
-        with self._lock:
-            parameters = dict(self._parameters)
+        shell = self._shell(
+            momenta,
+            points,
+            scales,
+            carrier,
+            None if reductions is None else reductions[arithmetic],
+            parameters,
+            (lc.SELECTION, column),
+        )
         settings = {
             "parameters": parameters,
             "precision": carrier,
@@ -1457,10 +1794,12 @@ class V2ObservablesRuntime:
             "stability": checks.to_checks() if checks.enabled else None,
         }
 
+        member = self._member
+
         def python(point: Any, scale: Any, _spin: Any) -> Any:
             return observables._run(
                 [column],
-                point,
+                point if member is None else member.point(point),
                 scale,
                 settings["parameters"],
                 settings["precision"],
@@ -1479,6 +1818,7 @@ class V2ObservablesRuntime:
             settings,
             None if reductions is None else reductions[arithmetic],
             best_effort=on_failure == "best-effort",
+            kinematics=(kinematics_improvement, kinematics_improvement_binary64),
         )
         self._failed(failures, on_failure)
         return with_kinematics(
@@ -1495,6 +1835,8 @@ class V2ObservablesRuntime:
                 checks,
                 reductions,
                 served,
+                [getattr(result, "lane_rescue", ()) for result in per_point],
+                shell,
             ),
             kinematics,
         )
@@ -1525,19 +1867,25 @@ class V2ObservablesRuntime:
         their seed columns (one dressing per point and source assignment; one
         native batch per source assignment, ``_correlated_batches``)."""
 
+        # The entry's parameter snapshot (``_snapshot``), if passed down.
+        given = options.pop("_parameters", None)
         selection, checks = v2_options(on_failure=on_failure, **options)
         arithmetic, carrier = self._precision(arithmetic, precision)
         points, scales = _inputs(momenta, mu_r2, self.external_count)
+        # One immutable parameter snapshot for the call (the entry's, passed
+        # down, else taken here): the improvement, the screen and the
+        # evaluation all take it.
+        parameters = self._snapshot(given)
         points, kinematics = self._improve(
             points,
             scales,
             carrier,
             kinematics_improvement,
             kinematics_improvement_binary64,
+            parameters,
         )
+        shell = None
         groups, sources = self._spin_groups(requests, len(points))
-        with self._lock:
-            parameters = dict(self._parameters)
         settings = {
             "parameters": parameters,
             "precision": carrier,
@@ -1549,6 +1897,18 @@ class V2ObservablesRuntime:
         for outputs, spins, python, labels in self._correlated_batches(
             requests, groups, sources, len(points), settings
         ):
+            if shell is None:
+                # (The masses every column set's executor binds alike: the
+                # first batch's.)
+                shell = self._shell(
+                    momenta,
+                    points,
+                    scales,
+                    carrier,
+                    None if reductions is None else reductions[arithmetic],
+                    parameters,
+                    ("correlated", outputs),
+                )
             per_point, failures, served = self._run(
                 ("correlated", outputs),
                 python,
@@ -1558,6 +1918,7 @@ class V2ObservablesRuntime:
                 settings,
                 reduction,
                 best_effort=on_failure == "best-effort",
+                kinematics=(kinematics_improvement, kinematics_improvement_binary64),
             )
             self._failed(failures, on_failure)
             for label, output in labels:
@@ -1575,6 +1936,8 @@ class V2ObservablesRuntime:
                         checks,
                         reductions,
                         served,
+                        [getattr(results, "lane_rescue", ()) for results in per_point],
+                        shell,
                     ),
                     kinematics,
                 )
@@ -1682,18 +2045,25 @@ class V2ObservablesRuntime:
         ``color_resolution`` is a loop-induced process's colour axis
         (``V2InducedObservablesRuntime``)."""
 
+        # The entry's parameter snapshot (``_snapshot``), if passed down.
+        given = options.pop("_parameters", None)
         selection, checks = v2_options(on_failure=on_failure, **options)
         with_poles = computes_poles(selection)
         split = splits_poles(selection)
         observables = self._observables
         arithmetic, carrier = self._precision(arithmetic, precision)
         points, scales = _inputs(momenta, mu_r2, self.external_count)
+        # One immutable parameter snapshot for the call (the entry's, passed
+        # down, else taken here): the improvement, the screen and the
+        # evaluation all take it.
+        parameters = self._snapshot(given)
         points, kinematics = self._improve(
             points,
             scales,
             carrier,
             kinematics_improvement,
             kinematics_improvement_binary64,
+            parameters,
         )
         rows = observables.rows
         if self._member is not None:
@@ -1704,16 +2074,18 @@ class V2ObservablesRuntime:
         kept = basis = None
         if helicities or color_flows:
             self._require_selection(helicities, color_flows, resolved=True)
-            self._refuse_member_selection()
-            kept, basis = self.selection_catalogue().resolve(helicities, color_flows)
-            if kept is not None:
-                chosen = [k for k, row in enumerate(rows) if row in kept]
+            selected, basis = self.selection_catalogue().resolve(
+                helicities, color_flows
+            )
+            if selected is not None:
+                chosen = [k for k, row in enumerate(rows) if row in selected]
                 rows = tuple(rows[k] for k in chosen)
                 helicity_ids = tuple(helicity_ids[k] for k in chosen)
+            # The column set reads the representative's rows (a mapped
+            # process's are its own, ``_stored_rows``).
+            kept = self._stored_rows(selected)
             if basis is not None:
                 components = tuple(b for b in components if b in basis)
-        with self._lock:
-            parameters = dict(self._parameters)
         settings = {
             "parameters": parameters,
             "precision": carrier,
@@ -1727,8 +2099,18 @@ class V2ObservablesRuntime:
                 point, scale, resolution=resolution, **settings
             ).entries
 
+        key = self._resolved_key(resolution, kept, basis)
+        shell = self._shell(
+            momenta,
+            points,
+            scales,
+            carrier,
+            None if reductions is None else reductions[arithmetic],
+            parameters,
+            key,
+        )
         entries, failures, served = self._run(
-            self._resolved_key(resolution, kept, basis),
+            key,
             python,
             points,
             scales,
@@ -1736,6 +2118,7 @@ class V2ObservablesRuntime:
             settings,
             None if reductions is None else reductions[arithmetic],
             best_effort=on_failure == "best-effort",
+            kinematics=(kinematics_improvement, kinematics_improvement_binary64),
         )
         self._failed(failures, on_failure)
         born_orders = self._default_born_orders()
@@ -1764,6 +2147,7 @@ class V2ObservablesRuntime:
                         failures.get(index, ["failed"]),
                         reductions,
                         served,
+                        shell=shell,
                     )
                 )
                 continue
@@ -1803,6 +2187,9 @@ class V2ObservablesRuntime:
                     index,
                     reductions=reductions,
                     served=served,
+                    lane_rescue=getattr(result, "lane_rescue", ()),
+                    added=_rescaled_added(checks),
+                    shell=shell,
                 )
             )
             estimates.append(
@@ -1959,10 +2346,11 @@ class V2InducedObservablesRuntime(V2ObservablesRuntime):
                 self._catalogue = selection.Catalogue(tuple(rows), ())
             return self._catalogue
 
-    def _refuse_member_selection(self) -> None:
-        """A mapped process selects its own helicity rows
-        (``selection_catalogue``) and has no colour flows
-        (``_require_selection``)."""
+    def _stored_rows(self, rows: frozenset[Any] | None) -> frozenset[Any] | None:
+        """A loop-induced process's columns read a mapped process's own rows
+        (``InducedObservables.native_columns`` relabels them)."""
+
+        return rows
 
     def _require_selection(
         self,

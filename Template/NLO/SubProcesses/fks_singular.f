@@ -9,6 +9,10 @@ c to the list of weights using the add_wgt subroutine
       include 'orders.inc'
       include 'run.inc'
       include 'genps.inc'
+      include 'nFKSconfigs.inc'
+      include 'fks_info.inc'
+      integer nfksprocess,born_id1,born_id2
+      common/c_nfksprocess/nfksprocess
       integer idup(nexternal,maxproc)
       integer mothup(2,nexternal,maxproc)
       integer icolup(2,nexternal,maxflow)
@@ -23,6 +27,12 @@ c to the list of weights using the add_wgt subroutine
       double precision     xiScut_used,xiBSVcut_used
       common /cxiScut_used/xiScut_used,xiBSVcut_used
       integer get_orders_tag
+      born_id1=idup(1,1)
+      born_id2=idup(2,1)
+      if (HAS_PHYSICAL_FKS_CLASSES) then
+         born_id1=BORN_PDG_TYPE_D(nFKSprocess,1)
+         born_id2=BORN_PDG_TYPE_D(nFKSprocess,2)
+      endif
       if (f_b.eq.0d0) return
       if (xi_i_hat_ev*xiimax_cnt(0) .gt. xiBSVcut_used) return
       call sborn_frame(p_born,wgt_c)
@@ -38,7 +48,7 @@ c to the list of weights using the add_wgt subroutine
 c     For UPC processes, we only need to fill the Born contribution for
 c     photon-photon initial state
         if ((abs(lpp(1)).eq.2 .and. abs(lpp(2)).eq.2) 
-     &   .and. .not. (idup(1,1).eq.22 .and. idup(2,1).eq.22)) then
+     &   .and. .not. (born_id1.eq.22 .and. born_id2.eq.22)) then
           cycle
         endif
         call add_wgt(2,orders,wgt1,0d0,0d0)
@@ -62,6 +72,10 @@ C in the LO cross section
       include 'run.inc'
       include 'genps.inc'
       include 'orders.inc'
+      include 'nFKSconfigs.inc'
+      include 'fks_info.inc'
+      integer nfksprocess
+      common/c_nfksprocess/nfksprocess
       integer orders(nsplitorders)
       integer iamp
       double precision amp_split_6to5f(amp_split_size),
@@ -107,14 +121,14 @@ C      where n is the power of alphas for the Born xsec sigma(0)
 C      Add a term −alphas TF/3pi log (mt^2/muF^2) sigma(0) for each
 C      gluon in the initial state
 
-      if (firsttime) then
-          ! count the number of gluons
-          do i = 1, nincoming
-              if (idup(i, 1).eq.21) niglu = niglu + 1
-          enddo
-          write(*,*) 'compute_6to5flav_cnt found n initial gluons:', niglu
-          firsttime=.false.
-      endif
+      niglu=0
+      do i=1,nincoming
+         if (HAS_PHYSICAL_FKS_CLASSES) then
+            if (BORN_PDG_TYPE_D(nFKSprocess,i).eq.21) niglu=niglu+1
+         elseif (idup(i,1).eq.21) then
+            niglu=niglu+1
+         endif
+      enddo
 
       ! compute the born
       call sborn_frame(p_born,wgtborn)
@@ -576,35 +590,81 @@ C wrt the hard matrix element. Relevant for lepton collisions.
       end
 
       subroutine compute_real_emission(p,sudakov_damp)
-      use fks_phase_space_data, only: xi_i_fks_ev,y_ij_fks_ev
-c This subroutine computes the real-emission matrix elements and adds
-c its value to the list of weights using the add_wgt subroutine
-      use extra_weights
-      use weight_lines, only: mc_H_only,mc_S_only
-      use mint_module, only: fixed_order
+      use mc_point_state, only: native_real_emission,real_waiting
       implicit none
       include 'nexternal.inc'
-      include 'coupl.inc'
-      include 'orders.inc'
-      include 'run.inc'
-      integer orders(nsplitorders)
-      integer iamp
-      double precision s_ev,fks_Sij,p(0:3,nexternal),wgt1,fx_ev
-     $     ,sudakov_damp,real_channel_soft_fraction
-      external real_channel_soft_fraction
+      double precision p(0:3,nexternal),sudakov_damp
+      type(native_real_emission) emission
+      call compute_real_emission_prepare(p,sudakov_damp,emission)
+      if(emission%request%status.eq.real_waiting)then
+         call resolve_native_real_scalar(emission%request)
+         call compute_real_emission_finish(emission)
+      endif
+      end
+
+      subroutine compute_real_emission_prepare(p,sudakov_damp,emission)
+c Process zeroes and analytic limits immediately. Only full matrix
+c elements leave a pending request, after both cuts and the FKS gates.
+      use mc_point_state, only: native_real_emission,real_idle
+      use fks_phase_space_data, only: xi_i_fks_ev,y_ij_fks_ev
+      use weight_lines, only: mc_H_only,mc_S_only
+      implicit none
+      include 'nexternal.inc'
+      type(native_real_emission),intent(inout) :: emission
+      double precision p(0:3,nexternal),sudakov_damp,s_ev,fx_ev,fks_Sij
       external fks_Sij
-      integer            i_fks,j_fks
+      integer i_fks,j_fks
       common/fks_indices/i_fks,j_fks
-      double precision     f_r,f_s,f_c,f_dc,f_sc,f_dsc(4)
+      double precision f_r,f_s,f_c,f_dc,f_sc,f_dsc(4)
       common/factor_n1body/f_r,f_s,f_c,f_dc,f_sc,f_dsc
-      integer get_orders_tag
+      if(emission%request%status.ne.real_idle)
+     $     error stop 'Outstanding native real emission at prepare'
       if (f_r.eq.0d0) return
 ! Do not evaluate a real matrix element whose only records are discarded.
       if (mc_H_only.and.sudakov_damp.le.0d0) return
       if (mc_S_only.and.sudakov_damp.ge.1d0) return
       s_ev = fks_Sij(p,i_fks,j_fks,xi_i_fks_ev,y_ij_fks_ev)
       if (s_ev.le.0.d0) return
-      call sreal(p,xi_i_fks_ev,y_ij_fks_ev,fx_ev)
+      call sreal_prepare(p,xi_i_fks_ev,y_ij_fks_ev,fx_ev,
+     $     emission%request)
+      if(emission%request%status.eq.real_idle)then
+         call assemble_real_emission(p,sudakov_damp,s_ev)
+      else
+         emission%sector_fraction=s_ev
+         emission%sudakov=sudakov_damp
+      endif
+      end
+
+      subroutine compute_real_emission_finish(emission)
+c The caller reactivates the point and native record context first.
+      use mc_point_state, only: native_real_emission,consume_native_real
+      implicit none
+      include 'nexternal.inc'
+      include 'orders.inc'
+      type(native_real_emission),intent(inout) :: emission
+      double precision fx_ev,wgt_me_born,wgt_me_real
+      common/c_wgt_ME_tree/wgt_me_born,wgt_me_real
+      call consume_native_real(emission%request,fx_ev,amp_split)
+c add_wgt retains the unregulated total for ME reweighting.
+      wgt_me_real=emission%request%total
+      call assemble_real_emission(emission%request%p,emission%sudakov,
+     $     emission%sector_fraction)
+      end
+
+      subroutine assemble_real_emission(p,sudakov_damp,s_ev)
+      use extra_weights
+      use mint_module, only: fixed_order
+      implicit none
+      include 'nexternal.inc'
+      include 'coupl.inc'
+      include 'orders.inc'
+      include 'run.inc'
+      integer orders(nsplitorders),iamp,get_orders_tag
+      double precision p(0:3,nexternal),sudakov_damp,s_ev,wgt1,
+     $     real_channel_soft_fraction
+      double precision f_r,f_s,f_c,f_dc,f_sc,f_dsc(4)
+      common/factor_n1body/f_r,f_s,f_c,f_dc,f_sc,f_dsc
+      external real_channel_soft_fraction
       do iamp=1, amp_split_size
         if (amp_split(iamp).eq.0d0) cycle
         call amp_split_pos_to_orders(iamp, orders)
@@ -886,6 +946,9 @@ c value to the list of weights using the add_wgt subroutine
       ! PDF scheme prefactors
       double precision f_pdfsch_d,f_pdfsch_p,f_pdfsch_l
       common/factor_pdfsch/f_pdfsch_d,f_pdfsch_p,f_pdfsch_l
+      ! ISR with resonances (see compute_prefactors_n1body)
+      double precision f_isrbw_kt,f_isrbw_ktl
+      common/factor_isrbw/f_isrbw_kt,f_isrbw_ktl
       double precision pmass(nexternal)
       integer get_orders_tag
       include 'pmass.inc'
@@ -944,6 +1007,14 @@ c value to the list of weights using the add_wgt subroutine
      $            amp_split_wgtpsch_p(iamp)*f_pdfsch_p+
      $            amp_split_wgtpsch_l(iamp)*f_pdfsch_l)/g22
           wgt3=-amp_split_wgtdegrem_muF(iamp)*f_dsc(4)/g22
+c ISR with resonances: add back the integral over xi of the
+c difference between the BW-reweighted and the original terms (f_dsc(1)
+c and f_dsc(4) contain the factor r_c). f_isrbw_* are zero otherwise
+          wgt1=wgt1+((amp_split_wgtdegrem_xi(iamp)
+     $         +amp_split_wgtpsch_p(iamp))*f_isrbw_kt
+     $         +(amp_split_wgtdegrem_lxi(iamp)
+     $         +amp_split_wgtpsch_l(iamp))*f_isrbw_ktl)/g22
+          wgt3=wgt3+amp_split_wgtdegrem_muF(iamp)*f_isrbw_kt/g22
         else
           wgt3=0d0
         endif
@@ -956,6 +1027,24 @@ c value to the list of weights using the add_wgt subroutine
       end
 
       subroutine compute_native_NLOPS_weights(p,p_cms,passcuts_nbody,passcuts_n1body,probne)
+c Other consumers, including flow sums, drain this same staged calculation.
+      use mc_point_state, only: native_real_emission,real_waiting
+      implicit none
+      include 'nexternal.inc'
+      type(native_real_emission) emission
+      double precision p(0:3,nexternal),p_cms(0:3,nexternal),probne
+      logical passcuts_nbody,passcuts_n1body
+      call prepare_native_NLOPS_weights(p,p_cms,passcuts_nbody,
+     $     passcuts_n1body,probne,emission)
+      if(emission%request%status.eq.real_waiting)then
+         call resolve_native_real_scalar(emission%request)
+         call compute_real_emission_finish(emission)
+      endif
+      end
+
+      subroutine prepare_native_NLOPS_weights(p,p_cms,passcuts_nbody,
+     $     passcuts_n1body,probne,emission)
+      use mc_point_state, only: native_real_emission
       use fks_phase_space_data, only: p1_cnt
 ! Evaluate one ordinary FKS history, including its real term and its
 ! G replacement. During H repartitioning add_wgt discards S records.
@@ -966,6 +1055,7 @@ c value to the list of weights using the add_wgt subroutine
       include 'nexternal.inc'
       include 'run.inc'
       double precision p(0:3,nexternal),p_cms(0:3,nexternal),probne,replace_MC_subt
+      type(native_real_emission),intent(inout) :: emission
       logical passcuts_nbody,passcuts_n1body,h_only_save,s_only_save
       integer counter_pass,ncounter_passes
       character*4 abrv
@@ -1027,7 +1117,7 @@ c value to the list of weights using the add_wgt subroutine
          if (ickkw.eq.3) call set_FxFx_scale(-3,p)
          call set_alphaS(p)
          call include_multichannel_enhance(2)
-         call compute_real_emission(p,probne)
+         call compute_real_emission_prepare(p,probne,emission)
       endif
       end
 
@@ -1342,19 +1432,27 @@ c     iterm= -3 : only restore scales for n+1-body w/o recomputing
       common/fks_indices/i_fks,j_fks
       INTEGER              NFKSPROCESS
       COMMON/C_NFKSPROCESS/NFKSPROCESS
-      save rewgt_mohdr_calculated,rewgt_izero_calculated,p_last_izero
-     &     ,p_last_mohdr,iterm_last_izero,iterm_last_mohdr
-     &     ,fxfx_ren_scales_izero ,fxfx_ren_scales_mohdr
-     &     ,fxfx_fac_scale_izero ,fxfx_fac_scale_mohdr
-     &     ,nfxfx_ren_scales_izero ,nfxfx_ren_scales_mohdr
-      save rewgt_izero,rewgt_mohdr
-      data rewgt_izero_calculated,rewgt_mohdr_calculated /2*.false./
       integer need_matching(nexternal),need_matching_izero(nexternal)
       integer need_matching_S(nexternal),need_matching_H(nexternal)
      $     ,need_matching_cuts(nexternal)
       common /c_need_matching/ need_matching_S,need_matching_H
      $     ,need_matching_cuts
-      save need_matching_izero
+c Each suspended MINT point owns its two Sudakov cache entries.
+      common /native_fxfx_real_cache/ p_last_izero
+     $     ,p_last_mohdr
+     $     ,fxfx_ren_scales_izero
+     $     ,fxfx_ren_scales_mohdr
+     $     ,fxfx_fac_scale_izero
+     $     ,fxfx_fac_scale_mohdr
+     $     ,rewgt_izero
+     $     ,rewgt_mohdr
+      common /native_fxfx_integer_cache/ iterm_last_izero
+     $     ,iterm_last_mohdr
+     $     ,nfxfx_ren_scales_izero
+     $     ,nfxfx_ren_scales_mohdr
+     $     ,need_matching_izero
+      common /native_fxfx_valid_cache/ rewgt_mohdr_calculated
+     $     ,rewgt_izero_calculated
       if(timing_sampled)call timing_enter(timing_clustering)
       ktscheme=1
       if (iterm.eq.0) then
@@ -1707,6 +1805,8 @@ c partitions of unity at their respective phase-space points.
      $     ,f_sc_MC_S,f_sc_MC_H,f_MC_S,f_MC_H
       double precision f_pdfsch_d,f_pdfsch_p,f_pdfsch_l
       common/factor_pdfsch/f_pdfsch_d,f_pdfsch_p,f_pdfsch_l
+      double precision f_isrbw_kt,f_isrbw_ktl
+      common/factor_isrbw/f_isrbw_kt,f_isrbw_ktl
       integer igranny,iaunt
       logical granny_chain(-nexternal:nexternal),granny_is_res
      &     ,granny_chain_real_final(-nexternal:nexternal)
@@ -1762,8 +1862,19 @@ c Compute the multi-channel enhancement factor 'enhance'.
 
 c All real charts use the same Born projection and coupling scale.
 c This also keeps the partition normalized for mixed Born orders.
+c Without event projection, the real emission is weighted with the
+c factor of the xi=0 Born (p_born, at shat), i.e. with the same factor
+c as all its counterterms (see include_multichannel_enhance(3)), so
+c that the soft and collinear cancellations hold within each
+c integration channel. p_born_norad is not used for this: its incoming
+c momenta are at shat and its outgoing ones at (1-xi)*shat, so the
+c factor computed on it would depend on how the Born propagators are
+c built from the external momenta. p_born_norad is only kept as a
+c fallback if the xi=0 Born is not available.
       enhance_real=1.d0
-      if (imode.eq.2) then
+      if (imode.eq.2 .and. .not.use_evpr .and. p_born(0,1).gt.0d0) then
+         enhance_real=enhance
+      elseif (imode.eq.2) then
          p_born_used(:,:) = p_born_ev(:,:)
          if (.not.use_evpr) p_born_used(:,:) = p_born_norad(:,:) 
          if (p_born_ev(0,1).gt.0d0) then
@@ -1836,6 +1947,8 @@ c Compute the multi-channel enhancement factor 'enhance_real'.
          f_pdfsch_d=  f_pdfsch_d  *enhance
          f_pdfsch_p=  f_pdfsch_p  *enhance
          f_pdfsch_l=  f_pdfsch_l  *enhance
+         f_isrbw_kt=  f_isrbw_kt  *enhance
+         f_isrbw_ktl= f_isrbw_ktl *enhance
       endif
 
       return
@@ -1844,7 +1957,7 @@ c Compute the multi-channel enhancement factor 'enhance_real'.
 
       subroutine compute_prefactors_n1body(vegas_wgt,jac_ev)
       use fks_phase_space_data,only: resonance_momentum,resonance_recoil,p1_cnt,jac_cnt,xi_i_fks_ev,y_ij_fks_ev,p_i_fks_cnt,
-     $     xi_i_fks_cnt,xinorm_ev,xiimax_ev,xiimax_cnt,xinorm_cnt,shat,nocntevents
+     $     xi_i_fks_cnt,xinorm_ev,xiimax_ev,xiimax_cnt,xinorm_cnt,shat,nocntevents,shat_cnt
 c Compute all relevant prefactors for the real emission and counter
 c terms.
       implicit none
@@ -1886,8 +1999,20 @@ c terms.
       common/factor_pdfsch/f_pdfsch_d,f_pdfsch_p,f_pdfsch_l
       logical use_evpr
       common /to_use_evpr/use_evpr
+      ! treatment of s-channel resonances with ISR (see isr_bw_factors)
+      double precision f_isrbw_kt,f_isrbw_ktl
+      common/factor_isrbw/f_isrbw_kt,f_isrbw_ktl
+      logical isrbw,isr_bw_active
+      external isr_bw_active
+      double precision xm_s,r_s,kt_s,ktl_s,xm_c,r_c,kt_c,ktl_c
       double precision pmass(nexternal)
       include 'pmass.inc'
+      f_isrbw_kt=0d0
+      f_isrbw_ktl=0d0
+      r_c=1d0
+      kt_c=0d0
+      ktl_c=0d0
+      xm_c=1d0
 
 c f_* multiplication factors for real-emission, soft counter, ... etc.       
       prefact=xinorm_ev/xi_i_fks_ev/(1-y_ij_fks_ev)
@@ -1927,7 +2052,21 @@ c induced by changing the recoiler of a final-state emitter.
          prefact_cnt_ssc=xinorm_ev/min(xiimax_ev,xiScut_used)*
      $        log(soft_cut/min(xiimax_ev,xiScut_used))/(1
      $        -y_ij_fks_ev)
-         f_s=(prefact+prefact_cnt_ssc)*jac_cnt(0)
+c With ISR and a resonance (mapping without event projection), the
+c local soft counterterm is multiplied by r_s=K((1-xi)s)/K(s) [I1 of
+c the note], and its integral in xi over [0,xm_s] of (r_s-1)/xi is
+c added back, distributed uniformly in xi like the log term [I2]
+         isrbw=isr_bw_active()
+         if (isrbw) then
+            xm_s=min(xiimax_ev,xiScut_used)
+            call isr_bw_factors(shat_cnt(0),xi_i_fks_ev,xm_s,r_s,kt_s
+     $           ,ktl_s)
+            prefact_cnt_ssc=prefact_cnt_ssc-xinorm_ev/xm_s*kt_s/(1
+     $           -y_ij_fks_ev)
+         else
+            r_s=1d0
+         endif
+         f_s=(prefact*r_s+prefact_cnt_ssc)*jac_cnt(0)
      $        *fkssymmetryfactor*vegas_wgt
          f_s_MC_S=prefact*jac_cnt(0)
      $        *fkssymmetryfactor*vegas_wgt
@@ -1955,7 +2094,21 @@ c equal to ione, so no need to define separate factors.
      $           *log(angle_cut/deltaS)/deltaS
             f_dc=jac_cnt(1)*prefact_deg/(shat/(32*pi**2))
      $           *fkssymmetryfactorDeg*vegas_wgt
-            f_sc=(prefact_c+prefact_coll+prefact_cnt_ssc_c
+c Same as for the soft counterterm: all the terms evaluated at xi=0
+c (soft-collinear and the soft parts of the degenerate collinear
+c remnants, f_sc and f_dsc) are multiplied by r_c, and the integral of
+c the difference is added back. The collinear counterterms at finite
+c xi (f_c, f_dc) already have the resonance at (1-xi)*s.
+            if (isrbw) then
+               xm_c=min(xiimax_cnt(1),xiScut_used)
+               call isr_bw_factors(shat_cnt(2),xi_i_fks_cnt(1),xm_c,r_c
+     $              ,kt_c,ktl_c)
+               prefact_cnt_ssc_c=prefact_cnt_ssc_c-xinorm_cnt(1)/xm_c
+     $              *kt_c/(1-y_ij_fks_ev)
+               prefact_coll_c=prefact_coll_c-xinorm_cnt(1)/xm_c*kt_c
+     $              *log(delta_used/deltaS)/deltaS
+            endif
+            f_sc=((prefact_c+prefact_coll)*r_c+prefact_cnt_ssc_c
      &           +prefact_coll_c)*jac_cnt(2)
      &           *fkssymmetryfactorDeg*vegas_wgt
             f_sc_MC_S=prefact_c*jac_cnt(2)
@@ -1970,15 +2123,24 @@ c equal to ione, so no need to define separate factors.
      &           ,xiScut_used)*( log(xicut_used)**2
      &           -log(min(xiimax_cnt(1),xiScut_used))**2 )*1/(2.d0
      &           *deltaS)
-            f_dsc(1)=prefact_deg*jac_cnt(2)/(shat/(32*pi**2))
+            f_dsc(1)=prefact_deg*r_c*jac_cnt(2)/(shat/(32*pi**2))
      &           *fkssymmetryfactorDeg*vegas_wgt
             f_dsc(2)=prefact_deg_sxi*jac_cnt(2)/(shat/(32*pi**2))
      &           *fkssymmetryfactorDeg*vegas_wgt
             f_dsc(3)=prefact_deg_slxi*jac_cnt(2)/(shat/(32*pi**2))
      &           *fkssymmetryfactorDeg*vegas_wgt
-            f_dsc(4)=( prefact_deg+prefact_deg_sxi )*jac_cnt(2)/(shat
-     &           /(32*pi**2))*fkssymmetryfactorDeg
+            f_dsc(4)=( prefact_deg*r_c+prefact_deg_sxi )*jac_cnt(2)
+     &           /(shat/(32*pi**2))*fkssymmetryfactorDeg
      &           *vegas_wgt
+c Integrals of (r_c-1)/xi and of (r_c-1)*log(xi)/xi, to be added back
+c for the [1/xi] and [log(xi)/xi] distributions of the degenerate
+c terms (see compute_soft_collinear_counter_term)
+            if (isrbw) then
+               f_isrbw_kt=xinorm_cnt(1)/xm_c*kt_c/deltaS*jac_cnt(2)
+     &              /(shat/(32*pi**2))*fkssymmetryfactorDeg*vegas_wgt
+               f_isrbw_ktl=xinorm_cnt(1)/xm_c*ktl_c/deltaS*jac_cnt(2)
+     &              /(shat/(32*pi**2))*fkssymmetryfactorDeg*vegas_wgt
+            endif
             ! prefactor for the PDF scheme: delta(xi) spread over the
             ! range of the soft-collinear counterterm, and the log of
             ! its end, which turn [1/xi] and [log(xi)/xi] into the plus
@@ -2280,6 +2442,9 @@ C for UPC processes set scale to Ellis-Sexton scale
       endif
       g_strong(icontr)=g
       nFKS(icontr)=nFKSprocess
+      fks_flavor_class(icontr)=FKS_FLAVOR_CLASS_D(nFKSprocess)
+      born_flavor_class(icontr)=BORN_FLAVOR_INDEX_D(nFKSprocess)
+      vector_index(icontr)=1
       event_nFKS(icontr)=nFKSprocess
       native_ids(1,icontr)=native_provider_ids(nFKSprocess)
       native_ids(2,icontr)=native_context_ids(nFKSprocess)
@@ -2837,6 +3002,9 @@ c update the event weight to be written in the file
          g_strong(ict_new)=g_strong(ict)
          nFKS(ict_new)=nFKS(ict)
          event_nFKS(ict_new)=event_nFKS(ict)
+         fks_flavor_class(ict_new)=fks_flavor_class(ict)
+         born_flavor_class(ict_new)=born_flavor_class(ict)
+         vector_index(ict_new)=vector_index(ict)
          native_ids(:,ict_new)=native_ids(:,ict)
          y_bst(ict_new)=y_bst(ict)
          QCDpower(ict_new)=QCDpower(ict)
@@ -2882,6 +3050,8 @@ c save also the separate contributions to the PDFs and the corresponding
 c PDG codes
       hist=native_ids(3,ict)
       niproc(ict)=iproc
+      if (HAS_PHYSICAL_FKS_CLASSES.and.iproc.ne.1)
+     $     stop 'Physical FKS class requires one PDF row'
       do j=1,iproc
          if (nincoming.eq.2) then
             parton_iproc(j,ict)=pd(j)*conv
@@ -2895,6 +3065,18 @@ c           Keep GeV's for decay processes (no conv. factor needed)
      $              idup_d(iFKS,k,j)
             else
                parton_pdg(k,j,ict)=idup_d(iFKS,k,j)
+            endif
+            if (HAS_PHYSICAL_FKS_CLASSES) then
+               if (k.lt.nexternal) then
+                  parton_pdg_uborn(k,j,ict)=BORN_PDG_TYPE_D(iFKS,k)
+               elseif (split_type_d(iFKS,qcd_pos)) then
+                  parton_pdg_uborn(k,j,ict)=21
+               elseif (split_type_d(iFKS,qed_pos)) then
+                  parton_pdg_uborn(k,j,ict)=22
+               else
+                  stop 'Physical FKS class has no splitting type'
+               endif
+               cycle
             endif
             if (k.lt.fks_j_d(iFKS)) then
                parton_pdg_uborn(k,j,ict)=idup_d(iFKS,k,j)
@@ -3525,6 +3707,12 @@ c     Identical contributions found: sum the contribution "i" to "ii"
 c S-event: we can sum everything to 'i_soft': all the contributions to
 c the S-events can be summed together. Ignore the shower_scale: this
 c will be updated later
+            if (HAS_PHYSICAL_FKS_CLASSES.and.
+     $          born_flavor_class(i).ne.born_flavor_class(i_soft)) then
+               write(*,*) 'Cannot sum different physical Born classes',
+     $              born_flavor_class(i_soft),born_flavor_class(i)
+               stop 1
+            endif
             call add_group_member(i_soft,i)
             do j=1,niproc(i_soft)
                do jj=1,iproc_save(nFKS(i))
@@ -3960,6 +4148,8 @@ c found the contribution that should be written:
          showerscaleH(1:ndelH,1:ndelH)=emsca_H(iFKS_picked,ifold_picked
      $        ,1:ndelH,1:ndelH)
          colour_connections=event_colour_H(:,:,iFKS_picked,ifold_picked)
+         if (ickkw_mod.eq.3)
+     $        call restore_event_clustering_H(iFKS_picked,ifold_picked)
       else
          Hevents=.false.
          i_process_addwrite=etoi(iproc_picked,nFKS(icontr_picked))
@@ -4451,18 +4641,54 @@ c
       end
 
       subroutine sreal(pp,xi_i_fks,y_ij_fks,wgt)
+c Ordinary fixed-order, native, and subtraction checks share the same
+c analytic-limit and full-real branches as the resumable MC evaluator.
+      use mc_point_state, only: native_real_request,real_waiting,
+     $     consume_native_real
+      implicit none
+      include 'nexternal.inc'
+      include 'orders.inc'
+      type(native_real_request) request
+      double precision pp(0:3,nexternal),xi_i_fks,y_ij_fks,wgt
+      call sreal_prepare(pp,xi_i_fks,y_ij_fks,wgt,request)
+      if(request%status.eq.real_waiting)then
+         call resolve_native_real_scalar(request)
+         call consume_native_real(request,wgt,amp_split)
+      endif
+      end
+
+      subroutine resolve_native_real_scalar(request)
+c The synchronous reference path retains frame conversion, exact-key
+c native history sharing, and diagram weights when requested.
+      use mc_point_state, only: native_real_request,real_waiting,
+     $     complete_native_real
+      implicit none
+      include 'orders.inc'
+      include 'timing_variables.inc'
+      type(native_real_request),intent(inout) :: request
+      double precision raw
+      if(request%status.ne.real_waiting) error stop
+     $     'Scalar native provider requires a pending real request'
+      if(timing_sampled)call timing_enter(timing_real)
+      call smatrix_real_frame(request%p,raw)
+      if(timing_sampled)call timing_leave(timing_real)
+      call complete_native_real(request,raw,amp_split)
+      end
+
+      subroutine sreal_prepare(pp,xi_i_fks,y_ij_fks,wgt,request)
+      use mc_point_state, only: native_real_request,request_native_real
       use fks_phase_space_data, only: shat
 c Wrapper for the n+1 contribution. Returns the n+1 matrix element
 c squared reduced by the FKS damping factor xi**2*(1-y).
 c Close to the soft or collinear limits it calls the corresponding
 c Born and multiplies with the AP splitting function or eikonal factors.
       implicit none
-      include 'timing_variables.inc'
       include "nexternal.inc"
       include "coupl.inc"
       include "fks_info.inc"
       double precision pp(0:3,nexternal),xi_i_fks,y_ij_fks
       double precision wgt
+      type(native_real_request),intent(inout) :: request
       
       INTEGER              NFKSPROCESS
       COMMON/C_NFKSPROCESS/NFKSPROCESS
@@ -4529,17 +4755,9 @@ c has soft singularities
             amp_split(1:amp_split_size) = 0d0
          endif
       else
-         if(timing_sampled)call timing_enter(timing_real)
-         call smatrix_real_frame(pp,wgt)
-         if(timing_sampled)call timing_leave(timing_real)
-         wgt=wgt*xi_i_fks**2*(1d0-y_ij_fks)
-         amp_split(1:amp_split_size) = amp_split(1:amp_split_size)*xi_i_fks**2*(1d0-y_ij_fks)
+         call request_native_real(request,pp,xi_i_fks,y_ij_fks)
       endif
-      
-      return
       end
-
-
 
       subroutine sborncol_fsr(p,xi_i_fks,y_ij_fks,wgt)
       use fks_phase_space_data,only: resonance_momentum,resonance_mass2,resonance_recoil,p_born,shat,p_i_fks_ev,xij_aor
@@ -6435,7 +6653,8 @@ c
       endif
 c
       i=1
-      do while(ckc(i).gt.0.1d0 .and. xseclvc(i).ne.0d0)
+      do while(ckc(i).gt.0.1d0 .and. xseclvc(i).ne.0d0 .and.
+     $         i.lt.imax)
         i=i+1
       enddo
       imin=i
@@ -6623,7 +6842,6 @@ c timing statistics
       logical virtual_fold_ready,first_virtual_evaluation
       common /c_folded_virtual/ virtual_fold_ready
       double precision virt_wgt_save
-      save virt_wgt_save
 
       double precision pmass(nexternal),zero
       parameter (zero=0d0)
@@ -6644,6 +6862,7 @@ c timing statistics
       double precision oneo8pi2
       parameter(oneo8pi2 = 1d0/(8d0*pi**2))
       include 'nFKSconfigs.inc'
+      include 'fks_info.inc'
       INTEGER nFKSprocess, nFKSprocess_save, nFKSprocess_col, nFKSprocess_chg
       COMMON/c_nFKSprocess/nFKSprocess
       data nFKSprocess_col / 0 /
@@ -6660,7 +6879,7 @@ C to keep track of the various split orders
       double precision amp_split_finite_ML(amp_split_size)
       common /to_amp_split_finite/amp_split_finite_ML
       double precision amp_split_virt_save(amp_split_size)
-      save amp_split_virt_save
+      common/c_folded_virtual_value/virt_wgt_save,amp_split_virt_save
       double precision amp_split_virt(amp_split_size),
      &      amp_split_born_for_virt(amp_split_size),
      &      amp_split_avv(amp_split_size)
@@ -6685,10 +6904,17 @@ c the virtual on the first fold that actually reaches this routine,
 c after the driver has reset the complete point, not by its fold index.
       first_virtual_evaluation=.not.virtual_fold_ready
       
-      if (firsttime) then
+      if (firsttime.or.HAS_PHYSICAL_FKS_CLASSES) then
+         need_color_links_used=.false.
+         need_charge_links_used=.false.
+         nFKSprocess_col=0
+         nFKSprocess_chg=0
 C check if any real emission need cahrge/color links
          nFKSprocess_save = nFKSprocess
          do nFKSprocess = 1, FKS_INTEGRATED
+            if (HAS_PHYSICAL_FKS_CLASSES.and.
+     $           BORN_FLAVOR_INDEX_D(nFKSprocess).ne.
+     $           BORN_FLAVOR_INDEX_D(nFKSprocess_save)) cycle
             call fks_inc_chooser()
             need_color_links_used = need_color_links_used .or. need_color_links
             need_charge_links_used = need_charge_links_used .or. need_charge_links
@@ -6699,6 +6925,7 @@ C links
             if (need_charge_links.and.nFKSprocess_chg.eq.0)
      1          nFKSprocess_chg = nFKSprocess
          enddo
+         if (firsttime) then
          if (need_charge_links_used) then
              write(*,*) 'Charge-linked born are used'
          else
@@ -6708,6 +6935,7 @@ C links
              write(*,*) 'Color-linked born are used'
          else
              write(*,*) 'Color-linked born are not used'
+         endif
          endif
          firsttime = .false.
          nFKSprocess = nFKSprocess_save
@@ -7469,6 +7697,7 @@ c      include "fks.inc"
       double precision oneo8pi2
       parameter(oneo8pi2 = 1d0/(8d0*pi**2))
       include "nFKSconfigs.inc"
+      include 'fks_info.inc'
       INTEGER nFKSprocess, nFKSprocess_save, nFKSprocess_col, nFKSprocess_chg
       COMMON/c_nFKSprocess/nFKSprocess
       logical need_color_links_used, need_charge_links_used
@@ -7485,6 +7714,9 @@ c      include "fks.inc"
 C check if any real emission need cahrge/color links
       nFKSprocess_save = nFKSprocess
       do nFKSprocess = 1, FKS_INTEGRATED
+            if (HAS_PHYSICAL_FKS_CLASSES.and.
+     $           BORN_FLAVOR_INDEX_D(nFKSprocess).ne.
+     $           BORN_FLAVOR_INDEX_D(nFKSprocess_save)) cycle
         call fks_inc_chooser()
         need_color_links_used = need_color_links_used .or. need_color_links
         need_charge_links_used = need_charge_links_used .or. need_charge_links
@@ -8174,6 +8406,7 @@ c     reset the default dynamical_scale_choice
       function ran2()
 !     Wrapper for the random numbers; needed for the NLO stuff
       use mint_module
+      use mc_decision_ledger, only: decision_mode,decision_uniform
       implicit none
       double precision ran2,x,a,b
       integer ii,jconfig
@@ -8182,6 +8415,7 @@ c     reset the default dynamical_scale_choice
       ii=0                      ! dummy argument of ntuple
       jconfig=iconfig           ! integration channel (for off-set)
       call ntuple(x,a,b,ii,jconfig)
+      if (decision_mode.ne.0) call decision_uniform(jconfig,x)
       ran2=x
       return
       end
@@ -8411,4 +8645,251 @@ c Shared code is also linked by MC@NLO, where there are no hard jobs.
       integer real_channel_type
       common /c_real_channel_type/ real_channel_type
       data real_channel_type /0/
+      end
+
+      subroutine get_born_nFKSprocess(nFKS_in,nFKS_out)
+      implicit none
+      include 'nexternal.inc'
+      include 'nFKSconfigs.inc'
+      include 'fks_info.inc'
+      integer nFKS_in,nFKS_out,iFKS,iiFKS,nFKSprocessBorn(fks_configs)
+      logical firsttime
+      data firsttime /.true./
+      save nFKSprocessBorn
+c
+      if (HAS_PHYSICAL_FKS_CLASSES) then
+         nFKS_out=BORN_FKS_MAP_D(nFKS_in)
+         return
+      endif
+      if (nFKS_in.gt.FKS_INTEGRATED) then
+         nFKS_out=BORN_FKS_MAP_D(nFKS_in)
+         return
+      endif
+      if (firsttime) then
+         firsttime=.false.
+         do iFKS=1,fks_integrated
+            nFKSprocessBorn(iFKS)=0
+            if ( need_color_links_D(iFKS) .or. 
+     &           need_charge_links_D(iFKS) )then
+               nFKSprocessBorn(iFKS)=iFKS
+            endif
+            if (nFKSprocessBorn(iFKS).eq.0) then
+c     try to find the process that has the same j_fks but with i_fks a
+c     gluon
+               do iiFKS=1,fks_integrated
+                  if ( (need_color_links_D(iiFKS) .or.
+     &                  need_charge_links_D(iiFKS)) .and.
+     &                 fks_j_D(iFKS).eq.fks_j_D(iiFKS) ) then
+                     nFKSprocessBorn(iFKS)=iiFKS
+                     exit
+                  endif
+               enddo
+            endif
+c     try to find the process that has the j_fks initial state if
+c     current j_fks is initial state (and similar for final state j_fks)
+            if (nFKSprocessBorn(iFKS).eq.0) then
+               do iiFKS=1,fks_integrated
+                  if ( need_color_links_D(iiFKS) .or.
+     &                 need_charge_links_D(iiFKS) ) then
+                     if ( fks_j_D(iiFKS).le.nincoming .and.
+     &                    fks_j_D(iFKS).le.nincoming ) then
+                        nFKSprocessBorn(iFKS)=iiFKS
+                        exit
+                     elseif ( fks_j_D(iiFKS).gt.nincoming .and.
+     &                        fks_j_D(iFKS).gt.nincoming ) then
+                        nFKSprocessBorn(iFKS)=iiFKS
+                        exit
+                     endif
+                  endif
+               enddo
+            endif
+c     If still not found, just pick any one that has a soft singularity
+            if (nFKSprocessBorn(iFKS).eq.0) then
+               do iiFKS=1,fks_integrated
+                  if ( need_color_links_D(iiFKS) .or.
+     &                 need_charge_links_D(iiFKS) ) then
+                     nFKSprocessBorn(iFKS)=iiFKS
+                  endif
+               enddo
+            endif
+c     if there are no soft singularities at all, just do something trivial
+            if (nFKSprocessBorn(iFKS).eq.0) then
+               nFKSprocessBorn(iFKS)=iFKS
+            endif
+         enddo
+         write (*,*) 'Total number of FKS directories is', fks_configs
+         write (*,*) 'For the Born we use nFKSprocesses:'
+         write (*,*)  nFKSprocessBorn
+      endif
+      if (nFKSprocessBorn(nFKS_in).eq.0) then
+         write(*,*) 'Could not find the correct map to Born '/
+     &        /'FKS configuration for the NLO FKS '/
+     &        /'configuration', nFKS_in
+         stop 1
+      else
+         nFKS_out=nFKSprocessBorn(nFKS_in)
+      endif
+      return
+      end
+
+
+
+
+      block data native_fxfx_valid_defaults
+      implicit none
+      logical rewgt_mohdr_calculated,rewgt_izero_calculated
+      common /native_fxfx_valid_cache/ rewgt_mohdr_calculated,
+     $     rewgt_izero_calculated
+      data rewgt_mohdr_calculated,rewgt_izero_calculated /2*.false./
+      end
+
+
+c=======================================================================
+c Treatment of s-channel resonances with initial-state radiation in
+c lepton collisions, for the mapping without event projection
+c (use_evpr=.false.: Bjorken x's are the same for the real emission and
+c for all counterterms, and the reduced Born has s_red=(1-xi)*shat).
+c
+c Notation: s=shat, xi=xi_i_fks, K(z)=1/((z-M^2)^2+M^2*Gamma^2) is the
+c Breit-Wigner of the resonance, whose virtuality is z=(1-xi)*s in the
+c real emission and in the collinear counterterm, but z=s in all the
+c counterterms evaluated at xi=0 (soft, soft-collinear, and the soft
+c parts of the degenerate collinear remnants). This mismatch spoils the
+c local cancellation when s or (1-xi)*s are close to M^2.
+c
+c Each xi=0 counterterm, which reads locally -C(xi)/xi*theta(xi<xiScut)
+c (C=Born-like times possibly log(xi)), is rewritten exactly as
+c      -C(xi)/xi * r(xi)       *theta(xi<xiScut)              [I1]
+c      +int_0^m dxi' C(xi')/xi' * (r(xi')-1)   (Born kinematics) [I2]
+c with r(xi)=K((1-xi)*s)/K(s), r(0)=1, and m=min(xiimax,xiScut). The
+c terms with log(xicut/m) that are already present (prefact_cnt_ssc,
+c etc.) are left unchanged (they are the J2 term of the note). I2 is
+c integrated analytically in xi (C(xi')=C(0) or C(0)*log(xi')), and is
+c distributed uniformly in xi over [0,m], with density 1/m, on the same
+c counterevent, in exactly the same way as the log(xicut/m) terms.
+c The rewriting is exact for any r with r(0)=1: no factorisation of the
+c Born into resonant times non-resonant parts is assumed. With r given
+c by the ratio of Breit-Wigners, the term I1 and the real emission have
+c the resonance at the same virtuality.
+c=======================================================================
+
+      logical function isr_bw_active()
+c True if the BW reweighting of the xi=0 counterterms must be applied
+c for the current FKS configuration and phase-space point
+      implicit none
+      include 'nexternal.inc'
+      double precision isr_bwres_m,isr_bwres_w
+      logical isr_bwres_on
+      common /c_isr_bwres/isr_bwres_m,isr_bwres_w,isr_bwres_on
+      logical use_evpr
+      common /to_use_evpr/use_evpr
+      integer i_fks,j_fks
+      common/fks_indices/i_fks,j_fks
+c Set to .false. to switch off the BW reweighting of the counterterms
+c (the result does not depend on it, only the variance does)
+      logical isr_bw_rewgt
+      parameter (isr_bw_rewgt=.true.)
+      isr_bw_active = isr_bw_rewgt .and. isr_bwres_on .and.
+     &     (.not.use_evpr) .and. j_fks.le.nincoming
+      return
+      end
+
+
+      subroutine isr_bw_factors(s,xi,xm,r,kt,ktl)
+c Given s=shat, xi and the upper limit xm of the counterterm range,
+c returns
+c   r   = K((1-xi)*s)/K(s)
+c   kt  = int_0^xm dx/x        (K((1-x)*s)-K(s)) / K(s)
+c   ktl = int_0^xm dx log(x)/x (K((1-x)*s)-K(s)) / K(s)
+c with K(z)=1/((z-M^2)^2+(M*Gamma)^2). Use
+c   K(z) = Im[1/(z-c)]/a, c=M^2+i*a, a=M*Gamma
+c and
+c   int_0^m dx/x [1/(s(1-x)-c)-1/(s-c)] = -log(1-m/b)/(s-c)
+c   int_0^m dx log(x)/x [...] = -(log(m)*log(1-m/b)+Li2(m/b))/(s-c)
+c with b=(s-c)/s, 1-m/b=(s(1-m)-c)/(s-c).
+      implicit none
+      double precision s,xi,xm,r,kt,ktl
+      double precision isr_bwres_m,isr_bwres_w
+      logical isr_bwres_on
+      common /c_isr_bwres/isr_bwres_m,isr_bwres_w,isr_bwres_on
+      double precision m2,a,ks_inv,z
+      double complex c,smc,lg,zz
+      double complex isr_cdilog
+      external isr_cdilog
+      m2=isr_bwres_m**2
+      a=isr_bwres_m*isr_bwres_w
+      ks_inv=(s-m2)**2+a**2
+      z=(1d0-xi)*s
+      r=ks_inv/((z-m2)**2+a**2)
+      kt=0d0
+      ktl=0d0
+      if (xm.le.0d0) return
+      c=dcmplx(m2,a)
+      smc=s-c
+c log(1-m/b), computed as a difference of logs: both arguments have
+c imaginary part -a<0, hence the principal branches are consistent
+      lg=log(s*(1d0-xm)-c)-log(smc)
+      kt=dimag(-lg/smc)/a*ks_inv
+      zz=xm*s/smc
+      ktl=dimag(-(log(xm)*lg+isr_cdilog(zz))/smc)/a*ks_inv
+      return
+      end
+
+
+      double complex function isr_cdilog(z)
+c Complex dilogarithm Li2(z), principal branch (cut on [1,inf)).
+c Maps z into |w|<=1, Re(w)<=1/2 and uses the Bernoulli series in
+c u=-log(1-w).
+      implicit none
+      double complex z,w,u,u2,sum,term,res,lz
+      double precision pi2o6,b(0:18)
+      integer k,isgn
+      logical inv
+      parameter (pi2o6=1.6449340668482264365d0)
+c Bernoulli numbers B_{2k}/(2k+1)! (k=1..), with B_1 handled apart
+      data b/1d0,
+     &  2.7777777777777777778d-2, -2.7777777777777777778d-4,
+     &  4.7241118669690098262d-6, -9.1857730746619635510d-8,
+     &  1.8978869988971000733d-9, -4.0647616451442255268d-11,
+     &  8.9216910204564525552d-13,-1.9939295860721075687d-14,
+     &  4.5189800296199181917d-16,-1.0356517612181247014d-17,
+     &  2.3952186210261867457d-19,-5.5817858743250093363d-21,
+     &  1.3091507554183212858d-22,-3.0874198024267402932d-24,
+     &  7.3159756527022034203d-26,-1.7408456572340007410d-27,
+     &  4.1576356446138997196d-29,-9.9621484882846221031d-31/
+      if (z.eq.(0d0,0d0)) then
+         isr_cdilog=(0d0,0d0)
+         return
+      endif
+      if (z.eq.(1d0,0d0)) then
+         isr_cdilog=dcmplx(pi2o6,0d0)
+         return
+      endif
+      res=(0d0,0d0)
+      isgn=1
+      w=z
+c |z|>1: Li2(z) = -Li2(1/z) - pi^2/6 - 1/2 log^2(-z)
+      inv=abs(w).gt.1d0
+      if (inv) then
+         res=-pi2o6-0.5d0*log(-w)**2
+         isgn=-1
+         w=1d0/w
+      endif
+c Re(w)>1/2: Li2(w) = -Li2(1-w) + pi^2/6 - log(w)*log(1-w)
+      if (dble(w).gt.0.5d0) then
+         lz=log(w)*log(1d0-w)
+         res=res+isgn*(pi2o6-lz)
+         isgn=-isgn
+         w=1d0-w
+      endif
+      u=-log(1d0-w)
+      u2=u*u
+      sum=u-0.25d0*u2
+      term=u
+      do k=1,18
+         term=term*u2
+         sum=sum+b(k)*term
+      enddo
+      isr_cdilog=res+isgn*sum
+      return
       end

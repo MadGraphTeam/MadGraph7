@@ -69,11 +69,14 @@ class TestCollierRuntimePath(unittest.TestCase):
         self.assertTrue(line[0].strip().startswith("libcuttools=-lcts"))
         self.assertIn("-Wl,-rpath,/opt/collier/lib", line[0])
 
-    def test_make_opts_without_collier_has_no_rpath(self):
+    def test_make_opts_without_collier_keeps_ninja_rpath(self):
         text = ProcessExporterFortranFKS.write_make_opts(
             self.exporter, None, ["-L/opt/ninja/lib -lninja"], []
         )
-        self.assertNotIn("-Wl,-rpath", text)
+        self.assertNotIn("/opt/collier/lib", text)
+        line = [row for row in text.splitlines() if "-lninja" in row]
+        self.assertEqual(len(line), 1)
+        self.assertIn("-Wl,-rpath,/opt/ninja/lib", line[0])
 
     def test_loop_makefile_is_not_given_the_rpath(self):
         text = ProcessExporterFortranFKS.write_makefile_TIR(
@@ -544,6 +547,32 @@ class TestSudakovF2pyBuild(unittest.TestCase):
         self.assertLessEqual(includes, {"nexternal.inc", "coupl.inc", "orders.inc"})
 
 
+def exec_dispatcher(testcase, filename):
+    """Namespace of the generated Sudakov dispatcher, with empty PDG tables.
+
+    The dispatcher puts its SubProcesses directory on sys.path; testcase
+    restores sys.path when it finishes.
+    """
+    template = (
+        Path(MG5DIR) / "madgraph/iolibs/template_files/ewsudakov_pydispatcher.inc"
+    ).read_text()
+    namespace = {"__file__": filename}
+    old_path = sys.path[:]
+    testcase.addCleanup(lambda: sys.path.__setitem__(slice(None), old_path))
+    exec(  # noqa: S102 - execute the generated dispatcher
+        compile(
+            misc.apply_template(
+                template,
+                {"path": "", "pdir_list": "", "pdg2sud": "", "pdgsorted": ""},
+            ),
+            filename,
+            "exec",
+        ),
+        namespace,
+    )
+    return namespace
+
+
 class TestSudakovDispatcherImport(unittest.TestCase):
     def setUp(self):
         try:
@@ -555,25 +584,8 @@ class TestSudakovDispatcherImport(unittest.TestCase):
         self.root = Path(temporary.name)
         for name in ("P0_uux_zz", "P0_ddx_zz"):
             (self.root / "SubProcesses" / name).mkdir(parents=True)
-        template = (
-            Path(MG5DIR) / "madgraph/iolibs/template_files/ewsudakov_pydispatcher.inc"
-        ).read_text()
-        self.namespace = {
-            "__file__": str(self.root / "bin/internal/ewsud_pydispatcher.py")
-        }
-        old_path = sys.path[:]
-        self.addCleanup(lambda: sys.path.__setitem__(slice(None), old_path))
-        exec(  # noqa: S102 - execute the generated dispatcher
-            compile(
-                misc.apply_template(
-                    template,
-                    {"path": "", "pdir_list": "", "pdg2sud": "", "pdgsorted": ""},
-                ),
-                self.namespace["__file__"],
-                "exec",
-            ),
-            self.namespace,
-        )
+        self.namespace = exec_dispatcher(
+            self, str(self.root / "bin/internal/ewsud_pydispatcher.py"))
 
     def test_processes_load_distinct_native_modules(self):
         modules = {}

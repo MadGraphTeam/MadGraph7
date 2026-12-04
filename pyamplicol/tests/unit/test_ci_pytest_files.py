@@ -117,6 +117,13 @@ def test_an_all_skipped_unit_fails_only_with_require_each(tmp_path):
     assert "::error::test_b.py executed no test (all skipped)" in output
 
 
+def test_the_skips_are_counted_per_reason(tmp_path):
+    code, output = _run(tmp_path, "test_a.py", "test_b.py")
+    assert code == 0, output
+    assert "skipped tests by reason (1):" in output
+    assert "      1  probe" in output
+
+
 def test_any_skip_fails_with_no_skips(tmp_path):
     (tmp_path / "test_e.py").write_text(
         "import pytest\n\n\ndef test_runs():\n    pass\n\n\n"
@@ -242,6 +249,17 @@ def test_exclusions_apply_to_the_files_collected_from_a_directory(tmp_path):
     assert code == 0, output
     assert "-> 1 units from 1 targets" in output
     assert "1 units, 1 tests executed" in output
+
+
+def test_an_exclude_file_lists_globs_with_their_reasons(tmp_path):
+    (tmp_path / "excluded.txt").write_text(
+        "# run elsewhere\ntest_b.py  # skips\n\ntest_[cd].py\n"
+    )
+    code, output = _run(
+        tmp_path, ".", "--marker", "not slow", "--exclude-file", "excluded.txt"
+    )
+    assert code == 0, output
+    assert "-> 1 units from 1 targets" in output
 
 
 def test_excluded_and_unmatched_globs_select_nothing(tmp_path):

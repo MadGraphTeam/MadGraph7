@@ -19,10 +19,10 @@ from pyamplicol.runtime.backend import RusticolRuntimeBackend
 
 def _export(process: str) -> dict[str, object]:
     return {
-        "schema_version": 2,
+        "schema_version": 3,
         "artifact_id": "a" * 64,
         "rusticol_version": "1.0.1",
-        "execution_semantics": "batched-f64",
+        "required_features": ["rusticol-batched-f64-v1"],
         "parameters": [{"name": "aS", "value": {"re": 0.12, "im": 0.0}}],
         "programs": [
             {
@@ -549,7 +549,7 @@ def test_cli_rejects_inconsistent_exports_before_replacing_output(
         result = _export(process)
         if process == "p1":
             if conflict == "schema_version":
-                result["schema_version"] = 3
+                result["schema_version"] = 4
             else:
                 result["parameters"][0]["value"]["re"] = 0.2
         return SimpleNamespace(export_recurrence=lambda **options: result)
@@ -726,12 +726,13 @@ def test_cli_exports_crossed_members_through_their_loaded_template(
             result = _export(crossed_member or process)
             program = result["programs"][0]
             program["representative_process_key"] = "t0"
-            # v2 only where a crossed Weyl slot needs it; the file takes the newest.
-            result["execution_semantics"] = (
-                "rusticol-batched-f64-v1"
-                if crossed_member is None
-                else "rusticol-batched-f64-v2"
-            )
+            # Crossed members add their features; the file lists the union.
+            if crossed_member is not None:
+                result["required_features"] = [
+                    "crossed-members.v1",
+                    "rusticol-batched-f64-v1",
+                    "weyl-energy-sign-helicity.v1",
+                ]
             if crossed_member is not None:
                 program["crossing"] = [
                     {"program_leg": 0, "caller_leg": 1, "sign": -1.0}
@@ -748,7 +749,11 @@ def test_cli_exports_crossed_members_through_their_loaded_template(
     assert loads == ["t0"]
     assert exports == [None, "x"]
     assert list(result) == list(_export("t0"))
-    assert result["execution_semantics"] == "rusticol-batched-f64-v2"
+    assert result["required_features"] == [
+        "crossed-members.v1",
+        "rusticol-batched-f64-v1",
+        "weyl-energy-sign-helicity.v1",
+    ]
     member = result["programs"][1]
     assert member["process_key"] == "x"
     assert member["program_reference"] == {"process_key": "t0", "colour_id": "flow:0"}

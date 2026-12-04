@@ -837,6 +837,16 @@ class HelpToCmd(cmd.HelpCmd):
         logger.info("     --update              Rebuild with this checkout's committed dependency pins (after git pull).")
         logger.info("                           Replace the installation after DP and QP smoke tests pass.")
         logger.info("     --force               Equivalent backward-compatible alias for --update.")
+        logger.info("   \"install tirust [options]\"",'$MG:BOLD')
+        logger.info("   Build the pinned TIRust/oneloopmaster Fortran interface (MLReductionLib=9).")
+        logger.info("   Requires Cargo/Rust >= 1.96, GNU make and a Fortran compiler with REAL(16).")
+        logger.info("     --source=DIR          Use a local TIRust checkout (copied before building).")
+        logger.info("     --oneloop-source=DIR  Use a local oneloopmaster checkout.")
+        logger.info("     --prefix=DIR          Override the HEPTools installation prefix.")
+        logger.info("     -j N/--jobs=N         Parallel compilation jobs (default: nb_core).")
+        logger.info("     --update              Rebuild with this checkout's committed dependency pins (after git pull).")
+        logger.info("                           Replace the installation after DP and QP smoke tests pass.")
+        logger.info("     --force               Equivalent backward-compatible alias for --update.")
         logger.info(" ")
         logger.info("   \"install pyamplicol [options]\"",'$MG:BOLD')
         logger.info("   Install pyAmpliCol, the matrix-element generator of the [amplicol] backend.")
@@ -919,10 +929,13 @@ class HelpToCmd(cmd.HelpCmd):
         logger.info("Launch on FKS Born building-block standalone output (output standalone_fortran --fks):",'$MG:BOLD')
         logger.info(" o Example: launch PROC_FKS_sm_0 --energy=500",'$MG:color:GREEN')
         logger.info(" > Builds and runs 'check_fks', printing the Born, spin-correlated Born")
-        logger.info("   and color/charge-linked Borns for one phase-space point.")
+        logger.info("   and color/charge-linked Borns with each point's momenta.")
         logger.info(" > You will be asked whether you want to edit the param_card, unless")
         logger.info("   the -f option is specified.")
         logger.info(" > --energy=E   sqrt(s) of the phase-space point (default: built-in)")
+        logger.info(" > --points=N   number of successive deterministic points (default: 1)")
+        logger.info(" > --seed=IJ,KL RANMAR seed pair (default: 1802,9373)")
+        logger.info(" > --flavor=N   select physical Born flavour row N (default: 0, all)")
         logger.info(" > --timings=N --nb_run=Y   time N Born re-evaluations over Y runs")
         logger.info(" > If the output was made with --limits, also builds and runs the")
         logger.info("   soft/collinear limit test (test_soft_col_limits) and reports whether")
@@ -1015,7 +1028,7 @@ class HelpToCmd(cmd.HelpCmd):
         logger.info("      --jamp_orbit=[True|False]: [madevent|standalone_fortran|mg7] look for the shared color-factor sub-expressions by whole orbits of the color basis symmetry.")
         logger.info("      --t_strategy: [madevent] allows to change ordering strategy for t-channel.")
         logger.info("      --hel_recycling=False: [madevent|standalone|mg7] forbids helicity recycling optimization (the plain matrix element)")
-        logger.info("      --hel_recycling=True: [standalone_fortran|standalone|mg7] build each wavefunction once per helicity copy instead of once per helicity row, and skip the amplitudes that vanish at a helicity (on by default for standalone|mg7, off by default for standalone_fortran). C++: CPU/SIMD backends only: a cuda/hip build of the same output is the plain matrix element (the recycled build keeps every amplitude of every helicity of an event, MB per event, where a GPU thread holds one helicity). A CPU build also takes the plain matrix element when the recycled tables exceed HRMAXMB MB per SIMD page (make or environment variable, default 10, 0 for no limit): the recycled build moves a fixed amount of memory per event, which wider SIMD does not make cheaper. The default is tuned for every core of a node busy with one thread each: with two threads per core (SMT) a smaller limit (a few MB) can be faster, with few busy cores a larger one. A warm-up at generation time measures the good helicities and the vanishing amplitudes; an mg7 launch measures them again at its param_card (each scan point, and the cards of a MadtRex reweighting) and rebuilds only when they change. Anywhere else (a standalone output whose param_card is edited, a parameter set through UMAMI) the build checks at run time that the amplitudes it skips still vanish, and uses the plain matrix element, with a warning, when one does not.")
+        logger.info("      --hel_recycling=True: [standalone_fortran|standalone|mg7] build each wavefunction once per helicity copy instead of once per helicity row, and skip the amplitudes that vanish at a helicity (on by default for standalone|mg7, off by default for standalone_fortran). C++: CPU/SIMD backends only: a cuda/hip build of the same output is the plain matrix element (the recycled build keeps every amplitude of every helicity of an event, MB per event, where a GPU thread holds one helicity). A CPU build also takes the plain matrix element when the recycled tables exceed HRMAXMB MB per SIMD page (make or environment variable, default 10, 0 for no limit): the recycled build moves a fixed amount of memory per event, which wider SIMD does not make cheaper. The default is tuned for every core of a node busy with one thread each: with two threads per core (SMT) a smaller limit (a few MB) can be faster, with few busy cores a larger one. An mg7 output keeps the plain matrix element until its first launch; the launch measures the good helicities and the vanishing amplitudes at its param_card (each scan point, and the cards of a MadtRex reweighting) and rebuilds only when they change. Anywhere else (a standalone output whose param_card is edited, a parameter set through UMAMI) the build checks at run time that the amplitudes it skips still vanish, and uses the plain matrix element, with a warning, when one does not.")
         logger.info("      --hel_recycling_chunk=<n>: [standalone_fortran|standalone|mg7] statements per function when the recycled block is cut up (default 1500 Fortran, 200 C++; 0 keeps it in one piece).")
         logger.info("      --hel_recycling_jamp=rows|fold|expanded: [standalone|mg7] how the recycled build makes the color flows: rows (default) stores every amplitude per helicity row and runs the plain color code once per row, as the fortran recycler does; fold adds each amplitude into per-row shared sub-expressions; expanded into every color flow.")
         logger.info("      --hel_recycling_tables=False: [standalone|mg7] write the recycled amplitudes as straight-line code instead of tables (default True; straight-line code stops fitting in the caches on large processes).")
@@ -1177,6 +1190,9 @@ class HelpToCmd(cmd.HelpCmd):
         logger.info("   optional argument.")
         logger.info(" > Notice multiparticle labels cannot be used with these checks.")
         logger.info(" > \"--reduction=\" allows to change what reduction methods should be used.")
+        logger.info(" > TIRust: --reduction=9, --tirust_cache=-1, --tirust_cache_max_bytes=268435456.")
+        logger.info(" > --loop_pole_mode=-1|0|1|2|3 selects legacy/both/UV/IR/no poles.")
+        logger.info(" > --tirust_finite=false is reserved for tensor diagnostics; amplitude checks require finite results.")
         logger.info(" > Timing/profile: --timing_provenance=True archives timing sources and")
         logger.info("   hashes linked libraries for reproducible benchmarks (default: False).")
         logger.info("   This opt-in mode requires those runtime files to remain unchanged.")
@@ -1882,6 +1898,9 @@ class CheckValidForCmd(cmd.CheckCmd):
                    '--collier_req_acc':'auto',
                    '--collier_internal_stability_test':'False',
                    '--collier_mode':'1',
+                   '--loop_pole_mode':'-1', '--tirust_finite':'true',
+                   '--tirust_cache':'-1', '--tirust_cache_max_bytes':'268435456',
+                   '--tirust_qp_integrand':'true',
                    '--events': None,
                    '--skip_evt':0,
                    # 'check crossing' backend: standalone_fortran (the default,
@@ -3410,6 +3429,9 @@ class CompleteForCmd(cmd.CompleteCmd):
           '--loop_filter=','--resonances=']
 
         options = ['--energy=']
+        if len(args) >= 2 and args[1] in ('timing', 'profile', 'stability'):
+            options.extend(['--loop_pole_mode=', '--tirust_finite=', '--tirust_cache=',
+                            '--tirust_cache_max_bytes=', '--tirust_qp_integrand='])
         if len(args) >= 2 and args[1] in ['timing', 'profile']:
             options.append('--timing_provenance=')
         if len(args) >= 2 and args[1] == 'precision':
@@ -4112,6 +4134,9 @@ class CompleteForCmd(cmd.CompleteCmd):
             return self.list_completion(text, sorted(set(self._install_opts) | set(self._advanced_install_opts)))
         elif len(args) and args[0] == 'update':
             return self.list_completion(text, ['-f','--timeout='])
+        elif len(args) >= 2 and args[1] == 'tirust':
+            return self.list_completion(text, ['--source=', '--oneloop-source=',
+                '--prefix=', '--jobs=', '--update', '--force'])
         elif len(args) >= 2 and args[1] == 'madspace':
             options = ['-y', '--yes', '--bin', '--source', '-j', '--jobs=',
                        '--system', '--clean', '--docs', '--no-docs',
@@ -4195,13 +4220,13 @@ class MadGraphCmd(HelpToCmd, CheckValidForCmd, CompleteForCmd, CmdExtended):
     _install_opts = ['Delphes', 'ExRootAnalysis',
                      'update', 'Golem95', 'QCDLoop', 'maddm', 'maddump',
                      'looptools', 'cuttools_iregi', 'MadSTR', 'RunningCoupling',
-                     'madspace', 'ninjars', 'pyamplicol', 'madtrex']
+                     'madspace', 'ninjars', 'tirust', 'pyamplicol', 'madtrex']
     
     # The targets below are installed using the HEPToolsInstaller.py script
     _advanced_install_opts = ['pythia8','zlib','boost','lhapdf6','lhapdf5','collier',
                               'hepmc','ninja','oneloop','MadAnalysis5',
                               'yoda', 'rivet', 'fastjet', 'fjcontrib', 'contur', 'cmake', 'eMELA',
-                              'cudacpp', 'hepmc3', 'pythia8_hepmc3', 'DMTCP']
+                              'hepmc3', 'pythia8_hepmc3', 'DMTCP']
 
     _install_opts.extend(_advanced_install_opts)
 
@@ -4301,6 +4326,7 @@ class MadGraphCmd(HelpToCmd, CheckValidForCmd, CompleteForCmd, CmdExtended):
                        'samurai':None,
                        'ninja':'./HEPTools/lib',
                        'ninjars':None,
+                       'tirust':None,
                        'collier':'./HEPTools/lib',
                        'dmtcp': None,
                        'lhapdf':'lhapdf-config',
@@ -6540,6 +6566,20 @@ This implies that with decay chains:
                 if 2 in MLoptions['MLReductionLib']:
                     raise self.InvalidCmd('PJFry (reduction ID 2) is retired; '
                                           'use 8 for NinjaRS or 6 for Ninja.')
+            elif option[0] in ('--tirust_finite', '--tirust_qp_integrand'):
+                if option[1].lower() not in ('true', 'false'):
+                    raise self.InvalidCmd('%s expects true or false.' % option[0])
+                name = {'--tirust_finite':'TIRustComputeFinite',
+                        '--tirust_qp_integrand':'UseQPIntegrandForTIRust'}[option[0]]
+                MLoptions[name] = option[1].lower() == 'true'
+            elif option[0] in ('--tirust_cache', '--tirust_cache_max_bytes', '--loop_pole_mode'):
+                name = {'--tirust_cache':'TIRustGlobalCache',
+                        '--tirust_cache_max_bytes':'TIRustCacheMaxBytes',
+                        '--loop_pole_mode':'LoopPoleMode'}[option[0]]
+                try:
+                    MLoptions[name] = int(option[1])
+                except ValueError:
+                    raise self.InvalidCmd('%s expects an integer.' % option[0])
             elif option[0]=='--timing_provenance':
                 if len(option) != 2 or option[1].lower() not in ('true', 'false'):
                     raise self.InvalidCmd("The value of 'timing_provenance' must be True or False.")
@@ -6942,6 +6982,8 @@ This implies that with decay chains:
         # check modes for which no process could be checked at all
         not_checked = []
 
+        if MLoptions.get('TIRustComputeFinite') is False and args[0] in ('timing', 'profile', 'stability'):
+            raise self.InvalidCmd('TIRust poles-only mode uses the tensor diagnostic interface; amplitude checks require finite results.')
         if automatic_reduction and myprocdef and myprocdef.get('has_born'):
             from madgraph.various import ninjars_install
             MLoptions['MLReductionLib'] = ninjars_install.default_reduction_library(
@@ -7013,6 +7055,18 @@ This implies that with decay chains:
             raise self.InvalidCmd("NinjaRS is disabled. Run 'install ninjars' "
                                   "or set ninjars to its library directory.")
         
+        if isinstance(self.options.get('tirust'), str):
+            from madgraph.various import tirust_install
+            TIR_dir['tirust_dir'] = self.options['tirust']
+            if 9 in MLoptions.get('MLReductionLib', []) and not tirust_install.is_available(
+                    self.options['tirust']):
+                raise self.InvalidCmd("TIRust is unavailable or unusable at %s. "
+                                      "Run 'install tirust --update'." %
+                                      self.options['tirust'])
+        elif 9 in MLoptions.get('MLReductionLib', []):
+            raise self.InvalidCmd("TIRust is disabled. Run 'install tirust' "
+                                  "or set tirust to its library directory.")
+
         if args[0] in ['timing']:
             timings = process_checks.check_timing(myprocdef,
                                                   param_card = param_card,
@@ -8307,6 +8361,7 @@ This implies that with decay chains:
                         myleglist.append(fks_tag.MultiTagLeg({'ids':mylegids,
                                                           'state':state,
                                                           'polarization': polarization,
+                                                          'flavor': flavor,
                                                           'onium': {},
                                                           'is_tagged':is_tagged}))
             elif is_onium:
@@ -9678,6 +9733,25 @@ This implies that with decay chains:
             logger.warning('main164 of Pythia8 could not be compiled for HepMC%d, ' % other +
                 'so that Pythia8 will only write HepMC%d events:\n%s' % (native, error))
 
+    # Ninja's Automake rules install its Fortran module files
+    # (ninjago_module.mod, quadninjago_module.mod, mninja.mod, ninjavholo.mod)
+    # as headers but have no rule that makes them: they only appear as a side
+    # effect of compiling the .F90 sources. installNinja.sh runs a plain
+    # `make`, which is serial unless the caller's MAKEFLAGS carries -jN. Then
+    # make reaches the headers before the objects that write them and stops
+    # with "No rule to make target 'quadninjago_module.mod'".
+    SERIAL_MAKE_HEPTOOLS = ('ninja',)
+
+    @staticmethod
+    def environment_without_parallel_make(environ=None):
+        """Copy of the environment without the make flags a parent make or
+        shell passes down (-jN, jobserver), so that a build which relies on
+        serial order runs serially."""
+        environ = dict(os.environ if environ is None else environ)
+        for key in ('MAKEFLAGS', 'MFLAGS', 'GNUMAKEFLAGS'):
+            environ.pop(key, None)
+        return environ
+
     def advanced_install(self, tool_to_install,
                                HepToolsInstaller_web_address=None,
                                additional_options=[]):
@@ -9755,6 +9829,11 @@ This implies that with decay chains:
         prefix, config_file = self.heptools_install_target(
                                        self.options['heptools_install_dir'])
 
+        # None inherits the environment unchanged.
+        installer_env = None
+        if tool in self.SERIAL_MAKE_HEPTOOLS:
+            installer_env = self.environment_without_parallel_make()
+
         # Special rules for certain tools
         if tool in ['madanalysis5', 'rivet']:
             add_options.append('--mg5_path=%s'%MG5DIR)
@@ -9829,7 +9908,8 @@ This implies that with decay chains:
             return_code = misc.call([sys.executable, pjoin(MG5DIR,'HEPTools',
              'HEPToolsInstallers','HEPToolInstaller.py'), tool,
              '--prefix=%s' % prefix]
-                        + lhapdf_option + compiler_options + add_options)
+                        + lhapdf_option + compiler_options + add_options,
+                        env=installer_env)
         else:
             logger.info('Now installing %s. Be patient...'%tool)
             # Make sure each option in add_options appears only once
@@ -9841,7 +9921,7 @@ This implies that with decay chains:
                         (['--force'] if '--force' in add_options else [])
             return_code = misc.call([sys.executable, pjoin(MG5DIR,'HEPTools',
               'HEPToolsInstallers', 'HEPToolInstaller.py'), tool,'--prefix=%s'%
-              prefix] + compiler_options + add_options)
+              prefix] + compiler_options + add_options, env=installer_env)
         if return_code in [0,11]:
             if tool_to_install not in self.install_plugin:
                 logger.info("%s successfully installed in %s."%(
@@ -10017,7 +10097,7 @@ MadGraph7 that supports quadruple precision (typically g++ based on gcc 4.6+).""
          # Return true for successful installation
         return True
 
-    install_plugin = ['maddm', 'maddump', 'MadSTR', 'cudacpp']
+    install_plugin = ['maddm', 'maddump', 'MadSTR']
     install_ad = {'pythia-pgs':['arXiv:0603175'],
                           'Delphes':['arXiv:1307.6346'],
                           'Delphes2':['arXiv:0903.2225'],
@@ -10090,6 +10170,27 @@ MadGraph7 that supports quadruple precision (typically g++ based on gcc 4.6+).""
                     os.path.dirname(os.path.dirname(libdir)))
                 self.exec_cmd('save options %s ninjars' % config_file,
                               printcmd=False, log=False)
+            return
+        elif args[0] == 'tirust':
+            from madgraph.various import tirust_install
+            prefix, config_file = self.heptools_install_target(
+                self.options['heptools_install_dir'])
+            def save_tirust_configuration(libdir):
+                _, target_config = self.heptools_install_target(
+                    os.path.dirname(os.path.dirname(libdir)))
+                try:
+                    tirust_install.save_configuration(self, target_config, libdir)
+                except Exception as error:
+                    raise MadGraph5Error('TIRust configuration could not be saved; '
+                        'the installation update was not committed: %s' % error) from error
+            libdir = tirust_install.install(
+                MG5DIR, prefix,
+                arguments=install_options['options_for_HEPToolsInstaller'] + add_options,
+                fortran_compiler=self.options['fortran_compiler'],
+                jobs=self.options['nb_core'],
+                on_publish=save_tirust_configuration)
+            if libdir is not None:
+                self.options['tirust'] = libdir
             return
         elif args[0] == 'cuttools_iregi':
             self.install_cuttools_iregi()
@@ -11141,7 +11242,6 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
             os.environ['LHAPDF_DATA_PATH'] = os.pathsep.join(search)
         if lhapdf.config:
             os.environ['MADGRAPH_LHAPDF_CONFIG'] = lhapdf.config
-
     def do_launch(self, line):
         """Main commands: Ask for editing the parameter and then
         Execute the code (madevent/standalone/...)
@@ -11161,8 +11261,8 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         if args[0] == 'amcatnlo_fks_sa':
             # the FKS Born building-block check: ExtLauncher.run() first offers
             # to edit the param_card (skipped under -f), then launch_program()
-            # builds and runs the lightweight check_fks (honouring --energy /
-            # --timings / --nb_run).
+            # builds and runs the lightweight check_fks (honouring --energy,
+            # --points, --seed, --timings and --nb_run).
             ext_program = launch_ext.FKSSALauncher(self, args[1],
                                             options=self.options, **options)
             ext_program.run()
@@ -13091,12 +13191,12 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
 
 
     def setup_path_for_options(self,name, args, log=True):
-        """Set the path for golem/samurai/ninja/ninjars/collier options.
+        """Set the path for golem/samurai/ninja/ninjars/tirust/collier options.
         Example: set golem /PATH/TO/golem/lib
         or: set golem None
         """
         args = [name] + args[:]
-        if not (args[0] in ['ninja','ninjars','collier'] and args[1]=='./HEPTools/lib'):
+        if not (args[0] in ['ninja','ninjars','tirust','collier'] and args[1]=='./HEPTools/lib'):
             if args[1] in ['None',"''",'""']:
                 self.options[args[0]] = None
             else:
@@ -13120,6 +13220,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
     set2_samurai = lambda self, *args, **opts : self.setup_path_for_options('samurai' , *args, **opts)  
     set2_ninja = lambda self, *args, **opts : self.setup_path_for_options('ninja'   , *args,   **opts)
     set2_ninjars = lambda self, *args, **opts : self.setup_path_for_options('ninjars', *args, **opts)
+    set2_tirust = lambda self, *args, **opts : self.setup_path_for_options('tirust', *args, **opts)
     set2_collier = lambda self,*args, **opts : self.setup_path_for_options('collier' , *args, **opts)
 
     def set2_lhapdf(self, args, log=True):
@@ -13481,6 +13582,35 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         self.check_set(args)
         self.options[args[0]] = banner_module.ConfigFile.format_variable(args[1], bool, args[0])
         aloha.t_channel_width = not self.options[args[0]]
+
+    def warn_reachable_zero_width_poles(self):
+        """Warn when zerowidth_external dropped the width of an internal
+        propagator that can go on shell (e.g. W- > d u~ in u d~ > w+ w+ d u~):
+        without a cut removing that pole the cross section is not finite.
+        The masses are evaluated with the default parameters of the model."""
+        try:
+            reader = model_reader.ModelReader(self._curr_model)
+            reader.set_parameters_and_couplings()
+            values = reader.get('parameter_dict')
+        except Exception as error:
+            logger.debug('zerowidth_external: no pole check (%s)', error)
+            return
+        def mass_value(name):
+            if str(name).upper() == 'ZERO':
+                return 0.
+            value = values[name]
+            return abs(value) if isinstance(value, complex) else value
+        report = []
+        for me in self._curr_matrix_elements.get_matrix_elements():
+            poles = me.get_reachable_zero_width_poles(mass_value)
+            report.extend('  ' + pole for pole in poles)
+        if report:
+            logger.warning("zerowidth_external: the width of these internal "
+                "propagators was dropped although they can go on shell; "
+                "the cross section is finite only if a cut removes the "
+                "pole region (e.g. mmjj, mmll), otherwise set "
+                "\"zerowidth_external\" to False before the output:\n%s"
+                % '\n'.join(report))
 
     def help_set2_zerowidth_external(self):
         logger.info("zerowidth_external <value>",'$MG:color:GREEN')
@@ -13939,7 +14069,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         elif args[0] == 'fastjet':
             raise Exception('This option is now handled by a dedicated function.')
             # set_fastjet(args[1:], log=log)
-        elif args[0] in ['golem','samurai','ninja','ninjars','collier']:
+        elif args[0] in ['golem','samurai','ninja','ninjars','tirust','collier']:
             raise Exception('This option is now handled by a dedicated function.')
             # setup_path_for_options(args, log=log)
         elif args[0].startswith('lhapdf'):
@@ -14517,7 +14647,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         (fill_crossing_replace_dict_so), so the carve-out is gone and the
         answer is the format again. The other two folding formats never needed
         it: standalone_rw writes the same fortran template, and the
-        mg7/cudacpp exporter has no split-orders variant at all.
+        mg7/madmatrix exporter has no split-orders variant at all.
         """
         crossed = [amp for amp in amps if 'crossed_processes' in amp
                    and amp.get('crossed_processes')]
@@ -15180,6 +15310,7 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
                             "set to zero in their internal propagators [new]\n if "
                             "you want to keep them set \"zerowidth_external\" to "
                             "False", '$MG:BOLD')
+                self.warn_reachable_zero_width_poles()
 
         calls = 0
 
@@ -16529,6 +16660,12 @@ _launch_parser.add_option("", "--nb_run", default=1, type='int',
                             help="[standalone_fortran] Number of timing repetitions for statistics (used with --timings); 0 = good-helicity check (print matrix-element values instead of a timing table)")
 _launch_parser.add_option("", "--energy", default=0, type='float',
                             help="[FKS standalone] sqrt(s) of the phase-space point (0=built-in default)")
+_launch_parser.add_option("", "--points", default=1, type='int',
+                            help="[FKS standalone] Number of deterministic phase-space points")
+_launch_parser.add_option("", "--seed", default='1802,9373', type='str',
+                            help="[FKS standalone] RANMAR seed pair IJ,KL")
+_launch_parser.add_option("", "--flavor", default=0, type='int',
+                            help="[FKS standalone] Physical Born flavor row (0=all)")
 
 #===============================================================================
 # Interface for customize question.

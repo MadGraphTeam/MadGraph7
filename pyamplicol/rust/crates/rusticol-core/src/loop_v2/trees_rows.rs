@@ -67,11 +67,11 @@ impl Restriction {
     /// current rows read.
     fn reading(plan: &LoopProgramV4, rows: Vec<bool>, read: &ReadRows) -> Self {
         let mut blocks = vec![false; plan.block_rows.len()];
-        let mut mark = |ids: &[usize]| ids.iter().for_each(|&id| blocks[id] = true);
+        let mut mark = |ids: &[u32]| ids.iter().for_each(|&id| blocks[id as usize] = true);
         for (factor, &(content, _shift)) in plan.factors.iter().enumerate() {
             for term in &plan.contents[content].terms {
-                for (row, ids) in &term.rows {
-                    if read.factors[factor][*row] {
+                for (row, ids) in term.rows.iter() {
+                    if read.factors[factor][row] {
                         mark(ids);
                     }
                 }
@@ -377,11 +377,15 @@ mod tests {
                     groups: vec![(0, vec![edge(0, 1, 0)]), (1, vec![edge(2, 3, 1)])],
                     width: 2,
                     outputs: vec![output(0, 5), output(1, 6)],
+                    index: std::sync::OnceLock::new(),
+                    own_reads: std::sync::OnceLock::new(),
                 },
                 Step {
                     groups: vec![(0, vec![edge(5, 0, 0), edge(6, 4, 1)])],
                     width: 2,
                     outputs: vec![output(0, 8), output(1, 9)],
+                    index: std::sync::OnceLock::new(),
+                    own_reads: std::sync::OnceLock::new(),
                 },
             ],
             weights: vec![[Rational::from(1), Rational::from(0)]],

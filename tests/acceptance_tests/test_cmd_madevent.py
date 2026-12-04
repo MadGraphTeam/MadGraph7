@@ -94,8 +94,9 @@ def _set_toml_key(text, section, key, value):
     `value`, whatever it was; the same key of any other table (the `enable`
     of [vegas] next to the one of [systematics]) is left alone. A regex
     spanning from the section header to the next `key = ...` would not stop
-    at the end of the table."""
-    lines, current = text.split('\n'), None
+    at the end of the table. A key missing from the card (in a hidden option
+    group) is added to its table, which is created if needed."""
+    lines, current, found = text.split('\n'), None, False
     for i, line in enumerate(lines):
         header = re.match(r'^\s*\[+\s*([^\]]+?)\s*\]+\s*(#.*)?$', line)
         if header:
@@ -103,7 +104,15 @@ def _set_toml_key(text, section, key, value):
         elif current == section and \
                 re.match(r'^\s*%s\s*=' % re.escape(key), line):
             lines[i] = '%s = %s' % (key, value)
-    return '\n'.join(lines)
+            found = True
+    text = '\n'.join(lines)
+    if found:
+        return text
+    line = '%s = %s' % (key, value)
+    header = re.search(r'(?m)^\[%s\][ \t]*\n' % re.escape(section), text)
+    if header:
+        return text[:header.end()] + line + '\n' + text[header.end():]
+    return text.rstrip('\n') + '\n\n[%s]\n%s\n' % (section, line)
 
 
 def _run_mg7_xsec(test, setup_cmds, run_dir, datadir):
@@ -135,11 +144,9 @@ def _run_mg7_xsec(test, setup_cmds, run_dir, datadir):
     t = t.replace('fixed_ren_scale = true', 'fixed_ren_scale = false')
     t = t.replace('fixed_fact_scale = true', 'fixed_fact_scale = false')
     t = re.sub(r'events = \d+', 'events = 50000', t)
-    # Switch both systematics paths off: [postprocessing] systematics (the
-    # legacy systematics.py pass) and the native [systematics] enable, which
-    # defaults to true and is the one that actually costs the time here. The
-    # cross-section these callers read does not depend on either.
-    t = re.sub(r'^systematics = true$', 'systematics = false', t, flags=re.M)
+    # Switch the systematics off: [systematics] enable defaults to true and
+    # costs the time here; the cross-section these callers read does not
+    # depend on it.
     t = _set_toml_key(t, 'systematics', 'enable', 'false')
     open(toml, 'w').write(t)
     env = dict(os.environ)
@@ -251,8 +258,9 @@ def _run_mg7_postproc(test, setup_cmds, run_dir, datadir, switch_lines=None,
     t = t.replace('fixed_ren_scale = true', 'fixed_ren_scale = false')
     t = t.replace('fixed_fact_scale = true', 'fixed_fact_scale = false')
     t = re.sub(r'events = \d+', 'events = %d' % events, t)
-    for pat, repl in (toml_edits or []):
-        t = re.sub(pat, repl, t)
+    for edit in (toml_edits or []):
+        # a (pattern, replacement) pair, or a function of the card text
+        t = edit(t) if callable(edit) else re.sub(edit[0], edit[1], t)
     open(toml, 'w').write(t)
 
     env = dict(os.environ)
@@ -522,6 +530,97 @@ class TestMECmdShell(unittest.TestCase):
                         4 * stat_err,
                         'biased %s +- %s vs unbiased %s' % (biased_events.cross,
                                                 stat_err, unbiased_events.cross))
+
+    def get_smin(self, processes, cuts):
+        """generate the processes, run a survey with the given run_card
+        values and return {process number: set of smin (Define smin to)}"""
+
+        try:
+            shutil.rmtree(self.run_dir)
+        except Exception:
+            pass
+        interface = MGCmd.MasterCmd()
+        interface.no_notification()
+        interface.run_cmd('import model sm')
+        interface.run_cmd('generate %s' % processes[0])
+        for proc in processes[1:]:
+            interface.run_cmd('add process %s' % proc)
+        interface.onecmd('output madevent %s -f' % self.run_dir)
+
+        run_card = banner.RunCardLO(pjoin(self.run_dir, 'Cards', 'run_card.dat'))
+        # no MLM matching (it resets ptj): exact values are checked
+        for name, value in [('nevents', 100), ('use_syst', False),
+                            ('ickkw', 0), ('xqcut', 0)] + cuts:
+            run_card.set(name, value, user=True)
+        run_card.write(pjoin(self.run_dir, 'Cards', 'run_card.dat'))
+
+        self.cmd_line = MECmd.MadEventCmdShell(me_dir=self.run_dir)
+        self.cmd_line.no_notification()
+        self.do('survey -f')
+
+        smin = {}
+        for pdir in os.listdir(pjoin(self.run_dir, 'SubProcesses')):
+            if not pdir.startswith('P'):
+                continue
+            iproc = int(pdir[1:pdir.index('_')])
+            for root, _, files_in in os.walk(pjoin(self.run_dir, 'SubProcesses', pdir)):
+                for name in files_in:
+                    if not name.endswith('.log'):
+                        continue
+                    with open(pjoin(root, name)) as fsock:
+                        for line in fsock:
+                            if 'Define smin to' in line:
+                                smin.setdefault(iproc, set()).add(float(line.split()[-1]))
+        return smin
+
+    def check_smin(self, smin, expected):
+        """compare to the expected smin of each process"""
+        self.assertEqual(sorted(smin), sorted(expected))
+        for iproc, values in smin.items():
+            for value in values:
+                self.assertAlmostEqual(value, expected[iproc], delta=1e-6*expected[iproc],
+                                 msg='process %s: smin=%s (expected %s)' % (iproc, value, expected[iproc]))
+
+    def test_smin_below_cut_threshold(self):
+        """ Check the lower bound on shat (smin, setcuts.f): it must never be
+        above the minimal shat allowed by the cuts (cuts.f), otherwise allowed
+        phase space is removed, and it should keep the bounds that are safe.
+        Exact values are checked; the comments give the value of 3.5.17.
+        A: ihtmin, jets from decays (cut_decays=F) with ptj1min, neutrinos only
+           with a negative misset.
+        B: leptons and photons from decays with ptl1min/xpta, misset for
+           neutrinos only, negative ihtmin/htjmin.
+        C: mmll (same-flavour opposite-sign only), ptllmin (only with a pair
+           it applies to), mmnl (exactly two leptons/neutrinos), negative misset.
+        """
+
+        # A: ptj1min=160 on top of ptj=150, ihtmin=300
+        smin = self.get_smin(['p p > b b~ j', 'p p > w+ j j, w+ > j j',
+                              'p p > z j, z > vl vl~'],
+                             [('cut_decays', False), ('ptj', 150), ('ptj1min', 160),
+                              ('ptb', 20), ('etab', -1), ('drbb', 0), ('drbj', 0),
+                              ('ihtmin', 300), ('misset', -500)])
+        self.check_smin(smin, {1: 300.**2,   # 3.5.17: 160^2+300^2 (allowed at ~320^2)
+                               2: 310.**2,   # 3.5.17: 460^2 (allowed at ~390^2)
+                               3: 300.**2})  # 3.5.17: 160^2 (ihtmin ignored)
+
+        # B: ptl1min=160 on top of ptl=150, xpta=100 on top of pta=50
+        smin = self.get_smin(['p p > w+ e+ e- j, w+ > mu+ vm', 'p p > z j, z > vl vl~',
+                              'p p > w+ a, w+ > e+ ve a'],
+                             [('cut_decays', False), ('ptl', 150), ('ptl1min', 160),
+                              ('pta', 50), ('xpta', 100), ('misset', 30),
+                              ('ihtmin', -500), ('htjmin', -500)])
+        self.check_smin(smin, {1: 20.**2 + 310.**2,  # 3.5.17: 500^2+20^2+460^2
+                               2: 20.**2 + 30.**2,   # 3.5.17: 500^2 (no neutrino block)
+                               3: 100.**2 + 160.**2}) # 3.5.17: 150^2+160^2
+
+        # C: pair cuts
+        smin = self.get_smin(['p p > e+ ve mu- vm~', 'p p > e+ ve', 'p p > e+ e-'],
+                             [('ptl', 10), ('mmll', 300), ('ptllmin', 200),
+                              ('mmnl', 250), ('misset', -500)])
+        self.check_smin(smin, {1: 200.**2,   # 3.5.17: 500^2
+                               2: 250.**2,   # 3.5.17: 500^2
+                               3: 300.**2})  # 3.5.17: 500^2
 
     def test_madspin_gridpack(self):
 
@@ -1437,8 +1536,6 @@ class TestMECmdShell(unittest.TestCase):
         for lo, nom, hi in zip(env['low'], hist['bin_values'], env['high']):
             self.assertLessEqual(lo, nom + 1e-12)
             self.assertGreaterEqual(hi, nom - 1e-12)
-        # no legacy systematics.py run happened
-        self.assertFalse(glob.glob(pjoin(run, '*systematics*crash.log')))
 
     def test_systematics_mixed_order_mg7(self):
         """A process whose |M|^2 mixes several alpha_s powers (u u~ > d d~ with
@@ -1474,34 +1571,6 @@ class TestMECmdShell(unittest.TestCase):
                abs(rwgt['7'] - evt.wgt) > 1e-6 * abs(evt.wgt):
                 moved += 1
         self.assertGreater(moved, 0, 'the mu_R weights equal the nominal weight')
-
-    def test_systematics_mg7_legacy(self):
-        """The legacy path ([postprocessing] systematics = true, systematics.py
-        + the LHAPDF python module) still works when the native computation is
-        switched off, and reads the reweighting inputs from the LHE (the
-        single alpha_s power recorded at output time, single_qcd_order)."""
-        datadir = _mg7_datadir_or_skip(self)
-        run = _run_mg7_postproc(
-            self,
-            ['set automatic_html_opening False --no_save',
-             'import model sm',
-             'generate u u > u u'],
-            pjoin(self.path, 'MG7_syst_legacy'), datadir,
-            switch_lines=None,   # -f: run_lhe_postprocessing runs systematics
-            toml_edits=[(r'\nenable = true\nmur', '\nenable = false\nmur'),
-                        (r'\nsystematics = false\n', '\nsystematics = true\n'),
-                        (r'systematics_pdf = \[[^\]]*\]',
-                         'systematics_pdf = ["central"]')],
-            events=100, tolerated_crashes=('*systematics*',))
-
-        lhe_path = pjoin(run, 'events.lhe')
-        if not os.path.exists(lhe_path):
-            misc.gunzip(pjoin(run, 'events.lhe.gz'), keep=True, stdout=lhe_path)
-        crash = glob.glob(pjoin(run, '*systematics*crash.log'))
-        if crash:
-            self.skipTest('legacy systematics.py could not run (LHAPDF python '
-                          'module?): %s' % open(crash[0]).read()[-500:])
-        self._check_systematics_weights(lhe_path)
 
     def test_relaunch_switch_defaults_mg7(self):
         """Re-launching an mg7 output must not turn every tool on.
@@ -1661,7 +1730,7 @@ class TestMECmdShell(unittest.TestCase):
         toml = pjoin(self.run_dir, 'Cards', 'run_card.toml')
         t = open(toml).read()
         t = _re.sub(r'(?m)^events = \d+', 'events = 2000', t)
-        t = _re.sub(r'(?m)^save_gridpack = .*', 'save_gridpack = true', t)
+        t = _set_toml_key(t, 'gridpack', 'save_gridpack', 'true')
         open(toml, 'w').write(t)
 
         env = dict(os.environ)
@@ -2441,7 +2510,7 @@ class TestMECmdShell(unittest.TestCase):
         """mg7 equivalent of test_e_p_collision for e- p > e- j.
 
         The madevent test pins the cross-section (3933 pb) via a full
-        generate_events run. The mg7 (madmatrix/cudacpp) integrator is far too
+        generate_events run. The mg7 (madmatrix) integrator is far too
         slow for a CI cross-section run on this process, so this equivalent
         validates the mg7 *output* path instead: that `output mg7` generates the
         e- p > e- j subprocess directories and that they compile (scalar
@@ -4231,7 +4300,7 @@ set draw_rivet_plots True
     def test_add_time_of_flight_mg7(self):
         """time-of-flight LHE post-processing chained on the mg7 output.
 
-        Mirrors test_add_time_of_flight: the run_card.toml [postprocessing]
+        Mirrors test_add_time_of_flight: the run_card.toml [output]
         time_of_flight threshold is applied to the generated events (this is the
         mg7 equivalent of the madevent 'add_time_of_flight' command), and the
         invariant lifetime written on the LHE particles is checked against the
@@ -4244,8 +4313,8 @@ set draw_rivet_plots True
              'generate p p > w+ z'],
             pjoin(self.path, 'MG7_tof'), datadir,
             switch_lines=None,
-            toml_edits=[(r'time_of_flight = -?[\d.eE+-]+',
-                         'time_of_flight = 4e-14')],
+            toml_edits=[lambda t: _set_toml_key(t, 'output', 'time_of_flight',
+                                                '4e-14')],
             events=100)
 
         event = pjoin(run, 'events.lhe')
@@ -4533,6 +4602,31 @@ set draw_rivet_plots True
         cmd.run_cmd('launch -f')
         
         # previously PDF was nn23lo1 (lhaid 230000) with this reference value cross=15.73, error=0.04
+        self.check_parton_output(cross=12.18, error=0.514)
+
+    def test_loop_induced_ggh_nogroup(self):
+        """Same as test_loop_induced_ggh but with group_subprocesses=False,
+        i.e. through LoopInducedExporterMENoGroup (issue #486: the output
+        crashed on the second_exporter keyword)"""
+
+        cmd = MGCmd.MasterCmd()
+        cmd.no_notification()
+        cmd.run_cmd('set automatic_html_opening False --no_save')
+        cmd.run_cmd('set group_subprocesses False --no_save')
+        cmd.run_cmd('generate g g > h QCD=0 [QCD]')
+        cmd.run_cmd('output madevent %s -f' % self.run_dir)
+        self.assertTrue(os.path.isdir(pjoin(self.run_dir, 'SubProcesses',
+                                            'P0_gg_h')))
+        #modify the run_card
+        run_card = banner.RunCardLO(pjoin(self.run_dir, 'Cards','run_card.dat'))
+        run_card['nevents'] = 100
+        run_card['use_syst'] = 'F'
+        run_card.write('%s/Cards/run_card.dat'% self.run_dir,
+                                    '%s/Cards/run_card_default.dat'% self.run_dir)
+
+        cmd.run_cmd('launch -f')
+
+        # same reference as test_loop_induced_ggh (default PDF of MadGraph7)
         self.check_parton_output(cross=12.18, error=0.514)
 
     def _get_delphes_path(self):

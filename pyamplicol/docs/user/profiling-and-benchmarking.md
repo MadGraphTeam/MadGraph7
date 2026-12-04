@@ -1,361 +1,425 @@
 ---
-title: "Profiling and Benchmarking"
-nav_order: 5
-has_children: true
+title: Profiling
+parent: Guides
+nav_order: 9
+description: "Time a generated artifact with pyamplicol profile or BenchmarkRunner, for tree-level and one-loop processes, and read the result."
 ---
 <!-- SPDX-License-Identifier: 0BSD -->
+# Profiling
 
-# Profiling and Benchmarking
+`pyamplicol profile` times one process of an artifact (the generated process
+directory) on the same path as an ordinary evaluation, and prints the time
+per phase-space point with its statistical uncertainty. From Python,
+`BenchmarkRunner` does the same and returns the result as an object. This
+page explains what is timed, for tree-level and one-loop processes, and how
+to read the tables.
 
-`pyamplicol profile` measures one generated artifact through the same
-optimized total path as `Runtime.evaluate()`.
+Every option of `profile` is listed in
+[Command-line options](../reference/command-line.md#profile), and every
+`[benchmark]` field in [Run card](configuration.md#profiling-card).
 
 ## First profile
 
-From the copied example workspace, generate the primary artifact and profile
-one public process ordering:
+Generate a small tree-level process and time it for about one second:
 
-```console
-pyamplicol generate_pp_zjj_from_ufo_sm.toml
-
-pyamplicol profile artifacts/pp_zjj \
-  --process 'd d~ > g z g' \
-  --momenta data/pp_zjj_momenta.json \
-  --target-runtime 1.0 \
-  --batch-size 128 \
-  --color-flow 1 \
-  --precision 16
+```sh
+pyamplicol generate "g g > g g g" artifacts/gg_ggg --model built-in-sm
+pyamplicol profile artifacts/gg_ggg --target-runtime 1
 ```
 
-The shipped shorthand card runs the same one-second workload:
+The first table summarizes the measurement:
 
-```console
-pyamplicol benchmark.toml
+```text
+| metric               | value                                                 |
+| process              | g_g_to_g_g_g (g g > g g g)                            |
+| execution mode       | recurrence                                            |
+| color workload       | selected 1/24 physical LC flows: flow:1,2,3,4,5       |
+| helicity workload    | all 32 generated helicity configurations; ...         |
+| status               | complete                                              |
+| outer wall           | ... us/point (standard error)                         |
+| evaluator total      | ... us/point                                          |
+| recurrence core      | ... us/point (standard error)                         |
+| wall variability     | SD ... ns/point; relative standard error ...          |
+| sampling             | ... blocks x ... repetitions x 128 points             |
+| target / measured    | 1 s / ... s                                           |
+| peak RAM             | ... MiB                                               |
+...
 ```
 
-`benchmark` is a compatibility alias for `profile`; both direct commands
-accept the same options. TOML retains `action = "benchmark"`—there is no
-separate `action = "profile"` card value.
+A timing breakdown and a table of work counters follow
+([Native timing attribution](#native-timing-attribution)). Without
+`--momenta`, the timed points are flat phase-space points drawn as
+`[evaluation.phase_space]` of the run card sets them (`--seed`, `--sqrt-s`).
+`--momenta points.json` times your own points instead, and `--process`
+selects one process of an artifact that holds several, by ID or expression in
+any leg order; an alias or a group member has no validation point of its own
+and needs `--momenta`.
+
+`pyamplicol benchmark` is another name for `profile`, with the same options.
+A run card for it has `action = "benchmark"`; the shipped example
+`benchmark.toml` is one (`pyamplicol examples copy`).
 
 ## What is timed
 
-At precision 16, the headline wall timer starts inside Rusticol after Python
-has converted the input to the native momentum buffer. It covers the ordinary
-optimized core evaluation, including the selected engine's scheduling and
-reduction. This is the runtime shared by Python, C11, C++17, Fortran 2008, and
-Rust 2021 callers; it deliberately excludes Python/NumPy conversion overhead.
+`profile` times the optimized call that `Runtime.evaluate` makes, in
+binary64, summed over helicities and color as the artifact stores it. The
+timer starts inside the native runtime, after Python has converted the
+momenta, so the time is the one that a C, C++, Fortran or Rust caller pays
+as well. Python and NumPy conversion are not included.
 
-The profiler separately runs a paired native-attribution pass over the same
-batch and repetition count. That pass explains where time was spent but never
-replaces the ordinary headline wall sample.
+Every time is that of one core: the thread pools that the command starts
+run one thread each. It is the cost that one Monte Carlo worker pays per
+point.
 
-The main rows mean:
+The main rows of the tree-level table:
 
-| Metric | Interpretation |
-| --- | --- |
-| `wall time` | Repeated ordinary native runtime calls, normalized per point |
-| `evaluator total` | Separately measured, minimally instrumented complete evaluator call |
-| `Profile wall (paired profiled pass)` | Wall time of the attribution-enabled paired pass |
-| `Native input pack` | Native-side input preparation after caller conversion |
-| engine-specific runtime rows | Exclusive or explicitly labeled lane attribution |
-| `Other Rusticol core` | Residual work closing the exclusive component sum against profile wall |
-| `peak RAM` | Peak resident set size of the process over the profiled region (warm-ups, calibration, timed blocks); start, increase, scope and method in `BenchmarkResult.peak_memory` |
+| Row | Meaning |
+|---|---|
+| `outer wall` | the wall time of repeated ordinary calls, per point; the headline number |
+| `evaluator total` | the complete evaluator call, measured separately with minimal instrumentation |
+| `recurrence core` (or the row of another execution mode) | the part of the call that the execution mode itself attributes |
+| `wall variability` | the sample standard deviation and the relative standard error of `outer wall` |
+| `sampling` | timed blocks × repetitions per block × points per call |
+| `peak RAM` | the peak resident memory of the process over the profiled part (warm-ups, calibration, timed blocks) |
 
-`peak RAM` reads the kernel's high-water mark on Linux (`VmHWM`), reset to the
-current resident size at the start of the profiled region through
-`/proc/self/clear_refs`, so it is the region's own peak. On macOS and the BSDs
-(`getrusage` `ru_maxrss`), and where the reset is refused, only the process
-lifetime's peak is known: it is the region's when the region raised it, else
-the row shows the bound, `<= 2.21 GiB`. The tree runtime profile is binary64
-only; a loop artifact's profile shows `peak RAM` per backend as a column of
-its runtime table and the reference precision's time as a multiplier,
-`2.2 ms (dd x15)` (`--ground-truth`; see
-[Profile](command-line-interface.md#profile)). `pyamplicol profile` (and its
-alias `benchmark`) times on one core: the pools the command starts run one
-thread each, and a loop artifact's runtime timing runs in its own process
-with every pool at one thread, so every time per point it prints is what
-one Monte Carlo worker pays.
-
-For compiled Direct-Arena, the row otherwise represented by an orchestration
-counter is labeled **Direct-Arena runtime envelope**. It includes arena setup,
-generated kernel execution, reduction, normalization, and orchestration. It is
-not a kernel-only time. The current uninstrumented Direct-Arena hot path cannot
-derive a pure kernel duration from that bucket.
-
-Rows whose measured mean is exactly zero are omitted from the human timing
-breakdown, which keeps the table focused on work actually observed for the
-selected engine.
-
-OTF has one additional, separately reported preparation observation. Before
-configured warmups, the profiler snapshots the compact native runtime census,
-times exactly one requested-selector evaluation over the full benchmark batch,
-and authenticates that the family is retained. It labels whether the starting
-handle was cold or already retained. That observation is not a headline wall
-sample and is ineligible for ratios or acceptance. It is also distinct from an
-explicit public `warm_up(...)`, which always takes exactly one binary64 point,
-never a profiling batch.
+On Linux, `peak RAM` is the kernel's high-water mark, reset when the
+profiled part starts, so it is that part's own peak. On macOS and the BSDs
+only the peak over the life of the process is known; when the profiled part
+did not raise it, the row shows a bound such as `<= 2.21 GiB`.
 
 ## Sampling and uncertainty
 
-The profiler performs configured warmups, estimates one evaluation cost, and
-calibrates:
+The profiler first runs `--warmup-runs` untimed calls (default 2). It then
+estimates the cost of one call and chooses three numbers: the number of
+independent timed blocks (at least `--minimum-samples`, default 5), the
+repetitions within a block, and the points per call (`--batch-size`,
+default 128). Fast evaluators get more repetitions per block; slow ones get
+fewer blocks, never fewer than the minimum. The blocks add up to about
+`--target-runtime` seconds.
 
-- the number of independent timed blocks;
-- repetitions within each block;
-- the batch of phase-space points used by every call.
+The report gives the mean time per point, its standard deviation, the
+standard error of the mean and the relative standard error. They describe
+how well the measurement repeats on that machine; they are not a physics
+uncertainty.
 
-Fast evaluators receive more repetitions per block. Slow evaluators use fewer
-blocks while never dropping below `--minimum-samples`. A suspiciously slow
-first one-repetition calibration observation is confirmed once at the same
-repetition count so a transient busy-host outlier does not force an unusable
-sampling plan.
-
-The human report includes:
-
-- mean time per point;
-- sample standard deviation;
-- standard error of the mean;
-- relative standard error (`standard error / mean`);
-- sample and repetition counts;
-- target and measured cumulative timing;
-- process, mode, precision, batch, and selector workload.
-
-The uncertainty describes repeatability of the measured blocks on that host;
-it is not a physics uncertainty.
-
-Interrupting with `Ctrl-C` stops after the current complete block and still
-prints the usual tables from completed samples. The result is explicitly
-marked partial.
+`Ctrl-C` stops after the current block and prints the tables of the blocks
+completed so far, marked partial.
 
 ## Selectors change the workload
 
-Profile selectors are runtime choices. They do not require regenerating an
-artifact that retained complete coverage:
+At leading color you can time one color flow (`--color-flow`) or one
+helicity (`--helicity`) instead of the full sum, with the stable identifiers
+that `pyamplicol inspect` lists. Selectors are a run-time choice: an artifact
+that keeps complete coverage does not need to be generated again.
 
-```console
-pyamplicol profile artifacts/qq_z6g_recurrence_jit_o2 \
-  --process 'u u~ > Z g g g g g g' \
-  --color-flow 2 \
-  --target-runtime 5
+```sh
+pyamplicol profile artifacts/gg_ggg --color-flow 1 --target-runtime 1
 ```
 
-or select one helicity:
+Without either selector, `profile` times the workload that the artifact's
+flow layout is built for: one color flow summed over helicities for the
+default layout `topology-replay`, one helicity summed over flows for
+`all-flow-union` ([Color](color.md) explains the two layouts). Any other valid
+selection is timed as asked, with at most one warning before the timing that
+the layout is not optimized for it. A complete list of identifiers on the
+summed axis is the same as no selector. Artifacts at NLC or full color
+contract color and refuse flow selectors.
 
-```console
-pyamplicol profile artifacts/qq_z6g_recurrence_jit_o2 \
-  --helicity 'h:-1,+1,-1,+1,+1,-1,+1,-1,+1'
-```
-
-For LC, match the flow layout to the workload:
-
-| Workload | Preferred generated layout |
-| --- | --- |
-| One selected flow, all helicities | Default `topology-replay` |
-| All flows, one selected helicity | `all-flow-union` |
-
-When both profiling selector axes are omitted, pyAmpliCol chooses a
-deterministic hot workload for the stored layout: one computed flow for
-`topology-replay`, or one computed nonzero helicity for `all-flow-union`.
-Explicit subsets and selected-axis lists are preserved; a complete summed-axis
-list is normalized to equivalent omission. Any valid explicit shape outside
-the stored layout's optimized workload emits at most one warning per loaded
-process, before timing begins. This is a performance warning, not a correctness
-failure; both layouts preserve complete physical flow and helicity coverage.
-Ordinary unqualified evaluation still returns the complete matrix element.
-
-There is no `all` selector shorthand. A complete list on the layout's summed
-axis is equivalent to omission and still permits hot-selector inference; a
-complete list on its selected axis explicitly requests the broader all-entry
-workload. Repeat `--color-flow` or `--helicity` for the complete stable-ID list
-shown by `inspect`; in Python, pass `runtime.physics.color_ids` or
-`runtime.physics.helicity_ids`. See
-[Runtime and Selectors](runtime-and-selectors.md#omitted-selectors-and-requesting-every-entry)
-for complete examples.
-
-NLC/full artifacts have contracted color and reject flow selectors.
+The selectors time a part of the matrix element; an ordinary evaluation
+without selectors always returns the complete one.
 
 ## Native timing attribution
 
-When the selected f64 runtime exposes native profiling, the report can include:
+After the headline measurement the profiler runs a second, instrumented pass
+with the same batch and repetitions, and splits its time into components:
+input packing, momentum and parameter setup, the schedule or stages of the
+execution mode, reduction, materialization of the total, selector gather and
+scatter. The attribution never replaces the headline `outer wall`.
 
-- input packing and crossing;
-- state preparation and clearing;
-- source and momentum setup;
-- model-parameter setup;
-- stage or amplitude input/evaluator/output work;
-- reduction, total materialization, and final output copies;
-- selector planning, gather, and scatter;
-- recurrence source, contribution, finalization, closure, and replay work;
-- OTF query-family recurrence-schedule work, separately labelled from both the
-  complete evaluator envelope and recurrence mode's static schedule;
-- eager initialization, gather, kernel calls, scatter, finalization, closure,
-  and copy-out;
-- per-stage timing where applicable.
+- Rows marked "(inclusive)" contain other rows; rows marked "do not add" are
+  a further split of an inclusive row. The exclusive rows add up to
+  `Profile wall (paired profiled pass)`.
+- `Other Rusticol core` is the rest of that wall time inside the native
+  runtime (Rusticol): bookkeeping, not hidden Python overhead.
+- Rows whose measured mean is exactly zero are left out.
+- In compiled mode, the row `Direct-Arena runtime envelope` covers setup, kernels, reduction and
+  orchestration together; it is not a kernel-only time.
 
-Some internal rows are **attribution**, not additional top-level time. For
-example, a full-stage evaluator envelope may already own its leaf-input gather.
-The report labels these paths so they are not added twice.
+The work counters below it report volume rather than time: input bytes,
+values moved, kernel calls and rows, allocations. Movement and
+materialization are per point; calls and allocations are per runtime call.
 
-`Other Rusticol core` is the residual between the paired profile wall and the
-exclusive component sum. A small nonzero value is ordinary unsplit bookkeeping;
-it should not be interpreted as hidden Python overhead because the timer is
-already inside Rusticol.
+An on-the-fly artifact also reports one observation of its preparation: the
+first evaluation of the selected workload over a full batch, before the
+warm-ups, labeled as starting from a cold or an already prepared handle. It
+is not part of the headline time
+([Execution modes and backends](generation-modes-and-evaluators.md)).
 
-## One-loop artifacts: time per stage
+## One-loop artifacts
 
-`pyamplicol profile` of a one-loop (v2 virtual) artifact, and
-`BenchmarkRunner.run` / `benchmark()` on one, measure the evaluation of one
-batch (`--batch-size` points, at least `--minimum-samples` timed calls and
-more until `--target-runtime` seconds, after `--warmup-runs`, finite part
-only; the CLI on one core, the Python API on the loaded runtime's own
-pools) and split its time per point into the
-groups of the native executor's always-on stage reports of the same timed
-calls (every native batch of a call counted: a per-point fallback, a rescue
-level, one batch per scale):
+The profile of a one-loop artifact (a virtual correction or a loop-induced
+process) answers a different question: how long one point costs on each
+reduction backend, and where that time goes. The command takes longer than
+`--target-runtime`, because each backend is timed in a process of its own,
+with its own start-up and reference pass:
 
-| Group | Native stages |
-| --- | --- |
-| trees | the point's trees and counterterm kets (`trees`) |
-| dressing | Born-interfered: `seeds`, `factors` and `dressing`; loop-induced: `dressing` |
-| scatter | `scatter` |
-| reduction | `reduction` (TIRust or NinjaRS, its masters included) |
-| rest | every other stage and the call's untimed remainder |
+```sh
+pyamplicol generate "g g > t t~ [QCD]" artifacts/gg_ttx_loop --model loop_sm \
+  --restriction no_widths
+pyamplicol profile artifacts/gg_ttx_loop --target-runtime 1
+```
 
-No timer beyond the executor's own runs, so the split is the timed calls' (a
-split read from a separate instrumented run is labelled as such); the groups
-take their shares of the timed calls' total time and add up to the reported
-(median call) time per point.
+```text
+| runtime setup | binary64, finite part, optimistic: unchecked reduction, no  |
+|               | checks, refused lanes rescued, on one core; distinct flat   |
+|               | points (seed 1), a new batch every call; ...                |
+| ground truth  | double-double (dd)                                          |
+| backends      | NinjaRS *, TIRust                                           |
 
-`pyamplicol profile` of a loop artifact profiles both reduction backends side
-by side (TIRust and NinjaRS; `--loop-reduction` selects one) and measures the
-runtime (`--runtime`, the default), the stability statistics (`--stability`)
-or both: per backend the time per point and stage (a coloured bar per stage
-group) with the ratio between the backends (the faster highlighted), and the
-stable digits of pure binary64
-against a re-run in the reference precision (`--ground-truth`: double-double
-by default, or arbitrary precision) over flat points at the percentiles 1 per mil,
-1 %, 10 % and 50 % (a point a backend refuses in binary64 measured with its
-best-effort value at its true digits; only a point with no binary64 value
-ranked at 0 digits), with the accuracy of the default rotation estimate against
-that truth (the measure of MadLoop, arXiv:1103.0621 sect. 3.4, and
-arXiv:1405.0301). The definitions, flags and JSON are in the
-[command-line guide](command-line-interface.md#profile). The runtime is one
-fully optimistic pass per point (unchecked reduction, no checks); `--checked`
-times the checked mode. The loop
-examples' profile cards (`examples/loop_*_profile.toml`) set a small point
-count for `--stability`; `examples/python/loop_walkthrough.py` prints the
-stage table for the checked default and the unchecked setting.
+| backend   | time / point     | min - max call  | vs fastest | peak RAM |
+| NinjaRS * | ... (dd x...)    | ...             | fastest    | ...      |
+| TIRust    | ... (dd x...)    | ...             | x...       | ...      |
 
-## Native work counters
+| stage     | NinjaRS | NinjaRS share | TIRust | TIRust share | TIRust / NinjaRS |
+| trees     | ...     |               |        |              |                  |
+| dressing  | ...     |               |        |              |                  |
+| scatter   | ...     |               |        |              |                  |
+| reduction | ...     |               |        |              |                  |
+| rest      | ...     |               |        |              |                  |
+| total     | ...     | 100.0 %       | ...    | 100.0 %      |                  |
+```
 
-The optional counter table makes a profile easier to interpret by reporting
-work volume as well as duration. Depending on the engine it can include:
+### Both reduction backends side by side
 
-- input bytes and native container counts;
-- state, source, momentum, and model-parameter components;
-- stage/amplitude movement and backend calls;
-- reduction and materialized output values;
-- selector gather/scatter volume;
-- observed reusable-scratch capacity changes;
-- explicit native output allocations;
-- recurrence call and row counts;
-- Direct-Arena engine/call and boundary-byte counts.
+Both backends, TIRust and NinjaRS, are timed by default; `*` marks the
+default backend of the process type (NinjaRS for a virtual correction,
+TIRust for a loop-induced process). `--loop-reduction tirust` or
+`ninjars` times one backend only. A backend that refuses the process is
+shown as refused, with its reason, and the command still succeeds. How the
+two backends differ is explained on [Numerical stability](one-loop-stability.md).
 
-Movement and materialization are normalized per profiled point. Backend-call
-and allocation activity are normalized per runtime call.
+### The optimistic pass
 
-For the fused compiled Arena path, boundary input/current-output/amplitude-
-output bytes must be zero and Arena calls must cover evaluator backend calls.
-An invalid counter relationship is rejected rather than printed as a valid
-optimized profile.
+By default each point is evaluated once, in binary64, for the finite part
+only: the backend's unchecked reduction
+([unchecked timing mode](one-loop-stability.md#unchecked-timing-mode)), no stability checks, no rescue
+policy and no best-effort re-evaluation. A reduction lane that the backend
+still refuses is reduced again in a higher precision inside the timed call
+(the header says "refused lanes rescued"; see
+[Lane rescue](one-loop-stability.md#lane-rescue)). This is the most
+optimistic baseline: the fastest a point can be served.
+
+| Option | Effect |
+|---|---|
+| `--checked` | times the checked mode: the backends' own acceptance checks, a refused point served best-effort, the default backend as `auto` with its per-point fallback |
+| `--no-lane-rescue` | times pure binary64 calls; a point with a refused lane gets no value and is counted as failed |
+| `--reduction-unchecked` | makes the binary64 calls of the `--stability` run unchecked too (the timing pass already is); not with `--checked` |
+| `--mu-r2 VALUE` | sets the scale; by default each point's $$\mu_R^2$$ is the squared invariant mass of its initial state |
+
+With `--checked`, columns `best-effort` and `lanes` appear when some points
+were served best-effort or by the other backend; a `failed` column appears
+whenever points got no value. Under the table, after a `---` line, the
+points that failed or were rescued are counted per backend and cause.
+
+Each call takes a new batch of distinct points: the flat points from
+`--seed` on (point $$i$$ drawn from the seed plus $$i$$, at `--sqrt-s`), the same
+points on every backend; with `--momenta`, your points in order, repeated
+when there are fewer.
+
+### The reference multiplier
+
+Next to each time, `(dd xN)` means that the same optimistic pass in
+double-double takes $$N$$ times as long per point on that backend and core. It
+tells you what evaluating a point in higher precision would cost. The
+reference precision is `--ground-truth`: `double-double` (`dd`, the
+default), `arbitrary` (`arb`, 500 digits) or `arbitrary:DIGITS`, which shows
+as `(arb(60) xN)`. `--ground-truth none` times no reference.
+
+The reference pass runs after the binary64 calls, on one SIMD chunk of 16
+points per call or fewer when it is expensive, within a quarter of the
+backend's time budget; the header says how many reference points the
+multiplier comes from. The multiplier has one decimal below 10 and none
+from 10 on.
+
+### Time per point and stage
+
+The second table splits each backend's time per point into five groups,
+read from the native executor's own stage reports of the same timed calls,
+so no extra timer runs:
+
+| Group | What it covers |
+|---|---|
+| `trees` | the tree-level currents that feed the loops, and the counterterm amplitudes |
+| `dressing` | attaching loop propagators and vertices (seeds, factors and dressing of a virtual correction; the dressing of a loop-induced process) |
+| `scatter` | collecting the loop numerators |
+| `reduction` | the loop reduction of the backend (integrand reduction on NinjaRS, tensor integrals on TIRust), master integrals included |
+| `rest` | everything else in the call, its Python part included |
+
+The groups add up to the time per point, and the last column gives the
+ratio between the two backends per group.
+
+### More threads per call
+
+`--runtime-threads N` times each call with $$N$$ native threads working
+inside it. The time per point is then that of a call on $$N$$ threads, not
+the cost of one core; a muted `(xS vs 1 thread)` next to it gives the speedup
+$$S$$ against a short one-thread timing of the same calls. A Monte Carlo run that
+gives each worker one core should keep the default, 1.
+
+### Peak memory
+
+`peak RAM` is the memory to expect for each Monte Carlo worker that
+evaluates the process on that backend: each backend is timed in its own
+process, which loads the artifact and runs only that backend's warm-up and
+timed calls, on one core. On Linux it is the peak over those calls; on macOS
+and the BSDs a bound as for trees. A tree-level profile shows `peak RAM` as a
+row of its summary table.
+
+## Time budgets
+
+A one-loop profile chooses its counts from a time budget, by the first of
+these rules that applies; the header's `counts` row says which one did.
+
+1. `--completion-time DURATION` (seconds, or a text such as `90s`, `10m`,
+   `1h30m`) aims the whole command, loading and every table included, at
+   that wall time, within about a factor 1.5. It overrules every count given
+   on the command line or in a run card, after a short measurement of what a
+   point costs.
+2. Counts you give (`--batch-size`, `--minimum-samples`, `--warmup-runs`,
+   `--stability-points`) are used as given. `--target-runtime` alone is
+   each backend's timed binary64 budget, and the counts are chosen to fill
+   it. A value written in a run card counts as given even when it equals the
+   default: leave a field out to keep the default behavior.
+3. Otherwise the defaults apply: 10 s for the runtime timing of all
+   backends, and one minute of work per worker for the stability run.
+
+The minimums are never undercut: one timed call per backend, five stability
+points. When they alone exceed the budget, a warning says so as soon as the
+cost is known, with the time the command will take. On such an expensive
+process, by more than a factor 1.5, the profile also runs less:
+
+- the reference pass of the runtime table is skipped when it does not fit
+  (no `(dd x...)`); give `--ground-truth` yourself, with any value, to keep
+  it;
+- only the default backend is profiled when it alone exhausts the budget;
+  `--all-backends` profiles every backend whatever the budget,
+  `--no-all-backends` only the default one.
+
+A notice and the `counts` row say what was left out, for example
+"TIRust not profiled (--all-backends)".
+
+## The stability run
+
+`pyamplicol profile --stability` measures accuracy instead of time: the
+stable digits of binary64 values against a re-run in the reference precision
+over many flat points, and how well the default stability checks flag the
+inaccurate ones. `--runtime --stability` gives both. How to run it and read
+its tables is on [Numerical stability](one-loop-stability.md).
 
 ## Progress and machine-readable output
 
-On a terminal, `--progress auto` selects a colored live progress display with
-elapsed time, uncertainty, repetitions, and batch size. A redirected or
-non-interactive run uses rate-limited log messages instead.
+On a terminal, `--progress auto` (the default) shows a live display: for a
+one-loop profile the whole command with its estimated time to completion,
+the current phase, and the call that is running with the best estimates so
+far. A profile remembers the costs it measured for an artifact, so the next
+one starts with an estimate. Redirected output, or `--progress log`, prints
+one line per event; `--progress off` prints nothing.
 
-Choose explicitly when scripting:
-
-```console
-pyamplicol profile artifacts/pp_zjj --progress log
-pyamplicol profile artifacts/pp_zjj --progress off --json > profile.json
+```sh
+pyamplicol profile artifacts/gg_ggg --target-runtime 1 --progress off \
+  --json > profile.json
 ```
 
-JSON mode reserves stdout for the machine-readable result; diagnostics stay on
-stderr.
+With `--json`, standard output holds only the JSON result; diagnostics go to
+standard error. `--fields-description-help` adds, after the tables, a plain
+description of every table and column. `--color never` prints the same
+tables without color.
 
 ## Python API
 
-The typed API accepts either a loaded runtime or an artifact path:
+`BenchmarkRunner` takes the settings of the `[benchmark]` table as a
+`BenchmarkConfig` and times a loaded runtime or an artifact path:
 
 ```python
-import json
-from pathlib import Path
-
 from pyamplicol import BenchmarkConfig, BenchmarkRunner, Runtime
 
-momenta = json.loads(Path("data/pp_zjj_momenta.json").read_text())
-runtime = Runtime.load("artifacts/pp_zjj", process="d d~ > g z g")
-runner = BenchmarkRunner(
-    BenchmarkConfig(
-        target_runtime=1.0,
-        batch_size=128,
-        precision=16,
-        warmup_runs=2,
-        minimum_samples=5,
-        color_flow_ids=("1",),
-    )
-)
-result = runner.run(runtime, points=momenta)
-
-print(result.wall_time_per_point)
-print(result.uncertainty.standard_error)
-print(result.repetitions_per_sample)
+tree = Runtime.load("artifacts/gg_ggg")
+config = BenchmarkConfig(target_runtime=1.0, batch_size=128)
+result = BenchmarkRunner(config).run(tree)
+print(result.wall_time_per_point)  # seconds per point
+print(result.uncertainty.relative_standard_error)  # of the mean
+print(result.process_expression)
+# g g > g g g
 ```
 
-`BenchmarkResult.timing_breakdown` exposes typed component timings, stage
-timings, and counter summaries when the backend supplies them.
+Without `points=`, a tree-level runtime is timed on its artifact's
+validation point, repeated to fill the batch. The `BenchmarkResult` also
+holds `evaluator_time_per_point`, `repetitions_per_sample`, `sample_count`,
+`peak_memory`, and in `timing_breakdown` the native attribution and counters
+when the runtime provides them. `BenchmarkConfig(precision=32)` times an
+arbitrary-precision evaluation where the artifact keeps its exact
+evaluators; the native breakdown exists only for binary64, and on-the-fly
+artifacts accept only `precision=16`.
 
-Python may profile a higher-precision evaluator when the artifact retains one,
-but native component attribution is f64-only. A non-f64 run therefore reports
-wall timing rather than the Rusticol f64 breakdown. OTF rejects non-f64
-precision altogether. See [Python API](python-api.md) and
-[Symbolica and Licensing](symbolica-and-licensing.md).
+A one-loop runtime returns a `VirtualProfileResult` instead: the median
+call's time per point (`seconds_per_point`, with `low` and `high`) and its
+split into the five stage groups (`stages`). Two things differ from the
+command line. It times the runtime as you loaded it, so pass
+`reduction_unchecked=True` for the optimistic pass; and it runs on the
+runtime's own thread pools, so load it with `threads=1` for the time of one
+core. Given an artifact path and a `RunConfig` instead,
+`BenchmarkRunner(config).run(path)` loads the runtime with the configuration's
+`[evaluation]` settings, `threads` and the reduction options included. A
+loaded one-loop runtime needs its points:
 
-## Published reports
+```python
+from math import sqrt
 
-The upstream repository published two rendered manual snapshots (in its
-history, before their removal from `main`):
+def point(m, energy=500.0):
+    """A 2 -> 2 point at 1 TeV; m is the mass of both final-state particles."""
+    p = sqrt(energy**2 - m**2)
+    return [[energy, 0, 0, energy], [energy, 0, 0, -energy],
+            [energy, 0.6 * p, 0, 0.8 * p], [energy, -0.6 * p, 0, -0.8 * p]]
 
-- [MacBook M3 report](https://github.com/MadGraphTeam/pyamplicol/blob/11663c099393a62ac2d2919b95658697dade0cf7/docs/performance_reports/macbook_M3_pyAmpliCol.pdf)
-- [AMD EPYC report](https://github.com/MadGraphTeam/pyamplicol/blob/11663c099393a62ac2d2919b95658697dade0cf7/docs/performance_reports/EPYC_pyAmpliCol.pdf)
+loop = Runtime.load("artifacts/gg_ttx_loop", threads=1, reduction_unchecked=True)
+profile = BenchmarkRunner(BenchmarkConfig(target_runtime=1.0, batch_size=16)).run(
+    loop, points=[point(173.0)])
+print(profile.threads, profile.unchecked, profile.reduction["effective"])
+# 1 True ninjars
+print(list(profile.stages))
+# ['trees', 'dressing', 'scatter', 'reduction', 'rest']
+print(profile.seconds_per_point)  # seconds per point, median call
+```
 
-They are measurement-host results, not release-CI benchmarks.
+The Python call times one backend and runs no reference pass; the side by
+side comparison, the multiplier and the stability run are those of
+`pyamplicol profile`. The runnable script
+[`examples/python/benchmark.py`](https://github.com/MadGraphTeam/pyamplicol/blob/main/examples/python/benchmark.py)
+times a tree-level artifact.
 
 ## Comparing results responsibly
 
-- Keep process, model, parameter card, momenta, color accuracy, flow layout,
-  mode, backend, precision, selectors, and batch size fixed.
-- Compare ordinary wall means with their standard errors; do not compare one
-  engine's internal component against another engine's complete wall time.
-- Treat very small relative standard errors on a busy host cautiously; repeat
-  the full profile if system conditions materially changed.
-- Use a fresh runtime after rebuilding an artifact.
-- Record the exact artifact and package version, but do not infer physics
-  independence from agreement among APIs that all call Rusticol.
+- Keep fixed everything that changes the work: process, model and parameters,
+  momenta, color accuracy, flow layout, execution mode, evaluator backend,
+  precision, selectors, batch size, and for one loop the reduction backend
+  and the optimistic or checked pass.
+- Compare headline wall times with their standard errors. Do not compare one
+  engine's internal component with another engine's complete wall time.
+- Treat a very small relative standard error on a busy machine with care,
+  and repeat the profile when the load of the machine has changed.
+- Load the runtime again after generating the artifact again.
+- Never time with stability checks or a rescue policy unless that is what
+  you want to measure: they cost one or more extra evaluations per point.
+- Timings belong to the machine that took them; an artifact moves between
+  machines, its timings do not.
 
 ## See also
 
-- [Runtime and Selectors](runtime-and-selectors.md)
-- [Generation Modes and Evaluators](generation-modes-and-evaluators.md)
-- [LC workloads and execution modes](lc-workloads-and-execution-modes.md)
-- [Examples Gallery](examples-gallery.md)
-
-<!-- Page hierarchy for the MadGraph7 (Sphinx) documentation. -->
-```{toctree}
-:hidden:
-
-troubleshooting
-release-and-support
-```
+- [Numerical stability](one-loop-stability.md): the stability run and the
+  accuracy controls of one-loop values.
+- [Execution modes and backends](generation-modes-and-evaluators.md): what
+  makes a process faster to evaluate.
+- [Command-line options](../reference/command-line.md#profile): every option of
+  `profile`.
+- [Benchmark reports](https://github.com/MadGraphTeam/pyamplicol/blob/main/docs/performance_reports/README.md)
+  (upstream repository): which benchmark results exist, and how old they are.

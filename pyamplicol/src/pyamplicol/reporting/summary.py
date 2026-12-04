@@ -2784,6 +2784,10 @@ def _loop_inspection_rows(loop: Mapping[str, object]) -> list[tuple[str, str]]:
         rows.append(
             ("conventions", "; ".join(f"{key} {value}" for key, value in conventions))
         )
+    rows.extend(
+        ("notice", str(text))
+        for text in cast(Sequence[object], loop.get("notices") or ())
+    )
     rows.append(("runtime payload", _byte_size(loop["runtime_bytes"])))
     return rows
 

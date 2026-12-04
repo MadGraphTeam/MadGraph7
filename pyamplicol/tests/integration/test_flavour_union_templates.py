@@ -293,6 +293,7 @@ def test_recurrence_export_sums_union_patterns(
     routed = Runtime.load(union_artifacts["union"], process=member.process_id)
     export = routed.export_recurrence()
     assert export["schema_version"] == 3
+    assert "pattern-resolved-unions.v1" in export["required_features"]
     programs = export["programs"]
     assert programs
     for program in programs:

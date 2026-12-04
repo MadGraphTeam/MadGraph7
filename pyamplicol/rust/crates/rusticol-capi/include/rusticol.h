@@ -584,8 +584,8 @@ int rusticol_runtime_evaluate_resolved_f64(
 );
 
 /*
- * Squared coupling-order partials of recurrence artifacts. The JSON object
- * ("rusticol-amplitude-orders-v1") lists the coupling-order "names", the
+ * Squared coupling-order partials of recurrence, compiled and on-the-fly
+ * artifacts. The JSON object ("rusticol-amplitude-orders-v1") lists the coupling-order "names", the
  * amplitude "components" (powers per name) and the "squared" orders with
  * their ordered component "pairs". Partials use [point][squared order] in that
  * order, the canonical one of pyAmpliCol's Python API: nonzero (name, power)
@@ -646,8 +646,8 @@ int rusticol_runtime_set_model_parameters_json(
     const char *path
 );
 
-/* Kinematics improvement of later f64 evaluations (m-lit lit-psimprove;
- * additive, ABI version 1 kept): setting is "z-shift" (MadLoop's
+/* Kinematics improvement of later f64 evaluations (additive, ABI version
+ * 1 kept): setting is "z-shift" (MadLoop's
  * ImprovePSPoint 2 with MadLoop's fallback to 1, finished by the projection
  * where MadLoop leaves the point inexact; the default), "rescaling"
  * (MadLoop 1), "projection" (the frame-independent minimal-norm projection)
@@ -664,6 +664,19 @@ int rusticol_runtime_set_kinematics_improvement(
 int rusticol_runtime_set_kinematics_improvement_binary64(
     RusticolRuntimeHandle *handle,
     int binary64
+);
+/* Runtime options of a TOML text (its [evaluation] table, the loop SDK's
+ * reader, rusticol_virtual_set_options; its other tables and the run card's
+ * non-runtime [evaluation] keys are not read): a tree runtime takes
+ * kinematics_improvement and kinematics_improvement_binary64, and REFUSES
+ * every runtime option of virtual runtimes it names (reduction, arithmetic,
+ * poles, threads, [evaluation.stability_checks], ...) with
+ * RUSTICOL_STATUS_INVALID_ARGUMENT naming them, as an unknown key or a bad
+ * value is: a virtual run card is not accepted here. Checked first; on an
+ * error nothing changes (additive, ABI version 1 kept). */
+int rusticol_runtime_set_options(
+    RusticolRuntimeHandle *handle,
+    const char *options_toml
 );
 
 int rusticol_runtime_mute_warnings(

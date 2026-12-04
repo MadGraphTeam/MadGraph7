@@ -97,7 +97,7 @@ impl RecurrenceSelectorOnlyRuntime {
             }
             None => {}
         }
-        companion.bind_primary_color_view(&contraction)?;
+        companion.bind_primary_color_view(&contraction, true)?;
         let mut external_momenta = Vec::new();
         ensure_external_momentum_workspace_capacity(
             &mut external_momenta,
@@ -281,7 +281,23 @@ impl RecurrenceSelectorOnlyRuntime {
         )?;
         self.companion
             .executor
-            .set_parameter_planes(&self.parameters_re, &self.parameters_im)
+            .set_parameter_planes(&self.parameters_re, &self.parameters_im)?;
+        // QED-order-weighted normalization, as on the persisted companion.
+        if let Some(rho) = common.qed_order_weight()? {
+            if self.companion.qed_closure_weights.is_none() {
+                self.companion.qed_closure_weights =
+                    Some(QedClosureFactorWeights::for_plan(&self.companion.plan)?);
+            }
+            let weights = self
+                .companion
+                .qed_closure_weights
+                .as_ref()
+                .ok_or_else(|| RusticolError::internal("QED closure weights disappeared"))?;
+            self.companion
+                .executor
+                .set_factor_overrides(weights.weighted_factors(rho))?;
+        }
+        Ok(())
     }
 
     /// Validate selectors and return the one runnable physics helicity, or

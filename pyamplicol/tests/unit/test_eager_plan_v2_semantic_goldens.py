@@ -672,6 +672,16 @@ def _snapshot(case: _GoldenCase) -> dict[str, object]:
 # remapping their IDs reproduces every preceding table section. Counts, layout,
 # selectors, reductions and resolved probes are unchanged. Values recomputed on
 # the merged tree (mf-norm + mf-symbolica integration).
+# Refreshed for the built-in Higgs exchange between fermion lines: the catalog
+# gains the fermion-pair-to-Higgs kernel (kind 25; kind 26 shares the kind-16
+# Yukawa kernel), so content-derived kernel IDs renumber (tables, exact) in
+# every case, and the model-contract digest of the LC topology-replay proof
+# changes with the vertex table (selectors). Counts, layout, reductions and the
+# exact-rational resolved probes are unchanged.
+# Refreshed for the complete three-gluon vertex: the three-vector-current kernel
+# is the only referenced kernel whose expressions change, so content-derived
+# kernel IDs renumber (tables, exact) in every case. Counts, layout, selectors,
+# reductions and the exact-rational resolved probes are unchanged.
 _EXPECTED: dict[str, dict[str, object]] = {
     "lc-topology-replay": {
         "counts": {
@@ -692,14 +702,14 @@ _EXPECTED: dict[str, dict[str, object]] = {
             "value_slots": 69,
         },
         "digests": {
-            "exact": "dee6f6cfe7914e6419fb5c8a3dad2a1e25015776c4720d122409ee81dc10eeef",
+            "exact": "51d55a889042b6ee5e65f3b27e5c83d207fefdef0bcdd6dccdf0ad9e0ec3330d",
             "layout": "b62b48a5e371e65041aff8f7f0f47ccc6b354a838360b1ba8480de104744d83b",
             "reductions": "3864a2185e4b6613de4cd650431a1cb6a42c224556e73ffb57d471dc5424b6f1",
             "resolved": "4347816ea9472a7c77bd4638259933ac67a562a9fa7478795233da6dc43cab7b",
-            "selectors": "aceb20f08b0cf8121113df9f108b9656d9825c9da2d9c38ecb1a365ed278e0c5",
-            "tables": "a895a85581040bda0eb9fa6cc9d6e9f03073358734da89d1d5fb3b8da2af8e42",
+            "selectors": "116ddef0551555475fd30cf4dd3bbb399c6d39f902297f066a3a8e4905c20756",
+            "tables": "57181909c01d0a96a9daeb0eb01f58282558767273157bcb8d3e7118f8ede249",
         },
-        "semantic_sha256": "ba3a4cf2139b62bfbc960acc32ffbec998a43fd0ea58334066b721c6abd1b0d0",
+        "semantic_sha256": "f6e6a0a9fe49f80c37cdc271702972c0adea653a624589960487bea3f42ad52f",
     },
     "lc-all-flow-union": {
         "counts": {
@@ -720,14 +730,14 @@ _EXPECTED: dict[str, dict[str, object]] = {
             "value_slots": 117,
         },
         "digests": {
-            "exact": "cafa3969ded55e18db8b1cf1fcde8427875c26b855473a6b06c21fc32ce50566",
+            "exact": "68f9c468ec0a48d0c92621fc5b8639678b11576610420bff419e48424f436560",
             "layout": "24432cc2b2d22a0c83adaddfe58e0beb1ce8447c5df44417e4b6c7e00fffb690",
             "reductions": "b7d5c3c614f70ad6c4bf7f8afb1b3a0a8a5c33dcae0a0c12d271992928ec3a2a",
             "resolved": "f038d7b438a5b59baabc439fb712dbe3fd455f433f20e9da7490e574acc22927",
             "selectors": "7eafd41c8048e0c0d992c5078af4d67e94a9295688d8166a4962ff129a99b419",
-            "tables": "b9ce14fa47f3e5e6e2f74f7c8761041be978a00df4b348a9df886c791f46eb04",
+            "tables": "a1be6761cdd306df89ee2cc059886fa010bbf0832d7282a43fe707ecb0eaf507",
         },
-        "semantic_sha256": "cde354054cdf261ac60a9fed60b02bc7f590c62a1eb955849c33df15b24d90f6",
+        "semantic_sha256": "443a1b807e1e63a13c98308fce10896ce10d5b20818c550157352eb453e7c02f",
     },
     "nlc-contracted": {
         "counts": {
@@ -748,14 +758,14 @@ _EXPECTED: dict[str, dict[str, object]] = {
             "value_slots": 42,
         },
         "digests": {
-            "exact": "41e757da69cb809b6dfc1877e03e79b211e7609b17a3a7c748f8c688a8fde777",
+            "exact": "b770eb85bb12291f9266ffbc4902504ddf3ef3bca0e5c8b4f52733d4c2f3476a",
             "layout": "6c829c0734a995d06f4dcc63bc0967d77bd838c7c733c0ef204f68b4c80ac32a",
             "reductions": "2aac0b41a34bf54335d14337c4cc130f078b11c8a13dce0e5ed7ff2eb7c0bb4d",
             "resolved": "673928032c4063e5aacb8eab41076de0d6c49ea64e56b13c0fa43c149c2c2393",
             "selectors": "72534cf8b4737ba7bbf91913532f6240828386a1cd1d3146b253f44680af0a00",
-            "tables": "18e1f078476a0b9d2fb9a09c623bddd6f90a289cf0d0e53b4fa1924ddc4461c0",
+            "tables": "390b8a130c79ff878fe00d1620b352bcb19557b2f48f61233ab1a16e1aecc7d3",
         },
-        "semantic_sha256": "0ebb140c1ff8eec6d0ec20ba20393f1ef921e6c7dabd5e0cb3d109c4c77c2a57",
+        "semantic_sha256": "a8151eb61b34fdae93a1bf7fc4a48035540e24dc1a180b6e8820289c32596ad1",
     },
     "full-contracted": {
         "counts": {
@@ -776,14 +786,14 @@ _EXPECTED: dict[str, dict[str, object]] = {
             "value_slots": 42,
         },
         "digests": {
-            "exact": "41e757da69cb809b6dfc1877e03e79b211e7609b17a3a7c748f8c688a8fde777",
+            "exact": "b770eb85bb12291f9266ffbc4902504ddf3ef3bca0e5c8b4f52733d4c2f3476a",
             "layout": "71ddc16d027bd79283f4861d26a53e3233faf17f2411db49c9607bd21fbb8318",
             "reductions": "0c27a7a5da29bf9569e5477991283edf65c1acd5e424af9a8a15d828d985dd82",
             "resolved": "19acacf5110579b2c157b48dc5c4aacac3da5b51d76f13658ce4a5cbd73754de",
             "selectors": "6f33e6fbd9d47db7a6f0bb8434606ef5b24eb2c644fd3d03006a35201b89a6d3",
-            "tables": "b208bfb0471f51b7d54aae34a4cd522bd9e5808d1e59700490187f69161ea26a",
+            "tables": "92a217fda1b25d1af0ff3205336e35e9a9b107e5674fb23fad1b80d26fb0b2d4",
         },
-        "semantic_sha256": "966634d827ecaff345f99f83a5512036b2625648ed7aea3363945df228ba3acd",
+        "semantic_sha256": "600cf3e03b6ad3cec5bf9c1ee75246e0f315bf04faecb1352d581b9fdc6b78ee",
     },
 }
 

@@ -27,7 +27,7 @@ from ..color.contraction_types import (
     ColorContractionTemplateEntry,
 )
 from ..models.base import Model
-from .born_orders import RuntimeNormalizationRequest
+from .born_orders import RuntimeNormalizationRequest, runtime_normalization_payload
 from .contracts import runtime_coupling_parameter_names
 from .dag_types import GenericDAG
 from .eager_lowering import EagerKernelResolver, EagerResolvedKernel
@@ -40,9 +40,32 @@ from .runtime_amplitudes import (
     _color_topology_replay_amplitudes,
     _has_multiple_lc_root_sectors,
     _root_all_sector_weight,
+    sector_public_color_word,
 )
 
 EAGER_LOWERING_INPUT_ABI = "pyamplicol-eager-lowering-input-v1"
+
+# Separates the segments of a closed-trace flow's eager selector word.
+_SEGMENT_SEPARATOR = 0xFFFFFFFF
+
+
+def _eager_selector_word(sector: object) -> tuple[int, ...]:
+    """The eager colour-selector key of an LC sector: its public word, and
+    for a sector with closed traces the ID's segments (open-line word, then
+    each trace) joined by ``u32::MAX``, since the flattened public word is
+    shared (``flow:|1,2|3,4`` and ``flow:1,2,3,4`` are both ``[1, 2, 3, 4]``):
+    ``flow:3,4|1,2`` is ``[3, 4, MAX, 1, 2]``, ``flow:|1,2|3,4`` is
+    ``[MAX, 1, 2, MAX, 3, 4]``."""
+
+    traces = getattr(sector, "closed_traces", ())
+    if not traces:
+        return sector_public_color_word(sector)
+    words = [tuple(int(label) for label in word) for word in sector.color_words]
+    result = list(words[0])
+    for trace in words[1:]:
+        result.append(_SEGMENT_SEPARATOR)
+        result.extend(trace)
+    return tuple(result)
 EAGER_LOWERING_INPUT_SCHEMA_SHA256 = (
     "59d5a3193ca25af6224c296297425782c394a34e352be622f47045e90d2bce29"
 )
@@ -639,8 +662,9 @@ class _Builder:
         )
         columns["normalization_ir_id"][0] = self.ir.add(
             dict(
-                self.model.runtime_normalization_payload(
-                    RuntimeNormalizationRequest.of_dag(self.dag, self.model)
+                runtime_normalization_payload(
+                    self.model,
+                    RuntimeNormalizationRequest.of_dag(self.dag, self.model),
                 )
             ),
             "runtime normalization",
@@ -1929,7 +1953,12 @@ class _Builder:
         for descriptor in self.group_descriptors:
             group_id = descriptor.group_id
             vector = _descriptor_helicity_vector(self.dag, descriptor.helicity_key)
-            word = tuple(int(value) for value in descriptor.word)
+            sector = self.dag.color_plan.sector(descriptor.sector_id)
+            word = (
+                _eager_selector_word(sector)
+                if sector is not None and sector.closed_traces
+                else tuple(int(value) for value in descriptor.word)
+            )
             helicity_weight, all_sector_weight = group_weights[group_id]
             coherent_groups["id"][group_id] = group_id
             coherent_groups["color_sector_id"][group_id] = descriptor.sector_id
@@ -2131,7 +2160,7 @@ class _Builder:
         )
         records: dict[tuple[int, ...], tuple[tuple[int, ...], float, bool]] = {}
         for sector in self.dag.color_plan.sectors:
-            word = tuple(sector.word_labels or sector.color_words[0])
+            word = _eager_selector_word(sector)
             representative = sector
             if replay is not None:
                 representative = self.dag.color_plan.sector(
@@ -2141,9 +2170,7 @@ class _Builder:
                     raise EagerColumnarInputError(
                         f"missing replay representative for sector {sector.id}"
                     )
-            representative_word = tuple(
-                representative.word_labels or representative.color_words[0]
-            )
+            representative_word = _eager_selector_word(representative)
             records.setdefault(
                 word,
                 (

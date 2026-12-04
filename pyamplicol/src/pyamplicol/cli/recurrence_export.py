@@ -59,8 +59,8 @@ def crossed_member_templates(artifact: Path) -> dict[str, str]:
     }
 
 
-# Each version reproduces the previous one's bits on every state that one reaches.
-_EXECUTION_SEMANTICS = ("rusticol-batched-f64-v1", "rusticol-batched-f64-v2")
+# Export layout; what a reader must implement is listed in required_features.
+_SCHEMA_VERSION = 3
 
 
 def _plural(count: int, noun: str) -> str:
@@ -148,18 +148,6 @@ def _member_reference(program: Mapping[str, object]) -> dict[str, object]:
         **{key: program[key] for key in metadata if key in program},
         "program_reference": {"process_key": target[0], "colour_id": target[1]},
     }
-
-
-def _combined_semantics(semantics: set[str]) -> str:
-    """The newest of known versions (a crossed member needs v2); else one value."""
-
-    if semantics <= set(_EXECUTION_SEMANTICS):
-        return max(semantics, key=_EXECUTION_SEMANTICS.index)
-    if len(semantics) != 1:
-        raise ArtifactError(
-            f"recurrence export execution semantics differ: {sorted(semantics)}"
-        )
-    return next(iter(semantics))
 
 
 def add_export_options(parser: argparse.ArgumentParser) -> None:
@@ -271,8 +259,7 @@ class RecurrenceExportInvocation:
         crossed = crossed_member_templates(Path(self.artifact))
         templates: dict[str, Any] = {}
         combined: dict[str, object] | None = None
-        highest_schema = 0
-        semantics: set[str] = set()
+        features: set[str] = set()
         programs: dict[tuple[str, str], Mapping[str, object]] = {}
         owners: dict[tuple[str, str], str] = {}
         kernels: dict[str, object] = {}
@@ -350,20 +337,23 @@ class RecurrenceExportInvocation:
                         cast("Momenta", points),
                         crossed_member=member,
                     )
-                # Pattern-resolved programs raise the schema by one; keep the highest.
                 schema_version = int(export["schema_version"])
-                selected = cast(Sequence[Mapping[str, object]], export["programs"])
-                pattern_resolved = any("pattern_signs" in p for p in selected)
-                highest_schema = max(highest_schema, schema_version)
-                semantics.add(str(export["execution_semantics"]))
+                if schema_version != _SCHEMA_VERSION:
+                    raise ArtifactError(
+                        f"recurrence export schema_version {schema_version} differs "
+                        f"for {process_id!r} (expected {_SCHEMA_VERSION})"
+                    )
+                features.update(
+                    str(feature)
+                    for feature in cast(Sequence[object], export["required_features"])
+                )
                 identity = {
                     key: value
                     for key, value in export.items()
                     if key not in _PER_PROCESS_KEYS
                 }
-                identity["schema_version"] = schema_version - pattern_resolved
-                # Combined after the loop, keeping the key's position.
-                identity["execution_semantics"] = None
+                # The union is set after the loop, keeping the key's position.
+                identity["required_features"] = None
                 if combined is None:
                     combined = identity
                 elif identity != combined:
@@ -409,8 +399,7 @@ class RecurrenceExportInvocation:
                 }
         if combined is None:
             raise ArtifactError("artifact has no processes to export")
-        combined["schema_version"] = highest_schema
-        combined["execution_semantics"] = _combined_semantics(semantics)
+        combined["required_features"] = sorted(features)
         combined["parameters"] = [
             resolved_parameters[name] for name in sorted(resolved_parameters)
         ]

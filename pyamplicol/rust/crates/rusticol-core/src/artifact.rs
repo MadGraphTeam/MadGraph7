@@ -35,6 +35,8 @@ const RUNTIME_IDENTITY_PAYLOAD_ROLES: [&str; 5] = [
     "model-parameters",
     "runtime-physics",
 ];
+/// The one path of an artifact's specialisation guards.
+const SPECIALIZATION_GUARDS_PATH: &str = "model/specialization-guards.json";
 const EVALUATOR_PAYLOAD_CONTAINER_EXTENSION: &str = "evaluator_payload_container";
 const EVALUATOR_PAYLOAD_CONTAINER_KIND: &str = "pyamplicol-evaluator-payload-container";
 const EVALUATOR_PAYLOAD_CONTAINER_STORAGE_ABI: &str = "pacbin-v1";
@@ -54,7 +56,7 @@ const NATIVE_LIBRARY_SNAPSHOT_ATTEMPTS: u64 = 128;
 #[cfg(feature = "f64-compiled")]
 static NEXT_NATIVE_LIBRARY_SNAPSHOT: AtomicU64 = AtomicU64::new(0);
 
-fn rusticol_package_version() -> &'static str {
+pub(crate) fn rusticol_package_version() -> &'static str {
     option_env!("PYAMPLICOL_PACKAGE_VERSION").unwrap_or(env!("CARGO_PKG_VERSION"))
 }
 
@@ -212,6 +214,10 @@ pub enum PayloadRole {
     SdkMetadata,
     ProcessGroups,
     PayloadContainer,
+    /// `model/specialization-guards.json` (`crate::specialization_guards`).
+    /// Released readers refuse this role, so a guarded artifact never runs
+    /// without its guards.
+    SpecializationGuards,
 }
 
 #[derive(Clone, Debug, Decode, Deserialize, Eq, PartialEq, Serialize)]
@@ -284,6 +290,13 @@ pub struct ArtifactSelection {
     /// Present when the caller selected a process that was not generated and
     /// is routed through `process-groups.json` to `process`.
     pub process_group: Option<ProcessGroupRelation>,
+    /// The stored process's legs' colour representations with every leg
+    /// outgoing (3, -3, 8, 1; stored order), read from the artifact's
+    /// compiled model ([`VerifiedArtifact::stored_leg_colours`]) for a
+    /// remapped selection, so that its LC flows are named in the canonical
+    /// spelling of the selected process (`canonical_lc_flow_word`); `None`
+    /// keeps the stored words relabelled as they are.
+    pub stored_leg_colours: Option<Vec<i32>>,
 }
 
 impl ArtifactSelection {
@@ -307,6 +320,10 @@ pub struct ProcessGroupRelation {
     pub external_particles: Vec<String>,
     /// Flavour-union member: template pairing rules summed with these signs before squaring.
     pub flavour_union_patterns: Option<FlavourUnionPatterns>,
+    /// How the relation was established (`process-groups.json` `basis`:
+    /// `flavor-blind`, `numerical`, `exact-loop-flavor`, ...); `None` when
+    /// the map does not record it.
+    pub basis: Option<String>,
 }
 
 /// One routed flavour-union member of a template, in process-groups.json order.
@@ -849,6 +866,64 @@ impl EvaluatorPayloadStore {
     }
 }
 
+/// The process-artifact schema of a manifest: v3 only; an earlier one is
+/// refused with the regenerate advice.
+fn validate_schema_version(schema_version: u64) -> RusticolResult<()> {
+    if matches!(schema_version, 1 | 2) {
+        let own = rusticol_package_version();
+        return Err(RusticolError::compatibility(format!(
+            "process artifact schema v{schema_version} is unsupported (this pyAmpliCol reads schema v{PROCESS_ARTIFACT_SCHEMA_VERSION}); this pyAmpliCol {own} does not read it: regenerate the artifact with pyAmpliCol {own}"
+        )));
+    }
+    if schema_version != u64::from(PROCESS_ARTIFACT_SCHEMA_VERSION) {
+        return Err(RusticolError::compatibility(format!(
+            "unsupported process artifact schema {schema_version}; this runtime requires schema v{PROCESS_ARTIFACT_SCHEMA_VERSION}"
+        )));
+    }
+    Ok(())
+}
+
+/// The writer records of an artifact manifest (`producer` and `runtime`),
+/// deserialized without materialising the rest (unknown fields are
+/// skipped), for `validate_writer` before any other byte of the artifact is
+/// decoded (the recurrence bootstrap's fast path).
+#[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+#[derive(Deserialize)]
+struct ManifestWriter {
+    producer: Producer,
+    runtime: ArtifactRuntime,
+}
+
+#[cfg(any(feature = "f64-compiled", feature = "f64-symjit"))]
+fn read_manifest_writer(manifest_path: &Path) -> RusticolResult<ManifestWriter> {
+    let bytes = fs::read(manifest_path).map_err(|error| {
+        RusticolError::artifact(format!(
+            "could not read artifact manifest {}: {error}",
+            manifest_path.display()
+        ))
+    })?;
+    #[derive(Deserialize)]
+    struct Schema {
+        #[serde(default)]
+        schema_version: u64,
+    }
+    let schema: Schema = serde_json::from_slice(&bytes).map_err(|error| {
+        RusticolError::serialization(format!(
+            "could not parse artifact manifest {} as JSON: {error}",
+            manifest_path.display()
+        ))
+    })?;
+    validate_schema_version(schema.schema_version)?;
+    let writer: ManifestWriter = serde_json::from_slice(&bytes).map_err(|error| {
+        RusticolError::serialization(format!(
+            "artifact manifest {} does not conform to schema v3: {error}",
+            manifest_path.display()
+        ))
+    })?;
+    validate_writer(&writer.producer, &writer.runtime)?;
+    Ok(writer)
+}
+
 impl VerifiedArtifact {
     /// Try the authenticated recurrence-only bootstrap without materializing
     /// broad generation/reporting extension trees.
@@ -877,6 +952,10 @@ impl VerifiedArtifact {
         reject_symlink_chain(requested)?;
         let (root, manifest_path) = locate_manifest(requested)?;
         reject_symlink_chain(&manifest_path)?;
+        // The outer manifest's writer is validated before the sidecar is
+        // read or decoded (the one check, `validate_writer`): an artifact of
+        // another build is refused here as by every other reader.
+        let writer = read_manifest_writer(&manifest_path)?;
         let discovered_process_id = if requested_process.is_none() {
             discover_single_recurrence_bootstrap_process(&root)?
         } else {
@@ -905,6 +984,13 @@ impl VerifiedArtifact {
             )));
         }
         validate_recurrence_bootstrap_metadata(&decoded.producer, &decoded.runtime)?;
+        if decoded.producer != writer.producer
+            || decoded.runtime.engine_version != writer.runtime.engine_version
+        {
+            return Err(RusticolError::integrity(format!(
+                "recurrence bootstrap at {bootstrap_path:?} was written by another producer than its artifact manifest"
+            )));
+        }
 
         let bootstrap_size = u64::try_from(bootstrap_bytes.len()).map_err(|_| {
             RusticolError::artifact("recurrence bootstrap size exceeds the u64 domain")
@@ -1051,20 +1137,12 @@ impl VerifiedArtifact {
                 manifest_path.display()
             ))
         })?;
-        let schema_version = header
-            .get("schema_version")
-            .and_then(Value::as_u64)
-            .unwrap_or(0);
-        if matches!(schema_version, 1 | 2) {
-            return Err(RusticolError::compatibility(format!(
-                "process artifact schema v{schema_version} is unsupported and unsafe to migrate; regenerate it with `pyamplicol generate` to produce schema v3"
-            )));
-        }
-        if schema_version != u64::from(PROCESS_ARTIFACT_SCHEMA_VERSION) {
-            return Err(RusticolError::compatibility(format!(
-                "unsupported process artifact schema {schema_version}; this runtime requires schema v{PROCESS_ARTIFACT_SCHEMA_VERSION}"
-            )));
-        }
+        validate_schema_version(
+            header
+                .get("schema_version")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+        )?;
         validate_artifact_identity_header(&header)?;
         reject_forbidden_nulls(&header)?;
         let manifest: ArtifactManifest = serde_json::from_slice(&bytes).map_err(|error| {
@@ -1113,6 +1191,59 @@ impl VerifiedArtifact {
     pub fn select_process(&self, requested: Option<&str>) -> RusticolResult<ArtifactSelection> {
         self.manifest
             .select_process_with_groups(requested, || self.process_groups())
+    }
+
+    /// The colour representation of each leg of `process` with every leg
+    /// outgoing (stored order): the particle colours of the artifact's
+    /// compiled model (`model/compiled-model.json`, `ir.particles[]`
+    /// `pdg_code` and `color`; an antiparticle absent from it takes its
+    /// particle's, conjugated for a triplet), conjugated for an incoming
+    /// triplet. `None` when the artifact declares no compiled model or the
+    /// model does not name a leg's particle (a caller then keeps the stored
+    /// words as they are).
+    pub fn stored_leg_colours(&self, process: &ArtifactProcess) -> Option<Vec<i32>> {
+        let payload = self
+            .payloads
+            .values()
+            .find(|payload| payload.role == PayloadRole::CompiledModel)?;
+        let bytes = read_declared_payload(&self.root, payload).ok()?;
+        let document: Value = serde_json::from_slice(&bytes).ok()?;
+        let colours = document
+            .get("ir")?
+            .get("particles")?
+            .as_array()?
+            .iter()
+            .filter_map(|particle| {
+                Some((
+                    i32::try_from(particle.get("pdg_code")?.as_i64()?).ok()?,
+                    i32::try_from(particle.get("color")?.as_i64()?).ok()?,
+                ))
+            })
+            .collect::<BTreeMap<_, _>>();
+        let initial_count = parse_process_expression(&process.expression)?.initial.len();
+        process
+            .external_pdgs
+            .iter()
+            .enumerate()
+            .map(|(index, pdg)| {
+                let colour = match colours.get(pdg) {
+                    Some(colour) => *colour,
+                    None => {
+                        let particle = *colours.get(&pdg.checked_neg()?)?;
+                        if particle.abs() == 3 {
+                            -particle
+                        } else {
+                            particle
+                        }
+                    }
+                };
+                Some(if index < initial_count && colour.abs() == 3 {
+                    -colour
+                } else {
+                    colour
+                })
+            })
+            .collect()
     }
 
     fn process_groups(&self) -> RusticolResult<Option<ProcessGroups>> {
@@ -1669,6 +1800,7 @@ fn payload_role_name(role: PayloadRole) -> &'static str {
         PayloadRole::SdkMetadata => "sdk-metadata",
         PayloadRole::ProcessGroups => "process-groups",
         PayloadRole::PayloadContainer => "payload-container",
+        PayloadRole::SpecializationGuards => "specialization-guards",
     }
 }
 
@@ -1678,45 +1810,12 @@ fn validate_recurrence_bootstrap_metadata(
     producer: &Producer,
     runtime: &ArtifactRuntime,
 ) -> RusticolResult<()> {
-    if producer.distribution != "pyamplicol"
-        || runtime.engine != "rusticol"
-        || runtime.engine_version != producer.version
-        || !compatible_distribution_version(&producer.version)
-    {
-        return Err(RusticolError::compatibility(format!(
-            "recurrence bootstrap producer/runtime {}/{}/{} is incompatible with Rusticol {}",
-            producer.distribution,
-            producer.version,
-            runtime.engine_version,
-            rusticol_package_version()
+    validate_writer(producer, runtime)?;
+    if runtime.engine_version != producer.version {
+        return Err(RusticolError::integrity(format!(
+            "recurrence bootstrap runtime engine version {} differs from its producer version {}",
+            runtime.engine_version, producer.version
         )));
-    }
-    let versions = &producer.versions;
-    for (name, found, expected) in [
-        ("python API", versions.python_api, PYTHON_API_VERSION),
-        ("TOML", versions.toml, TOML_SCHEMA_VERSION),
-        (
-            "compiled model",
-            versions.compiled_model,
-            COMPILED_MODEL_SCHEMA_VERSION,
-        ),
-        (
-            "process artifact",
-            versions.process_artifact,
-            PROCESS_ARTIFACT_SCHEMA_VERSION,
-        ),
-        (
-            "runtime physics",
-            versions.runtime_physics,
-            RUNTIME_PHYSICS_SCHEMA_VERSION,
-        ),
-        ("C ABI", versions.c_abi, C_ABI_VERSION),
-    ] {
-        if found != expected {
-            return Err(RusticolError::compatibility(format!(
-                "recurrence bootstrap {name} version {found} is incompatible with {expected}"
-            )));
-        }
     }
     if let Some(revision) = &producer.git_revision
         && (revision.len() != 40
@@ -2310,6 +2409,7 @@ impl ArtifactManifest {
                     external_permutation: permutation,
                     inferred_permutation: true,
                     process_group: None,
+                    stored_leg_colours: None,
                 });
             } else if process_tokens_are_permutation_equivalent_ignoring_sides(
                 &representative_tokens,
@@ -2377,6 +2477,7 @@ fn representative_selection(process: &ArtifactProcess) -> ArtifactSelection {
         external_permutation: (0..process.external_pdgs.len()).collect(),
         inferred_permutation: false,
         process_group: None,
+        stored_leg_colours: None,
     }
 }
 
@@ -2390,6 +2491,7 @@ fn alias_selection(process: &ArtifactProcess, alias: &ProcessAlias) -> ArtifactS
         external_permutation: alias.external_permutation.clone(),
         inferred_permutation: false,
         process_group: None,
+        stored_leg_colours: None,
     }
 }
 
@@ -2507,7 +2609,7 @@ const PROCESS_GROUPS_SCHEMA_VERSION: u64 = 1;
 /// Written only when a flavour-union member is crossed (carries crossing signs).
 const PROCESS_GROUPS_CROSSING_SCHEMA_VERSION: u64 = 2;
 
-// Unknown keys (`analyses`, `basis`, `warning`, ...) are ignored on purpose.
+// Unknown keys (`analyses`, `warning`, ...) are ignored on purpose.
 #[derive(Deserialize)]
 struct ProcessGroupsDocument {
     kind: String,
@@ -2546,6 +2648,7 @@ struct ProcessGroupMemberRecord {
     crossing_momentum_signs: Option<Vec<i32>>,
     #[serde(default)]
     crossing_helicity_signs: Option<Vec<i32>>,
+    basis: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -2579,6 +2682,7 @@ struct ProcessGroupMember {
     flavour_union_patterns: Option<FlavourUnionPatterns>,
     /// Crossed flavour-union member: (sigma, rho) per representative slot.
     crossing: Option<(Vec<i8>, Vec<i8>)>,
+    basis: Option<String>,
 }
 
 impl ProcessGroups {
@@ -2773,6 +2877,7 @@ impl ProcessGroups {
                     conjugated: member.conjugated,
                     flavour_union_patterns,
                     crossing,
+                    basis: member.basis,
                 });
             }
         }
@@ -2912,7 +3017,9 @@ impl ProcessGroupMember {
                 conjugated: self.conjugated,
                 external_particles: particles,
                 flavour_union_patterns: self.flavour_union_patterns.clone(),
+                basis: self.basis.clone(),
             }),
+            stored_leg_colours: None,
         })
     }
 }
@@ -3139,27 +3246,48 @@ fn locate_manifest(requested: &Path) -> RusticolResult<(PathBuf, PathBuf)> {
     }
 }
 
-fn validate_manifest(manifest: &ArtifactManifest) -> RusticolResult<()> {
-    validate_sha256(&manifest.artifact_id, "artifact_id")?;
-    validate_datetime(&manifest.created_utc)?;
-    validate_artifact_identity_extension(&manifest.extensions)?;
-    if manifest.producer.distribution != "pyamplicol" {
+/// The refusal of an artifact this build does not read (the format floor,
+/// `RUNTIME_PHYSICS_SCHEMA_VERSION`, and every other version it checks):
+/// names the version and source revision that wrote it and says to
+/// regenerate it with this version. The Python reader's sentence is the same
+/// (`pyamplicol.artifacts.manifest.regenerate_message`).
+pub(crate) fn regenerate_refusal(producer: &Producer, what: &str) -> RusticolError {
+    let revision = producer.git_revision.as_deref().unwrap_or("unrecorded");
+    let own = rusticol_package_version();
+    RusticolError::compatibility(format!(
+        "this artifact was written by pyAmpliCol {} (source revision {revision}) with {what}; \
+         this pyAmpliCol {own} does not read it: regenerate the artifact with pyAmpliCol {own}",
+        producer.version
+    ))
+}
+
+/// The one check of an artifact's writer, run by every reader before any
+/// other byte of the artifact is used (`validate_manifest`, the recurrence
+/// bootstrap's outer manifest and its sidecar): the producer distribution,
+/// the producer and runtime engine versions against this package's, every
+/// format number by equality (the format floor is the runtime physics
+/// version) and the runtime engine; each version refusal says to regenerate
+/// (`regenerate_refusal`). The Python reader holds the same table in the
+/// same order (`pyamplicol.artifacts.manifest.WRITER_VERSIONS`).
+pub(crate) fn validate_writer(
+    producer: &Producer,
+    runtime: &ArtifactRuntime,
+) -> RusticolResult<()> {
+    if producer.distribution != "pyamplicol" {
         return Err(RusticolError::compatibility(format!(
             "unsupported artifact producer {:?}; expected pyamplicol",
-            manifest.producer.distribution
+            producer.distribution
         )));
     }
-    if !compatible_distribution_version(&manifest.producer.version)
-        || !compatible_distribution_version(&manifest.runtime.engine_version)
+    if !compatible_distribution_version(&producer.version)
+        || !compatible_distribution_version(&runtime.engine_version)
     {
-        return Err(RusticolError::compatibility(format!(
-            "artifact producer/runtime version {}/{} is incompatible with Rusticol {}",
-            manifest.producer.version,
-            manifest.runtime.engine_version,
-            rusticol_package_version()
-        )));
+        return Err(regenerate_refusal(
+            producer,
+            &format!("runtime engine version {}", runtime.engine_version),
+        ));
     }
-    let versions = &manifest.producer.versions;
+    let versions = &producer.versions;
     let expected = [
         ("python API", versions.python_api, PYTHON_API_VERSION),
         ("TOML", versions.toml, TOML_SCHEMA_VERSION),
@@ -3182,17 +3310,26 @@ fn validate_manifest(manifest: &ArtifactManifest) -> RusticolResult<()> {
     ];
     for (name, found, required) in expected {
         if found != required {
-            return Err(RusticolError::compatibility(format!(
-                "artifact {name} version {found} is incompatible with required version {required}; regenerate the artifact"
-            )));
+            return Err(regenerate_refusal(
+                producer,
+                &format!("{name} version {found} (this pyAmpliCol reads version {required})"),
+            ));
         }
     }
-    if manifest.runtime.engine != "rusticol" {
+    if runtime.engine != "rusticol" {
         return Err(RusticolError::compatibility(format!(
             "unsupported runtime engine {:?}",
-            manifest.runtime.engine
+            runtime.engine
         )));
     }
+    Ok(())
+}
+
+fn validate_manifest(manifest: &ArtifactManifest) -> RusticolResult<()> {
+    validate_sha256(&manifest.artifact_id, "artifact_id")?;
+    validate_datetime(&manifest.created_utc)?;
+    validate_artifact_identity_extension(&manifest.extensions)?;
+    validate_writer(&manifest.producer, &manifest.runtime)?;
     validate_target(&manifest.producer.target, "producer")?;
     for payload in &manifest.payloads {
         if let Some(target) = &payload.target {
@@ -3662,6 +3799,17 @@ fn validate_payload_declaration(payload: &Payload) -> RusticolResult<()> {
             )));
         }
     }
+    if payload.role == PayloadRole::SpecializationGuards
+        && (payload.path != SPECIALIZATION_GUARDS_PATH
+            || payload.media_type != "application/json"
+            || payload.process_id.is_some()
+            || payload.target.is_some())
+    {
+        return Err(RusticolError::artifact(format!(
+            "specialization-guards payload {:?} must be the artifact-wide JSON payload {SPECIALIZATION_GUARDS_PATH:?}",
+            payload.path
+        )));
+    }
     if payload.executable
         && !matches!(
             payload.role,
@@ -4043,6 +4191,9 @@ fn validate_runtime_capabilities(
         RuntimeCapability::CompiledColorContractionWalshC2kV1,
         RuntimeCapability::CompiledColorContractionWalshV1,
         RuntimeCapability::CompiledColorTopologyLanesV1,
+        RuntimeCapability::CompiledZeroColorFlowsV1,
+        RuntimeCapability::QedOrderWeightedCouplingsV1,
+        RuntimeCapability::LineTraceColorSectorsV1,
         RuntimeCapability::CompiledHelicityDualLaneV1,
         RuntimeCapability::CompiledHelicityPrimaryRecurrenceV1,
         RuntimeCapability::CompiledHelicitySelectorUnionV1,

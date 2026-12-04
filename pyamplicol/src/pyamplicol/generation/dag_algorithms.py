@@ -4,13 +4,13 @@
 from __future__ import annotations
 
 from collections import deque
-from collections.abc import Iterable, Mapping, Sequence
+from collections.abc import Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field, replace
 from itertools import pairwise
-from typing import cast
+from typing import Protocol, cast
 
 from ..color.plan import GenericColorPlan, build_color_plan
-from ..color.plan_types import _canonical_open_string_product_key
+from ..color.plan_types import LCColorSector, _canonical_open_string_product_key
 from ..models._physics_ir import ContractionIR
 from ..models.base import (
     CouplingOrders,
@@ -29,6 +29,7 @@ from .dag_ordering import (
     _labels_mask,
     _lc_color_order_reachable_masks,
     _mask_labels,
+    _refuse_unavailable_vertex_orientation,
 )
 from .dag_reachability import (
     UsefulStateMap,
@@ -434,6 +435,14 @@ def build_backward_live_state_plan(
                                 vertex,
                             )
                             if ordered_labels is None:
+                                _refuse_unavailable_vertex_orientation(
+                                    model,
+                                    color_engine,
+                                    left_index,
+                                    right_index,
+                                    vertex,
+                                    color_accuracy=process.color_accuracy,
+                                )
                                 continue
                             quantum_key = (
                                 vertex.kind,
@@ -728,22 +737,33 @@ def _canonical_open_line_alias_owner_sector_ids(
     owner_by_key: dict[tuple[object, ...], int] = {}
     owners: set[int] = set()
     for sector_id in sorted(active):
-        sector = sector_by_id[sector_id]
-        if sector.kind == "open-lines":
-            open_strings = _canonical_open_string_product_key(
-                (
-                    line.fundamental_label,
-                    line.adjoint_labels,
-                    line.antifundamental_label,
-                    line.singlet_labels,
-                )
-                for line in sector.open_color_lines
-            )
-            key: tuple[object, ...] = ("open-lines", open_strings)
-        else:
-            key = (sector.kind, sector_id)
+        key = _open_line_alias_key(sector_by_id[sector_id])
         owners.add(owner_by_key.setdefault(key, sector_id))
     return frozenset(owners)
+
+
+def _open_line_alias_key(sector: LCColorSector) -> tuple[object, ...]:
+    """The colour tensor a traversal sector spells, up to open-block order.
+
+    Permutations of complete open-line blocks spell one product of open
+    strings (times the same closed traces in a lines-and-traces sector); every
+    other sector is its own tensor.
+    """
+
+    if sector.kind not in {"open-lines", "lines-and-traces"} or (
+        not sector.open_color_lines
+    ):
+        return (sector.kind, int(sector.id))
+    open_strings = _canonical_open_string_product_key(
+        (
+            line.fundamental_label,
+            line.adjoint_labels,
+            line.antifundamental_label,
+            line.singlet_labels,
+        )
+        for line in sector.open_color_lines
+    )
+    return (sector.kind, open_strings, tuple(sorted(sector.closed_traces)))
 
 
 def _canonical_open_line_alias_owner_sector_map(
@@ -755,21 +775,9 @@ def _canonical_open_line_alias_owner_sector_map(
         return {int(sector.id): int(sector.id) for sector in color_plan.sectors}
     sectors_by_key: dict[tuple[object, ...], list[int]] = {}
     for sector in color_plan.sectors:
-        sector_id = int(sector.id)
-        if sector.kind == "open-lines":
-            open_strings = _canonical_open_string_product_key(
-                (
-                    line.fundamental_label,
-                    line.adjoint_labels,
-                    line.antifundamental_label,
-                    line.singlet_labels,
-                )
-                for line in sector.open_color_lines
-            )
-            key: tuple[object, ...] = ("open-lines", open_strings)
-        else:
-            key = (sector.kind, sector_id)
-        sectors_by_key.setdefault(key, []).append(sector_id)
+        sectors_by_key.setdefault(_open_line_alias_key(sector), []).append(
+            int(sector.id)
+        )
     return {
         sector_id: min(sector_ids)
         for sector_ids in sectors_by_key.values()
@@ -968,13 +976,69 @@ def _infer_minimal_coupling_order_limits_from_color_plan(
         process_ir,
         model=model,
         color_plan=color_plan,
-        max_coupling_orders=max_coupling_orders,
+        max_coupling_orders=minimal_policy_coupling_limits(max_coupling_orders, model),
         closure_side_mask_pruning=closure_side_mask_pruning,
         color_order_mask_pruning=color_order_mask_pruning,
         ignored_particle_ids=ignored_particle_ids,
         ignored_vertex_kinds=ignored_vertex_kinds,
     )
     return _minimal_coupling_order_limits_from_totals(totals, model=model)
+
+
+class ExpansionOrderSource(Protocol):
+    """What the request limits read of a model: its UFO expansion orders
+    (``Model.coupling_order_expansion_orders``)."""
+
+    def coupling_order_expansion_orders(self) -> dict[str, int]: ...
+
+
+def minimal_policy_coupling_limits(
+    max_coupling_orders: Mapping[str, int] | None,
+    model: ExpansionOrderSource,
+) -> dict[str, int] | None:
+    """The upper limits the minimal coupling-order policy works within: the
+    explicit ones, and the model's ``expansion_order`` for every order the
+    request leaves open (``Model.coupling_order_expansion_orders``)."""
+
+    merged = {
+        str(name).upper(): int(value)
+        for name, value in (max_coupling_orders or {}).items()
+    }
+    expansion = getattr(model, "coupling_order_expansion_orders", None)
+    for name, cap in (expansion() if callable(expansion) else {}).items():
+        merged.setdefault(str(name).upper(), int(cap))
+    return merged or None
+
+
+def request_coupling_order_limits(
+    max_coupling_orders: Mapping[str, int] | None,
+    model: ExpansionOrderSource,
+    *,
+    policy: str,
+    infer: Callable[[dict[str, int]], Mapping[str, int] | None] | None = None,
+) -> dict[str, int]:
+    """The coupling-order limits of one request, for every path that builds
+    them (tree, on-the-fly, correlated, loop Born, loop-induced bounds,
+    relation warnings): explicit, else the capped default.
+
+    Every explicit limit stays as requested. Under the ``minimal`` policy an
+    order the request leaves open is bounded by the model's expansion order
+    (``minimal_policy_coupling_limits``), and ``infer`` (when given) narrows
+    these bounds to the minimal envelope within them; when it finds none (no
+    Born within the bounds) the bounds stay, never the uncapped limits. Under
+    the ``explicit`` policy the explicit limits are the request's limits."""
+
+    explicit = {
+        str(name).upper(): int(value)
+        for name, value in (max_coupling_orders or {}).items()
+    }
+    if policy != "minimal":
+        return explicit
+    bounds = minimal_policy_coupling_limits(explicit, model) or {}
+    if infer is None:
+        return bounds
+    inferred = infer(bounds)
+    return dict(inferred) if inferred else bounds
 
 
 def _minimal_coupling_order_limits_from_totals(
@@ -1189,6 +1253,7 @@ def prune_dag_to_required_currents(
         process=dag.process,
         color_plan=dag.color_plan,
         nc_expansion=dag.nc_expansion,
+        exhaustive_sector_roots=dag.exhaustive_sector_roots,
         currents=pruned_currents,
         sources=pruned_sources,
         interactions=pruned_interactions,
@@ -1259,6 +1324,7 @@ def prune_global_helicity_flip_equivalent_roots(
             process=dag.process,
             color_plan=dag.color_plan,
             nc_expansion=dag.nc_expansion,
+            exhaustive_sector_roots=dag.exhaustive_sector_roots,
             currents=dag.currents,
             sources=dag.sources,
             interactions=dag.interactions,
@@ -1727,6 +1793,7 @@ def filter_dag_to_color_sectors(
             process=dag.process,
             color_plan=dag.color_plan,
             nc_expansion=dag.nc_expansion,
+            exhaustive_sector_roots=dag.exhaustive_sector_roots,
             currents=(),
             sources=(),
             interactions=(),
@@ -1750,6 +1817,7 @@ def filter_dag_to_color_sectors(
             process=dag.process,
             color_plan=dag.color_plan,
             nc_expansion=dag.nc_expansion,
+            exhaustive_sector_roots=dag.exhaustive_sector_roots,
             currents=(),
             sources=(),
             interactions=(),
@@ -1862,6 +1930,7 @@ def filter_dag_to_color_sectors(
         process=dag.process,
         color_plan=dag.color_plan,
         nc_expansion=dag.nc_expansion,
+        exhaustive_sector_roots=dag.exhaustive_sector_roots,
         currents=tuple(currents),
         sources=sources,
         interactions=tuple(interactions),
@@ -1902,6 +1971,7 @@ def filter_dag_to_source_helicities(
             process=dag.process,
             color_plan=dag.color_plan,
             nc_expansion=dag.nc_expansion,
+            exhaustive_sector_roots=dag.exhaustive_sector_roots,
             currents=dag.currents,
             sources=dag.sources,
             interactions=dag.interactions,

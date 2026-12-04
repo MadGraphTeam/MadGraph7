@@ -6,9 +6,10 @@ use super::direct_plan::{
     DirectAmplitudeDestinationDescriptor, DirectAmplitudeOrders, DirectClosureRow,
     DirectContributionRow, DirectCurrentDescriptor, DirectDestinationOperation,
     DirectDestinationPatterns, DirectExecutorRole, DirectFinalizationRow,
-    DirectMomentumFormDescriptor, DirectMomentumTerm, DirectNodeKind, DirectRecurrencePlan,
-    DirectRecurrencePlanParts, DirectReplayTargetDescriptor, DirectResolvedHelicityDescriptor,
-    DirectResolvedSourceSelection, DirectRowGroupDescriptor, DirectSelectorDomainDescriptor,
+    DirectLineTraceSectorDescriptor, DirectMomentumFormDescriptor, DirectMomentumTerm,
+    DirectNodeKind, DirectRecurrencePlan, DirectRecurrencePlanParts,
+    DirectReplayTargetDescriptor, DirectResolvedHelicityDescriptor, DirectResolvedSourceSelection,
+    DirectRowGroupDescriptor, DirectSelectorDomainDescriptor,
     DirectSourceDispatchVariantDescriptor, DirectSourceEmbeddingRow, DirectSourceProjectionRow,
     DirectSourceRow, DirectSourceStateAssignment,
 };
@@ -23,13 +24,32 @@ use std::io::Write;
 
 const MAGIC: &[u8; 8] = b"PACRDAP2";
 const VERSION: u32 = 3;
-const MAX_ROWS: u64 = u32::MAX as u64;
+/// Header flag of a plan with zero colour-flow destinations (destinations
+/// without closure rows, `RecurrenceAmplitudeDestination::zero_flow`). Set only
+/// for such a plan, so every other plan is unchanged; a reader that predates
+/// zero colour flows refuses the nonzero flags instead of reading them.
+const HEADER_FLAG_ZERO_FLOW_DESTINATIONS: u32 = 1;
+
+/// Header flag of a plan with lines-and-traces sectors (open colour lines
+/// times closed adjoint traces). Set only for such a plan, whose trailing
+/// line-trace section follows the three-line traversal certificates; a reader
+/// that predates the section refuses the flag.
+const HEADER_FLAG_LINE_TRACE_SECTORS: u32 = 2;
 // Header flag: a pattern-resolved destination table trails the payload.
-const HEADER_FLAG_DESTINATION_PATTERNS: u32 = 1;
+const HEADER_FLAG_DESTINATION_PATTERNS: u32 = 4;
 // With it: replay pattern maps follow the destination table.
-const HEADER_FLAG_REPLAY_PATTERN_MAPS: u32 = 2;
-const HEADER_FLAGS_REPLAYED_PATTERNS: u32 =
-    HEADER_FLAG_DESTINATION_PATTERNS | HEADER_FLAG_REPLAY_PATTERN_MAPS;
+const HEADER_FLAG_REPLAY_PATTERN_MAPS: u32 = 8;
+const KNOWN_HEADER_FLAGS: u32 = HEADER_FLAG_ZERO_FLOW_DESTINATIONS
+    | HEADER_FLAG_LINE_TRACE_SECTORS
+    | HEADER_FLAG_DESTINATION_PATTERNS
+    | HEADER_FLAG_REPLAY_PATTERN_MAPS;
+
+fn has_zero_flow_destinations(plan: &DirectRecurrencePlan) -> bool {
+    plan.amplitude_destinations()
+        .iter()
+        .any(|destination| destination.closure_row_count == 0)
+}
+const MAX_ROWS: u64 = u32::MAX as u64;
 
 fn invalid(message: impl Into<String>) -> RusticolError {
     RusticolError::invalid_argument(format!("recurrence direct-plan codec: {}", message.into()))
@@ -288,14 +308,20 @@ pub(crate) fn encode_recurrence_direct_plan_v2_to_writer<W: Write>(
     writer.raw(MAGIC)?;
     writer.u32(VERSION)?;
     let patterns = plan.destination_patterns();
-    writer.u32(match (
-        patterns.is_pattern_resolved(),
-        patterns.replay_pattern_maps.is_empty(),
-    ) {
-        (false, _) => 0,
-        (true, true) => HEADER_FLAG_DESTINATION_PATTERNS,
-        (true, false) => HEADER_FLAGS_REPLAYED_PATTERNS,
-    })?;
+    let mut header_flags = 0;
+    if has_zero_flow_destinations(plan) {
+        header_flags |= HEADER_FLAG_ZERO_FLOW_DESTINATIONS;
+    }
+    if !plan.line_trace_sectors().is_empty() {
+        header_flags |= HEADER_FLAG_LINE_TRACE_SECTORS;
+    }
+    if patterns.is_pattern_resolved() {
+        header_flags |= HEADER_FLAG_DESTINATION_PATTERNS;
+        if !patterns.replay_pattern_maps.is_empty() {
+            header_flags |= HEADER_FLAG_REPLAY_PATTERN_MAPS;
+        }
+    }
+    writer.u32(header_flags)?;
     writer.u32(plan.strategy().as_u32())?;
     writer.u32(plan.point_tile_size())?;
     writer.u32(plan.workspace_mib())?;
@@ -669,6 +695,21 @@ pub(crate) fn encode_recurrence_direct_plan_v2_to_writer<W: Write>(
         writer.u32(row.pairing_rule_id())?;
         writer.digest(row.proof_digest())?;
     }
+    if !plan.line_trace_sectors().is_empty() {
+        writer.count("line-trace sectors", plan.line_trace_sectors().len())?;
+        for descriptor in plan.line_trace_sectors() {
+            writer.u32(descriptor.physical_sector_id)?;
+            for (label, words) in [
+                ("line-trace open words", &descriptor.open_words),
+                ("line-trace trace words", &descriptor.trace_words),
+            ] {
+                writer.count(label, words.len())?;
+                for word in words {
+                    writer.u32_slice(label, word)?;
+                }
+            }
+        }
+    }
     if patterns.is_pattern_resolved() {
         writer.u32(patterns.pattern_count)?;
         writer.u32_slice("destination patterns", &patterns.destination_patterns)?;
@@ -699,10 +740,10 @@ pub fn decode_recurrence_direct_plan_v2(bytes: &[u8]) -> RusticolResult<DirectRe
         ));
     }
     let header_flags = reader.u32("header flags")?;
-    if !matches!(
-        header_flags,
-        0 | HEADER_FLAG_DESTINATION_PATTERNS | HEADER_FLAGS_REPLAYED_PATTERNS
-    ) {
+    if header_flags & !KNOWN_HEADER_FLAGS != 0
+        || (header_flags & HEADER_FLAG_REPLAY_PATTERN_MAPS != 0
+            && header_flags & HEADER_FLAG_DESTINATION_PATTERNS == 0)
+    {
         return Err(invalid("unsupported nonzero header flags"));
     }
     let strategy = RecurrenceStrategy::try_from(reader.u32("strategy")?)
@@ -1139,6 +1180,33 @@ pub fn decode_recurrence_direct_plan_v2(bytes: &[u8]) -> RusticolResult<DirectRe
             reader.digest("three-line traversal proof digest")?,
         )?);
     }
+    let mut line_trace_sectors = Vec::new();
+    if header_flags & HEADER_FLAG_LINE_TRACE_SECTORS != 0 {
+        let count = reader.count("line-trace sectors", 20)?;
+        if count == 0 {
+            return Err(invalid(
+                "line-trace header flag set without a line-trace sector",
+            ));
+        }
+        for _ in 0..count {
+            let physical_sector_id = reader.u32("line-trace sector")?;
+            let mut words = [Vec::new(), Vec::new()];
+            for (label, destination) in
+                [("line-trace open words", 0), ("line-trace trace words", 1)]
+            {
+                let word_count = reader.count(label, 8)?;
+                for _ in 0..word_count {
+                    words[destination].push(reader.u32_vec(label)?);
+                }
+            }
+            let [open_words, trace_words] = words;
+            line_trace_sectors.push(DirectLineTraceSectorDescriptor {
+                physical_sector_id,
+                open_words,
+                trace_words,
+            });
+        }
+    }
     let destination_patterns = if header_flags & HEADER_FLAG_DESTINATION_PATTERNS != 0 {
         let pattern_count = reader.u32("destination pattern count")?;
         if pattern_count == 0 {
@@ -1218,9 +1286,16 @@ pub fn decode_recurrence_direct_plan_v2(bytes: &[u8]) -> RusticolResult<DirectRe
         closure_proofs,
         amplitude_orders,
         destination_patterns,
+        line_trace_sectors,
     })?;
     if plan.runtime_layout_digest() != expected_runtime_layout_digest {
         return Err(invalid("runtime-layout digest mismatch"));
+    }
+    if (header_flags & HEADER_FLAG_ZERO_FLOW_DESTINATIONS != 0) != has_zero_flow_destinations(&plan)
+    {
+        return Err(invalid(
+            "zero colour-flow header flags disagree with the plan's destinations",
+        ));
     }
     Ok(plan)
 }
