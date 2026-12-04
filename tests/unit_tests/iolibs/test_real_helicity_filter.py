@@ -228,6 +228,7 @@ class TestRealHelicityFilter(unittest.TestCase):
             result = subprocess.run([
                 shutil.which('gfortran'), '-O2', '-fcheck=all',
                 '-ffixed-line-length-none', '-I'+str(work),
+                str(ROOT/'Template/NLO/Source/BornSupport/mc_finite.f90'),
                 str(module), *sources, str(work/'check.f90'), '-o', 'check'],
                 cwd=work, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout+result.stderr)

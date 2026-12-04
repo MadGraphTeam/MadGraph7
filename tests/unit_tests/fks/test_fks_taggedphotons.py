@@ -259,6 +259,7 @@ class TestTaggedPhotonStatistics(unittest.TestCase):
             shutil.which('gfortran'), '-O2', '-std=legacy', '-fcheck=all',
             '-ffixed-line-length-none', '-ffree-line-length-none', '-I', str(work),
             str(template / 'fks_phase_space_data.f'),
+            str(template.parent / 'Source/BornSupport/mc_finite.f90'),
             str(template / 'genps_fks_helpers.f'), str(work / 'partition.f'),
             str(self.root / 'HELAS/boostx.F'), str(self.root / 'HELAS/rotxxx.F'),
             str(work / 'driver.f90'),

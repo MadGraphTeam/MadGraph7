@@ -1,5 +1,5 @@
 program check_born_finiteness
-  use mc_born_types, only: born_is_finite
+  use mc_finite, only: is_finite
   use, intrinsic :: iso_fortran_env, only: int64
   use, intrinsic :: ieee_arithmetic
   implicit none
@@ -29,7 +29,7 @@ program check_born_finiteness
     call ieee_set_flag(ieee_inexact,.true.)
     call ieee_get_flag(ieee_all,before)
   endif
-  finite=born_is_finite(values)
+  finite=is_finite(values)
   if (mode.ne.'standard') then
     call ieee_get_flag(ieee_all,after)
     if (any(before.neqv.after)) stop 1
@@ -41,7 +41,7 @@ program check_born_finiteness
   if (any(finite(11:18))) stop 4
   ! Scalar evaluation must also reject a signaling NaN, even with invalid
   ! operations trapped in the calling process.
-  if (born_is_finite(values(15))) stop 5
+  if (is_finite(values(15))) stop 5
   call ieee_set_flag(ieee_all,.false.)
   write(*,*) 'PASS Born finiteness ',trim(mode)
 end program

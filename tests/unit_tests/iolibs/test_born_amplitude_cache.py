@@ -93,7 +93,7 @@ if(.not.bad_equal(bad_a,bad_b))stop 2
 if(born_amplitude_state_equal(a,b))stop 3
 end program
 ''')
-            command=['gfortran','-O2','-fno-automatic','-fcheck=all',str(module),str(bad),
+            command=['gfortran','-O2','-fno-automatic','-fcheck=all',str(ROOT/'Template/NLO/Source/BornSupport/mc_finite.f90'),str(module),str(bad),
                      str(root/'hidden.f90'),str(helpers/'vertex.f'),str(root/'check.f90'),'-o','check']
             result=subprocess.run(command,cwd=root,capture_output=True,text=True)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
@@ -236,7 +236,7 @@ if(.not.hit.or.epoch.ne.7)stop 21
 end program
 '''+'\n'.join(routines))
             result=subprocess.run(['gfortran','-O2','-fno-automatic','-fcheck=all',
-                                   str(module),str(work/'check.f90'),'-o','check'],
+                                   str(ROOT/'Template/NLO/Source/BornSupport/mc_finite.f90'),str(module),str(work/'check.f90'),'-o','check'],
                                   cwd=work,capture_output=True,text=True)
             self.assertEqual(result.returncode,0,result.stdout+result.stderr)
             result=subprocess.run([str(work/'check')],cwd=work,capture_output=True,text=True)
@@ -318,7 +318,7 @@ if(born_cache_slots(4,1_8).ne.4)stop 9
 end program
 '''+probe)
             result = subprocess.run(['gfortran', '-O2', '-fno-automatic', '-fcheck=all',
-                                     str(module), str(work/'check.f90'), '-o', 'check'],
+                                     str(ROOT/'Template/NLO/Source/BornSupport/mc_finite.f90'),str(module), str(work/'check.f90'), '-o', 'check'],
                                     cwd=work, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
             result = subprocess.run([str(work/'check')], cwd=work, capture_output=True, text=True)
@@ -343,7 +343,7 @@ b=a
 if(.not.born_amplitude_state_equal(a,b))stop 1
 ''' + body + '\nend program\n')
             result = subprocess.run(['gfortran', '-O2', '-fno-automatic', '-fcheck=all',
-                                     str(module), str(work/'check.f90'), '-o', 'check'],
+                                     str(ROOT/'Template/NLO/Source/BornSupport/mc_finite.f90'),str(module), str(work/'check.f90'), '-o', 'check'],
                                     cwd=work, capture_output=True, text=True)
             self.assertEqual(result.returncode, 0, result.stdout+result.stderr)
             result = subprocess.run([str(work/'check')], cwd=work, capture_output=True, text=True)

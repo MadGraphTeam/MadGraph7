@@ -27,8 +27,8 @@ class TestMintChannels(unittest.TestCase):
         (cls.path / 'check.f90').write_text(PROGRAM)
         result = subprocess.run(
             ['gfortran', '-O0', '-g', '-fcheck=all', '-ffree-line-length-none',
-             '-o', 'check', 'support.f90', str(ROOT / 'Template/NLO/SubProcesses/virtual_surrogate.f90'),
-             *mint_runtime_modules(cls.path),
+             '-o', 'check', 'support.f90', *mint_runtime_modules(cls.path),
+             str(ROOT / 'Template/NLO/SubProcesses/virtual_surrogate.f90'),
              'mint_module.f90', 'check.f90'],
             cwd=cls.path, capture_output=True, text=True)
         if result.returncode:

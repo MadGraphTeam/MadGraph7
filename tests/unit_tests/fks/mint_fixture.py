@@ -12,5 +12,8 @@ def mint_runtime_modules(work):
     declarations = driver[:driver.index("public :: allocate_storage")]
     data = work / "driver_storage.f90"
     data.write_text(declarations + "\nend module driver_vec\n")
-    return [str(data), str(TEMPLATES / "mc_decision_ledger.f90"),
+    # mc_born_types provides is_finite, the finiteness test of the NLO code,
+    # to the MINT modules compiled after these.
+    return [str(TEMPLATES.parent / "Source/BornSupport/mc_finite.f90"),
+            str(data), str(TEMPLATES / "mc_decision_ledger.f90"),
             str(TEMPLATES / "mc_batch_trace.f90")]
