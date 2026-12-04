@@ -6632,6 +6632,38 @@ class AskforEditCard(cmd.OneLinePathCompletion):
     # the blocks of the onia_card
     onia_blocks = ['ldme', 'ldme_decay', 'onium_mass']
 
+    @staticmethod
+    def is_onium_width_key(pdg):
+        """True if pdg can be the code of a DECAY line of the onia card, the
+        width of a Fock state of the onia models: output writes one for each
+        hadron, keyed by its colour-singlet state (export_v4.onia_card_widths),
+        and 'set decay' adds one for any Fock state of the process
+        (is_onium_width), also a colour octet, whose own width MadSpin then
+        uses in place of that of its hadron (onia_madspin). The codes end with
+        n_J = 2J+1 of the hadron, odd:
+        - a colour singlet, a meson of two heavy quarks in the PDG numbering,
+          n n_r n_L n_q1 n_q2 n_J with q = 4, 5, 6 (charmonia 44x, bottomonia
+          55x, B_c 54x, toponia 66x), also with the n = 9 of the PDG for the
+          states outside the quark model (9000443);
+        - a colour octet, seven digits 99 q x n_r n_L n_J, x for its own
+          2S+1 L_J and q = 4, 5, 6 for cc, bb, tt, 7 for bc (9940003, the
+          3S1[8] state of the J/psi);
+        - a leptonium, eight digits 99 0 l1 l2 L n_L n_J, l = 1, 3, 5 for e,
+          mu, tau (positronium 99011001).
+        The digits are tested rather than a list of codes, so that the states
+        a model adds (other excitations, heavy-flavour or lepton pairs) pass,
+        while a particle, a light or open-flavour meson and most typos do not."""
+        code = abs(pdg)
+        if code % 2 == 0:
+            return False
+        if code < 99 * 10**5:
+            return code // 100 % 10 in (4, 5, 6) and code // 10 % 10 in (4, 5, 6)
+        if 99 * 10**5 <= code < 10**7:
+            return code // 10**4 % 10 in (4, 5, 6, 7)
+        if 99 * 10**6 <= code < 10**8:
+            return code // 10**4 % 10 in (1, 3, 5) and code // 10**3 % 10 in (1, 3, 5)
+        return False
+
     def unused_onia_set(self, line, block=None, key=None):
         """Skip an onia_card setting for a bound state (or a block) that the
         process does not have. Launch scripts are shared between processes, so
@@ -6958,7 +6990,7 @@ class AskforEditCard(cmd.OneLinePathCompletion):
             self.run_card.remove_all_cut()
             self.modified_card.add('run') # delayed writing of the run_card
         ### WIDTHS OF THE BOUND STATES (DECAY blocks of the onia_card) ---------
-        elif self.onia_card and card in ['', 'onia_card'] and \
+        elif self.onia_card and card in ['', 'onia_card', 'param_card'] and \
                 args[start] in ['decay', 'width'] and self.is_onium_width(args, start, card):
             self.set_onium_width(line, args, start)
 
@@ -7043,10 +7075,12 @@ class AskforEditCard(cmd.OneLinePathCompletion):
                         return
                     self.setP(args[start], key, value)
             elif args[start] == 'decay' and len(key) == 1 and \
-                    not self.param_card.has_param('mass', key):
+                    not self.param_card.has_param('mass', key) and \
+                    self.is_onium_width_key(key[0]):
                 # no particle of the model: the width of a bound state this
                 # process does not have (launch scripts are shared between
-                # processes, as for the other settings of the onia card)
+                # processes, as for the other settings of the onia card); any
+                # other unknown code is a wrong command, an error when scripted
                 self.unused_onia_set(line, 'decay', (abs(key[0]),))
                 return
             else:
@@ -7460,13 +7494,18 @@ class AskforEditCard(cmd.OneLinePathCompletion):
     def is_onium_width(self, args, start, card):
         """'set onia_card decay|width <pdg> <width>', or 'set decay|width <pdg>
         <width>' for a bound state of the onia_card (its DECAY block, Block
-        onium_mass or Block ldme) that the param_card has no DECAY for: the
-        widths of the bound states are DECAY blocks of the onia_card."""
+        onium_mass or Block ldme): the widths of the bound states are DECAY
+        blocks of the onia_card. 'set param_card decay|width <pdg> <width>'
+        too, if the param_card has neither a mass nor a width for pdg (the
+        widths of the bound states were in the param_card before)."""
         if card == 'onia_card':
             return True
         try:
             key = (abs(int(args[start + 1])),)
         except (IndexError, ValueError):
+            return False
+        if card == 'param_card' and self.param_card and \
+                any(self.param_card.has_param(block, key) for block in ('mass', 'decay')):
             return False
         # a bound state of the onia card, also when the param_card has a DECAY
         # for it (MadSpin reads the onia card first): its DECAY block, its
@@ -7500,6 +7539,13 @@ class AskforEditCard(cmd.OneLinePathCompletion):
             key = (abs(int(args[start + 1])),)
         except ValueError:
             self.invalid_set('invalid set command %s: no PDG code given' % line)
+            return
+        # 'set onia_card decay' also takes a bound state the process does not
+        # have (the daughter of a radiative decay), but not a code which is
+        # no bound state at all, which MadSpin would never read
+        if not self.is_onium_width_key(key[0]) and not self.is_onium_width(args, start, ''):
+            self.invalid_set('invalid set command %s: %s is not the PDG code of a bound state' %
+                             (line, key[0]))
             return
         text = args[-1]
         if text.lower() == 'default':

@@ -539,9 +539,21 @@ class TestEditCardCmd(unittest.TestCase):
         cmd.do_set('width 443 9.28e-5')
         self.assertEqual(cmd.onia_card['decay'].get((443,)).value, 9.28e-5)
         self.assertFalse(cmd.param_card.has_param('decay', (443,)))
+        # also through the param_card (where the widths of the bound states
+        # were before), when it has no width for the code
+        cmd.do_set('param_card decay 443 9.25e-5')
+        self.assertEqual(cmd.onia_card['decay'].get((443,)).value, 9.25e-5)
+        cmd.do_set('param_card width 443 9.28e-5')
+        self.assertEqual(cmd.onia_card['decay'].get((443,)).value, 9.28e-5)
+        self.assertFalse(cmd.param_card.has_param('decay', (443,)))
         # a radiative daughter, not in the process, through the named card only
         cmd.do_set('onia_card decay 20443 8.4e-4')
         self.assertEqual(cmd.onia_card['decay'].get((20443,)).value, 8.4e-4)
+        # but not a code which is no bound state
+        for line in ('onia_card decay 9999 1.0', 'onia_card width 66 2.0'):
+            self.assertRaises(madgraph.InvalidCmd, cmd.do_set, line)
+        self.assertFalse(cmd.onia_card.has_param('decay', (9999,)))
+        self.assertFalse(cmd.onia_card.has_param('decay', (66,)))
         for line in ('onia_card decay 443 auto', 'onia_card decay 443 -1e-4',
                      'onia_card decay 443 0', 'onia_card decay 443 abc'):
             self.assertRaises(madgraph.InvalidCmd, cmd.do_set, line)
@@ -555,6 +567,10 @@ class TestEditCardCmd(unittest.TestCase):
         cmd.do_set('decay 443 9.29e-5')
         self.assertEqual(cmd.onia_card['decay'].get((443,)).value, 9.29e-5)
         self.assertEqual(cmd.param_card['decay'].get((443,)).value, 1e-3)
+        # but the param_card when named
+        cmd.do_set('param_card decay 443 2e-3')
+        self.assertEqual(cmd.param_card['decay'].get((443,)).value, 2e-3)
+        self.assertEqual(cmd.onia_card['decay'].get((443,)).value, 9.29e-5)
         cmd.param_card['decay'].remove((443,))
         # a hadron the card lists only as a commented line (no default width)
         with open('/tmp/edit_card/Cards/onia_card_default.dat', 'a') as fsock:
@@ -563,10 +579,13 @@ class TestEditCardCmd(unittest.TestCase):
         self.assertEqual(cmd.onia_card['decay'].get((541,)).value, 1.3e-12)
         # the width of a bound state the process does not have, in a script
         # shared between processes: a warning, as for the other onia settings
-        for line in ('decay 100443 2.9e-4', 'width 100443 2.9e-4'):
+        for line in ('decay 100443 2.9e-4', 'width 100443 2.9e-4', 'decay 9940003 1e-4'):
             with self.assertLogs('madgraph.stdout', 'WARNING') as logs:
                 cmd.do_set(line)
             self.assertIn('is ignored', logs.output[0])
+        # but not that of a code which is neither a particle nor a bound state
+        for line in ('decay 9999 1.0', 'width 66 2.0', 'param_card decay 9999 1.0'):
+            self.assertRaises(madgraph.InvalidCmd, cmd.do_set, line)
         # a negative LDME is refused; an octet is never linked
         for line in ('onia_card ldme 443 -1', 'onia_card ldme_decay 443 -0.1'):
             self.assertRaises(madgraph.InvalidCmd, cmd.do_set, line)
@@ -589,6 +608,57 @@ class TestEditCardCmd(unittest.TestCase):
             with self.assertLogs('madgraph.stdout', 'WARNING') as logs:
                 self.cmd.do_set(line)
             self.assertIn('no bound state', logs.output[0])
+
+    def test_width_of_unknown_code(self):
+        """'set decay|width <pdg> <width>' for a code the model does not have:
+        the width of a bound state is a warning (a launch script shared with
+        processes that have it), any other code a wrong command, an error in a
+        scripted run, also for a process without bound states"""
+        param = self.cmd.param_card
+        decays = dict((k, p.value) for k, p in param['decay'].param_dict.items())
+        self.cmd.mother_interface.inputfile = iter([])
+        for line in ('decay 443 9.26e-5', 'width 553 5.4e-5', 'decay -541 1.3e-12',
+                     'decay 663 1.5', 'width 9940003 1e-4', 'decay -9970001 1e-12',
+                     'width 99011003 1.3e-9', 'param_card decay 443 9.26e-5'):
+            with self.assertLogs('madgraph.stdout', 'WARNING') as logs:
+                self.cmd.do_set(line)
+            self.assertIn('no bound state', logs.output[0])
+        for line in ('decay 9999 1.0', 'width 9999 1.0', 'decay 66 2.0',
+                     'decay 9900041 1.0', 'param_card decay 9999 1.0'):
+            self.assertRaises(madgraph.InvalidCmd, self.cmd.do_set, line)
+        self.assertEqual(dict((k, p.value) for k, p in param['decay'].param_dict.items()),
+                         decays)
+        # interactively a warning
+        self.cmd.mother_interface.inputfile = None
+        with self.assertLogs('madgraph.stdout', 'WARNING') as logs:
+            self.cmd.do_set('decay 9999 1.0')
+        self.assertIn('invalid set command', logs.output[0])
+
+    def test_onium_width_key(self):
+        """the codes that can key the width of a Fock state of the onia
+        models (a DECAY line of the onia card), colour singlets, colour octets
+        and leptonia, and not the particles of the models"""
+        import madgraph.models.import_boundstates as import_boundstates
+        import madgraph.models.onia_decays as onia_decays
+        import madgraph.models.toponium_states as toponium_states
+        key = runcmd.AskforEditCard.is_onium_width_key
+        for pdg in onia_decays.PDG_2026:
+            self.assertTrue(key(pdg), pdg)
+        for state in toponium_states.STATES:
+            self.assertTrue(key(state[0]), state)
+        # sm_onia is downloaded: all its Fock states when it is there
+        states = import_boundstates.get_boundstates_ufo(pjoin(root_path, '..', 'models', 'sm_onia'))
+        for state in states:
+            self.assertTrue(key(state.pdg_code), state.name)
+        for pdg in (541, -543, 100541, 10543, 30443, 300553, 9000443, 9010553, 9940003, 9946101,
+                    9950223, -9971013, 9960011, 99011001, 99031105, -99053123, 99055003):
+            self.assertTrue(key(pdg), pdg)
+        # quarks, bosons, light and open-flavour mesons, a neutralino, the
+        # doubly-charged Higgs of left-right models, and codes of the onia
+        # ranges with no heavy-quark nor charged-lepton pair
+        for pdg in (1, 4, 6, 11, 22, 23, 25, 66, 9999, 111, 421, 511, 531, 1000022,
+                    9900041, 9930001, 9980001, 99022001, 99999999):
+            self.assertFalse(key(pdg), pdg)
 
     def test_set_with_energy_unit(self):
         """a value with an energy unit is converted to GeV for an energy (a

@@ -10337,6 +10337,75 @@ class OniaProductionChannelsTest(unittest.TestCase):
         self.assertEqual(self.flat(t), [(1, -2, -3, -11)])
 
 
+class _Fock(object):
+    """A Fock state, read as the generator (get) and the exporter
+    (attributes) read the Boundstate objects of a UFO."""
+
+    def __init__(self, **values):
+        self.__dict__.update(values)
+
+    def get(self, name):
+        return getattr(self, name)
+
+
+class OniaCardWidthsTest(unittest.TestCase):
+    """The DECAY section of the onia card (onia_card_widths): a colour octet
+    has the line of its hadron, the colour singlet of the same name and
+    principal number, also when the Fock states were put on top of a model
+    without any ('import model loop_sm', 'add model sm_onia
+    --fock_states_only'), which has no boundstates.py to find it in."""
+
+    E = export_v4.ProcessExporterFortranME
+
+    FOCK = [dict(pdg_code=553, name='Upsilon(1|3S11)', color=1, J=1),
+            dict(pdg_code=9950003, name='Upsilon(1|3S18)', color=8, J=1),
+            dict(pdg_code=661, name='etat(1|1S01)', color=1, J=0),
+            dict(pdg_code=9960001, name='etat(1|3S18)', color=8, J=1)]
+
+    # the rows of get_onia_info (pdg, name, mass, LDME, produced, decaying,
+    # leptonium, colour, Fock-state name) of g g > Upsilon(1|3S18) g and
+    # g g > etat(1|3S18) g: colour octets only
+    ROWS = [[9950003, 'Upsilon(1|3S18)', 9.66, 0.0276, True, False, False, 8, 'Upsilon(1|3S18)'],
+            [9960001, 'etat(1|3S18)', 345.4, 1.0, True, False, False, 8, 'etat(1|3S18)']]
+
+    LINES = ['DECAY       553   5.402000e-05   # Upsilon(1|3S11) (PDG 2026)',
+             '#DECAY      661   <width>   # etat(1|1S01): no default width, give it for MadSpin']
+
+    def widths(self, model, fockstates=None):
+        """The DECAY lines of the onia card of an output whose processes have
+        the model `model`, with the Fock states `fockstates` of the session
+        (None: an exporter that is not given them, MadLoop standalone)."""
+        exporter = self.E.__new__(self.E)
+        exporter.onia_model = model
+        if fockstates is not None:
+            class Cmd(object):
+                pass
+            cmd = Cmd()
+            cmd._curr_proc_defs = []
+            cmd._fockstates = [_Fock(**f) for f in fockstates]
+            exporter.pass_information_from_cmd(cmd)
+        return [line for line in exporter.onia_card_widths(self.ROWS).splitlines()
+                if re.match(r'#?DECAY ', line)]
+
+    def test_octets_of_fock_states_only(self):
+        # loop_sm has no boundstates.py: the hadrons are among the Fock
+        # states of the session
+        self.assertEqual(self.widths(pjoin(MG5DIR, 'models', 'loop_sm'), self.FOCK),
+                         self.LINES)
+        # an exporter without them reads those of the model
+        path = tempfile.mkdtemp(prefix='ufo_onia_')
+        self.addCleanup(shutil.rmtree, path)
+        with open(pjoin(path, 'object_library.py'), 'w') as fsock:
+            fsock.write('all_boundstates = []\n')
+        with open(pjoin(path, 'boundstates.py'), 'w') as fsock:
+            fsock.write('import object_library\n'
+                        'class Boundstate(object):\n'
+                        '    def __init__(self, **values):\n'
+                        '        self.__dict__.update(values)\n'
+                        'all_boundstates = [Boundstate(**f) for f in %r]\n' % self.FOCK)
+        self.assertEqual(self.widths(path), self.LINES)
+
+
 class AlohaFortranWriterTest(unittest.TestCase):
     """ A basic test to see if the Aloha Fortran Writer is working """
     
