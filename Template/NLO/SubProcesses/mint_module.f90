@@ -204,6 +204,15 @@ module mint_module
   double precision, dimension(nintegrals), private :: iteration_points, &
        included_points,special_loop_points
   double precision, dimension(nintegrals,3), private :: ans3,unc3,npt3
+  ! MINT step 1 of (N)LO+PS: number of points fixed before the step from the
+  ! last included iteration of MINT step 0 (relative error of the ABS
+  ! integral and its number of points), so that the stopping does not depend
+  ! on the values of MINT step 1 (see check_desired_accuracy). The frozen
+  ! grids of step 1 need about 1.2-1.7 times the points that the last step-0
+  ! iteration predicts for the requested accuracy: hence the safety factor.
+  double precision, private :: mint0_last_rel=0d0,mint0_last_points=0d0, &
+       mint1_target_points=-1d0
+  double precision, parameter, private :: mint1_points_safety=1.5d0
   double precision, dimension(nintegrals), private :: ans_l3,unc_l3,chi2_l3,f
   double precision, dimension(0:maxchannels), private :: ymax_virt,ans_chan
   double precision, dimension(maxchannels), private :: channel_moment,channel_squares,channel_probability
@@ -1358,6 +1367,10 @@ contains
     if (reset) return ! iteration was not accurate enough: do not include it
     call bootstrap_virtual_envelopes
     call combine_iterations
+    if (imode.eq.0 .and. .not.fixed_order .and. vtot(1,0).ne.0d0) then
+       mint0_last_rel=etot(1,0)/abs(vtot(1,0))
+       mint0_last_points=iteration_points(1)
+    endif
     call combine_final_three_iterations
     if (fixed_order) then
        call accum(.true.)
@@ -1405,6 +1418,18 @@ contains
     integer :: i
 ! Quit if the desired accuracy has been reached
     iterations_done=.false.
+    if (point_weighted_iterations() .and. mint1_target_points.gt.0d0) then
+! The number of points was fixed from MINT step 0: an estimate that stops
+! when its own error is small enough is biased (an iteration with a large
+! weight raises the error and prolongs the step, diluting that weight,
+! while runs without one stop early with a low estimate).
+       if (nit.ge.min_it .and. included_points(1).ge.mint1_target_points) then
+          write (*,*) 'Reached the number of points fixed from MINT step 0', &
+               included_points(1),mint1_target_points
+          iterations_done=.true.
+       endif
+       return
+    endif
     if (nit_included.ge.min_it .and. accuracy.gt.0d0) then
        if (unc(1,0)/ans(1,0)*max(1d0,chi2(1,0)/dble(nit_included-1)).lt.accuracy) then
           write (*,*) 'Found desired accuracy'
@@ -1690,7 +1715,8 @@ contains
     common /for_applgrid/ iappl
 ! If there was a large fluctation in this iteration, be careful with
 ! including it in the accumulated results and plots.
-    if (efrac(1).gt.0.3d0 .and. iappl.eq.0 .and. nit.gt.3) then
+    if (efrac(1).gt.0.3d0 .and. iappl.eq.0 .and. nit.gt.3 .and. &
+         .not.(point_weighted_iterations().and.mint1_target_points.gt.0d0)) then
 ! Do not include the results in the plots
        if (fixed_order) call accum(.false.)
        if (fixed_order) call HwU_accum_iter(.false.,ntotcalls(1),HwU_values)
@@ -2360,8 +2386,24 @@ contains
 
   subroutine setup_imode_1
     implicit none
+    integer :: ios
+    logical :: there
     even_rn=.false.
     min_it=min_it1
+    mint1_target_points=-1d0
+    inquire(file='mint1_target.dat',exist=there)
+    if (there .and. .not.fixed_order .and. accuracy.gt.0d0) then
+       open(unit=13,file='mint1_target.dat',status='old')
+       read(13,*,iostat=ios) mint0_last_rel,mint0_last_points
+       close(13)
+       if (ios.eq.0 .and. mint0_last_points.gt.0d0) then
+          mint1_target_points=mint1_points_safety*mint0_last_points* &
+               (mint0_last_rel/accuracy)**2
+          write (*,*) 'MINT step 1: number of points fixed from MINT step 0:', &
+               mint1_target_points,' (last MINT0 iteration: rel. error', &
+               mint0_last_rel,', points',mint0_last_points,')'
+       endif
+    endif
     call reset_upper_bounding_envelope
     ans_chan(1:nchans)=ans(1,1:nchans)
     ans_chan(0)=sum(ans(1,1:nchans))
@@ -2495,6 +2537,11 @@ contains
     if (use_poly_virtual) call save_polyfit(12)
     if (VirtTrickSurrogate.ge.1) call vs_write_grids(12,nchans)
     close (12)
+    if (imode.eq.0 .and. .not.fixed_order .and. mint0_last_points.gt.0d0) then
+       open (unit=13,file='mint1_target.dat',status='unknown')
+       write (13,*) mint0_last_rel,mint0_last_points
+       close (13)
+    endif
   end subroutine write_grids_to_file
   
   subroutine read_grids_from_file
