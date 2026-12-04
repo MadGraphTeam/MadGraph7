@@ -994,7 +994,9 @@ def li_tree_matrix_element(matrix_element):
     process, as tree_colour_survives), or None without tree-level diagrams.
     Its diagrams are those that the colour projection of the bound states
     removes; with the pairs in other colour states they make the tree level
-    of the infrared pole of two P waves (pwave_poles_li)."""
+    of the infrared pole of two P waves (pwave_poles_li). Its propagators get
+    the zero widths of the loop matrix element's (zerowidth_external,
+    MadGraphCmd.zero_onium_constituent_widths)."""
     import copy
     import madgraph.core.diagram_generation as diagram_generation
     import madgraph.core.helas_objects as helas_objects
@@ -1005,7 +1007,10 @@ def li_tree_matrix_element(matrix_element):
     amplitude = diagram_generation.Amplitude(tree)
     if not amplitude.get('diagrams'):
         return None
-    return helas_objects.HelasMatrixElement(amplitude, gen_color=False)
+    tree_me = helas_objects.HelasMatrixElement(amplitude, gen_color=False)
+    if getattr(matrix_element, 'onia_zerowidth_external', False):
+        tree_me.set_onshell_particles_width_to_zero()
+    return tree_me
 
 
 class _TreeAsBorn(object):

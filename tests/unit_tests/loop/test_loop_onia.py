@@ -338,9 +338,30 @@ class TestLoopOniaGeneration(unittest.TestCase):
         self.assertFalse(loop_onia.has_initial_onia(me))
         self.assertEqual(loop_onia.octet_leg(loop_onia.onia_loop_info(me)['onia'][0]), 3)
 
-    def test_constituent_width_warning(self):
-        """A constituent with a nonzero width (here the charm given the top's
-        mdl_WT = 1.4915) is warned about at generation; zero widths are not."""
+    def charm_with_width(self):
+        """A context in which the charm has the top's width mdl_WT = 1.4915
+        and zerowidth_external is restored afterwards."""
+        import contextlib
+        pdict = self.cmd._curr_model.get('particle_dict')
+        width_t = pdict[6].get('width')
+
+        @contextlib.contextmanager
+        def context():
+            saved = [(pdict[pdg], pdict[pdg].get('width')) for pdg in (4, -4)]
+            option = self.cmd.options.get('zerowidth_external', True)
+            try:
+                for part, _ in saved:
+                    part.set('width', width_t)
+                yield width_t
+            finally:
+                self.cmd.options['zerowidth_external'] = option
+                for part, width in saved:
+                    part.set('width', width)
+        return context()
+
+    @staticmethod
+    def width_warnings(action):
+        """The 'nonzero width' warnings logged by action()."""
         import logging
 
         class Capture(logging.Handler):
@@ -351,41 +372,108 @@ class TestLoopOniaGeneration(unittest.TestCase):
             def emit(self, record):
                 self.messages.append(record.getMessage())
 
-        def width_warnings():
-            # earlier tests of a full run may leave the logger muted
-            # (its level, disabled, or logging.disable): undo for the call
-            handler = Capture()
-            log = logging.getLogger('cmdprint')
-            saved = (log.level, log.disabled, logging.root.manager.disable)
-            log.addHandler(handler)
-            log.setLevel(logging.WARNING)
-            log.disabled = False
-            logging.disable(logging.NOTSET)
-            try:
-                self.generate('g g > etac(1|1S01) [virt=QCD]')
-            finally:
-                log.removeHandler(handler)
-                log.setLevel(saved[0])
-                log.disabled = saved[1]
-                logging.disable(saved[2])
-            return [m for m in handler.messages if 'nonzero width' in m]
-
-        self.assertEqual(width_warnings(), [])
-        pdict = self.cmd._curr_model.get('particle_dict')
-        width_t = pdict[6].get('width')
-        saved = [(pdict[pdg], pdict[pdg].get('width')) for pdg in (4, -4)]
+        # earlier tests of a full run may leave the logger muted (its level,
+        # disabled, or logging.disable): undo for the call
+        handler = Capture()
+        log = logging.getLogger('cmdprint')
+        saved = (log.level, log.disabled, logging.root.manager.disable)
+        log.addHandler(handler)
+        log.setLevel(logging.WARNING)
+        log.disabled = False
+        logging.disable(logging.NOTSET)
         try:
-            for part, _ in saved:
-                part.set('width', width_t)
-            warnings = width_warnings()
+            action()
         finally:
-            for part, width in saved:
-                part.set('width', width)
+            log.removeHandler(handler)
+            log.setLevel(saved[0])
+            log.disabled = saved[1]
+            logging.disable(saved[2])
+        return [m for m in handler.messages if 'nonzero width' in m]
+
+    def test_constituent_width_warning(self):
+        """A constituent with a nonzero width (here the charm given the top's
+        mdl_WT = 1.4915) is warned about by the output when it keeps the
+        width in the tree-level propagators (zerowidth_external False,
+        MadGraphCmd.zero_onium_constituent_widths); not with
+        zerowidth_external True (the default), nor at generation, nor for
+        zero widths."""
+        import madgraph.interface.madgraph_interface as madgraph_interface
+        zero = madgraph_interface.MadGraphCmd.zero_onium_constituent_widths
+        process = 'g g > etac(1|1S01) [virt=QCD]'
+        option = self.cmd.options.get('zerowidth_external', True)
+        try:
+            # the widths are kept, and the charm's is zero: no warning
+            self.cmd.options['zerowidth_external'] = False
+            self.assertEqual(self.width_warnings(
+                lambda: zero(self.cmd, [self.matrix_element(process)])), [])
+        finally:
+            self.cmd.options['zerowidth_external'] = option
+        with self.charm_with_width():
+            for zerowidth in (True, False):
+                self.cmd.options['zerowidth_external'] = zerowidth
+                self.assertEqual(self.width_warnings(lambda: self.generate(process)), [])
+            me = self.matrix_element(process)
+            self.cmd.options['zerowidth_external'] = True
+            self.assertEqual(self.width_warnings(lambda: zero(self.cmd, [me])), [])
+            self.cmd.options['zerowidth_external'] = False
+            warnings = self.width_warnings(lambda: zero(self.cmd, [me]))
         self.assertEqual(len(warnings), 1, warnings)
         self.assertIn('etac(1|1S01)', warnings[0])
+        self.assertIn('zerowidth_external', warnings[0])
         # the card entry of the width parameter (here the top's)
         self.assertIn("'DECAY 6 0'", warnings[0])
         self.assertIn('1.4915', warnings[0])
+
+    def test_constituent_width_zeroed(self):
+        """zerowidth_external (the default) for the matrix elements with bound
+        states: the tree-level propagators of the constituents' field (here
+        the charm given the top's mdl_WT) get a zero width, those of a matrix
+        element without bound states keep it, as MadLoop's ordinary outputs
+        do; with zerowidth_external False nothing changes, and a later output
+        of the same matrix element gets the widths of its own option. The
+        tree-level matrix element of a loop-induced process with two P waves
+        (ONIA_LI_TREE_AMPS) follows its loop matrix element. Tree-level
+        matrix elements, with bound states or not, are left to _export's
+        zerowidth_external."""
+        import madgraph.core.helas_objects as helas_objects
+        import madgraph.interface.madgraph_interface as madgraph_interface
+        zero = madgraph_interface.MadGraphCmd.zero_onium_constituent_widths
+
+        def charm_widths(me):
+            # the widths of the tree-level charm propagators
+            return set(wf.get('width') for wf in me.get_all_wavefunctions()
+                       if wf.get('mothers') and not wf.get('is_loop')
+                       and abs(wf.get_pdg_code()) == 4)
+        with self.charm_with_width() as width_t:
+            for zerowidth in (False, True):
+                self.cmd.options['zerowidth_external'] = zerowidth
+                onia = self.matrix_element('g g > etac(1|1S01) g [virt=QCD]')
+                ordinary = self.matrix_element('g g > c c~ [virt=QCD]')
+                self.assertEqual(charm_widths(onia), set([width_t]))
+                self.assertEqual(charm_widths(ordinary), set([width_t]))
+                handled = zero(self.cmd, [onia, ordinary])
+                self.assertEqual(len(handled), 1)
+                self.assertIs(handled[0], onia)
+                self.assertEqual(charm_widths(onia), set(['ZERO' if zerowidth else width_t]))
+                self.assertEqual(charm_widths(ordinary), set([width_t]))
+            # a second output of the same matrix element with the option False
+            self.cmd.options['zerowidth_external'] = False
+            self.assertEqual(len(zero(self.cmd, [onia])), 1)
+            self.assertEqual(charm_widths(onia), set([width_t]))
+            # a tree-level matrix element with a bound state: not handled here
+            self.cmd.options['zerowidth_external'] = True
+            amps = self.generate('g g > etac(1|1S01) g')
+            tree = helas_objects.HelasMatrixElement(amps[0], gen_color=False)
+            self.assertEqual(zero(self.cmd, [tree]), [])
+            self.assertEqual(charm_widths(tree), set([width_t]))
+            # loop-induced, two P waves: the tree-level matrix element
+            process = 'chib0(1|3P01) > hc(1|1P11) a QED=1 / t t~ [sqrvirt=QCD]'
+            for zerowidth in (False, True):
+                self.cmd.options['zerowidth_external'] = zerowidth
+                me = self.matrix_element(process)
+                zero(self.cmd, [me])
+                tree = loop_onia.li_tree_matrix_element(me)
+                self.assertEqual(charm_widths(tree), set(['ZERO' if zerowidth else width_t]))
 
     def test_massless_constituents_are_refused(self):
         cmd = MGCmd.MasterCmd()

@@ -1647,7 +1647,9 @@ class HelpToCmd(cmd.HelpCmd):
         logger.info(" > (default: True) [Used ONLY for tree-level output with madevent]")
         logger.info(" > set the width to zero for all T-channel propagator --no impact on complex-mass scheme mode")
         logger.info("zerowidth_external <value>",'$MG:color:GREEN')
-        logger.info(" > (default: True) [tree-level output] drop the width of an internal")
+        logger.info(" > (default: True) [tree-level and loop-induced [noborn=] output; [virt=] and")
+        logger.info(" > [sqrvirt=] output: the processes with bound states only]")
+        logger.info(" > drop the width of an internal")
         logger.info(" > propagator whose particle is also an external (initial/final) state")
         logger.info("auto_convert_model <value>",'$MG:color:GREEN')
         logger.info(" > (default: False) If set on True any python2 UFO model will be automatically converted to pyton3 format")   
@@ -7739,7 +7741,6 @@ This implies that with decay chains:
                 % ' '.join(perturbation_couplings))
         pdict = self._curr_model.get('particle_dict')
         pwave = set()
-        widths = {}
         for leg in legs:
             onium = leg.get('onium')
             if not onium:
@@ -7766,18 +7767,80 @@ This implies that with decay chains:
                     "loop a bound state needs massive constituents (M = m1 + m2), "
                     "e.g. 'import model loop_sm_onia-c_mass' for charmonia."
                     % (onium.get('name'), part.get('name')))
-            if part.get('width').lower() != 'zero':
-                widths.setdefault(abs(part.get('pdg_code')),
-                                  (part.get('name'), part.get('width'), onium.get('name')))
-        self.warn_onium_constituent_widths(widths)
+
+    def zero_onium_constituent_widths(self, matrix_elements):
+        """zerowidth_external for the one-loop matrix elements with bound
+        states, written by LoopInterface.ML5export or, loop-induced with
+        [noborn=QCD], by _export (the tree-level ones, and those without
+        bound states, are left to _export's zerowidth_external): the
+        tree-level propagators of a field that is also an external state, the
+        constituents of the bound states included, get a zero width
+        (HelasMatrixElement.set_onshell_particles_width_to_zero, as
+        MadGraphCmd._export does for tree-level outputs). The NRQCD projection
+        puts the constituents on shell, and the loop propagators carry the
+        real mass: a width in the tree-level propagators (toponium with the
+        DECAY 6 of the card) spoils the cancellation of the infrared poles
+        and gauge invariance. The loop routines get the same ZERO, which they
+        do not use outside the complex-mass scheme, and so does the tree-level
+        matrix element of a loop-induced process with two P waves
+        (loop_onia.li_tree_matrix_element, through the attribute
+        onia_zerowidth_external). Decided at each output, from the options of
+        that time: an earlier output of the same generation may have zeroed
+        them. In the complex-mass scheme (the loop propagators carry the
+        complex mass) and with zerowidth_external False the widths are kept,
+        with a warning for the constituents
+        (MadGraphCmd.warn_onium_constituent_widths). The matrix elements
+        without bound states are left to their output: ML5export ([virt=],
+        [sqrvirt=]) keeps their widths, as MadLoop's ordinary outputs do, also
+        in an output that mixes them with bound states; _export ([noborn=])
+        applies zerowidth_external to them as to tree-level outputs. Returns
+        the matrix elements handled here."""
+        keep = not self.options.get('zerowidth_external', True) or \
+            self.options.get('complex_mass_scheme')
+        pdict = self._curr_model.get('particle_dict')
+        changed, widths, handled = 0, {}, []
+        for me in matrix_elements:
+            if not isinstance(me, loop_helas_objects.LoopHelasMatrixElement):
+                continue
+            onia = [leg for proc in me.get('processes') for leg in proc.get('legs')
+                    if leg.get('onium')]
+            if not onia:
+                continue
+            handled.append(me)
+            for wf in me.get_all_wavefunctions():
+                if getattr(wf, 'onshell_zero_width', False):
+                    wf.onshell_zero_width = False
+            me.onia_zerowidth_external = not keep
+            if not keep:
+                if me.set_onshell_particles_width_to_zero():
+                    changed += 1
+                continue
+            for leg in onia:
+                part = pdict[leg.get('id')]
+                if part.get('width').lower() != 'zero':
+                    widths.setdefault(abs(part.get('pdg_code')),
+                                      (part.get('name'), part.get('width'),
+                                       leg.get('onium').get('name')))
+        if widths:
+            self.warn_onium_constituent_widths(widths)
+        if changed:
+            logger.info("The widths of the external particles, the constituents "
+                        "of the bound states included, have been set to zero in "
+                        "their tree-level propagators of the processes with bound "
+                        "states (zerowidth_external)")
+        return handled
 
     def warn_onium_constituent_widths(self, widths):
         """Warn about constituents of bound states with a nonzero width,
-        {pdg: (particle name, width parameter, bound state)}. In the one-loop
-        virtual the tree-level propagators carry the width and the loop
-        propagators the real mass: the infrared poles do not cancel against
-        ONIA_IR_POLES and gauge invariance is broken (toponium with the
+        {pdg: (particle name, width parameter, bound state)}, that the MadLoop
+        output keeps (zero_onium_constituent_widths, at output
+        time). With zerowidth_external False its tree-level propagators carry
+        the width and its loop propagators the real mass; in the complex-mass
+        scheme both carry the complex mass. The external constituents are on
+        shell at the real mass either way: the infrared poles do not cancel
+        against ONIA_IR_POLES and gauge invariance is broken (toponium with the
         DECAY 6 = 1.4915 of the loop_sm restrict cards)."""
+        cms = self.options.get('complex_mass_scheme')
         for pdg in sorted(widths):
             name, width, state = widths[pdg]
             try:
@@ -7788,13 +7851,18 @@ This implies that with decay chains:
                 value, code = None, pdg
             if value == 0:
                 continue
+            reason = ("which the one-loop virtual keeps in its propagators, as a "
+                      "complex mass (complex-mass scheme), while the constituents "
+                      "are on shell at the real mass" if cms else
+                      "which the one-loop virtual keeps in its tree-level propagators "
+                      "(zerowidth_external is False), while its loop propagators "
+                      "carry the real mass")
             logger.warning(
-                "The constituent %s of %s has a nonzero width (%s = %s): the "
-                "one-loop virtual puts the width in its tree-level propagators and "
-                "the real mass in its loop propagators, so its infrared poles do not "
-                "cancel and it is not gauge invariant. Set the width to zero ('DECAY "
-                "%i 0' in the restrict card or the param_card)."
-                % (name, state, width, 'internal' if value is None else value, code))
+                "The constituent %s of %s has a nonzero width (%s = %s), %s: its "
+                "infrared poles do not cancel and it is not gauge invariant. Set the "
+                "width to zero ('DECAY %i 0' in the restrict card or the param_card)%s."
+                % (name, state, width, 'internal' if value is None else value, reason,
+                   code, '' if cms else ", or set zerowidth_external True"))
 
     def extract_process(self, line, proc_number = 0, overall_orders = {},
                         avoid_squared_orders=False):
@@ -13779,13 +13847,17 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
 
     def help_set2_zerowidth_external(self):
         logger.info("zerowidth_external <value>",'$MG:color:GREEN')
-        logger.info(" > (default: True) [generation/output-time option for tree-level output]")
+        logger.info(" > (default: True) [generation/output-time option for tree-level and")
+        logger.info(" > loop-induced [noborn=] output, and for the [virt=] and [sqrvirt=] output")
+        logger.info(" > of the processes with bound states]")
         logger.info(" > drop the width in the propagator denominator of any internal propagator")
         logger.info(" > whose particle also appears as an external (initial/final) state -- an")
         logger.info(" > external particle is an on-shell asymptotic state, so its internal")
         logger.info(" > propagator (e.g. the s/u-channel top in t a > t a) must not carry the")
         logger.info(" > i*M*Gamma resonance term. In the complex-mass scheme the real mass is")
-        logger.info(" > used there too. External legs themselves have no width argument.")
+        logger.info(" > used there too (tree-level output; the MadLoop output of bound states")
+        logger.info(" > keeps the width in that scheme, with a warning). External legs")
+        logger.info(" > themselves have no width argument.")
 
     def set2_zerowidth_external(self, args, log=True):
         """Set whether the width should be dropped for internal propagators whose
@@ -15450,11 +15522,19 @@ in the MadGraph7 option 'samurai' (instead of leaving it to its default 'auto').
         # carry the i*M*Gamma resonance term (e.g. the s/u-channel top in
         # t a > t a). Drop that width per matrix element before any backend
         # writes the propagator calls (all UFO backends read the wavefunction
-        # width). Tree-level only; complex-mass scheme then uses the real mass.
+        # width). Tree-level and loop-induced ([noborn=]) outputs; the
+        # complex-mass scheme then uses the real mass.
+        # The one-loop matrix elements with bound states (loop-induced,
+        # [noborn=QCD]) go through zero_onium_constituent_widths, as in
+        # LoopInterface.ML5export.
+        onia_loop = self.zero_onium_constituent_widths(
+            self._curr_matrix_elements.get_matrix_elements())
         if self.options.get('zerowidth_external', True) and \
                 self._curr_matrix_elements.get_matrix_elements():
             n_dropped = 0
             for me in self._curr_matrix_elements.get_matrix_elements():
+                if any(me is other for other in onia_loop):
+                    continue
                 if me.set_onshell_particles_width_to_zero():
                     n_dropped += 1
             if n_dropped:

@@ -185,10 +185,17 @@ ANNOUNCEMENT:
        loop-induced outputs (MLReductionLib 7|6|1, no IR poles) replaced the TIRust default
        of bound states, so that their threshold integrals were reported unstable and the
        poles of two P-wave states were dropped; they now default to TIRust (9).
-   HS: MadLoop, bound states: 'generate ... [virt=QCD]' warns when a constituent has a
-       nonzero width (toponium with the DECAY 6 1.4915 of the loop_sm restrict cards):
-       the tree-level propagators carry it, the loop propagators the real mass, so the
-       infrared poles do not cancel and the virtual is not gauge invariant.
+   HS: MadLoop, bound states: the tree-level propagators of a field that is also an
+       external state, the constituents of the bound states included, get a zero width
+       (zerowidth_external, the default, as in tree-level outputs), in the processes with
+       bound states only: toponium with the DECAY 6 1.4915 of the loop_sm restrict cards
+       gives the result of a zero top width, also in an output that mixes it with
+       elementary tops (whose processes keep the width of the card in [virt=QCD] and
+       [sqrvirt=QCD] outputs, as MadLoop's ordinary outputs do; [noborn=QCD] outputs zero
+       it in every process, as tree-level outputs do). Before, the tree-level propagators
+       carried the width and the loop propagators the real mass, so the infrared poles did
+       not cancel and the virtual was not gauge invariant. 'output' warns about such a
+       width when it keeps it: zerowidth_external False, or the complex-mass scheme.
    HS: Bug fix: the muon and tau leptonia of loop_sm_onia named their constituents m-/tt-
        (loop_sm's UFO names), which a MadGraph session renames mu-/ta-; generating them
        stopped with an AttributeError. tools/make_onia_model.py now uses the session
