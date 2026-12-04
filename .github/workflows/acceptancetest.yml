@@ -795,6 +795,7 @@ jobs:
             cd $GITHUB_WORKSPACE
             ./tests/test_manager.py test_onia_decay_standalone -pA -t0 -l INFO
             ./tests/test_manager.py test_onium_decay_width -pA -t0 -l INFO
+            ./tests/test_manager.py test_toponium_zero_top_width -pA -t0 -l INFO
             ./tests/test_manager.py test_onium_production_in_decay -pA -t0 -l INFO
             ./tests/test_manager.py test_onia_decay_channels -pA -t0 -l INFO
             ./tests/test_manager.py test_onia_production_channels -pA -t0 -l INFO

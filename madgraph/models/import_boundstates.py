@@ -9,7 +9,21 @@ def get_boundstates_ufo(model):
     states are read from that UFO's own boundstates.py only, so nothing from
     a model imported earlier in the same session can leak in.
     """
-    return _from_boundstates(model, lambda module: list(module.all_boundstates), [])
+    def states(module, path):
+        # the toponium states MadGraph adds to an onia model with a top
+        # quark and no bound state of it (toponium_states)
+        import madgraph.models.toponium_states as toponium_states
+        out = list(module.all_boundstates)
+        library = sys.modules.get('object_library')
+        boundstate = getattr(module, 'Boundstate', None) or getattr(library, 'Boundstate', None)
+        try:
+            extra = toponium_states.missing_states(boundstate, out, path)
+        except Exception:
+            # never lose the model's own states over the added ones
+            extra = []
+        return out + extra
+
+    return _from_boundstates(model, states, [])
 
 
 def get_boundstate_decays_ufo(model):
@@ -17,13 +31,13 @@ def get_boundstate_decays_ufo(model):
     boundstates.py's all_boundstate_decays: {pdg: (total width in GeV or
     None, {(sorted pdg codes of the products): branching fraction})}, or {}
     when the model has none."""
-    return _from_boundstates(model, lambda module: dict(getattr(module, 'all_boundstate_decays', {})),
+    return _from_boundstates(model, lambda module, path: dict(getattr(module, 'all_boundstate_decays', {})),
                              {})
 
 
 def _from_boundstates(model, attribute, default):
-    """attribute(module) of the boundstates.py of a model (a loaded model or
-    the path of a UFO directory), default when there is none."""
+    """attribute(module, path) of the boundstates.py of a model (a loaded
+    model or the path of a UFO directory), default when there is none."""
     if isinstance(model, str):
         path = model
     else:
@@ -49,7 +63,7 @@ def _from_boundstates(model, attribute, default):
     sys.path.insert(0, path)
     try:
         import boundstates
-        return attribute(boundstates)
+        return attribute(boundstates, path)
     except Exception:
         return default
     finally:

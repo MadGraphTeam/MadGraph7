@@ -186,6 +186,26 @@ ANNOUNCEMENT:
          as the other settings of the onia card do (test_onia_card_widths,
          test_onia_card_widths_antiparticles, test_madspin_onium_*,
          test_madspin_leptonium_decay).
+       - Toponium in sm_onia: the 18 toponium Fock states of loop_sm_onia (n = 1: eta_t,
+         psi_t, h_t, chi_t0,1,2 and their octet partners, M = 345.2 GeV as in loop_sm_onia,
+         the octets 0.2 GeV above as the other octets, unit LDMEs; PDG 66x, 1066x, 2066x,
+         996xxxx), with the labels etat, psit, ht, chit0/1/2, psit(1|3PJ8). MadGraph adds
+         them when it loads an onia model that has the top quark and no bound state of it
+         (madgraph/models/toponium_states.py), so the downloaded sm_onia is used as it is
+         ("import model sm_onia-full" lists 210 Fock states, 192 before; also "add model
+         sm_onia --fock_states_only"). A model that ships toponium (loop_sm_onia) keeps its
+         own states (test_toponium_states, test_onia_full_model_fock_states).
+       - Toponium (from the onia_fks branch): the top constituents are on shell in the NRQCD
+         projection, so a top width in the propagators of their lines breaks it (it was
+         1.49 GeV in the top propagators of g g > etat, g g > etat g, etat > g g). 'output'
+         sets DECAY 6 to zero in Cards/param_card.dat and param_card_default.dat, with a
+         warning, and records the top in proc_characteristics (zero_width_pdgs); the run
+         sets it to zero again in param_card.inc when the card has a width (or none);
+         "zero_width_pdgs = []" in SubProcesses/proc_characteristics keeps the width of the
+         card. An output that also has an elementary top (an external top, or a top
+         propagator that is not a line of the bound states) keeps the width in its card,
+         for the lines of the bound states too, with a warning listing those processes
+         (test_toponium_zero_top_width).
        - Bug fix (DiscreteSampler, all processes): a grid of grouped subprocesses whose bins
          were all filtered out as zero at the end of an iteration counted as initialized,
          and madevent picked a point from the empty grid (IEEE_INVALID_FLAG, "no point could

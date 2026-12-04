@@ -4783,6 +4783,7 @@ param_card.inc: ../Cards/param_card.dat\n\t../bin/madevent --allow-stdin treatca
             prod_ids = [row[0] for row in quarkonium if row[4] or row[0] in linked_ids]
 
             self.create_onia_card(onia_info)
+            self.zero_constituent_widths(matrix_elements)
 
             filename = pjoin(self.dir_path, 'Source', 'MODEL', 'ldme.inc')
             self.write_ldme_file(writers.FortranWriter(filename),
@@ -4823,6 +4824,140 @@ param_card.inc: ../Cards/param_card.dat\n\t../bin/madevent --allow-stdin treatca
         ln(model_path + '/ldme.inc', self.dir_path + '/SubProcesses')
 
 
+
+    # Constituents of a bound state whose width is set to zero: the top of
+    # toponium. The constituents are on shell in the NRQCD projection, so a
+    # width in the propagators of their lines (e.g. the top exchanged between
+    # the two constituents of g g > etat) breaks the projection and gauge
+    # invariance; the decay of the top is part of the bound-state dynamics,
+    # not of these amplitudes. Charm and bottom have zero widths anyway.
+    ZERO_WIDTH_CONSTITUENTS = (6,)
+
+    def zero_constituent_widths(self, matrix_elements):
+        """Set to zero, with a warning, the width of the constituents in
+        ZERO_WIDTH_CONSTITUENTS of the bound states of the output (initial or
+        final state) in Cards/param_card.dat and param_card_default.dat.
+        Returns the PDG codes concerned.
+
+        The card is shared by the whole output. When a process of the output
+        also has an elementary top (an external top, or a tree-level top
+        propagator that does not come from the constituents of a bound state,
+        e.g. p p > t t~, t > b w+ or g g > etat t b~ w-), that top needs the
+        width: the cards keep it (for the lines of the bound states too), and
+        a warning lists such processes. Otherwise the width is set to zero in
+        the cards and the codes go to proc_characteristics (zero_width_pdgs),
+        and the run sets these widths to zero in param_card.inc even when the
+        card given to it has one or lacks it (zero_width_pdgs = [] in
+        SubProcesses/proc_characteristics keeps the width of the card). The
+        default cards of bin/internal/ufomodel are left alone. (From the
+        onia_fks branch, where the lines of the bound states of a mixed
+        output keep a zero width at LO.)"""
+
+        pdgs, others, toponium = set(), [], []
+        for me in self.iter_onia_matrix_elements(matrix_elements):
+            found = set(abs(leg.get('id'))
+                        for proc in me.get('processes') for leg in proc.get('legs')
+                        if leg.get('onium')
+                        and abs(leg.get('id')) in self.ZERO_WIDTH_CONSTITUENTS)
+            pdgs |= found
+            (toponium if found else others).append(me)
+        pdgs = sorted(pdgs)
+        if not pdgs:
+            return []
+
+        def internal_top(me, constituents_allowed):
+            # a tree-level top propagator of an elementary top: in a matrix
+            # element with bound states, one that is not a line of the bound
+            # states (external constituents on both of its sides)
+            if not hasattr(me, 'get_all_wavefunctions'):
+                return False
+            procs = me.get('processes')
+            # numbered as the wavefunctions (with the decays expanded)
+            legs = list(procs[0].get_legs_with_decays() if hasattr(procs[0], 'get_legs_with_decays')
+                        else procs[0].get('legs')) if procs else []
+            numbers = set(l.get('number') for l in legs)
+            constituents = set(l.get('number') for l in legs if l.get('onium'))
+            sides = {}
+
+            def side(wf):
+                key = id(wf)
+                if key not in sides:
+                    mothers = wf.get('mothers')
+                    sides[key] = frozenset([wf.get('number_external')]) if not mothers \
+                        else frozenset().union(*[side(m) for m in mothers])
+                return sides[key]
+
+            for wf in me.get_all_wavefunctions():
+                if wf.get('is_loop') or not wf.get('mothers') or abs(wf.get('pdg_code')) not in pdgs:
+                    continue
+                here = side(wf)
+                if not constituents_allowed or not (here & constituents and
+                                                    (numbers - here) & constituents):
+                    return True
+            return False
+
+        def external_top(proc):
+            legs = list(proc.get('legs'))
+            for chain in proc.get('decay_chains') or []:
+                legs += list(chain.get('legs'))
+            return any(abs(l.get('id')) in pdgs and not l.get('onium') for l in legs)
+
+        def label(proc):
+            try:
+                return ' '.join(proc.nice_string(print_weighted=False)
+                                .replace('Process: ', '').split())
+            except Exception:
+                return ' '.join(str(l.get('id')) for l in proc.get('legs'))
+
+        mixed = []
+        for me, allowed in [(me, False) for me in others] + [(me, True) for me in toponium]:
+            internal = internal_top(me, allowed)
+            for proc in me.get('processes'):
+                if internal or external_top(proc):
+                    mixed.append(label(proc))
+        if mixed:
+            # the elementary tops need the width of the card: keep it
+            logger.warning('The top width of Cards/param_card.dat is shared by every process of '
+                           'this output, and %d process(es) also have an elementary top quark: %s. '
+                           'The width of the card is kept, for the lines of the bound states too: '
+                           'generate toponium and these processes in separate outputs, or set '
+                           'DECAY 6 to zero in the card if the elementary tops do not resonate.',
+                           len(mixed), '; '.join(mixed[:5]) + (' ...' if len(mixed) > 5 else ''))
+            return pdgs
+        if hasattr(self, 'proc_characteristic'):
+            self.proc_characteristic['zero_width_pdgs'] = sorted(
+                set(self.proc_characteristic['zero_width_pdgs']) | set(pdgs))
+
+        decay = re.compile(r'^(\s*DECAY\s+)([+-]?\d+)(\s+)(\S+)', re.I)
+        changed = []
+        for path in (pjoin(self.dir_path, 'Cards', 'param_card.dat'),
+                     pjoin(self.dir_path, 'Cards', 'param_card_default.dat')):
+            if not os.path.isfile(path) or os.path.islink(path):
+                continue
+            with open(path) as fsock:
+                lines = fsock.read().split('\n')
+            modified = False
+            for i, line in enumerate(lines):
+                m = decay.match(line)
+                if not m or abs(int(m.group(2))) not in pdgs:
+                    continue
+                try:
+                    if float(m.group(4).lower().replace('d', 'e')) == 0:
+                        continue
+                except ValueError:
+                    pass                      # e.g. Auto
+                lines[i] = '%s%s%s%s%s' % (m.group(1), m.group(2), m.group(3),
+                                           '0.000000e+00', line[m.end():])
+                modified = True
+            if modified:
+                with open(path, 'w') as fsock:
+                    fsock.write('\n'.join(lines))
+                changed.append(path)
+        if changed:
+            logger.warning('For the NRQCD projection of toponium, the width of the top quark '
+                           '(DECAY %s) has been set to zero in Cards/param_card.dat.',
+                           ', '.join(str(p) for p in pdgs))
+        return pdgs
 
     def create_onia_card(self, onia_info):
         """Write Cards/onia_card.dat: the production LDMEs (Block ldme), the

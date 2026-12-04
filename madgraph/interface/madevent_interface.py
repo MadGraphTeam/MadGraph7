@@ -1285,6 +1285,10 @@ class CheckValidForCmd(object):
                 mode = arg
             elif arg == '--no_MadLoopInit':
                 opt['forbid_MadLoopInit'] = True
+            elif arg == '--keepwidth':
+                # keep the widths of proc_characteristics' zero_width_pdgs
+                # (the constituents of bound states) as the param_card has them
+                opt['keepwidth'] = True
             else:
                 self.help_treatcards()
                 raise self.InvalidCmd('Unvalid argument %s' % arg)
@@ -3454,7 +3458,9 @@ Beware that MadGraph7 now changes your runtime options to a multi-core mode with
 
                 default = pjoin(self.me_dir,'bin','internal','ufomodel','param_card.dat')
 
-            need_mp = self.proc_characteristics['loop_induced']                
+            need_mp = self.proc_characteristics['loop_induced']
+            if not opt.get('keepwidth'):
+                self.zero_constituent_widths(param_card)
             param_card.write_inc_file(outfile, ident_card, default, need_mp=need_mp)
       
       

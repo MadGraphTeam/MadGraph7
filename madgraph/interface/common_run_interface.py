@@ -1094,7 +1094,42 @@ class CommonRunCmd(HelpToCmd, CheckValidForCmd, cmd.Cmd):
                                      part.name,'$MG:BOLD')
                         param.value = 0
 
+            if not keepwidth:
+                self.zero_constituent_widths(param_card)
             param_card.write_inc_file(outfile, ident_card, default)
+
+    def zero_constituent_widths(self, param_card):
+        """Set to zero the widths of proc_characteristics' zero_width_pdgs:
+        the on-shell constituents of the bound states of the output (the top
+        of toponium, export_v4.zero_constituent_widths), also when the
+        param_card given to the run has a width for them, or none."""
+
+        try:
+            pdgs = self.proc_characteristics['zero_width_pdgs']
+        except (AttributeError, KeyError):
+            return
+        for pdg in pdgs:
+            name = {6: "the top quark 't'"}.get(pdg, 'PDG %d' % pdg)
+            try:
+                block = param_card['decay']
+            except KeyError:
+                block = param_card_mod.Block('decay')
+                param_card.append(block)
+            try:
+                param = block.get((pdg,))
+            except KeyError:
+                # absent from the card: write_inc_file would take the value of
+                # the model's default card
+                block.append(param_card_mod.Parameter(block='decay', lhacode=(pdg,), value=0.,
+                                                      comment='zero width (bound state)'))
+                logger.info('The width of %s is not in the param_card: set to zero for the '
+                            'NRQCD projection of the bound state.', name)
+                continue
+            if param.value != 0:
+                logger.warning('For the NRQCD projection of the bound state, the width of %s '
+                               'has been set to zero (to keep the width of the card: '
+                               'zero_width_pdgs = [] in SubProcesses/proc_characteristics).', name)
+                param.value = 0
 
     def get_model(self):
         """return the model related to this process"""

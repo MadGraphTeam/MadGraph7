@@ -1995,6 +1995,10 @@ class ProcCharacteristic(ConfigFile):
         """initialize the directory to the default value"""
         
         self.add_param('loop_induced', False)
+        # PDG codes whose width the run sets to zero in param_card.inc (unless
+        # --keepwidth): the on-shell constituents of the bound states, i.e.
+        # the top of toponium (export_v4.zero_constituent_widths)
+        self.add_param('zero_width_pdgs', [], typelist=int)
         self.add_param('has_isr', False)
         self.add_param('has_fsr', False)
         self.add_param('nb_channel', 0)

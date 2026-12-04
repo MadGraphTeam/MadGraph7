@@ -2662,6 +2662,67 @@ class TestMECmdShell(unittest.TestCase):
         body = re.search(r'(?ims)^block\s+%s\b(.*?)(?=^\s*(?:block|decay)\b|\Z)' % block, text).group(1)
         return float(re.search(r'^\s*%s\s+([0-9.Ee+-]+)' % key, body, re.M).group(1))
 
+    def test_toponium_zero_top_width(self):
+        """Toponium (sm_onia, n = 1): its top constituents are on shell in the
+        NRQCD projection, so 'output' sets the top width to zero in the param
+        cards and records the top in proc_characteristics (zero_width_pdgs),
+        and the run sets it to zero again in param_card.inc when the card has
+        one, unless treatcards --keepwidth. An output that also has an
+        elementary top keeps the width in its card (no zero_width_pdgs). A
+        charmonium output is untouched."""
+
+        def width_of(path):
+            return float(re.search(r'(?m)^\s*DECAY\s+6\s+(\S+)', open(path).read()).group(1))
+
+        def characteristic(path):
+            text = open(pjoin(path, 'SubProcesses', 'proc_characteristics')).read()
+            return re.search(r'(?m)^\s*zero_width_pdgs\s*=\s*(.*)$', text).group(1).strip().strip('[]').strip()
+
+        mg_cmd = MGCmd.MasterCmd()
+        mg_cmd.no_notification()
+        mg_cmd.exec_cmd('set automatic_html_opening False --no_save')
+        mg_cmd.exec_cmd('import model sm_onia')
+        mg_cmd.exec_cmd('generate g g > etat(1|1S01) g')
+        mg_cmd.exec_cmd('output madevent %s -f -nojpeg' % self.run_dir)
+        cards = pjoin(self.run_dir, 'Cards')
+        self.assertEqual(width_of(pjoin(cards, 'param_card.dat')), 0.)
+        self.assertEqual(width_of(pjoin(cards, 'param_card_default.dat')), 0.)
+        self.assertEqual(characteristic(self.run_dir), '6')
+        self.assertRegex(open(pjoin(cards, 'onia_card.dat')).read(), r'(?m)^#DECAY\s+661\s')
+        # a width in the card given to the run: zero in param_card.inc
+        text = re.sub(r'(?m)^(\s*DECAY\s+6\s+)\S+', r'\g<1>1.491500e+00',
+                      open(pjoin(cards, 'param_card.dat')).read())
+        open(pjoin(cards, 'param_card.dat'), 'w').write(text)
+        self.cmd_line = MECmd.MadEventCmdShell(me_dir=self.run_dir)
+        self.cmd_line.no_notification()
+        self.cmd_line.exec_cmd('set automatic_html_opening False')
+        inc = pjoin(self.run_dir, 'Source', 'param_card.inc')
+
+        def wt():
+            return float(re.search(r'MDL_WT\s*=\s*(\S+)', open(inc).read()).group(1)
+                         .replace('D', 'E').replace('d', 'e'))
+        self.do('treatcards param')
+        self.assertEqual(wt(), 0.)
+        self.do('treatcards param --keepwidth')
+        self.assertAlmostEqual(wt(), 1.4915, 12)
+        self.cmd_line.exec_cmd('quit')
+
+        # an elementary top in the same output: the width of the card is kept
+        out = tempfile.mkdtemp(prefix='mg7_topo_')
+        try:
+            mg_cmd.exec_cmd('generate g g > etat(1|1S01)')
+            mg_cmd.exec_cmd('add process g g > t t~')
+            mg_cmd.exec_cmd('output madevent %s/mixed -f -nojpeg' % out)
+            self.assertEqual(characteristic(pjoin(out, 'mixed')), '')
+            self.assertNotEqual(width_of(pjoin(out, 'mixed', 'Cards', 'param_card.dat')), 0.)
+            mg_cmd.exec_cmd('import model sm_onia-c_mass')
+            mg_cmd.exec_cmd('generate g g > etac(1|1S01) g')
+            mg_cmd.exec_cmd('output madevent %s/etac -f -nojpeg' % out)
+            self.assertNotEqual(width_of(pjoin(out, 'etac', 'Cards', 'param_card.dat')), 0.)
+            self.assertEqual(characteristic(pjoin(out, 'etac')), '')
+        finally:
+            shutil.rmtree(out, ignore_errors=True)
+
     def test_onium_decay_width(self):
         """Onium decays in madevent: Gamma(eta_c -> gamma gamma) at LO NRQCD,
         12 e_c^4 alpha^2 |R(0)|^2 / M^2 with M = 2 m_c when the onium_mass of
