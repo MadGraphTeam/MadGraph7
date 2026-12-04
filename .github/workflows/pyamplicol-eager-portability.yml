@@ -103,6 +103,12 @@ jobs:
       PYAMPLICOL_BUILD_MODE: release
       PYTHONDONTWRITEBYTECODE: "1"
       SYMBOLICA_HIDE_BANNER: "1"
+      # One Cargo job on the 16 GB Linux runner. rusticol-python and
+      # rusticol-loop-python (codegen-units = 1, thin LTO) otherwise compile at
+      # the same time: the bootstrap build peaked at 15.1 GiB and lost the
+      # runner twice; with one job it needs about 6.5 GiB, and takes longer.
+      # An empty value (macOS) leaves Cargo's default.
+      PYAMPLICOL_BUILD_JOBS: ${{ matrix.system == 'Linux' && '1' || '' }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:
@@ -196,6 +202,12 @@ jobs:
       PYAMPLICOL_BUILD_MODE: release
       PYTHONDONTWRITEBYTECODE: "1"
       SYMBOLICA_HIDE_BANNER: "1"
+      # One Cargo job on the 16 GB Linux runner. rusticol-python and
+      # rusticol-loop-python (codegen-units = 1, thin LTO) otherwise compile at
+      # the same time: the bootstrap build peaked at 15.1 GiB and lost the
+      # runner twice; with one job it needs about 6.5 GiB, and takes longer.
+      # An empty value (macOS) leaves Cargo's default.
+      PYAMPLICOL_BUILD_JOBS: ${{ matrix.system == 'Linux' && '1' || '' }}
     steps:
       - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
         with:

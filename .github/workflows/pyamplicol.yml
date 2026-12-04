@@ -327,6 +327,12 @@ jobs:
       - name: Prepared models
         uses: ./.github/actions/pyamplicol_prepared_models
       - name: Build and stage the published-dependency runtime (30 GiB RSS limit)
+        # One Cargo job on the 16 GB runner (see pyamplicol-eager-portability.yml):
+        # this build peaked at 14 GiB and lost its runner once. Only this step:
+        # with the prepared-model regeneration serialised too, the job would
+        # approach GitHub's 360-minute limit.
+        env:
+          PYAMPLICOL_BUILD_JOBS: "1"
         run: >-
           python tools/ci/memory_watchdog.py --limit-gib 30 --
           python dependencies/install_dependencies.py
