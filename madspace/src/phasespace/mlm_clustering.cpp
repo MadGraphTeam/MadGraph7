@@ -560,16 +560,105 @@ void find_clusterings(
     }
 }
 
+// Every distinct propagator the diagrams put on one internal line, keyed by
+// mask, in the order they were met: what set_mask_meta below reduces to one.
+using MaskCandidates = std::map<int, std::vector<LineMeta>>;
+
 // Record the properties of the line a mask stands for. Different diagrams can
 // put different propagators on the same partition of external legs (a photon
 // and a Z, say); keep the one with a width, since that is the one the
-// resonance test is about.
-void set_mask_meta(std::vector<LineMeta>& mask_meta, int mask, LineMeta meta) {
+// resonance test is about. The candidates, if given, collect every distinct
+// propagator for find_line_conflicts.
+void set_mask_meta(
+    std::vector<LineMeta>& mask_meta,
+    int mask,
+    LineMeta meta,
+    MaskCandidates* candidates = nullptr
+) {
     auto& current = mask_meta.at(mask);
     if (!current.known || (current.width <= 0. && meta.width > 0.)) {
         meta.known = true;
         current = meta;
     }
+    if (candidates != nullptr) {
+        auto& list = (*candidates)[mask];
+        bool seen = std::any_of(list.begin(), list.end(), [&](const LineMeta& other) {
+            return other.pdg_id == meta.pdg_id && other.mass == meta.mass &&
+                other.width == meta.width;
+        });
+        if (!seen) {
+            list.push_back(meta);
+        }
+    }
+}
+
+// Whether two propagators on the same line give the union walk a different
+// history, i.e. whether keeping one of them (set_mask_meta) changes what the
+// clustering does there:
+//  * a different colour representation - a gluon against a photon, Z, W or
+//    Higgs, say - changes whether the vertex is a QCD vertex (a power of alpha_s
+//    reweighted at the node scale), how the parton line is traced through it,
+//    and whether the line is a parton line for the merging jets below it;
+//  * a different jet status at the same colour - a light quark against a top,
+//    or against a b above max_jet_flavor - changes whether the line counts as
+//    a merging jet;
+//  * two different resonances - a Z against a Higgs - change the Breit-Wigner
+//    window the clustering is tested against.
+// Not a conflict: a photon against a Z (or any line without a width against
+// one with): set_mask_meta keeps the resonance on purpose, and both are colour
+// singlets that are not jets. Nor are two quarks of different light flavour
+// (a CKM-mixed t-channel line): only the pdf reweighting's representative
+// flavour differs, which the flavour-class comment above already accepts.
+// A propagator without a pdg id (the topology fixtures of the tests) has no
+// flavour to compare.
+bool lines_conflict(
+    const LineMeta& a,
+    const LineMeta& b,
+    const std::unordered_map<int, int>& pdg_color_types,
+    int max_jet_flavor
+) {
+    if (a.pdg_id == 0 || b.pdg_id == 0) {
+        return false;
+    }
+    if (color_rep(a.pdg_id, pdg_color_types) != color_rep(b.pdg_id, pdg_color_types)) {
+        return true;
+    }
+    if (is_jet_pdg(a.pdg_id, max_jet_flavor) != is_jet_pdg(b.pdg_id, max_jet_flavor)) {
+        return true;
+    }
+    bool resonant_a = a.width > 0. && a.mass > 0.;
+    bool resonant_b = b.width > 0. && b.mass > 0.;
+    return resonant_a && resonant_b && (a.mass != b.mass || a.width != b.width);
+}
+
+// The pairs of propagators that lines_conflict says the union walk cannot
+// tell apart, once per (mask, pdg id, pdg id), the first-met one first.
+std::vector<LineConflict> find_line_conflicts(
+    const MaskCandidates& candidates,
+    const std::unordered_map<int, int>& pdg_color_types,
+    int max_jet_flavor
+) {
+    std::vector<LineConflict> conflicts;
+    for (auto& [mask, list] : candidates) {
+        if (std::popcount(static_cast<unsigned int>(mask)) < 2) {
+            continue;
+        }
+        for (std::size_t i = 0; i < list.size(); ++i) {
+            for (std::size_t j = i + 1; j < list.size(); ++j) {
+                if (!lines_conflict(
+                        list[i], list[j], pdg_color_types, max_jet_flavor
+                    )) {
+                    continue;
+                }
+                LineConflict conflict{mask, list[i].pdg_id, list[j].pdg_id};
+                if (std::find(conflicts.begin(), conflicts.end(), conflict) ==
+                    conflicts.end()) {
+                    conflicts.push_back(conflict);
+                }
+            }
+        }
+    }
+    return conflicts;
 }
 
 // Append compiled states to the flat state machine. A clustering state is a
@@ -955,6 +1044,7 @@ MLMClustering::MLMClustering(
 
     nested_vector2<int> valid_diags(1 << n_ext);
     std::vector<LineMeta> mask_meta(1 << n_ext);
+    MaskCandidates mask_candidates;
     std::vector<int> particle_masks;
     std::vector<int> all_diags;
     // The lines of each diagram on its own, as (mask, properties): what the
@@ -1039,7 +1129,7 @@ MLMClustering::MLMClustering(
                     .mass = decay.mass, .width = decay.width, .pdg_id = decay.pdg_id
                 };
                 add_line(diag_index, mask, {meta.mass, meta.width, meta.pdg_id, true});
-                set_mask_meta(mask_meta, mask, meta);
+                set_mask_meta(mask_meta, mask, meta, &mask_candidates);
             }
 
             if (!has_t_channel) {
@@ -1062,7 +1152,7 @@ MLMClustering::MLMClustering(
                         .mass = t_masses.at(k), .width = 0., .pdg_id = t_pdg_ids.at(k)
                     };
                     add_line(diag_index, mask, {meta.mass, 0., meta.pdg_id, true});
-                    set_mask_meta(mask_meta, mask, meta);
+                    set_mask_meta(mask_meta, mask, meta, &mask_candidates);
                 } else {
                     add_line(diag_index, mask, {});
                 }
@@ -1078,7 +1168,7 @@ MLMClustering::MLMClustering(
                         .pdg_id = t_pdg_ids.at(t_count - 1 - k)
                     };
                     add_line(diag_index, mask, {meta.mass, 0., meta.pdg_id, true});
-                    set_mask_meta(mask_meta, mask, meta);
+                    set_mask_meta(mask_meta, mask, meta, &mask_candidates);
                 } else {
                     add_line(diag_index, mask, {});
                 }
@@ -1086,6 +1176,9 @@ MLMClustering::MLMClustering(
             }
         }
     }
+
+    _line_conflicts =
+        find_line_conflicts(mask_candidates, pdg_color_types, max_jet_flavor);
 
     std::map<std::pair<int, int>, std::vector<int>> line_pdgs;
     for (auto& [diag_index, lines] : diagram_lines) {
@@ -1282,6 +1375,7 @@ MLMClustering::MLMClustering(
 
         nested_vector2<int> valid_diags(1 << n_ext);
         std::vector<LineMeta> mask_meta(1 << n_ext);
+        MaskCandidates mask_candidates;
         std::map<std::pair<int, int>, std::vector<int>> line_pdgs;
         for (std::size_t leg = 0; leg < n_ext; ++leg) {
             set_mask_meta(
@@ -1311,10 +1405,19 @@ MLMClustering::MLMClustering(
                     .pdg_id = line.pdg_id
                 };
                 valid_diags.at(line.mask).push_back(diag);
-                set_mask_meta(mask_meta, line.mask, meta);
+                set_mask_meta(mask_meta, line.mask, meta, &mask_candidates);
                 line_pdgs[{diag, line.mask}].push_back(line.pdg_id);
             }
             ++diag;
+        }
+
+        // the conflicts of every class, each once
+        for (auto& conflict :
+             find_line_conflicts(mask_candidates, pdg_color_types, max_jet_flavor)) {
+            if (std::find(_line_conflicts.begin(), _line_conflicts.end(), conflict) ==
+                _line_conflicts.end()) {
+                _line_conflicts.push_back(conflict);
+            }
         }
 
         CompileContext ctx{

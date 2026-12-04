@@ -7868,6 +7868,14 @@ class RunCardMG7(RunCard):
         #                   different number of legs merging jets than the
         #                   picked diagram does, as setclscales reclusters
         #                   along the integration channel.
+        # A subprocess whose diagrams join the same legs by lines of different
+        # kind (a gluon in one, a W/Z/photon/Higgs in another, as when QCD and
+        # electroweak production are generated together) cannot be clustered
+        # over all diagrams at once, nor by "madevent", which keeps that
+        # history whenever it calls as many merging jets as the picked
+        # diagram: it is warned about and, while this entry is left at its
+        # default, clustered as "diagram" instead. Written in the card, the
+        # entry is followed as it is, with the warning.
         # Only read when dynamical_scale_choice = "mlm", which also turns
         # phasespace.merge_subprocesses off: the clustering is built from one
         # flavour assignment per subprocess.
@@ -9063,6 +9071,13 @@ class RunCardMG7(RunCard):
         self.set('scale.dynamical_scale_choice', 'mlm', user=user)
         for key, val in values.items():
             self.set(key, val, user=user)
+        if mode == 'mg7':
+            # "mg7" is the card's default history, not a choice of one: left
+            # out of user_set, a subprocess whose lines the history over all
+            # diagrams cannot tell apart still falls back to "diagram"
+            # (MadgraphSubprocess.check_mlm_line_conflicts), as without the
+            # command, and the written card keeps the entry at its default
+            self.user_set.discard('beam.clustering_history')
         return ['scale.dynamical_scale_choice'] + list(values)
 
     def set_lo_param(self, name, value, masses=None):

@@ -3146,3 +3146,175 @@ def test_the_state_machine_can_be_a_context_global(process):
     assert f"int32[1, {machine_size}] = {clustering.global_name}" in str(
         clustering.function()
     )
+
+
+# --------------------------------------------------------------------------
+# line conflicts: lines the history over every diagram cannot tell apart
+# --------------------------------------------------------------------------
+
+M_H, W_H = 125.0, 0.00407
+
+
+def two_quark_line_diagrams(exchanged):
+    """u d > u d g, the gluon radiated off the outgoing u, once per entry of
+    exchanged: the (mass, width, pdg id) of the t-channel line between the two
+    quark lines. A gluon there is QCD production, a Z the VBF-like one."""
+    return [
+        {
+            "incoming_masses": [0.0, 0.0],
+            "outgoing_masses": [0.0, 0.0, 0.0],
+            "propagators": [(0.0, 0.0, 2), line],
+            "vertices": [["o0", "o2", "p0"], ["i0", "p1", "p0"], ["p1", "i1", "o1"]],
+            "permutations": [[0, 1, 2, 3, 4]],
+        }
+        for line in exchanged
+    ]
+
+
+def flavoured_clustering(diagrams, pdg_ids, **kwargs):
+    return ms.MLMClustering(
+        [
+            ms.Topology(
+                ms.Diagram(
+                    d["incoming_masses"],
+                    d["outgoing_masses"],
+                    [
+                        ms.Propagator(mass=m, width=w, pdg_id=i)
+                        for m, w, i in d["propagators"]
+                    ],
+                    d["vertices"],
+                )
+            )
+            for d in diagrams
+        ],
+        [d["permutations"] for d in diagrams],
+        make_diagram_indices(diagrams),
+        cm_energy=CM_ENERGY,
+        external_pdg_ids=pdg_ids,
+        **kwargs,
+    )
+
+
+UD_UDG = [2, 1, 2, 1, 21]
+# the t-channel line between the quark lines, from beam 1 (d d) and from beam 0
+# (u u g)
+T_LINE_MASKS = {0b01010, 0b10101}
+
+
+def test_a_gluon_and_a_z_on_the_same_line_are_a_conflict():
+    """The union gives the t-channel line one flavour: as a Z it is no QCD
+    vertex and the quark lines no parton lines, as a gluon both. One of the two
+    diagrams is clustered wrongly, so the compiler says so."""
+    diagrams = two_quark_line_diagrams([(0.0, 0.0, 21), (M_Z, 0.0, 23)])
+    clustering = flavoured_clustering(diagrams, UD_UDG)
+    conflicts = clustering.line_conflicts
+    assert {mask for mask, _, _ in conflicts} == T_LINE_MASKS
+    assert {(pdg_1, pdg_2) for _, pdg_1, pdg_2 in conflicts} == {(21, 23)}
+    # the first diagram met comes first
+    reverse = flavoured_clustering(diagrams[::-1], UD_UDG)
+    assert {(a, b) for _, a, b in reverse.line_conflicts} == {(23, 21)}
+
+
+@pytest.mark.parametrize(
+    "lines",
+    [
+        [(0.0, 0.0, 21)],
+        [(M_Z, 0.0, 23)],
+        # a photon and a Z: both colour singlets and not jets; the resonance is
+        # kept on purpose
+        [(0.0, 0.0, 22), (M_Z, 0.0, 23)],
+        # a W+ written as the antiparticle of a W-: the same line
+        [(80.4, 0.0, 24), (80.4, 0.0, -24)],
+    ],
+)
+def test_lines_of_the_same_kind_are_no_conflict(lines):
+    clustering = flavoured_clustering(two_quark_line_diagrams(lines), UD_UDG)
+    assert clustering.line_conflicts == []
+
+
+def test_a_conflict_is_found_whatever_the_history():
+    diagrams = two_quark_line_diagrams([(0.0, 0.0, 21), (M_Z, 0.0, 23)])
+    reference = flavoured_clustering(diagrams, UD_UDG).line_conflicts
+    for history in (HISTORY.diagram, HISTORY.madevent):
+        clustering = flavoured_clustering(diagrams, UD_UDG, clustering_history=history)
+        assert clustering.line_conflicts == reference
+
+
+def test_without_flavours_there_is_nothing_to_compare(process):
+    """The mass-only fixtures carry no propagator flavour: no conflict can be
+    claimed for them."""
+    _, diagrams, pdg_ids = process
+    assert make_clustering(diagrams, external_pdg_ids=pdg_ids).line_conflicts == []
+
+
+def two_resonance_diagrams(lines):
+    """u u~ > b b~ g with the b b~ pair (legs 2 and 3) from an s-channel line,
+    once per entry of lines, and the gluon radiated off the incoming u."""
+    return [
+        {
+            "incoming_masses": [0.0, 0.0],
+            "outgoing_masses": [M_B, M_B, 0.0],
+            "propagators": [line, (0.0, 0.0, 2)],
+            "vertices": [["o0", "o1", "p0"], ["i0", "o2", "p1"], ["p1", "p0", "i1"]],
+            "permutations": [[0, 1, 2, 3, 4]],
+        }
+        for line in lines
+    ]
+
+
+UUX_BBXG = [2, -2, 5, -5, 21]
+
+
+def test_two_different_resonances_on_the_same_line_are_a_conflict():
+    """A Z and a Higgs both decaying to b b~: the union keeps the window of
+    the first one only."""
+    clustering = flavoured_clustering(
+        two_resonance_diagrams([(M_Z, W_Z, 23), (M_H, W_H, 25)]),
+        UUX_BBXG,
+        max_jet_flavor=4,
+    )
+    assert clustering.line_conflicts == [(0b01100, 23, 25)]
+
+
+def test_a_gluon_and_a_resonance_on_the_same_line_are_a_conflict():
+    """g* > b b~ against Z > b b~: set_mask_meta keeps the Z wherever it comes,
+    which makes the gluon splitting of the QCD diagram an electroweak decay."""
+    clustering = flavoured_clustering(
+        two_resonance_diagrams([(0.0, 0.0, 21), (M_Z, W_Z, 23)]),
+        UUX_BBXG,
+        max_jet_flavor=4,
+    )
+    assert clustering.line_conflicts == [(0b01100, 21, 23)]
+
+
+def test_a_jet_and_a_top_on_the_same_line_are_a_conflict():
+    """Two colour triplets of which only one is a merging jet."""
+    diagrams = two_quark_line_diagrams([(0.0, 0.0, 21)])
+    diagrams += [
+        dict(diagrams[0], propagators=[(M_T, 0.0, 6), (0.0, 0.0, 21)]),
+    ]
+    clustering = flavoured_clustering(diagrams, UD_UDG)
+    assert clustering.line_conflicts == [(0b10100, 2, 6)]
+
+
+def test_a_class_reports_the_conflicts_of_its_diagrams():
+    """The [amplicol] constructor finds the same conflicts from the lines of
+    its classes, each once."""
+    diagrams = two_quark_line_diagrams([(0.0, 0.0, 21), (M_Z, 0.0, 23)])
+    reference = flavoured_clustering(diagrams, UD_UDG).line_conflicts
+
+    def lines(exchanged):
+        # u* (legs 2, 4) and the t-channel line from beam 1 (legs 1, 3) and
+        # from beam 0 (legs 0, 2, 4)
+        return [
+            ms.ClusteringLine(0b10100, 2, 0.0, 0.0),
+            ms.ClusteringLine(0b01010, exchanged, 0.0, 0.0),
+            ms.ClusteringLine(0b10101, exchanged, 0.0, 0.0),
+        ]
+
+    conflicting = ms.ClusteringClass(UD_UDG, [lines(21), lines(23)])
+    clean = ms.ClusteringClass(UD_UDG, [lines(21)])
+    masses = [0.0] * 5
+    clustering = class_clustering([conflicting, conflicting, clean], [0, 1, 2], masses)
+    assert sorted(clustering.line_conflicts) == sorted(reference)
+    assert class_clustering([clean], [0], masses).line_conflicts == []
