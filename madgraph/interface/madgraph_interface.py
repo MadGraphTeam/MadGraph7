@@ -4800,10 +4800,17 @@ This implies that with decay chains:
                         "[%s] does not handle bound states (it would compute "
                         "the open heavy quarks): generate the process without "
                         "it." % backend)
+                before = (len(self._curr_amps), len(self._curr_proc_defs),
+                          list(aloha.npwave))
                 myprocdef = self.extract_process(line, proc_number=nb_proc)
                 set_process_gauge(myprocdef, self.process_gauge_tag())
                 if backend and self.procdef_has_onium(myprocdef):
-                    # (a spelling line_has_bound_state did not foresee)
+                    # (a spelling line_has_bound_state did not foresee): what
+                    # extract_process added is taken back, the combinations
+                    # of Fock states it re-added and their P waves
+                    del self._curr_amps[before[0]:]
+                    del self._curr_proc_defs[before[1]:]
+                    aloha.npwave = before[2]
                     raise self.InvalidCmd(
                         "[%s] does not handle bound states (it would compute "
                         "the open heavy quarks): generate the process without "
@@ -10141,12 +10148,27 @@ This implies that with decay chains:
 
     def line_has_bound_state(self, line):
         """True if a particle of the process line (without a decay chain) is
-        a bound state (has_fock_state), whatever the spacing around '@',
-        '/', '$' and '>': the process number and the orders after '@', and
-        the orders 'QCD=2', 'QED^2<=4', are not particles."""
+        a bound state (has_fock_state), read as _extract_process reads it:
+        whatever the spacing around '/', '$', '>' and '@'; the process number
+        '@N' is no particle, what follows it is (the orders aside); the
+        forbidden particles and s-channels after '/' and '$' are none; a
+        number is a pdg code ('020443' is 20443), a polarisation '{0}' is
+        not part of the name."""
 
-        particles = re.sub(r'[/$>]', ' ', line.split('@')[0]).split()
-        return self.has_fock_state([p for p in particles if '=' not in p])
+        line = re.sub(r"(?P<carac>\S)(?P<tag>[/,$>])(?P<carac2>\S)",
+                      r'\g<carac> \g<tag> \g<carac2>', line)
+        number = re.match(r"^(.+)@\s*(\d+)\s*(.*)$", line)
+        if number:
+            line = number.group(1) + ' ' + number.group(3)
+        particles = []
+        for token in re.split(r'[/$]', line)[0].split():
+            if token == '>' or re.search(r'[=<>!]', token):
+                continue    # '>' or an order 'QCD=2', 'QED^2<=4'
+            token = re.sub(r'\{[^{}]*\}$', '', token)
+            if re.match(r'^[+-]?\d+$', token):
+                token = str(int(token))
+            particles.append(token)
+        return self.has_fock_state(particles)
 
     def has_fock_state(self, args):
         """True if one of the process tokens names a Fock state or a bound-state

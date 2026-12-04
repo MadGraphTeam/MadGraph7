@@ -1438,7 +1438,11 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
                      'add process g g > g Jpsi(1|3S11)@3 [amplicol]',
                      'add process g g > g Jpsi@3 [amplicol]',
                      'add process g g > g Jpsi/z [amplicol]',
-                     'add process g g > g Jpsi$z [amplicol]'):
+                     'add process g g > g Jpsi$z [amplicol]',
+                     # a particle after '@N' is one; a pdg code with a
+                     # leading zero (chic1(1|3P11))
+                     'add process g g > g @3 Jpsi [amplicol]',
+                     'add process g g > g 020443 [amplicol]'):
             self.assertIn('[amplicol] does not handle bound states', self._refusal(line))
             self.assertEqual(len(cmd._curr_amps), 5)
             self.assertEqual(len(cmd._curr_proc_defs), before[1])
@@ -1448,6 +1452,21 @@ class TestFockExpansionKeepsTheLine(unittest.TestCase):
         self.assertFalse(cmd.line_has_bound_state('u u~ > t t~ QED^2<=4 @443'))
         self.assertTrue(cmd.line_has_bound_state('u u~ > 443 g'))
         self.assertTrue(cmd.line_has_bound_state('u u~ > g psi(2S)$$z'))
+        self.assertTrue(cmd.line_has_bound_state('g g > g @3 chic1(1|3P11){0} QCD=3'))
+        self.assertFalse(cmd.line_has_bound_state('u u~ > t t~ / Jpsi $ etac'))
+        # the parsed process is checked again, and what extract_process added
+        # (combinations of a bare label, P waves) is taken back
+        import aloha
+        counts = (len(cmd._curr_amps), len(cmd._curr_proc_defs))
+        cmd.line_has_bound_state = lambda line: False
+        try:
+            with misc.TMP_variable(aloha, 'npwave', [0]):
+                self.assertIn('[amplicol] does not handle bound states',
+                              self._refusal('add process g g > g Jpsi [amplicol]'))
+                self.assertEqual(aloha.npwave, [0])
+        finally:
+            del cmd.line_has_bound_state
+        self.assertEqual((len(cmd._curr_amps), len(cmd._curr_proc_defs)), counts)
 
     def _refusal(self, line):
         import madgraph
