@@ -13,7 +13,7 @@ These are their inputs:
 - on-shell mass and field renormalisation;
 - photon exchange only, generated as `... > l+ l- a / z h`.
 
-The decay LDME (`Block ldme_decay`) is 2 Nc |R(0)|^2/(4 pi) for the S wave and 2 Nc 3 |R'(0)|^2/(4 pi) for the P waves.
+The decay LDME (`Block ldme_decay`: an explicit entry, which overrides onia_decay's link to `Block ldme`) is 2 Nc |R(0)|^2/(4 pi) for the S wave and 2 Nc 3 |R'(0)|^2/(4 pi) for the P waves.
 
 The integral is Gamma = 1/(2M) int |M|^2 dPhi_3, written as an integral over the lepton-pair mass m12 and the lepton angle in the pair rest frame:
 - dPhi_3 = p* |p_a|/(64 pi^3 M m12) dm12^2 dcos(theta*);
