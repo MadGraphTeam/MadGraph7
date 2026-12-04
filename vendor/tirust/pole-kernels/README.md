@@ -7,7 +7,7 @@ origin separation belongs to TIRust's tensor executor; these scalar outputs are
 the total poles, including the cancellation in a scaleless bubble.
 
 The committed Rust kernels are generated from oneloopmaster revision
-`cb60f3dd425710ff10729fe6f68c21620b7cbf55`, the revision TIRust `adb16fc` uses,
+`cb60f3dd425710ff10729fe6f68c21620b7cbf55`, the revision TIRust `e4f03f1` uses,
 with Symbolica community `d0424f9e414d3007889f8a98b404a1b1a91b37a7`. They are
 byte-identical to the generations from `fb2e118b23bbd479bd2ac4fdda38df67b03ba162`
 (TIRust `cfa617f`) and `870387c945f255b3b3536d8d6d753c1bdf53110e` (TIRust

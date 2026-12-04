@@ -1,11 +1,11 @@
 {
-  "patch_sha256": "832fd0288b32f292e4bce4516bc3a5764f316c1c8242037d0d7797de0cf1f0b3",
+  "patch_sha256": "f029eaf2be742cd8d1fae377b26ef81b9c1aeb871dba81a2d7a0a4dcbab94c21",
   "schema_version": 1,
   "source_sha256": {
     "Cargo.toml": "619d2a79d3bef9c78dd6382ad4c71e7c174f0fc474ce75c799bddf74bc5c4aa0",
     "crates/iregi-rust/Cargo.toml": "808ff0490e21a1c57a87c95da116dc1f3d506cfb2a1ba2b4cfee0853cd0abc3a",
     "crates/iregi-rust/src/direct.rs": "b8bf9d2f37e108f0eaa241443e78211bad6725d03f12fb8d539998bf8d0ef573",
-    "crates/iregi-rust/src/direct/exec.rs": "83ccebc61c45320fdf061e17d6c7faaaa2f58dcd8d50e7aea422fdd7a787b385",
+    "crates/iregi-rust/src/direct/exec.rs": "dcbe0de6ad69b7a63d6743c204a14fabc90488fb968b100291ae2036cf5f6085",
     "crates/iregi-rust/src/direct/exec/gram.rs": "fe0c7f4d86c7f614ad39774e227b9d81206677247a5c637110c14ed96f8aa218",
     "crates/iregi-rust/src/direct/numeric.rs": "0feb6f68132abd23bcb93708cf3e7769d2bf261138c8fbe474cbc153627cb57e",
     "crates/iregi-rust/src/direct/poles.rs": null,
@@ -13,5 +13,5 @@
     "crates/iregi-rust/src/license.rs": "6717a4497428f4964abdf973417ce4cbfa512f25f11dd1d1be0ec496cd181c40",
     "crates/iregi-rust/tests/pole_only.rs": null
   },
-  "upstream_revision": "adb16fc216a3cfbaa844738c3a25de58efea48ed"
+  "upstream_revision": "e4f03f1b015532e1ce763509f7be909dc26cdfd3"
 }
