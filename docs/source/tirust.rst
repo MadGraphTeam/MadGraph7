@@ -131,8 +131,8 @@ counters; its timed internal routes remain unknown. Bridge counters also do
 not cover coefficients reused by Fortran caches.
 
 ``LOCAL_FINAL_VALIDATION_TODO.md`` in the benchmark workspace (see
-``docs/tirust-benchmarks.md``) gives the exact current paired full-amplitude
-acceptance workflow with natural stability/rescue.
+``docs/tirust-benchmarks.md``) describes an optional paired full-amplitude
+timing with natural stability/rescue. It is not a merge condition.
 Its measurements and initialization remain separate from stock profiling.
 
 Poles-only diagnostics
@@ -177,3 +177,17 @@ instructions are distributed as a release bundle, described in
 places them in the ignored workspace ``docs/benchmarkfolder``. The prior
 NinjaRS study is described in ``doc/ninjars-benchmarks.md``. A benchmark report
 marked incomplete is not a completed numerical or performance qualification.
+
+Known issues
+------------
+
+Nearly collinear high-energy legs (`huashengshao/TIRust#66
+<https://github.com/huashengshao/TIRust/issues/66>`_): a rank-2 or rank-3
+triangle with two lightlike legs of energy W at a small angle loses about
+u (W/Q)² in binary64, where Q² is the small invariant of the leg pair and u
+the unit roundoff. Neither the Gram gate nor MadLoop's same-frame stability
+check sees this loss. At TIRust pin ``1c130a81``, ``e+ e- > mu+ mu- a a``
+with a nearly collinear photon pair is accepted in DP (``213``) while up to
+2.1e-4 off with ``MLStabThres=1e-6``. Setting ``NRotations_DP`` to ``1``
+catches these points and rescues them in QP, at about 1.7 to 1.9 times
+TIRust's time per point. ``docs/tirust.md`` gives the measurements.
