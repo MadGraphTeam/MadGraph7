@@ -452,6 +452,123 @@ class TestCppDialect(unittest.TestCase):
             self.AMPLITUDE, [FakeAmp(1, args)], gauge='U', amp_splt=False)
         self.assertNotIn('iflavor', plain)
 
+    def test_a_masked_wavefunction_tag_gives_the_guard(self):
+        """An internal wavefunction only some merged flavours need carries
+        their mask on a //HRWF tag after the call: each copy is the call with
+        the tag dropped, and the guard the plain calls use is the opening of
+        the block the copies share; one without a tag is the call alone, with
+        no guard, as before."""
+
+        class FakeWav(object):
+            def __init__(self, args):
+                self.args = args
+
+        args = self.dialect.arguments(self.CURRENT)
+        plain = self.dialect.render_internal(self.CURRENT, FakeWav(args))
+        self.assertEqual(plain, self.CURRENT)
+        self.assertIsNone(self.dialect.internal_guard(self.CURRENT))
+        self.assertIsNone(hel_recycle.Dialect().internal_guard(self.CURRENT))
+        line = self.CURRENT + ' //HRWF flv=0xa88'
+        self.assertEqual(self.dialect.render_internal(line, FakeWav(args)),
+                         self.CURRENT)
+        self.assertEqual(self.dialect.internal_guard(line),
+                         'if( ( 0xa88ULL >> iflavor ) & 0x1ULL ) {')
+        # the arguments of the copy, not those of the original line
+        copy = list(args)
+        copy[0] = 'aloha_obj[9]'
+        self.assertIn('( aloha_obj[9],', self.dialect.render_internal(line, FakeWav(copy)))
+        # a mask of several words keeps its words
+        mask = (1 << 3) | (1 << 70)
+        text = hel_recycle.CppDialect.flavour_mask_text(mask, 2)
+        self.assertEqual(self.dialect.internal_guard(self.CURRENT + ' //HRWF flv=' + text),
+                         hel_recycle.CppDialect.flavour_guard(mask, 2))
+
+    def test_the_copies_of_a_masked_wavefunction_share_one_guard(self):
+        """Recycled, the copies of a masked current go in ONE block, as the
+        copies of a masked amplitude do: a guard per copy made each copy three
+        statements, which counts against hel_recycling_max and the chunk
+        sizes. Two neighbouring calls with the same mask keep a block each."""
+        calls = [
+            '      ixxxxx<M_ACCESS, W_ACCESS>( momenta, 0., cHel[ihel][0], +1,'
+            ' cFlavors[iflavor][0], aloha_obj[0], 0 );',
+            '      oxxxxx<M_ACCESS, W_ACCESS>( momenta, 0., cHel[ihel][1], -1,'
+            ' cFlavors[iflavor][1], aloha_obj[1], 1 );',
+            '      vxxxxx<M_ACCESS, W_ACCESS>( momenta, 0., cHel[ihel][2], +1,'
+            ' aloha_obj[2], 2 );',
+            '      FFV1_2<W_ACCESS, CD_ACCESS>( aloha_obj[0], aloha_obj[2], COUPs[0],'
+            ' 1.0, 0., 0., aloha_obj[3] ); //HRWF flv=0x5',
+            '      FFV1_1<W_ACCESS, CD_ACCESS>( aloha_obj[1], aloha_obj[2], COUPs[0],'
+            ' 1.0, 0., 0., aloha_obj[4] ); //HRWF flv=0x5',
+            '      FFV1_0<W_ACCESS, A_ACCESS, CD_ACCESS>( aloha_obj[3], aloha_obj[1],'
+            ' aloha_obj[2], COUPs[0], 1.0, &amp_fp[0] ); //HRAMP 1 2,2,3 flv=0x1',
+            '//HRFOLD 1', 'jamp_sv[0] += amp_sv[0];', '//HRENDFOLD',
+            '      FFV1_0<W_ACCESS, A_ACCESS, CD_ACCESS>( aloha_obj[0], aloha_obj[4],'
+            ' aloha_obj[2], COUPs[0], 1.0, &amp_fp[0] ); //HRAMP 2 2,2,3 flv=0x4',
+            '//HRFOLD 2', 'jamp_sv[0] += amp_sv[0];', '//HRENDFOLD']
+        hels = [(a, b, c) for a in (-1, 1) for b in (-1, 1) for c in (-1, 1)]
+        tmpdir = tempfile.mkdtemp()
+        try:
+            orig, tmpl, out = [os.path.join(tmpdir, name)
+                               for name in ('orig.cc', 'tmpl.cc', 'out.cc')]
+            with open(orig, 'w') as fsock:
+                fsock.write('\n'.join(calls) + '\n')
+            with open(tmpl, 'w') as fsock:
+                fsock.write('${helicity_lines}\n//CALLS\n${helas_calls}\n')
+            recycler = hel_recycle.HelicityRecycler(
+                [str(i) for i in range(1, len(hels) + 1)], [], [],
+                dialect=hel_recycle.CppDialect())
+            recycler.hel_filt = True
+            recycler.amp_splt = False
+            recycler.amp_filt = True
+            recycler.set_input(orig)
+            recycler.set_output(out)
+            recycler.set_template(tmpl)
+            recycler.set_helicity_table(hels)
+            recycler.generate_output_file()
+            with open(out) as fsock:
+                text = fsock.read().split('//CALLS', 1)[1]
+        finally:
+            shutil.rmtree(tmpdir)
+        lines = [line.strip() for line in text.split('\n') if line.strip()]
+        guard = 'if( ( 0x5ULL >> iflavor ) & 0x1ULL ) {'
+        # one block per call, each holding its four copies (two helicities of
+        # each of its two inputs)
+        self.assertEqual(lines.count(guard), 2)
+        for name in ('FFV1_2', 'FFV1_1'):
+            first = [i for i, line in enumerate(lines) if line.startswith(name)]
+            self.assertEqual(len(first), 4)
+            self.assertEqual(lines[first[0] - 1], guard)
+            self.assertEqual(first, list(range(first[0], first[0] + 4)))
+            self.assertTrue(lines[first[-1] + 1].startswith('}'))
+        self.assertNotIn('HRWF', text)
+        self.assertEqual(text.count('{'), text.count('}'))
+
+    def test_join_calls_leaves_no_empty_block(self):
+        """The block of a guarded call opens at its first surviving copy and
+        closes after its last one: pruned copies at either end do not leave a
+        brace unmatched, and a call none of whose copies survived leaves no
+        block at all."""
+
+        class FakeObj(object):
+            def __init__(self, line, nb_used, guard):
+                self.line, self.nb_used, self.guard = line, nb_used, guard
+
+        recycler = hel_recycle.HelicityRecycler(['1'], dialect=hel_recycle.CppDialect())
+        guard_a = (1, 'if( a ) {')
+        guard_b = (2, 'if( b ) {')
+        objs = [FakeObj('  x0;', 1, None),
+                FakeObj('  a0;', 0, guard_a), FakeObj('  a1;', 2, guard_a),
+                FakeObj('  a2;', 1, guard_a), FakeObj('  a3;', 0, guard_a),
+                FakeObj('  b0;', 0, guard_b), FakeObj('  b1;', 0, guard_b),
+                FakeObj('  x1;', 1, None)]
+        self.assertEqual(recycler.join_calls(objs).split('\n'),
+                         ['  x0; // count 1',
+                          '  if( a ) {',
+                          '    a1; // count 2',
+                          '    a2; // count 1',
+                          '  }',
+                          '  x1; // count 1'])
+
     def test_a_mask_of_more_than_64_flavour_groups_is_several_words(self):
         """A subprocess of more than 64 flavour groups (p p > j j j j QCD=0:
         116 in q q~ > q q q~ q~) has masks of several 64-bit words: the tag

@@ -7,7 +7,11 @@ import sys
 import tempfile
 import unittest
 
+from madgraph.various.misc import detect_cpp_std_lib_dependence
 from tests.unit_tests.fks.test_momentum_maps import ROOT, TEMPLATE, fortran_routine
+
+# fjcore and its MadFKS interface, built into lib/libfjcore.a by Source
+FJCORE = ROOT / 'Template/NLO/Source/FJCORE'
 
 
 @unittest.skipUnless(shutil.which('gfortran') and shutil.which('g++'),
@@ -38,8 +42,8 @@ class TestMCBornCuts(unittest.TestCase):
             # process would, without needing a generated W+2j process in CI.
             commands = [
                 ['g++', '-O1', '-std=c++11', '-c',
-                 str(TEMPLATE / 'fastjetfortran_madfks_core.cc'),
-                 str(TEMPLATE / 'fjcore.cc')],
+                 str(FJCORE / 'fastjetfortran_madfks_core.cc'),
+                 str(FJCORE / 'fjcore.cc')],
                 ['gfortran', str(TEMPLATE.parent / 'Source/timing.f'), '-O2', '-fcheck=all', '-fbacktrace',
                  '-ffunction-sections', '-fdata-sections',
                  '-Wl,-dead_strip' if sys.platform == 'darwin' else '-Wl,--gc-sections',
@@ -54,7 +58,9 @@ class TestMCBornCuts(unittest.TestCase):
                  str(work / 'cuts.f'),
                  str(ROOT / 'tests/input_files/check_mc_born_cuts.f90'),
                  str(TEMPLATE / 'fastjet_wrapper.f'),
-                 'fastjetfortran_madfks_core.o', 'fjcore.o', '-lstdc++',
+                 'fastjetfortran_madfks_core.o', 'fjcore.o',
+                 # the C++ library of g++ (libc++ where it is clang, as on macOS)
+                 detect_cpp_std_lib_dependence('g++'),
                  '-o', str(executable)],
                 [str(executable)],
             ]

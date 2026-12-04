@@ -12,7 +12,7 @@ namespace madmatrix
 {
   // Squared propagator mass m2 = M^2 - i M W at denom precision: real mass and width, or complex mass (CMS).
   inline __host__ __device__
-  cxtype_denom mass2( fptype M, fptype W )
+  cxtype_denom mass2( fptype_denom M, fptype_denom W )
   {
     const fptype_denom m = M;
     return cxtype_denom( m * m, -( m * static_cast<fptype_denom>( W ) ) );
@@ -58,7 +58,7 @@ namespace madmatrix
   inline __host__ __device__
   cxtype_amp_sv virtuality_sum2( const fptype_denom_sv P[4],
                                const fptype_momenta_sv a[4], const fptype_momenta_sv b[4],
-                               fptype M, fptype W, fptype_denom sign_a, fptype_denom sign_b,
+                               fptype_denom M, fptype_denom W, fptype_denom sign_a, fptype_denom sign_b,
                                bool timelike_only = false )
   {
     const cxtype_amp_sv ordinary = timelike_only ? virtuality_timelike( P, mass2( M, W ) )
@@ -76,7 +76,7 @@ namespace madmatrix
   inline __host__ __device__
   cxtype_amp_sv denom_sum2( fptype ccoeff, const C& coup, const fptype_denom_sv P[4],
                           const fptype_momenta_sv a[4], const fptype_momenta_sv b[4],
-                          fptype M, fptype W, fptype_denom sign_a, fptype_denom sign_b,
+                          fptype_denom M, fptype_denom W, fptype_denom sign_a, fptype_denom sign_b,
                                bool timelike_only = false )
   {
     return static_cast<fptype_amp>( ccoeff ) * coup / virtuality_sum2( P, a, b, M, W, sign_a, sign_b, timelike_only );
@@ -85,7 +85,7 @@ namespace madmatrix
   inline __host__ __device__
   cxtype_amp_sv denom_sum2( const fptype_denom_sv P[4],
                           const fptype_momenta_sv a[4], const fptype_momenta_sv b[4],
-                          fptype M, fptype W, fptype_denom sign_a, fptype_denom sign_b,
+                          fptype_denom M, fptype_denom W, fptype_denom sign_a, fptype_denom sign_b,
                                bool timelike_only = false )
   {
     return fptype_amp( 1 ) / virtuality_sum2( P, a, b, M, W, sign_a, sign_b, timelike_only );
@@ -102,13 +102,13 @@ namespace madmatrix
   // The same two, the width kept on the timelike lanes only (virtuality_timelike)
   template<typename C>
   inline __host__ __device__
-  cxtype_amp_sv denom_timelike( fptype ccoeff, const C& coup, const fptype_denom_sv P[4], fptype M, fptype W )
+  cxtype_amp_sv denom_timelike( fptype ccoeff, const C& coup, const fptype_denom_sv P[4], fptype_denom M, fptype_denom W )
   {
     return static_cast<fptype_amp>( ccoeff ) * coup / virtuality_timelike( P, mass2( M, W ) );
   }
 
   inline __host__ __device__
-  cxtype_amp_sv denom_timelike( const fptype_denom_sv P[4], fptype M, fptype W )
+  cxtype_amp_sv denom_timelike( const fptype_denom_sv P[4], fptype_denom M, fptype_denom W )
   {
     return fptype_amp( 1 ) / virtuality_timelike( P, mass2( M, W ) );
   }

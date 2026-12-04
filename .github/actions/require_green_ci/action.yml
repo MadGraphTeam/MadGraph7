@@ -1,11 +1,13 @@
 name: Require green CI
 description: >
   Poll until a set of required push-triggered workflows are green for a given
-  commit, or fail if any of them failed/were cancelled (or never ran, unless
-  absent_is_failure is 'false'). Extracted from release.yml's require_green_ci
-  job so release.yml and the docs workflow share one gate implementation.
+  commit, or fail if any of them failed (or were cancelled / never ran, unless
+  redispatch_ref lets the gate re-run those itself). Extracted from
+  release.yml's require_green_ci job.
   The calling job needs `permissions: actions: read` (and the default
-  GITHUB_TOKEN's repo scope) for the `gh api` calls below to see workflow runs.
+  GITHUB_TOKEN's repo scope) for the REST calls in require_green_ci.py to see
+  workflow runs, and `actions: write` as well when redispatch_ref is set.
+  Needs only python3 on the runner.
 
 inputs:
   required_workflows:
@@ -28,8 +30,19 @@ inputs:
       required workflow (e.g. a release tag on main). 'false': a workflow that
       never ran is treated as passing -- use this when some required workflows
       have `paths:` filters and an ordinary commit may legitimately not
-      trigger them.
+      trigger them. Ignored for workflows the gate re-dispatches.
     default: 'true'
+  redispatch_ref:
+    description: >
+      Empty (default): a cancelled or missing run fails the gate. Otherwise a
+      ref that points at `sha` (a release tag): a required workflow whose
+      push run on `branch` was cancelled -- typically superseded by the next
+      merge, since every suite's concurrency group is keyed on the branch --
+      or never ran is started once more with workflow_dispatch on this ref.
+      That run's concurrency group is keyed on the tag, so later merges to
+      `branch` cannot cancel it, and a green dispatch run for `sha` on this ref
+      counts as green. A *failed* run is never re-dispatched.
+    default: ''
   poll_timeout_minutes:
     default: '330'
   poll_interval_seconds:
@@ -47,62 +60,9 @@ runs:
         BRANCH: ${{ inputs.branch }}
         REQUIRED: ${{ inputs.required_workflows }}
         ABSENT_IS_FAILURE: ${{ inputs.absent_is_failure }}
+        REDISPATCH_REF: ${{ inputs.redispatch_ref }}
         POLL_TIMEOUT_MINUTES: ${{ inputs.poll_timeout_minutes }}
         POLL_INTERVAL_SECONDS: ${{ inputs.poll_interval_seconds }}
-      run: |
-        set -uo pipefail
-
-        deadline=$(( $(date +%s) + POLL_TIMEOUT_MINUTES * 60 ))
-        while :; do
-          runs=$(gh api --paginate \
-            "repos/$REPO/actions/runs?head_sha=$SHA&event=push&branch=$BRANCH&per_page=100" \
-            --jq '.workflow_runs[]' | jq -s '.')
-
-          pending=0 bad=0 total=0 summary=""
-          while IFS= read -r wf; do
-            [ -n "$wf" ] || continue
-            total=$((total + 1))
-            # The same commit can have several runs of one workflow (a re-run
-            # of the merge, say), so take the newest; run ids are monotonic.
-            read -r status conclusion url <<<"$(jq -r --arg p "$wf" '
-              [.[] | select(.path == $p)] | sort_by(.id) | last
-              | if . == null then "absent - -"
-                else "\(.status) \(.conclusion // "-") \(.html_url)" end' <<<"$runs")"
-
-            case "$status:$conclusion" in
-              completed:success) state="ok" ;;
-              absent:*)
-                if [ "$ABSENT_IS_FAILURE" = "true" ]; then
-                  state="never ran"; bad=$((bad + 1))
-                else
-                  state="not triggered"
-                fi
-                ;;
-              completed:*)       state="$conclusion"; bad=$((bad + 1)) ;;
-              *)                 state="$status"; pending=$((pending + 1)) ;;
-            esac
-            summary+="  $(printf '%-12s' "$state") ${wf##*/}  ${url}"$'\n'
-          done <<<"$REQUIRED"
-
-          # A failed or cancelled run will not become green by waiting.
-          if [ "$bad" -gt 0 ]; then
-            printf '%s' "$summary"
-            echo "::error::$BRANCH's CI for $SHA is not green -- $bad required workflow(s) failed, were cancelled, or never ran."
-            exit 1
-          fi
-
-          if [ "$pending" -eq 0 ]; then
-            printf '%s' "$summary"
-            echo "$BRANCH's CI for $SHA is green across all $total required workflows."
-            break
-          fi
-
-          if [ "$(date +%s)" -ge "$deadline" ]; then
-            printf '%s' "$summary"
-            echo "::error::timed out after ${POLL_TIMEOUT_MINUTES}m waiting for $pending workflow(s) on $SHA."
-            exit 1
-          fi
-
-          echo "waiting on $pending workflow(s) for $SHA..."
-          sleep "$POLL_INTERVAL_SECONDS"
-        done
+      # Standard-library Python (no gh/jq), so it also runs on the self-hosted
+      # alma10 machines.
+      run: python3 "$GITHUB_ACTION_PATH/require_green_ci.py"
