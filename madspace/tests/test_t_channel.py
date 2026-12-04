@@ -254,6 +254,30 @@ def test_t_channel_chain_inverse_precision():
 
 
 @pytest.mark.parametrize(
+    "masses",
+    [[0.0, 0.0, 0.0, 0.0], [173.0, 173.0, 0.0, 0.0]],
+    ids=["massless", "t tbar g g"],
+)
+def test_chili_inverse_precision(masses):
+    """The inverse of Chili gives back its random numbers to near their
+    rounding. The rapidities come from E + |p_z| = m_T e^|y| with the given
+    masses, since E - |p_z| cancels for a particle along the beam (with
+    (E + p_z) / (E - p_z) the random numbers of the rapidities of massless
+    particles were off by up to 2e-5)."""
+    n = 20000
+    mapping = ms.ChiliMapping(4, [math.inf] * 4, [0.0] * 4)
+    r = rand((n, 10), generator=generator(3))
+    conditions = [torch.full((n,), 1000.0)] + [torch.full((n,), m) for m in masses]
+    *momenta, det = mapping.map_forward(
+        [r[:, i].contiguous() for i in range(10)], conditions
+    )
+    out = mapping.map_inverse(momenta, conditions)
+    r_inv = torch.stack(out[:10], dim=1)
+    ok = det > 0
+    assert torch.max(torch.abs(r_inv - r)[ok]) < 1e-11
+
+
+@pytest.mark.parametrize(
     "particle_count",
     [2, 3, 4, 5],
     ids=["2 particles", "3 particles", "4 particles", "5 particles"],
