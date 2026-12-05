@@ -19,8 +19,12 @@ class TestTIRustBenchmark(unittest.TestCase):
         self.directory = Path(self.temporary.name)
         self.report_patch = patch.object(benchmark, "REPORT", self.directory)
         self.report_patch.start()
+        # CI checks out main at depth 1, without BASELINE_REVISION's commit.
+        self.epoch_patch = patch.object(benchmark, "revision_date_epoch", return_value=1700000000)
+        self.revision_date_epoch = self.epoch_patch.start()
 
     def tearDown(self):
+        self.epoch_patch.stop()
         self.report_patch.stop()
         self.temporary.cleanup()
 
@@ -39,6 +43,8 @@ class TestTIRustBenchmark(unittest.TestCase):
 
     def test_missing_data_stays_pending(self):
         summary = benchmark.summarize(self.config())
+        self.revision_date_epoch.assert_called_once_with(benchmark.BASELINE_REVISION)
+        self.assertEqual(summary["source_date_epoch"], 1700000000)
         self.assertFalse(summary["gate"]["complete"])
         self.assertFalse(summary["gate"]["passed"])
         self.assertEqual(len(summary["gate"]["pending_cases"]), 8)

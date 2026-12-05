@@ -67,22 +67,42 @@ def fragments(source):
             "latch_common": common, "automatic_policy": policy}
 
 
+def density_declared_only_in_density_mode(source):
+    """The template declares PS_ROTATED only inside ## if(UseDensity)."""
+    declarations = [m.start() for m in re.finditer(r"(?m)^ +LOGICAL PS_ROTATED$", source)]
+    require(len(declarations) == 1, "PS_ROTATED declaration differs")
+    opened = source.rfind("\n## if(UseDensity) {\n", 0, declarations[0])
+    require(opened >= 0 and "\n## }" not in source[opened:declarations[0]],
+            "PS_ROTATED is declared outside density mode")
+
+
 def conditional(source, available):
-    """Render only the actual NinjaRS availability conditional, fail closed."""
+    """Render only the actual NinjaRS availability and density conditionals, fail closed.
+
+    The stub is a default output: UseDensity is false (no `output ... density`)
+    and the stub declares no PS_ROTATED. A density branch may only set
+    PS_ROTATED, which the template declares only in density mode."""
     result, stack, active = [], [], True
     for line in source.splitlines():
         if line.startswith("## if(ninjars_available)"):
-            stack.append((active, available))
+            stack.append((active, available, False))
             active = active and available
+        elif line == "## if(UseDensity) {":
+            stack.append((active, False, True))
+            active = False
         elif line == "## } else {":
             require(bool(stack), "Unmatched template else")
-            parent, selected = stack[-1]
+            parent, selected, _ = stack[-1]
+            stack[-1] = (parent, selected, False)
             active = parent and not selected
         elif line == "## }":
             require(bool(stack), "Unmatched template end")
             active = stack.pop()[0]
         elif line.startswith("##"):
             raise ValueError("Unexpected conditional in extracted source: " + line)
+        elif any(density for _, _, density in stack):
+            require(re.fullmatch(r"\s*PS_ROTATED=\.(TRUE|FALSE)\.", line) is not None,
+                    "Density branch does more than set PS_ROTATED: " + line)
         elif active:
             result.append(line)
     require(not stack, "Unclosed template conditional")
@@ -304,6 +324,8 @@ MAIN = """
 
 def render(source, available):
     parts = fragments(source)
+    if any("## if(UseDensity) {" in parts[name] for name in ("public_wrapper", "automatic_policy")):
+        density_declared_only_in_density_mode(source)
     substitutions = {"proc_prefix": "P_", "nexternal": 2, "real_dp_format": "REAL*8"}
     wrapper = conditional(parts["public_wrapper"], available) % substitutions
     common = parts["latch_common"] % substitutions
