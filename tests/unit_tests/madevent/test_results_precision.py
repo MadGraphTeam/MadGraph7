@@ -139,19 +139,16 @@ class TestResultsPrecision(unittest.TestCase):
       double precision tmean,tsigma,twgt,trmean,maxwgt,th_maxwgt
       double precision xmean(99),xsigma(99),xeff(99),xwmax(99)
       double precision xrmean(99)
-      read(*,*) icor
+      read(*,*) icor,kevent,nw,th_nunwgt
       tmean=0.2403133123456789d0
       trmean=-tmean
       tsigma=1.061234567890123d-6
       twgt=4.567890123456789d-8
       maxwgt=5.678901234567891d101
       th_maxwgt=6.789012345678912d-101
-      kevent=12345
-      nw=600
       cur_it=2
       itsum=1
       nun=500
-      th_nunwgt=450
       xmean(1)=tmean
       xsigma(1)=tsigma
       xeff(1)=0.1234567890123456d0
@@ -187,11 +184,16 @@ class TestResultsPrecision(unittest.TestCase):
             return float(subprocess.check_output([str(self.path / 'reader')],
                          cwd=self.path, text=True))
 
-        for icor in (0, 1):
-            subprocess.run([str(self.path / 'writer')], input=str(icor),
+        # Nine-digit counts must stay separated from the preceding real,
+        # since every reader splits on blanks.
+        for icor, counts in ((0, (12345, 600, 450)), (1, (12345, 600, 450)),
+                             (0, (123456789, 987654321, 999999999))):
+            subprocess.run([str(self.path / 'writer')],
+                           input='%i %i %i %i' % ((icor,) + counts),
                            cwd=self.path, text=True, check=True, capture_output=True)
             result = sum_html.OneResult('G1')
             result.read_results(str(self.path / 'results.dat'))
+            self.assertEqual((result.nevents, result.nw, result.th_nunwgt), counts)
             self.assertPrecision(result.axsec, 0.2403133123456789, 3e-15)
             self.assertPrecision(result.xsec, -0.2403133123456789, 3e-15)
             self.assertPrecision(result.xerrc if icor else result.xerru,
@@ -211,6 +213,22 @@ class TestResultsPrecision(unittest.TestCase):
         for invalid in ('', 'bad record\n', '0.24 0.001 0.0\n'):
             (self.path / 'results.dat').write_text(invalid)
             self.assertEqual(read_weight(), -2.)
+
+    def test_banner_init_rewriters_keep_precision(self):
+        """Rescaling <init> (bias module, unweighting, run merging) keeps 11 digits."""
+        xsec, xerr, xmax = 0.2403171939533431, 4.304912129567863e-6, 7.890123456789123e-8
+        init = ('    11 -11 1.200000e+02 1.200000e+02 0 0 0 0 3 1\n'
+                '%.10e %.10e %.10e 1\n' % (xsec, xerr, xmax))
+        rescaled = banner.Banner()
+        rescaled['init'] = init
+        rescaled.scale_init_cross(0.5)
+        modified = banner.Banner()
+        modified['init'] = init
+        modified.modify_init_cross({1: 2 * xsec})
+        for card, factor in ((rescaled, 0.5), (modified, 2.)):
+            fields = card['init'].splitlines()[1].split()
+            for text, value in zip(fields[:3], (xsec, xerr, xmax)):
+                self.assertPrecision(float(text), factor * value, 1e-10)
 
     def test_gridpack_chopper_reads_whole_cross_section(self):
         perl = shutil.which('perl')

@@ -240,7 +240,7 @@ class Banner(dict):
                 break
             pid = int(pid)
             
-            line = "   %+13.7e %+13.7e %+13.7e %i" % \
+            line = "   %+.10e %+.10e %+.10e %i" % \
                 (ratio*float(xsec), ratio* float(xerr), ratio*float(xmax), pid)
             new_data.append(line)
         self['init'] = '\n'.join(new_data)
@@ -388,7 +388,7 @@ class Banner(dict):
                 ratio = 0
             xerr = error[pid] if error is not None else ratio*float(xerr)
             xmax = xmaxup if xmaxup is not None else ratio*float(xmax)
-            line = "   %+13.7e %+13.7e %+13.7e %i" % \
+            line = "   %+.10e %+.10e %+.10e %i" % \
                 (float(cross[pid]), xerr, xmax, pid)
             new_data.append(line)
         self['init'] = '\n'.join(new_data)
