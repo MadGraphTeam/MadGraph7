@@ -313,7 +313,7 @@ namespace madmatrix
   inline bool_v
   fpsignbit( const fptype_v& v )
   {
-    return v < 0; // -0.0 not negative, as std::signbit under -ffast-math: no 0/0 in helas at pp == 0
+    return v < 0; // -0.0 not negative, no 0/0 in helas at pp == 0. Scalar std::signbit differs without -ffast-math.
   }
 
   //--------------------------------------------------------------------------
