@@ -40,7 +40,10 @@ builds coexist::
 The flags are ``-O3 -std=c++20 -ffast-math`` (``OPTFLAGS`` for the optimisation
 level); the compiler is ``CXX`` (``c++`` by default). ``dd`` builds use
 ``-fno-fast-math -ffp-contract=off`` instead of ``-ffast-math``, and are not
-supported with ``nvc++``.
+supported with ``nvc++``. On x86-64, ``dd`` builds for ``scalar`` and
+``simd_128`` add ``-mfma`` if the build host has FMA3 (``scalar`` also gets
+``-fno-tree-vectorize``), otherwise they call the exact but slower libm ``fma``.
+Such a binary needs FMA3 on the machine that runs it too.
 
 Helicity recycling
 ------------------
