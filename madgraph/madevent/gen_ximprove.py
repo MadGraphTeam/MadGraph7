@@ -1051,12 +1051,7 @@ For offline investigation, the problematic discarded events are stored in:
             luminosity = nunwgt/cross
             
         #format the results.dat
-        def fstr(nb):
-            data = '%E' % nb
-            nb, power = data.split('E')
-            nb = float(nb) /10
-            power = int(power) + 1
-            return '%.5fE%+03i' %(nb,power)
+        fstr = sum_html.format_result
         line = '%s %s %s %i %i %i %i %s %s %s %s 0.0 0\n' % \
             (fstr(cross), fstr(error*cross), fstr(error*cross), 
              nevents, nw, maxit,nunwgt,
@@ -2321,12 +2316,7 @@ class gen_ximprove_share(gen_ximprove, gensym):
             luminosity = nunwgt/cross
                       
         #format the results.dat
-        def fstr(nb):
-            data = '%E' % nb
-            nb, power = data.split('E')
-            nb = float(nb) /10
-            power = int(power) + 1
-            return '%.5fE%+03i' %(nb,power)
+        fstr = sum_html.format_result
         line = '%s %s %s %i %i %i %i %s %s %s 0.0 0.0 0\n' % \
             (fstr(cross), fstr(error*cross), fstr(error*cross), 
              nevents, nw, maxit,nunwgt,

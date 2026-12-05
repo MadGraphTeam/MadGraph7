@@ -1833,7 +1833,7 @@ class MultiEventFile(EventFile):
                 % misc.get_pkg_info()['version']
         
         # cross_information:
-        cross_info = "%(cross)e %(error)e %(wgt)e %(id)i"
+        cross_info = "%(cross).10e %(error).10e %(wgt).10e %(id)i"
         init_information["cross_info"] = []
         for id in grouped_cross:
             conv = {"id": int(id), "cross": grouped_cross[id], "error": math.sqrt(grouped_error[id]),

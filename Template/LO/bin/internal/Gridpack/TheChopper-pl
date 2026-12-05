@@ -71,8 +71,7 @@
     foreach $arg (@all_Pdirs) {
     chdir("$arg");
     open(RES,"<default_results.dat")  or die "Could not read default_results.dat\n";
-    my $buff;
-    my $number_read = read(RES,$buff,12);
+    my ($buff) = split(" ", scalar <RES>);
     print "$arg has xsec $buff\n";
     $all{$arg} .= $buff;
     $xsec = $xsec + $buff;
