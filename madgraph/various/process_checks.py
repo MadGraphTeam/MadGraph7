@@ -5929,15 +5929,25 @@ def check_language(process_definition, param_card=None, options=None,
 # check_precision
 #===============================================================================
 # The floating point modes of the madmatrix build (madmatrix.mk FPTYPE letters)
-# that 'check precision' compares against FPTYPE=d. dd is the more precise of
-# the two, so it is the reference there: its error is the one of FPTYPE=d.
+# that 'check precision' compares against FPTYPE=d, and d itself, compared
+# against the double-double build (FPTYPE=dd).
 PRECISION_MODES = {
     'm': 'color32: double precision amplitudes, single precision colour algebra',
     'f': 'all32: single precision everywhere',
     'v': 'denom64: single precision amplitudes, double precision momenta and denominators',
-    'dd': 'doubledouble: double-double reference, the error is the one of FPTYPE=d',
+    'd': 'all64: double precision everywhere, against double-double (FPTYPE=dd)',
 }
-PRECISION_REFERENCE_MODES = ('dd',)
+# Modes whose reference is not FPTYPE=d, with the build that is.
+PRECISION_REFERENCE = {'d': 'dd'}
+
+
+def precision_comparison(modes):
+    """'FPTYPE=m,v vs FPTYPE=d' and/or 'FPTYPE=d vs FPTYPE=dd' for *modes*."""
+    against_d = [mode for mode in modes if mode not in PRECISION_REFERENCE]
+    parts = ['FPTYPE=%s vs FPTYPE=d' % ','.join(against_d)] if against_d else []
+    parts += ['FPTYPE=%s vs FPTYPE=%s' % (mode, PRECISION_REFERENCE[mode])
+              for mode in modes if mode in PRECISION_REFERENCE]
+    return ', '.join(parts)
 
 # madmatrix.mk BACKEND values; 'auto' is the widest SIMD flavour of the host.
 PRECISION_BACKENDS = ['auto', 'scalar', 'simd_128', 'simd_256', 'avx512y',
@@ -6034,10 +6044,10 @@ def precision_statistics(me_double, me_mode, threshold=PRECISION_THRESHOLD):
 def check_precision(process_definition, modes, param_card=None, options=None,
                     cmd=FakeInterface(), output_path=None):
     """Compare the matrix elements of the madmatrix standalone output built in
-    each of the floating point *modes* ('m', 'f', 'v' and/or 'dd', a single
+    each of the floating point *modes* ('m', 'f', 'v' and/or 'd', a single
     mode or a list of them) with the ones of its double precision build
-    (FPTYPE=d), on the same RAMBO phase-space points. For 'dd' the double-double
-    build is the reference and the error reported is the one of FPTYPE=d.
+    (FPTYPE=d), on the same RAMBO phase-space points. Mode 'd' is the double
+    precision build itself, compared with the double-double one (FPTYPE=dd).
 
     The points are generated once, in double precision, by the FPTYPE=d build
     and written to disk, then read back by every build: the comparison sees the
@@ -6222,11 +6232,12 @@ def check_precision(process_definition, modes, param_card=None, options=None,
 
             entries = []
             for mode in modes:
-                with progress.step('%s: build FPTYPE=%s' % (p_name, mode)):
-                    build(p_dir, mode)
-                me_mode, time_mode = evaluate(mode)
+                fptype = PRECISION_REFERENCE.get(mode, mode)
+                with progress.step('%s: build FPTYPE=%s' % (p_name, fptype)):
+                    build(p_dir, fptype)
+                me_mode, time_mode = evaluate(fptype)
                 for iflav, label in enumerate(labels):
-                    if mode in PRECISION_REFERENCE_MODES:
+                    if mode in PRECISION_REFERENCE:
                         entry = precision_statistics(me_mode[iflav], me_double[iflav])
                     else:
                         entry = precision_statistics(me_double[iflav], me_mode[iflav])
@@ -6277,8 +6288,8 @@ def plot_precision(entries, basename):
         logger.warning('matplotlib is not available: no plot, the relative '
                        'errors are written to %s instead' % path)
         with open(path, 'w') as out:
-            out.write('# mode  flavor  relative_error  (FPTYPE=%s vs FPTYPE=d)\n'
-                      % ','.join(modes))
+            out.write('# mode  flavor  relative_error  (%s)\n'
+                      % precision_comparison(modes))
             for entry in entries:
                 if entry['mode'] == modes[0]:
                     out.write('# flavor %d: %s\n' % (entry['flavor'], entry['process_label']))
@@ -6310,15 +6321,16 @@ def plot_precision(entries, basename):
     threshold = math.log10(PRECISION_THRESHOLD)
     ax.axvline(threshold, color='red', linestyle='-.', linewidth=1)
     handles = [Line2D([], [], color='black', linestyle=mode_style[mode],
-                      label='FPTYPE=d vs %s' % mode if mode in PRECISION_REFERENCE_MODES
-                      else 'FPTYPE=%s' % mode) for mode in modes]
+                      label='FPTYPE=d vs %s' % PRECISION_REFERENCE[mode]
+                      if mode in PRECISION_REFERENCE else 'FPTYPE=%s' % mode)
+               for mode in modes]
     handles.append(Line2D([], [], color='red', linestyle='-.', linewidth=1,
                           label='1% relative error'))
     ax.set_xlabel(r'$\log_{10}$ relative error of $|\mathcal{M}|^2$ (reference: the more precise build)')
     ax.set_ylabel('events')
-    title = '%s: FPTYPE=%s vs FPTYPE=d (%d events)' % (
+    title = '%s: %s (%d events)' % (
         entries[0]['process_label'] if nb_flavor == 1 else entries[0]['subprocess'],
-        ','.join(modes), entries[0]['nb_event'])
+        precision_comparison(modes), entries[0]['nb_event'])
     ax.set_title(title, fontsize='medium')
     ax.legend(handles=handles, fontsize='small')
     fig.tight_layout()
@@ -6334,8 +6346,8 @@ def output_precision(results, output='text'):
     modes = misc.make_unique([r['mode'] for r in results])
     proc_col = max([len('Process')] + [len(r['process_label']) for r in results]) + 2
     col = 16
-    text = 'FPTYPE=%s vs FPTYPE=d, BACKEND=%s, %d events per flavour\n' % (
-        ','.join(modes), results[0].get('backend', 'auto'), results[0]['nb_event'])
+    text = '%s, BACKEND=%s, %d events per flavour\n' % (
+        precision_comparison(modes), results[0].get('backend', 'auto'), results[0]['nb_event'])
     for mode in modes:
         text += '  %s = %s\n' % (mode, PRECISION_MODES.get(mode, 'unknown mode'))
 
@@ -6367,6 +6379,10 @@ def output_precision(results, output='text'):
                  _speedup(r))
     text += ('\n(time: matrix element evaluation only, for the %d events)'
              % results[0]['nb_event'])
+    for mode in modes:
+        if mode in PRECISION_REFERENCE:
+            text += ('\n(mode %s: time mode is the one of FPTYPE=%s)'
+                     % (mode, PRECISION_REFERENCE[mode]))
     for plot in misc.make_unique([r['plot'] for r in results]):
         if plot.endswith('.dat'):
             text += '\nRelative errors (no matplotlib, no plot): %s' % plot

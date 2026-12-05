@@ -1751,10 +1751,9 @@ class TestPrecisionCheck(unittest.TestCase):
             finally:
                 shutil.rmtree(output_path, ignore_errors=True)
 
-    def test_check_precision_dd_epem_mupmum(self):
-        """FPTYPE=dd is the reference of FPTYPE=d: the error reported is the
-        one of double precision, a few ulp on e+ e- > mu+ mu-. A dd build that
-        fell back to double precision would give exactly 0."""
+    def test_check_precision_d_epem_mupmum(self):
+        """Mode d: FPTYPE=d against FPTYPE=dd, a few ulp on e+ e- > mu+ mu-.
+        A dd build that fell back to double precision would give exactly 0."""
         import shutil
         import tempfile
         if not (misc.which('g++') and misc.which('make')):
@@ -1775,8 +1774,8 @@ class TestPrecisionCheck(unittest.TestCase):
         output_path = tempfile.mkdtemp(prefix='mg5_test_precision_dd_')
         try:
             results = process_checks.check_precision(
-                procdef, ['dd'], options={'nb_event': 4096}, output_path=output_path)
-            self.assertEqual([r['mode'] for r in results], ['dd'])
+                procdef, ['d'], options={'nb_event': 4096}, output_path=output_path)
+            self.assertEqual([r['mode'] for r in results], ['d'])
             entry = results[0]
             self.assertEqual(entry['nb_invalid'], 0)
             self.assertLess(entry['max'], 1e-13)

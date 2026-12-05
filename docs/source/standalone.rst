@@ -34,8 +34,8 @@ builds coexist::
     double precision, colour algebra in single precision), ``v`` (the default:
     single-precision amplitudes with double-precision momenta and denominators),
     ``dd`` (double-double reference, CPU, CUDA and HIP backends). Compare
-    them with ``check precision``. ``check precision dd`` shows the error of
-    ``d``, with ``dd`` as the reference.
+    ``m``, ``f`` and ``v`` with ``d``, and ``d`` with ``dd``, by
+    ``check precision m f v d | <process>``.
 
 The flags are ``-O3 -std=c++20 -ffast-math`` (``OPTFLAGS`` for the optimisation
 level); the compiler is ``CXX`` (``c++`` by default). ``dd`` builds use
