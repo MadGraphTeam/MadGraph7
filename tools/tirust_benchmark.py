@@ -1346,8 +1346,14 @@ def validate_retained_result(directory, label, case, config):
 
 def revision_date_epoch(revision):
     """Commit time of revision; needs it in this checkout's history."""
-    return int(subprocess.check_output(
-        ["git", "show", "-s", "--format=%ct", revision], cwd=ROOT, text=True))
+    try:
+        output = subprocess.check_output(["git", "show", "-s", "--format=%ct", revision],
+                                         cwd=ROOT, text=True, stderr=subprocess.PIPE)
+    except subprocess.CalledProcessError as error:
+        raise RuntimeError(f"Revision {revision} is not in the git history of {ROOT} "
+                           f"({' '.join(error.stderr.split())}); in a shallow clone, run "
+                           "git fetch --unshallow") from error
+    return int(output)
 
 
 def summarize(config):

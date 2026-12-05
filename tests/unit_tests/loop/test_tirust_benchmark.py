@@ -12,6 +12,8 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / "tools"))
 import tirust_benchmark as benchmark
 
+REVISION_DATE_EPOCH = benchmark.revision_date_epoch
+
 
 class TestTIRustBenchmark(unittest.TestCase):
     def setUp(self):
@@ -99,6 +101,10 @@ class TestTIRustBenchmark(unittest.TestCase):
                                                rows([0., -1., 0., 0.]))["passed"])
         self.assertTrue(benchmark.compare_rows(rows([0., 0., 0., 0.]),
                                               rows([0., 0., 0., 0.]))["passed"])
+
+    def test_missing_revision_is_named(self):
+        with self.assertRaisesRegex(RuntimeError, "Revision 0{40} .*git fetch --unshallow"):
+            REVISION_DATE_EPOCH("0" * 40)
 
     def test_startup_failures_never_complete_campaign(self):
         config = self.config()
