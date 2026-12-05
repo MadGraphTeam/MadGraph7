@@ -38,25 +38,25 @@ namespace madmatrix
   {
 #if __has_builtin( __builtin_shufflevector )
     template<std::size_t... I>
-    inline ddhalf_v evens( const ddpair_v& z, std::index_sequence<I...> ) { return __builtin_shufflevector( z, z, ( 2 * I )... ); }
+    XDW_INLINE ddhalf_v evens( const ddpair_v& z, std::index_sequence<I...> ) { return __builtin_shufflevector( z, z, ( 2 * I )... ); }
 
     template<std::size_t... I>
-    inline ddhalf_v odds( const ddpair_v& z, std::index_sequence<I...> ) { return __builtin_shufflevector( z, z, ( 2 * I + 1 )... ); }
+    XDW_INLINE ddhalf_v odds( const ddpair_v& z, std::index_sequence<I...> ) { return __builtin_shufflevector( z, z, ( 2 * I + 1 )... ); }
 
     template<std::size_t... I>
-    inline ddpair_v zip( const ddhalf_v& h, const ddhalf_v& l, std::index_sequence<I...> )
+    XDW_INLINE ddpair_v zip( const ddhalf_v& h, const ddhalf_v& l, std::index_sequence<I...> )
     {
       return __builtin_shufflevector( h, l, ( I % 2 ? neppVdd + I / 2 : I / 2 )... );
     }
 #else // gcc < 12
     template<std::size_t... I>
-    inline ddhalf_v evens( const ddpair_v& z, std::index_sequence<I...> ) { return ddhalf_v{ z[2 * I]... }; }
+    XDW_INLINE ddhalf_v evens( const ddpair_v& z, std::index_sequence<I...> ) { return ddhalf_v{ z[2 * I]... }; }
 
     template<std::size_t... I>
-    inline ddhalf_v odds( const ddpair_v& z, std::index_sequence<I...> ) { return ddhalf_v{ z[2 * I + 1]... }; }
+    XDW_INLINE ddhalf_v odds( const ddpair_v& z, std::index_sequence<I...> ) { return ddhalf_v{ z[2 * I + 1]... }; }
 
     template<std::size_t... I>
-    inline ddpair_v zip( const ddhalf_v& h, const ddhalf_v& l, std::index_sequence<I...> )
+    XDW_INLINE ddpair_v zip( const ddhalf_v& h, const ddhalf_v& l, std::index_sequence<I...> )
     {
       return ddpair_v{ ( I % 2 ? l[I / 2] : h[I / 2] )... };
     }
@@ -165,7 +165,7 @@ namespace madmatrix
 
     // Lane types and scalars to their SoA form; SoA values (lazy products kept) and plain numbers as they are.
     template<typename X>
-    inline decltype( auto ) lift( X&& x )
+    XDW_INLINE decltype( auto ) lift( X&& x )
     {
       using D = std::remove_cvref_t<X>;
       if constexpr( std::same_as<D, dd_v> )
@@ -183,94 +183,94 @@ namespace madmatrix
 
   template<typename A, typename B>
     requires ddsimd::Mix<A, B>
-  inline auto operator+( A&& a, B&& b ) { return ddsimd::lift( std::forward<A>( a ) ) + ddsimd::lift( std::forward<B>( b ) ); }
+  XDW_INLINE auto operator+( A&& a, B&& b ) { return ddsimd::lift( std::forward<A>( a ) ) + ddsimd::lift( std::forward<B>( b ) ); }
 
   template<typename A, typename B>
     requires ddsimd::Mix<A, B>
-  inline auto operator-( A&& a, B&& b ) { return ddsimd::lift( std::forward<A>( a ) ) - ddsimd::lift( std::forward<B>( b ) ); }
+  XDW_INLINE auto operator-( A&& a, B&& b ) { return ddsimd::lift( std::forward<A>( a ) ) - ddsimd::lift( std::forward<B>( b ) ); }
 
   template<typename A, typename B>
     requires ddsimd::Mix<A, B>
-  inline auto operator*( A&& a, B&& b ) { return ddsimd::lift( std::forward<A>( a ) ) * ddsimd::lift( std::forward<B>( b ) ); }
+  XDW_INLINE auto operator*( A&& a, B&& b ) { return ddsimd::lift( std::forward<A>( a ) ) * ddsimd::lift( std::forward<B>( b ) ); }
 
   template<typename A, typename B>
     requires ddsimd::Mix<A, B>
-  inline auto operator/( A&& a, B&& b ) { return ddsimd::lift( std::forward<A>( a ) ) / ddsimd::lift( std::forward<B>( b ) ); }
+  XDW_INLINE auto operator/( A&& a, B&& b ) { return ddsimd::lift( std::forward<A>( a ) ) / ddsimd::lift( std::forward<B>( b ) ); }
 
   template<typename A, typename B>
     requires ddsimd::Mix<A, B>
-  inline auto operator<( A&& a, B&& b ) { return ddsoa_v( ddsimd::lift( a ) ) < ddsoa_v( ddsimd::lift( b ) ); }
+  XDW_INLINE auto operator<( A&& a, B&& b ) { return ddsoa_v( ddsimd::lift( a ) ) < ddsoa_v( ddsimd::lift( b ) ); }
 
   template<typename A, typename B>
     requires ddsimd::Mix<A, B>
-  inline auto operator<=( A&& a, B&& b ) { return ddsoa_v( ddsimd::lift( a ) ) <= ddsoa_v( ddsimd::lift( b ) ); }
+  XDW_INLINE auto operator<=( A&& a, B&& b ) { return ddsoa_v( ddsimd::lift( a ) ) <= ddsoa_v( ddsimd::lift( b ) ); }
 
   template<typename A, typename B>
     requires ddsimd::Mix<A, B>
-  inline auto operator>( A&& a, B&& b ) { return ddsoa_v( ddsimd::lift( a ) ) > ddsoa_v( ddsimd::lift( b ) ); }
+  XDW_INLINE auto operator>( A&& a, B&& b ) { return ddsoa_v( ddsimd::lift( a ) ) > ddsoa_v( ddsimd::lift( b ) ); }
 
   template<typename A, typename B>
     requires ddsimd::Mix<A, B>
-  inline auto operator>=( A&& a, B&& b ) { return ddsoa_v( ddsimd::lift( a ) ) >= ddsoa_v( ddsimd::lift( b ) ); }
+  XDW_INLINE auto operator>=( A&& a, B&& b ) { return ddsoa_v( ddsimd::lift( a ) ) >= ddsoa_v( ddsimd::lift( b ) ); }
 
   template<typename A, typename B>
     requires ddsimd::Mix<A, B>
-  inline auto operator==( A&& a, B&& b ) { return ddsoa_v( ddsimd::lift( a ) ) == ddsoa_v( ddsimd::lift( b ) ); }
+  XDW_INLINE auto operator==( A&& a, B&& b ) { return ddsoa_v( ddsimd::lift( a ) ) == ddsoa_v( ddsimd::lift( b ) ); }
 
   template<typename A, typename B>
     requires ddsimd::Mix<A, B>
-  inline auto operator!=( A&& a, B&& b ) { return ddsoa_v( ddsimd::lift( a ) ) != ddsoa_v( ddsimd::lift( b ) ); }
+  XDW_INLINE auto operator!=( A&& a, B&& b ) { return ddsoa_v( ddsimd::lift( a ) ) != ddsoa_v( ddsimd::lift( b ) ); }
 
-  inline dd_v operator+( const dd_v& a ) { return a; }
-  inline dd_v operator-( const dd_v& a ) { return -ddsoa_v( a ); }
-  inline cxdd_v operator+( const cxdd_v& a ) { return a; }
-  inline cxdd_v operator-( const cxdd_v& a ) { return -static_cast<const cxddsoa_v&>( a ); }
+  XDW_INLINE dd_v operator+( const dd_v& a ) { return a; }
+  XDW_INLINE dd_v operator-( const dd_v& a ) { return -ddsoa_v( a ); }
+  XDW_INLINE cxdd_v operator+( const cxdd_v& a ) { return a; }
+  XDW_INLINE cxdd_v operator-( const cxdd_v& a ) { return -static_cast<const cxddsoa_v&>( a ); }
 
   template<typename U>
-  inline dd_v& dd_v::operator+=( U&& y ) { return *this = *this + std::forward<U>( y ); }
+  XDW_INLINE dd_v& dd_v::operator+=( U&& y ) { return *this = *this + std::forward<U>( y ); }
   template<typename U>
-  inline dd_v& dd_v::operator-=( U&& y ) { return *this = *this - std::forward<U>( y ); }
+  XDW_INLINE dd_v& dd_v::operator-=( U&& y ) { return *this = *this - std::forward<U>( y ); }
   template<typename U>
-  inline dd_v& dd_v::operator*=( U&& y ) { return *this = *this * std::forward<U>( y ); }
+  XDW_INLINE dd_v& dd_v::operator*=( U&& y ) { return *this = *this * std::forward<U>( y ); }
   template<typename U>
-  inline dd_v& dd_v::operator/=( U&& y ) { return *this = *this / std::forward<U>( y ); }
+  XDW_INLINE dd_v& dd_v::operator/=( U&& y ) { return *this = *this / std::forward<U>( y ); }
   template<typename U>
-  inline cxdd_v& cxdd_v::operator+=( U&& y ) { return *this = *this + std::forward<U>( y ); }
+  XDW_INLINE cxdd_v& cxdd_v::operator+=( U&& y ) { return *this = *this + std::forward<U>( y ); }
   template<typename U>
-  inline cxdd_v& cxdd_v::operator-=( U&& y ) { return *this = *this - std::forward<U>( y ); }
+  XDW_INLINE cxdd_v& cxdd_v::operator-=( U&& y ) { return *this = *this - std::forward<U>( y ); }
   template<typename U>
-  inline cxdd_v& cxdd_v::operator*=( U&& y ) { return *this = *this * std::forward<U>( y ); }
+  XDW_INLINE cxdd_v& cxdd_v::operator*=( U&& y ) { return *this = *this * std::forward<U>( y ); }
   template<typename U>
-  inline cxdd_v& cxdd_v::operator/=( U&& y ) { return *this = *this / std::forward<U>( y ); }
+  XDW_INLINE cxdd_v& cxdd_v::operator/=( U&& y ) { return *this = *this / std::forward<U>( y ); }
 
   template<typename R, typename I>
     requires( std::is_constructible_v<ddsoa_v, R> && std::is_constructible_v<ddsoa_v, I>
               && ( ddsimd::Lanes<std::remove_cvref_t<R>> || ddsimd::Lanes<std::remove_cvref_t<I>>
                    || ddsimd::SoA<std::remove_cvref_t<R>> || ddsimd::SoA<std::remove_cvref_t<I>> ) )
-  inline cxdd_v cxmake( const R& r, const I& i ) { return cxddsoa_v( ddsoa_v( ddsimd::lift( r ) ), ddsoa_v( ddsimd::lift( i ) ) ); }
+  XDW_INLINE cxdd_v cxmake( const R& r, const I& i ) { return cxddsoa_v( ddsoa_v( ddsimd::lift( r ) ), ddsoa_v( ddsimd::lift( i ) ) ); }
 
-  inline dd_v cxreal( const cxdd_v& c ) { return c.real(); }
-  inline dd_v cximag( const cxdd_v& c ) { return c.imag(); }
-  inline dd_v cxreal( const cxddsoa_v& c ) { return real( c ); }
-  inline dd_v cximag( const cxddsoa_v& c ) { return imag( c ); }
-  inline cxdd_v cxconj( const cxdd_v& c ) { return conj( static_cast<const cxddsoa_v&>( c ) ); }
-  inline dd_v cxabs2( const cxdd_v& c ) { return norm( static_cast<const cxddsoa_v&>( c ) ); }
+  XDW_INLINE dd_v cxreal( const cxdd_v& c ) { return c.real(); }
+  XDW_INLINE dd_v cximag( const cxdd_v& c ) { return c.imag(); }
+  XDW_INLINE dd_v cxreal( const cxddsoa_v& c ) { return real( c ); }
+  XDW_INLINE dd_v cximag( const cxddsoa_v& c ) { return imag( c ); }
+  XDW_INLINE cxdd_v cxconj( const cxdd_v& c ) { return conj( static_cast<const cxddsoa_v&>( c ) ); }
+  XDW_INLINE dd_v cxabs2( const cxdd_v& c ) { return norm( static_cast<const cxddsoa_v&>( c ) ); }
 
   // Constrained, so preferred to the generic scalar templates.
   template<typename X>
     requires( std::same_as<X, dd_v> || ddsimd::SoA<X> )
-  inline dd_v fpsqrt( X v ) { return sqrt( ddsoa_v( ddsimd::lift( v ) ) ); }
+  XDW_INLINE dd_v fpsqrt( X v ) { return sqrt( ddsoa_v( ddsimd::lift( v ) ) ); }
   template<typename X>
     requires( std::same_as<X, dd_v> || ddsimd::SoA<X> )
-  inline ddmask_v fpsignbit( X v ) { return signbit( ddsoa_v( ddsimd::lift( v ) ) ); }
+  XDW_INLINE ddmask_v fpsignbit( X v ) { return signbit( ddsoa_v( ddsimd::lift( v ) ) ); }
 
   template<typename A, typename B>
     requires( std::is_constructible_v<ddsoa_v, A> && std::is_constructible_v<ddsoa_v, B> )
-  inline dd_v fpternary( const ddmask_v& mask, const A& a, const B& b ) { return select( mask, ddsoa_v( a ), ddsoa_v( b ) ); }
+  XDW_INLINE dd_v fpternary( const ddmask_v& mask, const A& a, const B& b ) { return select( mask, ddsoa_v( a ), ddsoa_v( b ) ); }
 
   template<typename A, typename B>
     requires( std::is_constructible_v<cxdd_v, A> && std::is_constructible_v<cxdd_v, B> )
-  inline cxdd_v cxternary( const ddmask_v& mask, const A& a, const B& b )
+  XDW_INLINE cxdd_v cxternary( const ddmask_v& mask, const A& a, const B& b )
   {
     return select( mask, static_cast<const cxddsoa_v&>( cxdd_v( a ) ), static_cast<const cxddsoa_v&>( cxdd_v( b ) ) );
   }
@@ -278,7 +278,7 @@ namespace madmatrix
   // Literal bound (fpmax(x, 0)): neither fptype_v nor fptype overload is closer.
   template<typename U>
     requires std::is_arithmetic_v<U>
-  inline dd_v fpmax( const dd_v& a, U b ) { return fpternary( b < a, a, DW<double>( b ) ); }
+  XDW_INLINE dd_v fpmax( const dd_v& a, U b ) { return fpternary( b < a, a, DW<double>( b ) ); }
 
   inline std::ostream& operator<<( std::ostream& out, const cxdd_v& c )
   {

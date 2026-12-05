@@ -16,20 +16,20 @@
 #include <limits>
 
 // Unqualified calls of the GPU kernels, found by ADL.
-XDW_CUDA_CALLABLE inline DW<double>
+XDW_CUDA_CALLABLE XDW_INLINE DW<double>
 fabs( const DW<double>& x )
 {
   return abs( x );
 }
 
-XDW_CUDA_CALLABLE inline DW<double>
+XDW_CUDA_CALLABLE XDW_INLINE DW<double>
 copysign( const DW<double>& x, const DW<double>& y )
 {
   return signbit( x ) == signbit( y ) ? x : -x;
 }
 
 // amp2 of umami: one rounding of the double-double ratio, not of rounded numerator and denominator.
-XDW_CUDA_CALLABLE inline double
+XDW_CUDA_CALLABLE XDW_INLINE double
 channel_amp2( const DW<double>& numerator, const DW<double>& denominator )
 {
   return static_cast<double>( numerator / ( denominator + DBL_MIN ) );
@@ -49,13 +49,13 @@ atomicAdd( DW<double>* p, const DW<double>& x )
 
 namespace std
 {
-  XDW_CUDA_CALLABLE inline DW<double>
+  XDW_CUDA_CALLABLE XDW_INLINE DW<double>
   abs( const DW<double>& x )
   {
     return ::abs( x );
   }
 
-  XDW_CUDA_CALLABLE inline DW<double>
+  XDW_CUDA_CALLABLE XDW_INLINE DW<double>
   copysign( const DW<double>& x, const DW<double>& y )
   {
     return ::copysign( x, y );
@@ -103,27 +103,27 @@ namespace madmatrix
   // Lazy sums of products (XDW_NORM_MODE=U) with a cxdd addend: CompleXDW's own overloads
   // deduce V from both sides and would drop to eager products.
   template<int N>
-  XDW_CUDA_CALLABLE inline cxdd
+  XDW_CUDA_CALLABLE XDW_INLINE cxdd
   operator+( ProductSum<XDW<double>, N>&& s, const cxdd& z ) { return s.plus( z ); }
 
   template<int N>
-  XDW_CUDA_CALLABLE inline cxdd
+  XDW_CUDA_CALLABLE XDW_INLINE cxdd
   operator+( const cxdd& z, ProductSum<XDW<double>, N>&& s ) { return s.plus( z ); }
 
   template<int N>
-  XDW_CUDA_CALLABLE inline cxdd
+  XDW_CUDA_CALLABLE XDW_INLINE cxdd
   operator-( ProductSum<XDW<double>, N>&& s, const cxdd& z ) { return s.plus( -z ); }
 
   template<int N>
-  XDW_CUDA_CALLABLE inline cxdd
+  XDW_CUDA_CALLABLE XDW_INLINE cxdd
   operator-( const cxdd& z, ProductSum<XDW<double>, N>&& s ) { return s.negated().plus( z ); }
 
   template<int N>
-  XDW_CUDA_CALLABLE inline cxdd&
+  XDW_CUDA_CALLABLE XDW_INLINE cxdd&
   operator+=( cxdd& z, ProductSum<XDW<double>, N>&& s ) { return z = s.plus( z ); }
 
   template<int N>
-  XDW_CUDA_CALLABLE inline cxdd&
+  XDW_CUDA_CALLABLE XDW_INLINE cxdd&
   operator-=( cxdd& z, ProductSum<XDW<double>, N>&& s ) { return z = s.negated().plus( z ); }
 
   // A lazy product is a ProductSum deriving from DW/XDW: these constrained templates
@@ -134,92 +134,92 @@ namespace madmatrix
   template<typename CX>
   concept DoubleDoubleComplex = std::derived_from<CX, XDW<double>>;
 
-  XDW_CUDA_CALLABLE inline cxdd
+  XDW_CUDA_CALLABLE XDW_INLINE cxdd
   cxmake( const DW<double>& r, const DW<double>& i )
   {
     return cxdd( r, i );
   }
 
-  XDW_CUDA_CALLABLE inline const cxdd&
+  XDW_CUDA_CALLABLE XDW_INLINE const cxdd&
   cxmake( const cxdd& c )
   {
     return c;
   }
 
-  XDW_CUDA_CALLABLE inline DW<double>
+  XDW_CUDA_CALLABLE XDW_INLINE DW<double>
   cxreal( const XDW<double>& c )
   {
     return real( c );
   }
 
-  XDW_CUDA_CALLABLE inline DW<double>
+  XDW_CUDA_CALLABLE XDW_INLINE DW<double>
   cximag( const XDW<double>& c )
   {
     return imag( c );
   }
 
-  XDW_CUDA_CALLABLE inline cxdd
+  XDW_CUDA_CALLABLE XDW_INLINE cxdd
   cxconj( const XDW<double>& c )
   {
     return conj( c );
   }
 
   template<DoubleDoubleComplex CX>
-  XDW_CUDA_CALLABLE inline DW<double>
+  XDW_CUDA_CALLABLE XDW_INLINE DW<double>
   cxabs2( const CX& c )
   {
     return norm( static_cast<const XDW<double>&>( c ) );
   }
 
-  XDW_CUDA_CALLABLE inline DW<double>
+  XDW_CUDA_CALLABLE XDW_INLINE DW<double>
   fpternary( const bool& mask, const DW<double>& a, const DW<double>& b )
   {
     return mask ? a : b;
   }
 
   template<DoubleDoubleReal FP>
-  XDW_CUDA_CALLABLE inline DW<double>
+  XDW_CUDA_CALLABLE XDW_INLINE DW<double>
   fpternary( const bool& mask, const FP& a, const FP& b )
   {
     return mask ? DW<double>( a ) : DW<double>( b );
   }
 
-  XDW_CUDA_CALLABLE inline cxdd
+  XDW_CUDA_CALLABLE XDW_INLINE cxdd
   cxternary( const bool& mask, const cxdd& a, const cxdd& b )
   {
     return mask ? a : b;
   }
 
   template<DoubleDoubleComplex CX>
-  XDW_CUDA_CALLABLE inline cxdd
+  XDW_CUDA_CALLABLE XDW_INLINE cxdd
   cxternary( const bool& mask, const CX& a, const CX& b )
   {
     return mask ? cxdd( a ) : cxdd( b );
   }
 
   template<DoubleDoubleReal FP>
-  XDW_CUDA_CALLABLE inline DW<double>
+  XDW_CUDA_CALLABLE XDW_INLINE DW<double>
   fpmax( const FP& a, const FP& b )
   {
     return max( DW<double>( a ), DW<double>( b ) );
   }
 
   template<DoubleDoubleReal FP>
-  XDW_CUDA_CALLABLE inline DW<double>
+  XDW_CUDA_CALLABLE XDW_INLINE DW<double>
   fpmin( const FP& a, const FP& b )
   {
     return min( DW<double>( a ), DW<double>( b ) );
   }
 
   template<DoubleDoubleReal FP>
-  XDW_CUDA_CALLABLE inline DW<double>
+  XDW_CUDA_CALLABLE XDW_INLINE DW<double>
   fpsqrt( FP x )
   {
     return sqrt( DW<double>( x ) );
   }
 
   template<DoubleDoubleReal FP>
-  XDW_CUDA_CALLABLE inline bool
+  XDW_CUDA_CALLABLE XDW_INLINE bool
   fpsignbit( FP x )
   {
     return signbit( DW<double>( x ) );

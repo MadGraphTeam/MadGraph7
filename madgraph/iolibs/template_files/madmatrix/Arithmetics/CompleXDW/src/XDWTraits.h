@@ -96,7 +96,7 @@ inline constexpr bool kLazyProducts = kNormMode == NormMode::Unnormalized;
    #define XDW_CUDA_CALLABLE
 #endif
 
-#if !defined( NDEBUG )  // not in debug mode
+#if !defined( NDEBUG ) && !defined( XDW_FORCE_INLINE )  // debug build, unless inlining forced
    #define XDW_INLINE inline
 #elif defined( __CUDACC__ ) || defined( __HIPCC__ )
    #define XDW_INLINE __forceinline__
