@@ -1365,6 +1365,7 @@ C     component result does not carry this native scalar side effect.
             'nlo_real_bridge.h nlo_real_bridge_config.h umami.h '
             '$(foreach directory,$(NLO_REAL_DIRS),$(wildcard ../$(directory)/*)) '
             '$(wildcard ../../src/*.h ../../src/*.cc ../../src/Arithmetics/*.h '
+            '../../src/Arithmetics/CompleXDW/*.h ../../src/Arithmetics/CompleXDW/src/*.h '
             '../../src/rambo/*.h ../../src/rambo/*.cc '
             '../../backend/common/* ../../backend/cpu/* '
             '../../backend/simd/* ../../backend/gpu/*)',

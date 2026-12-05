@@ -51,7 +51,8 @@ namespace
   // __host__ __device__ decoration in GPU builds. DBL_MIN is used rather than
   // std::numeric_limits<double>::min(), which is a host function and cannot be
   // called from device code.
-    inline double
+    // Unused for FPTYPE=dd (DW<double> overload in MadMatrixDouble.h).
+    [[maybe_unused]] inline double
     channel_amp2( double numerator, double denominator )
   {
     return numerator / ( denominator + DBL_MIN );

@@ -33,11 +33,14 @@ builds coexist::
     ``d`` (double precision everywhere), ``f`` (single), ``m`` (amplitudes in
     double precision, colour algebra in single precision), ``v`` (the default:
     single-precision amplitudes with double-precision momenta and denominators),
-    ``dd`` (double-double reference, CPU, CUDA and HIP backends). Compare them
-    with ``check precision``.
+    ``dd`` (double-double reference, CPU, CUDA and HIP backends). Compare
+    ``m``, ``f`` and ``v`` with ``check precision``, which has no ``dd``
+    mode.
 
 The flags are ``-O3 -std=c++20 -ffast-math`` (``OPTFLAGS`` for the optimisation
-level); the compiler is ``CXX`` (``c++`` by default).
+level); the compiler is ``CXX`` (``c++`` by default). ``dd`` builds use
+``-fno-fast-math -ffp-contract=off`` instead of ``-ffast-math``, and are not
+supported with ``nvc++``.
 
 Helicity recycling
 ------------------

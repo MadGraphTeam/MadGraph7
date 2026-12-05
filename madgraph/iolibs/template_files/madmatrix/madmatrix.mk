@@ -173,6 +173,9 @@ ifeq ($(shell $(CXX) --version | grep ^nvc++),)
   else
     CXXFLAGS += -ffast-math # see issue #117
   endif
+else ifeq ($(FPTYPE),dd)
+  # CompleXDW keeps products unfused only under clang or g++ >= 12: nvc++ may contract them.
+  $(error FPTYPE=dd is not supported with nvc++)
 endif
 ###CXXFLAGS+= -Ofast # performance is not different from --fast-math
 ###CXXFLAGS+= -g # FOR DEBUGGING ONLY
@@ -658,10 +661,12 @@ ifeq ($(FPTYPE),dd)
     GPUFLAGS += -ffp-contract=off
   endif
 endif
-# CompleXDW needs hardware FMA, absent from x86-64 baseline.
+# x86-64 baseline and SSE4.2 have no FMA3: CompleXDW's fma is an exact but slower libm call there.
 ifeq ($(FPTYPE),dd)
   ifeq ($(UNAME_M),x86_64)
-    override AVXFLAGS += -mfma
+    ifneq ($(filter scalar simd_128,$(BACKEND)),)
+      override AVXFLAGS += -DXDW_ALLOW_SOFTWARE_FMA
+    endif
   endif
 endif
 # For the moment, use AVXFLAGS everywhere (in C++ builds): eventually, use them only in encapsulated implementations?
@@ -852,7 +857,10 @@ processid_short=$(shell basename $(CURDIR))
 # --hel_recycling build for other parameters than the output's own is named after
 # its filter, so that a process that has loaded the library of one filter loads the
 # other one too, rather than the one it already has under the same name.
+# FPTYPE=dd builds the plain matrix element, so its name has no filter.
+ifneq ($(FPTYPE),dd)
 -include HelRecyclingTag.mk
+endif
 MADMATRIX_LIB = madmatrix$(LIBTAG)_%(model)s_$(processid_short)$(HRTAG)_$(BACKEND)_$(FPTYPE)
 objects_lib=$(BUILDDIR)/CPPProcess.o $(BUILDDIR)/color_sum.o $(BUILDDIR)/umami.o $(BUILDDIR)/SigmaKin.o
 # The spin-density matrices for MadSpin (backend/common/Density.h): C++ backends,
@@ -950,11 +958,11 @@ endif
 # incompatible backends (different BACKEND, FPTYPE, etc.) in the same directory.
 # Use USEBUILDDIR=1 to build for multiple backends simultaneously without cleaning.
 ifeq ($(GPUCC),)
-$(BUILDDIR)/%%.o : %%.cc *.h ../../backend/$(BACKENDDIR)/*.h ../../backend/common/*.h $(SRC)/*.h $(wildcard $(SRC)/Arithmetics/*.h) $(SRC)/rambo/*.h $(BUILDDIR)/.build.$(TAG) $(PCHFILE)
+$(BUILDDIR)/%%.o : %%.cc *.h ../../backend/$(BACKENDDIR)/*.h ../../backend/common/*.h $(SRC)/*.h $(wildcard $(SRC)/Arithmetics/*.h $(SRC)/Arithmetics/CompleXDW/*.h $(SRC)/Arithmetics/CompleXDW/src/*.h) $(SRC)/rambo/*.h $(BUILDDIR)/.build.$(TAG) $(PCHFILE)
 	@if [ ! -d $(BUILDDIR) ]; then echo "mkdir -p $(BUILDDIR)"; mkdir -p $(BUILDDIR); fi
 	$(CXX) $(CPPFLAGS) $(INCFLAGS) $(CXXFLAGS) $(PCHFLAGS) -c $< -o $@
 else
-$(BUILDDIR)/%%.o : %%.cc *.h ../../backend/$(BACKENDDIR)/*.h ../../backend/common/*.h $(SRC)/*.h $(wildcard $(SRC)/Arithmetics/*.h) $(SRC)/rambo/*.h $(BUILDDIR)/.build.$(TAG)
+$(BUILDDIR)/%%.o : %%.cc *.h ../../backend/$(BACKENDDIR)/*.h ../../backend/common/*.h $(SRC)/*.h $(wildcard $(SRC)/Arithmetics/*.h $(SRC)/Arithmetics/CompleXDW/*.h $(SRC)/Arithmetics/CompleXDW/src/*.h) $(SRC)/rambo/*.h $(BUILDDIR)/.build.$(TAG)
 	@if [ ! -d $(BUILDDIR) ]; then echo "mkdir -p $(BUILDDIR)"; mkdir -p $(BUILDDIR); fi
 	$(GPUCC) $(CPPFLAGS) $(INCFLAGS) $(GPUFLAGS) -c -x $(GPULANGUAGE) $< -o $@
 endif
@@ -984,7 +992,7 @@ endif
 ifeq ($(MADMATRIX_COMMONLIB_EXTERNAL),1)
 $(LIBDIR)/lib$(MADMATRIX_COMMONLIB).so: ;
 else
-$(LIBDIR)/lib$(MADMATRIX_COMMONLIB).so: $(SRC)/*.h $(wildcard $(SRC)/Arithmetics/*.h) $(SRC)/*.cc $(BUILDDIR)/.build.$(TAG)
+$(LIBDIR)/lib$(MADMATRIX_COMMONLIB).so: $(SRC)/*.h $(wildcard $(SRC)/Arithmetics/*.h $(SRC)/Arithmetics/CompleXDW/*.h $(SRC)/Arithmetics/CompleXDW/src/*.h) $(SRC)/*.cc $(BUILDDIR)/.build.$(TAG)
 	$(MAKE) -C $(SRC) BACKEND=$(BACKEND) FPTYPE=$(FPTYPE) LIBDIR=$(LIBDIR)
 endif
 
