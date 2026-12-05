@@ -780,20 +780,43 @@ extern "C"
       // a page is opened by an event, so its first lane is never padding
       if( source[lane] == count ) source[lane] = source[lane - lane % page_size2];
     }
-    for( std::size_t lane = 0; lane < rounded_count; ++lane )
+    // Per-event inputs of a lane; `in` = event + offset.
+    const auto pack_lane = [&]( std::size_t lane, std::size_t in )
     {
-      const std::size_t i_event = source[lane];
-      transpose_momenta( &momenta_in[offset], momenta.data(), i_event, lane, stride );
-      helicity_random[lane] = random_helicity_in ? random_helicity_in[i_event + offset] : 0.5;
-      color_random[lane] = random_color_in ? random_color_in[i_event + offset] : 0.5;
-      diagram_random[lane] = random_diagram_in ? random_diagram_in[i_event + offset] : 0.5;
+      helicity_random[lane] = random_helicity_in ? random_helicity_in[in] : 0.5;
+      color_random[lane] = random_color_in ? random_color_in[in] : 0.5;
+      diagram_random[lane] = random_diagram_in ? random_diagram_in[in] : 0.5;
       // UMAMI uses zero-based diagram indices; the kernels use one-based indices,
       // with zero requesting the usual sampling for this event.
-      if( diagram_in ) diagram_given[lane] = diagram_in[i_event + offset] + 1;
-      g_s[lane] = g_strong_in ? g_strong_in[i_event + offset]
-        : ( alpha_s_in ? sqrt( 4 * M_PI * alpha_s_in[i_event + offset] ) : 1.2177157847767195 );
-      flavor_indices[lane] = flavor_indices_in ? flavor_indices_in[i_event + offset] : 0;
-      if( helicity_in ) helicity_given[lane] = helicity_in[i_event + offset];
+      if( diagram_in ) diagram_given[lane] = diagram_in[in] + 1;
+      g_s[lane] = g_strong_in ? g_strong_in[in]
+        : ( alpha_s_in ? sqrt( 4 * M_PI * alpha_s_in[in] ) : 1.2177157847767195 );
+      flavor_indices[lane] = flavor_indices_in ? flavor_indices_in[in] : 0;
+      if( helicity_in ) helicity_given[lane] = helicity_in[in];
+    };
+    for( std::size_t lane0 = 0; lane0 < rounded_count; lane0 += vector_size )
+    {
+      bool in_order = true;
+      for( std::size_t lane = lane0; lane < lane0 + vector_size; ++lane )
+        in_order = in_order && source[lane] == lane;
+      if( !in_order ) // Sorted or padded.
+      {
+        for( std::size_t lane = lane0; lane < lane0 + vector_size; ++lane )
+        {
+          transpose_momenta( &momenta_in[offset], momenta.data(), source[lane], lane, stride );
+          pack_lane( lane, source[lane] + offset );
+        }
+        continue;
+      }
+      // Events in order: each (ipar, mu) row of page contiguous in input.
+      fptype_momenta* page = momenta.data() + lane0 * ProcessData::npar * 4;
+      for( std::size_t i_part = 0; i_part < ProcessData::npar; ++i_part )
+        for( std::size_t i_mom = 0; i_mom < 4; ++i_mom )
+        {
+          const double* row = &momenta_in[stride * ( ProcessData::npar * i_mom + i_part ) + offset + lane0];
+          for( std::size_t k = 0; k < vector_size; ++k ) page[( i_part * 4 + i_mom ) * vector_size + k] = row[k];
+        }
+      for( std::size_t k = 0; k < vector_size; ++k ) pack_lane( lane0 + k, lane0 + k + offset );
     }
     UmamiInstance* instance = static_cast<UmamiInstance*>( handle );
     ProcessParameters& params = instance->process.parameters();
