@@ -661,11 +661,19 @@ ifeq ($(FPTYPE),dd)
     GPUFLAGS += -ffp-contract=off
   endif
 endif
-# x86-64 baseline and SSE4.2 have no FMA3: CompleXDW's fma is an exact but slower libm call there.
+# x86-64 baseline and SSE4.2 lack FMA3: take it if the build host has it, else CompleXDW's exact libm fma.
+# -mfma implies AVX: keep scalar unvectorized (#588).
 ifeq ($(FPTYPE),dd)
   ifeq ($(UNAME_M),x86_64)
     ifneq ($(filter scalar simd_128,$(BACKEND)),)
-      override AVXFLAGS += -DXDW_ALLOW_SOFTWARE_FMA
+      ifeq ($(shell grep -m1 -cw fma /proc/cpuinfo 2>/dev/null),1)
+        override AVXFLAGS += -mfma
+        ifeq ($(BACKEND),scalar)
+          override AVXFLAGS += -fno-tree-vectorize
+        endif
+      else
+        override AVXFLAGS += -DXDW_ALLOW_SOFTWARE_FMA
+      endif
     endif
   endif
 endif
