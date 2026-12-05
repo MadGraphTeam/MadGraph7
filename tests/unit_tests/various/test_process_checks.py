@@ -1751,6 +1751,39 @@ class TestPrecisionCheck(unittest.TestCase):
             finally:
                 shutil.rmtree(output_path, ignore_errors=True)
 
+    def test_check_precision_dd_epem_mupmum(self):
+        """FPTYPE=dd is the reference of FPTYPE=d: the error reported is the
+        one of double precision, a few ulp on e+ e- > mu+ mu-. A dd build that
+        fell back to double precision would give exactly 0."""
+        import shutil
+        import tempfile
+        if not (misc.which('g++') and misc.which('make')):
+            self.skipTest('check precision needs g++ and make')
+        try:
+            import madmatrix.output  # noqa: F401
+        except ImportError:
+            self.skipTest('madmatrix is not available')
+
+        model = import_ufo.import_model('sm', options={'apply_flavor_grouping': False})
+        legs = base_objects.MultiLegList([
+            base_objects.MultiLeg({'ids': [-11], 'state': False}),
+            base_objects.MultiLeg({'ids': [11], 'state': False}),
+            base_objects.MultiLeg({'ids': [-13], 'state': True}),
+            base_objects.MultiLeg({'ids': [13], 'state': True})])
+        procdef = base_objects.ProcessDefinition({'legs': legs, 'model': model})
+
+        output_path = tempfile.mkdtemp(prefix='mg5_test_precision_dd_')
+        try:
+            results = process_checks.check_precision(
+                procdef, ['dd'], options={'nb_event': 4096}, output_path=output_path)
+            self.assertEqual([r['mode'] for r in results], ['dd'])
+            entry = results[0]
+            self.assertEqual(entry['nb_invalid'], 0)
+            self.assertLess(entry['max'], 1e-13)
+            self.assertGreater(entry['max'], 0.)
+        finally:
+            shutil.rmtree(output_path, ignore_errors=True)
+
 
 
 class TestCheckGaugeDecayChain(unittest.TestCase):

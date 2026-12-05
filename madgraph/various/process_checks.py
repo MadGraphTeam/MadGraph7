@@ -5929,12 +5929,15 @@ def check_language(process_definition, param_card=None, options=None,
 # check_precision
 #===============================================================================
 # The floating point modes of the madmatrix build (madmatrix.mk FPTYPE letters)
-# that 'check precision' compares against FPTYPE=d.
+# that 'check precision' compares against FPTYPE=d. dd is the more precise of
+# the two, so it is the reference there: its error is the one of FPTYPE=d.
 PRECISION_MODES = {
     'm': 'color32: double precision amplitudes, single precision colour algebra',
     'f': 'all32: single precision everywhere',
     'v': 'denom64: single precision amplitudes, double precision momenta and denominators',
+    'dd': 'doubledouble: double-double reference, the error is the one of FPTYPE=d',
 }
+PRECISION_REFERENCE_MODES = ('dd',)
 
 # madmatrix.mk BACKEND values; 'auto' is the widest SIMD flavour of the host.
 PRECISION_BACKENDS = ['auto', 'scalar', 'simd_128', 'simd_256', 'avx512y',
@@ -6031,9 +6034,10 @@ def precision_statistics(me_double, me_mode, threshold=PRECISION_THRESHOLD):
 def check_precision(process_definition, modes, param_card=None, options=None,
                     cmd=FakeInterface(), output_path=None):
     """Compare the matrix elements of the madmatrix standalone output built in
-    each of the floating point *modes* ('m', 'f' and/or 'v', a single letter or
-    a list of them) with the ones of its double precision build (FPTYPE=d), on
-    the same RAMBO phase-space points.
+    each of the floating point *modes* ('m', 'f', 'v' and/or 'dd', a single
+    mode or a list of them) with the ones of its double precision build
+    (FPTYPE=d), on the same RAMBO phase-space points. For 'dd' the double-double
+    build is the reference and the error reported is the one of FPTYPE=d.
 
     The points are generated once, in double precision, by the FPTYPE=d build
     and written to disk, then read back by every build: the comparison sees the
@@ -6222,7 +6226,10 @@ def check_precision(process_definition, modes, param_card=None, options=None,
                     build(p_dir, mode)
                 me_mode, time_mode = evaluate(mode)
                 for iflav, label in enumerate(labels):
-                    entry = precision_statistics(me_double[iflav], me_mode[iflav])
+                    if mode in PRECISION_REFERENCE_MODES:
+                        entry = precision_statistics(me_mode[iflav], me_double[iflav])
+                    else:
+                        entry = precision_statistics(me_double[iflav], me_mode[iflav])
                     entry.update({'process_label': label, 'subprocess': p_name,
                                   'flavor': iflav, 'mode': mode, 'backend': backend,
                                   'time_double': time_double[iflav],
@@ -6303,10 +6310,11 @@ def plot_precision(entries, basename):
     threshold = math.log10(PRECISION_THRESHOLD)
     ax.axvline(threshold, color='red', linestyle='-.', linewidth=1)
     handles = [Line2D([], [], color='black', linestyle=mode_style[mode],
-                      label='FPTYPE=%s' % mode) for mode in modes]
+                      label='FPTYPE=d vs %s' % mode if mode in PRECISION_REFERENCE_MODES
+                      else 'FPTYPE=%s' % mode) for mode in modes]
     handles.append(Line2D([], [], color='red', linestyle='-.', linewidth=1,
                           label='1% relative error'))
-    ax.set_xlabel(r'$\log_{10}\,|M^2_{\mathrm{mode}} - M^2_{d}|\,/\,|M^2_{d}|$')
+    ax.set_xlabel(r'$\log_{10}$ relative error of $|\mathcal{M}|^2$ (reference: the more precise build)')
     ax.set_ylabel('events')
     title = '%s: FPTYPE=%s vs FPTYPE=d (%d events)' % (
         entries[0]['process_label'] if nb_flavor == 1 else entries[0]['subprocess'],
