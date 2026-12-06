@@ -198,6 +198,68 @@ def mlm_clustering_history(run_card):
     return beam["clustering_history"]
 
 
+def mlm_clustering_history_is_explicit(run_card):
+    """Whether the run card asks for its clustering_history: written in the
+    card (or set at the launch question, "set mlm madevent" included) rather
+    than left at its default."""
+    return "beam.clustering_history" in run_card.user_set
+
+
+# Names for the line-conflict warning of the MLM clustering; anything else is
+# written as its pdg id. 81, 82 and 83 are the merged-flavour placeholders.
+_PDG_NAMES = {
+    1: "d", 2: "u", 3: "s", 4: "c", 5: "b", 6: "t",
+    11: "e-", 12: "ve", 13: "mu-", 14: "vm", 15: "ta-", 16: "vt",
+    21: "g", 22: "a", 23: "z", 24: "w+", 25: "h",
+    81: "q", 82: "l-", 83: "vl",
+}
+
+
+def pdg_name(pdg_id):
+    """A short name of a particle for a log message: u, u~, w+, z, ..."""
+    name = _PDG_NAMES.get(abs(pdg_id))
+    if name is None:
+        return str(pdg_id)
+    if pdg_id > 0 or abs(pdg_id) in (21, 22, 23, 25):
+        return name
+    if name.endswith(("+", "-")):
+        return name[:-1] + ("-" if name.endswith("+") else "+")
+    return name + "~"
+
+
+def _line_name(pdg_id):
+    # a propagator's sign depends on the direction it is read in: leave it out
+    return "w" if abs(pdg_id) == 24 else pdg_name(abs(pdg_id))
+
+
+def describe_line_conflicts(conflicts, external_pdg_ids, limit=3):
+    """The MLMClustering.line_conflicts of a subprocess in words, one
+    "g/a/z joining u(1) u(3)" per line, with the competing propagators, the
+    legs numbered from 1 as in the process definition; at most ``limit``
+    lines."""
+    n_ext = len(external_pdg_ids)
+    lines = {}
+    for mask, pdg_1, pdg_2 in conflicts:
+        legs = tuple(leg for leg in range(n_ext) if mask >> leg & 1)
+        complement = tuple(leg for leg in range(n_ext) if leg not in legs)
+        # a t-channel line is listed from both beams: name it once, from the
+        # side with fewer legs (the one without beam 1 on a tie)
+        side = min(legs, complement, key=lambda side: (len(side), 1 in side))
+        names = lines.setdefault(side, [])
+        for pdg_id in (pdg_1, pdg_2):
+            if _line_name(pdg_id) not in names:
+                names.append(_line_name(pdg_id))
+    items = [
+        "%s joining %s" % ("/".join(names), " ".join(
+            "%s(%d)" % (pdg_name(external_pdg_ids[leg]), leg + 1) for leg in side))
+        for side, names in lines.items()
+    ]
+    text = "; ".join(items[:limit])
+    if len(items) > limit:
+        text += "; and %d more line(s)" % (len(items) - limit)
+    return text
+
+
 def mlm_diagram_weight(run_card, amplitudes=True):
     """How a per-diagram MLM history (clustering_history diagram or madevent)
     picks the diagram of an event: "amplitude" (|A_i|^2 of the matrix element)
