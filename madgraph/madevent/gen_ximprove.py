@@ -70,6 +70,18 @@ def ow_clear_marker(me_dir, readonly=False):
     if os.path.exists(path):
         os.remove(path)
 
+def channel_result_formatter(Pdir, G):
+    """results.dat formatter for one channel. Unlike the combined results,
+    a NaN here must stop the run: written as 0 the channel would silently
+    drop out of the cross section."""
+    def fstr(nb):
+        if math.isnan(nb):
+            raise Exception("NaN cross section or weight in %s/G%s: cannot write its results.dat"
+                            % (os.path.basename(Pdir), G))
+        return sum_html.format_result(nb)
+    return fstr
+
+
 class gensym(object):
     """a class to call the fortran gensym executable and handle it's output
     in order to create the various job that are needed for the survey"""
@@ -1051,7 +1063,7 @@ For offline investigation, the problematic discarded events are stored in:
             luminosity = nunwgt/cross
             
         #format the results.dat
-        fstr = sum_html.format_result
+        fstr = channel_result_formatter(Pdir, G)
         line = '%s %s %s %i %i %i %i %s %s %s %s 0.0 0\n' % \
             (fstr(cross), fstr(error*cross), fstr(error*cross), 
              nevents, nw, maxit,nunwgt,
@@ -2316,7 +2328,7 @@ class gen_ximprove_share(gen_ximprove, gensym):
             luminosity = nunwgt/cross
                       
         #format the results.dat
-        fstr = sum_html.format_result
+        fstr = channel_result_formatter(Pdir, G)
         line = '%s %s %s %i %i %i %i %s %s %s 0.0 0.0 0\n' % \
             (fstr(cross), fstr(error*cross), fstr(error*cross), 
              nevents, nw, maxit,nunwgt,

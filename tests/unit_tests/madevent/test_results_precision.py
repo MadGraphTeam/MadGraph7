@@ -73,10 +73,11 @@ class TestResultsPrecision(unittest.TestCase):
 
     def test_formatter_range_and_nan(self):
         for value in (0., -0., 0.2403133123456789, -1.234567890123456e-120,
-                      9.876543210987654e120, 1.234567890123456e-306):
+                      9.876543210987654e120, 1.234567890123456e-306,
+                      0.1 + 0.2, 5e-324):
             text = sum_html.format_result(value)
-            self.assertRegex(text, r'^-?\d\.\d{15}E[+-]\d{2,3}$')
-            self.assertPrecision(float(text), value)
+            self.assertRegex(text, r'^-?\d\.\d{16}E[+-]\d{2,3}$')
+            self.assertEqual(float(text), value)
         self.assertEqual(float(sum_html.format_result(float('nan'))), 0.)
 
     def test_grid_combination_writers(self):
@@ -103,6 +104,13 @@ class TestResultsPrecision(unittest.TestCase):
             self.assertPrecision(result.xsec, cross)
             self.assertPrecision(result.xerru, error * cross)
             self.assertPrecision(result.luminosity, 500 / cross)
+        # A NaN channel must stop the run instead of being written as 0.
+        os.remove(gdir / 'results.dat')
+        for method, extra in ((gen_ximprove.gensym.write_results, ()),
+                              (gen_ximprove.gen_ximprove_share.write_results, (0.5,))):
+            with self.assertRaisesRegex(Exception, 'NaN .* P1_test/G1'):
+                method(writer, grid, float('nan'), error, *key, 3, *extra)
+            self.assertFalse((gdir / 'results.dat').exists())
 
     def test_lhe_init_keeps_channel_totals(self):
         """Use parsed channel results as the event combiner's actual inputs."""

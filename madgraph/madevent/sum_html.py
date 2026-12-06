@@ -35,11 +35,12 @@ else:
 
 
 def format_result(value):
-    """Keep double precision when rewriting results.dat, including gridpacks."""
+    """Write a results.dat real with 17 significant digits, so that it reads
+    back as the same double (also through gridpacks)."""
     # Preserve the historical handling of NaNs in combined results.
     if math.isnan(value):
         value = 0.0
-    return '%.15E' % value
+    return '%.16E' % value
 
 
 # Version 1 is retained for unmarked historical files. Format 2 retires
