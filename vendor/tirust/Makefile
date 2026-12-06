@@ -47,7 +47,7 @@ tirust-native-libs.txt:
 # resolves its unwinder there; macOS's two-level namespace needs nothing.
 tirust-link-before.txt:
 	@$(FC) --version | head -n 1 | grep -q 'GNU Fortran' || { echo 'TIRust requires GNU Fortran (gfortran)'; exit 1; }
-	@case "$$($(FC) -dumpmachine)" in *-linux-*) printf '%s\n' '-lgcc_s' > $@ ;; *-darwin*) : > $@ ;; *) echo 'TIRust builds on Linux and macOS'; exit 1 ;; esac
+	@case "$$($(FC) -dumpmachine)" in *-linux|*-linux-*) printf '%s\n' '-lgcc_s' > $@ ;; *-darwin*) : > $@ ;; *) echo 'TIRust builds on Linux and macOS'; exit 1 ;; esac
 
 exports: $(SHLIB)
 	@$(EXPORTED_SYMBOLS) $< > exported-symbols.txt
