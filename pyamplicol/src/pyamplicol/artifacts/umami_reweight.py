@@ -4,7 +4,9 @@
 The ratio is the target matrix element (e.g. full colour) over the leading-colour
 reference summed over all colour flows, both at the helicity of the event. It
 reweights events of a leading-colour UMAMI provider generated from the same
-processes, with the channel, flavour and helicity indices of that provider.
+processes, with the channel, flavour and helicity indices of that provider. The
+denominator can be evaluated in a second leading-colour artifact with the
+all-flow-union layout, which evaluates all flows at one helicity at once.
 
 With ``switch_lines``, events generated only for the flavours with fewer quark
 lines can be switched to those with at least ``switch_lines`` lines: the
@@ -333,23 +335,38 @@ def _switch_tables(
     return "&reweight_switch"
 
 
+def _process_lookup(documents: Sequence[Mapping[str, Any]]) -> dict:
+    lookup = {}
+    for document in documents:
+        for process in document["runtime_processes"]:
+            lookup.setdefault(
+                tuple(process["pdgs"]), (process, document["provider"]["artifact_id"])
+            )
+    return lookup
+
+
 def reweight_header(
     reference: Mapping[str, Any],
     targets: Sequence[Mapping[str, Any]],
     reference_path: str,
     target_path: str,
     catalogue: Mapping[str, Any] | None = None,
+    denominators: Sequence[Mapping[str, Any]] | None = None,
+    denominator_path: str | None = None,
 ) -> str:
     """Render the tables of one reweight provider, see ``reweight_provider.h``;
-    with a ``switch_catalogue``, also those of the flavour switch."""
+    with a ``switch_catalogue``, also those of the flavour switch. With
+    ``denominators``, the UMAMI metadata of a second leading-colour artifact (at
+    ``denominator_path``), the denominator of the ratio is evaluated there instead
+    of in the reference artifact, see ``write_reweight_provider``."""
+    if (denominators is None) != (denominator_path is None):
+        raise ValueError("the denominator artifact needs both its metadata and its path")
     target_processes: list[Mapping[str, Any]] = []
     target_ids: list[str | None] = []
-    target_lookup = {}
-    for document in targets:
-        for process in document["runtime_processes"]:
-            target_lookup.setdefault(
-                tuple(process["pdgs"]), (process, document["provider"]["artifact_id"])
-            )
+    target_lookup = _process_lookup(targets)
+    denominator_processes: list[Mapping[str, Any]] = []
+    denominator_ids: list[str | None] = []
+    denominator_lookup = _process_lookup(denominators or [])
     reference_processes = reference["runtime_processes"]
     lines = [
         "/* SPDX-License-Identifier: 0BSD */",
@@ -382,22 +399,55 @@ def reweight_header(
                 target_processes.append(target)
                 target_ids.append(target_id)
             target_index = target_processes.index(target)
+            denominator = None
+            if denominators is not None:
+                match = denominator_lookup.get(tuple(process["pdgs"]))
+                if match is None:
+                    raise ValueError(
+                        f"no process of the denominator artifact matches {process['id']!r}"
+                    )
+                denominator, denominator_id = match
+                if denominator not in denominator_processes:
+                    denominator_processes.append(denominator)
+                    denominator_ids.append(denominator_id)
             reference_helicity = [-1] * exported_count
             target_helicity = [-1] * exported_count
+            denominator_helicity = [-1] * exported_count
             for runtime_index, exported in enumerate(runtime["helicity_export"]):
                 reference_helicity[exported] = runtime_index
                 identifier = process["helicity_ids"][runtime_index]
                 if identifier in target["helicity_ids"]:
                     target_helicity[exported] = target["helicity_ids"].index(identifier)
+                if denominator is None:
+                    denominator_helicity[exported] = runtime_index
+                elif identifier in denominator["helicity_ids"]:
+                    denominator_helicity[exported] = denominator["helicity_ids"].index(
+                        identifier
+                    )
+                else:
+                    # the same leading colour: a missing helicity would zero the ratio
+                    raise ValueError(
+                        f"the denominator artifact has no helicity {identifier!r} "
+                        f"of {process['id']!r}"
+                    )
             prefix = f"reweight_c{c}_f{f}"
             lines.append(
                 _int_array(f"{prefix}_permutation", "size_t", runtime["permutation"])
             )
             lines.append(_int_array(f"{prefix}_reference", "int", reference_helicity))
             lines.append(_int_array(f"{prefix}_target", "int", target_helicity))
+            lines.append(
+                _int_array(f"{prefix}_denominator", "int", denominator_helicity)
+            )
+            denominator_index = (
+                process_index
+                if denominator is None
+                else denominator_processes.index(denominator)
+            )
             flavour_rows.append(
                 f"    {{{process_index}, {target_index}, "
-                f"{prefix}_permutation, {prefix}_reference, {prefix}_target}},"
+                f"{prefix}_permutation, {prefix}_reference, {prefix}_target, "
+                f"{denominator_index}, {prefix}_denominator}},"
             )
         lines.extend(
             [
@@ -424,17 +474,34 @@ def reweight_header(
     )
     if len(set(target_ids)) > 1:
         raise ValueError("the target processes come from different artifacts")
+    if len(set(denominator_ids)) > 1:
+        raise ValueError("the denominator processes come from different artifacts")
     rows = [
         _process_row(process, f"reweight_t{i}", lines)
         for i, process in enumerate(target_processes)
     ]
     lines.extend(["static const ReweightProcess reweight_targets[] = {", *rows, "};"])
+    if denominator_processes:
+        rows = [
+            _process_row(process, f"reweight_d{i}", lines)
+            for i, process in enumerate(denominator_processes)
+        ]
+        lines.extend(
+            ["static const ReweightProcess reweight_denominators[] = {", *rows, "};"]
+        )
     lines.extend(
         ["static const ReweightChannel reweight_channels[] = {", *channel_rows, "};"]
     )
     supports_alpha_s = all(
         p["alpha_s_parameter"] is not None
-        for p in [*reference_processes, *target_processes]
+        for p in [*reference_processes, *target_processes, *denominator_processes]
+    )
+    denominator_row = (
+        f"    {_string(denominator_path)}, "
+        f"{_string(denominator_ids[0] if denominator_ids else None)}, "
+        f"{len(denominator_processes)}, reweight_denominators,"
+        if denominator_processes
+        else "    NULL, NULL, 0, NULL,"
     )
     lines.extend(
         [
@@ -448,7 +515,8 @@ def reweight_header(
             f"    {len(reference_processes)}, reweight_references,",
             f"    {len(target_processes)}, reweight_targets,",
             f"    {len(channel_rows)}, reweight_channels, {_boolean(supports_alpha_s)},",
-            f"    {switch}",
+            f"    {switch},",
+            denominator_row,
             "};",
             "",
         ]
@@ -462,6 +530,7 @@ def write_reweight_provider(
     output: str | os.PathLike[str],
     switch_lines: int | None = None,
     initial_legs: Sequence[Sequence[int]] | None = None,
+    denominator_artifact: str | os.PathLike[str] | None = None,
 ) -> list[str]:
     """Write the sources of the reweight providers to ``output``.
 
@@ -475,6 +544,15 @@ def write_reweight_provider(
     ``flavor_switch_<id>.json`` lists the switch targets (ordered pdg ids, the
     library's flavour index) and the colour flows they add after the
     metadata's. ``initial_legs`` are the pdg ids allowed for each incoming leg.
+
+    ``denominator_artifact`` is a leading-colour artifact of the same processes in
+    which the denominator of the ratio, the leading colour summed over all colour
+    flows at the helicity of the event, is evaluated instead of the reference
+    artifact (whose channels, flavours and helicities the inputs still refer to,
+    and which the flavour switch still uses). Generated with
+    ``lc_flow_layout = "all-flow-union"``, it evaluates all the flows at one
+    helicity at once, where the topology-replay layout of a reference artifact
+    made for the generation evaluates them one by one.
     """
     output = Path(output)
     output.mkdir(parents=True, exist_ok=True)
@@ -482,6 +560,14 @@ def write_reweight_provider(
     targets = load_umami_metadata(Path(target_artifact))
     if any(d["provider"]["color_accuracy"] != "lc" for d in references):
         raise ValueError("the reference artifact must have leading-colour accuracy")
+    denominators = denominator_path = None
+    if denominator_artifact is not None:
+        denominators = load_umami_metadata(Path(denominator_artifact))
+        if any(d["provider"]["color_accuracy"] != "lc" for d in denominators):
+            raise ValueError("the denominator artifact must have leading-colour accuracy")
+        denominator_path = os.path.relpath(
+            Path(denominator_artifact).resolve(), output.resolve()
+        )
     reference_path = os.path.relpath(Path(reference_artifact).resolve(), output.resolve())
     target_path = os.path.relpath(Path(target_artifact).resolve(), output.resolve())
     templates = importlib.resources.files("pyamplicol.assets.api_templates") / "umami"
@@ -509,7 +595,15 @@ def write_reweight_provider(
                 encoding="utf-8",
             )
         (output / f"reweight_{identifier}.h").write_text(
-            reweight_header(reference, targets, reference_path, target_path, catalogue),
+            reweight_header(
+                reference,
+                targets,
+                reference_path,
+                target_path,
+                catalogue,
+                denominators,
+                denominator_path,
+            ),
             encoding="utf-8",
         )
         ids.append(identifier)
