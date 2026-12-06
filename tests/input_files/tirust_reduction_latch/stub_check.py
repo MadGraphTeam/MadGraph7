@@ -67,22 +67,66 @@ def fragments(source):
             "latch_common": common, "automatic_policy": policy}
 
 
+# What a density branch may hold: PS_ROTATED bookkeeping, blank lines and plain
+# comments, which FortranWriter writes as "C     ...". Not c$/cf2py directives,
+# nor "!C$", "!c$omp" or "!F2PY", which it turns into directives.
+DENSITY_ONLY = re.compile(r"(?i)\s*PS_ROTATED=\.(TRUE|FALSE)\.\s*|\s*|c\s*|c\s+[^=\s].*|\s*!(\s.*)?")
+# The template preprocessor's (FileWriter.preprocess_template) if/else/end lines.
+TEMPLATE_IF = re.compile(r"##\s*if\s*\(\s*(?P<body>.*?)\s*\)\s*{\s*")
+TEMPLATE_END = re.compile(r"##\s*}\s*(?P<endif>else)?\s*(?P<new_block>{)?\s*")
+
+
+def density_declared_only_in_density_mode(source):
+    """The template declares PS_ROTATED once, inside an ## if(UseDensity) branch."""
+    stack, declarations = [], []
+    for line in source.splitlines():
+        command, end = TEMPLATE_IF.fullmatch(line), TEMPLATE_END.fullmatch(line)
+        if command:
+            stack.append([command["body"], True])
+        elif end:
+            require(bool(stack), "Unmatched template conditional: " + line)
+            if end["new_block"] is None:
+                stack.pop()
+            else:
+                require(end["endif"] == "else", "Unexpected template conditional: " + line)
+                stack[-1][1] = False
+        elif line.startswith("##"):
+            raise ValueError("Unexpected template conditional: " + line)
+        elif re.fullmatch(r"(?i)\s+LOGICAL\s+PS_ROTATED\s*", line):
+            declarations.append(["UseDensity", True] in stack)
+    require(not stack, "Unclosed template conditional")
+    require(len(declarations) == 1, "PS_ROTATED declaration differs")
+    require(declarations[0], "PS_ROTATED is declared outside density mode")
+
+
 def conditional(source, available):
-    """Render only the actual NinjaRS availability conditional, fail closed."""
+    """Render only the actual NinjaRS availability and density conditionals, fail closed.
+
+    The stub is a default output: UseDensity is false (no `output ... density`)
+    and the stub declares no PS_ROTATED. A density branch may only set
+    PS_ROTATED, which the template declares only in density mode, besides
+    blank and comment lines."""
     result, stack, active = [], [], True
     for line in source.splitlines():
         if line.startswith("## if(ninjars_available)"):
-            stack.append((active, available))
+            stack.append((active, available, False))
             active = active and available
+        elif line == "## if(UseDensity) {":
+            stack.append((active, False, True))
+            active = False
         elif line == "## } else {":
             require(bool(stack), "Unmatched template else")
-            parent, selected = stack[-1]
+            parent, selected, _ = stack[-1]
+            stack[-1] = (parent, selected, False)
             active = parent and not selected
         elif line == "## }":
             require(bool(stack), "Unmatched template end")
             active = stack.pop()[0]
         elif line.startswith("##"):
             raise ValueError("Unexpected conditional in extracted source: " + line)
+        elif any(density for _, _, density in stack):
+            require(DENSITY_ONLY.fullmatch(line) is not None,
+                    "Density branch does more than set PS_ROTATED: " + line)
         elif active:
             result.append(line)
     require(not stack, "Unclosed template conditional")
@@ -304,6 +348,11 @@ MAIN = """
 
 def render(source, available):
     parts = fragments(source)
+    for name in ("call_initialization", "latch_common"):
+        require(not any(line.startswith("##") for line in parts[name].splitlines()),
+                "Template conditional in the " + name + " fragment, which conditional() does not render")
+    if any("## if(UseDensity) {" in parts[name] for name in ("public_wrapper", "automatic_policy")):
+        density_declared_only_in_density_mode(source)
     substitutions = {"proc_prefix": "P_", "nexternal": 2, "real_dp_format": "REAL*8"}
     wrapper = conditional(parts["public_wrapper"], available) % substitutions
     common = parts["latch_common"] % substitutions
