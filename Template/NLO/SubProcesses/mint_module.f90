@@ -204,6 +204,18 @@ module mint_module
   double precision, dimension(nintegrals), private :: iteration_points, &
        included_points,special_loop_points
   double precision, dimension(nintegrals,3), private :: ans3,unc3,npt3
+  ! MINT step 1 of (N)LO+PS runs in two stages on the frozen grids (see
+  ! check_desired_accuracy): a pilot, whose points only fill the upper
+  ! bounding envelopes, and one final iteration, sized from the pilot and
+  ! alone giving the results.
+  integer, parameter, private :: mint1_min_pilot=3 ! minimal number of pilot iterations
+  double precision, parameter, private :: &
+       mint1_pilot_target=2d0, & ! pilot stops at this many times the requested accuracy
+       mint1_final_safety=1.3d0, & ! margin on the size of the final iteration
+       mint1_min_points=31d0, & ! points of pilot + final, at least, in units of the first iteration
+       mint1_warn_error=1.5d0 ! warn when the final error is above this many times the requested one
+  logical, private :: mint1_final=.false.
+  double precision, private :: mint1_first_points=0d0,mint1_max_points=0d0
   double precision, dimension(nintegrals), private :: ans_l3,unc_l3,chi2_l3,f
   double precision, dimension(0:maxchannels), private :: ymax_virt,ans_chan
   double precision, dimension(maxchannels), private :: channel_moment,channel_squares,channel_probability
@@ -1358,7 +1370,8 @@ contains
     if (reset) return ! iteration was not accurate enough: do not include it
     call bootstrap_virtual_envelopes
     call combine_iterations
-    call combine_final_three_iterations
+! No 'last three iterations' result in MINT step 1 (see check_desired_accuracy)
+    if (.not.point_weighted_iterations()) call combine_final_three_iterations
     if (fixed_order) then
        call accum(.true.)
        call HwU_accum_iter(.true.,ntotcalls(1),HwU_values)
@@ -1394,8 +1407,9 @@ contains
           enddo
           nint_used_virt=2*nint_used_virt
        endif
-! double the number of points for the next iteration
-       ncalls0=ncalls0*2
+! double the number of points for the next iteration (the final iteration
+! of MINT step 1 has its own size, set in start_mint1_final)
+       if (.not.mint1_final) ncalls0=ncalls0*2
     endif
   end subroutine prepare_next_iteration
   
@@ -1403,8 +1417,47 @@ contains
     implicit none
     logical :: iterations_done
     integer :: i
+    double precision :: rel
 ! Quit if the desired accuracy has been reached
     iterations_done=.false.
+    if (point_weighted_iterations()) then
+! MINT step 1 of (N)LO+PS runs, on frozen grids. Letting the values decide
+! which points count, or how many are drawn, biases the result: with skewed
+! weights a large weight raises the error more than the mean, so a run
+! that caught one continues and dilutes it while runs that fluctuate low
+! stop (E[mean_N] = mu - Cov(mean_N,N)/E[N]). This holds for a stop on the
+! accuracy, for the 'last three iterations' result, for dropping iterations
+! with a large fluctuation, and for a last iteration decided one ahead when
+! the earlier iterations enter the result. Therefore the step runs in two
+! stages:
+!  - pilot: iterations as before (doubling, at least mint1_min_pilot)
+!    until the pilot's own ABS error is at most mint1_pilot_target times
+!    the requested accuracy. Its points only fill the upper bounding
+!    envelopes.
+!  - final: one iteration of mint1_final_safety*sigma^2/(accuracy*mu)^2
+!    points, from the variance per point and the mean of the pilot (pilot
+!    and final together at least mint1_min_points times the first
+!    iteration, and at most the points of itmax doubling iterations). Its
+!    size, and that it is the last one, are fixed before any of its points
+!    exist; all results of the step (and so the normalisation of the
+!    events) come from it alone.
+! Without a requested accuracy all itmax iterations are combined.
+       if (accuracy.le.0d0) return
+       rel=huge(1d0)
+       if (ans(1,0).ne.0d0) rel=abs(unc(1,0)/ans(1,0))
+       if (mint1_final) then
+          write (*,*) 'MINT step 1: final iteration done, relative ABS error', &
+               rel,' (requested',accuracy,')'
+          if (rel.gt.mint1_warn_error*accuracy) write (*,*) 'WARNING: '// &
+               'the final iteration of MINT step 1 did not reach the requested '// &
+               'accuracy (the result is unbiased, its error is larger)'
+          iterations_done=.true.
+       elseif ((nit.ge.mint1_min_pilot .and. rel.le.mint1_pilot_target*accuracy) &
+            .or. nit.ge.itmax-1) then
+          call start_mint1_final(rel)
+       endif
+       return
+    endif
     if (nit_included.ge.min_it .and. accuracy.gt.0d0) then
        if (unc(1,0)/ans(1,0)*max(1d0,chi2(1,0)/dble(nit_included-1)).lt.accuracy) then
           write (*,*) 'Found desired accuracy'
@@ -1421,6 +1474,35 @@ contains
        endif
     endif
   end subroutine check_desired_accuracy
+
+  subroutine start_mint1_final(rel)
+! End the pilot of MINT step 1 and set the size of its final iteration (see
+! check_desired_accuracy). The pilot's results are discarded: the final
+! iteration is combined from scratch.
+    implicit none
+    double precision, intent(in) :: rel
+    double precision :: npilot,nfinal
+    npilot=included_points(1)
+    if (rel.lt.huge(1d0)) then
+       ! variance per point of the pilot: npilot*unc**2
+       nfinal=mint1_final_safety*npilot*(rel/accuracy)**2
+    else
+       nfinal=mint1_max_points
+    endif
+    nfinal=max(nfinal,mint1_min_points*mint1_first_points-npilot)
+    nfinal=min(nfinal,mint1_max_points-npilot,1d9)
+    nfinal=max(nfinal,mint1_first_points)
+    ncalls0=nint(nfinal)
+    write (*,*) 'MINT step 1: pilot of',nint(npilot),' points, relative ABS error', &
+         rel,'; final iteration of',ncalls0,' points (requested accuracy',accuracy,')'
+    mint1_final=.true.
+    ans(1:nintegrals,0:nchans)=0d0
+    unc(1:nintegrals,0:nchans)=0d0
+    chi2(1:nintegrals,0:nchans)=0d0
+    included_points(1:nintegrals)=0d0
+    nit_included=0
+    itmax=max(itmax,nit+1)
+  end subroutine start_mint1_final
   
   subroutine update_integration_grids
     implicit none
@@ -1690,7 +1772,8 @@ contains
     common /for_applgrid/ iappl
 ! If there was a large fluctation in this iteration, be careful with
 ! including it in the accumulated results and plots.
-    if (efrac(1).gt.0.3d0 .and. iappl.eq.0 .and. nit.gt.3) then
+    if (efrac(1).gt.0.3d0 .and. iappl.eq.0 .and. nit.gt.3 .and. &
+         .not.point_weighted_iterations()) then
 ! Do not include the results in the plots
        if (fixed_order) call accum(.false.)
        if (fixed_order) call HwU_accum_iter(.false.,ntotcalls(1),HwU_values)
@@ -2362,6 +2445,15 @@ contains
     implicit none
     even_rn=.false.
     min_it=min_it1
+! Two-stage MINT step 1 (see check_desired_accuracy): size of the first
+! iteration and the most points the step may use
+    mint1_final=.false.
+    mint1_first_points=dble(ncalls0)
+    if (double_events) then
+       mint1_max_points=mint1_first_points*(2d0**itmax-1d0)
+    else
+       mint1_max_points=mint1_first_points*dble(itmax)
+    endif
     call reset_upper_bounding_envelope
     ans_chan(1:nchans)=ans(1,1:nchans)
     ans_chan(0)=sum(ans(1,1:nchans))
