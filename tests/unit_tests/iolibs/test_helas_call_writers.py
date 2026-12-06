@@ -2045,10 +2045,19 @@ class ComplexMassCustomPropagatorTest(unittest.TestCase):
 
     def test_axial_gauge_denominator_is_written(self):
         """the photon propagator of the axial gauge, [-g + q n' + n' q]/q^2:
-        the denominator is the single TMP q^2"""
+        the denominator is the single TMP q^2. madmatrix evaluates that q^2
+        from the momenta in denominator precision (dP3) and narrows it before
+        the division, as the TMPs are at vertex precision"""
+        from madmatrix import model_handling
         for language in self.languages():
             text = self.routine((('FFV1',), ['P0'], 3), language, 2)
-            self.assertRegex(text, r'denom = .*/ ?\( ?d?TMP\d+ ?\)', str(language))
+            if language is model_handling.MadMatrixALOHAWriter:
+                self.assertRegex(text, r'denom = .*/ static_cast<cxtype_amp_sv>\( \(\( '
+                                 r'dP3\[0\] \* dP3\[0\] - dP3\[1\] \* dP3\[1\] - '
+                                 r'dP3\[2\] \* dP3\[2\] - dP3\[3\] \* dP3\[3\] \)\) \);',
+                                 str(language))
+            else:
+                self.assertRegex(text, r'denom = .*/ ?\( ?d?TMP\d+ ?\)', str(language))
 
     def test_width_in_the_propagator_is_refused(self):
         """1W, (-g + q q / (M^2 - i M W)): the width is in the numerator and in

@@ -1513,6 +1513,9 @@ def provider_adapter(r, source, members, cache_model_installation=False):
     if degrees and strong:
         lines += ['integer,parameter::strong_degrees(%d)=[%s]' %
                   (ng,','.join(map(str,degrees)))]
+    uniform_degree = bool(degrees and strong) and len(set(degrees)) == 1
+    if uniform_degree:
+        lines += ['double precision squared_factor']
     if density:
         lines += color_density_declarations(r)
     lines += expand(source/'coupl.inc')
@@ -1595,6 +1598,26 @@ def provider_adapter(r, source, members, cache_model_installation=False):
                   'factors=ratio**strong_degrees',
                   'if(.not.born_is_finite(ratio).or.any(.not.born_is_finite(factors)).or.'
                   'any(factors.eq.0d0))reuse_amplitudes=.false.', 'endif']
+    if uniform_degree:
+        # Every diagram carries the same certified power d of g, so every
+        # stored bilinear (Born, squared orders, counterterms including the
+        # spin-correlated one, diagrams, flows and the colour density behind
+        # all links) carries g**(2d). In the same context and sector, rescale
+        # these results instead of rebuilding the colour sums. The cached
+        # result path below then restores the buffers and SAVEAMP.
+        fields = ['born_weight', 'squared_orders', 'counterterms', 'split_counterterms',
+                  'diagrams', 'flows', 'flow_orders'] + (['density'] if density else [])
+        lines += ['if(scaled.and.reuse_amplitudes.and.context.eq.points(slot)%context.and.'
+                  'request%sector.eq.points(slot)%sector)then',
+                  'squared_factor=ratio**%d' % (2*degrees[0]),
+                  'do i=1,%d' % nh,
+                  'points(slot)%amplitudes(:,i)=points(slot)%amplitudes(:,i)*factors(1)',
+                  'enddo']
+        lines += ['points(slot)%%%s=points(slot)%%%s*squared_factor' % (f, f) for f in fields]
+        lines += ['points(slot)%state%real_values=state%real_values',
+                  'points(slot)%state%configuration_epoch=state%configuration_epoch',
+                  'points(slot)%state%complex_values=state%complex_values',
+                  'rebuild=.false.', 'active_slot=0', 'endif']
     lines += ['clock=clock+1', 'points(slot)%age=clock']
     # The model COMMONs are shared by providers inside the DSO. A certified
     # tree evaluator only reads these inputs, so an exact repeated state in
