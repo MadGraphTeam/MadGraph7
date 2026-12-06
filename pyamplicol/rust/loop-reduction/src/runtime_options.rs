@@ -56,12 +56,14 @@ pub struct RuntimeOptions {
 
 /// `[evaluation.stability_checks]`: its keys at their defaults where absent
 /// (the table given replaces the runtime's checks as a whole).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct StabilityChecksOptions {
     pub rotations: Vec<String>,
     pub rotation_count: u64,
     pub reduction_direction: bool,
     pub rescaled: bool,
+    /// The loop-induced floor's first-order weight (None: the default).
+    pub floor_weight: Option<f64>,
 }
 
 type Reader = fn(&mut RuntimeOptions, &str, &toml::Value) -> Result<(), String>;
@@ -160,6 +162,20 @@ pub const KEYS: &[(&str, Reader)] = &[
             .rescaled = boolean(p, v)?;
         Ok(())
     }),
+    ("stability_checks.floor_weight", |o, p, v| {
+        let value = match v {
+            toml::Value::Float(value) => *value,
+            toml::Value::Integer(value) => *value as f64,
+            _ => return Err(format!("{p} must be a finite non-negative number")),
+        };
+        if !value.is_finite() || value < 0.0 {
+            return Err(format!("{p} must be a finite non-negative number"));
+        }
+        o.stability_checks
+            .get_or_insert_with(Default::default)
+            .floor_weight = Some(value);
+        Ok(())
+    }),
     ("threads", |o, p, v| {
         o.threads = Some(positive(p, v, usize::MAX as u64)? as usize);
         Ok(())
@@ -188,6 +204,9 @@ pub const OTHER_KEYS: &[&str] = &[
     "phase_space.points",
     "phase_space.seed",
     "phase_space.sqrt_s",
+    "phase_space.pt_min",
+    "phase_space.delta_r_min",
+    "phase_space.cut_attempts",
 ];
 
 /// The sub-tables of `[evaluation]`.
@@ -316,7 +335,7 @@ impl StabilityChecksOptions {
     /// has none).
     pub fn checks(&self) -> rusticol_core::RusticolResult<crate::v2_stability::StabilityChecks> {
         use crate::v2_stability::{Rotation, StabilityChecks};
-        if self.rotations.is_empty() {
+        let checks = if self.rotations.is_empty() {
             StabilityChecks::with_default_rotations(
                 self.rotation_count,
                 self.reduction_direction,
@@ -330,7 +349,8 @@ impl StabilityChecksOptions {
                 .map(|text| Rotation::parse(text))
                 .collect::<rusticol_core::RusticolResult<Vec<_>>>()?;
             StabilityChecks::new(rotations, self.reduction_direction, self.rescaled, false)
-        }
+        }?;
+        checks.with_floor_weight(self.floor_weight)
     }
 }
 
@@ -538,6 +558,21 @@ mod tests {
                 .unwrap()
                 .stability_checks,
             Some(StabilityChecksOptions::default())
+        );
+    }
+
+    #[test]
+    fn the_run_cards_other_keys_are_accepted_and_not_read() {
+        let options = RuntimeOptions::from_toml(
+            "[evaluation]\nresolved = true\n[evaluation.phase_space]\npoints = 64\nseed = 3\n\
+             sqrt_s = 1000.0\npt_min = 25.0\ndelta_r_min = 0.7\ncut_attempts = 100000\n",
+        )
+        .unwrap();
+        assert_eq!(options, RuntimeOptions::default());
+        assert_eq!(
+            RuntimeOptions::from_toml("[evaluation.phase_space]\npt_mim = 25.0\n").unwrap_err(),
+            "unknown configuration field 'evaluation.phase_space.pt_mim'; \
+             did you mean 'evaluation.phase_space.pt_min'?"
         );
     }
 

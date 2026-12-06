@@ -233,6 +233,14 @@ class AdmittedPlan:
             self.taken = True
         return self._program
 
+    @property
+    def program(self) -> Any:
+        """The admitted program (None once released), not marked taken: for
+        an executor that is dropped before the call that reads it returns
+        (``NativeProcess.counterterm_checker``)."""
+
+        return self._program
+
     def release(self) -> None:
         self._program = None
 
@@ -384,6 +392,12 @@ class NativeProcess:
             "trees": _trees_record(trees),
             "scaleless": None,
         }
+        refusals = slice_.parameter_refusals
+        if refusals:
+            # The typed run-time refusals of preparation-fixed parameters
+            # (``model_cms.parameter_refusals``), absent where there are none
+            # (every other record keeps its bytes).
+            record["parameter_refusals"] = refusals
         if exported.amplitude is not None:
             # A loop-induced process's amplitude record (absent for a
             # Born-interfered one, whose records keep their bytes).
@@ -595,6 +609,21 @@ class NativeProcess:
             **options,
         )
 
+    def counterterm_checker(self, native: Any) -> Any:
+        """A native executor of the process on its tree program, for one
+        ``V2Executor.check_counterterm_binding`` call; the caller drops it
+        (the runtime holds no executor for a binding's check). It reads the
+        plan program the admission loaded without taking it
+        (``AdmittedPlan.program``), else loads the plan for the call."""
+
+        from .native_trees import executor_program
+
+        admitted = None if self.admitted is None else self.admitted.program
+        plan = admitted if admitted is not None else executor_program(self.plan)
+        return native.V2Executor(
+            plan, "double", trees=self.trees.executor_argument(), lanes=1, threads=1
+        )
+
 
 class _ProcessView:
     """The structural attributes of a ``LoopSlice`` the native executor and
@@ -607,6 +636,9 @@ class _ProcessView:
         externals: Collection[str] | None = None,
     ):
         self.native = native
+        # The plan's highest-point loop, set by the native executor
+        # (``plan_export.NativeExecutor.native``).
+        self.largest_loop: int | None = None
         # The caller's names, else the record's (a record of an older build
         # has none: its views then do not check names; regenerate it).
         if externals is None:
@@ -615,6 +647,7 @@ class _ProcessView:
         self.preparation_fixed = frozenset(
             record.get("preparation_fixed_parameters", ())
         )
+        self.parameter_refusals = dict(record.get("parameter_refusals", {}))
         # The last caller mapping checked and its values (one per batch).
         self._checked: tuple[Any, dict[str, str]] | None = None
         self.request = SimpleNamespace(
@@ -684,6 +717,7 @@ class _ProcessView:
                 self.scale_parameter,
                 fixed,
                 self.preparation_fixed,
+                self.parameter_refusals,
             )
             values.update(fixed)
             self._checked = (key, values)

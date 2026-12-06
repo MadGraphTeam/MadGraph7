@@ -20,8 +20,10 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from functools import cache
 from pathlib import Path
+from types import ModuleType
 
 import pytest
 
@@ -110,6 +112,16 @@ _EXTERNAL_INPUTS: dict[str, tuple[tuple[str, ...], tuple[Path, ...]]] = {
     "loop_qcd_qed_sm_ufo": (
         ("PYAMPLICOL_EW_NLO_UFO_REFERENCE",),
         _under(_WORKSPACE, f"{_UFODB}/loop_qcd_qed_sm"),
+    ),
+    # UFOmodeldb 60ee58bb (the b-flavour R2 split alone), a recorded copy of
+    # the five-flavour models (``loops.model_domain.FIVE_FLAVOUR_FAMILY``).
+    "loop_gmu_ufodb_60ee58bb_ufo": (
+        ("PYAMPLICOL_EW_UFO_60EE58BB_REFERENCE",),
+        _under(_WORKSPACE, "reference/models/ufodb-60ee58bb/loop_qcd_qed_sm_Gmu_py3"),
+    ),
+    "loop_qcd_qed_sm_ufodb_60ee58bb_ufo": (
+        ("PYAMPLICOL_EW_NLO_UFO_60EE58BB_REFERENCE",),
+        _under(_WORKSPACE, "reference/models/ufodb-60ee58bb/loop_qcd_qed_sm"),
     ),
     # Controls: UFOmodeldb 6ca4b120 without the issue-1 model patch.
     "loop_gmu_ufodb_unpatched_ufo": (
@@ -366,7 +378,8 @@ def pytest_runtest_makereport(item, call):
     ):
         report.outcome = "failed"
         report.longrepr = call.excinfo.value.msg
-    if call.excinfo is not None and call.excinfo.errisinstance(ImportError):
+    missing = (ImportError, AttributeError)
+    if call.excinfo is not None and call.excinfo.errisinstance(missing):
         # MadGraph7: a test needing upstream-only tooling skips (see below).
         name = _upstream_only_module(call.excinfo.value)
         if name is not None:
@@ -480,7 +493,30 @@ _UPSTREAM_ONLY_TESTS = frozenset(
 
 
 def _upstream_only_module(error: BaseException) -> str | None:
+    if isinstance(error, AttributeError):
+        # An upstream-only package of which only JSON data is kept (e.g.
+        # tools/loop_benchmark/streams/) imports as an empty namespace package:
+        # its code is reached as a missing attribute, not as a missing module.
+        module = getattr(error, "obj", None)
+        package = module.__name__ if isinstance(module, ModuleType) else ""
+        if (
+            package.startswith(tuple(f"{root}." for root in _UPSTREAM_ONLY_PACKAGES))
+            and getattr(module, "__file__", None) is None
+        ):
+            return f"{package}.{error.name}"
+        return None
     name = getattr(error, "name", None) or ""
+    if name in ("tools", *_UPSTREAM_ONLY_PACKAGES):
+        # `from tools.loop_benchmark import stored_checks` (or `from tools
+        # import loop_v2_ward`) names the package, not the missing submodule:
+        # test the submodule instead.
+        missing = getattr(error, "name_from", None)
+        if missing is None:
+            match = re.match(r"cannot import name '([\w.]+)'", str(error))
+            missing = match.group(1) if match else None
+        if missing is None:
+            return None
+        name = f"{name}.{missing}"
     if name in _UPSTREAM_ONLY_TOOLS:
         return name
     if (
@@ -529,3 +565,82 @@ def pytest_runtest_setup(item):
 
     if (reason := item.stash.get(_UNLICENSED, None)) is not None:
         pytest.fail(reason, pytrace=False)
+
+
+# ------------------------------------------------------------ outcome records
+# With PYAMPLICOL_TEST_OUTCOMES naming a file (the CI jobs), every test's
+# outcome is appended to it, one JSON object per line: {"nodeid", "phase",
+# "outcome", "reason"}, phase the one pytest reports (setup, call, teardown;
+# collect for a module) and outcome one of passed, failed, error (setup,
+# teardown or collection), skipped, xfailed and xpassed; a module skipped at
+# collection is recorded under its own id. Only a call-phase record means that
+# the test's body was entered: xfail(run=False), and a skip or xfail raised by
+# a fixture, are setup-phase outcomes. With PYAMPLICOL_TEST_COLLECTED naming a
+# file, the ids of the collected tests are written to it, one per line, after
+# collection. tools/ci/check_test_outcomes.py reads both.
+TEST_OUTCOMES = "PYAMPLICOL_TEST_OUTCOMES"
+TEST_COLLECTED = "PYAMPLICOL_TEST_COLLECTED"
+# Bound at import: a test may patch json.dumps, open or os.environ while its
+# own report is written (test_generation_stage_contract.py patches
+# json.dumps), and a record must neither fail nor change with it.
+_ENCODE = json.JSONEncoder().encode
+_ENVIRON = dict(os.environ)
+_MAKEDIRS, _OPEN, _WRITE, _CLOSE = os.makedirs, os.open, os.write, os.close
+_APPEND = os.O_WRONLY | os.O_APPEND | os.O_CREAT
+
+
+def _append(variable: str, line: str) -> None:
+    path = _ENVIRON[variable]
+    _MAKEDIRS(os.path.dirname(path) or ".", exist_ok=True)
+    handle = _OPEN(path, _APPEND, 0o644)
+    try:
+        _WRITE(handle, (line + "\n").encode("utf-8"))
+    finally:
+        _CLOSE(handle)
+
+
+def _record_outcome(nodeid: str, phase: str, outcome: str, reason: str) -> None:
+    record = {"nodeid": nodeid, "phase": phase, "outcome": outcome, "reason": reason}
+    _append(TEST_OUTCOMES, _ENCODE(record))
+
+
+def _skip_reason(report) -> str:
+    """A skip report's reason as ``pytest -rs`` prints it."""
+
+    longrepr = report.longrepr
+    if isinstance(longrepr, tuple) and len(longrepr) == 3:
+        return str(longrepr[2]).removeprefix("Skipped: ")
+    return str(longrepr)
+
+
+def pytest_runtest_logreport(report):
+    if not _ENVIRON.get(TEST_OUTCOMES):
+        return
+    final = report.when == "call" or (report.when == "setup" and not report.passed)
+    if not (final or (report.when == "teardown" and report.failed)):
+        return
+    if hasattr(report, "wasxfail"):
+        outcome = "xfailed" if report.skipped else "xpassed"
+        reason = str(report.wasxfail)
+    elif report.skipped:
+        outcome, reason = "skipped", _skip_reason(report)
+    elif report.failed:
+        outcome, reason = ("failed" if report.when == "call" else "error"), ""
+    else:
+        outcome, reason = "passed", ""
+    _record_outcome(report.nodeid, report.when, outcome, reason)
+
+
+def pytest_collectreport(report):
+    if not _ENVIRON.get(TEST_OUTCOMES):
+        return
+    if report.skipped:
+        _record_outcome(report.nodeid, "collect", "skipped", _skip_reason(report))
+    elif report.failed:
+        _record_outcome(report.nodeid, "collect", "error", "collection error")
+
+
+def pytest_collection_finish(session):
+    if _ENVIRON.get(TEST_COLLECTED):
+        for item in session.items:
+            _append(TEST_COLLECTED, item.nodeid)

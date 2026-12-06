@@ -63,5 +63,16 @@ runs:
 
     - name: Build and install pyamplicol (only on cache miss)
       if: steps.cache-pyamplicol.outputs.cache-hit != 'true'
-      run: python3 pyamplicol/install.py --source --yes
+      # install.py sets PYAMPLICOL_BUILD_JOBS itself (every core unless -j):
+      # one Cargo job on the 16 GB Linux runners (see the prepared-models
+      # action), install.py's default elsewhere (-j 0).
+      run: |
+        if [ "$RUNNER_OS" = Linux ]; then
+          echo "Runner resources before the build:"
+          { free -h; swapon --show; df -h / /mnt; nproc; } || true
+          jobs=1
+        else
+          jobs=0
+        fi
+        python3 pyamplicol/install.py --source --yes -j "$jobs"
       shell: bash

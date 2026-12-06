@@ -11,7 +11,7 @@ backend-path = ["build_backend"]
 [project]
 name = "pyamplicol"
 version = "0.4.0.1"
-description = "Generator using current recursion to build fast color-ordered matrix-element evaluators"
+description = "Fast tree-level and one-loop matrix elements"
 readme = "README.md"
 requires-python = ">=3.11"
 license = "0BSD"
@@ -111,9 +111,8 @@ include = [
   { path = "build_backend/**/*", format = ["sdist"] },
   { path = "dependencies/release-lock.toml", format = ["sdist"] },
   { path = "docs/README.md", format = ["sdist"] },
-  { path = "docs/correlators.md", format = ["sdist"] },
-  { path = "docs/correlator-conventions.md", format = ["sdist"] },
   { path = "docs/user/**/*", format = ["sdist"] },
+  { path = "docs/reference/**/*", format = ["sdist"] },
   { path = "examples/**/*", format = ["sdist"] },
   { path = "rust/**/*", format = ["sdist"] },
   { path = "schemas/**/*", format = ["sdist"] },

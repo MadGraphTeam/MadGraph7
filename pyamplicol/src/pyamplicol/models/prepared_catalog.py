@@ -352,7 +352,7 @@ class PreparedKernelCatalog:
     closure_bindings: tuple[PreparedClosureBinding, ...]
     model_parameter_kernel_id: int | None
     unsupported_variants: tuple[PreparedKernelGap, ...] = ()
-    tree_kernel_variant: TreeKernelVariant = "transverse"
+    tree_kernel_variant: TreeKernelVariant = "full"
 
     def __post_init__(self) -> None:
         if not self.model_name:
@@ -440,12 +440,6 @@ class PreparedKernelCatalog:
         return {
             "abi": _CATALOG_ABI,
             "model_name": self.model_name,
-            # Written only off the default so transverse manifests are unchanged.
-            **(
-                {}
-                if self.tree_kernel_variant == "transverse"
-                else {"tree_kernel_variant": self.tree_kernel_variant}
-            ),
             "vertex_bindings": [
                 {
                     "key": {

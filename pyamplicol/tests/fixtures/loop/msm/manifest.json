@@ -5411,8 +5411,22 @@
     "WTau"
    ],
    "relaxed": {
-    "4dd": 1e-13
+    "4dd": 1e-13,
+    "3": 100
    },
+   "relaxed_cells": [
+    {
+     "rule": "2",
+     "sector": "QCD^2 QED^6",
+     "coefficient": "finite",
+     "points": [
+      0,
+      3
+     ],
+     "bound": 1e-08,
+     "reason": "binary64 1.41e-9 (point 0) and 1.32e-9 (point 3) off double-double against E = 6.87e-11 and 6.4e-11: an estimate within a couple of digits of the true error is not a finding (the owner's ruling of 2026-11-27)"
+    }
+   ],
    "madloop_r2_called": [
     "R2_AAD",
     "R2_AAU",

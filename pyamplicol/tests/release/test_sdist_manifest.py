@@ -51,9 +51,8 @@ def test_sdist_excludes_development_histories_and_report_payloads() -> None:
 
     assert {path for path in includes if path.startswith("docs/")} == {
         "docs/README.md",
-        "docs/correlators.md",
-        "docs/correlator-conventions.md",
         "docs/user/**/*",
+        "docs/reference/**/*",
     }
     assert not any(
         member.startswith(
@@ -83,6 +82,7 @@ def test_root_resources_are_sdist_only_and_wheel_resources_are_namespaced() -> N
         "dependencies/release-lock.toml",
         "docs/README.md",
         "docs/user/**/*",
+        "docs/reference/**/*",
         "schemas/**/*",
     ):
         assert includes[path] == {"sdist"}

@@ -244,6 +244,22 @@ def symbolica_resource_clamps(
     return tuple(clamps)
 
 
+def _requested_values(requested: RunConfig) -> dict[str, object]:
+    """``config_to_dict(requested)`` to resolve again, a colour accuracy that
+    ``requested`` filled in from the request kind's default left unset, so
+    that the resolved configuration keeps it a default
+    (``config.models.color_accuracy_defaulted``)."""
+
+    from pyamplicol.config.models import color_accuracy_defaulted
+
+    values = config_to_dict(requested)
+    if color_accuracy_defaulted(requested.color):
+        color = values["color"]
+        assert isinstance(color, dict)
+        color["accuracy"] = None
+    return values
+
+
 def resolve_symbolica_resource_config(
     config: GenerationConfig | RunConfig | ConfigResolution | None,
     state: SymbolicaLicenseState,
@@ -276,7 +292,7 @@ def resolve_symbolica_resource_config(
         for item in inherited
         if item.path not in _RESOURCE_PATHS
     )
-    base = resolve_config(config_to_dict(requested), clamps=preserved)
+    base = resolve_config(_requested_values(requested), clamps=preserved)
     policy = symbolica_resource_clamps(
         base.effective,
         state,
@@ -305,7 +321,7 @@ def resolve_symbolica_resource_config(
             merged.append(policy_clamp)
             emitted.add(policy_clamp.path)
 
-    return resolve_config(config_to_dict(requested), clamps=merged)
+    return resolve_config(_requested_values(requested), clamps=merged)
 
 
 def request_trial_license(
