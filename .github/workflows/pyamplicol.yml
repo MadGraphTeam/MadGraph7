@@ -2,6 +2,19 @@ name: pyAmpliCol
 
 # Ported from the standalone pyamplicol repository (tests.yml and
 # release-artifacts.yml). Every job runs inside pyamplicol/.
+#
+# What runs when:
+#  - push to main, workflow_dispatch: the full suite, every job below
+#    (Python 3.11-3.14, release-runtime with the Rust workspace tests, the
+#    Fortran oracle, the sdist and the manylinux and macOS wheels).
+#  - non-draft pull request: the light jobs always (Python 3.11 lightweight
+#    API and CI tools, source contracts, installer, prepared models, release
+#    preflight, Fortran oracle, sdist); release-runtime and the manylinux
+#    wheel only when the PR touches pyamplicol or a file it depends on (the
+#    `changes` job); never the macOS wheels nor the validated-artifact
+#    collection, which needs them. main's push run is the safety net.
+#  - release.yml (workflow_call with full_matrix, event `release`): only the
+#    release-artifact jobs; the gate already required main's green full run.
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, converted_to_draft]
@@ -26,6 +39,11 @@ permissions:
   actions: write
   contents: read
 
+# A pull request's newer push cancels its running build. On main a running
+# full suite (about 2-4 h) is never cancelled: the next merge's run waits as
+# pending, and a still newer merge replaces that pending run (GitHub keeps
+# one pending run per group). release.yml's gate re-dispatches a tagged
+# commit whose run was replaced (require_green_ci, redispatch_ref).
 concurrency:
   group: pyamplicol-${{ github.ref }}-${{ github.event_name }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -39,8 +57,9 @@ env:
   SYMBOLICA_HIDE_BANNER: "1"
 
 jobs:
-  # Skips the heavy jobs unless pyamplicol changed; a job, not `paths:`, so every
-  # commit still gets a (green) run for release.yml's CI gate.
+  # On a pull request: does it touch pyamplicol or a file it depends on? If
+  # not, the heavy jobs are skipped. A job, not `paths:`, so every commit still
+  # gets a (green) run. Any other event: "true" (the full suite runs on main).
   changes:
     if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
     runs-on: ubuntu-24.04
@@ -57,28 +76,25 @@ jobs:
       - id: diff
         env:
           EVENT: ${{ github.event_name }}
-          PUSH_BEFORE: ${{ github.event.before }}
           PR_BASE: ${{ github.event.pull_request.base.sha }}
-          # Release builds only build artifacts; main's run already tested them.
-          FULL_MATRIX: ${{ inputs.full_matrix && 'true' || 'false' }}
         run: |
           set -euo pipefail
-          if [[ "$FULL_MATRIX" == true ]]; then
-            echo "pyamplicol=false" | tee -a "$GITHUB_OUTPUT"
-            exit 0
-          fi
+          # Only a pull request is filtered; the job conditions below decide
+          # what a release call (event `release`) runs.
           case "$EVENT" in
-            push) base="$PUSH_BEFORE" ;;
             pull_request) base="$PR_BASE" ;;
             *) base="" ;;
           esac
           # The file list is read into a variable first: piped into `grep -q`,
           # a long list (pull requests) made git exit on SIGPIPE once grep had
           # matched, and pipefail then turned the match into "false".
+          # The paths: pyamplicol itself, its workflows and actions, umami.h
+          # (symlinked into pyamplicol), the MadGraph bootstrap that installs
+          # it, and VERSION (pyamplicol's version is <MadGraph VERSION>.<N>).
           if [[ -z "$base" || "$base" =~ ^0+$ ]] || ! git cat-file -e "$base^{commit}" 2>/dev/null; then
             changed=true
           elif files=$(git diff --name-only "$base" HEAD) && grep -qE \
-              '^(pyamplicol/|\.github/workflows/pyamplicol|\.github/actions/(pyamplicol|build_pyamplicol|install_pyamplicol)|madspace/include/madspace/umami\.h$|madgraph/mg7/bootstrap\.py$|VERSION$)' \
+              '^(pyamplicol/|\.github/workflows/pyamplicol|\.github/actions/(pyamplicol|build_pyamplicol|install_pyamplicol|restore-pyamplicol-pip-cache)|madspace/include/madspace/umami\.h$|madgraph/mg7/bootstrap\.py$|VERSION$)' \
               <<< "$files"; then
             changed=true
           else
@@ -103,12 +119,14 @@ jobs:
   python-compatibility:
     name: Python ${{ matrix.python-version }} lightweight API
     needs: changes
-    if: ${{ (github.event_name != 'pull_request' && (needs.changes.outputs.pyamplicol == 'true')) || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13", "3.14"]
+        # A pull request checks the oldest supported Python only (3.11, which
+        # also runs the CI-tool tests); main checks all four.
+        python-version: ${{ fromJSON(github.event_name == 'pull_request' && '["3.11"]' || '["3.11", "3.12", "3.13", "3.14"]') }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -156,7 +174,7 @@ jobs:
   source-contracts:
     name: Python 3.11 source and release contracts
     needs: changes
-    if: ${{ (github.event_name != 'pull_request' && (needs.changes.outputs.pyamplicol == 'true')) || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -213,7 +231,7 @@ jobs:
   installer:
     name: MadGraph installer and Symbolica library key
     needs: changes
-    if: ${{ (github.event_name != 'pull_request' && (needs.changes.outputs.pyamplicol == 'true')) || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     defaults:
       run:
@@ -282,7 +300,9 @@ jobs:
   release-runtime:
     name: Published-dependency generation, runtime, and native SDK
     needs: [changes, python-compatibility, source-contracts]
-    if: ${{ (github.event_name != 'pull_request' && (needs.changes.outputs.pyamplicol == 'true' && github.event_name != 'push')) || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
+    # Main and dispatch runs always; a pull request only when it touches
+    # pyamplicol (about 2 h, half of it the runtime build and the Rust tests).
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || (github.event_name == 'pull_request' && !github.event.pull_request.draft && needs.changes.outputs.pyamplicol == 'true') }}
     runs-on: ubuntu-24.04
     env:
       CARGO_INCREMENTAL: "0"
@@ -580,7 +600,7 @@ jobs:
 
   prepared-models:
     name: Release prepared-model archive
-    if: ${{ (github.event_name != 'pull_request' && (inputs.full_matrix)) || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || inputs.full_matrix || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -675,7 +695,7 @@ jobs:
 
   independent-physics-oracle:
     name: Independent Fortran physics oracle
-    if: ${{ (github.event_name != 'pull_request' && (inputs.full_matrix)) || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
+    if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' || inputs.full_matrix || (github.event_name == 'pull_request' && !github.event.pull_request.draft) }}
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -765,8 +785,10 @@ jobs:
           done
           gh run cancel "$RUN_ID" --repo "$REPO" || true
 
+  # main, dispatch and release only: 1.5-3.5 h on each of the two macOS
+  # runners (five macOS slots shared by the whole organization).
   macos-wheels:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    if: ${{ github.event_name != 'pull_request' }}
     name: macOS release wheel and native deployment (${{ matrix.target }})
     needs: retained-sdist
     strategy:
@@ -876,10 +898,13 @@ jobs:
           done
           gh run cancel "$RUN_ID" --repo "$REPO" || true
 
+  # About 45 min (up to 2 h when the build cache is cold): on a pull request
+  # only when it touches pyamplicol, the only Linux test of a wheel built from
+  # the sdist (it catches a file missing from the sdist before the merge).
   manylinux-wheel:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    if: ${{ github.event_name != 'pull_request' || (!github.event.pull_request.draft && needs.changes.outputs.pyamplicol == 'true') }}
     name: manylinux release wheel and native deployment
-    needs: retained-sdist
+    needs: [changes, retained-sdist]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v5
@@ -950,8 +975,9 @@ jobs:
           done
           gh run cancel "$RUN_ID" --repo "$REPO" || true
 
+  # Needs every platform's wheel (--require-all-targets), so not on a PR.
   validated-artifacts:
-    if: ${{ github.event_name != 'pull_request' || !github.event.pull_request.draft }}
+    if: ${{ github.event_name != 'pull_request' }}
     name: Collect validated release artifacts
     needs: [retained-sdist, macos-wheels, manylinux-wheel]
     runs-on: ubuntu-24.04
