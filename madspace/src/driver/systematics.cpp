@@ -167,6 +167,18 @@ std::size_t SystematicsCalculator::add_function(const Function& function) {
     return _functions.size() - 1;
 }
 
+void SystematicsCalculator::reserve_threads(std::size_t thread_count) {
+    bool has_matrix_elements = std::any_of(
+        _matrix_elements.begin(), _matrix_elements.end(), [](const auto& me) {
+            return me.has_value();
+        }
+    );
+    auto& pool = _context->thread_pool();
+    if (has_matrix_elements && pool.thread_count() < thread_count) {
+        pool.set_thread_count(thread_count);
+    }
+}
+
 TensorVec
 SystematicsCalculator::run_function(std::size_t index, const TensorVec& inputs) const {
     // Runtimes of the calculator this thread used last, found without locking.
@@ -305,7 +317,7 @@ SystematicsCalculator::SystematicsCalculator(
                 );
             }
             _matrix_elements.at(i) = MatrixElementData{
-                .runtime = build_runtime(me->function(), _context, false),
+                .function_index = add_function(me->function()),
                 .particle_count = me->particle_count(),
                 .flavor_remap = remap,
             };
@@ -674,11 +686,8 @@ std::vector<double> SystematicsCalculator::matrix_elements(
         flavor_view[i] = me_data.flavor_remap.at(event.flavor_index());
         (void)has_subproc;
     }
-    TensorVec outputs;
-    {
-        std::lock_guard<std::mutex> lock(_me_mutex);
-        outputs = me_data.runtime->run({momenta, alpha_s_tensor, flavor});
-    }
+    TensorVec outputs =
+        run_function(me_data.function_index, {momenta, alpha_s_tensor, flavor});
     Tensor result = outputs.at(0).cpu().contiguous();
     auto result_view = result.view<double, 1>();
     std::vector<double> values(count);
