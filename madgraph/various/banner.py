@@ -8141,11 +8141,12 @@ class RunCardMG7(RunCard):
             gridpack=True, comment="freeze_max_weight_after of the leading-colour unweighting")
         self.add_toml_param('amplicol', 'prior_partner_share', True,
             comment="divide each flavour's sampling prior by its number of phase-space channels")
-        self.add_toml_param('amplicol', 'lc_flavors', "two_lines_resample",
+        self.add_toml_param('amplicol', 'lc_flavors', "all",
             allowed=["all", "two_lines_resample", "two_lines"],
             comment="flavours at leading colour: all; those with at most two quark "
                     "lines, the full-colour pass switching events to the others "
-                    "(two_lines_resample); or those alone (two_lines)")
+                    "(two_lines_resample, experimental and slow); or those alone "
+                    "(two_lines)")
 
         # ----------------------------- [madnis] -----------------------
         self.add_toml_param('madnis', 'enable', False, allowed=["auto", True, False], auto=True,
