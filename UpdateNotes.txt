@@ -5,6 +5,11 @@ ANNOUNCEMENT:
    A new LTS (based on the current 3.5.X) is starting now and will act as the stable release for the coming years.
 
 0.4.0 (XX/XX/XX):
+   OM: madevent enforce_overweight_limit: a channel that got top-up jobs now keeps its
+       first-pass cross-section (its events rescaled to it). Top-up jobs go to the channels
+       whose first pass fluctuated up, so pooling their estimates biased the cross-section
+       low: -0.16% for p p > 4j at 1e5 events per run (-0.33% at 1e4). The reported
+       error of such a channel is larger, as it no longer dilutes its large weights.
    OM: madevent unweighting: the accept/reject numbers came from a generator that was never
        seeded (same sequence in every job and run), which biased the polar angle of
        e+ e- > z h by 0.3%. They now come from the seeded phase-space generator.
