@@ -17,7 +17,6 @@
 
 from __future__ import absolute_import
 import glob
-import logging
 import os
 import shutil
 import tempfile
@@ -28,7 +27,9 @@ import aloha
 import madgraph
 import madgraph.interface.master_interface as master_interface
 import madgraph.interface.madgraph_interface as mg_interface
+import madgraph.iolibs.export_cpp as export_cpp
 import madgraph.models.import_ufo as import_ufo
+import madgraph.various.banner as banner_mod
 
 pjoin = os.path.join
 MG5DIR = madgraph.MG5DIR
@@ -153,10 +154,10 @@ class TestAutomaticGauge(unittest.TestCase):
                          [mg_interface.MadGraphCmd.AUTO_LINE_COMMENT,
                           'generate p p > w+ w- --gauge=FD',
                           'add process p p > t t~'])
-        # a polarised one stays in the unitary gauge, the rest is kept
+        # a polarised one follows the criterion, the rest is kept
         self.do('add process p p > w+{0} w-')
-        self.assertEqual(self.cmd._auto_fd_lines, set([0]))
-        self.assertEqual(self.lines_gauges()[-1], (3, '', 'unitary'))
+        self.assertEqual(self.cmd._auto_fd_lines, set([0, 2]))
+        self.assertEqual(self.lines_gauges()[-1], (3, 'FD', 'FD'))
 
     def test_add_process_needing_fd(self):
         """a process that needs the FD gauge added to one that does not: only
@@ -187,7 +188,7 @@ class TestAutomaticGauge(unittest.TestCase):
         self.assertEqual(self.cmd._auto_fd_lines, set())
         self.assertEqual(len(self.cmd._curr_amps), 3)
 
-        self.do('generate p p > w+{0} w-')
+        self.do('generate p p > w+{W} w-, w+ > e+ ve')
         self.do('add process p p > w+ w-')
         self.assertEqual(self.cmd._auto_fd_lines, set([1]))
         self.cmd._export_format = 'pythia8'
@@ -229,13 +230,27 @@ class TestAutomaticGauge(unittest.TestCase):
         self.do('generate a a > mu+ mu-')
         self.assertGauge('unitary', automatic=False)
 
-    def test_polarised_legs_keep_unitary(self):
-        """the split of a cross section into polarisations is gauge
-        dependent, defined in the unitary gauge"""
+    def test_polarised_external_legs(self):
+        """an external polarisation is gauge invariant: the criterion
+        decides"""
 
         self.do('generate p p > w+{0} w-{T}')
-        self.assertGauge('unitary', automatic=False)
+        self.assertGauge('FD', automatic=True)
         self.do('generate p p > w+ w-, w+ > e+{L} ve')
+        self.assertGauge('FD', automatic=True)
+        self.do('generate u d~ > w+{0} g')
+        self.assertGauge('unitary', automatic=False)
+
+    def test_polarised_propagator_wants_fd(self):
+        """a polarised W/Z propagator with an FD form goes FD, even between
+        conserved currents (issue #603)"""
+
+        self.do('generate u d~ > w+ g, w+ > e+ ve')
+        self.assertGauge('unitary', automatic=False)
+        for brace in ('0', 'T', '+', '-', 'A', 'S', '0S'):
+            self.do('generate u d~ > w+{%s} g, w+ > e+ ve' % brace)
+            self.assertGauge('FD', automatic=True)
+        self.do('generate u d~ > w+{W} g, w+ > e+ ve')
         self.assertGauge('unitary', automatic=False)
 
     def test_propagator_polarization(self):
@@ -243,6 +258,20 @@ class TestAutomaticGauge(unittest.TestCase):
 
         self.do('generate p p > w+{G} w-, w+ > e+ ve')
         self.assertGauge('unitary', automatic=False)
+
+    def test_unitary_brace_precision(self):
+        """a unitary-only brace sets the mg7 precision default to color32"""
+
+        def precision(line):
+            self.do('generate ' + line)
+            run_card = banner_mod.RunCardMG7()
+            export_cpp.ProcessExporterMG7.default_precision_for_unitary_braces(
+                run_card, [self.cmd._curr_proc_defs])
+            return run_card['run']['precision']
+
+        self.assertEqual(precision('u d~ > w+{0} g, w+ > e+ ve'), 'denom64')
+        self.assertEqual(precision('u d~ > w+{W} g, w+ > e+ ve'), 'color32')
+        self.assertEqual(precision('u d~ > w+{0S} g, w+ > e+ ve'), 'denom64')
 
     def test_propagator_polarization_after_automatic_fd(self):
         """a polarised propagator added to a session put in the FD gauge
@@ -264,9 +293,8 @@ class TestAutomaticGauge(unittest.TestCase):
 
     def test_polarised_line_generated_once(self):
         """the session leaves the automatic FD gauge before the diagrams of
-        a polarised line are generated: they are generated once, in the
-        unitary gauge, where {A} is the unitary remainder (no warning about
-        the FD one)"""
+        a line with a unitary-only brace are generated: they are generated
+        once, in the unitary gauge"""
 
         self.do('generate e+ e- > w+ w-')
         self.assertGauge('FD', automatic=True)
@@ -274,26 +302,16 @@ class TestAutomaticGauge(unittest.TestCase):
         # amplitudes_prefer_fd_gauge: record the gauge of the polarised ones
         generated = []
         original = mg_interface.amplitudes_prefer_fd_gauge
-        def spy(amplitudes):
+        def spy(amplitudes, procdef):
             if any(leg.get('polarization')
                    for amp in mg_interface.iter_tree_amplitudes(amplitudes)
                    for leg in amp.get('process').get('legs')):
                 generated.append(aloha.unitary_gauge)
-            return original(amplitudes)
-        messages = []
-        class Collect(logging.Handler):
-            def emit(self, record):
-                messages.append(record.getMessage())
-        handler = Collect(level=logging.WARNING)
-        logging.getLogger('cmdprint').addHandler(handler)
-        try:
-            with unittest.mock.patch.object(mg_interface,
-                                            'amplitudes_prefer_fd_gauge', spy):
-                self.do('add process e+ e- > z{A} h, z > mu+ mu-')
-        finally:
-            logging.getLogger('cmdprint').removeHandler(handler)
+            return original(amplitudes, procdef)
+        with unittest.mock.patch.object(mg_interface,
+                                        'amplitudes_prefer_fd_gauge', spy):
+            self.do('add process e+ e- > z{W} h, z > mu+ mu-')
         self.assertEqual(generated, [True])
-        self.assertFalse([m for m in messages if 'remainder of the FD' in m])
         self.assertEqual(self.cmd.options['gauge'], 'unitary')
         self.assertEqual(self.cmd._auto_fd_lines, set([0]))
 
