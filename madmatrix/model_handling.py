@@ -667,18 +667,19 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
         out.write('    const cxtype_sv FDNW = %s;\n' % ' - '.join(
             'FDN[%d] * %s[%d]' % (i, w, i) for i in range(4)))
         if pol in (4, 5, 6):
-            out.write('    const fptype_sv FDQ2 = %s;\n' % ' - '.join(
-                'FDQ[%d].real() * FDQ[%d].real()' % (i, i) for i in range(4)))
+            # M^2-q^2 in denominator precision: FP32 q0^2-|q|^2 loses eps*q0^2, {A} -> 0 on shell
+            out.write('    const fptype_sv FDM2Q2 = fpamp_of_mom( d%s * d%s - ( %s ) );\n' % (m, m, ' - '.join(
+                'dP%d[%d] * dP%d[%d]' % (self.outgoing, i, self.outgoing, i) for i in range(4))))
         terms = []
         if pol in (0, 6):
             out.write('    const cxtype_sv FDC = FDNW * ( %s / FDNQ ) - FDI * %s[4];\n' % (m, w))
             terms.append('( FDN[%%(i)d] * ( -%s / FDNQ ) ) * FDC' % m)
         if pol == 4:
-            out.write('    const fptype_sv FDA = ( %s * %s - FDQ2 ) / ( FDNQ * FDNQ );\n' % (m, m))
+            out.write('    const fptype_sv FDA = FDM2Q2 / ( FDNQ * FDNQ );\n')
             terms.append('( FDN[%(i)d] * FDA ) * FDNW')
         if pol in (5, 6):
-            out.write('    const cxtype_sv FDS = cxmake( ( %s * %s - FDQ2 ) / ( FDNQ * FDNQ ), '
-                      '-%s * %s / ( FDNQ * FDNQ ) );\n' % (m, m, m, width))
+            out.write('    const cxtype_sv FDS = cxmake( FDM2Q2 / ( FDNQ * FDNQ ), '
+                      '-%s * %s / ( FDNQ * FDNQ ) );\n' % (m, width))
             terms.append('( FDN[%(i)d] * FDNW ) * FDS')
         for i in range(4):
             out.write('    %s[%d] = %s;\n' % (w, i, ' + '.join(t % {'i': i} for t in terms)))
@@ -925,6 +926,17 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
         dexpr = self._momentum_ref.sub(lambda m: 'dP%s[%s]' % m.groups(), expr)
         return self._fp_constant.sub(r'\1d', dexpr)
 
+    def polarised_momentum_tmps(self):
+        """The momenta-only TMPs of a polarised propagator routine (P1A, P1L,
+        ...), computed in denominator precision: its numerator takes q^2-M^2
+        or |q|^2, which FP32 q0^2-|q|^2 loses to cancellation at high energy."""
+        if not self.offshell or 'L' in self.tag or aloha.complex_mass or \
+                not self.routine.contracted or \
+                not any(t.startswith('P1') for t in self.tag):
+            return set()
+        return set(name for name, obj in self.routine.contracted.items()
+                   if self._momenta_only(self.write_obj(obj)))
+
     def denominator_momentum_tmps(self):
         """The TMPs of this routine's custom propagator denominator (e.g.
         the q^2 of the axial gauge) when that denominator is made only of
@@ -1054,7 +1066,8 @@ class MadMatrixALOHAWriter(aloha_writers.ALOHAWriterForGPU):
         # after this method)
         self.pure_momentum_tmps = set()
         self.dp_needed = set()
-        denominator_tmps = self.denominator_momentum_tmps() if self.nodeclare else set()
+        denominator_tmps = self.denominator_momentum_tmps() | self.polarised_momentum_tmps() \
+            if self.nodeclare else set()
         if self.routine.contracted:
             keys = sorted(self.routine.contracted.keys())
             for name in keys:
