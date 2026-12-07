@@ -250,8 +250,16 @@ class MG7LaunchWiringTest(unittest.TestCase):
         self.assertEqual(stopped, [True])
         self.assertEqual(self.built[-1].commands, ['', 'quit'])
 
-    @unittest.skipUnless(__debug__, 'error_handling only consults '
-                         'crash_on_error for Ctrl-C in debug mode')
+    def test_keyboard_interrupt_is_not_reported_as_a_bug(self):
+        """Ctrl-C is the user's choice: no bug report and no debug file."""
+        self.interrupted_launch()
+        with self.assertLogs(level='DEBUG') as logs:
+            self.cmd.do_launch(self.me_dir)
+        text = '\n'.join(logs.output)
+        self.assertNotIn('report this bug', text)
+        self.assertFalse(any(r.levelno >= logging.CRITICAL for r in logs.records))
+        self.assertFalse(os.path.exists(os.path.join(self.tmpdir.name, 'debug')))
+
     def test_keyboard_interrupt_with_crash_on_error_stops_mg5(self):
         """With crash_on_error = True the interrupt ends MG5, after the run
         has had its stop_on_keyboard_stop."""
