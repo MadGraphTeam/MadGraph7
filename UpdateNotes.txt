@@ -53,8 +53,10 @@ ANNOUNCEMENT:
        the electroweak channels (VBS processes) (#469).
    OM: mg7: Ctrl-C during the generation opens a menu to stop early or to change the number
        of events or CPU threads (#399).
-   FS: mg7 on GPU gzips the LHE output with nvCOMP when madspace is built against nvCOMP 5;
-       otherwise through pigz when available (#400).
+   FS: mg7 on GPU gzips the LHE output with nvCOMP when madspace is built against nvCOMP 5
+       or 6 (#598); otherwise through pigz when available (#400). 'install madspace --cuda
+       --nvcomp' installs nvCOMP from PyPI for the CUDA version of nvcc (#624). Default
+       nvCOMP gzip algorithm 2 instead of 5.
    OM: denom64 (FPTYPE=v) is now the default precision of madmatrix, mg7 and madevent with
        madmatrix; two precisions of one backend can coexist in an output. New mg7
        precision check (#497); 'check precision' takes --backend (#212).
