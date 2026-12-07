@@ -47,13 +47,23 @@ python madspace/install.py --source --system --hip --simd --debug
 Run `python madspace/install.py --help` for the full list of options. The options of the
 last build are remembered, so `--source --system -y` rebuilds with the same settings.
 
-If [nvCOMP](https://developer.nvidia.com/nvcomp) 5 is found, the CUDA backend also
-gzip-compresses LHE output on the GPU (`output.lhe_compression = "auto"` in MadGraph7). Point
-CMake at an nvCOMP install with `nvcomp_ROOT`:
+If [nvCOMP](https://developer.nvidia.com/nvcomp) 5 or 6 is found, the CUDA backend also
+gzip-compresses LHE output on the GPU (`output.lhe_compression = "auto"` in MadGraph7).
+`--nvcomp` installs it from PyPI (`nvidia-libnvcomp-cu12` or `-cu13`, matching the CUDA
+version of `nvcc`, Linux only) next to madspace:
+
+```sh
+python madspace/install.py --source --cuda --nvcomp
+```
+
+To use an nvCOMP you installed yourself, point CMake at it with `nvcomp_ROOT`. With
+`--nvcomp` this is used instead of the PyPI package:
 
 ```sh
 nvcomp_ROOT=/path/to/nvcomp python madspace/install.py --source --system --cuda
 ```
+
+The install fails if `--nvcomp` is given and CMake does not find nvCOMP.
 
 `output.lhe_gzip_algorithm` picks the nvCOMP algorithm, from 0 (fastest) to 5 (smallest
 output, the default).
