@@ -115,9 +115,9 @@ KERNELSPEC ChiliSums<T> chili_head_forward(
 }
 
 // The inverse of chili_head_forward: the random numbers of the first `count`
-// outgoing momenta, the sums of these momenta and the inverse Jacobian. With
-// fixed beams the rapidity is read off as sign(p_z) log((E + |p_z|) / m_T),
-// which keeps its precision far forward, where E - |p_z| cancels.
+// outgoing momenta, the sums of these momenta and the inverse Jacobian. The
+// rapidity is read off as sign(p_z) log((E + |p_z|) / m_T), which keeps its
+// precision far forward, where E - |p_z| cancels.
 template <typename T, bool fixed = false>
 KERNELSPEC ChiliSums<T> chili_head_inverse(
     FIn<T, 2> p_ext,
@@ -190,17 +190,17 @@ KERNELSPEC ChiliSums<T> chili_head_inverse(
             r[phi_at + i] = r_phi;
         }
 
-        // ---- compute y from momentum (same rapidity used forward)
+        // ---- compute y from momentum (same rapidity used forward), from
+        // E + |pz| = m_T e^|y| with the given mass, as E - |pz| cancels for a
+        // particle along the beam
         auto mt2 = pt2 + m_out_i * m_out_i;
         auto mt = sqrt(mt2);
-        FVal<T> y, y_max_calc;
+        auto y_abs = log((E + fabs(pz)) / max(mt, FVal<T>(EPS)));
+        auto y = where(pz < 0., -y_abs, y_abs);
+        FVal<T> y_max_calc;
         if constexpr (fixed) {
-            auto pz_abs = fabs(pz);
-            auto y_abs = log((E + pz_abs) / max(mt, FVal<T>(EPS)));
-            y = where(pz < 0., -y_abs, y_abs);
             y_max_calc = chili_fixed_y_max<T>(_e_cm, m_out_i, mass_sum, mt2);
         } else {
-            y = 0.5 * log((E + pz) / (E - pz));
             y_max_calc = log(sqrt(e_cm2 / 4. / mt2) + sqrt(e_cm2 / 4. / mt2 - 1.0));
         }
         y_max_calc = min(y_max_i, y_max_calc);
@@ -332,8 +332,9 @@ KERNELSPEC void kernel_chili_inverse(
     auto dely = y_max_calc - y_min_calc;
     det_tmp = det_tmp * (e_cm2 / dely);
 
-    // invert yn from last momentum
-    auto yn = 0.5 * log((E_n + pz_n) / (E_n - pz_n));
+    // invert yn from last momentum, with its transverse mass qt as above
+    auto yn_abs = log((E_n + fabs(pz_n)) / qt);
+    auto yn = where(pz_n < 0., -yn_abs, yn_abs);
     auto r_y = (yn - y_min_calc) / dely;
     r[2 * n_out - 2] = r_y;
 

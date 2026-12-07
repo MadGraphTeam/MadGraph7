@@ -1,5 +1,6 @@
 #pragma once
 
+#include <array>
 #include <optional>
 
 #include "madspace/phasespace/base.hpp"
@@ -227,6 +228,36 @@ public:
     /// Number of discrete inputs (1): which of the two two-body solutions.
     std::size_t discrete_dim() const override { return 1; }
 
+    /**
+     * The inverse map with the masses of the outgoing momenta given, as the
+     * forward map takes them. As for
+     * TwoToTwoParticleScattering::build_inverse_with_masses(), the ranges of
+     * @f$|t_{i-1}|@f$ and @f$\tilde s_i@f$ then follow from these masses and
+     * from the system `momentum12` of the conditions, as in the forward map,
+     * and @f$|t_{i-1}|@f$ from the light-cone components of the momenta,
+     * without cancellations of order @f$E^2@f$ near the beam. The squares of
+     * the momenta and their sum, which the positional build_inverse() takes
+     * instead, differ from them by rounding of order the machine epsilon times
+     * the squared energy, which moves the lower end of the range of
+     * @f$|t_{i-1}|@f$. The outputs `mass1` and `mass2` are still those of the
+     * momenta.
+     *
+     * @param fb          Builder to emit into.
+     * @param inputs      `momentum1` and `momentum2`, as for the positional
+     *                    build_inverse().
+     * @param conditions  The conditions, in the order of condition_types().
+     * @param m1          Mass of `momentum1`, `float`, shape `(batch,)`.
+     * @param m2          Mass of `momentum2`, `float`, shape `(batch,)`.
+     * @return            The outputs of build_inverse().
+     */
+    NamedVector<Value> build_inverse_with_masses(
+        FunctionBuilder& fb,
+        const ValueVec& inputs,
+        const ValueVec& conditions,
+        Value m1,
+        Value m2
+    ) const;
+
 private:
     Result build_forward_impl(
         FunctionBuilder& fb,
@@ -238,6 +269,12 @@ private:
         const NamedVector<Value>& inputs,
         const NamedVector<Value>& conditions
     ) const override;
+    Result inverse(
+        FunctionBuilder& fb,
+        const NamedVector<Value>& inputs,
+        const NamedVector<Value>& conditions,
+        const std::optional<std::array<Value, 2>>& masses
+    ) const;
 
     std::array<Value, 3>
     split_conditions(FunctionBuilder& fb, const NamedVector<Value>& conditions) const;
