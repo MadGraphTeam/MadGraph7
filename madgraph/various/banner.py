@@ -7581,7 +7581,7 @@ class RunCardMG7(RunCard):
             allowed=['auto', 'cpu'],
             execution=True,
             comment="where the lhe output is gzipped: auto uses a gpu device when madspace was built with nvCOMP, cpu always uses pigz/gzip")
-        self.add_toml_param('output', 'lhe_gzip_algorithm', 5, gridpack=True,
+        self.add_toml_param('output', 'lhe_gzip_algorithm', 2, gridpack=True,
             allowed=[0, 1, 2, 3, 4, 5],
             execution=True,
             comment="nvCOMP gzip algorithm for gpu compression of the lhe output: 0 fastest to 5 smallest output")

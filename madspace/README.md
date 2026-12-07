@@ -66,7 +66,7 @@ nvcomp_ROOT=/path/to/nvcomp python madspace/install.py --source --system --cuda
 The install fails if `--nvcomp` is given and CMake does not find nvCOMP.
 
 `output.lhe_gzip_algorithm` picks the nvCOMP algorithm, from 0 (fastest) to 5 (smallest
-output, the default).
+output), default 2. On an L40S, 95 MB of LHE give 4.4 MB with 2 and 3.2 MB with 5.
 
 Without nvCOMP (logged as info), and on HIP (a warning: hipCOMP has no gzip compressor),
 MadGraph7 gzips the LHE output on the CPU.
