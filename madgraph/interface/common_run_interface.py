@@ -7419,7 +7419,8 @@ class AskforEditCard(cmd.OneLinePathCompletion):
         logger.warning(
             'save_gridpack is on: madnis.train_batches changed from %s to %s. '
             'For large-scale runs of the gridpack, consider training even longer '
-            '(set madnis.train_batches <n>).',
+            '(set madnis.train_batches <n>). For guidance on the training time, '
+            'see Sec. 4.2 and Figs. 5 and 6 of arXiv:2610.17177.',
             self.run_card.toml_defaults[key], self.GRIDPACK_TRAIN_BATCHES)
 
 
