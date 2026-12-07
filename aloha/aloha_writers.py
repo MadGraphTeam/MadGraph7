@@ -103,8 +103,8 @@ class WriteALOHA:
         the width, and the routine has no width argument. A propagator is
         written as it is as long as neither its numerator nor its (custom)
         denominator uses the width -- the axial gauge propagator of a massless
-        vector, (P.PBar) P^2, used by `check gauge` and `output --axial_gauge`,
-        is fine. One that does (the polarised propagators, a UFO propagator
+        vector (denominator P^2; `set gauge axial`, and the axial step of
+        `check gauge`) is fine. One that does (the polarised propagators, a UFO propagator
         with Width in it) would need the width split out of the mass again."""
 
         width = re.compile(r'\bW%d\b' % self.outgoing)
@@ -639,12 +639,15 @@ class ALOHAWriterForFortran(WriteALOHA):
                      'id': self.outgoing}
             self.declaration.add(('list_complex', output))
         
-        if 'M' in self.tag:
+        # MadLoop numerator routines receive already resolved scalar
+        # couplings.  Keep the M tag in their symbol name, but do not expose
+        # the tree-level FLV_COUPLING ABI when an L tag selects loop mode.
+        if 'M' in self.tag and not aloha.loop_mode:
             args = ', '.join(['M%s' % a  if a.startswith('COUP') else  a for a in arguments])
         else:
             args = ', '.join(arguments)
         
-        out.write('subroutine %(name)s(%(args)s,%(output)s)\n' % \
+        out.write('recursive subroutine %(name)s(%(args)s,%(output)s)\n' % \
                   {'output':output, 'name': name, 'args': args})
         
         return out.getvalue() 
@@ -668,7 +671,7 @@ class ALOHAWriterForFortran(WriteALOHA):
         out = StringIO()
         #to_end = []
         out.write('use aloha_object\n')
-        if 'M' in self.tag:
+        if 'M' in self.tag and not aloha.loop_mode:
             out.write('use model_object\n')
         if aloha.dual_mode:
             # the operators on the dual momenta and wavefunction components
@@ -695,10 +698,13 @@ class ALOHAWriterForFortran(WriteALOHA):
         if KERNEL.has_pi:
             out.write(' parameter (PI=%s)\n' % self.change_number_format(cmath.pi))
         
-        if aloha.unitary_gauge == 3: # FG gauge 
+        if aloha.unitary_gauge == 3: # FG gauge
             self.declaration.add(('int','i'))
             out.write(" COMPLEX*16 CZERO\n")
             out.write("PARAMETER (CZERO=(0D0,0D0)) \n")
+        if self.offshell and self.declaration.is_used('PSN%s' % self.outgoing):
+            # parton-shower gauge: n.P of get_ps_gauge_txt
+            self.declaration.add(('double', 'PSNQ%s' % self.outgoing))
 
         for type, name in self.declaration.tolist():
             if type.startswith('list'):
@@ -748,7 +754,8 @@ class ALOHAWriterForFortran(WriteALOHA):
                     continue
                 out.write(' %s %s\n' % (self.type2def['complex'], name))
                 out.write(' external %s\n' % (name))
-            elif name.startswith('COUP') and 'M' in self.tag:
+            elif (name.startswith('COUP') and 'M' in self.tag and
+                  not aloha.loop_mode):
                 out.write(' type(flv_coupling) M%s\n' % (name))
                 out.write(' double complex %s\n' % (name))
                 if name in ['COUP', 'COUP1']:
@@ -769,7 +776,11 @@ class ALOHAWriterForFortran(WriteALOHA):
         couplings.sort(key=lambda x: int(x[4:]) if x[4:] else 0)
         for elem in self.routine.symmetries:
             new_name = self.name.rsplit('_',1)[0] + '_%s' % elem
-            out.write('%s\n' % self.get_header_txt(new_name, couplings).replace('subroutine','entry'))
+            # ENTRY inherits the host procedure's attributes and takes no
+            # RECURSIVE prefix of its own.
+            entry = re.sub(r'^(?:recursive\s+)?subroutine\b', 'entry',
+                           self.get_header_txt(new_name, couplings), count=1)
+            out.write('%s\n' % entry)
         #to_end.append('')            
         #out.write('\n'.join(to_end))
         return out.getvalue()
@@ -845,7 +856,9 @@ class ALOHAWriterForFortran(WriteALOHA):
                 out.write("     FWM{0} = DSQRT(-P{0}(0) - TNORM{0})\n"\
                           .format(i+1))
                 #out.write("     FWM{0} = M{0}/FWP{0}\n".format(i+1))
-        
+            if self.declaration.is_used('PSN%s' % (i+1)):
+                out.write(self.get_ps_gauge_txt(i+1))
+
         if self.offshell and aloha.unitary_gauge == 3: # FD gauge
             type = self.particles[self.outgoing-1]
             if type in ["S","V"]:
@@ -1284,6 +1297,29 @@ class ALOHAWriterForFortran(WriteALOHA):
                                                           for i in range(4)]))
         return out.getvalue()
 
+    def get_ps_gauge_txt(self, i):
+        """Parton-shower gauge (`set gauge axial`): PSN<i> = n/(n.P<i>), n the
+        light-like reference vector of the massless vector propagator (1PS),
+        built as define_gauge_dir builds the FD gauge direction:
+            n = (sgn(P0), -vec P/|vec P|),  (sgn(P0), 0, 0, -sgn(P0)) if vec P = 0
+        so that n.P = |P0| + |vec P|. The literals are integers, assigned to
+        the variables, so that the text holds in any precision."""
+
+        return ('    PSNQ{0} = SQRT(P{0}(1)*P{0}(1)+P{0}(2)*P{0}(2)+P{0}(3)*P{0}(3))\n'
+                '    PSN{0}(0) = 1\n'
+                '    PSN{0}(0) = SIGN(PSN{0}(0),P{0}(0))\n'
+                '    IF (PSNQ{0}.GT.0) THEN\n'
+                '      PSN{0}(1) = -P{0}(1)/PSNQ{0}\n'
+                '      PSN{0}(2) = -P{0}(2)/PSNQ{0}\n'
+                '      PSN{0}(3) = -P{0}(3)/PSNQ{0}\n'
+                '    ELSE\n'
+                '      PSN{0}(1) = 0\n'
+                '      PSN{0}(2) = 0\n'
+                '      PSN{0}(3) = -PSN{0}(0)\n'
+                '    ENDIF\n'
+                '    PSNQ{0} = PSN{0}(0)*P{0}(0)+PSNQ{0}\n'
+                '    PSN{0}(:) = PSN{0}(:)/PSNQ{0}\n').format(i)
+
     def get_fd_propagator_txt(self):
         """FD gauge: the wavefunction dependent part of the propagator factor.
 
@@ -1509,7 +1545,7 @@ class ALOHAWriterForFortran(WriteALOHA):
                            'id': self.outgoing}
         for i, name in enumerate(lor_list):
             data['name'] = name
-            if 'M' in self.tag:
+            if 'M' in self.tag and not aloha.loop_mode:
                 prefix = 'M'
             else:   
                 prefix = ''
@@ -1836,10 +1872,7 @@ class ALOHAWriterForFortranLoop(ALOHAWriterForFortran):
         out = StringIO()
         # define the type of function and argument
         
-        if 'M' in self.tag:
-            arguments = ['M%s' % arg for format, arg in self.define_argument_list(couplings)]
-        else:
-            arguments = [arg for format, arg in self.define_argument_list(couplings)]
+        arguments = [arg for format, arg in self.define_argument_list(couplings)]
         self.declaration.add(('list_complex', 'P%s'% self.outgoing))
         self.declaration.add(('list_complex', 'P%s'% self.l_helas_id))        
         self.declaration.add(('list_complex', 'coeff'))
@@ -2288,14 +2321,38 @@ class ALOHAWriterForCPP(WriteALOHA):
                                              ''.join(p) % dict_energy))
             if self.declaration.is_used('P%s' % self.outgoing):
                 self.get_one_momenta_def(self.outgoing, out)
+            if self.declaration.is_used('PSN%s' % self.outgoing):
+                out.write(self.get_ps_gauge_txt(self.outgoing))
             if aloha.unitary_gauge == 3 and type in ['S', 'V']:
                 for i in range(self.type_to_size[type] - 2):
                     out.write('    %s%s.W[%s] = std::complex<double>(0.,0.);\n' %
                               (type, self.outgoing, i))
 
-        
+
         # Returning result
         return out.getvalue()
+
+    def get_ps_gauge_txt(self, i):
+        """Parton-shower gauge: PSN<i> = n/(n.P<i>), see
+        ALOHAWriterForFortran.get_ps_gauge_txt (the sign of P0 as Sgn takes
+        it in the FD gauge direction, define_gauge_dir)."""
+
+        return ('    double PSNQ{0} = sqrt(P{0}[1] * P{0}[1] + P{0}[2] * P{0}[2] + P{0}[3] * P{0}[3]);\n'
+                '    PSN{0}[0] = (P{0}[0] < 0. ? -1. : 1.);\n'
+                '    if (PSNQ{0} > 0.) {{\n'
+                '      PSN{0}[1] = -P{0}[1] / PSNQ{0};\n'
+                '      PSN{0}[2] = -P{0}[2] / PSNQ{0};\n'
+                '      PSN{0}[3] = -P{0}[3] / PSNQ{0};\n'
+                '    }} else {{\n'
+                '      PSN{0}[1] = 0.;\n'
+                '      PSN{0}[2] = 0.;\n'
+                '      PSN{0}[3] = -PSN{0}[0];\n'
+                '    }}\n'
+                '    PSNQ{0} = PSN{0}[0] * P{0}[0] + PSNQ{0};\n'
+                '    PSN{0}[0] /= PSNQ{0};\n'
+                '    PSN{0}[1] /= PSNQ{0};\n'
+                '    PSN{0}[2] /= PSNQ{0};\n'
+                '    PSN{0}[3] /= PSNQ{0};\n').format(i)
 
     def get_one_momenta_def(self, i, strfile):
         
@@ -3288,9 +3345,25 @@ class ALOHAWriterForPython(WriteALOHA):
                 out.write("    FWP{0} = (-P{0}[0] + Tnorm{0})**0.5\n".format(i))
             if self.declaration.is_used('FWM%s' % i):
                 out.write("    FWM{0} = (-P{0}[0] - Tnorm{0})**0.5\n".format(i))
+            if self.declaration.is_used('PSN%s' % i):
+                out.write(self.get_ps_gauge_txt(i))
 
         # Returning result
         return out.getvalue()
+
+    def get_ps_gauge_txt(self, i):
+        """Parton-shower gauge: PSN<i> = n/(n.P<i>), see
+        ALOHAWriterForFortran.get_ps_gauge_txt (the sign of P0 as
+        wavefunctions.sign takes it in define_gauge_dir)."""
+
+        return ('    PSNQ{0} = (P{0}[1]*P{0}[1]+P{0}[2]*P{0}[2]+P{0}[3]*P{0}[3])**0.5\n'
+                '    PSN{0} = [-1. if P{0}[0].real < 0 else 1., 0., 0., 0.]\n'
+                '    if PSNQ{0} > 0:\n'
+                '        PSN{0}[1:] = [-P{0}[1]/PSNQ{0}, -P{0}[2]/PSNQ{0}, -P{0}[3]/PSNQ{0}]\n'
+                '    else:\n'
+                '        PSN{0}[3] = -PSN{0}[0]\n'
+                '    PSNQ{0} = PSN{0}[0]*P{0}[0]+PSNQ{0}\n'
+                '    PSN{0} = [x/PSNQ{0} for x in PSN{0}]\n').format(i)
 
     def get_one_momenta_def(self, i, strfile):
         """Return the string defining the Pi list from wavefunction momenta."""

@@ -9,7 +9,9 @@ start the interface::
     cd MG7_v0_2_0
     ./bin/madgraph
 
-Python 3.12 or higher and a C++ compiler are required. The ``madspace`` library is
+Python 3.12 or higher with ``pip``, and a C++ compiler, are required. ``pip`` is what
+installs madspace, pre-compiled or from source, so if MadGraph runs from a virtual
+environment, activate it first. The ``madspace`` library is
 installed automatically the first time you launch a run. To build it yourself instead,
 run ``install madspace`` from the MadGraph7 prompt, or see the
 :doc:`MadSpace installation instructions <madspace/installation>`.
@@ -22,7 +24,7 @@ installed in the same way with ``install pyamplicol``; see the
 :doc:`pyAmpliCol installation instructions <pyamplicol/user/installation>`.
 
 NinjaRS for MadLoop
-------------------
+-------------------
 
 The optional NinjaRS reduction backend uses oneloopmaster for scalar integrals.
 From the MadGraph7 prompt, run::
@@ -65,9 +67,22 @@ only after the new one passes both precision checks. The default destination is
 ``HEPTools/ninjars``; ``--prefix`` or ``heptools_install_dir`` selects another
 HEPTools prefix. Build failures retain their log in the reported staging
 directory. A successful installation retains its build log and exact Cargo
-manifest and lockfile. Cargo target and intermediate build caches are kept
-under the installation prefix; explicit ``CARGO_TARGET_DIR`` and
-``CARGO_BUILD_BUILD_DIR`` settings are respected.
+manifest and lockfile. The Cargo target directory is ``CARGO_TARGET_DIR``,
+``CARGO_BUILD_TARGET_DIR`` or ``build.target-dir`` from a Cargo configuration
+if one is set, and otherwise ``.ninjars-build-cache`` under the installation
+prefix. Cargo intermediates follow Cargo's own build-dir setting
+(``CARGO_BUILD_BUILD_DIR``, or ``build.build-dir`` in a Cargo configuration),
+which the installer leaves unchanged; without one, they stay in the target
+directory. Cargo builds in ``.ninjars-workspace`` under the prefix, a fixed
+path, so a build-dir keyed on the workspace path (``{workspace-path-hash}``) is
+reused by later installations into that prefix. That build-dir stays in Cargo's
+cache when the prefix is deleted; the installer reports where it is. Where the
+filesystem supports file locks, a second installation into the same prefix is
+refused while one is building there; otherwise the installer warns, and
+installations into one prefix must not overlap. Earlier installers kept
+intermediates in ``.ninjars-build-cache/build``, which the next installation
+with the default target directory removes; with another target directory,
+delete its ``build`` subdirectory by hand.
 The installation includes ``include/mninjars.f90`` and ``include/ninjars.h``
 alongside the compiled Fortran module in ``lib``.
 

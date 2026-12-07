@@ -452,6 +452,214 @@ class TestCppDialect(unittest.TestCase):
             self.AMPLITUDE, [FakeAmp(1, args)], gauge='U', amp_splt=False)
         self.assertNotIn('iflavor', plain)
 
+    def test_a_masked_wavefunction_tag_gives_the_guard(self):
+        """An internal wavefunction only some merged flavours need carries
+        their mask on a //HRWF tag after the call: each copy is the call with
+        the tag dropped, and the guard the plain calls use is the opening of
+        the block the copies share; one without a tag is the call alone, with
+        no guard, as before."""
+
+        class FakeWav(object):
+            def __init__(self, args):
+                self.args = args
+
+        args = self.dialect.arguments(self.CURRENT)
+        plain = self.dialect.render_internal(self.CURRENT, FakeWav(args))
+        self.assertEqual(plain, self.CURRENT)
+        self.assertIsNone(self.dialect.internal_guard(self.CURRENT))
+        self.assertIsNone(hel_recycle.Dialect().internal_guard(self.CURRENT))
+        line = self.CURRENT + ' //HRWF flv=0xa88'
+        self.assertEqual(self.dialect.render_internal(line, FakeWav(args)),
+                         self.CURRENT)
+        self.assertEqual(self.dialect.internal_guard(line),
+                         'if( ( 0xa88ULL >> iflavor ) & 0x1ULL ) {')
+        # the arguments of the copy, not those of the original line
+        copy = list(args)
+        copy[0] = 'aloha_obj[9]'
+        self.assertIn('( aloha_obj[9],', self.dialect.render_internal(line, FakeWav(copy)))
+        # a mask of several words keeps its words
+        mask = (1 << 3) | (1 << 70)
+        text = hel_recycle.CppDialect.flavour_mask_text(mask, 2)
+        self.assertEqual(self.dialect.internal_guard(self.CURRENT + ' //HRWF flv=' + text),
+                         hel_recycle.CppDialect.flavour_guard(mask, 2))
+
+    def test_the_copies_of_a_masked_wavefunction_share_one_guard(self):
+        """Recycled, the copies of a masked current go in ONE block, as the
+        copies of a masked amplitude do: a guard per copy made each copy three
+        statements, which counts against hel_recycling_max and the chunk
+        sizes. Two neighbouring calls keep a block each. The guard is what the
+        copies' own consumers need (copy_masks), here narrower than the 0x5
+        of the //HRWF tags: FFV1_2 feeds only the 0x1 amplitude and FFV1_1
+        only the 0x4 one."""
+        calls = [
+            '      ixxxxx<M_ACCESS, W_ACCESS>( momenta, 0., cHel[ihel][0], +1,'
+            ' cFlavors[iflavor][0], aloha_obj[0], 0 );',
+            '      oxxxxx<M_ACCESS, W_ACCESS>( momenta, 0., cHel[ihel][1], -1,'
+            ' cFlavors[iflavor][1], aloha_obj[1], 1 );',
+            '      vxxxxx<M_ACCESS, W_ACCESS>( momenta, 0., cHel[ihel][2], +1,'
+            ' aloha_obj[2], 2 );',
+            '      FFV1_2<W_ACCESS, CD_ACCESS>( aloha_obj[0], aloha_obj[2], COUPs[0],'
+            ' 1.0, 0., 0., aloha_obj[3] ); //HRWF flv=0x5',
+            '      FFV1_1<W_ACCESS, CD_ACCESS>( aloha_obj[1], aloha_obj[2], COUPs[0],'
+            ' 1.0, 0., 0., aloha_obj[4] ); //HRWF flv=0x5',
+            '      FFV1_0<W_ACCESS, A_ACCESS, CD_ACCESS>( aloha_obj[3], aloha_obj[1],'
+            ' aloha_obj[2], COUPs[0], 1.0, &amp_fp[0] ); //HRAMP 1 2,2,3 flv=0x1',
+            '//HRFOLD 1', 'jamp_sv[0] += amp_sv[0];', '//HRENDFOLD',
+            '      FFV1_0<W_ACCESS, A_ACCESS, CD_ACCESS>( aloha_obj[0], aloha_obj[4],'
+            ' aloha_obj[2], COUPs[0], 1.0, &amp_fp[0] ); //HRAMP 2 2,2,3 flv=0x4',
+            '//HRFOLD 2', 'jamp_sv[0] += amp_sv[0];', '//HRENDFOLD']
+        hels = [(a, b, c) for a in (-1, 1) for b in (-1, 1) for c in (-1, 1)]
+        tmpdir = tempfile.mkdtemp()
+        try:
+            orig, tmpl, out = [os.path.join(tmpdir, name)
+                               for name in ('orig.cc', 'tmpl.cc', 'out.cc')]
+            with open(orig, 'w') as fsock:
+                fsock.write('\n'.join(calls) + '\n')
+            with open(tmpl, 'w') as fsock:
+                fsock.write('${helicity_lines}\n//CALLS\n${helas_calls}\n')
+            recycler = hel_recycle.HelicityRecycler(
+                [str(i) for i in range(1, len(hels) + 1)], [], [],
+                dialect=hel_recycle.CppDialect())
+            recycler.hel_filt = True
+            recycler.amp_splt = False
+            recycler.amp_filt = True
+            recycler.set_input(orig)
+            recycler.set_output(out)
+            recycler.set_template(tmpl)
+            recycler.set_helicity_table(hels)
+            recycler.generate_output_file()
+            with open(out) as fsock:
+                text = fsock.read().split('//CALLS', 1)[1]
+        finally:
+            shutil.rmtree(tmpdir)
+        lines = [line.strip() for line in text.split('\n') if line.strip()]
+        guards = {'FFV1_2': 'if( ( 0x1ULL >> iflavor ) & 0x1ULL ) {',
+                  'FFV1_1': 'if( ( 0x4ULL >> iflavor ) & 0x1ULL ) {'}
+        self.assertNotIn('if( ( 0x5ULL >> iflavor ) & 0x1ULL ) {', lines)
+        # one block per call, each holding its four copies (two helicities of
+        # each of its two inputs)
+        for name, guard in guards.items():
+            first = [i for i, line in enumerate(lines) if line.startswith(name)]
+            self.assertEqual(len(first), 4)
+            self.assertEqual(lines[first[0] - 1], guard)
+            self.assertEqual(first, list(range(first[0], first[0] + 4)))
+            self.assertTrue(lines[first[-1] + 1].startswith('}'))
+        self.assertNotIn('HRWF', text)
+        self.assertEqual(text.count('{'), text.count('}'))
+
+    def test_a_copy_only_masked_amplitudes_read_is_guarded(self):
+        """A helicity copy of a wavefunction whose every consumer is masked is
+        guarded with their mask, even when its call is needed by every flavour
+        (an external, or an untagged internal), as in u c > u c of
+        p p > j j: the leg-3 helicity -1 spinor feeds the t-channel diagram
+        only at the row where that diagram vanishes, and the masked u-channel
+        one otherwise. The other copies of the same call stay unguarded."""
+        calls = [
+            '      ixxxxx<M_ACCESS, W_ACCESS>( momenta, 0., cHel[ihel][0], +1,'
+            ' cFlavors[iflavor][0], aloha_obj[0], 0 );',
+            '      ixxxxx<M_ACCESS, W_ACCESS>( momenta, 0., cHel[ihel][1], +1,'
+            ' cFlavors[iflavor][1], aloha_obj[1], 1 );',
+            '      oxxxxx<M_ACCESS, W_ACCESS>( momenta, 0., cHel[ihel][2], +1,'
+            ' cFlavors[iflavor][2], aloha_obj[2], 2 );',
+            '      oxxxxx<M_ACCESS, W_ACCESS>( momenta, 0., cHel[ihel][3], +1,'
+            ' cFlavors[iflavor][3], aloha_obj[3], 3 );',
+            '      FFV1P0_3<W_ACCESS, CD_ACCESS>( aloha_obj[0], aloha_obj[2], COUPs[2],'
+            ' 1.0, 0., 0., aloha_obj[4] );',
+            '      FFV1_0<W_ACCESS, A_ACCESS, CD_ACCESS>( aloha_obj[1], aloha_obj[3],'
+            ' aloha_obj[4], COUPs[2], 1.0, &amp_fp[0] ); //HRAMP 1 2,2,3',
+            '//HRFOLD 1', 'jamp_sv[0] += amp_sv[0];', '//HRENDFOLD',
+            '      FFV1P0_3<W_ACCESS, CD_ACCESS>( aloha_obj[0], aloha_obj[3], COUPs[2],'
+            ' 1.0, 0., 0., aloha_obj[5] ); //HRWF flv=0x1',
+            '      FFV1_0<W_ACCESS, A_ACCESS, CD_ACCESS>( aloha_obj[1], aloha_obj[2],'
+            ' aloha_obj[5], COUPs[2], 1.0, &amp_fp[0] ); //HRAMP 2 2,2,3 flv=0x1',
+            '//HRFOLD 2', 'jamp_sv[0] += amp_sv[0];', '//HRENDFOLD']
+        hels = [(a, b, c, d) for a in (-1, 1) for b in (-1, 1)
+                for c in (-1, 1) for d in (-1, 1)]
+        good = [(1, 1, 1, 1), (1, -1, -1, 1), (1, -1, 1, -1)]
+        # helicity conservation: diagram 1 vanishes at the second row, 2 at the third
+        bad = [(hels.index((1, -1, -1, 1)) + 1, 1), (hels.index((1, -1, 1, -1)) + 1, 2)]
+        tmpdir = tempfile.mkdtemp()
+        try:
+            orig, tmpl, out = [os.path.join(tmpdir, name)
+                               for name in ('orig.cc', 'tmpl.cc', 'out.cc')]
+            with open(orig, 'w') as fsock:
+                fsock.write('\n'.join(calls) + '\n')
+            with open(tmpl, 'w') as fsock:
+                fsock.write('${helicity_lines}\n//CALLS\n${helas_calls}\n')
+            recycler = hel_recycle.HelicityRecycler(
+                [str(hels.index(h) + 1) for h in good], [], bad,
+                dialect=hel_recycle.CppDialect())
+            recycler.hel_filt = True
+            recycler.amp_splt = False
+            recycler.amp_filt = True
+            recycler.set_input(orig)
+            recycler.set_output(out)
+            recycler.set_template(tmpl)
+            recycler.set_helicity_table(hels)
+            recycler.generate_output_file()
+            with open(out) as fsock:
+                text = fsock.read().split('//CALLS', 1)[1]
+        finally:
+            shutil.rmtree(tmpdir)
+        lines = [line.strip() for line in text.split('\n') if line.strip()]
+        guard = 'if( ( 0x1ULL >> iflavor ) & 0x1ULL ) {'
+        leg2 = [i for i, line in enumerate(lines)
+                if line.startswith('oxxxxx') and 'cFlavors[iflavor][2]' in line]
+        self.assertEqual(len(leg2), 2)
+        plus, minus = sorted(leg2, key=lambda i: '+ -1' in lines[i])
+        self.assertIn('+ -1', lines[minus])
+        self.assertEqual(lines[minus - 1], guard)
+        self.assertTrue(lines[minus + 1].startswith('}'))
+        self.assertNotEqual(lines[plus - 1], guard)
+        # the leg-3 copies are read by the unmasked diagram at some row
+        for i, line in enumerate(lines):
+            if line.startswith('oxxxxx') and 'cFlavors[iflavor][3]' in line:
+                self.assertNotEqual(lines[i - 1], guard)
+        # the masked current keeps its guard, the unmasked one has none
+        currents = [i for i, line in enumerate(lines) if line.startswith('FFV1P0_3')]
+        self.assertEqual(len(currents), 2)
+        for i in currents:
+            slot = re.findall(r'aloha_obj\[\d+\]', lines[i])[-1]
+            masked = any(line.startswith('FFV1_0') and 'flv=0x1' in line and slot in line
+                         for line in lines)
+            self.assertEqual(lines[i - 1] == guard, masked)
+        self.assertEqual(text.count('{'), text.count('}'))
+
+    def test_the_fortran_dialect_guards_no_copy(self):
+        """A language without flavour masks (the base Dialect, Fortran) gets
+        no guard from copy_masks."""
+        self.assertIsNone(hel_recycle.Dialect().amplitude_flavour_mask(
+            self.AMPLITUDE + ' //HRAMP 2 2,2,3 flv=0x1'))
+        self.assertIsNone(hel_recycle.Dialect().copy_guard(0x1, 1))
+        self.assertEqual(self.dialect.copy_guard(0x1, 1),
+                         'if( ( 0x1ULL >> iflavor ) & 0x1ULL ) {')
+
+    def test_join_calls_leaves_no_empty_block(self):
+        """The block of a guarded call opens at its first surviving copy and
+        closes after its last one: pruned copies at either end do not leave a
+        brace unmatched, and a call none of whose copies survived leaves no
+        block at all."""
+
+        class FakeObj(object):
+            def __init__(self, line, nb_used, guard):
+                self.line, self.nb_used, self.guard = line, nb_used, guard
+
+        recycler = hel_recycle.HelicityRecycler(['1'], dialect=hel_recycle.CppDialect())
+        guard_a = (1, 'if( a ) {')
+        guard_b = (2, 'if( b ) {')
+        objs = [FakeObj('  x0;', 1, None),
+                FakeObj('  a0;', 0, guard_a), FakeObj('  a1;', 2, guard_a),
+                FakeObj('  a2;', 1, guard_a), FakeObj('  a3;', 0, guard_a),
+                FakeObj('  b0;', 0, guard_b), FakeObj('  b1;', 0, guard_b),
+                FakeObj('  x1;', 1, None)]
+        self.assertEqual(recycler.join_calls(objs).split('\n'),
+                         ['  x0; // count 1',
+                          '  if( a ) {',
+                          '    a1; // count 2',
+                          '    a2; // count 1',
+                          '  }',
+                          '  x1; // count 1'])
+
     def test_a_mask_of_more_than_64_flavour_groups_is_several_words(self):
         """A subprocess of more than 64 flavour groups (p p > j j j j QCD=0:
         116 in q q~ > q q q~ q~) has masks of several 64-bit words: the tag
@@ -1637,8 +1845,10 @@ class TestCrossingHelicityFactor(unittest.TestCase):
 
 
 class TestHelRecyclingWarmupDispatch(unittest.TestCase):
-    """Which directories an output warms up: an mg7 output its own (it has no
-    check_sa.exe of its own, so it is lent one for the probe), and never the
+    """Which directories an output records for --hel_recycling, and how: an
+    mg7 output its own, deferred to the launch (it keeps a probe driver for
+    the launch, having no check_sa.exe of its own); a standalone output
+    measures its own at generation, since it is never launched; and never the
     directory another output left registered."""
 
     def setUp(self):
@@ -1673,7 +1883,7 @@ class TestHelRecyclingWarmupDispatch(unittest.TestCase):
         exporter = self.exporter(self.output.ProcessExporterMadMatrix, 'mg7')
         with mock.patch.object(export_cpp.ProcessExporterMG7, 'finalize') as base, \
              mock.patch.object(self.output.ProcessExporterMadMatrix,
-                               '_run_hel_recycling_warmups') as warmup:
+                               '_hel_recycling_at_output') as warmup:
             exporter.finalize()
         base.assert_called_once_with()
         warmup.assert_called_once_with()
@@ -1696,25 +1906,42 @@ class TestHelRecyclingWarmupDispatch(unittest.TestCase):
              mock.patch.object(hrf.subprocess, 'run', side_effect=run):
             exporter.finalize()
         self.assertEqual(self.warmups, [])
-        probe = os.path.join(os.path.realpath(exporter.dir_path), hrf.PROBE_TREE,
-                             'SubProcesses', 'P1_gg_ggg')
-        self.assertEqual(set(cwd for _cmd, cwd, _ls in calls), set([probe]))
-        # the probe build ran in the probe tree, on the lent standalone driver
-        build, _cwd, listing = calls[0]
-        self.assertEqual(build[:3], ['make', '-f', 'hrprobe.mk'])
-        self.assertIn('HRPROBE=1', build)
-        for name in ['check_sa.cc', 'hrprobe.mk', 'madmatrix.mk', 'timer.h']:
-            self.assertIn(name, listing)
-        # which the output keeps for the launch
+        # generation builds nothing: the probe is for the launch
+        self.assertEqual(calls, [])
+        # the output keeps the probe driver for the launch to build from
         self.assertEqual(sorted(os.listdir(os.path.join(exporter.dir_path, 'SubProcesses',
                                                         hrf.PROBE_SOURCES))),
                          ['check_sa.cc', 'hrprobe.mk', 'nvtx.h', 'timer.h', 'timermap.h'])
-        # nothing was lent to, or built in, the P* directory itself: it only
-        # records that it is the plain code (the probe failed)
+        # nothing is measured or built in the P* directory: it records that its
+        # filter is not measured yet, and is the plain code until a launch
         self.assertEqual(os.listdir(own), [hrf.STATE])
-        self.assertEqual(hrf.read_state(own)['recycled'], False)
-        self.assertEqual(hrf.read_state(own)['output'], {'recycled': False})
+        self.assertEqual(hrf.read_state(own), {'cards': None, 'recycled': False,
+                                               'output': {'recycled': False}})
         self.assertEqual(os.listdir(foreign), [])
+
+    def test_standalone_measures_at_output_and_mg7_defers(self):
+        """An mg7 output leaves the filter to its launch; a standalone output,
+        never launched, measures it at its own param_card."""
+        from unittest import mock
+        from madmatrix import hel_recycling_filter as hrf
+        for cls, at_output in ((self.output.ProcessExporterMadMatrix, False),
+                               (self.output.ProcessExporterMadMatrixStandalone, True)):
+            exporter = self.exporter(cls, cls.__name__)
+            self.pdir(exporter.dir_path)
+            registered = list(self.warmups)
+            with mock.patch.object(hrf, 'measure_at_output') as measure, \
+                 mock.patch.object(hrf, 'defer_at_output') as defer, \
+                 mock.patch.object(cls, '_write_hr_probe_sources'):
+                exporter._hel_recycling_at_output()
+            if at_output:
+                measure.assert_called_once_with(
+                    exporter.dir_path, registered,
+                    os.path.join(exporter.dir_path, 'Cards', 'param_card.dat'))
+                defer.assert_not_called()
+            else:
+                defer.assert_called_once_with(exporter.dir_path, registered)
+                measure.assert_not_called()
+            self.assertEqual(self.warmups, [])
 
     def test_a_new_output_drops_what_an_earlier_one_left(self):
         self.pdir(os.path.join(self.tmp, 'earlier'))
@@ -1884,6 +2111,79 @@ class TestHelRecyclingFilter(unittest.TestCase):
             self.hrf.update(root2, [self.cards['b']], ['SubProcesses/P1_x'])
         write.assert_called_once()
         self.assertIsNone(write.call_args[0][2])
+
+    def test_a_deferred_output_is_measured_at_its_first_launch(self):
+        """An mg7 output records its filter as not measured (defer_at_output)
+        and keeps the plain code: its first launch measures it, whatever the
+        card, and builds it under the name of its filter (an untagged library
+        is the plain code). A first launch that cannot measure keeps the
+        plain code under its own name."""
+        root, pdir = self.output()
+        class Registered(object):
+            path = pdir
+            def write_hr_recipe(self):
+                return {'helicities': []}
+        open(os.path.join(pdir, 'HelRecycling.inc'), 'w').close()
+        self.hrf.defer_at_output(root, [Registered()])
+        self.assertEqual(self.hrf.read_state(pdir), {'cards': None, 'recycled': False,
+                                                     'output': {'recycled': False}})
+        self.assertFalse(os.path.exists(os.path.join(pdir, 'HelRecycling.inc')))
+        # the output's own card is measured too: nothing was measured there
+        result, measured, written = self.update(root, [self.cards['a']],
+                                                ([1, 2], [[1, 3]]))
+        self.assertEqual((measured, written), (1, [([1, 2], [[1, 3]])]))
+        state = self.hrf.read_state(pdir)
+        self.assertEqual((state['recycled'], state['cards']),
+                         (True, self.hrf.cards_key([self.cards['a']])))
+        tag = self.hrf.tag_of(state)
+        self.assertRegex(tag, r'^_hr[0-9a-f]{8}$')
+        self.assertEqual(result, {'SubProcesses/P1_x':
+                                  'lib/libmadmatrix_sm_P1_x%s_{device}_{fptype}.so' % tag})
+        self.assertFalse(os.path.isdir(os.path.join(pdir, 'build.simd_128_d')))
+        # measured there now
+        self.assertEqual(self.update(root, [self.cards['a']], None), ({}, 0, []))
+
+        shutil.rmtree(root)
+        root, pdir = self.output()
+        Registered.path = pdir
+        self.hrf.defer_at_output(root, [Registered()])
+        # the probe answers nothing usable: the plain code, nothing renamed
+        result, measured, written = self.update(root, [self.cards['b']], None)
+        self.assertEqual((result, measured, written), ({}, 1, [(None, None)]))
+        state = self.hrf.read_state(pdir)
+        self.assertEqual((state['recycled'], state['cards']),
+                         (False, self.hrf.cards_key([self.cards['b']])))
+        self.assertEqual(self.me_path(root), 'lib/libmadmatrix_sm_P1_x_{device}_{fptype}.so')
+
+    def test_gpu_libraries_follow_the_new_name(self):
+        """A cuda/hip library is the plain matrix element whatever the filter:
+        one built before the filter changed (a GPU run before the first CPU
+        launch) is given the new name too, so that a gridpack of the CPU run,
+        which ships lib/ as it is, finds it on a GPU. CPU libraries are not
+        carried: they are rebuilt for the new filter."""
+        root, pdir = self.output()
+        lib = os.path.join(root, 'lib')
+        os.makedirs(lib)
+        built = ['libmadmatrix_sm_P1_x_cuda_d.so', 'libmadmatrix_sm_P1_x_cuda_v.so',
+                 'libmadmatrix_sm_P1_x_hip_f.so', 'libmadmatrix_sm_P1_x_scalar_d.so',
+                 'libmadmatrix_sm_P1_xy_cuda_d.so']
+        for name in built:
+            with open(os.path.join(lib, name), 'w') as fsock:
+                fsock.write(name)
+        result, _measured, _written = self.update(root, [self.cards['b']],
+                                                  ([1, 2], [[1, 3], [2, 3]]))
+        me_path = result['SubProcesses/P1_x']
+        self.assertRegex(me_path, r'_hr[0-9a-f]{8}_\{device\}')
+        for device, fptype in (('cuda', 'd'), ('cuda', 'v'), ('hip', 'f')):
+            with open(os.path.join(root, me_path.format(device=device, fptype=fptype))) as fsock:
+                self.assertEqual(fsock.read(),
+                                 'libmadmatrix_sm_P1_x_%s_%s.so' % (device, fptype))
+        self.assertFalse(os.path.exists(os.path.join(
+            root, me_path.format(device='scalar', fptype='d'))))
+        # nothing of another process, and the old names stay
+        self.assertEqual(sorted(n for n in os.listdir(lib) if n not in built),
+                         sorted(os.path.basename(me_path.format(device=d, fptype=f))
+                                for d, f in (('cuda', 'd'), ('cuda', 'v'), ('hip', 'f'))))
 
     def test_launch_param_cards(self):
         # what mg7/madtrex.py hands update() for a MadtRex reweighting. Not

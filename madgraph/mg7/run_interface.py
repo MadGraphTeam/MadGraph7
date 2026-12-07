@@ -96,6 +96,14 @@ class MG7Results(gen_crossxhtml.AllResults):
     def output(self):
         return
 
+    def readd_old_run(self, run_name):
+        """Nothing to re-add: an mg7 run has no madevent banner to rebuild
+        it from, and nothing reads the old runs back.  Doing nothing here,
+        rather than passing recreateold=False, keeps AllResults from warning
+        "Previous runs exists" on every post-processing run -- the run being
+        post-processed is one of them."""
+        return
+
 
 class MG7RunCmd(madevent_interface.MadEventCmd):
     """A :class:`MadEventCmd` pointed at an mg7 output directory.
@@ -168,8 +176,7 @@ class MG7RunCmd(madevent_interface.MadEventCmd):
         recreate() expects. The run we post-process is registered explicitly in
         :meth:`set_run_name`."""
         model = self.find_model_name()
-        self.results = MG7Results(model, self.process, self.me_dir,
-                                  recreateold=False)
+        self.results = MG7Results(model, self.process, self.me_dir)
         self.last_mode = ''
         return self.results
 

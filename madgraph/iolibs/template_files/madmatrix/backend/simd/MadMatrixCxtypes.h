@@ -405,6 +405,13 @@ namespace madmatrix
   inline std::complex<FP>
   cxconj( const std::complex<FP>& c ) { return conj( c ); }
 
+  // Double literal times FP32 complex (colour factors): narrow first, as cxsmpl does.
+  inline std::complex<float>
+  operator*( const double& a, const std::complex<float>& b ) { return float( a ) * b; }
+
+  inline std::complex<float>
+  operator*( const std::complex<float>& a, const double& b ) { return a * float( b ); }
+
 #endif // #if defined MADMATRIX_CPPCXTYPE_STDCOMPLEX
 
 } // end namespace madmatrix

@@ -249,6 +249,7 @@ class TestCmdShell1(unittest.TestCase):
                     'lhapdf_py2': None,
                     'lhapdf_py3': None,  
                     'loop_optimized_output': True,
+                    'loop_optimized_tensor_ops': True,
                     'fastjet': 'fastjet-config',
                     'notification_center':True,
                     'timeout': 60,
@@ -839,13 +840,16 @@ class TestCmdShell2(unittest.TestCase,
         if os.path.isdir(self.out_dir):
             shutil.rmtree(self.out_dir)
 
+        # The stored numerical reference is for the physical u d~ channel.
+        self.do('set apply_flavor_grouping False --no_save')
+
         model_path = pjoin(MG5DIR, 'tests', 'input_files', 'loop_smgrav')
         self.do('import model %s' % model_path)
         self.do('generate p p > w+ y')
         self.do('output standalone_fortran %s ' % self.out_dir)
 
         # Pin down whichever P*_udx_wpy directory the exporter chose
-        # (depends on flavor-grouping defaults).
+        # in the physical-flavour output.
         sub_root = pjoin(self.out_dir, 'SubProcesses')
         proc_candidates = [d for d in os.listdir(sub_root)
                            if d.endswith('_udx_wpy') and d.startswith('P')]
@@ -1441,12 +1445,15 @@ class TestCmdShell2(unittest.TestCase,
         per-flavor matrix element of every flavor served by a merged matrix
         element.
 
-        the standalone (madmatrix) export computes a single global good-helicity list once, as the
-        union over all flavor combinations (see sigmaKin_getGoodHel). A
-        flavor-blind filter -- one that seeds the good helicities from only the
-        flavor(s) of the first sampled events -- would drop a helicity that
+        the standalone (madmatrix) export scans every flavor combination
+        (see sigmaKin_getGoodHel) and keeps the union of their good helicities,
+        with the list of each flavor on its own, which the CPU builds use to
+        skip the rows a flavor does not have (ProcessParameters::goodHelFlavor).
+        A flavor-blind filter -- one that seeds the good helicities from only
+        the flavor(s) of the first sampled events -- would drop a helicity that
         vanishes for the seeding flavor but contributes for another merged
-        flavor, giving a too-small |M|^2 for that other flavor.
+        flavor, giving a too-small |M|^2 for that other flavor; so would a
+        per-flavor list given to the wrong flavor.
 
         We compare the standalone (madmatrix) per-flavor values (check_sa.exe 'matrix'
         mode) against the Fortran standalone ones, which
@@ -1503,6 +1510,134 @@ class TestCmdShell2(unittest.TestCase,
         self.assertTrue(any(v != 0.0 for v in standalone),
                         'all matrix elements vanished for u u~ > j j')
         self._assert_me_lists_close(mg7, standalone, atol=1e-7)
+
+    def test_madmatrix_goodhel_per_flavor_choice(self):
+        """The good helicities of each flavor travel with the helicity choice.
+
+        A flavor-merged matrix element keeps, besides the union of the good
+        helicities of its flavors, the list of each flavor, and a CPU build
+        skips for a flavor the rows it does not have (Fortran's
+        GOODHEL(NCOMB,NFLAV)). An mg7 run chooses the good helicities before
+        the run and gives the choice to every instance
+        (madmatrix_get/set_helicity_choice), so the lists of the flavors are
+        in the choice: flag 4 of choice[0], then ncomb * (1 + iflavor) + ihel
+        for every row ihel of flavor iflavor. Where every flavor has the rows
+        of the union the choice is the union alone, as before
+        (test_standalone_umami_first_call, q q~ > e+ e-).
+
+        u u~ > j j QCD=0 (as test_madmatrix_goodhel_filter): u u~ > d d~ is
+        s-channel only and has fewer good helicities than u u~ > u u~. The
+        choice made on RAMBO points carries the lists, one flavor has fewer
+        rows than the union, an instance given the choice keeps it, a choice
+        without the lists (the format before them) is still taken, and both
+        give the same |M|^2 for every flavor on generic points.
+        """
+        import ctypes
+        import glob
+        import math
+
+        self.do('import model sm')
+        self.do('generate u u~ > j j QCD=0')
+        self.do('output standalone %s -f' % self.out_dir)
+        proc_root = pjoin(self.out_dir, 'SubProcesses')
+        proc_dir = [pjoin(proc_root, d) for d in os.listdir(proc_root)
+                    if d.startswith('P') and os.path.isdir(pjoin(proc_root, d))][0]
+        make = subprocess.run(['make', 'BACKEND=scalar', 'FPTYPE=d'],
+                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+                              cwd=proc_dir)
+        self.assertEqual(0, make.returncode, 'the library did not build:\n%s'
+                         % make.stdout.decode(errors='replace')[-3000:])
+        with open(pjoin(proc_dir, 'ProcessData.h')) as fsock:
+            data = fsock.read()
+        ncomb = int(re.search(r'constexpr int ncomb = (\d+);', data).group(1))
+        nflav = int(re.search(r'constexpr int nmaxflavor = (\d+);', data).group(1))
+        self.assertGreater(nflav, 1, 'u u~ > j j QCD=0 is not flavor-merged')
+        lib = ctypes.CDLL(glob.glob(pjoin(self.out_dir, 'lib',
+                                          'libmadmatrix_*_P*_scalar_d.so'))[0])
+        card = pjoin(self.out_dir, 'Cards', 'param_card.dat').encode()
+        lib.madmatrix_choose_good_helicities.argtypes = [
+            ctypes.c_void_p, ctypes.c_double, ctypes.c_double, ctypes.c_int]
+
+        def instance():
+            handle = ctypes.c_void_p()
+            self.assertEqual(0, lib.umami_initialize(ctypes.byref(handle), card))
+            return handle
+
+        def get(handle):
+            size = lib.madmatrix_get_helicity_choice(handle, None, 0)
+            self.assertGreater(size, 0)
+            choice = (ctypes.c_int * size)()
+            lib.madmatrix_get_helicity_choice(handle, choice, size)
+            return list(choice)
+
+        def given(choice):
+            handle = instance()
+            self.assertEqual(0, lib.madmatrix_set_helicity_choice(
+                handle, (ctypes.c_int * len(choice))(*choice), len(choice)))
+            return handle
+
+        chooser = instance()
+        self.assertEqual(0, lib.madmatrix_choose_good_helicities(chooser, 1000., 0., 0))
+        choice = get(chooser)
+        self.assertTrue(choice[0] & 4, 'the choice has no list per flavor: %s' % choice)
+        union = set(v for v in choice[1:] if v < ncomb)
+        rows = [set() for _ in range(nflav)]
+        for v in choice[1:]:
+            if v >= ncomb:
+                rows[(v - ncomb) // ncomb].add((v - ncomb) % ncomb)
+        for iflav, own in enumerate(rows):
+            self.assertTrue(own, 'flavor %d has no good helicity' % iflav)
+            self.assertTrue(own <= union, 'flavor %d has rows outside the union' % iflav)
+        self.assertEqual(set().union(*rows), union)
+        self.assertTrue(any(len(own) < len(union) for own in rows),
+                        'every flavor has every row of the union: %s' % choice)
+
+        by_flavor = given(choice)
+        self.assertEqual(get(by_flavor), choice, 'the choice was not kept')
+        old = [choice[0] & ~4] + sorted(union)
+        union_only = given(old)
+        self.assertEqual(get(union_only), old)
+        self.assertNotEqual(0, lib.madmatrix_set_helicity_choice(
+            instance(), (ctypes.c_int * 2)(0, ncomb), 2),
+            'a row past the table was taken without flag 4')
+
+        # generic massless 2 > 2 points at 1 TeV, every flavor on each
+        npar, energy = 4, 1000.
+        points = [(0.3 + 0.4 * k / 7., 0.5 + 0.7 * k) for k in range(8)]
+        nevt = len(points) * nflav
+        mom = (ctypes.c_double * (4 * npar * nevt))()
+        flavors = (ctypes.c_uint * nevt)()
+        for ip, (costh, phi) in enumerate(points):
+            sinth = math.sqrt(1. - costh * costh)
+            e = energy / 2.
+            legs = [(e, 0., 0., e), (e, 0., 0., -e),
+                    (e, e * sinth * math.cos(phi), e * sinth * math.sin(phi), e * costh),
+                    (e, -e * sinth * math.cos(phi), -e * sinth * math.sin(phi), -e * costh)]
+            for iflav in range(nflav):
+                i = ip * nflav + iflav
+                flavors[i] = iflav
+                for ipart, p in enumerate(legs):
+                    for mu in range(4):
+                        mom[nevt * (npar * mu + ipart) + i] = p[mu]
+
+        def evaluate(handle):
+            me = (ctypes.c_double * nevt)()
+            # umami.h: UMAMI_IN_MOMENTA = 0, UMAMI_IN_FLAVOR_INDEX = 2,
+            # UMAMI_OUT_MATRIX_ELEMENT = 0
+            status = lib.umami_matrix_element(
+                handle, ctypes.c_size_t(nevt), ctypes.c_size_t(nevt), ctypes.c_size_t(0),
+                ctypes.c_size_t(2), (ctypes.c_int * 2)(0, 2),
+                (ctypes.c_void_p * 2)(ctypes.addressof(mom), ctypes.addressof(flavors)),
+                ctypes.c_size_t(1), (ctypes.c_int * 1)(0),
+                (ctypes.c_void_p * 1)(ctypes.addressof(me)))
+            self.assertEqual(0, status)
+            return list(me)
+
+        for i, (a, b) in enumerate(zip(evaluate(by_flavor), evaluate(union_only))):
+            self.assertGreater(b, 0.)
+            self.assertAlmostEqual(a, b, delta=1e-12 * b,
+                                   msg='flavor %d: the rows of the flavor give another '
+                                       '|M|^2 than the union' % flavors[i])
 
     def _openmp_compile_base(self, proc_dir, source='CPPProcess.cc'):
         """(base command, OpenMP flags) for compiling `source` in proc_dir.
@@ -1655,18 +1790,23 @@ class TestCmdShell2(unittest.TestCase,
         (madmatrix) output, which is what the mg7 output runs. Its custom
         denominator carries the width term i M Gamma, which madmatrix used to
         write as the Python literal '(-0+1j)': the output did not compile.
-        Both drivers evaluate the same RAMBO point, and the mixed-precision
-        madmatrix build is within 1e-6 of the double-precision Fortran one."""
+        Both drivers evaluate the same RAMBO point: the double-precision
+        madmatrix build (FPTYPE=d) agrees with the Fortran one to 1e-10, the
+        default mixed-precision one (FPTYPE=v, which compiles too) to 1e-5:
+        it divides the custom denominator at vertex precision."""
         self.do('import model sm')
         for proc in ('e+ e- > w+{0} w-, w+ > mu+ vm',
                      't > w+{A} b, w+ > ta+ vt'):
             self.do('generate %s' % proc)
-            madmatrix = self._standalone_me('standalone')
+            double = self._standalone_me('standalone', ('FPTYPE=d',))
+            default = self._standalone_me('standalone')
             fortran = self._standalone_me('standalone_fortran')
             self.assertNotEqual(fortran, 0., proc)
-            self.assertAlmostEqual(madmatrix / fortran, 1., delta=1e-6,
-                                   msg='%s: madmatrix %r vs Fortran %r'
-                                   % (proc, madmatrix, fortran))
+            for build, value, delta in (('FPTYPE=d', double, 1e-10),
+                                        ('default', default, 1e-5)):
+                self.assertAlmostEqual(value / fortran, 1., delta=delta,
+                                       msg='%s: madmatrix (%s) %r vs Fortran %r'
+                                       % (proc, build, value, fortran))
 
     def test_fd_polarised_propagator_madmatrix_vs_fortran(self):
         """FD gauge: the polarised propagators (the ordinary FD wavefunction
@@ -1944,14 +2084,18 @@ class TestCmdShell2(unittest.TestCase,
 
         p p > e+ e- has two flavor indices (d and u type) and only 4 of its 16
         helicities do not vanish. For the scalar backend and simd_128 in double
-        and in mixed precision (one and two SIMD pages at a time), with a first
-        call of one generic event, of 16 events, or of one forward event, then
-        16 generic events (the choice is made):
+        precision, and simd_128 in the default precision FPTYPE=v (one and two
+        SIMD pages at a time), with a first call of one generic event, of 16
+        events, or of one forward event, then 16 generic events (the choice is
+        made):
         * the same helicities are kept, fewer than 16
           (madmatrix_good_helicity_count);
         * the same |M|^2 come out afterwards, and a batch whose flavors
           alternate, leaving partial pages, gives the |M|^2 of single-event
-          calls, event by event.
+          calls, event by event;
+        * those |M|^2 are the ones of the first build (scalar, double
+          precision), to the tolerance of the build: FPTYPE=v differs from it
+          by 3.5e-7 at most on these points (simd_128).
 
         The helicities are chosen per instance, so each first call runs in its
         own process, with an instance of its own. The choice of an mg7 run (see
@@ -1965,7 +2109,7 @@ class TestCmdShell2(unittest.TestCase,
         """
         self._check_umami_first_call([('scalar', 'd', 1e-12),
                                       ('simd_128', 'd', 1e-12),
-                                      ('simd_128', 'm', 1e-6)])
+                                      ('simd_128', 'v', 1e-5)])
 
     def test_standalone_umami_two_to_one(self):
         """a 2 > 1 keeps the helicities of every frame, whatever the first call.
@@ -1993,7 +2137,7 @@ class TestCmdShell2(unittest.TestCase,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               cwd=proc_dir)
         self.assertEqual(0, make.returncode, make.stdout.decode(errors='replace')[-3000:])
-        lib = glob.glob(pjoin(self.out_dir, 'lib', 'libmadmatrix_P*_scalar.so'))[0]
+        lib = glob.glob(pjoin(self.out_dir, 'lib', 'libmadmatrix_*P[0-9]*_scalar_d.so'))[0]
         card = pjoin(self.out_dir, 'Cards', 'param_card.dat')
         helper = pjoin(self.out_dir, 'umami_two_to_one.py')
         with open(helper, 'w') as fsock:
@@ -2030,7 +2174,7 @@ class TestCmdShell2(unittest.TestCase,
 
                 first = evaluate(point((0, 0, 1)))
                 print(json.dumps({
-                    'good': lib.madmatrix_good_helicity_count(),
+                    'good': lib.madmatrix_good_helicity_count(handle),
                     'me': [first] + [evaluate(point(a, b)) for a, b in
                                      (((1, 0, 0), 0.), ((0, 1, 0), 0.), ((0, 0, 1), 0.6))]}))
                 '''))
@@ -2065,7 +2209,7 @@ class TestCmdShell2(unittest.TestCase,
                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
                               cwd=proc_dir)
         self.assertEqual(0, make.returncode, make.stdout.decode(errors='replace')[-3000:])
-        lib = glob.glob(pjoin(self.out_dir, 'lib', 'libmadmatrix_P*_scalar.so'))[0]
+        lib = glob.glob(pjoin(self.out_dir, 'lib', 'libmadmatrix_*P[0-9]*_scalar_d.so'))[0]
         card = pjoin(self.out_dir, 'Cards', 'param_card.dat')
         helper = pjoin(self.out_dir, 'umami_below_threshold.py')
         with open(helper, 'w') as fsock:
@@ -2103,7 +2247,7 @@ class TestCmdShell2(unittest.TestCase,
                     return me[0]
 
                 evaluate(point(float(sys.argv[3])))
-                print(json.dumps({'good': lib.madmatrix_good_helicity_count(),
+                print(json.dumps({'good': lib.madmatrix_good_helicity_count(handle),
                                   'me': evaluate(point(0.6))}))
                 '''))
         runs = []
@@ -2124,7 +2268,7 @@ class TestCmdShell2(unittest.TestCase,
         builds = [(backend, fptype, rtol)
                   for backend, compiler in (('cuda', 'nvcc'), ('hip', 'hipcc'))
                   if misc.which(compiler)
-                  for fptype, rtol in (('d', 1e-12), ('m', 1e-6))]
+                  for fptype, rtol in (('d', 1e-12), ('v', 1e-5))]
         if not builds:
             raise unittest.SkipTest('neither nvcc nor hipcc on the PATH')
         self._check_umami_first_call(builds)
@@ -2365,6 +2509,8 @@ class TestCmdShell2(unittest.TestCase,
                 '''))
 
         devnull = open(os.devnull, 'w')
+        self.assertEqual(builds[0][1], 'd', 'the first build is the double precision reference')
+        double = None
         for backend, fptype, rtol in builds:
             build = 'BACKEND=%s FPTYPE=%s' % (backend, fptype)
             subprocess.call(['make', 'cleanall'], stdout=devnull,
@@ -2411,6 +2557,16 @@ class TestCmdShell2(unittest.TestCase,
                     self.assertAlmostEqual(batch, single, delta=rtol * single,
                                            msg='%s: batch and single-event '
                                                '|M|^2 differ' % build)
+            if double is None:
+                double = reference['single']
+                continue
+            for value, ref in zip(reference['single'], double):
+                self.assertAlmostEqual(value, ref, delta=rtol * ref,
+                                       msg='%s: |M|^2 vs the double precision build'
+                                       % build)
+            print('%s: largest relative difference to BACKEND=%s FPTYPE=d %.2e'
+                  % (build, builds[0][0],
+                     max(abs(v - r) / r for v, r in zip(reference['single'], double))))
 
     def test_standalone_cpp(self):
         """test that the scalar C++ standalone exporter is working
@@ -3186,8 +3342,12 @@ int main(int argc, char** argv){
         propagators, and the unitary propagator wrote 1/M^2 into a real OM.
         u u~ > w+ w- has a Z propagator (a complex mass, and OM in the unitary
         gauge) and the two drivers evaluate the same RAMBO point (massless
-        initial state). The default mixed-precision build puts the backends
-        ~1e-7 apart; in double precision they agree to 1e-15."""
+        initial state). In double precision (FPTYPE=d) they agree to 1e-15.
+        The default mixed-precision build (FPTYPE=v) has to compile too; in
+        the unitary gauge it is only as good as single precision (~1e-5 on
+        u u~ > w+ w-, the same without the complex-mass scheme): the error is
+        in the p^mu p^nu / M^2 cancellation of the numerator, not in the
+        denominators it keeps in double."""
 
         import aloha
         saved = (aloha.complex_mass, aloha.unitary_gauge)
@@ -3199,7 +3359,8 @@ int main(int argc, char** argv){
         devnull = open(os.devnull, 'w')
         self.addCleanup(devnull.close)
 
-        def get_value(output_format, check_exe):
+        def get_value(output_format, check_exe, builds=((),)):
+            """the matrix elements of each build (extra make arguments)"""
             if os.path.isdir(self.out_dir):
                 shutil.rmtree(self.out_dir)
             self.do('output %s %s -f' % (output_format, self.out_dir))
@@ -3212,14 +3373,20 @@ int main(int argc, char** argv){
             proc_root = pjoin(self.out_dir, 'SubProcesses')
             proc_dir = pjoin(proc_root, [d for d in sorted(os.listdir(proc_root))
                                          if d.startswith('P')][0])
-            self.assertEqual(subprocess.call(target, stdout=devnull, stderr=devnull,
-                                             cwd=proc_dir), 0,
-                             '%s does not compile in the complex-mass scheme' % output_format)
-            out = subprocess.check_output('%s 1000' % check_exe, shell=True,
-                                          cwd=proc_dir).decode()
-            found = me_re.findall(out)
-            self.assertTrue(found, '%s produced no matrix element' % output_format)
-            return [float(v) for v in found]
+            values = []
+            for make_args in builds:
+                subprocess.call(['make', 'clean'], stdout=devnull, stderr=devnull,
+                                cwd=proc_dir)
+                self.assertEqual(subprocess.call(target + list(make_args), stdout=devnull,
+                                                 stderr=devnull, cwd=proc_dir), 0,
+                                 '%s %s does not compile in the complex-mass scheme'
+                                 % (output_format, ' '.join(make_args)))
+                out = subprocess.check_output('%s 1000' % check_exe, shell=True,
+                                              cwd=proc_dir).decode()
+                found = me_re.findall(out)
+                self.assertTrue(found, '%s produced no matrix element' % output_format)
+                values.append([float(v) for v in found])
+            return values
 
         self.do('set auto_gauge False')
         self.do('set complex_mass_scheme True')
@@ -3232,10 +3399,12 @@ int main(int argc, char** argv){
                 self.do('set gauge %s' % gauge)
                 self.do('import model sm')
                 self.do('generate %s' % process)
-                fortran = get_value('standalone_fortran', './check')
-                madmatrix = get_value('standalone', './check_sa.exe')
+                fortran, = get_value('standalone_fortran', './check')
+                double, default = get_value('standalone', './check_sa.exe',
+                                            builds=(('FPTYPE=d',), ()))
                 self.assertGreater(max(abs(v) for v in fortran), 1e-6, process)
-                self._assert_me_lists_close(madmatrix, fortran, rtol=1e-6)
+                self._assert_me_lists_close(double, fortran, rtol=1e-10)
+                self._assert_me_lists_close(default, fortran, rtol=1e-4)
         finally:
             self.do('set complex_mass_scheme False')
             self.do('set gauge unitary')
@@ -7504,7 +7673,7 @@ set boost_choice [6, -6] pt [0, 0]
 C     The process calculated in this file is: 
 C     Gamma(3,2,1)
 C     
-      SUBROUTINE FFV1P0_3(F1, F2, COUP, M3, W3,V3)
+      RECURSIVE SUBROUTINE FFV1P0_3(F1, F2, COUP, M3, W3,V3)
       USE ALOHA_OBJECT
       IMPLICIT NONE
       COMPLEX*16 CI
@@ -7557,7 +7726,7 @@ C
 C     The process calculated in this file is: 
 C     Gamma(3,2,-1)*ProjM(-1,1)
 C     
-      SUBROUTINE FFV2_3(F1, F2, COUP, M3, W3,V3)
+      RECURSIVE SUBROUTINE FFV2_3(F1, F2, COUP, M3, W3,V3)
       USE ALOHA_OBJECT
       IMPLICIT NONE
       COMPLEX*16 CI
@@ -7609,7 +7778,7 @@ C     The process calculated in this file is:
 C     Coup(1) * (Gamma(3,2,-1)*ProjM(-1,1)) + Coup(2) *
 C      (Gamma(3,2,-1)*ProjM(-1,1) + 2*Gamma(3,2,-1)*ProjP(-1,1))
 C
-      SUBROUTINE FFV2_4_3(F1, F2, COUP1, COUP2, M3, W3,V3)
+      RECURSIVE SUBROUTINE FFV2_4_3(F1, F2, COUP1, COUP2, M3, W3,V3)
       USE ALOHA_OBJECT
       IMPLICIT NONE
       COMPLEX*16 CI
@@ -7975,7 +8144,7 @@ C
         the four gauges agree once the external W has a zero width.
 
         Every ALOHA writer refused a custom denominator with a complex mass,
-        including the axial gauge (P.PBar) P^2 of a massless vector that has
+        including the axial gauge denominator of a massless vector that has
         none; `check gauge` stopped there. With the width of an external
         particle the gauges differ by O(width/mass) (docs/auto-fd-gauge.md),
         so the card sets it to zero."""
@@ -8232,6 +8401,8 @@ C
         if os.path.isdir(self.out_dir):
             shutil.rmtree(self.out_dir)
 
+        # This checks legacy subprocess symmetry, independently of flavour grouping.
+        self.do('set apply_flavor_grouping False --no_save')
         self.do('import model MSSM_SLHA2')
         self.do('define q = u d u~ d~')
         self.do('set group_subprocesses True')
@@ -8259,11 +8430,27 @@ C
 """
 
                                            
-        self.assertEqual(analyse(target.split('\n')), 
-                         analyse(open(os.path.join(self.out_dir,
-                                           'SubProcesses',
-                                           'P0_qq_gogo_go_qqn1_go_qqn1',
-                                           'symfact_orig.dat'))))
+        subproc = os.path.join(self.out_dir, 'SubProcesses',
+                               'P0_qq_gogo_go_qqn1_go_qqn1')
+        with open(os.path.join(subproc, 'symfact_orig.dat')) as stream:
+            original = analyse(stream)
+
+        def symmetry_classes(rows):
+            # Diagram order can change; the independent reference specifies
+            # three unit-weight classes of four symmetric channels each.
+            weights = dict(rows)
+            self.assertEqual(sorted(weights), list(range(1, 13)))
+            sizes = {}
+            for channel, weight in rows:
+                representative = channel if weight > 0 else -weight
+                self.assertIn(representative, weights)
+                self.assertGreater(weights[representative], 0)
+                sizes[representative] = sizes.get(representative, 0) + 1
+            return sorted((weights[channel], size)
+                          for channel, size in sizes.items())
+
+        self.assertEqual(symmetry_classes(original),
+                         symmetry_classes(analyse(target.split('\n'))))
 
         # Compile the Source directory
         status = subprocess.call(['make'],
@@ -8287,11 +8474,10 @@ C
 
                 
         # Check the new contents of the symfact.dat file
-        self.assertEqual(analyse(open(os.path.join(self.out_dir,
-                                           'SubProcesses',
-                                           'P0_qq_gogo_go_qqn1_go_qqn1',
-                                           'symfact.dat'))), 
-                         analyse(target.split('\n')))
+        with open(os.path.join(subproc, 'symfact.dat')) as stream:
+            # The compiled numerical symmetry finder must reproduce the
+            # generator's complete map in the same diagram ordering.
+            self.assertEqual(analyse(stream), original)
 
     def test_madevent_subproc_group_decay_chain(self):
         """Test decay chain output using the SubProcess group functionality"""
@@ -8544,11 +8730,11 @@ P1_qq_wp_wp_lvl
         # propagators, not a cut on the final state: it must survive.
         card = banner_mod.RunCardMG7(pjoin(self.out_dir, 'Cards',
                                            'run_card.toml'), consistency=False)
-        self.assertEqual(card['phasespace']['bw_cutoff'], 15)
+        self.assertEqual(card['cuts.bw_cutoff'], 15)
 
-        # a 2 -> n collision keeps the standard cuts
+        # a 2 -> n collision keeps the standard cuts of its final-state groups
         shutil.rmtree(self.out_dir)
-        self.do('generate p p > t t~')
+        self.do('generate p p > e+ e- j')
         self.do('output mg7 %s' % self.out_dir)
         cuts = cuts_of(pjoin(self.out_dir, 'Cards', 'run_card.toml'))
         self.assertEqual(cuts['jet-pt']['min'], 20.0)

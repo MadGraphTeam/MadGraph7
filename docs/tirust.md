@@ -26,6 +26,22 @@ QP and pole-only smoke tests before publishing the installation and saving its
 configuration. A failed build or configuration update preserves the previous
 installation. Failure logs remain in the staging directory named by the error.
 
+The Cargo target directory is `CARGO_TARGET_DIR`, `CARGO_BUILD_TARGET_DIR` or
+`build.target-dir` from a Cargo configuration if one is set, and otherwise
+`.tirust-build-cache` under the prefix. Cargo intermediates follow Cargo's own
+build-dir setting (`CARGO_BUILD_BUILD_DIR`, or `build.build-dir` in a Cargo
+configuration), which the installer leaves unchanged; without one, they stay in
+the target directory. Cargo builds in `.tirust-workspace` under the prefix, a
+fixed path, so a build-dir keyed on the workspace path (`{workspace-path-hash}`)
+is reused by later installations into that prefix. That build-dir stays in
+Cargo's cache when the prefix is deleted; the installer reports where it is.
+Where the filesystem supports file locks, a second installation into the same
+prefix is refused while one is building there; otherwise the installer warns,
+and installations into one prefix must not overlap. Earlier installers kept
+intermediates in `.tirust-build-cache/build`, which the next installation with
+the default target directory removes; with another target directory, delete its
+`build` subdirectory by hand.
+
 Optional installation forms are:
 
 ```text

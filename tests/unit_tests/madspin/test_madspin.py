@@ -866,17 +866,17 @@ class TestFrameFromRunCard(unittest.TestCase):
             self.assertEqual(options['frame_id'], 16, type(card).__name__)
             self.assertEqual([float(x) for x in options['beampol']], [50., 0.])
         card = banner.RunCardMG7()
-        card['run']['me_frame'] = [3, 4]
+        card['beam']['me_frame'] = [3, 4]
         options = self.apply(card, user=('frame_id',))
         self.assertEqual(options['frame_id'], 16)
 
     def test_the_mg7_me_frame_reaches_madspin(self):
-        """mg7's run.me_frame, with its own default: [] is the lab frame the
+        """mg7's beam.me_frame, with its own default: [] is the lab frame the
         matrix element saw (frame_id 0, no boost), not the partonic c.m. (6)
         every other sample defaults to."""
         for frame, wanted in (([], 0), ([3], 8), ([3, 4], 24), ([1, 2], 6)):
             card = banner.RunCardMG7()
-            card['run']['me_frame'] = frame
+            card['beam']['me_frame'] = frame
             options = self.apply(card)
             self.assertEqual(options['frame_id'], wanted, frame)
             self.assertEqual([float(x) for x in options['beampol']], [0., 0.])
@@ -1021,7 +1021,7 @@ class TestImportRunCard(unittest.TestCase):
     def test_mg7_sample_is_read_like_a_madevent_one(self):
         mg7 = banner.RunCardMG7()
         mg7['generation']['events'] = self.NEVENTS
-        mg7['phasespace']['bw_cutoff'] = 12
+        mg7['cuts.bw_cutoff'] = 12
         lo = banner.RunCardLO()
         lo['nevents'] = self.NEVENTS
         lo['bwcutoff'] = 12
@@ -1036,7 +1036,7 @@ class TestImportRunCard(unittest.TestCase):
         # partonic c.m. (6): see test_the_mg7_me_frame_reaches_madspin
         self.assertEqual(picked['frame_id'], 0)
         self.assertEqual(picked['beampol'], [0., 0.])
-        mg7['run']['me_frame'] = [1, 2]
+        mg7['beam']['me_frame'] = [1, 2]
         self.assertEqual(self._picked(mg7, 'mg7_cm.lhe'),
                          self._picked(lo, 'lo.lhe'))
 
@@ -7345,6 +7345,83 @@ class TestDecayLoopShortcuts(unittest.TestCase):
         self.assertIsNone(stub._decay_lab_boost(parent, None))
         stub.f2py_module = [None, object()]
         self.assertIsNone(stub._decay_lab_boost(parent, None))
+
+
+class TestDensityFlavourModel(unittest.TestCase):
+    """Loop production reloads the grouped model before decay MEs are made.
+
+    The decay pool still holds physical flavours: the density lookup must use
+    the model of the generated MEs, preserving each channel's own density.
+    """
+
+    @classmethod
+    def setUpClass(cls):
+        cmd = Cmd.MasterCmd()
+        cmd.exec_cmd('import model loop_sm')
+        cls.grouped = cmd._curr_model
+        cmd.exec_cmd('generate g g > w+ w- [noborn=QCD]')
+        cls.physical = cmd._curr_model
+
+    @staticmethod
+    def event(parent, first, second):
+        return lhe_parser.Event('''<event>
+3 1 2.5 80.4 0.0078 0.118
+%d -1 0 0 0 0 0 0 0 80.4 80.4 0 9
+%d 1 1 1 501 0 0 0 40.2 40.2 0 0 9
+%d 1 1 1 0 501 0 0 -40.2 40.2 0 0 9
+</event>''' % (parent, first, second))
+
+    def check_channels(self, model, grouped):
+        from types import SimpleNamespace
+        cmd = interface_madspin.MadSpinInterface.__new__(
+            interface_madspin.MadSpinInterface)
+        cmd.model = self.grouped
+        cmd.generate_all = SimpleNamespace(model=self.grouped,
+            mgcmd=SimpleNamespace(_curr_model=model))
+        cmd.all_me = {}
+        cmd.pdg2prefix = [{}, {}]
+        channels = {(24, 2, -1): 3.0, (24, 4, -3): 7.0,
+                    (-24, -2, 1): 5.0, (-24, -4, 3): 11.0}
+        for parent, first, second in channels:
+            if grouped:
+                first, second = (81 if first > 0 else -81,
+                                 81 if second > 0 else -81)
+            order = ((parent,), (first, second))
+            tag = ((parent,), tuple(sorted((first, second))))
+            cmd.all_me[tag] = dict(order=order, pdir='Pdecay', type='decay')
+            cmd.pdg2prefix[1][(parent, first, second)] = ('DECAY_', 0)
+
+        calls = []
+        def density(**kwargs):
+            pdgs = tuple(kwargs['pdgs'])
+            calls.append(pdgs)
+            return [complex(channels[pdgs])]
+        cmd.f2py_module = [None, SimpleNamespace(py_get_density=density)]
+        cmd._set_density_flavour_model()
+        for pdgs, value in channels.items():
+            event = self.event(*pdgs)
+            original = str(event)
+            for _ in range(2):  # also exercise the per-flavour cache
+                result = cmd.get_density(event, position=[1], allow_hel=[0],
+                                         ncomb=1, dimension=1)
+                self.assertEqual(result.trace(), value)
+                self.assertEqual(calls[-1], pdgs)
+                self.assertEqual(str(event), original)
+                self.assertEqual(event.wgt, 2.5)
+        self.assertIs(cmd.model, model)
+        self.assertIs(cmd.generate_all.model, model)
+        return cmd
+
+    def test_loop_reload_preserves_each_physical_decay_flavour(self):
+        self.assertTrue(self.grouped.get('merged_particles'))
+        self.assertFalse(self.physical.get('merged_particles'))
+        cmd = self.check_channels(self.physical, grouped=False)
+        self.assertFalse(cmd._revert_merged)
+
+    def test_tree_grouping_still_passes_the_physical_flavour_to_density(self):
+        cmd = self.check_channels(self.grouped, grouped=True)
+        self.assertEqual(cmd._revert_merged[2], 81)
+        self.assertEqual(cmd._revert_merged[-3], -81)
 
 
 class TestDensityBackendChoice(unittest.TestCase):
@@ -13717,8 +13794,10 @@ class TestMg7IsOnlyDemotedForGridpack(unittest.TestCase):
     layout the refill path already expects, so that demotion is gone and the
     generator is what the card says it is.
 
-    Gridpack (ms_dir) is the one case left: it drives the decay directory
-    through run.sh, which the mg7 output does not provide.
+    Gridpack (ms_dir) used to be the one case left, since it drove the decay
+    directory through run.sh. It builds each decay directory as an mg7
+    gridpack now (MadSpinInterface._build_mg7_decay_gridpack); only an ms_dir
+    whose decay directories are madevent gridpacks keeps madevent.
     """
 
     def _decision(self, spinmode, nb_core, ms_dir='', madspace=True):
@@ -13737,6 +13816,7 @@ class TestMg7IsOnlyDemotedForGridpack(unittest.TestCase):
         class Stub(object):
             _split_group_tag = interface._split_group_tag
             _DECAY_GROUP_TAG = interface._DECAY_GROUP_TAG
+            _is_mg7_decay_gridpack = staticmethod(interface._is_mg7_decay_gridpack)
 
             def _resolve_nb_core(self):
                 return nb_core
@@ -13784,9 +13864,12 @@ class TestMg7IsOnlyDemotedForGridpack(unittest.TestCase):
                     self._decision(spinmode, nb_core), 'mg7',
                     'spinmode %s on %s cores' % (spinmode, nb_core))
 
-    def test_gridpack_still_forces_madevent(self):
+    def test_gridpack_builds_mg7_decay_gridpacks(self):
         self.assertEqual(self._decision('madspin', 18, ms_dir='/some/ms_dir'),
-                         'madevent')
+                         'mg7')
+        # ... as long as mg7 can run here at all
+        self.assertEqual(self._decision('madspin', 18, ms_dir='/some/ms_dir',
+                                        madspace=False), 'madevent')
 
     def test_madevent_when_madspace_is_not_built(self):
         """mg7 integrates through a compiled extension MadGraph builds on
@@ -14109,7 +14192,7 @@ class TestMg7WritesANumpyPoolEveryWorkerStrides(unittest.TestCase):
     def test_the_run_card_asks_for_the_numpy_event_file(self):
         self._stub(1).generate_events_mg7(self.decay_dir, self.NB_EVENT)
         card = banner.RunCardMG7(pjoin(self.decay_dir, 'Cards', 'run_card.toml'))
-        self.assertEqual(card['run']['output_format'], 'lhe_npy')
+        self.assertEqual(card['output']['output_format'], 'lhe_npy')
 
     def test_the_run_card_carries_the_seed_it_is_given(self):
         """Without it the pool ran with run.seed = -1, a fresh random seed on

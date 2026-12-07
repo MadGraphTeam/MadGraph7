@@ -17,7 +17,7 @@ The installer builds pinned dependencies, applies the repository's checked
 pole-evaluation patches to isolated copies, and tests the installed Fortran
 interface before publishing it. The supported build environment is GNU
 Fortran on Linux with binary128 support, Rust/Cargo 1.96 or later, C/C++
-compilers, GNU make, patch, and the GMP/MPFR build dependencies. The pinned
+compilers, GNU make, Git, patch, and the GMP/MPFR build dependencies. The pinned
 Nix development environment supplies these tools. macOS builds the same bridge
 as a ``.dylib``; that build is not yet qualified. The installer checks the
 platform, GNU Fortran and the Rust version before it builds anything.
@@ -31,6 +31,23 @@ Sources are copied before building; the original checkouts are not modified.
 ``--update`` (or ``--force``) rebuilds an installation. ``--prefix`` selects
 the HEPTools parent directory. A failed build or smoke test preserves the
 previous installation; the error identifies the retained build log.
+
+The Cargo target directory is ``CARGO_TARGET_DIR``, ``CARGO_BUILD_TARGET_DIR``
+or ``build.target-dir`` from a Cargo configuration if one is set, and otherwise
+``.tirust-build-cache`` under the prefix. Cargo intermediates follow Cargo's
+own build-dir setting (``CARGO_BUILD_BUILD_DIR``, or ``build.build-dir`` in a
+Cargo configuration), which the installer leaves unchanged; without one, they
+stay in the target directory. Cargo builds in ``.tirust-workspace`` under the
+prefix, a fixed path, so a build-dir keyed on the workspace path
+(``{workspace-path-hash}``) is reused by later installations into that prefix.
+That build-dir stays in Cargo's cache when the prefix is deleted; the installer
+reports where it is. Where the filesystem supports file locks, a second
+installation into the same prefix is refused while one is building there;
+otherwise the installer warns, and installations into one prefix must not
+overlap. Earlier installers kept intermediates in
+``.tirust-build-cache/build``, which the next installation with the default
+target directory removes; with another target directory, delete its ``build``
+subdirectory by hand.
 
 Select TIRust in a generated ``Cards/MadLoopParams.dat``::
 
@@ -123,7 +140,7 @@ has a different workload; its configured single helicity can contribute zero
 and is labeled unverified. This reproduction example implies no measured timing.
 
 Stock timing uses fixed-DP MadLoop mode. TIRust may internally retry DP-input
-tensors at 106-bit DD, 256 or 512 bits, so accepted 219 is a transport code, not
+tensors at 106-bit DD, 256 or 512 bits, so accepted 213 is a transport code, not
 proof of native-DP-only arithmetic. Genuine QP-input transport 323 remains
 separate from recomputing a QP numerator, which also requires the effective
 ``UseQPIntegrandForTIRust`` card. The stock driver does not emit optional route

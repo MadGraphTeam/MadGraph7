@@ -15,7 +15,9 @@ only samples the flavours with at most two quark lines and the second one
 switches events to the others, in proportion to the leading colour of all
 flavours at the event (the flavour switch of the ratio library).
 MLM and CKKW-L scales cluster each event along the planar diagrams of its
-leading-colour flow (amplicol_clustering).
+leading-colour flow (amplicol_clustering). A per-diagram MLM history
+(clustering_history diagram or madevent) draws one of them by its propagator
+denominators, as there are no single-diagram weights to draw it by.
 """
 
 from __future__ import annotations
@@ -31,7 +33,9 @@ from madgraph.mg7.amplicol_clustering import (
     madspace_lines,
     planar_diagrams,
 )
-from madgraph.mg7.common import lhe_helicities, logger, mlm_clustering_history, ms
+from madgraph.mg7.common import (
+    lhe_helicities, logger, mlm_clustering_history, mlm_diagram_weight, ms
+)
 from madgraph.mg7.observables import clean_pids
 from madgraph.mg7.subprocess_madmatrix import (
     Channel,
@@ -445,11 +449,10 @@ class AmplicolSubprocess(MadgraphSubprocess):
     def __init__(self, process, meta, subproc_id, unmerged_meta=None):
         if process.mlm_clustering and \
                 mlm_clustering_history(process.run_card) != "all_diagrams":
-            # there is no single-diagram weight to pick a diagram by
-            raise RuntimeError(
-                "the MLM clustering of [amplicol] subprocesses needs "
-                "clustering_history = all_diagrams"
-            )
+            # there is no single-diagram weight to pick a diagram by: a
+            # per-diagram history draws it from the propagators (raises for
+            # an explicit clustering_diagram_weight = "amplitude")
+            mlm_diagram_weight(process.run_card, amplitudes=False)
         # before lc_flavors drops the flavours it switches to; the matrix
         # elements loaded by the base class need it
         self.switch = flavor_switch(meta, process)
@@ -556,8 +559,17 @@ class AmplicolSubprocess(MadgraphSubprocess):
             flavor_classes,
             self.incoming_masses + self.outgoing_masses,
             pdg_color_types=table.color_types(),
+            # a per-diagram history draws one planar diagram of the event's
+            # colour flow by its propagators (ClusteringDiagramWeight.propagator)
+            clustering_history=getattr(
+                ms.MLMClustering.ClusteringHistory,
+                mlm_clustering_history(self.process.run_card)),
             **options,
         )
+
+    def mlm_amplitude_history(self) -> bool:
+        """Never: [amplicol] has no single-diagram weights (mlm_diagram_weight)."""
+        return False
 
     def build_merging_cut(self):
         """As for madmatrix, but ptlund takes the flavours of the first flavour
@@ -599,7 +611,7 @@ class AmplicolSubprocess(MadgraphSubprocess):
                 "coupling orders are not supported yet: disable [systematics]"
             )
         self.supports_alpha_s = self.meta.get("supports_alpha_s", True)
-        if not self.supports_alpha_s and not self.process.run_card["beam"]["fixed_ren_scale"]:
+        if not self.supports_alpha_s and not self.process.run_card["scale"]["fixed_ren_scale"]:
             raise RuntimeError(
                 "the AmpliCol matrix elements of this model cannot take the running "
                 "alpha_s, as the model has no SMINPUTS 3 parameter: use a fixed "
@@ -722,6 +734,10 @@ class AmplicolSubprocess(MadgraphSubprocess):
 
     def build_flat_phasespace(self) -> PhaseSpace:
         return self.build_multichannel_phasespace()
+
+    def kept_channels(self, multi_phasespace, cross_sections) -> None:
+        # simplify_phasespace folds nothing: MadNIS trains every channel
+        return None
 
     def simplify_phasespace(self, multi_phasespace, cross_sections) -> PhaseSpace:
         return multi_phasespace
