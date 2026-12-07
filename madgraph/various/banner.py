@@ -9761,9 +9761,12 @@ class RunCardMG7(RunCard):
 
     def shown_groups(self, groups):
         """The option groups the card shows: those revealed ("update <group>",
-        or shown in the card read), the cluster sections once in use and the
-        custom functions once they have parameters."""
+        or shown in the card read), the cluster sections once in use, the
+        gridpack section once save_gridpack is on and the custom functions
+        once they have parameters."""
         shown = set(self.display_block) & set(groups)
+        if 'gridpack' in groups and self['gridpack.save_gridpack']:
+            shown.add('gridpack')
         if 'cluster' in groups and self.show_cluster_sections():
             shown.add('cluster')
         if 'merging' in groups and self.show_merging_sections():

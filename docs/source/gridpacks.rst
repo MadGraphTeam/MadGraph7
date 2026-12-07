@@ -21,6 +21,11 @@ The gridpack is written to ``Events/<run_name>_NN/gridpack``, or to ``gridpack``
 ``compress = true``, it is packed into ``gridpack.tar.gz`` instead, ready to be moved to
 another machine.
 
+``set save_gridpack true`` also adds the rest of the ``[gridpack]`` section to the card, and
+raises ``madnis.train_batches`` from its default of 1000 to 10000, since a gridpack is
+meant for large-scale event generation. For very large samples, consider training even
+longer. A ``train_batches`` value you set yourself is kept.
+
 By default, the run stops once the gridpack is ready and does not generate events. See
 :ref:`gridpack-run-mode` for the other options.
 

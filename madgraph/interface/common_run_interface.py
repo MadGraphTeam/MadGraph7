@@ -7377,8 +7377,14 @@ class AskforEditCard(cmd.OneLinePathCompletion):
         
         self.mw_card[block][name] = value
     
+    # MadNIS training batches of a run that makes a gridpack, when not set
+    GRIDPACK_TRAIN_BATCHES = 10000
+
     def setR(self, name, value):
 
+        gridpack_turned_on = (isinstance(self.run_card, banner_mod.RunCardMG7)
+                              and name.lower() == 'gridpack.save_gridpack'
+                              and not self.run_card['gridpack.save_gridpack'])
         with misc.TMP_variable(banner_mod.RunCard, 'allow_scan', True):
             try:
                 self.run_card.set(name, value, user=True, raiseerror=self._scripted())
@@ -7389,6 +7395,21 @@ class AskforEditCard(cmd.OneLinePathCompletion):
                 return
             new_value = self.run_card.get(name)
             logger.info('modify parameter %s of the run card to %s' % (name, new_value),'$MG:BOLD')        
+        if gridpack_turned_on and self.run_card['gridpack.save_gridpack']:
+            self.set_gridpack_train_batches()
+
+    def set_gridpack_train_batches(self):
+        """A gridpack is for large-scale runs: raise madnis.train_batches from
+        its default, which is meant for a single run."""
+        key = 'madnis.train_batches'
+        if self.run_card[key] != self.run_card.toml_defaults[key]:
+            return
+        self.run_card.set(key, self.GRIDPACK_TRAIN_BATCHES, user=True)
+        logger.warning(
+            'save_gridpack is on: madnis.train_batches changed from %s to %s. '
+            'For large-scale runs of the gridpack, consider training even longer '
+            '(set madnis.train_batches <n>).',
+            self.run_card.toml_defaults[key], self.GRIDPACK_TRAIN_BATCHES)
 
 
     def setML(self, name, value, default=False):

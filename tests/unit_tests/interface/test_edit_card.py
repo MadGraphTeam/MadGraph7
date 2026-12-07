@@ -615,6 +615,43 @@ class TestEditCardCmd(unittest.TestCase):
         self.assertEqual(data['cluster_train'], {})
         self.assertEqual(data['cluster_deploy'], {})
 
+    def test_mg7_save_gridpack_shows_the_section_and_trains_longer(self):
+        """set save_gridpack true shows the whole [gridpack] section and raises
+        madnis.train_batches from its default, but not from a value set."""
+        import shutil
+        import tempfile
+        import tomllib
+        import madgraph.various.banner as banner_mod
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        os.mkdir(pjoin(d, 'Cards'))
+        paths = {'run': pjoin(d, 'Cards', 'run_card.toml'),
+                 'run_default': pjoin(d, 'Cards', 'run_card_default.toml')}
+        for path in paths.values():
+            banner_mod.RunCardMG7().write(path)
+
+        def sections():
+            with open(paths['run'], 'rb') as f:
+                return tomllib.load(f)
+
+        self.assertNotIn('gridpack', sections())
+        cmd = runcmd.AskforEditCard('', cards=paths, mode='auto',
+                                    mother_interface=FakeInterface(d))
+        with self.assertLogs('madgraph.stdout', level='WARNING') as logs:
+            cmd.do_set('save_gridpack true')
+        self.assertIn('train_batches', '\n'.join(logs.output))
+        cmd.write_card('run')
+        data = sections()
+        self.assertTrue(data['gridpack']['save_gridpack'])
+        self.assertIn('run_mode', data['gridpack'])
+        self.assertIn('output_dir', data['gridpack'])
+        self.assertEqual(data['madnis']['train_batches'], 10000)
+        # off and on again: a value that is not the default is kept
+        cmd.do_set('save_gridpack false')
+        cmd.do_set('train_batches 3000')
+        cmd.do_set('save_gridpack true')
+        self.assertEqual(cmd.run_card['madnis.train_batches'], 3000)
+
     def test_mg7_update_option_group(self):
         """update <group> adds a hidden option group to the mg7 card, update
         to_full all of them."""
