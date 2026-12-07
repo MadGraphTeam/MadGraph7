@@ -1785,10 +1785,9 @@ class open_file(object):
                     cls.eps_viewer = configuration[key]
                 if sys.platform == 'darwin':
                     import platform
-                    ver, _, _ =  platform.mac_ver()
-                    # open does not support eps anymore since 13.0
-                    # pass by a converter first
-                    if int(ver.split('.')[0]) > 12: 
+                    # open does not support eps since macOS 13 (Darwin 22), convert first.
+                    # mac_ver() can be empty, uname release always set.
+                    if int(platform.release().split('.')[0]) >= 22:
                         if which('pstopdf'):
                             cls.eps_viewer = 'pstopdf'
                         elif  which('ps2pdf'):

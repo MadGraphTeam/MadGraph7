@@ -99,6 +99,12 @@ C
 	  include 'mp_coupl_same_name.inc'
 
 	  include 'MadLoopParams.inc'
+## if(UseDensity) {
+C Density mode: .TRUE. while a rotated copy of the PS point is evaluated
+C (set in SLOOPMATRIX); its amplitudes are not stored in JAMPL_ALL.
+      LOGICAL PS_ROTATED
+      COMMON/%(proc_prefix)sDENSITY_PS_ROTATED/PS_ROTATED
+## }
 
 	  LOGICAL CHECKPHASE, HELDOUBLECHECKED
       common/%(proc_prefix)sINIT/CHECKPHASE, HELDOUBLECHECKED
@@ -635,6 +641,13 @@ C We should compute the color flow either if it contributes to the final result 
 IF (((.NOT.DIRECT_ME_COMPUTATION).AND.ME_COMPUTATION_FROM_JAMP).OR.((H.EQ.USERHEL.OR.USERHEL.EQ.-1).and.(POLARIZATIONS(0,0).eq.-1.or.%(proc_prefix)sIS_HEL_SELECTED(H)))) THEN
 C The cumulative quantities must only be computed if that helicity contributes according to user request (second argument of the subroutine below).
   CALL %(proc_prefix)sCOMPUTE_COLOR_FLOWS(HEL_MULT)  
+## if(UseDensity) {
+C Density mode: store the quadruple precision amplitudes, which replace the
+C double precision ones when MadLoop rescues an unstable PS point
+  IF (((HelicityFilterLevel.eq.0).OR.(HelicityFilterLevel.eq.1)).AND.(.NOT.PS_ROTATED)) THEN
+    CALL %(proc_prefix)sSTORE_JAMP(H)
+  ENDIF
+## }
   IF(ME_COMPUTATION_FROM_JAMP) THEN
     CALL %(proc_prefix)sCOMPUTE_RES_FROM_JAMP(BUFFRES,HEL_MULT)
     IF(((.NOT.DIRECT_ME_COMPUTATION).AND.ME_COMPUTATION_FROM_JAMP)) THEN
