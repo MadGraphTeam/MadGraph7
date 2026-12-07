@@ -279,7 +279,7 @@ class TestEvaRunCard(unittest.TestCase):
         self.assertIs(beam['leptonic'], True)
         self.assertEqual((beam['lepton1'], beam['lepton2']), (-11, 11))
         self.assertEqual((beam['ebeam1'], beam['ebeam2']), (15000., 15000.))
-        self.assertIs(beam['fixed_fact_scale'], True)
+        self.assertIs(card['scale']['fixed_fact_scale'], True)
         card.check_validity()
         # the EVA settings are written out
         import io
@@ -384,7 +384,7 @@ class TestEvaRunCard(unittest.TestCase):
         with self.assertRaises(banner_mod.InvalidRunCard):
             card.check_validity()
         card.set('beam.lepton_density', '')
-        card.set('beam.dynamical_scale_choice', 'mlm')
+        card.set('scale.dynamical_scale_choice', 'mlm')
         with self.assertRaises(banner_mod.InvalidRunCard):
             card.check_validity()
 

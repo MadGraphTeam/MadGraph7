@@ -9669,10 +9669,11 @@ class RunCardMG7(RunCard):
             raise InvalidRunCard(
                 "beam.eva and beam.upc_flux both replace the PDFs: set only one "
                 "of them")
-        if beam['dynamical_scale_choice'] in ('mlm', 'ckkwl'):
+        scale_choice = self['scale']['dynamical_scale_choice']
+        if scale_choice in ('mlm', 'ckkwl'):
             raise InvalidRunCard(
                 "beam.eva cannot be combined with MLM/CKKW-L merging "
-                "(dynamical_scale_choice = %s)" % beam['dynamical_scale_choice'])
+                "(scale.dynamical_scale_choice = %s)" % scale_choice)
 
     # beam.upc_flux of 'set lpp 2' before any gamma-UPC pdlabel
     default_upc_flux = 'chff'
@@ -10112,7 +10113,7 @@ class RunCardMG7(RunCard):
             self['beam']['eva'] = True
             self['beam']['ebeam1'] = 15000.0
             self['beam']['ebeam2'] = 15000.0
-            self['beam']['fixed_fact_scale'] = True
+            self['scale']['fixed_fact_scale'] = True
             # written out, so that the card shows the EVA settings
             for key in ('eva', 'lepton1', 'lepton2', 'polarization1',
                         'polarization2', 'eva_order', 'eva_evolution',

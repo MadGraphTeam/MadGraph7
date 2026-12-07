@@ -509,6 +509,8 @@ class LeptonicAlphaSTest(unittest.TestCase):
         process.is_decay = False
         process.custom_functions = {}
         process.contexts = []
+        # _massive_beams reads the incoming masses of the subprocesses
+        process.subprocess_data = []
         process.ensure_pdf_set = mock.Mock(
             side_effect=AssertionError('PDF set resolved for leptonic beams'))
         process.init_beam()
