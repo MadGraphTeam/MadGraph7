@@ -5908,7 +5908,8 @@ class AskforEditCard(cmd.OneLinePathCompletion):
         self.update_block += [b.name for b in self.run_card.blocks]
         # the option groups of an mg7 run_card.toml
         self.update_block += list(getattr(self.run_card, 'option_groups', ()))
-        
+        self.check_gridpack_edited_by_hand()
+
         return self.run_set
 
     def init_onia(self, cards):
@@ -7397,6 +7398,16 @@ class AskforEditCard(cmd.OneLinePathCompletion):
             logger.info('modify parameter %s of the run card to %s' % (name, new_value),'$MG:BOLD')        
         if gridpack_turned_on and self.run_card['gridpack.save_gridpack']:
             self.set_gridpack_train_batches()
+
+    def check_gridpack_edited_by_hand(self):
+        """save_gridpack turned on by editing the mg7 card file: as with
+        `set save_gridpack true`, raise train_batches and show the section."""
+        if not isinstance(self.run_card, banner_mod.RunCardMG7) or \
+                not self.run_card.gridpack_turned_on_by_hand():
+            return
+        self.set_gridpack_train_batches()
+        self.run_card.hidden_groups_read = []
+        self.write_card_run()
 
     def set_gridpack_train_batches(self):
         """A gridpack is for large-scale runs: raise madnis.train_batches from
@@ -9019,6 +9030,7 @@ You can also copy/paste, your event file here.''')
         elif path == self.paths['run']:
             with misc.TMP_variable(banner_mod.RunCard, 'allow_scan', True):
                 self.run_card = banner_mod.RunCard(path)
+            self.check_gridpack_edited_by_hand()
         elif path == self.paths['shower']:
             self.shower_card = shower_card_mod.ShowerCard(path)
         elif path == self.paths['onia']:

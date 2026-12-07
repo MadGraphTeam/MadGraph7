@@ -24,6 +24,7 @@ import madgraph.interface.common_run_interface as runcmd
 import madgraph.iolibs.files as files
 import madgraph.various.misc as misc
 import os
+import re
 try:
     import readline
 except:
@@ -651,6 +652,71 @@ class TestEditCardCmd(unittest.TestCase):
         cmd.do_set('train_batches 3000')
         cmd.do_set('save_gridpack true')
         self.assertEqual(cmd.run_card['madnis.train_batches'], 3000)
+
+    def test_mg7_save_gridpack_turned_on_by_hand(self):
+        """save_gridpack turned on by editing the card file, before the editor
+        opens or while it is open, also raises train_batches; reading the card
+        without the editor (as the cluster jobs do) changes nothing."""
+        import shutil
+        import tempfile
+        import tomllib
+        import madgraph.various.banner as banner_mod
+        d = tempfile.mkdtemp()
+        self.addCleanup(shutil.rmtree, d)
+        os.mkdir(pjoin(d, 'Cards'))
+        paths = {'run': pjoin(d, 'Cards', 'run_card.toml'),
+                 'run_default': pjoin(d, 'Cards', 'run_card_default.toml')}
+
+        def write_default():
+            for path in paths.values():
+                banner_mod.RunCardMG7().write(path)
+
+        def edit_by_hand(value):
+            with open(paths['run']) as f:
+                text = f.read()
+            if '[gridpack]' in text:
+                text = re.sub(r'save_gridpack = \w+', 'save_gridpack = %s' % value, text)
+            else:
+                text += '\n[gridpack]\nsave_gridpack = %s\n' % value
+            with open(paths['run'], 'w') as f:
+                f.write(text)
+
+        def sections():
+            with open(paths['run'], 'rb') as f:
+                return tomllib.load(f)
+
+        # without the editor: nothing changes
+        write_default()
+        edit_by_hand('true')
+        card = banner_mod.RunCardMG7(paths['run'])
+        self.assertTrue(card.gridpack_turned_on_by_hand())
+        self.assertEqual(card['madnis.train_batches'], 1000)
+        # before the editor opens
+        with self.assertLogs('madgraph.stdout', level='WARNING'):
+            cmd = runcmd.AskforEditCard('', cards=paths, mode='auto',
+                                        mother_interface=FakeInterface(d))
+        data = sections()
+        self.assertEqual(data['madnis']['train_batches'], 10000)
+        self.assertIn('run_mode', data['gridpack'])
+        # read again: the card was written with the section shown, no new change
+        cmd.do_set('train_batches 1000')
+        cmd.write_card('run')
+        cmd.reload_card(paths['run'])
+        self.assertEqual(cmd.run_card['madnis.train_batches'], 1000)
+        # while the editor is open
+        write_default()
+        cmd = runcmd.AskforEditCard('', cards=paths, mode='auto',
+                                    mother_interface=FakeInterface(d))
+        self.assertEqual(cmd.run_card['madnis.train_batches'], 1000)
+        edit_by_hand('true')
+        cmd.reload_card(paths['run'])
+        self.assertEqual(cmd.run_card['madnis.train_batches'], 10000)
+        self.assertEqual(sections()['madnis']['train_batches'], 10000)
+        # a card without the header lines is left alone
+        with open(paths['run'], 'w') as f:
+            f.write('[gridpack]\nsave_gridpack = true\n')
+        cmd.reload_card(paths['run'])
+        self.assertEqual(cmd.run_card['madnis.train_batches'], 1000)
 
     def test_mg7_update_option_group(self):
         """update <group> adds a hidden option group to the mg7 card, update

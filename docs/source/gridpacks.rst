@@ -24,7 +24,8 @@ another machine.
 ``set save_gridpack true`` also adds the rest of the ``[gridpack]`` section to the card, and
 raises ``madnis.train_batches`` from its default of 1000 to 10000, since a gridpack is
 meant for large-scale event generation. For very large samples, consider training even
-longer. A ``train_batches`` value you set yourself is kept.
+longer. A ``train_batches`` value you set yourself is kept. Turning ``save_gridpack`` on by
+editing the card file does the same, once the launch prompt reads the card.
 
 By default, the run stops once the gridpack is ready and does not generate events. See
 :ref:`gridpack-run-mode` for the other options.
