@@ -8,6 +8,11 @@ RSS data comes from ``/proc``; macOS uses the platform ``ps`` command and
 session so the watchdog can terminate both its process group and descendants
 that create another process group; its environment announces the limit
 (``LIMIT_ENVIRONMENT_VARIABLE``).
+
+On macOS, ``proc_pid_rusage`` refuses the footprint of a process of another
+effective user (for example a set-uid helper such as ``ps``). Such a living
+descendant is counted by its resident size from the process snapshot; the
+guarded command's own process must stay readable, or the sample fails.
 """
 
 from __future__ import annotations
@@ -68,6 +73,29 @@ class ProbeError(RuntimeError):
     """Raised when resident-memory information cannot be collected."""
 
 
+class FootprintAccessDenied(ProbeError):
+    """Living processes refused the physical-footprint query.
+
+    ``footprints`` holds every footprint that could be read, ``refused`` maps
+    each refusing pid to its errno and ``names`` to its process name when it
+    could be had.
+    """
+
+    def __init__(
+        self,
+        footprints: dict[int, int],
+        refused: dict[int, int],
+        names: dict[int, str],
+    ) -> None:
+        pid = min(refused)
+        super().__init__(
+            f"proc_pid_rusage({pid}) failed: {os.strerror(refused[pid])}"
+        )
+        self.footprints = footprints
+        self.refused = refused
+        self.names = names
+
+
 @dataclass(frozen=True, slots=True)
 class ProcessInfo:
     """One process record from a platform RSS probe."""
@@ -86,6 +114,9 @@ class MemorySample:
     rss_bytes: int
     members: tuple[ProcessInfo, ...]
     physical_footprint_bytes: int | None = None
+    # Members whose footprint was refused and is counted by resident size:
+    # (pid, process name when known).
+    footprint_refused: tuple[tuple[int, str | None], ...] = ()
 
 
 Snapshotter = Callable[[], dict[int, ProcessInfo]]
@@ -403,9 +434,53 @@ class DarwinPhysicalFootprintProbe:
         proc_pid_rusage.restype = ctypes.c_int
         self._proc_pid_rusage = proc_pid_rusage
         self._pid_exists = pid_exists
+        # Only used to name a refusing process in a log line.
+        # ``proc_pidpath`` (PROC_PIDPATHINFO) is not limited to the caller's
+        # own user in XNU; ``proc_name`` (PROC_PIDTBSDINFO) is, so it is only
+        # the fallback.
+        self._proc_pidpath = getattr(library, "proc_pidpath", None)
+        self._proc_name = getattr(library, "proc_name", None)
+        for function in (self._proc_pidpath, self._proc_name):
+            if function is not None:
+                function.argtypes = (
+                    ctypes.c_int,
+                    ctypes.c_void_p,
+                    ctypes.c_uint32,
+                )
+                function.restype = ctypes.c_int
+
+    def _process_name(self, pid: int) -> str | None:
+        """Best-effort executable path or process name; never raises."""
+
+        # PROC_PIDPATHINFO_MAXSIZE: libproc refuses a smaller path buffer
+        # than MAXPATHLEN and a larger one than this.
+        for function, size in ((self._proc_pidpath, 4096), (self._proc_name, 256)):
+            if function is None:
+                continue
+            try:
+                buffer = ctypes.create_string_buffer(size)
+                length = function(pid, buffer, size)
+                if not isinstance(length, int) or length <= 0:
+                    continue
+                name = buffer.raw[: min(length, size)].decode(
+                    "utf-8", errors="replace"
+                )
+            except Exception:
+                continue
+            if name.isprintable():
+                return name
+        return None
 
     def __call__(self, pids: Iterable[int]) -> dict[int, int]:
+        """Return the readable footprints; omit processes that exited.
+
+        Raises ``FootprintAccessDenied`` after the loop when living processes
+        refused the query, and ``ProbeError`` on any other failure.
+        """
+
         footprints: dict[int, int] = {}
+        refused: dict[int, int] = {}
+        names: dict[int, str] = {}
         for pid in sorted(set(pids)):
             error_number = 0
             buffer = ctypes.create_string_buffer(_RUSAGE_INFO_V0_BYTES)
@@ -429,20 +504,23 @@ class DarwinPhysicalFootprintProbe:
                     break
                 if error_number not in {errno.EACCES, errno.EPERM} or attempt == 2:
                     break
-                # Darwin can transiently report EPERM while a short-lived
-                # descendant crosses exec/exit. Retry the same PID in-place;
-                # persistent access failures still fail closed below.
+                # Retry in place in case the refusal is transient (a process
+                # crossing exec or exit). A process of another effective user,
+                # such as a set-uid helper, keeps refusing; see below.
             else:  # pragma: no cover - the bounded loop always breaks
                 result = -1
             if result == 0 or error_number in {errno.ENOENT, errno.ESRCH}:
                 continue
-            if error_number in {errno.EACCES, errno.EPERM} and not self._pid_exists(
-                pid
-            ):
-                # A short-lived descendant can remain in the preceding ``ps``
-                # snapshot while Darwin reports EPERM as it exits.  Omitting it
-                # lets the sampler conservatively retain that member's last RSS
-                # instead of discarding the aggregate sample.
+            if error_number in {errno.EACCES, errno.EPERM}:
+                if self._pid_exists(pid):
+                    # A living process refuses: macOS denies another effective
+                    # user's process to an unprivileged caller. The caller
+                    # decides whether its resident size may stand in.
+                    refused[pid] = error_number
+                    name = self._process_name(pid)
+                    if name:
+                        names[pid] = name
+                # Otherwise it exited; the sampler keeps its last RSS.
                 continue
             detail = (
                 os.strerror(error_number) if error_number else "unknown error"
@@ -450,6 +528,8 @@ class DarwinPhysicalFootprintProbe:
             raise ProbeError(
                 f"proc_pid_rusage({pid}) failed: {detail}"
             )
+        if refused:
+            raise FootprintAccessDenied(footprints, refused, names)
         return footprints
 
 
@@ -589,13 +669,26 @@ class ProcessTreeSampler:
         self._known_pids = selected
         members = tuple(records[pid] for pid in sorted(selected))
         physical_footprint: int | None = None
+        footprint_refused: tuple[tuple[int, str | None], ...] = ()
         if physical_footprint_probe is not None:
-            footprints = physical_footprint_probe(
-                member.pid for member in members
-            )
-            # A member can exit between probes. Falling back to the member's
-            # RSS for that one sample is conservative and avoids dropping its
-            # last observed memory from the aggregate.
+            try:
+                footprints = physical_footprint_probe(
+                    member.pid for member in members
+                )
+            except FootprintAccessDenied as denied:
+                root_errno = denied.refused.get(self.root_pid)
+                if root_errno is not None:
+                    # The guarded command's own footprint must be readable.
+                    raise ProbeError(
+                        f"proc_pid_rusage({self.root_pid}) failed:"
+                        f" {os.strerror(root_errno)} (guarded command)"
+                    ) from denied
+                footprints = denied.footprints
+                footprint_refused = tuple(
+                    (pid, denied.names.get(pid)) for pid in sorted(denied.refused)
+                )
+            # A member that exited between the snapshots, or that refused the
+            # query, is counted by its RSS from the snapshot.
             physical_footprint = sum(
                 footprints.get(member.pid, member.rss_bytes)
                 for member in members
@@ -604,6 +697,7 @@ class ProcessTreeSampler:
             rss_bytes=sum(record.rss_bytes for record in members),
             members=members,
             physical_footprint_bytes=physical_footprint,
+            footprint_refused=footprint_refused,
         )
 
 
@@ -848,6 +942,7 @@ def run_guarded(
     probe_sample_count = 0
     probe_failure_count = 0
     maximum_consecutive_probe_failures = 0
+    footprint_rss_fallback_samples = 0
     report_emitted = False
 
     def finish(
@@ -1059,6 +1154,20 @@ def run_guarded(
                         )
                 consecutive_probe_failures = 0
                 pending_probe_reason = None
+                if sample.footprint_refused:
+                    footprint_rss_fallback_samples += 1
+                    if footprint_rss_fallback_samples == 1:
+                        refused = ",".join(
+                            f"{pid}({name or '?'})"
+                            for pid, name in sample.footprint_refused
+                        )
+                        print(
+                            "memory-watchdog: physical footprint refused for"
+                            f" pid(process)={refused}; counting their resident"
+                            " size (logged once per run)",
+                            file=stderr,
+                            flush=True,
+                        )
                 peak_rss = max(peak_rss, sample.rss_bytes)
                 if sample.physical_footprint_bytes is not None:
                     peak_physical_footprint = max(
@@ -1133,7 +1242,13 @@ def run_guarded(
                     f" exit={normalized} peak_rss={_format_bytes(peak_rss)}"
                     f" peak_physical_footprint={footprint_detail}"
                     f" peak_guard={_format_bytes(peak_guard)}"
-                    f" peak_processes={peak_processes}",
+                    f" peak_processes={peak_processes}"
+                    + (
+                        " footprint_rss_fallback_samples="
+                        f"{footprint_rss_fallback_samples}"
+                        if footprint_rss_fallback_samples
+                        else ""
+                    ),
                     file=stderr,
                     flush=True,
                 )
